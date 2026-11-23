@@ -893,9 +893,10 @@ class Runner:
             st = os.stat(src)
             ids[dst] = [st.st_dev, st.st_ino]
         # an agent's command: the run's worktrees over the repositories of its read-write mounts (agents/branches.py)
-        branched, more = self._branch_views(j["attrs"]["agent"], pol, [(s, d) for s, d, rw in mounts if rw]) \
-            if j["attrs"].get("agent") else ([], {})
-        ids.update(more)
+        rw_mounts = [(src, dst) for src, dst, rw in mounts if rw]
+        if agent := j["attrs"].get("agent"):
+            rw_mounts, branch_ids = self._branch_views(agent, pol, rw_mounts)
+            ids.update(branch_ids)
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
         script = jobdir / "script"
         with self.lock:
@@ -918,7 +919,7 @@ class Runner:
             root=str(jobdir / "root"), work=str(self.ws.work), hostetc=str(self.hostetc),
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
             + out.get("binds_ro", []), egress_port=out.get("egress_port"),
-            binds_rw=[(src, dst) for src, dst, rw in mounts if rw] + branched,
+            binds_rw=rw_mounts,
             layers=trees, network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
             timeout=float(j["attrs"]["timeout"]), commands=None if every else list(paths or {}),
@@ -928,18 +929,18 @@ class Runner:
     # ── a run's branches (agents/branches.py) ──────────────────────────────────────────────────────────
 
     def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], dict[str, list[int]]]:
-        """The binds that put an agent's run's worktrees over the repositories of its read-write mounts; the run's
+        """The command's read-write mounts with the run's worktrees substituted for their repositories; the run's
         first command makes them. A run whose branches cannot be made works in place, as before; why is kept."""
         from .branches import Branches
         from .crew import run_dir
 
         if not rw:
-            return [], {}
+            return rw, {}
         with self.lock:
             a = self.ws.g.get_node(agent)
         run = a["attrs"].get("run") if a else None
         if not run:
-            return [], {}
+            return rw, {}
         offers = pol["commands"] == ["*"] or {"sh", "git"} <= set(pol["commands"])
         return Branches(run_dir(self.ws, run), run).views(
             rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),

@@ -260,8 +260,8 @@ class Branches:
         return binds, ids
 
     def views(self, mounts: list[tuple[str, str]], launch: Launch, git_ok: str = "") -> tuple[Binds, Ids]:
-        """The binds that put the run's worktrees over its repositories, for one of the run's commands (read-write
-        mounts given as (source, target)); before the run's first command, the worktrees are made. `git_ok`: why
+        """The command's read-write mounts, with worktrees in place of repositories, and IDs for the branch binds.
+        Before the run's first command, the worktrees are made. `git_ok`: why
         the run cannot have branches (its policy offers no git), or ''."""
         with self._locked() as m:
             if not m.made:
@@ -272,7 +272,11 @@ class Branches:
                 elif found:
                     self._make(m, found, launch)
             live = [r for r in m.repos if r.state == "open" and os.path.isdir(r.worktree) and _is_repo(r.root)]
-            return self._agent_binds(live)
+            branch_binds, ids = self._agent_binds(live)
+            # A repository at a mount root is replaced in full. Binding its checkout first at the
+            # same target would check it against the worktree's inode. Keep parents of nested repos.
+            replaced = {(r.src, r.inside) for r in live if not r.rel}
+            return [mount for mount in mounts if mount not in replaced] + branch_binds, ids
 
     def _make(self, m: Manifest, found: list[Repo], launch: Launch) -> None:
         d = self.rdir / "branches"
