@@ -247,6 +247,14 @@ def test_configurations_verdict_cells_and_boundary(rs):
         t.config("both", "main +A2 +A3")
     with pytest.raises(ResearchError, match="'main' is the user's line"):
         t.config("main", "A1")
+    # a spec without 'main' starts empty: the refusal says how an edit of the main line is written
+    with pytest.raises(ResearchError, match="names it first: 'main -A1'"):
+        t.config("bare", "-A1")
+    with pytest.raises(ResearchError, match="names it first: 'main A1>A3'"):
+        t.config("bare", "A1>A3")
+    with pytest.raises(ResearchError) as twice:
+        t.config("twice", "main -A1 -A1")
+    assert "names it first" not in str(twice.value)
     t.verdict("H1", "no_c2", "false", "cex: |x| has no second derivative")
     t.verdict("H1", "lip", "undecided", "tried: weak derivative only")
     with pytest.raises(ResearchError, match="cex"):

@@ -1174,19 +1174,22 @@ class Research:
     def _resolve_spec(self, ledger: str, spec: str) -> list[str]:
         rows = {r["id"]: r for r in self._rows(ledger)}
         members: list[str] = []
-        for tok in spec.replace(",", " ").split():
+        toks = spec.replace(",", " ").split()
+        # an edit of the main line names it first; without it the spec starts empty
+        hint = "" if "main" in toks else " (a spec that edits the main line names it first: 'main {}')"
+        for tok in toks:
             if tok == "main":
                 members += [m for m in self.main_members(ledger) if m not in members]
             elif ">" in tok:
                 a, b = tok.split(">", 1)
                 if a not in members:
-                    raise ResearchError(f"swap {tok}: {a} is not in the configuration so far")
+                    raise ResearchError(f"swap {tok}: {a} is not in the configuration so far" + hint.format(tok))
                 members[members.index(a)] = b
             elif tok[0] in "+":
                 members.append(tok[1:])
             elif tok[0] in "-!¬":
                 if tok[1:] not in members:
-                    raise ResearchError(f"remove {tok}: {tok[1:]} is not in the configuration so far")
+                    raise ResearchError(f"remove {tok}: {tok[1:]} is not in the configuration so far" + hint.format(tok))
                 members.remove(tok[1:])
             else:
                 members.append(tok)

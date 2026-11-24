@@ -209,8 +209,9 @@ def research_explore(ledger: str, action: Literal["config", "verdict", "matrix"]
                      claim: str | None = None, config: str | None = None, verdict: str | None = None,
                      evidence: str = "", claims: list[str] | None = None) -> str:
     """Explore how verdicts depend on assumptions (card rs-ex).
-    config: define a named configuration (name, spec, purpose); spec edits 'main' with +A5, -A2,
-    A3>A7, or lists members. 'main' is the user's line and cannot be redefined.
+    config: define a named configuration (name, spec, purpose); spec is 'main' followed by its
+    edits ('main +A5', 'main -A2', 'main A3>A7'), or a list of members; a spec without 'main'
+    starts empty. 'main' is the user's line and cannot be redefined.
     verdict: record claim × config (true needs evidence, false needs 'cex:', undecided 'tried:').
     matrix: the verdict table and the boundary (which single change flips a verdict)."""
     r = R()

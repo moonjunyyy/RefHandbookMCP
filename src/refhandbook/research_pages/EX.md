@@ -23,15 +23,24 @@ configuration.
    same premise share a `grp`, for example smooth / Lipschitz / bounded
    variation.
 3. **Define configurations** with
-   `research_explore(action="config", name, spec, purpose)`. The spec starts
-   from `main` and edits it:
-   - `+A5` adds a premise;
-   - `-A2` removes one;
-   - `A3>A7` swaps one for another.
+   `research_explore(action="config", name, spec, purpose)`. A spec that
+   edits the main line names `main` first and then the edits, in one string
+   (card REF-CONFIG):
+   - `main +A5` adds a premise;
+   - `main -A2` removes one;
+   - `main A3>A7` swaps one for another.
 
-   A spec may also list the members outright. Make one change per
-   configuration, so that the boundary can be read. A configuration that has
-   verdicts is immutable; define a new name instead.
+   A spec that does not begin with `main` starts from nothing: `-A2` alone is
+   refused (A2 is not in the configuration so far), and `+A5` alone is the
+   set {A5}. A spec may also list the members outright. The device adds
+   nothing from `main` to a listed spec, so the list copies every member of
+   `main` that is not being removed: the `A` rows and the `T` rows (known
+   results). Check it against the `main` line of
+   `research_explore(action="matrix")`: a `true` verdict whose closure
+   reaches a `T` row absent from its configuration is refused at
+   `research_end`. Make one change per configuration, so that the boundary
+   can be read. A configuration that has verdicts is immutable; define a new
+   name instead.
 4. **Check each pair.** For each claim × configuration, check by execution
    (card VF). Then record the result with
    `research_explore(action="verdict", claim, config, verdict, evidence)`.
