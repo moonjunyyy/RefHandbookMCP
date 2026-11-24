@@ -153,7 +153,8 @@ export async function graph(): Promise<void> {
       const px = n.type === 'entry' ? LETTERS.entry : LETTERS.other;
       ctx.font = `${n.type === 'entry' ? '600 ' : ''}${px}px system-ui, sans-serif`;
       const whole = n.type === 'row' ? n.title : n.title.split(' · ')[0];
-      const label = whole.length > most ? whole.slice(0, most - 1) + '…' : whole;
+      const space = whole.lastIndexOf(' ', most - 1);  // a name too long is cut between words where it has a space past its middle
+      const label = whole.length > most ? `${whole.slice(0, space >= most / 2 ? space : most - 1)}…` : whole;
       const x = n.x * scale, y = n.y * scale + mark(n) + px + 1, half = ctx.measureText(label).width / 2;
       const box: [number, number, number, number] = [x - half, y - px, x + half, y + 3];
       if (rank(n) > 1 && written.some(o => box[0] < o.box[2] && o.box[0] < box[2] && box[1] < o.box[3] && o.box[1] < box[3])) continue;

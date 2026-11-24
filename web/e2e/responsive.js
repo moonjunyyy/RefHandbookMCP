@@ -40,6 +40,26 @@ const MEASURE = () => {
     const line = hours.querySelector('.wk-line'), col = hours.querySelector('.wk-col');
     if (line && col) note.push(`hours: an hour is ${Math.round(line.getBoundingClientRect().height)}px tall, a day ${Math.round(col.getBoundingClientRect().width)}px wide`);
   }
+  // a box that hides what does not fit, with a long text put in it: the text ends between words, not inside one
+  // (parts.css beside .rec-desc: it wraps and shows its first lines). Addresses and code go on being cut at the letter.
+  const LONG = '가나다라마 바사아자 차카타 파하 가나다 라마바사아 자차 카타파하 가나다라 마바사 아자차카 타파하';
+  for (const el of document.querySelectorAll('body *')) {
+    const text = [...el.childNodes].find((c) => c.nodeType === 3 && c.textContent.trim());
+    if (!text || el.closest('script, style, canvas, pre, code, textarea, svg, select, .katex, .clip')) continue;
+    const cs = getComputedStyle(el), b0 = el.getBoundingClientRect();
+    if (!b0.width || !b0.height || cs.visibility === 'hidden' || ![cs.overflowX, cs.overflowY].some((o) => o === 'hidden' || o === 'clip')) continue;
+    const kept = text.textContent, rg = document.createRange();
+    text.textContent = LONG;
+    const box = el.getBoundingClientRect();
+    for (let i = 0; i < LONG.length; i++) {
+      if (LONG[i] === ' ') continue;
+      rg.setStart(text, i); rg.setEnd(text, i + 1);
+      const r = rg.getBoundingClientRect();
+      if (!r.width) continue;
+      if (r.right > box.right + 1 || r.top >= box.bottom - 1) { if (i > 0 && LONG[i - 1] !== ' ') bad.push(['a text is cut inside a word', `${where(el)} ${LONG.slice(Math.max(0, i - 5), i)}|${LONG.slice(i, i + 3)}`]); break; }
+    }
+    text.textContent = kept;
+  }
   return { bad, note };
 };
 
