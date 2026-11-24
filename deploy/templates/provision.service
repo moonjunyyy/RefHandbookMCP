@@ -1,0 +1,20 @@
+# @@generated@@
+# People's storage roots and homes (src/portal/provision.py, docs/projects.md): for every account the
+# portal gave a uid, the storage root — a ZFS dataset of its own under storage_dataset, or a directory —
+# and the home of its entry, made when they are missing. Root's: it creates where only root may write and
+# hands the result to its owner; it removes and overwrites nothing. Before the mounts' reconcilers, which
+# stage what is inside. @@name@@-provision.path runs it when the portal makes an account,
+# @@name@@-provision.timer every minute.
+[Unit]
+Description=@@name@@ storage roots and homes of the accounts
+After=local-fs.target nss-user-lookup.target remote-fs.target zfs-mount.service
+Before=@@name@@-mounts.service @@name@@-vault-mounts.service
+
+[Service]
+Type=oneshot
+Environment=PORTAL_SITE=@@site_file@@
+EnvironmentFile=-/etc/@@unit:portal@@/portal.env
+ExecStart=@@code@@/.venv/bin/python -m portal.provision
+
+[Install]
+WantedBy=multi-user.target

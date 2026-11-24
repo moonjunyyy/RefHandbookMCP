@@ -68,9 +68,11 @@ Run = Callable[[list[str]], int]
 
 
 # units besides the roles': root's, with no user or port of their own (<name>-<unit>)
-# the root reconcilers that stage users' directories for a service: the handbook's sandbox mounts and
-# the vault's registered directories (refhandbook/agents/mounts.py)
-HELPERS = ("mounts.service", "mounts.timer", "mounts.path", "vault-mounts.service", "vault-mounts.timer", "vault-mounts.path")
+# the root reconcilers: people's storage roots and homes (portal/provision.py), and what stages users'
+# directories for a service — the handbook's sandbox mounts and the vault's registered directories
+# (refhandbook/agents/mounts.py)
+HELPERS = ("provision.service", "provision.timer", "provision.path",
+           "mounts.service", "mounts.timer", "mounts.path", "vault-mounts.service", "vault-mounts.timer", "vault-mounts.path")
 LISTENING = [r for r, port in ROLES.items() if port]  # the roles that serve HTTP (the runner does not)
 
 # Samba's side (docs/smb.md). smb.conf's `algorithmic rid base` when this host cannot say (its documented
@@ -493,8 +495,9 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
         return 1
     units = [f"{f.unit(role)}.service" for role in ROLES]
     sh(["systemctl", "daemon-reload"])
-    # the mounts first: the handbook's and the vault's units see the staged directories from their start
-    for helper in ("mounts", "vault-mounts"):
+    # the storage roots, then the mounts into them: the handbook's and the vault's units see the staged
+    # directories from their start
+    for helper in ("provision", "mounts", "vault-mounts"):
         sh(["systemctl", "enable", "--now", f"{f.name}-{helper}.timer"])
         sh(["systemctl", "enable", "--now", f"{f.name}-{helper}.path"])
         sh(["systemctl", "enable", f"{f.name}-{helper}.service"])

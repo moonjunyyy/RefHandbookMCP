@@ -91,6 +91,17 @@ class Settings:
     uid_min: int = field(default_factory=lambda: int(_env("UID_MIN", "10001")))
     uid_max: int = field(default_factory=lambda: int(_env("UID_MAX", "59999")))
     home_format: str = field(default_factory=lambda: _env("HOME_FORMAT", "/home/{uid}"))
+    # People's storage (portal/provision.py, docs/projects.md): where a person's storage root is ({uid}: the
+    # account's name) and, where each owner's storage is a ZFS dataset of its own, the dataset theirs are
+    # children of ("": plain directories) with the refquota a new one is given ("": none). Root's reconciler
+    # (<name>-provision) makes the root and the entry's home when they are missing; the portal asks for it
+    # (provision_requests) when it makes an account. PORTAL_<NAME>, else the key in [site] of the site file
+    # (a host's own dataset: site.local.toml) — the path the vault's roots and the sandbox's mounts offer.
+    storage_format: str = field(default_factory=lambda: _env("STORAGE_FORMAT", _f().extra.get("storage_format", "/data/{uid}")))
+    storage_dataset: str = field(default_factory=lambda: _env("STORAGE_DATASET", _f().extra.get("storage_dataset", "")))
+    storage_quota: str = field(default_factory=lambda: _env("STORAGE_QUOTA", _f().extra.get("storage_quota", "")))
+    provision_requests: str = field(default_factory=lambda: _env(
+        "PROVISION_REQUESTS", running_dir("STATE_DIRECTORY", _f().state_dir("portal")) + "/provision-requests"))
     allowed_shells: tuple[str, ...] = field(
         default_factory=lambda: _env_list("ALLOWED_SHELLS", "/bin/bash,/bin/zsh,/bin/sh,/usr/bin/fish"))
 

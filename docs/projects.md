@@ -8,7 +8,7 @@ people make, and the rest hangs off it:
 
 | of a group G | a person (G = their private group) | a project |
 |---|---|---|
-| storage root | their own data directory (`/data/<uid>`) | `<projects_root>/<cn>` (its sibling; the provisioner, below) |
+| storage root | their own data directory (`/data/<uid>`; the provisioner, below) | `<projects_root>/<cn>` (its sibling; the provisioner, next) |
 | SMB share | `[homes]`, as today | `[<cn>]`, `valid users = @<cn>` (the provisioner) |
 | vault (markdown) | a directory of their storage, which Obsidian opens | a directory of the project's |
 | calendar | theirs | the project's |
@@ -71,11 +71,56 @@ Pages: `/projects` (mine, the listed others, a new one), `/projects/<cn>`, `/pro
 (an invitation link: the signed-in person joins). API: `/account/api/v1/projects` (`src/portal/projects_api.py`
 lists the calls). Tests: `tests/portal/test_projects.py`.
 
+## People's storage: the provisioner (src/portal/provision.py)
+
+The portal makes an account as a directory entry and no directory; a home made at sign-in
+(`pam_mkhomedir`) is made only when a PAM session opens, and people come in by the web, SMB and
+NFS, which open none. So root makes what an account lacks: `<name>-provision` (`python -m
+portal.provision`; `deploy/templates/provision.{service,path,timer}`), a reconciler shaped like
+`<name>-mounts` — a oneshot, started by a path unit when the portal makes an account (it writes
+`/var/lib/<the portal's unit>/provision-requests`) and by a timer every minute, so an account made
+any other way is covered too. It opens no session as anyone: it creates, as root, and hands over.
+For every account NSS lists in the portal's uid range (`PORTAL_UID_MIN`–`MAX`):
+
+- **the storage root**, `storage_format`, the person's and their private group's, with the mode
+  `login.defs` gives a home (`HOME_MODE`). Where `storage_dataset` names a ZFS dataset it is a child
+  of it, named as the account and mounted there (inherited where the parent's mount point already
+  puts it there, else its `mountpoint` is set) — a dataset per owner: a quota of its own
+  (`storage_quota`, a `refquota` given once, when it is made; later changes are the admin's `zfs
+  set`), snapshots of its own, sent and destroyed by itself. Unset: a directory.
+- **the home** of the entry (`PORTAL_HOME_FORMAT`), with `/etc/skel` in it, when it is another path.
+
+| key (`[site]`, or `PORTAL_<KEY>`) | |
+|---|---|
+| `storage_format` | a person's storage root, `{uid}` the account's name: `/data/{uid}` — the path the vault's roots and the sandbox's mounts offer |
+| `storage_dataset` | the dataset each owner's is a child of (a host's own fact: `site.local.toml`). Unset: directories |
+| `storage_quota` | a new dataset's `refquota`, such as `50G`. Unset: none |
+
+Only what is missing is made: nothing is removed, overwritten or given to another owner (a deleted
+account keeps its files), and a path that exists is left as it is, and reported when it is not the
+person's. Root creates only in a directory that is root's alone to write in. `--check` prints what
+it would do and changes nothing, as any user.
+
+**Directories from before.** With `storage_dataset` set, a storage root that is still a plain
+directory of the parent dataset stays one — the reconciler moves no one's files on its own — until
+root adopts it: `python -m portal.provision --adopt NAME…` (or `--adopt-all`). The directory is
+renamed aside (`<parent>/.before-dataset/NAME`, root's alone), the dataset is made in its place,
+everything is copied in as it is (owners, modes, times, hard links, extended attributes; the kernel
+clones the blocks where the pool allows) and the two trees are compared. The directory aside is
+kept until root removes it (`--check` lists the ones kept). A move that stopped is said by the
+reconciler and goes on with the same command, never writing over what the dataset already has. A
+mount staged from the old directory (`<name>-mounts`, `<name>-vault-mounts`) would go on writing
+there: adopting refuses while one is mounted, or unmounts them first with `--unstage` (their
+reconcilers stage them again within a minute, from the dataset). Do it while the person is not
+connected: a file left open over SMB or NFS keeps writing to the directory aside. To undo, `zfs
+destroy <storage_dataset>/NAME` and move the directory back. Tests: `tests/portal/test_provision.py`
+(ZFS stood in for by directories; the copy and the comparison run for real).
+
 ## What comes next (not yet built)
 
-1. **The provisioner** `<name>-provision`: a root reconciler shaped like `<name>-mounts` (oneshot +
-   path + timer, `agents/mounts.py`) that reads the project groups and the record and makes the
-   difference true: the storage root (a ZFS dataset `<projects_dataset>/<cn>` at
+1. **The provisioner, for projects**: `<name>-provision` (above; a root reconciler shaped like
+   `<name>-mounts`: oneshot + path + timer, `agents/mounts.py`) is to read the project groups and the
+   record as well and make the difference true: the storage root (a ZFS dataset `<projects_dataset>/<cn>` at
    `<projects_root>/<cn>`, or a directory; `root:<cn> 2770`; no quota unless `project_quota`),
    the SMB share (`/etc/samba/<name>-projects.conf`, one `[<cn>]` section each with `valid users =
    @<cn>`, `force group`, `create mask 0660`, `directory mask 2770`; reloaded only when it changed;

@@ -1,0 +1,11 @@
+# @@generated@@
+# Make what an account lacks (its storage root, its home), however the account came to be.
+[Unit]
+Description=@@name@@ storage roots and homes, kept complete
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

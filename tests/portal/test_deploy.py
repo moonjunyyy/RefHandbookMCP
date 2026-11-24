@@ -143,8 +143,9 @@ def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, cap
     assert (root / "etc/nginx/sites-enabled/www.m00nny.kr.conf").is_symlink()
     assert (root / "opt/m00nny-site/src/portal/deploy.py").exists() and not (root / "opt/m00nny-portal/.git").exists()
     assert not retired.exists() and ["systemctl", "disable", "--now", "m00nny-dav-homes.timer"] in sh.calls
+    helpers = {f"m00nny-{h}" for h in deploy.HELPERS}  # root's reconcilers: restarted first, not among the services
     restarts = [c[2] for c in sh.calls if c[:2] == ["systemctl", "restart"] and c[2].endswith(".service")
-                and "mounts" not in c[2]]
+                and c[2] not in helpers]
     assert restarts == [f"m00nny-{r}.service" for r in ("portal", "sso", "apps", "vault", "calendar", "handbook", "runner")]  # one by one
     assert not any(c[:2] == ["systemctl", "stop"] for c in sh.calls)  # the sockets are up: nothing stops
     # one virtualenv for both packages, from the lock

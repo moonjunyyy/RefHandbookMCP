@@ -1,0 +1,579 @@
+"""People's storage roots and homes, made by root (docs/projects.md "People's storage").
+
+The portal makes an account as a directory entry: a name, a uid, the path of a home. It makes no
+directory — it is not root, and what it made would be its own. Nothing else makes one either: a home
+made at sign-in (pam_mkhomedir) is made only when a PAM session opens, and people come in by the
+web, SMB and NFS, which open none; and the storage root is not the entry's home at all.
+
+So root makes the difference true, as it stages mounts (refhandbook/agents/mounts.py): for every
+account NSS lists in the uid range the portal gives people (PORTAL_UID_MIN..PORTAL_UID_MAX),
+
+    the storage root   PORTAL_STORAGE_FORMAT ({uid}: the account's name), the person's and their
+                       private group's. Where PORTAL_STORAGE_DATASET names a ZFS dataset, a child of
+                       it named as the account and mounted there — a dataset per owner: its own
+                       quota (PORTAL_STORAGE_QUOTA, a refquota given once, when it is made), its own
+                       snapshots, sent and destroyed by itself. Unset: a directory.
+    the home           the entry's home, with /etc/skel in it, when it is another path.
+
+Only what is missing is made. Nothing is removed, overwritten or given to another owner: a deleted
+account keeps its files (as the portal says), and a path that exists is left as it is — reported
+when it is not the person's.
+
+`python -m portal.provision` does it, as root, from <name>-provision.service: started when the
+portal makes an account (it writes <state>/provision-requests, which <name>-provision.path watches)
+and every minute by <name>-provision.timer. --check prints what it would do and changes nothing.
+
+Directories from before. Where a storage root is still a plain directory of the parent dataset, it
+stays one until root says so: `--adopt NAME…` (or `--adopt-all`) turns it into the dataset. The
+directory is renamed aside (<parent>/.before-dataset/NAME, root's alone), the dataset is made in its
+place, everything is copied in as it is (owners, modes, times, hard links, extended attributes; the
+kernel clones the blocks where the pool allows) and the two trees are compared. The directory aside
+is kept: root removes it after a look. Run again, it goes on where it stopped and never writes over
+what the dataset already has. A mount staged from the old directory (the sandbox's, the vault's)
+would go on writing there, so adopting refuses while one is mounted, or with --unstage unmounts
+them first (their reconcilers stage them again within a minute, from the dataset). Do it while the
+person is not connected: a file left open over SMB or NFS keeps writing to the directory aside.
+
+Standard library only: this runs as root.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+NAME_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,63}$")  # an account's name; it also names the dataset
+ASIDE = ".before-dataset"  # in the parent dataset: the directories adopted, kept until root removes them
+PART = ".~provision~"  # a file being copied, until it is whole (one at a time in a directory)
+SKEL = "/etc/skel"
+LOGIN_DEFS = "/etc/login.defs"
+MOUNTINFO = "/proc/self/mountinfo"
+
+Sh = Callable[[list[str]], tuple[int, str]]  # a command: its exit status, and what it printed (its error when it failed)
+Chown = Callable[[str, int, int], None]
+
+
+class ProvisionError(Exception):
+    pass
+
+
+def request(path: str) -> None:
+    """Ask root to provision now (the portal, when it makes an account): <name>-provision.path watches
+    this file. Best effort: the timer comes by within a minute anyway."""
+    try:
+        Path(path).write_text(f"{time.time()}\n")
+    except OSError:
+        pass
+
+
+def home_mode(path: str = LOGIN_DEFS) -> int:
+    """What this system gives a new home (login.defs HOME_MODE); the person's alone where it says nothing."""
+    try:
+        for line in Path(path).read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == "HOME_MODE":
+                return int(parts[1], 8) & 0o7777
+    except (OSError, ValueError):
+        pass
+    return 0o700
+
+
+@dataclass(frozen=True)
+class Rules:
+    uid_min: int  # the accounts the portal gives a uid: PORTAL_UID_MIN..PORTAL_UID_MAX
+    uid_max: int
+    storage: str  # PORTAL_STORAGE_FORMAT
+    dataset: str = ""  # PORTAL_STORAGE_DATASET: the parent of each owner's dataset; "": directories
+    quota: str = ""  # PORTAL_STORAGE_QUOTA: a new dataset's refquota; "": none
+    mode: int = 0o700  # of a new storage root and a new home
+    skel: str = SKEL
+    trusted: int = 0  # root creates only in directories that are this uid's alone to write in
+
+
+def rules() -> Rules:
+    """The portal's own settings (portal/config.py): one place says where a person's storage is."""
+    from .config import Settings
+
+    s = Settings()
+    return Rules(s.uid_min, s.uid_max, s.storage_format, s.storage_dataset, s.storage_quota, home_mode())
+
+
+@dataclass(frozen=True)
+class Person:
+    name: str
+    uid: int
+    gid: int
+    home: str
+
+
+def people(r: Rules, accounts: Callable[[], Iterable[pwd.struct_passwd]] = pwd.getpwall) -> list[Person]:
+    """The accounts NSS lists with a uid the portal gave."""
+    found: dict[str, Person] = {}
+    for pw in accounts():
+        if r.uid_min <= pw.pw_uid <= r.uid_max and NAME_RE.match(pw.pw_name):
+            found.setdefault(pw.pw_name, Person(pw.pw_name, pw.pw_uid, pw.pw_gid, pw.pw_dir))
+    return sorted(found.values(), key=lambda p: p.name)
+
+
+def storage_of(r: Rules, name: str) -> str:
+    try:
+        path = os.path.normpath(r.storage.format(uid=name, user=name))
+    except (KeyError, IndexError, ValueError) as e:
+        raise ProvisionError(f"PORTAL_STORAGE_FORMAT: bad template {r.storage!r}: {e}") from e
+    if not path.startswith("/") or path.count("/") < 2:
+        raise ProvisionError(f"PORTAL_STORAGE_FORMAT: {r.storage!r} must give a path below a directory, such as /data/{{uid}}")
+    return path
+
+
+def run(cmd: list[str]) -> tuple[int, str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:
+        return 127, str(e)
+    return r.returncode, (r.stdout if r.returncode == 0 else (r.stderr or r.stdout)).rstrip("\n")
+
+
+# ── ZFS ───────────────────────────────────────────────────────────────
+
+
+def datasets(parent: str, sh: Sh) -> dict[str, tuple[str, bool]] | None:
+    """The parent dataset and its children: name → (mount point, mounted). None: zfs cannot say."""
+    rc, out = sh(["zfs", "list", "-H", "-r", "-d", "1", "-o", "name,mountpoint,mounted", parent])
+    if rc != 0:
+        return None
+    found = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            found[parts[0]] = (parts[1], parts[2] == "yes")
+    return found
+
+
+def make_dataset(child: str, at: str, quota: str, sh: Sh) -> str | None:
+    """A new dataset mounted at `at`. None, or why it is not there."""
+    rc, out = sh(["zfs", "create", *(["-o", f"refquota={quota}"] if quota else []), child])
+    if rc != 0:
+        return f"zfs create {child}: {out or rc}"
+    rc, out = sh(["zfs", "get", "-H", "-o", "value", "mountpoint", child])
+    if rc == 0 and out.strip() != at:  # not where the parent's mount point puts it: said outright
+        rc, out = sh(["zfs", "set", f"mountpoint={at}", child])
+        if rc != 0:
+            return f"zfs set mountpoint={at} {child}: {out or rc}"
+    now = datasets(child.rpartition("/")[0], sh) or {}
+    if now.get(child) != (at, True):
+        return f"{child} was made but is not mounted at {at}"
+    return None
+
+
+def aside_of(parent: str, name: str) -> tuple[Path, Path]:
+    """Where an adopted directory is kept, and the mark that its copy was whole."""
+    d = Path(parent) / ASIDE
+    return d / name, d / f"{name}.done"
+
+
+# ── what should be, and making it so ───────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Step:
+    what: str  # "dataset" | "directory" | "mount" | "home" | "adopt"
+    person: Person
+    path: str
+    dataset: str = ""
+
+
+@dataclass
+class Plan:
+    steps: list[Step] = field(default_factory=list)
+    adopt: list[Step] = field(default_factory=list)  # directories where a dataset should be: left until --adopt
+    notes: list[str] = field(default_factory=list)  # what is not as it should be, and is left alone
+    kept: list[str] = field(default_factory=list)  # directories aside after an adoption, for root to remove
+
+
+def _lstat(path: str | Path) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
+def _once(notes: list[str], note: str) -> None:
+    if note not in notes:
+        notes.append(note)
+
+
+def plan(r: Rules, who: list[Person], sh: Sh = run) -> Plan:
+    """What is missing now: each person's storage root (a dataset, or a directory) and home."""
+    out = Plan()
+    known, parent = None, ""
+    if r.dataset:
+        known = datasets(r.dataset, sh)
+        if not known or r.dataset not in known:
+            out.notes.append(f"{r.dataset}: zfs does not list it — no storage root is made until it does")
+            known = None
+        elif not known[r.dataset][1]:
+            out.notes.append(f"{r.dataset} is not mounted — no storage root is made until it is")
+            known = None
+        else:
+            parent = known[r.dataset][0]
+    for p in who:
+        try:
+            root = storage_of(r, p.name)
+        except ProvisionError as e:
+            out.notes.append(str(e))
+            break
+        st = _lstat(root)
+        if st is None and not os.path.isdir(os.path.dirname(root)):
+            _once(out.notes, f"{os.path.dirname(root)} does not exist — no storage root is made in it")
+        elif known is not None:
+            child = f"{r.dataset}/{p.name}"
+            aside, done = aside_of(parent, p.name)
+            if aside.is_dir() and not done.exists():
+                out.notes.append(f"{p.name}: the move of {root} into {child} is not finished — run --adopt {p.name}")
+            elif child in known:
+                at, is_mounted = known[child]
+                if at != root:
+                    out.notes.append(f"{p.name}: {child} is mounted at {at}, not at {root}: left as it is")
+                elif not is_mounted:
+                    out.steps.append(Step("mount", p, root, child))
+                elif st is not None and st.st_uid != p.uid:
+                    out.notes.append(f"{p.name}: {root} belongs to uid {st.st_uid}: left as it is")
+                if aside.is_dir():
+                    out.kept.append(f"{p.name}: the directory from before {child} is kept at {aside} — remove it after a look")
+            elif st is None:
+                out.steps.append(Step("dataset", p, root, child))
+            elif stat.S_ISDIR(st.st_mode) and st.st_dev == os.stat(parent).st_dev:
+                out.adopt.append(Step("adopt", p, root, child))
+            else:
+                out.notes.append(f"{p.name}: {root} is not a directory of {r.dataset}: left as it is")
+        elif not r.dataset:
+            if st is None:
+                out.steps.append(Step("directory", p, root))
+            elif not stat.S_ISDIR(st.st_mode):
+                out.notes.append(f"{p.name}: {root} is not a directory: left as it is")
+            elif st.st_uid != p.uid:
+                out.notes.append(f"{p.name}: {root} belongs to uid {st.st_uid}: left as it is")
+        home = os.path.normpath(p.home) if p.home.startswith("/") else ""
+        if home.count("/") >= 2 and home != root and _lstat(home) is None:
+            if os.path.isdir(os.path.dirname(home)):
+                out.steps.append(Step("home", p, home))
+            else:
+                _once(out.notes, f"{os.path.dirname(home)} does not exist — no home is made in it")
+    return out
+
+
+def _may_create_in(path: str, trusted: int) -> str | None:
+    """Why root should not create `path`: None when the directory above is root's alone to write in
+    (anyone else who could write there could put something else in the path's place)."""
+    above = os.path.dirname(path)
+    try:
+        st = os.stat(above)
+    except OSError:
+        return f"{above} does not exist"
+    if not stat.S_ISDIR(st.st_mode):
+        return f"{above} is not a directory"
+    if st.st_uid != trusted or (st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX):
+        return f"{above} is not root's alone to create in (its owner, or its mode {stat.S_IMODE(st.st_mode):04o})"
+    return None
+
+
+def describe(s: Step) -> str:
+    return {"dataset": f"the dataset {s.dataset} at {s.path}", "directory": f"the storage root {s.path}",
+            "home": f"the home {s.path}", "mount": f"{s.dataset} mounted at {s.path}",
+            "adopt": f"{s.path}, a directory, into the dataset {s.dataset}"}[s.what]
+
+
+def apply(p: Plan, r: Rules, sh: Sh = run, chown: Chown = os.lchown) -> list[str]:
+    """Make what is missing. Returns what it did."""
+    done = []
+    for s in p.steps:
+        who = s.person
+        if s.what == "mount":
+            rc, out = sh(["zfs", "mount", s.dataset])
+            done.append(f"mounted {s.dataset} at {s.path}" if rc == 0 else f"{who.name}: could not mount {s.dataset}: {out or rc}")
+            continue
+        why = _may_create_in(s.path, r.trusted)
+        if why is None and s.what == "dataset":
+            why = make_dataset(s.dataset, s.path, r.quota, sh)
+        elif why is None:
+            try:
+                os.mkdir(s.path, 0o700)
+            except OSError as e:
+                why = e.strerror or str(e)
+        if why:
+            done.append(f"{who.name}: {describe(s)} was not made: {why}")
+            continue
+        lost: list[str] = []
+        if (s.what == "home" or os.path.normpath(who.home) == s.path) and os.path.isdir(r.skel):
+            lost = copy_tree(r.skel, s.path)  # a new home starts as the system's skeleton, the person's
+            for base, dirs, files in os.walk(s.path):
+                for n in dirs + files:
+                    chown(os.path.join(base, n), who.uid, who.gid)
+        chown(s.path, who.uid, who.gid)
+        os.chmod(s.path, r.mode)
+        done.append(f"made {describe(s)} for {who.name}" + (f" ({len(lost)} of {r.skel} not copied: {lost[0]})" if lost else ""))
+    return done
+
+
+# ── a tree as it is, into another ───────────────────────────────────────
+
+
+def _meta(a: str, b: str, st: os.stat_result, lost: list[str]) -> None:
+    """The owner, then the mode (a change of owner drops set-id bits), the extended attributes, the times."""
+    os.lchown(b, st.st_uid, st.st_gid)
+    if not stat.S_ISLNK(st.st_mode):
+        os.chmod(b, stat.S_IMODE(st.st_mode))
+    try:
+        names = os.listxattr(a, follow_symlinks=False)
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            os.setxattr(b, n, os.getxattr(a, n, follow_symlinks=False), follow_symlinks=False)
+        except OSError as e:
+            lost.append(f"{a}: the attribute {n}: {e.strerror or e}")
+    os.utime(b, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+
+
+def _contents(a: str, b: str) -> None:
+    src = os.open(a, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        dst = os.open(b, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            try:
+                while os.copy_file_range(src, dst, 1 << 30):  # in the kernel: cloned where the pool allows
+                    pass
+            except OSError:  # not between these two: read and write on from where it stopped
+                while chunk := os.read(src, 1 << 20):
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[os.write(dst, view):]
+        finally:
+            os.close(dst)
+    finally:
+        os.close(src)
+
+
+def copy_tree(src: str, dst: str) -> list[str]:
+    """Everything in `src` into `dst` (a directory that exists), as it is: kinds, owners, modes, times,
+    hard links, extended attributes. What `dst` already has is left (an earlier run's, or its owner's
+    since). Returns what could not be carried over."""
+    lost: list[str] = []
+    links: dict[tuple[int, int], str] = {}
+    later = [(src, dst, os.lstat(src))]  # directories take their times last, after what goes into them
+    for base, dirs, files in os.walk(src):
+        out = os.path.normpath(os.path.join(dst, os.path.relpath(base, src)))
+        for n in dirs + files:
+            a, b = os.path.join(base, n), os.path.join(out, n)
+            st = os.lstat(a)
+            there = _lstat(b)
+            if stat.S_ISDIR(st.st_mode):
+                if there is not None and not stat.S_ISDIR(there.st_mode):
+                    lost.append(f"{a}: {b} is in its place and is not a directory")
+                    dirs.remove(n)
+                    continue
+                try:
+                    if there is None:
+                        os.mkdir(b, 0o700)
+                    later.append((a, b, st))
+                except OSError as e:
+                    lost.append(f"{a}: {e.strerror or e}")
+                    dirs.remove(n)
+                continue
+            many = (st.st_dev, st.st_ino) if st.st_nlink > 1 else None
+            if there is not None:
+                if many:
+                    links.setdefault(many, b)
+                continue
+            try:
+                if many and many in links:
+                    os.link(links[many], b, follow_symlinks=False)
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    part = os.path.join(out, PART)
+                    if os.path.lexists(part):
+                        os.unlink(part)
+                    _contents(a, part)
+                    _meta(a, part, st, lost)
+                    os.rename(part, b)
+                elif stat.S_ISLNK(st.st_mode):
+                    os.symlink(os.readlink(a), b)
+                    _meta(a, b, st, lost)
+                else:  # a fifo, a socket, a device
+                    os.mknod(b, st.st_mode, st.st_rdev)
+                    _meta(a, b, st, lost)
+                if many:
+                    links[many] = b
+            except OSError as e:
+                lost.append(f"{a}: {e.strerror or e}")
+    for a, b, st in reversed(later):
+        try:
+            _meta(a, b, st, lost)
+        except OSError as e:
+            lost.append(f"{a}: {e.strerror or e}")
+    return lost
+
+
+def compare(old: str, new: str, limit: int = 20) -> list[str]:
+    """What of `old` the copy `new` lacks or holds otherwise: kinds, owners, modes, a file's size and
+    time, a link's target. What `new` has besides, and a file written there since, is its owner's and is
+    not counted."""
+    out: list[str] = []
+    for base, dirs, files in os.walk(old):
+        rel = os.path.relpath(base, old)
+        for n in dirs + files:
+            name = os.path.normpath(os.path.join(rel, n))
+            a, b = os.lstat(os.path.join(base, n)), _lstat(os.path.join(new, name))
+            if b is None:
+                out.append(f"{name} is not in the copy")
+            elif stat.S_ISREG(a.st_mode) and stat.S_ISREG(b.st_mode) and b.st_mtime_ns > a.st_mtime_ns:
+                pass  # written since
+            elif (stat.S_IFMT(a.st_mode) != stat.S_IFMT(b.st_mode) or (a.st_uid, a.st_gid) != (b.st_uid, b.st_gid)
+                  or (not stat.S_ISLNK(a.st_mode) and stat.S_IMODE(a.st_mode) != stat.S_IMODE(b.st_mode))
+                  or (stat.S_ISREG(a.st_mode) and (b.st_mtime_ns, b.st_size) != (a.st_mtime_ns, a.st_size))
+                  or (stat.S_ISLNK(a.st_mode) and os.readlink(os.path.join(base, n)) != os.readlink(os.path.join(new, name)))):
+                out.append(f"{name} differs in the copy")
+            if len(out) >= limit:
+                return out
+    return out
+
+
+# ── a directory from before, into its dataset ──────────────────────────────────
+
+
+def binds_into(dataset: str, inside: str, mountinfo: str = MOUNTINFO) -> list[str]:
+    """The mount points whose root is at or below `inside`, a path within `dataset`'s own file system:
+    binds into a person's directory, such as the ones staged for the sandbox and the vault. Deepest first."""
+    def plain(s: str) -> str:
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+
+    out = []
+    for line in Path(mountinfo).read_text().splitlines():
+        left, sep, right = line.partition(" - ")
+        a, b = left.split(), right.split()
+        if sep and len(a) > 4 and len(b) > 1 and b[1] == dataset:
+            root = plain(a[3])
+            if root == inside or root.startswith(inside.rstrip("/") + "/"):
+                out.append(plain(a[4]))
+    return sorted(out, key=len, reverse=True)
+
+
+def adopt(name: str, r: Rules, who: list[Person], sh: Sh = run, *, unstage: bool = False,
+          mountinfo: str = MOUNTINFO) -> list[str]:
+    """Turn a person's storage root from a directory of the parent dataset into a dataset of its own,
+    or go on with a move that stopped. Returns what it did; ProvisionError says why it did not."""
+    if not r.dataset:
+        raise ProvisionError("PORTAL_STORAGE_DATASET is not set: storage roots are directories here")
+    if not any(p.name == name for p in who):
+        raise ProvisionError("no such account in the portal's uid range")
+    known = datasets(r.dataset, sh)
+    if not known or not known.get(r.dataset, ("", False))[1]:
+        raise ProvisionError(f"{r.dataset} is not there, or not mounted")
+    parent = known[r.dataset][0]
+    root, child = storage_of(r, name), f"{r.dataset}/{name}"
+    aside, done = aside_of(parent, name)
+    said = []
+    if child not in known:
+        if _lstat(aside) is None:  # the directory is in its place: aside it goes
+            st = _lstat(root)
+            if st is None or not stat.S_ISDIR(st.st_mode) or st.st_dev != os.stat(parent).st_dev:
+                raise ProvisionError(f"{root} is not a directory of {r.dataset}")
+            why = _may_create_in(root, r.trusted)
+            if why:
+                raise ProvisionError(why)
+            held = binds_into(r.dataset, "/" + os.path.relpath(root, parent), mountinfo)
+            if held and not unstage:
+                raise ProvisionError(f"{root} is mounted at {', '.join(held)}: what is written there would stay in the old "
+                                     "directory — stop what uses it, or pass --unstage")
+            for m in held:
+                rc, out = sh(["umount", "--lazy", m])
+                if rc != 0:
+                    raise ProvisionError(f"could not unmount {m}: {out or rc}")
+                said.append(f"unmounted {m}")
+            aside.parent.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(aside.parent, 0o700)
+            os.rename(root, aside)
+        elif _lstat(root) is not None:
+            raise ProvisionError(f"both {root} and {aside} are there and {child} is not: look before going on")
+        why = make_dataset(child, root, r.quota, sh)
+        if why:
+            if _lstat(root) is None:
+                os.rename(aside, root)  # as it was
+            raise ProvisionError(why)
+    elif known[child] != (root, True) or not aside.is_dir() or done.exists():
+        raise ProvisionError(f"{child} is a dataset already" + (f" (the directory from before is kept at {aside})"
+                                                                if aside.is_dir() else ""))
+    lost = copy_tree(str(aside), root)  # the root itself takes the directory's owner, mode and times
+    lost += compare(str(aside), root)
+    if lost:
+        raise ProvisionError(f"{len(lost)} thing(s) did not come over, the first: {lost[0]} — {aside} still holds "
+                             f"everything; run --adopt {name} again")
+    done.write_text(time.strftime("%Y-%m-%dT%H:%M:%S%z\n"))
+    said.append(f"{name}: {root} is now the dataset {child}; the directory from before is kept at {aside} — remove it "
+                "after a look")
+    return said
+
+
+def unfinished(r: Rules, who: list[Person], sh: Sh = run) -> list[str]:
+    """The people whose move stopped half-way: a directory aside with no mark that its copy was whole."""
+    known = datasets(r.dataset, sh) if r.dataset else None
+    if not known or r.dataset not in known:
+        return []
+    parent = known[r.dataset][0]
+    return [p.name for p in who if aside_of(parent, p.name)[0].is_dir() and not aside_of(parent, p.name)[1].exists()]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m portal.provision", description=__doc__.split("\n")[0])
+    ap.add_argument("--check", action="store_true", help="print what would be made and what waits for --adopt; change nothing")
+    ap.add_argument("--adopt", nargs="+", metavar="NAME", default=[],
+                    help="turn these people's storage roots from directories into datasets")
+    ap.add_argument("--adopt-all", action="store_true", help="every directory that waits, and every move that stopped")
+    ap.add_argument("--unstage", action="store_true",
+                    help="with --adopt: first unmount what is staged from the directory (it is staged again from the dataset)")
+    a = ap.parse_args(argv)
+    try:
+        r = rules()
+    except Exception as e:  # noqa: BLE001 — whatever the settings refuse, said in one line
+        print(f"error: {e}")
+        return 2
+    who = people(r)
+    p = plan(r, who, run)
+    for line in p.notes:
+        print(line)
+    if a.check:
+        for s in p.steps:
+            print(f"{s.person.name}: would make {describe(s)}")
+        for s in p.adopt:
+            print(f"{s.person.name}: {s.path} is a directory; --adopt {s.person.name} makes it the dataset {s.dataset}")
+        for line in p.kept:
+            print(line)
+        return 0
+    if os.geteuid() != 0:
+        print("error: provisioning needs root (or run with --check)")
+        return 1
+    for line in apply(p, r, run):
+        print(line)
+    names = sorted({s.person.name for s in p.adopt} | set(unfinished(r, who, run))) if a.adopt_all else a.adopt
+    failed = 0
+    for name in names:
+        try:
+            for line in adopt(name, r, who, run, unstage=a.unstage):
+                print(line)
+        except (ProvisionError, OSError) as e:
+            print(f"{name}: not adopted: {e}")
+            failed = 1
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())
