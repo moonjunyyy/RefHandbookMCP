@@ -45,6 +45,14 @@ configuration.
    (card VF). Then record the result with
    `research_explore(action="verdict", claim, config, verdict, evidence)`.
    `false` needs `cex:` in the evidence; `undecided` needs `tried:`.
+
+   An `E` row that records a computation lists in `dep` every premise the
+   computation uses, as `A` rows: a user premise is an `on` `A` row of the
+   main line, a model premise an `A` row of origin `model` kept off the main
+   line. A result that rests on a model-premise `A` row is recorded only as a
+   verdict of a configuration containing that `A` row; it is never used as
+   `cex` or evidence for a `main` verdict. An `E` row that uses no premise
+   says so once in its evidence ("premises: none").
 5. **Read the boundary.** Call `research_explore(action="matrix")`. It returns
    the table and the boundary lines: which single change flips a verdict.
    When the boundary bears on a mandatory `C`, record it as a claim of its own,
