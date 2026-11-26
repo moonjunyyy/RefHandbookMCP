@@ -203,33 +203,43 @@ async function run() {
   await page.mouse.move(to.x + 30, to.y + 30, { steps: 4 });
   await page.mouse.up();
   await sleep(400);
-  const dragged = JSON.stringify(await cells(page)) === '["eq-sandbox/boards","eq-sandbox/launcher","agents/launcher","calendar/launcher"]';
-  step('머리를 끌어 순서를 바꾼다 (C29)', dragged, JSON.stringify(await cells(page)));
+  // by place (U36): the cell stands where it was dropped — the grid's first unit — and the launcher it covers went below it;
+  // the launcher beside it stays where it was, so the list reads boards, agents, then the row below
+  const placeOf = (app, widget) => { const p = mock.get('site', 'prefs').home.find((x) => x.app === app && x.widget === widget); return p && p.at && Object.values(p.at)[0]; };
+  const dragged = JSON.stringify(await cells(page)) === '["eq-sandbox/boards","agents/launcher","eq-sandbox/launcher","calendar/launcher"]'
+    && JSON.stringify(placeOf('eq-sandbox', 'boards')) === '[1,1]' && JSON.stringify(placeOf('eq-sandbox', 'launcher')) === '[1,3]' && JSON.stringify(placeOf('agents', 'launcher')) === '[3,1]';
+  step('머리를 끌어 자리를 옮긴다: 놓은 곳에 서고, 덮인 칸만 아래로 비킨다 (C29, U36)', dragged, JSON.stringify([await cells(page), mock.get('site', 'prefs').home]));
+  const eqL = '.widgets .widget[data-app=eq-sandbox][data-widget=launcher]';
+  const homeOf = (app, widget) => mock.get('site', 'prefs').home.find((x) => x.app === app && x.widget === widget);
   // the cell's menu (C23·C29): by keyboard (Shift+F10) and by its ⋯; the sizes as declared, then move and remove
-  await page.focus('.widgets .widget:nth-child(2)');
+  await page.focus(eqL);
   await page.keyboard.press('Shift+F10');
   await page.waitForSelector('.menu[role=menu]');
-  step('칸의 메뉴가 키보드로 열리고 설정·선언된 크기·앞으로·뒤로·빼기다', JSON.stringify(await menuItems(page)) === '["설정","아이콘","1×1","2×1","1×2","2×2","3×1","3×2","4×2","앞으로","뒤로","빼기"]' && (await page.evaluate(() => document.activeElement.classList.contains('menu-item'))), JSON.stringify(await menuItems(page)));
+  step('칸의 메뉴가 키보드로 열리고 설정·선언된 크기·네 방향·빼기다', JSON.stringify(await menuItems(page)) === '["설정","아이콘","1×1","2×1","1×2","2×2","3×1","3×2","4×2","왼쪽으로","오른쪽으로","위로","아래로","빼기"]' && (await page.evaluate(() => document.activeElement.classList.contains('menu-item'))), JSON.stringify(await menuItems(page)));
   await page.keyboard.press('Escape');
   await sleep(100);
   step('Esc 로 닫히고 초점이 칸으로 돌아온다', !(await page.$('.menu[role=menu]')) && (await page.evaluate(() => document.activeElement.classList.contains('widget'))));
-  await page.hover('.widgets .widget:nth-child(2)');
-  await page.click('.widgets .widget:nth-child(2) .widget-tools button.more');
+  await page.hover(eqL);
+  await page.click(`${eqL} .widget-tools button.more`);
   await page.waitForSelector('.menu[role=menu]');
   await pickItem(page, '1×2');
-  step('메뉴의 크기로 칸이 커지고 배치에 남는다', mock.get('site', 'prefs').home[1].size === '1x2' && (await page.$eval('.widgets .widget:nth-child(2)', (e) => e.style.gridRow)) === `span ${mock.sizes().find((s) => s.id === '1x2').rows}`, JSON.stringify(mock.get('site', 'prefs').home));
+  step('메뉴의 크기로 칸이 선 자리에서 커지고 배치에 남는다', homeOf('eq-sandbox', 'launcher').size === '1x2' && (await page.$eval(eqL, (e) => e.style.gridRow)) === `3 / span ${mock.sizes().find((s) => s.id === '1x2').rows}`
+    && JSON.stringify(placeOf('eq-sandbox', 'launcher')) === '[1,3]', JSON.stringify(mock.get('site', 'prefs').home));
   // the grip: dragged one column to the right, the cell snaps to 2×2 (the nearest declared size with its 2 rows)
-  await page.hover('.widgets .widget:nth-child(2)');
-  const g = await (await page.$('.widgets .widget:nth-child(2) .widget-grip')).boundingBox();
-  const c2 = await (await page.$('.widgets .widget:nth-child(2)')).boundingBox();
+  await page.hover(eqL);
+  const g = await (await page.$(`${eqL} .widget-grip`)).boundingBox();
+  const c2 = await (await page.$(eqL)).boundingBox();
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
   await page.mouse.move(g.x + c2.width + 20, g.y, { steps: 6 });
   await page.mouse.up();
   await sleep(400);
-  step('모서리를 끌면 가장 가까운 선언 크기로 스냅되어 저장된다 (C29)', mock.get('site', 'prefs').home[1].size === '2x2' && (await page.$eval('.widgets .widget:nth-child(2)', (e) => e.style.gridColumn)) === `span ${mock.sizes().find((s) => s.id === '2x2').cols}`, JSON.stringify(mock.get('site', 'prefs').home[1]));
-  await page.hover('.widgets .widget:nth-child(3)');
-  await page.click('.widgets .widget:nth-child(3) .widget-tools button.more');
+  // grown over the launcher that stood beside it in that row, which gives way to just below it (two rows of two units)
+  step('모서리를 끌면 가장 가까운 선언 크기로 스냅되어 저장되고, 덮인 칸은 그 아래로 간다 (C29, U36)', homeOf('eq-sandbox', 'launcher').size === '2x2' && (await page.$eval(eqL, (e) => e.style.gridColumn)) === `1 / span ${mock.sizes().find((s) => s.id === '2x2').cols}`
+    && JSON.stringify(placeOf('calendar', 'launcher')) === '[4,7]', JSON.stringify(mock.get('site', 'prefs').home));
+  const agL = '.widgets .widget[data-app=agents][data-widget=launcher]';
+  await page.hover(agL);
+  await page.click(`${agL} .widget-tools button.more`);
   await page.waitForSelector('.menu[role=menu]');
   await pickItem(page, '빼기');
   step('⋯ 메뉴의 빼기로 칸이 빠진다', JSON.stringify(await cells(page)) === '["eq-sandbox/boards","eq-sandbox/launcher","calendar/launcher"]', JSON.stringify(await cells(page)));
@@ -945,8 +955,8 @@ async function run() {
   await page.setViewportSize(w10view);
   await sleep(400);
   const w10back = await w10span();
-  step('큰 크기: 칸은 격자의 열 수를 넘지 않는다 — 좁아지면 있는 열을 다 쓰고 옆으로 넘치지 않으며, 넓어지면 제 크기다 (C64)', w10.sizes === 8 && w10wide[0] === `span ${Math.min(8, w10wide[1])}` && w10wide[2]
-    && w10narrow[1] < 8 && w10narrow[0] === `span ${w10narrow[1]}` && w10narrow[2] && w10back[0] === w10wide[0], JSON.stringify([w10wide, w10narrow, w10back]));
+  step('큰 크기: 칸은 격자의 열 수를 넘지 않는다 — 좁아지면 있는 열을 다 쓰고 옆으로 넘치지 않으며, 넓어지면 제 크기다 (C64)', w10.sizes === 8 && w10wide[0] === `1 / span ${Math.min(8, w10wide[1])}` && w10wide[2]
+    && w10narrow[1] < 8 && w10narrow[0] === `1 / span ${w10narrow[1]}` && w10narrow[2] && w10back[0] === w10wide[0], JSON.stringify([w10wide, w10narrow, w10back]));
   await w9menu(0, '설정');
   await page.waitForSelector('dialog[open] select[name=form]');
   const w10forms = await page.$$eval('dialog[open] select[name=form] option', (os) => os.map((o) => o.textContent));
@@ -992,8 +1002,35 @@ async function run() {
   const w11row = await page.$eval('.widgets', (g) => [g.clientWidth, getComputedStyle(g).gridTemplateColumns.split(' ').length, document.documentElement.scrollWidth <= document.documentElement.clientWidth]);
   await page.setViewportSize(w10view);
   await sleep(400);
-  step('좁은 창에서는 단위 둘이 한 줄이다 — 아이콘은 반 줄, 칸은 한 줄 전체, 옆으로 넘치지 않는다', w11row[1] === 2 && w11phone[0][0] === 'span 1' && w11phone[1][0] === 'span 2' && w11phone[2][0] === 'span 2'
+  step('좁은 창에서는 단위 둘이 한 줄이다 — 아이콘은 반 줄, 칸은 한 줄 전체, 옆으로 넘치지 않는다', w11row[1] === 2 && w11phone[0][0] === '1 / span 1' && w11phone[1][0] === '1 / span 2' && w11phone[2][0] === '1 / span 2'
     && Math.abs(w11phone[2][1] - w11row[0]) <= 1 && w11phone[0][1] < w11row[0] / 2 && w11row[2], JSON.stringify([w11phone, w11row]));
+  // (w12) U36: a 4×2, a 1×1 and icons. Flowed, the icons stand in the first row beside the 1×1; an icon put a unit down
+  // stands in the second row, is there after a reload, and nothing is packed back up; a narrower window has places of its own
+  const w12icon = '.widgets .widget[data-app=vault][data-widget=recent]';
+  mock.put('site', 'prefs', { ...w9Prefs, apps: ['calendar', 'vault'], homeCustomized: true,
+                              home: [{ app: 'calendar', widget: 'today', size: '1x1' }, { app: 'calendar', widget: 'launcher' }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id },
+                                     { app: 'calendar', widget: 'upcoming', size: '4x2' }] });
+  await open(page, `${BASE}/`, w12icon);
+  const w12at = () => page.$$eval('.widgets > .widget', (cs) => Object.fromEntries(cs.map((c) => [c.dataset.widget, [c.style.gridColumn, c.style.gridRow].join(' | ')])));
+  const w12flow = await w12at();
+  await page.focus(w12icon);
+  await page.keyboard.press('Alt+ArrowDown');
+  await sleep(300);
+  const w12put = await w12at();
+  await open(page, `${BASE}/`, w12icon);
+  const w12kept = await w12at();
+  step('1×1 옆 두 줄을 쓴다: 아이콘을 둘째 줄에 두면 거기 서고, 다시 열어도 그대로다 — 첫 줄로 눌리지 않는다 (U36)',
+    w12flow.today === '1 / span 2 | 1 / span 2' && w12flow.launcher === '3 / span 1 | 1 / span 1' && w12flow.recent === '4 / span 1 | 1 / span 1' && w12flow.upcoming === '1 / span 8 | 3 / span 4'
+    && w12put.recent === '4 / span 1 | 2 / span 1' && w12put.launcher === w12flow.launcher && w12put.today === w12flow.today && w12put.upcoming === w12flow.upcoming
+    && JSON.stringify(w12kept) === JSON.stringify(w12put) && JSON.stringify(mock.get('site', 'prefs').home.map((p) => p.at)) === '[{"8":[1,1]},{"8":[3,1]},{"8":[4,2]},{"8":[1,3]}]',
+    JSON.stringify([w12flow, w12put, w12kept, mock.get('site', 'prefs').home]));
+  await page.setViewportSize({ width: 390, height: w10view.height });
+  await sleep(400);
+  const w12phone = await w12at();
+  await page.setViewportSize(w10view);
+  await sleep(400);
+  step('다른 폭의 창은 제 자리를 따로 가진다: 좁은 창에서는 순서대로 흐르고, 넓은 창으로 돌아오면 둔 자리 그대로다 (U36)',
+    w12phone.recent === '2 / span 1 | 3 / span 1' && w12phone.upcoming === '1 / span 2 | 4 / span 4' && JSON.stringify(await w12at()) === JSON.stringify(w12put), JSON.stringify([w12phone, await w12at()]));
   mock.put('site', 'prefs', w9Prefs);
 
   // (h) the theme: chosen in the settings, applied at once, kept as the cookie and in the account, survives a reload

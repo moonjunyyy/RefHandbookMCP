@@ -46,13 +46,16 @@ export type Theme = (typeof THEMES)[number];
 
 /** A place a person gave a widget: its size and title (their own, else the widget's) and its settings (the
  * widget's declared parameters, as they set them here). The same widget may have several places. */
-export interface Placement { app: string; widget: string; size?: string; title?: string; params?: Record<string, string> }
+/** A cell of the main page. `at`: where the person put it — by the count of the grid's unit columns, the column and
+ * the row of its first unit (from 1). A window of another width has places of its own; with none, the cells flow. */
+export interface Placement { app: string; widget: string; size?: string; title?: string; params?: Record<string, string>;
+                             at?: Record<string, [number, number]> }
 export interface Prefs {
   lang: string;        // 'auto' (the browser's), or a language the site has
   theme: Theme;        // 'auto' (the OS's), 'light' or 'dark'
   start: string;       // '/' (the main page) or an address of the site to open after signing in
   apps: string[];      // the apps the person turned on, in their order; a new account starts with the apps the site file marks default
-  home: Placement[];   // the main page's widgets, in their order; [] = each app's first widget, as turned on
+  home: Placement[];   // the main page's widgets, in the reading order of their places; [] = each app's first widget, as turned on
   seen: string[];      // app ids the person has been shown: any other is new to them
   guides?: string[]; // completed/skipped guide versions, separate from catalog discovery
   homeCustomized?: boolean;  // an explicitly empty home is different from the initial launchers

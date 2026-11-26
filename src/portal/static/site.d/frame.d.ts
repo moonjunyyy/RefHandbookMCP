@@ -120,12 +120,15 @@ export declare const THEMES: readonly ["auto", "light", "dark"];
 export type Theme = (typeof THEMES)[number];
 /** A place a person gave a widget: its size and title (their own, else the widget's) and its settings (the
  * widget's declared parameters, as they set them here). The same widget may have several places. */
+/** A cell of the main page. `at`: where the person put it — by the count of the grid's unit columns, the column and
+ * the row of its first unit (from 1). A window of another width has places of its own; with none, the cells flow. */
 export interface Placement {
     app: string;
     widget: string;
     size?: string;
     title?: string;
     params?: Record<string, string>;
+    at?: Record<string, [number, number]>;
 }
 export interface Prefs {
     lang: string;

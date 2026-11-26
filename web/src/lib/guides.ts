@@ -8,7 +8,7 @@ export function pageGuide(path: string): void {
   const pages: [RegExp, string, string, GuideStep[]][] = [
     [/^\/$/, 'home', t('홈'), [
       { title: t('내 작업 공간'), text: t('앱을 추가하면 홈에 실행기가 생깁니다. 위젯 고르기에서 일정·노트 같은 내용을 바로 올릴 수 있습니다.'), target: '.widgets, .empty-home' },
-      { title: t('배치와 크기'), text: t('위젯 제목을 끌어 순서를 바꾸고, 오른쪽 아래 모서리나 ⋯ 메뉴로 크기를 바꿉니다. 키보드에서는 위젯에 초점을 두고 Alt+방향키로 옮깁니다.'), target: '.widget' }]],
+      { title: t('배치와 크기'), text: t('위젯 제목을 끌어 원하는 자리에 놓습니다 — 놓은 곳에 그대로 서고, 빈 줄도 그대로 남습니다. 크기는 오른쪽 아래 모서리나 ⋯ 메뉴로 바꿉니다. 키보드에서는 위젯에 초점을 두고 Alt+방향키로 한 칸씩 옮깁니다.'), target: '.widget' }]],
     [/^\/apps\/?$/, 'apps', t('앱'), [
       { title: t('앱 찾기'), text: t('검색과 갈래로 앱을 찾고 이름을 눌러 기능과 연결 주소를 확인합니다.'), target: '.catalog' },
       { title: t('내 앱에 추가'), text: t('추가한 앱은 상단 메뉴와 홈에 나타납니다. 앱의 ⋯ 메뉴에서 정보를 열거나 뺄 수 있습니다.'), target: '.my-apps, .store' }]],

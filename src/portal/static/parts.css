@@ -376,10 +376,11 @@ ul.keys kbd { min-width: 3.2em; text-align: center; font: .78em var(--mono); pad
 a.primary { display: inline-block; font: 600 .9rem/1.2 var(--sans); padding: var(--s2) var(--s4); border-radius: var(--control-radius);
             background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); text-decoration: none; }
 a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); color: var(--accent-fill-text, var(--accent-text)); }
-/* the main page: a grid of widgets, each an app's piece, handled in place (§8.1): a cell's spans are inline
-   (from the sizes the site declares), its head is the drag handle, its corner grip resizes it, its ⋯ shows on hover */
+/* the main page: a grid of widgets, each an app's piece, handled in place (§8.1): a cell's place and spans are inline
+   (pages/home.ts: where the person put it, in the sizes the site declares — nothing is auto-placed, so nothing is
+   packed), its head is the drag handle, its corner grip resizes it, its ⋯ shows on hover */
 .widgets { display: grid; gap: var(--gap); grid-template-columns: var(--home-grid); grid-auto-rows: minmax(calc((var(--cell) - (var(--units, 1) - 1) * var(--gap)) / var(--units, 1)), auto);
-           grid-auto-flow: dense; margin-top: var(--s2); }
+           margin-top: var(--s2); }
 /* the grid's columns with nothing in them: the main page asks it how many columns the window gives and gives the grid
    that many times --units (pages/home.ts fitColumns): a unit is a part of a cell's side, the room of an icon tile */
 .widgets-ruler { display: grid; gap: var(--gap); grid-template-columns: var(--home-grid); height: 0; visibility: hidden; }
@@ -393,7 +394,8 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 .widget .widget-tools { position: absolute; top: var(--s1); right: var(--s1); display: flex; gap: var(--s1); opacity: 0; transition: opacity .12s; }
 .widget:hover .widget-tools, .widget:focus .widget-tools, .widget:focus-within .widget-tools { opacity: 1; }
 .widget.dragging { opacity: .4; }
-.widget.over { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* where a dragged cell would stand */
+.widget-drop { border: 2px dashed var(--accent); border-radius: var(--panel-radius); background: var(--accent-soft); pointer-events: none; }
 .widget.resizing { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .widget-grip { position: absolute; right: 3px; bottom: 3px; width: 12px; height: 12px; cursor: nwse-resize; opacity: 0; transition: opacity .12s;
                border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-radius: 0 0 var(--control-radius) 0; }
