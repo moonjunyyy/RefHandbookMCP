@@ -260,6 +260,7 @@ export const SITE: Record<string, string> = {
   '폴더의 경로를 적으세요.': 'Write the folder’s path.',
   '볼트 이름': 'Vault name',
   '볼트 빼기': 'Take the vault off',
+  '프로젝트 {group} 의 볼트라, 구성원 모두의 목록에서 빠집니다.': 'It is the project {group}\'s vault: it goes off every member\'s list.',
   '{name} 을(를) 목록에서 뺍니다. 파일은 그대로 남습니다.': 'Takes {name} off the list. The files stay as they are.',
   '준비 중': 'Preparing',
   '오류': 'Error',

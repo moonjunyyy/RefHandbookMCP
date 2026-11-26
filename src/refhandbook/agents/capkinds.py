@@ -68,7 +68,10 @@ def mount_roots(ws: Any) -> list[MountRoot]:
     """Where this user may pick directories to mount from."""
     from . import mounts
 
-    return [MountRoot(mounts.expand(o.template, ws.owner, ws.owner_uid), o.name, o.ro) for o in _offers()]
+    offered = _offers()
+    groups = mounts.group_names(ws.owner, offered)
+    return [MountRoot(root, o.name, o.ro) for o in offered
+            for root in mounts.roots_of(o, ws.owner, ws.owner_uid, groups, existing=True)]
 
 
 def mount_check(ws: Any, source: str, rw: bool = False) -> str:
@@ -77,14 +80,17 @@ def mount_check(ws: Any, source: str, rw: bool = False) -> str:
     staging (a local server) it must exist here."""
     from . import mounts
 
+    offered = _offers()
+    groups = mounts.group_names(ws.owner, offered)
     try:
-        host, offer = mounts.source_path(source, _offers(), ws.owner, ws.owner_uid)
+        host, offer = mounts.source_path(source, offered, ws.owner, ws.owner_uid, groups)
+        shown, _ = mounts.root_under(host, offer, ws.owner, ws.owner_uid, groups)
     except mounts.MountError as e:
         raise CapError(f"mount source: {e}") from e
     if rw and offer.ro:
         raise CapError(f"mount source {source!r}: {host} may only be mounted read-only")
     if mounts.stage_root() is None:
-        root = os.path.realpath(mounts.expand(offer.template, ws.owner, ws.owner_uid))
+        root = os.path.realpath(shown)
         real = os.path.realpath(host)
         if not (real == root or real.startswith(root.rstrip("/") + "/")):
             raise CapError(f"mount source {source!r} leads outside {root}")
@@ -99,7 +105,10 @@ def mount_resolve(ws: Any, source: str) -> tuple[str, bool]:
     from . import mounts
 
     host = mount_check(ws, source)
-    ro = next((o.ro for o in _offers() if mounts._under(host, mounts.expand(o.template, ws.owner, ws.owner_uid))), False)
+    offered = _offers()
+    groups = mounts.group_names(ws.owner, offered)
+    ro = next((o.ro for o in offered
+               if any(mounts._under(host, r) for r in mounts.roots_of(o, ws.owner, ws.owner_uid, groups))), False)
     stage = mounts.stage_root()
     if stage is None:
         return os.path.realpath(host), ro

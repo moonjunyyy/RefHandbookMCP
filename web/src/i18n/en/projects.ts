@@ -87,4 +87,7 @@ export const PROJECTS: Record<string, string> = {
   '{title}에 들어왔습니다.': 'You joined {title}.',
   '이 프로젝트에 들어가기': 'Join this project',
   '프로젝트 목록': 'Project list',
+  '저장소': 'Storage',
+  '노트 열기': 'Open its notes',
+  '준비 중': 'Preparing',
 };

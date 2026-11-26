@@ -42,6 +42,7 @@ def view_json(v: View) -> dict[str, Any]:
     return {"cn": v.cn, "gid": v.gid, "title": v.title, "description": v.description, "join_policy": v.join_policy,
             "listed": v.listed, "created": v.created, "created_by": v.created_by, "archived": v.archived or None,
             "members": v.members, "owners": v.owners, "role": v.role, "member": v.member, "requested": v.requested,
+            "storage": v.storage or None, "storage_ready": v.storage_ready,
             "may": {"manage": manages, "leave": v.member and not (v.role == "owner" and len(v.owners) == 1),
                     "join": not v.member and not v.archived and v.join_policy in ("open", "request") and not v.requested,
                     "archive": manages and not v.archived, "restore": manages and bool(v.archived),

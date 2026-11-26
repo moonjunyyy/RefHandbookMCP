@@ -43,6 +43,9 @@ async function addVault(roots: string[]): Promise<boolean> {
   return true;
 }
 
+/** A vault's name as the lists show it: a group's vault (a project's) with the group. */
+const nameOf = (v: Json): string => v.group ? `${v.name} · ${v.group}` : v.name;
+
 /** Call a vault something else. True when renamed. */
 async function renameVault(v: Json): Promise<boolean> {
   const name = h('input', { type: 'text', name: 'name', required: true, maxlength: 60, value: v.name, autofocus: true });
@@ -54,7 +57,8 @@ async function renameVault(v: Json): Promise<boolean> {
 
 /** Take a vault off the list (the files stay where they are). True when taken off. */
 async function removeVault(v: Json): Promise<boolean> {
-  if (!await dialog(t('볼트 빼기'), h('p', null, t('{name} 을(를) 목록에서 뺍니다. 파일은 그대로 남습니다.', { name: v.name }), ' ', h('code', null, v.path)),
+  if (!await dialog(t('볼트 빼기'), h('p', null, t('{name} 을(를) 목록에서 뺍니다. 파일은 그대로 남습니다.', { name: v.name }), ' ', h('code', null, v.path),
+                                      v.group && [' ', t('프로젝트 {group} 의 볼트라, 구성원 모두의 목록에서 빠집니다.', { group: v.group })]),
                     { ok: t('빼기'), danger: true })) return false;
   await vaults.del(`/vaults/${v.id}`);
   return true;
@@ -98,7 +102,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
 
   /** The vault's own actions (R10): its name, its path, a retry, taking it off; and another one. */
   const vaultMenu = (): MenuSection[] => [
-    { title: current.name, items: [
+    { title: nameOf(current), items: [
       { label: t('이름 바꾸기…'), run: async () => { if (await renameVault(current)) await vault(current.id, opened?.path ?? ''); } },
       { label: t('경로'), detail: current.path, run: () => copyText(current.path) },
       { label: t('다시 시도'), detail: t('폴더를 고친 뒤'), disabled: current.status === 'ok', run: async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(current.id); } },
@@ -107,8 +111,8 @@ export async function vault(vid = '', path = ''): Promise<void> {
 
   function vaultHead(): HTMLElement {
     return h('div', { class: 'vault-head' },
-      have.length > 1 ? choice(have.map(x => [x.id, x.name] as [string, string]), current.id, id => go(`/vault/${id}`), { 'aria-label': t('볼트') })
-        : h('span', { class: 'vault-name' }, current.name),
+      have.length > 1 ? choice(have.map(x => [x.id, nameOf(x)] as [string, string]), current.id, id => go(`/vault/${id}`), { 'aria-label': t('볼트') })
+        : h('span', { class: 'vault-name' }, nameOf(current)),
       menuButton(vaultMenu, t('볼트 설정')));
   }
 
