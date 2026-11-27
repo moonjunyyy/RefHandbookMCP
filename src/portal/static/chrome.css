@@ -7,6 +7,26 @@ body > header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap:
          background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
          border-bottom: 1px solid var(--line); }
 @media (max-width: 560px) { body > header { position: relative; } }
+/* the apps' bar: one line that never wraps — what does not fit is under its '⋯' (parts.ts appBar); on a narrow
+   screen the header is two rows: the site's name and the person's menu, then the bar across the width */
+body > header { flex-wrap: nowrap; }
+body > header nav { flex: 1 1 auto; min-width: 0; justify-content: flex-end; flex-wrap: nowrap; }
+body > header nav .app-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s1) var(--s3); min-width: 0; flex: 0 1 auto; }
+body > header nav .app-bar > * { flex: none; white-space: nowrap; }
+body > header nav [hidden] { display: none !important; }
+body > header nav details.nav-more > summary::after { content: none; }
+body > header nav details.nav-more > summary { font-weight: 700; padding-inline: var(--s2); }
+body > header nav details.me { flex: none; }
+@media (max-width: 560px) {
+  body > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--s1); }
+  body > header nav { display: contents; }
+  body > header nav details.me { grid-row: 1; grid-column: 2; }
+  body > header nav .app-bar { grid-row: 2; grid-column: 1 / -1; justify-content: flex-start; }
+  body > header nav details.nav-more > div { right: 0; left: auto; }
+}
+.bar-edit { display: grid; gap: var(--s1); margin: 0; padding: 0; min-width: min(320px, 80vw); }
+.bar-edit li { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.bar-edit-move { display: inline-flex; gap: var(--s1); }
 body > header .brand { font: 700 1.2rem/1.2 var(--serif); color: var(--text); text-decoration: none; letter-spacing: -.01em; }
 body > header .brand:hover { color: var(--accent); }
 body > header .brand span { font: 400 .7rem var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted);

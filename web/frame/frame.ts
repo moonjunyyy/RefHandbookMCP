@@ -55,6 +55,7 @@ export interface Prefs {
   theme: Theme;        // 'auto' (the OS's), 'light' or 'dark'
   start: string;       // '/' (the main page) or an address of the site to open after signing in
   apps: string[];      // the apps the person turned on, in their order; a new account starts with the apps the site file marks default
+  bar?: string[];      // of those, the ones on the header's bar (the rest are under its '⋯'); absent: all of them
   home: Placement[];   // the main page's widgets, in the reading order of their places; [] = each app's first widget, as turned on
   seen: string[];      // app ids the person has been shown: any other is new to them
   guides?: string[]; // completed/skipped guide versions, separate from catalog discovery
@@ -203,6 +204,7 @@ function fromStored(raw: Record<string, unknown>, cards: Card[]): Prefs {
   const p: Prefs = { ...DEFAULTS, ...raw, apps: [...DEFAULTS.apps] } as Prefs;
   if ('apps' in raw) p.apps = Array.isArray(raw.apps) ? (raw.apps as string[]) : [];
   if (!Array.isArray(p.home)) p.home = [];
+  if (p.bar !== undefined) p.bar = Array.isArray(p.bar) ? p.bar.filter((x): x is string => typeof x === 'string') : undefined;
   p.guides = Array.isArray(p.guides) ? p.guides.filter((x): x is string => typeof x === 'string') : [];
   if (!('apps' in raw) && (Array.isArray(raw.order) || Array.isArray(raw.hidden))) {
     const hidden = new Set((raw.hidden as string[]) ?? []);

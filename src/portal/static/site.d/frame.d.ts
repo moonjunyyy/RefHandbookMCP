@@ -135,6 +135,7 @@ export interface Prefs {
     theme: Theme;
     start: string;
     apps: string[];
+    bar?: string[];
     home: Placement[];
     seen: string[];
     guides?: string[];

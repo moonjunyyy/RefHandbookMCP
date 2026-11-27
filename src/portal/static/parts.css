@@ -585,7 +585,15 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 
 /* ── the notes (§4.3): the tree beside the note; the note's head, its body as rendered, its editor */
 .vault { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: var(--s5); align-items: start; }
-@media (max-width: 760px) { .vault { grid-template-columns: minmax(0, 1fr); } .vault-side { order: 2; } }
+/* on a narrow screen the note comes first; the side (the vault, its search, its tree) opens above it from '목록' */
+.vault-side-toggle { display: none; }
+@media (max-width: 760px) {
+  .vault { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .vault-side-toggle { display: inline-flex; justify-self: start; align-items: center; gap: var(--s1); max-width: 100%; }
+  .vault-side { display: none; }
+  .vault.side-open .vault-side { display: block; max-height: 65vh; overflow-y: auto; padding: var(--s2) var(--s3);
+                                 border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
+}
 .vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
 .vault-side .chips { margin: 0 0 var(--s1); }
 .vault-side ul.tree { margin: 0; padding: 0; font-size: .92rem; }

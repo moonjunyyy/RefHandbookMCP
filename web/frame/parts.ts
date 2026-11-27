@@ -5,7 +5,8 @@
 // and a move is a link.
 
 import { Child, h, replace } from './dom';
-import { frame, onApps, prefs } from './frame';
+import { frame, onApps, prefs, savePrefs } from './frame';
+import type { Card } from './frame';
 import { lang, locale, t } from './i18n';
 
 export const main = () => document.getElementById('main') as HTMLElement;
@@ -77,9 +78,10 @@ function hoverMenu(d: HTMLDetailsElement): HTMLDetailsElement {
   let timer = 0;
   const close = () => { window.clearTimeout(timer); timer = window.setTimeout(() => { d.open = false; }, 120); };
   const open = () => { window.clearTimeout(timer); for (const o of document.querySelectorAll<HTMLDetailsElement>('header nav details[open]')) if (o !== d) o.open = false; d.open = true; };
-  d.addEventListener('mouseenter', open);
-  d.addEventListener('mouseleave', close);
-  d.addEventListener('focusin', open);
+  // a mouse's coming and going (a finger's tap fires them too, then the summary's click would shut what it opened)
+  d.addEventListener('pointerenter', ev => { if (ev.pointerType === 'mouse') open(); });
+  d.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse') close(); });
+  d.addEventListener('focusin', ev => { if ((ev.target as Element).matches(':focus-visible')) open(); });  // the keyboard's focus; a tap focuses too
   d.addEventListener('focusout', ev => { if (!d.contains(ev.relatedTarget as Node | null)) close(); });
   d.addEventListener('keydown', ev => { if (ev.key === 'Escape' && d.open) { d.open = false; (d.querySelector('summary a, summary') as HTMLElement | null)?.focus(); } });
   return d;
@@ -105,26 +107,86 @@ export function chrome(): HTMLElement {
   return top;
 }
 
-/** The header: the site's name (home), the apps the person has on — an app with one page is a link, an app with
- * more opens their list under it — and their name: a menu with what is theirs (the account and its pages, the apps
- * catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
+/** The apps' bar: the ones the person put on it (prefs.bar; absent: all they have on), in their order, on one
+ * line — what does not fit, and what they left off, is under '⋯' with the bar's editor. `refit` lays it out
+ * again when the header's width changes. */
+let refit: () => void = () => undefined;
+let barWidth = -1;
+let barWatch: ResizeObserver | null = null;
+
+function appLink(c: Card): HTMLElement {
+  return h('a', { href: c.href, 'aria-current': current(c.href) ? 'page' : null },
+    c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title);
+}
+
+function appBar(): HTMLElement {
+  const apps = onApps();
+  const pinned = prefs.bar ? apps.filter(c => prefs.bar!.includes(c.id)) : apps;
+  const items = pinned.map(c => {
+    const top = appLink(c);
+    const pages = c.links.filter((l, i, all) => l.href && all.findIndex(x => x.href === l.href) === i);
+    const el = pages.length > 1 && pages.some(l => l.href !== c.href)
+      ? hoverMenu(h('details', { class: 'nav-menu' }, h('summary', null, top),
+          h('div', null, pages.map(l => h('a', { href: l.href, 'aria-current': current(l.href) && location.pathname.replace(/\/$/, '') === l.href.replace(/\/$/, '') ? 'page' : null }, l.label)))))
+      : top;
+    return { card: c, el };
+  });
+  const rest = h('div', null);
+  const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더보기'), 'aria-label': t('더보기') }, '⋯'), rest));
+  const bar = h('div', { class: 'app-bar' }, items.map(x => x.el), more);
+  const fill = () => {
+    const shown = new Set(items.filter(x => !x.el.hidden).map(x => x.card.id));
+    const off = apps.filter(c => !shown.has(c.id));
+    replace(rest, off.map(appLink), off.length > 0 && h('hr'),
+      h('button', { type: 'button', onclick: () => void editBar() }, t('앱 바 편집…')),
+      h('a', { href: '/apps' }, t('앱 가게')));
+  };
+  refit = () => {  // from the end: the first apps of the person's order stay on the bar
+    for (const x of items) x.el.hidden = false;
+    for (let i = items.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) items[i].el.hidden = true;
+    fill();
+  };
+  fill();
+  return bar;
+}
+
+/** Which apps stand on the bar, and in what order: the person's own display (kept in their settings). */
+async function editBar(): Promise<void> {
+  const apps = onApps();
+  const order = apps.map(c => c.id);
+  const on = new Set(prefs.bar ?? order);
+  const list = h('ul', { class: 'plain bar-edit' });
+  const move = (i: number, by: number) => { const j = i + by; if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]]; draw(); };
+  const draw = () => replace(list, order.map((id, i) => {
+    const c = apps.find(x => x.id === id)!;
+    const box = h('input', { type: 'checkbox', name: id, checked: on.has(id) }) as HTMLInputElement;
+    box.addEventListener('change', () => { if (box.checked) on.add(id); else on.delete(id); });
+    return h('li', { 'data-app': id },
+      h('label', { class: 'check' }, box, ' ', c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title),
+      h('span', { class: 'bar-edit-move' },
+        h('button', { type: 'button', class: 'link', disabled: i === 0, 'aria-label': t('{app} 앞으로', { app: c.title }), onclick: () => move(i, -1) }, '↑'),
+        h('button', { type: 'button', class: 'link', disabled: i === order.length - 1, 'aria-label': t('{app} 뒤로', { app: c.title }), onclick: () => move(i, 1) }, '↓')));
+  }));
+  draw();
+  if (!await dialog(t('앱 바 편집'), list, { ok: t('저장') })) return;
+  const others = prefs.apps.filter(id => !order.includes(id));  // ids that are not apps to show (kept as they were)
+  await savePrefs({ apps: [...order, ...others], bar: order.filter(id => on.has(id)) });
+  header();
+}
+
+/** The header: the site's name (home), the apps' bar — an app with one page is a link, an app with more opens
+ * their list under it, the rest under '⋯' — and their name: a menu with what is theirs (the account and its
+ * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
 export function header(): void {
   const brand = document.getElementById('brand');
   if (brand) brand.textContent = frame.title;
   const nav = document.getElementById('nav') as HTMLElement | null;
   if (!nav) return;
   const own = frame.cards.filter(c => !c.optional);  // the account: not an app to turn on
+  refit = () => undefined;
   replace(nav,
     frame.uid && [
-      onApps().map(c => {
-        const top = h('a', { href: c.href, 'aria-current': current(c.href) ? 'page' : null },
-          c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title);
-        const pages = c.links.filter((l, i, all) => l.href && all.findIndex(x => x.href === l.href) === i);
-        return pages.length > 1 && pages.some(l => l.href !== c.href)
-          ? hoverMenu(h('details', { class: 'nav-menu' }, h('summary', null, top),
-              h('div', null, pages.map(l => h('a', { href: l.href, 'aria-current': current(l.href) && location.pathname.replace(/\/$/, '') === l.href.replace(/\/$/, '') ? 'page' : null }, l.label)))))
-          : top;
-      }),
+      appBar(),
       hoverMenu(h('details', { class: 'me' },
         h('summary', { title: t('내 메뉴') }, h('code', null, frame.uid)),
         h('div', null,
@@ -136,6 +198,17 @@ export function header(): void {
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
     ],
     !frame.uid && h('a', { href: `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t('로그인')));
+  barWidth = -1;
+  refit();
+  const top = nav.closest('header');
+  if (top && typeof ResizeObserver !== 'undefined') {
+    barWatch?.disconnect();
+    barWatch = new ResizeObserver(() => {  // the width alone: a height that changes with the layout is no reason
+      const w = Math.round(top.getBoundingClientRect().width);
+      if (w !== barWidth) { barWidth = w; requestAnimationFrame(() => refit()); }
+    });
+    barWatch.observe(top);
+  }
   if (!closing) {
     closing = true;
     document.addEventListener('click', ev => {  // the menu closes when anything else is pressed

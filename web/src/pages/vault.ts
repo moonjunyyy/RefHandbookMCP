@@ -359,7 +359,14 @@ export async function vault(vid = '', path = ''): Promise<void> {
     { key: 'e', label: t('편집'), run: async () => { if (!opened) return; if (editing) await leaveEditor(); else { editing = true; await drawNote(); } }, when: () => !!opened },
     { key: 'Escape', label: t('보기로'), run: async () => { await leaveEditor(); }, when: () => editing },
   ]);
-  const page = h('div', { class: 'vault', onclick: within }, aside, article);
+  // a narrow screen shows the note first; '목록' opens the side (the vault, its search, its tree) above it
+  const sideToggle = h('button', { type: 'button', class: 'secondary vault-side-toggle', 'aria-expanded': 'false' },
+    h('span', { 'aria-hidden': 'true' }, '☰'), ' ', t('목록'), ' · ', nameOf(current));
+  const page = h('div', { class: 'vault', onclick: within }, sideToggle, aside, article);
+  sideToggle.addEventListener('click', () => {
+    const open = page.classList.toggle('side-open');
+    sideToggle.setAttribute('aria-expanded', String(open));
+  });
   replace(main(), page);
   watchDraft(page, dirty);
   await open(path);

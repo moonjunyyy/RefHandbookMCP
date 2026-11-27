@@ -41,14 +41,14 @@ const MEASURE = (rules) => {
     if (Math.abs(dy) > rules.centre) out.bad.push({ where: label, what: 'icon·text centre', value: dy });
   }
   // rows of chips, rows of buttons: same height, same centre
-  for (const row of document.querySelectorAll('.chips, .actions, .section-head, .cal-nav, header nav, .note-head, .pick-row, ul.tasks > li, .vault-head')) {
+  for (const row of document.querySelectorAll('.chips, .actions, .section-head, .cal-nav, header nav, header .app-bar, .note-head, .pick-row, ul.tasks > li, .vault-head')) {
     if (!vis(row)) continue;
     const kids = [...row.children].filter((k) => vis(k) && !['DIALOG'].includes(k.tagName));
     if (kids.length < 2) continue;
     const boxes = kids.map(r);
     const hs = boxes.map((b) => b.height), cs = boxes.map((b) => (b.top + b.bottom) / 2);
     const sameLine = Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom));
-    if (!sameLine) { if (row.matches('header nav')) out.bad.push({ where: where(row), what: 'wraps', value: kids.length }); continue; }
+    if (!sameLine) { if (row.matches('header nav, header .app-bar')) out.bad.push({ where: where(row), what: 'wraps', value: kids.length }); continue; }
     const dh = +(Math.max(...hs) - Math.min(...hs)).toFixed(1), dc = +(Math.max(...cs) - Math.min(...cs)).toFixed(1);
     out.pairs.push({ what: 'row', where: where(row), n: kids.length, dh, dc, hs: hs.map((h) => +h.toFixed(0)).join('/') });
     if (row.matches('.chips') && dh > rules.rowHeight) out.bad.push({ where: where(row), what: 'chip heights differ', value: dh });
