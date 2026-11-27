@@ -19,6 +19,15 @@ Only what is missing is made. Nothing is removed, overwritten or given to anothe
 account keeps its files (as the portal says), and a path that exists is left as it is — reported
 when it is not the person's.
 
+The roots of one kind of owner are in one place, their category: the directory they are in (/data for
+/data/{uid}; PORTAL_PROJECTS_ROOT for the projects') and, where one is named, the dataset theirs are
+children of (PORTAL_STORAGE_DATASET, PORTAL_PROJECTS_DATASET). The category is made as a root is — by
+the same maker, under the same guard, in the same two forms — when an owner of the kind needs a root
+and it is missing: the dataset (with the datasets missing above it, under a pool that is there) mounted
+at that directory, or mounted when it is there and is not; else the directory, with the directories
+missing above it. Root's, 0755, as the directory above it is root's. A directory with things in it is
+never mounted over: it is said and left, and no root of that kind is made until root has looked.
+
 A project is a group of more than one, and its storage is the group's as a person's is their private
 group's (docs/projects.md). For every project group NSS lists (a gid in PORTAL_PROJECT_GID_MIN..MAX):
 
@@ -73,6 +82,8 @@ SKEL = "/etc/skel"
 LOGIN_DEFS = "/etc/login.defs"
 MOUNTINFO = "/proc/self/mountinfo"
 PROJECT_MODE = 0o2770  # a project's storage root: the group's, and what is made in it stays the group's
+CATEGORY_MODE = 0o755  # the directory the roots of one kind are in: root's, and everyone passes through it
+ACCOUNT = ("{uid}", "{user}")  # how the storage template names the account: the portal's word, the mounts'
 SHARES_HEAD = ("# Written by the provisioner (portal/provision.py): a share for each project that has its storage root.\n"
                "# Not to be edited: it is written again when the projects change. Include it once from smb.conf.\n")
 
@@ -216,9 +227,10 @@ def datasets(parent: str, sh: Sh) -> dict[str, tuple[str, bool]] | None:
     return found
 
 
-def make_dataset(child: str, at: str, quota: str, sh: Sh) -> str | None:
-    """A new dataset mounted at `at`. None, or why it is not there."""
-    rc, out = sh(["zfs", "create", *(["-o", f"refquota={quota}"] if quota else []), child])
+def make_dataset(child: str, at: str, quota: str, sh: Sh, above: bool = False) -> str | None:
+    """A new dataset mounted at `at` — with `above`, the datasets missing above it too (zfs create -p).
+    None, or why it is not there."""
+    rc, out = sh(["zfs", "create", *(["-p"] if above else []), *(["-o", f"refquota={quota}"] if quota else []), child])
     if rc != 0:
         return f"zfs create {child}: {out or rc}"
     rc, out = sh(["zfs", "get", "-H", "-o", "value", "mountpoint", child])
@@ -243,7 +255,7 @@ def aside_of(parent: str, name: str) -> tuple[Path, Path]:
 
 @dataclass(frozen=True)
 class Step:
-    what: str  # "dataset" | "directory" | "mount" | "home" | "adopt"
+    what: str  # "category" | "dataset" | "directory" | "mount" | "home" | "adopt"
     person: Person  # the owner: a person, or a project (root's, with the group's gid)
     path: str
     dataset: str = ""
@@ -271,24 +283,71 @@ def _once(notes: list[str], note: str) -> None:
         notes.append(note)
 
 
-def _listed(dataset: str, sh: Sh, notes: list[str]) -> tuple[dict[str, tuple[str, bool]] | None, str]:
-    """A parent dataset as zfs lists it with its children, and its mount point; None where no storage root
-    can be made under it now (and `notes` says why)."""
+KEEPER = Person("", 0, 0, "")  # a category has no owner of its own: it is root's, as the directory above it is
+
+
+def _empty(path: str) -> bool:
+    """Nothing is there, or a directory with nothing in it: a dataset mounted there hides nothing."""
+    try:
+        with os.scandir(path) as it:
+            return next(it, None) is None
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def people_dir(r: Rules) -> str:
+    """The directory the people's storage roots are in — the people's category — where the template's last
+    part is the account alone (/data/{uid} → /data). "" where the template puts the account elsewhere:
+    there is no one directory for everyone then, and none is made."""
+    head, _, last = r.storage.rstrip("/").rpartition("/")
+    return os.path.normpath(head) if last in ACCOUNT and head.startswith("/") and "{" not in head else ""
+
+
+def _category(out: Plan, directory: str, dataset: str, sh: Sh) -> tuple[dict[str, tuple[str, bool]] | None, str, bool]:
+    """The category of one kind of owner, in a run where an owner of the kind needs a root: what is missing
+    of it is planned, to be made as a root is; what cannot be is said in `out.notes`. Returns the dataset
+    as zfs lists it with its children (None: directories), its mount point, and whether roots of the kind
+    can be planned in this run."""
+    if not dataset:
+        if directory and _lstat(directory) is None:
+            out.steps.append(Step("category", KEEPER, directory, "", CATEGORY_MODE))
+        return None, "", True
     known = datasets(dataset, sh)
-    if not known or dataset not in known:
-        notes.append(f"{dataset}: zfs does not list it — no storage root is made until it does")
-        return None, ""
-    if not known[dataset][1]:
-        notes.append(f"{dataset} is not mounted — no storage root is made until it is")
-        return None, ""
-    return known, known[dataset][0]
+    if known and dataset in known:
+        at, is_mounted = known[dataset]
+        if not is_mounted:
+            if not _empty(at):
+                out.notes.append(f"{dataset} is not mounted and {at} has things in it: left as it is — "
+                                 "no storage root is made until it is mounted")
+                return None, "", False
+            out.steps.append(Step("mount", KEEPER, at, dataset))
+        if directory and at != directory and _lstat(directory) is None:  # mounted elsewhere: the roots' own directory
+            out.steps.append(Step("category", KEEPER, directory, "", CATEGORY_MODE))
+        return known, at, True
+    pool = dataset.partition("/")[0]
+    if not directory or pool == dataset or datasets(pool, sh) is None:  # nowhere to mount it, or no pool to make it in
+        out.notes.append(f"{dataset}: zfs does not list it — no storage root is made until it does")
+        return None, "", False
+    if not _empty(directory):
+        out.notes.append(f"{directory} has things in it and is not the dataset {dataset}: left as it is — "
+                         "no storage root is made in it")
+        return None, "", False
+    out.steps.append(Step("category", KEEPER, directory, dataset, CATEGORY_MODE))
+    return {dataset: (directory, True)}, directory, True  # as it will be: no child yet
+
+
+def _coming(out: Plan, directory: str) -> bool:
+    return any(s.person is KEEPER and s.path == directory for s in out.steps)
 
 
 def plan(r: Rules, who: list[Person], sh: Sh = run, projects: Iterable[Person] = ()) -> Plan:
     """What is missing now: each person's storage root (a dataset, or a directory) and home, and each
-    project's storage root — the group's, as a person's is their private group's."""
+    project's storage root — the group's, as a person's is their private group's — and before the roots
+    of a kind, what is missing of their category."""
     out = Plan()
-    known, parent = _listed(r.dataset, sh, out.notes) if r.dataset else (None, "")
+    known, parent, ok = _category(out, people_dir(r), r.dataset, sh) if who else (None, "", True)
     for p in who:
         try:
             root = storage_of(r, p.name)
@@ -296,8 +355,11 @@ def plan(r: Rules, who: list[Person], sh: Sh = run, projects: Iterable[Person] =
             out.notes.append(str(e))
             break
         st = _lstat(root)
-        if st is None and not os.path.isdir(os.path.dirname(root)):
-            _once(out.notes, f"{os.path.dirname(root)} does not exist — no storage root is made in it")
+        above = os.path.dirname(root)
+        if not ok:
+            pass  # the category's own line says why
+        elif st is None and not os.path.isdir(above) and not _coming(out, above):
+            _once(out.notes, f"{above} does not exist — no storage root is made in it")
         elif known is not None:
             child = f"{r.dataset}/{p.name}"
             aside, done = aside_of(parent, p.name)
@@ -333,12 +395,14 @@ def plan(r: Rules, who: list[Person], sh: Sh = run, projects: Iterable[Person] =
             else:
                 _once(out.notes, f"{os.path.dirname(home)} does not exist — no home is made in it")
     groups = list(projects) if r.projects_root else []
-    known, parent = _listed(r.projects_dataset, sh, out.notes) if groups and r.projects_dataset else (None, "")
-    for p in groups:
+    known, parent, ok = (_category(out, os.path.normpath(r.projects_root), r.projects_dataset, sh) if groups
+                         else (None, "", True))
+    for p in groups if ok else []:
         root = project_root(r, p.name)
         st = _lstat(root)
-        if st is None and not os.path.isdir(os.path.dirname(root)):
-            _once(out.notes, f"{os.path.dirname(root)} does not exist — no project's storage root is made in it")
+        above = os.path.dirname(root)
+        if st is None and not os.path.isdir(above) and not _coming(out, above):
+            _once(out.notes, f"{above} does not exist — no project's storage root is made in it")
         elif st is not None and not stat.S_ISDIR(st.st_mode):
             out.notes.append(f"{p.name}: {root} is not a directory: left as it is")
         elif known is not None:
@@ -421,19 +485,68 @@ def _may_create_in(path: str, trusted: int) -> str | None:
 
 
 def describe(s: Step) -> str:
+    if s.what == "category":
+        return (f"the dataset {s.dataset} at {s.path}" if s.dataset else f"the directory {s.path}") + ", where the storage roots are"
     return {"dataset": f"the dataset {s.dataset} at {s.path}", "directory": f"the storage root {s.path}",
             "home": f"the home {s.path}", "mount": f"{s.dataset} mounted at {s.path}",
             "adopt": f"{s.path}, a directory, into the dataset {s.dataset}"}[s.what]
 
 
+def whose(s: Step) -> str:
+    """How a line about a step begins: the owner's name, and nothing for a category (it is no one's)."""
+    return f"{s.person.name}: " if s.person.name else ""
+
+
+def make_category(s: Step, r: Rules, sh: Sh, chown: Chown) -> str | None:
+    """The category of a kind — the directory the storage roots are in, or the dataset mounted there — made
+    as a root is: only where the directory above is root's alone to write in, and root's as that directory
+    is. What is missing above it is made on the way. None, or why it is not there."""
+    top = s.path
+    while os.path.dirname(top) != top and _lstat(os.path.dirname(top)) is None:
+        top = os.path.dirname(top)  # the highest directory that is missing
+    why = _may_create_in(top, r.trusted)
+    if why:
+        return why
+    keeper = os.stat(os.path.dirname(top))
+    made = [s.path]
+    while made[-1] != top:
+        made.append(os.path.dirname(made[-1]))
+    if s.dataset:
+        why = make_dataset(s.dataset, s.path, "", sh, above=True)
+        if why:
+            return why
+    else:
+        for d in reversed(made):
+            try:
+                os.mkdir(d, 0o700)
+            except OSError as e:
+                return f"{d}: {e.strerror or e}"
+    for d in made:
+        if os.path.isdir(d):
+            chown(d, keeper.st_uid, keeper.st_gid)
+            os.chmod(d, s.mode)
+    return None
+
+
 def apply(p: Plan, r: Rules, sh: Sh = run, chown: Chown = os.lchown) -> list[str]:
     """Make what is missing. Returns what it did."""
     done = []
+    lacking: set[str] = set()  # the categories that are not there after all: nothing is tried in them
     for s in p.steps:
         who = s.person
+        if os.path.dirname(s.path) in lacking:
+            continue
         if s.what == "mount":
             rc, out = sh(["zfs", "mount", s.dataset])
-            done.append(f"mounted {s.dataset} at {s.path}" if rc == 0 else f"{who.name}: could not mount {s.dataset}: {out or rc}")
+            if rc != 0 and who is KEEPER:
+                lacking.add(s.path)
+            done.append(f"mounted {s.dataset} at {s.path}" if rc == 0 else f"{whose(s)}could not mount {s.dataset}: {out or rc}")
+            continue
+        if s.what == "category":
+            why = make_category(s, r, sh, chown)
+            if why:
+                lacking.add(s.path)
+            done.append(f"{describe(s)} was not made: {why} — no storage root is made in it" if why else f"made {describe(s)}")
             continue
         why = _may_create_in(s.path, r.trusted)
         if why is None and s.what == "dataset":
@@ -687,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     if a.check:
         for s in p.steps:
-            print(f"{s.person.name}: would make {describe(s)}")
+            print(f"{whose(s)}would make {describe(s)}")
         for s in p.adopt:
             print(f"{s.person.name}: {s.path} is a directory; --adopt {s.person.name} makes it the dataset {s.dataset}")
         for line in p.kept + shares(r, groups, run, check=True):

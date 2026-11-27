@@ -267,7 +267,8 @@ async function handle(route) {
   if (p.startsWith('/vault/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/vault/api/v1/'.length);
-    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: ['/data/tester'] });
+    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: ['/data/tester', '/project/chain'],
+                                                                                   places: [{ path: '/data/tester', group: null }, { path: '/project/chain', group: 'chain' }] });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
       const d = body(req), where = '/data/tester';
       if (d.path && d.path.split('/').includes('..')) return json(route, 400, { error: "경로에 '..' 은 쓰지 않습니다." });

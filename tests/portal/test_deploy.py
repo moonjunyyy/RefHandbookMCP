@@ -345,6 +345,19 @@ def test_the_calendar_and_the_vault_have_their_units():
     assert "uvicorn portal.vault:create_app" in vault and "PORTAL_VAULT_STAGE=/run/m00nny-vault-mounts" in vault
     assert "ReadWritePaths=-/run/m00nny-vault-mounts" in vault and "EnvironmentFile=-/etc/m00nny-vault/vault.env" in vault
     mounts = files["/etc/systemd/system/m00nny-vault-mounts.service"][0]
+    # where a vault may be: one value in both units, from the site's storage, before the host's own file (which overrides)
+    import dataclasses
+
+    from portal.config import vault_roots_of
+
+    said = f"Environment=PORTAL_VAULT_ROOTS={vault_roots_of(f)}\n"
+    assert "{group}=project" in said and "=storage" in said
+    bare = dataclasses.replace(f, extra={k: v for k, v in f.extra.items() if k not in ("storage_format", "projects_root")})
+    assert vault_roots_of(bare) == "/data/{user}=storage,/project/{group}=project"  # the places as recorded, where the site says none
+    assert vault_roots_of(dataclasses.replace(f, extra=bare.extra | {"storage_format": "/srv/{uid}", "projects_root": "/srv/shared/"})) == \
+        "/srv/{user}=storage,/srv/shared/{group}=project"
+    for unit in (vault, mounts):
+        assert said in unit and unit.index(said) < unit.index("EnvironmentFile=-/etc/m00nny-vault/vault.env")
     assert ("refhandbook mounts --picks vault --roots-env PORTAL_VAULT_ROOTS --data-dir /var/lib/m00nny-vault "
             "--service-user m00nny-vault --stage /run/m00nny-vault-mounts") in mounts
     assert "PathChanged=/var/lib/m00nny-vault/mount-requests" in files["/etc/systemd/system/m00nny-vault-mounts.path"][0]

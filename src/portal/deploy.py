@@ -44,6 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import site as site_mod
+from .config import vault_roots_of
 from .facts import ROLES, RUNS_AS, SIGNIN, Facts, facts, local_file
 
 REPO = Path(__file__).resolve().parents[2]  # src/portal/deploy.py
@@ -128,6 +129,7 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
                                        f"        proxy_pass {f.upstream('sso')};\n    }}\n")}
     extra |= {k: f.extra.get(k, default) for k, default in ROUTER_KEYS.items()}
     extra |= _samba(f)
+    extra["vault_roots"] = vault_roots_of(f)  # where a vault may be: the vault's service and root's reconciler read one value
 
     def t(name: str) -> str:
         return f.substitute((TEMPLATES / name).read_text(), extra)
