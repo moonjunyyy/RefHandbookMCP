@@ -23,7 +23,14 @@ ENTRY — object: a K routed `@RV`, from X2 or X3 when a diagnosis exposes a mis
      version; the old ones stay in its history), and withdraw it with
      `action="remove"`; prefer revising one rule (`replaces`) over adding a
      second that overlaps it;
-   - or a card wording change, recorded as a `P` row (`proposal: <card> …`).
+   - or a card wording change, made at once and recorded as an `E` row that
+     names the card and what carries the change: a handbook card that is the
+     machine's own is saved with `save_entry` and linked with `relate`; a
+     research page (`rs-*`: the pages in the server's repository are their
+     single source, and a saved copy is replaced at the next load) is changed
+     on a topic branch of that repository. A `P` row (`proposal: <card> …`) is
+     only for a change the user must judge first: one that widens what the
+     model may do, or changes what the user is shown or asked.
 
    The body is a Datalog clause, `name(Head…) :- atom, atom.` (several clauses
    with one head may follow each other); the rule's name is its head predicate.
