@@ -16,7 +16,9 @@ configuration.
 
 1. **State the question.** Name the claims, the premises that vary, and what
    counts as an answer: a boundary, a minimal sufficient set, or a
-   counterexample under one premise set.
+   counterexample under one premise set. A question whose alternatives
+   only the user can name is not queued here: it waits on page USER
+   (N1 step 4.4) and comes to EX with the message that names them.
 2. **Register premises.** Add each premise not yet in the ledger as an `A`
    row, with origin `model`, status `proposed`, and evidence
    `closure: <the user's givens it was checked against>`. Alternatives to the
