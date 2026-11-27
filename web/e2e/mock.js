@@ -84,6 +84,10 @@ function resetBoard() {
 
 // ── the calendar, in memory ───────────────────────────────────────────────
 let calendars, events, feeds, seq, tasks, devices;
+// where a vault may be: the tester's storage, a project's, and a project whose storage is not there yet (listed, not choosable)
+const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
+                { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }];
+let places = PLACES;
 const DAY = 86400_000;
 const parse = (s, allday) => (allday || /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : new Date(s));
 const fmt = (d, allday) => (allday ? d.toISOString().slice(0, 10) : d.toISOString().replace(/\.\d{3}Z$/, 'Z'));
@@ -269,9 +273,7 @@ async function handle(route) {
   if (p.startsWith('/vault/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/vault/api/v1/'.length);
-    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: ['/data/tester', '/project/chain'],  // a third project of theirs has no storage yet: listed, not choosable
-                                                                                   places: [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
-                                                                                            { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }] });  // my storage, and a project's
+    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: places.filter((p) => p.ready).map((p) => p.path), places });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
       const d = body(req), where = '/data/tester';
       if (d.path && d.path.split('/').includes('..')) return json(route, 400, { error: "경로에 '..' 은 쓰지 않습니다." });
@@ -487,6 +489,7 @@ module.exports = {
   get: (app, key) => { const v = store[app].get(key); return v === undefined ? undefined : JSON.parse(v); },
   events: () => events.slice(),
   tasks: () => tasks.slice(),
+  places: (list) => { places = list || PLACES; },
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,

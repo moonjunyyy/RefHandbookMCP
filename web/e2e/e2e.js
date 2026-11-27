@@ -798,6 +798,18 @@ async function run() {
   await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
   step('트리 행의 메뉴로 노트를 연다', (await texts(page, '.vault-side li.current a'))[0] === 'Lie algebras');
   // (f3) adding a vault: inside the offered root; refused with a reason; a missing folder is a status card with a retry; taken off
+  // with one place the dialog is still a list — the case in which it used to be the same fixed text as before
+  mock.places([{ path: '/data/tester', group: null, ready: true, why: '' }]);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.click('.vault-side .vault-head button.more');
+  await page.waitForSelector('.menu[role=menu]');
+  await pickItem(page, '볼트 추가…');
+  await page.waitForSelector('dialog[open] input[name=sub]');
+  step('자리가 하나뿐이어도 볼트 추가의 자리는 고르는 목록이다', (await page.$eval('dialog [name=root]', (e) => e.tagName)) === 'SELECT'
+    && JSON.stringify(await texts(page, 'dialog select[name=root] option')) === '["내 저장소 — /data/tester"]', JSON.stringify(await texts(page, 'dialog select[name=root] option')));
+  await page.keyboard.press('Escape');
+  mock.places(null);
+  await page.reload({ waitUntil: 'networkidle' });
   await page.click('.vault-side .vault-head button.more');
   await page.waitForSelector('.menu[role=menu]');
   await pickItem(page, '볼트 추가…');
