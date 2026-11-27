@@ -8,9 +8,9 @@ people make, and the rest hangs off it:
 
 | of a group G | a person (G = their private group) | a project |
 |---|---|---|
-| storage root | their own data directory (`/data/<uid>`; the provisioner, below) | `<projects_root>/<cn>` (its sibling; the provisioner, next) |
+| storage root | their own data directory (`/data/<uid>`; the provisioner, below) | `<projects_root>/<cn>` (its sibling; the provisioner, below) |
 | SMB share | `[homes]`, as today | `[<cn>]`, `valid users = @<cn>` (the provisioner) |
-| vault (markdown) | a directory of their storage, which Obsidian opens | a directory of the project's |
+| vault (markdown) | a directory of their storage, which Obsidian opens | a directory of the project's, every member's (below) |
 | calendar | theirs | the project's |
 
 The directory holds what every other system must see — the group, its gid, its members — and the
@@ -116,22 +116,59 @@ connected: a file left open over SMB or NFS keeps writing to the directory aside
 destroy <storage_dataset>/NAME` and move the directory back. Tests: `tests/portal/test_provision.py`
 (ZFS stood in for by directories; the copy and the comparison run for real).
 
+## A project's storage, share and notes
+
+The same reconciler makes a project's: `<name>-provision` reads the project groups NSS lists (a gid
+in `PORTAL_PROJECT_GID_MIN`–`MAX`) and the portal's record (which are archived), and the portal asks
+for it when a project is made, archived, restored or deleted.
+
+| setting (`[site]` key, or `PORTAL_<NAME>`) | |
+|---|---|
+| `projects_root` | the directory the projects' storage roots are in: `<projects_root>/<cn>`. `/project` unless set; `""`: the site keeps no storage for projects |
+| `projects_dataset` | the ZFS dataset each project's own is a child of (`<projects_dataset>/<cn>`, mounted at the path above); unset: plain directories |
+| `project_quota` | a new project dataset's `refquota`; unset: none |
+| `projects_smb_conf` | the file the shares are written to; `/etc/samba/<name>-projects.conf` unless set; `""`: none |
+
+- **The storage root** is root's with the project's group, mode 2770: members read and write, what
+  they make is the group's (the setgid bit), and no one else enters. It is made when missing and left
+  when there: a path with another group, or a plain directory where a dataset is asked for, is
+  reported and not touched (a directory from before is not turned into a dataset for a project;
+  `zfs create` and a copy by hand, as `--adopt` does for a person). Nothing is removed: an archived
+  or deleted project keeps its files.
+- **The share**: one `[<cn>]` section for every project that has its root and is not archived —
+  `valid users = @<cn>`, `force group = <cn>`, `create mask = 0660`, `directory mask = 2770`. The
+  file is written only when it differs, and then `smbcontrol all reload-config` tells smbd. The
+  host's admin includes it once: `include = /etc/samba/<name>-projects.conf` in `[global]` of
+  `smb.conf`. Where `/etc/samba` is absent nothing is written. Who may sign in to SMB is not the
+  portal's and stays as it is (docs/smb.md).
+- **The notes and the sandbox** reach it by the mounts' offers (`agents/mounts.py`): with `{group}`
+  in a FROM, each group a person is in has a root there — `PORTAL_VAULT_ROOTS=/data/{user}=storage,/project/{group}=project`
+  for the notes (`/etc/<name>-vault/vault.env`), `/project/{group}=project` in `RHB_SANDBOX_MOUNTS`
+  for the sandbox (`/etc/<name>-handbook/handbook.env`). Those files are the host's own, made once and
+  never overwritten: the entry is added there. A directory under a group's root may be picked when it
+  has that group's gid, and it is staged for each member through a mount of their own with every id
+  mapped as itself and two pairs changed places — the member with the service's user, the group with
+  the service's group — so the others' files keep their owners and what the service writes is the
+  member's, with the group's gid. (A mount that mapped only the member and the group would leave the
+  root's and the others' files unmapped, and the kernel refuses to write where an id is unmapped.)
+  Such a mount is `nosuid,nodev`.
+- **A project's vault** is a directory under the project's root registered as a vault: it is kept
+  under the group, so any member registers it once and every member has it on `/vault`, named with
+  the project (docs/vault.md). The project's page shows the storage root to its members and those
+  who manage it, with whether root has made it.
+
+`python -m portal.provision --check` prints what it would make and whether the shares' file would be
+written. Tests: `tests/portal/test_provision.py`, `tests/refhandbook/test_mounts.py`,
+`tests/portal/test_vault.py`, `tests/portal/test_projects.py` (ZFS, the mounts and smbd stood in for).
+
 ## What comes next (not yet built)
 
-1. **The provisioner, for projects**: `<name>-provision` (above; a root reconciler shaped like
-   `<name>-mounts`: oneshot + path + timer, `agents/mounts.py`) is to read the project groups and the
-   record as well and make the difference true: the storage root (a ZFS dataset `<projects_dataset>/<cn>` at
-   `<projects_root>/<cn>`, or a directory; `root:<cn> 2770`; no quota unless `project_quota`),
-   the SMB share (`/etc/samba/<name>-projects.conf`, one `[<cn>]` section each with `valid users =
-   @<cn>`, `force group`, `create mask 0660`, `directory mask 2770`; reloaded only when it changed;
-   `include`d once from `smb.conf` by the host's admin), optionally the NFS export. SMB
-   authentication is not the portal's and stays as it is. `RHB_SANDBOX_MOUNTS` gains
-   `<projects_root>/{group}=project`: `{group}` expands to each project of the user, and a mount is
-   theirs when the directory is theirs or their group's.
+1. **A project's storage, further**: the NFS export; turning a project's directory from before into
+   its dataset (as `--adopt` does a person's); the share's address on the SMB page; a deleted
+   project's vaults taken off the registry (they stay listed for no one, since no one is in the group).
 2. **The vault** `<name>-vault` — built for a person's own storage (docs/vault.md: a web view and
    editor over a markdown directory, the same files Obsidian opens over SMB, with an index for
-   search and links, staged idmapped for the service). A project's vault (a directory of the
-   project's storage, for its members) waits for the provisioner's storage root; git history and
+   search and links, staged idmapped for the service) and for a project's (above). Git history and
    the handbook's `files` reaching a vault through the policy mounts are not there yet.
 3. **The calendar** `<name>-calendar` — built (docs/calendar.md: a calendar for a person and one for
    each of their projects, iCalendar events with repeats, an ICS feed for phones, the members'

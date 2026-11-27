@@ -114,11 +114,14 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
 - **Mounts** — `{source, target, rw}`. A user picks a directory of theirs by its path
   (`/data/moon/workspace /mnt/ws rw` in the policy form). The administrator says only where users
   may pick from, `RHB_SANDBOX_MOUNTS`: comma-separated `FROM[=NAME][:ro]` (`{user}`, `{uid}` name
-  the user; NAME a short way to write a source, NAME/sub/path; `:ro` never read-write); unset,
-  `/home/{user}`. Root (`<name>-mounts.service`, `agents/mounts.py`) reads every user's policies and
+  the user; NAME a short way to write a source, NAME/sub/path; `:ro` never read-write; with `{group}`
+  in a FROM, a root for each group the user is in — a project's storage, `/project/{group}=project`,
+  a source then `project/<group>/sub/path`); unset, `/home/{user}`. Root (`<name>-mounts.service`, `agents/mounts.py`) reads every user's policies and
   mounts each picked directory as an idmapped bind (the user's files read as the service's, writes
   stay the user's), when a policy is saved (`<name>-mounts.path`) and every minute: if it lies,
-  symlinks resolved, inside a FROM of theirs and belongs to them. What it refused, and why, the
+  symlinks resolved, inside a FROM of theirs and belongs to them — under a group's root, to the
+  group, and then every id is mapped with the user and the group changed places with the service's
+  (docs/projects.md). What it refused, and why, the
   policy form shows beside each mount. Read-only unless `rw`; a read-write mount is noexec like
   every writable mount.
 - **Layer** — what a policy can stack on the base: a build script run as root inside a sandbox of a

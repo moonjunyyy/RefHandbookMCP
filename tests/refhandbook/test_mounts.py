@@ -163,3 +163,87 @@ def test_the_sandbox_binds_the_staged_mount_and_says_why_it_cannot(tmp_path, mon
         ws.set_policy("y", actor="user", mounts=[{"source": "corpus/x", "target": "/c", "rw": True}])
     with pytest.raises(KernelError, match="not in a directory you may mount from"):
         ws.set_policy("y", actor="user", mounts=[{"source": "/etc", "target": "/c"}])
+
+
+# ── a group's directory: {group} in an offer ──────────────────────────────────────────────
+
+
+def test_an_offer_of_groups_has_a_root_for_each_group_of_the_user(tmp_path):
+    (tmp_path / "project" / "alpha").mkdir(parents=True)
+    o = M.parse(f"/data/{{user}}, {tmp_path}/project/{{group}}=project")
+    assert not M.is_group(o[0]) and M.is_group(o[1])
+    assert M.roots_of(o[0], "moon", 5, ["alpha"]) == ["/data/moon"]
+    assert M.roots_of(o[1], "moon", 5, ["alpha", "zeta"]) == [f"{tmp_path}/project/alpha", f"{tmp_path}/project/zeta"]
+    assert M.roots_of(o[1], "moon", 5, ["alpha", "zeta"], existing=True) == [f"{tmp_path}/project/alpha"]
+    assert M.roots_of(o[1], "moon", 5) == []
+    with pytest.raises(M.MountError, match="it has none without a group"):  # never the directory of all the groups
+        M.expand(o[1].template, "moon", 5)
+    # a source: the path, or NAME/<group>/…; only under a group the user is in
+    assert M.source_path(f"{tmp_path}/project/alpha/notes", o, "moon", 5, ["alpha"]) == (f"{tmp_path}/project/alpha/notes", o[1])
+    assert M.source_path("project/alpha/notes", o, "moon", 5, ["alpha"]) == (f"{tmp_path}/project/alpha/notes", o[1])
+    assert M.source_path("project/alpha", o, "moon", 5, ["alpha"]) == (f"{tmp_path}/project/alpha", o[1])
+    assert M.root_under(f"{tmp_path}/project/alpha/notes", o[1], "moon", 5, ["zeta", "alpha"]) == (f"{tmp_path}/project/alpha", "alpha")
+    assert M.root_under("/data/moon/ws", o[0], "moon", 5) == ("/data/moon", "")
+    for bad in (f"{tmp_path}/project/beta/notes", f"{tmp_path}/project", "project/beta/notes", "project", "project/../alpha"):
+        with pytest.raises(M.MountError):
+            M.source_path(bad, o, "moon", 5, ["alpha"])
+    with pytest.raises(M.MountError, match="not in a directory you may mount from"):
+        M.source_path(f"{tmp_path}/project/alpha/notes", o, "moon", 5)  # in no group: no root at all
+
+
+def test_every_id_is_mapped_and_two_change_places():
+    assert M._swapped("u", 20001, 990) == "u:0:0:990 u:990:20001:1 u:991:991:19010 u:20001:990:1 u:20002:20002:4294947293"
+    assert M._swapped("u", 990, 20001) == M._swapped("u", 20001, 990)  # the same either way round
+    assert M._swapped("g", 0, 7) == "g:0:7:1 g:1:1:6 g:7:0:1 g:8:8:4294967287"
+    assert M._swapped("g", 6, 7) == "g:0:0:6 g:6:7:1 g:7:6:1 g:8:8:4294967287" and M._swapped("g", 5, 5) == "g:0:0:4294967295"
+    for a, b in ((20001, 990), (0, 7), (6, 7), (5, 5), (4294967294, 3)):
+        rows = [tuple(int(x) for x in part.split(":")[1:]) for part in M._swapped("u", a, b).split()]
+        at = 0
+        for on_disk, _, n in sorted(rows):  # every id once on each side: none unmapped, none twice
+            assert on_disk == at and n > 0
+            at += n
+        assert at == M.IDS and sorted(seen for _, seen, _ in rows) == sorted(on_disk for on_disk, _, _ in rows)
+        shown = {on_disk: seen for on_disk, seen, n in rows if n == 1}
+        assert a == b or (shown[a] == b and shown[b] == a)
+
+
+def test_a_groups_directory_is_staged_for_each_member_who_picked_it(tmp_path):
+    proj, GID = tmp_path / "project", os.getgid()
+    (proj / "alpha" / "notes").mkdir(parents=True)
+    (proj / "beta").mkdir()
+    (tmp_path / "home" / "moon").mkdir(parents=True)
+    offered = M.parse(f"{tmp_path}/home/{{user}}, {proj}/{{group}}=project")
+    accounts = {"moon": account("moon", ME), "kim": account("kim", ME + 1)}
+    groups = {"moon": [("alpha", GID), ("moon", ME)], "kim": [("alpha", GID), ("beta", GID + 7), ("kim", ME + 1)]}
+    picks = [("kim", [(f"{proj}/alpha/notes", True), ("project/beta", True), (f"{proj}/gamma", True)]),
+             ("moon", [("project/alpha/notes", True), (f"{tmp_path}/home/moon", True)])]
+    stage = tmp_path / "stage"
+    p = M.plan(tmp_path, stage, 990, offered, min_uid=0, getpw=lambda n: accounts[n], picks=lambda d: picks,
+               groups=lambda pw: groups[pw.pw_name])
+    notes = str(proj / "alpha" / "notes")
+    assert [(s.user, s.host, s.uid, s.gid, s.whole) for s in p.stages] == [
+        ("kim", notes, ME + 1, GID, True), ("moon", notes, ME, GID, True), ("moon", str(tmp_path / "home" / "moon"), ME, ME, False)]
+    assert p.stages[0].target != p.stages[1].target  # each member through a mount of their own
+    assert p.status["kim"][notes] == "ok"  # another member's directory is the group's all the same
+    assert p.status["kim"][str(proj / "beta")] == f"{proj / 'beta'} is not the group beta's (it belongs to gid {GID})"
+    assert "not in a directory you may mount from" in p.status["kim"][f"{proj}/gamma"]
+    # the mapping: every id, the member for the service's user and the group for the service's group
+    assert M.idmap(p.stages[1], 990, 968) == f"{M._swapped('u', ME, 990)} {M._swapped('g', GID, 968)}"
+    assert M.idmap(p.stages[2], 990, 968) == f"u:{ME}:990:1 g:{ME}:968:1"
+    calls = []
+    info = tmp_path / "mountinfo"
+    info.write_text("")
+    M.apply(p, stage, 990, 968, run=lambda c: calls.append(c) or 0, mountinfo=str(info))
+    assert calls[1] == ["mount", "--bind", "-o", f"X-mount.idmap={M.idmap(p.stages[1], 990, 968)},nosuid,nodev", notes, p.stages[1].target]
+    assert calls[2][3] == f"X-mount.idmap=u:{ME}:990:1 g:{ME}:968:1"
+    kept = json.loads((stage / M.STATE).read_text())
+    assert kept[p.stages[1].target]["whole"] is True and "whole" not in kept[p.stages[2].target]  # the old records stay as made
+    # one who left the group has no root there any more
+    groups["kim"] = [("kim", ME + 1)]
+    p = M.plan(tmp_path, stage, 990, offered, min_uid=0, getpw=lambda n: accounts[n], picks=lambda d: picks,
+               groups=lambda pw: groups[pw.pw_name])
+    assert [s.user for s in p.stages] == ["moon", "moon"] and "not in a directory you may mount from" in p.status["kim"][notes]
+    # the group the handbook requires is another matter, asked of each user as before
+    p = M.plan(tmp_path, stage, 990, offered, min_uid=0, getpw=lambda n: accounts[n], picks=lambda d: picks,
+               groups=lambda pw: groups[pw.pw_name], group="research", in_group=lambda pw, g: g == "research" and pw.pw_name == "moon")
+    assert [s.user for s in p.stages] == ["moon", "moon"] and p.skipped == ["kim: not in research"]

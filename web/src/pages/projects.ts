@@ -109,6 +109,8 @@ export async function project(cn: string): Promise<void> {
         h('dt', null, t('가입')), h('dd', null, t(POLICIES[p.join_policy] ?? p.join_policy)),
         h('dt', null, t('만든 사람')), h('dd', null, h('code', null, p.created_by), ' · ', when(p.created)),
         h('dt', null, t('소유자')), h('dd', null, p.owners.map((o: string) => h('code', null, o, ' '))),
+        p.storage && [h('dt', null, t('저장소')), h('dd', null, h('code', null, p.storage), ' ',
+          p.storage_ready ? link('/vault', t('노트 열기')) : tag(t('준비 중'), 'warn'))],
         p.archived && [h('dt', null, t('보관')), h('dd', null, when(p.archived))]),
         h('div', { class: 'actions' }, joining)),
       section(t('구성원 ({n})', { n: p.members.length }), members,

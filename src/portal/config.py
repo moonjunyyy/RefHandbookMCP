@@ -95,7 +95,7 @@ class Settings:
     # account's name) and, where each owner's storage is a ZFS dataset of its own, the dataset theirs are
     # children of ("": plain directories) with the refquota a new one is given ("": none). Root's reconciler
     # (<name>-provision) makes the root and the entry's home when they are missing; the portal asks for it
-    # (provision_requests) when it makes an account. PORTAL_<NAME>, else the key in [site] of the site file
+    # (provision_requests) when it makes an account or a project. PORTAL_<NAME>, else the key in [site] of the site file
     # (a host's own dataset: site.local.toml) — the path the vault's roots and the sandbox's mounts offer.
     storage_format: str = field(default_factory=lambda: _env("STORAGE_FORMAT", _f().extra.get("storage_format", "/data/{uid}")))
     storage_dataset: str = field(default_factory=lambda: _env("STORAGE_DATASET", _f().extra.get("storage_dataset", "")))
@@ -134,6 +134,16 @@ class Settings:
     project_create: str = field(default_factory=lambda: _env("PROJECT_CREATE", "user"))
     project_gid_min: int = field(default_factory=lambda: int(_env("PROJECT_GID_MIN", "30000")))
     project_gid_max: int = field(default_factory=lambda: int(_env("PROJECT_GID_MAX", "39999")))
+    # A project's storage (portal/provision.py, docs/projects.md): the directory the projects' storage roots are
+    # in (<projects_root>/<cn>, root's with the project's group; "": none is made, and nothing of a project's
+    # storage shows), the ZFS dataset each project's own is a child of ("": plain directories) with the refquota
+    # a new one is given ("": none), and the file root writes the projects' SMB sections to ("": none; the
+    # host's smb.conf includes it once). PORTAL_<NAME>, else the key in [site] of the site file.
+    projects_root: str = field(default_factory=lambda: _env("PROJECTS_ROOT", _f().extra.get("projects_root", "/project")))
+    projects_dataset: str = field(default_factory=lambda: _env("PROJECTS_DATASET", _f().extra.get("projects_dataset", "")))
+    project_quota: str = field(default_factory=lambda: _env("PROJECT_QUOTA", _f().extra.get("project_quota", "")))
+    projects_smb_conf: str = field(default_factory=lambda: _env(
+        "PROJECTS_SMB_CONF", _f().extra.get("projects_smb_conf", f"/etc/samba/{_f().name}-projects.conf")))
     # Where links handed out (invitations) point: the site as browsers reach it.
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", f"https://{_f().domain}").rstrip("/"))
     # The apps' storage (portal/apps.py): each user's JSON values, per app.

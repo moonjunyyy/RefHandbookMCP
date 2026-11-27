@@ -31,6 +31,17 @@ Where a vault may be is `PORTAL_VAULT_ROOTS` (`/etc/<name>-vault/vault.env`; the
 `/data/{user}=storage`): a registered path must lie under one of the offered roots, resolved for
 that person, which is also the list the page shows beside "볼트 추가". Up to 20 vaults a person.
 
+**A project's vault.** With `{group}` in a FROM (`/project/{group}=project`, the projects' storage:
+docs/projects.md) each group the person is in has a root there, shown in the list when its directory
+exists. A directory registered under a group's root is the group's: the registry keeps it under
+`@<group>` instead of a person, so it is registered once and every member lists, opens, renames,
+retries and takes it off (`group` in a vault's JSON; the page names it "name · group"; up to 20 a
+group). Membership is what NSS says at the request (kept 30 seconds). Root stages it for each member
+through a mount of their own (`mounts.py`: every id mapped, the member and the group changed places
+with the service's), so what a member writes in the browser is theirs with the group's gid, as over
+SMB. The directory must have the group's gid ("프로젝트의 것이 아닌 폴더입니다" otherwise). Each
+member has an index of their own for it.
+
 Without a stage root (`PORTAL_VAULT_STAGE` unset: a local run, the tests) the real path is used.
 
 ## The API (`/vault/api/v1`)
@@ -89,8 +100,6 @@ backlinks, and the staged-path rule.
 
 ## What comes next
 
-A project's vault (a directory of the project's storage): the registry gains `kind = group` and the
-reconciler stages for the group's members, once the provisioner (docs/projects.md) makes the
-project's storage root. Git history of a vault, and the handbook's `files` reaching a vault through
-the policy mounts, are named there too. The Home widget renders markdown without the page's
+Git history of a vault, and the handbook's `files` reaching a vault through the policy mounts
+(docs/projects.md names them). The Home widget renders markdown without the page's
 mathematics (that module is heavier than a widget should be): a formula shows as written there.

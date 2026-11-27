@@ -2,8 +2,10 @@
 directory from before turned into its dataset. ZFS is stood in for by directories under the parent's
 mount point; the copy and the comparison run for real."""
 import dataclasses
+import grp
 import os
 import pwd
+import sqlite3
 import stat
 from pathlib import Path
 
@@ -395,3 +397,116 @@ def test_the_provisioner_has_its_units_and_runs_before_the_mounts():
     assert f"PathChanged=/var/lib/{f.unit('portal')}/provision-requests" in path and f"Unit={f.name}-provision.service" in path
     assert "OnUnitActiveSec=1min" in files[f"/etc/systemd/system/{f.name}-provision.timer"][0]
     assert "@@" not in unit + path
+
+
+# ── a project's storage: the group's, as a person's is their private group's ──────────────
+
+
+def psite(tmp_path, dataset="", quota=""):
+    """The people's site with a directory for the projects' roots, a record of them and a Samba directory."""
+    (tmp_path / "project").mkdir(exist_ok=True)
+    os.chmod(tmp_path / "project", 0o755)
+    (tmp_path / "samba").mkdir(exist_ok=True)
+    return dataclasses.replace(site(tmp_path), projects_root=str(tmp_path / "project"), projects_dataset=dataset,
+                               project_quota=quota, gid_min=30000, gid_max=39999, projects_db=str(tmp_path / "projects.db"),
+                               smb_conf=str(tmp_path / "samba" / "site-projects.conf"))
+
+
+def record(tmp_path, **archived):
+    """The portal's record, as far as the provisioner reads it: which projects are archived."""
+    con = sqlite3.connect(tmp_path / "projects.db")
+    con.execute("CREATE TABLE IF NOT EXISTS projects (cn TEXT PRIMARY KEY, archived REAL NOT NULL DEFAULT 0)")
+    for cn, when in archived.items():
+        con.execute("INSERT OR REPLACE INTO projects VALUES (?, ?)", (cn, when))
+    con.commit()
+    con.close()
+
+
+def test_projects_are_the_groups_in_the_portals_gid_range(tmp_path):
+    groups = [grp.struct_group(g) for g in (("alpha", "x", 30001, ["alice", "bob"]), ("admin", "x", 10000, []),
+                                            ("beta", "x", 39999, []), ("alice", "x", 20001, []), ("Bad name", "x", 30002, []))]
+    assert provision.projects(psite(tmp_path), lambda: groups) == [Person("alpha", 0, 30001, ""), Person("beta", 0, 39999, "")]
+
+
+def test_a_project_gets_a_root_that_is_roots_with_its_group(tmp_path):
+    r = psite(tmp_path)
+    alpha = Person("alpha", 0, 30001, "")
+    p = provision.plan(r, [], never, [alpha])
+    root = tmp_path / "project" / "alpha"
+    assert [(s.what, s.path, s.mode) for s in p.steps] == [("directory", str(root), 0o2770)] and not p.notes
+    owned = []
+    done = provision.apply(p, r, never, chown=lambda path, uid, gid: owned.append((path, uid, gid)))
+    assert done == [f"made the storage root {root} for alpha"] and owned == [(str(root), 0, 30001)]
+    assert stat.S_IMODE(os.stat(root).st_mode) == 0o2770 and os.listdir(root) == []  # no skeleton: it is no home
+    # there now, and here the test's own group's: a project of that gid has nothing left to make, another is told
+    assert provision.plan(r, [], never, [Person("alpha", 0, MINE, "")]).steps == []
+    said = provision.plan(r, [], never, [alpha])
+    assert said.steps == [] and said.notes == [f"alpha: {root} belongs to gid {MINE}: left as it is"]
+    # nothing where the site keeps no projects' storage, and one line where its directory is not there
+    assert provision.plan(dataclasses.replace(r, projects_root=""), [], never, [alpha]).steps == []
+    gone = provision.plan(dataclasses.replace(r, projects_root=str(tmp_path / "nowhere")), [], never, [alpha, Person("beta", 0, 30002, "")])
+    assert gone.steps == [] and gone.notes == [f"{tmp_path / 'nowhere'} does not exist — no project's storage root is made in it"]
+
+
+def test_with_a_dataset_a_project_gets_a_child_of_it(tmp_path):
+    r = psite(tmp_path, "tank/project", "50G")
+    z = Zfs("tank/project", tmp_path / "project")
+    (tmp_path / "project" / "old").mkdir()  # a directory from before is said, never turned into a dataset here
+    p = provision.plan(r, [], z, [Person("alpha", 0, 30001, ""), Person("old", 0, 30002, "")])
+    root = tmp_path / "project" / "alpha"
+    assert [(s.what, s.dataset, s.mode, s.quota) for s in p.steps] == [("dataset", "tank/project/alpha", 0o2770, "50G")]
+    assert p.notes == [f"old: {tmp_path / 'project' / 'old'} is a directory, not the dataset tank/project/old: left as it is"]
+    owned = []
+    provision.apply(p, r, z, chown=lambda path, uid, gid: owned.append((uid, gid)))
+    assert ["zfs", "create", "-o", "refquota=50G", "tank/project/alpha"] in z.calls
+    assert owned == [(0, 30001)] and stat.S_IMODE(os.stat(root).st_mode) == 0o2770
+    # the people's quota and mode are their own: one plan makes both kinds
+    both = provision.plan(r, [Person("alice", 20001, 20001, "")], z, [Person("beta", 0, 30003, "")])
+    assert [(s.person.name, s.what, s.mode, s.quota) for s in both.steps] == [("alice", "directory", 0o750, ""),
+                                                                              ("beta", "dataset", 0o2770, "50G")]
+    # the parent is not there: said, and nothing made
+    lost = provision.plan(dataclasses.replace(r, projects_dataset="tank/none"), [], z, [Person("beta", 0, 30003, "")])
+    assert lost.steps == [] and "tank/none: zfs does not list it" in lost.notes[0]
+
+
+def test_each_live_project_with_its_root_has_a_share_and_the_file_is_written_only_when_it_differs(tmp_path):
+    r = psite(tmp_path)
+    for cn in ("alpha", "gamma", "other"):
+        (tmp_path / "project" / cn).mkdir()
+    groups = [Person("alpha", 0, MINE, ""), Person("beta", 0, MINE, ""), Person("gamma", 0, MINE, ""), Person("other", 0, MINE + 1, "")]
+    record(tmp_path, alpha=0, gamma=1_700_000_000.0)  # gamma is archived; beta has no root yet; other's root is not its own
+    conf = tmp_path / "samba" / "site-projects.conf"
+    calls = []
+    sh = lambda cmd: (calls.append(cmd), (0, ""))[1]  # noqa: E731
+    assert provision.shares(r, groups, sh, check=True) == [f"would write {conf}: 1 project share(s)"] and not conf.exists()
+    assert provision.shares(r, groups, sh) == [f"wrote {conf}: 1 project share(s)"]
+    text = conf.read_text()
+    assert text.count("[") == 1 and f"[alpha]\n    path = {tmp_path / 'project' / 'alpha'}\n    valid users = @alpha\n    force group = alpha\n" in text
+    assert "read only = no" in text and "create mask = 0660" in text and "directory mask = 2770" in text
+    assert calls == [["smbcontrol", "all", "reload-config"]] and stat.S_IMODE(os.stat(conf).st_mode) == 0o644
+    assert provision.shares(r, groups, sh) == [] and len(calls) == 1  # as it is: not written, smbd not told
+    record(tmp_path, gamma=0)  # restored: its share comes back; archived again: withdrawn, the files stay
+    assert provision.shares(r, groups, sh) == [f"wrote {conf}: 2 project share(s)"] and "[gamma]" in conf.read_text()
+    record(tmp_path, gamma=1_700_000_001.0)
+    provision.shares(r, groups, sh)
+    assert "[gamma]" not in conf.read_text() and (tmp_path / "project" / "gamma").is_dir() and len(calls) == 3
+    # smbd not there to be told: the file is written and it is said
+    record(tmp_path, alpha=5.0)
+    assert "smbd was not told to reload" in provision.shares(r, groups, lambda cmd: (127, "not found"))[0]
+    # no Samba on this host, or no file named: nothing
+    assert provision.shares(dataclasses.replace(r, smb_conf=str(tmp_path / "none" / "x.conf")), groups, never) == []
+    assert provision.shares(dataclasses.replace(r, smb_conf=""), groups, never) == []
+
+
+def test_check_prints_a_projects_root_and_the_shares_too(tmp_path, monkeypatch, capsys):
+    r = psite(tmp_path)
+    (tmp_path / "project" / "beta").mkdir()
+    monkeypatch.setattr(provision, "rules", lambda: r)
+    monkeypatch.setattr(provision, "people", lambda rules: [])
+    monkeypatch.setattr(provision, "projects", lambda rules: [Person("alpha", 0, 30001, ""), Person("beta", 0, MINE, "")])
+    monkeypatch.setattr(provision, "run", never)
+    assert provision.main(["--check"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"alpha: would make the storage root {tmp_path / 'project' / 'alpha'}",
+        f"would write {tmp_path / 'samba' / 'site-projects.conf'}: 1 project share(s)"]
+    assert not (tmp_path / "project" / "alpha").exists() and not (tmp_path / "samba" / "site-projects.conf").exists()

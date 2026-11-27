@@ -204,3 +204,40 @@ def test_the_directory_refusing_is_a_reference_and_leaves_no_half_project(env):
     d.fail_projects = None
     assert api(a, s, "GET", P).json()["projects"] == []
     assert create(a, s, "half").status_code == 201  # the name is free: nothing was kept
+
+
+def test_a_projects_storage_shows_to_its_members_and_root_is_asked_for_it(tmp_path):
+    from portal.config import Settings
+    from portal.invites import InviteStore
+    from portal.main import create_app
+    from portal.projects import ProjectStore
+    from portal.requests import RequestStore
+
+    from .test_app import FakeDirectory, FakeKAdmin, FakeKerberos
+
+    asked = tmp_path / "provision-requests"
+    s = Settings(session_secret="x" * 40, cookie_secure=False, audit_log=str(tmp_path / "audit.log"), kadmin_policy="",
+                 projects_root=str(tmp_path / "project"), provision_requests=str(asked))
+    d, k = FakeDirectory(s), FakeKerberos()
+    app = create_app(s, d, k, FakeKAdmin(k, d), projects=ProjectStore(":memory:"), requests=RequestStore(":memory:"),
+                     invites=InviteStore(":memory:"))
+    a, _ = login(app, "alice", "alice-password-1")
+    h, _ = login(app, "helen", "helen-password-1")
+    v = create(a, s, "chain").json()
+    assert v["storage"] == str(tmp_path / "project" / "chain") and v["storage_ready"] is False
+    assert float(asked.read_text()) > 0  # root makes the root and the share now (portal/provision.py)
+    (tmp_path / "project" / "chain").mkdir(parents=True)
+    assert api(a, s, "GET", f"{P}/chain").json()["storage_ready"] is True
+    seen = api(h, s, "GET", f"{P}/chain").json()  # listed, and she is no member: the path is not hers to see
+    assert seen["storage"] is None and seen["storage_ready"] is False
+    for step in ("archive", "restore"):  # the share is withdrawn and given back
+        asked.unlink()
+        assert api(a, s, "POST", f"{P}/chain/{step}").status_code == 200 and asked.exists()
+    asked.unlink()
+    assert api(a, s, "DELETE", f"{P}/chain?confirm=chain").status_code == 200 and asked.exists()
+    # a site that keeps no storage for projects says none
+    off = create_app(Settings(session_secret="x" * 40, cookie_secure=False, audit_log=str(tmp_path / "audit.log"), kadmin_policy="",
+                              projects_root="", provision_requests=str(asked)), d, k, FakeKAdmin(k, d),
+                     projects=ProjectStore(":memory:"), requests=RequestStore(":memory:"), invites=InviteStore(":memory:"))
+    a2, _ = login(off, "alice", "alice-password-1")
+    assert create(a2, s, "quiet").json()["storage"] is None

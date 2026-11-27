@@ -48,6 +48,8 @@ LANG: dict[str, str] = {
     '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.': 'No such folder. Make it, or register the right path.',
     '폴더가 아닙니다. 노트가 든 폴더의 경로를 등록하세요.': "Not a folder. Register the path of the folder that holds the notes.",
     '내 것이 아닌 폴더입니다. 내 저장소 안의 폴더를 등록하세요.': 'Not your folder. Register a folder of your own storage.',
+    '프로젝트의 것이 아닌 폴더입니다. 프로젝트 저장소 안에서 만든 폴더를 등록하세요.': 'Not the project\'s folder. Register a folder made inside the project\'s storage.',
+    '이 프로젝트의 구성원이 아닙니다.': 'You are not a member of this project.',
     '읽기 전용으로만 붙일 수 있는 폴더입니다.': 'This folder can only be attached read-only.',
     '볼트로 등록할 수 있는 곳 밖입니다.': 'Outside where a vault may be.',
     "경로에 '..' 은 쓰지 않습니다.": "No '..' in a path.",

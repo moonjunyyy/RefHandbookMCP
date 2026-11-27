@@ -19,9 +19,22 @@ Only what is missing is made. Nothing is removed, overwritten or given to anothe
 account keeps its files (as the portal says), and a path that exists is left as it is — reported
 when it is not the person's.
 
+A project is a group of more than one, and its storage is the group's as a person's is their private
+group's (docs/projects.md). For every project group NSS lists (a gid in PORTAL_PROJECT_GID_MIN..MAX):
+
+    the storage root   <PORTAL_PROJECTS_ROOT>/<cn>, root's with the project's group, mode 2770 (what a
+                       member makes in it is the group's). A child of PORTAL_PROJECTS_DATASET where one
+                       is named (PORTAL_PROJECT_QUOTA its refquota), else a directory.
+    the share          a section [<cn>] in PORTAL_PROJECTS_SMB_CONF for every project that has its root
+                       and is not archived (the portal's record says which): valid users = @<cn>,
+                       force group = <cn>. The file is written only when it differs, and smbd is told
+                       to reload; the host's admin includes it once from smb.conf. An archived or
+                       deleted project loses its section and keeps its files.
+
 `python -m portal.provision` does it, as root, from <name>-provision.service: started when the
-portal makes an account (it writes <state>/provision-requests, which <name>-provision.path watches)
-and every minute by <name>-provision.timer. --check prints what it would do and changes nothing.
+portal makes an account or a project, or archives, restores or deletes one (it writes
+<state>/provision-requests, which <name>-provision.path watches) and every minute by
+<name>-provision.timer. --check prints what it would do and changes nothing.
 
 Directories from before. Where a storage root is still a plain directory of the parent dataset, it
 stays one until root says so: `--adopt NAME…` (or `--adopt-all`) turns it into the dataset. The
@@ -40,9 +53,11 @@ Standard library only: this runs as root.
 from __future__ import annotations
 
 import argparse
+import grp
 import os
 import pwd
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -57,6 +72,9 @@ PART = ".~provision~"  # a file being copied, until it is whole (one at a time i
 SKEL = "/etc/skel"
 LOGIN_DEFS = "/etc/login.defs"
 MOUNTINFO = "/proc/self/mountinfo"
+PROJECT_MODE = 0o2770  # a project's storage root: the group's, and what is made in it stays the group's
+SHARES_HEAD = ("# Written by the provisioner (portal/provision.py): a share for each project that has its storage root.\n"
+               "# Not to be edited: it is written again when the projects change. Include it once from smb.conf.\n")
 
 Sh = Callable[[list[str]], tuple[int, str]]  # a command: its exit status, and what it printed (its error when it failed)
 Chown = Callable[[str, int, int], None]
@@ -97,6 +115,13 @@ class Rules:
     mode: int = 0o700  # of a new storage root and a new home
     skel: str = SKEL
     trusted: int = 0  # root creates only in directories that are this uid's alone to write in
+    projects_root: str = ""  # PORTAL_PROJECTS_ROOT: the directory of the projects' storage roots; "": none is made
+    projects_dataset: str = ""  # PORTAL_PROJECTS_DATASET: the parent of each project's dataset; "": directories
+    project_quota: str = ""  # PORTAL_PROJECT_QUOTA: a new project dataset's refquota; "": none
+    gid_min: int = 0  # the groups that are projects: PORTAL_PROJECT_GID_MIN..PORTAL_PROJECT_GID_MAX
+    gid_max: int = -1
+    projects_db: str = ""  # the portal's record of projects (which are archived), read-only
+    smb_conf: str = ""  # PORTAL_PROJECTS_SMB_CONF: the projects' share sections; "": none is written
 
 
 def rules() -> Rules:
@@ -104,7 +129,10 @@ def rules() -> Rules:
     from .config import Settings
 
     s = Settings()
-    return Rules(s.uid_min, s.uid_max, s.storage_format, s.storage_dataset, s.storage_quota, home_mode())
+    return Rules(s.uid_min, s.uid_max, s.storage_format, s.storage_dataset, s.storage_quota, home_mode(),
+                 projects_root=s.projects_root, projects_dataset=s.projects_dataset, project_quota=s.project_quota,
+                 gid_min=s.project_gid_min, gid_max=s.project_gid_max, projects_db=s.projects_db,
+                 smb_conf=s.projects_smb_conf)
 
 
 @dataclass(frozen=True)
@@ -122,6 +150,36 @@ def people(r: Rules, accounts: Callable[[], Iterable[pwd.struct_passwd]] = pwd.g
         if r.uid_min <= pw.pw_uid <= r.uid_max and NAME_RE.match(pw.pw_name):
             found.setdefault(pw.pw_name, Person(pw.pw_name, pw.pw_uid, pw.pw_gid, pw.pw_dir))
     return sorted(found.values(), key=lambda p: p.name)
+
+
+def projects(r: Rules, groups: Callable[[], Iterable[grp.struct_group]] = grp.getgrall) -> list[Person]:
+    """The project groups NSS lists (a gid in the portal's project range), each as the owner of its
+    storage: root's, with the group's gid."""
+    found: dict[str, Person] = {}
+    for g in groups():
+        if r.gid_min <= g.gr_gid <= r.gid_max and NAME_RE.match(g.gr_name):
+            found.setdefault(g.gr_name, Person(g.gr_name, 0, g.gr_gid, ""))
+    return sorted(found.values(), key=lambda p: p.name)
+
+
+def project_root(r: Rules, cn: str) -> str:
+    return os.path.normpath(os.path.join(r.projects_root, cn))
+
+
+def archived(db: str) -> set[str]:
+    """The projects the portal's record holds as archived (read-only; none where it cannot be read)."""
+    if not db or not os.path.exists(db):
+        return set()
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return set()
+    try:
+        return {row[0] for row in con.execute("SELECT cn FROM projects WHERE archived != 0")}
+    except sqlite3.Error:
+        return set()
+    finally:
+        con.close()
 
 
 def storage_of(r: Rules, name: str) -> str:
@@ -186,9 +244,11 @@ def aside_of(parent: str, name: str) -> tuple[Path, Path]:
 @dataclass(frozen=True)
 class Step:
     what: str  # "dataset" | "directory" | "mount" | "home" | "adopt"
-    person: Person
+    person: Person  # the owner: a person, or a project (root's, with the group's gid)
     path: str
     dataset: str = ""
+    mode: int = 0o700  # of what is made (the owner's alone where nothing says more)
+    quota: str = ""  # a new dataset's refquota
 
 
 @dataclass
@@ -211,20 +271,24 @@ def _once(notes: list[str], note: str) -> None:
         notes.append(note)
 
 
-def plan(r: Rules, who: list[Person], sh: Sh = run) -> Plan:
-    """What is missing now: each person's storage root (a dataset, or a directory) and home."""
+def _listed(dataset: str, sh: Sh, notes: list[str]) -> tuple[dict[str, tuple[str, bool]] | None, str]:
+    """A parent dataset as zfs lists it with its children, and its mount point; None where no storage root
+    can be made under it now (and `notes` says why)."""
+    known = datasets(dataset, sh)
+    if not known or dataset not in known:
+        notes.append(f"{dataset}: zfs does not list it — no storage root is made until it does")
+        return None, ""
+    if not known[dataset][1]:
+        notes.append(f"{dataset} is not mounted — no storage root is made until it is")
+        return None, ""
+    return known, known[dataset][0]
+
+
+def plan(r: Rules, who: list[Person], sh: Sh = run, projects: Iterable[Person] = ()) -> Plan:
+    """What is missing now: each person's storage root (a dataset, or a directory) and home, and each
+    project's storage root — the group's, as a person's is their private group's."""
     out = Plan()
-    known, parent = None, ""
-    if r.dataset:
-        known = datasets(r.dataset, sh)
-        if not known or r.dataset not in known:
-            out.notes.append(f"{r.dataset}: zfs does not list it — no storage root is made until it does")
-            known = None
-        elif not known[r.dataset][1]:
-            out.notes.append(f"{r.dataset} is not mounted — no storage root is made until it is")
-            known = None
-        else:
-            parent = known[r.dataset][0]
+    known, parent = _listed(r.dataset, sh, out.notes) if r.dataset else (None, "")
     for p in who:
         try:
             root = storage_of(r, p.name)
@@ -250,14 +314,14 @@ def plan(r: Rules, who: list[Person], sh: Sh = run) -> Plan:
                 if aside.is_dir():
                     out.kept.append(f"{p.name}: the directory from before {child} is kept at {aside} — remove it after a look")
             elif st is None:
-                out.steps.append(Step("dataset", p, root, child))
+                out.steps.append(Step("dataset", p, root, child, r.mode, r.quota))
             elif stat.S_ISDIR(st.st_mode) and st.st_dev == os.stat(parent).st_dev:
                 out.adopt.append(Step("adopt", p, root, child))
             else:
                 out.notes.append(f"{p.name}: {root} is not a directory of {r.dataset}: left as it is")
         elif not r.dataset:
             if st is None:
-                out.steps.append(Step("directory", p, root))
+                out.steps.append(Step("directory", p, root, "", r.mode))
             elif not stat.S_ISDIR(st.st_mode):
                 out.notes.append(f"{p.name}: {root} is not a directory: left as it is")
             elif st.st_uid != p.uid:
@@ -265,10 +329,80 @@ def plan(r: Rules, who: list[Person], sh: Sh = run) -> Plan:
         home = os.path.normpath(p.home) if p.home.startswith("/") else ""
         if home.count("/") >= 2 and home != root and _lstat(home) is None:
             if os.path.isdir(os.path.dirname(home)):
-                out.steps.append(Step("home", p, home))
+                out.steps.append(Step("home", p, home, "", r.mode))
             else:
                 _once(out.notes, f"{os.path.dirname(home)} does not exist — no home is made in it")
+    groups = list(projects) if r.projects_root else []
+    known, parent = _listed(r.projects_dataset, sh, out.notes) if groups and r.projects_dataset else (None, "")
+    for p in groups:
+        root = project_root(r, p.name)
+        st = _lstat(root)
+        if st is None and not os.path.isdir(os.path.dirname(root)):
+            _once(out.notes, f"{os.path.dirname(root)} does not exist — no project's storage root is made in it")
+        elif st is not None and not stat.S_ISDIR(st.st_mode):
+            out.notes.append(f"{p.name}: {root} is not a directory: left as it is")
+        elif known is not None:
+            child = f"{r.projects_dataset}/{p.name}"
+            if child in known:
+                at, is_mounted = known[child]
+                if at != root:
+                    out.notes.append(f"{p.name}: {child} is mounted at {at}, not at {root}: left as it is")
+                elif not is_mounted:
+                    out.steps.append(Step("mount", p, root, child))
+                elif st is not None and st.st_gid != p.gid:
+                    out.notes.append(f"{p.name}: {root} belongs to gid {st.st_gid}: left as it is")
+            elif st is None:
+                out.steps.append(Step("dataset", p, root, child, PROJECT_MODE, r.project_quota))
+            else:
+                out.notes.append(f"{p.name}: {root} is a directory, not the dataset {child}: left as it is")
+        elif not r.projects_dataset:
+            if st is None:
+                out.steps.append(Step("directory", p, root, "", PROJECT_MODE))
+            elif st.st_gid != p.gid:
+                out.notes.append(f"{p.name}: {root} belongs to gid {st.st_gid}: left as it is")
     return out
+
+
+def share_sections(r: Rules, live: list[Person]) -> str:
+    """smb.conf sections, one share a project: the group's, and what is made through it stays the group's."""
+    out = [SHARES_HEAD]
+    for p in live:
+        out.append(f"[{p.name}]\n    path = {project_root(r, p.name)}\n    valid users = @{p.name}\n"
+                   f"    force group = {p.name}\n    read only = no\n    create mask = 0660\n    directory mask = 2770\n")
+    return "\n".join(out)
+
+
+def shares(r: Rules, projects: Iterable[Person], sh: Sh = run, check: bool = False) -> list[str]:
+    """Keep the projects' share sections as the projects are: a section for each that is not archived and
+    has its storage root with its own group. Written only when it differs, then smbd is told to reload.
+    Nothing where the file's directory is absent (no Samba on this host). Returns what it did — with
+    `check`, what it would do."""
+    if not r.smb_conf or not r.projects_root:
+        return []
+    conf = Path(r.smb_conf)
+    if not conf.parent.is_dir():
+        return []
+    gone = archived(r.projects_db)
+    live = []
+    for p in projects:
+        st = _lstat(project_root(r, p.name))
+        if p.name not in gone and st is not None and stat.S_ISDIR(st.st_mode) and st.st_gid == p.gid:
+            live.append(p)
+    text = share_sections(r, live)
+    try:
+        old = conf.read_text()
+    except OSError:
+        old = None
+    if old == text:
+        return []
+    if check:
+        return [f"would write {conf}: {len(live)} project share(s)"]
+    tmp = conf.with_name(conf.name + ".new")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o644)
+    tmp.replace(conf)
+    rc, out = sh(["smbcontrol", "all", "reload-config"])
+    return [f"wrote {conf}: {len(live)} project share(s)" + ("" if rc == 0 else f" (smbd was not told to reload: {out or rc})")]
 
 
 def _may_create_in(path: str, trusted: int) -> str | None:
@@ -303,7 +437,7 @@ def apply(p: Plan, r: Rules, sh: Sh = run, chown: Chown = os.lchown) -> list[str
             continue
         why = _may_create_in(s.path, r.trusted)
         if why is None and s.what == "dataset":
-            why = make_dataset(s.dataset, s.path, r.quota, sh)
+            why = make_dataset(s.dataset, s.path, s.quota, sh)
         elif why is None:
             try:
                 os.mkdir(s.path, 0o700)
@@ -319,7 +453,7 @@ def apply(p: Plan, r: Rules, sh: Sh = run, chown: Chown = os.lchown) -> list[str
                 for n in dirs + files:
                     chown(os.path.join(base, n), who.uid, who.gid)
         chown(s.path, who.uid, who.gid)
-        os.chmod(s.path, r.mode)
+        os.chmod(s.path, s.mode)
         done.append(f"made {describe(s)} for {who.name}" + (f" ({len(lost)} of {r.skel} not copied: {lost[0]})" if lost else ""))
     return done
 
@@ -547,7 +681,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}")
         return 2
     who = people(r)
-    p = plan(r, who, run)
+    groups = projects(r) if r.projects_root else []
+    p = plan(r, who, run, groups)
     for line in p.notes:
         print(line)
     if a.check:
@@ -555,13 +690,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{s.person.name}: would make {describe(s)}")
         for s in p.adopt:
             print(f"{s.person.name}: {s.path} is a directory; --adopt {s.person.name} makes it the dataset {s.dataset}")
-        for line in p.kept:
+        for line in p.kept + shares(r, groups, run, check=True):
             print(line)
         return 0
     if os.geteuid() != 0:
         print("error: provisioning needs root (or run with --check)")
         return 1
-    for line in apply(p, r, run):
+    for line in apply(p, r, run) + shares(r, groups, run):
         print(line)
     names = sorted({s.person.name for s in p.adopt} | set(unfinished(r, who, run))) if a.adopt_all else a.adopt
     failed = 0

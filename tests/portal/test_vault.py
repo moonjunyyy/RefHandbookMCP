@@ -244,3 +244,49 @@ def test_reading_does_not_wait_for_the_index(client, home):
         th.start()
         th.join(5)
     assert got == [("Home.md", True)]
+
+
+# ── a project's vault: a directory under a group's root, every member's ───────────────────
+
+
+def test_a_projects_vault_is_every_members(tmp_path, key):
+    notes = tmp_path / "project" / "alpha" / "Notes"
+    notes.mkdir(parents=True)
+    (notes / "Plan.md").write_text("# Plan\n\nWhat we do next.\n")
+    (tmp_path / "project" / "beta").mkdir()
+    member = {"alice": ["alice", "alpha", "ghost"], "bob": ["alpha", "bob"], "carol": ["carol"]}
+    s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
+    c = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state"),
+                              roots=f"{tmp_path}/data/{{user}}=storage,{tmp_path}/project/{{group}}=project",
+                              groups_of=lambda uid: member.get(uid, [])))
+    alice, bob, carol = as_user(key, "alice"), as_user(key, "bob"), as_user(key, "carol")
+    V = "/vault/api/v1/vaults"
+    # where one may be: the person's own storage, and the root of each group of theirs that is there
+    assert c.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice", f"{tmp_path}/project/alpha"]
+    assert c.get(V, headers=carol).json()["roots"] == [f"{tmp_path}/data/carol"]
+    r = register(c, alice, str(notes), "Notes")
+    assert r.status_code == 201 and r.json()["group"] == "alpha" and r.json()["status"] == "ok"
+    vid = r.json()["id"]
+    # the other member has it without registering, reads and writes it; one outside does not see it
+    assert [(v["id"], v["group"]) for v in c.get(V, headers=bob).json()["vaults"]] == [(vid, "alpha")]
+    assert c.get(f"{V}/{vid}/file?path=Plan.md", headers=bob).json()["text"].startswith("# Plan")
+    assert c.get(V, headers=carol).json()["vaults"] == [] and c.get(f"{V}/{vid}/tree", headers=carol).status_code == 404
+    assert register(c, bob, str(notes)).status_code == 409  # registered once, for all
+    assert register(c, carol, str(notes)).status_code == 400 and register(c, alice, f"{tmp_path}/project/beta").status_code == 400
+    assert c.patch(f"{V}/{vid}", headers={**bob, **JSON}, json={"name": "Shared"}).json()["name"] == "Shared"
+    assert c.get(V, headers=alice).json()["vaults"][0]["name"] == "Shared"
+    # root stages it for each member (the registry keeps it under @alpha)
+    reg = Registry(str(tmp_path / "state" / "vault.db"))
+    reg.add("@alpha", "Notes", str(notes))
+    reg.add("alice", "Own", f"{tmp_path}/data/alice/Own")
+    who = {"alpha": ["alice", "bob"]}
+    assert mounts.vault_picks(tmp_path / "state", members=lambda g: who.get(g, [])) == [
+        ("alice", [(f"{tmp_path}/data/alice/Own", True), (str(notes), True)]), ("bob", [(str(notes), True)])]
+    assert mounts.vault_picks(tmp_path / "state", members=lambda g: []) == [("alice", [(f"{tmp_path}/data/alice/Own", True)])]
+    # one who leaves the project has it no more; a member takes it off for everyone, the files stay
+    member["bob"] = ["bob"]
+    assert c.get(V, headers=bob).json()["vaults"] == [] and c.delete(f"{V}/{vid}", headers=bob).status_code == 404
+    assert c.delete(f"{V}/{vid}", headers=alice).status_code == 204 and (notes / "Plan.md").exists()
+    # a person's own vault is no group's
+    (tmp_path / "data" / "alice" / "Own").mkdir(parents=True)
+    assert register(c, alice, f"{tmp_path}/data/alice/Own").json()["group"] is None

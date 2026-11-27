@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import audit, validators
+from . import audit, provision, validators
 from .accounts import Forbidden
 from .config import Settings
 from .directory import DirectoryError, Project
@@ -137,6 +137,8 @@ class View:
     role: str  # owner | admin | member | none — what the viewer is to it
     member: bool  # the viewer is in its group (an admin may or may not be)
     requested: bool  # the viewer has asked to join and waits
+    storage: str = ""  # its storage root, to its members and those who manage it; "": the site keeps none
+    storage_ready: bool = False  # root has made it (portal/provision.py)
 
     @property
     def manages(self) -> bool:
@@ -304,11 +306,13 @@ class Projects:
         return "none"
 
     def _view(self, actor: Actor, p: Project, rec: Record) -> View:
+        role, member = self._role(actor, rec, p.members), actor.uid in p.members
+        storage = os.path.join(self.s.projects_root, p.cn) if self.s.projects_root and (member or role in MANAGERS) else ""
         return View(cn=p.cn, gid=p.gid_number, title=rec.title, description=rec.description,
                     join_policy=rec.join_policy, listed=rec.listed, created=rec.created, created_by=rec.created_by,
                     archived=rec.archived, members=p.members, owners=rec.owners,
-                    role=self._role(actor, rec, p.members), member=actor.uid in p.members,
-                    requested=self.store.requested(p.cn, actor.uid))
+                    role=role, member=member, requested=self.store.requested(p.cn, actor.uid),
+                    storage=storage, storage_ready=bool(storage) and os.path.isdir(storage))
 
     def _load(self, cn: str) -> tuple[Project, Record]:
         """The group and the record, or Forbidden (the same answer whether it is absent or hidden)."""
@@ -386,6 +390,7 @@ class Projects:
             self.directory.delete_project(cn)
             raise
         audit.record(actor.uid, "project_create", cn, True, ip, f"gid={p.gid_number} join={policy} listed={int(listed)}")
+        provision.request(self.s.provision_requests)  # root makes its storage root and its share
         return self._view(actor, p, rec)
 
     def update(self, actor: Actor, cn: str, values: dict[str, Any], ip: str) -> View:
@@ -412,6 +417,7 @@ class Projects:
         p, rec = self._manage(actor, cn)
         rec = self.store.set_archived(p.cn, True)
         audit.record(actor.uid, "project_archive", p.cn, True, ip)
+        provision.request(self.s.provision_requests)  # root withdraws its share
         return self._view(actor, p, rec)
 
     def restore(self, actor: Actor, cn: str, ip: str) -> View:
@@ -420,6 +426,7 @@ class Projects:
             raise ValidationError(t("보관된 프로젝트가 아닙니다."))
         rec = self.store.set_archived(p.cn, False)
         audit.record(actor.uid, "project_restore", p.cn, True, ip)
+        provision.request(self.s.provision_requests)
         return self._view(actor, p, rec)
 
     def delete(self, actor: Actor, cn: str, confirm: str, ip: str) -> View:
@@ -433,6 +440,7 @@ class Projects:
         self.directory.delete_project(p.cn)
         self.store.delete(p.cn, p.gid_number, actor.uid, p.members)
         audit.record(actor.uid, "project_delete", p.cn, True, ip, f"gid={p.gid_number} members={','.join(p.members)}")
+        provision.request(self.s.provision_requests)
         return view
 
     # ── members and owners ───────────────────────────────────────────────

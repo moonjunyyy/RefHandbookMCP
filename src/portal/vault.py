@@ -22,6 +22,10 @@ handbook's sandbox mounts: refhandbook/agents/mounts.py with --picks vault). Wit
 local run, the tests) the real path is used. A registered path must lie under an offered root
 (PORTAL_VAULT_ROOTS, the syntax of RHB_SANDBOX_MOUNTS). The index (search, links) is the service's
 own SQLite per vault, refreshed from the files' mtimes when asked.
+A vault is its owner's, and an owner is a group (docs/projects.md): a person's own vault is kept
+under their name; a directory under a group's root (an offer with {group}: a project's storage) is
+kept under @<group> and is every member's — any of them registers it once, and each sees, opens,
+renames and forgets it (`group` in its JSON names the group). Membership is what NSS says now.
 A vault's `status` is ok, pending (root has not staged it yet) or error, and `reason` says why in the
 person's words, with what to do (docs/apps-vault-calendar.md §7.5, R11); a refused registration says
 where a vault may be (400).
@@ -38,6 +42,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,6 +66,7 @@ MAX_TEXT = 4 << 20  # bytes of one note
 MAX_RAW = 64 << 20
 MAX_ENTRIES = 20000  # of one tree
 REFRESH_EVERY = 2.0  # seconds between two walks of the same vault
+GROUPS_EVERY = 30.0  # seconds a person's groups are kept before NSS is asked again
 WIKILINK = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]")
 TAG = re.compile(r"(?<![\w/])#([\w][\w/-]*)")
 SEGMENT = re.compile(r"^[^/\0]{1,255}$")
@@ -124,6 +130,13 @@ class Registry:
         with self._lock:
             row = self.db.execute("SELECT * FROM vaults WHERE uid=? AND id=?", (uid, vid)).fetchone()
         return self._rec(row) if row else None
+
+    def among(self, owners: list[str]) -> list[VaultRecord]:
+        """The vaults of these owners (a person, and @<group> for each group of theirs), the person's first."""
+        return [r for o in owners for r in self.of(o)]
+
+    def find(self, owners: list[str], vid: str) -> VaultRecord | None:
+        return next((r for o in owners if (r := self.get(o, vid)) is not None), None)
 
     def add(self, uid: str, name: str, path: str) -> VaultRecord:
         vid = uuid.uuid4().hex[:10]
@@ -434,7 +447,9 @@ class Vault:
 
 
 def create_app(settings: Settings | None = None, registry: Registry | None = None, public_key=None,  # noqa: ANN001
-               roots: str | None = None, stage: str | None = None, data_dir: str | None = None) -> FastAPI:
+               roots: str | None = None, stage: str | None = None, data_dir: str | None = None,
+               groups_of: Callable[[str], list[str]] | None = None) -> FastAPI:
+    """`groups_of`: the names of the groups a person is in (NSS unless given — the tests give it)."""
     s = settings or Settings()
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     registry = registry or Registry(s.vault_db)
@@ -443,6 +458,33 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     data = Path(data_dir or s.vault_data)
     vaults: dict[str, Vault] = {}
     open_lock = threading.Lock()
+    seen: dict[str, tuple[float, list[str]]] = {}  # a person's groups, asked of NSS at most every GROUPS_EVERY
+
+    def groups(uid: str) -> list[str]:
+        """The groups whose vaults are this person's too; none is asked for where no root is a group's."""
+        if groups_of is not None:
+            return groups_of(uid)
+        at, names = seen.get(uid, (0.0, []))
+        if time.monotonic() - at > GROUPS_EVERY or uid not in seen:
+            names = mounts.group_names(uid, offered)
+            seen[uid] = (time.monotonic(), names)
+        return names
+
+    def owners(uid: str) -> list[str]:
+        return [uid] + [f"@{g}" for g in groups(uid)]
+
+    def number(uid: str) -> int:
+        try:
+            import pwd
+
+            return pwd.getpwnam(uid).pw_uid
+        except KeyError:
+            return 0
+
+    def where(uid: str) -> list[str]:
+        """Where this person may register a vault: their own roots, and each group's that is there."""
+        n, gs = number(uid), groups(uid)
+        return [r for o in offered for r in mounts.roots_of(o, uid, n, gs, existing=True)]
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -477,6 +519,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             return t("폴더가 아닙니다. 노트가 든 폴더의 경로를 등록하세요.")
         if "is not yours" in said:
             return t("내 것이 아닌 폴더입니다. 내 저장소 안의 폴더를 등록하세요.")
+        if "is not the group" in said:
+            return t("프로젝트의 것이 아닌 폴더입니다. 프로젝트 저장소 안에서 만든 폴더를 등록하세요.")
+        if "of a group you are in" in said:
+            return t("이 프로젝트의 구성원이 아닙니다.")
         if "read-only" in said:
             return t("읽기 전용으로만 붙일 수 있는 폴더입니다.")
         if "leads outside" in said or "may mount from" in said:
@@ -499,10 +545,11 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     def item(uid: str, rec: VaultRecord) -> dict:
         st, why, _ = status(uid, rec)
-        return {"id": rec.id, "name": rec.name, "path": rec.path, "status": st, "reason": why, "created": rec.created}
+        return {"id": rec.id, "name": rec.name, "path": rec.path, "status": st, "reason": why, "created": rec.created,
+                "group": rec.uid[1:] if rec.uid.startswith("@") else None}
 
     def opened(uid: str, vid: str) -> Vault:
-        rec = registry.get(uid, vid)
+        rec = registry.find(owners(uid), vid)
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
         st, why, root = status(uid, rec)
@@ -537,14 +584,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.get(f"{PREFIX}/vaults")
     async def list_vaults(request: Request):
         uid = gate(request)
-        try:
-            import pwd
-
-            n = pwd.getpwnam(uid).pw_uid
-        except KeyError:
-            n = 0
-        where = [mounts.expand(o.template, uid, n) for o in offered]
-        return {"vaults": [item(uid, r) for r in registry.of(uid)], "roots": where}
+        return {"vaults": [item(uid, r) for r in registry.among(owners(uid))], "roots": where(uid)}
 
     @app.post(f"{PREFIX}/vaults")
     async def add_vault(request: Request):
@@ -554,24 +594,21 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         name = str(d.get("name") or "").strip()[:60]
         if not path:
             raise VaultError(400, t("경로를 주세요."))
-        try:
-            import pwd
-
-            n = pwd.getpwnam(uid).pw_uid
-        except KeyError:
-            n = 0
-        where = ", ".join(mounts.expand(o.template, uid, n) for o in offered)
+        n, gs = number(uid), groups(uid)
         if ".." in path.split("/"):
             raise VaultError(400, t("경로에 '..' 은 쓰지 않습니다."))
         try:
-            host, _ = mounts.source_path(path, offered, uid, n)
+            host, offer = mounts.source_path(path, offered, uid, n, gs)
+            _, group = mounts.root_under(host, offer, uid, n, gs)
         except mounts.MountError as e:
-            if not where:
+            may = ", ".join(where(uid))
+            if not may:
                 raise VaultError(400, t("이 사이트는 볼트를 둘 곳을 아직 열지 않았습니다. 관리자에게 물으세요.")) from e
-            raise VaultError(400, t("{path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: {where} 안의 폴더", path=path, where=where)) from e
-        if len(registry.of(uid)) >= 20:
+            raise VaultError(400, t("{path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: {where} 안의 폴더", path=path, where=may)) from e
+        owner = f"@{group}" if group else uid  # under a group's root it is the group's: every member's
+        if len(registry.of(owner)) >= 20:
             raise VaultError(409, t("볼트는 20개까지입니다."))
-        rec = registry.add(uid, name or host.rpartition("/")[2] or host, host)
+        rec = registry.add(owner, name or host.rpartition("/")[2] or host, host)
         if stage_root is not None:
             mounts.request(data)  # root stages it now (<name>-vault-mounts.path), else within a minute
         return JSONResponse(item(uid, rec), status_code=201)
@@ -583,7 +620,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         name = str(d.get("name") or "").strip()[:60]
         if not name:
             raise VaultError(400, t("이름을 적으세요."))
-        rec = registry.rename(uid, vid, name)
+        had = registry.find(owners(uid), vid)
+        rec = registry.rename(had.uid, vid, name) if had else None
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
         return item(uid, rec)
@@ -592,7 +630,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     async def retry_vault(request: Request, vid: str):
         """After the person fixed the folder: root looks again now, and the vault says where it stands."""
         uid = gate(request)
-        rec = registry.get(uid, vid)
+        rec = registry.find(owners(uid), vid)
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
         vaults.pop(f"{uid}/{vid}", None)
@@ -603,7 +641,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.delete(f"{PREFIX}/vaults/{{vid}}")
     async def remove_vault(request: Request, vid: str):
         uid = gate(request)
-        if not registry.remove(uid, vid):
+        had = registry.find(owners(uid), vid)
+        if not had or not registry.remove(had.uid, vid):
             raise VaultError(404, t("그런 볼트가 없습니다."))
         vaults.pop(f"{uid}/{vid}", None)
         if stage_root is not None:
