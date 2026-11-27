@@ -328,3 +328,20 @@ def test_a_projects_storage_shows_to_its_members_and_root_is_asked_for_it(tmp_pa
                      projects=ProjectStore(":memory:"), requests=RequestStore(":memory:"), invites=InviteStore(":memory:"))
     a2, _ = login(off, "alice", "alice-password-1")
     assert create(a2, s, "quiet").json()["storage"] is None
+
+
+def test_the_services_read_the_published_file(tmp_path):
+    from portal import permissions as pm
+
+    path = tmp_path / "policy.json"
+    policy = pm.Policy(str(path))
+    # no file yet (or none named): every member holds the base, no one more
+    assert policy.rights("lab", "bob", True) == set(pm.DEFAULT_BASE) and pm.Policy("").rights("lab", "bob", True) == set(pm.DEFAULT_BASE)
+    assert policy.rights("lab", "bob", False) == set()
+    pm.publish(str(path), {"lab": {"owner": "alice", "base": [], "groups": {"g": {"title": "t", "keys": ["task.edit"]}}, "grants": {"bob": ["g"]}}})
+    assert policy.rights("lab", "bob", True) == {"task.edit"} and policy.rights("lab", "alice", True) >= set(pm.KEYS)
+    assert policy.rights("other", "bob", True) == set(pm.DEFAULT_BASE)  # a project the file does not describe yet
+    pm.publish(str(path), {"lab": {"owner": "alice", "base": ["event.create"], "groups": {}, "grants": {}}})
+    assert policy.rights("lab", "bob", True) == {"event.create"}  # read again when it changes
+    path.write_text("not json")
+    assert policy.rights("lab", "bob", True) == set(pm.DEFAULT_BASE)  # unreadable: the base
