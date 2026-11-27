@@ -531,4 +531,12 @@ LANG: dict[str, str] = {
     '할 일': 'To-dos',
     '할 일 만들기 (제가 만든 것은 고치고 지우기)': 'Add to-dos (and change and delete those one made)',
     '할 일의 담당 정하기': "Set a to-do's assignee",
+    '[{site}] 새 사용 신청: {uid}': '[{site}] A new sign-up request: {uid}',
+    '검토: {url}': 'Review: {url}',
+    '목적: {purpose}': 'Purpose: {purpose}',
+    '사용자명: {uid}': 'Username: {uid}',
+    '새 사용 신청이 왔습니다.': 'A new sign-up request came.',
+    '신청 시각: {when}': 'Sent: {when}',
+    '이 메일은 신청을 검토할 수 있는 분께 사이트가 보냈습니다.': 'The site sent this to those who may review sign-up requests.',
+    '이름: {name}': 'Name: {name}',
 }

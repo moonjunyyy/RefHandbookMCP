@@ -95,6 +95,11 @@ def create_app(settings: Settings | None = None, directory=None, kerberos=None, 
     def url(path: str) -> str:
         return s.root_path + path
 
+    # a new sign-up request is told to those who may decide it (portal/mailer.py); a test puts its own here
+    from . import mailer, membership
+
+    app.state.notify_request = mailer.RequestNotifier(s, directory, membership.members_of, f"{s.public_url}{url('/admin/requests')}")
+
     def flash(request: Request, kind: str, msg: str) -> None:
         request.session.setdefault("flash", []).append([kind, msg])
 
@@ -322,6 +327,8 @@ def create_app(settings: Settings | None = None, directory=None, kerberos=None, 
             flash(request, "error", t("지금은 신청을 받을 수 없습니다. 관리자에게 직접 문의해 주세요."))
             return render(request, "request.html", values=dict(data))
         audit.record(None, "account_request", uid, added, ip(request), "" if added else "duplicate")
+        if added:  # those who decide requests are told (portal/mailer.py; nothing without a relay)
+            request.app.state.notify_request(uid, name, purpose)
         return render(request, "request_done.html")
 
     # ---- sign-up by invitation (public, with a link an admin made) -----------------------------
