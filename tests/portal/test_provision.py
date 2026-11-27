@@ -40,11 +40,7 @@ class Zfs:
         if cmd[:2] == ["zfs", "create"]:
             if "create" in self.fail:
                 return 1, "cannot create: out of space"
-            child = cmd[-1]
-            at = Path(self.sets[self.parent][0]) / child.rpartition("/")[2]
-            at.mkdir()
-            self.sets[child] = (str(at), True)
-            return 0, ""
+            return self.create(cmd[-1], "-p" in cmd)
         if cmd[:2] == ["zfs", "get"]:
             return 0, self.sets[cmd[-1]][0]
         if cmd[:2] == ["zfs", "set"]:
@@ -53,11 +49,30 @@ class Zfs:
             self.sets[child] = (new, True)
             return 0, ""
         if cmd[:2] == ["zfs", "mount"]:
+            if "mount" in self.fail:
+                return 1, "cannot mount: busy"
+            Path(self.sets[cmd[-1]][0]).mkdir(exist_ok=True)
             self.sets[cmd[-1]] = (self.sets[cmd[-1]][0], True)
             return 0, ""
         if cmd[0] == "umount":
             return 0, ""
         return 1, f"unexpected: {cmd}"
+
+
+def _create(self, child, above=False):
+    """A dataset under its parent's mount point; with `above`, the ones missing above it first (zfs create -p)."""
+    parent = child.rpartition("/")[0]
+    if parent not in self.sets:
+        if not above or "/" not in parent:
+            return 1, f"cannot create '{child}': parent does not exist"
+        self.create(parent, True)
+    at = Path(self.sets[parent][0]) / child.rpartition("/")[2]
+    at.mkdir()
+    self.sets[child] = (str(at), True)
+    return 0, ""
+
+
+Zfs.create = _create
 
 
 def never(cmd):
@@ -165,12 +180,76 @@ def test_what_exists_is_left_and_said_when_it_is_not_the_persons(tmp_path):
                        f"carol: {tmp_path / 'data' / 'carol'} is not a directory: left as it is"]
 
 
-def test_a_missing_directory_above_is_said_once_for_everyone(tmp_path):
-    r = site(tmp_path, storage=str(tmp_path / "nodata" / "{uid}"))
+def test_the_peoples_directory_is_made_when_it_is_missing_and_the_roots_in_the_same_run(tmp_path):
+    where = tmp_path / "nodata" / "all"  # the category, and a directory missing above it
+    r = site(tmp_path, storage=str(where / "{uid}"))
     two = [Person(n, 20001 + i, 20001 + i, str(tmp_path / "nohome" / n)) for i, n in enumerate(("alice", "bob"))]
     p = provision.plan(r, two, never)
-    assert p.steps == [] and p.notes == [f"{tmp_path / 'nodata'} does not exist — no storage root is made in it",
-                                         f"{tmp_path / 'nohome'} does not exist — no home is made in it"]
+    assert [(s.what, s.person.name, s.path, s.mode) for s in p.steps] == [
+        ("category", "", str(where), 0o755), ("directory", "alice", str(where / "alice"), 0o750),
+        ("directory", "bob", str(where / "bob"), 0o750)]
+    # a home's directory above is the entry's own path, no category of the storage: said, as before
+    assert p.notes == [f"{tmp_path / 'nohome'} does not exist — no home is made in it"]
+    owned = []
+    said = provision.apply(p, r, never, chown=lambda path, uid, gid: owned.append((path, uid, gid)))
+    assert said == [f"made the directory {where}, where the storage roots are",
+                    f"made the storage root {where / 'alice'} for alice", f"made the storage root {where / 'bob'} for bob"]
+    for d in (tmp_path / "nodata", where):  # root's, as the directory above is; everyone passes through
+        assert stat.S_IMODE(d.stat().st_mode) == 0o755 and (str(d), ME, MINE) in owned
+    assert (str(where / "alice"), 20001, 20001) in owned and stat.S_IMODE((where / "alice").stat().st_mode) == 0o750
+    again = provision.plan(r, [Person("alice", ME, MINE, ""), Person("bob", ME, MINE, "")], never)
+    assert again.steps == [] and again.notes == []
+    # with no one to make a root for, nothing of the kind is made
+    assert provision.plan(site(tmp_path, storage=str(tmp_path / "unused" / "{uid}")), [], never).steps == []
+    # a template that puts the account elsewhere has no one directory for everyone: said, as before
+    odd = provision.plan(site(tmp_path, storage=str(tmp_path / "per" / "{uid}" / "files")), [Person("alice", 20001, 20001, "")], never)
+    assert odd.steps == [] and odd.notes == [f"{tmp_path / 'per' / 'alice'} does not exist — no storage root is made in it"]
+
+
+def test_a_category_that_cannot_be_made_is_said_once_and_nothing_is_tried_in_it(tmp_path):
+    loose = tmp_path / "loose"  # anyone may write here: root makes nothing in it
+    loose.mkdir()
+    os.chmod(loose, 0o777)
+    r = site(tmp_path, storage=str(loose / "data" / "{uid}"))
+    p = provision.plan(r, [Person("alice", 20001, 20001, ""), Person("bob", 20002, 20002, "")], never)
+    assert [s.what for s in p.steps] == ["category", "directory", "directory"]
+    said = provision.apply(p, r, never, chown=lambda *a: None)
+    assert len(said) == 1 and "was not made" in said[0] and "is not root's alone to create in" in said[0]
+    assert not (loose / "data").exists()
+
+
+def test_the_peoples_dataset_is_made_when_zfs_does_not_list_it_and_the_roots_in_the_same_run(tmp_path):
+    r = site(tmp_path, "pool/store/data", "50G")
+    (tmp_path / "poolmnt").mkdir()
+    z = Zfs("pool", tmp_path / "poolmnt")  # the pool is there; neither pool/store nor pool/store/data is
+    where = tmp_path / "data"
+    alice = Person("alice", 20001, 20001, "")
+    p = provision.plan(r, [alice], z)
+    assert [(s.what, s.person.name, s.path, s.dataset) for s in p.steps] == [
+        ("category", "", str(where), "pool/store/data"), ("dataset", "alice", str(where / "alice"), "pool/store/data/alice")]
+    assert not p.notes
+    owned = []
+    said = provision.apply(p, r, z, lambda path, uid, gid: owned.append((path, uid, gid)))
+    assert said == [f"made the dataset pool/store/data at {where}, where the storage roots are",
+                    f"made the dataset pool/store/data/alice at {where / 'alice'} for alice"]
+    assert ["zfs", "create", "-p", "pool/store/data"] in z.calls  # the category takes no quota: that is each owner's
+    assert ["zfs", "set", f"mountpoint={where}", "pool/store/data"] in z.calls
+    assert ["zfs", "create", "-o", "refquota=50G", "pool/store/data/alice"] in z.calls
+    assert stat.S_IMODE(where.stat().st_mode) == 0o755 and (str(where), ME, MINE) in owned
+    again = provision.plan(r, [Person("alice", ME, MINE, "")], z)
+    assert again.steps == [] and again.notes == []
+
+
+def test_a_directory_with_things_in_it_is_never_mounted_over(tmp_path):
+    r = site(tmp_path, "pool/data")
+    (tmp_path / "poolmnt").mkdir()
+    z = Zfs("pool", tmp_path / "poolmnt")
+    (tmp_path / "data" / "carol").mkdir()  # someone's files, in a plain directory where the dataset would mount
+    alice = Person("alice", 20001, 20001, "")
+    p = provision.plan(r, [alice], z)
+    assert p.steps == [] and p.notes == [f"{tmp_path / 'data'} has things in it and is not the dataset pool/data: "
+                                         "left as it is — no storage root is made in it"]
+    assert provision.apply(p, r, z) == [] and not any(c[:2] == ["zfs", "create"] for c in z.calls)
 
 
 def test_root_creates_only_where_no_one_else_may_write(tmp_path):
@@ -217,14 +296,32 @@ def test_a_dataset_is_mounted_where_the_storage_path_says(tmp_path):
     assert provision.apply(p, r, z) == [f"mounted pool/data/alice at {at}"]
 
 
-def test_without_the_parent_dataset_no_storage_root_is_made_and_it_is_said(tmp_path):
-    r = site(tmp_path, "pool/absent")
+def test_without_the_pool_nothing_is_made_and_a_parent_that_is_not_mounted_is_mounted(tmp_path):
+    r = site(tmp_path, "nopool/absent")
     z = Zfs("pool/data", tmp_path / "data")
     alice = Person("alice", 20001, 20001, str(tmp_path / "home" / "alice"))
     p = provision.plan(r, [alice], z)
-    assert [s.what for s in p.steps] == ["home"] and "zfs does not list it" in p.notes[0]
-    z.sets["pool/absent"] = (str(tmp_path / "data"), False)
-    assert "is not mounted" in provision.plan(r, [alice], z).notes[0]
+    assert [s.what for s in p.steps] == ["home"] and "nopool/absent: zfs does not list it" in p.notes[0]
+    z.sets["nopool/absent"] = (str(tmp_path / "data"), False)  # there, and not mounted (after a boot)
+    p = provision.plan(r, [alice], z)
+    assert [(s.what, s.person.name, s.dataset) for s in p.steps] == [
+        ("mount", "", "nopool/absent"), ("dataset", "alice", "nopool/absent/alice"), ("home", "alice", "")]
+    assert provision.apply(p, r, z, lambda *a: None)[0] == f"mounted nopool/absent at {tmp_path / 'data'}"
+    assert z.sets["nopool/absent"][1] and (tmp_path / "data" / "alice").is_dir()
+    z.sets["nopool/absent"] = (str(tmp_path / "data"), False)  # not mounted again, and its bare mount point was written into
+    q = provision.plan(r, [Person("bob", 20002, 20002, "")], z)
+    assert q.steps == [] and "is not mounted and" in q.notes[0] and "has things in it" in q.notes[0]
+
+
+def test_a_parent_that_cannot_be_mounted_is_said_once_and_nothing_is_tried_in_it(tmp_path):
+    r = site(tmp_path, "pool/data")
+    z = Zfs("pool/data", tmp_path / "data")
+    z.sets["pool/data"] = (str(tmp_path / "data"), False)
+    z.fail.add("mount")
+    p = provision.plan(r, [Person("alice", 20001, 20001, ""), Person("bob", 20002, 20002, "")], z)
+    assert [s.what for s in p.steps] == ["mount", "dataset", "dataset"]
+    assert provision.apply(p, r, z, lambda *a: None) == ["could not mount pool/data: cannot mount: busy"]
+    assert not any(c[:2] == ["zfs", "create"] for c in z.calls)
 
 
 def test_a_directory_from_before_waits_until_root_adopts_it(tmp_path):
@@ -444,8 +541,39 @@ def test_a_project_gets_a_root_that_is_roots_with_its_group(tmp_path):
     assert said.steps == [] and said.notes == [f"alpha: {root} belongs to gid {MINE}: left as it is"]
     # nothing where the site keeps no projects' storage, and one line where its directory is not there
     assert provision.plan(dataclasses.replace(r, projects_root=""), [], never, [alpha]).steps == []
-    gone = provision.plan(dataclasses.replace(r, projects_root=str(tmp_path / "nowhere")), [], never, [alpha, Person("beta", 0, 30002, "")])
-    assert gone.steps == [] and gone.notes == [f"{tmp_path / 'nowhere'} does not exist — no project's storage root is made in it"]
+    # where the projects' directory is not there, it is made first; with no project nothing is
+    gone = dataclasses.replace(r, projects_root=str(tmp_path / "nowhere"))
+    p = provision.plan(gone, [], never, [alpha, Person("beta", 0, 30002, "")])
+    assert [(s.what, s.person.name) for s in p.steps] == [("category", ""), ("directory", "alpha"), ("directory", "beta")]
+    assert not p.notes and provision.plan(gone, [], never, []).steps == []
+
+
+def test_the_projects_category_is_made_as_the_peoples_is(tmp_path):
+    alpha = Person("alpha", 0, 30001, "")
+    where = tmp_path / "shared" / "project"
+    r = dataclasses.replace(psite(tmp_path), projects_root=str(where))
+    owned = []
+    said = provision.apply(provision.plan(r, [], never, [alpha]), r, never, chown=lambda path, uid, gid: owned.append((path, uid, gid)))
+    assert said == [f"made the directory {where}, where the storage roots are", f"made the storage root {where / 'alpha'} for alpha"]
+    assert stat.S_IMODE(where.stat().st_mode) == 0o755 and (str(where), ME, MINE) in owned
+    assert (str(where / "alpha"), 0, 30001) in owned and stat.S_IMODE((where / "alpha").stat().st_mode) == 0o2770
+    # as datasets: the projects' own, with what is missing above it, mounted at the projects' directory
+    d = dataclasses.replace(psite(tmp_path), projects_root=str(tmp_path / "pj"), projects_dataset="tank/site/project")
+    (tmp_path / "tankmnt").mkdir()
+    z = Zfs("tank", tmp_path / "tankmnt")
+    p = provision.plan(d, [], z, [alpha])
+    assert [(s.what, s.dataset) for s in p.steps] == [("category", "tank/site/project"), ("dataset", "tank/site/project/alpha")]
+    provision.apply(p, d, z, chown=lambda *a: None)
+    assert ["zfs", "create", "-p", "tank/site/project"] in z.calls
+    assert ["zfs", "set", f"mountpoint={tmp_path / 'pj'}", "tank/site/project"] in z.calls
+    assert stat.S_IMODE((tmp_path / "pj" / "alpha").stat().st_mode) == 0o2770
+    again = provision.plan(d, [], z, [Person("alpha", 0, MINE, "")])
+    assert again.steps == [] and again.notes == []
+    # one run makes both kinds' categories: a person's and a project's, each before its roots
+    both = dataclasses.replace(site(tmp_path, storage=str(tmp_path / "a" / "{uid}")), projects_root=str(tmp_path / "b"),
+                               gid_min=30000, gid_max=39999)
+    q = provision.plan(both, [Person("alice", 20001, 20001, "")], never, [alpha])
+    assert [(s.what, s.person.name) for s in q.steps] == [("category", ""), ("directory", "alice"), ("category", ""), ("directory", "alpha")]
 
 
 def test_with_a_dataset_a_project_gets_a_child_of_it(tmp_path):

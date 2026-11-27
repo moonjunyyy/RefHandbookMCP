@@ -1,7 +1,7 @@
 """Vaults: a person's markdown directories — the ones Obsidian opens — read and written in the browser,
 behind the site sign-in (docs/vault.md).
 
-    GET    /vault/api/v1/vaults                         {vaults: [...], roots: [...]} — theirs, and where they may add one
+    GET    /vault/api/v1/vaults                         {vaults: [...], roots: [...], places: [{path, group}]} — theirs, and where they may add one (whose each place is)
     POST   /vault/api/v1/vaults   {path, name}          register a directory of their storage
     PATCH  /vault/api/v1/vaults/<id>  {name}             call it something else
     POST   /vault/api/v1/vaults/<id>/retry              ask root to stage it again now (after fixing the folder)
@@ -481,10 +481,23 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         except KeyError:
             return 0
 
-    def where(uid: str) -> list[str]:
-        """Where this person may register a vault: their own roots, and each group's that is there."""
+    def places(uid: str) -> list[dict]:
+        """Where this person may register a vault, and whose each place is: their own roots (`group` None),
+        and the root of each group of theirs that is there (`group` names it: a project's storage)."""
         n, gs = number(uid), groups(uid)
-        return [r for o in offered for r in mounts.roots_of(o, uid, n, gs, existing=True)]
+        out: list[dict] = []
+        for o in offered:
+            if not mounts.is_group(o):
+                out.append({"path": mounts.expand(o.template, uid, n), "group": None})
+                continue
+            for g in gs:
+                root = mounts.expand(o.template, uid, n, g)
+                if os.path.isdir(root):
+                    out.append({"path": root, "group": g})
+        return out
+
+    def where(uid: str) -> list[str]:
+        return [p["path"] for p in places(uid)]
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -584,7 +597,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.get(f"{PREFIX}/vaults")
     async def list_vaults(request: Request):
         uid = gate(request)
-        return {"vaults": [item(uid, r) for r in registry.among(owners(uid))], "roots": where(uid)}
+        return {"vaults": [item(uid, r) for r in registry.among(owners(uid))], "roots": where(uid), "places": places(uid)}
 
     @app.post(f"{PREFIX}/vaults")
     async def add_vault(request: Request):

@@ -263,6 +263,8 @@ def test_a_projects_vault_is_every_members(tmp_path, key):
     V = "/vault/api/v1/vaults"
     # where one may be: the person's own storage, and the root of each group of theirs that is there
     assert c.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice", f"{tmp_path}/project/alpha"]
+    assert c.get(V, headers=alice).json()["places"] == [{"path": f"{tmp_path}/data/alice", "group": None},
+                                                        {"path": f"{tmp_path}/project/alpha", "group": "alpha"}]  # the list 'add a vault' offers
     assert c.get(V, headers=carol).json()["roots"] == [f"{tmp_path}/data/carol"]
     r = register(c, alice, str(notes), "Notes")
     assert r.status_code == 201 and r.json()["group"] == "alpha" and r.json()["status"] == "ok"

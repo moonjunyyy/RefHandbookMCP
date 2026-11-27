@@ -11,6 +11,8 @@ Before=@@unit:vault@@.service
 
 [Service]
 Type=oneshot
+# the same value the vault's own unit carries; vault.env may say otherwise for both
+Environment=PORTAL_VAULT_ROOTS=@@vault_roots@@
 EnvironmentFile=-/etc/@@unit:vault@@/vault.env
 ExecStart=@@code@@/.venv/bin/refhandbook mounts --picks vault --roots-env PORTAL_VAULT_ROOTS --data-dir /var/lib/@@unit:vault@@ --service-user @@user:vault@@ --stage /run/@@name@@-vault-mounts
 

@@ -21,6 +21,8 @@ StateDirectory=@@unit:vault@@
 StateDirectoryMode=0700
 Environment=PORTAL_SITE=@@site_file@@
 Environment=PORTAL_VAULT_STAGE=/run/@@name@@-vault-mounts
+# where a vault may be, from the site's storage (a person's, each project's); vault.env below may say otherwise
+Environment=PORTAL_VAULT_ROOTS=@@vault_roots@@
 EnvironmentFile=-/etc/@@unit:vault@@/vault.env
 WorkingDirectory=@@code@@
 ExecStart=@@code@@/.venv/bin/uvicorn portal.vault:create_app --factory \

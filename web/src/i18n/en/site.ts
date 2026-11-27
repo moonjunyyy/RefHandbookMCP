@@ -258,7 +258,9 @@ export const SITE: Record<string, string> = {
   '이 달 보기': 'This month',
   '이 날까지인 할 일': 'To-dos due by this day',
   // the notes' vaults and menus (pages/vault.ts; docs/apps-vault-calendar.md §7.5)
-  '내 저장소 안의 폴더가 볼트입니다 — Obsidian 이 여는 그 폴더. 아래 자리 안의 경로를 적으세요.': 'A vault is a folder inside your storage — the one Obsidian opens. Write its path inside the place below.',
+  '내 저장소나 내가 속한 프로젝트의 저장소 안의 폴더가 볼트입니다 — Obsidian 이 여는 그 폴더. 자리를 고르고 그 안의 경로를 적으세요.': 'A vault is a folder inside your storage or the storage of a project you are in — the one Obsidian opens. Choose the place and write the path inside it.',
+  '프로젝트 {group} — {path}': 'Project {group} — {path}',
+  '내 저장소 — {path}': 'My storage — {path}',
   '어디의': 'Inside',
   '폴더 (그 안의 경로)': 'Folder (the path inside it)',
   '폴더의 경로를 적으세요.': 'Write the folder’s path.',

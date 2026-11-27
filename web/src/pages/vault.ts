@@ -21,16 +21,17 @@ const HOME = 'Home.md';
 export const noteHref = (vid: string, path: string) => `/vault/${vid}/${path.split('/').map(encodeURIComponent).join('/')}`;
 const rawHref = (vid: string, path: string) => `/vault/api/v1/vaults/${vid}/raw?path=${encodeURIComponent(path)}`;
 
-/** Add a vault: a folder inside one of the roots the site offers (the person's storage), by the rest of
- * its path. True when one was added. */
-async function addVault(roots: string[]): Promise<boolean> {
-  const root = roots.length > 1
-    ? h('select', { name: 'root' }, roots.map(r => h('option', { value: r }, r)))
-    : h('code', { class: 'root' }, roots[0] ?? '');
+/** Add a vault: a folder inside one of the places the site offers — the person's storage, the storage of each
+ * project they are in — chosen from the list, by the rest of its path. True when one was added. */
+async function addVault(places: Json[]): Promise<boolean> {
+  const whose = (p: Json): string => p.group ? t('프로젝트 {group} — {path}', { group: p.group, path: p.path }) : t('내 저장소 — {path}', { path: p.path });
+  const root = places.length > 1
+    ? h('select', { name: 'root' }, places.map(p => h('option', { value: p.path }, whose(p))))
+    : h('code', { class: 'root' }, places[0]?.path ?? '');
   const sub = h('input', { type: 'text', name: 'sub', required: true, placeholder: 'Obsidian/Research', autofocus: true });
   const name = h('input', { type: 'text', name: 'name', maxlength: 60, placeholder: t('볼트 이름 (비우면 폴더 이름)') });
   const body = h('div', { class: 'fields' },
-    h('p', { class: 'small' }, t('내 저장소 안의 폴더가 볼트입니다 — Obsidian 이 여는 그 폴더. 아래 자리 안의 경로를 적으세요.')),
+    h('p', { class: 'small' }, t('내 저장소나 내가 속한 프로젝트의 저장소 안의 폴더가 볼트입니다 — Obsidian 이 여는 그 폴더. 자리를 고르고 그 안의 경로를 적으세요.')),
     h('label', null, t('어디의'), root),
     h('label', null, t('폴더 (그 안의 경로)'), sub),
     h('label', null, t('이름'), name));
@@ -38,7 +39,7 @@ async function addVault(roots: string[]): Promise<boolean> {
   if (!ok) return false;
   const rel = sub.value.trim().replace(/^\/+|\/+$/g, '');
   if (!rel) { flash('error', t('폴더의 경로를 적으세요.')); return false; }
-  const base = roots.length > 1 ? (root as HTMLSelectElement).value : roots[0] ?? '';
+  const base = places.length > 1 ? (root as HTMLSelectElement).value : places[0]?.path ?? '';
   await vaults.post('/vaults', { path: base ? `${base}/${rel}` : rel, name: name.value.trim() });
   return true;
 }
@@ -84,7 +85,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
   }
   const listed: Json = await vaults.get('/vaults');
   const have: Json[] = listed.vaults;
-  const roots: string[] = listed.roots ?? [];
+  const roots: Json[] = listed.places ?? (listed.roots ?? []).map((path: string) => ({ path }));  // the places a vault may be, with whose each is
   if (!have.length) {  // nothing yet: adding one is the page
     replace(main(), pageHead(t('노트')),
       h('p', { class: 'actions' }, button(t('볼트 추가'), async () => { if (await addVault(roots)) await vault(); }),

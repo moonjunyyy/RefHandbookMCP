@@ -42,6 +42,30 @@ def _f():  # noqa: ANN202 — the site's facts (portal/facts.py), read when a de
     return facts()
 
 
+# ── where the storage is: each default said once, and read by everything that offers the storage ─────────
+STORAGE = "/data/{uid}"  # a person's storage root unless the site says ({uid}: the account's name)
+PROJECTS = "/project"  # the directory the projects' storage roots are in unless the site says
+
+
+def _site(key: str, default: str, f=None) -> str:  # noqa: ANN001
+    """A setting of the site: PORTAL_<KEY>, else the key in [site] of the site file, else the default."""
+    return _env(key.upper(), (f or _f()).extra.get(key, default))
+
+
+def vault_roots_of(f=None) -> str:  # noqa: ANN001
+    """Where a vault may be unless the site says (PORTAL_VAULT_ROOTS, the mounts' FROM[=NAME] syntax): a
+    person's storage, and the storage of each project they are in. The installer writes it into the vault's
+    units (portal/deploy.py), so the service and root's reconciler read the same."""
+    from .provision import ACCOUNT  # how a storage template names the account
+
+    f = f or _f()
+    own = _site("storage_format", STORAGE, f)
+    for word in ACCOUNT:
+        own = own.replace(word, "{user}")
+    root = _site("projects_root", PROJECTS, f).rstrip("/")
+    return ",".join([f"{own}=storage"] + ([f"{root}/{{group}}=project"] if root else []))
+
+
 def _conf(role: str, name: str) -> str:
     """A file in the running unit's configuration directory (systemd's CONFIGURATION_DIRECTORY),
     else in /etc/<the role's unit>."""
@@ -97,7 +121,7 @@ class Settings:
     # (<name>-provision) makes the root and the entry's home when they are missing; the portal asks for it
     # (provision_requests) when it makes an account or a project. PORTAL_<NAME>, else the key in [site] of the site file
     # (a host's own dataset: site.local.toml) — the path the vault's roots and the sandbox's mounts offer.
-    storage_format: str = field(default_factory=lambda: _env("STORAGE_FORMAT", _f().extra.get("storage_format", "/data/{uid}")))
+    storage_format: str = field(default_factory=lambda: _site("storage_format", STORAGE))
     storage_dataset: str = field(default_factory=lambda: _env("STORAGE_DATASET", _f().extra.get("storage_dataset", "")))
     storage_quota: str = field(default_factory=lambda: _env("STORAGE_QUOTA", _f().extra.get("storage_quota", "")))
     provision_requests: str = field(default_factory=lambda: _env(
@@ -138,8 +162,9 @@ class Settings:
     # in (<projects_root>/<cn>, root's with the project's group; "": none is made, and nothing of a project's
     # storage shows), the ZFS dataset each project's own is a child of ("": plain directories) with the refquota
     # a new one is given ("": none), and the file root writes the projects' SMB sections to ("": none; the
-    # host's smb.conf includes it once). PORTAL_<NAME>, else the key in [site] of the site file.
-    projects_root: str = field(default_factory=lambda: _env("PROJECTS_ROOT", _f().extra.get("projects_root", "/project")))
+    # host's smb.conf includes it once). The provisioner makes the directory — or the dataset, mounted there —
+    # itself when a project needs it, as it does the people's. PORTAL_<NAME>, else the key in [site] of the site file.
+    projects_root: str = field(default_factory=lambda: _site("projects_root", PROJECTS))
     projects_dataset: str = field(default_factory=lambda: _env("PROJECTS_DATASET", _f().extra.get("projects_dataset", "")))
     project_quota: str = field(default_factory=lambda: _env("PROJECT_QUOTA", _f().extra.get("project_quota", "")))
     projects_smb_conf: str = field(default_factory=lambda: _env(
@@ -159,7 +184,7 @@ class Settings:
     vault_data: str = field(default_factory=lambda: _env("VAULT_DATA", running_dir("STATE_DIRECTORY", _f().state_dir("vault"))))
     # where a person may register a vault from (FROM[=NAME][:ro], as RHB_SANDBOX_MOUNTS); the stage root's
     # reconciler (<name>-vault-mounts) puts each registered directory, idmapped, under PORTAL_VAULT_STAGE
-    vault_roots: str = field(default_factory=lambda: _env("VAULT_ROOTS", "/data/{user}=storage"))
+    vault_roots: str = field(default_factory=lambda: _env("VAULT_ROOTS", vault_roots_of()))
     vault_stage: str = field(default_factory=lambda: _env("VAULT_STAGE", ""))
     # Who applicants contact about their personal data (shown in the consent notice).
     privacy_contact: str = field(default_factory=lambda: _env("PRIVACY_CONTACT", ""))

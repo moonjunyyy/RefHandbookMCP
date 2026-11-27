@@ -89,6 +89,8 @@ For every account NSS lists in the portal's uid range (`PORTAL_UID_MIN`–`MAX`)
   (`storage_quota`, a `refquota` given once, when it is made; later changes are the admin's `zfs
   set`), snapshots of its own, sent and destroyed by itself. Unset: a directory.
 - **the home** of the entry (`PORTAL_HOME_FORMAT`), with `/etc/skel` in it, when it is another path.
+- **the directory the roots are in** (`/data`), or the dataset `storage_dataset` mounted there, when it
+  is missing — the people's category, made as the projects' is ("The category", below).
 
 | key (`[site]`, or `PORTAL_<KEY>`) | |
 |---|---|
@@ -129,6 +131,17 @@ for it when a project is made, archived, restored or deleted.
 | `project_quota` | a new project dataset's `refquota`; unset: none |
 | `projects_smb_conf` | the file the shares are written to; `/etc/samba/<name>-projects.conf` unless set; `""`: none |
 
+- **The category.** The roots of one kind of owner are in one place: the directory they are in
+  (`/data` for the people's `/data/{uid}`, `projects_root` for the projects') and, where one is named,
+  the dataset theirs are children of (`storage_dataset`, `projects_dataset`). The provisioner makes it
+  as it makes a root — the same maker, the same guard, the same two forms, for people and projects
+  alike — when an owner of the kind needs a root and it is missing: the dataset (with the datasets
+  missing above it, under a pool that is there) mounted at that directory, or mounted when it is there
+  and is not; without a dataset, the directory, with the directories missing above it. Root's, 0755.
+  Nothing is made by hand. What it leaves, with a line: a directory with things in it where the
+  dataset would mount (mounting would hide them), and a pool zfs does not list. Where a storage
+  template puts the account elsewhere than last (`/x/{uid}/files`), there is no one directory for
+  everyone, and none is made.
 - **The storage root** is root's with the project's group, mode 2770: members read and write, what
   they make is the group's (the setgid bit), and no one else enters. It is made when missing and left
   when there: a path with another group, or a plain directory where a dataset is asked for, is
@@ -142,9 +155,12 @@ for it when a project is made, archived, restored or deleted.
   `smb.conf`. Where `/etc/samba` is absent nothing is written. Who may sign in to SMB is not the
   portal's and stays as it is (docs/smb.md).
 - **The notes and the sandbox** reach it by the mounts' offers (`agents/mounts.py`): with `{group}`
-  in a FROM, each group a person is in has a root there — `PORTAL_VAULT_ROOTS=/data/{user}=storage,/project/{group}=project`
-  for the notes (`/etc/<name>-vault/vault.env`), `/project/{group}=project` in `RHB_SANDBOX_MOUNTS`
-  for the sandbox (`/etc/<name>-handbook/handbook.env`). Those files are the host's own, made once and
+  in a FROM, each group a person is in has a root there. For the notes it follows from the site's
+  storage with no line added: the vault's two units carry `PORTAL_VAULT_ROOTS=/data/{user}=storage,/project/{group}=project`
+  (the people's storage and `<projects_root>/{group}`; `config.vault_roots_of`), and a line in
+  `/etc/<name>-vault/vault.env` replaces it. For the sandbox the administrator says what users may
+  mount: `<projects_root>/{group}=project` in `RHB_SANDBOX_MOUNTS` (`/etc/<name>-handbook/handbook.env`).
+  Those files are the host's own, made once and
   never overwritten: the entry is added there. A directory under a group's root may be picked when it
   has that group's gid, and it is staged for each member through a mount of their own with every id
   mapped as itself and two pairs changed places — the member with the service's user, the group with

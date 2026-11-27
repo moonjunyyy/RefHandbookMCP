@@ -781,7 +781,8 @@ async function run() {
   await page.waitForSelector('.menu[role=menu]');
   await pickItem(page, '볼트 추가…');
   await page.waitForSelector('dialog[open] input[name=sub]');
-  step('볼트 추가는 자리(루트) 안의 경로를 받는다', (await texts(page, 'dialog code.root')).join() === '/data/tester' && !!(await page.$('dialog input[name=name]')));
+  step('볼트 추가는 자리를 목록에서 고르고(내 저장소 · 내가 속한 프로젝트) 그 안의 경로를 받는다', JSON.stringify(await texts(page, 'dialog select[name=root] option')) === '["내 저장소 — /data/tester","프로젝트 chain — /project/chain"]'
+    && (await page.$eval('dialog select[name=root]', (e) => e.value)) === '/data/tester' && !!(await page.$('dialog input[name=name]')), JSON.stringify(await texts(page, 'dialog select[name=root] option')));
   await page.fill('dialog input[name=sub]', '../etc');
   allowed = 400;
   await page.click('dialog button:text-is("추가")');
