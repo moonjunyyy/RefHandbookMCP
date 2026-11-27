@@ -39,26 +39,70 @@ nothing else, nowhere else).
 ## The record (PORTAL_PROJECTS_DB)
 
 SQLite under `/var/lib/<name>-portal`, mode 0600, as the account requests and invitations: `projects`
-(title, description, `join_policy`, `listed`, created, by, archived), `owners`, `requests`,
-`invites` (the token's hash alone, as `portal/invites.py`). Owners are not in the directory because
-`posixGroup` has no owner attribute, and mixing in `groupOfNames` would make these groups unlike
-every other; membership is the directory's, policy is the portal's.
+(title, description, `join_policy`, `listed`, created, by, archived), `owners` (one row per project),
+`roles` (the permission groups: id, title, keys), `grants` (who holds which group), `bases` (what every
+member may do, where the owner changed it), `requests`, `invites` (the token's hash alone, as
+`portal/invites.py`). The owner is not in the directory because `posixGroup` has no owner attribute,
+and mixing in `groupOfNames` would make these groups unlike every other; membership is the
+directory's, policy is the portal's.
+
+Who may do what is also written, at every change and at each start, to one file the calendar and notes
+services read (`PORTAL_PROJECTS_POLICY`; the units set `/run/<name>-projects/policy.json`, the portal's
+runtime directory, 0755, the file 0644): those services run as other users and cannot read the
+portal's state. Where the file is not there (or a project is not in it yet), they give every member
+the default base and no one more.
 
 ## Who may do what
+
+A project has **one owner**, a member. Everything else a member may do is a **permission**: one feature
+of one app, named by a key (`src/portal/permissions.py`, the catalogue). The project page shows each
+app as a set of boxes, its head box checking all of its features — so a grant is "the whole calendar",
+or a part of it.
+
+| app | key | allows |
+|---|---|---|
+| 프로젝트 | `members` | add and remove members, answer join requests, make and revoke invitation links |
+| | `settings` | title, description, how one joins, listing; archive and restore |
+| | `grant` | give members permission groups, take them back |
+| 일정 | `event.create` | make events on the project's calendars; change and delete one's own |
+| | `event.edit` | change and delete anyone's |
+| | `event.assign` | set an event's 담당 |
+| | `calendar.manage` | make, rename, recolour and delete the project's calendars |
+| 할 일 | `task.create` | make to-dos on the project's list; change and delete one's own |
+| | `task.edit` | change and delete anyone's; clear the done ones |
+| | `task.assign` | set a to-do's 담당 |
+| 노트 | `vault.manage` | register, rename and remove the project's vaults |
+
+Who holds what:
+
+- **every member**: the base, a list the owner checks — by default `event.create` and `task.create`
+  (make things, and change and delete what one made). A to-do's 담당 checks it off whatever they hold.
+- **a permission group**: a name and a list the owner checks, given to members by whoever holds
+  `grant`. `admin` (관리자) is in every project and holds the whole catalogue until the owner changes
+  its list; it cannot be deleted. Others are the owner's to make (e.g. 일정관리자: the 일정 boxes).
+  A member's permissions are the base and the lists of the groups they hold; a group deleted is taken
+  from its members, and a member who leaves takes no group along.
+- **the owner**: everything, and three acts no group can be given — edit the groups and the base, hand
+  the project over to another member (the old owner stays a member, with the groups they hold), delete
+  it. The owner cannot leave or be removed while owner: hand it over first, or archive.
+- **a site admin**: the owner's rights on every project; a member of none unless added.
+
+The files of a project's storage are not behind permissions: every member reads and writes them over
+SMB and Obsidian (the folder is the group's, 2770), so editing a note's file is every member's. What
+the permissions decide is what the site's services do — the calendar service (its routes and a
+device's writes over CalDAV) and the notes service (a project's vaults).
 
 | | user | member | owner | admin |
 |---|---|---|---|---|
 | make a project (`PORTAL_PROJECT_CREATE=user`, the default; `admin`: admins only) | ✓ | | | ✓ |
 | see the listed ones; see one's own | ✓ | ✓ | ✓ | ✓, every one |
-| join: at once (`open`), by a request an owner answers (`request`), by a link alone (`invite`) | ✓ | | | |
-| leave | | ✓ | ✓ (not the last owner) | |
-| add and remove members, answer requests, make and revoke links | | | ✓ | ✓ |
-| change the title, description, policy, listing; make and unmake owners; archive, restore | | | ✓ | ✓ |
-| delete, typing the name again (`DELETE projects/<cn>?confirm=<cn>`) | | | ✓ | ✓ |
+| join: at once (`open`), by a request answered by one who holds `members` (`request`), by a link alone (`invite`) | ✓ | | | |
+| leave | | ✓ | (hand over first) | |
+| what the base and their groups allow | | ✓ | ✓, all | ✓, all |
+| edit the groups and the base; hand over; delete, typing the name again (`DELETE projects/<cn>?confirm=<cn>`) | | | ✓ | ✓ |
 
-An owner is a member who manages the project; there is always one (the last cannot leave, be
-removed or step down: make another owner, or archive). A site admin manages every project and is a
-member of none unless added. An archived project keeps its group and its members (their files stay
+A project's record from before had several owners: when the store opens, the one kept is the
+project's maker if still an owner, else the first by name, and the others are given 관리자. An archived project keeps its group and its members (their files stay
 readable, and `getent group` still shows it) but takes no change and no new member until it is
 restored; the provisioner withdraws its share. A deleted project is gone for good — its group (so
 every membership), its record, its requests and links — except one thing the portal keeps: that its

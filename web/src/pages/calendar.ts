@@ -95,6 +95,13 @@ function scaleKept(): Scale {
 /** The room there is for a grid that starts where `el` does: down to the window's lower edge. */
 const room = (el: HTMLElement) => Math.max(240, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 24));
 
+// what the viewer may do in each of their projects (portal/permissions.py, as the service says it at /calendars):
+// a person's own calendar is theirs alone
+let RIGHTS: Record<string, string[]> = {};
+const mayIn = (c: Json | undefined, key: string) => !c || c.kind !== 'group' || (RIGHTS[c.owner] ?? []).includes(key);
+const mayWrite = (c: Json | undefined, ev?: Json) => !c || c.kind !== 'group' || (ev
+  ? mayIn(c, 'event.edit') || (ev.created_by === frame.uid && mayIn(c, 'event.create')) : mayIn(c, 'event.create'));
+
 // ── the event dialog ──────────────────────────────────────────────────────
 
 /** Write an event (a new one on `day`, at `minutes` of it when given — all-day when `wholeDay` — or `ev` to
@@ -113,13 +120,16 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   const endAt = h('input', { type: 'datetime-local', value: localInput(end0), required: true });
   const startDay = h('input', { type: 'date', value: dayKey(start0), required: true });
   const endDay = h('input', { type: 'date', value: ev?.allday ? dayKey(new Date(end0.getTime() - 1)) : dayKey(end0), required: true });
-  const which = h('select', { name: 'cal' }, calendars.map(c => h('option', { value: c.id, selected: c.id === (ev?.cal ?? seed.cal ?? calendars[0]?.id) }, c.name)));
+  // a new event goes where one may make one; another's event in a project one may not change is shown, not edited
+  const writable = calendars.filter(c => mayWrite(c) || c.id === ev?.cal);
+  const readOnly = !!ev && !mayWrite(calendars.find(c => c.id === ev.cal), ev);
+  const which = h('select', { name: 'cal' }, writable.map(c => h('option', { value: c.id, selected: c.id === (ev?.cal ?? seed.cal ?? writable[0]?.id) }, c.name)));
   // the 담당: one member of the calendar's project, or none — a person's own calendar has no one to choose
   const who = h('select', { name: 'assignee' }) as HTMLSelectElement;
   const whoRow = h('label', null, t('담당'), who);
   const fillWho = async (): Promise<void> => {
     const c = calendars.find(x => x.id === which.value);
-    whoRow.hidden = c?.kind !== 'group';
+    whoRow.hidden = c?.kind !== 'group' || !mayIn(c, 'event.assign');
     const names: string[] = c?.kind === 'group' ? await cal.get(`/members?group=${encodeURIComponent(c.owner)}`).then(r => r.members, () => []) : [];
     const now = ev && ev.cal === c?.id ? ev.assignee ?? '' : '';
     replace(who, h('option', { value: '' }, t('없음')), names.map(m => h('option', { value: m, selected: m === now }, m)));
@@ -136,6 +146,15 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   allday.addEventListener('change', swap);
   swap();
   let remove = false;
+  if (readOnly) {  // the 담당 is shown as text; nothing is sent
+    const c = calendars.find(x => x.id === ev.cal);
+    await dialog(t('일정'), h('fieldset', { class: 'fields', disabled: true },
+      h('legend', { class: 'small' }, t('프로젝트 {g} 의 일정 — 고칠 권한이 없습니다', { g: c?.owner ?? '' })),
+      h('label', null, t('제목'), summary), timed, dated, h('label', null, t('캘린더'), which),
+      ev.assignee && h('label', null, t('담당'), h('input', { type: 'text', value: ev.assignee })),
+      h('label', null, t('장소'), where), h('label', null, t('메모'), note)), { justClose: true });
+    return false;
+  }
   const body = h('div', { class: 'fields' },
     h('label', null, t('제목'), summary),
     h('label', { class: 'check' }, allday, t('종일')),
@@ -228,7 +247,8 @@ async function editCalendar(projects: string[], c?: Json): Promise<Json | null> 
   const name = h('input', { type: 'text', name: 'name', required: true, maxlength: 60, value: c?.name ?? '' });
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();  // the theme's token, as the default
   const color = h('input', { type: 'color', name: 'color', value: c?.color || accent });
-  const group = h('select', { name: 'group' }, h('option', { value: '' }, t('내 것')), projects.map(g => h('option', { value: g }, t('프로젝트 {g}', { g }))));
+  const group = h('select', { name: 'group' }, h('option', { value: '' }, t('내 것')),
+    projects.filter(g => (RIGHTS[g] ?? []).includes('calendar.manage')).map(g => h('option', { value: g }, t('프로젝트 {g}', { g }))));
   const ok = await dialog(c ? t('캘린더 설정') : t('새 캘린더'), h('div', { class: 'fields' },
     h('label', null, t('이름'), name), h('label', null, t('색'), color),
     !c && projects.length > 0 && h('label', null, t('누구의'), group)), { ok: t('저장') });
@@ -473,10 +493,11 @@ export async function calendar(): Promise<void> {
       { label: t('이것만 보기'), run: () => { for (const x of calendars) if (x.id !== c.id) off.add(x.id); off.delete(c.id); keepHidden(off); drawHead(); draw(); } } ] },
     { items: [
       { label: t('이름·색 바꾸기…'), detail: c.kind === 'group' ? t('프로젝트 {g} 의 — 구성원이 함께 봅니다', { g: c.owner }) : undefined,
+        disabled: !mayIn(c, 'calendar.manage'),
         run: async () => { if (await editCalendar(projects, c)) { calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh(); } } },
       { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) } ] },
     { items: [
-      { label: t('지우기'), danger: true, disabled: c.main, detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
+      { label: t('지우기'), danger: true, disabled: c.main || !mayIn(c, 'calendar.manage'), detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
         if (await dialog(t('캘린더 지우기'), h('p', null, t('{name} 과 그 일정을 모두 지웁니다.', { name: c.name })), { ok: t('지우기'), danger: true, confirmWith: c.name })) {
           await cal.del(`/calendars/${c.id}`); calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh();
         } } } ] }];
@@ -824,6 +845,7 @@ export async function calendar(): Promise<void> {
   const listed = await cal.get('/calendars');
   calendars = listed.calendars;
   projects = listed.projects ?? [];
+  RIGHTS = listed.rights ?? {};
   keys([
     { key: 't', label: t('오늘'), run: () => go(view !== 'month' ? `/calendar?v=${view}&d=${today}` : `/calendar?d=${today}`) },
     { key: 'ArrowLeft', label: t('이전'), run: () => move(-1) },

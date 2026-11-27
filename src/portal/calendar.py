@@ -56,7 +56,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import caldav, membership, tokens
+from . import caldav, membership, permissions, tokens
 from .config import Settings
 from .i18n import N_, t
 from .security import SecurityHeadersMiddleware
@@ -694,12 +694,17 @@ def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str =
 
 def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None,  # noqa: ANN001
                projects_of: Callable[[str], set[str]] | None = None,
-               members_of: Callable[[str], list[str]] | None = None) -> FastAPI:
+               members_of: Callable[[str], list[str]] | None = None,
+               rights_of: Callable[[str, str], set[str]] | None = None) -> FastAPI:
+    """`rights_of(uid, project)`: what the person may do in the project (portal/permissions.py; the file the
+    portal writes, PORTAL_PROJECTS_POLICY, unless given — the tests give it)."""
     s = settings or Settings()
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.calendar_db)
     projects_of = projects_of or (lambda uid: membership.project_groups_of(uid, s.project_gid_min, s.project_gid_max))
     members_of = members_of or membership.members_of
+    policy = permissions.Policy(s.projects_policy)
+    rights_of = rights_of or (lambda uid, group: policy.rights(group, uid, group in projects_of(uid)))
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -799,6 +804,28 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
                 "start": fmt(start, allday), "end": fmt(end, allday), "allday": allday,
                 "rrule": rule.text() if rule else "", "exdates": sorted(set(exdates))}
 
+    def refuse(why: str) -> None:
+        if why:
+            raise CalendarError(403, why)
+
+    def need(uid: str, group: str, key: str) -> None:
+        if key not in rights_of(uid, group):
+            raise CalendarError(403, t("이 프로젝트에서 그 일을 할 권한이 없습니다."))
+
+    def event_refusal(uid: str, cal: Calendar, current: Event | None, assignee: str | None = None) -> str:
+        """Why `uid` may not write this event of a project's calendar ("" when they may): making one needs
+        event.create, changing or deleting one's own event.create and anyone's event.edit, a different 담당
+        event.assign (portal/permissions.py). A person's own calendar is theirs alone."""
+        if cal.kind != "group":
+            return ""
+        held = rights_of(uid, cal.owner)
+        ok = "event.create" in held if current is None else permissions.may_item(held, "event", current.created_by, uid)
+        if not ok:
+            return t("이 프로젝트에서 그 일정을 쓸 권한이 없습니다.")
+        if assignee is not None and assignee != (current.assignee if current else "") and "event.assign" not in held:
+            return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
+        return ""
+
     def span(request: Request) -> tuple[datetime, datetime]:
         lo = request.query_params.get("from", "")
         hi = request.query_params.get("to", "")
@@ -813,7 +840,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     @app.get(f"{PREFIX}/calendars")
     async def list_calendars(request: Request):
         uid = gate(request)
-        return {"calendars": [c.json() for c in visible(uid)], "projects": sorted(projects_of(uid))}
+        groups = sorted(projects_of(uid))
+        return {"calendars": [c.json() for c in visible(uid)], "projects": groups,
+                "rights": {g: [k for k in permissions.KEYS if k in rights_of(uid, g)] for g in groups}}
 
     @app.post(f"{PREFIX}/calendars")
     async def add_calendar(request: Request):
@@ -827,6 +856,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         if group:
             if group not in projects_of(uid):
                 raise CalendarError(404, t("그런 프로젝트가 없습니다."))
+            need(uid, group, "calendar.manage")
             c = store.add_calendar(group, "group", name, color)
         else:
             c = store.add_calendar(uid, "user", name, color)
@@ -835,7 +865,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     @app.patch(f"{PREFIX}/calendars/{{cid}}")
     async def update_calendar(request: Request, cid: str):
         uid = gate(request)
-        mine(uid, cid)
+        c = mine(uid, cid)
+        if c.kind == "group":
+            need(uid, c.owner, "calendar.manage")
         data = await body_of(request)
         name = text_field(data, "name", 60, required=True) if "name" in data else None
         color = text_field(data, "color", 7) if "color" in data else None
@@ -847,6 +879,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def delete_calendar(request: Request, cid: str):
         uid = gate(request)
         c = mine(uid, cid)
+        if c.kind == "group":
+            need(uid, c.owner, "calendar.manage")
         if c.main:
             raise CalendarError(409, t("기본 캘린더는 지울 수 없습니다."))
         store.delete_calendar(cid)
@@ -870,7 +904,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def add_event(request: Request):
         uid = gate(request)
         data = await body_of(request)
-        return JSONResponse(store.add_event(uid, **event_values(uid, data)).json(), status_code=201)
+        v = event_values(uid, data)
+        refuse(event_refusal(uid, store.calendar(v["cal"]), None, v["assignee"]))
+        return JSONResponse(store.add_event(uid, **v).json(), status_code=201)
 
     def owned_event(uid: str, eid: str) -> Event:
         e = store.event(eid)
@@ -887,12 +923,19 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         uid = gate(request)
         e = owned_event(uid, eid)
         data = await body_of(request)
-        return store.update_event(eid, uid, **event_values(uid, data, e)).json()
+        v = event_values(uid, data, e)
+        src, dst = store.calendar(e.cal), store.calendar(v["cal"])
+        if src.id == dst.id:
+            refuse(event_refusal(uid, src, e, v["assignee"]))
+        else:  # a move: taken from one calendar, made in the other
+            refuse(event_refusal(uid, src, e) or event_refusal(uid, dst, None, v["assignee"]))
+        return store.update_event(eid, uid, **v).json()
 
     @app.delete(f"{PREFIX}/events/{{eid}}")
     async def delete_event(request: Request, eid: str):
         uid = gate(request)
-        owned_event(uid, eid)
+        e = owned_event(uid, eid)
+        refuse(event_refusal(uid, store.calendar(e.cal), e))
         store.delete_event(eid)
         return Response(status_code=204)
 
@@ -991,6 +1034,22 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             v["assignee"] = name
         return v
 
+    def task_refusal(uid: str, x: Task | None, group: str, v: dict) -> str:
+        """Why `uid` may not make or change this to-do of a project's list ("" when they may): making one needs
+        task.create, changing or deleting one's own task.create and anyone's task.edit, a different 담당
+        task.assign; its 담당 marks it done or not done (portal/permissions.py). A person's own list is theirs."""
+        if not group:
+            return ""
+        held = rights_of(uid, group)
+        if x is None:
+            if "task.create" not in held:
+                return t("이 프로젝트에서 할 일을 만들 권한이 없습니다.")
+        elif not (set(v) <= {"done"} and x.assignee == uid) and not permissions.may_item(held, "task", x.uid, uid):
+            return t("이 프로젝트에서 그 할 일을 고칠 권한이 없습니다.")
+        if "assignee" in v and v["assignee"] != (x.assignee if x else "") and "task.assign" not in held:
+            return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
+        return ""
+
     def owned_task(uid: str, tid: str) -> Task:
         """A to-do the person may change: their own, or one on the list of a project of theirs."""
         x = store.task(tid)
@@ -1031,6 +1090,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         data = await body_of(request)
         group = member_of(uid, text_field(data, "group", 64)) if data.get("group") else ""
         v = task_values(data, None, group)
+        refuse(task_refusal(uid, None, group, v))
         if len(store.tasks_in(group) if group else store.tasks_of(uid)) >= MAX_TASKS:
             raise CalendarError(409, t("할 일은 {n}개까지입니다. 끝난 것을 먼저 치우세요.", n=MAX_TASKS))
         return JSONResponse(store.add_task(uid, v["text"], v.get("due", ""), group, v.get("assignee", "")).json(), status_code=201)
@@ -1039,6 +1099,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def clear_done(request: Request):
         uid = gate(request)
         group = request.query_params.get("group", "")
+        if group:
+            need(uid, member_of(uid, group), "task.edit")  # anyone's done ones go
         return {"removed": store.clear_done_tasks(uid, member_of(uid, group) if group else "")}
 
     @app.patch(f"{PREFIX}/tasks/{{tid}}")
@@ -1048,12 +1110,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         v = task_values(await body_of(request), current, current.group)
         if not v:
             return current.json()
+        refuse(task_refusal(uid, current, current.group, v))
         return store.update_task(tid, uid, **v).json()
 
     @app.delete(f"{PREFIX}/tasks/{{tid}}")
     async def delete_task(request: Request, tid: str):
         uid = gate(request)
-        owned_task(uid, tid)
+        x = owned_task(uid, tid)
+        refuse(task_refusal(uid, x, x.group, {"text": None}))
         store.delete_task(tid)
         return Response(status_code=204)
 
@@ -1082,7 +1146,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             raise CalendarError(404, t("그런 기기가 없습니다."))
         return Response(status_code=204)
 
-    caldav.mount(app, store, visible, projects_of)
+    caldav.mount(app, store, visible, projects_of, event_refusal)
 
     @app.get("/calendar/healthz")
     async def healthz():

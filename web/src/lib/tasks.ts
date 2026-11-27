@@ -4,9 +4,12 @@
 // projects' lists) · all (both) · @<project>. Which view a place shows is the viewer's own choice. Drawn by the main page's `tasks` widget — grouped by when they are due (지남,
 // 오늘, 7일 안, 나중, 기한 없음, then the done ones) under how much is done — and by the calendar's day
 // panel (the ones due that day, flat): a line is written in place (Enter), checked off in place, and the
-// rest — a due day, the text, taking it out — is on its menu (⋯ or right-click: R10).
+// rest — a due day, the text, taking it out — is on its menu (⋯ or right-click: R10). On a project's list
+// what one may do is the project's permissions (portal/permissions.py, as the calendar service says them):
+// one's own to-dos with task.create, anyone's with task.edit, the 담당 with task.assign, and a to-do's 담당
+// checks it off.
 
-import { api, button, dialog, groupHead, h, menuButton, meter, onMenu, replace, stats } from '/auth/static/site.js';
+import { api, button, dialog, frame, groupHead, h, menuButton, meter, onMenu, replace, stats } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
 
@@ -15,7 +18,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fromDay = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 
-export interface Task { id: string; text: string; done: boolean; due: string; rank: number; group?: string; assignee?: string }
+export interface Task { id: string; text: string; done: boolean; due: string; rank: number; group?: string; assignee?: string; by?: string }
 
 /** How a due day reads next to the line: today, tomorrow, overdue (by how much), or the date. */
 export function dueWord(due: string, today = dayKey(new Date())): { text: string; kind: '' | 'warn' | 'bad' } {
@@ -48,6 +51,10 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   const view = opts.list ?? '';                               // '' (mine) · mine · assigned · all · @<project>
   const group = view.startsWith('@') ? view.slice(1) : '';    // a project's list: what is written here is the project's
   const members = new Map<string, string[]>();                // of the projects whose to-dos are shown: whom one may be assigned to
+  let rights: Record<string, string[]> | null = null;         // what the viewer may do in each of their projects
+  const may = (g: string | undefined, key: string) => !g || (rights?.[g] ?? []).includes(key);
+  const mayChange = (x: Task) => !x.group || may(x.group, 'task.edit') || (x.by === frame.uid && may(x.group, 'task.create'));
+  const mayCheck = (x: Task) => mayChange(x) || (!!x.group && x.assignee === frame.uid);
   const list = h(opts.grouped ? 'div' : 'ul', { class: opts.grouped ? 'task-groups' : 'tasks' });
   const summary = h('div', { class: 'widget-top' });
   const input = h('input', { type: 'text', name: 'task', maxlength: 200, autocomplete: 'off',
@@ -65,6 +72,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   async function load(): Promise<void> {
     const r = await cal.get(view ? `/tasks?list=${encodeURIComponent(view)}` : '/tasks');
     const items = (r.tasks as Task[]).filter(opts.filter ?? (() => true));
+    if (rights === null && (group || items.some(x => x.group))) rights = (await cal.get('/calendars').then(c => c.rights, () => ({}))) ?? {};
     for (const g of new Set([group, ...items.map(x => x.group ?? '')])) {
       if (g && !members.has(g)) members.set(g, await cal.get(`/members?group=${encodeURIComponent(g)}`).then(m => m.members as string[], () => []));
     }
@@ -87,20 +95,20 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   const today = dayKey(new Date());
   const tomorrow = dayKey(new Date(Date.now() + 86400000));
   const sections = (x: Task): MenuSection[] => [
-    { title: t('기한일'), items: [
+    ...(mayChange(x) ? [{ title: t('기한일'), items: [
       { label: t('오늘까지'), run: () => change(x, { due: today }), disabled: x.due === today },
       { label: t('내일까지'), run: () => change(x, { due: tomorrow }), disabled: x.due === tomorrow },
       { label: t('날짜 고르기…'), run: () => dateOf(x) },
-      { label: t('기한 없애기'), run: () => change(x, { due: '' }), disabled: !x.due } ] },
-    ...(x.group ? [{ title: t('담당'), items: [
+      { label: t('기한 없애기'), run: () => change(x, { due: '' }), disabled: !x.due } ] }] : []),
+    ...(x.group && may(x.group, 'task.assign') ? [{ title: t('담당'), items: [
       { label: t('담당 없음'), run: () => change(x, { assignee: '' }), disabled: !x.assignee },
       ...(members.get(x.group) ?? []).map(m => ({ label: m, run: () => change(x, { assignee: m }), disabled: x.assignee === m })) ] }] : []),
     { items: [
-      { label: t('고치기…'), run: () => textOf(x) },
-      { label: x.done ? t('다시 할 일로') : t('끝남'), run: () => change(x, { done: !x.done }) },
-      { label: t('지우기'), danger: true, run: async () => { await cal.del(`/tasks/${x.id}`); await load(); } } ] }];
+      ...(mayChange(x) ? [{ label: t('고치기…'), run: () => textOf(x) }] : []),
+      { label: x.done ? t('다시 할 일로') : t('끝남'), run: () => change(x, { done: !x.done }), disabled: !mayCheck(x) },
+      ...(mayChange(x) ? [{ label: t('지우기'), danger: true, run: async () => { await cal.del(`/tasks/${x.id}`); await load(); } }] : []) ] }];
   function row(x: Task): HTMLElement {
-    const box = h('input', { type: 'checkbox', checked: x.done, 'aria-label': x.text });
+    const box = h('input', { type: 'checkbox', checked: x.done, 'aria-label': x.text, disabled: !mayCheck(x) });
     box.addEventListener('change', () => { box.disabled = true; void change(x, { done: box.checked }).catch(() => { box.checked = !box.checked; box.disabled = false; }); });
     const due = dueWord(x.due);
     const li = h('li', { class: x.done ? 'done' : null, 'data-task': x.id },
@@ -130,7 +138,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
     replace(foot,
       items.length === 0 ? (opts.filter ? t('이 날까지인 할 일이 없습니다.') : t('할 일이 없습니다. 위에 적으세요.'))
         : open.length ? t('{n}개 남음', { n: open.length }) : t('다 끝났습니다.'),
-      items.some(x => x.done && (group || !x.group)) && button(t('끝난 것 치우기'), async () => {
+      items.some(x => x.done && (group || !x.group)) && (!group || may(group, 'task.edit')) && button(t('끝난 것 치우기'), async () => {
         // a project's list is every member's: taking the done ones out takes them from everyone, so it asks
         if (group && !await dialog(t('끝난 것 치우기'), h('p', null, t('프로젝트 {g} 의 끝난 할 일을 모든 구성원에게서 치웁니다.', { g: group })), { ok: t('치우기'), danger: true })) return;
         await cal.post(group ? `/tasks/clear-done?group=${encodeURIComponent(group)}` : '/tasks/clear-done');
@@ -140,6 +148,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   // what is assigned to me is written on its project's list, not here: this view has no line to write on
   replace(host, h('div', { class: `tasks-widget${opts.compact ? ' compact' : ''}` }, opts.grouped && summary, view !== 'assigned' && add, list, foot));
   await load();
+  add.hidden = !!group && !may(group, 'task.create');  // a project's list one may only read
   return load;
 }
 

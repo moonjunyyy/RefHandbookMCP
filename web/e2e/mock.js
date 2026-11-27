@@ -88,6 +88,21 @@ let calendars, events, feeds, seq, tasks, devices;
 const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
                 { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }];
 let places = PLACES;
+// a project's permissions (portal/permissions.py): the catalogue, and lab as its owner (the tester) sees it
+const CATALOGUE = [
+  { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
+  { app: 'calendar', name: '일정', keys: [{ key: 'event.create', name: '일정 만들기 (제가 만든 것은 고치고 지우기)' }, { key: 'event.edit', name: '다른 사람의 일정 고치고 지우기' }, { key: 'event.assign', name: '일정의 담당 정하기' }, { key: 'calendar.manage', name: '프로젝트 캘린더 만들고 고치고 지우기' }] },
+  { app: 'tasks', name: '할 일', keys: [{ key: 'task.create', name: '할 일 만들기 (제가 만든 것은 고치고 지우기)' }, { key: 'task.edit', name: '다른 사람의 할 일 고치고 지우기 · 끝난 것 치우기' }, { key: 'task.assign', name: '할 일의 담당 정하기' }] },
+  { app: 'notes', name: '노트', keys: [{ key: 'vault.manage', name: '프로젝트 볼트 등록 · 이름 바꾸기 · 지우기' }] }];
+const ALL = CATALOGUE.flatMap((a) => a.keys.map((k) => k.key));
+let lab, labRights;  // lab's base, groups and grants; what the tester may do in lab (the calendar service's answer)
+function labView() {
+  return { cn: 'lab', gid: 30001, title: '실험실', description: '', join_policy: 'request', listed: true, created: 1, created_by: 'tester', archived: null,
+           members: ['tester', 'bob'], owner: 'tester', role: 'owner', member: true, requested: false, storage: null, storage_ready: false,
+           rights: [...ALL, 'roles', 'hand_over', 'delete'],
+           may: { manage: true, members: true, settings: true, grant: true, roles: true, hand_over: true, leave: false, join: false, archive: true, restore: false, delete: true },
+           policy: lab, catalogue: CATALOGUE, requests: [], invites: [] };
+}
 const DAY = 86400_000;
 const parse = (s, allday) => (allday || /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : new Date(s));
 const fmt = (d, allday) => (allday ? d.toISOString().slice(0, 10) : d.toISOString().replace(/\.\d{3}Z$/, 'Z'));
@@ -154,6 +169,8 @@ function reset() {
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
   events = []; feeds = []; seq = 0; tasks = []; devices = []; slowLinks = 0;
+  lab = { base: ['event.create', 'task.create'], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
+  labRights = ALL.slice();
   resetWork();
   resetBoard();
   vaults = [{ id: 'v1', name: 'Research', path: '/data/tester/Research', status: 'ok', reason: '', created: 1 }];
@@ -198,11 +215,26 @@ async function handle(route) {
     return json(route, 404, { error: 'no such api' });
   }
   if (p === '/account/api/v1/projects') return json(route, 200, { projects: [{ cn: 'lab', title: '실험실', member: true, role: 'owner', members: ['tester', 'bob'] }], may_create: true });
+  if (p === '/account/api/v1/projects/lab' && req.method() === 'GET') return json(route, 200, labView());
+  if (p === '/account/api/v1/projects/lab/base' && req.method() === 'PUT') { lab.base = ALL.filter((k) => (body(req).keys || []).includes(k)); return json(route, 200, labView()); }
+  if ((m = /^\/account\/api\/v1\/projects\/lab\/roles\/([\w-]+)$/.exec(p))) {
+    if (req.method() === 'DELETE') { lab.groups = lab.groups.filter((g) => g.id !== m[1]); return json(route, 200, labView()); }
+    const d = body(req), keys = ALL.filter((k) => (d.keys || []).includes(k));
+    if (m[1] === 'new') lab.groups.push({ id: `r${++seq}`, title: d.title, keys });
+    else { const g = lab.groups.find((x) => x.id === m[1]); if (!g) return json(route, 403, { error: '그런 권한 그룹이 없습니다.' }); g.keys = keys; if (g.id !== 'admin') g.title = d.title || g.title; }
+    return json(route, 200, labView());
+  }
+  if ((m = /^\/account\/api\/v1\/projects\/lab\/members\/(\w+)\/roles\/([\w-]+)$/.exec(p))) {
+    const held = lab.grants[m[1]] || [];
+    lab.grants[m[1]] = req.method() === 'PUT' ? [...held.filter((r) => r !== m[2]), m[2]] : held.filter((r) => r !== m[2]);
+    if (!lab.grants[m[1]].length) delete lab.grants[m[1]];
+    return json(route, 200, labView());
+  }
   // the calendar
   if (p.startsWith('/calendar/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/calendar/api/v1/'.length);
-    if (rest === 'calendars' && req.method() === 'GET') return json(route, 200, { calendars, projects: ['lab'] });
+    if (rest === 'calendars' && req.method() === 'GET') return json(route, 200, { calendars, projects: ['lab'], rights: { lab: labRights } });
     if (rest === 'calendars' && req.method() === 'POST') {
       const d = body(req);
       if (!d.name) return json(route, 400, { error: 'name 을(를) 적으세요.' });
@@ -233,7 +265,7 @@ async function handle(route) {
       const d = body(req), text = (d.text || '').trim();
       if (!text) return json(route, 400, { error: 'text 을(를) 적으세요.' });
       if (d.due && !/^\d{4}-\d{2}-\d{2}$/.test(d.due)) return json(route, 400, { error: 'due 는 날짜(2026-11-02)입니다.' });
-      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq, group: d.group || '', assignee: d.assignee || '' };
+      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq, group: d.group || '', assignee: d.assignee || '', by: uid };
       tasks.push(x); return json(route, 201, x);
     }
     if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done).length; tasks = tasks.filter((x) => !x.done); return json(route, 200, { removed: n }); }
@@ -490,6 +522,9 @@ module.exports = {
   events: () => events.slice(),
   tasks: () => tasks.slice(),
   places: (list) => { places = list || PLACES; },
+  rights: (list) => { labRights = list || ALL.slice(); },
+  lab: () => lab,
+  addTask: (x) => { tasks.push({ id: `t${++seq}`, done: false, due: '', rank: tasks.length + 1, created: seq, updated: seq, group: '', assignee: '', by: uid, ...x }); },
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,

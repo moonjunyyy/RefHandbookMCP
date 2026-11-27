@@ -156,6 +156,10 @@ class Settings:
     projects_db: str = field(default_factory=lambda: _env(
         "PROJECTS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("portal")) + "/projects.db"))
     project_create: str = field(default_factory=lambda: _env("PROJECT_CREATE", "user"))
+    # who may do what in each project (portal/permissions.py), written by the portal and read by the
+    # calendar and notes services; the units set it (/run/<name>-projects/policy.json); unset: no file,
+    # and those services give every member the base alone
+    projects_policy: str = field(default_factory=lambda: _env("PROJECTS_POLICY", ""))
     project_gid_min: int = field(default_factory=lambda: int(_env("PROJECT_GID_MIN", "30000")))
     project_gid_max: int = field(default_factory=lambda: int(_env("PROJECT_GID_MAX", "39999")))
     # A project's storage (portal/provision.py, docs/projects.md): the directory the projects' storage roots are

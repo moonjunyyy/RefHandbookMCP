@@ -2,18 +2,20 @@
 
 A project is a POSIX group under the projects' OU (`ou=Projects` beneath the groups' OU): its
 members are its `memberUid`, which NSS, the file server and the sandbox see as they see any group.
-What the directory does not hold — who owns it, how one joins, whether it is listed, the join
-requests and the invitation links — is the portal's, in PORTAL_PROJECTS_DB (SQLite, 0600), as
-account requests and invitations are.
+What the directory does not hold — who owns it, who may do what in it, how one joins, whether it is
+listed, the join requests and the invitation links — is the portal's, in PORTAL_PROJECTS_DB (SQLite,
+0600), as account requests and invitations are; who may do what is also written for the calendar and
+notes services (portal/permissions.py, PORTAL_PROJECTS_POLICY).
 
 Every operation checks who may do it, validates what it is given, does it (directory, store) and
 records it (audit), once, for the pages and the API alike (as portal/accounts.py). Refusals are
 Forbidden and ValidationError as there; a backend failure (DirectoryError) propagates as it is.
 
-Who is what to a project: a member (in its group); an owner (a member who manages it: there is
-always at least one); a site admin (an owner's rights on every project, a member of none unless
-added). A project is archived (its group and its members stay, so their files stay theirs; the
-portal refuses changes until it is restored) or deleted for good by an owner who types its name
+Who is what to a project: a member (in its group), who holds the base and the permission groups
+given to them; the owner (one member, who holds everything, edits the groups and the base, hands the
+project over and deletes it); a site admin (the owner's rights on every project, a member of none
+unless added). A project is archived (its group and its members stay, so their files stay theirs; the
+portal refuses changes until it is restored) or deleted for good by its owner, who types its name
 again: the group and the record go, its gid is never given out again (so files left behind never
 fall to a later project), and the provisioner withdraws what it set up. Files stay, as an account's do.
 """
@@ -29,7 +31,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import audit, provision, validators
+from . import audit, permissions, provision, validators
 from .accounts import Forbidden
 from .config import Settings
 from .directory import DirectoryError, Project
@@ -70,6 +72,23 @@ CREATE TABLE IF NOT EXISTS invites (
     created    REAL NOT NULL,
     expires    REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS roles (
+    cn    TEXT NOT NULL,
+    id    TEXT NOT NULL,
+    title TEXT NOT NULL,
+    keys  TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (cn, id)
+);
+CREATE TABLE IF NOT EXISTS grants (
+    cn   TEXT NOT NULL,
+    uid  TEXT NOT NULL,
+    role TEXT NOT NULL,
+    PRIMARY KEY (cn, uid, role)
+);
+CREATE TABLE IF NOT EXISTS bases (
+    cn   TEXT PRIMARY KEY,
+    keys TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deleted (
     cn      TEXT NOT NULL,
     gid     INTEGER NOT NULL,
@@ -80,6 +99,7 @@ CREATE TABLE IF NOT EXISTS deleted (
 """
 
 MANAGERS = ("owner", "admin")
+TABLES = ("owners", "requests", "invites", "roles", "grants", "bases", "projects")  # a project's rows
 
 
 def _hash(token: str) -> str:
@@ -97,7 +117,11 @@ class Record:
     created: float
     created_by: str
     archived: float  # 0: live; else when it was archived
-    owners: list[str] = field(default_factory=list)
+    owners: list[str] = field(default_factory=list)  # one: the owner (docs/projects.md "Who may do what")
+
+    @property
+    def owner(self) -> str:
+        return self.owners[0] if self.owners else ""
 
 
 @dataclass
@@ -139,10 +163,17 @@ class View:
     requested: bool  # the viewer has asked to join and waits
     storage: str = ""  # its storage root, to its members and those who manage it; "": the site keeps none
     storage_ready: bool = False  # root has made it (portal/provision.py)
+    rights: list[str] = field(default_factory=list)  # what the viewer may do here (portal/permissions.py)
+    policy: dict | None = None  # the base, the groups and who holds them — to members and those who manage it
+
+    @property
+    def owner(self) -> str:
+        return self.owners[0] if self.owners else ""
 
     @property
     def manages(self) -> bool:
-        return self.role in MANAGERS
+        """May answer requests and see the links (the 'members' permission)."""
+        return "members" in self.rights
 
 
 class ProjectStore:
@@ -154,8 +185,22 @@ class ProjectStore:
         self._lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.executescript(SCHEMA)
+        self._one_owner()
         if path != ":memory:":
             os.chmod(path, 0o600)
+
+    def _one_owner(self) -> None:
+        """A project has one owner. Of several (the record before permissions), the one kept is its maker
+        when still an owner, else the first by name; the others are given 'admin' (관리자)."""
+        with self._lock:
+            for (cn,) in self.db.execute("SELECT cn FROM owners GROUP BY cn HAVING count(*) > 1").fetchall():
+                owners = [r[0] for r in self.db.execute("SELECT uid FROM owners WHERE cn=? ORDER BY uid", (cn,))]
+                row = self.db.execute("SELECT created_by FROM projects WHERE cn=?", (cn,)).fetchone()
+                keep = row[0] if row and row[0] in owners else owners[0]
+                for uid in owners:
+                    if uid != keep:
+                        self.db.execute("DELETE FROM owners WHERE cn=? AND uid=?", (cn, uid))
+                        self.db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,?)", (cn, uid, permissions.ADMIN))
 
     # ── projects and owners ───────────────────────────────────────────────
 
@@ -190,12 +235,63 @@ class ProjectStore:
                 self.db.execute(f"UPDATE projects SET {sets} WHERE cn=?", (*vals, cn))
         return self.get(cn)  # type: ignore[return-value]
 
-    def set_owner(self, cn: str, uid: str, owner: bool) -> None:
+    def set_owner(self, cn: str, uid: str) -> None:
+        """The one owner (a hand-over)."""
         with self._lock:
-            if owner:
-                self.db.execute("INSERT OR IGNORE INTO owners VALUES (?,?)", (cn, uid))
+            self.db.execute("DELETE FROM owners WHERE cn=?", (cn,))
+            self.db.execute("INSERT INTO owners VALUES (?,?)", (cn, uid))
+
+    # ── who may do what (portal/permissions.py) ───────────────────────────
+
+    def base(self, cn: str) -> list[str]:
+        row = self.db.execute("SELECT keys FROM bases WHERE cn=?", (cn,)).fetchone()
+        return permissions.clean(row[0].split(",")) if row else list(permissions.DEFAULT_BASE)
+
+    def set_base(self, cn: str, keys: list[str]) -> None:
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO bases VALUES (?,?)", (cn, ",".join(permissions.clean(keys))))
+
+    def roles(self, cn: str) -> dict[str, dict]:
+        """The project's permission groups by id; 'admin' is always there (the whole catalogue until changed)."""
+        out = {permissions.ADMIN: {"title": permissions.ADMIN_TITLE, "keys": list(permissions.KEYS)}}
+        for rid, title, keys in self.db.execute("SELECT id, title, keys FROM roles WHERE cn=? ORDER BY rowid", (cn,)):
+            out[rid] = {"title": permissions.ADMIN_TITLE if rid == permissions.ADMIN else title,
+                        "keys": permissions.clean(keys.split(","))}
+        return out
+
+    def save_role(self, cn: str, rid: str, title: str, keys: list[str]) -> None:
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO roles VALUES (?,?,?,?)", (cn, rid, title, ",".join(permissions.clean(keys))))
+
+    def delete_role(self, cn: str, rid: str) -> None:
+        with self._lock:
+            self.db.execute("DELETE FROM roles WHERE cn=? AND id=?", (cn, rid))
+            self.db.execute("DELETE FROM grants WHERE cn=? AND role=?", (cn, rid))
+
+    def grants(self, cn: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for uid, role in self.db.execute("SELECT uid, role FROM grants WHERE cn=? ORDER BY uid, rowid", (cn,)):
+            out.setdefault(uid, []).append(role)
+        return out
+
+    def grant(self, cn: str, uid: str, rid: str, on: bool) -> None:
+        with self._lock:
+            if on:
+                self.db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,?)", (cn, uid, rid))
             else:
-                self.db.execute("DELETE FROM owners WHERE cn=? AND uid=?", (cn, uid))
+                self.db.execute("DELETE FROM grants WHERE cn=? AND uid=? AND role=?", (cn, uid, rid))
+
+    def drop_grants(self, cn: str, uid: str) -> None:
+        with self._lock:
+            self.db.execute("DELETE FROM grants WHERE cn=? AND uid=?", (cn, uid))
+
+    def entry(self, cn: str) -> dict[str, Any]:
+        """The project as the calendar and notes services read it (permissions.rights)."""
+        rec = self.get(cn)
+        roles = self.roles(cn)
+        grants = {uid: [r for r in rs if r in roles] for uid, rs in self.grants(cn).items()}
+        return {"owner": rec.owner if rec else "", "base": self.base(cn), "groups": roles,
+                "grants": {uid: rs for uid, rs in grants.items() if rs}}
 
     def set_archived(self, cn: str, archived: bool) -> Record:
         with self._lock:
@@ -205,13 +301,13 @@ class ProjectStore:
     def remove(self, cn: str) -> None:
         """Undo a creation that failed halfway (the record alone, nothing to remember)."""
         with self._lock:
-            for table in ("owners", "requests", "invites", "projects"):
+            for table in TABLES:
                 self.db.execute(f"DELETE FROM {table} WHERE cn=?", (cn,))
 
     def delete(self, cn: str, gid: int, by: str, members: list[str]) -> None:
         """The record goes; what is kept is that the gid was used, so it is never given out again."""
         with self._lock:
-            for table in ("owners", "requests", "invites", "projects"):
+            for table in TABLES:
                 self.db.execute(f"DELETE FROM {table} WHERE cn=?", (cn,))
             self.db.execute("INSERT INTO deleted VALUES (?,?,?,?,?)", (cn, gid, time.time(), by, ",".join(members)))
 
@@ -297,7 +393,7 @@ class Projects:
         return "admin" in actor.roles or self.s.project_create == "user"
 
     def _role(self, actor: Actor, rec: Record, members: list[str]) -> str:
-        if actor.uid in rec.owners:
+        if actor.uid == rec.owner:
             return "owner"
         if "admin" in actor.roles:
             return "admin"
@@ -305,14 +401,33 @@ class Projects:
             return "member"
         return "none"
 
+    def rights(self, actor: Actor, rec: Record, members: list[str]) -> set[str]:
+        """What the actor may do in the project: the owner and a site admin everything, a member the base
+        and the lists of their groups (portal/permissions.py), anyone else nothing."""
+        if actor.uid == rec.owner or "admin" in actor.roles:
+            return set(permissions.KEYS) | set(permissions.OWNER_ACTS)
+        return permissions.rights(self.store.entry(rec.cn), actor.uid, actor.uid in members)
+
     def _view(self, actor: Actor, p: Project, rec: Record) -> View:
         role, member = self._role(actor, rec, p.members), actor.uid in p.members
+        held = self.rights(actor, rec, p.members)
         storage = os.path.join(self.s.projects_root, p.cn) if self.s.projects_root and (member or role in MANAGERS) else ""
+        policy = None
+        if member or role in MANAGERS:
+            e = self.store.entry(p.cn)
+            policy = {"base": e["base"], "groups": [{"id": k, "title": t(v["title"]) if k == permissions.ADMIN else v["title"],
+                                                     "keys": v["keys"]} for k, v in e["groups"].items()],
+                      "grants": {uid: rs for uid, rs in e["grants"].items() if uid in p.members}}
         return View(cn=p.cn, gid=p.gid_number, title=rec.title, description=rec.description,
                     join_policy=rec.join_policy, listed=rec.listed, created=rec.created, created_by=rec.created_by,
                     archived=rec.archived, members=p.members, owners=rec.owners,
                     role=role, member=member, requested=self.store.requested(p.cn, actor.uid),
-                    storage=storage, storage_ready=bool(storage) and os.path.isdir(storage))
+                    storage=storage, storage_ready=bool(storage) and os.path.isdir(storage),
+                    rights=[k for k in (*permissions.KEYS, *permissions.OWNER_ACTS) if k in held], policy=policy)
+
+    def publish(self) -> bool:
+        """Write who may do what in every project for the calendar and notes services (PORTAL_PROJECTS_POLICY)."""
+        return permissions.publish(self.s.projects_policy, {r.cn: self.store.entry(r.cn) for r in self.store.all()})
 
     def _load(self, cn: str) -> tuple[Project, Record]:
         """The group and the record, or Forbidden (the same answer whether it is absent or hidden)."""
@@ -326,10 +441,13 @@ class Projects:
             raise Forbidden(t("그런 프로젝트가 없습니다."))
         return p, rec
 
-    def _manage(self, actor: Actor, cn: str, live: bool = True) -> tuple[Project, Record]:
+    def _need(self, actor: Actor, cn: str, key: str, live: bool = True) -> tuple[Project, Record]:
+        """The group and the record, when the actor holds `key` there (a permission, or an owner's act)."""
         p, rec = self._load(cn)
-        if self._role(actor, rec, p.members) not in MANAGERS:
-            raise Forbidden(t("이 프로젝트를 관리할 권한이 없습니다."))
+        if key not in self.rights(actor, rec, p.members):
+            if actor.uid not in p.members and not (rec.listed and not rec.archived):
+                raise Forbidden(t("그런 프로젝트가 없습니다."))
+            raise Forbidden(t("이 프로젝트에서 그 일을 할 권한이 없습니다."))
         if live and rec.archived:
             raise Forbidden(t("보관된 프로젝트는 바꿀 수 없습니다. 먼저 되살리세요."))
         return p, rec
@@ -391,10 +509,11 @@ class Projects:
             raise
         audit.record(actor.uid, "project_create", cn, True, ip, f"gid={p.gid_number} join={policy} listed={int(listed)}")
         provision.request(self.s.provision_requests)  # root makes its storage root and its share
+        self.publish()
         return self._view(actor, p, rec)
 
     def update(self, actor: Actor, cn: str, values: dict[str, Any], ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+        p, rec = self._need(actor, cn, "settings")
         changes: dict[str, Any] = {}
         if "title" in values:
             changes["title"] = validators.name(str(values["title"]), t("프로젝트 이름"))
@@ -414,14 +533,14 @@ class Projects:
         return self._view(actor, p, rec)
 
     def archive(self, actor: Actor, cn: str, ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+        p, rec = self._need(actor, cn, "settings")
         rec = self.store.set_archived(p.cn, True)
         audit.record(actor.uid, "project_archive", p.cn, True, ip)
         provision.request(self.s.provision_requests)  # root withdraws its share
         return self._view(actor, p, rec)
 
     def restore(self, actor: Actor, cn: str, ip: str) -> View:
-        p, rec = self._manage(actor, cn, live=False)
+        p, rec = self._need(actor, cn, "settings", live=False)
         if not rec.archived:
             raise ValidationError(t("보관된 프로젝트가 아닙니다."))
         rec = self.store.set_archived(p.cn, False)
@@ -433,7 +552,7 @@ class Projects:
         """Delete a project for good: its group (every member loses the membership), its record, its
         requests and links. `confirm` is the name typed again. Files it owned stay (their gid does too,
         and is never given to another project)."""
-        p, rec = self._manage(actor, cn, live=False)
+        p, rec = self._need(actor, cn, "delete", live=False)
         if confirm.strip() != p.cn:
             raise ValidationError(t("프로젝트를 지우려면 이름({cn})을 그대로 입력하세요.", cn=p.cn))
         view = self._view(actor, p, rec)
@@ -441,6 +560,7 @@ class Projects:
         self.store.delete(p.cn, p.gid_number, actor.uid, p.members)
         audit.record(actor.uid, "project_delete", p.cn, True, ip, f"gid={p.gid_number} members={','.join(p.members)}")
         provision.request(self.s.provision_requests)
+        self.publish()
         return view
 
     # ── members and owners ───────────────────────────────────────────────
@@ -454,15 +574,16 @@ class Projects:
     def _remove(self, by: str, p: Project, rec: Record, uid: str, ip: str, how: str) -> Project:
         if uid not in p.members:
             raise ValidationError(t("{uid}은(는) 구성원이 아닙니다.", uid=uid))
-        if uid in rec.owners and len(rec.owners) == 1:
-            raise Forbidden(t("마지막 소유자는 뺄 수 없습니다. 먼저 다른 소유자를 두세요."))
+        if uid == rec.owner:
+            raise Forbidden(t("소유자는 뺄 수 없습니다. 먼저 다른 구성원에게 소유자를 넘기세요."))
         self.directory.set_project_member(p.cn, uid, False)
-        self.store.set_owner(p.cn, uid, False)
+        self.store.drop_grants(p.cn, uid)
         audit.record(by, "project_member_remove", p.cn, True, ip, f"{uid} {how}")
+        self.publish()
         return self.directory.get_project(p.cn)
 
     def add_member(self, actor: Actor, cn: str, uid: str, ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+        p, rec = self._need(actor, cn, "members")
         user = self._user(uid)
         if user.uid in p.members:
             raise ValidationError(t("{uid}은(는) 이미 구성원입니다.", uid=user.uid))
@@ -470,7 +591,7 @@ class Projects:
         return self._view(actor, p, rec)
 
     def remove_member(self, actor: Actor, cn: str, uid: str, ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+        p, rec = self._need(actor, cn, "members")
         try:
             uid = validators.uid(uid)
         except ValidationError as e:
@@ -482,24 +603,91 @@ class Projects:
         p, rec = self._load(cn)
         if actor.uid not in p.members:
             raise Forbidden(t("이 프로젝트의 구성원이 아닙니다."))
-        if actor.uid in rec.owners and len(rec.owners) == 1:
-            raise Forbidden(t("마지막 소유자는 나갈 수 없습니다. 먼저 다른 소유자를 두거나 프로젝트를 보관하세요."))
+        if actor.uid == rec.owner:
+            raise Forbidden(t("소유자는 나갈 수 없습니다. 먼저 다른 구성원에게 소유자를 넘기거나 프로젝트를 보관하세요."))
         p = self._remove(actor.uid, p, rec, actor.uid, ip, "left")
         return self._view(actor, p, self.store.get(p.cn))  # type: ignore[arg-type]
 
-    def set_owner(self, actor: Actor, cn: str, uid: str, owner: bool, ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+    def _member(self, p: Project, uid: str) -> str:
         try:
             uid = validators.uid(uid)
         except ValidationError as e:
             raise Forbidden(str(e)) from e
         if uid not in p.members:
             raise ValidationError(t("{uid}은(는) 구성원이 아닙니다.", uid=uid))
-        if not owner and uid in rec.owners and len(rec.owners) == 1:
-            raise Forbidden(t("마지막 소유자는 해임할 수 없습니다. 먼저 다른 소유자를 두세요."))
-        self.store.set_owner(p.cn, uid, owner)
-        audit.record(actor.uid, "project_owner_add" if owner else "project_owner_remove", p.cn, True, ip, uid)
+        return uid
+
+    def hand_over(self, actor: Actor, cn: str, uid: str, ip: str) -> View:
+        """The owner gives the project to another member, and stays a member with the groups they had."""
+        p, rec = self._need(actor, cn, "hand_over")
+        uid = self._member(p, uid)
+        if uid == rec.owner:
+            raise ValidationError(t("{uid}은(는) 이미 소유자입니다.", uid=uid))
+        self.store.set_owner(p.cn, uid)
+        audit.record(actor.uid, "project_owner_handover", p.cn, True, ip, f"{rec.owner} -> {uid}")
+        self.publish()
         return self._view(actor, p, self.store.get(p.cn))  # type: ignore[arg-type]
+
+    # ── permission groups (portal/permissions.py) ─────────────────────────
+
+    def _keys(self, values: Any) -> list[str]:
+        if not isinstance(values, list) or any(not isinstance(k, str) for k in values):
+            raise ValidationError(t("keys 는 권한 이름의 목록입니다."))
+        unknown = sorted(set(values) - set(permissions.KEYS))
+        if unknown:
+            raise ValidationError(t("모르는 권한입니다: {keys}", keys=", ".join(unknown)))
+        return permissions.clean(values)
+
+    def set_base(self, actor: Actor, cn: str, keys: Any, ip: str) -> View:
+        """What every member may do (the owner checks it)."""
+        p, rec = self._need(actor, cn, "roles")
+        keys = self._keys(keys)
+        self.store.set_base(p.cn, keys)
+        audit.record(actor.uid, "project_base", p.cn, True, ip, ",".join(keys))
+        self.publish()
+        return self._view(actor, p, rec)
+
+    def save_role(self, actor: Actor, cn: str, rid: str, values: dict[str, Any], ip: str) -> View:
+        """Make (rid 'new') or change a permission group: a name and the list the owner checks."""
+        p, rec = self._need(actor, cn, "roles")
+        roles = self.store.roles(p.cn)
+        keys = self._keys(values.get("keys", []))
+        if rid == "new":
+            if len(roles) >= 20:
+                raise ValidationError(t("권한 그룹은 20개까지입니다."))
+            rid = secrets.token_hex(4)
+        elif rid not in roles:
+            raise Forbidden(t("그런 권한 그룹이 없습니다."))
+        title = permissions.ADMIN_TITLE if rid == permissions.ADMIN else validators.name(
+            str(values.get("title", "")), t("권한 그룹 이름"))
+        self.store.save_role(p.cn, rid, title, keys)
+        audit.record(actor.uid, "project_role_save", p.cn, True, ip, f"{rid} {','.join(keys)}")
+        self.publish()
+        return self._view(actor, p, rec)
+
+    def delete_role(self, actor: Actor, cn: str, rid: str, ip: str) -> View:
+        p, rec = self._need(actor, cn, "roles")
+        if rid == permissions.ADMIN:
+            raise ValidationError(t("관리자 그룹은 지울 수 없습니다. 그 목록을 바꾸세요."))
+        if rid not in self.store.roles(p.cn):
+            raise Forbidden(t("그런 권한 그룹이 없습니다."))
+        self.store.delete_role(p.cn, rid)
+        audit.record(actor.uid, "project_role_delete", p.cn, True, ip, rid)
+        self.publish()
+        return self._view(actor, p, rec)
+
+    def grant(self, actor: Actor, cn: str, uid: str, rid: str, on: bool, ip: str) -> View:
+        """Give a member a permission group, or take it back."""
+        p, rec = self._need(actor, cn, "grant")
+        uid = self._member(p, uid)
+        if rid not in self.store.roles(p.cn):
+            raise Forbidden(t("그런 권한 그룹이 없습니다."))
+        if uid == rec.owner:
+            raise ValidationError(t("소유자는 이미 모든 권한을 가집니다."))
+        self.store.grant(p.cn, uid, rid, on)
+        audit.record(actor.uid, "project_grant" if on else "project_ungrant", p.cn, True, ip, f"{uid} {rid}")
+        self.publish()
+        return self._view(actor, p, rec)
 
     # ── joining ──────────────────────────────────────────────────────────
 
@@ -530,11 +718,11 @@ class Projects:
         return self._view(actor, p, rec)
 
     def requests(self, actor: Actor, cn: str) -> list[JoinRequest]:
-        p, _ = self._manage(actor, cn, live=False)
+        p, _ = self._need(actor, cn, "members", live=False)
         return self.store.requests(p.cn)
 
     def approve(self, actor: Actor, cn: str, rid: str, ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+        p, rec = self._need(actor, cn, "members")
         r = self.store.request(p.cn, rid[:32])
         if r is None:
             raise Forbidden(t("그 신청은 더 이상 없습니다."))
@@ -543,7 +731,7 @@ class Projects:
         return self._view(actor, p, rec)
 
     def reject(self, actor: Actor, cn: str, rid: str, ip: str) -> View:
-        p, rec = self._manage(actor, cn)
+        p, rec = self._need(actor, cn, "members")
         r = self.store.request(p.cn, rid[:32])
         if r is None:
             raise Forbidden(t("그 신청은 더 이상 없습니다."))
@@ -552,19 +740,19 @@ class Projects:
         return self._view(actor, p, rec)
 
     def invites(self, actor: Actor, cn: str) -> list[ProjectInvite]:
-        p, _ = self._manage(actor, cn, live=False)
+        p, _ = self._need(actor, cn, "members", live=False)
         return self.store.invites(p.cn)
 
     def invite(self, actor: Actor, cn: str, note: str, ip: str) -> tuple[ProjectInvite, str]:
         """A link that puts whoever opens it (signed in) into the project; its token is shown once."""
-        p, _ = self._manage(actor, cn)
+        p, _ = self._need(actor, cn, "members")
         note = " ".join(note.split())[:120]
         inv, token = self.store.invite_create(p.cn, actor.uid, note)
         audit.record(actor.uid, "project_invite", p.cn, True, ip, f"id={inv.id}" + (f" {note}" if note else ""))
         return inv, token
 
     def revoke_invite(self, actor: Actor, cn: str, iid: str, ip: str) -> bool:
-        p, _ = self._manage(actor, cn, live=False)
+        p, _ = self._need(actor, cn, "members", live=False)
         gone = self.store.invite_revoke(p.cn, iid[:32])
         if gone:
             audit.record(actor.uid, "project_invite_revoke", p.cn, True, ip, f"id={iid[:32]}")
