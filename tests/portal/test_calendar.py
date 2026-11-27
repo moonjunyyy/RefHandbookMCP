@@ -367,3 +367,83 @@ def test_devices_and_the_caldav_round_trip(client, key):
     did = listed[0]["id"]
     assert client.delete(f"/calendar/api/v1/devices/{did}", headers=h).status_code == 204
     assert client.request("PROPFIND", "/calendar/dav/", headers=b).status_code == 401
+
+
+# ── a group's work: the 담당 of an event, a project's to-do list ───────────────────
+
+
+def test_an_event_of_a_project_may_name_one_member_as_its_assignee(client, key):
+    alice, bob, carol = as_user(key), as_user(key, "bob"), as_user(key, "carol")
+    cals = client.get("/calendar/api/v1/calendars", headers=alice).json()["calendars"]
+    mine = next(c["id"] for c in cals if c["kind"] == "user")
+    lab = next(c["id"] for c in cals if c["kind"] == "group")
+    when = {"start": "2026-11-02T09:00:00Z", "end": "2026-11-02T10:00:00Z"}
+    assert client.get("/calendar/api/v1/members?group=lab", headers=alice).json() == {"group": "lab", "members": ["alice", "bob"]}
+    assert client.get("/calendar/api/v1/members?group=lab", headers=carol).status_code == 404
+    e = post(client, alice, "events", {"cal": lab, "summary": "발표 준비", "assignee": "bob", **when}).json()
+    assert e["assignee"] == "bob"
+    # every member sees the same and any of them changes it; the change says who
+    assert client.get(f"/calendar/api/v1/events/{e['id']}", headers=bob).json()["assignee"] == "bob"
+    changed = post(client, bob, f"events/{e['id']}", {"assignee": "alice"}, "patch").json()
+    assert changed["assignee"] == "alice" and changed["updated_by"] == "bob"
+    assert post(client, bob, f"events/{e['id']}", {"summary": "발표"}, "patch").json()["assignee"] == "alice"  # another change keeps it
+    assert post(client, alice, f"events/{e['id']}", {"assignee": ""}, "patch").json()["assignee"] == ""
+    # not a member: refused; a person's own calendar has no one to assign
+    assert post(client, alice, "events", {"cal": lab, "summary": "x", "assignee": "carol", **when}).status_code == 400
+    assert post(client, alice, "events", {"cal": mine, "summary": "혼자", "assignee": "bob", **when}).json()["assignee"] == ""
+    # moved out of the project's calendar, the 담당 does not come along
+    post(client, alice, f"events/{e['id']}", {"assignee": "bob"}, "patch")
+    assert post(client, alice, f"events/{e['id']}", {"cal": mine}, "patch").json()["assignee"] == ""
+    # the occurrences the page draws carry it
+    post(client, alice, "events", {"cal": lab, "summary": "주간", "assignee": "bob", **when})
+    got = client.get("/calendar/api/v1/events?from=2026-11-01T00:00:00Z&to=2026-11-08T00:00:00Z", headers=bob).json()["events"]
+    assert [o["assignee"] for o in got if o["summary"] == "주간"] == ["bob"]
+
+
+def test_a_writer_that_does_not_know_the_assignee_leaves_it():
+    s = Store(":memory:")
+    c = s.main_calendar("lab", "group")
+    v = {"cal": c.id, "summary": "a", "description": "", "location": "", "start": "2026-11-02T09:00:00Z",
+         "end": "2026-11-02T10:00:00Z", "allday": False, "rrule": "", "exdates": []}
+    e = s.add_event("alice", **v, assignee="bob")
+    assert s.update_event(e.id, "phone", **{**v, "summary": "b"}).assignee == "bob"  # as a device's edit over CalDAV writes
+    assert s.update_event(e.id, "alice", **v, assignee="").assignee == ""
+
+
+def test_a_project_has_a_to_do_list_of_its_own_with_an_assignee(client, key):
+    alice, bob, carol = as_user(key), as_user(key, "bob"), as_user(key, "carol")
+    T = "/calendar/api/v1/tasks"
+
+    def texts(h, view=""):
+        return [x["text"] for x in client.get(f"{T}?list={view}" if view else T, headers=h).json()["tasks"]]
+
+    own = post(client, alice, "tasks", {"text": "내 것"}).json()
+    assert (own["group"], own["assignee"], own["by"]) == ("", "", "alice")
+    x = post(client, alice, "tasks", {"text": "서버 점검", "group": "lab", "assignee": "bob", "due": "2026-11-03"}).json()
+    assert (x["group"], x["assignee"], x["by"]) == ("lab", "bob", "alice")
+    y = post(client, bob, "tasks", {"text": "회의록", "group": "lab"}).json()
+    # the project's list is the same for every member, and no one else's
+    assert texts(alice, "@lab") == texts(bob, "@lab") == ["서버 점검", "회의록"]
+    assert client.get(f"{T}?list=@lab", headers=carol).status_code == 404
+    assert post(client, carol, "tasks", {"text": "x", "group": "lab"}).status_code == 404
+    assert post(client, carol, f"tasks/{x['id']}", {"done": True}, "patch").status_code == 404
+    # mine is my own; assigned is what my projects gave me; all is both
+    assert texts(alice) == texts(alice, "mine") == ["내 것"]
+    assert texts(bob, "assigned") == ["서버 점검"] and texts(alice, "assigned") == []
+    post(client, bob, f"tasks/{y['id']}", {"assignee": "alice"}, "patch")
+    assert sorted(texts(alice, "all")) == ["내 것", "회의록"]
+    assert client.get(f"{T}?list=nope", headers=alice).status_code == 400
+    # any member changes a project's to-do, and the change says who; the 담당 is a member or no one
+    done = post(client, bob, f"tasks/{x['id']}", {"done": True}, "patch").json()
+    assert done["done"] and done["updated_by"] == "bob"
+    assert post(client, alice, f"tasks/{x['id']}", {"assignee": "carol"}, "patch").status_code == 400
+    assert post(client, alice, f"tasks/{own['id']}", {"assignee": "bob"}, "patch").status_code == 400  # my own list has no one to assign
+    assert post(client, bob, f"tasks/{own['id']}", {"done": True}, "patch").status_code == 404  # and it is no one else's
+    # done ones are cleared per list; a member deletes
+    assert client.post(f"{T}/clear-done?group=lab", headers=alice).json() == {"removed": 1}
+    assert client.post(f"{T}/clear-done?group=lab", headers=carol).status_code == 404
+    assert client.delete(f"{T}/{y['id']}", headers=alice).status_code == 204
+    assert texts(bob, "@lab") == [] and texts(alice) == ["내 것"]
+    # the lists a person may choose
+    assert [x["id"] for x in client.get("/calendar/api/v1/tasklists", headers=alice).json()["lists"]] == ["mine", "assigned", "@lab"]
+    assert [x["id"] for x in client.get("/calendar/api/v1/tasklists", headers=carol).json()["lists"]] == ["mine", "assigned"]

@@ -1,7 +1,7 @@
 """Vaults: a person's markdown directories — the ones Obsidian opens — read and written in the browser,
 behind the site sign-in (docs/vault.md).
 
-    GET    /vault/api/v1/vaults                         {vaults: [...], roots: [...], places: [{path, group}]} — theirs, and where they may add one (whose each place is)
+    GET    /vault/api/v1/vaults                         {vaults: [...], roots: [...], places: [{path, group, ready, why}]} — theirs, and where they may add one (whose each place is; every project of theirs, with why when a vault cannot be put there yet)
     POST   /vault/api/v1/vaults   {path, name}          register a directory of their storage
     PATCH  /vault/api/v1/vaults/<id>  {name}             call it something else
     POST   /vault/api/v1/vaults/<id>/retry              ask root to stage it again now (after fixing the folder)
@@ -51,7 +51,7 @@ from fastapi.responses import JSONResponse, Response
 
 from refhandbook.agents import mounts
 
-from . import tokens
+from . import membership, tokens
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -448,9 +448,12 @@ class Vault:
 
 def create_app(settings: Settings | None = None, registry: Registry | None = None, public_key=None,  # noqa: ANN001
                roots: str | None = None, stage: str | None = None, data_dir: str | None = None,
-               groups_of: Callable[[str], list[str]] | None = None) -> FastAPI:
-    """`groups_of`: the names of the groups a person is in (NSS unless given — the tests give it)."""
+               groups_of: Callable[[str], list[str]] | None = None,
+               projects_of: Callable[[str], set[str]] | None = None) -> FastAPI:
+    """`groups_of`: the names of the groups a person is in; `projects_of`: those of them that are projects
+    (NSS unless given — the tests give them)."""
     s = settings or Settings()
+    projects_of = projects_of or (lambda uid: membership.project_groups_of(uid, s.project_gid_min, s.project_gid_max))
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     registry = registry or Registry(s.vault_db)
     offered = mounts.parse(roots if roots is not None else s.vault_roots)
@@ -482,22 +485,30 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             return 0
 
     def places(uid: str) -> list[dict]:
-        """Where this person may register a vault, and whose each place is: their own roots (`group` None),
-        and the root of each group of theirs that is there (`group` names it: a project's storage)."""
+        """Where this person may register a vault, and whose each place is: their own roots (`group` None), the
+        root of each group of theirs that is there (`group` names it: a project's storage) — and every other
+        project of theirs with `ready` false and `why` a vault cannot be put there: "no-storage" (its storage
+        root is not there yet), "not-member" (it is there, and the system does not list the person in the
+        group yet), "not-offered" (the site offers no project storage for notes)."""
         n, gs = number(uid), groups(uid)
         out: list[dict] = []
         for o in offered:
             if not mounts.is_group(o):
-                out.append({"path": mounts.expand(o.template, uid, n), "group": None})
+                out.append({"path": mounts.expand(o.template, uid, n), "group": None, "ready": True, "why": ""})
                 continue
             for g in gs:
                 root = mounts.expand(o.template, uid, n, g)
                 if os.path.isdir(root):
-                    out.append({"path": root, "group": g})
+                    out.append({"path": root, "group": g, "ready": True, "why": ""})
+        shared = [o for o in offered if mounts.is_group(o)]
+        for g in sorted(set(projects_of(uid)) - {p["group"] for p in out}):
+            root = mounts.expand(shared[0].template, uid, n, g) if shared else ""
+            why = "not-offered" if not shared else "not-member" if os.path.isdir(root) else "no-storage"
+            out.append({"path": root, "group": g, "ready": False, "why": why})
         return out
 
     def where(uid: str) -> list[str]:
-        return [p["path"] for p in places(uid)]
+        return [p["path"] for p in places(uid) if p["ready"]]
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)

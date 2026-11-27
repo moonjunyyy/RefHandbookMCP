@@ -22,12 +22,15 @@ export const noteHref = (vid: string, path: string) => `/vault/${vid}/${path.spl
 const rawHref = (vid: string, path: string) => `/vault/api/v1/vaults/${vid}/raw?path=${encodeURIComponent(path)}`;
 
 /** Add a vault: a folder inside one of the places the site offers — the person's storage, the storage of each
- * project they are in — chosen from the list, by the rest of its path. True when one was added. */
+ * project they are in — chosen from the list, by the rest of its path. The list is drawn whatever it holds, and
+ * a project where no vault can be put yet is in it, not choosable, with why. True when one was added. */
 async function addVault(places: Json[]): Promise<boolean> {
   const whose = (p: Json): string => p.group ? t('프로젝트 {group} — {path}', { group: p.group, path: p.path }) : t('내 저장소 — {path}', { path: p.path });
-  const root = places.length > 1
-    ? h('select', { name: 'root' }, places.map(p => h('option', { value: p.path }, whose(p))))
-    : h('code', { class: 'root' }, places[0]?.path ?? '');
+  const why = (p: Json): string => p.why === 'not-offered' ? t('프로젝트 {group} — 이 사이트는 프로젝트 저장소에 볼트를 두지 않습니다', { group: p.group })
+    : p.why === 'not-member' ? t('프로젝트 {group} — 구성원 목록이 아직 시스템에 반영되지 않았습니다', { group: p.group })
+    : t('프로젝트 {group} — 저장소가 아직 없습니다', { group: p.group });
+  const root = h('select', { name: 'root' }, places.map(p => p.ready === false
+    ? h('option', { disabled: true }, why(p)) : h('option', { value: p.path }, whose(p)))) as HTMLSelectElement;
   const sub = h('input', { type: 'text', name: 'sub', required: true, placeholder: 'Obsidian/Research', autofocus: true });
   const name = h('input', { type: 'text', name: 'name', maxlength: 60, placeholder: t('볼트 이름 (비우면 폴더 이름)') });
   const body = h('div', { class: 'fields' },
@@ -39,7 +42,7 @@ async function addVault(places: Json[]): Promise<boolean> {
   if (!ok) return false;
   const rel = sub.value.trim().replace(/^\/+|\/+$/g, '');
   if (!rel) { flash('error', t('폴더의 경로를 적으세요.')); return false; }
-  const base = places.length > 1 ? (root as HTMLSelectElement).value : places[0]?.path ?? '';
+  const base = root.value;
   await vaults.post('/vaults', { path: base ? `${base}/${rel}` : rel, name: name.value.trim() });
   return true;
 }

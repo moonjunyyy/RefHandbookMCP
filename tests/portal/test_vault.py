@@ -258,13 +258,27 @@ def test_a_projects_vault_is_every_members(tmp_path, key):
     s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
     c = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state"),
                               roots=f"{tmp_path}/data/{{user}}=storage,{tmp_path}/project/{{group}}=project",
-                              groups_of=lambda uid: member.get(uid, [])))
+                              groups_of=lambda uid: member.get(uid, []),
+                              projects_of=lambda uid: {"alpha", "beta", "ghost"} if uid == "alice" else set()))
     alice, bob, carol = as_user(key, "alice"), as_user(key, "bob"), as_user(key, "carol")
     V = "/vault/api/v1/vaults"
     # where one may be: the person's own storage, and the root of each group of theirs that is there
     assert c.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice", f"{tmp_path}/project/alpha"]
-    assert c.get(V, headers=alice).json()["places"] == [{"path": f"{tmp_path}/data/alice", "group": None},
-                                                        {"path": f"{tmp_path}/project/alpha", "group": "alpha"}]  # the list 'add a vault' offers
+    # the list 'add a vault' offers: those, and every other project of theirs with why no vault can be put there yet —
+    # its storage is there and the system does not list them in the group (beta), or its storage is not there (ghost)
+    assert c.get(V, headers=alice).json()["places"] == [
+        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": ""},
+        {"path": f"{tmp_path}/project/alpha", "group": "alpha", "ready": True, "why": ""},
+        {"path": f"{tmp_path}/project/beta", "group": "beta", "ready": False, "why": "not-member"},
+        {"path": f"{tmp_path}/project/ghost", "group": "ghost", "ready": False, "why": "no-storage"}]
+    assert c.get(V, headers=carol).json()["places"] == [{"path": f"{tmp_path}/data/carol", "group": None, "ready": True, "why": ""}]
+    # a site that offers no project storage for notes says so for each project, and offers the person's own
+    plain = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state2"),
+                                  roots=f"{tmp_path}/data/{{user}}=storage", projects_of=lambda uid: {"alpha"}))
+    assert plain.get(V, headers=alice).json()["places"] == [
+        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": ""},
+        {"path": "", "group": "alpha", "ready": False, "why": "not-offered"}]
+    assert plain.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice"]
     assert c.get(V, headers=carol).json()["roots"] == [f"{tmp_path}/data/carol"]
     r = register(c, alice, str(notes), "Notes")
     assert r.status_code == 201 and r.json()["group"] == "alpha" and r.json()["status"] == "ok"

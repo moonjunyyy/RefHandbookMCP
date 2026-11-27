@@ -724,6 +724,12 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
   description = "체크리스트 — 마감별로 묶고 얼마나 끝냈는지, 홈에서 바로 적고 체크"
   module = "/apps/site/widgets/calendar.js"
   tr.en = { title = "Tasks", description = "A checklist — grouped by when it is due, how much is done, written and ticked on the main page" }
+    [[app.widget.param]]
+    id = "list"
+    label = "목록"
+    from = { path = "/calendar/api/v1/tasklists", list = "lists", value = "id", label = "name" }
+    all = "내 것과 내가 맡은 것"
+    tr.en = { label = "List", all = "Mine and assigned to me" }
   [[app.route]]
   path = "/calendar/api/"
   limit = "api"

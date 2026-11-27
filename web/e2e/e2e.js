@@ -275,7 +275,11 @@ async function run() {
   await page.keyboard.press('n');
   await page.waitForSelector('dialog[open]');
   await page.fill('dialog input[name=summary]', '랩 미팅');
+  const whoAtFirst = await page.$eval('dialog select[name=assignee]', (e) => e.closest('label').hidden);  // my own calendar: no one to choose
   await page.selectOption('dialog select[name=cal]', 'g-1');
+  await page.waitForSelector('dialog select[name=assignee] option[value=bob]', { state: 'attached' });
+  const whoOffered = await texts(page, 'dialog select[name=assignee] option');
+  await page.selectOption('dialog select[name=assignee]', 'bob');
   await page.check('dialog label.check input');
   await page.fill('dialog input[type=date] >> nth=0', todayKey);
   await page.fill('dialog input[type=date] >> nth=1', todayKey);
@@ -283,6 +287,8 @@ async function run() {
   await page.keyboard.press('Enter');  // the focus is on a select: Enter still confirms (C33)
   await sleep(300);
   step('n 이 새 일정이고, select 에 초점을 둔 채 Enter 로 저장된다; 종일 일정은 날짜로 저장된다 (C33)', mock.events().length === 2 && mock.events()[1].allday && /^\d{4}-\d{2}-\d{2}$/.test(mock.events()[1].start) && (await page.$$('.cal-day.selected .cal-ev')).length === 2, JSON.stringify(mock.events()[1]));
+  step('프로젝트의 캘린더에서는 담당을 구성원 가운데서 고르고 일정에 실린다; 내 캘린더에는 고를 사람이 없다', whoAtFirst === true && JSON.stringify(whoOffered) === '["없음","bob","tester"]'
+    && mock.events()[1].assignee === 'bob', JSON.stringify([whoAtFirst, whoOffered, mock.events()[1].assignee]));
   await page.click('.cal-sources .chip:has-text("lab")');
   await sleep(200);
   step('캘린더 칩을 끄면 그 일정이 숨는다(이 브라우저에 기억)', (await page.$$('.cal-day.selected .cal-ev')).length === 1 && (await page.evaluate(() => localStorage.getItem('cal.hidden'))) === '["g-1"]');
@@ -396,6 +402,21 @@ async function run() {
   await page.click('.cal-day-panel ul.tasks li input[type=checkbox]');
   await sleep(300);
   step('체크하면 끝난 것으로 저장되고 줄이 그어진다', mock.tasks()[0].done === true && !!(await page.$('.cal-day-panel ul.tasks li.done')));
+  // a project's to-do: shown with its project and its 담당, and given to a member from its menu
+  const viaApi = (method, path, data) => page.evaluate(async ([m, p, d]) => { await fetch(`/calendar/api/v1/${p}`, { method: m, headers: { 'Content-Type': 'application/json' }, body: d ? JSON.stringify(d) : undefined }); }, [method, path, data]);
+  await viaApi('POST', 'tasks', { text: '서버 점검', group: 'lab', due: todayKey });
+  await page.keyboard.press('t');
+  await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("서버 점검")');
+  await menuOf(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .text');  // the row's own menu (⋯ shows on hover only in the narrow panel)
+  const assignMenu = await menuItems(page);
+  await pickItem(page, 'bob');
+  await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("@bob")');
+  const shared = mock.tasks().find((x) => x.text === '서버 점검');
+  step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡긴다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
+    && (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join() === '오늘,@bob,lab', JSON.stringify([assignMenu, shared]));
+  await viaApi('DELETE', `tasks/${shared.id}`);
+  await page.keyboard.press('t');
+  await sleep(300);
   await shot(page, 'e-calendar');
 
   // (e2) the month: an event dragged onto another day moves there; the week: seven columns, the all-day row, the
@@ -781,7 +802,8 @@ async function run() {
   await page.waitForSelector('.menu[role=menu]');
   await pickItem(page, '볼트 추가…');
   await page.waitForSelector('dialog[open] input[name=sub]');
-  step('볼트 추가는 자리를 목록에서 고르고(내 저장소 · 내가 속한 프로젝트) 그 안의 경로를 받는다', JSON.stringify(await texts(page, 'dialog select[name=root] option')) === '["내 저장소 — /data/tester","프로젝트 chain — /project/chain"]'
+  step('볼트 추가는 자리를 목록에서 고르고(내 저장소 · 내가 속한 프로젝트) 그 안의 경로를 받는다', JSON.stringify(await texts(page, 'dialog select[name=root] option')) === '["내 저장소 — /data/tester","프로젝트 chain — /project/chain","프로젝트 lab — 저장소가 아직 없습니다"]'
+    && (await page.$eval('dialog select[name=root]', (e) => [...e.options].map((o) => o.disabled).join())) === 'false,false,true'
     && (await page.$eval('dialog select[name=root]', (e) => e.value)) === '/data/tester' && !!(await page.$('dialog input[name=name]')), JSON.stringify(await texts(page, 'dialog select[name=root] option')));
   await page.fill('dialog input[name=sub]', '../etc');
   allowed = 400;

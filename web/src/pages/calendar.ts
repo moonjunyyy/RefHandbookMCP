@@ -114,6 +114,18 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   const startDay = h('input', { type: 'date', value: dayKey(start0), required: true });
   const endDay = h('input', { type: 'date', value: ev?.allday ? dayKey(new Date(end0.getTime() - 1)) : dayKey(end0), required: true });
   const which = h('select', { name: 'cal' }, calendars.map(c => h('option', { value: c.id, selected: c.id === (ev?.cal ?? seed.cal ?? calendars[0]?.id) }, c.name)));
+  // the 담당: one member of the calendar's project, or none — a person's own calendar has no one to choose
+  const who = h('select', { name: 'assignee' }) as HTMLSelectElement;
+  const whoRow = h('label', null, t('담당'), who);
+  const fillWho = async (): Promise<void> => {
+    const c = calendars.find(x => x.id === which.value);
+    whoRow.hidden = c?.kind !== 'group';
+    const names: string[] = c?.kind === 'group' ? await cal.get(`/members?group=${encodeURIComponent(c.owner)}`).then(r => r.members, () => []) : [];
+    const now = ev && ev.cal === c?.id ? ev.assignee ?? '' : '';
+    replace(who, h('option', { value: '' }, t('없음')), names.map(m => h('option', { value: m, selected: m === now }, m)));
+  };
+  which.addEventListener('change', () => void fillWho());
+  await fillWho();
   const repeat = h('select', { name: 'rrule' }, REPEATS.map(([v, label]) =>
     h('option', { value: v, selected: v === (ev?.rrule ?? '').split(';').filter((x: string) => x.startsWith('FREQ='))[0] }, t(label))));
   const where = h('input', { type: 'text', name: 'location', maxlength: 200, value: ev?.location ?? '' });
@@ -129,6 +141,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
     h('label', { class: 'check' }, allday, t('종일')),
     timed, dated,
     h('div', { class: 'cols' }, h('label', null, t('캘린더'), which), h('label', null, t('반복'), repeat)),
+    whoRow,
     h('label', null, t('장소'), where),
     h('label', null, t('메모'), note),
     ev && h('p', { class: 'actions' }, button(t('지우기'), (b: HTMLButtonElement) => { remove = true; b.closest('dialog')?.querySelector<HTMLButtonElement>('button[type=submit]')?.click(); }, 'danger')));
@@ -145,6 +158,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   const payload = {
     cal: which.value, summary: summary.value.trim(), allday: all, location: where.value.trim(), description: note.value,
     rrule: repeat.value,
+    ...(whoRow.hidden ? {} : { assignee: who.value }),
     start: all ? startDay.value : toUtc(new Date(startAt.value)),
     end: all ? dayKey(after) : toUtc(new Date(endAt.value)),
   };
@@ -433,6 +447,7 @@ export async function calendar(): Promise<void> {
       h('h2', null, o.summary),
       h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), repeats && h('span', { class: 'muted' }, ' · ', t(repeats))),
       c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name)),
+      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', h('code', null, o.assignee)),
       o.location && h('p', { class: 'peek-where' }, o.location),
       o.description && h('p', { class: 'peek-notes' }, o.description),
       h('p', { class: 'actions' },
@@ -667,7 +682,7 @@ export async function calendar(): Promise<void> {
         }, 'secondary'), menuButton(() => dayMenu(day)))),
       list.length ? h('div', { class: 'day-list' }, list.map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))) : empty(t('일정 없음')),
       h('h3', { class: 'small muted' }, t('이 날까지인 할 일')), due);
-    void taskList(due, { filter: x => x.due === day, due: day, compact: true }).catch(e => replace(due, h('p', { class: 'flash error' }, message(e))));
+    void taskList(due, { filter: x => x.due === day, due: day, compact: true, list: 'all' }).catch(e => replace(due, h('p', { class: 'flash error' }, message(e))));
   }
 
   /** The week: an all-day row, then the hours; a timed event is a block at its minutes, side by side when they overlap. */

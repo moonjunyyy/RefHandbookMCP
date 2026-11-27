@@ -6,6 +6,7 @@ import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, 
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
+import { taskList } from '../lib/tasks';
 
 const api = () => account();
 const P = '/projects';
@@ -101,6 +102,9 @@ export async function project(cn: string): Promise<void> {
     } }, t('나가기')),
     !p.member && !may.join && !p.requested && p.join_policy === 'invite' && tag(t('초대로만 가입')),
   ].filter(Boolean);
+  // a member's door to what is the project's: its to-do list here, its calendar and its notes a step away
+  const todo = h('div', { class: 'project-todo' });
+  if (p.member && !p.archived) void taskList(todo, { list: `@${p.cn}` }).catch(() => replace(todo, h('p', { class: 'flash error' }, t('할 일을 읽지 못했습니다.'))));
   replace(main(),
     pageHead(p.title), meta(h('code', null, p.cn), ' · gid ', String(p.gid), ' · ', state(p)),
     h('div', { class: 'grid' },
@@ -113,6 +117,8 @@ export async function project(cn: string): Promise<void> {
           p.storage_ready ? link('/vault', t('노트 열기')) : tag(t('준비 중'), 'warn'))],
         p.archived && [h('dt', null, t('보관')), h('dd', null, when(p.archived))]),
         h('div', { class: 'actions' }, joining)),
+      p.member && !p.archived && section(t('할 일'), todo,
+        h('div', { class: 'actions' }, link('/calendar', t('캘린더 열기')), p.storage_ready && link('/vault', t('노트 열기')))),
       section(t('구성원 ({n})', { n: p.members.length }), members,
         may.manage && !p.archived && form({ class: 'row' }, async (f, b) => {
           const uid = String(values(f).uid).trim();

@@ -72,7 +72,7 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   const now = new Date();
   const start = midnight(now);
   const days = ctx.size.rows > 1 ? 2 : 1;
-  const [{ list, colour }, r] = await Promise.all([occurrences(start, addDays(start, days), ctx.params?.calendar), cal.get('/tasks')]);
+  const [{ list, colour }, r] = await Promise.all([occurrences(start, addDays(start, days), ctx.params?.calendar), cal.get('/tasks?list=all')]);
   const key = dayKey(now);
   const todays = onDay(list, key);
   const next = todays.find(o => !o.allday && fromServer(o.start) > now);
@@ -166,7 +166,7 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
 
 export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   replace(host, h('p', { class: 'muted small' }, '…'));
-  if (ctx.widget.id === 'tasks') { await taskList(host, { grouped: true }); return; }
+  if (ctx.widget.id === 'tasks') { await taskList(host, { grouped: true, list: String(ctx.params?.list || 'all') }); return; }  // the place's own choice of list
   if (ctx.widget.id === 'upcoming') { await upcoming(host, ctx); return; }
   if (ctx.widget.id === 'month') { await month(host, ctx); return; }
   await today(host, ctx);

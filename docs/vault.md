@@ -33,7 +33,11 @@ that person, which is also the list the page shows beside "볼트 추가". Up to
 
 **A project's vault.** Unset, `PORTAL_VAULT_ROOTS` is what the units carry: the person's storage and
 `<projects_root>/{group}=project` (docs/projects.md), and "볼트 추가" lists those places to choose
-from — 내 저장소, 프로젝트 <name> (`places` in the list's JSON). With `{group}` in a FROM (the projects' storage:
+from — 내 저장소, 프로젝트 <name> (`places` in the list's JSON). The list is drawn whatever it holds, and
+every project of the person is in it: one where no vault can be put yet is shown, not choosable, with why
+(`ready: false`, `why`: `no-storage` — its storage root is not there yet; `not-member` — it is there and
+the system does not list the person in the group yet; `not-offered` — the site offers no project storage
+for notes). With `{group}` in a FROM (the projects' storage:
 docs/projects.md) each group the person is in has a root there, shown in the list when its directory
 exists. A directory registered under a group's root is the group's: the registry keeps it under
 `@<group>` instead of a person, so it is registered once and every member lists, opens, renames,

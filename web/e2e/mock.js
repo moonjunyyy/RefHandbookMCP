@@ -219,6 +219,8 @@ async function handle(route) {
       devices.push(d); return json(route, 201, { ...d, username: uid, url: `${ORIGIN}/calendar/dav/` });
     }
     if ((m = /^devices\/(\w+)$/.exec(rest)) && req.method() === 'DELETE') { const n = devices.length; devices = devices.filter((d) => d.id !== m[1]); return n === devices.length ? json(route, 404, { error: '그런 기기가 없습니다.' }) : route.fulfill({ status: 204, body: '' }); }
+    if (rest === 'members' && req.method() === 'GET') return json(route, 200, { group: q.get('group'), members: ['bob', 'tester'] });
+    if (rest === 'tasklists' && req.method() === 'GET') return json(route, 200, { lists: [{ id: 'mine', name: '내 것만' }, { id: 'assigned', name: '내가 맡은 것만' }, { id: '@lab', name: '프로젝트 lab' }] });
     if (rest === 'tasks' && req.method() === 'GET') {
       const out = tasks.slice().sort((a, b) => (a.done - b.done) || (a.done ? b.updated - a.updated : a.rank - b.rank));
       return json(route, 200, { tasks: out });
@@ -227,14 +229,14 @@ async function handle(route) {
       const d = body(req), text = (d.text || '').trim();
       if (!text) return json(route, 400, { error: 'text 을(를) 적으세요.' });
       if (d.due && !/^\d{4}-\d{2}-\d{2}$/.test(d.due)) return json(route, 400, { error: 'due 는 날짜(2026-11-02)입니다.' });
-      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq };
+      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq, group: d.group || '', assignee: d.assignee || '' };
       tasks.push(x); return json(route, 201, x);
     }
     if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done).length; tasks = tasks.filter((x) => !x.done); return json(route, 200, { removed: n }); }
     if ((m = /^tasks\/(\w+)$/.exec(rest))) {
       const x = tasks.find((y) => y.id === m[1]);
       if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
-      if (req.method() === 'PATCH') { const d = body(req); for (const k of ['text', 'done', 'due', 'rank']) if (k in d) x[k] = d[k]; x.updated = ++seq; return json(route, 200, x); }
+      if (req.method() === 'PATCH') { const d = body(req); for (const k of ['text', 'done', 'due', 'rank', 'assignee']) if (k in d) x[k] = d[k]; x.updated = ++seq; return json(route, 200, x); }
       if (req.method() === 'DELETE') { tasks = tasks.filter((y) => y !== x); return route.fulfill({ status: 204, body: '' }); }
     }
     if (rest === 'events' && req.method() === 'GET') {
@@ -247,7 +249,7 @@ async function handle(route) {
       const d = body(req);
       if (!d.summary) return json(route, 400, { error: '제목 을(를) 적으세요.' });
       const e = { id: `e${++seq}`, cal: d.cal, summary: d.summary, description: d.description || '', location: d.location || '', start: d.start,
-                  end: d.end || d.start, allday: !!d.allday, rrule: d.rrule || '', exdates: d.exdates || [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0 };
+                  end: d.end || d.start, allday: !!d.allday, rrule: d.rrule || '', exdates: d.exdates || [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: d.assignee || '' };
       events.push(e);
       return json(route, 201, e);
     }
@@ -267,8 +269,9 @@ async function handle(route) {
   if (p.startsWith('/vault/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/vault/api/v1/'.length);
-    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: ['/data/tester', '/project/chain'],
-                                                                                   places: [{ path: '/data/tester', group: null }, { path: '/project/chain', group: 'chain' }] });  // my storage, and a project's
+    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: ['/data/tester', '/project/chain'],  // a third project of theirs has no storage yet: listed, not choosable
+                                                                                   places: [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
+                                                                                            { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }] });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
       const d = body(req), where = '/data/tester';
       if (d.path && d.path.split('/').includes('..')) return json(route, 400, { error: "경로에 '..' 은 쓰지 않습니다." });

@@ -100,6 +100,11 @@ LANG: dict[str, str] = {
     'text 에 글을 주세요.': 'Give the text in `text`.',
     # ── projects (portal/projects.py, validators) ──
     '그런 프로젝트가 없습니다.': 'No such project.',
+    '담당은 그 프로젝트의 구성원이어야 합니다.': 'The assignee must be a member of that project.',
+    'list 는 mine · assigned · all · @프로젝트 가운데 하나입니다.': 'list is one of mine · assigned · all · @project.',
+    '내 것만': 'Mine only',
+    '내가 맡은 것만': 'Assigned to me only',
+    '프로젝트 {g}': 'Project {g}',
     '이 프로젝트를 관리할 권한이 없습니다.': "You don't manage this project.",
     '보관된 프로젝트는 바꿀 수 없습니다. 먼저 되살리세요.': 'An archived project cannot be changed. Restore it first.',
     '이 사이트에서는 관리자만 프로젝트를 만듭니다.': 'On this site only admins make projects.',
