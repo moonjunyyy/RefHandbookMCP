@@ -37,7 +37,8 @@ _IN_LEDGER = ("FROM main.k_nodes n JOIN main.k_edges e ON e.dst = n.id AND e.typ
 TABLES: dict[str, tuple[str, str, str]] = {
     "nodes": ("nid, type, state, name, head, content, author, origin, updated",
               "every node: a ledger row, a card (card:<id>), an entry, a tag (tag:<name>), a ledger …; "
-              "head is the first line of content, name a row's <ledger>/<id>",
+              "head is the first line of content, name a row's <ledger>/<id>; a tag's name is its head (name is "
+              "empty for a tag, a card and an entry)",
               "SELECT id, type, state, coalesce(json_extract(attrs, '$.xref'), ''), " + _HEAD.format("content")
               + ", content, author, origin, updated FROM main.k_nodes"),
     "links": ("src, type, dst, label, bookmark, clock",
@@ -122,7 +123,8 @@ def query(
     """Read the graph with one SELECT (SQLite syntax: JOIN, GROUP BY, WITH RECURSIVE). Reading only: it can
     change nothing. Use it for a question about many nodes at once; open_node reads one node whole. Tables:
     rows(ledger, id, sec, status, finished, origin, head, content, evidence, dep, nid, updated): ledger rows; finished = 1 for done, dropped, superseded, refuted, history
-    nodes(nid, type, state, name, head, content, author, origin, updated): every node (row, card, entry, tag, ledger …)
+    nodes(nid, type, state, name, head, content, author, origin, updated): every node (row, card, entry, tag, ledger …);
+      a tag's name is its head (name holds only a row's <ledger>/<id>)
     links(src, type, dst, label, bookmark, clock): every link (ref, tagged, contains, dep_ref, card relations …)
     verdicts(ledger, claim, config, verdict, nid) · cards(id, kind, title, rev, condition, objective, body, updated, nid)
     Example, the unfinished rows of a ledger that no entry routes to:

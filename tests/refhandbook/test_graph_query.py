@@ -63,6 +63,11 @@ def test_cards_and_verdicts_are_tables_too(rs, g):
     assert _rows(query_api.query("SELECT count(*) AS n FROM verdicts")) == ["0", "1 row"]
     listed = query_api.query("tables")
     assert all(f"{name}(" in listed for name in query_api.TABLES) and "finished is 1 for done" in listed
+    # a tag is found by its head: its name is empty (name is a row's <ledger>/<id>), and the tool says so
+    entry_api.tag("card:disk-full", "Storage")
+    assert _rows(query_api.query("SELECT nid, head, name FROM nodes WHERE type = 'tag' AND head = 'Storage'")) == [
+        "tag:storage\tStorage\t", "1 row"]
+    assert "a tag's name is its head" in listed and "a tag's name is its head" in query_api.query.__doc__
 
 
 @pytest.mark.parametrize("q, why", [
