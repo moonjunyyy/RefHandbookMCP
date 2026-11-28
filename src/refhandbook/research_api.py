@@ -152,14 +152,20 @@ def research_add(ledger: str, session: str, sec: str, content: str, origin: str,
     """Add a row. sec: U C R S A Z T E H X P (plan objects K come from research_push).
     origin: user | entailed(<step>) | model. status: see card rs-ref-sections. dep (card rs-ref-dep): the rows it rests on — 'ID' or 'ref:ID' (this ledger), 'ref:<ledger>/ID' (another ledger);
     every edge is a basis. grp: alternative group for an assumption."""
-    return R().add(ledger, session, sec, content, origin, status, evidence, dep, grp)
+    r = R()
+    rid = r.add(ledger, session, sec, content, origin, status, evidence, dep, grp)
+    note = r.closure_note(ledger, rid)  # a model row's closure that names only the day's rows: said at the write
+    return f"{rid}\n{note}" if note else rid
 
 
 def research_set(ledger: str, session: str, id: str, field: str, value: str) -> str:
     """Replace one cell of one row (content, origin, status, evidence, dep, grp), or the whole
     map with id='M', field='content'. Replace, never append: the log keeps the history.
     An invalidating change prints PENDING hits that must be disposed."""
-    return R().set(ledger, session, id, field, value)
+    r = R()
+    out = r.set(ledger, session, id, field, value)
+    note = r.closure_note(ledger, id) if field in ("evidence", "origin") and id != "M" else ""
+    return f"{out}\n{note}" if note else out
 
 
 def research_dispose(ledger: str, session: str, hit: str, of: str,

@@ -26,6 +26,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -783,6 +784,34 @@ class Research:
             return rid
 
         return self._write(ledger, session, fn)
+
+    CLOSURE_DAY = 86400.0  # how long before now a row's session opened for the row to count as the day's own
+    _CLOSURE_IDS = re.compile(r"(?<![A-Za-z0-9_/:])([UCRSAZTEHXP]\d+)\b")
+
+    def closure_note(self, ledger: str, rid: str, now: float | None = None) -> str:
+        """A warning for the write that just set a model-origin row's evidence, or "": its 'closure:'
+        names rows of this ledger, and every one of them was written in a session opened within a day.
+        Such a closure was checked against the day's own work and not against what stood before it
+        (the rows the entry bookmarks, the blocks of its frame card). A row of a session that has no
+        record (older than the session table) counts as old; ids that are no row of the ledger are
+        not counted. A warning only: nothing is refused and nothing is stored."""
+        r = self._row_or_none(ledger, rid)
+        if r is None or self.k is None or not r["origin"].strip().lower().startswith("model"):
+            return ""
+        m = re.search(r"closure:", r["evidence"] or "", re.I)
+        if m is None:
+            return ""
+        named = set(self._CLOSURE_IDS.findall(r["evidence"][m.end():])) - {rid}
+        written = {x["id"]: x["turn_created"] for x in self._rows(ledger) if x["id"] in named}
+        if not written:
+            return ""
+        opened = dict(self.k.g.db.execute("SELECT seq, opened FROM k_sessions WHERE scope = ?", (ledger,)).fetchall())
+        now = time.time() if now is None else now
+        if any(opened.get(t) is None or now - opened[t] >= self.CLOSURE_DAY for t in written.values()):
+            return ""
+        return (f"WARNING {rid}: its closure names only rows written within a day ({' '.join(sorted(written, key=self._order))}): "
+                "check it against what stood before — the rows the entry bookmarks, the blocks of its frame card — "
+                "and name those rows in the closure")
 
     def set(self, ledger: str, session: str | None, rid: str, field: str, value: str) -> str:
         if rid == "M":
