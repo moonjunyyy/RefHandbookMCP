@@ -606,9 +606,28 @@ class Research:
                     "", "## M — question map", self._ledger(ledger)["map"]]
         else:
             out += [f"VIEW brief: {n} rows not shown; research_show (or research_begin view=recent) reads them"]
+        out += self._frame(ledger)
         out += ["", "=" * 20 + " OBLIGATIONS " + "=" * 20]
         out += self._obligations(ledger)
         return "\n".join(out)
+
+    def _frame(self, ledger: str) -> list[str]:
+        """The frame of the ledger's topic on one line ahead of the obligations: the cards its entry
+        puts first (the entry's bookmarked refs that reach a card), in the order they were routed.
+        Every view prints it, brief included, so the frame is carried from one session to the next
+        and across a compacted context. A ledger whose entry bookmarks no card has no such line."""
+        from . import entry_api  # (as in ledgers(): it reads the graph this object's kernel holds)
+
+        g = self.k.g
+        cards = g.db.execute(
+            "SELECT c.dst, min(c.clock) AS at FROM k_edges l JOIN k_nodes e ON e.id = l.src AND e.type = 'entry' "
+            "JOIN k_edges c ON c.src = l.src AND c.type = 'ref' AND json_extract(c.attrs, '$.bookmark') "
+            "JOIN k_nodes n ON n.id = c.dst AND n.type = 'card' "
+            "WHERE l.type = 'ref' AND l.dst = ? GROUP BY c.dst ORDER BY at, c.dst", (ledger,)).fetchall()
+        if not cards:
+            return []
+        return ["", "FRAME (the cards the entry puts first: open_entry each before deriving, reading or adding a "
+                "premise): " + " · ".join(f"[{c.removeprefix('card:')}] {entry_api.title(g, c)}" for c, _ in cards)]
 
     # The judgments below are the kernel's (kernel/packages/research.py). What stays here is only
     # their wording: each finding (kind, ref, src) is rendered from the ledger's rows.
