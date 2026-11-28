@@ -4,8 +4,8 @@ A project is a POSIX group under the projects' OU (`ou=Projects` beneath the gro
 members are its `memberUid`, which NSS, the file server and the sandbox see as they see any group.
 What the directory does not hold — who owns it, who may do what in it, how one joins, whether it is
 listed, the join requests and the invitation links — is the portal's, in PORTAL_PROJECTS_DB (SQLite,
-0600), as account requests and invitations are; who may do what is also written for the calendar and
-notes services (portal/permissions.py, PORTAL_PROJECTS_POLICY).
+0600), as account requests and invitations are; who may do what is also written for the calendar
+service (portal/permissions.py, PORTAL_PROJECTS_POLICY).
 
 Every operation checks who may do it, validates what it is given, does it (directory, store) and
 records it (audit), once, for the pages and the API alike (as portal/accounts.py). Refusals are
@@ -286,7 +286,7 @@ class ProjectStore:
             self.db.execute("DELETE FROM grants WHERE cn=? AND uid=?", (cn, uid))
 
     def entry(self, cn: str) -> dict[str, Any]:
-        """The project as the calendar and notes services read it (permissions.rights)."""
+        """The project as the calendar service reads it (permissions.rights)."""
         rec = self.get(cn)
         roles = self.roles(cn)
         grants = {uid: [r for r in rs if r in roles] for uid, rs in self.grants(cn).items()}
@@ -426,7 +426,7 @@ class Projects:
                     rights=[k for k in (*permissions.KEYS, *permissions.OWNER_ACTS) if k in held], policy=policy)
 
     def publish(self) -> bool:
-        """Write who may do what in every project for the calendar and notes services (PORTAL_PROJECTS_POLICY)."""
+        """Write who may do what in every project for the calendar service (PORTAL_PROJECTS_POLICY)."""
         return permissions.publish(self.s.projects_policy, {r.cn: self.store.entry(r.cn) for r in self.store.all()})
 
     def _load(self, cn: str) -> tuple[Project, Record]:

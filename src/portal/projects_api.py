@@ -57,6 +57,7 @@ def view_json(v: View) -> dict[str, Any]:
     if v.policy is not None:
         out["policy"] = v.policy
         out["catalogue"] = permissions.catalogue()
+        out["common"] = permissions.common()  # what every member does: the apps' own functions, shown apart
     return out
 
 

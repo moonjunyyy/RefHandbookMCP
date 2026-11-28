@@ -136,22 +136,23 @@ def test_permission_groups_the_base_and_the_published_file(tmp_path):
     create(a, s, "lab", join_policy="open")
     api(h, s, "POST", f"{P}/lab/join", {})
     v = api(h, s, "GET", f"{P}/lab").json()
-    assert v["rights"] == ["event.create", "task.create"] and not v["may"]["members"] and not v["may"]["grant"]
-    assert [g["id"] for g in v["policy"]["groups"]] == ["admin"] and v["policy"]["base"] == ["event.create", "task.create"]
-    assert [x["app"] for x in v["catalogue"]] == ["project", "calendar", "tasks", "notes"]
+    assert v["rights"] == [] and not v["may"]["members"] and not v["may"]["grant"]  # the base: nothing of the catalogue
+    assert [g["id"] for g in v["policy"]["groups"]] == ["admin"] and v["policy"]["base"] == []
+    assert [x["app"] for x in v["catalogue"]] == ["project", "calendar", "tasks"]
+    assert [c["name"] for c in v["common"]] == ["일정", "할 일", "노트"]  # what the apps do: every member's, shown apart
     # the owner alone makes groups and sets the base; giving a group needs 'grant'
     assert api(h, s, "PUT", f"{P}/lab/roles/new", {"title": "x", "keys": []}).status_code == 403
     assert api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "y", "keys": ["nope"]}).status_code == 400
-    v = api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "일정관리자",
-                                                "keys": ["calendar.manage", "event.create", "event.edit", "event.assign"]}).json()
-    rid = next(g["id"] for g in v["policy"]["groups"] if g["title"] == "일정관리자")
-    assert next(g for g in v["policy"]["groups"] if g["id"] == rid)["keys"] == ["event.create", "event.edit", "event.assign", "calendar.manage"]
+    assert api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "y", "keys": ["event.create"]}).status_code == 400  # the app's own, not a permission
+    v = api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "담당 정하기", "keys": ["task.assign", "event.assign"]}).json()
+    rid = next(g["id"] for g in v["policy"]["groups"] if g["title"] == "담당 정하기")
+    assert next(g for g in v["policy"]["groups"] if g["id"] == rid)["keys"] == ["event.assign", "task.assign"]
     assert api(h, s, "PUT", f"{P}/lab/members/helen/roles/{rid}", {}).status_code == 403
     assert api(a, s, "PUT", f"{P}/lab/members/alice/roles/{rid}", {}).status_code == 400  # the owner has it all
     v = api(a, s, "PUT", f"{P}/lab/members/helen/roles/{rid}", {}).json()
     assert v["policy"]["grants"] == {"helen": [rid]}
     v = api(h, s, "GET", f"{P}/lab").json()
-    assert v["rights"] == ["event.create", "event.edit", "event.assign", "calendar.manage", "task.create"]
+    assert v["rights"] == ["event.assign", "task.assign"]
     assert api(h, s, "PATCH", f"{P}/lab", {"title": "Lab"}).status_code == 403  # not in that group
     # 관리자: the whole catalogue — settings and members; still not the owner's acts
     api(a, s, "PUT", f"{P}/lab/members/helen/roles/admin", {})
@@ -160,11 +161,11 @@ def test_permission_groups_the_base_and_the_published_file(tmp_path):
     assert api(h, s, "PUT", f"{P}/lab/roles/{rid}", {"title": "z", "keys": []}).status_code == 403
     assert api(h, s, "DELETE", f"{P}/lab?confirm=lab").status_code == 403
     assert api(h, s, "POST", f"{P}/lab/owner", {"uid": "helen"}).status_code == 403
-    api(a, s, "PUT", f"{P}/lab/base", {"keys": ["task.create"]})
-    # the file the calendar and notes services read says the same, readable by them
+    api(a, s, "PUT", f"{P}/lab/base", {"keys": ["task.assign"]})
+    # the file the calendar service reads says the same, readable by it
     e = json.loads((tmp / "policy.json").read_text())["projects"]["lab"]
-    assert e["owner"] == "alice" and e["base"] == ["task.create"] and e["grants"] == {"helen": [rid, "admin"]}
-    assert e["groups"][rid]["title"] == "일정관리자" and (tmp / "policy.json").stat().st_mode & 0o777 == 0o644
+    assert e["owner"] == "alice" and e["base"] == ["task.assign"] and e["grants"] == {"helen": [rid, "admin"]}
+    assert e["groups"][rid]["title"] == "담당 정하기" and (tmp / "policy.json").stat().st_mode & 0o777 == 0o644
     # 관리자 stays; a deleted group leaves its members; a member who goes takes no group along
     assert api(a, s, "DELETE", f"{P}/lab/roles/admin").status_code == 400
     assert api(a, s, "DELETE", f"{P}/lab/roles/{rid}").json()["policy"]["grants"] == {"helen": ["admin"]}
@@ -192,13 +193,15 @@ def test_several_owners_become_one(tmp_path):
 def test_the_rights_a_service_reads():
     from portal import permissions as pm
 
-    assert pm.rights(None, "x", True) == {"event.create", "task.create"}
+    # the catalogue is the project unit's own features; what the apps do is not in it
+    assert pm.KEYS == ("members", "settings", "grant", "event.assign", "task.assign")
+    assert pm.rights(None, "x", True) == set()  # the base: nothing of the catalogue unless the owner gives it
     assert pm.rights({"owner": "x"}, "x", False) == set()
     assert pm.rights({"owner": "x"}, "x", True) >= set(pm.KEYS) | set(pm.OWNER_ACTS)
-    e = {"owner": "o", "base": ["task.create", "nope"], "groups": {"g": {"keys": ["event.edit"]}}, "grants": {"m": ["g", "gone"]}}
-    assert pm.rights(e, "m", True) == {"task.create", "event.edit"} and pm.rights(e, "n", True) == {"task.create"}
-    assert pm.may_item({"event.create"}, "event", "m", "m") and not pm.may_item({"event.create"}, "event", "o", "m")
-    assert pm.may_item({"event.edit"}, "event", "o", "m")
+    # keys a project kept from before (event.create, event.edit …) grant nothing and break nothing
+    e = {"owner": "o", "base": ["task.assign", "nope", "event.create"], "groups": {"g": {"keys": ["event.assign", "event.edit"]}},
+         "grants": {"m": ["g", "gone"]}}
+    assert pm.rights(e, "m", True) == {"task.assign", "event.assign"} and pm.rights(e, "n", True) == {"task.assign"}
 
 
 def test_settings_archiving_and_the_admin(env):
@@ -338,10 +341,10 @@ def test_the_services_read_the_published_file(tmp_path):
     # no file yet (or none named): every member holds the base, no one more
     assert policy.rights("lab", "bob", True) == set(pm.DEFAULT_BASE) and pm.Policy("").rights("lab", "bob", True) == set(pm.DEFAULT_BASE)
     assert policy.rights("lab", "bob", False) == set()
-    pm.publish(str(path), {"lab": {"owner": "alice", "base": [], "groups": {"g": {"title": "t", "keys": ["task.edit"]}}, "grants": {"bob": ["g"]}}})
-    assert policy.rights("lab", "bob", True) == {"task.edit"} and policy.rights("lab", "alice", True) >= set(pm.KEYS)
+    pm.publish(str(path), {"lab": {"owner": "alice", "base": [], "groups": {"g": {"title": "t", "keys": ["task.assign"]}}, "grants": {"bob": ["g"]}}})
+    assert policy.rights("lab", "bob", True) == {"task.assign"} and policy.rights("lab", "alice", True) >= set(pm.KEYS)
     assert policy.rights("other", "bob", True) == set(pm.DEFAULT_BASE)  # a project the file does not describe yet
-    pm.publish(str(path), {"lab": {"owner": "alice", "base": ["event.create"], "groups": {}, "grants": {}}})
-    assert policy.rights("lab", "bob", True) == {"event.create"}  # read again when it changes
+    pm.publish(str(path), {"lab": {"owner": "alice", "base": ["event.assign"], "groups": {}, "grants": {}}})
+    assert policy.rights("lab", "bob", True) == {"event.assign"}  # read again when it changes
     path.write_text("not json")
     assert policy.rights("lab", "bob", True) == set(pm.DEFAULT_BASE)  # unreadable: the base

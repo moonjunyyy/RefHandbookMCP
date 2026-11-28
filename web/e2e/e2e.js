@@ -415,17 +415,18 @@ async function run() {
   step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡긴다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
     && (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join() === '오늘,@bob,lab', JSON.stringify([assignMenu, shared]));
   await viaApi('DELETE', `tasks/${shared.id}`);
-  // a project's permissions: with the base alone, another member's to-do on the project's list is read, not changed
-  mock.rights(['event.create', 'task.create']);
+  // a project's permissions: holding nothing of the catalogue, another member's to-do on the project's list is
+  // changed, checked off and taken out like any (the app's own), and only not given a 담당
+  mock.rights([]);
   mock.addTask({ text: '남의 일', group: 'lab', by: 'bob', due: todayKey });
   await page.keyboard.press('t');
   await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("남의 일")');
-  await menuOf(page, '.cal-day-panel ul.tasks li:has-text("남의 일") .tag');  // its label is disabled with its box
+  await menuOf(page, '.cal-day-panel ul.tasks li:has-text("남의 일") .tag');
   const othersMenu = await menuItems(page);
   await page.keyboard.press('Escape');
   const othersBox = await page.$eval('.cal-day-panel ul.tasks li:has-text("남의 일") input[type=checkbox]', (b) => b.disabled);
-  step('기본 권한의 구성원은 남이 만든 프로젝트 할 일을 고치거나 맡기거나 지우지 못한다(메뉴에 없고 체크도 막힌다)',
-    !othersMenu.includes('담당 없음') && !othersMenu.includes('지우기') && !othersMenu.includes('고치기…') && othersBox === true, JSON.stringify(othersMenu));
+  step('담당 권한이 없는 구성원도 남이 만든 프로젝트 할 일을 고치고 체크하고 지운다 — 메뉴에 맡기기만 없다',
+    !othersMenu.includes('담당 없음') && othersMenu.includes('지우기') && othersMenu.includes('고치기…') && othersBox === false, JSON.stringify(othersMenu));
   mock.rights(null);
   await viaApi('DELETE', `tasks/${mock.tasks().find((x) => x.text === '남의 일').id}`);
   await page.keyboard.press('t');
@@ -436,17 +437,19 @@ async function run() {
   watch(pp);
   await open(pp, `${BASE}/projects/lab`, '.perm[data-perm=base]');
   const baseChecked = await pp.$$eval('.perm[data-perm=base] fieldset.perm-app > label.check input', (bs) => bs.filter((b) => b.checked).map((b) => b.name));
-  step('프로젝트 화면의 권한: 모든 구성원의 것과 관리자 그룹이 앱별 체크 목록으로 보인다',
-    JSON.stringify(baseChecked) === '["event.create","task.create"]' && !!(await pp.$('.perm[data-perm=admin]')), JSON.stringify(baseChecked));
+  const commonLines = await texts(pp, '.perm-common-list li');
+  step('프로젝트 화면의 권한: 앱의 기능(구성원 모두)이 따로 보이고, 모든 구성원의 것(처음엔 없음)과 관리자 그룹이 앱별 체크 목록으로 보인다',
+    JSON.stringify(baseChecked) === '[]' && !!(await pp.$('.perm[data-perm=admin]')) && commonLines.length === 3 && commonLines[0].startsWith('일정'),
+    JSON.stringify([baseChecked, commonLines]));
   await pp.fill('main form.row input[name=title]', '일정관리자');
   await pp.click('main form.row:has(input[name=title]) button');
   await pp.waitForFunction(() => document.querySelectorAll('.perm').length === 3);  // the base, 관리자, the new one
   const rid = mock.lab().groups.find((g) => g.title === '일정관리자').id;
   await pp.check(`.perm[data-perm=${rid}] fieldset.perm-app:has(legend:has-text("일정")) legend input`);
   await pp.click(`.perm[data-perm=${rid}] .actions button.secondary`);
-  await pp.waitForFunction((r) => !!document.querySelector(`.perm[data-perm=${r}] input[name="calendar.manage"]:checked`), rid);
+  await pp.waitForFunction((r) => !!document.querySelector(`.perm[data-perm=${r}] input[name="event.assign"]:checked`), rid);
   step('그룹을 만들고 앱의 머리 칸을 체크해 저장하면 그 앱의 기능이 모두 그 그룹의 것이 된다',
-    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.create","event.edit","event.assign","calendar.manage"]', JSON.stringify(mock.lab()));
+    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]', JSON.stringify(mock.lab()));
   await pp.selectOption('li[data-member=bob] select', rid);
   await pp.waitForSelector(`li[data-member=bob] .tag[data-role=${rid}]`);
   step('구성원 줄에서 권한 그룹을 주면 그 구성원 옆에 붙는다', JSON.stringify(mock.lab().grants) === JSON.stringify({ bob: [rid] }), JSON.stringify(mock.lab().grants));

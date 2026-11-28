@@ -157,8 +157,8 @@ class Settings:
         "PROJECTS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("portal")) + "/projects.db"))
     project_create: str = field(default_factory=lambda: _env("PROJECT_CREATE", "user"))
     # who may do what in each project (portal/permissions.py), written by the portal and read by the
-    # calendar and notes services; the units set it (/run/<name>-projects/policy.json); unset: no file,
-    # and those services give every member the base alone
+    # calendar service (for the 담당); the units set it (/run/<name>-projects/policy.json); unset: no file,
+    # and that service gives every member the base alone
     projects_policy: str = field(default_factory=lambda: _env("PROJECTS_POLICY", ""))
     # Mail (portal/mailer.py): a new sign-up request is mailed to those who may decide it and to
     # request_notify (a comma list), through the relay smtp_host names — none: no mail at all. Each is

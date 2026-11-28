@@ -249,34 +249,6 @@ def test_reading_does_not_wait_for_the_index(client, home):
 # ── a project's vault: a directory under a group's root, every member's ───────────────────
 
 
-def test_a_projects_vaults_are_managed_by_those_who_may(tmp_path, key):
-    notes = tmp_path / "project" / "alpha" / "Notes"
-    notes.mkdir(parents=True)
-    member = {"alice": ["alice", "alpha"], "bob": ["alpha", "bob"]}
-    held = {"alice": {"vault.manage"}, "bob": set()}
-    s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
-    c = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state"),
-                              roots=f"{tmp_path}/data/{{user}}=storage,{tmp_path}/project/{{group}}=project",
-                              groups_of=lambda uid: member.get(uid, []), projects_of=lambda uid: {"alpha"},
-                              rights_of=lambda uid, g: held.get(uid, set()) if g in member.get(uid, []) else set()))
-    alice, bob = as_user(key, "alice"), as_user(key, "bob")
-    V = "/vault/api/v1/vaults"
-    # one who may not manage the project's vaults is offered its place with the reason, and cannot register there
-    assert c.get(V, headers=bob).json()["places"][1] == {"path": f"{tmp_path}/project/alpha", "group": "alpha",
-                                                         "ready": False, "why": "not-allowed"}
-    assert register(c, bob, str(notes)).status_code == 403
-    vid = register(c, alice, str(notes), "Notes").json()["id"]
-    # he reads and writes the notes (the files are every member's); he does not rename or remove the vault
-    seen = c.get(V, headers=bob).json()["vaults"]
-    assert [(v["id"], v["manage"]) for v in seen] == [(vid, False)]
-    assert c.put(f"{V}/{vid}/file?path=x.md", headers={**bob, **JSON}, json={"text": "# x\n"}).status_code in (200, 201, 204)
-    assert c.patch(f"{V}/{vid}", headers={**bob, **JSON}, json={"name": "B"}).status_code == 403
-    assert c.delete(f"{V}/{vid}", headers=bob).status_code == 403
-    assert c.get(V, headers=alice).json()["vaults"][0]["manage"]
-    held["bob"] = {"vault.manage"}
-    assert c.patch(f"{V}/{vid}", headers={**bob, **JSON}, json={"name": "B"}).json()["name"] == "B"
-
-
 def test_a_projects_vault_is_every_members(tmp_path, key):
     notes = tmp_path / "project" / "alpha" / "Notes"
     notes.mkdir(parents=True)
@@ -287,8 +259,7 @@ def test_a_projects_vault_is_every_members(tmp_path, key):
     c = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state"),
                               roots=f"{tmp_path}/data/{{user}}=storage,{tmp_path}/project/{{group}}=project",
                               groups_of=lambda uid: member.get(uid, []),
-                              projects_of=lambda uid: {"alpha", "beta", "ghost"} if uid == "alice" else set(),
-                              rights_of=lambda uid, g: {"vault.manage"} if g in member.get(uid, []) else set()))
+                              projects_of=lambda uid: {"alpha", "beta", "ghost"} if uid == "alice" else set()))
     alice, bob, carol = as_user(key, "alice"), as_user(key, "bob"), as_user(key, "carol")
     V = "/vault/api/v1/vaults"
     # where one may be: the person's own storage, and the root of each group of theirs that is there

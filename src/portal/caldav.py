@@ -265,12 +265,9 @@ def requested_props(body: bytes) -> list[str] | None:
 # ── the service ───────────────────────────────────────────────────────────
 
 
-def mount(app: FastAPI, store, visible, projects_of, refusal=None) -> None:  # noqa: ANN001
+def mount(app: FastAPI, store, visible, projects_of) -> None:  # noqa: ANN001
     """The DAV routes on the calendar service's app. `visible(uid)` lists the calendars a person may
-    see; `store` is the calendar Store (devices, calendars, events, tombstones); `refusal(uid, calendar,
-    current_event_or_None)` says why a device may not write an event of a project's calendar ('' when it
-    may: the project's permissions, portal/permissions.py)."""
-    refusal = refusal or (lambda uid, c, current: "")
+    see; `store` is the calendar Store (devices, calendars, events, tombstones)."""
     from . import calendar as cal
 
     def unauthorized() -> Response:
@@ -531,9 +528,6 @@ def mount(app: FastAPI, store, visible, projects_of, refusal=None) -> None:  # n
         current = store.event(res)
         if current and current.cal != cid:
             raise DavError(404)
-        why = refusal(uid, calendars_of(uid)[cid], current)
-        if why:
-            raise DavError(403, why)
         if_match = request.headers.get("if-match", "").strip()
         if request.headers.get("if-none-match", "").strip() == "*" and current:
             raise DavError(412)
@@ -561,9 +555,6 @@ def mount(app: FastAPI, store, visible, projects_of, refusal=None) -> None:  # n
         e = store.event(res)
         if not e or e.cal != cid:
             raise DavError(404)
-        why = refusal(uid, calendars_of(uid)[cid], e)
-        if why:
-            raise DavError(403, why)
         store.delete_event(res)
         return Response(status_code=204)
 

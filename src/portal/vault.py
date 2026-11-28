@@ -51,7 +51,7 @@ from fastapi.responses import JSONResponse, Response
 
 from refhandbook.agents import mounts
 
-from . import membership, permissions, tokens
+from . import membership, tokens
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -449,15 +449,11 @@ class Vault:
 def create_app(settings: Settings | None = None, registry: Registry | None = None, public_key=None,  # noqa: ANN001
                roots: str | None = None, stage: str | None = None, data_dir: str | None = None,
                groups_of: Callable[[str], list[str]] | None = None,
-               projects_of: Callable[[str], set[str]] | None = None,
-               rights_of: Callable[[str, str], set[str]] | None = None) -> FastAPI:
+               projects_of: Callable[[str], set[str]] | None = None) -> FastAPI:
     """`groups_of`: the names of the groups a person is in; `projects_of`: those of them that are projects
-    (NSS unless given — the tests give them); `rights_of(uid, project)`: what the person may do in the project
-    (portal/permissions.py: the file the portal writes, PORTAL_PROJECTS_POLICY, unless given)."""
+    (NSS unless given — the tests give them)."""
     s = settings or Settings()
     projects_of = projects_of or (lambda uid: membership.project_groups_of(uid, s.project_gid_min, s.project_gid_max))
-    policy = permissions.Policy(s.projects_policy)
-    rights_of = rights_of or (lambda uid, group: policy.rights(group, uid, group in groups(uid)))
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     registry = registry or Registry(s.vault_db)
     offered = mounts.parse(roots if roots is not None else s.vault_roots)
@@ -493,8 +489,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         root of each group of theirs that is there (`group` names it: a project's storage) — and every other
         project of theirs with `ready` false and `why` a vault cannot be put there: "no-storage" (its storage
         root is not there yet), "not-member" (it is there, and the system does not list the person in the
-        group yet), "not-offered" (the site offers no project storage for notes), "not-allowed" (the person may not
-        manage the project's vaults: portal/permissions.py, vault.manage)."""
+        group yet), "not-offered" (the site offers no project storage for notes)."""
         n, gs = number(uid), groups(uid)
         out: list[dict] = []
         for o in offered:
@@ -504,8 +499,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             for g in gs:
                 root = mounts.expand(o.template, uid, n, g)
                 if os.path.isdir(root):
-                    may = manages(uid, g)
-                    out.append({"path": root, "group": g, "ready": may, "why": "" if may else "not-allowed"})
+                    out.append({"path": root, "group": g, "ready": True, "why": ""})
         shared = [o for o in offered if mounts.is_group(o)]
         for g in sorted(set(projects_of(uid)) - {p["group"] for p in out}):
             root = mounts.expand(shared[0].template, uid, n, g) if shared else ""
@@ -515,14 +509,6 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     def where(uid: str) -> list[str]:
         return [p["path"] for p in places(uid) if p["ready"]]
-
-    def manages(uid: str, group: str) -> bool:
-        """May register, rename and remove the project's vaults (a person's own are theirs alone)."""
-        return not group or "vault.manage" in rights_of(uid, group)
-
-    def need_manage(uid: str, owner: str) -> None:
-        if owner.startswith("@") and not manages(uid, owner[1:]):
-            raise VaultError(403, t("이 프로젝트의 볼트를 관리할 권한이 없습니다."))
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -583,9 +569,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     def item(uid: str, rec: VaultRecord) -> dict:
         st, why, _ = status(uid, rec)
-        group = rec.uid[1:] if rec.uid.startswith("@") else None
         return {"id": rec.id, "name": rec.name, "path": rec.path, "status": st, "reason": why, "created": rec.created,
-                "group": group, "manage": manages(uid, group or "")}
+                "group": rec.uid[1:] if rec.uid.startswith("@") else None}
 
     def opened(uid: str, vid: str) -> Vault:
         rec = registry.find(owners(uid), vid)
@@ -645,7 +630,6 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                 raise VaultError(400, t("이 사이트는 볼트를 둘 곳을 아직 열지 않았습니다. 관리자에게 물으세요.")) from e
             raise VaultError(400, t("{path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: {where} 안의 폴더", path=path, where=may)) from e
         owner = f"@{group}" if group else uid  # under a group's root it is the group's: every member's
-        need_manage(uid, owner)
         if len(registry.of(owner)) >= 20:
             raise VaultError(409, t("볼트는 20개까지입니다."))
         rec = registry.add(owner, name or host.rpartition("/")[2] or host, host)
@@ -661,8 +645,6 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if not name:
             raise VaultError(400, t("이름을 적으세요."))
         had = registry.find(owners(uid), vid)
-        if had:
-            need_manage(uid, had.uid)
         rec = registry.rename(had.uid, vid, name) if had else None
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
@@ -684,8 +666,6 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     async def remove_vault(request: Request, vid: str):
         uid = gate(request)
         had = registry.find(owners(uid), vid)
-        if had:
-            need_manage(uid, had.uid)
         if not had or not registry.remove(had.uid, vid):
             raise VaultError(404, t("그런 볼트가 없습니다."))
         vaults.pop(f"{uid}/{vid}", None)

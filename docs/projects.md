@@ -46,37 +46,41 @@ member may do, where the owner changed it), `requests`, `invites` (the token's h
 and mixing in `groupOfNames` would make these groups unlike every other; membership is the
 directory's, policy is the portal's.
 
-Who may do what is also written, at every change and at each start, to one file the calendar and notes
-services read (`PORTAL_PROJECTS_POLICY`; the units set `/run/<name>-projects/policy.json`, the portal's
-runtime directory, 0755, the file 0644): those services run as other users and cannot read the
-portal's state. Where the file is not there (or a project is not in it yet), they give every member
-the default base and no one more.
+Who may do what is also written, at every change and at each start, to one file the calendar service
+reads (`PORTAL_PROJECTS_POLICY`; the units set `/run/<name>-projects/policy.json`, the portal's
+runtime directory, 0755, the file 0644): it runs as another user and cannot read the portal's state.
+Where the file is not there (or a project is not in it yet), it gives every member the default base
+(nothing of the catalogue) and no one more.
 
 ## Who may do what
 
-A project has **one owner**, a member. Everything else a member may do is a **permission**: one feature
-of one app, named by a key (`src/portal/permissions.py`, the catalogue). The project page shows each
-app as a set of boxes, its head box checking all of its features — so a grant is "the whole calendar",
-or a part of it.
+A project has **one owner**, a member. What the apps themselves do on a project's items is **every
+member's**, as it was before there were permissions — those are the apps' own functions (and their
+standards: an event or a to-do is an iCalendar object in a collection whoever may write it writes),
+not permissions:
+
+| app | every member |
+|---|---|
+| 일정 | make, change and delete the project's events (anyone's); make, rename, recolour and delete its calendars |
+| 할 일 | make, change and delete the project's to-dos (anyone's); mark them done; clear the done ones |
+| 노트 | register, rename and remove the project's vaults; read and write its notes (the files are every member's over SMB) |
+
+A **permission** is one of the features that exist only in the project unit and that no app or
+standard has, named by a key (`src/portal/permissions.py`, the catalogue). The project page shows the
+table above apart from them, and each app of the catalogue as a set of boxes, its head box checking
+all of its features.
 
 | app | key | allows |
 |---|---|---|
 | 프로젝트 | `members` | add and remove members, answer join requests, make and revoke invitation links |
 | | `settings` | title, description, how one joins, listing; archive and restore |
 | | `grant` | give members permission groups, take them back |
-| 일정 | `event.create` | make events on the project's calendars; change and delete one's own |
-| | `event.edit` | change and delete anyone's |
-| | `event.assign` | set an event's 담당 |
-| | `calendar.manage` | make, rename, recolour and delete the project's calendars |
-| 할 일 | `task.create` | make to-dos on the project's list; change and delete one's own |
-| | `task.edit` | change and delete anyone's; clear the done ones |
-| | `task.assign` | set a to-do's 담당 |
-| 노트 | `vault.manage` | register, rename and remove the project's vaults |
+| 일정 | `event.assign` | set or change an event's 담당 |
+| 할 일 | `task.assign` | set or change a to-do's 담당 |
 
 Who holds what:
 
-- **every member**: the base, a list the owner checks — by default `event.create` and `task.create`
-  (make things, and change and delete what one made). A to-do's 담당 checks it off whatever they hold.
+- **every member**: the base, a list the owner checks from the catalogue — by default none of it.
 - **a permission group**: a name and a list the owner checks, given to members by whoever holds
   `grant`. `admin` (관리자) is in every project and holds the whole catalogue until the owner changes
   its list; it cannot be deleted. Others are the owner's to make (e.g. 일정관리자: the 일정 boxes).
@@ -88,9 +92,9 @@ Who holds what:
 - **a site admin**: the owner's rights on every project; a member of none unless added.
 
 The files of a project's storage are not behind permissions: every member reads and writes them over
-SMB and Obsidian (the folder is the group's, 2770), so editing a note's file is every member's. What
-the permissions decide is what the site's services do — the calendar service (its routes and a
-device's writes over CalDAV) and the notes service (a project's vaults).
+SMB and Obsidian (the folder is the group's, 2770), so editing a note's file is every member's. Of the
+site's services only the calendar service asks a permission, and only when an event or a to-do gets a
+담당 other than the one it had; a device's write over CalDAV never changes the 담당 and asks nothing.
 
 | | user | member | owner | admin |
 |---|---|---|---|---|

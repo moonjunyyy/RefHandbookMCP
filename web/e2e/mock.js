@@ -88,12 +88,15 @@ let calendars, events, feeds, seq, tasks, devices;
 const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
                 { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }];
 let places = PLACES;
-// a project's permissions (portal/permissions.py): the catalogue, and lab as its owner (the tester) sees it
+// a project's permissions (portal/permissions.py): what every member does (the apps' own), the catalogue of the
+// project unit's features, and lab as its owner (the tester) sees it
+const COMMON = [{ name: '일정', what: '일정 만들기 · 고치기 · 지우기, 프로젝트 캘린더 만들기 · 고치기 · 지우기' },
+                { name: '할 일', what: '할 일 만들기 · 고치기 · 지우기 · 끝내기 · 끝난 것 치우기' },
+                { name: '노트', what: '프로젝트 볼트 등록 · 이름 바꾸기 · 빼기, 노트 읽고 쓰기' }];
 const CATALOGUE = [
   { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
-  { app: 'calendar', name: '일정', keys: [{ key: 'event.create', name: '일정 만들기 (제가 만든 것은 고치고 지우기)' }, { key: 'event.edit', name: '다른 사람의 일정 고치고 지우기' }, { key: 'event.assign', name: '일정의 담당 정하기' }, { key: 'calendar.manage', name: '프로젝트 캘린더 만들고 고치고 지우기' }] },
-  { app: 'tasks', name: '할 일', keys: [{ key: 'task.create', name: '할 일 만들기 (제가 만든 것은 고치고 지우기)' }, { key: 'task.edit', name: '다른 사람의 할 일 고치고 지우기 · 끝난 것 치우기' }, { key: 'task.assign', name: '할 일의 담당 정하기' }] },
-  { app: 'notes', name: '노트', keys: [{ key: 'vault.manage', name: '프로젝트 볼트 등록 · 이름 바꾸기 · 지우기' }] }];
+  { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },
+  { app: 'tasks', name: '할 일', keys: [{ key: 'task.assign', name: '할 일의 담당 정하기' }] }];
 const ALL = CATALOGUE.flatMap((a) => a.keys.map((k) => k.key));
 let lab, labRights;  // lab's base, groups and grants; what the tester may do in lab (the calendar service's answer)
 function labView() {
@@ -101,7 +104,7 @@ function labView() {
            members: ['tester', 'bob'], owner: 'tester', role: 'owner', member: true, requested: false, storage: null, storage_ready: false,
            rights: [...ALL, 'roles', 'hand_over', 'delete'],
            may: { manage: true, members: true, settings: true, grant: true, roles: true, hand_over: true, leave: false, join: false, archive: true, restore: false, delete: true },
-           policy: lab, catalogue: CATALOGUE, requests: [], invites: [] };
+           policy: lab, catalogue: CATALOGUE, common: COMMON, requests: [], invites: [] };
 }
 const DAY = 86400_000;
 const parse = (s, allday) => (allday || /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : new Date(s));
@@ -169,7 +172,7 @@ function reset() {
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
   events = []; feeds = []; seq = 0; tasks = []; devices = []; slowLinks = 0;
-  lab = { base: ['event.create', 'task.create'], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
+  lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
   labRights = ALL.slice();
   resetWork();
   resetBoard();

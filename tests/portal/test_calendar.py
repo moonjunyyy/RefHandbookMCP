@@ -34,7 +34,7 @@ def client(tmp_path, key):
 
 @pytest.fixture
 def limited(tmp_path, key):
-    """alice holds everything in lab (its owner); bob the base alone, until a test gives him more."""
+    """alice holds everything in lab (its owner); bob the default base — nothing of the catalogue — until a test gives him more."""
     held = {"alice": set(pm.KEYS), "bob": set(pm.DEFAULT_BASE)}
     s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
     app = create_app(s, Store(":memory:"), key.public_key(),
@@ -424,60 +424,60 @@ def test_a_writer_that_does_not_know_the_assignee_leaves_it():
     assert s.update_event(e.id, "alice", **v, assignee="").assignee == ""
 
 
-def test_a_projects_permissions_decide_who_changes_what(limited, key):
+def test_a_projects_permissions_decide_only_who_assigns(limited, key):
     client, held = limited
     alice, bob = as_user(key), as_user(key, "bob")
     A = "/calendar/api/v1"
     cals = client.get(f"{A}/calendars", headers=bob).json()
-    assert cals["rights"] == {"lab": ["event.create", "task.create"]}
+    assert cals["rights"] == {"lab": []}
     lab = next(c["id"] for c in cals["calendars"] if c["kind"] == "group")
     own = next(c["id"] for c in cals["calendars"] if c["kind"] == "user")
     at = {"start": "2026-11-03T09:00:00Z"}
-    # the base: his own events, made, changed and deleted; another's untouched; no 담당; no calendars
+    # holding nothing of the catalogue: any event of the project is his to change and delete (the calendar's own
+    # functions), and a change that leaves the 담당 keeps it
+    hers = post(client, alice, "events", {"cal": lab, "summary": "a", "assignee": "alice", **at}).json()
+    r = post(client, bob, f"events/{hers['id']}", {"summary": "x"}, "patch")
+    assert r.status_code == 200 and r.json()["assignee"] == "alice"
     mine = post(client, bob, "events", {"cal": lab, "summary": "b", **at}).json()
-    assert post(client, bob, f"events/{mine['id']}", {"summary": "b2"}, "patch").status_code == 200
-    hers = post(client, alice, "events", {"cal": lab, "summary": "a", **at}).json()
-    assert post(client, bob, f"events/{hers['id']}", {"summary": "x"}, "patch").status_code == 403
-    assert client.delete(f"{A}/events/{hers['id']}", headers=bob).status_code == 403
-    assert post(client, bob, f"events/{mine['id']}", {"assignee": "alice"}, "patch").status_code == 403
-    assert post(client, bob, "events", {"cal": lab, "summary": "c", "assignee": "bob", **at}).status_code == 403
-    assert post(client, bob, "calendars", {"name": "x", "group": "lab"}).status_code == 403
-    assert post(client, bob, f"calendars/{lab}", {"name": "x"}, "patch").status_code == 403
-    assert post(client, bob, f"events/{hers['id']}", {"cal": own}, "patch").status_code == 403  # a move takes it away
-    # given event.edit (a group the owner made), he may — and nothing that group does not list
-    held["bob"] |= {"event.edit"}
-    assert post(client, bob, f"events/{hers['id']}", {"summary": "x"}, "patch").status_code == 200
+    assert client.delete(f"{A}/events/{mine['id']}", headers=bob).status_code == 204
+    # … but giving one a 담당, another or none, is the project's permission
     assert post(client, bob, f"events/{hers['id']}", {"assignee": "bob"}, "patch").status_code == 403
-    held["bob"] -= {"event.edit"}
-    # to-dos: his own; another's not; done and not done when he is its 담당; no 담당 without task.assign
-    t1 = post(client, alice, "tasks", {"text": "a", "group": "lab", "assignee": "bob"}).json()
-    t2 = post(client, alice, "tasks", {"text": "a2", "group": "lab"}).json()
-    assert post(client, bob, f"tasks/{t1['id']}", {"done": True}, "patch").status_code == 200
-    assert post(client, bob, f"tasks/{t1['id']}", {"text": "z"}, "patch").status_code == 403
-    assert post(client, bob, f"tasks/{t2['id']}", {"done": True}, "patch").status_code == 403
-    assert client.delete(f"{A}/tasks/{t2['id']}", headers=bob).status_code == 403
+    assert post(client, bob, f"events/{hers['id']}", {"assignee": ""}, "patch").status_code == 403
+    assert post(client, bob, "events", {"cal": lab, "summary": "c", "assignee": "bob", **at}).status_code == 403
+    # the project's calendars are every member's
+    c2 = post(client, bob, "calendars", {"name": "x", "group": "lab"}).json()
+    assert post(client, bob, f"calendars/{c2['id']}", {"name": "y"}, "patch").status_code == 200
+    assert client.delete(f"{A}/calendars/{c2['id']}", headers=bob).status_code == 204
+    # given event.assign (관리자, or a group the owner made), he gives an event's 담당 — and not a to-do's
+    held["bob"] |= {"event.assign"}
+    assert post(client, bob, f"events/{hers['id']}", {"assignee": "bob"}, "patch").json()["assignee"] == "bob"
+    t1 = post(client, alice, "tasks", {"text": "a", "group": "lab"}).json()
+    assert post(client, bob, f"tasks/{t1['id']}", {"assignee": "bob"}, "patch").status_code == 403
+    held["bob"] = set(pm.DEFAULT_BASE)
+    # a move out of the project: the 담당 does not come along, and nothing more is asked
+    moved = post(client, bob, f"events/{hers['id']}", {"cal": own}, "patch")
+    assert moved.status_code == 200 and moved.json()["assignee"] == ""
+    # to-dos: anyone's changed, checked off and deleted, the done ones cleared — the 담당 kept, not given
+    t2 = post(client, alice, "tasks", {"text": "a2", "group": "lab", "assignee": "alice"}).json()
+    assert post(client, bob, f"tasks/{t2['id']}", {"text": "z", "done": True}, "patch").json()["assignee"] == "alice"
+    assert post(client, bob, f"tasks/{t2['id']}", {"assignee": "bob"}, "patch").status_code == 403
     assert post(client, bob, "tasks", {"text": "b", "group": "lab", "assignee": "alice"}).status_code == 403
     tb = post(client, bob, "tasks", {"text": "b", "group": "lab"}).json()
-    assert post(client, bob, f"tasks/{tb['id']}", {"text": "b2"}, "patch").status_code == 200
     assert client.delete(f"{A}/tasks/{tb['id']}", headers=bob).status_code == 204
-    assert client.post(f"{A}/tasks/clear-done?group=lab", headers=bob).status_code == 403
-    assert client.post(f"{A}/tasks/clear-done?group=lab", headers=alice).json() == {"removed": 1}
+    assert client.post(f"{A}/tasks/clear-done?group=lab", headers=bob).json() == {"removed": 1}
+    assert client.delete(f"{A}/tasks/{t1['id']}", headers=bob).status_code == 204
     # his own calendar and list are his alone, as before
     assert post(client, bob, "events", {"cal": own, "summary": "o", **at}).status_code == 201
     assert post(client, bob, "tasks", {"text": "o"}).status_code == 201
-    # nothing at all where he holds nothing (no file, not described): the base, as the services' default
-    held["bob"] = set()
-    assert post(client, bob, "events", {"cal": lab, "summary": "n", **at}).status_code == 403
-    held["bob"] = set(pm.DEFAULT_BASE)
-    # a device over CalDAV writes no one else's event without event.edit, and its own as before
+    # a device over CalDAV writes a project's events as before the permissions: it never changes the 담당
     password = post(client, bob, "devices", {"name": "폰"}).json()["password"]
     b = basic("bob", password)
+    e3 = post(client, alice, "events", {"cal": lab, "summary": "e3", "assignee": "alice", **at}).json()
     ics = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261103T090000Z\r\nDTEND:20261103T100000Z\r\n"
            "SUMMARY:dev\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
-    assert dav(client, "PUT", f"/calendar/dav/bob/{lab}/{hers['id']}.ics", b, ics).status_code == 403
-    assert dav(client, "DELETE", f"/calendar/dav/bob/{lab}/{hers['id']}.ics", b).status_code == 403
-    assert dav(client, "PUT", f"/calendar/dav/bob/{lab}/{mine['id']}.ics", b, ics).status_code == 204
+    assert dav(client, "PUT", f"/calendar/dav/bob/{lab}/{e3['id']}.ics", b, ics).status_code == 204
     assert dav(client, "PUT", f"/calendar/dav/bob/{lab}/new-one.ics", b, ics).status_code == 201
+    assert dav(client, "DELETE", f"/calendar/dav/bob/{lab}/{e3['id']}.ics", b).status_code == 204
 
 
 def test_a_project_has_a_to_do_list_of_its_own_with_an_assignee(client, key):

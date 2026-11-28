@@ -37,10 +37,7 @@ from — 내 저장소, 프로젝트 <name> (`places` in the list's JSON). The l
 every project of the person is in it: one where no vault can be put yet is shown, not choosable, with why
 (`ready: false`, `why`: `no-storage` — its storage root is not there yet; `not-member` — it is there and
 the system does not list the person in the group yet; `not-offered` — the site offers no project storage
-for notes; `not-allowed` — the person may not manage the project's vaults, the permission `vault.manage`:
-docs/projects.md "Who may do what"). Registering, renaming and removing a project's vault need it; reading
-and writing its notes do not (the files are every member's). Each vault in the list says whether its
-viewer manages it (`manage`). With `{group}` in a FROM (the projects' storage:
+for notes). With `{group}` in a FROM (the projects' storage:
 docs/projects.md) each group the person is in has a root there, shown in the list when its directory
 exists. A directory registered under a group's root is the group's: the registry keeps it under
 `@<group>` instead of a person, so it is registered once and every member lists, opens, renames,

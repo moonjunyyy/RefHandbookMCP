@@ -808,23 +808,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         if why:
             raise CalendarError(403, why)
 
-    def need(uid: str, group: str, key: str) -> None:
-        if key not in rights_of(uid, group):
-            raise CalendarError(403, t("이 프로젝트에서 그 일을 할 권한이 없습니다."))
-
-    def event_refusal(uid: str, cal: Calendar, current: Event | None, assignee: str | None = None) -> str:
-        """Why `uid` may not write this event of a project's calendar ("" when they may): making one needs
-        event.create, changing or deleting one's own event.create and anyone's event.edit, a different 담당
-        event.assign (portal/permissions.py). A person's own calendar is theirs alone."""
-        if cal.kind != "group":
+    def event_refusal(uid: str, cal: Calendar, before: str, assignee: str) -> str:
+        """Why `uid` may not give this event of a project's calendar the 담당 `assignee` ("" when they may). Making,
+        changing and deleting a project's events are every member's, as the calendar's own functions; setting or
+        changing the 담당 — a feature of the project unit — needs event.assign (portal/permissions.py)."""
+        if cal.kind != "group" or assignee == before or "event.assign" in rights_of(uid, cal.owner):
             return ""
-        held = rights_of(uid, cal.owner)
-        ok = "event.create" in held if current is None else permissions.may_item(held, "event", current.created_by, uid)
-        if not ok:
-            return t("이 프로젝트에서 그 일정을 쓸 권한이 없습니다.")
-        if assignee is not None and assignee != (current.assignee if current else "") and "event.assign" not in held:
-            return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
-        return ""
+        return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
 
     def span(request: Request) -> tuple[datetime, datetime]:
         lo = request.query_params.get("from", "")
@@ -856,7 +846,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         if group:
             if group not in projects_of(uid):
                 raise CalendarError(404, t("그런 프로젝트가 없습니다."))
-            need(uid, group, "calendar.manage")
             c = store.add_calendar(group, "group", name, color)
         else:
             c = store.add_calendar(uid, "user", name, color)
@@ -865,9 +854,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     @app.patch(f"{PREFIX}/calendars/{{cid}}")
     async def update_calendar(request: Request, cid: str):
         uid = gate(request)
-        c = mine(uid, cid)
-        if c.kind == "group":
-            need(uid, c.owner, "calendar.manage")
+        mine(uid, cid)
         data = await body_of(request)
         name = text_field(data, "name", 60, required=True) if "name" in data else None
         color = text_field(data, "color", 7) if "color" in data else None
@@ -879,8 +866,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def delete_calendar(request: Request, cid: str):
         uid = gate(request)
         c = mine(uid, cid)
-        if c.kind == "group":
-            need(uid, c.owner, "calendar.manage")
         if c.main:
             raise CalendarError(409, t("기본 캘린더는 지울 수 없습니다."))
         store.delete_calendar(cid)
@@ -905,7 +890,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         uid = gate(request)
         data = await body_of(request)
         v = event_values(uid, data)
-        refuse(event_refusal(uid, store.calendar(v["cal"]), None, v["assignee"]))
+        refuse(event_refusal(uid, store.calendar(v["cal"]), "", v["assignee"]))
         return JSONResponse(store.add_event(uid, **v).json(), status_code=201)
 
     def owned_event(uid: str, eid: str) -> Event:
@@ -925,17 +910,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         data = await body_of(request)
         v = event_values(uid, data, e)
         src, dst = store.calendar(e.cal), store.calendar(v["cal"])
-        if src.id == dst.id:
-            refuse(event_refusal(uid, src, e, v["assignee"]))
-        else:  # a move: taken from one calendar, made in the other
-            refuse(event_refusal(uid, src, e) or event_refusal(uid, dst, None, v["assignee"]))
+        before = e.assignee if (src.kind, src.owner) == (dst.kind, dst.owner) else ""  # moved to another owner: its 담당 there is set anew
+        refuse(event_refusal(uid, dst, before, v["assignee"]))
         return store.update_event(eid, uid, **v).json()
 
     @app.delete(f"{PREFIX}/events/{{eid}}")
     async def delete_event(request: Request, eid: str):
         uid = gate(request)
-        e = owned_event(uid, eid)
-        refuse(event_refusal(uid, store.calendar(e.cal), e))
+        owned_event(uid, eid)
         store.delete_event(eid)
         return Response(status_code=204)
 
@@ -1035,20 +1017,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         return v
 
     def task_refusal(uid: str, x: Task | None, group: str, v: dict) -> str:
-        """Why `uid` may not make or change this to-do of a project's list ("" when they may): making one needs
-        task.create, changing or deleting one's own task.create and anyone's task.edit, a different 담당
-        task.assign; its 담당 marks it done or not done (portal/permissions.py). A person's own list is theirs."""
-        if not group:
+        """Why `uid` may not give this to-do of a project's list the 담당 in `v` ("" when they may). Making, changing,
+        checking off and deleting a project's to-dos are every member's; setting or changing the 담당 — a feature of
+        the project unit — needs task.assign (portal/permissions.py). A person's own list has no 담당."""
+        if not group or "assignee" not in v or v["assignee"] == (x.assignee if x else "") or "task.assign" in rights_of(uid, group):
             return ""
-        held = rights_of(uid, group)
-        if x is None:
-            if "task.create" not in held:
-                return t("이 프로젝트에서 할 일을 만들 권한이 없습니다.")
-        elif not (set(v) <= {"done"} and x.assignee == uid) and not permissions.may_item(held, "task", x.uid, uid):
-            return t("이 프로젝트에서 그 할 일을 고칠 권한이 없습니다.")
-        if "assignee" in v and v["assignee"] != (x.assignee if x else "") and "task.assign" not in held:
-            return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
-        return ""
+        return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
 
     def owned_task(uid: str, tid: str) -> Task:
         """A to-do the person may change: their own, or one on the list of a project of theirs."""
@@ -1099,8 +1073,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def clear_done(request: Request):
         uid = gate(request)
         group = request.query_params.get("group", "")
-        if group:
-            need(uid, member_of(uid, group), "task.edit")  # anyone's done ones go
         return {"removed": store.clear_done_tasks(uid, member_of(uid, group) if group else "")}
 
     @app.patch(f"{PREFIX}/tasks/{{tid}}")
@@ -1116,8 +1088,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     @app.delete(f"{PREFIX}/tasks/{{tid}}")
     async def delete_task(request: Request, tid: str):
         uid = gate(request)
-        x = owned_task(uid, tid)
-        refuse(task_refusal(uid, x, x.group, {"text": None}))
+        owned_task(uid, tid)
         store.delete_task(tid)
         return Response(status_code=204)
 
@@ -1146,7 +1117,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             raise CalendarError(404, t("그런 기기가 없습니다."))
         return Response(status_code=204)
 
-    caldav.mount(app, store, visible, projects_of, event_refusal)
+    caldav.mount(app, store, visible, projects_of)
 
     @app.get("/calendar/healthz")
     async def healthz():

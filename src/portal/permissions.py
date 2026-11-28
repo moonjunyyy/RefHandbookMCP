@@ -1,16 +1,20 @@
 """Who may do what in a project (docs/projects.md "Who may do what").
 
-A permission is one feature of one app, named by a key (the catalogue below; the project page shows
-each app as a section with a box per feature, so a whole app is a section's boxes). A project has one
-owner, who holds every key and three acts no group can be given: edit the permission groups and the
-base, hand the project over, delete it. Every member holds the base, a list the owner checks (by
-default: make events and to-dos, and change and delete one's own). A permission group is a name and a
-list the owner checks, given to members; 'admin' (관리자) is in every project and holds the whole
-catalogue until the owner changes it. A member's rights are the base and the lists of their groups.
+What the apps themselves do on a project's items is every member's, as it was before there were
+permissions: make, change and delete events and to-dos (anyone's), make and remove the project's
+calendars, register its vaults (COMMON says it in words; the files are every member's over SMB).
+A permission is one of the features that exist only in the project unit and no app or standard has
+— a project's own management, giving an item a 담당 — named by a key (the catalogue below; the
+project page shows each app as a section with a box per feature, so a whole app is a section's
+boxes). A project has one owner, who holds every key and three acts no group can be given: edit the
+permission groups and the base, hand the project over, delete it. Every member holds the base, a
+list the owner checks (by default nothing). A permission group is a name and a list the owner checks,
+given to members; 'admin' (관리자) is in every project and holds the whole catalogue until the owner
+changes it. A member's rights are the base and the lists of their groups.
 
 The portal keeps the record (portal/projects.py) and writes it to one file (PORTAL_PROJECTS_POLICY)
-that the calendar and notes services read, as they run as other users and cannot read the portal's
-state. Membership stays the directory's (NSS): the file says who may do what, not who is in.
+that the calendar service reads (for the 담당), as it runs as another user and cannot read the
+portal's state. Membership stays the directory's (NSS): the file says who may do what, not who is in.
 """
 
 from __future__ import annotations
@@ -34,20 +38,19 @@ APPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         ("settings", N_("제목 · 설명 · 가입 방식 · 목록 · 보관")),
         ("grant", N_("구성원에게 권한 그룹 주고 거두기")))),
     ("calendar", N_("일정"), (
-        ("event.create", N_("일정 만들기 (제가 만든 것은 고치고 지우기)")),
-        ("event.edit", N_("다른 사람의 일정 고치고 지우기")),
-        ("event.assign", N_("일정의 담당 정하기")),
-        ("calendar.manage", N_("프로젝트 캘린더 만들고 고치고 지우기")))),
+        ("event.assign", N_("일정의 담당 정하기")),)),
     ("tasks", N_("할 일"), (
-        ("task.create", N_("할 일 만들기 (제가 만든 것은 고치고 지우기)")),
-        ("task.edit", N_("다른 사람의 할 일 고치고 지우기 · 끝난 것 치우기")),
-        ("task.assign", N_("할 일의 담당 정하기")))),
-    ("notes", N_("노트"), (
-        ("vault.manage", N_("프로젝트 볼트 등록 · 이름 바꾸기 · 지우기")),)),
+        ("task.assign", N_("할 일의 담당 정하기")),)),
 )
 KEYS: tuple[str, ...] = tuple(k for _, _, items in APPS for k, _ in items)
 OWNER_ACTS: tuple[str, ...] = ("roles", "hand_over", "delete")  # the owner's alone (and a site admin's, in the portal)
-DEFAULT_BASE: tuple[str, ...] = ("event.create", "task.create")
+DEFAULT_BASE: tuple[str, ...] = ()
+# (app's name, what every member does in it) — the apps' own functions, not permissions: the page shows them apart
+COMMON: tuple[tuple[str, str], ...] = (
+    (N_("일정"), N_("일정 만들기 · 고치기 · 지우기, 프로젝트 캘린더 만들기 · 고치기 · 지우기")),
+    (N_("할 일"), N_("할 일 만들기 · 고치기 · 지우기 · 끝내기 · 끝난 것 치우기")),
+    (N_("노트"), N_("프로젝트 볼트 등록 · 이름 바꾸기 · 빼기, 노트 읽고 쓰기")),
+)
 ADMIN = "admin"
 ADMIN_TITLE = N_("관리자")
 
@@ -62,6 +65,11 @@ def catalogue() -> list[dict[str, Any]]:
     """The catalogue in the request's language, for the project page."""
     return [{"app": app, "name": t(name), "keys": [{"key": k, "name": t(what)} for k, what in items]}
             for app, name, items in APPS]
+
+
+def common() -> list[dict[str, str]]:
+    """What every member does, by app, in the request's language (shown apart from the catalogue)."""
+    return [{"name": t(name), "what": t(what)} for name, what in COMMON]
 
 
 def rights(entry: dict | None, uid: str, member: bool) -> set[str]:
@@ -79,11 +87,6 @@ def rights(entry: dict | None, uid: str, member: bool) -> set[str]:
     for g in (entry.get("grants") or {}).get(uid, []):
         out |= set(clean((groups.get(g) or {}).get("keys", [])))
     return out
-
-
-def may_item(held: set[str], kind: str, maker: str, uid: str) -> bool:
-    """Change or delete an item of `kind` ('event' | 'task'): one's own with <kind>.create, anyone's with <kind>.edit."""
-    return f"{kind}.edit" in held or (maker == uid and f"{kind}.create" in held)
 
 
 class Policy:
@@ -127,7 +130,7 @@ def publish(path: str, projects: dict[str, Any]) -> bool:
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"written": time.time(), "projects": projects}, f, ensure_ascii=False, sort_keys=True)
-        os.chmod(tmp, 0o644)  # the portal's umask is 0077; the calendar and notes services read it
+        os.chmod(tmp, 0o644)  # the portal's umask is 0077; the calendar service reads it
         os.replace(tmp, path)
         return True
     except OSError as e:

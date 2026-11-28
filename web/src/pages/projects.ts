@@ -1,8 +1,9 @@
 // Projects: groups people make themselves (docs/projects.md). The list (mine, the listed ones, a new
 // one), a project (its members and their permission groups, how one joins, who may do what, what its
 // owner and managers do), and an invitation link. The operations are the portal API's
-// (/account/api/v1/projects); who may do what is the project's (portal/permissions.py): one owner, the
-// base every member holds, and groups the owner makes from the catalogue and gives to members.
+// (/account/api/v1/projects); who may do what is the project's (portal/permissions.py): what the apps do
+// is every member's (shown apart), and of the project unit's own features one owner holds all, the base
+// is every member's, and groups the owner makes from the catalogue are given to members.
 
 import { account, act, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
@@ -135,12 +136,17 @@ export async function project(cn: string): Promise<void> {
           if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}`))) reload();
         } }, t('빼기'))]);
   }));
-  // who may do what: the base every member holds, then each group — the owner edits, the members read
+  // who may do what: what the apps do (every member's, not a permission), then the base every member holds and
+  // each group, from the catalogue of the project unit's features — the owner edits, the members read
   const catalogue = (p.catalogue ?? []) as Json[];
+  const common = (p.common ?? []) as Json[];
   const edit = may.roles && live;
   const rights = policy && section(t('권한'),
+    common.length > 0 && h('div', { class: 'item perm-common' },
+      h('div', { class: 'item-head' }, h('b', null, t('앱의 기능')), help(t('구성원이면 누구나 합니다. 권한으로 나누지 않습니다.'))),
+      h('ul', { class: 'perm-common-list' }, common.map(c => h('li', null, h('b', null, c.name), ' — ', c.what)))),
     h('div', { class: 'item perm', 'data-perm': 'base' },
-      h('div', { class: 'item-head' }, h('b', null, t('모든 구성원')), help(t('구성원이면 누구나 하는 일입니다. 소유자가 고르고, 그 밖의 일은 권한 그룹으로 줍니다.'))),
+      h('div', { class: 'item-head' }, h('b', null, t('모든 구성원')), help(t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.'))),
       permissions(catalogue, policy.base as string[], edit ? keys => api().put(`${path}/base`, { keys }).then(reload) : undefined)),
     groups.map(g => {
       const title = h('input', { name: 'title', value: g.title, maxlength: 64, required: true, 'aria-label': t('권한 그룹 이름') }) as HTMLInputElement;

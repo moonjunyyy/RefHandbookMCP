@@ -20,8 +20,6 @@ ConfigurationDirectoryMode=0755
 StateDirectory=@@unit:vault@@
 StateDirectoryMode=0700
 Environment=PORTAL_SITE=@@site_file@@
-# who may manage a project's vaults: the portal writes it (portal/permissions.py)
-Environment=PORTAL_PROJECTS_POLICY=/run/@@name@@-projects/policy.json
 Environment=PORTAL_VAULT_STAGE=/run/@@name@@-vault-mounts
 # where a vault may be, from the site's storage (a person's, each project's); vault.env below may say otherwise
 Environment=PORTAL_VAULT_ROOTS=@@vault_roots@@

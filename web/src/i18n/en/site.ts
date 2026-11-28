@@ -370,6 +370,4 @@ export const SITE: Record<string, string> = {
   '태그': 'Tags',
   '태그가 없습니다. 노트에 #태그 를 적으면 여기에 모입니다.': 'No tags. Write #tag in a note and it gathers here.',
   '보관됨': 'Archived',
-  '프로젝트 {group} — 볼트를 관리할 권한이 없습니다': 'Project {group} — you may not manage its vaults',
-  '프로젝트 {g} 의 일정 — 고칠 권한이 없습니다': 'An event of project {g} — you may not change it',
 };
