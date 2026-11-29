@@ -39,26 +39,74 @@ nothing else, nowhere else).
 ## The record (PORTAL_PROJECTS_DB)
 
 SQLite under `/var/lib/<name>-portal`, mode 0600, as the account requests and invitations: `projects`
-(title, description, `join_policy`, `listed`, created, by, archived), `owners`, `requests`,
-`invites` (the token's hash alone, as `portal/invites.py`). Owners are not in the directory because
-`posixGroup` has no owner attribute, and mixing in `groupOfNames` would make these groups unlike
-every other; membership is the directory's, policy is the portal's.
+(title, description, `join_policy`, `listed`, created, by, archived), `owners` (one row per project),
+`roles` (the permission groups: id, title, keys), `grants` (who holds which group), `bases` (what every
+member may do, where the owner changed it), `requests`, `invites` (the token's hash alone, as
+`portal/invites.py`). The owner is not in the directory because `posixGroup` has no owner attribute,
+and mixing in `groupOfNames` would make these groups unlike every other; membership is the
+directory's, policy is the portal's.
+
+Who may do what is also written, at every change and at each start, to one file the calendar service
+reads (`PORTAL_PROJECTS_POLICY`; the units set `/run/<name>-projects/policy.json`, the portal's
+runtime directory, 0755, the file 0644): it runs as another user and cannot read the portal's state.
+Where the file is not there (or a project is not in it yet), it gives every member the default base
+(nothing of the catalogue) and no one more.
 
 ## Who may do what
+
+A project has **one owner**, a member. What the apps themselves do on a project's items is **every
+member's**, as it was before there were permissions — those are the apps' own functions (and their
+standards: an event or a to-do is an iCalendar object in a collection whoever may write it writes),
+not permissions:
+
+| app | every member |
+|---|---|
+| 일정 | make, change and delete the project's events (anyone's); make, rename, recolour and delete its calendars |
+| 할 일 | make, change and delete the project's to-dos (anyone's); mark them done; clear the done ones |
+| 노트 | register, rename and remove the project's vaults; read and write its notes (the files are every member's over SMB) |
+
+A **permission** is one of the features that exist only in the project unit and that no app or
+standard has, named by a key (`src/portal/permissions.py`, the catalogue). The project page shows the
+table above apart from them, and each app of the catalogue as a set of boxes, its head box checking
+all of its features.
+
+| app | key | allows |
+|---|---|---|
+| 프로젝트 | `members` | add and remove members, answer join requests, make and revoke invitation links |
+| | `settings` | title, description, how one joins, listing; archive and restore |
+| | `grant` | give members permission groups, take them back |
+| 일정 | `event.assign` | set or change an event's 담당 |
+| 할 일 | `task.assign` | set or change a to-do's 담당 |
+
+Who holds what:
+
+- **every member**: the base, a list the owner checks from the catalogue — by default none of it.
+- **a permission group**: a name and a list the owner checks, given to members by whoever holds
+  `grant`. `admin` (관리자) is in every project and holds the whole catalogue until the owner changes
+  its list; it cannot be deleted. Others are the owner's to make (e.g. 일정관리자: the 일정 boxes).
+  A member's permissions are the base and the lists of the groups they hold; a group deleted is taken
+  from its members, and a member who leaves takes no group along.
+- **the owner**: everything, and three acts no group can be given — edit the groups and the base, hand
+  the project over to another member (the old owner stays a member, with the groups they hold), delete
+  it. The owner cannot leave or be removed while owner: hand it over first, or archive.
+- **a site admin**: the owner's rights on every project; a member of none unless added.
+
+The files of a project's storage are not behind permissions: every member reads and writes them over
+SMB and Obsidian (the folder is the group's, 2770), so editing a note's file is every member's. Of the
+site's services only the calendar service asks a permission, and only when an event or a to-do gets a
+담당 other than the one it had; a device's write over CalDAV never changes the 담당 and asks nothing.
 
 | | user | member | owner | admin |
 |---|---|---|---|---|
 | make a project (`PORTAL_PROJECT_CREATE=user`, the default; `admin`: admins only) | ✓ | | | ✓ |
 | see the listed ones; see one's own | ✓ | ✓ | ✓ | ✓, every one |
-| join: at once (`open`), by a request an owner answers (`request`), by a link alone (`invite`) | ✓ | | | |
-| leave | | ✓ | ✓ (not the last owner) | |
-| add and remove members, answer requests, make and revoke links | | | ✓ | ✓ |
-| change the title, description, policy, listing; make and unmake owners; archive, restore | | | ✓ | ✓ |
-| delete, typing the name again (`DELETE projects/<cn>?confirm=<cn>`) | | | ✓ | ✓ |
+| join: at once (`open`), by a request answered by one who holds `members` (`request`), by a link alone (`invite`) | ✓ | | | |
+| leave | | ✓ | (hand over first) | |
+| what the base and their groups allow | | ✓ | ✓, all | ✓, all |
+| edit the groups and the base; hand over; delete, typing the name again (`DELETE projects/<cn>?confirm=<cn>`) | | | ✓ | ✓ |
 
-An owner is a member who manages the project; there is always one (the last cannot leave, be
-removed or step down: make another owner, or archive). A site admin manages every project and is a
-member of none unless added. An archived project keeps its group and its members (their files stay
+A project's record from before had several owners: when the store opens, the one kept is the
+project's maker if still an owner, else the first by name, and the others are given 관리자. An archived project keeps its group and its members (their files stay
 readable, and `getent group` still shows it) but takes no change and no new member until it is
 restored; the provisioner withdraws its share. A deleted project is gone for good — its group (so
 every membership), its record, its requests and links — except one thing the portal keeps: that its

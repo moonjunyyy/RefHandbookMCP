@@ -95,6 +95,11 @@ function scaleKept(): Scale {
 /** The room there is for a grid that starts where `el` does: down to the window's lower edge. */
 const room = (el: HTMLElement) => Math.max(240, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 24));
 
+// what the viewer may do in each of their projects (portal/permissions.py, as the service says it at /calendars):
+// the 담당 row asks event.assign; writing a project's events is every member's, a person's own calendar theirs alone
+let RIGHTS: Record<string, string[]> = {};
+const mayIn = (c: Json | undefined, key: string) => !c || c.kind !== 'group' || (RIGHTS[c.owner] ?? []).includes(key);
+
 // ── the event dialog ──────────────────────────────────────────────────────
 
 /** Write an event (a new one on `day`, at `minutes` of it when given — all-day when `wholeDay` — or `ev` to
@@ -119,7 +124,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   const whoRow = h('label', null, t('담당'), who);
   const fillWho = async (): Promise<void> => {
     const c = calendars.find(x => x.id === which.value);
-    whoRow.hidden = c?.kind !== 'group';
+    whoRow.hidden = c?.kind !== 'group' || !mayIn(c, 'event.assign');
     const names: string[] = c?.kind === 'group' ? await cal.get(`/members?group=${encodeURIComponent(c.owner)}`).then(r => r.members, () => []) : [];
     const now = ev && ev.cal === c?.id ? ev.assignee ?? '' : '';
     replace(who, h('option', { value: '' }, t('없음')), names.map(m => h('option', { value: m, selected: m === now }, m)));
@@ -824,6 +829,7 @@ export async function calendar(): Promise<void> {
   const listed = await cal.get('/calendars');
   calendars = listed.calendars;
   projects = listed.projects ?? [];
+  RIGHTS = listed.rights ?? {};
   keys([
     { key: 't', label: t('오늘'), run: () => go(view !== 'month' ? `/calendar?v=${view}&d=${today}` : `/calendar?d=${today}`) },
     { key: 'ArrowLeft', label: t('이전'), run: () => move(-1) },

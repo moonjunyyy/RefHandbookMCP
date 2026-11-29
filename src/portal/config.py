@@ -156,6 +156,21 @@ class Settings:
     projects_db: str = field(default_factory=lambda: _env(
         "PROJECTS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("portal")) + "/projects.db"))
     project_create: str = field(default_factory=lambda: _env("PROJECT_CREATE", "user"))
+    # who may do what in each project (portal/permissions.py), written by the portal and read by the
+    # calendar service (for the 담당); the units set it (/run/<name>-projects/policy.json); unset: no file,
+    # and that service gives every member the base alone
+    projects_policy: str = field(default_factory=lambda: _env("PROJECTS_POLICY", ""))
+    # Mail (portal/mailer.py): a new sign-up request is mailed to those who may decide it and to
+    # request_notify (a comma list), through the relay smtp_host names — none: no mail at all. Each is
+    # PORTAL_<NAME>, else the key in [site]; the password only in the portal's env file. No address is
+    # written here: the sender is the site's own domain unless mail_from says otherwise.
+    smtp_host: str = field(default_factory=lambda: _site("smtp_host", ""))
+    smtp_port: int = field(default_factory=lambda: int(_site("smtp_port", "587")))
+    smtp_starttls: bool = field(default_factory=lambda: str(_site("smtp_starttls", "1")).lower() in ("1", "true", "yes"))
+    smtp_user: str = field(default_factory=lambda: _site("smtp_user", ""))
+    smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD", ""))
+    mail_from: str = field(default_factory=lambda: _site("mail_from", f"noreply@{_f().domain}"))
+    request_notify: str = field(default_factory=lambda: _site("request_notify", ""))
     project_gid_min: int = field(default_factory=lambda: int(_env("PROJECT_GID_MIN", "30000")))
     project_gid_max: int = field(default_factory=lambda: int(_env("PROJECT_GID_MAX", "39999")))
     # A project's storage (portal/provision.py, docs/projects.md): the directory the projects' storage roots are

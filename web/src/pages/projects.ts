@@ -1,8 +1,11 @@
 // Projects: groups people make themselves (docs/projects.md). The list (mine, the listed ones, a new
-// one), a project (its members, how one joins, what an owner manages), and an invitation link. The
-// operations are the portal API's (/account/api/v1/projects).
+// one), a project (its members and their permission groups, how one joins, who may do what, what its
+// owner and managers do), and an invitation link. The operations are the portal API's
+// (/account/api/v1/projects); who may do what is the project's (portal/permissions.py): what the apps do
+// is every member's (shown apart), and of the project unit's own features one owner holds all, the base
+// is every member's, and groups the owner makes from the catalogue are given to members.
 
-import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
+import { account, act, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
@@ -68,6 +71,36 @@ export async function projects(): Promise<void> {
       h('div', { class: 'actions' }, h('button', null, t('만들기'))))));
 }
 
+// ── who may do what ─────────────────────────────────────────────────────
+
+/** One list of permissions (the base, or a group's): each app a set of boxes, its head box checking all
+ * of its features (a whole app, or some of it). `save` gets the checked keys; read-only without it. */
+function permissions(catalogue: Json[], held: string[], save?: (keys: string[]) => Promise<unknown>, extra: (HTMLElement | false)[] = []): HTMLElement {
+  const boxes: HTMLInputElement[] = [];
+  const apps = catalogue.map(app => {
+    const items = (app.keys as Json[]).map(k => {
+      const b = h('input', { type: 'checkbox', name: k.key, checked: held.includes(k.key), disabled: !save }) as HTMLInputElement;
+      boxes.push(b);
+      return h('label', { class: 'check' }, b, ' ', k.name);
+    });
+    const mine = items.map(l => l.querySelector('input') as HTMLInputElement);
+    const all = h('input', { type: 'checkbox', disabled: !save, 'aria-label': app.name }) as HTMLInputElement;
+    const sync = () => {
+      const n = mine.filter(b => b.checked).length;
+      all.checked = n === mine.length; all.indeterminate = n > 0 && n < mine.length;
+    };
+    all.addEventListener('change', () => { for (const b of mine) b.checked = all.checked; sync(); });
+    for (const b of mine) b.addEventListener('change', sync);
+    sync();
+    return h('fieldset', { class: 'perm-app' }, h('legend', null, h('label', { class: 'check' }, all, ' ', h('b', null, app.name))), items);
+  });
+  return h('div', { class: 'perm-list' }, h('div', { class: 'perm-apps' }, apps),
+    (save || extra.length > 0) && h('div', { class: 'actions' },
+      save && h('button', { type: 'button', class: 'secondary', onclick: async (e: Event) => {
+        await act(e.target as HTMLButtonElement, () => save(boxes.filter(b => b.checked).map(b => b.name)));
+      } }, t('저장')), extra));
+}
+
 // ── one project ─────────────────────────────────────────────────────────
 
 export async function project(cn: string): Promise<void> {
@@ -75,19 +108,63 @@ export async function project(cn: string): Promise<void> {
   const reload = () => project(cn);
   const may = p.may as Record<string, boolean>;
   const path = `${P}/${cn}`;
-  const members = h('ul', { class: 'groups' }, p.members.map((uid: string) => h('li', null,
-    h('code', null, uid), p.owners.includes(uid) && [' ', tag(t('소유자'), 'ok')],
-    may.manage && !p.archived && [
-      p.owners.includes(uid)
-        ? h('button', { class: 'link', onclick: async (e: Event) => {
-          if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/owners/${uid}`))) reload();
-        } }, t('소유자 해임'))
-        : h('button', { class: 'link', onclick: async (e: Event) => {
-          if (await act(e.target as HTMLButtonElement, () => api().put(`${path}/owners/${uid}`, {}))) reload();
-        } }, t('소유자로')),
-      h('button', { class: 'link danger-text', onclick: async (e: Event) => {
-        if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}`))) reload();
-      } }, t('빼기'))])));
+  const policy = (p.policy ?? null) as Json | null;
+  const groups = (policy?.groups ?? []) as Json[];
+  const grants = (policy?.grants ?? {}) as Record<string, string[]>;
+  const titleOf = (rid: string) => groups.find(g => g.id === rid)?.title ?? rid;
+  const live = !p.archived;
+  const members = h('ul', { class: 'groups' }, p.members.map((uid: string) => {
+    const held = grants[uid] ?? [];
+    const give = h('select', { 'aria-label': t('{uid}에게 권한 그룹 주기', { uid }), class: 'small' },
+      h('option', { value: '' }, t('권한 그룹 주기…')), groups.filter(g => !held.includes(g.id)).map(g => h('option', { value: g.id }, g.title))) as HTMLSelectElement;
+    give.addEventListener('change', async () => {
+      if (give.value && await act(give as unknown as HTMLButtonElement, () => api().put(`${path}/members/${uid}/roles/${give.value}`, {}))) reload();
+    });
+    return h('li', { 'data-member': uid },
+      h('code', null, uid), uid === p.owner && [' ', tag(t('소유자'), 'ok')],
+      held.map(rid => h('span', { class: 'tag', 'data-role': rid }, titleOf(rid),
+        may.grant && live && h('button', { class: 'link', 'aria-label': t('{g} 거두기', { g: titleOf(rid) }), onclick: async (e: Event) => {
+          if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}/roles/${rid}`))) reload();
+        } }, '×'))),
+      live && uid !== p.owner && [
+        may.grant && groups.some(g => !held.includes(g.id)) && give,
+        may.hand_over && h('button', { class: 'link', onclick: async (e: Event) => {
+          if (!await dialog(t('소유자 넘기기'), h('p', null, t('{uid}에게 이 프로젝트를 넘깁니다. 나는 구성원으로 남고, 받은 권한 그룹은 그대로입니다.', { uid })), { ok: t('넘기기'), danger: true })) return;
+          if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/owner`, { uid }))) reload();
+        } }, t('소유자 넘기기')),
+        may.members && h('button', { class: 'link danger-text', onclick: async (e: Event) => {
+          if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}`))) reload();
+        } }, t('빼기'))]);
+  }));
+  // who may do what: what the apps do (every member's, not a permission), then the base every member holds and
+  // each group, from the catalogue of the project unit's features — the owner edits, the members read
+  const catalogue = (p.catalogue ?? []) as Json[];
+  const common = (p.common ?? []) as Json[];
+  const edit = may.roles && live;
+  const rights = policy && section(t('권한'),
+    common.length > 0 && h('div', { class: 'item perm-common' },
+      h('div', { class: 'item-head' }, h('b', null, t('앱의 기능')), help(t('구성원이면 누구나 합니다. 권한으로 나누지 않습니다.'))),
+      h('ul', { class: 'perm-common-list' }, common.map(c => h('li', null, h('b', null, c.name), ' — ', c.what)))),
+    h('div', { class: 'item perm', 'data-perm': 'base' },
+      h('div', { class: 'item-head' }, h('b', null, t('모든 구성원')), help(t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.'))),
+      permissions(catalogue, policy.base as string[], edit ? keys => api().put(`${path}/base`, { keys }).then(reload) : undefined)),
+    groups.map(g => {
+      const title = h('input', { name: 'title', value: g.title, maxlength: 64, required: true, 'aria-label': t('권한 그룹 이름') }) as HTMLInputElement;
+      const holders = Object.entries(grants).filter(([, rs]) => rs.includes(g.id)).map(([u]) => u);
+      return h('div', { class: 'item perm', 'data-perm': g.id },
+        h('div', { class: 'item-head' }, edit && g.id !== 'admin' ? title : h('b', null, g.title),
+          h('span', { class: 'muted small' }, holders.length ? holders.join(', ') : t('준 사람 없음'))),
+        permissions(catalogue, g.keys as string[],
+          edit ? keys => api().put(`${path}/roles/${g.id}`, { title: title.value.trim(), keys }).then(reload) : undefined,
+          [edit && g.id !== 'admin' && h('button', { type: 'button', class: 'link danger-text', onclick: async (e: Event) => {
+            if (!await dialog(t('권한 그룹 지우기'), h('p', null, t('{g} 을(를) 지웁니다. 받은 구성원에게서도 빠집니다.', { g: g.title })), { ok: t('지우기'), danger: true })) return;
+            if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/roles/${g.id}`))) reload();
+          } }, t('그룹 지우기'))]));
+    }),
+    edit && form({ class: 'row' }, async (f, b) => {
+      const title = String(values(f).title).trim();
+      if (title && await act(b, () => api().put(`${path}/roles/new`, { title, keys: [] }))) reload();
+    }, h('input', { name: 'title', required: true, maxlength: 64, placeholder: t('새 권한 그룹 (예: 일정관리자)') }), h('button', { class: 'secondary' }, t('그룹 만들기'))));
   const joining = [
     may.join && form({ class: 'inline' }, async (f, b) => {
       const r = await act(b, () => api().post(`${path}/join`, values(f)));
@@ -112,7 +189,7 @@ export async function project(cn: string): Promise<void> {
         h('dt', null, t('설명')), h('dd', null, p.description || '-'),
         h('dt', null, t('가입')), h('dd', null, t(POLICIES[p.join_policy] ?? p.join_policy)),
         h('dt', null, t('만든 사람')), h('dd', null, h('code', null, p.created_by), ' · ', when(p.created)),
-        h('dt', null, t('소유자')), h('dd', null, p.owners.map((o: string) => h('code', null, o, ' '))),
+        h('dt', null, t('소유자')), h('dd', null, h('code', null, p.owner)),
         p.storage && [h('dt', null, t('저장소')), h('dd', null, h('code', null, p.storage), ' ',
           p.storage_ready ? link('/vault', t('노트 열기')) : tag(t('준비 중'), 'warn'))],
         p.archived && [h('dt', null, t('보관')), h('dd', null, when(p.archived))]),
@@ -120,11 +197,12 @@ export async function project(cn: string): Promise<void> {
       p.member && !p.archived && section(t('할 일'), todo,
         h('div', { class: 'actions' }, link('/calendar', t('캘린더 열기')), p.storage_ready && link('/vault', t('노트 열기')))),
       section(t('구성원 ({n})', { n: p.members.length }), members,
-        may.manage && !p.archived && form({ class: 'row' }, async (f, b) => {
+        may.members && !p.archived && form({ class: 'row' }, async (f, b) => {
           const uid = String(values(f).uid).trim();
           if (await act(b, () => api().put(`${path}/members/${encodeURIComponent(uid)}`, {}))) reload();
         }, h('input', { name: 'uid', required: true, placeholder: t('사용자명'), pattern: '[a-z][a-z0-9_-]{1,31}', autocomplete: 'off' }),
           h('button', { class: 'secondary' }, t('구성원 넣기')))),
+      rights,
       may.manage && section(t('가입 신청 ({n})', { n: (p.requests ?? []).length }),
         (p.requests ?? []).length ? (p.requests as Json[]).map(r => h('div', { class: 'item' },
           h('div', { class: 'item-head' }, h('code', null, r.uid), h('span', { class: 'muted small' }, when(r.created))),
@@ -152,8 +230,8 @@ export async function project(cn: string): Promise<void> {
             h('td', null, when(i.expires)), h('td', null, h('button', { class: 'secondary', onclick: async (e: Event) => {
               if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/invites/${i.id}/revoke`))) reload();
             } }, t('거두기')))))))) : empty(t('살아 있는 링크가 없습니다.'))),
-      may.manage && section(t('설정'),
-        !p.archived && form({}, async (f, b) => {
+      (may.settings || may.delete) && section(t('설정'),
+        may.settings && !p.archived && form({}, async (f, b) => {
           const v = values(f);
           if (await act(b, () => api().patch(path, v))) reload();
         },

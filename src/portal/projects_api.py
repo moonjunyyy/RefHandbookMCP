@@ -13,7 +13,11 @@ is the site sign-in's token, as for the account API; `may` in each answer is wha
     POST   projects/{cn}/withdraw            take a waiting request back
     POST   projects/{cn}/leave
     PUT    projects/{cn}/members/{uid}       DELETE projects/{cn}/members/{uid}
-    PUT    projects/{cn}/owners/{uid}        DELETE projects/{cn}/owners/{uid}
+    POST   projects/{cn}/owner {uid}         hand the project over to another member (the owner)
+    PUT    projects/{cn}/base {keys}         what every member may do (the owner)
+    PUT    projects/{cn}/roles/{id} {title, keys}   make ('new') or change a permission group (the owner)
+    DELETE projects/{cn}/roles/{id}
+    PUT    projects/{cn}/members/{uid}/roles/{id}   DELETE …   give a member a group, or take it back
     POST   projects/{cn}/requests/{rid}/approve   POST projects/{cn}/requests/{rid}/reject
     POST   projects/{cn}/invites {note}      → {invite, link}   (201)
     POST   projects/{cn}/invites/{iid}/revoke
@@ -28,6 +32,7 @@ from typing import Any
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
+from . import permissions
 from .accounts import BACKEND_ERRORS, Accounts, Forbidden
 from .api import answer, bad, body, endpoint, unauthorized
 from .projects import JoinRequest, ProjectInvite, Projects, View
@@ -38,15 +43,22 @@ PREFIX = "/api/v1/projects"
 
 
 def view_json(v: View) -> dict[str, Any]:
-    manages = v.manages
-    return {"cn": v.cn, "gid": v.gid, "title": v.title, "description": v.description, "join_policy": v.join_policy,
-            "listed": v.listed, "created": v.created, "created_by": v.created_by, "archived": v.archived or None,
-            "members": v.members, "owners": v.owners, "role": v.role, "member": v.member, "requested": v.requested,
-            "storage": v.storage or None, "storage_ready": v.storage_ready,
-            "may": {"manage": manages, "leave": v.member and not (v.role == "owner" and len(v.owners) == 1),
-                    "join": not v.member and not v.archived and v.join_policy in ("open", "request") and not v.requested,
-                    "archive": manages and not v.archived, "restore": manages and bool(v.archived),
-                    "delete": manages}}
+    held = set(v.rights)
+    out = {"cn": v.cn, "gid": v.gid, "title": v.title, "description": v.description, "join_policy": v.join_policy,
+           "listed": v.listed, "created": v.created, "created_by": v.created_by, "archived": v.archived or None,
+           "members": v.members, "owner": v.owner, "role": v.role, "member": v.member, "requested": v.requested,
+           "storage": v.storage or None, "storage_ready": v.storage_ready, "rights": v.rights,
+           "may": {"manage": v.manages, "members": "members" in held, "settings": "settings" in held,
+                   "grant": "grant" in held, "roles": "roles" in held, "hand_over": "hand_over" in held,
+                   "leave": v.member and v.role != "owner",
+                   "join": not v.member and not v.archived and v.join_policy in ("open", "request") and not v.requested,
+                   "archive": "settings" in held and not v.archived, "restore": "settings" in held and bool(v.archived),
+                   "delete": "delete" in held}}
+    if v.policy is not None:
+        out["policy"] = v.policy
+        out["catalogue"] = permissions.catalogue()
+        out["common"] = permissions.common()  # what every member does: the apps' own functions, shown apart
+    return out
 
 
 def request_json(r: JoinRequest) -> dict[str, Any]:
@@ -144,11 +156,32 @@ def install(app: Any, acc: Accounts, prj: Projects, *, signed_in_uid: Callable[[
         fn = prj.add_member if request.method == "PUT" else prj.remove_member
         return view_json(await call(fn, actor, cn(request), request.path_params["uid"], ip(request)))
 
-    @route("/{cn}/owners/{uid}", ["PUT", "DELETE"])
-    async def owner(request: Request) -> Any:
+    @route("/{cn}/owner", ["POST"])
+    async def hand_over(request: Request) -> Any:
         actor = await who(request)
-        return view_json(await call(prj.set_owner, actor, cn(request), request.path_params["uid"],
-                                    request.method == "PUT", ip(request)))
+        d = await body(request)
+        return view_json(await call(prj.hand_over, actor, cn(request), str(d.get("uid", "")), ip(request)))
+
+    @route("/{cn}/base", ["PUT"])
+    async def base(request: Request) -> Any:
+        actor = await who(request)
+        d = await body(request)
+        return view_json(await call(prj.set_base, actor, cn(request), d.get("keys"), ip(request)))
+
+    @route("/{cn}/roles/{rid}", ["PUT", "DELETE"])
+    async def role(request: Request) -> Any:
+        actor = await who(request)
+        rid = request.path_params["rid"][:32]
+        if request.method == "DELETE":
+            return view_json(await call(prj.delete_role, actor, cn(request), rid, ip(request)))
+        d = await body(request)
+        return view_json(await call(prj.save_role, actor, cn(request), rid, d, ip(request)))
+
+    @route("/{cn}/members/{uid}/roles/{rid}", ["PUT", "DELETE"])
+    async def grant(request: Request) -> Any:
+        actor = await who(request)
+        return view_json(await call(prj.grant, actor, cn(request), request.path_params["uid"],
+                                    request.path_params["rid"][:32], request.method == "PUT", ip(request)))
 
     @route("/{cn}/requests/{rid}/approve", ["POST"])
     async def approve(request: Request) -> Any:

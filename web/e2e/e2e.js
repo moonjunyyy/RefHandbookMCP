@@ -37,7 +37,7 @@ const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textCont
 const theme = (page) => page.evaluate(() => document.documentElement.getAttribute('data-theme'));
 const bg = (page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const cells = (page) => page.$$eval('.widgets .widget', (els) => els.map((e) => `${e.dataset.app}/${e.dataset.widget}`));
-const navApps = (page) => page.$$eval('header nav > a, header nav > details.nav-menu > summary > a', (as) => as.map((a) => a.textContent.trim()));
+const navApps = (page) => page.$$eval('header nav .app-bar > a:not([hidden]), header nav .app-bar > details.nav-menu:not([hidden]) > summary > a', (as) => as.map((a) => a.textContent.trim()));
 const cards = (page) => page.$$eval('.catalog .store-card', (r) => r.map((e) => e.dataset.app));
 const tiles = (page) => page.$$eval('.catalog .my-app', (r) => r.map((e) => e.dataset.app));
 const menuItems = (page) => texts(page, '.menu[role=menu] .menu-item strong');
@@ -134,7 +134,7 @@ async function run() {
 
   // (b2) the header (round 7): an app with one page is a link; one with more opens its pages under the pointer, as the person's menu does
   await open(page, `${BASE}/`, '.widgets');
-  step('한 쪽뿐인 앱은 헤더의 링크, 여러 쪽인 앱(에이전트)은 펼침 메뉴다', (await page.$$('header nav > a')).length === 3 && (await page.$$('header nav > details.nav-menu')).length === 1,
+  step('한 쪽뿐인 앱은 헤더의 링크, 여러 쪽인 앱(에이전트)은 펼침 메뉴다', (await page.$$('header nav .app-bar > a')).length === 3 && (await page.$$('header nav .app-bar > details.nav-menu')).length === 1,
     JSON.stringify(await navApps(page)));
   await page.hover('header details.nav-menu > summary');
   await sleep(150);
@@ -415,9 +415,46 @@ async function run() {
   step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡긴다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
     && (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join() === '오늘,@bob,lab', JSON.stringify([assignMenu, shared]));
   await viaApi('DELETE', `tasks/${shared.id}`);
+  // a project's permissions: holding nothing of the catalogue, another member's to-do on the project's list is
+  // changed, checked off and taken out like any (the app's own), and only not given a 담당
+  mock.rights([]);
+  mock.addTask({ text: '남의 일', group: 'lab', by: 'bob', due: todayKey });
+  await page.keyboard.press('t');
+  await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("남의 일")');
+  await menuOf(page, '.cal-day-panel ul.tasks li:has-text("남의 일") .tag');
+  const othersMenu = await menuItems(page);
+  await page.keyboard.press('Escape');
+  const othersBox = await page.$eval('.cal-day-panel ul.tasks li:has-text("남의 일") input[type=checkbox]', (b) => b.disabled);
+  step('담당 권한이 없는 구성원도 남이 만든 프로젝트 할 일을 고치고 체크하고 지운다 — 메뉴에 맡기기만 없다',
+    !othersMenu.includes('담당 없음') && othersMenu.includes('지우기') && othersMenu.includes('고치기…') && othersBox === false, JSON.stringify(othersMenu));
+  mock.rights(null);
+  await viaApi('DELETE', `tasks/${mock.tasks().find((x) => x.text === '남의 일').id}`);
   await page.keyboard.press('t');
   await sleep(300);
   await shot(page, 'e-calendar');
+  // the project's page: who may do what — the base, 관리자, a group made from the catalogue and given to a member
+  const pp = await ctx.newPage();
+  watch(pp);
+  await open(pp, `${BASE}/projects/lab`, '.perm[data-perm=base]');
+  const baseChecked = await pp.$$eval('.perm[data-perm=base] fieldset.perm-app > label.check input', (bs) => bs.filter((b) => b.checked).map((b) => b.name));
+  const commonLines = await texts(pp, '.perm-common-list li');
+  step('프로젝트 화면의 권한: 앱의 기능(구성원 모두)이 따로 보이고, 모든 구성원의 것(처음엔 없음)과 관리자 그룹이 앱별 체크 목록으로 보인다',
+    JSON.stringify(baseChecked) === '[]' && !!(await pp.$('.perm[data-perm=admin]')) && commonLines.length === 3 && commonLines[0].startsWith('일정'),
+    JSON.stringify([baseChecked, commonLines]));
+  await pp.fill('main form.row input[name=title]', '일정관리자');
+  await pp.click('main form.row:has(input[name=title]) button');
+  await pp.waitForFunction(() => document.querySelectorAll('.perm').length === 3);  // the base, 관리자, the new one
+  const rid = mock.lab().groups.find((g) => g.title === '일정관리자').id;
+  await pp.check(`.perm[data-perm=${rid}] fieldset.perm-app:has(legend:has-text("일정")) legend input`);
+  await pp.click(`.perm[data-perm=${rid}] .actions button.secondary`);
+  await pp.waitForFunction((r) => !!document.querySelector(`.perm[data-perm=${r}] input[name="event.assign"]:checked`), rid);
+  step('그룹을 만들고 앱의 머리 칸을 체크해 저장하면 그 앱의 기능이 모두 그 그룹의 것이 된다',
+    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]', JSON.stringify(mock.lab()));
+  await pp.selectOption('li[data-member=bob] select', rid);
+  await pp.waitForSelector(`li[data-member=bob] .tag[data-role=${rid}]`);
+  step('구성원 줄에서 권한 그룹을 주면 그 구성원 옆에 붙는다', JSON.stringify(mock.lab().grants) === JSON.stringify({ bob: [rid] }), JSON.stringify(mock.lab().grants));
+  await shot(pp, 'e-project-permissions');
+  await pp.close();
 
   // (e2) the month: an event dragged onto another day moves there; the week: seven columns, the all-day row, the
   // hours; a slot pressed is a new event at that time; a timed event dragged to another hour moves; the view is kept
@@ -525,9 +562,11 @@ async function run() {
   await page.fill('dialog input[name=summary]', '먼 일정');
   await page.check('dialog label.check input');
   await page.click('dialog button:text-is("저장")');
-  await page.waitForSelector(`.cal-day[data-day="${farDay}"] .cal-ev`);
-  step('굴려서 나온 주에 쓴 일정이 그 날에 보인다 (C42)', (await texts(page, `.cal-day[data-day="${farDay}"] .cal-ev .cal-title`)).includes('먼 일정'));
-  await menuOf(page, `.cal-day[data-day="${farDay}"] .cal-ev`);
+  // its own title: on a day of the same weekday as today the weekly event made earlier is already there
+  await page.waitForSelector(`.cal-day[data-day="${farDay}"] .cal-ev:has-text("먼 일정")`).catch(() => null);
+  step('굴려서 나온 주에 쓴 일정이 그 날에 보인다 (C42)', (await texts(page, `.cal-day[data-day="${farDay}"] .cal-ev .cal-title`)).includes('먼 일정'),
+    `${farDay} ${JSON.stringify(await texts(page, `.cal-day[data-day="${farDay}"]`))} ${JSON.stringify(mock.events().filter((e) => e.rrule).map((e) => [e.summary, e.start, e.rrule]))}`);
+  await menuOf(page, `.cal-day[data-day="${farDay}"] .cal-ev:has-text("먼 일정")`);
   await pickItem(page, '지우기');
   await page.waitForSelector('dialog[open] h2:text-is("일정 지우기")');
   await page.click('dialog[open] button[type=submit].danger');
@@ -1523,6 +1562,60 @@ async function run() {
   const news = await texts(bp, '.widget[data-widget=news] .item-text');
   step('보드 위젯: 공지(고정 먼저)와 새 공유를 보인다', news[0] === '점검 안내' && news.includes('아침 보고') && (await texts(bp, '.widget[data-widget=news] .stat-n')).join() === '2,1', JSON.stringify(news));
   await ctx5.close();
+
+  // (n) a phone: the apps' bar is one line, the rest under '⋯' with the bar's editor; the notes page shows the note first
+  mock.reset();
+  for (let i = 1; i <= 6; i++) {
+    mock.addCard({ id: `x${i}`, title: `도구 ${i}`, description: '', about: '', tags: [], code: '', icon: '🔧', href: `/app/x${i}`, optional: true, default: true, links: [], widgets: [] });
+  }
+  const ctx6 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', hasTouch: true });
+  await mock.install(ctx6);
+  const mp = await ctx6.newPage();
+  watch(mp);
+  mock.put('site', 'prefs', { apps: ['projects', 'calendar', 'vault', 'agents', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6'], home: [] });
+  await open(mp, `${BASE}/apps`, 'header .app-bar');
+  await sleep(300);
+  const barOf = () => mp.$eval('header .app-bar', (b) => {
+    const kids = [...b.children].filter((k) => !k.hidden && k.getBoundingClientRect().width > 0);
+    const tops = kids.map((k) => Math.round(k.getBoundingClientRect().top));
+    const head = document.querySelector('body > header').getBoundingClientRect();
+    return { n: kids.length, oneLine: Math.max(...tops) - Math.min(...tops) < 8, fits: b.scrollWidth <= b.clientWidth + 1,
+             hidden: [...b.children].filter((k) => k.hidden).length, inside: head.right <= window.innerWidth + 1 };
+  });
+  const bar = await barOf();
+  step('폰 너비에서 앱 바는 한 줄이고 화면 안에 들며, 들어가지 못한 앱은 ⋯ 아래로 간다', bar.oneLine && bar.fits && bar.inside && bar.hidden > 0, JSON.stringify(bar));
+  await mp.tap('header details.me > summary');  // a finger opens a header menu, and it stays open
+  await sleep(200);
+  const meOpen = !!(await mp.$('header details.me[open]'));
+  await mp.tap('header details.nav-more > summary');
+  await mp.waitForSelector('header details.nav-more[open] > div');
+  step('손가락으로 누른 머리글 메뉴는 열린 채 남는다', meOpen && !(await mp.$('header details.me[open]')));
+  const moreItems = await texts(mp, 'header details.nav-more[open] > div a, header details.nav-more[open] > div button');
+  step('⋯ 는 바에 없는 앱과 앱 바 편집 · 앱 가게를 보인다', moreItems.includes('🔧도구 6') || moreItems.includes('도구 6') ? moreItems.includes('앱 바 편집…') && moreItems.includes('앱 가게') : false, JSON.stringify(moreItems));
+  await mp.tap('header details.nav-more[open] button:text-is("앱 바 편집…")');
+  await mp.waitForSelector('dialog[open] .bar-edit');
+  await mp.uncheck('dialog[open] .bar-edit li[data-app=x1] input[type=checkbox]');
+  await mp.click('dialog[open] .bar-edit li[data-app=vault] .bar-edit-move button:first-child');
+  await mp.click('dialog[open] button[type=submit]');
+  await mp.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sleep(300);
+  const saved = mock.get('site', 'prefs');
+  step('앱 바 편집은 바에 둘 앱과 순서를 그 사람의 설정에 남기고 바를 다시 그린다',
+    Array.isArray(saved.bar) && !saved.bar.includes('x1') && saved.bar.length === 9 && saved.apps.indexOf('vault') < saved.apps.indexOf('calendar')
+      && (await navApps(mp))[0].endsWith('프로젝트') && (await navApps(mp))[1].endsWith('노트'), JSON.stringify([saved, await navApps(mp)]));
+  await mp.setViewportSize({ width: 1280, height: 844 });
+  await sleep(400);
+  const wide = await barOf();
+  step('넓은 창에서는 바에 둔 앱이 모두 한 줄에 선다', wide.oneLine && wide.hidden === 0 && wide.n === 10, JSON.stringify(wide));
+  await mp.setViewportSize({ width: 390, height: 844 });
+  await open(mp, `${BASE}/vault/v1/Ideas/Operators.md`, '.note-body');
+  const sideShut = await mp.$eval('.vault-side', (s) => getComputedStyle(s).display === 'none');
+  const noteTop = await mp.$eval('.note', (n) => n.getBoundingClientRect().top);
+  await mp.click('.vault-side-toggle');
+  const sideOpen = await mp.$eval('.vault-side', (s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().top < document.querySelector('.note').getBoundingClientRect().top);
+  step('폰의 노트 화면은 글이 먼저이고, 목록을 누르면 볼트와 파일 나무가 글 위에 열린다', sideShut && noteTop < 400 && sideOpen, JSON.stringify({ sideShut, noteTop, sideOpen }));
+  await shot(mp, 'n-phone-notes');
+  await ctx6.close();
 
   step('페이지 오류 0', report.pageErrors.length === 0, report.pageErrors.join(' | '));
   step('콘솔 오류 0', report.consoleErrors.length === 0, report.consoleErrors.join(' | '));

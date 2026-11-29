@@ -169,6 +169,23 @@ Abuse limits: 5 submissions per address per hour, at most `PORTAL_REQUEST_MAX_PE
 and the page answers the same whether or not a username is taken, so it cannot be used to list
 accounts. Set `PORTAL_REQUESTS=0` to turn it off.
 
+#### Mail on a new request (src/portal/mailer.py)
+
+A new request (not a refused one, not a name already waiting) is mailed to those who may decide it:
+every account in a group whose role holds `review_requests` (`rbac.PERMISSIONS`: today `admin`, so the
+admin group) at the mail the directory has for it, and every address in `request_notify` — each once.
+When the helpdesk is to register or create users, giving its role `review_requests` (and `create_user`)
+makes its members recipients too, at their registered mail; a desk's shared address goes in
+`request_notify`. The message holds the site's name, the username, the name, the purpose, the time and
+the address of the review page — not the requester's mail. Members are read through NSS (`gr_mem`): a
+member whose primary group is the admin group is not listed there.
+
+The host names the relay; with none, nothing is sent and nothing else changes. Settings (`[site]` key,
+or `PORTAL_<NAME>`): `smtp_host`, `smtp_port` (587), `smtp_starttls` (1), `smtp_user`, `mail_from`
+(`noreply@<domain>` unless set), `request_notify` (a comma list); the password only as
+`PORTAL_SMTP_PASSWORD` in `portal.env`. A failure is logged and audited (`account_request_mail`);
+the request stays. No address is in the code or the site file the repository carries.
+
 ### Invitations (가입 링크)
 
 An admin makes a one-time link under **Invite** (with a note of whom it is for) and sends it. Whoever

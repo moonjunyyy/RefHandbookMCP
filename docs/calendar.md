@@ -87,7 +87,10 @@ is kept in one place.
 - **A person's own**: their calendars, their to-do list. No one else is in it, so there is no one to
   assign to.
 - **A project's**: its calendars' events, its to-do list. One item, the same for every member; any
-  member changes it, and the change says who (`updated_by`). Such an item may name one member as its
+  member makes, changes and deletes it, and the change says who (`updated_by`). Giving it a 담당, or
+  another one, is the project's permission (`event.assign` / `task.assign`: docs/projects.md "Who may do
+  what"), refused with 403 otherwise; `GET /calendars` says the viewer's permissions per project
+  (`rights`). Such an item may name one member as its
   담당 — `assignee`, a member of that project or empty. It is refused when not a member, a person's own
   item has none, and an event moved to a calendar of another owner loses it. The 담당 shows on the event's
   card and on the to-do's line; it is not sent to devices (the feed and CalDAV carry the event as before,

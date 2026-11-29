@@ -16,6 +16,8 @@ Group=@@unit:calendar@@
 StateDirectory=@@unit:calendar@@
 StateDirectoryMode=0700
 Environment=PORTAL_SITE=@@site_file@@
+# who may do what in each project: the portal writes it (portal/permissions.py)
+Environment=PORTAL_PROJECTS_POLICY=/run/@@name@@-projects/policy.json
 WorkingDirectory=@@code@@
 ExecStart=@@code@@/.venv/bin/uvicorn portal.calendar:create_app --factory \
           --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
