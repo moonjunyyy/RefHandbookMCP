@@ -1458,14 +1458,16 @@ async function run() {
   step('옛 계정은 보이던 앱이 켜진 채 깨어난다', JSON.stringify(await cells(page3)) === '["agents/launcher","eq-sandbox/launcher"]', JSON.stringify(await cells(page3)));
   await ctx3.close();
 
-  // (l) signed out: the site's name and one sign-in — nothing of the apps (docs/frame.md §1)
+  // (l) signed out: the main page sends the visitor straight to the sign-in page (next=/), drawing nothing of its own
   mock.signOut();
   const ctx4 = await browser.newContext({ viewport: { width: 1100, height: 820 }, locale: 'ko-KR' });
   await mock.install(ctx4);
+  await ctx4.route((u) => u.pathname === '/auth/login', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>login</title><h1>로그인</h1>' }));
   const page4 = await ctx4.newPage();
   watch(page4);
-  await open(page4, `${BASE}/`, 'a.primary');
-  step('로그아웃 상태의 홈은 이름 + 로그인 하나다(앱은 하나도 없다)', (await texts(page4, 'a.primary')).join() === '로그인' && (await page4.$$('.widgets .widget')).length === 0 && !(await page4.$('main p.muted.small')));
+  await page4.goto(`${BASE}/`);
+  const landed = await page4.waitForURL((u) => u.pathname === '/auth/login', { timeout: 5000 }).then(() => new URL(page4.url()), () => null);
+  step('로그아웃 상태로 홈을 열면 바로 로그인 화면으로 간다(next=/)', !!landed && landed.searchParams.get('next') === '/' && (await page4.$$('.widgets .widget')).length === 0, page4.url());
   await ctx4.close();
 
   // (m) the public board (docs/board.md): the notices, the shares — a preset's blocks without its keys, taken under one's own name —

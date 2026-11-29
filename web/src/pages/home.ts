@@ -9,7 +9,7 @@
 // one tool, with no row of tools above the grid: a sheet of the apps added, a row per widget — a switch, what it shows, its size, and 하나 더 for another place of a widget that has settings — with the widget
 // itself drawn beside the list as the row is pointed at (the preview is the module, not a picture). With no
 // app on, the page is one action — add apps — which goes to the store (/apps); the main page itself is never
-// the store. Right after signing in it opens the person's start page.
+// the store. Right after signing in it opens the person's start page; a visitor not signed in is sent to the sign-in page.
 
 import { act, button, cellsOf, choicesOf, dialog, frame, h, keys, isUnit, main, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle,
          tag, title, toggle, widgetsOf, LAUNCHER } from '/auth/static/site.js';
@@ -47,14 +47,11 @@ export async function home(): Promise<void> {
       return;
     }
   }
-  title('');
-  if (!frame.uid) {
-    replace(main(),
-      h('div', { class: 'page-head' }, h('h1', null, frame.title)),
-      h('p', { class: 'actions' }, primaryLink(`${frame.signin}/login?next=/`, t('로그인'))));  // signed out: the way in, nothing else
-    keys([]);
+  if (!frame.uid) {  // signed out: a page with one sign-in link is the sign-in page's work — go there (it has the request link too)
+    location.replace(`${frame.signin}/login?next=/`);
     return;
   }
+  title('');
   if (!onApps().length) {  // nothing on yet: the one thing to do, which is in the store
     replace(main(), h('div', { class: 'empty-home' }, primaryLink('/apps', t('앱 추가'))));
     keys([]);

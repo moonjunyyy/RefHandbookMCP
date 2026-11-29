@@ -137,13 +137,10 @@ const MEASURE = (rules) => {
   await measure('week');
   await visit('/vault', '.note-body .katex');
   await measure('notes');
-  // the empty main page and the signed-out one
+  // the empty main page (signed out there is none to measure: / goes to the sign-in page, the SSO's own template)
   mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: ['eq-sandbox', 'wordgen', 'agents'] });
   await visit('/', 'main');
   await measure('empty');
-  mock.signOut();
-  await visit('/', 'a.primary');
-  await measure('signed-out');
 
   const bad = passes.flatMap(([p, m]) => m.bad.map((b) => ({ pass: p, ...b })));
   const pairs = passes.flatMap(([p, m]) => m.pairs.map((b) => ({ pass: p, ...b })));
