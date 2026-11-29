@@ -49,3 +49,8 @@ def test_the_frame_lists_each_bookmarked_card_once_in_the_order_they_were_routed
     other = Turn(rs, "two")
     rs.init("two", "another question")
     assert _frame(other.begin(1)) == []  # another ledger's entry bookmarks nothing: the line is the ledger's own
+
+
+def test_the_session_loop_card_says_what_the_frame_line_is_for(rs):  # noqa: F811
+    card = "\n".join(i["text"] for i in rs.hb.get_entry("rs-n1")["items"])
+    assert "A `FRAME` line ahead of the obligations" in card and "Open each with `open_entry`" in card
