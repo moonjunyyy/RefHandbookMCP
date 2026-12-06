@@ -787,31 +787,47 @@ class Research:
 
     CLOSURE_DAY = 86400.0  # how long before now a row's session opened for the row to count as the day's own
     _CLOSURE_IDS = re.compile(r"(?<![A-Za-z0-9_/:])([UCRSAZTEHXP]\d+)\b")
+    _CLOSURE_XREFS = re.compile(r"\bref:([A-Za-z0-9][A-Za-z0-9_.-]*)/([UCRSAZTEHXP]\d+)\b")
 
     def closure_note(self, ledger: str, rid: str, now: float | None = None) -> str:
         """A warning for the write that just set a model-origin row's evidence, or "": its 'closure:'
-        names rows of this ledger, and every one of them was written in a session opened within a day.
-        Such a closure was checked against the day's own work and not against what stood before it
-        (the rows the entry bookmarks, the blocks of its frame card). A row of a session that has no
-        record (older than the session table) counts as old; ids that are no row of the ledger are
-        not counted. A warning only: nothing is refused and nothing is stored."""
+        names rows, and every one of them was written in a session opened within a day. A row of this
+        ledger is named by its id, a row of another ledger as ref:<ledger>/<id> (the dep form): that
+        row's day is read from its own ledger's sessions, so a closure that reaches an older row of
+        another ledger is not warned. Such a closure was checked against the day's own work and not
+        against what stood before it (the rows the entry bookmarks, the blocks of its frame card). A
+        row of a session that has no record (older than the session table) counts as old; ids that
+        are no row (of the ledger, or of the ledger a ref names) are not counted. A warning only:
+        nothing is refused and nothing is stored."""
         r = self._row_or_none(ledger, rid)
         if r is None or self.k is None or not r["origin"].strip().lower().startswith("model"):
             return ""
         m = re.search(r"closure:", r["evidence"] or "", re.I)
         if m is None:
             return ""
-        named = set(self._CLOSURE_IDS.findall(r["evidence"][m.end():])) - {rid}
-        written = {x["id"]: x["turn_created"] for x in self._rows(ledger) if x["id"] in named}
+        text = r["evidence"][m.end():]
+        named = {(ledger, i) for i in self._CLOSURE_IDS.findall(text)} | set(self._CLOSURE_XREFS.findall(text))
+        named.discard((ledger, rid))
+        written: dict[tuple[str, str], int] = {}
+        for lg2, i in named:
+            x = self.db.execute("SELECT turn_created FROM rl_rows WHERE ledger = ? AND id = ?", (lg2, i)).fetchone()
+            if x is not None:
+                written[(lg2, i)] = x["turn_created"]
         if not written:
             return ""
-        opened = dict(self.k.g.db.execute("SELECT seq, opened FROM k_sessions WHERE scope = ?", (ledger,)).fetchall())
         now = time.time() if now is None else now
-        if any(opened.get(t) is None or now - opened[t] >= self.CLOSURE_DAY for t in written.values()):
+        opened: dict[tuple[str, int], float] = {}
+        for lg2 in {k[0] for k in written}:
+            for seq, t0 in self.k.g.db.execute("SELECT seq, opened FROM k_sessions WHERE scope = ?", (lg2,)).fetchall():
+                opened[(lg2, seq)] = t0
+        if any(opened.get((lg2, t)) is None or now - opened[(lg2, t)] >= self.CLOSURE_DAY for (lg2, _), t in written.items()):
             return ""
-        return (f"WARNING {rid}: its closure names only rows written within a day ({' '.join(sorted(written, key=self._order))}): "
+        own = sorted((i for lg2, i in written if lg2 == ledger), key=self._order)
+        other = [f"ref:{lg2}/{i}" for lg2, i in sorted((k for k in written if k[0] != ledger),
+                                                       key=lambda k: (k[0], self._order(k[1])))]
+        return (f"WARNING {rid}: its closure names only rows written within a day ({' '.join(own + other)}): "
                 "check it against what stood before — the rows the entry bookmarks, the blocks of its frame card — "
-                "and name those rows in the closure")
+                "and name those rows in the closure (a row of another ledger as ref:<ledger>/<id>)")
 
     def set(self, ledger: str, session: str | None, rid: str, field: str, value: str) -> str:
         if rid == "M":
