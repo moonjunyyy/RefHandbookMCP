@@ -608,6 +608,7 @@ class Research:
         else:
             out += [f"VIEW brief: {n} rows not shown; research_show (or research_begin view=recent) reads them"]
         out += self._frame(ledger)
+        out += self._criteria(ledger)
         out += ["", "=" * 20 + " OBLIGATIONS " + "=" * 20]
         out += self._obligations(ledger)
         return "\n".join(out)
@@ -629,6 +630,19 @@ class Research:
             return []
         return ["", "FRAME (the cards the entry puts first: open_entry each before deriving, reading or adding a "
                 "premise): " + " · ".join(f"[{c.removeprefix('card:')}] {entry_api.title(g, c)}" for c, _ in cards)]
+
+    def _criteria(self, ledger: str) -> list[str]:
+        """The ledger's mandatory criteria, whole, after the frame line and ahead of the obligations.
+        Every view prints them, brief included: a criterion is written once, the recent view drops its
+        row three sessions later, and the work it governs goes on. Free and superseded criteria are
+        not printed; a ledger without a mandatory criterion has no such lines."""
+        rows = self.db.execute(
+            "SELECT id, content FROM rl_rows WHERE ledger = ? AND sec = 'C' AND status = 'mandatory' "
+            "ORDER BY num", (ledger,)).fetchall()
+        if not rows:
+            return []
+        return ["", "CRITERIA (the ledger's mandatory criteria, whole: read them before deriving, reading a "
+                "term or judging):"] + [f"  {r[0]}: {r[1]}" for r in rows]
 
     # The judgments below are the kernel's (kernel/packages/research.py). What stays here is only
     # their wording: each finding (kind, ref, src) is rendered from the ledger's rows.
