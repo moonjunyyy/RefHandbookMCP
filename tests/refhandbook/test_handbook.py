@@ -138,14 +138,17 @@ def test_mcp_tools(hb, monkeypatch):
         return result.content[0].text
 
     tools = asyncio.run(server.make().list_tools())
-    assert {t.name for t in tools} >= {"lookup", "open_entry", "save_entry", "relate", "traverse", "audit"}
+    assert {t.name for t in tools} >= {"start", "lookup", "open_entry", "save_entry", "relate", "traverse", "audit"}
+    assert [t.name for t in tools][0] == "start"  # the first call of a conversation is the first tool listed
     assert next(t for t in tools if t.name == "lookup").annotations.read_only_hint is True
     assert "[rebase-conflict]" in asyncio.run(call("lookup", situation="rebase in progress"))
+    with pytest.raises(Exception, match="start is the first call of every conversation"):  # no write before start
+        asyncio.run(call("save_entry", title="Disk full", condition="ENOSPC", items=[{"text": "df -h"}]))
+    assert asyncio.run(call("start")).startswith("SESSION S1-")
     card = asyncio.run(call("save_entry", title="Disk full", condition="ENOSPC", items=[{"text": "df -h"}]))
     assert card.startswith("# Disk full")
     out = asyncio.run(call("relate", src="disk-full", type="see_also", dst="flaky-test-triage")).splitlines()
-    assert out[0] == "[disk-full] see_also -> [flaky-test-triage]"
-    assert out[-1].startswith("LOOP  no session is open")  # a change outside a ledger shows the loop's state
+    assert out == ["[disk-full] see_also -> [flaky-test-triage]"]
     with pytest.raises(Exception, match="no entry with id"):
         asyncio.run(call("open_entry", id="nope"))
 
@@ -185,4 +188,4 @@ def test_opening_a_compound_card_says_split_first(monkeypatch):
     monkeypatch.setattr(server, "_handbook", hb)
     hb.save_entry(title="Legacy", condition="c", items=[{"text": f"s{n}"} for n in range(12)])
     out = asyncio.run(server.make().call_tool("open_entry", {"id": "legacy"})).content[0].text
-    assert out.startswith("SPLIT BEFORE USE") and "rs-split" in out
+    assert out.startswith("SPLIT BEFORE USE") and "lookup('split a card')" in out

@@ -1,7 +1,7 @@
 """The scope-graph kernel: typed nodes and edges, state classes, authority, rules and scopes.
 
-See docs/kernel.md for the design. The legacy handbook and research ledger keep working on their
-own tables; `migrate` maps them onto this graph.
+See docs/kernel.md for the design. The graph is the store; the cards are kept beside it, and `migrate`
+draws their image.
 """
 
 from .graph import Conflict, Forbidden, Graph, KernelError

@@ -3,8 +3,8 @@ nodes and links, read-only, as JSON behind the site sign-in.
 
 Three readings, each small enough to draw:
 
-    GET /handbook/api/v1/graph             the overview: every entry (a topic, with the number of rows it routes to
-                                           and the ledger it stands for), the cards and the other entries it routes
+    GET /handbook/api/v1/graph             the overview: every entry (a topic, with the number of rows it routes
+                                           to), the cards and the other entries it routes
                                            to, the tags it and its rows carry, and the rows more than one entry
                                            routes to. What joins two topics is there (a route between entries, a
                                            shared row, a tag of both); a row only one entry reaches is not.
@@ -29,7 +29,7 @@ from portal.api import ApiError, endpoint, unauthorized
 from . import entry_api
 from .kernel import runtime
 from .kernel.graph import Graph
-from .kernel.packages.research import DEP_EDGE
+from .kernel.packages.work import BASIS as DEP_EDGE
 from .store import Handbook, HandbookError
 
 PREFIX = "/handbook/api/v1"
@@ -63,8 +63,6 @@ def overview(g: Graph) -> dict[str, Any]:
         if type_ in rows:
             nodes[src]["n"] += 1
             reached.setdefault(dst, []).append(src)
-        elif type_ == "ledger":
-            nodes[src]["ledger"] = dst
         elif type_ == "entry":
             link(src, dst, "route")
         elif type_ == "card":

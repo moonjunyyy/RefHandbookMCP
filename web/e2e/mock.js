@@ -45,7 +45,7 @@ const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/
 // tag of both), a card, and what one topic opens into
 const GRAPH = {
   overview: {
-    nodes: [{ id: 'n:geo', type: 'entry', title: '로그 차트', n: 3, ledger: 'geo' }, { id: 'n:num', type: 'entry', title: '자연수', n: 2, ledger: 'num' },
+    nodes: [{ id: 'n:geo', type: 'entry', title: '로그 차트', n: 3 }, { id: 'n:num', type: 'entry', title: '자연수', n: 2 },
             { id: 'card:geo-where', type: 'card', title: 'Geo: where things are' }, { id: 'tag:charts', type: 'tag', title: 'charts' },
             { id: 'n:e1', type: 'row', kind: 'object', state: 'established', title: 'geo/E1 · the object', shared: true }],
     links: [{ s: 'n:geo', t: 'n:num', kind: 'route', n: 1 }, { s: 'n:geo', t: 'card:geo-where', kind: 'card', n: 1 }, { s: 'n:geo', t: 'n:e1', kind: 'shared', n: 1 },

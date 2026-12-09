@@ -42,7 +42,7 @@ const press = async (page, id) => { const [x, y] = await point(page, id); await 
   const opened = await nodes(page);
   step('주제를 누르면 그 행으로 펼쳐진다', opened.length === 7 && opened.some((n) => n.id === 'n:h1'), JSON.stringify(opened.map((n) => n.id)));
   const said = await side(page);
-  step('옆에 그 주제를 말한다', said.includes('로그 차트') && said.includes('행 3개') && said.includes('원장 geo'), said.replace(/\s+/g, ' ').slice(0, 120));
+  step('옆에 그 주제를 말한다', said.includes('로그 차트') && said.includes('행 3개'), said.replace(/\s+/g, ' ').slice(0, 120));
   await press(page, 'tag:charts');
   step('다른 노드를 누르면 그것을 말한다', (await side(page)).startsWith('charts'), (await side(page)).slice(0, 40));
   await press(page, 'n:geo');

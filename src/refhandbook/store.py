@@ -154,6 +154,25 @@ def decomposition(entry: dict[str, Any]) -> list[str]:
     return out
 
 
+# ── concision: a card is short ───────────────────────────────────────────
+MAX_CARD = 2000  # characters of a card's own text: condition, objective, body and lines
+MAX_LINE = 280   # one step, caution or note
+
+
+def verbosity(entry: dict[str, Any]) -> list[str]:
+    """What makes a card longer than a card, as reasons a writer can act on; [] when it is concise."""
+    items = entry.get("items") or []
+    out = []
+    long = [str(n) for n, i in enumerate(items, 1) if len(i["text"]) > MAX_LINE]
+    if long:
+        out.append(f"line {', '.join(long)} over {MAX_LINE} characters: say the action, not its explanation")
+    size = sum(len(entry.get(k) or "") for k in ("condition", "objective", "body")) + sum(
+        len(i["text"]) + len(i.get("response") or "") + len(i.get("when") or "") for i in items)
+    if size > MAX_CARD:
+        out.append(f"{size} characters of text (at most {MAX_CARD})")
+    return out
+
+
 # ── revisions and merging: a save says which revision it was written against ──
 #
 # A card is rewritten whole, so a save made from an older reading would undo what was saved since without
@@ -279,18 +298,7 @@ def stems(term: str) -> list[str]:
     return [term, term[:2]] if len(term) > 2 and _HANGUL_STEM.match(term) else [term]
 
 
-# research.parse_page gives this tag to a card whose page has an `ENTRY — signal:` line: the card is
-# entered from a situation (the session loop, the abnormal cards), not only by a routed plan object.
-SIGNAL_TAG = "signal"
-
-# lookup's scopes, as the condition each adds to the search
-SCOPES = {
-    "all": "",
-    "handbook": " AND e.id NOT LIKE 'rs-%'",
-    "research": " AND e.id LIKE 'rs-%'",
-    "situation": (" AND (e.id NOT LIKE 'rs-%' OR EXISTS"
-                  f" (SELECT 1 FROM tags t WHERE t.entry_id = e.id AND t.tag = '{SIGNAL_TAG}'))"),
-}
+SIGNAL_TAG = "signal"  # a card entered from a situation: start lists these before any card is open
 
 
 class HandbookError(ValueError):
@@ -425,7 +433,7 @@ class Handbook:
         saved as it is; on an older one it is merged with what was saved since (_rebase), the
         returned entry saying so under "merge", or refused as a CardConflict where the two
         overlap. Without `base` the update replaces whatever is stored: the store's own writers
-        (the research cards, a card record, an import) own what they write."""
+        (the server's cards, a card record, an import) own what they write."""
         if id is None:
             if not title:
                 raise HandbookError("a new entry needs a title")
@@ -494,7 +502,12 @@ class Handbook:
                 raise HandbookError(
                     f"REFUSED: {id!r} holds more than one topic: {' · '.join(parts)}. Write one card per part "
                     "(a procedure: one situation, one outcome, one sequence; a set: one list or table), link them "
-                    "(GO TO, part_of, precedes), and keep this id as the first part or as their index (card rs-split). "
+                    "(GO TO, part_of, precedes), and keep this id as the first part or as their index "
+                    "(lookup('split a card')). Nothing was written.")
+            if atomic and (long := verbosity(self.get_entry(id))):
+                raise HandbookError(
+                    f"REFUSED: {id!r} is not concise: {'; '.join(long)}. A card says what to do in one situation, "
+                    "in short lines; what is longer than a card is a file or a document the card points at. "
                     "Nothing was written.")
         self.changed()
         entry = self.get_entry(id)
@@ -644,18 +657,13 @@ class Handbook:
 
     # ── finding the right entry ──────────────────────────────────────────
 
-    def lookup(self, situation: str, limit: int = 5, scope: str = "all") -> list[dict[str, Any]]:
-        """scope: all | handbook (without the managed research cards, id rs-*) | research (only those) |
-        situation (the cards a situation leads to: the ordinary ones and the research cards tagged
-        `signal`; stage, domain and reference cards are reached by a routed plan object instead)."""
-        if scope not in SCOPES:
-            raise HandbookError("scope must be 'situation', 'handbook', 'research' or 'all'")
+    def lookup(self, situation: str, limit: int = 5) -> list[dict[str, Any]]:
+        """The cards that fit a situation, best first."""
         terms = [s for t in re.findall(r"\w+", situation.lower()) if len(t) > 1 and t not in STOPWORDS
                  for s in stems(t)]
         if not terms:
             return []
         query = " OR ".join(f'"{t}"*' for t in dict.fromkeys(terms))
-        where = SCOPES[scope]
         rows = self.db.execute(
             f"SELECT e.id, e.kind, e.title, e.condition, e.objective,"
             f"       bm25(search, {SEARCH_WEIGHTS}) AS score,"
@@ -663,7 +671,7 @@ class Handbook:
             f"         WHERE type = 'supersedes' AND dst = e.id) AS superseded_by,"
             f"       (SELECT group_concat(tag, ' ') FROM tags WHERE entry_id = e.id AND tag LIKE 'device:%') AS device"
             f"  FROM search JOIN entries e ON e.id = search.entry_id"
-            f" WHERE search MATCH ?{where}"
+            f" WHERE search MATCH ?"
             # A superseded entry is still findable, but never ahead of a current one.
             f" ORDER BY superseded_by IS NOT NULL, score LIMIT ?",
             (query, limit),
@@ -817,7 +825,7 @@ class Handbook:
                 if i["goto"] and i["ends"]:
                     add(entry_id, "error", f"step {n} both ends the entry and goes elsewhere [3.2]")
             for part in decomposition(e):
-                add(entry_id, "error", f"holds more than one topic: {part} (split it: card rs-split)")
+                add(entry_id, "error", f"holds more than one topic: {part} (split it: lookup('split a card'))")
             if entry_id not in linked and not e["tags"]:
                 add(entry_id, "warning", "orphan: no tags and no relations, so it appears in no index group")
             for src in self._column("SELECT src FROM relations WHERE type = 'supersedes' AND dst = ?", entry_id):

@@ -1,6 +1,6 @@
 [project]
 name = "refhandbookmcp"
-version = "0.10.0"
+version = "0.11.0"
 description = "A quick reference handbook for agents, served over MCP (refhandbook), and the site around it: a self-service and admin portal for OpenLDAP + MIT Kerberos (kldap backend), one sign-in, and hosted apps (portal)."
 readme = "README.md"
 requires-python = ">=3.14"

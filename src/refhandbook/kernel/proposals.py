@@ -82,3 +82,19 @@ def reject(g: Graph, rule_id: str, *, actor: str) -> None:
     with g.tx():
         g.retire_rule(rule_id, actor=actor)
         g.db.execute("DELETE FROM k_meta WHERE key = ?", (f"proposal:{rule_id}",))
+
+
+def listing(g: Graph) -> str:
+    """The model's open rule proposals in this store: what each says, the rules it would retire, and the
+    approval hash that names all of it."""
+    rows = open_proposals(g)
+    if not rows:
+        return "No open proposals."
+    out = [f"{len(rows)} open proposal(s) (approve with: refhandbook approve rule <id> --seen <approval>):"]
+    for r in rows:
+        out.append(f"  {r['id']} approval {r['approval']} [{r['phase']}, {r['severity']} once approved] {r['message']}")
+        out.append(f"      {r['why'] or '(no reason recorded)'}")
+        out += ["      " + line.strip() for line in r["body"].strip().splitlines()]
+        for old in r["replaces"]:
+            out.append(f"      retires {old['id']}: " + " ".join(line.strip() for line in old["body"].splitlines()))
+    return "\n".join(out)

@@ -1,14 +1,14 @@
 """The model's quick memo: short notes of its own, kept the way a cache is.
 
-A reading that took many calls to work out (which rows of a ledger are live, where a project's working copies
-are, how far a long job got) was either worked out again by the next conversation, or parked where it does
-not belong: in a card (a procedure, kept current, found by everyone) or in a ledger row (a statement with a
+A reading that took many calls to work out (which statements of a topic are live, where a project's working
+copies are, how far a long job got) was either worked out again by the next conversation, or parked where it
+does not belong: in a card (a procedure, kept current, found by everyone) or in a node (a statement with a
 basis). A memo is neither. It has a key and is overwritten without asking; it expires; it names the nodes it
 was read from and reads STALE once one of them has changed; and nothing rests on it, because whatever it says
 can be read again from those sources. A store's memos are shared by every conversation of its user.
 
 A memo is a node (type memo, id memo:<key>) with `about` links to its sources, so the reading tools reach it
-like anything else: the reverse refs of a ledger list the memos about it. What a source looked like when the
+like anything else: the reverse refs of a topic list the memos about it. What a source looked like when the
 memo was written is kept with the memo (attrs.seen), and compared when the memo is read.
 
 No MCP import here, so the server and its CLI run the same code (as entry_api)."""
@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from . import research_api
+from . import graphs
 from .kernel.graph import Graph
 from .store import HandbookError
 
@@ -30,34 +30,30 @@ MAX_CHARS = 4000  # a memo is short: something longer is a file, a card or a doc
 DEFAULT_DAYS, MAX_DAYS = 14.0, 90.0
 KEY_RE = re.compile(r"^[\w.:/+-]{1,80}$")
 NOW = time.time  # the wall clock a memo's age and expiry are counted on
-# a ledger as a source is its knowledge: the rows other than directives, criteria, plan objects and parked
-# byproducts, which every session adds to without changing what the ledger holds
+# a topic as a source is its knowledge: the statements other than directives, criteria, plans and parked
+# byproducts, which every session adds to without changing what the topic holds
 PROCESS_ROWS = ("directive", "criterion", "plan", "parked")
 
 
 def _g() -> Graph:
-    return research_api.R().k.g
+    return graphs.G()
 
 
 def _stamp(g: Graph, node: str) -> str:
-    """What a source looks like now, as a text that differs once it has changed: a card's revision, the
-    number and versions of a ledger's knowledge rows, an entry's routes, otherwise the node's version."""
+    """What a source looks like now, as a text that differs once it has changed: a card's revision, a topic's
+    routes and the number and versions of its knowledge statements, otherwise the node's version."""
     n = g.get_node(node)
     if n is None:
         return "gone"
     if n["type"] == "card":
         return f"rev {n['attrs'].get('revision')}"
-    if n["type"] == "ledger":
-        count, versions = g.db.execute(
-            "SELECT COUNT(*), COALESCE(SUM(m.version), 0) FROM k_edges e JOIN k_nodes m ON m.id = e.dst"
-            " WHERE e.src = ? AND e.type = 'contains'"
-            " AND m.type IN (SELECT type FROM k_type_class WHERE class = 'row')"
+    if n["type"] == "entry":  # its routes, and the versions of the knowledge statements among them
+        count, clock, versions = g.db.execute(
+            "SELECT COUNT(*), COALESCE(MAX(e.clock), 0), COALESCE(SUM(CASE WHEN m.type IN"
+            " (SELECT type FROM k_type_class WHERE class = 'row') THEN m.version ELSE 0 END), 0)"
+            " FROM k_edges e JOIN k_nodes m ON m.id = e.dst WHERE e.src = ? AND e.type = 'ref'"
             f" AND m.type NOT IN ({', '.join('?' * len(PROCESS_ROWS))})", (node, *PROCESS_ROWS)).fetchone()
-        return f"{count} rows, versions {versions}"
-    if n["type"] == "entry":
-        count, clock = g.db.execute("SELECT COUNT(*), COALESCE(MAX(clock), 0) FROM k_edges WHERE src = ? AND type = 'ref'",
-                                    (node,)).fetchone()
-        return f"v{n['version']}, {count} routes, last at {clock}"
+        return f"{count} routes, last at {clock}, versions {versions}"
     return f"v{n['version']}"
 
 
@@ -102,15 +98,15 @@ def memo(
     action: Annotated[Literal["list", "read", "write", "drop"], Field(description="list: every memo, one line each; read / write / drop: one memo, by key.")] = "list",
     key: Annotated[str, Field(description="The memo's name, e.g. fourier-duality/live-rows: letters, digits and . _ : / + -")] = "",
     text: Annotated[str, Field(description="write: the note, short (it replaces the one under this key).")] = "",
-    about: Annotated[list[str] | None, Field(description="write: the nodes it was read from (a ledger's id, an entry's or a row's nid, card:<id>); the memo reads STALE once one of them has changed.")] = None,
+    about: Annotated[list[str] | None, Field(description="write: the nodes it was read from (a topic's id, a statement's, card:<id>); the memo reads STALE once one of them has changed.")] = None,
     ttl_days: Annotated[float, Field(gt=0, le=MAX_DAYS, description="write: how long it is kept.")] = DEFAULT_DAYS,
 ) -> str:
     """Your own quick notes, kept the way a cache is. Before working out again a reading that took many calls
-    (which rows of a ledger are live, where a project's working copies are, how far a long job got), look
+    (which statements of a topic are live, where a project's working copies are, how far a long job got), look
     here; after working one out, leave it here. A memo has a key and is overwritten without asking, it
     expires (ttl_days), and it names in `about` the nodes it was read from: once one of them has changed it
     reads STALE, and is read again from them and rewritten, or dropped. Nothing rests on a memo. It is never
-    evidence; what the user said or decided is a ledger row, and a procedure is a card."""
+    evidence; what the user said or decided is a node (add), and a procedure is a card."""
     g = _g()
     with g.tx():
         _sweep(g)
@@ -150,8 +146,8 @@ def memo(
         sources = list(dict.fromkeys(about or []))
         missing = [s for s in sources if g.get_node(s) is None]
         if missing:
-            raise HandbookError(f"REFUSED: no node {', '.join(map(repr, missing))} to be about (a ledger's id, an "
-                                "entry's or a row's nid, card:<id>). Nothing was written.")
+            raise HandbookError(f"REFUSED: no node {', '.join(map(repr, missing))} to be about (a topic's id, a "
+                                "statement's, card:<id>). Nothing was written.")
         nid = "memo:" + key
         attrs = {"key": key, "written": now, "expires": now + ttl_days * 86400,
                  "seen": {s: _stamp(g, s) for s in sources}}

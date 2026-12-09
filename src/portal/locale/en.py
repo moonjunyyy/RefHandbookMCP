@@ -168,7 +168,7 @@ LANG: dict[str, str] = {
     '비밀번호는 12자 이상이어야 합니다.': 'Passwords must be at least 12 characters.',
     '비밀번호에 쓸 수 없는 문자가 있습니다.': "The password contains characters that aren't allowed.",
     'Claude 연결': 'Connect Claude',
-    '{client}이(가) 연구 원장 접근을 요청합니다.': '{client} is asking for access to your research ledger.',
+    '{client}이(가) 핸드북 접근을 요청합니다.': '{client} is asking for access to your handbook.',
     '돌아갈 곳:': 'Returns to:',
     '{uid}(으)로 연결합니다.': 'Connecting as {uid}.',
     '다른 계정으로 연결': 'Use another account',

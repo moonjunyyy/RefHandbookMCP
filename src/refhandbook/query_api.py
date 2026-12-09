@@ -1,14 +1,14 @@
 """The compact read: one SELECT over the graph.
 
 The reading tools open one node or list one node's links (entry_api). A question about many nodes at once
-(which rows of a ledger are unfinished and not yet routed to, what two entries share, the state of every row
-by id) took one call per node. `query` answers it in one call, and its language is not a new one: SQLite's
+(which statements of a topic are unfinished, what two topics share, the state of every statement by name)
+took one call per node. `query` answers it in one call, and its language is not a new one: SQLite's
 SELECT, over five tables that lay the store out for reading.
 
 Nothing is stored for those tables: each is a WITH clause put in front of the query. The query changes
 nothing and reads nothing else. An authorizer allows SELECT, reads of the store's tables named in READABLE
 and the functions in FUNCTIONS, and denies everything else: the other tables of the store (sessions, keys,
-tokens, the ledger tables), PRAGMA, ATTACH, and every write. A store in a file is read through a second
+tokens), PRAGMA, ATTACH, and every write. A store in a file is read through a second
 connection opened read-only.
 
 No MCP import here, so the server and its CLI run the same code (as entry_api)."""
@@ -23,40 +23,41 @@ from urllib.parse import quote
 
 from pydantic import Field
 
-from . import research_api
+from . import graphs
 from .store import HandbookError
 
 SECONDS = 5.0  # a query that runs longer is stopped
 CHARS = 60_000  # and a result longer than this is cut at a row
 _HEAD = "substr({0}, 1, min(80, CASE instr({0}, char(10)) WHEN 0 THEN 80 ELSE instr({0}, char(10)) - 1 END))"
-_IN_LEDGER = ("FROM main.k_nodes n JOIN main.k_edges e ON e.dst = n.id AND e.type = 'contains' "
-              "JOIN main.k_nodes l ON l.id = e.src AND l.type = 'ledger'")
+_IN_TOPIC = ("FROM main.k_nodes n JOIN main.k_edges e ON e.dst = n.id AND e.type = 'ref' "
+             "JOIN main.k_nodes t ON t.id = e.src AND t.type = 'entry'")
+_TOPIC = "coalesce(json_extract(t.attrs, '$.name'), t.id)"
 
 # name -> (columns, what it holds, the SELECT it stands for). `main.` keeps a table of ours from shadowing a
 # stored one of the same name.
 TABLES: dict[str, tuple[str, str, str]] = {
     "nodes": ("nid, type, state, name, head, content, author, origin, updated",
-              "every node: a ledger row, a card (card:<id>), an entry, a tag (tag:<name>), a ledger …; "
-              "head is the first line of content, name a row's <ledger>/<id>; a tag's name is its head (name is "
-              "empty for a tag, a card and an entry)",
+              "every node: a statement, a card (card:<id>), a topic (type entry), a tag (tag:<name>) …; head is "
+              "the first line of content, name a statement's <topic>/<short name> (empty for a tag, a card and a topic)",
               "SELECT id, type, state, coalesce(json_extract(attrs, '$.xref'), ''), " + _HEAD.format("content")
               + ", content, author, origin, updated FROM main.k_nodes"),
     "links": ("src, type, dst, label, bookmark, clock",
-              "every link: ref (an entry routes to a node, by label), tagged, contains (a ledger holds a row), "
-              "dep_ref (a row rests on another), a card relation …; clock orders them by when they were made",
+              "every link: ref (a topic routes to a node, by label), tagged, basis (a statement rests on another), "
+              "on, replaces, a card relation …; clock orders them by when they were made",
               "SELECT src, type, dst, coalesce(json_extract(attrs, '$.label'), ''), "
               "coalesce(json_extract(attrs, '$.bookmark'), 0), clock FROM main.k_edges"),
-    "rows": ("ledger, id, sec, status, finished, origin, head, content, evidence, dep, nid, updated",
-             "the rows of the ledgers; finished is 1 for done, dropped, superseded, refuted and history",
-             "SELECT e.src, json_extract(n.attrs, '$.rid'), json_extract(n.attrs, '$.sec'), n.state, "
+    "rows": ("topic, id, type, state, finished, by, head, content, evidence, nid, updated",
+             "the statements of the topics, one line per topic that routes to it: topic is the topic's name (else "
+             "its id), id the short name there; finished is 1 for done, dropped, superseded, refuted and history",
+             "SELECT " + _TOPIC + ", coalesce(json_extract(e.attrs, '$.label'), ''), n.type, n.state, "
              "EXISTS (SELECT 1 FROM main.k_state_class c WHERE c.type = n.type AND c.state = n.state "
              "AND c.class = 'finished'), n.origin, " + _HEAD.format("n.content") + ", n.content, "
-             "json_extract(n.attrs, '$.evidence'), json_extract(n.attrs, '$.dep'), n.id, n.updated "
-             + _IN_LEDGER + " WHERE n.type IN (SELECT type FROM main.k_type_class WHERE class = 'row')"),
-    "verdicts": ("ledger, claim, config, verdict, nid",
-                 "the verdict of a claim (its id) under a configuration",
-                 "SELECT e.src, json_extract(n.attrs, '$.claim'), json_extract(n.attrs, '$.config'), n.state, n.id "
-                 + _IN_LEDGER + " WHERE n.type = 'verdict'"),
+             "json_extract(n.attrs, '$.evidence'), n.id, n.updated "
+             + _IN_TOPIC + " WHERE n.type IN (SELECT type FROM main.k_type_class WHERE class = 'row')"),
+    "verdicts": ("topic, claim, config, verdict, nid",
+                 "the verdict of a claim (its short name) under a configuration",
+                 "SELECT " + _TOPIC + ", json_extract(n.attrs, '$.claim'), json_extract(n.attrs, '$.config'), n.state, n.id "
+                 + _IN_TOPIC + " WHERE n.type = 'verdict'"),
     "cards": ("id, kind, title, rev, condition, objective, body, updated, nid",
               "the handbook cards; nid is the card's node (card:<id>)",
               "SELECT id, kind, title, revision, condition, objective, body, updated_at, 'card:' || id FROM main.entries"),
@@ -120,15 +121,14 @@ def query(
     limit: Annotated[int, Field(ge=1, le=1000, description="How many rows to return at most.")] = 100,
     width: Annotated[int, Field(ge=10, le=4000, description="Where a cell is cut, in characters.")] = 120,
 ) -> str:
-    """Read the graph with one SELECT (SQLite syntax: JOIN, GROUP BY, WITH RECURSIVE). Reading only: it can
-    change nothing. Use it for a question about many nodes at once; open_node reads one node whole. Tables:
-    rows(ledger, id, sec, status, finished, origin, head, content, evidence, dep, nid, updated): ledger rows; finished = 1 for done, dropped, superseded, refuted, history
-    nodes(nid, type, state, name, head, content, author, origin, updated): every node (row, card, entry, tag, ledger …);
-      a tag's name is its head (name holds only a row's <ledger>/<id>)
-    links(src, type, dst, label, bookmark, clock): every link (ref, tagged, contains, dep_ref, card relations …)
-    verdicts(ledger, claim, config, verdict, nid) · cards(id, kind, title, rev, condition, objective, body, updated, nid)
-    Example, the unfinished rows of a ledger that no entry routes to:
-    SELECT id, status, nid, head FROM rows WHERE ledger = 'geo' AND NOT finished AND nid NOT IN (SELECT dst FROM links WHERE type = 'ref')
+    """Read the graph with one SELECT (SQLite syntax: JOIN, GROUP BY, WITH RECURSIVE). Reading only. Use it
+    for a question about many nodes at once; open_node reads one node whole. Tables:
+    rows(topic, id, type, state, finished, by, head, content, evidence, nid, updated): the statements, by topic
+    nodes(nid, type, state, name, head, content, author, origin, updated): every node
+    links(src, type, dst, label, bookmark, clock): every link (ref, tagged, basis, on, replaces, card relations)
+    verdicts(topic, claim, config, verdict, nid) · cards(id, kind, title, rev, condition, objective, body, updated, nid)
+    Example, the unfinished claims of a topic:
+    SELECT id, state, head FROM rows WHERE topic = 'geo' AND type = 'claim' AND NOT finished
     The result is tab-separated under a header line, cells cut at `width`, rows at `limit`."""
     if q.strip().lower() in ("", "tables", "help"):
         return tables()
@@ -138,9 +138,9 @@ def query(
     lead = m.group(1).lower()
     sql = (f"WITH {PRELUDE} {q}" if lead == "select"
            else ("WITH RECURSIVE " if "recursive" in lead else "WITH ") + PRELUDE + ", " + q[m.end():])
-    r = research_api.R()
-    r.k  # the graph is attached (and current) before it is read
-    db = _connection(r.hb)
+    hb = graphs.hb()
+    graphs.G()  # the graph is attached (and current) before it is read
+    db = _connection(hb)
     deadline = time.monotonic() + SECONDS
     db.set_authorizer(_authorizer(db))
     db.set_progress_handler(lambda: time.monotonic() > deadline, 2000)
@@ -151,7 +151,7 @@ def query(
         cur.close()
     except (sqlite3.Error, sqlite3.Warning) as e:
         if "interrupt" in str(e).lower():
-            raise HandbookError(f"query: stopped after {SECONDS:g} s. Narrow it (a WHERE on ledger, a bound on a "
+            raise HandbookError(f"query: stopped after {SECONDS:g} s. Narrow it (a WHERE on topic, a bound on a "
                                 "recursion).") from e
         raise HandbookError(f"query: {e}. " + HINT) from e
     finally:

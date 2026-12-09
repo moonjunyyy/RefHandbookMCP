@@ -1,11 +1,11 @@
-"""Entry nodes and their refs: the write path of the entry-node structure (docs/entry-graph.md §2 and §8,
-stage 2, first slice). An entry node is a topic; what belongs to it is what it routes to, one `ref` per
-route, labelled with the name the node has there and bookmarked when the entry puts it first. A tag is a node
-of its own, attached by a `tagged` edge, so a tag's reverse refs are everything that carries it.
+"""Topics and their routes. An entry node is a topic; what belongs to it is what it routes to, one `ref` per
+route, labelled with the name the node has there and bookmarked when the topic puts it first. A tag is a node
+of its own, attached by a `tagged` edge, so a tag's reverse refs are everything that carries it. Reading is
+the same two calls for every node: refs lists a node's links, open_node shows one node (a topic: what is
+open in it).
 
-Every write is recorded as its writer's: a tool call is the model's. The ledgers as they are stay
-untouched; a ref to one of their rows reaches the row's node (its nid) and survives the ledger being drawn
-again. No MCP import here, so the server and its CLI run the same code (as research_api)."""
+Every write is recorded as its writer's: a tool call is the model's. No MCP import here, so the server and
+its CLI run the same code."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from . import research_api
+from . import graphs
 from .kernel.graph import ID_RE, Graph
 from .store import HandbookError
 
@@ -29,7 +29,7 @@ class EntryError(HandbookError):
 
 
 def _g() -> Graph:
-    return research_api.R().k.g
+    return graphs.G()
 
 
 def _node(g: Graph, node_id: str) -> dict[str, Any]:
@@ -58,47 +58,36 @@ def tag_id(name: str) -> str:
     return "tag:" + t
 
 
-# The structure every ledger is reconstructed to: an entry node routes to the ledger, to its live
-# knowledge rows and to its cards, and carries the tag `structure:<STRUCTURE>` once all are routed.
-# Raising the structure means changing this name: the server's instructions carry it with the order
-# to reconstruct, and every ledger then counts as not reconstructed until its entry carries the new tag.
-STRUCTURE = "entry-1"
-
-
-def reconstructed(g: Graph, ledger: str) -> bool:
-    """Whether a ledger is an entry of the current structure: an entry node routes to it and carries
-    the structure's tag. Read from the graph alone: no session on the ledger is needed to know it."""
-    tag = tag_id(f"structure:{STRUCTURE}")
-    for (src,) in g.db.execute("SELECT src FROM k_edges WHERE dst = ? AND type = 'ref'", (ledger,)).fetchall():
-        n = g.get_node(src)
-        if n is not None and n["type"] == "entry" and g.db.execute(
-                "SELECT 1 FROM k_edges WHERE src = ? AND type = 'tagged' AND dst = ?", (src, tag)).fetchone():
-            return True
-    return False
-
-
 def entry_node(
     title: Annotated[str, Field(description="The topic, as a reader names it: one line.")],
     id: Annotated[str, Field(description="An entry node to retitle; empty makes a new one.")] = "",
-    question: Annotated[str, Field(description="The question the topic answers (a ledger's question); optional.")] = "",
+    question: Annotated[str, Field(description="The question the topic answers; optional.")] = "",
+    name: Annotated[str, Field(description="A short handle no other topic has (geo, handbook-graph): add(topic=…) and <name>/<short name> take it; optional.")] = "",
 ) -> str:
-    """Make an entry node (a topic to route from), or retitle one. Returns its id."""
+    """Make a topic (an entry node: nodes are added to it and routed from it), or retitle one. Returns its id."""
     g = _g()
+    name = name.strip()
+    if name and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,60}", name):
+        raise EntryError(f"bad name {name!r}: lowercase letters, digits and . _ - only")
+    more = {k: v for k, v in (("question", question.strip()), ("name", name)) if v}
     with g.tx():
+        if name and (taken := g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?"
+                                           " AND id != ?", (name, id)).fetchone()):
+            raise EntryError(f"REFUSED: topic {taken[0]} already has the name {name!r}. Nothing was written.")
         if id:
             _entry(g, id)
-            g.update_node(id, actor=ACTOR, content=title, attrs={"question": question} if question else None)
+            g.update_node(id, actor=ACTOR, content=title, attrs=more or None)
             return f"entry {id}: {title}"
         nid = "n:" + secrets.token_hex(16)
         g.tick()  # each write is an event of its own: "latest" orders links by when they were made
-        g.put_node(nid, "entry", actor=ACTOR, content=title, attrs={"question": question} if question else {})
+        g.put_node(nid, "entry", actor=ACTOR, content=title, attrs=more)
     return f"entry {nid}: {title}"
 
 
 def ref(
     entry: Annotated[str, Field(description="The entry node the route starts from.")],
-    node: Annotated[str, Field(description="Any node: a ledger row's (its nid), a card's (card:<id>), an entry's, a tag's.")],
-    label: Annotated[str, Field(description="The name the node has in this entry (E3, a short title); optional.")] = "",
+    node: Annotated[str, Field(description="Any node: a statement's (n:…), a card's (card:<id>), another topic's, a tag's.")],
+    label: Annotated[str, Field(description="The name the node has in this topic (E3, a short title); optional.")] = "",
 ) -> str:
     """Route an entry to a node: one ref, labelled with the name the node has there. Nothing is copied.
     Making an existing ref again replaces its label and keeps its bookmark and when it was made."""
@@ -129,7 +118,7 @@ def unref(
 
 
 def tag(
-    node: Annotated[str, Field(description="Any node: a row's, a card's, an entry's.")],
+    node: Annotated[str, Field(description="Any node: a statement's, a card's, a topic's.")],
     name: Annotated[str, Field(description="The keyword; one tag per name, case and spacing aside.")],
     remove: Annotated[bool, Field(description="Take the tag off instead.")] = False,
 ) -> str:
@@ -172,7 +161,6 @@ def bookmark(
 # where the nodes delete_node refuses are deleted instead
 _DELETED_ELSEWHERE = {
     "card": "a card is deleted with delete_entry",
-    "ledger": "a ledger is deleted with research_ledger_delete",
     "memo": "a memo is dropped with memo(action='drop')",
 }
 
@@ -185,17 +173,17 @@ def delete_node(
     node: Annotated[str, Field(description="An entry node's id, or a tag's (tag:<name>).")],
     force: Annotated[bool, Field(description="Delete it together with the links it still has; what they reach stays.")] = False,
 ) -> str:
-    """Delete an entry node, or a tag. One that still has links (an entry's routes and tags, another entry's
-    route to it, the nodes carrying a tag) is refused with their counts: take them off first (unref, tag with
-    remove=True), or pass force=True to delete it with them. The nodes it reached stay as they are. Only your
-    own nodes; a ledger row, a card or a ledger is deleted where it lives, not here. It cannot be undone."""
+    """Delete a topic (an entry node), or a tag. One that still has links (its routes and tags, another
+    topic's route to it, the nodes carrying a tag) is refused with their counts: take them off first (unref,
+    tag with remove=True), or pass force=True to delete it with them. The nodes it reached stay as they are.
+    Only your own nodes. A statement is never deleted: it is closed by its state (set). It cannot be undone."""
     g = _g()
     with g.tx():
         n = _node(g, node)
         if n["type"] not in ("entry", "tag"):
             row = g.db.execute("SELECT 1 FROM k_type_class WHERE type = ? AND class = 'row'", (n["type"],)).fetchone()
             where = _DELETED_ELSEWHERE.get(n["type"]) or (
-                "a ledger row is closed in its ledger, by its status" if row else "it is removed by what made it")
+                "a statement is closed by its state (set), not deleted" if row else "it is removed by what made it")
             raise EntryError(f"REFUSED: {node!r} is a {n['type']}, not an entry node or a tag: {where}. Nothing was deleted.")
         out, inn = _links(g, node, "src"), _links(g, node, "dst")
         if (out or inn) and not force:
@@ -205,41 +193,33 @@ def delete_node(
                              "remove=True), or delete_node(node, force=True) deletes it with them; what they reach "
                              "stays. Nothing was deleted.")
         name = title(g, node)
-        ledgers = [e["dst"] for e in g.edges(src=node, type_="ref")
-                   if (m := g.get_node(e["dst"])) is not None and m["type"] == "ledger"]
         g.tick()
         g.delete_node(node, actor=ACTOR)  # the kernel's rule: the model deletes only its own nodes; edges go with it
         g.log(ACTOR, "node.delete", node, type=n["type"], title=name, links_out=out, links_in=inn)
     gone = sum(out.values()) + sum(inn.values())
-    return (f"deleted {n['type']} {node}: {name}" + (f" (with {gone} link{'' if gone == 1 else 's'})" if gone else "")
-            + "".join(f"\nledger {led} is no longer routed to by this entry" for led in ledgers))
+    return f"deleted {n['type']} {node}: {name}" + (f" (with {gone} link{'' if gone == 1 else 's'})" if gone else "")
 
 
-def card_entries(g: Graph, card: str) -> list[tuple[str, list[str]]]:
-    """The entries that route to a card, each with the ledgers it stands for: (title, [ledger ids]).
-    Read from the entries' refs, so a card says where the work it describes is entered without a link
-    of its own; a card no entry routes to has none."""
+def card_entries(g: Graph, card: str) -> list[tuple[str, str]]:
+    """The topics that route to a card: (title, id). Read from the topics' refs, so a card says where the work
+    it describes is added without a link of its own; a card no topic routes to has none."""
     out = []
     for (src,) in g.db.execute("SELECT src FROM k_edges WHERE dst = ? AND type = 'ref' ORDER BY clock",
                                (f"card:{card}",)).fetchall():
         n = g.get_node(src)
-        if n is None or n["type"] != "entry":
-            continue
-        ledgers = [d for (d,) in g.db.execute("SELECT dst FROM k_edges WHERE src = ? AND type = 'ref' ORDER BY clock",
-                                              (src,)).fetchall()
-                   if (m := g.get_node(d)) is not None and m["type"] == "ledger"]
-        out.append((title(g, src), ledgers))
+        if n is not None and n["type"] == "entry":
+            out.append((title(g, src), src))
     return out
 
 
-# ── reading (stage 2, second slice): the same two calls for every node — a card's, a ledger row's, an entry's ──
+# ── reading: the same two calls for every node — a card's, a statement's, a topic's ──
 
 HEAD = 60  # how much of a node's content its title shows
 
 
 def title(g: Graph, node_id: str, label: str = "") -> str:
-    """What a node is called in a list: a card by its title, a ledger row by its name there (the ref's label, else
-    ledger/id) and the first words of its content, an entry or a tag by its own words. Derived, never stored."""
+    """What a node is called in a list: a card by its title, a statement by its name there (the ref's label, else
+    topic/short name) and the first words of its content, a topic or a tag by its own words. Derived, never stored."""
     n = g.get_node(node_id)
     if n is None:
         return "(gone)"
@@ -261,15 +241,15 @@ def _type_names(g: Graph, types: list[str]) -> set[str]:
 
 
 def refs(
-    node: Annotated[str, Field(description="Any node id: an entry's, a ledger row's (its nid), a card's (card:<id>), a tag's.")],
+    node: Annotated[str, Field(description="Any node id: a topic's, a statement's (n:…), a card's (card:<id>), a tag's.")],
     direction: Annotated[Literal["out", "in"], Field(description="out: its refs; in: its reverse refs (what reaches it).")] = "out",
     order: Annotated[Literal["latest", "random", "bookmarked"], Field(
         description="latest: when each link was made, newest first; random: shuffled by a seed (returned, pass it "
                     "back to repeat); bookmarked: the entry's bookmarked refs first, then latest.")] = "latest",
     k: Annotated[int, Field(ge=1, le=200, description="How many to list.")] = 10,
     cursor: Annotated[str, Field(description="Where to go on from: the 'next' a previous call printed.")] = "",
-    types: Annotated[list[str] | None, Field(description="Only these link types (ref, tagged, dep_ref, contains, a card relation …); inverse names work too.")] = None,
-    entry: Annotated[str, Field(description="The entry whose bookmarks and labels apply (default: the node itself when it is an entry).")] = "",
+    types: Annotated[list[str] | None, Field(description="Only these link types (ref, tagged, basis, on, replaces, a card relation …); inverse names work too.")] = None,
+    entry: Annotated[str, Field(description="The topic whose bookmarks and labels apply (default: the node itself when it is a topic).")] = "",
     seed: Annotated[int, Field(description="For order=random: 0 draws one; the same seed lists the same order.")] = 0,
 ) -> str:
     """List a node's refs (or reverse refs) as (id, title) pairs, grouped by link type, k at a time. Reading
@@ -307,24 +287,49 @@ def refs(
     return "\n".join(out)
 
 
+def _names(g: Graph, sql: str, node: str, type_: str) -> str:
+    rows = [r[0] for r in g.db.execute(sql, (node, type_))]
+    return ", ".join((g.node(i)["attrs"].get("rid") or i) for i in rows[:24]) + (f", and {len(rows) - 24} more" if len(rows) > 24 else "")
+
+
 def open_node(
-    node: Annotated[str, Field(description="Any node id.")],
+    node: Annotated[str, Field(description="Any node id; a topic also by its name.")],
 ) -> str:
-    """Open one node: what it is, who wrote it, its content, and how many links of each type leave and reach it
-    (list them with refs). Reading only."""
+    """Open one node: what it is, who wrote it, what it says, what it rests on, and how many links of each type
+    leave and reach it (list them with refs). A topic shows what is open in it: its open directives, its
+    plans, what is to re-judge, and its check. Reading only."""
+    from . import work_api
+    from .kernel.packages import work
+
     g = _g()
+    if g.get_node(node) is None and (named := g.db.execute(
+            "SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (node,)).fetchone()):
+        node = named[0]
     n = _node(g, node)
     a = n["attrs"] or {}
     count = lambda col: ", ".join(f"{t} {c}" for t, c in g.db.execute(  # noqa: E731
         f"SELECT type, COUNT(*) FROM k_edges WHERE {col} = ? GROUP BY type ORDER BY type", (node,))) or "none"
-    lines = [f"{n['type']} {node}" + (f" · {n['state']}" if n.get("state") else "") + f" · written by {n['author']}",
-             title(g, node)]
+    statement = n["type"] in work.TYPES or n["type"] == work.DOCUMENT
+    lines = [f"{n['type']} {node}" + (f" · {a.get('status') or n['state']}" if n.get("state") else "")
+             + (f" · by {n['origin']}" if statement else "") + f" · written by {n['author']}", title(g, node)]
     text = (n["content"] or "").strip()
     if text and text != title(g, node).split(" · ", 1)[-1]:
         lines += ["", text]
-    shown = {k: v for k, v in a.items() if v not in (None, "", [], {})}
-    if shown:
-        lines += ["", "attrs: " + json.dumps(shown, ensure_ascii=False)[:600]]
+    if statement:
+        if a.get("evidence"):
+            lines += ["", f"evidence: {a['evidence']}"]
+        rests = _names(g, "SELECT dst FROM k_edges WHERE src = ? AND type = ? ORDER BY clock", node, work.BASIS)
+        holds = _names(g, "SELECT src FROM k_edges WHERE dst = ? AND type = ? ORDER BY clock", node, work.BASIS)
+        lines += [f"rests on: {rests or 'nothing'}"] + ([f"basis of: {holds}"] if holds else [])
+    elif n["type"] == "entry":
+        lines += [f"{k}: {a[k]}" for k in ("name", "question") if a.get(k)]
+        if a.get("map"):
+            lines += ["", "MAP", str(a["map"])]
+        lines += [""] + work_api.topic_view(g, node)
+    else:
+        shown = {k: v for k, v in a.items() if v not in (None, "", [], {})}
+        if shown:
+            lines += ["", "attrs: " + json.dumps(shown, ensure_ascii=False)[:600]]
     lines += ["", f"refs out: {count('src')}", f"refs in: {count('dst')}"]
     return "\n".join(lines)
 

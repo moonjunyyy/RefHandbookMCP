@@ -1,6 +1,6 @@
 """The agents vocabulary and gates as a kernel package (docs/agents.md §3).
 
-Like kernel/packages/research.py this is rows, not logic: scope and node types, edge types, and
+Like kernel/packages/work.py this is rows, not logic: scope and node types, edge types, and
 Datalog rules. The rule language has no aggregates, so the limits on agents are nodes the user
 writes: a `slot` is one unit of concurrency (reusable), a `ticket` one spawn (consumed for good).
 Opening an agent scope claims one of each in the same transaction, and the `pre` rules refuse the
@@ -8,8 +8,8 @@ open if either is missing, taken, forged (not written by the user) or from anoth
 
 Ids, for a run R (`run:<hex>`): grant `R:grant`, slots `R:slot:<i>`, tickets `R:ticket:<i>`,
 agents `R:a<n>`, notes `R:n<n>`, packets `R:p<n>`, artifacts `R:f<n>`. Every node of a run
-carries attr `run`. A run is never contained in a research ledger: a ledger's re-projection drops
-what it contains. The ledger, if any, is named in the run's attrs.
+carries attr `run`. A run is contained in no topic: the topic it serves, if any, is named in the run's
+attrs (under `ledger`, the key runs have carried since topics were ledgers).
 """
 
 from __future__ import annotations

@@ -24,7 +24,7 @@ RULE_FIELDS = ("phase", "body", "message", "severity", "applies_to", "replaces",
 class RuleKind(Kind):
     name = "rule"
     renamable = False
-    description = "a kernel rule (check, obligation, close, pre or derive), in the rule language of card rs-rv"
+    description = "a kernel rule (check, obligation, close, pre or derive), in the rule language of kernel/rules.py"
     ttl = 60 * DAY
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
@@ -40,7 +40,7 @@ class RuleKind(Kind):
         spec.setdefault("severity", "block")
         if spec["severity"] not in SEVERITIES:
             raise CapError(f"rule {name}: severity is one of {', '.join(SEVERITIES)}")
-        spec.setdefault("applies_to", "ledger" if spec["phase"] != "derive" else "*")
+        spec.setdefault("applies_to", "entry" if spec["phase"] != "derive" else "*")
         reps = spec.get("replaces") or []
         spec["replaces"] = reps.split() if isinstance(reps, str) else list(reps)
         return spec
@@ -73,7 +73,7 @@ class RuleKind(Kind):
         return spec.get("description") or spec.get("message", "")
 
     def report(self, reg: Registry, rec: dict[str, Any], ver: dict[str, Any]) -> str:
-        """The trial: a check or obligation rule runs at once on every ledger (as a warning while it is
+        """The trial: a check or obligation rule runs at once on every topic (as a warning while it is
         the model's). One over its budget is refused, so nothing too costly stays in force."""
         from .rules import OVER_BUDGET, evaluate
 
@@ -84,10 +84,10 @@ class RuleKind(Kind):
         if phase not in ("check", "obligation"):
             return f"  rule {rid} [{phase}] is {state}; it is evaluated when a {phase} gate runs"
         out = []
-        for (L,) in reg.g.db.execute("SELECT id FROM k_nodes WHERE type = 'ledger' ORDER BY id").fetchall():
-            hits = [f.message for f in evaluate(reg.g, phase, L, "ledger") if f.rule == rid]
+        for (L,) in reg.g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' ORDER BY id").fetchall():
+            hits = [f.message for f in evaluate(reg.g, phase, L, "entry") if f.rule == rid]
             if any(h.startswith(OVER_BUDGET) for h in hits):  # the write rolls back: nothing is kept
-                raise CapError(f"rule {rid} is too costly to run on every ledger ({L}: {hits[0]}); it was not kept")
+                raise CapError(f"rule {rid} is too costly to run on every topic ({L}: {hits[0]}); it was not kept")
             if hits:
                 out.append(f"  {L}: {len(hits)} finding(s)" + "".join(f"\n      {h}" for h in hits[:5]))
         return f"  rule {rid} [{phase}] is {state}. Trial: " + ("\n" + "\n".join(out) if out else "no findings")
@@ -146,8 +146,8 @@ class CardKind(Kind):
         bad = set(spec) - set(CARD_FIELDS)
         if bad:
             raise CapError(f"unknown card fields {sorted(bad)}; known: {', '.join(CARD_FIELDS)}")
-        if name.startswith("rs-"):
-            raise CapError("rs-* cards are the research package's")
+        if name.startswith("sys-"):
+            raise CapError("sys-* cards come with the server (its cards folder)")
         if not str(spec.get("title", "")).strip():
             raise CapError("a card needs a title")
         hb = reg.ctx.get("hb")
@@ -162,7 +162,7 @@ class CardKind(Kind):
         parts = decomposition({"kind": spec.get("kind") or "checklist", "body": spec.get("body") or "", "items": items})
         if parts:
             raise CapError(f"card {name} holds more than one topic: {' · '.join(parts)}; one record per part "
-                           "(card rs-split)")
+                           "(lookup('split a card'))")
         return spec
 
     def apply(self, reg: Registry, rec: dict[str, Any], ver: dict[str, Any]) -> None:

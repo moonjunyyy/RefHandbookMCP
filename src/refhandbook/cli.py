@@ -40,12 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("index", help="list every entry")
     lk = sub.add_parser("lookup", help="find entries for a situation")
     lk.add_argument("situation", nargs="+")
-    lk.add_argument("--scope", choices=["situation", "handbook", "research", "all"], default="all")
     sub.add_parser("show", help="print one entry").add_argument("id")
     sub.add_parser("export", help="write the handbook as JSON").add_argument("file", nargs="?", default="-")
     sub.add_parser("import", help="load entries from JSON").add_argument("file")
-    rp = sub.add_parser("research", help="call a research tool with JSON arguments, on --db")
-    rp.add_argument("tool", help="e.g. research_begin; 'list' prints the tools")
+    rp = sub.add_parser("work", help="call a work command (start, add, set, link, …) with JSON arguments, on --db")
+    rp.add_argument("tool", help="e.g. start; 'list' prints the commands")
     rp.add_argument("arguments", nargs="?", default="{}",
                     help="JSON object of the tool's arguments, @FILE for a JSON file, or - for stdin")
     ap = sub.add_parser("approve", help="the user's channel: approve a proposed rule or type (see `proposals`)")
@@ -141,12 +140,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cap(args, hb)
     if args.command in ("approve", "proposals", "reject"):
         return _approve(args, hb)
-    if args.command == "research":
-        return _research(args, hb)
+    if args.command == "work":
+        return _work(args, hb)
     if args.command in ("show", "lookup", "index"):
-        from . import research
+        from .kernel import runtime
 
-        research.ensure_cards(hb)  # the research cards are part of every handbook, as the server loads them
+        runtime.attach(hb)  # the server's cards are part of every handbook, as the server loads them
     try:
         if args.command == "seed":
             data = json.loads(resources.files("refhandbook").joinpath("seed.json").read_text())
@@ -159,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
             print(render.index(hb.index()))
         elif args.command == "lookup":
             situation = " ".join(args.situation)
-            print(render.candidates(situation, hb.lookup(situation, scope=args.scope)))
+            print(render.candidates(situation, hb.lookup(situation)))
         elif args.command == "show":
             print(render.card(hb.get_entry(args.id), hb.neighbors(args.id)))
         elif args.command == "export":
@@ -193,18 +192,20 @@ def _arguments(spec: str) -> dict:
     return args
 
 
-def _research(args, hb: Handbook) -> int:
-    from . import research_api
+def _work(args, hb: Handbook) -> int:
+    from . import entry_api, graphs, memo_api, query_api, work_api
 
-    research_api.bind(hb)
+    graphs.bind(hb)
+    tools = {f.__name__: f for mod in (work_api, entry_api, query_api, memo_api)
+             for f in getattr(mod, "READ_TOOLS", []) + getattr(mod, "WRITE_TOOLS", []) + getattr(mod, "DELETE_TOOLS", [])}
     try:
         if args.tool == "list":
-            for name, fn in research_api.TOOLS.items():
+            for name, fn in tools.items():
                 print(f"{name}: {(fn.__doc__ or '').strip().splitlines()[0]}")
             return 0
-        fn = research_api.TOOLS.get(args.tool)
+        fn = tools.get(args.tool)
         if fn is None:
-            print(f"error: unknown research tool {args.tool!r}; run 'research list'", file=sys.stderr)
+            print(f"error: unknown command {args.tool!r}; run 'work list'", file=sys.stderr)
             return 2
         print(fn(**_arguments(args.arguments)))
         return 0
@@ -213,18 +214,15 @@ def _research(args, hb: Handbook) -> int:
         return 2
 
 
-
 def _approve(args: argparse.Namespace, hb: Handbook) -> int:
     """The terminal on the server is the user's channel (as the approval page /agents is): the one place
     a proposal becomes a rule that blocks."""
-    from . import research
-    r = research.Research(hb)
-    if args.command == "proposals":
-        print(r.proposals())
-        return 0
-    from .kernel import proposals
+    from .kernel import proposals, runtime
 
-    g = r.k.g
+    g = runtime.attach(hb).g
+    if args.command == "proposals":
+        print(proposals.listing(g))
+        return 0
     try:
         if args.command == "reject":
             proposals.reject(g, args.name, actor="user")

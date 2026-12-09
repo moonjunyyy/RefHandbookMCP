@@ -10,11 +10,11 @@ symptom, each saying how to confirm it applies and what to do, in order. This pr
 card discipline and replaces the parts a printed book fixes at press time (tabs, index,
 cross-references) with a relational store that changes at runtime.
 
-The same store also carries the **research cards** (`rs-*`) and the **research ledger**: the run
-state of a research conversation (directives, premises, claims and their verdicts per
-assumption configuration, plan objects, documents). The research cards drive a session loop over
-them (one session per message, or per delegated agent run), so each continues from stored state
-instead of from the model's memory, and several can work on one ledger side by side.
+The same store is a **knowledge graph**: what is known is a node that holds one statement (what the
+user asked, a premise, a definition, a claim, a next action …), rests on other nodes by `basis`, and is
+routed from the topics it belongs to. A conversation works on it through one session and seven atomic
+commands (`start`, `add`, `set`, `link`, `unlink`, `carry`, `end`), so it continues from stored state
+instead of from the model's memory. The procedures that go with it are cards like any other (`sys-*`).
 
 Status: prototype.
 
@@ -28,8 +28,9 @@ uv sync
 uv run refhandbook seed                        # five example cards
 uv run refhandbook lookup "CONFLICT (content): could not apply"
 uv run refhandbook show rebase-conflict
-uv run refhandbook show rs-n1                  # a research card (loaded automatically)
-uv run refhandbook research list               # the research tools, callable with JSON arguments
+uv run refhandbook show sys-correction         # a card that comes with the server (loaded automatically)
+uv run refhandbook work list                   # the graph's commands, callable with JSON arguments
+uv run refhandbook work start                  # a session: its token, the procedure, what is open
 uv run pytest tests/refhandbook
 ```
 
@@ -59,7 +60,8 @@ Paragraph numbers refer to its Chapter 7.
 ten steps, branching only to other cards), a set (one list or one table), or an index of its parts.
 `store.decomposition()` names the parts a card holds beyond that; the model's writes (`save_entry`,
 `cap kind=card`) are refused with those parts, `open_entry` marks such a card SPLIT BEFORE USE
-(card `rs-split` says how), and `audit` reports it. The research cards are held to the same rule.
+(card `sys-split` says how), and `audit` reports it. The cards that come with the server are held to the
+same rule, and to a size ("The session, the graph's writes and the server's cards").
 
 CAP 676's table of checklist errors puts "complete the wrong checklist" beside "provide index,
 objective, description of the failure conditions". That is why `lookup` returns the condition
@@ -112,7 +114,7 @@ revision as base; a text that still carries marks is refused.
 
 Each replaced revision is kept (`entry_revisions`, written when the next save replaces it), which is what a
 merge starts from; `open_entry(id, rev=N)` reads one. A base older than the first kept revision has nothing
-to merge from, and every field that differs is a conflict. The store's own writers (the research cards, a
+to merge from, and every field that differs is a conflict. The store's own writers (the server's cards, a
 card capability record, an import) save without a base and replace what is stored, as before.
 
 ### MCP tools
@@ -120,30 +122,33 @@ card capability record, an import) save without a base and replace what is store
 | Tool | Purpose |
 | :- | :- |
 | `lookup` | Symptom to candidate cards, with condition and objective |
-| `open_entry` | The card, plus related entries, and the entries that route to it with their ledgers (`ENTRY`: where the work the card describes is entered); `rev=N` shows a kept earlier revision |
+| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each |
+| `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
+| `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
+| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under` |
+| `carry` | Keep one open directive open past the session, with the reason |
+| `end` | Close the session; refused while an open directive of a topic it worked in is neither changed nor carried, or such a topic has a check error |
+| `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md) |
+| `refs`, `open_node` | List a node's links; open one node (a topic: what is open in it, and its check) |
+| `open_entry` | The card, plus related entries, and the topics that route to it (`TOPIC`); `rev=N` shows a kept earlier revision |
 | `index` | Contents list grouped by tag, kind, or letter |
-| `query` | One read-only SELECT (SQLite syntax) over the graph laid out as tables: `rows` (ledger rows by id, status and node id), `nodes`, `links`, `verdicts`, `cards`. For a question about many nodes at once; it changes nothing and reads no other table of the store |
+| `query` | One read-only SELECT (SQLite syntax) over the graph laid out as tables: `rows` (the statements by topic, short name, type and state), `nodes`, `links`, `verdicts`, `cards`. For a question about many nodes at once; it changes nothing and reads no other table of the store |
 | `traverse` | Walk relations outward from a card |
 | `save_entry` | Create or update a card; an update names the revision it was written against (`base`) and is merged with what was saved since, or refused as a conflict ("Revisions and merging") |
 | `delete_entry` | Remove a card and its relations |
 | `relate`, `unrelate` | Typed edges between cards |
-| `delete_node` | Delete an entry node or a tag of the entry graph (docs/entry-graph.md): refused while it still has links, unless forced; only the caller's own nodes |
+| `delete_node` | Delete a topic (an entry node) or a tag (docs/entry-graph.md): refused while it still has links, unless forced; only the caller's own nodes |
 | `define_relation_type`, `relation_types` | The relation vocabulary |
 | `audit` | CAP 676 assessment checks over the whole handbook |
-| `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a ledger row, a procedure a card |
-| `research_*` | The research ledger: sessions, rows, plan objects, configurations and verdicts, documents (16 tools; card `rs-ref-ledger`) |
+| `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
+| `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
 | `run`, `job`, `files` | Run a script in the user's sandbox as a background job, read jobs, and keep files in the workspace. No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only; the server's layers bring Python, Node and Rust (`refhandbook layers build`) |
 
-A tool that changes something outside a ledger (`save_entry`, `relate`, `run`, a `files` write, a
-`cap` change, an entry ref …) ends its result with one line, `LOOP  …`: the sessions the store has
-open, most recently used first, or that none is open, and how many changing calls were made since a
-chat session was last used. Inside the loop that count starts again with every research call;
-outside it only grows, whatever sessions other conversations left open. It stands in for the stop
-hook the cards name (a message answered without a session): card `rs-x7`, missed messages. The session loop's state lives in the store,
-and this is where a caller that skipped `research_begin` (or lost it with its context) meets it: at
-the call that does the work. The line states what the store knows and nothing else; reads and the
-research tools do not carry it (`server.CHANGES` names the changing calls of the mixed tools).
+A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
+refused unless a session of the store was used in the last 30 minutes (`server.GATED`, `work_api.in_use`):
+no conversation changes the store before it has called `start`. The graph's own writes name their session
+and are refused without an open one. Reads are never refused.
 
 Read tools are annotated `readOnlyHint`, and deletes `destructiveHint`, so a client can ask for
 confirmation on the right ones. Tools return the rendered card as text, since the reader is a
@@ -153,65 +158,50 @@ The entity/relation shape follows the MCP reference memory server (directed, act
 relations between named nodes). It differs in that a node is a structured card, relation types
 are declared with inverses, and search ranks alerting cues above free text.
 
-### Research cards and ledger
+### The session, the graph's writes and the server's cards
 
-**Cards.** `src/refhandbook/research_pages/*.md` is the single source of the research cards. Each
-page has a fixed shape:
-- header lines: `KIND`, `TAGS`, `TRIGGERS`, `OBJECTIVE`;
-- `ENTRY`, the start condition;
-- `◆`, a memory item;
-- numbered steps;
-- `###` notes;
-- `**EXITS**`, one line per end condition, each naming the objects it returns.
+**What a conversation is given at load.** The server's instructions are one order and what it leads to,
+under 900 characters (`server.MAX_INSTRUCTIONS`, tested): `start` is the first tool call of every
+conversation. A client shows only the first few thousand characters of a server's instructions and may
+load tool descriptions late, so nothing a conversation must know before its first call is anywhere else.
+Everything else is the result of `start`: the session, the procedure (five steps), the signal cards as
+`situation → card`, and the topics with what is open in each.
 
-`research.parse_page` turns a page into a card. The server loads every page at startup, and again
-whenever the pages change. The mapping from page to card is:
-- memory items become unnumbered, so a page's "step N" is the card's step N;
-- every exit ends the card;
-- every card an exit returns objects for gets a `pushes_to` relation.
+**Nodes.** A node holds one statement. Its type says what kind (directive, criterion, reading, symbol,
+assumption, unknown, result, object, claim, approximation, parked, plan, document), its state where it
+stands, `by` whose statement it is (user, entailed(<step>), model), and its evidence how it is known.
+`add` refuses a text that holds more than one statement (paragraphs, list items, three or more sentences
+or semicolon clauses) or more than 400 characters, and says how to split it; evidence is a method and a
+locator, at most 400 characters. A statement is never deleted: it is closed by its state.
 
-Cards with the `rs-` prefix are managed this way: an edited copy in the store is replaced. Change
-the page instead.
+**Basis.** `basis` is the one link a check follows: a node rests on what it names there. The work
+package's rules (`kernel/packages/work.py`, Datalog) say what is wrong in a topic (`check`: a node resting
+on a withdrawn or proposed node, a user's node resting on the model's, an evidence word without what earns
+it …), what is open in it (`obligation`: open directives, live plans, what is to re-judge, a document
+behind its topic, a review due) and what keeps a session from ending (`close`).
 
-**Ledger.** The `rl_*` tables keep one ledger per research question:
-- rows in sections U C R S A Z T E H X P K;
-- named assumption configurations;
-- verdicts per claim × configuration;
-- registered documents;
-- pending propagation hits;
-- a change log.
+**Topics.** A topic is an entry node; what belongs to it is what it routes to. `add` routes the new node
+from its topic under a short name (E3, H2), and a node may be routed from several topics.
+`open_node(<topic>)` shows what is open in it and its check.
 
-| Mechanism | What it enforces |
-| :- | :- |
-| Session protocol: `research_begin` → its token on every call → `research_end` | Sessions (kernel `k_sessions`) run side by side: a write is refused with CONFLICT only when it changes an object another session changed concurrently (still open, or after this one opened) and this one has not read since (`k_writes` / `k_seen`, per object); what a view shows counts as read, nothing else. `research_end` refuses while what the session opened remains (a pending hit it raised, a K it runs, a plan it committed and has not synced) or a check error; a `chat` session also answers for the user's directives and the continuation, an `agent` session does not. A session is resumed only by its token, or by its `label` (the client's conversation id, which the prompt hook passes), never by another participant. |
-| Plan objects (K) | Every card exit returns objects. `research_done` refuses an exit that pushed nothing. One K waits for the user across sessions: a push to page USER re-arms it, so a one-word message adds no K. |
-| Volume | `research_begin` shows the rows changed in the last 3 sessions and every live row (`view=recent`; `brief` and `full` too), and `research_end` prints only the rows the session changed. `research_show(ids=…)` reads the rest. Ahead of the obligations every view prints one FRAME line: the cards the ledger's entry bookmarks (the topic's map or where-things-are card), to be opened before anything is derived; an entry that bookmarks no card has no such line. |
-| Configurations | `main` is the set of premises that are on, and only the user switches it. Named configurations switch premises on or off, swap alternatives, or add model premises, and the boundary report shows which single change flips a verdict. Model origin taints: nothing on the main line may rest on it. |
-| Propagation | Changing a row opens hits on everything that rests on it, verdict cells included. Switching a premise off reaches only the main line. Superseding or refuting a premise also reaches the exploration cells that contain it. |
-| Judge | The kernel's rules (`docs/kernel.md`) decide every check, obligation and end refusal; they are data, versioned with the package, and a user's change to one survives upgrades. |
-| Review | Every 7 sessions, or sooner when refusals, UNAFFECTED disposals, carries and drops gather, `research_begin` lists REVIEW (card `rs-rv`). `research_review` records it; rule changes are rule records (`cap kind=rule`), which run as warnings until the user approves them on the server. |
-| Documents | Each document has a role. `source` is the user's original: read-only and hash-checked. `deliverable` is for the reader: ids sit in hidden section markers, and a lint keeps ledger artefacts out of the prose. `working` is the model's own. A deliverable changes only through a committed change list: plan, then whole-section rewrites, then sync. Unplanned edits, appended corrections, and citations of replaced rows are refused. |
+**Sessions.** One per conversation, on the whole store. A write that meets another session's later change
+of the same node is refused once, with what the node says now (CONFLICT); repeated with that in view, it
+goes through. A session not used for 12 hours is over; what it left open is open in the topics.
 
-The research tools are plain functions in `research_api.py`, with no import from `mcp`. The server
-registers them, and `scripts/research.py` runs them through the CLI with JSON arguments. A
-session with no connection to the server therefore runs the same code on a local database, and
-`research_ledgers` export and import move a ledger between the two. The CLI takes the arguments as
-JSON, `@FILE` or `-` (stdin), and an import's `data_file` names the export, so a large ledger never
-goes through argv. Through the tools, a long text goes once with `research_blob` (in pieces if
-needed) and is passed on as `ref`. `export` takes `include_log=false`; `import` takes `to` (another name) and
-`dry_run`; `copy` makes a sandbox copy, `rename` renames, and `research_ledger_delete` deletes with
-`confirm` set to the ledger id. `lookup` searches the cards a situation leads to: the ordinary cards and
-the research cards whose page has an `ENTRY — signal:` line (the session loop and the abnormal cards;
-`research.parse_page` tags them `signal`). The cards entered by a routed plan object (stage, domain
-and reference cards) are found with `scope="research"`; `"all"` searches every card and `"handbook"`
-the ordinary ones only. A user's own cues on a research card (`save_entry(id="rs-…", triggers=…)`)
-survive the pages being loaded again, as a rule the user changed survives an upgrade; the rest of the
-card is the page's. A Hangul query word is also searched by its first
-two syllables (`store.stems`): Korean writes particles and endings onto the word, so only the stem
-is a prefix of what a card says.
+**The cards that come with the server.** `src/refhandbook/cards/*.md` is their only source (`cards.py`):
+one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`KEYS`), what to do at once
+(`* `) and numbered steps. A file over 1,600 characters, with more than 7 steps or a line over 280
+characters, or holding more than one topic, is not loaded: it is split. The signal cards (tag `signal`)
+are the ones `start` lists. A card saved through `save_entry` is held to the same idea: one topic, at most
+2,000 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
 
-When porting a hand-kept ledger: `check` also judges the basis of `proposed` rows, and
-`[unverified]` propagates only from the first token of the evidence cell.
+**From a store of 0.10.** Opening a store that kept ledgers in tables moves it once (`kernel/graph_only.py`;
+docs/kernel.md "Running on a server"): each ledger's topic takes what the ledger held, the tables are
+dropped, and the file is backed up to `<db>.pre-graph` first. What the old loop did and this does not:
+verdict cells per named configuration and their matrix (existing ones stay readable through `query`; a
+claim under a premise set is now a claim node whose basis is that set, card `sys-explore`); a document's
+change list and lint (a document is a node with a role and a `synced` mark, card `sys-document`); plan
+objects bound to card exits (a plan is a node with a state); export and import of one topic.
 
 ### Server
 
@@ -242,7 +232,7 @@ the site's sign-in does (portal/sso.py).
 4. The server issues a one-time code, bound to the PKCE challenge (S256) and to this server as the
    resource, and `/token` exchanges it for an access token (1 h) and a refresh token. Tokens carry the
    uid as their subject; codes and tokens are stored hashed in `<data>/auth.db`.
-5. Every tool call opens the signed-in user's own database. The research cards are loaded into each
+5. Every tool call opens the signed-in user's own database. The server's cards are loaded into each
    store.
 
 **Sessions.** A grant starts a token family. Each refresh rotates the refresh token, and first
@@ -263,15 +253,14 @@ threads, so tool calls are serialized, and a refusal is raised as `ToolError` so
 the model.
 
 **Connect.** In Claude, add `https://<domain>/mcp` as a custom connector and press Connect: the site's
-sign-in, then "allow". Claude Code signs in the same way through a loopback redirect. Ledgers kept in
-another store move over with `research_ledgers(action="export")` there and `action="import"` here.
+sign-in, then "allow". Claude Code signs in the same way through a loopback redirect.
 
 ## Not built yet
 
 - Run state for ordinary cards: recording which steps of an open card are done, so an interrupted
   run resumes at the right step. CAP 676 lists "fail to complete a step after an interruption" as
-  a standing error. The research ledger does this for research cards, through plan objects. A
-  general version would attach the same object to any card.
+  a standing error. A plan node says what is to be done next, but not which step of an open card was
+  reached.
 - Scopes: one store per user today (one database per signed-in user). A project-level handbook shared by a group and layered over each personal one is the
   obvious next shape; the directory's groups could define it.
 - Typed attributes on entries and relations beyond `kind`, `tags` and `note`.
@@ -283,12 +272,3 @@ another store move over with `research_ledgers(action="export")` there and `acti
 - Model Context Protocol, [Knowledge Graph Memory Server](https://github.com/modelcontextprotocol/servers/tree/main/src/memory).
 - Further reading, not consulted directly for this prototype: Burian, Barshi and Dismukes (NASA Ames), work on emergency and abnormal checklist design; Degani and Wiener (1990), cockpit checklist human factors.
 
-## The structure order
-
-The server's instructions name the structure every ledger is reconstructed to (`entry_api.STRUCTURE`,
-now `entry-1`) and give the order to reconstruct a ledger that is not an entry of it, at once and
-before anything else is done with it. The order is a command of the instruction set: it does not
-depend on a session of the research loop being opened. `research_ledgers` (list) marks the ledgers
-it is about, `NOT RECONSTRUCTED (structure entry-1)`: a ledger no entry node routes to with the tag
-`structure:entry-1`. Raising the structure is changing that one name; every ledger is then marked
-again until its entry carries the new tag.

@@ -9,7 +9,7 @@ pyproject.toml, uv.lock   one project, two packages
 src/portal/               the site: facts (what derives from the realm), the site file, the
                           installer, the sign-in (SSO), the account portal, the apps' storage
 src/refhandbook/          the handbook: MCP server (OAuth, consent after the site sign-in),
-                          cards, research ledger, kernel, agents and their sandbox runner
+                          cards, the knowledge graph and its work commands, kernel, agents and their sandbox runner
 web/                      the site's pages (TypeScript, vite): /, /account/…, /agents/… over the APIs
 apps/                     hosted apps (static builds published at /apps/<id>/)
 deploy/site.toml          the site file

@@ -1,26 +1,20 @@
-"""Projection harness: after every sealed write to a ledger anywhere in the suite, the kernel graph
-must hold that ledger exactly (the export rebuilt from the graph equals the export).
-
-The kernel is the only judge (research.Research asks its rules for check, obligations and end
-refusals), so the legacy suites test the kernel's judgments directly. This hook adds the data
-side: no write may leave the graph behind or different from the rl_* tables it is projected from.
-
-Set RHB_PROJECTION_CHECK=0 to run the suite without it.
-"""
+"""Shared helpers: a graph with the packages installed, a store with a session, and the schema-2 store that
+the graph-only migration is tested on (data/store_v2.sql.gz, built by data/make_v2_store.py with 0.10)."""
 
 from __future__ import annotations
 
-import os
+import gzip
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
-from refhandbook import research
-from refhandbook.kernel import Graph, migrate, verify
+from refhandbook import Handbook, entry_api, graphs, work_api
+from refhandbook.kernel import Graph, migrate
 
-CHECK = os.environ.get("RHB_PROJECTION_CHECK", "1") != "0"
-STATS: dict = {"checked": 0}
 _TEMPLATE: list[sqlite3.Connection] = []
+V2 = Path(__file__).parent / "data" / "store_v2.sql.gz"
 
 
 def fresh_graph() -> Graph:
@@ -34,30 +28,60 @@ def fresh_graph() -> Graph:
     return Graph(db)
 
 
-def projected(r: research.Research, ledger: str) -> None:
-    if r.k is None or r.k.meta(f"quarantine:{ledger}"):
-        return
-    if not r.db.execute("SELECT 1 FROM rl_ledgers WHERE id = ?", (ledger,)).fetchone():
-        assert r.k.g.get_node(ledger) is None, f"deleted ledger {ledger!r} still has an image"
-        return
-    diffs = verify.roundtrip(r, r.k.g, ledger)
-    assert not diffs, f"projection of {ledger!r} differs from its rows: {diffs}"
-    STATS["checked"] += 1
+def v2_store(path: Path) -> Path:
+    """A copy of the schema-2 store at `path` (a file: the migration backs it up beside itself)."""
+    db = sqlite3.connect(path)
+    db.executescript(gzip.open(V2, "rt", encoding="utf-8").read())
+    db.commit()
+    db.close()
+    return path
 
 
-@pytest.fixture(autouse=True)
-def projection_check(monkeypatch):
-    if CHECK:
-        sealed = research.Research._sealed
-
-        def check(self, ledger):
-            sealed(self, ledger)
-            projected(self, ledger)
-
-        monkeypatch.setattr(research.Research, "_sealed", check)
-    yield
+def token(out: str) -> str:
+    return re.match(r"SESSION (\S+)", out).group(1)
 
 
-def pytest_terminal_summary(terminalreporter):
-    if CHECK and STATS["checked"]:
-        terminalreporter.write_line(f"projection: {STATS['checked']} sealed ledger states matched their rows")
+def node_id(out: str) -> str:
+    """The id in a result that begins '<short name> <id> …' or 'entry <id>: …'."""
+    return out.split()[1].rstrip(":")
+
+
+class Work:
+    """One conversation on a store: its session, and the commands with the session filled in."""
+
+    def __init__(self, hb: Handbook):
+        self.hb = hb
+        graphs.bind(hb)
+        self.s = token(work_api.start())
+        self.g = graphs.G()
+
+    def topic(self, title: str = "Log chart", name: str = "geo", **kw) -> str:
+        return node_id(entry_api.entry_node(title, name=name, **kw))
+
+    def add(self, type: str, text: str, topic: str = "geo", **kw) -> str:
+        return node_id(work_api.add(self.s, type, text, topic, **kw))
+
+    def set(self, node: str, field: str, value: str) -> str:
+        return work_api.set_field(self.s, node, field, value)
+
+    def link(self, src: str, type: str, dst: str) -> str:
+        return work_api.link(self.s, src, type, dst)
+
+    def end(self, **kw) -> str:
+        return work_api.end(self.s, **kw)
+
+
+@pytest.fixture
+def hb():
+    hb = Handbook(":memory:")
+    graphs.bind(hb)
+    yield hb
+    graphs.bind(None)
+
+
+@pytest.fixture
+def w(hb):
+    """A store with an open session and the topic `geo`."""
+    w = Work(hb)
+    w.E = w.topic()
+    return w

@@ -1,0 +1,655 @@
+"""The work commands: one session per conversation, and the atomic writes of the graph.
+
+    start    open the session: the first call of every conversation. It returns the session token every
+             write names, the procedure, the signals, and the topics with what is open in each.
+    add      one node: one statement of one type, routed from one topic, resting on its basis.
+    set      one field of one node.
+    link     one edge.            unlink  take one edge away.
+    carry    keep one open directive past this session, with the reason.
+    end      close the session; refused while something it answers for is left.
+
+Each command does one thing to the graph, directly: there is no second store behind it. What a node may hold
+is checked where it is written (one statement, short); what a topic's nodes must satisfy is the work
+package's rules (kernel/packages/work.py). No MCP import here, so the server and its CLI run the same code."""
+
+from __future__ import annotations
+
+import functools
+import json
+import re
+import secrets
+import time
+from typing import Annotated, Any
+
+from pydantic import Field
+
+from . import graphs
+from .kernel import rules, scopes, sessions
+from .kernel.graph import Graph
+from .kernel.packages import work
+from .store import HandbookError
+
+ACTOR = "model"   # a tool call is the model's
+STORE = "store"   # what a session works on: the whole store
+IDLE = 12 * 3600.0     # a session not used for this long is over
+WINDOW = 30 * 60.0     # "in use": a session was used this recently
+MAX_TEXT = 400         # one statement
+MAX_EVIDENCE = 400     # how it is known: a method and a locator, not the derivation
+MAX_MAP = 2000         # a topic's map: where its things are
+SHOWN = 12             # how many lines of one kind a view lists
+LINKS = (work.BASIS, "on", "replaces", "member", "of", "under")
+G = graphs.G
+
+
+class WorkError(HandbookError):
+    """A request the caller can fix. A HandbookError, so the server passes its text on as it is."""
+
+
+# ── one node, one statement ──────────────────────────────────────────────
+
+_ITEM = re.compile(r"^\s*(?:[-*•·]|\(?\d{1,2}[.)])\s+\S")
+_OPAQUE = re.compile(r"\$\$.*?\$\$|\$[^$\n]*\$|`[^`\n]*`|\([^()\n]*\)", re.S)  # a formula, code, a parenthesis: one token
+_ABBR = re.compile(r"\b(e\.g|i\.e|cf|vs|etc|Fig|Eq|Sec|Thm|Prop|Def|No|al)\.", re.I)
+_SENTENCE = re.compile(r"(?<=[.!?。])\s+(?=\S)")
+
+
+def statements(text: str) -> list[str]:
+    """The separate statements a text holds: its paragraphs, its list items, three or more clauses joined
+    by semicolons, or three or more sentences. One item when it holds one (a statement and its qualifier
+    are one)."""
+    t = text.strip()
+    paras = [p.strip() for p in re.split(r"\n\s*\n", t) if p.strip()]
+    if len(paras) > 1:
+        return paras
+    items = [line.strip() for line in t.splitlines() if _ITEM.match(line)]
+    if len(items) > 1:
+        return items
+    plain = _ABBR.sub(lambda m: m.group(1) + "․", _OPAQUE.sub("§", t))
+    clauses = [c.strip() for c in plain.split(";") if c.strip()]
+    if len(clauses) > 2:
+        return clauses
+    sents = [s.strip() for s in _SENTENCE.split(plain) if s.strip()]
+    return sents if len(sents) > 2 else [t]
+
+
+def atom(text: str, what: str = "text", cap: int = MAX_TEXT) -> str:
+    """The text of one node, or the refusal that says how to split or shorten it."""
+    t = (text or "").strip()
+    if not t:
+        raise WorkError(f"REFUSED: {what} is empty. Nothing was written.")
+    parts = statements(t)
+    if len(parts) > 1:
+        shown = " ".join(f"({i}) {p[:50]}{'…' if len(p) > 50 else ''}" for i, p in enumerate(parts[:4], 1))
+        raise WorkError(f"REFUSED: one node holds one statement, and this {what} holds {len(parts)}: {shown} "
+                        "Add one node per statement and link them (basis). Nothing was written.")
+    if len(t) > cap:
+        raise WorkError(f"REFUSED: {what} is {len(t)} characters (at most {cap}). Say the one thing; what supports it "
+                        "goes in evidence as a locator (file:, chat:, a URL) or in a document. Nothing was written.")
+    return t
+
+
+def _short(text: str, what: str, cap: int) -> str:
+    t = (text or "").strip()
+    if len(t) > cap:
+        raise WorkError(f"REFUSED: {what} is {len(t)} characters (at most {cap}): the method and a locator "
+                        "(file:, chat:, a URL), not the derivation. Nothing was written.")
+    return t
+
+
+def key(status: str) -> str:
+    """A state from a status text: its first word ('blocked: user' is the state blocked)."""
+    m = re.match(r"\s*([A-Za-z_]+)", status or "")
+    return m.group(1).lower() if m else ""
+
+
+# ── sessions ─────────────────────────────────────────────────────────────
+
+def _snode(sid: str) -> str:
+    return f"session:{sid}"
+
+
+def _end(g: Graph, s: dict[str, Any], why: str) -> None:
+    """Close a session as the kernel (one that ran out, or one whose gate has passed)."""
+    sessions.close(g, s["id"])
+    if g.get_node(_snode(s["id"])) is not None:
+        g.update_node(_snode(s["id"]), actor="kernel", state="closed", attrs={"closed_as": why}, validate=False)
+    g.log("kernel", f"session {s['id']} {why}", STORE)
+
+
+def _session(g: Graph, sid: str) -> dict[str, Any]:
+    """The open session `sid`, marked as used now; a refusal that says to start otherwise."""
+    try:
+        s = sessions.get(g, sid, STORE)
+    except sessions.SessionError:
+        raise WorkError(f"REFUSED: no open session {sid!r}. start opens one: it is the first call of every "
+                        "conversation, and every write names the session it returns. Nothing was written.") from None
+    now = time.time()
+    if now - s["active"] > IDLE:
+        _end(g, s, "ran out")
+        raise WorkError(f"REFUSED: session {sid} ran out (not used for {IDLE / 3600:.0f} h). start opens a new one. "
+                        "Nothing was written.")
+    g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (now, sid))
+    return s
+
+
+def in_use(g: Graph, within: float = WINDOW) -> bool:
+    """Whether a session of this store was used within the window: what the server asks before a write
+    that names no session (a card, a route, a tag, a memo)."""
+    last = g.db.execute("SELECT max(active) FROM k_sessions WHERE scope = ? AND closed IS NULL", (STORE,)).fetchone()[0]
+    return last is not None and time.time() - last <= within
+
+
+NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every conversation: it returns the "
+               "session, the procedure and what is open. Call start, then repeat this call. Nothing was written.")
+
+PROCEDURE = """\
+PROCEDURE: every message, in this order
+1. What the user asks, decides or corrects: add(type="directive", text=<their words>), one ask per node.
+2. Before acting, read what the work rests on: open_node(<topic>) shows what is open in it; lookup(<situation>) finds the card to follow; refs and query read the rest.
+3. Act. Each result is one node: add(type, text, topic, basis=[what it rests on]). Each change is one set. A correction changes the node it corrects (set), and the replacement is a new node.
+4. A directive you finished: set(state="done"). One you leave open: carry(node, why).
+5. Before the reply: end(session). It refuses while something is left, and says what.
+Every write names the session. A refusal says what to do: do that, and never work around it."""
+
+
+def _signals() -> list[str]:
+    """The signal cards as lines `situation → card`: known at the start, before any card is open."""
+    hb = graphs.hb()
+    rows = hb.db.execute(
+        "SELECT id, condition FROM entries WHERE id IN (SELECT entry_id FROM tags WHERE tag = 'signal')"
+        " ORDER BY id").fetchall() if _has(hb, "tags") else []
+    if not rows:
+        return []
+    return ["SIGNALS: when one fits, open its card (open_entry) before anything else"] + [
+        f"  {r[1].strip()} → {r[0]}" for r in rows]
+
+
+def _has(hb: Any, table: str) -> bool:
+    return hb.db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone() is not None
+
+
+def _classes(g: Graph) -> dict[tuple[str, str], set[str]]:
+    out: dict[tuple[str, str], set[str]] = {}
+    for t, s, c in g.db.execute("SELECT type, state, class FROM k_state_class"):
+        out.setdefault((t, s), set()).add(c)
+    return out
+
+
+def _open_counts(g: Graph) -> dict[str, dict[str, int]]:
+    """For every topic: its open directives, its live plans, what is to re-judge, and when it last changed."""
+    cls = _classes(g)
+    out: dict[str, dict[str, int]] = {}
+    for E, type_, state, updated in g.db.execute(
+            "SELECT e.src, n.type, n.state, n.updated FROM k_edges e JOIN k_nodes n ON n.id = e.dst"
+            " JOIN k_nodes t ON t.id = e.src AND t.type = 'entry' WHERE e.type = 'ref'"
+            " AND n.type IN (SELECT type FROM k_type_class WHERE class = 'row')"):
+        c = out.setdefault(E, {"directive": 0, "plan": 0, "rejudge": 0, "updated": 0, "nodes": 0})
+        c["nodes"] += 1
+        c["updated"] = max(c["updated"], updated)
+        k = cls.get((type_, state), set())
+        if type_ == "directive":
+            c["directive"] += "u_open" in k
+        elif type_ == "plan":
+            c["plan"] += "k_live" in k
+        else:
+            c["rejudge"] += "rejudge" in k
+    return out
+
+
+def _count(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def _topics(g: Graph) -> list[str]:
+    counts = _open_counts(g)
+    rows = []
+    for i, title, attrs in g.db.execute("SELECT id, content, attrs FROM k_nodes WHERE type = 'entry'").fetchall():
+        c = counts.get(i, {"directive": 0, "plan": 0, "rejudge": 0, "updated": 0, "nodes": 0})
+        name = json.loads(attrs or "{}").get("name") or ""
+        said = [w for w in (c["directive"] and _count(c["directive"], "open directive"),
+                            c["plan"] and _count(c["plan"], "plan"),
+                            c["rejudge"] and f"{c['rejudge']} to re-judge") if w]
+        head = (title or "").strip().splitlines()[0][:70] if (title or "").strip() else ""
+        rows.append((not said, -c["updated"], f"  {i}  {name + ' · ' if name else ''}{head}"
+                     + (" — " + ", ".join(said) if said else "")))
+    if not rows:
+        return ["TOPICS: none yet. entry_node(title) makes one; every node is added to a topic."]
+    rows.sort()
+    out = ["TOPICS: open_node(<id>) shows what is open in one; entry_node(title) makes one"] + [r[2] for r in rows[:SHOWN]]
+    if len(rows) > SHOWN:
+        out.append(f"  and {len(rows) - SHOWN} more: query(\"SELECT nid, head FROM nodes WHERE type = 'entry'\")")
+    return out
+
+
+def start(
+    session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one.")] = "",
+) -> str:
+    """Open this conversation's session. The first call of every conversation, whatever the message says:
+    it returns the session token every write names, the procedure to follow, and what is open."""
+    g = G()
+    now = time.time()
+    with g.tx():
+        for old in sessions.open_sessions(g, STORE):
+            if now - old["active"] > IDLE and old["id"] != session.strip():
+                _end(g, old, "ran out")
+        if session.strip():
+            s = _session(g, session.strip())
+        else:
+            s, _ = sessions.open(g, STORE, "chat", now=now)
+            scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
+        sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
+    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), "", PROCEDURE, "",
+                      *_signals(), "", *_topics(g)])
+
+
+# ── naming and finding ───────────────────────────────────────────────────
+
+def _topic(g: Graph, ref: str) -> dict[str, Any]:
+    """A topic by its id or its name."""
+    ref = (ref or "").strip()
+    n = g.get_node(ref) if ref else None
+    if n is not None and n["type"] == "entry":
+        return n
+    rows = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (ref,)).fetchall()
+    if len(rows) == 1:
+        return g.node(rows[0][0])
+    raise WorkError(f"REFUSED: no topic {ref!r}. start lists the topics (id and name); entry_node(title) makes one. "
+                    "Nothing was written.")
+
+
+def _by_label(g: Graph, E: str, label: str) -> str | None:
+    """The node a topic routes to under this name: the route's label, else the node's own short name when
+    exactly one routed node has it (a route may carry another label than the name the node was added by)."""
+    r = g.db.execute("SELECT dst FROM k_edges WHERE src = ? AND type = 'ref' AND json_extract(attrs, '$.label') = ?",
+                     (E, label)).fetchone()
+    if r:
+        return r[0]
+    own = g.db.execute("SELECT e.dst FROM k_edges e JOIN k_nodes n ON n.id = e.dst WHERE e.src = ? AND e.type = 'ref'"
+                       " AND json_extract(n.attrs, '$.rid') = ?", (E, label)).fetchall()
+    return own[0][0] if len(own) == 1 else None
+
+
+def resolve(g: Graph, ref: str, topic: str = "") -> str:
+    """A node by its id, by `<topic>/<short name>`, or by its short name in `topic`."""
+    ref = (ref or "").strip()
+    if ref and g.get_node(ref) is not None:
+        return ref
+    named = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (ref,)).fetchall()
+    if len(named) == 1:
+        return named[0][0]  # a topic, by its name
+    found = None
+    if "/" in ref:
+        t, label = ref.rsplit("/", 1)
+        try:
+            found = _by_label(g, _topic(g, t)["id"], label)
+        except WorkError:
+            found = None
+    elif topic:
+        found = _by_label(g, topic, ref)
+    if found is None:
+        raise WorkError(f"REFUSED: no node {ref!r}: name it by its id (n:…), by <topic>/<short name>, or by its short "
+                        "name in the topic of this call. Nothing was written.")
+    return found
+
+
+def _name(g: Graph, node: str) -> str:
+    """What a node is called in a result: its short name, else its id."""
+    n = g.get_node(node)
+    return (n["attrs"].get("rid") if n else "") or node
+
+
+def _next_name(g: Graph, E: str, letter: str) -> str:
+    top = 0
+    for a, rid in g.db.execute("SELECT e.attrs, json_extract(n.attrs, '$.rid') FROM k_edges e JOIN k_nodes n ON n.id = e.dst"
+                               " WHERE e.src = ? AND e.type = 'ref'", (E,)):
+        for name in (json.loads(a or "{}").get("label") or "", rid or ""):  # the route's label, the node's own name
+            m = re.fullmatch(re.escape(letter) + r"(\d+)", name)
+            top = max(top, int(m.group(1))) if m else top
+    return f"{letter}{top + 1}"
+
+
+def _topics_of(g: Graph, node: str) -> list[str]:
+    return [r[0] for r in g.db.execute(
+        "SELECT e.src FROM k_edges e JOIN k_nodes t ON t.id = e.src AND t.type = 'entry' WHERE e.dst = ? AND e.type = 'ref'"
+        " ORDER BY e.clock", (node,))]
+
+
+def _touch(g: Graph, s: dict[str, Any], node: str, topics: list[str] | None = None) -> None:
+    """The session changed this node. A topic counts the sessions that worked in it (its review is due by them)."""
+    sn = _snode(s["id"])
+    scopes.touch(g, sn, node, actor=ACTOR)
+    for E in topics if topics is not None else _topics_of(g, node):
+        if E == node or g.edges(src=sn, type_="touched", dst=E):
+            continue
+        scopes.touch(g, sn, E, actor=ACTOR)
+        a = g.node(E)["attrs"]
+        g.update_node(E, actor="kernel", validate=False,
+                      attrs={"sessions": int(a.get("sessions") or 0) + 1, "reviewed": int(a.get("reviewed") or 0)})
+
+
+def _state(g: Graph, type_: str, status: str) -> str:
+    k = key(status)
+    declared = work.TYPES[type_][2] if type_ in work.TYPES else work.DOC_ROLES
+    if k not in declared:
+        raise WorkError(f"REFUSED: {status!r} is not a state of a {type_}: one of {', '.join(declared)} "
+                        "(a note may follow it: 'blocked: user'). Nothing was written.")
+    return k
+
+
+def _default_state(type_: str, by: str) -> str:
+    states = work.TYPES[type_][2] if type_ in work.TYPES else work.DOC_ROLES
+    if by.lower().startswith(("user", "entailed")) and states[0] == "proposed":
+        return states[1]  # what the user states, or what follows from it, stands: on, confirmed, established
+    return states[0]
+
+
+# ── the writes ───────────────────────────────────────────────────────────
+
+class _Changed(Exception):
+    """Another session changed this node since the writing session read it."""
+
+    def __init__(self, node: str):
+        self.node = node
+
+
+def _claim(g: Graph, s: dict[str, Any], node: str) -> None:
+    try:
+        sessions.claim(g, s, [node])
+    except sessions.Conflict:
+        raise _Changed(node) from None
+
+
+def _rereads(fn: Any) -> Any:
+    """A write that meets another session's change is refused with what the node says now, and that
+    reading counts: the same call, repeated with it in view, goes through."""
+
+    @functools.wraps(fn)
+    def run(session: str, *args: Any, **kwargs: Any) -> str:
+        try:
+            return fn(session, *args, **kwargs)
+        except _Changed as e:
+            g = G()
+            n = g.get_node(e.node)
+            sessions.ack(g, session, [e.node])
+            now = f"[{n['attrs'].get('status') or n['state']}] {(n['content'] or '')[:200]}" if n else "(gone)"
+            raise WorkError(f"CONFLICT: another session changed {_name(g, e.node)} ({e.node}) since this one read it. "
+                            f"It now reads: {now} Decide again with that in view, then repeat the call. "
+                            "Nothing was written.") from None
+
+    return run
+
+
+def add(
+    session: Annotated[str, Field(description="The session start returned.")],
+    type: Annotated[str, Field(description="directive (what the user asked) · criterion · reading (of a term) · symbol · "
+                                           "assumption · unknown · result (from outside) · object (a definition) · claim · "
+                                           "approximation · parked · plan (a next action) · document")],
+    text: Annotated[str, Field(description=f"The one statement, at most {MAX_TEXT} characters. For a document: its title or path.")],
+    topic: Annotated[str, Field(description="The topic it is routed from: an entry's id or name (start lists them).")],
+    basis: Annotated[list[str] | None, Field(description="The nodes it rests on: ids, or short names of this topic (E3), or <topic>/<short name>.")] = None,
+    state: Annotated[str, Field(description="Its state; empty takes the type's first (what the user states or what follows from it: on, confirmed, established).")] = "",
+    by: Annotated[str, Field(description="Whose statement: user · model · entailed(<what it follows from>). Empty: user for a directive, else model.")] = "",
+    evidence: Annotated[str, Field(description="How it is known: the method and a locator (file:, chat:, a URL); for a model's proposal, 'closure: <what it was checked against>'.")] = "",
+) -> str:
+    """Add one node: one statement of one type, routed from one topic, resting on its basis. Refused when
+    the text holds more than one statement or runs long: write one node per statement and link them.
+    Returns the node's short name in the topic and its id."""
+    g = G()
+    type = (type or "").strip().lower()
+    if type not in work.TYPES and type != work.DOCUMENT:
+        raise WorkError(f"REFUSED: type is one of {', '.join(work.TYPES)}, {work.DOCUMENT}. Nothing was written.")
+    text = atom(text)
+    evidence = _short(evidence, "evidence", MAX_EVIDENCE)
+    by = (by or ("user" if type == "directive" else "model")).strip()
+    if not re.match(r"(user|model|entailed)\b", by.lower()):
+        raise WorkError("REFUSED: by is user, model, or entailed(<what it follows from>). Nothing was written.")
+    with g.tx():
+        s = _session(g, session)
+        E = _topic(g, topic)
+        targets = [resolve(g, b, E["id"]) for b in basis or []]
+        status = state.strip() or _default_state(type, by)
+        k = _state(g, type, status)
+        rid = _next_name(g, E["id"], work.LETTER.get(type, work.DOC_LETTER))
+        nid = "n:" + secrets.token_hex(16)
+        sessions.claim(g, s, [nid])
+        tname = E["attrs"].get("name") or ""
+        attrs: dict[str, Any] = {"rid": rid, "status": status, "evidence": evidence, "clock": g.clock(),
+                                 "xref": f"{tname}/{rid}" if tname else rid}
+        if type == work.DOCUMENT:
+            attrs |= {"label": text, "role": k, "sync_clock": 0}
+        g.put_node(nid, type, actor=ACTOR, state=k, content=text, attrs=attrs, origin=by)
+        g.link(E["id"], "ref", nid, actor=ACTOR, attrs={"label": rid})
+        for t in dict.fromkeys(targets):
+            g.link(nid, work.BASIS, t, actor=ACTOR)
+        _touch(g, s, nid, [E["id"]])
+    rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
+    return f"{rid} {nid} · {type} [{status}]{rests}"
+
+
+def _dependents(g: Graph, node: str) -> list[str]:
+    """The nodes that rest on this one and are still in use."""
+    cls = _classes(g)
+    out = []
+    for i, type_, state in g.db.execute(
+            "SELECT n.id, n.type, n.state FROM k_edges e JOIN k_nodes n ON n.id = e.src WHERE e.dst = ? AND e.type = ?"
+            " ORDER BY n.created", (node, work.BASIS)):
+        if state != "stale" and "finished" not in cls.get((type_, state), set()):
+            out.append(f"{_name(g, i)} ({i})")
+    return out
+
+
+def set_field(
+    session: Annotated[str, Field(description="The session start returned.")],
+    node: Annotated[str, Field(description="The node: its id, or <topic>/<short name>.")],
+    field: Annotated[str, Field(description="text · state · by · evidence; for a document also synced; for a topic: map · question · reviewed.")],
+    value: Annotated[str, Field(description="The new value, whole (it replaces the old one; the log keeps the history).")],
+) -> str:
+    """Replace one field of one node. state takes one of the type's states, optionally with a note
+    ('blocked: user', 'superseded'). A state that withdraws a node (superseded, refuted, false, off, stale)
+    prints the nodes that rest on it: each is re-derived, set stale, or unlinked from it."""
+    g = G()
+    field = (field or "").strip().lower()
+    with g.tx():
+        s = _session(g, session)
+        nid = resolve(g, node)
+        n = g.node(nid)
+        _claim(g, s, nid)
+        said = ""
+        if n["type"] == "entry":
+            if field == "map":
+                g.update_node(nid, actor=ACTOR, attrs={"map": _short(value, "map", MAX_MAP) or None})
+            elif field == "question":
+                g.update_node(nid, actor=ACTOR, attrs={"question": atom(value, "question")})
+            elif field == "reviewed":
+                a = n["attrs"]
+                g.update_node(nid, actor="kernel", validate=False, attrs={"reviewed": int(a.get("sessions") or 0)})
+                g.log(ACTOR, f"review: {atom(value, 'the finding')}", nid)
+            else:
+                raise WorkError("REFUSED: a topic's fields are map, question and reviewed (its title: entry_node). "
+                                "Nothing was written.")
+            _touch(g, s, nid, [])
+            return f"{n['attrs'].get('name') or nid}: {field} set"
+        row = n["type"] in work.TYPES or n["type"] == work.DOCUMENT
+        if not row:
+            raise WorkError(f"REFUSED: {nid} is a {n['type']}: set changes a statement node, a document or a topic. "
+                            "Nothing was written.")
+        stamp = {"clock": g.clock()}
+        if field == "text":
+            text = atom(value)
+            g.update_node(nid, actor=ACTOR, content=text, attrs=stamp | ({"label": text} if n["type"] == work.DOCUMENT else {}))
+        elif field == "state":
+            k = _state(g, n["type"], value)
+            g.update_node(nid, actor=ACTOR, state=k,
+                          attrs=stamp | {"status": value.strip()} | ({"role": k} if n["type"] == work.DOCUMENT else {}))
+            said = f": {n['state']} → {value.strip()}"
+            if k in work.CLASSES["invalidating"] and (deps := _dependents(g, nid)):
+                said += ("\nRESTS ON IT: " + "; ".join(deps[:SHOWN]) + (f"; and {len(deps) - SHOWN} more" if len(deps) > SHOWN else "")
+                         + "\n  each: re-derive it, set it stale, or unlink this basis")
+        elif field == "by":
+            if not re.match(r"(user|model|entailed)\b", value.strip().lower()):
+                raise WorkError("REFUSED: by is user, model, or entailed(<what it follows from>). Nothing was written.")
+            g.update_node(nid, actor=ACTOR, origin=value.strip(), attrs=stamp)
+        elif field == "evidence":
+            g.update_node(nid, actor=ACTOR, attrs=stamp | {"evidence": _short(value, "evidence", MAX_EVIDENCE)})
+        elif field == "synced" and n["type"] == work.DOCUMENT:
+            g.update_node(nid, actor=ACTOR, attrs={"sync_clock": g.clock(), "plan": None,
+                                                   "sha": _short(value, "synced", 80) or None})
+        else:
+            raise WorkError("REFUSED: field is text, state, by or evidence (a document also takes synced). "
+                            "Nothing was written.")
+        _touch(g, s, nid)
+    return f"{_name(g, nid)} {field}{said or ' set'}"
+
+
+set_field = _rereads(set_field)
+set_field.__name__ = "set"  # the command's name; the function keeps Python's set usable in this module
+
+
+def _ends(g: Graph, src: str, type: str, dst: str) -> tuple[str, str, str]:
+    type = (type or "").strip().lower()
+    if type not in LINKS:
+        raise WorkError(f"REFUSED: type is one of {', '.join(LINKS)} (a topic's route is ref, a keyword is tag). "
+                        "Nothing was written.")
+    a, b = resolve(g, src), resolve(g, dst)
+    if a == b:
+        raise WorkError("REFUSED: a node is not linked to itself. Nothing was written.")
+    return a, type, b
+
+
+def link(
+    session: Annotated[str, Field(description="The session start returned.")],
+    src: Annotated[str, Field(description="The node the link leaves: its id, or <topic>/<short name>.")],
+    type: Annotated[str, Field(description="basis (src rests on dst) · on (a plan or directive works on dst) · "
+                                           "replaces (src stands in place of dst) · member · of · under")],
+    dst: Annotated[str, Field(description="The node the link reaches.")],
+) -> str:
+    """Make one link between two nodes. basis is the only link a check follows: a node rests on what it
+    names there and on nothing else."""
+    g = G()
+    with g.tx():
+        s = _session(g, session)
+        a, t, b = _ends(g, src, type, dst)
+        _claim(g, s, a)
+        g.link(a, t, b, actor=ACTOR)
+        _touch(g, s, a)
+    return f"{_name(g, a)} {t} {_name(g, b)}"
+
+
+def unlink(
+    session: Annotated[str, Field(description="The session start returned.")],
+    src: Annotated[str, Field(description="The node the link leaves.")],
+    type: Annotated[str, Field(description="basis · on · replaces · member · of · under")],
+    dst: Annotated[str, Field(description="The node the link reaches.")],
+) -> str:
+    """Take one link away. Both nodes stay."""
+    g = G()
+    with g.tx():
+        s = _session(g, session)
+        a, t, b = _ends(g, src, type, dst)
+        _claim(g, s, a)
+        if not g.unlink(a, t, b, actor=ACTOR):
+            raise WorkError(f"REFUSED: no {t} link {_name(g, a)} → {_name(g, b)}. Nothing was written.")
+        _touch(g, s, a)
+    return f"{_name(g, a)} no longer {t} {_name(g, b)}"
+
+
+def carry(
+    session: Annotated[str, Field(description="The session start returned.")],
+    node: Annotated[str, Field(description="The open directive: its id, or <topic>/<short name>.")],
+    why: Annotated[str, Field(description="Why it stays open past this session: one statement.")],
+) -> str:
+    """Keep one open directive open past this session, with the reason. end asks for this, or for a change
+    of the directive, for every open directive of the topics the session worked in."""
+    g = G()
+    why = atom(why, "why")
+    with g.tx():
+        s = _session(g, session)
+        nid = resolve(g, node)
+        n = g.node(nid)
+        if n["type"] != "directive" or n["state"] not in work.CLASSES["u_open"]:
+            raise WorkError(f"REFUSED: {_name(g, nid)} is a {n['type']} [{n['state']}]: only an open directive is carried. "
+                            "Nothing was written.")
+        scopes.carry(g, _snode(s["id"]), nid, why, actor=ACTOR)
+        g.log(ACTOR, f"carry {_name(g, nid)}: {why}", nid)
+    return f"{_name(g, nid)} carried: {why}"
+
+
+def end(
+    session: Annotated[str, Field(description="The session start returned.")],
+    idle: Annotated[str, Field(description="Only when nodes were written and the user asked nothing: why.")] = "",
+) -> str:
+    """Close the session, before the reply. Refused while something it answers for is left: an open
+    directive of a topic it worked in that it neither changed nor carried, an error in such a topic, or
+    nodes written with no directive that says what was asked. The refusal lists each; settle it, end again."""
+    g = G()
+    with g.tx():
+        s = _session(g, session)
+        sn = _snode(s["id"])
+        if idle.strip():
+            g.update_node(sn, actor="kernel", validate=False, attrs={"idle": atom(idle, "idle")})
+        blocks = [f.message for f in scopes.findings(g, sn) if f.severity == "block"]
+        touched = [e["dst"] for e in g.edges(src=sn, type_="touched")]
+        for E in touched:
+            n = g.get_node(E)
+            if n is not None and n["type"] == "entry":
+                name = n["attrs"].get("name") or E
+                blocks += [f"{name}: {f.message}" for f in rules.evaluate(g, "check", E, "entry") if f.severity == "block"]
+        if blocks:
+            raise WorkError(f"REFUSED: session {s['id']} stays open:\n  " + "\n  ".join(dict.fromkeys(blocks))
+                            + "\nSettle each, then end again.")
+        scopes.close(g, sn, actor=ACTOR)
+        sessions.close(g, s["id"])
+    changed = [f"{_name(g, i)} [{n['state']}]" for i in touched
+               if (n := g.get_node(i)) is not None and n["type"] != "entry"]
+    return (f"ENDED {s['id']}: {_count(len(changed), 'node')} changed"
+            + (": " + ", ".join(changed[:2 * SHOWN]) + (" …" if len(changed) > 2 * SHOWN else "") if changed else ""))
+
+
+# ── a topic, read ────────────────────────────────────────────────────────
+
+def topic_view(g: Graph, E: str) -> list[str]:
+    """What is open in a topic and what is wrong in it: its open directives and live plans (each with its
+    first words), what is to re-judge, the other things its rules list, and its check."""
+    cls = _classes(g)
+    lists: dict[str, list[str]] = {"directive": [], "plan": [], "rejudge": []}
+    total = 0
+    for dst, a, type_, state, content, attrs in g.db.execute(
+            "SELECT e.dst, e.attrs, n.type, n.state, n.content, n.attrs FROM k_edges e JOIN k_nodes n ON n.id = e.dst"
+            " WHERE e.src = ? AND e.type = 'ref' AND n.type IN (SELECT type FROM k_type_class WHERE class = 'row')"
+            " ORDER BY e.clock, n.created", (E,)):
+        total += 1
+        k = cls.get((type_, state), set())
+        name = json.loads(a or "{}").get("label") or dst
+        status = json.loads(attrs or "{}").get("status") or state
+        head = (content or "").strip().splitlines()[0][:90] if (content or "").strip() else ""
+        if type_ == "directive" and "u_open" in k:
+            lists["directive"].append(f"  {name} [{status}] {head}  ({dst})")
+        elif type_ == "plan" and "k_live" in k:
+            lists["plan"].append(f"  {name} [{status}] {head}  ({dst})")
+        elif type_ not in ("directive", "plan") and "rejudge" in k:
+            lists["rejudge"].append(f"{name} [{state}]")
+    out = []
+    for kind, title in (("directive", "OPEN DIRECTIVES"), ("plan", "PLANS")):
+        if lists[kind]:
+            more = len(lists[kind]) - SHOWN
+            out += [title] + lists[kind][-SHOWN:] + ([f"  and {more} older"] if more > 0 else [])
+    if lists["rejudge"]:
+        more = len(lists["rejudge"]) - 3 * SHOWN
+        out.append(f"RE-JUDGE ({len(lists['rejudge'])}): " + ", ".join(lists["rejudge"][:3 * SHOWN])
+                   + (f", and {more} more" if more > 0 else ""))
+    listed = ("w_o_directive", "w_o_plan", "w_o_rejudge")
+    out += [f.message for f in rules.evaluate(g, "obligation", E, "entry") if f.rule not in listed]
+    found = rules.evaluate(g, "check", E, "entry")
+    errors = [f.message for f in found if f.severity == "block"]
+    warns = [f.message for f in found if f.severity == "warn"]
+    out.append(f"CHECK: {_count(len(errors), 'error')}, {_count(len(warns), 'warning')}")
+    out += [f"  ERROR {m}" for m in errors[:SHOWN]] + [f"  WARN  {m}" for m in warns[:SHOWN]]
+    out.append(f"NODES: {total} statements routed. refs(<this id>) lists them; "
+               "query(\"SELECT id, type, state, head FROM rows WHERE topic = '<name>'\") reads many.")
+    return out
+
+
+link, unlink = _rereads(link), _rereads(unlink)
+READ_TOOLS: list[Any] = []
+WRITE_TOOLS = [start, add, set_field, link, unlink, carry, end]
+TOOLS = {f.__name__: f for f in WRITE_TOOLS}

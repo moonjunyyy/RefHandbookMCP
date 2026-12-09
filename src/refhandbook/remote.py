@@ -470,12 +470,9 @@ class UserStores:
         if hb is None:
             (self.root / "users").mkdir(parents=True, exist_ok=True)
             hb = Handbook(self.root / "users" / f"{uid}.db")
-            from .research import ensure_cards
-
-            ensure_cards(hb)  # the rs-* cards are there before the first lookup, index or open_entry
             from .kernel import runtime
 
-            runtime.attach(hb)  # the first open after an upgrade migrates this user's store
+            runtime.attach(hb)  # the first open after an upgrade migrates this user's store and loads the server's cards
             self._open[uid] = hb
         return hb
 
@@ -490,7 +487,7 @@ def _consent(req: str, client: str, dest: str, uid: str, cfg: Config, error: str
     e = html.escape  # a text is escaped before its values (markup of ours) go in
     switch = f"{cfg.login_url}?switch=1&next=/login?req={req}"
     body = (f'<section class="card narrow"><h1>{e(t("Claude 연결"))}</h1>'
-            f'<p class="muted">{e(t("{client}이(가) 연구 원장 접근을 요청합니다.")).format(client=f"<b>{e(client)}</b>")}<br>'
+            f'<p class="muted">{e(t("{client}이(가) 핸드북 접근을 요청합니다.")).format(client=f"<b>{e(client)}</b>")}<br>'
             f'{e(t("돌아갈 곳:"))} <code>{e(dest)}</code></p>'
             + (f'<div class="flash error">{e(error)}</div>' if error else "")
             + f'<form method="post" action="login"><input type="hidden" name="req" value="{e(req)}">'
@@ -521,7 +518,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     The result also carries `provider`, `http_app()` (the ASGI app with this server's host checks)
     and `serve()` (uvicorn on cfg.host:cfg.port).
     """
-    from . import research_api, server
+    from . import graphs, server
 
     accounts = accounts or Accounts(cfg)
     sso_tokens = sso_tokens or SsoTokens(cfg)
@@ -529,7 +526,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     stores = UserStores(cfg.data_dir)
     server._user_store = stores
     os.environ.setdefault("RHB_RUNNER", "external")  # this unit may not create namespaces: the runner unit runs jobs
-    research_api.use_resolver(server.handbook)
+    graphs.use_resolver(server.handbook)
 
     public_host = urlparse(cfg.public_url).netloc
     m = server.make(

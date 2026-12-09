@@ -1,6 +1,6 @@
 """The capability tools: `cap` for every kind of record, and `run` / `job` / `files` for the sandbox.
 
-Plain functions, like research_api: the MCP server registers them and the CLI can call them. A tool
+Plain functions, like work_api: the MCP server registers them and the CLI can call them. A tool
 call is the model's (actor `model`). The model keeps its own capabilities up to date: it adds,
 revises, deprecates, removes and restores its scripts, aliases, layers, cards and rules freely; a
 version that widens a grant (a policy with more commands, the network, a mount; a layer built with
@@ -14,8 +14,8 @@ Runs are jobs. `run` queues one and waits a little; a job that outlasts the wait
 read later with `job`. Where it runs: in this process for a local server (RHB_RUNNER=inprocess, the
 default), or in the runner unit for a remote one (RHB_RUNNER=external).
 
-The sandbox_* tools and research_review's rule proposals are deprecated aliases of these: they work,
-with a warning, until their alias records retire.
+The sandbox_* tools are deprecated aliases of these: they work, with a warning, until their alias
+records retire.
 """
 
 from __future__ import annotations
@@ -49,8 +49,6 @@ DEPRECATED_TOOLS = {
     "sandbox_run": ("run(name, args, wait, timeout)", {}),
     "sandbox_job": ("job(action, id, …)", {}),
     "sandbox_files": ("files(action, path, …)", {}),
-    "research_review_rules": ("cap(kind='rule', action='add'|'update'|'list', name=<rule id>, spec={phase, body, "
-                              "message, severity, replaces}); research_review records the review only", {"kind": "rule"}),
 }
 
 
@@ -115,7 +113,7 @@ def deprecated(old: str, caps: Registry | None = None) -> str:
         raise CapError(f"{old} has been removed: use {new}")
     when = time.strftime("%Y-%m-%d", time.localtime(rec["attrs"].get("retire_at") or time.time()))
     return (f"DEPRECATED {old}: this call worked, but every later call must use {new} instead; the old name "
-            f"stops working {when} (card rs-ref-old-names lists the replacements)")
+            f"stops working {when}")
 
 
 def _inprocess() -> bool:
@@ -479,8 +477,26 @@ def policy_text(ws: Workspace, name: str = "") -> str:
     return "\n".join(out)
 
 
+def blob(action: Literal["put", "append", "info"], text: str = "", ref: str = "") -> str:
+    """Content-addressed text in your store: a large argument is sent once, in pieces if needed, and then
+    named by its hash. put: store text, get its ref. append: a new blob = the blob `ref` followed by `text`
+    (the old ref is consumed). info: the size of `ref`. cap and files take `ref` in place of a long body or
+    text. Blobs are kept 7 days."""
+    g = W().g
+    if action == "put":
+        sha = g.put_blob(text)
+    elif action == "append":
+        sha = g.append_blob(ref, text)
+    elif action == "info":
+        sha = g.blob_sha(ref)
+    else:
+        raise WorkspaceError(f"unknown action {action!r}")
+    size = g.db.execute("SELECT size FROM k_blobs WHERE sha = ?", (sha,)).fetchone()[0]
+    return f"ref {sha} · {size} bytes"
+
+
 READ_TOOLS: list[Callable[..., str]] = []
-WRITE_TOOLS = [_locked(f) for f in (cap, run, job, files)]
+WRITE_TOOLS = [_locked(f) for f in (cap, run, job, files, blob)]
 DEPRECATED = [_locked(f) for f in (sandbox_script, sandbox_run, sandbox_job, sandbox_files, sandbox_policy)]
 globals().update({f.__name__: f for f in WRITE_TOOLS + DEPRECATED})
 TOOLS = {f.__name__: f for f in WRITE_TOOLS + DEPRECATED}

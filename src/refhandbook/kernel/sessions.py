@@ -1,8 +1,8 @@
 """Sessions: who is working on a scope, and what they have seen.
 
-A session is one participant's span of work on a scope: a chat conversation's exchange with a
-research ledger, an agent's run on it, or anything else that writes to a scope. It replaces the
-turn: there is no ledger-wide "open turn" that one caller holds and every other caller collides with.
+A session is one participant's span of work on a scope: a conversation's work on the store, an agent's
+run, or anything else that writes to a scope. No caller holds the scope: two sessions collide only on
+an object both changed.
 
     open(scope, role)   a token, stable for the whole session (not one per write). With a label (the
                         client's own id for its conversation), an open session of the same label and
@@ -48,8 +48,8 @@ def get(g: Graph, sid: str, scope: str | None = None) -> dict[str, Any]:
     s = _row(g, (sid or "").strip())
     if s is None or s["closed"] is not None or (scope is not None and s["scope"] != scope):
         where = f" on {scope!r}" if scope else ""
-        raise SessionError(f"REFUSED: no open session {sid!r}{where}. research_begin opens one (or resumes "
-                           "this conversation's): its first line is the session to pass to every call.")
+        raise SessionError(f"REFUSED: no open session {sid!r}{where}. start opens one: its first line is the "
+                           "session to pass to every write.")
     return s
 
 
@@ -121,7 +121,7 @@ def claim(g: Graph, s: dict[str, Any], keys: list[str] | tuple[str, ...]) -> Non
             stale.append(f"{k} (session {other['seq'] if other else '?'}, {other['role'] if other else '?'})")
     if stale:
         raise Conflict(f"CONFLICT: changed by another session since this one read them: {', '.join(stale)}. "
-                       "Read them again (research_show ids=… session=…), then redo the change. Nothing was written.")
+                       "Read them again (open_node), then redo the change. Nothing was written.")
     clock = g.tick()
     g.db.executemany("INSERT OR REPLACE INTO k_writes VALUES (?, ?, ?, ?)", [(s["scope"], k, clock, s["id"]) for k in keys])
     g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (time.time(), s["id"]))

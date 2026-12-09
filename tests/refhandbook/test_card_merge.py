@@ -6,10 +6,9 @@ import asyncio
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from refhandbook import research_api, server
+from refhandbook import graphs, server, work_api
 from refhandbook.store import CardConflict, Handbook, HandbookError, merge3
 
-from .test_research import rs  # noqa: F401 (rs is a fixture)
 
 BODY = "line one\nline two\nline three\nline four\nline five"
 STEPS = [{"text": "look"}, {"text": "decide"}, {"text": "act"}]
@@ -109,17 +108,21 @@ def test_a_base_that_cannot_have_been_read_and_a_base_that_was_not_kept(hb):
 
 def test_a_save_without_a_base_replaces_what_is_stored_as_the_stores_own_writers_do(hb):
     hb.save_entry(id="disk-full", base=1, body="another conversation's body")
-    e = hb.save_entry(id="disk-full", body="the research package's own text")
-    assert e["revision"] == 3 and e["body"] == "the research package's own text" and hb.revisions("disk-full") == [1, 2]
+    e = hb.save_entry(id="disk-full", body="the server's own text")
+    assert e["revision"] == 3 and e["body"] == "the server's own text" and hb.revisions("disk-full") == [1, 2]
 
 
 def _call(name, **arguments):
     return asyncio.run(server.make().call_tool(name, arguments)).content[0].text
 
 
-def test_the_tool_wants_a_base_to_update_and_merges_or_marks_a_save_on_an_older_one(rs, monkeypatch):  # noqa: F811
-    research_api.bind(rs.hb)
+def test_the_tool_wants_a_base_to_update_and_merges_or_marks_a_save_on_an_older_one(monkeypatch):
+    class rs:  # the store the tools work on, with a session in use (a card is saved only after start)
+        hb = Handbook(":memory:")
+
     monkeypatch.setattr(server, "_handbook", rs.hb)
+    graphs.bind(rs.hb)
+    work_api.start()
     assert "[disk-full] checklist · rev 1" in _call("save_entry", title="Disk full", condition="ENOSPC", body=BODY, items=STEPS)
     for again in ({"id": "disk-full", "objective": "x"}, {"title": "Disk full", "condition": "another card's"}):
         with pytest.raises(ToolError, match=r"REFUSED: \[disk-full\] exists, and an update names the revision"):

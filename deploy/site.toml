@@ -929,10 +929,10 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
 id = "refhandbook"
 title = "핸드북"
 icon = "📘"
-description = "Claude 에 붙이는 연구 카드와 원장"
-about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. 연구 카드·원장·샌드박스를 Claude 가 씁니다."
+description = "Claude 에 붙이는 절차 카드와 지식 그래프"
+about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. 카드·지식 그래프·샌드박스를 Claude 가 씁니다."
 tags = ["AI", "연구"]
-tr.en = { title = "Handbook", description = "Research cards and ledgers, plugged into Claude", about = "Add it to Claude as a custom connector: after signing in to this site you are asked to allow it. Claude then works with the cards, the research ledgers and the sandbox." }
+tr.en = { title = "Handbook", description = "Cards and a knowledge graph, plugged into Claude", about = "Add it to Claude as a custom connector: after signing in to this site you are asked to allow it. Claude then works with the cards, the knowledge graph and the sandbox." }
 code = "https://@@domain@@/mcp"
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"

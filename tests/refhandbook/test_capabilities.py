@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from refhandbook import Handbook, cap_api, research_api
+from refhandbook import Handbook, cap_api
 from refhandbook.agents import sandbox
 from refhandbook.kernel import capabilities
 from refhandbook.agents.workspace import WorkspaceError
@@ -169,15 +169,14 @@ def test_a_layer_still_building_cannot_be_stacked(ws, monkeypatch):
 
 
 def test_rule_proposals_are_rule_records(tmp_path):
+    from refhandbook.kernel import capkinds, runtime  # noqa: F401
+
     hb = Handbook(tmp_path / "r.db")
-    research_api.bind(hb)
-    research_api.research_ledgers(action="init", ledger="geo", question="q")
-    s = research_api.research_begin("geo").split()[1]
-    rule = {"id": "rv_says_drops", "phase": "check", "severity": "block", "message": "{R}: says 'drops'",
-            "body": 'rv_says_drops(R) :- rs_row(Self, X, R, "H"), content(X, C), match(C, "drops").'}
-    out = research_api.research_review("geo", session=s, why="a gap", rules=[rule])
-    assert out.startswith("DEPRECATED research_review_rules") and "PROPOSED rv_says_drops" in out
-    reg = capabilities.Registry(research_api.R().k.g, {"hb": hb})
+    reg = capabilities.Registry(runtime.attach(hb).g, {"hb": hb})
+    reg.add("rule", "rv_says_drops", actor="model", spec={
+        "phase": "check", "severity": "block", "message": "{R}: says 'drops'",
+        "body": 'rv_says_drops(R) :- w_row(Self, X, R, claim), content(X, C), match(C, "drops").'})
+    assert hb._kernel.g.get_rule("rv_says_drops")["applies_to"] == "entry"  # a rule judges a topic
     rec = reg.get("rule", "rv_says_drops")
     assert rec["author"] == "model" and rec["attrs"]["version"] == 1
     assert hb._kernel.g.get_rule("rv_says_drops")["authority"] == "proposed"
@@ -208,8 +207,8 @@ def test_the_registry_keeps_owners_versions_and_approvals_apart(tmp_path):
     rec = reg.get("card", "slow-build")
     events = reg.sweep(now=rec["attrs"]["retired_at"] + capabilities.RETENTION + 1, force=True)
     assert "card slow-build: purged" in events and reg.find("card", "slow-build") is None
-    with pytest.raises(KernelError, match="rs-\\* cards are the research package's"):
-        reg.add("card", "rs-n9", spec={"title": "x"}, actor="model")
+    with pytest.raises(KernelError, match="sys-\\* cards come with the server"):
+        reg.add("card", "sys-n9", spec={"title": "x"}, actor="model")
 
 
 # ── the review's findings, one rule each ─────────────────────────────────
@@ -254,12 +253,10 @@ def test_a_rule_the_user_approved_is_not_the_models_to_retire(tmp_path):
     from refhandbook.kernel import capkinds, proposals, runtime  # noqa: F401
 
     hb = Handbook(tmp_path / "k.db")
-    research_api.bind(hb)
-    research_api.research_ledgers(action="init", ledger="geo", question="q")
     g = runtime.attach(hb).g
     reg = capabilities.Registry(g, {"hb": hb})
     reg.add("rule", "my_check", spec={"phase": "check", "message": "{R}",
-                                      "body": 'my_check(R) :- rs_row(Self, X, R, "H"), content(X, C), match(C, "zzz").'},
+                                      "body": 'my_check(R) :- w_row(Self, X, R, claim), content(X, C), match(C, "zzz").'},
             actor="model")
     proposals.approve(g, "my_check", proposals.approval_sha(g, "my_check")[:12], actor="user")
     for op in (lambda: reg.remove("rule", "my_check", actor="model"),

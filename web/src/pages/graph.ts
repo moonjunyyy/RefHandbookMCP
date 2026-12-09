@@ -13,7 +13,7 @@ import { t } from '../lib/i18n';
 
 const hb = api('/handbook/api/v1');
 
-interface GNode { id: string; type: string; kind?: string; title: string; label?: string; n?: number; ledger?: string; shared?: boolean;
+interface GNode { id: string; type: string; kind?: string; title: string; label?: string; n?: number; shared?: boolean;
                   of?: string; x: number; y: number; vx: number; vy: number; held?: boolean }
 interface GLink { s: string; t: string; kind: string; n?: number }
 
@@ -235,7 +235,7 @@ export async function graph(): Promise<void> {
       const count = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(' · ') || '—';
       replace(side,
         h('h2', null, one.title),
-        h('p', { class: 'kg-meta' }, [one.type, one.state, one.name, n.type === 'entry' ? t('행 {n}개', { n: String(n.n ?? 0) }) : '', n.ledger ? t('원장 {l}', { l: n.ledger }) : '']
+        h('p', { class: 'kg-meta' }, [one.type, one.state, one.name, n.type === 'entry' ? t('행 {n}개', { n: String(n.n ?? 0) }) : '']
           .filter(Boolean).join(' · ')),
         one.content && one.content !== one.title ? h('pre', { class: 'kg-text' }, one.content + (one.cut ? ' …' : '')) : false,
         h('dl', { class: 'kg-links' }, h('dt', null, t('나가는 연결')), h('dd', null, count(one.out)), h('dt', null, t('들어오는 연결')), h('dd', null, count(one.in))));
@@ -254,7 +254,7 @@ export async function graph(): Promise<void> {
   ]);
 
   const seen = await hb.get('/graph');
-  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프')), empty(t('아직 그릴 것이 없습니다. 원장이 입구가 되면 여기에 보입니다.'))); return; }
+  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프')), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
   for (const raw of seen.nodes) add(raw);
   for (const l of seen.links) join(l);
   canvas.dataset.nodes = String(nodes.length);
