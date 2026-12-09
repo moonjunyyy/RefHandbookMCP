@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="the approval hash `proposals` showed (8+ hex digits): it names the proposal and the "
                          "rules it retires, so anything changed since is not approved")
     sub.add_parser("proposals", help="list the model's open rule proposals")
+    sub.add_parser("migrate-check", help="try this version's migration on a copy of --db and say what it would do; "
+                                         "the store itself is only read")
     po = sub.add_parser("policy", help="the user's channel: show or grant a sandbox policy")
     po.add_argument("name", nargs="?", default="")
     po.add_argument("--commands", help="space-separated commands the sandbox shows (replaces the list)")
@@ -133,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         return mounts.main(args.data_dir, args.service_user, args.stage, args.check, args.picks, args.roots_env)
     if args.command == "layers":
         return _layers(args)
+    if args.command == "migrate-check":
+        return _migrate_check(args.db)
     hb = Handbook(args.db)
     if args.command == "policy":
         return _policy(args, hb)
@@ -174,6 +178,56 @@ def main(argv: list[str] | None = None) -> int:
     except HandbookError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _migrate_check(db: str | None) -> int:
+    """Open a copy of the store with this version and report what the migration did to it: what would be
+    moved, what each topic's check says afterwards, and which rules of the store would be retired. A store
+    the migration refuses is reported with the reason. The store itself is only read."""
+    import sqlite3
+    import tempfile
+    from urllib.parse import quote
+
+    from .kernel import graph_only, rules, runtime
+
+    src = Path(db) if db else default_db_path()
+    if not src.exists():
+        print(f"error: no store at {src}", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory() as d:
+        copy = Path(d) / src.name
+        a, b = sqlite3.connect(f"file:{quote(str(src))}?mode=ro", uri=True), sqlite3.connect(copy)
+        try:
+            a.backup(b)  # a consistent copy, whatever a running server holds in its write-ahead log
+            has = lambda t: b.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (t,)).fetchone() is not None  # noqa: E731
+            schema = (b.execute("SELECT value FROM k_meta WHERE key = 'schema'").fetchone() or ["0"])[0] if has("k_meta") else "0"
+            held = graph_only.held(b)
+        finally:
+            a.close()
+            b.close()
+        try:
+            m = runtime.attach(Handbook(copy))
+        except Exception as e:  # noqa: BLE001 — whatever stops the migration is the answer
+            print(f"{src}: schema {schema}; the migration would be REFUSED and the store left as it is:\n  {e}")
+            return 1
+        g = m.g
+        count = lambda sql, *args: g.db.execute(sql, args).fetchone()[0]  # noqa: E731
+        print(f"{src}: schema {schema} -> {m.schema()} on a copy; the store itself was not changed")
+        moved = g.db.execute("SELECT event FROM k_log WHERE ref = 'store' AND event LIKE 'migration v3%' ORDER BY seq DESC LIMIT 1").fetchone()
+        print(moved[0] if moved else "nothing to move: no ledger tables")
+        statements = count("SELECT COUNT(*) FROM k_nodes WHERE type IN (SELECT type FROM k_type_class WHERE class = 'row')")
+        print(f"{statements} statements" + (f" (the tables held {held})" if held is not None else "")
+              + f", {count('SELECT COUNT(*) FROM k_edges WHERE type = ?', 'basis')} basis links, "
+              + f"{count('SELECT COUNT(*) FROM k_nodes WHERE type = ?', 'entry')} topics, "
+              + f"{count('SELECT COUNT(*) FROM entries WHERE id LIKE ?', 'sys-%')} cards of the server")
+        for i, title, attrs in g.db.execute("SELECT id, content, attrs FROM k_nodes WHERE type = 'entry' ORDER BY created").fetchall():
+            errors = [f.message for f in rules.evaluate(g, "check", i, "entry") if f.severity == "block"]
+            if errors:
+                name = json.loads(attrs or "{}").get("name") or i
+                print(f"  {name}: {len(errors)} check error{'' if len(errors) == 1 else 's'}, e.g. {errors[0]}")
+        for (event,) in g.db.execute("SELECT event FROM k_log WHERE event LIKE 'rule % retired by the graph-only migration%' ORDER BY seq"):
+            print("  " + event)
     return 0
 
 

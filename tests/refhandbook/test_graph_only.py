@@ -205,6 +205,25 @@ def test_an_image_that_is_not_what_the_tables_hold_refuses_the_migration(old, da
     assert _untouched(old)[:2] == ("2", 12)
 
 
+def test_the_migration_can_be_tried_on_a_copy_first_and_the_store_is_only_read(old, capsys):
+    from refhandbook import cli
+
+    before = old.read_bytes()
+    assert cli.main(["--db", str(old), "migrate-check"]) == 0
+    out = capsys.readouterr().out
+    assert "schema 2 -> 3 on a copy; the store itself was not changed" in out
+    assert "13 statements" not in out and "12 statements (the tables held 12), 5 basis links, 2 topics" in out
+    assert "  geo: 1 check error, e.g. E3: rests on E2, which is superseded" in out
+    assert "  rule rs_w_no_signal retired by the graph-only migration" in out
+    assert old.read_bytes() == before and not Path(f"{old}.pre-graph").exists()
+    db = sqlite3.connect(old)
+    db.execute("INSERT INTO k_meta VALUES ('quarantine:geo', 'its round trip differs')")
+    db.commit()
+    db.close()
+    assert cli.main(["--db", str(old), "migrate-check"]) == 1
+    assert "would be REFUSED and the store left as it is" in capsys.readouterr().out
+
+
 def test_a_store_older_than_schema_2_is_refused_untouched(old):
     db = sqlite3.connect(old)
     db.execute("UPDATE k_meta SET value = '1' WHERE key = 'schema'")

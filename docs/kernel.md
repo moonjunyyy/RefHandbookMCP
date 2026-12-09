@@ -16,7 +16,10 @@ Opening a store brings it to the current schema, once, and records the schema in
 | cards | the cards that come with the server are loaded when their files changed (`cards.py`); the cards of the research pages (`rs-*`) are removed. |
 | newer schema | a store whose schema is newer than the code is refused before anything is written to it: upgrade the server instead |
 
-To undo the migration, stop the service, install 0.10, and put `users/<uid>.db.pre-graph` back in place.
+Before the switch, `refhandbook --db users/<uid>.db migrate-check` runs all of this on a copy and says what
+it did (what was moved, each topic's check errors afterwards, the rules retired) or why it would be refused;
+the store itself is only read. To undo the migration, stop the service, install 0.10, and put
+`users/<uid>.db.pre-graph` back in place.
 
 ## Reviewing the rules
 

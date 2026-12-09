@@ -78,6 +78,13 @@ def verify(g: Graph) -> list[str]:
     return out
 
 
+def held(db: Any) -> int | None:
+    """How many rows the ledger tables of a store hold; None when it has none (a graph-only store)."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rl_rows'").fetchone() is None:
+        return None
+    return db.execute("SELECT COUNT(*) FROM rl_rows").fetchone()[0]
+
+
 def _topic(g: Graph, L: str, question: str, taken: set[str]) -> str:
     """The entry that stands for ledger L: the one that routes to it and carries a structure tag, else the
     first that routes to it, else a new one. An entry stands for one ledger only."""
