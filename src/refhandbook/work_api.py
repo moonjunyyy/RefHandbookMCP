@@ -221,6 +221,11 @@ def _topics(g: Graph) -> list[str]:
     return out
 
 
+def _store_notes() -> list[str]:
+    """What opening the store skipped: said at the start of every conversation until it is gone."""
+    return [f"STORE: opening skipped {p}. The rest works; the server's log has the trace." for p in graphs.problems()]
+
+
 def start(
     session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one.")] = "",
 ) -> str:
@@ -238,7 +243,7 @@ def start(
             s, _ = sessions.open(g, STORE, "chat", now=now)
             scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
-    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), "", PROCEDURE, "",
+    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), "", PROCEDURE, "",
                       *_signals(), "", *_topics(g)])
 
 

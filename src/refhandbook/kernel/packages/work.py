@@ -218,10 +218,9 @@ def digest() -> str:
     return hashlib.sha256(spec.encode()).hexdigest()[:16]
 
 
-def install(g: Graph, actor: str = "kernel", skip: set[str] | frozenset[str] = frozenset()) -> None:
-    """Define the vocabulary and the rules (idempotent). Rules named in `skip` are left as the store has
-    them (a user's change, kept across an upgrade). The entry vocabulary is installed before this one:
-    the topic rules apply to `entry`."""
+def vocabulary(g: Graph, actor: str = "kernel") -> None:
+    """Define the types and the links alone (idempotent): what a store's nodes need to be read and written,
+    whether or not the rules can be installed beside the store's own (graph_only.migrate, when they cannot)."""
     with g.tx():
         g.define_type("session", "scope", actor=actor, pkg=PKG, binding="manual",
                       description="One conversation's span of work: opened by start, closed by end.")
@@ -239,4 +238,12 @@ def install(g: Graph, actor: str = "kernel", skip: set[str] | frozenset[str] = f
                       description="The source rests on the target: the only link a check follows.")
         for name, inverse, desc in EDGES:
             g.define_type(name, "edge", actor=actor, pkg=PKG, inverse=inverse, description=desc)
+
+
+def install(g: Graph, actor: str = "kernel", skip: set[str] | frozenset[str] = frozenset()) -> None:
+    """Define the vocabulary and the rules (idempotent). Rules named in `skip` are left as the store has
+    them (a user's change, kept across an upgrade). The entry vocabulary is installed before this one:
+    the topic rules apply to `entry`."""
+    with g.tx():
+        vocabulary(g, actor)
         g.define_rules([r for r in RULES if r["id"] not in skip], actor=actor)

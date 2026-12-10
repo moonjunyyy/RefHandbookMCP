@@ -206,16 +206,20 @@ def _migrate_check(db: str | None) -> int:
         finally:
             a.close()
             b.close()
-        try:
-            m = runtime.attach(Handbook(copy))
-        except Exception as e:  # noqa: BLE001 — whatever stops the migration is the answer
-            print(f"{src}: schema {schema}; the migration would be REFUSED and the store left as it is:\n  {e}")
+        m = runtime.attach(Handbook(copy))
+        if m.blocked:  # the server would stay up, open this store for reading and refuse writes to it with this
+            print(f"{src}: schema {schema}; the store would NOT be moved and would be left as it is:\n  {m.blocked}")
             return 1
         g = m.g
         count = lambda sql, *args: g.db.execute(sql, args).fetchone()[0]  # noqa: E731
         print(f"{src}: schema {schema} -> {m.schema()} on a copy; the store itself was not changed")
         moved = g.db.execute("SELECT event FROM k_log WHERE ref = 'store' AND event LIKE 'migration v3%' ORDER BY seq DESC LIMIT 1").fetchone()
         print(moved[0] if moved else "nothing to move: no ledger tables")
+        for (line,) in g.db.execute("SELECT event FROM k_log WHERE ref = 'store' AND (event LIKE 'migration v3:%'"
+                                    " OR event LIKE 'types of the removed research package%') ORDER BY seq"):
+            print(f"  {line}")  # what was brought from the tables, what was left of the old vocabulary
+        for p in m.problems:
+            print(f"  opening skipped {p}")
         statements = count("SELECT COUNT(*) FROM k_nodes WHERE type IN (SELECT type FROM k_type_class WHERE class = 'row')")
         print(f"{statements} statements" + (f" (the tables held {held})" if held is not None else "")
               + f", {count('SELECT COUNT(*) FROM k_edges WHERE type = ?', 'basis')} basis links, "

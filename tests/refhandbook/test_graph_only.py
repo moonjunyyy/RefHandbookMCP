@@ -17,6 +17,7 @@ import pytest
 from refhandbook import Handbook, entry_api, graphs, query_api, server, work_api
 from refhandbook.kernel import graph_only, runtime
 from refhandbook.kernel.packages import work
+from refhandbook.store import HandbookError
 
 from .conftest import token, v2_store
 
@@ -188,21 +189,26 @@ def _untouched(path):
         db.close()
 
 
-@pytest.mark.parametrize("damage, why", [
-    ("INSERT INTO k_meta VALUES ('quarantine:geo', 'its round trip differs')", "ledger geo is quarantined"),
-    ("UPDATE rl_rows SET content = 'changed behind the graph' WHERE ledger = 'geo' AND id = 'E1'", "geo/E1 differs from its row"),
-    ("DELETE FROM k_nodes WHERE id = (SELECT nid FROM rl_rows WHERE ledger = 'num' AND id = 'T1')", "num/T1 is not in the graph"),
+@pytest.mark.parametrize("damage, said", [
+    ("INSERT INTO k_meta VALUES ('quarantine:geo', 'its round trip differs')", "ledger geo was quarantined"),
+    ("UPDATE rl_rows SET content = 'changed behind the graph' WHERE ledger = 'geo' AND id = 'E1'", "geo/E1 differed from its row"),
+    ("DELETE FROM k_nodes WHERE id = (SELECT nid FROM rl_rows WHERE ledger = 'num' AND id = 'T1')", "num/T1 was not in the graph"),
 ])
-def test_an_image_that_is_not_what_the_tables_hold_refuses_the_migration(old, damage, why):
+def test_an_image_that_is_not_what_the_tables_hold_is_brought_to_them_and_the_store_is_moved(old, damage, said):
     db = sqlite3.connect(old)
     db.execute("PRAGMA foreign_keys = ON")
     db.execute(damage)
     db.commit()
+    rows = db.execute("SELECT ledger, id, nid, content FROM rl_rows").fetchall()  # the tables are the original
     db.close()
-    with pytest.raises(graph_only.NotCurrent, match=why) as e:
-        runtime.attach(Handbook(old))
-    assert "Open it once with refhandbook 0.10" in str(e.value) and "Nothing was changed" in str(e.value)
-    assert _untouched(old)[:2] == ("2", 12)
+    m = runtime.attach(Handbook(old))
+    g = m.g
+    assert not m.blocked and not m.problems and m.schema() == 3 and graph_only.held(g.db) is None
+    for ledger, rid, nid, content in rows:  # every row is a node with the table's text, routed from its topic
+        assert g.node(nid)["content"] == content, f"{ledger}/{rid}"
+        assert _one(g, "SELECT COUNT(*) FROM k_edges WHERE src = ? AND type = 'ref' AND dst = ?", _topic(g, ledger), nid) == 1
+    assert _one(g, "SELECT COUNT(*) FROM k_edges WHERE type = 'basis'") == 5  # also what rested on a row drawn anew
+    assert _one(g, "SELECT COUNT(*) FROM k_log WHERE event LIKE ?", f"migration v3: {said}%") == 1
 
 
 def test_the_migration_can_be_tried_on_a_copy_first_and_the_store_is_only_read(old, capsys):
@@ -220,8 +226,8 @@ def test_the_migration_can_be_tried_on_a_copy_first_and_the_store_is_only_read(o
     db.execute("INSERT INTO k_meta VALUES ('quarantine:geo', 'its round trip differs')")
     db.commit()
     db.close()
-    assert cli.main(["--db", str(old), "migrate-check"]) == 1
-    assert "would be REFUSED and the store left as it is" in capsys.readouterr().out
+    assert cli.main(["--db", str(old), "migrate-check"]) == 0  # no longer a refusal: drawn from the tables, and said
+    assert "  migration v3: ledger geo was quarantined" in capsys.readouterr().out
 
 
 def test_a_store_older_than_schema_2_is_refused_untouched(old):
@@ -229,6 +235,8 @@ def test_a_store_older_than_schema_2_is_refused_untouched(old):
     db.execute("UPDATE k_meta SET value = '1' WHERE key = 'schema'")
     db.commit()
     db.close()
-    with pytest.raises(RuntimeError, match="open it once with refhandbook 0.10"):
-        runtime.attach(Handbook(old))
+    m = runtime.attach(Handbook(old))  # it opens, without a graph: the reason is said at the call that needs one
+    assert "refhandbook 0.10" in m.blocked and "was not touched" in m.blocked
+    with pytest.raises(HandbookError, match="no longer reads"):
+        m.g
     assert _untouched(old) == ("1", 12, 2)
