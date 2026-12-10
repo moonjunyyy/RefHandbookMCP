@@ -865,40 +865,6 @@ code = [
 ]
 
 [[app]]
-id = "agents"
-title = "에이전트"
-icon = "🤖"
-description = "내 API 키로 돌리는 에이전트 팀과 샌드박스"
-about = "Claude·OpenAI·Gemini 의 키로 에이전트 팀을 실행하고, 모델이 제안한 규칙을 승인하며, 샌드박스 정책과 작업을 봅니다."
-tags = ["AI", "도구"]
-tr.en = { title = "Agents", menu = "Agents", description = "Agent teams and a sandbox, on your own API keys", about = "Run agent teams with your Claude, OpenAI or Gemini keys, approve the rules a model proposes, and watch sandbox policies and jobs." }
-audience = "refhandbook"
-upstream = "@@upstream:handbook@@"
-menu = "에이전트"
-menu_href = "/agents/"
-link = [{ label = "에이전트 실행", href = "/agents/", tr = { en = "Runs" } }, { label = "프리셋", href = "/agents/presets", tr = { en = "Presets" } },
-        { label = "파일", href = "/agents/files", tr = { en = "Files" } },
-        { label = "승인", href = "/approvals", tr = { en = "Approvals" } }, { label = "API 키", href = "/agents/keys", tr = { en = "API keys" } }]
-  [[app.route]]
-  path = "/approvals"
-  limit = "oauth"
-  burst = 20
-  body = "64k"
-  note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
-  [[app.route]]
-  path = "/agents/"
-  limit = "oauth"
-  burst = 20
-  note = "until the site's pages app is published: the handbook points to the approvals"
-  [[app.route]]
-  path = "/agents/api/"
-  limit = "api"
-  burst = 40
-  body = "1m"
-  signin = false
-  note = "the agents' JSON API: a 401 is answered as JSON, not sent to the sign-in page"
-
-[[app]]
 id = "board"
 default = true
 title = "공개 보드"
@@ -927,16 +893,26 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
 
 [[app]]
 id = "refhandbook"
-title = "핸드북"
+# One backend, one app: the connector Claude plugs into, and its pages on this site. "핸드북" is the
+# connector's name and one of its functions (the cards and the graph); the app is wider, so it is named for
+# the whole. It was two apps until 2026-12-11 (핸드북: the graph; 에이전트: runs, presets, files, approvals, keys).
+title = "MCP"
 icon = "📘"
-description = "Claude 에 붙이는 절차 카드와 지식 그래프"
-about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. 카드·지식 그래프·샌드박스를 Claude 가 씁니다."
-tags = ["AI", "연구"]
-tr.en = { title = "Handbook", description = "Cards and a knowledge graph, plugged into Claude", about = "Add it to Claude as a custom connector: after signing in to this site you are asked to allow it. Claude then works with the cards, the knowledge graph and the sandbox." }
+description = "Claude 에 붙이는 커넥터 — 지식 그래프, 승인, 샌드박스, 에이전트"
+about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 파일과 작업을 보고, 내 API 키로 에이전트 팀을 실행합니다."
+tags = ["AI", "연구", "도구"]
+tr.en = { title = "MCP", menu = "MCP", description = "Graph, approvals, sandbox and agents for Claude", about = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, see sandbox files and run agent teams." }
 code = "https://@@domain@@/mcp"
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
-link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge graph" } }]
+menu = "MCP"
+menu_href = "/handbook"
+link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge graph" } },
+        { label = "승인", href = "/approvals", tr = { en = "Approvals" } },
+        { label = "샌드박스 파일", href = "/agents/files", tr = { en = "Sandbox files" } },
+        { label = "에이전트 실행", href = "/agents/", tr = { en = "Agent runs" } },
+        { label = "프리셋", href = "/agents/presets", tr = { en = "Presets" } },
+        { label = "API 키", href = "/agents/keys", tr = { en = "API keys" } }]
   [[app.route]]
   path = "/handbook/api/"
   limit = "api"
@@ -964,3 +940,22 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   auth = "public"
   stream = true
   note = "its own OAuth bearer tokens"
+  [[app.route]]
+  path = "/approvals"
+  limit = "oauth"
+  burst = 20
+  body = "64k"
+  note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
+  [[app.route]]
+  path = "/agents/"
+  limit = "oauth"
+  burst = 20
+  note = "until the site's pages app is published: the handbook points to the approvals"
+  [[app.route]]
+  path = "/agents/api/"
+  limit = "api"
+  burst = 40
+  body = "1m"
+  signin = false
+  note = "the agents' JSON API: a 401 is answered as JSON, not sent to the sign-in page"
+

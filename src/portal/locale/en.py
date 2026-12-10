@@ -251,7 +251,7 @@ LANG: dict[str, str] = {
     '이미 연결된 Claude 커넥터는 그대로 유지됩니다.': 'Claude connectors already connected stay connected.',
     '로그인되어 있지 않습니다.': "You're not signed in.",
     # ── the agents' approvals and run pages (src/refhandbook/agents) ──
-    '에이전트 · 샌드박스': 'Agents · Sandbox',
+    'MCP · 승인': 'MCP · Approvals',
     '로그인이 필요합니다.': 'Please sign in.',
     '요청을 확인할 수 없습니다. 페이지를 새로 열어 다시 시도하세요.': 'The request could not be verified. Reload the page and try again.',
     '그런 실행이 없습니다': 'No such run',

@@ -7,6 +7,7 @@ export const AGENTS: Record<string, string> = {
   'API 키': 'API keys',
   '파일': 'Files',
   '승인': 'Approvals',
+  '지식 그래프': 'Knowledge graph',
   // pages/grant.ts
   '리드': 'Lead',
   '워커': 'Worker',
