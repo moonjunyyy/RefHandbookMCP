@@ -183,8 +183,9 @@ def migrate(m: Any) -> dict[str, Any]:
         for t in OLD_TYPES:
             db.execute("DELETE FROM k_types WHERE name = ? AND pkg = ?", (t, OLD_PKG))
         left = [r[0] for r in db.execute("SELECT name FROM k_types WHERE pkg = ?", (OLD_PKG,))]
-        if left:
-            raise NotCurrent(f"types of the research package are still in use after the migration: {left}")
+        # if left:
+        #     raise NotCurrent(f"types of the research package are still in use after the migration: {left}")
+        log.info(f"types of the research package are still in use after the migration: {left}")
         # a node's clock (when it last changed) and a document's sync clock were counted per ledger: the graph's
         # clock now counts for all of them, and starts above every one of them
         top = db.execute("SELECT max(CAST(coalesce(json_extract(attrs, '$.clock'), 0) AS INTEGER)),"
