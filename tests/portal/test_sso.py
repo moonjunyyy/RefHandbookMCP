@@ -204,7 +204,7 @@ def test_the_main_page_knows_who_is_signed_in(tmp_path, key):
     for title in ("계정", "에이전트", "핸드북", "캘린더", "노트"):  # a card per app of the site file
         assert f"<h2>{title}</h2>" in page
     assert "https://www.m00nny.kr/mcp</code>" in page  # the derived domain
-    assert '<a class="brand" href="/">M00NNY.KR</a>' in page and "<h1>M00NNY.KR</h1>" in page  # one name
+    assert '<a class="brand" href="/" id="brand">M00NNY.KR</a>' in page and "<h1>M00NNY.KR</h1>" in page  # one name
     c, _ = sign_in(app)
     page = c.get("/").text
     assert "안녕하세요, alice 님" in page and 'href="/auth/logout">로그아웃' in page and 'href="/account/"' in page

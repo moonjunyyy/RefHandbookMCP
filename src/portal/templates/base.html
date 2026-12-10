@@ -9,9 +9,8 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="/">{{ settings.site_title }} <span>Account</span></a>
-  {% if actor %}
-  <nav>
+  <a class="brand" href="/" id="brand">{{ settings.site_title }} <span>Account</span></a>
+  <nav id="nav">{% if actor %}
     <a href="{{ settings.root_path }}/">My account</a>
     {% if can("view_users") %}<a href="{{ settings.root_path }}/admin/users">Users</a>{% endif %}
     {% if can("create_user") %}<a href="{{ settings.root_path }}/admin/users/new">New user</a>{% endif %}
@@ -23,12 +22,12 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="link">Sign out {{ actor.uid }}</button>
     </form>{% endif %}
-  </nav>
-  {% endif %}
+  {% endif %}</nav>
 </header>
-<main>
+<main id="main">
   {% for kind, msg in flashes %}<div class="flash {{ kind }}">{{ msg }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </main>
+<script type="module" src="{{ settings.root_path }}/static/shell.js"></script>
 </body>
 </html>

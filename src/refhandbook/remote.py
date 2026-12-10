@@ -503,9 +503,10 @@ def _origin(uri: str) -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
-def _message(text: str, status: int) -> HTMLResponse:
-    return HTMLResponse(f"<!doctype html><meta charset=utf-8><title>refhandbook</title><p>{html.escape(text)}</p>",
-                        status_code=status, headers={"Cache-Control": "no-store"})
+def _message(text: str, status: int, login_url: str) -> HTMLResponse:
+    """A message of the sign-in flow (an expired request, a request from another site), as a page of the site."""
+    return page(t("Claude 연결"), f'<section class="card narrow"><p>{html.escape(text)}</p></section>',
+                login_url=login_url, status=status)
 
 
 # ── server ───────────────────────────────────────────────────────────────
@@ -585,7 +586,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         rid = request.query_params.get("req", "")
         got = request_of(rid)
         if got is None:
-            return _message(t(expired), 400)
+            return _message(t(expired), 400, cfg.login_url)
         name, dest, back = await describe(*got)
         uid = sso_tokens.uid(request.headers.get("x-auth-token", ""))
         if uid is None:  # nginx normally sends the browser to the sign-in page before this
@@ -600,7 +601,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         rid = str(form.get("req", ""))[:64]
         got = request_of(rid)
         if got is None:
-            return _message(t(expired), 400)
+            return _message(t(expired), 400, cfg.login_url)
         client_id, params = got
         name, dest, back = await describe(client_id, params)
         if form.get("action") == "deny":
@@ -609,7 +610,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         origin = request.headers.get("origin")
         if origin is not None and origin.rstrip("/") != cfg.public_url:
             log.warning("consent POST from foreign origin %s refused", origin)
-            return _message(t("다른 사이트에서 보낸 요청은 받지 않습니다."), 403)
+            return _message(t("다른 사이트에서 보낸 요청은 받지 않습니다."), 403, cfg.login_url)
         uid = sso_tokens.uid(request.headers.get("x-auth-token", ""))
         if uid is None:
             return RedirectResponse(f"{cfg.login_url}?next=/login?req={rid}", status_code=303)
@@ -622,7 +623,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         try:
             target = await provider.grant(rid, uid)
         except AuthorizeError:  # a concurrent submit already used this request
-            return _message(t(expired), 400)
+            return _message(t(expired), 400, cfg.login_url)
         log.info("consent given by %s (client %s)", uid, client_id)
         return RedirectResponse(target, status_code=303)
 

@@ -485,3 +485,27 @@ def test_where_a_line_may_end_is_one_inherited_rule():
             if "overflow-wrap: anywhere" in body and not set(selector.split(", ")) <= anywhere:
                 offenders.append(f"{sheet.name}: {selector} breaks anywhere")
     assert not offenders, "\n".join(offenders)
+
+
+
+def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
+    """docs/frame.md §1: the theme and the layout are the site's, on every page. A page a service renders itself
+    comes from one of three shells, and each takes the frame the way the site's pages do (web/index.html):
+    theme.js before the stylesheet, the header's skeleton, the frame's script. A new hand-made document
+    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals page lost the theme."""
+    src = ROOT / "src"
+    made = sorted(str(p.relative_to(src)) for p in src.rglob("*")
+                  if p.suffix in (".py", ".html") and "<!doctype html" in p.read_text(encoding="utf-8").lower())
+    assert made == ["portal/templates/base.html", "portal/templates/sso_base.html", "refhandbook/page.py"], made
+    for name in ("base.html", "sso_base.html"):
+        text = (src / "portal" / "templates" / name).read_text(encoding="utf-8")
+        assert text.index("/static/theme.js") < text.index("/static/style.css") < text.index("/static/shell.js"), name
+        assert 'id="brand"' in text and '<nav id="nav">' in text and '<main id="main">' in text, name
+        assert "<style" not in text and " style=" not in text, name
+    for name in sorted(p.name for p in (src / "portal" / "templates").glob("*.html")):
+        if name not in ("base.html", "sso_base.html"):  # every other template is a body in one of the two
+            assert '{% extends "' in (src / "portal" / "templates" / name).read_text(encoding="utf-8"), name
+    shell = (src / "portal" / "static" / "shell.js").read_text(encoding="utf-8")
+    assert "from './site.js'" in shell and "await load();" in shell and "chrome();" in shell
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert index.index("/auth/static/theme.js") < index.index("/auth/static/style.css") and 'id="nav"' in index
