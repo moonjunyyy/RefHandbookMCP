@@ -71,7 +71,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], uid_of: Callable[[str]
     key = _key(data_dir)
 
     def _html(body: str, status: int = 200) -> HTMLResponse:
-        return page(t("에이전트 · 샌드박스"), body, login_url=login_url, status=status)
+        return page(t("MCP · 승인"), body, login_url=login_url, status=status)
 
     origin = "{0.scheme}://{0.netloc}".format(urlparse(public_url))
 
@@ -727,7 +727,7 @@ def _overview(ws: Workspace, uid: str, token: str, q: Any, draft: dict[str, str]
                                                 ("rules", t("제안된 규칙"), len(rules), True),
                                                 ("policies", t("정책"), len(policies), False),
                                                 ("records", t("기능 기록"), n_records, False)))
-    out = [f"<div class='page-head'><h1>{t('에이전트 · 샌드박스')}</h1>"
+    out = [f"<div class='page-head'><h1>{t('승인')}</h1>"
            f"<p class='muted'><b>{_e(uid)}</b> · {t('여기서 하는 승인과 정책은 모델이 대신할 수 없는, 사용자의 결정입니다.')}</p>"
            f"<nav class='chips'>{summary}<a class='chip' href='/agents/'>{t('에이전트 실행')}</a>"
            f"<a class='chip' href='/agents/keys'>{t('API 키')}</a></nav></div>"]
