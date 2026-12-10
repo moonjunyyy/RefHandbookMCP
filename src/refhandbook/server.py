@@ -73,8 +73,27 @@ def _gated(fn: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(fn)
     def run(*args: Any, **kwargs: Any) -> Any:
-        if (actions is None or kwargs.get("action") in actions) and not work_api.in_use(graphs.G()):
-            raise HandbookError(work_api.NOT_STARTED)
+        if actions is None or kwargs.get("action") in actions:
+            _unblocked()
+            if not work_api.in_use(graphs.G()):
+                raise HandbookError(work_api.NOT_STARTED)
+        return fn(*args, **kwargs)
+
+    return run
+
+
+def _unblocked() -> None:
+    """A store that could not be brought to this code's schema is open for reading: a write to its graph is
+    refused here, with the reason and what to do, instead of the whole server failing at open."""
+    why = graphs.blocked()
+    if why:
+        raise HandbookError(why)
+
+
+def _writes(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        _unblocked()
         return fn(*args, **kwargs)
 
     return run
@@ -102,6 +121,8 @@ def make(**settings: Any) -> MCPServer:
     for fn, annotations in TOOLS:
         if fn.__name__ in GATED:
             fn = _gated(fn)
+        elif fn in work_api.WRITE_TOOLS:
+            fn = _writes(fn)
         server.tool(annotations=annotations)(_serialized(fn))
     return server
 

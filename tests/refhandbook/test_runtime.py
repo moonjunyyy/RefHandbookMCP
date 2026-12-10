@@ -39,8 +39,12 @@ def test_a_newer_store_is_left_exactly_as_it_is(tmp_path):
     hb.db.commit()
     hb.close()
     before = path.read_bytes()
-    with pytest.raises(RuntimeError, match="kernel schema 9, newer than this code"):
-        runtime.attach(Handbook(path))
+    newer = Handbook(path)
+    m = runtime.attach(newer)  # it opens without a graph, and says why at the call that needs one
+    assert "kernel schema 9, newer than this code" in m.blocked
+    with pytest.raises(Exception, match="kernel schema 9, newer than this code"):
+        m.g
+    newer.close()
     assert path.read_bytes() == before
 
 

@@ -37,3 +37,14 @@ def hb() -> Handbook:
 def G() -> Graph:
     """The graph of the store in use: migrated, with its packages and cards current."""
     return runtime.attach(hb()).g
+
+
+def blocked() -> str:
+    """Why a write to the graph of the store in use is refused ("" when it is not): the store could not be
+    brought to this code's schema (runtime.attach says which way)."""
+    return runtime.attach(hb()).blocked
+
+
+def problems() -> list[str]:
+    """The stages of opening the store in use that failed and were skipped."""
+    return runtime.attach(hb()).problems

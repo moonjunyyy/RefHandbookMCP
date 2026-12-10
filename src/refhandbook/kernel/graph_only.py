@@ -15,8 +15,14 @@ then makes the image the original and drops the tables.
                     applies to a ledger, is retired and logged: it is rewritten against the work package.
     tables          rl_* are dropped.
 
-Nothing is changed unless all of it can be: a quarantined ledger, or an image that differs from its tables,
-refuses the migration and leaves the store as it was (runtime.attach made the backup before)."""
+The move does not refuse a store for what it holds. The tables were the original (0.10 wrote them first and
+drew the image from them), so where the image is not what they hold the table stands: a row whose node differs
+gives the node its text, a row with no node is drawn from the table, a ledger with no node (a quarantined one)
+gets one. A type the research package left behind is deleted when nothing has it, and kept under the package
+name "legacy" when something does. What cannot be drawn is said in the log (`migration v3: …`) and is in the
+backup runtime.attach made before. If the move still fails, for a reason nobody foresaw, it is undone whole and
+the store stays as it was: runtime.attach then opens it for reading and refuses writes, with the reason. It
+never takes the server down."""
 
 from __future__ import annotations
 
@@ -33,11 +39,14 @@ from .packages import work
 log = logging.getLogger("refhandbook.kernel")
 K = "kernel"
 OLD_PKG = "research"
-OLD_TYPES = ("ledger", "pending_hit", "raised", "runs", "planned")
+LEGACY_PKG = "legacy"  # a type the research package left behind and something still has
+SEC_TYPE = {letter: t for t, letter in work.LETTER.items()}  # the section letter a row had → its node type
+DEP_RE = re.compile(r"(?<![\w/])(?:[a-z_]+:)?(?:([A-Za-z0-9_.-]+)/)?([A-Z]\d+)(?!\w)")  # ID · ref:ID · ref:<ledger>/ID
 
 
 class NotCurrent(RuntimeError):
-    """The image is not what the tables hold: the store is left as it was."""
+    """The store cannot be moved. Nothing the store holds raises this any more (reconcile brings the image
+    to the tables); it is kept for a move that cannot go on at all."""
 
 
 def _contained(g: Graph, L: str) -> list[tuple[str, str, dict[str, Any]]]:
@@ -100,8 +109,125 @@ def _topic(g: Graph, L: str, question: str, taken: set[str]) -> str:
     return nid
 
 
-def _retire_rules(g: Graph) -> list[str]:
-    """Delete the research package's rules; retire the store's rules that cannot stand without them."""
+def _key(status: str | None) -> str:
+    """The state a status cell names: its first word ('superseded→E26' is superseded), as 0.10 drew it."""
+    m = re.match(r"\s*([A-Za-z]+)", status or "")
+    return m.group(1).lower() if m else ""
+
+
+def reconcile(g: Graph) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """Bring the image to what the tables hold. The tables were the original, so where the two differ the
+    table stands: a row whose node differs gives the node its text, a row with no node is drawn from the
+    table, and a ledger with no node gets one. Returns what was done, one line each, and the rows drawn anew
+    as (ledger, node, dep cell): their basis is linked once the work vocabulary is there (_link_drawn).
+    Nothing here refuses: what cannot be drawn is said, and it is in the backup."""
+    db = g.db
+    notes: list[str] = []
+    drawn: list[tuple[str, str, str]] = []
+    for key, why in db.execute("SELECT key, value FROM k_meta WHERE key LIKE 'quarantine:%'").fetchall():
+        notes.append(f"ledger {key[len('quarantine:'):]} was quarantined ({why[:120]}): what the graph lacks of it "
+                     "is drawn from its tables")
+    for lg in db.execute("SELECT id, question, turn, map FROM rl_ledgers ORDER BY id").fetchall():
+        L = lg["id"]
+        n = g.get_node(L)
+        if n is not None and n["type"] == "missing":  # a placeholder a reference made: the ledger takes its place
+            g.delete_node(L, actor=K)
+            n = None
+        if n is None:
+            g.put_node(L, "ledger", actor=K, state="open", content=lg["question"], origin="user", validate=False,
+                       attrs={"turn": lg["turn"], "map": lg["map"]})
+            notes.append(f"ledger {L} had no node in the graph: drawn from its table")
+        elif n["type"] != "ledger":
+            notes.append(f"ledger {L}: the node of that name is a {n['type']}, so its rows are not moved (they are in the backup)")
+            continue
+        held = {i for i, _, _ in _contained(g, L)}
+        for r in db.execute("SELECT * FROM rl_rows WHERE ledger = ? ORDER BY num, id", (L,)).fetchall():
+            name, nid = f"{L}/{r['id']}", r["nid"]
+            node = g.get_node(nid) if nid else None
+            if node is not None and node["type"] == "missing":
+                g.delete_node(nid, actor=K)
+                node = None
+            if node is None:
+                type_ = SEC_TYPE.get(r["sec"])
+                if not nid or type_ is None:
+                    lacks = "it has no node id" if not nid else f"its section {r['sec']!r} is unknown"
+                    notes.append(f"{name} was not in the graph and {lacks}: not drawn (it is in the backup)")
+                    continue
+                g.put_node(nid, type_, actor=K, state=_key(r["status"]), content=r["content"], origin=r["origin"],
+                           validate=False,
+                           attrs={"rid": r["id"], "sec": r["sec"], "xref": name, "num": r["num"], "status": r["status"],
+                                  "evidence": r["evidence"], "dep": r["dep"], "grp": r["grp"],
+                                  "turn_created": r["turn_created"], "turn_updated": r["turn_updated"],
+                                  "clock": r["clock_updated"], "nid": nid})
+                g.link(L, CONTAINS, nid, actor=K)
+                drawn.append((L, nid, r["dep"]))
+                notes.append(f"{name} was not in the graph: drawn from its row")
+                continue
+            if nid not in held:
+                g.link(L, CONTAINS, nid, actor=K)
+                notes.append(f"{name}: its node was not held by the ledger: linked")
+            if (node["content"], node["origin"], node["attrs"].get("status"), node["attrs"].get("evidence")) != (
+                    r["content"], r["origin"], r["status"], r["evidence"]):
+                g.update_node(nid, actor=K, validate=False, state=_key(r["status"]), content=r["content"],
+                              origin=r["origin"], attrs={"status": r["status"], "evidence": r["evidence"]})
+                notes.append(f"{name} differed from its row: the row's text stands")
+        now = _contained(g, L)
+        for kind, table in (("verdict", "rl_verdicts"), ("document", "rl_docs")):
+            want = db.execute(f"SELECT COUNT(*) FROM {table} WHERE ledger = ?", (L,)).fetchone()[0]
+            have = sum(t == kind for _, t, _ in now)
+            if want != have:
+                notes.append(f"ledger {L}: {want} {kind}s in the tables, {have} in the graph: the difference is not "
+                             "drawn (it is in the backup)")
+    return notes, drawn
+
+
+def _link_drawn(g: Graph, drawn: list[tuple[str, str, str]]) -> list[str]:
+    """The basis links a row drawn by reconcile has and gives: its own dep cell, and the dep cells of the rows
+    that rest on it (the image had no node to link them to). Read from the tables; a target that is not
+    there is said."""
+    if not drawn:
+        return []
+    new = {nid for _, nid, _ in drawn}
+    nid_of = {(r["ledger"], r["id"]): r["nid"] for r in g.db.execute("SELECT ledger, id, nid FROM rl_rows")}
+    notes = []
+    for r in g.db.execute("SELECT ledger, id, nid, dep FROM rl_rows WHERE dep != '' ORDER BY ledger, num").fetchall():
+        for lg, rid in DEP_RE.findall(r["dep"]):
+            t = nid_of.get((lg or r["ledger"], rid))
+            if r["nid"] not in new and t not in new:
+                continue  # both were in the image, and so was their link
+            if t and t != r["nid"] and g.get_node(r["nid"]) is not None and g.get_node(t) is not None:
+                g.link(r["nid"], work.BASIS, t, actor=K)
+            else:
+                notes.append(f"{r['ledger']}/{r['id']} names {(lg + '/') if lg else ''}{rid} in its dep cell, which is "
+                             "not there: no basis link")
+    return notes
+
+
+def sweep_old_vocabulary(g: Graph) -> dict[str, list[str]]:
+    """The types the removed research package left in a store. One that no node and no link has is deleted;
+    one that something still has is kept under the package name "legacy", so that what has it stays
+    readable. Never an error, and it can be run again: a store moved before this existed is swept at open."""
+    db = g.db
+    gone, kept = [], []
+    for (name,) in db.execute("SELECT name FROM k_types WHERE pkg = ? ORDER BY name", (OLD_PKG,)).fetchall():
+        used = (db.execute("SELECT COUNT(*) FROM k_nodes WHERE type = ?", (name,)).fetchone()[0]
+                + db.execute("SELECT COUNT(*) FROM k_edges WHERE type = ?", (name,)).fetchone()[0])
+        if used:
+            db.execute("UPDATE k_types SET pkg = ? WHERE name = ?", (LEGACY_PKG, name))
+            kept.append(name)
+        else:
+            db.execute("DELETE FROM k_types WHERE name = ?", (name,))
+            gone.append(name)
+    if kept:
+        g.log(K, f"types of the removed research package still in use, kept as {LEGACY_PKG}: {', '.join(kept)}", "store")
+    if gone:
+        g.log(K, f"types of the removed research package that nothing has, deleted: {', '.join(gone)}", "store")
+    return {"deleted": gone, "kept": kept}
+
+
+def _retire_store_rules(g: Graph) -> list[str]:
+    """Retire the store's own rules that cannot stand without the research package: one that names one of
+    its rules, or applies to a ledger. A rule already retired is not listed again."""
     old = [r[0] for r in g.db.execute("SELECT id FROM k_rules WHERE pkg = ?", (OLD_PKG,))]
     names = re.compile(r"\b(" + "|".join(map(re.escape, old)) + r")\s*\(") if old else None
     retired = []
@@ -114,6 +240,14 @@ def _retire_rules(g: Graph) -> list[str]:
             g.log(K, f"rule {r['id']} retired by the graph-only migration: {why}; rewrite it against the work "
                      "package (w_row, w_rests, …; applies_to entry)", r["id"])
             retired.append(r["id"])
+    if retired:
+        g._bump_rules()
+    return retired
+
+
+def _retire_rules(g: Graph) -> list[str]:
+    """Delete the research package's rules; retire the store's rules that cannot stand without them."""
+    retired = _retire_store_rules(g)
     g.db.execute("DELETE FROM k_rules WHERE pkg = ?", (OLD_PKG,))
     g._bump_rules()
     return retired
@@ -123,18 +257,22 @@ def migrate(m: Any) -> dict[str, Any]:
     """Make the graph of a schema-2 store its only store (see the module's text). `m` is runtime.Store."""
     g: Graph = m.g
     db = g.db
-    problems = verify(g)
-    if problems:
-        raise NotCurrent(f"{m.hb.path} cannot be made graph-only: " + "; ".join(problems[:5])
-                         + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
-                         + ". Open it once with refhandbook 0.10 so that the graph is current, then with this version."
-                           " Nothing was changed.")
     report: dict[str, Any] = {"ledgers": 0, "nodes": 0, "sessions": 0}
     with g.tx():
+        notes, drawn = reconcile(g)  # the image is brought to the tables before anything is moved
         m.upgrade_packages()  # the work vocabulary (basis, replaces, …) and its rules, beside the old ones for now
+        early: list[str] = []
         if m.meta(f"package:{work.PKG}") != work.digest():
-            raise NotCurrent(f"{m.hb.path}: the work package could not be installed beside the store's rules "
-                             "(k_log 'package upgrade deferred' says why). Nothing was changed.")
+            # rules of the store stand in the way: those that name the research package go with it anyway
+            early = _retire_store_rules(g)
+            m.upgrade_packages()
+        if m.meta(f"package:{work.PKG}") != work.digest():
+            # still not: the types and links alone, so that what the store holds is moved and can be read and
+            # written. No check runs until the rules are in: every open tries them again (upgrade_packages)
+            work.vocabulary(g)
+            notes.append("the work package's rules could not be installed beside the store's rules (k_log 'package "
+                         "upgrade deferred' says why): its types and links alone were installed, and the rules are "
+                         "tried again at every open")
         # every dep relation is the one basis relation
         for (t,) in db.execute("SELECT type FROM k_type_class WHERE class = 'dep' AND type != ?", (work.BASIS,)).fetchall():
             db.execute("INSERT OR IGNORE INTO k_edges (src, type, dst, attrs, origin, clock)"
@@ -173,19 +311,16 @@ def migrate(m: Any) -> dict[str, Any]:
             db.execute("DELETE FROM k_nodes WHERE id = ?", (L,))  # its edges go with it
             report["ledgers"] += 1
             report["sessions"] += len(sessions)
+        notes += _link_drawn(g, drawn)
         # the old loop's machinery
         db.execute("DELETE FROM k_edges WHERE type IN ('pending_hit', 'raised', 'runs', 'planned')")
         db.execute("DELETE FROM k_nodes WHERE type = 'session'")
         db.execute("UPDATE k_sessions SET closed = ? WHERE closed IS NULL", (time.time(),))
         db.execute("DELETE FROM k_writes")
         db.execute("DELETE FROM k_seen")
-        report["rules_retired"] = _retire_rules(g)
-        for t in OLD_TYPES:
-            db.execute("DELETE FROM k_types WHERE name = ? AND pkg = ?", (t, OLD_PKG))
-        left = [r[0] for r in db.execute("SELECT name FROM k_types WHERE pkg = ?", (OLD_PKG,))]
-        # if left:
-        #     raise NotCurrent(f"types of the research package are still in use after the migration: {left}")
-        log.info(f"types of the research package are still in use after the migration: {left}")
+        report["rules_retired"] = early + _retire_rules(g)
+        # whatever the research package still has in k_types goes or is kept as legacy: never a reason to stop
+        report["vocabulary"] = sweep_old_vocabulary(g)
         # a node's clock (when it last changed) and a document's sync clock were counted per ledger: the graph's
         # clock now counts for all of them, and starts above every one of them
         top = db.execute("SELECT max(CAST(coalesce(json_extract(attrs, '$.clock'), 0) AS INTEGER)),"
@@ -196,6 +331,9 @@ def migrate(m: Any) -> dict[str, Any]:
                    " OR key LIKE 'quarantine:%' OR key = 'package:research' OR key LIKE 'pkgbase:rs\\_%' ESCAPE '\\'")
         for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'rl\\_%' ESCAPE '\\'").fetchall():
             db.execute(f'DROP TABLE "{t}"')
+        report["notes"] = len(notes)
+        for line in notes[:500]:
+            g.log(K, f"migration v3: {line}", "store")
         m.set_meta("schema", "3")
         g.log(K, f"migration v3 (graph only): {report['ledgers']} ledger(s) became topics holding {report['nodes']} "
                  f"node(s); {report['sessions']} session node(s) and the ledger tables removed; "
