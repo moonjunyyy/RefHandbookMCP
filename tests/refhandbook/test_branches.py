@@ -100,7 +100,8 @@ def test_the_run_works_on_its_branch_and_it_is_merged_when_the_run_ends_done(tmp
     a = mount / "a"
     (r,) = b.load().repos
     wt = Path(r.worktree)
-    assert binds == [(str(wt), "/Workspace/a"), (str(a / ".git"), f"/git/{r.slug}")] and set(ids) == {"/Workspace/a", f"/git/{r.slug}"}
+    assert binds == [(str(mount), "/Workspace"), (str(wt), "/Workspace/a"), (str(a / ".git"), f"/git/{r.slug}")]
+    assert set(ids) == {"/Workspace/a", f"/git/{r.slug}"}
     assert (wt / "a.txt").read_text() == "one\ntwo\n" and r.base == git(a, "rev-parse", "HEAD")
     assert git(a, "rev-parse", "run/0123abcd") == r.base  # the branch, from HEAD
     assert (wt / ".git").read_text().startswith("gitdir: ") and r.name and (a / ".git" / "worktrees" / r.name).is_dir()
@@ -185,7 +186,8 @@ def test_runs_side_by_side_work_on_branches_side_by_side(tmp_path, mount):
 
 def test_without_git_in_the_policy_the_run_works_in_place(tmp_path, mount):
     b = B.Branches(tmp_path / "run", RUN)
-    assert b.views([(str(mount), "/Workspace")], launch, "the policy offers no git") == ([], {})
+    mounts = [(str(mount), "/Workspace")]
+    assert b.views(mounts, launch, "the policy offers no git") == (mounts, {})
     assert b.listing() == {"branch": "run/0123abcd", "why": "the policy offers no git", "repos": []}
     assert git(mount / "a", "branch", "--list", "run/*") == ""
 
@@ -196,7 +198,8 @@ def test_a_git_directory_swapped_for_a_link_is_not_bound(tmp_path, mount):
     (tmp_path / "elsewhere").mkdir()
     os.rename(a / ".git", tmp_path / "real-git")
     (a / ".git").symlink_to(tmp_path / "elsewhere")
-    assert b.views([(str(mount), "/Workspace")], launch) == ([], {})  # the repository is no longer one: nothing bound
+    mounts = [(str(mount), "/Workspace")]
+    assert b.views(mounts, launch) == (mounts, {})  # no worktree or git directory is bound
     got = b.finish("done", "x", launch)["repos"][0]
     assert got["state"] == "lost" and not (tmp_path / "elsewhere" / "worktrees").exists()
 
@@ -219,12 +222,14 @@ def ws(tmp_path, monkeypatch):
     cap_api._runners.clear()
 
 
-def test_an_agents_command_sees_the_worktree_and_the_run_end_merges_it(ws, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("target", "rel"), [("/Workspace", "a"), ("/Vault", "")], ids=["nested-repo", "mount-is-repo"])
+def test_an_agents_command_sees_the_worktree_and_the_run_end_merges_it(ws, tmp_path, monkeypatch, target, rel):
     root = tmp_path / "data"
     m = root / ws.owner / "workspace"
-    repo(m / "a")
+    checkout = repo(m / rel)
+    inside = f"{target}/{rel}" if rel else target
     monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(root / "{user}"))
-    ws.set_policy("dev", actor="user", commands=["sh", "git"], mounts=[{"source": str(m), "target": "/Workspace", "rw": True}])
+    ws.set_policy("dev", actor="user", commands=["sh", "git"], mounts=[{"source": str(m), "target": target, "rw": True}])
     runner = Runner(ws, cgroups=False)
     monkeypatch.setattr(runner, "_git", lambda pol, binds, ids, script, env, run: launch(binds, ids, script, env))
     real = ws.g.get_node
@@ -232,20 +237,30 @@ def test_an_agents_command_sees_the_worktree_and_the_run_end_merges_it(ws, tmp_p
     blob = ws.g.put_blob(b"true\n")
     job = {"id": "job:00ff00ff00", "attrs": {"policy": "dev", "blob": blob, "interpreter": "sh", "args": [], "timeout": 5}}
     plain = runner._spec(job, tmp_path / "j1")
-    assert plain.binds_rw == [(os.path.realpath(m), "/Workspace")]  # the person's own command: the mount as it is
-    spec = runner._spec({**job, "attrs": {**job["attrs"], "agent": "agent:1"}}, tmp_path / "j2")
-    (src, _), (wt, inside), (gd, gin) = spec.binds_rw
-    assert (src, inside, gd) == (os.path.realpath(m), "/Workspace/a", os.path.join(os.path.realpath(m), "a", ".git"))
-    assert gin.startswith("/git/a-") and {"/Workspace", inside, gin} <= set(spec.bind_ids) and Path(wt, "a.txt").exists()
+    assert plain.binds_rw == [(os.path.realpath(m), target)]  # the person's own command: the mount as it is
+    agent_job = {**job, "attrs": {**job["attrs"], "agent": "agent:1"}}
+    spec = runner._spec(agent_job, tmp_path / "j2")
+    code, output = launch(spec.binds_rw, spec.bind_ids, f"cd {inside} && cat a.txt", {})
+    assert (code, output) == (0, "one\ntwo\n")
+    by_target = {dst: src for src, dst in spec.binds_rw}
+    assert len(by_target) == len(spec.binds_rw)
+    wt = by_target[inside]
+    assert wt != os.path.realpath(checkout)
+    assert os.path.realpath(checkout / ".git") in by_target.values()
+    assert set(by_target) == set(spec.bind_ids)
+    if rel:
+        assert by_target[target] == os.path.realpath(m)
+    again = runner._spec(agent_job, tmp_path / "j-retry")
+    assert (again.binds_rw, again.bind_ids) == (spec.binds_rw, spec.bind_ids)
     Path(wt, "a.txt").write_text("one\nTWO\n")
     got = runner.end_branches(RUN, "dev", "done", "change two\nmore words")
-    assert got["repos"] == [{"repo": "/Workspace/a", "state": "merged", "files": 1, "why": ""}]
-    assert (m / "a" / "a.txt").read_text() == "one\nTWO\n" and git(m / "a", "log", "-1", "--format=%s") == "change two"
+    assert got["repos"] == [{"repo": inside, "state": "merged", "files": 1, "why": ""}]
+    assert (checkout / "a.txt").read_text() == "one\nTWO\n" and git(checkout, "log", "-1", "--format=%s") == "change two"
     assert runner.end_branches("run:ffffffff", "dev", "done", "x") is None  # a run that made no branch
-    ws.set_policy("bare", actor="user", commands=["sh"], mounts=[{"source": str(m), "target": "/Workspace", "rw": True}])
+    ws.set_policy("bare", actor="user", commands=["sh"], mounts=[{"source": str(m), "target": target, "rw": True}])
     monkeypatch.setattr(ws.g, "get_node", lambda nid: {"attrs": {"run": "run:eeeeeeee"}} if nid == "agent:2" else real(nid))
     bare = runner._spec({**job, "attrs": {**job["attrs"], "policy": "bare", "agent": "agent:2"}}, tmp_path / "j3")
-    assert bare.binds_rw == [(os.path.realpath(m), "/Workspace")]
+    assert bare.binds_rw == [(os.path.realpath(m), target)]
     assert "offers no git" in runner.end_branches("run:eeeeeeee", "bare", "done", "x")["why"]
 
 

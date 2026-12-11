@@ -726,7 +726,7 @@ class Graph:
             if severity not in SEVERITIES:
                 raise KernelError(f"rule {rid}: severity must be one of {SEVERITIES}")
             if applies_to != "*":
-                self._require_type(applies_to, ("scope",))
+                self._require_type(applies_to, ("scope", "node"))  # a scope's gates, or what is judged of a node (a topic)
             old = self.get_rule(rid)
             if old and not may_change(actor, old["authority"]):
                 raise Forbidden(f"rule {rid!r} is {old['authority']}: only "

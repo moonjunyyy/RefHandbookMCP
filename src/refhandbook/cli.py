@@ -40,12 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("index", help="list every entry")
     lk = sub.add_parser("lookup", help="find entries for a situation")
     lk.add_argument("situation", nargs="+")
-    lk.add_argument("--scope", choices=["situation", "handbook", "research", "all"], default="all")
     sub.add_parser("show", help="print one entry").add_argument("id")
     sub.add_parser("export", help="write the handbook as JSON").add_argument("file", nargs="?", default="-")
     sub.add_parser("import", help="load entries from JSON").add_argument("file")
-    rp = sub.add_parser("research", help="call a research tool with JSON arguments, on --db")
-    rp.add_argument("tool", help="e.g. research_begin; 'list' prints the tools")
+    rp = sub.add_parser("work", help="call a work command (start, add, set, link, …) with JSON arguments, on --db")
+    rp.add_argument("tool", help="e.g. start; 'list' prints the commands")
     rp.add_argument("arguments", nargs="?", default="{}",
                     help="JSON object of the tool's arguments, @FILE for a JSON file, or - for stdin")
     ap = sub.add_parser("approve", help="the user's channel: approve a proposed rule or type (see `proposals`)")
@@ -55,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="the approval hash `proposals` showed (8+ hex digits): it names the proposal and the "
                          "rules it retires, so anything changed since is not approved")
     sub.add_parser("proposals", help="list the model's open rule proposals")
+    sub.add_parser("migrate-check", help="try this version's migration on a copy of --db and say what it would do; "
+                                         "the store itself is only read")
     po = sub.add_parser("policy", help="the user's channel: show or grant a sandbox policy")
     po.add_argument("name", nargs="?", default="")
     po.add_argument("--commands", help="space-separated commands the sandbox shows (replaces the list)")
@@ -134,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         return mounts.main(args.data_dir, args.service_user, args.stage, args.check, args.picks, args.roots_env)
     if args.command == "layers":
         return _layers(args)
+    if args.command == "migrate-check":
+        return _migrate_check(args.db)
     hb = Handbook(args.db)
     if args.command == "policy":
         return _policy(args, hb)
@@ -141,12 +144,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cap(args, hb)
     if args.command in ("approve", "proposals", "reject"):
         return _approve(args, hb)
-    if args.command == "research":
-        return _research(args, hb)
+    if args.command == "work":
+        return _work(args, hb)
     if args.command in ("show", "lookup", "index"):
-        from . import research
+        from .kernel import runtime
 
-        research.ensure_cards(hb)  # the research cards are part of every handbook, as the server loads them
+        runtime.attach(hb)  # the server's cards are part of every handbook, as the server loads them
     try:
         if args.command == "seed":
             data = json.loads(resources.files("refhandbook").joinpath("seed.json").read_text())
@@ -159,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             print(render.index(hb.index()))
         elif args.command == "lookup":
             situation = " ".join(args.situation)
-            print(render.candidates(situation, hb.lookup(situation, scope=args.scope)))
+            print(render.candidates(situation, hb.lookup(situation)))
         elif args.command == "show":
             print(render.card(hb.get_entry(args.id), hb.neighbors(args.id)))
         elif args.command == "export":
@@ -178,6 +181,60 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _migrate_check(db: str | None) -> int:
+    """Open a copy of the store with this version and report what the migration did to it: what would be
+    moved, what each topic's check says afterwards, and which rules of the store would be retired. A store
+    the migration refuses is reported with the reason. The store itself is only read."""
+    import sqlite3
+    import tempfile
+    from urllib.parse import quote
+
+    from .kernel import graph_only, rules, runtime
+
+    src = Path(db) if db else default_db_path()
+    if not src.exists():
+        print(f"error: no store at {src}", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory() as d:
+        copy = Path(d) / src.name
+        a, b = sqlite3.connect(f"file:{quote(str(src))}?mode=ro", uri=True), sqlite3.connect(copy)
+        try:
+            a.backup(b)  # a consistent copy, whatever a running server holds in its write-ahead log
+            has = lambda t: b.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (t,)).fetchone() is not None  # noqa: E731
+            schema = (b.execute("SELECT value FROM k_meta WHERE key = 'schema'").fetchone() or ["0"])[0] if has("k_meta") else "0"
+            held = graph_only.held(b)
+        finally:
+            a.close()
+            b.close()
+        m = runtime.attach(Handbook(copy))
+        if m.blocked:  # the server would stay up, open this store for reading and refuse writes to it with this
+            print(f"{src}: schema {schema}; the store would NOT be moved and would be left as it is:\n  {m.blocked}")
+            return 1
+        g = m.g
+        count = lambda sql, *args: g.db.execute(sql, args).fetchone()[0]  # noqa: E731
+        print(f"{src}: schema {schema} -> {m.schema()} on a copy; the store itself was not changed")
+        moved = g.db.execute("SELECT event FROM k_log WHERE ref = 'store' AND event LIKE 'migration v3%' ORDER BY seq DESC LIMIT 1").fetchone()
+        print(moved[0] if moved else "nothing to move: no ledger tables")
+        for (line,) in g.db.execute("SELECT event FROM k_log WHERE ref = 'store' AND (event LIKE 'migration v3:%'"
+                                    " OR event LIKE 'types of the removed research package%') ORDER BY seq"):
+            print(f"  {line}")  # what was brought from the tables, what was left of the old vocabulary
+        for p in m.problems:
+            print(f"  opening skipped {p}")
+        statements = count("SELECT COUNT(*) FROM k_nodes WHERE type IN (SELECT type FROM k_type_class WHERE class = 'row')")
+        print(f"{statements} statements" + (f" (the tables held {held})" if held is not None else "")
+              + f", {count('SELECT COUNT(*) FROM k_edges WHERE type = ?', 'basis')} basis links, "
+              + f"{count('SELECT COUNT(*) FROM k_nodes WHERE type = ?', 'entry')} topics, "
+              + f"{count('SELECT COUNT(*) FROM entries WHERE id LIKE ?', 'sys-%')} cards of the server")
+        for i, title, attrs in g.db.execute("SELECT id, content, attrs FROM k_nodes WHERE type = 'entry' ORDER BY created").fetchall():
+            errors = [f.message for f in rules.evaluate(g, "check", i, "entry") if f.severity == "block"]
+            if errors:
+                name = json.loads(attrs or "{}").get("name") or i
+                print(f"  {name}: {len(errors)} check error{'' if len(errors) == 1 else 's'}, e.g. {errors[0]}")
+        for (event,) in g.db.execute("SELECT event FROM k_log WHERE event LIKE 'rule % retired by the graph-only migration%' ORDER BY seq"):
+            print("  " + event)
+    return 0
+
+
 def _arguments(spec: str) -> dict:
     """The tool's JSON arguments: inline JSON, @FILE (a JSON file), or - (stdin). An import too large
     for the command line goes as @FILE; inside it, "data_file": PATH may stand in for "data"."""
@@ -193,18 +250,20 @@ def _arguments(spec: str) -> dict:
     return args
 
 
-def _research(args, hb: Handbook) -> int:
-    from . import research_api
+def _work(args, hb: Handbook) -> int:
+    from . import entry_api, graphs, memo_api, query_api, work_api
 
-    research_api.bind(hb)
+    graphs.bind(hb)
+    tools = {f.__name__: f for mod in (work_api, entry_api, query_api, memo_api)
+             for f in getattr(mod, "READ_TOOLS", []) + getattr(mod, "WRITE_TOOLS", []) + getattr(mod, "DELETE_TOOLS", [])}
     try:
         if args.tool == "list":
-            for name, fn in research_api.TOOLS.items():
+            for name, fn in tools.items():
                 print(f"{name}: {(fn.__doc__ or '').strip().splitlines()[0]}")
             return 0
-        fn = research_api.TOOLS.get(args.tool)
+        fn = tools.get(args.tool)
         if fn is None:
-            print(f"error: unknown research tool {args.tool!r}; run 'research list'", file=sys.stderr)
+            print(f"error: unknown command {args.tool!r}; run 'work list'", file=sys.stderr)
             return 2
         print(fn(**_arguments(args.arguments)))
         return 0
@@ -213,18 +272,15 @@ def _research(args, hb: Handbook) -> int:
         return 2
 
 
-
 def _approve(args: argparse.Namespace, hb: Handbook) -> int:
     """The terminal on the server is the user's channel (as the approval page /agents is): the one place
     a proposal becomes a rule that blocks."""
-    from . import research
-    r = research.Research(hb)
-    if args.command == "proposals":
-        print(r.proposals())
-        return 0
-    from .kernel import proposals
+    from .kernel import proposals, runtime
 
-    g = r.k.g
+    g = runtime.attach(hb).g
+    if args.command == "proposals":
+        print(proposals.listing(g))
+        return 0
     try:
         if args.command == "reject":
             proposals.reject(g, args.name, actor="user")

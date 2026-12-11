@@ -72,7 +72,17 @@ const EN = {
   "{n}개 더": "{n} more",
   "{n}개": "{n}",
   "이전 달": "Previous month",
-  "다음 달": "Next month"
+  "다음 달": "Next month",
+  "적음": "Few",
+  "많음": "Many",
+  "오늘": "Today",
+  "가장 많은 날 {n}": "Busiest day {n}",
+  "더보기": "More",
+  "앱 바 편집…": "Edit the app bar…",
+  "앱 가게": "App store",
+  "{app} 앞으로": "Move {app} up",
+  "{app} 뒤로": "Move {app} down",
+  "앱 바 편집": "The app bar"
 };
 const LANGS = [["ko", "한국어"], ["en", "English"]];
 const CATALOGS = { en: EN };
@@ -180,6 +190,7 @@ const frame = {
   cards: [],
   menu: [],
   sizes: [],
+  grid: 1,
   look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: "", groups: {} }
 };
 const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
@@ -270,6 +281,10 @@ function putLook(t2) {
   }
 }
 let schemeWatched = false;
+function cellsOf(s) {
+  return { id: s.id, cols: s.cols / frame.grid, rows: s.rows / frame.grid };
+}
+const isUnit = (s) => frame.grid > 1 && s.cols === 1 && s.rows === 1;
 function sizeOf(id) {
   return frame.sizes.find((s) => s.id === id) ?? frame.sizes[0] ?? { id: "1x1", cols: 1, rows: 1 };
 }
@@ -293,6 +308,7 @@ function fromStored(raw, cards) {
   const p = { ...DEFAULTS, ...raw, apps: [...DEFAULTS.apps] };
   if ("apps" in raw) p.apps = Array.isArray(raw.apps) ? raw.apps : [];
   if (!Array.isArray(p.home)) p.home = [];
+  if (p.bar !== void 0) p.bar = Array.isArray(p.bar) ? p.bar.filter((x) => typeof x === "string") : void 0;
   p.guides = Array.isArray(p.guides) ? p.guides.filter((x) => typeof x === "string") : [];
   if (!("apps" in raw) && (Array.isArray(raw.order) || Array.isArray(raw.hidden))) {
     const hidden = new Set(raw.hidden ?? []);
@@ -325,6 +341,7 @@ async function load() {
   frame.cards = (frame.cards ?? []).map((c) => ({ description: "", about: "", tags: [], code: [], icon: "", href: "", optional: true, default: false, links: [], widgets: [], ...c })).map((c) => typeof c.code === "string" ? { ...c, code: c.code ? [{ label: "", value: c.code }] : [] } : c);
   frame.menu ??= [];
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: "1x1", cols: 1, rows: 1 }];
+  frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given = frame.look ?? {};
   frame.look = {
     palette: given.palette ?? [],
@@ -469,9 +486,15 @@ function hoverMenu(d) {
     for (const o of document.querySelectorAll("header nav details[open]")) if (o !== d) o.open = false;
     d.open = true;
   };
-  d.addEventListener("mouseenter", open);
-  d.addEventListener("mouseleave", close);
-  d.addEventListener("focusin", open);
+  d.addEventListener("pointerenter", (ev) => {
+    if (ev.pointerType === "mouse") open();
+  });
+  d.addEventListener("pointerleave", (ev) => {
+    if (ev.pointerType === "mouse") close();
+  });
+  d.addEventListener("focusin", (ev) => {
+    if (ev.target.matches(":focus-visible")) open();
+  });
   d.addEventListener("focusout", (ev) => {
     if (!d.contains(ev.relatedTarget)) close();
   });
@@ -497,30 +520,100 @@ function chrome() {
   header();
   return top;
 }
+let refit = () => void 0;
+let barWidth = -1;
+let barWatch = null;
+function appLink(c) {
+  return h(
+    "a",
+    { href: c.href, "aria-current": current(c.href) ? "page" : null },
+    c.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon),
+    c.title
+  );
+}
+function appBar() {
+  const apps = onApps();
+  const pinned = prefs.bar ? apps.filter((c) => prefs.bar.includes(c.id)) : apps;
+  const items2 = pinned.map((c) => {
+    const top = appLink(c);
+    const pages = c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
+    const el = pages.length > 1 && pages.some((l) => l.href !== c.href) ? hoverMenu(h(
+      "details",
+      { class: "nav-menu" },
+      h("summary", null, top),
+      h("div", null, pages.map((l) => h("a", { href: l.href, "aria-current": current(l.href) && location.pathname.replace(/\/$/, "") === l.href.replace(/\/$/, "") ? "page" : null }, l.label)))
+    )) : top;
+    return { card: c, el };
+  });
+  const rest = h("div", null);
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const bar = h("div", { class: "app-bar" }, items2.map((x) => x.el), more);
+  const fill = () => {
+    const shown = new Set(items2.filter((x) => !x.el.hidden).map((x) => x.card.id));
+    const off = apps.filter((c) => !shown.has(c.id));
+    replace(
+      rest,
+      off.map(appLink),
+      off.length > 0 && h("hr"),
+      h("button", { type: "button", onclick: () => void editBar() }, t("앱 바 편집…")),
+      h("a", { href: "/apps" }, t("앱 가게"))
+    );
+  };
+  refit = () => {
+    for (const x of items2) x.el.hidden = false;
+    for (let i = items2.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) items2[i].el.hidden = true;
+    fill();
+  };
+  fill();
+  return bar;
+}
+async function editBar() {
+  const apps = onApps();
+  const order = apps.map((c) => c.id);
+  const on = new Set(prefs.bar ?? order);
+  const list = h("ul", { class: "plain bar-edit" });
+  const move = (i, by) => {
+    const j = i + by;
+    if (j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    draw();
+  };
+  const draw = () => replace(list, order.map((id, i) => {
+    const c = apps.find((x) => x.id === id);
+    const box = h("input", { type: "checkbox", name: id, checked: on.has(id) });
+    box.addEventListener("change", () => {
+      if (box.checked) on.add(id);
+      else on.delete(id);
+    });
+    return h(
+      "li",
+      { "data-app": id },
+      h("label", { class: "check" }, box, " ", c.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon), c.title),
+      h(
+        "span",
+        { class: "bar-edit-move" },
+        h("button", { type: "button", class: "link", disabled: i === 0, "aria-label": t("{app} 앞으로", { app: c.title }), onclick: () => move(i, -1) }, "↑"),
+        h("button", { type: "button", class: "link", disabled: i === order.length - 1, "aria-label": t("{app} 뒤로", { app: c.title }), onclick: () => move(i, 1) }, "↓")
+      )
+    );
+  }));
+  draw();
+  if (!await dialog(t("앱 바 편집"), list, { ok: t("저장") })) return;
+  const others = prefs.apps.filter((id) => !order.includes(id));
+  await savePrefs({ apps: [...order, ...others], bar: order.filter((id) => on.has(id)) });
+  header();
+}
 function header() {
   const brand = document.getElementById("brand");
   if (brand) brand.textContent = frame.title;
   const nav = document.getElementById("nav");
   if (!nav) return;
   const own = frame.cards.filter((c) => !c.optional);
+  refit = () => void 0;
   replace(
     nav,
     frame.uid && [
-      onApps().map((c) => {
-        const top = h(
-          "a",
-          { href: c.href, "aria-current": current(c.href) ? "page" : null },
-          c.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon),
-          c.title
-        );
-        const pages = c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
-        return pages.length > 1 && pages.some((l) => l.href !== c.href) ? hoverMenu(h(
-          "details",
-          { class: "nav-menu" },
-          h("summary", null, top),
-          h("div", null, pages.map((l) => h("a", { href: l.href, "aria-current": current(l.href) && location.pathname.replace(/\/$/, "") === l.href.replace(/\/$/, "") ? "page" : null }, l.label)))
-        )) : top;
-      }),
+      appBar(),
       hoverMenu(h(
         "details",
         { class: "me" },
@@ -539,6 +632,20 @@ function header() {
     ],
     !frame.uid && h("a", { href: `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t("로그인"))
   );
+  barWidth = -1;
+  refit();
+  const top = nav.closest("header");
+  if (top && typeof ResizeObserver !== "undefined") {
+    barWatch?.disconnect();
+    barWatch = new ResizeObserver(() => {
+      const w = Math.round(top.getBoundingClientRect().width);
+      if (w !== barWidth) {
+        barWidth = w;
+        requestAnimationFrame(() => refit());
+      }
+    });
+    barWatch.observe(top);
+  }
   if (!closing) {
     closing = true;
     document.addEventListener("click", (ev) => {
@@ -746,7 +853,7 @@ function keys(list) {
   if (keysInstalled) return;
   keysInstalled = true;
   document.addEventListener("keydown", (ev) => {
-    if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]") || openMenu) return;
+    if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]") || openMenu || openPeek) return;
     const combo = `${ev.altKey ? "Alt+" : ""}${ev.ctrlKey || ev.metaKey ? "Ctrl+" : ""}${ev.key}`;
     if (ev.key === "?" && !typing(ev.target)) {
       ev.preventDefault();
@@ -770,6 +877,16 @@ let openMenu = null;
 function closeMenu() {
   openMenu?.remove();
   openMenu = null;
+}
+function placeAt(el, at) {
+  const r = at instanceof HTMLElement ? at.getBoundingClientRect() : null;
+  const pt = at instanceof HTMLElement ? { x: 0, y: 0 } : at;
+  let x = r ? r.left : pt.x, y = r ? r.bottom + 4 : pt.y;
+  const w = el.offsetWidth, hgt = el.offsetHeight;
+  if (x + w > innerWidth - 8) x = Math.max(8, (r ? r.right : pt.x) - w);
+  if (y + hgt > innerHeight - 8) y = Math.max(8, (r ? r.top - 4 : pt.y) - hgt);
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
 }
 function menu(at, sections, opts = {}) {
   closeMenu();
@@ -825,14 +942,7 @@ function menu(at, sections, opts = {}) {
   });
   document.body.appendChild(el);
   openMenu = el;
-  const r = at instanceof HTMLElement ? at.getBoundingClientRect() : null;
-  const pt = at instanceof HTMLElement ? { x: 0, y: 0 } : at;
-  let x = r ? r.left : pt.x, y = r ? r.bottom + 4 : pt.y;
-  const w = el.offsetWidth, hgt = el.offsetHeight;
-  if (x + w > innerWidth - 8) x = Math.max(8, (r ? r.right : pt.x) - w);
-  if (y + hgt > innerHeight - 8) y = Math.max(8, (r ? r.top - 4 : pt.y) - hgt);
-  el.style.left = `${x}px`;
-  el.style.top = `${y}px`;
+  placeAt(el, at);
   const outside = (ev) => {
     if (!el.contains(ev.target)) {
       done();
@@ -887,6 +997,62 @@ function menuButton(build, label = t("더 보기")) {
   }, "⋯");
   return b;
 }
+let openPeek = null;
+function closePeek() {
+  openPeek?.close();
+}
+function peek(at, body, opts) {
+  closePeek();
+  closeMenu();
+  const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const el = h("div", { class: "peek", role: "dialog", "aria-label": opts.label, tabindex: "-1" }, body);
+  const mine = (n) => n instanceof Node && (el.contains(n) || n instanceof Element && !!n.closest(".menu"));
+  let open = true;
+  const close = (refocus = false) => {
+    if (!open) return;
+    open = false;
+    document.removeEventListener("pointerdown", away, true);
+    document.removeEventListener("wheel", away, true);
+    document.removeEventListener("touchmove", away, true);
+    document.removeEventListener("keydown", key, true);
+    window.removeEventListener("resize", again);
+    el.remove();
+    if (openPeek === handle) openPeek = null;
+    opts.onClose?.();
+    if (refocus && back?.isConnected) back.focus();
+  };
+  const away = (ev) => {
+    if (!mine(ev.target)) close();
+  };
+  const key = (ev) => {
+    if (ev.key !== "Escape" || openMenu || document.querySelector("dialog[open]")) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    close(true);
+  };
+  const again = () => {
+    if (at instanceof HTMLElement && !at.isConnected) close();
+    else placeAt(el, at);
+  };
+  const handle = { el, close: () => close() };
+  el.addEventListener("focusout", (ev) => {
+    const to = ev.relatedTarget;
+    if (to instanceof Element && !mine(to) && !to.closest("dialog")) close();
+  });
+  document.body.appendChild(el);
+  placeAt(el, at);
+  openPeek = handle;
+  setTimeout(() => {
+    if (!open) return;
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("wheel", away, { capture: true, passive: true });
+    document.addEventListener("touchmove", away, { capture: true, passive: true });
+    window.addEventListener("resize", again);
+  });
+  document.addEventListener("keydown", key, true);
+  (el.querySelector("input:not([hidden]), select:not([hidden]), textarea, button") ?? el).focus();
+  return handle;
+}
 function go(path) {
   history.pushState(null, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -921,6 +1087,14 @@ function launcher(c) {
     more && h("div", { class: "links" }, pages.map((l) => h("a", { href: l.href }, l.label)))
   );
 }
+function tile(c, name) {
+  return h("div", { class: "launcher tile" }, h(
+    "a",
+    { href: c.href || null },
+    h("span", { class: "app-icon big", "aria-hidden": "true" }, c.icon || name.slice(0, 1)),
+    h("span", { class: "tile-name" }, name)
+  ));
+}
 const LAUNCHER = "launcher";
 function widgetsOf(c) {
   return [{ id: LAUNCHER, title: c.title, description: c.description, href: "", size: sizeOf(void 0).id }, ...c.widgets];
@@ -929,16 +1103,57 @@ function spanStyle(sizeId) {
   const s = sizeOf(sizeId);
   return `grid-column: span ${s.cols}; grid-row: span ${s.rows};`;
 }
-async function mount(cell, c, w, size = sizeOf(w.size)) {
+function paramsOf(w, p) {
+  const out = {};
+  for (const d of w.params ?? []) {
+    const kept = p?.params?.[d.id];
+    out[d.id] = typeof kept === "string" && (!d.choices || d.choices.some((c) => c.value === kept)) ? kept : d.default;
+  }
+  return out;
+}
+const reading = /* @__PURE__ */ new Map();
+function choicesOf(d) {
+  const from = d.from;
+  if (!from) return Promise.resolve(d.choices ?? []);
+  const key = [from.path, from.list, from.value, from.label].join(" ");
+  let list = reading.get(key);
+  if (!list) {
+    list = api(from.path).get("").then((r) => (r?.[from.list] ?? []).map((x) => ({ value: String(x[from.value] ?? ""), label: String(x[from.label] ?? "") })).filter((x) => x.value), () => []).finally(() => reading.delete(key));
+    reading.set(key, list);
+  }
+  return list.then((own) => [{ value: "", label: d.all ?? "" }, ...own]);
+}
+async function said(w, params) {
+  const out = [];
+  for (const d of w.params ?? []) {
+    if (params[d.id] === d.default) continue;
+    const hit = (await choicesOf(d)).find((c) => c.value === params[d.id]);
+    if (hit) out.push(hit.label);
+  }
+  return out;
+}
+async function mount(cell, c, w, size = sizeOf(w.size), p) {
+  const unit = isUnit(size);
+  cell.classList.toggle("unit", unit);
+  if (unit) {
+    replace(cell, tile(c, w.id === LAUNCHER ? c.title : p?.title || w.title));
+    return;
+  }
   const body = h("div", { class: "widget-body" });
+  const params = paramsOf(w, p);
+  const words = h("span", { class: "widget-said" });
   replace(cell, w.id === LAUNCHER ? null : h(
     "div",
     { class: "widget-head" },
     c.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon),
     h("a", { href: c.href }, c.title),
     " · ",
-    w.title
+    p?.title || w.title,
+    words
   ), body);
+  if (!p?.title) void said(w, params).then((list) => {
+    if (list.length) replace(words, " — ", list.join(" · "));
+  });
   if (w.id === LAUNCHER || !w.href) {
     replace(body, launcher(c));
     return;
@@ -949,7 +1164,7 @@ async function mount(cell, c, w, size = sizeOf(w.size)) {
       w.href
     );
     if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
-    await mod.default(body, { frame, prefs, t, lang: lang(), theme: frame.theme, go, api, card: c, widget: w, size });
+    await mod.default(body, { frame, prefs, t, lang: lang(), theme: frame.theme, go, api, card: c, widget: w, size: cellsOf(size), params });
   } catch (e) {
     console.warn("widget", c.id, w.id, e);
     replace(body, launcher(c));
@@ -993,7 +1208,9 @@ function groupHead(title2, aside) {
 }
 function items(list, none, more) {
   const groups = isGroups(list) ? list.filter((g) => g.items.length) : [];
-  if (!groups.length && (isGroups(list) || !list.length)) return h("p", { class: "items-none muted small" }, none);
+  if (!groups.length && (isGroups(list) || !list.length)) {
+    return h("p", { class: "items-none muted small" }, typeof none === "string" ? none : [none.text, " ", h("a", { href: none.href }, none.label)]);
+  }
   return h(
     "div",
     { class: "items" },
@@ -1065,7 +1282,11 @@ function monthGrid(m) {
       "div",
       { class: "month-head" },
       nav(-1, "‹", t("이전 달")),
-      h("span", { class: "month-title" }, first.toLocaleDateString(locale(), { year: "numeric", month: "long" })),
+      h(
+        m.open ? "button" : "span",
+        m.open ? { type: "button", class: "month-title", onclick: () => m.open?.() } : { class: "month-title" },
+        first.toLocaleDateString(locale(), { year: "numeric", month: "long" })
+      ),
       nav(1, "›", t("다음 달"))
     ),
     h(
@@ -1099,13 +1320,40 @@ function bars(list, none) {
     return h("li", null, b.href ? h("a", { href: b.href }, inner) : h("span", null, inner));
   }));
 }
+function legend(text, scale) {
+  return h(
+    "div",
+    { class: "form-said" },
+    h("span", null, text),
+    scale && h(
+      "span",
+      { class: `form-scale scale-${scale}`, "aria-hidden": "true" },
+      t("적음"),
+      [...Array(LEVELS)].map((_, i) => h("i", { "data-level": String(i + 1) })),
+      t("많음")
+    )
+  );
+}
 function activity(days, label) {
   const max = Math.max(0, ...days.map((d) => d.n));
-  return h("div", { class: "activity", role: "img", "aria-label": label }, days.map((d) => {
-    const col = h("span", { class: "act", "data-level": level(d.n, max), title: `${d.date.toLocaleDateString(locale(), { month: "numeric", day: "numeric" })} · ${d.n}` });
-    col.style.setProperty("--v", String(max > 0 ? d.n / max : 0));
-    return col;
-  }));
+  const short = (d) => d.toLocaleDateString(locale(), { month: "numeric", day: "numeric" });
+  const last = days.length ? days[days.length - 1].date : null;
+  return h(
+    "div",
+    { class: "form" },
+    h("div", { class: "activity", role: "img", "aria-label": label }, days.map((d) => {
+      const col = h("span", { class: "act", "data-level": level(d.n, max), title: `${short(d.date)} · ${d.n}` });
+      col.style.setProperty("--v", String(max > 0 ? d.n / max : 0));
+      return col;
+    })),
+    last && h(
+      "div",
+      { class: "form-ends", "aria-hidden": "true" },
+      h("span", null, short(days[0].date)),
+      h("span", null, dayKey(last) === dayKey(/* @__PURE__ */ new Date()) ? t("오늘") : short(last))
+    ),
+    legend(max > 0 ? `${label} · ${t("가장 많은 날 {n}", { n: max })}` : label)
+  );
 }
 const openWord = () => t("열기");
 function guide(id, title2, steps, _host) {
@@ -1229,9 +1477,12 @@ export {
   applyTheme,
   bars,
   button,
+  cellsOf,
   choice,
+  choicesOf,
   chrome,
   closeMenu,
+  closePeek,
   dayKey,
   dayStrip,
   dialog,
@@ -1249,11 +1500,13 @@ export {
   h,
   header,
   help,
+  isUnit,
   items,
   keys,
   keysDialog,
   lang,
   launcher,
+  legend,
   link,
   load,
   locale,
@@ -1275,6 +1528,8 @@ export {
   openWord,
   ownCard,
   pageHead,
+  paramsOf,
+  peek,
   prefs,
   previewFonts,
   primaryLink,
@@ -1292,6 +1547,7 @@ export {
   svg,
   t,
   tag,
+  tile,
   title,
   toggle,
   values,

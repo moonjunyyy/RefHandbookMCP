@@ -301,7 +301,7 @@ def test_every_portal_page_leads_back_to_the_main_page(env):
     c, _ = login(app, "moon", "moon-password-1")
     for path in ("/", "/admin/users", "/admin/users/alice"):
         page = c.get(path).text
-        assert f'<a class="brand" href="/">{s.realm} <span>Account</span></a>' in page and s.realm.isupper()
+        assert f'<a class="brand" href="/" id="brand">{s.realm} <span>Account</span></a>' in page and s.realm.isupper()
 
 
 def test_an_admin_deletes_an_account_after_typing_its_name(env):

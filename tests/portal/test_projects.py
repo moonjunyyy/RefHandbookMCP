@@ -1,7 +1,8 @@
 """Projects (portal/projects.py, /account/api/v1/projects): groups people make themselves — made by a
-member, found and joined by policy, managed by owners, archived rather than deleted — over the fake
-directory the other tests use."""
+member, found and joined by policy, owned by one member who sets who may do what, archived or deleted —
+over the fake directory the other tests use."""
 
+import json
 import re
 
 from portal.directory import DirectoryError
@@ -24,7 +25,7 @@ def test_a_member_makes_a_project_and_owns_it(env):
     assert r.status_code == 201
     v = r.json()
     assert v["cn"] == "chain" and v["gid"] >= s.project_gid_min and v["members"] == ["alice"]
-    assert v["owners"] == ["alice"] and v["role"] == "owner" and v["may"]["manage"] and not v["may"]["leave"]
+    assert v["owner"] == "alice" and v["role"] == "owner" and v["may"]["manage"] and not v["may"]["leave"]
     # the group is a POSIX group under the projects' OU, apart from the site's role groups
     assert d.projects["chain"]["members"] == {"alice"} and d.projects["chain"]["description"] == "사슬 이미지"
     assert "chain" not in api(c, s, "GET", "/me").json()["user"]["groups"]
@@ -85,33 +86,122 @@ def test_joining_by_policy(env):
     assert api(h, s, "POST", f"{P}/join", {"token": token}).status_code == 403
 
 
-def test_owners_members_and_the_last_owner(env):
+def test_one_owner_members_and_the_hand_over(env):
     s, d, k, ka, app, _ = env
     a, _ = login(app, "alice", "alice-password-1")
     h, _ = login(app, "helen", "helen-password-1")
     create(a, s, "team", join_policy="invite")
-    # a non-owner manages nothing
+    # one who is not in it manages nothing
     assert api(h, s, "PUT", f"{P}/team/members/helen", {}).status_code == 403
     assert api(h, s, "PATCH", f"{P}/team", {"title": "x"}).status_code == 403
-    # the owner adds, makes an owner, steps down, leaves
     assert api(a, s, "PUT", f"{P}/team/members/nobody", {}).status_code == 403  # no such user
     v = api(a, s, "PUT", f"{P}/team/members/helen", {}).json()
-    assert v["members"] == ["alice", "helen"] and v["owners"] == ["alice"]
+    assert v["members"] == ["alice", "helen"] and v["owner"] == "alice"
     assert api(a, s, "PUT", f"{P}/team/members/helen", {}).status_code == 400  # already in
-    assert api(a, s, "DELETE", f"{P}/team/owners/alice").status_code == 403  # the last owner
+    # a member with the base alone manages nothing either
+    assert api(h, s, "PATCH", f"{P}/team", {"title": "x"}).status_code == 403
+    assert api(h, s, "PUT", f"{P}/team/members/moon", {}).status_code == 403
+    # the owner cannot leave or be removed; the project is handed over, by the owner alone
     assert api(a, s, "POST", f"{P}/team/leave").status_code == 403
     assert api(a, s, "DELETE", f"{P}/team/members/alice").status_code == 403
-    assert api(a, s, "PUT", f"{P}/team/owners/helen", {}).json()["owners"] == ["alice", "helen"]
-    assert api(a, s, "DELETE", f"{P}/team/owners/alice").json()["owners"] == ["helen"]
-    assert api(a, s, "GET", f"{P}/team").json()["role"] == "member"
+    assert api(h, s, "POST", f"{P}/team/owner", {"uid": "helen"}).status_code == 403
+    assert api(a, s, "POST", f"{P}/team/owner", {"uid": "alice"}).status_code == 400
+    assert api(a, s, "POST", f"{P}/team/owner", {"uid": "moon"}).status_code == 400  # not a member
+    v = api(a, s, "POST", f"{P}/team/owner", {"uid": "helen"}).json()
+    assert v["owner"] == "helen" and v["role"] == "member" and not v["may"]["members"] and v["may"]["leave"]
     v = api(a, s, "POST", f"{P}/team/leave").json()
     assert not v["member"] and v["role"] == "none" and d.projects["team"]["members"] == {"helen"}
-    assert "requests" not in api(a, s, "GET", f"{P}/team").json()  # listed, so still seen; no longer managed
-    # removing an owner who is not the last one drops the ownership too
-    api(h, s, "PUT", f"{P}/team/members/alice", {})
-    api(h, s, "PUT", f"{P}/team/owners/alice", {})
-    v = api(h, s, "DELETE", f"{P}/team/members/alice").json()
-    assert v["owners"] == ["helen"] and v["members"] == ["helen"]
+    assert "requests" not in api(a, s, "GET", f"{P}/team").json()  # listed, so still seen; not managed
+    assert (env[5] / "audit.log").read_text().count('"project_owner_handover"') == 1
+
+
+def test_permission_groups_the_base_and_the_published_file(tmp_path):
+    from portal.config import Settings
+    from portal.invites import InviteStore
+    from portal.main import create_app
+    from portal.projects import ProjectStore
+    from portal.requests import RequestStore
+
+    from .test_app import FakeDirectory, FakeKAdmin, FakeKerberos
+
+    tmp = tmp_path
+    s = Settings(session_secret="x" * 40, cookie_secure=False, audit_log=str(tmp / "audit.log"), kadmin_policy="",
+                 projects_policy=str(tmp / "policy.json"))
+    d, k = FakeDirectory(s), FakeKerberos()
+    app = create_app(s, d, k, FakeKAdmin(k, d), RequestStore(str(tmp / "requests.db")),
+                     invites=InviteStore(str(tmp / "invites.db")), projects=ProjectStore(str(tmp / "projects.db")))
+    assert json.loads((tmp / "policy.json").read_text())["projects"] == {}  # written at start
+    a, _ = login(app, "alice", "alice-password-1")
+    h, _ = login(app, "helen", "helen-password-1")
+    create(a, s, "lab", join_policy="open")
+    api(h, s, "POST", f"{P}/lab/join", {})
+    v = api(h, s, "GET", f"{P}/lab").json()
+    assert v["rights"] == [] and not v["may"]["members"] and not v["may"]["grant"]  # the base: nothing of the catalogue
+    assert [g["id"] for g in v["policy"]["groups"]] == ["admin"] and v["policy"]["base"] == []
+    assert [x["app"] for x in v["catalogue"]] == ["project", "calendar", "tasks"]
+    assert [c["name"] for c in v["common"]] == ["일정", "할 일", "노트"]  # what the apps do: every member's, shown apart
+    # the owner alone makes groups and sets the base; giving a group needs 'grant'
+    assert api(h, s, "PUT", f"{P}/lab/roles/new", {"title": "x", "keys": []}).status_code == 403
+    assert api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "y", "keys": ["nope"]}).status_code == 400
+    assert api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "y", "keys": ["event.create"]}).status_code == 400  # the app's own, not a permission
+    v = api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "담당 정하기", "keys": ["task.assign", "event.assign"]}).json()
+    rid = next(g["id"] for g in v["policy"]["groups"] if g["title"] == "담당 정하기")
+    assert next(g for g in v["policy"]["groups"] if g["id"] == rid)["keys"] == ["event.assign", "task.assign"]
+    assert api(h, s, "PUT", f"{P}/lab/members/helen/roles/{rid}", {}).status_code == 403
+    assert api(a, s, "PUT", f"{P}/lab/members/alice/roles/{rid}", {}).status_code == 400  # the owner has it all
+    v = api(a, s, "PUT", f"{P}/lab/members/helen/roles/{rid}", {}).json()
+    assert v["policy"]["grants"] == {"helen": [rid]}
+    v = api(h, s, "GET", f"{P}/lab").json()
+    assert v["rights"] == ["event.assign", "task.assign"]
+    assert api(h, s, "PATCH", f"{P}/lab", {"title": "Lab"}).status_code == 403  # not in that group
+    # 관리자: the whole catalogue — settings and members; still not the owner's acts
+    api(a, s, "PUT", f"{P}/lab/members/helen/roles/admin", {})
+    assert api(h, s, "PATCH", f"{P}/lab", {"title": "Lab"}).status_code == 200
+    assert api(h, s, "PUT", f"{P}/lab/base", {"keys": []}).status_code == 403
+    assert api(h, s, "PUT", f"{P}/lab/roles/{rid}", {"title": "z", "keys": []}).status_code == 403
+    assert api(h, s, "DELETE", f"{P}/lab?confirm=lab").status_code == 403
+    assert api(h, s, "POST", f"{P}/lab/owner", {"uid": "helen"}).status_code == 403
+    api(a, s, "PUT", f"{P}/lab/base", {"keys": ["task.assign"]})
+    # the file the calendar service reads says the same, readable by it
+    e = json.loads((tmp / "policy.json").read_text())["projects"]["lab"]
+    assert e["owner"] == "alice" and e["base"] == ["task.assign"] and e["grants"] == {"helen": [rid, "admin"]}
+    assert e["groups"][rid]["title"] == "담당 정하기" and (tmp / "policy.json").stat().st_mode & 0o777 == 0o644
+    # 관리자 stays; a deleted group leaves its members; a member who goes takes no group along
+    assert api(a, s, "DELETE", f"{P}/lab/roles/admin").status_code == 400
+    assert api(a, s, "DELETE", f"{P}/lab/roles/{rid}").json()["policy"]["grants"] == {"helen": ["admin"]}
+    api(a, s, "DELETE", f"{P}/lab/members/helen")
+    assert "helen" not in json.loads((tmp / "policy.json").read_text())["projects"]["lab"]["grants"]
+
+
+def test_several_owners_become_one(tmp_path):
+    from portal.projects import ProjectStore
+
+    db = str(tmp_path / "p.db")
+    st = ProjectStore(db)
+    st.add("old", "Old", "", "request", True, "helen")
+    st.db.execute("INSERT INTO owners VALUES ('old', 'alice')")
+    st.db.execute("INSERT INTO owners VALUES ('old', 'bob')")
+    st = ProjectStore(db)  # opened again: the record before permissions
+    assert st.get("old").owners == ["helen"] and st.grants("old") == {"alice": ["admin"], "bob": ["admin"]}
+    st.db.execute("DELETE FROM owners")
+    st.db.execute("INSERT INTO owners VALUES ('old', 'zed')")
+    st.db.execute("INSERT INTO owners VALUES ('old', 'carl')")
+    st = ProjectStore(db)  # its maker no longer an owner: the first by name
+    assert st.get("old").owners == ["carl"] and "admin" in st.grants("old")["zed"]
+
+
+def test_the_rights_a_service_reads():
+    from portal import permissions as pm
+
+    # the catalogue is the project unit's own features; what the apps do is not in it
+    assert pm.KEYS == ("members", "settings", "grant", "event.assign", "task.assign")
+    assert pm.rights(None, "x", True) == set()  # the base: nothing of the catalogue unless the owner gives it
+    assert pm.rights({"owner": "x"}, "x", False) == set()
+    assert pm.rights({"owner": "x"}, "x", True) >= set(pm.KEYS) | set(pm.OWNER_ACTS)
+    # keys a project kept from before (event.create, event.edit …) grant nothing and break nothing
+    e = {"owner": "o", "base": ["task.assign", "nope", "event.create"], "groups": {"g": {"keys": ["event.assign", "event.edit"]}},
+         "grants": {"m": ["g", "gone"]}}
+    assert pm.rights(e, "m", True) == {"task.assign", "event.assign"} and pm.rights(e, "n", True) == {"task.assign"}
 
 
 def test_settings_archiving_and_the_admin(env):
@@ -204,3 +294,57 @@ def test_the_directory_refusing_is_a_reference_and_leaves_no_half_project(env):
     d.fail_projects = None
     assert api(a, s, "GET", P).json()["projects"] == []
     assert create(a, s, "half").status_code == 201  # the name is free: nothing was kept
+
+
+def test_a_projects_storage_shows_to_its_members_and_root_is_asked_for_it(tmp_path):
+    from portal.config import Settings
+    from portal.invites import InviteStore
+    from portal.main import create_app
+    from portal.projects import ProjectStore
+    from portal.requests import RequestStore
+
+    from .test_app import FakeDirectory, FakeKAdmin, FakeKerberos
+
+    asked = tmp_path / "provision-requests"
+    s = Settings(session_secret="x" * 40, cookie_secure=False, audit_log=str(tmp_path / "audit.log"), kadmin_policy="",
+                 projects_root=str(tmp_path / "project"), provision_requests=str(asked))
+    d, k = FakeDirectory(s), FakeKerberos()
+    app = create_app(s, d, k, FakeKAdmin(k, d), projects=ProjectStore(":memory:"), requests=RequestStore(":memory:"),
+                     invites=InviteStore(":memory:"))
+    a, _ = login(app, "alice", "alice-password-1")
+    h, _ = login(app, "helen", "helen-password-1")
+    v = create(a, s, "chain").json()
+    assert v["storage"] == str(tmp_path / "project" / "chain") and v["storage_ready"] is False
+    assert float(asked.read_text()) > 0  # root makes the root and the share now (portal/provision.py)
+    (tmp_path / "project" / "chain").mkdir(parents=True)
+    assert api(a, s, "GET", f"{P}/chain").json()["storage_ready"] is True
+    seen = api(h, s, "GET", f"{P}/chain").json()  # listed, and she is no member: the path is not hers to see
+    assert seen["storage"] is None and seen["storage_ready"] is False
+    for step in ("archive", "restore"):  # the share is withdrawn and given back
+        asked.unlink()
+        assert api(a, s, "POST", f"{P}/chain/{step}").status_code == 200 and asked.exists()
+    asked.unlink()
+    assert api(a, s, "DELETE", f"{P}/chain?confirm=chain").status_code == 200 and asked.exists()
+    # a site that keeps no storage for projects says none
+    off = create_app(Settings(session_secret="x" * 40, cookie_secure=False, audit_log=str(tmp_path / "audit.log"), kadmin_policy="",
+                              projects_root="", provision_requests=str(asked)), d, k, FakeKAdmin(k, d),
+                     projects=ProjectStore(":memory:"), requests=RequestStore(":memory:"), invites=InviteStore(":memory:"))
+    a2, _ = login(off, "alice", "alice-password-1")
+    assert create(a2, s, "quiet").json()["storage"] is None
+
+
+def test_the_services_read_the_published_file(tmp_path):
+    from portal import permissions as pm
+
+    path = tmp_path / "policy.json"
+    policy = pm.Policy(str(path))
+    # no file yet (or none named): every member holds the base, no one more
+    assert policy.rights("lab", "bob", True) == set(pm.DEFAULT_BASE) and pm.Policy("").rights("lab", "bob", True) == set(pm.DEFAULT_BASE)
+    assert policy.rights("lab", "bob", False) == set()
+    pm.publish(str(path), {"lab": {"owner": "alice", "base": [], "groups": {"g": {"title": "t", "keys": ["task.assign"]}}, "grants": {"bob": ["g"]}}})
+    assert policy.rights("lab", "bob", True) == {"task.assign"} and policy.rights("lab", "alice", True) >= set(pm.KEYS)
+    assert policy.rights("other", "bob", True) == set(pm.DEFAULT_BASE)  # a project the file does not describe yet
+    pm.publish(str(path), {"lab": {"owner": "alice", "base": ["event.assign"], "groups": {}, "grants": {}}})
+    assert policy.rights("lab", "bob", True) == {"event.assign"}  # read again when it changes
+    path.write_text("not json")
+    assert policy.rights("lab", "bob", True) == set(pm.DEFAULT_BASE)  # unreadable: the base

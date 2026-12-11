@@ -8,9 +8,14 @@ import { setLang } from './i18n';
 import { COLOR_ROLES, normalizeHex, paletteTokens } from './colors';
 import type { ColorRole, ColorScheme, ThemeColors } from './colors';
 
-/** A widget's cells on the grid: one of the sizes the site declares (`frame.sizes`, from portal/site.py SIZES). */
+/** A widget's room on the grid, in the grid's units: one of the sizes the site declares (`frame.sizes`, from
+ * portal/site.py SIZES); `frame.grid` units make a cell's side. */
 export interface Size { id: string; cols: number; rows: number }
-export interface Widget { id: string; title: string; description: string; href: string; size: string }
+/** A setting a widget declares ([[app.widget.param]]): one of `choices`, or one of the person's own objects read
+ * `from` a path of the site (`list` in its answer; an item's `value` and `label`) with `all`, the word for no filter. */
+export interface Param { id: string; label: string; default: string; choices?: { value: string; label: string }[];
+                         from?: { path: string; list: string; value: string; label: string }; all?: string }
+export interface Widget { id: string; title: string; description: string; href: string; size: string; params?: Param[] }
 
 /** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
 export interface Address { label: string; value: string }
@@ -34,18 +39,24 @@ export interface LookPrefs { palette?: string; corner?: string; type?: string; h
   accent?: string; colors?: Partial<Record<ColorScheme, ThemeColors>>; radius?: number; imageBlur?: number; imageDim?: number;
 }
 export interface Frame { uid: string | null; title: string; signin: string; portal: string; lang: string;
-                         theme: string; frame: number; cards: Card[]; menu: { label: string; href: string }[]; sizes: Size[]; look: Look }
+                         theme: string; frame: number; cards: Card[]; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 
-export interface Placement { app: string; widget: string; size?: string }  // size: the person's own, else the widget's declared one
+/** A place a person gave a widget: its size and title (their own, else the widget's) and its settings (the
+ * widget's declared parameters, as they set them here). The same widget may have several places. */
+/** A cell of the main page. `at`: where the person put it — by the count of the grid's unit columns, the column and
+ * the row of its first unit (from 1). A window of another width has places of its own; with none, the cells flow. */
+export interface Placement { app: string; widget: string; size?: string; title?: string; params?: Record<string, string>;
+                             at?: Record<string, [number, number]> }
 export interface Prefs {
   lang: string;        // 'auto' (the browser's), or a language the site has
   theme: Theme;        // 'auto' (the OS's), 'light' or 'dark'
   start: string;       // '/' (the main page) or an address of the site to open after signing in
   apps: string[];      // the apps the person turned on, in their order; a new account starts with the apps the site file marks default
-  home: Placement[];   // the main page's widgets, in their order; [] = each app's first widget, as turned on
+  bar?: string[];      // of those, the ones on the header's bar (the rest are under its '⋯'); absent: all of them
+  home: Placement[];   // the main page's widgets, in the reading order of their places; [] = each app's first widget, as turned on
   seen: string[];      // app ids the person has been shown: any other is new to them
   guides?: string[]; // completed/skipped guide versions, separate from catalog discovery
   homeCustomized?: boolean;  // an explicitly empty home is different from the initial launchers
@@ -56,7 +67,7 @@ export interface Prefs {
  * R13) — filled from the frame once it is loaded; a kept `apps`, an empty one too, is the person's own choice. */
 export const DEFAULTS: Prefs = { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: [], look: {} };
 export const frame: Frame = { uid: null, title: '', signin: '/auth', portal: '/account', lang: 'ko', theme: 'auto', frame: 0,
-                              cards: [], menu: [], sizes: [], look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
+                              cards: [], menu: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
 
 /** An image under the page: an address of this site or an https one, nothing that could leave the url("…"). */
 export const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
@@ -159,6 +170,13 @@ function putLook(t: LookTokens): void {
 }
 let schemeWatched = false;
 /** The size a placement has: its own, else its widget's; unknown ids fall back to the first declared size. */
+/** A size in whole cells — what a widget's module is told and what a person reads (2×1). */
+export function cellsOf(s: Size): Size {
+  return { id: s.id, cols: s.cols / frame.grid, rows: s.rows / frame.grid };
+}
+/** Whether a size is one unit of the grid: room for an app's mark and a name under it, nothing else. */
+export const isUnit = (s: Size): boolean => frame.grid > 1 && s.cols === 1 && s.rows === 1;
+
 export function sizeOf(id: string | undefined): Size {
   return frame.sizes.find(s => s.id === id) ?? frame.sizes[0] ?? { id: '1x1', cols: 1, rows: 1 };
 }
@@ -186,6 +204,7 @@ function fromStored(raw: Record<string, unknown>, cards: Card[]): Prefs {
   const p: Prefs = { ...DEFAULTS, ...raw, apps: [...DEFAULTS.apps] } as Prefs;
   if ('apps' in raw) p.apps = Array.isArray(raw.apps) ? (raw.apps as string[]) : [];
   if (!Array.isArray(p.home)) p.home = [];
+  if (p.bar !== undefined) p.bar = Array.isArray(p.bar) ? p.bar.filter((x): x is string => typeof x === 'string') : undefined;
   p.guides = Array.isArray(p.guides) ? p.guides.filter((x): x is string => typeof x === 'string') : [];
   if (!('apps' in raw) && (Array.isArray(raw.order) || Array.isArray(raw.hidden))) {
     const hidden = new Set((raw.hidden as string[]) ?? []);
@@ -217,6 +236,7 @@ export async function load(): Promise<Frame> {
     .map(c => typeof (c.code as unknown) === 'string' ? { ...c, code: (c.code as unknown as string) ? [{ label: '', value: c.code as unknown as string }] : [] } : c);
   frame.menu ??= [];
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: '1x1', cols: 1, rows: 1 }];
+  frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given: Partial<Look> = frame.look ?? {};  // an older sign-in's answer has no look: theme.css as it is
   frame.look = { palette: given.palette ?? [], corner: given.corner ?? [], type: given.type ?? [], heading: given.heading ?? [], mono: given.mono ?? [],
                  size: given.size ?? [], columns: given.columns ?? [], fonts: given.fonts ?? '', groups: given.groups ?? {} };

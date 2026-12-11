@@ -1,0 +1,13 @@
+# @@generated@@
+# Make a new account's storage root and home as soon as the account is made: the portal writes this file
+# then (portal/provision.py), and @@name@@-provision.service makes them (@@name@@-provision.timer comes by
+# every minute besides, for an account made any other way).
+[Unit]
+Description=@@name@@ storage roots and homes, made when an account is
+
+[Path]
+PathChanged=/var/lib/@@unit:portal@@/provision-requests
+Unit=@@name@@-provision.service
+
+[Install]
+WantedBy=paths.target

@@ -174,9 +174,10 @@ def test_connection_only_apps_open_their_information_page(app):
     c, _ = sign_in(app)
     cards = c.get('/auth/api/v1/me').json()['cards']
     assert all(c['href'] for c in cards)
-    for app_id in ('smb', 'refhandbook'):
-        c = next(x for x in cards if x['id'] == app_id)
-        assert c['code'] and c['href'] == f'/app/{app_id}'
+    smb = next(x for x in cards if x['id'] == 'smb')
+    assert smb['code'] and smb['href'] == '/app/smb'
+    handbook = next(x for x in cards if x['id'] == 'refhandbook')  # it has a page of its own now: the knowledge graph
+    assert handbook['code'] and handbook['href'] == '/handbook'
 
 
 def test_the_sign_in_serves_the_frame(app):
@@ -220,6 +221,9 @@ def test_the_frame_declares_the_sizes_and_the_default_apps(app):
     assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "vault", "board"]  # the board: the notices reach everyone
     assert all(c["optional"] for c in me["cards"] if c["default"])
     assert me["sizes"] == [{"id": k, "cols": c, "rows": r} for k, (c, r) in site.SIZES.items()]
+    # the grid's unit: one size is one unit (the icon tile, the first — the default), the others are whole cells
+    assert me["grid"] == site.GRID and next(iter(site.SIZES.values())) == (1, 1)
+    assert all(c % site.GRID == 0 and r % site.GRID == 0 for c, r in list(site.SIZES.values())[1:])
     assert all(w["size"] in site.SIZES for c in me["cards"] for w in c["widgets"])
 
 
@@ -261,12 +265,77 @@ def test_a_services_widget_names_its_own_path(tmp_path):
     assert s.apps[0].widgets[0].href == "/x/widget.js" and s.apps[0].widgets[0].size == "2x1"
 
 
+# ── a widget's settings ([[app.widget.param]]): declared in the site file, kept by a person with each place ──
+
+PARAM = WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\n[[app.widget.param]]\n'
+DAYS = 'id = "days"\nlabel = "기간"\ndefault = "7"\nchoices = [{ value = "3", label = "사흘" }, { value = "7", label = "이레" }]\n'
+FROM = 'from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" }\n'
+
+
+def test_a_widget_declares_its_settings(tmp_path):
+    f = tmp_path / "site.toml"
+    f.write_text(PARAM + DAYS + 'tr.en = { label = "Range", choices = { "3" = "3 days" } }\n'
+                 '[[app.widget.param]]\nid = "calendar"\nlabel = "캘린더"\n' + FROM + 'all = "모든 캘린더"\ntr.en = { label = "Calendar", all = "All calendars" }\n')
+    days, cal = site.load(f, facts(str(SITE))).apps[0].widgets[0].params
+    assert days.json("ko") == {"id": "days", "label": "기간", "default": "7", "choices": [{"value": "3", "label": "사흘"}, {"value": "7", "label": "이레"}]}
+    assert days.json("en") == {"id": "days", "label": "Range", "default": "7", "choices": [{"value": "3", "label": "3 days"}, {"value": "7", "label": "이레"}]}
+    assert cal.json("en") == {"id": "calendar", "label": "Calendar", "default": "", "all": "All calendars",
+                              "from": {"path": "/calendar/api/v1/calendars", "list": "calendars", "value": "id", "label": "name"}}
+    assert cal.json("ko")["all"] == "모든 캘린더"
+
+
+@pytest.mark.parametrize("bad, message", [
+    (PARAM + 'id = "days"\nlabel = "기간"\n', "one of choices and from"),
+    (PARAM + DAYS + FROM + 'all = "모두"\n', "one of choices and from"),
+    (PARAM + DAYS.replace('default = "7"', 'default = "9"'), "default is one of its choices"),
+    (PARAM + DAYS + 'colour = "red"\n', "unknown parameter fields"),
+    (PARAM + DAYS + 'all = "모두"\n', "all goes with from"),
+    (PARAM + 'id = "cal"\nlabel = "캘린더"\nfrom = { path = "https://elsewhere/x", list = "a", value = "id", label = "name" }\nall = "모두"\n', "a path of the site"),
+    (PARAM + 'id = "cal"\nlabel = "캘린더"\n' + FROM, "the word for no filter"),
+    (PARAM + DAYS + '[[app.widget.param]]\n' + DAYS, "parameter id is declared twice"),
+    (PARAM + DAYS + 'tr.en = { title = "x" }\n', "names label, all or choices"),
+    (PARAM + 'id = "Bad Id"\nlabel = "기간"\n', "a parameter needs an id"),
+])
+def test_a_bad_setting_is_refused(tmp_path, bad, message):
+    f = tmp_path / "site.toml"
+    f.write_text(bad)
+    with pytest.raises(site.SiteError, match=message):
+        site.load(f, facts(str(SITE)))
+
+
+def test_the_frame_carries_a_widgets_settings(app):
+    """A widget's settings reach the page through /me in the person's language; a widget without any is as before."""
+    c, _ = sign_in(app)
+    me = c.get("/auth/api/v1/me").json()
+    widgets = {w["id"]: w for w in next(x for x in me["cards"] if x["id"] == "calendar")["widgets"]}
+    assert [p["id"] for p in widgets["upcoming"]["params"]] == ["days", "calendar", "form"]
+    assert [p["id"] for p in widgets["tasks"]["params"]] == ["list"]  # which list a place shows: the viewer's own choice
+    assert widgets["upcoming"]["params"][0]["default"] == "7" and widgets["upcoming"]["params"][1]["all"] == "모든 캘린더"
+    en = c.get("/auth/api/v1/me", headers={"Accept-Language": "en"}).json()
+    days = next(w for x in en["cards"] if x["id"] == "calendar" for w in x["widgets"] if w["id"] == "upcoming")["params"][0]
+    assert days["label"] == "Range" and [o["label"] for o in days["choices"]] == ["3 days", "7 days", "14 days"]
+
+
+def test_every_setting_is_said_in_both_languages():
+    s = site.load(SITE, facts(str(SITE)))
+    seen = 0
+    for a in s.apps:
+        for w in a.widgets:
+            for p in w.params:
+                seen += 1
+                ko, en = p.json("ko"), p.json("en")
+                assert en["label"] != ko["label"], (a.id, w.id, p.id)
+                assert "all" not in ko or en["all"] != ko["all"], (a.id, w.id, p.id)
+                assert all(x["label"] != y["label"] for x, y in zip(en.get("choices", []), ko.get("choices", []))), (a.id, w.id, p.id)
+    assert seen  # the shipped file declares some
+
+
 # ── C6: the pages are held to the rules ───────────────────────────────────
 
 PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
-RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "schedule.ts": 0, "grant.ts": 0,
+RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
            "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "tabs.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
@@ -396,4 +465,47 @@ def test_widgets_draw_with_the_frames_parts():
         assert not re.search(r"h\(\s*'(?:ul|ol|li)'", text), f"{p.name} writes list markup of its own"
         assert "from '/auth/static/site.js'" in text and re.search(r"\b(?:items|bars|monthGrid|dayStrip)\b", text), f"{p.name} draws without the frame's parts"
     home = (WEB / "src" / "pages" / "home.ts").read_text()
-    assert "mount(el, c, w, size)" in home  # the module learns the cell's size
+    assert "mount(el, c, w, size, p)" in home  # the module learns the cell's size, and the place's settings
+
+
+def test_where_a_line_may_end_is_one_inherited_rule():
+    """A line ends at a space, not inside a word (Korean breaks between any two syllables unless
+    told otherwise). The rule is theme.css's, on the root, so the pages and an app with parts of its own inherit it;
+    no part sets it again, and 'break anywhere' stays on code, addresses and values, never on prose or a title."""
+    theme = (STATIC / "theme.css").read_text()
+    assert re.search(r":root\s*\{[^}]*word-break:\s*keep-all;[^}]*overflow-wrap:\s*break-word;", theme)
+    anywhere = {"dd", ".secret", "code.address", "pre", "ol.history li", ".branches code", "dialog code.root", ".kg-meta",
+                ".kg-text", ".kg-links dd"}
+    offenders = []
+    for sheet in sorted(STATIC.glob("*.css")):
+        for rule in re.finditer(r"([^{}]+)\{([^{}]*)\}", sheet.read_text()):
+            selector, body = " ".join(rule.group(1).split("*/")[-1].split()), rule.group(2)
+            if "word-break: keep-all" in body and sheet.name != "theme.css":
+                offenders.append(f"{sheet.name}: {selector} repeats the rule")
+            if "overflow-wrap: anywhere" in body and not set(selector.split(", ")) <= anywhere:
+                offenders.append(f"{sheet.name}: {selector} breaks anywhere")
+    assert not offenders, "\n".join(offenders)
+
+
+
+def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
+    """docs/frame.md §1: the theme and the layout are the site's, on every page. A page a service renders itself
+    comes from one of three shells, and each takes the frame the way the site's pages do (web/index.html):
+    theme.js before the stylesheet, the header's skeleton, the frame's script. A new hand-made document
+    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals page lost the theme."""
+    src = ROOT / "src"
+    made = sorted(str(p.relative_to(src)) for p in src.rglob("*")
+                  if p.suffix in (".py", ".html") and "<!doctype html" in p.read_text(encoding="utf-8").lower())
+    assert made == ["portal/templates/base.html", "portal/templates/sso_base.html", "refhandbook/page.py"], made
+    for name in ("base.html", "sso_base.html"):
+        text = (src / "portal" / "templates" / name).read_text(encoding="utf-8")
+        assert text.index("/static/theme.js") < text.index("/static/style.css") < text.index("/static/shell.js"), name
+        assert 'id="brand"' in text and '<nav id="nav">' in text and '<main id="main">' in text, name
+        assert "<style" not in text and " style=" not in text, name
+    for name in sorted(p.name for p in (src / "portal" / "templates").glob("*.html")):
+        if name not in ("base.html", "sso_base.html"):  # every other template is a body in one of the two
+            assert '{% extends "' in (src / "portal" / "templates" / name).read_text(encoding="utf-8"), name
+    shell = (src / "portal" / "static" / "shell.js").read_text(encoding="utf-8")
+    assert "from './site.js'" in shell and "await load();" in shell and "chrome();" in shell
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert index.index("/auth/static/theme.js") < index.index("/auth/static/style.css") and 'id="nav"' in index

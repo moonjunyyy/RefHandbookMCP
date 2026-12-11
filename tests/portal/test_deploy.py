@@ -143,8 +143,9 @@ def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, cap
     assert (root / "etc/nginx/sites-enabled/www.m00nny.kr.conf").is_symlink()
     assert (root / "opt/m00nny-site/src/portal/deploy.py").exists() and not (root / "opt/m00nny-portal/.git").exists()
     assert not retired.exists() and ["systemctl", "disable", "--now", "m00nny-dav-homes.timer"] in sh.calls
+    helpers = {f"m00nny-{h}" for h in deploy.HELPERS}  # root's reconcilers: restarted first, not among the services
     restarts = [c[2] for c in sh.calls if c[:2] == ["systemctl", "restart"] and c[2].endswith(".service")
-                and "mounts" not in c[2]]
+                and c[2] not in helpers]
     assert restarts == [f"m00nny-{r}.service" for r in ("portal", "sso", "apps", "vault", "calendar", "handbook", "runner")]  # one by one
     assert not any(c[:2] == ["systemctl", "stop"] for c in sh.calls)  # the sockets are up: nothing stops
     # one virtualenv for both packages, from the lock
@@ -331,7 +332,7 @@ def test_the_pages_take_over_their_paths_once_published_and_not_before(fresh, tm
     assert "location = / {" not in after[f"/etc/nginx/sites-available/{f.domain}.conf"][0]
     apps = after[f"/etc/nginx/snippets/{f.name}-apps.conf"][0]
     n = len(next(a for a in site.load(SITE, f).apps if a.id == "site").pages)
-    assert "location = / {" in apps and apps.count("rewrite ^ /apps/site/index.html last;") == n == 12  # the site file's pages
+    assert "location = / {" in apps and apps.count("rewrite ^ /apps/site/index.html last;") == n == 13  # the site file's pages
 
 
 def test_the_calendar_and_the_vault_have_their_units():
@@ -344,6 +345,19 @@ def test_the_calendar_and_the_vault_have_their_units():
     assert "uvicorn portal.vault:create_app" in vault and "PORTAL_VAULT_STAGE=/run/m00nny-vault-mounts" in vault
     assert "ReadWritePaths=-/run/m00nny-vault-mounts" in vault and "EnvironmentFile=-/etc/m00nny-vault/vault.env" in vault
     mounts = files["/etc/systemd/system/m00nny-vault-mounts.service"][0]
+    # where a vault may be: one value in both units, from the site's storage, before the host's own file (which overrides)
+    import dataclasses
+
+    from portal.config import vault_roots_of
+
+    said = f"Environment=PORTAL_VAULT_ROOTS={vault_roots_of(f)}\n"
+    assert "{group}=project" in said and "=storage" in said
+    bare = dataclasses.replace(f, extra={k: v for k, v in f.extra.items() if k not in ("storage_format", "projects_root")})
+    assert vault_roots_of(bare) == "/data/{user}=storage,/project/{group}=project"  # the places as recorded, where the site says none
+    assert vault_roots_of(dataclasses.replace(f, extra=bare.extra | {"storage_format": "/srv/{uid}", "projects_root": "/srv/shared/"})) == \
+        "/srv/{user}=storage,/srv/shared/{group}=project"
+    for unit in (vault, mounts):
+        assert said in unit and unit.index(said) < unit.index("EnvironmentFile=-/etc/m00nny-vault/vault.env")
     assert ("refhandbook mounts --picks vault --roots-env PORTAL_VAULT_ROOTS --data-dir /var/lib/m00nny-vault "
             "--service-user m00nny-vault --stage /run/m00nny-vault-mounts") in mounts
     assert "PathChanged=/var/lib/m00nny-vault/mount-requests" in files["/etc/systemd/system/m00nny-vault-mounts.path"][0]

@@ -470,12 +470,9 @@ class UserStores:
         if hb is None:
             (self.root / "users").mkdir(parents=True, exist_ok=True)
             hb = Handbook(self.root / "users" / f"{uid}.db")
-            from .research import ensure_cards
-
-            ensure_cards(hb)  # the rs-* cards are there before the first lookup, index or open_entry
             from .kernel import runtime
 
-            runtime.attach(hb)  # the first open after an upgrade migrates this user's store
+            runtime.attach(hb)  # the first open after an upgrade migrates this user's store and loads the server's cards
             self._open[uid] = hb
         return hb
 
@@ -490,7 +487,7 @@ def _consent(req: str, client: str, dest: str, uid: str, cfg: Config, error: str
     e = html.escape  # a text is escaped before its values (markup of ours) go in
     switch = f"{cfg.login_url}?switch=1&next=/login?req={req}"
     body = (f'<section class="card narrow"><h1>{e(t("Claude 연결"))}</h1>'
-            f'<p class="muted">{e(t("{client}이(가) 연구 원장 접근을 요청합니다.")).format(client=f"<b>{e(client)}</b>")}<br>'
+            f'<p class="muted">{e(t("{client}이(가) 핸드북 접근을 요청합니다.")).format(client=f"<b>{e(client)}</b>")}<br>'
             f'{e(t("돌아갈 곳:"))} <code>{e(dest)}</code></p>'
             + (f'<div class="flash error">{e(error)}</div>' if error else "")
             + f'<form method="post" action="login"><input type="hidden" name="req" value="{e(req)}">'
@@ -506,9 +503,10 @@ def _origin(uri: str) -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
-def _message(text: str, status: int) -> HTMLResponse:
-    return HTMLResponse(f"<!doctype html><meta charset=utf-8><title>refhandbook</title><p>{html.escape(text)}</p>",
-                        status_code=status, headers={"Cache-Control": "no-store"})
+def _message(text: str, status: int, login_url: str) -> HTMLResponse:
+    """A message of the sign-in flow (an expired request, a request from another site), as a page of the site."""
+    return page(t("Claude 연결"), f'<section class="card narrow"><p>{html.escape(text)}</p></section>',
+                login_url=login_url, status=status)
 
 
 # ── server ───────────────────────────────────────────────────────────────
@@ -521,7 +519,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     The result also carries `provider`, `http_app()` (the ASGI app with this server's host checks)
     and `serve()` (uvicorn on cfg.host:cfg.port).
     """
-    from . import research_api, server
+    from . import graphs, server
 
     accounts = accounts or Accounts(cfg)
     sso_tokens = sso_tokens or SsoTokens(cfg)
@@ -529,7 +527,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     stores = UserStores(cfg.data_dir)
     server._user_store = stores
     os.environ.setdefault("RHB_RUNNER", "external")  # this unit may not create namespaces: the runner unit runs jobs
-    research_api.use_resolver(server.handbook)
+    graphs.use_resolver(server.handbook)
 
     public_host = urlparse(cfg.public_url).netloc
     m = server.make(
@@ -588,7 +586,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         rid = request.query_params.get("req", "")
         got = request_of(rid)
         if got is None:
-            return _message(t(expired), 400)
+            return _message(t(expired), 400, cfg.login_url)
         name, dest, back = await describe(*got)
         uid = sso_tokens.uid(request.headers.get("x-auth-token", ""))
         if uid is None:  # nginx normally sends the browser to the sign-in page before this
@@ -603,7 +601,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         rid = str(form.get("req", ""))[:64]
         got = request_of(rid)
         if got is None:
-            return _message(t(expired), 400)
+            return _message(t(expired), 400, cfg.login_url)
         client_id, params = got
         name, dest, back = await describe(client_id, params)
         if form.get("action") == "deny":
@@ -612,7 +610,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         origin = request.headers.get("origin")
         if origin is not None and origin.rstrip("/") != cfg.public_url:
             log.warning("consent POST from foreign origin %s refused", origin)
-            return _message(t("다른 사이트에서 보낸 요청은 받지 않습니다."), 403)
+            return _message(t("다른 사이트에서 보낸 요청은 받지 않습니다."), 403, cfg.login_url)
         uid = sso_tokens.uid(request.headers.get("x-auth-token", ""))
         if uid is None:
             return RedirectResponse(f"{cfg.login_url}?next=/login?req={rid}", status_code=303)
@@ -625,7 +623,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         try:
             target = await provider.grant(rid, uid)
         except AuthorizeError:  # a concurrent submit already used this request
-            return _message(t(expired), 400)
+            return _message(t(expired), 400, cfg.login_url)
         log.info("consent given by %s (client %s)", uid, client_id)
         return RedirectResponse(target, status_code=303)
 
@@ -647,6 +645,10 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
 
     board_api.install(m, stores=stores, who=who, is_admin=accounts.is_admin, data_dir=Path(cfg.data_dir),
                       public_url=cfg.public_url, lock=server._CALLS)
+
+    from . import graph_api  # the entry graph as nodes and links, for the site's page /handbook
+
+    graph_api.install(m, stores=stores, who=who, public_url=cfg.public_url, lock=server._CALLS)
 
     @m.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> Response:

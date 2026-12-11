@@ -169,6 +169,23 @@ Abuse limits: 5 submissions per address per hour, at most `PORTAL_REQUEST_MAX_PE
 and the page answers the same whether or not a username is taken, so it cannot be used to list
 accounts. Set `PORTAL_REQUESTS=0` to turn it off.
 
+#### Mail on a new request (src/portal/mailer.py)
+
+A new request (not a refused one, not a name already waiting) is mailed to those who may decide it:
+every account in a group whose role holds `review_requests` (`rbac.PERMISSIONS`: today `admin`, so the
+admin group) at the mail the directory has for it, and every address in `request_notify` — each once.
+When the helpdesk is to register or create users, giving its role `review_requests` (and `create_user`)
+makes its members recipients too, at their registered mail; a desk's shared address goes in
+`request_notify`. The message holds the site's name, the username, the name, the purpose, the time and
+the address of the review page — not the requester's mail. Members are read through NSS (`gr_mem`): a
+member whose primary group is the admin group is not listed there.
+
+The host names the relay; with none, nothing is sent and nothing else changes. Settings (`[site]` key,
+or `PORTAL_<NAME>`): `smtp_host`, `smtp_port` (587), `smtp_starttls` (1), `smtp_user`, `mail_from`
+(`noreply@<domain>` unless set), `request_notify` (a comma list); the password only as
+`PORTAL_SMTP_PASSWORD` in `portal.env`. A failure is logged and audited (`account_request_mail`);
+the request stays. No address is in the code or the site file the repository carries.
+
 ### Invitations (가입 링크)
 
 An admin makes a one-time link under **Invite** (with a note of whom it is for) and sends it. Whoever
@@ -271,13 +288,14 @@ pages, as long as the API keeps its version.
 
 | path | who answers |
 |---|---|
-| `/`, `/apps`, `/app/<id>`, `/settings`, `/account/…`, `/agents/…`, `/projects/…`, `/calendar`, `/vault/…`, `/board` | the pages app (`[[app]] id = "site"`, `pages = [...]`): nginx answers each with its `index.html` |
+| `/`, `/apps`, `/app/<id>`, `/settings`, `/account/…`, `/agents/…`, `/projects/…`, `/calendar`, `/vault/…`, `/board`, `/handbook` | the pages app (`[[app]] id = "site"`, `pages = [...]`): nginx answers each with its `index.html` |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
+| `/handbook/api/v1/…` | the knowledge graph of the person signed in, read-only: the topics and what joins them, one topic opened into its rows, one node (`refhandbook/graph_api.py`); `/handbook` draws it |
 | `/auth/login`, `/auth/expired`, `/login` (Claude's consent), `/approvals/…` | server pages with no script: who someone is, and what a model may do, are decided there |
 | `/account/request`, `/account/join/…` | the portal's public pages (no account yet) |
 

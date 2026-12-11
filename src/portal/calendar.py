@@ -11,11 +11,13 @@ the site sign-in (docs/calendar.md).
     GET    /calendar/api/v1/freebusy?group=cn&from&to  the members' busy spans, without their titles
     GET/POST/DELETE /calendar/api/v1/feeds[/<token>]   subscription addresses, read-only
     GET    /calendar/feed/<token>.ics                 the feed itself (a public route: the token is the key)
-    GET    /calendar/api/v1/tasks                    this person's to-do list: open ones first, by rank
-    POST   /calendar/api/v1/tasks                    {text, due?}  (due a date, or absent)
-    PATCH  /calendar/api/v1/tasks/<id>               text, done, due, rank
+    GET    /calendar/api/v1/members?group=cn         the members of a project of theirs (whom its items may be assigned to)
+    GET    /calendar/api/v1/tasks[?list=]            to-dos: mine (default) · assigned (to me, on my projects' lists) · all (both) · @<project>
+    POST   /calendar/api/v1/tasks                    {text, due?, group?, assignee?}  (group: on that project's list)
+    PATCH  /calendar/api/v1/tasks/<id>               text, done, due, rank, assignee
     DELETE /calendar/api/v1/tasks/<id>
-    POST   /calendar/api/v1/tasks/clear-done         takes out the ones that are done
+    POST   /calendar/api/v1/tasks/clear-done[?group=] takes out the ones that are done (of my list, or of that project's)
+    GET    /calendar/api/v1/tasklists                the lists a person may choose: mine, assigned, each project's
     GET    /calendar/api/v1/devices                  the device passwords (name, when made and last used — never the password)
     POST   /calendar/api/v1/devices {name}           a new one: the password is in the answer, once
     DELETE /calendar/api/v1/devices/<id>
@@ -27,9 +29,12 @@ all-day events as dates (2026-11-02, the end exclusive), which is what the ICS f
 Repeats are an RRULE subset expanded here: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY, INTERVAL, COUNT, UNTIL,
 BYDAY (weekly), plus EXDATE (the instances taken out; they still count toward COUNT, as the standard
 says). A write must say `Content-Type: application/json` (as portal/apps.py: a cross-site form cannot).
-The to-do list (docs/apps-vault-calendar.md §7.3) is the person's own: short lines with a done mark and
-a due date, kept here because the main page's `tasks` widget and the day panel show them next to the
-events of the day; it is not an event and does not go into the feeds.
+To-dos (docs/calendar.md "To-dos") are short lines with a done mark and a due date, kept here because the
+main page's `tasks` widget and the day panel show them next to the events of the day; they are not events
+and do not go into the feeds. A person has a list of their own, and each project has one: what is on a
+project's list is the project's — every member reads and changes it, and a change says who made it.
+An event on a project's calendar and a to-do on a project's list may name one member as its 담당 (the one
+it is assigned to); a person's own have none: there is no one else to choose.
 """
 
 from __future__ import annotations
@@ -51,7 +56,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import caldav, membership, tokens
+from . import caldav, membership, permissions, tokens
 from .config import Settings
 from .i18n import N_, t
 from .security import SecurityHeadersMiddleware
@@ -136,8 +141,12 @@ CREATE INDEX IF NOT EXISTS devices_uid ON devices(uid);
 # columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them): table → (column, DDL)
 MIGRATIONS = (("calendars", "version", "INTEGER NOT NULL DEFAULT 0"),   # grows with every change under it: the ctag / sync-token
               ("events", "ver", "INTEGER NOT NULL DEFAULT 0"),            # the calendar's version at the last write
-              ("events", "ical_uid", "TEXT NOT NULL DEFAULT ''"))         # the UID a CalDAV client gave, kept as it came
-MAX_TASKS = 200  # open or done, of one person
+              ("events", "ical_uid", "TEXT NOT NULL DEFAULT ''"),         # the UID a CalDAV client gave, kept as it came
+              ("events", "assignee", "TEXT NOT NULL DEFAULT ''"),         # the 담당: one member of the calendar's project, or none
+              ("tasks", "grp", "TEXT NOT NULL DEFAULT ''"),               # the project whose list it is on; '': the person's own (uid)
+              ("tasks", "assignee", "TEXT NOT NULL DEFAULT ''"),          # the 담당 of a project's to-do: one member, or none
+              ("tasks", "updated_by", "TEXT NOT NULL DEFAULT ''"))        # who changed it last
+MAX_TASKS = 200  # open or done, on one list (a person's, a project's)
 MAX_DEVICES = 20  # of one person
 
 
@@ -347,12 +356,14 @@ class Event:
     seq: int
     ver: int = 0
     ical_uid: str = ""
+    assignee: str = ""  # the 담당: a member of the calendar's project, or none
 
     def json(self) -> dict:
         return {"id": self.id, "cal": self.cal, "summary": self.summary, "description": self.description,
                 "location": self.location, "start": self.start, "end": self.end, "allday": self.allday,
                 "rrule": self.rrule, "exdates": list(self.exdates), "status": self.status, "created": self.created,
-                "created_by": self.created_by, "updated": self.updated, "updated_by": self.updated_by, "seq": self.seq}
+                "created_by": self.created_by, "updated": self.updated, "updated_by": self.updated_by, "seq": self.seq,
+                "assignee": self.assignee}
 
 
 @dataclass
@@ -365,10 +376,14 @@ class Task:
     rank: float
     created: float
     updated: float
+    group: str = ""  # the project whose list it is on; "": the person's own
+    assignee: str = ""  # the 담당 of a project's to-do: a member, or none
+    updated_by: str = ""
 
     def json(self) -> dict:
         return {"id": self.id, "text": self.text, "done": self.done, "due": self.due, "rank": self.rank,
-                "created": self.created, "updated": self.updated}
+                "created": self.created, "updated": self.updated, "group": self.group, "assignee": self.assignee,
+                "by": self.uid, "updated_by": self.updated_by}
 
 
 class Store:
@@ -436,7 +451,7 @@ class Store:
     # events
     def _event(self, row: tuple) -> Event:
         return Event(row[0], row[1], row[2], row[3], row[4], row[5], row[6], bool(row[7]), row[8],
-                     tuple(json.loads(row[9])), row[10], row[11], row[12], row[13], row[14], row[15], row[16], row[17])
+                     tuple(json.loads(row[9])), row[10], row[11], row[12], row[13], row[14], row[15], row[16], row[17], row[18])
 
     def event(self, eid: str) -> Event | None:
         with self._lock:
@@ -456,9 +471,10 @@ class Store:
         now = time.time()
         with self._lock:
             ver = self._bump(v["cal"])
-            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,'')",
+            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,'',?)",
                             (eid, v["cal"], v["summary"], v["description"], v["location"], v["start"], v["end"],
-                             int(v["allday"]), v["rrule"], json.dumps(v["exdates"]), "CONFIRMED", now, by, now, by, ver))
+                             int(v["allday"]), v["rrule"], json.dumps(v["exdates"]), "CONFIRMED", now, by, now, by, ver,
+                             v.get("assignee", "")))
             return self._event(self.db.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone())
 
     def update_event(self, eid: str, by: str, **v) -> Event:  # noqa: ANN003
@@ -472,6 +488,8 @@ class Store:
                             " exdates=?, updated=?, updated_by=?, seq=seq+1, ver=? WHERE id=?",
                             (v["cal"], v["summary"], v["description"], v["location"], v["start"], v["end"], int(v["allday"]),
                              v["rrule"], json.dumps(v["exdates"]), time.time(), by, ver, eid))
+            if "assignee" in v:  # a writer that does not know of it (a device over CalDAV) leaves it as it was
+                self.db.execute("UPDATE events SET assignee=? WHERE id=?", (v["assignee"], eid))
             return self._event(self.db.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone())
 
     def set_ical(self, eid: str, ical_uid: str) -> None:
@@ -543,44 +561,64 @@ class Store:
             n = self.db.execute("DELETE FROM feeds WHERE uid=? AND token=?", (uid, token)).rowcount
         return n > 0
 
-    # tasks
+    # to-dos: a person's own list (grp ''), and a list for each project (grp: its cn)
+    TASK_ORDER = " ORDER BY done, CASE WHEN done THEN -updated ELSE rank END"  # open ones first in the list's order, then the done, latest first
+
     def _task(self, row: tuple) -> Task:
-        return Task(row[0], row[1], row[2], bool(row[3]), row[4], row[5], row[6], row[7])
+        return Task(row[0], row[1], row[2], bool(row[3]), row[4], row[5], row[6], row[7], row[8], row[9], row[10])
 
     def tasks_of(self, uid: str) -> list[Task]:
-        """Open ones first in the person's order, then the done ones, the latest done first."""
+        """The person's own list."""
         with self._lock:
-            rows = self.db.execute("SELECT * FROM tasks WHERE uid=? ORDER BY done, CASE WHEN done THEN -updated ELSE rank END",
-                                   (uid,)).fetchall()
+            rows = self.db.execute("SELECT * FROM tasks WHERE uid=? AND grp=''" + self.TASK_ORDER, (uid,)).fetchall()
         return [self._task(r) for r in rows]
 
-    def task(self, uid: str, tid: str) -> Task | None:
+    def tasks_in(self, group: str) -> list[Task]:
+        """A project's list."""
         with self._lock:
-            row = self.db.execute("SELECT * FROM tasks WHERE uid=? AND id=?", (uid, tid)).fetchone()
+            rows = self.db.execute("SELECT * FROM tasks WHERE grp=?" + self.TASK_ORDER, (group,)).fetchall()
+        return [self._task(r) for r in rows]
+
+    def tasks_for(self, uid: str, groups: list[str]) -> list[Task]:
+        """What is assigned to the person on the lists of these projects."""
+        if not groups:
+            return []
+        q = ",".join("?" * len(groups))
+        with self._lock:
+            rows = self.db.execute(f"SELECT * FROM tasks WHERE assignee=? AND grp IN ({q})" + self.TASK_ORDER,
+                                   (uid, *groups)).fetchall()
+        return [self._task(r) for r in rows]
+
+    def task(self, tid: str) -> Task | None:
+        with self._lock:
+            row = self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
         return self._task(row) if row else None
 
-    def add_task(self, uid: str, text: str, due: str) -> Task:
+    def add_task(self, uid: str, text: str, due: str, group: str = "", assignee: str = "") -> Task:
         tid = uuid.uuid4().hex[:12]
         now = time.time()
         with self._lock:
-            last = self.db.execute("SELECT MAX(rank) FROM tasks WHERE uid=?", (uid,)).fetchone()[0]
-            rank = (last or 0.0) + 1.0
-            self.db.execute("INSERT INTO tasks VALUES (?,?,?,0,?,?,?,?)", (tid, uid, text, due, rank, now, now))
+            last = (self.db.execute("SELECT MAX(rank) FROM tasks WHERE grp=?", (group,)) if group else
+                    self.db.execute("SELECT MAX(rank) FROM tasks WHERE uid=? AND grp=''", (uid,))).fetchone()[0]
+            self.db.execute("INSERT INTO tasks VALUES (?,?,?,0,?,?,?,?,?,?,?)",
+                            (tid, uid, text, due, (last or 0.0) + 1.0, now, now, group, assignee, uid))
             return self._task(self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
 
-    def update_task(self, uid: str, tid: str, **v) -> Task:  # noqa: ANN003
+    def update_task(self, tid: str, by: str, **v) -> Task:  # noqa: ANN003
         sets = ", ".join(f"{k}=?" for k in v)
         with self._lock:
-            self.db.execute(f"UPDATE tasks SET {sets}, updated=? WHERE uid=? AND id=?", (*v.values(), time.time(), uid, tid))
+            self.db.execute(f"UPDATE tasks SET {sets}, updated=?, updated_by=? WHERE id=?", (*v.values(), time.time(), by, tid))
             return self._task(self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
 
-    def delete_task(self, uid: str, tid: str) -> bool:
+    def delete_task(self, tid: str) -> bool:
         with self._lock:
-            return self.db.execute("DELETE FROM tasks WHERE uid=? AND id=?", (uid, tid)).rowcount > 0
+            return self.db.execute("DELETE FROM tasks WHERE id=?", (tid,)).rowcount > 0
 
-    def clear_done_tasks(self, uid: str) -> int:
+    def clear_done_tasks(self, uid: str, group: str = "") -> int:
         with self._lock:
-            return self.db.execute("DELETE FROM tasks WHERE uid=? AND done=1", (uid,)).rowcount
+            if group:
+                return self.db.execute("DELETE FROM tasks WHERE grp=? AND done=1", (group,)).rowcount
+            return self.db.execute("DELETE FROM tasks WHERE uid=? AND grp='' AND done=1", (uid,)).rowcount
 
 
 # ── expansion ─────────────────────────────────────────────────────────────
@@ -656,12 +694,17 @@ def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str =
 
 def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None,  # noqa: ANN001
                projects_of: Callable[[str], set[str]] | None = None,
-               members_of: Callable[[str], list[str]] | None = None) -> FastAPI:
+               members_of: Callable[[str], list[str]] | None = None,
+               rights_of: Callable[[str, str], set[str]] | None = None) -> FastAPI:
+    """`rights_of(uid, project)`: what the person may do in the project (portal/permissions.py; the file the
+    portal writes, PORTAL_PROJECTS_POLICY, unless given — the tests give it)."""
     s = settings or Settings()
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.calendar_db)
     projects_of = projects_of or (lambda uid: membership.project_groups_of(uid, s.project_gid_min, s.project_gid_max))
     members_of = members_of or membership.members_of
+    policy = permissions.Policy(s.projects_policy)
+    rights_of = rights_of or (lambda uid, group: policy.rights(group, uid, group in projects_of(uid)))
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -749,10 +792,29 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             raise CalendarError(400, t("exdates 는 날짜 목록입니다."))
         for x in exdates:
             parse_when(x, allday)
-        return {"cal": cal.id, "summary": text_field(merged, "summary", 200, required=True),
+        assignee = ""  # the 담당: one member of the calendar's project, or none — a person's own calendar has none
+        if cal.kind == "group":
+            assignee = text_field(merged, "assignee", 64)
+            if assignee and assignee not in members_of(cal.owner):
+                if "assignee" in data:
+                    raise CalendarError(400, t("담당은 그 프로젝트의 구성원이어야 합니다."))
+                assignee = ""  # moved here from another project's calendar: the 담당 does not come along
+        return {"cal": cal.id, "assignee": assignee, "summary": text_field(merged, "summary", 200, required=True),
                 "description": text_field(merged, "description", 4000), "location": text_field(merged, "location", 200),
                 "start": fmt(start, allday), "end": fmt(end, allday), "allday": allday,
                 "rrule": rule.text() if rule else "", "exdates": sorted(set(exdates))}
+
+    def refuse(why: str) -> None:
+        if why:
+            raise CalendarError(403, why)
+
+    def event_refusal(uid: str, cal: Calendar, before: str, assignee: str) -> str:
+        """Why `uid` may not give this event of a project's calendar the 담당 `assignee` ("" when they may). Making,
+        changing and deleting a project's events are every member's, as the calendar's own functions; setting or
+        changing the 담당 — a feature of the project unit — needs event.assign (portal/permissions.py)."""
+        if cal.kind != "group" or assignee == before or "event.assign" in rights_of(uid, cal.owner):
+            return ""
+        return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
 
     def span(request: Request) -> tuple[datetime, datetime]:
         lo = request.query_params.get("from", "")
@@ -768,7 +830,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     @app.get(f"{PREFIX}/calendars")
     async def list_calendars(request: Request):
         uid = gate(request)
-        return {"calendars": [c.json() for c in visible(uid)], "projects": sorted(projects_of(uid))}
+        groups = sorted(projects_of(uid))
+        return {"calendars": [c.json() for c in visible(uid)], "projects": groups,
+                "rights": {g: [k for k in permissions.KEYS if k in rights_of(uid, g)] for g in groups}}
 
     @app.post(f"{PREFIX}/calendars")
     async def add_calendar(request: Request):
@@ -825,7 +889,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def add_event(request: Request):
         uid = gate(request)
         data = await body_of(request)
-        return JSONResponse(store.add_event(uid, **event_values(uid, data)).json(), status_code=201)
+        v = event_values(uid, data)
+        refuse(event_refusal(uid, store.calendar(v["cal"]), "", v["assignee"]))
+        return JSONResponse(store.add_event(uid, **v).json(), status_code=201)
 
     def owned_event(uid: str, eid: str) -> Event:
         e = store.event(eid)
@@ -842,7 +908,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         uid = gate(request)
         e = owned_event(uid, eid)
         data = await body_of(request)
-        return store.update_event(eid, uid, **event_values(uid, data, e)).json()
+        v = event_values(uid, data, e)
+        src, dst = store.calendar(e.cal), store.calendar(v["cal"])
+        before = e.assignee if (src.kind, src.owner) == (dst.kind, dst.owner) else ""  # moved to another owner: its 담당 there is set anew
+        refuse(event_refusal(uid, dst, before, v["assignee"]))
+        return store.update_event(eid, uid, **v).json()
 
     @app.delete(f"{PREFIX}/events/{{eid}}")
     async def delete_event(request: Request, eid: str):
@@ -914,8 +984,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         return Response(text, media_type="text/calendar; charset=utf-8",
                         headers={"Cache-Control": "private, max-age=300", "Content-Disposition": "inline; filename=calendar.ics"})
 
-    # ── tasks (the person's own to-do list)
-    def task_values(data: dict, current: Task | None) -> dict:
+    # ── to-dos: the person's own list, and a list for each of their projects
+    VIEWS = ("", "mine", "assigned", "all")  # besides @<project>
+
+    def member_of(uid: str, group: str) -> str:
+        if not group or group not in projects_of(uid):
+            raise CalendarError(404, t("그런 프로젝트가 없습니다."))
+        return group
+
+    def task_values(data: dict, current: Task | None, group: str = "") -> dict:
         v: dict = {}
         if "text" in data or current is None:
             v["text"] = text_field(data, "text", 200, required=True)
@@ -932,47 +1009,87 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             if not isinstance(data["rank"], (int, float)) or isinstance(data["rank"], bool):
                 raise CalendarError(400, t("rank 는 수입니다."))
             v["rank"] = float(data["rank"])
+        if "assignee" in data:  # the 담당: a member of the list's project, or none; a person's own list has none
+            name = text_field(data, "assignee", 64)
+            if name and (not group or name not in members_of(group)):
+                raise CalendarError(400, t("담당은 그 프로젝트의 구성원이어야 합니다."))
+            v["assignee"] = name
         return v
 
+    def task_refusal(uid: str, x: Task | None, group: str, v: dict) -> str:
+        """Why `uid` may not give this to-do of a project's list the 담당 in `v` ("" when they may). Making, changing,
+        checking off and deleting a project's to-dos are every member's; setting or changing the 담당 — a feature of
+        the project unit — needs task.assign (portal/permissions.py). A person's own list has no 담당."""
+        if not group or "assignee" not in v or v["assignee"] == (x.assignee if x else "") or "task.assign" in rights_of(uid, group):
+            return ""
+        return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
+
     def owned_task(uid: str, tid: str) -> Task:
-        x = store.task(uid, tid)
-        if not x:
+        """A to-do the person may change: their own, or one on the list of a project of theirs."""
+        x = store.task(tid)
+        if not x or (x.group not in projects_of(uid) if x.group else x.uid != uid):
             raise CalendarError(404, t("그런 할 일이 없습니다."))
         return x
+
+    def listed(uid: str, view: str) -> list[Task]:
+        """The to-dos of one view: mine · assigned (to me, on my projects' lists) · all (both) · @<project>."""
+        if view.startswith("@"):
+            return store.tasks_in(member_of(uid, view[1:]))
+        if view not in VIEWS:
+            raise CalendarError(400, t("list 는 mine · assigned · all · @프로젝트 가운데 하나입니다."))
+        own = store.tasks_of(uid) if view != "assigned" else []
+        given = store.tasks_for(uid, sorted(projects_of(uid))) if view in ("assigned", "all") else []
+        return sorted(own + given, key=lambda x: (x.done, -x.updated if x.done else x.rank))
+
+    @app.get(f"{PREFIX}/members")
+    async def list_members(request: Request):
+        uid = gate(request)
+        group = member_of(uid, request.query_params.get("group", ""))
+        return {"group": group, "members": sorted(members_of(group))}
+
+    @app.get(f"{PREFIX}/tasklists")
+    async def task_lists(request: Request):
+        uid = gate(request)
+        return {"lists": [{"id": "mine", "name": t("내 것만")}, {"id": "assigned", "name": t("내가 맡은 것만")}]
+                         + [{"id": f"@{g}", "name": t("프로젝트 {g}", g=g)} for g in sorted(projects_of(uid))]}
 
     @app.get(f"{PREFIX}/tasks")
     async def list_tasks(request: Request):
         uid = gate(request)
-        return {"tasks": [x.json() for x in store.tasks_of(uid)]}
+        return {"tasks": [x.json() for x in listed(uid, request.query_params.get("list", ""))]}
 
     @app.post(f"{PREFIX}/tasks")
     async def add_task(request: Request):
         uid = gate(request)
         data = await body_of(request)
-        v = task_values(data, None)
-        if len(store.tasks_of(uid)) >= MAX_TASKS:
+        group = member_of(uid, text_field(data, "group", 64)) if data.get("group") else ""
+        v = task_values(data, None, group)
+        refuse(task_refusal(uid, None, group, v))
+        if len(store.tasks_in(group) if group else store.tasks_of(uid)) >= MAX_TASKS:
             raise CalendarError(409, t("할 일은 {n}개까지입니다. 끝난 것을 먼저 치우세요.", n=MAX_TASKS))
-        return JSONResponse(store.add_task(uid, v["text"], v.get("due", "")).json(), status_code=201)
+        return JSONResponse(store.add_task(uid, v["text"], v.get("due", ""), group, v.get("assignee", "")).json(), status_code=201)
 
     @app.post(f"{PREFIX}/tasks/clear-done")
     async def clear_done(request: Request):
         uid = gate(request)
-        return {"removed": store.clear_done_tasks(uid)}
+        group = request.query_params.get("group", "")
+        return {"removed": store.clear_done_tasks(uid, member_of(uid, group) if group else "")}
 
     @app.patch(f"{PREFIX}/tasks/{{tid}}")
     async def update_task(request: Request, tid: str):
         uid = gate(request)
         current = owned_task(uid, tid)
-        v = task_values(await body_of(request), current)
+        v = task_values(await body_of(request), current, current.group)
         if not v:
             return current.json()
-        return store.update_task(uid, tid, **v).json()
+        refuse(task_refusal(uid, current, current.group, v))
+        return store.update_task(tid, uid, **v).json()
 
     @app.delete(f"{PREFIX}/tasks/{{tid}}")
     async def delete_task(request: Request, tid: str):
         uid = gate(request)
         owned_task(uid, tid)
-        store.delete_task(uid, tid)
+        store.delete_task(tid)
         return Response(status_code=204)
 
     # ── devices: a password per device for CalDAV (docs/calendar.md)

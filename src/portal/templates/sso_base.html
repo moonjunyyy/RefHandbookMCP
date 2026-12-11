@@ -9,12 +9,13 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="/">{{ settings.site_title }}</a>
-  <nav>{% if current %}<code>{{ current }}</code><a href="{{ signin }}/logout">{{ t('로그아웃') }}</a>{% else %}<a href="{{ signin }}/login">{{ t('로그인') }}</a>{% endif %}</nav>
+  <a class="brand" href="/" id="brand">{{ settings.site_title }}</a>
+  <nav id="nav">{% if current %}<code>{{ current }}</code><a href="{{ signin }}/logout">{{ t('로그아웃') }}</a>{% else %}<a href="{{ signin }}/login">{{ t('로그인') }}</a>{% endif %}</nav>
 </header>
-<main>
+<main id="main">
   {% for kind, msg in flashes %}<div class="flash {{ kind }}">{{ msg }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </main>
+<script type="module" src="{{ signin }}/static/shell.js"></script>
 </body>
 </html>

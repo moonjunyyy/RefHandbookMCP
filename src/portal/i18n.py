@@ -53,6 +53,17 @@ def current() -> str:
     return _current.get()
 
 
+# The person's theme travels the way their language does: the site cookie. theme.js puts it on <html> before
+# the first paint; a page that runs no script (the handbook's own, under a CSP without script-src) asks here.
+_theme: contextvars.ContextVar[str] = contextvars.ContextVar("theme", default="")
+
+
+def theme() -> str:
+    """The theme the person chose, for this request: "light" or "dark" (the site cookie `theme`), or "" when
+    none is chosen: then the OS's scheme decides, as theme.css has it."""
+    return _theme.get()
+
+
 def use(lang: str) -> contextvars.Token:
     return _current.set(lang if lang in LANGS else DEFAULT)
 
@@ -88,7 +99,10 @@ class Language:
             return await self.app(scope, receive, send)
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         token = use(pick(_cookie(headers.get("cookie", ""), "lang"), headers.get("accept-language")))
+        chosen = _cookie(headers.get("cookie", ""), "theme")
+        mark = _theme.set(chosen if chosen in ("light", "dark") else "")  # nothing else reaches the markup
         try:
             await self.app(scope, receive, send)
         finally:
             _current.reset(token)
+            _theme.reset(mark)

@@ -28,7 +28,21 @@ line=$(head -1 layout.log)
 echo "layout: $line"
 grep '^BAD' layout.log | head -20
 case "$line" in *"violations: 0"*) ok=$((ok + 1));; *) bad=$((bad + 1));; esac
+# the knowledge graph's page (graph-view.js)
+if node graph-view.js > graph.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 graph.log
+grep '^FAIL' graph.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+# the calendar's head, scale and room (calendar-scale.js)
+if node calendar-scale.js > scale.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 scale.log
+grep '^FAIL' scale.log
+# the rules of the main page's arrangement, as they are (arrange.mjs: node reads web/src/lib/arrange.ts)
+if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+# the pages at tall and narrow windows (responsive.js)
+if node responsive.js > responsive.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 responsive.log
+grep '^BAD' responsive.log | head -20
 echo "steps: $ok ok, $bad failed"
 test "$bad" -eq 0

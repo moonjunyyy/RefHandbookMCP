@@ -1,48 +1,40 @@
 # The scope-graph kernel
 
-Status (0.8.0): the kernel is the only judge. `research_check`, the obligations of
-`research_begin` and the refusals of `research_end` come from the package's rules; there is no
-second computation beside them. Writes still land in the legacy `rl_*` tables, and every write
-that seals a ledger re-projects it into the graph in the same transaction, so a rollback undoes both.
+Status (0.11): the graph is the store. What is known is written to it directly (`work_api`: `add`, `set`,
+`link`) and judged by the rules of the installed packages; there is no second store behind it. The cards
+are the one thing still kept beside it (`store.py`): the graph holds their image, redrawn when one changes.
 
 ## Running on a server
 
-Opening a store runs its migrations once each, in order, and records the schema in `k_meta`:
+Opening a store brings it to the current schema, once, and records the schema in `k_meta`:
 
 | step | what it does |
 |---|---|
-| backup | the first open copies the store to `users/<uid>.db.pre-kernel` |
-| schema 1 | loads the cards and every ledger into `k_*`, and checks each ledger by round trip (the export rebuilt from the graph must equal the export). A ledger that does not round-trip is **quarantined**: its tools refuse with the reason, its rows stay intact in `rl_*` and export normally, and the other ledgers work. Stores migrated by 0.7.0 are recognised as schema 1. |
-| quarantine | belongs to the data, not the name. Every first projection of a ledger id (import, copy, rename, migration) is admitted only by round trip, so a copy or rename of quarantined data is refused; deleting the ledger lifts its quarantine. |
-| schema 2 | rows carry node ids: `rl_rows.nid` (`'n:'` + 128 random bits) names a row's node in the graph instead of `<ledger>:r:<id>`, so a ledger is not part of a row's identity (stage P0a of the entry-node migration). The store is copied to `users/<uid>.db.pre-nid` before the column is added; the rows are filled, and a ledger whose seal matched its rows is sealed again (the fill is not an outside edit). Recorded as schema 2, so older code refuses the store instead of failing a write. |
-| packages | every open compares the installed package rules with the code's: a rule still as installed (its last writer is the kernel) is replaced; a rule the user changed in any field or retired is kept, and if the package changed it too the conflict is logged (`package conflict: …` in `k_log`); a rule the package dropped is retired unless another rule still uses it. If the new rules cannot stand beside the store's own, the model's proposals are retired first; if the user's rules conflict, the upgrade is deferred and logged. The store always opens. |
-| newer schema | a store whose schema is newer than the code is refused before anything is written to it: upgrade the server instead |
+| schema 3 | graph only (`kernel/graph_only.py`). A store of schema 2 kept every statement in ledger tables (`rl_*`) with the graph as their image. The image is first checked against the tables (every row; where the two differ the table stands, since 0.10 wrote the tables first: a node that differs takes its row's text, a row with no node is drawn from the table, and so are the rows of a quarantined ledger; what cannot be drawn is logged as `migration v3: …` and is in the backup. Nothing the store holds stops the move). Then each ledger's topic (the entry node that routed to it, else a new one) takes the ledger's name, question and map and a `ref` to everything the ledger contained, labelled with its short name there; `dep` edges become `basis`; the ledgers' session nodes, pending hits and write claims are deleted and open sessions closed; the research package's rules are deleted, and a rule of the store that named one of them or applied to a ledger is retired and logged; the tables are dropped. The store is copied to `users/<uid>.db.pre-graph` first. |
+| older stores | a store below schema 2 that still has ledger tables is not touched and gets no graph: every call that needs one is refused with that reason (refhandbook 0.10, the last version that reads the tables, brings it to schema 2). The server and the other stores go on. |
+| packages | every open compares the installed package rules with the code's: a rule still as installed (its last writer is the kernel) is replaced; a rule the user changed in any field or retired is kept, and if the package changed it too the conflict is logged (`package conflict`). |
+| cards | the cards that come with the server are loaded when their files changed (`cards.py`); the cards of the research pages (`rs-*`) are removed. |
+| newer schema | a store whose schema is newer than the code is not touched and gets no graph: every call that needs one is refused with that reason (upgrade the server). |
+| a move that fails | for a reason nobody foresaw: it is undone whole, the store stays at schema 2 and is opened for reading (queries, cards, the sandbox work); a write to its graph is refused with the reason. The next start of the server tries again. |
+| a stage that fails | every stage of opening runs by itself: one that fails is undone, logged, shown by `start` (`STORE: opening skipped …`) and skipped; the others run. Opening a store never raises. |
+| old vocabulary | a type the research package left in a store is deleted when no node and no link has it, and kept under the package name `legacy` when one does; a store moved before this existed is swept at open. |
 
-After that the graph follows every write: a seal re-projects its ledger (only when its
-fingerprint changed), a card change re-projects the cards, a rename or delete drops the old image,
-and the change log is carried over append-only. Facts the rules need that are counts over the log
-(the rule language has no aggregates) are derived at projection, as `derived_*` attributes.
-
-To undo the migration, stop the service and put `users/<uid>.db.pre-kernel` back in place.
-
-Cost: each sealed write re-projects the whole ledger. On the largest server ledger (565 rows) a
-call takes 0.2–0.35 s on 2 vCPU, and the migration of both server ledgers 0.3 s. Projecting only
-the rows that changed is the obvious optimisation.
+Before the switch, `refhandbook --db users/<uid>.db migrate-check` runs all of this on a copy and says what
+it did (what was moved, each topic's check errors afterwards, the rules retired) or why the store would not be moved;
+the store itself is only read. To undo the migration, stop the service, install 0.10, and put
+`users/<uid>.db.pre-graph` back in place.
 
 ## Reviewing the rules
 
-The rules are data, so they are reviewed like data (card `rs-rv`):
+The rules are data, so they are reviewed like data (card `sys-review`):
 
-- **When.** `rs_o_review` lists REVIEW at `research_begin` 7 sessions after the last review, or
-  sooner once 3 signals gather: refusals of the work (logged as `refused: …` by every tool on a
-  ledger; protocol refusals such as a missing session or a CONFLICT are not signals), UNAFFECTED
-  disposals, carries and drops. The thresholds are the rule's text, so revising the rule retunes them.
-- **Proposals.** `research_review` records the review (`review: <why>`). A rule change is a rule
-  capability record (below): `cap(kind="rule", action="add"|"update", name=<id>, spec=…)`. A rule
-  the model writes has authority `proposed`: it runs at once on every ledger of the store, its
-  findings shown as warnings, and it never blocks. The write prints its trial findings on every
-  ledger, so overconstraint shows before adoption. (`research_review rules=…` still works, as a
-  deprecated alias.)
+- **When.** `w_o_review` lists REVIEW in a topic once 7 sessions have worked in it since its last review
+  (`open_node(<topic>)`); `set(<topic>, "reviewed", <finding>)` records one. The threshold is the rule's
+  text, so revising the rule retunes it.
+- **Proposals.** A rule change is a rule capability record (below):
+  `cap(kind="rule", action="add"|"update", name=<id>, spec=…)`. A rule the model writes has authority
+  `proposed`: it runs at once on every topic of the store, its findings shown as warnings, and it never
+  blocks. The write prints its trial findings on every topic, so overconstraint shows before adoption.
 - **Adoption.** Only the user's channel approves (`/agents`, or `refhandbook proposals` and
   `refhandbook approve rule <id> --seen <approval>` on the server). The rules a proposal replaces
   are recorded as data beside it (`replaces`), never read from the model's prose, and the approval
@@ -50,7 +42,7 @@ The rules are data, so they are reviewed like data (card `rs-rv`):
   refused. `refhandbook reject <id>` retires a proposal for good (the model cannot propose that id
   again). A sealed rule may not rest on a proposed one.
 - **Cost.** Every evaluation is bounded: a proposed rule gets 1 s per evaluation, and one that
-  exceeds it is refused at proposal or retired by the kernel when it meets a large ledger; the
+  exceeds it is refused at proposal or retired by the kernel when it meets a large topic; the
   sealed rules of a phase together get 30 s, past which the call fails instead of hanging.
 
 ## Sessions
@@ -98,7 +90,7 @@ script, a sandbox policy, a layer, a rule, a card, an alias. One tool family, `c
   `script`, `layer` (`agents/capkinds.py`). A kind validates a spec, says what widens, applies a
   version (writes what the rest of the system reads: the policy and script nodes the runner reads,
   the kernel rule, the handbook card) and checks it.
-- **Old tool names** (`sandbox_*`, `research_review rules=`) are kernel-owned alias records,
+- **Old tool names** (`sandbox_*`) are kernel-owned alias records,
   deprecated from the start: they work with a warning and stop when the alias retires (30 days).
 
 ## The sandbox workspace
@@ -114,11 +106,14 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
 - **Mounts** — `{source, target, rw}`. A user picks a directory of theirs by its path
   (`/data/moon/workspace /mnt/ws rw` in the policy form). The administrator says only where users
   may pick from, `RHB_SANDBOX_MOUNTS`: comma-separated `FROM[=NAME][:ro]` (`{user}`, `{uid}` name
-  the user; NAME a short way to write a source, NAME/sub/path; `:ro` never read-write); unset,
-  `/home/{user}`. Root (`<name>-mounts.service`, `agents/mounts.py`) reads every user's policies and
+  the user; NAME a short way to write a source, NAME/sub/path; `:ro` never read-write; with `{group}`
+  in a FROM, a root for each group the user is in — a project's storage, `<projects_root>/{group}=project`,
+  a source then `project/<group>/sub/path`); unset, `/home/{user}`. Root (`<name>-mounts.service`, `agents/mounts.py`) reads every user's policies and
   mounts each picked directory as an idmapped bind (the user's files read as the service's, writes
   stay the user's), when a policy is saved (`<name>-mounts.path`) and every minute: if it lies,
-  symlinks resolved, inside a FROM of theirs and belongs to them. What it refused, and why, the
+  symlinks resolved, inside a FROM of theirs and belongs to them — under a group's root, to the
+  group, and then every id is mapped with the user and the group changed places with the service's
+  (docs/projects.md). What it refused, and why, the
   policy form shows beside each mount. Read-only unless `rw`; a read-write mount is noexec like
   every writable mount.
 - **Layer** — what a policy can stack on the base: a build script run as root inside a sandbox of a
@@ -207,10 +202,10 @@ and must come from the site's own origin. What it writes is written as `user`.
 
 ## Large arguments
 
-A long text (a document, an export) is sent once with `research_blob` (put, then append for the
-pieces), stored by its sha256 in `k_blobs`, and passed to `research_doc` and `research_ledgers`
-as `ref` (12 or more hex digits of the hash). An append consumes the blob it extends, so a text
-sent in pieces is stored once, and blobs older than 7 days are pruned when a store opens.
+A long text (a script's body, a file) is sent once with `blob` (put, then append for the pieces), stored
+by its sha256 in `k_blobs`, and passed to `cap` and `files` as `ref` (12 or more hex digits of the hash).
+An append consumes the blob it extends, so a text sent in pieces is stored once, and blobs older than 7
+days are pruned when a store opens.
 
 ## What is fixed, and what is data
 
@@ -224,23 +219,19 @@ The kernel fixes only:
 
 Everything else is rows: node, edge and scope types, the states a type may be in and the classes
 those states belong to, who may make which transition, and every obligation, gate and integrity
-check. The research ledger is one package of such rows (`kernel/packages/research.py`); the
+check. Knowledge work is one package of such rows (`kernel/packages/work.py`); the
 handbook cards are another.
 
-## One relation between rows, within and across ledgers
+## One relation between statements
 
-A dep cell holds the rows a row rests on: `ref:ID` (or `ID`) in the same ledger, `ref:<ledger>/ID`
-in another ledger of the store. The projection makes one edge type of them, `dep_ref` (class
-`basis`): the basis checks and PENDING propagation follow every edge, and the older relation words
-(`req`, `sup`, `eq`, …) in stored cells are read as `ref`. A row's node is named by its nid (schema
-2), found through its ledger's `contains` edges (`migrate.row_node`). A cross-ledger edge points at
-the other ledger's row node, or at a placeholder no ledger contains when that row is not in the
-graph (`<ledger>:r:<id>`: a reference to nothing keeps the ledger's name); because a projection recreates a ledger's nodes, `migrate.relink_incoming` restores
-the edges other ledgers hold into it after every projection (and after a delete, so citers of a
-gone ledger rest on missing rows). Rules report a target by `rs_target(X, Dn, Name)`: its id in the
-citing ledger, `<ledger>/<id>` beyond it (the node attr `xref`). A change that invalidates a row
-opens PENDING in every ledger whose rows cite it (`rl_pending.src = <ledger>/<id>`); no session of
-that ledger raised the hit, so its next chat session answers for it.
+A statement rests on others by one edge type, `basis` (classes `dep`, `basis`): the checks follow every
+such edge and nothing else. The target may be routed from any topic: there is no "inside" and "across".
+A reference to a node that does not exist is kept as an edge to a `missing` node, so the rules can report
+it. When a node's state withdraws it (superseded, refuted, false, off, stale), `set` prints the nodes that
+rest on it, and until each is re-derived, set stale or unlinked, the topic's check says so
+(`w_c_bad_basis`) and a session that worked in the topic does not end. Other links say other things and
+license nothing: `replaces` (a replacement does not rest on what it replaces), `on` (where a plan works),
+a topic's `ref`, a tag.
 
 ## Scopes, not turns
 
@@ -250,7 +241,7 @@ A scope is a node of a scope type. It opens if the type's `pre` rules find no bl
 - every attached child scope is closed, carried with a reason, or detached to an enclosing scope;
 - the `check` rules of every enclosing scope find no block.
 
-A conversation turn is one scope type (`turn`, inside a `ledger`). The kernel knows none of them by
+A conversation's session is one scope type (`session`). The kernel knows none of them by
 name. A background run is a child scope that is detached outward, so the turn that started it can
 close while the enclosing scope keeps the duty.
 
@@ -301,12 +292,13 @@ rs_c_bad_basis(R, D, S) :- rs_basis_row(Self, X, R), not rs_model(X), rs_dep(X, 
 - **Refused at definition time:** a rule that could only fail later (a non-string pattern, a
   format spec, an out-of-range number) is refused when it is defined.
 
-## How equivalence is checked
+## How it is tested
 
-`tests/conftest.py` hooks every sealed write to a ledger in the whole test suite and requires that
-the graph holds the ledger exactly: the export rebuilt from the graph equals the export. The
-judgments themselves are the package's rules, which the research suites test directly.
-`tests/test_kernel_migration.py` builds a ledger on which every gate rule fires.
+`tests/refhandbook/test_graph_only.py` holds what "the graph is the store" means as things that can be
+counted (no research command, module, page or rule; no code that reads a ledger table; instructions that
+arrive whole) and opens a store built by 0.10 (`data/store_v2.sql.gz`) to check that everything its
+ledgers held is in the topics afterwards. `test_work.py` tests the commands and the rules they meet;
+`test_kernel.py` the kernel by itself.
 
 ## Next
 

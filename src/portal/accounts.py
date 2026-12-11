@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from . import audit, validators
+from . import audit, provision, validators
 from .config import Settings
 from .directory import DirectoryError, User
 from .invites import InviteError, InviteStore
@@ -140,6 +140,7 @@ class Accounts:
             audit.record(by, "create_user", uid, False, ip, str(e))
             raise
         audit.record(by, "create_user", uid, True, ip, f"uidNumber={user.uid_number}" + (f" {detail}" if detail else ""))
+        provision.request(self.s.provision_requests)  # root makes the storage root and the home now
         return user, self.smb_password(by, uid, password, ip)
 
     def create(self, actor: Actor, values: dict[str, Any], ip: str, detail: str = "") -> tuple[User, str, str | None]:

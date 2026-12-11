@@ -42,6 +42,30 @@ def _f():  # noqa: ANN202 — the site's facts (portal/facts.py), read when a de
     return facts()
 
 
+# ── where the storage is: each default said once, and read by everything that offers the storage ─────────
+STORAGE = "/data/{uid}"  # a person's storage root unless the site says ({uid}: the account's name)
+PROJECTS = "/project"  # the directory the projects' storage roots are in unless the site says
+
+
+def _site(key: str, default: str, f=None) -> str:  # noqa: ANN001
+    """A setting of the site: PORTAL_<KEY>, else the key in [site] of the site file, else the default."""
+    return _env(key.upper(), (f or _f()).extra.get(key, default))
+
+
+def vault_roots_of(f=None) -> str:  # noqa: ANN001
+    """Where a vault may be unless the site says (PORTAL_VAULT_ROOTS, the mounts' FROM[=NAME] syntax): a
+    person's storage, and the storage of each project they are in. The installer writes it into the vault's
+    units (portal/deploy.py), so the service and root's reconciler read the same."""
+    from .provision import ACCOUNT  # how a storage template names the account
+
+    f = f or _f()
+    own = _site("storage_format", STORAGE, f)
+    for word in ACCOUNT:
+        own = own.replace(word, "{user}")
+    root = _site("projects_root", PROJECTS, f).rstrip("/")
+    return ",".join([f"{own}=storage"] + ([f"{root}/{{group}}=project"] if root else []))
+
+
 def _conf(role: str, name: str) -> str:
     """A file in the running unit's configuration directory (systemd's CONFIGURATION_DIRECTORY),
     else in /etc/<the role's unit>."""
@@ -91,6 +115,17 @@ class Settings:
     uid_min: int = field(default_factory=lambda: int(_env("UID_MIN", "10001")))
     uid_max: int = field(default_factory=lambda: int(_env("UID_MAX", "59999")))
     home_format: str = field(default_factory=lambda: _env("HOME_FORMAT", "/home/{uid}"))
+    # People's storage (portal/provision.py, docs/projects.md): where a person's storage root is ({uid}: the
+    # account's name) and, where each owner's storage is a ZFS dataset of its own, the dataset theirs are
+    # children of ("": plain directories) with the refquota a new one is given ("": none). Root's reconciler
+    # (<name>-provision) makes the root and the entry's home when they are missing; the portal asks for it
+    # (provision_requests) when it makes an account or a project. PORTAL_<NAME>, else the key in [site] of the site file
+    # (a host's own dataset: site.local.toml) — the path the vault's roots and the sandbox's mounts offer.
+    storage_format: str = field(default_factory=lambda: _site("storage_format", STORAGE))
+    storage_dataset: str = field(default_factory=lambda: _env("STORAGE_DATASET", _f().extra.get("storage_dataset", "")))
+    storage_quota: str = field(default_factory=lambda: _env("STORAGE_QUOTA", _f().extra.get("storage_quota", "")))
+    provision_requests: str = field(default_factory=lambda: _env(
+        "PROVISION_REQUESTS", running_dir("STATE_DIRECTORY", _f().state_dir("portal")) + "/provision-requests"))
     allowed_shells: tuple[str, ...] = field(
         default_factory=lambda: _env_list("ALLOWED_SHELLS", "/bin/bash,/bin/zsh,/bin/sh,/usr/bin/fish"))
 
@@ -121,8 +156,34 @@ class Settings:
     projects_db: str = field(default_factory=lambda: _env(
         "PROJECTS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("portal")) + "/projects.db"))
     project_create: str = field(default_factory=lambda: _env("PROJECT_CREATE", "user"))
+    # who may do what in each project (portal/permissions.py), written by the portal and read by the
+    # calendar service (for the 담당); the units set it (/run/<name>-projects/policy.json); unset: no file,
+    # and that service gives every member the base alone
+    projects_policy: str = field(default_factory=lambda: _env("PROJECTS_POLICY", ""))
+    # Mail (portal/mailer.py): a new sign-up request is mailed to those who may decide it and to
+    # request_notify (a comma list), through the relay smtp_host names — none: no mail at all. Each is
+    # PORTAL_<NAME>, else the key in [site]; the password only in the portal's env file. No address is
+    # written here: the sender is the site's own domain unless mail_from says otherwise.
+    smtp_host: str = field(default_factory=lambda: _site("smtp_host", ""))
+    smtp_port: int = field(default_factory=lambda: int(_site("smtp_port", "587")))
+    smtp_starttls: bool = field(default_factory=lambda: str(_site("smtp_starttls", "1")).lower() in ("1", "true", "yes"))
+    smtp_user: str = field(default_factory=lambda: _site("smtp_user", ""))
+    smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD", ""))
+    mail_from: str = field(default_factory=lambda: _site("mail_from", f"noreply@{_f().domain}"))
+    request_notify: str = field(default_factory=lambda: _site("request_notify", ""))
     project_gid_min: int = field(default_factory=lambda: int(_env("PROJECT_GID_MIN", "30000")))
     project_gid_max: int = field(default_factory=lambda: int(_env("PROJECT_GID_MAX", "39999")))
+    # A project's storage (portal/provision.py, docs/projects.md): the directory the projects' storage roots are
+    # in (<projects_root>/<cn>, root's with the project's group; "": none is made, and nothing of a project's
+    # storage shows), the ZFS dataset each project's own is a child of ("": plain directories) with the refquota
+    # a new one is given ("": none), and the file root writes the projects' SMB sections to ("": none; the
+    # host's smb.conf includes it once). The provisioner makes the directory — or the dataset, mounted there —
+    # itself when a project needs it, as it does the people's. PORTAL_<NAME>, else the key in [site] of the site file.
+    projects_root: str = field(default_factory=lambda: _site("projects_root", PROJECTS))
+    projects_dataset: str = field(default_factory=lambda: _env("PROJECTS_DATASET", _f().extra.get("projects_dataset", "")))
+    project_quota: str = field(default_factory=lambda: _env("PROJECT_QUOTA", _f().extra.get("project_quota", "")))
+    projects_smb_conf: str = field(default_factory=lambda: _env(
+        "PROJECTS_SMB_CONF", _f().extra.get("projects_smb_conf", f"/etc/samba/{_f().name}-projects.conf")))
     # Where links handed out (invitations) point: the site as browsers reach it.
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", f"https://{_f().domain}").rstrip("/"))
     # The apps' storage (portal/apps.py): each user's JSON values, per app.
@@ -138,7 +199,7 @@ class Settings:
     vault_data: str = field(default_factory=lambda: _env("VAULT_DATA", running_dir("STATE_DIRECTORY", _f().state_dir("vault"))))
     # where a person may register a vault from (FROM[=NAME][:ro], as RHB_SANDBOX_MOUNTS); the stage root's
     # reconciler (<name>-vault-mounts) puts each registered directory, idmapped, under PORTAL_VAULT_STAGE
-    vault_roots: str = field(default_factory=lambda: _env("VAULT_ROOTS", "/data/{user}=storage"))
+    vault_roots: str = field(default_factory=lambda: _env("VAULT_ROOTS", vault_roots_of()))
     vault_stage: str = field(default_factory=lambda: _env("VAULT_STAGE", ""))
     # Who applicants contact about their personal data (shown in the consent notice).
     privacy_contact: str = field(default_factory=lambda: _env("PRIVACY_CONTACT", ""))

@@ -4,12 +4,14 @@
 // violation (pass · where · what · value), then a short table of the measured pairs for the eye.
 const { chromium } = require('playwright');
 const mock = require('./mock');
+const LINES = require('./lines');
 
 // Rules (px): an icon and its text are 4..12 apart (a big icon, as a card's column: up to 0.35 of its height,
 // so 44px → 15, 64px → 22) and share a centre within 2 (in a column — a tile, the mark over its name — the gap
 // is below the icon and the centre is the horizontal one); chips in a row share a
 // height within 1 and a centre within 1; buttons in one .actions row share a height within 1; no text
-// element is clipped by its parent; nothing in the header wraps onto a second line.
+// element is clipped by its parent; nothing in the header wraps onto a second line; no line ends inside a word
+// (lines.js, also run at every window by responsive.js).
 const RULES = { gapMin: 4, gapMax: 12, centre: 2, rowHeight: 1 };
 
 const MEASURE = (rules) => {
@@ -39,14 +41,14 @@ const MEASURE = (rules) => {
     if (Math.abs(dy) > rules.centre) out.bad.push({ where: label, what: 'icon·text centre', value: dy });
   }
   // rows of chips, rows of buttons: same height, same centre
-  for (const row of document.querySelectorAll('.chips, .actions, .section-head, .cal-nav, header nav, .note-head, .pick-row, ul.tasks > li, .vault-head')) {
+  for (const row of document.querySelectorAll('.chips, .actions, .section-head, .cal-nav, header nav, header .app-bar, .note-head, .pick-row, ul.tasks > li, .vault-head')) {
     if (!vis(row)) continue;
     const kids = [...row.children].filter((k) => vis(k) && !['DIALOG'].includes(k.tagName));
     if (kids.length < 2) continue;
     const boxes = kids.map(r);
     const hs = boxes.map((b) => b.height), cs = boxes.map((b) => (b.top + b.bottom) / 2);
     const sameLine = Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom));
-    if (!sameLine) { if (row.matches('header nav')) out.bad.push({ where: where(row), what: 'wraps', value: kids.length }); continue; }
+    if (!sameLine) { if (row.matches('header nav, header .app-bar')) out.bad.push({ where: where(row), what: 'wraps', value: kids.length }); continue; }
     const dh = +(Math.max(...hs) - Math.min(...hs)).toFixed(1), dc = +(Math.max(...cs) - Math.min(...cs)).toFixed(1);
     out.pairs.push({ what: 'row', where: where(row), n: kids.length, dh, dc, hs: hs.map((h) => +h.toFixed(0)).join('/') });
     if (row.matches('.chips') && dh > rules.rowHeight) out.bad.push({ where: where(row), what: 'chip heights differ', value: dh });
@@ -86,7 +88,11 @@ const MEASURE = (rules) => {
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() }]);
   const page = await ctx.newPage();
   const passes = [];
-  const measure = async (name) => passes.push([name, await page.evaluate(MEASURE, RULES)]);
+  const measure = async (name) => {
+    const m = await page.evaluate(MEASURE, RULES);
+    for (const [where, word] of await page.evaluate(LINES)) m.bad.push({ where, what: 'a line ends inside a word', value: word });
+    passes.push([name, m]);
+  };
   const visit = async (p, sel) => { await page.goto(`${mock.ORIGIN}${p}`, { waitUntil: 'networkidle' }); await page.waitForSelector(sel); await page.waitForTimeout(100); };
 
   await visit('/calendar', '.cal-grid');
@@ -131,13 +137,10 @@ const MEASURE = (rules) => {
   await measure('week');
   await visit('/vault', '.note-body .katex');
   await measure('notes');
-  // the empty main page and the signed-out one
+  // the empty main page (signed out there is none to measure: / goes to the sign-in page, the SSO's own template)
   mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: ['eq-sandbox', 'wordgen', 'agents'] });
   await visit('/', 'main');
   await measure('empty');
-  mock.signOut();
-  await visit('/', 'a.primary');
-  await measure('signed-out');
 
   const bad = passes.flatMap(([p, m]) => m.bad.map((b) => ({ pass: p, ...b })));
   const pairs = passes.flatMap(([p, m]) => m.pairs.map((b) => ({ pass: p, ...b })));

@@ -1,0 +1,289 @@
+"""The work commands (work_api): one session per conversation, and the atomic writes of the graph."""
+
+import asyncio
+import time
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from refhandbook import Handbook, entry_api, graphs, server, work_api
+from refhandbook.kernel.packages import work
+from refhandbook.work_api import WorkError
+
+from .conftest import Work, token
+
+
+# ── the session: start comes first ───────────────────────────────────────
+
+def test_start_returns_the_session_the_procedure_the_signals_and_the_topics(hb):
+    out = work_api.start()
+    assert out.startswith("SESSION S1-") and "PROCEDURE: every message, in this order" in out
+    assert "SIGNALS:" in out and "→ sys-correction" in out and out.count("→ sys-") == 9
+    assert "TOPICS: none yet. entry_node(title) makes one" in out
+    assert len(out) < 3000  # what a conversation reads before anything else is short
+
+
+def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_work_first(w):
+    quiet = w.topic("A quiet topic", name="quiet")
+    w.add("object", "nothing is open here", "quiet", by="user", evidence="given")
+    w.add("directive", "derive the chart")
+    w.add("plan", "run the check")
+    w.add("claim", "the chart is conformal", by="user")
+    topics = work_api.start().split("TOPICS:")[1].splitlines()[1:]
+    assert topics[0] == f"  {w.E}  geo · Log chart — 1 open directive, 1 plan, 1 to re-judge"
+    assert topics[1] == f"  {quiet}  quiet · A quiet topic"
+
+
+def test_no_write_without_a_session_and_none_after_its_end(hb):
+    entry_api.entry_node("Log chart", name="geo")
+    for call in (lambda s: work_api.add(s, "claim", "x holds", "geo"), lambda s: work_api.set_field(s, "geo", "map", "m"),
+                 lambda s: work_api.link(s, "a", "basis", "b"), lambda s: work_api.carry(s, "a", "why"), work_api.end):
+        with pytest.raises(WorkError, match="start opens one: it is the first call of every conversation"):
+            call("S9-nothing")
+    s = token(work_api.start())
+    work_api.end(s)
+    with pytest.raises(WorkError, match=f"no open session '{s}'"):
+        work_api.add(s, "claim", "x holds", "geo")
+
+
+def test_a_session_runs_out_and_start_closes_the_ones_left_open(w):
+    w.g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (time.time() - work_api.IDLE - 1, w.s))
+    with pytest.raises(WorkError, match="ran out"):
+        w.add("claim", "x holds")
+    other = token(work_api.start())
+    w.g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (time.time() - work_api.IDLE - 1, other))
+    third = token(work_api.start())
+    assert [s["id"] for s in work_api.sessions.open_sessions(w.g, work_api.STORE)] == [third]
+    assert w.g.node(f"session:{other}")["state"] == "closed"
+
+
+def test_a_session_is_resumed_by_its_token(w):
+    assert work_api.start(w.s).startswith(f"SESSION {w.s} (resumed)")
+
+
+def test_the_server_refuses_a_write_that_names_no_session_until_start_was_called(monkeypatch):
+    hb = Handbook(":memory:")
+    monkeypatch.setattr(server, "_handbook", hb)
+    s = server.make()
+
+    def call(tool, **arguments):
+        return asyncio.run(s.call_tool(tool, arguments)).content[0].text
+
+    assert [t.name for t in asyncio.run(s.list_tools())][:7] == ["start", "add", "set", "link", "unlink", "carry", "end"]
+    assert call("lookup", situation="the user corrected something").startswith("5 candidate")  # reads are open
+    for tool, arguments in (("entry_node", {"title": "t"}), ("save_entry", {"title": "t", "condition": "c"}),
+                            ("tag", {"node": "card:sys-correction", "name": "x"})):
+        with pytest.raises(ToolError, match="no session is in use. start is the first call"):
+            call(tool, **arguments)
+    call("start")
+    assert call("entry_node", title="t").startswith("entry n:")
+    hb.db.execute("UPDATE k_sessions SET active = active - ?", (work_api.WINDOW + 1,))
+    with pytest.raises(ToolError, match="no session is in use"):  # in use means used lately, not merely open
+        call("entry_node", title="another")
+
+
+# ── add: one node, one statement ─────────────────────────────────────────
+
+def test_add_makes_one_node_routed_from_its_topic_and_resting_on_its_basis(w):
+    a = w.add("assumption", "The metric is diagonal.", by="user")
+    out = work_api.add(w.s, "object", "The chart is $x = \\log r$.", "geo", basis=["A1"], by="entailed(A1)",
+                       evidence="computed: file:/work/x.py")
+    rid, nid = out.split()[:2]
+    assert rid == "E1" and out.endswith("· object [established] · rests on A1")
+    n = w.g.node(nid)
+    assert (n["type"], n["state"], n["origin"], n["author"]) == ("object", "established", "entailed(A1)", "model")
+    assert n["attrs"]["rid"] == "E1" and n["attrs"]["xref"] == "geo/E1" and n["attrs"]["evidence"] == "computed: file:/work/x.py"
+    assert {e["dst"]: e["attrs"] for e in w.g.edges(src=w.E, type_="ref")} == {a: {"label": "A1"}, nid: {"label": "E1"}}
+    assert [e["dst"] for e in w.g.edges(src=nid, type_=work.BASIS)] == [a]
+    assert w.g.db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'rl\\_%' ESCAPE '\\'").fetchone()[0] == 0
+
+
+def test_the_default_state_is_the_types_first_and_what_the_user_states_stands(w):
+    states = {t: w.g.node(w.add(t, f"one {t}", by=by))["state"]
+              for t, by in (("directive", ""), ("assumption", "user"), ("assumption", "model"), ("claim", "user"),
+                            ("object", "user(adopted)"), ("plan", ""), ("reading", "model"), ("result", "entailed(A1)"))}
+    assert states == {"directive": "active", "assumption": "proposed", "claim": "open", "object": "established",
+                      "plan": "queued", "reading": "proposed", "result": "on"}
+    assert w.g.node(work_api.resolve(w.g, "geo/A1"))["state"] == "on"  # the user's premise is on
+
+
+@pytest.mark.parametrize("text, why", [
+    ("First thing.\n\nSecond thing.", "holds 2"),
+    ("- the first\n- the second", "holds 2"),
+    ("1. the first\n2. the second\n3. the third", "holds 3"),
+    ("One holds. Two holds. Three holds.", "holds 3"),
+    ("a holds; b holds; c holds", "holds 3"),
+    ("x" * (work_api.MAX_TEXT + 1), f"at most {work_api.MAX_TEXT}"),
+    ("   ", "text is empty"),
+])
+def test_a_text_that_holds_more_than_one_statement_or_runs_long_is_refused_and_nothing_is_written(w, text, why):
+    with pytest.raises(WorkError, match=why) as e:
+        w.add("claim", text)
+    assert "Nothing was written" in str(e.value)
+    assert not w.g.edges(src=w.E, type_="ref")
+
+
+@pytest.mark.parametrize("text", [
+    "The chart is $x = \\log r$; see e.g. the flat case.",
+    "It holds for $n \\geq 2$. For $n = 1$ it is trivial.",
+    "The operator (linear; bounded; self-adjoint) commutes with the flow.",
+    "the object\nits second line",
+])
+def test_one_statement_with_its_qualifier_a_formula_or_a_parenthesis_is_one(w, text):
+    assert w.add("object", text).startswith("n:")
+
+
+def test_evidence_is_short_and_a_state_is_one_of_the_types(w):
+    with pytest.raises(WorkError, match=f"evidence is 401 characters \\(at most {work_api.MAX_EVIDENCE}\\)"):
+        w.add("claim", "x holds", evidence="e" * 401)
+    with pytest.raises(WorkError, match="'on' is not a state of a claim: one of open, true"):
+        w.add("claim", "x holds", state="on")
+    with pytest.raises(WorkError, match="type is one of directive, criterion"):
+        w.add("ledger", "x holds")
+    with pytest.raises(WorkError, match="by is user, model, or entailed"):
+        w.add("claim", "x holds", by="the committee")
+    with pytest.raises(WorkError, match="no topic 'nowhere'"):
+        w.add("claim", "x holds", "nowhere")
+    with pytest.raises(WorkError, match="no node 'E9'"):
+        w.add("claim", "x holds", basis=["E9"])
+    k = w.add("plan", "wait for the user's alpha", state="blocked: user")
+    assert w.g.node(k)["state"] == "blocked" and w.g.node(k)["attrs"]["status"] == "blocked: user"
+
+
+def test_a_node_routed_under_another_label_is_still_found_by_its_own_name_and_its_number_is_not_reused(w):
+    e1 = w.add("object", "the chart", by="user")
+    entry_api.ref(w.E, e1, label="the chart itself")  # the topic relabels its route
+    assert work_api.resolve(w.g, "geo/E1") == e1 and work_api.resolve(w.g, "geo/the chart itself") == e1
+    assert work_api.add(w.s, "object", "its inverse", "geo", basis=["E1"], by="entailed(E1)").startswith("E2 ")
+
+
+def test_a_basis_may_be_in_another_topic(w):
+    w.add("result", "Mellin transform of a Gaussian", by="user", evidence="sourced: https://example.org/mellin")
+    w.topic("The natural numbers", name="num")
+    out = work_api.add(w.s, "object", "the sum over n of Gaussians", "num", basis=["geo/T1"], by="entailed(geo/T1)")
+    assert out.startswith("E1 ") and out.endswith("rests on T1")
+
+
+# ── set, link, unlink ────────────────────────────────────────────────────
+
+def test_set_replaces_one_field_and_a_withdrawn_node_names_what_rests_on_it(w):
+    a = w.add("assumption", "the metric is diagonal", by="user")
+    e = w.add("object", "the chart", basis=["A1"], by="entailed(A1)")
+    w.add("claim", "an old claim", basis=["A1"], by="user", state="refuted")
+    out = w.set("geo/A1", "state", "off")
+    assert out.splitlines() == ["A1 state: on → off", f"RESTS ON IT: E1 ({e})",
+                                "  each: re-derive it, set it stale, or unlink this basis"]  # not the refuted claim
+    assert w.g.node(a)["state"] == "off"
+    assert w.set(e, "text", "the chart, restated") == "E1 text set" and w.g.node(e)["content"] == "the chart, restated"
+    assert w.set(e, "by", "model") == "E1 by set" and w.g.node(e)["origin"] == "model"
+    assert w.set(e, "evidence", "followed") == "E1 evidence set"
+    with pytest.raises(WorkError, match="holds 2"):
+        w.set(e, "text", "one thing.\n\nand another.")
+    with pytest.raises(WorkError, match="field is text, state, by or evidence"):
+        w.set(e, "content", "x")
+
+
+def test_link_and_unlink_make_and_take_one_edge(w):
+    a, b = w.add("object", "the first", by="user"), w.add("object", "the second", by="user")
+    assert w.link("geo/E2", "basis", "geo/E1") == "E2 basis E1"
+    assert [e["dst"] for e in w.g.edges(src=b, type_=work.BASIS)] == [a]
+    new = w.add("object", "the first, corrected", by="user")
+    assert w.link(new, "replaces", a) == "E3 replaces E1"
+    assert work_api.unlink(w.s, b, "basis", a) == "E2 no longer basis E1" and not w.g.edges(src=b, type_=work.BASIS)
+    with pytest.raises(WorkError, match="no basis link E2 → E1"):
+        work_api.unlink(w.s, b, "basis", a)
+    with pytest.raises(WorkError, match="type is one of basis, on, replaces"):
+        w.link(b, "ref", a)
+    with pytest.raises(WorkError, match="not linked to itself"):
+        w.link(a, "basis", a)
+
+
+def test_a_topic_takes_its_map_its_question_and_its_review(w):
+    assert w.set("geo", "map", "Q the chart\n└─ Q1 the metric → A1") == "geo: map set"
+    assert "MAP\nQ the chart" in entry_api.open_node("geo")
+    w.set("geo", "question", "What is the chart?")
+    assert w.g.node(w.E)["attrs"]["question"] == "What is the chart?"
+    with pytest.raises(WorkError, match="a topic's fields are map, question and reviewed"):
+        w.set("geo", "text", "x")
+    with pytest.raises(WorkError, match=f"map is 2001 characters \\(at most {work_api.MAX_MAP}\\)"):
+        w.set("geo", "map", "m" * 2001)
+
+
+def test_a_review_comes_due_by_the_sessions_that_worked_in_a_topic(w):
+    w.add("object", "the first", by="user")
+    assert w.g.node(w.E)["attrs"]["sessions"] == 1
+    w.add("object", "the second", by="user")
+    assert w.g.node(w.E)["attrs"]["sessions"] == 1  # one session counts once
+    w.g.update_node(w.E, actor="kernel", attrs={"sessions": 7}, validate=False)
+    assert "REVIEW: 7 sessions since this topic's procedure was last reviewed" in entry_api.open_node("geo")
+    assert w.set("geo", "reviewed", "no gap: the refusals were read") == "geo: reviewed set"
+    assert "REVIEW" not in entry_api.open_node("geo")
+    assert w.g.db.execute("SELECT event FROM k_log WHERE event LIKE 'review: %'").fetchone()[0] == "review: no gap: the refusals were read"
+
+
+# ── two sessions ─────────────────────────────────────────────────────────
+
+def test_a_write_that_meets_another_sessions_change_is_refused_once_with_what_the_node_says_now(w):
+    e = w.add("object", "the chart", by="user")
+    other = Work(w.hb)
+    assert other.set(e, "state", "superseded") == "E1 state: established → superseded"
+    with pytest.raises(WorkError) as c:
+        w.set(e, "evidence", "followed")
+    assert "CONFLICT: another session changed E1" in str(c.value) and "It now reads: [superseded] the chart" in str(c.value)
+    assert w.g.node(e)["attrs"]["evidence"] == ""  # nothing was written
+    assert w.set(e, "evidence", "followed") == "E1 evidence set"  # decided again with it in view: it goes through
+
+
+# ── end ──────────────────────────────────────────────────────────────────
+
+def test_end_refuses_while_an_open_directive_of_a_topic_worked_in_is_neither_changed_nor_carried(w):
+    u = w.add("directive", "derive the chart")
+    w.end()
+    later = Work(w.hb)
+    later.add("object", "the chart", by="user", evidence="followed")
+    with pytest.raises(WorkError) as e:
+        later.end()
+    assert "stays open:\n  DIRECTIVE U1 is open: this session neither changed it (set) nor carried it (carry)" in str(e.value)
+    assert work_api.carry(later.s, "geo/U1", "waiting for the user's metric") == "U1 carried: waiting for the user's metric"
+    assert later.end().startswith(f"ENDED {later.s}: 1 node changed: E1 [established]")
+    third = Work(w.hb)
+    third.add("object", "the chart, in coordinates", by="user", evidence="followed")
+    third.set(u, "state", "done")
+    assert "U1 [done]" in third.end()
+
+
+def test_end_refuses_on_an_error_in_a_topic_worked_in_and_on_nodes_with_no_directive(w):
+    w.add("assumption", "the metric is diagonal", by="user")
+    w.add("object", "the chart", basis=["A1"], by="entailed(A1)")
+    w.set("geo/A1", "state", "off")
+    with pytest.raises(WorkError) as e:
+        w.end()
+    assert "geo: E1: rests on A1, which is off: re-derive E1, set it stale, or unlink that basis" in str(e.value)
+    assert "NO DIRECTIVE: nodes were written but none says what the user asked" in str(e.value)
+    w.set("geo/E1", "state", "stale")
+    with pytest.raises(WorkError, match="NO DIRECTIVE"):
+        w.end()
+    assert w.end(idle="the user asked nothing: housekeeping").startswith(f"ENDED {w.s}: 2 nodes changed")
+
+
+def test_a_session_that_wrote_nothing_ends_and_only_an_open_directive_is_carried(w):
+    with pytest.raises(WorkError, match="only an open directive is carried"):
+        work_api.carry(w.s, w.add("object", "the chart", by="user"), "why")
+    idle = Work(w.hb)
+    assert idle.end() == f"ENDED {idle.s}: 0 nodes changed"
+
+
+def test_what_the_model_writes_cannot_stand_under_the_users_line(w):
+    w.add("directive", "derive the chart")
+    w.add("assumption", "smoothness", by="model", evidence="closure: U1")
+    w.add("object", "the chart", basis=["A1"], by="user", evidence="followed")
+    with pytest.raises(WorkError, match="geo: E1: rests on A1, which the model wrote; a user node cannot"):
+        w.end()
+    w.add("assumption", "a premise with no closure", by="model")
+    assert "A2: the model proposes it without 'closure:" in entry_api.open_node("geo")
+
+
+def test_the_commands_are_described_in_a_few_lines_each():
+    for fn in work_api.WRITE_TOOLS:
+        assert len(fn.__doc__) < 520, fn.__name__
+    assert graphs.G is work_api.G

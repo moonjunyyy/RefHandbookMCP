@@ -1,7 +1,7 @@
 """Vaults: a person's markdown directories — the ones Obsidian opens — read and written in the browser,
 behind the site sign-in (docs/vault.md).
 
-    GET    /vault/api/v1/vaults                         {vaults: [...], roots: [...]} — theirs, and where they may add one
+    GET    /vault/api/v1/vaults                         {vaults: [...], roots: [...], places: [{path, group, ready, why}]} — theirs, and where they may add one (whose each place is; every project of theirs, with why when a vault cannot be put there yet)
     POST   /vault/api/v1/vaults   {path, name}          register a directory of their storage
     PATCH  /vault/api/v1/vaults/<id>  {name}             call it something else
     POST   /vault/api/v1/vaults/<id>/retry              ask root to stage it again now (after fixing the folder)
@@ -22,6 +22,10 @@ handbook's sandbox mounts: refhandbook/agents/mounts.py with --picks vault). Wit
 local run, the tests) the real path is used. A registered path must lie under an offered root
 (PORTAL_VAULT_ROOTS, the syntax of RHB_SANDBOX_MOUNTS). The index (search, links) is the service's
 own SQLite per vault, refreshed from the files' mtimes when asked.
+A vault is its owner's, and an owner is a group (docs/projects.md): a person's own vault is kept
+under their name; a directory under a group's root (an offer with {group}: a project's storage) is
+kept under @<group> and is every member's — any of them registers it once, and each sees, opens,
+renames and forgets it (`group` in its JSON names the group). Membership is what NSS says now.
 A vault's `status` is ok, pending (root has not staged it yet) or error, and `reason` says why in the
 person's words, with what to do (docs/apps-vault-calendar.md §7.5, R11); a refused registration says
 where a vault may be (400).
@@ -38,6 +42,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +51,7 @@ from fastapi.responses import JSONResponse, Response
 
 from refhandbook.agents import mounts
 
-from . import tokens
+from . import membership, tokens
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -61,6 +66,7 @@ MAX_TEXT = 4 << 20  # bytes of one note
 MAX_RAW = 64 << 20
 MAX_ENTRIES = 20000  # of one tree
 REFRESH_EVERY = 2.0  # seconds between two walks of the same vault
+GROUPS_EVERY = 30.0  # seconds a person's groups are kept before NSS is asked again
 WIKILINK = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]")
 TAG = re.compile(r"(?<![\w/])#([\w][\w/-]*)")
 SEGMENT = re.compile(r"^[^/\0]{1,255}$")
@@ -124,6 +130,13 @@ class Registry:
         with self._lock:
             row = self.db.execute("SELECT * FROM vaults WHERE uid=? AND id=?", (uid, vid)).fetchone()
         return self._rec(row) if row else None
+
+    def among(self, owners: list[str]) -> list[VaultRecord]:
+        """The vaults of these owners (a person, and @<group> for each group of theirs), the person's first."""
+        return [r for o in owners for r in self.of(o)]
+
+    def find(self, owners: list[str], vid: str) -> VaultRecord | None:
+        return next((r for o in owners if (r := self.get(o, vid)) is not None), None)
 
     def add(self, uid: str, name: str, path: str) -> VaultRecord:
         vid = uuid.uuid4().hex[:10]
@@ -318,41 +331,51 @@ class Vault:
 
     # index
     def refresh(self, force: bool = False) -> None:
-        """Read the notes whose mtime changed since the index saw them; forget the ones gone."""
+        """Read the notes whose mtime changed since the index saw them; forget the ones gone. The whole pass is one
+        transaction: the connection commits each statement by itself otherwise, and a first index of a few thousand
+        notes is then written to the disk statement by statement (minutes)."""
         if not force and time.monotonic() - self._refreshed < REFRESH_EVERY:
             return
         with self._lock:
-            known = {r[0]: r[1] for r in self.index.execute("SELECT path, mtime FROM notes")}
-            seen = set()
-            for rel, p in self.walk():
-                if not is_note(rel):
-                    continue
-                seen.add(rel)
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                if known.get(rel) == st.st_mtime:
-                    continue
-                try:
-                    text = p.read_bytes()[:MAX_TEXT].decode("utf-8", "replace")
-                except OSError:
-                    continue
-                title = note_name(rel).rpartition("/")[2]
-                self.index.execute("DELETE FROM fts WHERE path=?", (rel,))
-                self.index.execute("DELETE FROM links WHERE src=?", (rel,))
-                self.index.execute("DELETE FROM tags WHERE path=?", (rel,))
-                self.index.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?,?)", (rel, title, st.st_mtime, st.st_size))
-                self.index.execute("INSERT INTO fts VALUES (?,?,?)", (rel, title, text))
-                for m in WIKILINK.finditer(text):
-                    self.index.execute("INSERT INTO links VALUES (?,?)", (rel, m.group(1).strip()))
-                for m in TAG.finditer(text):
-                    self.index.execute("INSERT INTO tags VALUES (?,?)", (rel, m.group(1)))
-            for rel in set(known) - seen:
-                self.index.execute("DELETE FROM notes WHERE path=?", (rel,))
-                self.index.execute("DELETE FROM fts WHERE path=?", (rel,))
-                self.index.execute("DELETE FROM links WHERE src=?", (rel,))
-                self.index.execute("DELETE FROM tags WHERE path=?", (rel,))
+            if not force and time.monotonic() - self._refreshed < REFRESH_EVERY:
+                return  # another request refreshed it while this one waited for the lock
+            self.index.execute("BEGIN")
+            try:
+                known = {r[0]: r[1] for r in self.index.execute("SELECT path, mtime FROM notes")}
+                seen = set()
+                for rel, p in self.walk():
+                    if not is_note(rel):
+                        continue
+                    seen.add(rel)
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    if known.get(rel) == st.st_mtime:
+                        continue
+                    try:
+                        text = p.read_bytes()[:MAX_TEXT].decode("utf-8", "replace")
+                    except OSError:
+                        continue
+                    title = note_name(rel).rpartition("/")[2]
+                    self.index.execute("DELETE FROM fts WHERE path=?", (rel,))
+                    self.index.execute("DELETE FROM links WHERE src=?", (rel,))
+                    self.index.execute("DELETE FROM tags WHERE path=?", (rel,))
+                    self.index.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?,?)", (rel, title, st.st_mtime, st.st_size))
+                    self.index.execute("INSERT INTO fts VALUES (?,?,?)", (rel, title, text))
+                    for m in WIKILINK.finditer(text):
+                        self.index.execute("INSERT INTO links VALUES (?,?)", (rel, m.group(1).strip()))
+                    for m in TAG.finditer(text):
+                        self.index.execute("INSERT INTO tags VALUES (?,?)", (rel, m.group(1)))
+                for rel in set(known) - seen:
+                    self.index.execute("DELETE FROM notes WHERE path=?", (rel,))
+                    self.index.execute("DELETE FROM fts WHERE path=?", (rel,))
+                    self.index.execute("DELETE FROM links WHERE src=?", (rel,))
+                    self.index.execute("DELETE FROM tags WHERE path=?", (rel,))
+            except BaseException:
+                self.index.execute("ROLLBACK")
+                raise
+            self.index.execute("COMMIT")
             self._refreshed = time.monotonic()
 
     def search(self, q: str, limit: int = 50) -> list[dict]:
@@ -367,7 +390,16 @@ class Vault:
                 (match, limit)).fetchall()
         return [{"path": r[0], "title": r[1], "snippet": r[2]} for r in rows]
 
-    def resolve_link(self, target: str, paths: set[str]) -> str | None:
+    @staticmethod
+    def names(paths: set[str]) -> dict[str, str]:
+        """Each note's file name (lower case) → the first path, in order, that has it: what a bare [[name]] means.
+        Made once for a pass over many links, so that a link is looked up and not searched for among every note."""
+        out: dict[str, str] = {}
+        for p in sorted(paths):
+            out.setdefault(p.rpartition("/")[2].lower(), p)
+        return out
+
+    def resolve_link(self, target: str, paths: set[str], names: dict[str, str] | None = None) -> str | None:
         """Where a [[wikilink]] points: the note of that path, else the one note with that name."""
         name = target.strip().strip("/")
         if not name:
@@ -376,6 +408,8 @@ class Vault:
             if cand in paths:
                 return cand
         tail = name.rpartition("/")[2].lower() + NOTE
+        if names is not None:
+            return names.get(tail)
         hits = sorted(p for p in paths if p.rpartition("/")[2].lower() == tail)
         return hits[0] if hits else None
 
@@ -385,14 +419,15 @@ class Vault:
             paths = {r[0] for r in self.index.execute("SELECT path FROM notes")}
             out = [r[0] for r in self.index.execute("SELECT dst FROM links WHERE src=? ORDER BY rowid", (rel,))]
             rows = self.index.execute("SELECT src, dst FROM links").fetchall()
+        names = self.names(paths)  # every link of the vault is resolved below: by a look-up each, not a search each
         links, seen = [], set()
         for dst in out:
-            to = self.resolve_link(dst, paths)
+            to = self.resolve_link(dst, paths, names)
             if (to or dst) in seen:
                 continue
             seen.add(to or dst)
             links.append({"path": to, "text": dst})
-        backlinks = sorted({src for src, dst in rows if src != rel and self.resolve_link(dst, paths) == rel})
+        backlinks = sorted({src for src, dst in rows if src != rel and self.resolve_link(dst, paths, names) == rel})
         return {"path": rel, "links": links, "backlinks": backlinks}
 
     def recent(self, n: int = 10) -> list[dict]:
@@ -412,8 +447,13 @@ class Vault:
 
 
 def create_app(settings: Settings | None = None, registry: Registry | None = None, public_key=None,  # noqa: ANN001
-               roots: str | None = None, stage: str | None = None, data_dir: str | None = None) -> FastAPI:
+               roots: str | None = None, stage: str | None = None, data_dir: str | None = None,
+               groups_of: Callable[[str], list[str]] | None = None,
+               projects_of: Callable[[str], set[str]] | None = None) -> FastAPI:
+    """`groups_of`: the names of the groups a person is in; `projects_of`: those of them that are projects
+    (NSS unless given — the tests give them)."""
     s = settings or Settings()
+    projects_of = projects_of or (lambda uid: membership.project_groups_of(uid, s.project_gid_min, s.project_gid_max))
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     registry = registry or Registry(s.vault_db)
     offered = mounts.parse(roots if roots is not None else s.vault_roots)
@@ -421,6 +461,54 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     data = Path(data_dir or s.vault_data)
     vaults: dict[str, Vault] = {}
     open_lock = threading.Lock()
+    seen: dict[str, tuple[float, list[str]]] = {}  # a person's groups, asked of NSS at most every GROUPS_EVERY
+
+    def groups(uid: str) -> list[str]:
+        """The groups whose vaults are this person's too; none is asked for where no root is a group's."""
+        if groups_of is not None:
+            return groups_of(uid)
+        at, names = seen.get(uid, (0.0, []))
+        if time.monotonic() - at > GROUPS_EVERY or uid not in seen:
+            names = mounts.group_names(uid, offered)
+            seen[uid] = (time.monotonic(), names)
+        return names
+
+    def owners(uid: str) -> list[str]:
+        return [uid] + [f"@{g}" for g in groups(uid)]
+
+    def number(uid: str) -> int:
+        try:
+            import pwd
+
+            return pwd.getpwnam(uid).pw_uid
+        except KeyError:
+            return 0
+
+    def places(uid: str) -> list[dict]:
+        """Where this person may register a vault, and whose each place is: their own roots (`group` None), the
+        root of each group of theirs that is there (`group` names it: a project's storage) — and every other
+        project of theirs with `ready` false and `why` a vault cannot be put there: "no-storage" (its storage
+        root is not there yet), "not-member" (it is there, and the system does not list the person in the
+        group yet), "not-offered" (the site offers no project storage for notes)."""
+        n, gs = number(uid), groups(uid)
+        out: list[dict] = []
+        for o in offered:
+            if not mounts.is_group(o):
+                out.append({"path": mounts.expand(o.template, uid, n), "group": None, "ready": True, "why": ""})
+                continue
+            for g in gs:
+                root = mounts.expand(o.template, uid, n, g)
+                if os.path.isdir(root):
+                    out.append({"path": root, "group": g, "ready": True, "why": ""})
+        shared = [o for o in offered if mounts.is_group(o)]
+        for g in sorted(set(projects_of(uid)) - {p["group"] for p in out}):
+            root = mounts.expand(shared[0].template, uid, n, g) if shared else ""
+            why = "not-offered" if not shared else "not-member" if os.path.isdir(root) else "no-storage"
+            out.append({"path": root, "group": g, "ready": False, "why": why})
+        return out
+
+    def where(uid: str) -> list[str]:
+        return [p["path"] for p in places(uid) if p["ready"]]
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -455,6 +543,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             return t("폴더가 아닙니다. 노트가 든 폴더의 경로를 등록하세요.")
         if "is not yours" in said:
             return t("내 것이 아닌 폴더입니다. 내 저장소 안의 폴더를 등록하세요.")
+        if "is not the group" in said:
+            return t("프로젝트의 것이 아닌 폴더입니다. 프로젝트 저장소 안에서 만든 폴더를 등록하세요.")
+        if "of a group you are in" in said:
+            return t("이 프로젝트의 구성원이 아닙니다.")
         if "read-only" in said:
             return t("읽기 전용으로만 붙일 수 있는 폴더입니다.")
         if "leads outside" in said or "may mount from" in said:
@@ -477,10 +569,11 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     def item(uid: str, rec: VaultRecord) -> dict:
         st, why, _ = status(uid, rec)
-        return {"id": rec.id, "name": rec.name, "path": rec.path, "status": st, "reason": why, "created": rec.created}
+        return {"id": rec.id, "name": rec.name, "path": rec.path, "status": st, "reason": why, "created": rec.created,
+                "group": rec.uid[1:] if rec.uid.startswith("@") else None}
 
     def opened(uid: str, vid: str) -> Vault:
-        rec = registry.get(uid, vid)
+        rec = registry.find(owners(uid), vid)
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
         st, why, root = status(uid, rec)
@@ -515,14 +608,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.get(f"{PREFIX}/vaults")
     async def list_vaults(request: Request):
         uid = gate(request)
-        try:
-            import pwd
-
-            n = pwd.getpwnam(uid).pw_uid
-        except KeyError:
-            n = 0
-        where = [mounts.expand(o.template, uid, n) for o in offered]
-        return {"vaults": [item(uid, r) for r in registry.of(uid)], "roots": where}
+        return {"vaults": [item(uid, r) for r in registry.among(owners(uid))], "roots": where(uid), "places": places(uid)}
 
     @app.post(f"{PREFIX}/vaults")
     async def add_vault(request: Request):
@@ -532,24 +618,21 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         name = str(d.get("name") or "").strip()[:60]
         if not path:
             raise VaultError(400, t("경로를 주세요."))
-        try:
-            import pwd
-
-            n = pwd.getpwnam(uid).pw_uid
-        except KeyError:
-            n = 0
-        where = ", ".join(mounts.expand(o.template, uid, n) for o in offered)
+        n, gs = number(uid), groups(uid)
         if ".." in path.split("/"):
             raise VaultError(400, t("경로에 '..' 은 쓰지 않습니다."))
         try:
-            host, _ = mounts.source_path(path, offered, uid, n)
+            host, offer = mounts.source_path(path, offered, uid, n, gs)
+            _, group = mounts.root_under(host, offer, uid, n, gs)
         except mounts.MountError as e:
-            if not where:
+            may = ", ".join(where(uid))
+            if not may:
                 raise VaultError(400, t("이 사이트는 볼트를 둘 곳을 아직 열지 않았습니다. 관리자에게 물으세요.")) from e
-            raise VaultError(400, t("{path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: {where} 안의 폴더", path=path, where=where)) from e
-        if len(registry.of(uid)) >= 20:
+            raise VaultError(400, t("{path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: {where} 안의 폴더", path=path, where=may)) from e
+        owner = f"@{group}" if group else uid  # under a group's root it is the group's: every member's
+        if len(registry.of(owner)) >= 20:
             raise VaultError(409, t("볼트는 20개까지입니다."))
-        rec = registry.add(uid, name or host.rpartition("/")[2] or host, host)
+        rec = registry.add(owner, name or host.rpartition("/")[2] or host, host)
         if stage_root is not None:
             mounts.request(data)  # root stages it now (<name>-vault-mounts.path), else within a minute
         return JSONResponse(item(uid, rec), status_code=201)
@@ -561,7 +644,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         name = str(d.get("name") or "").strip()[:60]
         if not name:
             raise VaultError(400, t("이름을 적으세요."))
-        rec = registry.rename(uid, vid, name)
+        had = registry.find(owners(uid), vid)
+        rec = registry.rename(had.uid, vid, name) if had else None
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
         return item(uid, rec)
@@ -570,7 +654,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     async def retry_vault(request: Request, vid: str):
         """After the person fixed the folder: root looks again now, and the vault says where it stands."""
         uid = gate(request)
-        rec = registry.get(uid, vid)
+        rec = registry.find(owners(uid), vid)
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
         vaults.pop(f"{uid}/{vid}", None)
@@ -581,7 +665,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.delete(f"{PREFIX}/vaults/{{vid}}")
     async def remove_vault(request: Request, vid: str):
         uid = gate(request)
-        if not registry.remove(uid, vid):
+        had = registry.find(owners(uid), vid)
+        if not had or not registry.remove(had.uid, vid):
             raise VaultError(404, t("그런 볼트가 없습니다."))
         vaults.pop(f"{uid}/{vid}", None)
         if stage_root is not None:
@@ -589,12 +674,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         return Response(status_code=204)
 
     # ── files
+    # The handlers that only read (and the trash, which awaits no body) are plain functions: the framework runs those
+    # off the event loop, so a pass over the index — a first one is long — does not hold back a note's text or the tree.
     @app.get(f"{PREFIX}/vaults/{{vid}}/tree")
-    async def tree(request: Request, vid: str):
+    def tree(request: Request, vid: str):
         return opened(gate(request), vid).tree()
 
     @app.get(f"{PREFIX}/vaults/{{vid}}/file")
-    async def read(request: Request, vid: str):
+    def read(request: Request, vid: str):
         return opened(gate(request), vid).read(rel_of(request))
 
     @app.put(f"{PREFIX}/vaults/{{vid}}/file")
@@ -608,7 +695,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         return opened(uid, vid).write(rel, text, request.headers.get("if-match"))
 
     @app.get(f"{PREFIX}/vaults/{{vid}}/raw")
-    async def raw(request: Request, vid: str):
+    def raw(request: Request, vid: str):
         data_, kind = opened(gate(request), vid).raw(rel_of(request))
         # a file that could run as a page (an SVG with a script, an HTML file) is only ever downloaded
         how = "attachment" if kind in ("image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml") else "inline"
@@ -624,22 +711,22 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         return {"path": dst}
 
     @app.delete(f"{PREFIX}/vaults/{{vid}}/file")
-    async def trash(request: Request, vid: str):
+    def trash(request: Request, vid: str):
         rel = rel_of(request)
         return {"path": rel, "trash": opened(gate(request), vid).trash(rel)}
 
     # ── index
     @app.get(f"{PREFIX}/vaults/{{vid}}/search")
-    async def search(request: Request, vid: str):
+    def search(request: Request, vid: str):
         q = request.query_params.get("q", "")
         return {"q": q, "hits": opened(gate(request), vid).search(q)}
 
     @app.get(f"{PREFIX}/vaults/{{vid}}/links")
-    async def links(request: Request, vid: str):
+    def links(request: Request, vid: str):
         return opened(gate(request), vid).links(rel_of(request))
 
     @app.get(f"{PREFIX}/vaults/{{vid}}/recent")
-    async def recent(request: Request, vid: str):
+    def recent(request: Request, vid: str):
         try:
             n = max(1, min(100, int(request.query_params.get("n", "10"))))
         except ValueError:
@@ -647,7 +734,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         return {"notes": opened(gate(request), vid).recent(n)}
 
     @app.get(f"{PREFIX}/vaults/{{vid}}/tags")
-    async def tags(request: Request, vid: str):
+    def tags(request: Request, vid: str):
         return {"tags": opened(gate(request), vid).tags()}
 
     @app.get("/vault/healthz")

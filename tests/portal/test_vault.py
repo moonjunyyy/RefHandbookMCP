@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from portal import tokens
 from portal.config import Settings
-from portal.vault import Registry, VaultError, clean, create_app
+from portal.vault import Registry, Vault, VaultError, clean, create_app
 from refhandbook.agents import mounts
 
 ISS = "https://www.m00nny.kr"
@@ -196,3 +196,113 @@ def test_root_stages_what_people_registered(tmp_path):
     assert p.status["alice"][str(tmp_path / "data" / "alice" / "Nowhere")].endswith("does not exist")
     assert p.skipped == ["bob: no such account"]
     assert mounts.vault_picks(tmp_path / "nothing") == []
+
+
+def test_the_index_is_written_in_one_transaction(tmp_path):
+    """A pass over the notes is one transaction. Statement by statement, the first index of a vault of 2,700 notes
+    took seven minutes, and the service answered nothing else meanwhile."""
+    for i in range(30):
+        (tmp_path / f"n{i}.md").write_text(f"[[n{(i + 1) % 30}]] #t{i % 3}\n")
+    v = Vault(tmp_path, ":memory:")
+    said: list[str] = []
+    v.index.set_trace_callback(said.append)
+    v.refresh(force=True)
+    v.index.set_trace_callback(None)
+    assert said.count("BEGIN") == 1 and said.count("COMMIT") == 1
+    begin, commit = said.index("BEGIN"), said.index("COMMIT")
+    writes = [i for i, s in enumerate(said) if s.startswith(("INSERT", "DELETE", "REPLACE"))]
+    assert sum(1 for s in said if s.startswith("INSERT INTO fts VALUES")) == 30 and all(begin < i < commit for i in writes)
+    assert v.links("n0.md")["backlinks"] == ["n29.md"]
+
+
+def test_a_bare_name_is_the_first_note_of_that_name(tmp_path):
+    """[[Same]] with two notes of that name means the first path in order — the answer it had when every link was
+    searched for among every note (twelve seconds for one note's backlinks on a vault of 2,700)."""
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "Same.md").write_text("x\n")
+    (tmp_path / "c.md").write_text("[[Same]] and [[b/Same]] and [[SAME]] and [[Nowhere]]\n")
+    v = Vault(tmp_path, ":memory:")
+    assert v.links("c.md")["links"] == [{"path": "a/Same.md", "text": "Same"}, {"path": "b/Same.md", "text": "b/Same"}, {"path": None, "text": "Nowhere"}]
+    assert v.links("a/Same.md")["backlinks"] == ["c.md"] and v.links("b/Same.md")["backlinks"] == ["c.md"]
+    paths = {"a/Same.md", "b/Same.md", "c.md"}
+    assert all(v.resolve_link(x, paths) == v.resolve_link(x, paths, v.names(paths)) for x in ("Same", "same", "b/Same", "a/Same.md", "Nowhere", "x/c", ""))
+
+
+def test_reading_does_not_wait_for_the_index(client, home):
+    """The handlers that read are plain functions — the framework runs those off the event loop — and a note's text
+    and the tree do not take the index's lock: a note opens while another's backlinks are still being found."""
+    import inspect
+    import threading
+    reads = {r.path.rsplit("/", 1)[1]: r.endpoint for r in client.app.routes if "GET" in (getattr(r, "methods", None) or ()) and "/vaults/{vid}/" in r.path}
+    assert set(reads) == {"tree", "file", "raw", "search", "links", "recent", "tags"}
+    assert not [name for name, fn in reads.items() if inspect.iscoroutinefunction(fn)]
+    v = Vault(home / "data" / "alice" / "Obsidian" / "Research", ":memory:")
+    got: list = []
+    with v._lock:  # the index is busy
+        th = threading.Thread(target=lambda: got.append((v.read("Home.md")["path"], bool(v.tree()["children"]))))
+        th.start()
+        th.join(5)
+    assert got == [("Home.md", True)]
+
+
+# ── a project's vault: a directory under a group's root, every member's ───────────────────
+
+
+def test_a_projects_vault_is_every_members(tmp_path, key):
+    notes = tmp_path / "project" / "alpha" / "Notes"
+    notes.mkdir(parents=True)
+    (notes / "Plan.md").write_text("# Plan\n\nWhat we do next.\n")
+    (tmp_path / "project" / "beta").mkdir()
+    member = {"alice": ["alice", "alpha", "ghost"], "bob": ["alpha", "bob"], "carol": ["carol"]}
+    s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
+    c = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state"),
+                              roots=f"{tmp_path}/data/{{user}}=storage,{tmp_path}/project/{{group}}=project",
+                              groups_of=lambda uid: member.get(uid, []),
+                              projects_of=lambda uid: {"alpha", "beta", "ghost"} if uid == "alice" else set()))
+    alice, bob, carol = as_user(key, "alice"), as_user(key, "bob"), as_user(key, "carol")
+    V = "/vault/api/v1/vaults"
+    # where one may be: the person's own storage, and the root of each group of theirs that is there
+    assert c.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice", f"{tmp_path}/project/alpha"]
+    # the list 'add a vault' offers: those, and every other project of theirs with why no vault can be put there yet —
+    # its storage is there and the system does not list them in the group (beta), or its storage is not there (ghost)
+    assert c.get(V, headers=alice).json()["places"] == [
+        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": ""},
+        {"path": f"{tmp_path}/project/alpha", "group": "alpha", "ready": True, "why": ""},
+        {"path": f"{tmp_path}/project/beta", "group": "beta", "ready": False, "why": "not-member"},
+        {"path": f"{tmp_path}/project/ghost", "group": "ghost", "ready": False, "why": "no-storage"}]
+    assert c.get(V, headers=carol).json()["places"] == [{"path": f"{tmp_path}/data/carol", "group": None, "ready": True, "why": ""}]
+    # a site that offers no project storage for notes says so for each project, and offers the person's own
+    plain = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state2"),
+                                  roots=f"{tmp_path}/data/{{user}}=storage", projects_of=lambda uid: {"alpha"}))
+    assert plain.get(V, headers=alice).json()["places"] == [
+        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": ""},
+        {"path": "", "group": "alpha", "ready": False, "why": "not-offered"}]
+    assert plain.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice"]
+    assert c.get(V, headers=carol).json()["roots"] == [f"{tmp_path}/data/carol"]
+    r = register(c, alice, str(notes), "Notes")
+    assert r.status_code == 201 and r.json()["group"] == "alpha" and r.json()["status"] == "ok"
+    vid = r.json()["id"]
+    # the other member has it without registering, reads and writes it; one outside does not see it
+    assert [(v["id"], v["group"]) for v in c.get(V, headers=bob).json()["vaults"]] == [(vid, "alpha")]
+    assert c.get(f"{V}/{vid}/file?path=Plan.md", headers=bob).json()["text"].startswith("# Plan")
+    assert c.get(V, headers=carol).json()["vaults"] == [] and c.get(f"{V}/{vid}/tree", headers=carol).status_code == 404
+    assert register(c, bob, str(notes)).status_code == 409  # registered once, for all
+    assert register(c, carol, str(notes)).status_code == 400 and register(c, alice, f"{tmp_path}/project/beta").status_code == 400
+    assert c.patch(f"{V}/{vid}", headers={**bob, **JSON}, json={"name": "Shared"}).json()["name"] == "Shared"
+    assert c.get(V, headers=alice).json()["vaults"][0]["name"] == "Shared"
+    # root stages it for each member (the registry keeps it under @alpha)
+    reg = Registry(str(tmp_path / "state" / "vault.db"))
+    reg.add("@alpha", "Notes", str(notes))
+    reg.add("alice", "Own", f"{tmp_path}/data/alice/Own")
+    who = {"alpha": ["alice", "bob"]}
+    assert mounts.vault_picks(tmp_path / "state", members=lambda g: who.get(g, [])) == [
+        ("alice", [(f"{tmp_path}/data/alice/Own", True), (str(notes), True)]), ("bob", [(str(notes), True)])]
+    assert mounts.vault_picks(tmp_path / "state", members=lambda g: []) == [("alice", [(f"{tmp_path}/data/alice/Own", True)])]
+    # one who leaves the project has it no more; a member takes it off for everyone, the files stay
+    member["bob"] = ["bob"]
+    assert c.get(V, headers=bob).json()["vaults"] == [] and c.delete(f"{V}/{vid}", headers=bob).status_code == 404
+    assert c.delete(f"{V}/{vid}", headers=alice).status_code == 204 and (notes / "Plan.md").exists()
+    # a person's own vault is no group's
+    (tmp_path / "data" / "alice" / "Own").mkdir(parents=True)
+    assert register(c, alice, f"{tmp_path}/data/alice/Own").json()["group"] is None

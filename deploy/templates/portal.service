@@ -20,6 +20,12 @@ StateDirectory=@@unit:portal@@
 StateDirectoryMode=0700
 LogsDirectory=@@unit:portal@@
 LogsDirectoryMode=0700
+# who may do what in each project, written here (0644) for the calendar service, which runs as
+# another user (portal/permissions.py); kept across restarts, written again at each start
+RuntimeDirectory=@@name@@-projects
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Environment=PORTAL_PROJECTS_POLICY=/run/@@name@@-projects/policy.json
 Environment=PORTAL_SITE=@@site_file@@
 Environment=PORTAL_AUTH=sso
 Environment=PORTAL_ROOT_PATH=@@portal_root@@

@@ -38,8 +38,11 @@
 # (its widgets: [[app.widget]], docs/frame.md §4). `optional = false` keeps an app out of the catalog and in
 # the person's own menu (the account); `default = true` has an optional app on for an account with no settings
 # kept yet (docs/frame.md §2). A widget: id, title, description (one line, for the person choosing it),
-# module, size (one of portal/site.py SIZES: 1x1 | 2x1 | 1x2 | 2x2 — the person may resize a placed one),
-# tr.en = { title, description }.
+# module, size (one of portal/site.py SIZES: columns x rows of cells, 1x1 … 4x2, or icon — the person may resize a placed one),
+# tr.en = { title, description }. Its settings, which a person keeps with each place they give the widget:
+# [[app.widget.param]] — id, label, and either default with choices = [{ value, label }] or
+# from = { path, list, value, label } (the person's own objects, read from a path of the site) with all (the
+# word for no filter); tr.en = { label, all, choices = { value = label } }.
 #
 # An app the site hosts needs no routes: `static = true` serves its built files at /apps/<id>/
 # (publish them with `sudo deploy/install.sh --app <id> <dist>`), and `storage = true` gives each
@@ -578,7 +581,7 @@ public = true
 storage = true  # each person's settings (language, theme, start page, the apps they turned on, their main page)
 card = false
 build = "web/dist"
-pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/board"]
+pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/board", "/handbook"]
   [[app.route]]
   path = "/agents"
   match = "exact"
@@ -672,12 +675,36 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
   module = "/apps/site/widgets/calendar.js"
   size = "2x1"
   tr.en = { title = "Today", description = "Today's events in time order, now and next pointed out, the tasks due checked off in place — a wide cell" }
+    [[app.widget.param]]
+    id = "calendar"
+    label = "캘린더"
+    from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" }
+    all = "모든 캘린더"
+    tr.en = { label = "Calendar", all = "All calendars" }
   [[app.widget]]
   id = "upcoming"
   title = "다가오는 일"
   description = "앞으로 7일 — 날마다 얼마나 찼는지와 그 일정"
   module = "/apps/site/widgets/calendar.js"
   tr.en = { title = "Coming up", description = "The next seven days — how full each is, and its events" }
+    [[app.widget.param]]
+    id = "days"
+    label = "기간"
+    default = "7"
+    choices = [{ value = "3", label = "3일" }, { value = "7", label = "7일" }, { value = "14", label = "14일" }]
+    tr.en = { label = "Range", choices = { "3" = "3 days", "7" = "7 days", "14" = "14 days" } }
+    [[app.widget.param]]
+    id = "calendar"
+    label = "캘린더"
+    from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" }
+    all = "모든 캘린더"
+    tr.en = { label = "Calendar", all = "All calendars" }
+    [[app.widget.param]]
+    id = "form"
+    label = "모양"
+    default = "both"
+    choices = [{ value = "both", label = "띠와 목록" }, { value = "list", label = "목록만" }, { value = "strip", label = "띠만" }]
+    tr.en = { label = "Form", choices = { both = "Strip and list", list = "List only", strip = "Strip only" } }
   [[app.widget]]
   id = "month"
   title = "이번 달"
@@ -685,12 +712,24 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
   module = "/apps/site/widgets/calendar.js"
   size = "2x2"
   tr.en = { title = "This month", description = "The month at a glance — how full each day is, the events of the day you pick — a big cell" }
+    [[app.widget.param]]
+    id = "calendar"
+    label = "캘린더"
+    from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" }
+    all = "모든 캘린더"
+    tr.en = { label = "Calendar", all = "All calendars" }
   [[app.widget]]
   id = "tasks"
   title = "할 일"
   description = "체크리스트 — 마감별로 묶고 얼마나 끝냈는지, 홈에서 바로 적고 체크"
   module = "/apps/site/widgets/calendar.js"
   tr.en = { title = "Tasks", description = "A checklist — grouped by when it is due, how much is done, written and ticked on the main page" }
+    [[app.widget.param]]
+    id = "list"
+    label = "목록"
+    from = { path = "/calendar/api/v1/tasklists", list = "lists", value = "id", label = "name" }
+    all = "내 것과 내가 맡은 것"
+    tr.en = { label = "List", all = "Mine and assigned to me" }
   [[app.route]]
   path = "/calendar/api/"
   limit = "api"
@@ -738,19 +777,43 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
   description = "7일 동안 고친 노트 수와 2주의 흐름, 최근에 고친 노트"
   module = "/apps/site/widgets/vault.js"
   tr.en = { title = "Recent notes", description = "How many notes changed in 7 days, two weeks of it, the notes changed last" }
+    [[app.widget.param]]
+    id = "vault"
+    label = "볼트"
+    from = { path = "/vault/api/v1/vaults", list = "vaults", value = "id", label = "name" }
+    all = "첫 볼트"
+    tr.en = { label = "Vault", all = "The first vault" }
+    [[app.widget.param]]
+    id = "form"
+    label = "모양"
+    default = "both"
+    choices = [{ value = "both", label = "흐름과 목록" }, { value = "list", label = "목록만" }]
+    tr.en = { label = "Form", choices = { both = "Activity and list", list = "List only" } }
   [[app.widget]]
   id = "tags"
   title = "태그"
   description = "볼트의 태그를 노트 수만큼의 막대로 — 누르면 그 태그로 찾기"
   module = "/apps/site/widgets/vault.js"
   tr.en = { title = "Tags", description = "The vault's tags as bars by their notes — open one to search for it" }
+    [[app.widget.param]]
+    id = "vault"
+    label = "볼트"
+    from = { path = "/vault/api/v1/vaults", list = "vaults", value = "id", label = "name" }
+    all = "첫 볼트"
+    tr.en = { label = "Vault", all = "The first vault" }
   [[app.widget]]
   id = "home"
   title = "Home"
   description = "볼트의 Home 노트를 그대로 — 큰 칸"
   module = "/apps/site/widgets/vault.js"
-  tr.en = { description = "The vault's Home note as it is — a big cell" }
   size = "2x2"
+  tr.en = { description = "The vault's Home note as it is — a big cell" }
+    [[app.widget.param]]
+    id = "vault"
+    label = "볼트"
+    from = { path = "/vault/api/v1/vaults", list = "vaults", value = "id", label = "name" }
+    all = "첫 볼트"
+    tr.en = { label = "Vault", all = "The first vault" }
   [[app.route]]
   path = "/vault/api/"
   limit = "api"
@@ -802,40 +865,6 @@ code = [
 ]
 
 [[app]]
-id = "agents"
-title = "에이전트"
-icon = "🤖"
-description = "내 API 키로 돌리는 에이전트 팀과 샌드박스"
-about = "Claude·OpenAI·Gemini 의 키로 에이전트 팀을 실행하고, 모델이 제안한 규칙을 승인하며, 샌드박스 정책과 작업을 봅니다."
-tags = ["AI", "도구"]
-tr.en = { title = "Agents", menu = "Agents", description = "Agent teams and a sandbox, on your own API keys", about = "Run agent teams with your Claude, OpenAI or Gemini keys, approve the rules a model proposes, and watch sandbox policies and jobs." }
-audience = "refhandbook"
-upstream = "@@upstream:handbook@@"
-menu = "에이전트"
-menu_href = "/agents/"
-link = [{ label = "에이전트 실행", href = "/agents/", tr = { en = "Runs" } }, { label = "프리셋", href = "/agents/presets", tr = { en = "Presets" } },
-        { label = "파일", href = "/agents/files", tr = { en = "Files" } },
-        { label = "승인", href = "/approvals", tr = { en = "Approvals" } }, { label = "API 키", href = "/agents/keys", tr = { en = "API keys" } }]
-  [[app.route]]
-  path = "/approvals"
-  limit = "oauth"
-  burst = 20
-  body = "64k"
-  note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
-  [[app.route]]
-  path = "/agents/"
-  limit = "oauth"
-  burst = 20
-  note = "until the site's pages app is published: the handbook points to the approvals"
-  [[app.route]]
-  path = "/agents/api/"
-  limit = "api"
-  burst = 40
-  body = "1m"
-  signin = false
-  note = "the agents' JSON API: a 401 is answered as JSON, not sent to the sign-in page"
-
-[[app]]
 id = "board"
 default = true
 title = "공개 보드"
@@ -864,15 +893,32 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
 
 [[app]]
 id = "refhandbook"
-title = "핸드북"
+# One backend, one app: the connector Claude plugs into, and its pages on this site. "핸드북" is the
+# connector's name and one of its functions (the cards and the graph); the app is wider, so it is named for
+# the whole. It was two apps until 2026-12-11 (핸드북: the graph; 에이전트: runs, presets, files, approvals, keys).
+title = "MCP"
 icon = "📘"
-description = "Claude 에 붙이는 연구 카드와 원장"
-about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. 연구 카드·원장·샌드박스를 Claude 가 씁니다."
-tags = ["AI", "연구"]
-tr.en = { title = "Handbook", description = "Research cards and ledgers, plugged into Claude", about = "Add it to Claude as a custom connector: after signing in to this site you are asked to allow it. Claude then works with the cards, the research ledgers and the sandbox." }
+description = "Claude 에 붙이는 커넥터 — 지식 그래프, 승인, 샌드박스, 에이전트"
+about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 파일과 작업을 보고, 내 API 키로 에이전트 팀을 실행합니다."
+tags = ["AI", "연구", "도구"]
+tr.en = { title = "MCP", menu = "MCP", description = "Graph, approvals, sandbox and agents for Claude", about = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, see sandbox files and run agent teams." }
 code = "https://@@domain@@/mcp"
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
+menu = "MCP"
+menu_href = "/handbook"
+link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge graph" } },
+        { label = "승인", href = "/approvals", tr = { en = "Approvals" } },
+        { label = "샌드박스 파일", href = "/agents/files", tr = { en = "Sandbox files" } },
+        { label = "에이전트 실행", href = "/agents/", tr = { en = "Agent runs" } },
+        { label = "프리셋", href = "/agents/presets", tr = { en = "Presets" } },
+        { label = "API 키", href = "/agents/keys", tr = { en = "API keys" } }]
+  [[app.route]]
+  path = "/handbook/api/"
+  limit = "api"
+  burst = 40
+  signin = false
+  note = "the graph's JSON API (refhandbook/graph_api.py): a 401 is answered as JSON, not sent to the sign-in page"
   [[app.route]]
   path = "/login"
   match = "exact"
@@ -894,3 +940,22 @@ upstream = "@@upstream:handbook@@"
   auth = "public"
   stream = true
   note = "its own OAuth bearer tokens"
+  [[app.route]]
+  path = "/approvals"
+  limit = "oauth"
+  burst = 20
+  body = "64k"
+  note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
+  [[app.route]]
+  path = "/agents/"
+  limit = "oauth"
+  burst = 20
+  note = "until the site's pages app is published: the handbook points to the approvals"
+  [[app.route]]
+  path = "/agents/api/"
+  limit = "api"
+  burst = 40
+  body = "1m"
+  signin = false
+  note = "the agents' JSON API: a 401 is answered as JSON, not sent to the sign-in page"
+

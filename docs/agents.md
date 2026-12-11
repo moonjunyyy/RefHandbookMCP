@@ -20,7 +20,7 @@ The philosophy is the one the handbook already follows:
 | Principle (today) | Here |
 |---|---|
 | State lives in the store, not in the model's context | An agent is a scope node. Its knowledge is note nodes, its messages are packet nodes, and its transcript is a file the node points to. A killed runner resumes every agent from the store. |
-| Gates decide the end (`research_end` refuses) | `finish` closes the agent's scope, so it runs the `close` rules. A run closes only when its own rules pass. |
+| Gates decide the end (`end` refuses) | `finish` closes the agent's scope, so it runs the `close` rules. A run closes only when its own rules pass. |
 | The server decides the actor | Every write that follows from a model's tool call is `model`, which means `proposed`. Grants, slots and tickets are written by `user`, and only from the approval page. |
 | Model origin taints | Each note records the agent, provider and model that wrote it. A note is `verified` only by a different agent. |
 | Limits are data | The number of agents is the number of slot and ticket nodes the user sealed. A rule, not code, refuses the next spawn. |
@@ -101,14 +101,14 @@ decrypt one.
 
 ## 3. The kernel package `agents`
 
-Like `kernel/packages/research.py`, this package is vocabulary and rules, with no Python logic
+Like `kernel/packages/work.py`, this package is vocabulary and rules, with no Python logic
 about agents.
 
 ### Types
 
 | type | kind | what it is |
 |---|---|---|
-| `run` | scope | One goal. It may sit inside a `ledger` scope, detached from the turn that asked for it, so the turn can close while the run goes on. |
+| `run` | scope | One goal. It may sit inside another scope, detached from the session that asked for it, so the session can close while the run goes on. |
 | `agent` | scope | One LLM loop. Children are `contains`-attached to their parent agent. The root agent is attached to the run. |
 | `grant` | node | The user's approval of a run: providers and models allowed, budgets, pruning defaults, `max_depth`. Written by `user` only. |
 | `slot` | node | One unit of concurrency, reusable. Written by `user` only. |

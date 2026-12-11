@@ -44,9 +44,9 @@ export declare function setHelp(open: (() => void) | null): void;
  * the person's menu with the page's help) at the top of the page, made here when the page has none, then
  * filled. An app adds its content and its own controls under it, never a header, links or help of its own. */
 export declare function chrome(): HTMLElement;
-/** The header: the site's name (home), the apps the person has on — an app with one page is a link, an app with
- * more opens their list under it — and their name: a menu with what is theirs (the account and its pages, the apps
- * catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
+/** The header: the site's name (home), the apps' bar — an app with one page is a link, an app with more opens
+ * their list under it, the rest under '⋯' — and their name: a menu with what is theirs (the account and its
+ * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
 export declare function header(): void;
 export declare function title(text: string): void;
 /** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
@@ -135,6 +135,19 @@ export declare function onMenu(el: HTMLElement, build: () => MenuSection[] | nul
 }): HTMLElement;
 /** The ⋯ button of a row or a head: the same menu, under it. */
 export declare function menuButton(build: () => MenuSection[], label?: string): HTMLButtonElement;
+export declare function closePeek(): void;
+/** A small card where a thing is: the thing at a glance, or the one line that makes a new one — between its
+ * line in a list and its dialog or page. Not modal, one at a time: Esc closes it and gives the focus back; a
+ * press, a wheel or a touch-move outside it closes it, and so does the focus going elsewhere; a menu opened
+ * from inside belongs to it. The page's keys rest while it is open. Placed as a menu is; on a narrow screen
+ * parts.css lays it across the bottom edge. */
+export declare function peek(at: MenuAt, body: Child, opts: {
+    label: string;
+    onClose?: () => void;
+}): {
+    el: HTMLElement;
+    close: () => void;
+};
 /** Go to a page of the pages app without a reload. */
 export declare function go(path: string): void;
 /** A move: a link. Inside the pages app it goes without a reload (an app's page reloads: it is another app). */

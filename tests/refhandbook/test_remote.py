@@ -15,7 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from starlette.testclient import TestClient
 
-from refhandbook import remote, research_api, server
+from refhandbook import graphs, remote, server
 
 BASE = "http://localhost:8765"
 ISS = "https://www.m00nny.kr"
@@ -59,7 +59,7 @@ def built(cfg, accounts, key):
         yield m
     finally:  # the stores are bound per server
         server._user_store = None
-        research_api.use_resolver(None)
+        graphs.use_resolver(None)
 
 
 @pytest.fixture
@@ -209,7 +209,7 @@ def test_the_issuer_is_the_metadata_string_whatever_the_origin_looks_like(tmp_pa
                 assert m.provider.issuer == c.get("/.well-known/oauth-authorization-server").json()["issuer"]
         finally:
             server._user_store = None
-            research_api.use_resolver(None)
+            graphs.use_resolver(None)
 
 
 def test_registration_refuses_foreign_redirects(client):
@@ -226,22 +226,26 @@ def test_full_flow_and_per_user_isolation(client, cfg):
     s1 = mcp_session(client, t_moon["access_token"])
     tools = rpc(client, t_moon["access_token"], "tools/list", session=s1, rid=9)[1]["result"]["tools"]
     names = {t["name"] for t in tools}
-    assert {"lookup", "open_entry", "research_begin", "research_end", "research_doc"} <= names
+    assert {"lookup", "open_entry", "start", "add", "set", "link", "end"} <= names
+    assert not [n for n in names if n.startswith("research")]
 
-    refused = call(client, t_moon["access_token"], s1, "research_end", {"ledger": "none", "session": "x"}, rid=7)
-    assert refused["isError"] and "no ledger 'none'" in refused["content"][0]["text"]  # the reason survives mcp 2
-    out = call(client, t_moon["access_token"], s1, "research_ledgers",
-               {"action": "init", "ledger": "gauss", "question": "Gaussian on the t-measure"})
+    refused = call(client, t_moon["access_token"], s1, "end", {"session": "x"}, rid=7)
+    assert refused["isError"] and "no open session 'x'" in refused["content"][0]["text"]  # the reason survives mcp 2
+    early = call(client, t_moon["access_token"], s1, "entry_node", {"title": "Gaussian on the t-measure", "name": "gauss"}, rid=8)
+    assert early["isError"] and "start is the first call" in early["content"][0]["text"]  # no write before start
+    started = call(client, t_moon["access_token"], s1, "start", {})
+    assert started["content"][0]["text"].startswith("SESSION S1-")
+    out = call(client, t_moon["access_token"], s1, "entry_node", {"title": "Gaussian on the t-measure", "name": "gauss"})
     assert not out.get("isError"), out
-    listed = call(client, t_moon["access_token"], s1, "research_ledgers", {"action": "list"}, rid=3)
+    listed = call(client, t_moon["access_token"], s1, "start", {}, rid=3)
     assert "gauss" in listed["content"][0]["text"]
 
     s2 = mcp_session(client, t_kim["access_token"])
-    other = call(client, t_kim["access_token"], s2, "research_ledgers", {"action": "list"}, rid=4)
+    other = call(client, t_kim["access_token"], s2, "start", {}, rid=4)
     assert "gauss" not in other["content"][0]["text"]
-    # the research cards are in every user's store
-    card = call(client, t_kim["access_token"], s2, "open_entry", {"id": "rs-n1"}, rid=5)
-    assert "Session loop" in card["content"][0]["text"]
+    # the server's cards are in every user's store
+    card = call(client, t_kim["access_token"], s2, "open_entry", {"id": "sys-correction"}, rid=5)
+    assert "Correction" in card["content"][0]["text"]
     assert (cfg.data_dir / "users" / "moon.db").exists() and (cfg.data_dir / "users" / "kim.db").exists()
 
 
@@ -254,7 +258,8 @@ def test_consent_page_and_deny(client):
     assert page.status_code == 200 and "<b>moon</b>" in page.text and "허용" in page.text and "password" not in page.text
     assert f"/auth/login?switch=1&amp;next=/login?req={req}" in page.text
     assert "/auth/static/style.css" in page.text  # the site's look, from the site's stylesheet
-    assert "<a class=brand href='/'>" in page.text  # back to the site's main page
+    assert "<a class=brand href='/' id=brand>" in page.text  # back to the site's main page; the frame fills the header
+    assert "/auth/static/theme.js" in page.text and "/auth/static/shell.js" in page.text  # the person's look, the site's header
     assert "form-action 'self' https://claude.ai" in page.headers["content-security-policy"]
     # under no-referrer the browser would send Origin: null with 허용, which the POST refuses as foreign
     assert page.headers["referrer-policy"] == "same-origin"
@@ -546,8 +551,8 @@ def test_a_proposal_is_approved_only_by_the_user_on_the_page(client):
     tok = {"X-Auth-Token": site_token(key)}
     g = runtime.attach(server._user_store("moon")).g
     with g.tx():
-        g.define_rule("rv_page", "check", 'rv_page(R) :- rs_row(Self, X, R, "H").', actor="model",
-                      applies_to="ledger", message="{R}")
+        g.define_rule("rv_page", "check", "rv_page(R) :- w_row(Self, X, R, claim).", actor="model",
+                      applies_to="entry", message="{R}")
     page = c.get("/approvals", headers=tok).text
     sha = proposals.approval_sha(g, "rv_page")[:12]
     assert "rv_page" in page and f"승인 해시 {sha}" in page

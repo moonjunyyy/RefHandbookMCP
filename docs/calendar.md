@@ -7,9 +7,16 @@ The service is `<name>-calendar` (its own user, its own state; `facts.ROLES` giv
 behind the site sign-in, and the pages app draws it (`/calendar`, `web/src/pages/calendar.ts`) and
 its widgets (`web/widgets/calendar.ts`: today — with the to-dos due by today under the events —, the
 next seven days, and the to-do list itself: a line written with Enter, checked off in place, its due
-day and the rest on its menu). The page has a month and a
-week (`?v=week&d=…`; seven columns from Monday over an all-day row and 24 hours, overlapping events
-side by side, a line at the present time); an empty slot pressed is a new event at that time, and an
+day and the rest on its menu). The page shows time at its levels (`?v=year|week|day|list&d=…`; the
+month has no `v`): the year (twelve months, each day at the level of its events), the month (a column
+of weeks that scrolls on — the title and `?m=` follow the month in view; the weeks are read 52 at a
+time, under the bound of one query), the week and the day (seven columns from Monday, or one, over an
+all-day row and 24 hours, overlapping events side by side, a line at the present time), and the list
+(the days ahead that have events, 30 at a time). The title goes up one level and a day goes down to its
+day (the picked day's title in the month, a day's head in the week); `g` goes to a date; on the hours a sideways swipe or wheel moves one range. In the head, what is pressed (‹ ›, today, the views, the scale) comes before the title, so nothing pressed moves when the title's length changes. The grid takes the room down to the window's lower edge and is fitted again when the window changes: the month shows six weeks of it and the hours the whole day, with nothing to scroll; `−` and `+` (in the head, and as keys) show more or fewer weeks (8, 6, 5, 4) or hours (24, 16, 12, 8, 6), the choice is kept in the browser, and neither grid draws a scrollbar. An empty
+slot pressed opens a small card there (the frame's `peek`): a title and Enter write an hour's event at
+that time, and 자세히 takes the title and the slot to the dialog. An event pressed shows its card — what,
+when, which calendar, its place and notes — with 편집 (the dialog), 지우기 and its menu. An
 event is moved by dragging it onto another day or hour (`PATCH /events/<id>` with the new `start` and
 `end`, the length kept) — a repeating one is not dragged, its series is changed in the dialog. Every
 object has its menu where it is (right-click, ⋯, Shift+F10): an event — open, duplicate, move or copy
@@ -61,14 +68,38 @@ and spans at most 400 days (`MAX_OCCURRENCES`, `MAX_SPAN_DAYS`): bounds, not fea
 | `GET /freebusy?group=<cn>&from&to` | `{group, busy: {uid: [[start, end], ...]}}` |
 | `GET` · `POST /feeds` `{cals, name}` · `DELETE /feeds/<token>` | subscription addresses; `cals = []` is everything the person may see |
 | `GET /calendar/feed/<token>.ics` | the feed itself — a public route: the token is the key, read-only, revoked by deleting it |
-| `GET /tasks` | the person's to-do list: open ones first in their order (`rank`), then the done ones, latest first |
-| `POST /tasks` `{text, due?}` | → 201; `due` a date or absent; at most 200 |
-| `PATCH /tasks/<id>` `{text?, done?, due?, rank?}` · `DELETE /tasks/<id>` | a change; taking one out |
-| `POST /tasks/clear-done` | takes out the done ones → `{removed}` |
+| `GET /members?group=cn` | the members of a project of the person's: whom an event or a to-do of it may be assigned to |
+| `GET /tasks[?list=]` | to-dos of one view — `mine` (the default: the person's own list), `assigned` (to them, on their projects' lists), `all` (both), `@<project>` (that project's list): open ones first in the list's order (`rank`), then the done ones, latest first |
+| `POST /tasks` `{text, due?, group?, assignee?}` | → 201; `due` a date or absent; `group`: on that project's list; at most 200 on one list |
+| `PATCH /tasks/<id>` `{text?, done?, due?, rank?, assignee?}` · `DELETE /tasks/<id>` | a change; taking one out — the person's own, or one on the list of a project of theirs |
+| `POST /tasks/clear-done[?group=cn]` | takes out the done ones of the person's list, or of that project's → `{removed}` |
+| `GET /tasklists` | the lists a person may choose (the to-do widget's setting reads it): `mine`, `assigned`, `@<project>` for each project |
 | `GET` · `POST /devices` `{name}` · `DELETE /devices/<id>` | device passwords for CalDAV: `POST` answers the password once (`password`, `username`, `url`); the list never does |
 
 A write must say `Content-Type: application/json` (as the apps' store: a cross-site form cannot).
 Errors are `{error}` with the status (`400` a bad value, `404` not theirs, `415` not JSON).
+
+## What is a group's, and what is a person's
+
+Everything here is some group's — a person is a group of one. So there are three kinds of thing, and each
+is kept in one place.
+
+- **A person's own**: their calendars, their to-do list. No one else is in it, so there is no one to
+  assign to.
+- **A project's**: its calendars' events, its to-do list. One item, the same for every member; any
+  member makes, changes and deletes it, and the change says who (`updated_by`). Giving it a 담당, or
+  another one, is the project's permission (`event.assign` / `task.assign`: docs/projects.md "Who may do
+  what"), refused with 403 otherwise; `GET /calendars` says the viewer's permissions per project
+  (`rights`). Such an item may name one member as its
+  담당 — `assignee`, a member of that project or empty. It is refused when not a member, a person's own
+  item has none, and an event moved to a calendar of another owner loses it. The 담당 shows on the event's
+  card and on the to-do's line; it is not sent to devices (the feed and CalDAV carry the event as before,
+  and a device's edit leaves the 담당 as it was).
+- **The viewer's own display**: which calendars are shown, which list a to-do widget shows, where a
+  widget sits. Kept with the person (the browser, the main page's settings), never written into an
+  item: no other member sees it.
+
+`mine` and `assigned` are views, not lists: what is assigned to a person stays on its project's list.
 
 ## CalDAV (`/calendar/dav/`)
 

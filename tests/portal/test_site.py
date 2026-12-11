@@ -16,10 +16,10 @@ def load():
 def test_the_shipped_file_declares_the_site():
     s = load()
     assert s.audiences == ("account", "calendar", "eq-sandbox", "refhandbook", "site", "vault", "wordgen")
-    assert {a.id for a in s.apps} >= {"account", "agents", "refhandbook", "site", "projects", "calendar", "vault"}
+    assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
     assert pages.pages == ("/", "/apps", "/app/", "/settings", "/projects", "/projects/", "/account/", "/agents/",
-                           "/calendar", "/vault", "/vault/", "/board")
+                           "/calendar", "/vault", "/vault/", "/board", "/handbook")
     assert pages.public and not pages.card
     # its files are public; each person's settings are in its store, behind the sign-in, for it alone
     assert pages.audience == "site" and pages.storage
@@ -31,6 +31,17 @@ def test_the_shipped_file_declares_the_site():
     assert [k for k in site.LOOK_KINDS if s.look[k]] == list(site.LOOK_KINDS) and 0 in s.look["columns"]
     assert all(not (c.get("tokens") or c.get("light")) for c in (s.look[k][0] for k in site.LOOK_KINDS))
     assert s.look_in("en")["palette"][1]["label"] == "Forest" and "tr" not in s.look_in("ko")["palette"][1]
+
+
+def test_the_connector_and_its_pages_are_one_app():
+    """One backend, one app (2026-12-11): the graph, the approvals, the sandbox's files and the agents are the
+    links of the app the connector is, and that app is named for the whole, not for one of its functions."""
+    s = load()
+    assert "agents" not in {a.id for a in s.apps}
+    m = next(a for a in s.apps if a.id == "refhandbook")
+    assert m.title == "MCP" and m.text("menu", "en") == "MCP"
+    assert [ln.href for ln in m.links] == ["/handbook", "/approvals", "/agents/files", "/agents/", "/agents/presets", "/agents/keys"]
+    assert {"/mcp", "/handbook/api/", "/approvals", "/agents/", "/agents/api/"} <= {r.path for r in m.routes}
 
 
 def test_the_catalog_speaks_of_each_app_as_a_product():

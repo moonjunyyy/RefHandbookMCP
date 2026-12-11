@@ -21,16 +21,20 @@ const HOME = 'Home.md';
 export const noteHref = (vid: string, path: string) => `/vault/${vid}/${path.split('/').map(encodeURIComponent).join('/')}`;
 const rawHref = (vid: string, path: string) => `/vault/api/v1/vaults/${vid}/raw?path=${encodeURIComponent(path)}`;
 
-/** Add a vault: a folder inside one of the roots the site offers (the person's storage), by the rest of
- * its path. True when one was added. */
-async function addVault(roots: string[]): Promise<boolean> {
-  const root = roots.length > 1
-    ? h('select', { name: 'root' }, roots.map(r => h('option', { value: r }, r)))
-    : h('code', { class: 'root' }, roots[0] ?? '');
+/** Add a vault: a folder inside one of the places the site offers — the person's storage, the storage of each
+ * project they are in — chosen from the list, by the rest of its path. The list is drawn whatever it holds, and
+ * a project where no vault can be put yet is in it, not choosable, with why. True when one was added. */
+async function addVault(places: Json[]): Promise<boolean> {
+  const whose = (p: Json): string => p.group ? t('프로젝트 {group} — {path}', { group: p.group, path: p.path }) : t('내 저장소 — {path}', { path: p.path });
+  const why = (p: Json): string => p.why === 'not-offered' ? t('프로젝트 {group} — 이 사이트는 프로젝트 저장소에 볼트를 두지 않습니다', { group: p.group })
+    : p.why === 'not-member' ? t('프로젝트 {group} — 구성원 목록이 아직 시스템에 반영되지 않았습니다', { group: p.group })
+    : t('프로젝트 {group} — 저장소가 아직 없습니다', { group: p.group });
+  const root = h('select', { name: 'root' }, places.map(p => p.ready === false
+    ? h('option', { disabled: true }, why(p)) : h('option', { value: p.path }, whose(p)))) as HTMLSelectElement;
   const sub = h('input', { type: 'text', name: 'sub', required: true, placeholder: 'Obsidian/Research', autofocus: true });
   const name = h('input', { type: 'text', name: 'name', maxlength: 60, placeholder: t('볼트 이름 (비우면 폴더 이름)') });
   const body = h('div', { class: 'fields' },
-    h('p', { class: 'small' }, t('내 저장소 안의 폴더가 볼트입니다 — Obsidian 이 여는 그 폴더. 아래 자리 안의 경로를 적으세요.')),
+    h('p', { class: 'small' }, t('내 저장소나 내가 속한 프로젝트의 저장소 안의 폴더가 볼트입니다 — Obsidian 이 여는 그 폴더. 자리를 고르고 그 안의 경로를 적으세요.')),
     h('label', null, t('어디의'), root),
     h('label', null, t('폴더 (그 안의 경로)'), sub),
     h('label', null, t('이름'), name));
@@ -38,10 +42,13 @@ async function addVault(roots: string[]): Promise<boolean> {
   if (!ok) return false;
   const rel = sub.value.trim().replace(/^\/+|\/+$/g, '');
   if (!rel) { flash('error', t('폴더의 경로를 적으세요.')); return false; }
-  const base = roots.length > 1 ? (root as HTMLSelectElement).value : roots[0] ?? '';
+  const base = root.value;
   await vaults.post('/vaults', { path: base ? `${base}/${rel}` : rel, name: name.value.trim() });
   return true;
 }
+
+/** A vault's name as the lists show it: a group's vault (a project's) with the group. */
+const nameOf = (v: Json): string => v.group ? `${v.name} · ${v.group}` : v.name;
 
 /** Call a vault something else. True when renamed. */
 async function renameVault(v: Json): Promise<boolean> {
@@ -54,7 +61,8 @@ async function renameVault(v: Json): Promise<boolean> {
 
 /** Take a vault off the list (the files stay where they are). True when taken off. */
 async function removeVault(v: Json): Promise<boolean> {
-  if (!await dialog(t('볼트 빼기'), h('p', null, t('{name} 을(를) 목록에서 뺍니다. 파일은 그대로 남습니다.', { name: v.name }), ' ', h('code', null, v.path)),
+  if (!await dialog(t('볼트 빼기'), h('p', null, t('{name} 을(를) 목록에서 뺍니다. 파일은 그대로 남습니다.', { name: v.name }), ' ', h('code', null, v.path),
+                                      v.group && [' ', t('프로젝트 {group} 의 볼트라, 구성원 모두의 목록에서 빠집니다.', { group: v.group })]),
                     { ok: t('빼기'), danger: true })) return false;
   await vaults.del(`/vaults/${v.id}`);
   return true;
@@ -80,7 +88,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
   }
   const listed: Json = await vaults.get('/vaults');
   const have: Json[] = listed.vaults;
-  const roots: string[] = listed.roots ?? [];
+  const roots: Json[] = listed.places ?? (listed.roots ?? []).map((path: string) => ({ path }));  // the places a vault may be, with whose each is
   if (!have.length) {  // nothing yet: adding one is the page
     replace(main(), pageHead(t('노트')),
       h('p', { class: 'actions' }, button(t('볼트 추가'), async () => { if (await addVault(roots)) await vault(); }),
@@ -98,7 +106,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
 
   /** The vault's own actions (R10): its name, its path, a retry, taking it off; and another one. */
   const vaultMenu = (): MenuSection[] => [
-    { title: current.name, items: [
+    { title: nameOf(current), items: [
       { label: t('이름 바꾸기…'), run: async () => { if (await renameVault(current)) await vault(current.id, opened?.path ?? ''); } },
       { label: t('경로'), detail: current.path, run: () => copyText(current.path) },
       { label: t('다시 시도'), detail: t('폴더를 고친 뒤'), disabled: current.status === 'ok', run: async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(current.id); } },
@@ -107,8 +115,8 @@ export async function vault(vid = '', path = ''): Promise<void> {
 
   function vaultHead(): HTMLElement {
     return h('div', { class: 'vault-head' },
-      have.length > 1 ? choice(have.map(x => [x.id, x.name] as [string, string]), current.id, id => go(`/vault/${id}`), { 'aria-label': t('볼트') })
-        : h('span', { class: 'vault-name' }, current.name),
+      have.length > 1 ? choice(have.map(x => [x.id, nameOf(x)] as [string, string]), current.id, id => go(`/vault/${id}`), { 'aria-label': t('볼트') })
+        : h('span', { class: 'vault-name' }, nameOf(current)),
       menuButton(vaultMenu, t('볼트 설정')));
   }
 
@@ -130,14 +138,16 @@ export async function vault(vid = '', path = ''): Promise<void> {
   const tree: Json = await v.get('/tree');
   const notes = notesOf(tree);
   const paths = new Set(notes.map(([p]) => p));
+  // a bare [[name]] is the first note of that name: looked up, not searched for among every note at every link
+  const byName = new Map<string, string>();
+  for (const [p] of notes) { const name = p.split('/').pop()!.toLowerCase(); if (!byName.has(name)) byName.set(name, p); }
   const md = await import('../lib/markdown');  // markdown-it; KaTeX comes with the first note that has mathematics
   const render = md.renderer({
     note: target => {
       const name = target.replace(/^\/+|\/+$/g, '');
       for (const cand of [name, `${name}.md`]) if (paths.has(cand)) return noteHref(current.id, cand);
-      const tail = `${name.split('/').pop()!.toLowerCase()}.md`;
-      const hit = notes.find(([p]) => p.split('/').pop()!.toLowerCase() === tail);
-      return hit ? noteHref(current.id, hit[0]) : null;
+      const hit = byName.get(`${name.split('/').pop()!.toLowerCase()}.md`);
+      return hit ? noteHref(current.id, hit) : null;
     },
     raw: p => rawHref(current.id, p.replace(/^\/+/, '')),
   });
@@ -348,7 +358,14 @@ export async function vault(vid = '', path = ''): Promise<void> {
     { key: 'e', label: t('편집'), run: async () => { if (!opened) return; if (editing) await leaveEditor(); else { editing = true; await drawNote(); } }, when: () => !!opened },
     { key: 'Escape', label: t('보기로'), run: async () => { await leaveEditor(); }, when: () => editing },
   ]);
-  const page = h('div', { class: 'vault', onclick: within }, aside, article);
+  // a narrow screen shows the note first; '목록' opens the side (the vault, its search, its tree) above it
+  const sideToggle = h('button', { type: 'button', class: 'secondary vault-side-toggle', 'aria-expanded': 'false' },
+    h('span', { 'aria-hidden': 'true' }, '☰'), ' ', t('목록'), ' · ', nameOf(current));
+  const page = h('div', { class: 'vault', onclick: within }, sideToggle, aside, article);
+  sideToggle.addEventListener('click', () => {
+    const open = page.classList.toggle('side-open');
+    sideToggle.setAttribute('aria-expanded', String(open));
+  });
   replace(main(), page);
   watchDraft(page, dirty);
   await open(path);

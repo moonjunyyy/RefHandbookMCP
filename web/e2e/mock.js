@@ -15,18 +15,24 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map() };
 const W = (app) => `/apps/site/widgets/${app}.js`;
+// a widget's settings as /me carries them (deploy/site.toml's [[app.widget.param]])
+const P_CAL = { id: 'calendar', label: '캘린더', default: '', from: { path: '/calendar/api/v1/calendars', list: 'calendars', value: 'id', label: 'name' }, all: '모든 캘린더' };
+const P_DAYS = { id: 'days', label: '기간', default: '7', choices: [{ value: '3', label: '3일' }, { value: '7', label: '7일' }, { value: '14', label: '14일' }] };
+const P_FORM_UP = { id: 'form', label: '모양', default: 'both', choices: [{ value: 'both', label: '띠와 목록' }, { value: 'list', label: '목록만' }, { value: 'strip', label: '띠만' }] };
+const P_FORM_RECENT = { id: 'form', label: '모양', default: 'both', choices: [{ value: 'both', label: '흐름과 목록' }, { value: 'list', label: '목록만' }] };
+const P_VAULT = { id: 'vault', label: '볼트', default: '', from: { path: '/vault/api/v1/vaults', list: 'vaults', value: 'id', label: 'name' }, all: '첫 볼트' };
 const CARDS = [
   { id: 'account', title: '계정', description: '내 프로필과 비밀번호', about: '프로필과 비밀번호를 고칩니다.', tags: [], code: '', icon: '👤', href: '/account/', optional: false,
     links: [{ label: '내 계정', href: '/account/' }, { label: '사용자 관리', href: '/account/admin/users' }], widgets: [] },
   { id: 'projects', title: '프로젝트', description: '함께 쓰는 그룹', about: '프로젝트는 사람들이 직접 만드는 그룹입니다.', tags: ['자료'], code: '', icon: '🧩', href: '/projects', optional: true, default: true,
     links: [{ label: '프로젝트', href: '/projects' }], widgets: [{ id: 'mine', title: '내 프로젝트', description: '내가 든 프로젝트와 그 캘린더로 바로', href: W('projects'), size: '1x1' }] },
   { id: 'calendar', title: '캘린더', description: '내 일정과 프로젝트 일정을 한 달력에', about: '내 캘린더와 프로젝트의 캘린더를 한 달력에 겹쳐 봅니다. 구독 주소를 폰에 넣을 수 있습니다.', tags: ['일정'], code: '', icon: '📅', href: '/calendar', optional: true, default: true,
-    links: [{ label: '캘린더', href: '/calendar' }], widgets: [{ id: 'today', title: '오늘', description: '오늘의 일정과 마감인 할 일 — 넓은 칸', href: W('calendar'), size: '2x1' }, { id: 'upcoming', title: '다가오는 일', description: '앞으로 7일의 일정', href: W('calendar'), size: '1x1' },
-             { id: 'month', title: '이번 달', description: '한 달을 한눈에', href: W('calendar'), size: '2x2' },
+    links: [{ label: '캘린더', href: '/calendar' }], widgets: [{ id: 'today', params: [P_CAL], title: '오늘', description: '오늘의 일정과 마감인 할 일 — 넓은 칸', href: W('calendar'), size: '2x1' }, { id: 'upcoming', params: [P_DAYS, P_CAL, P_FORM_UP], title: '다가오는 일', description: '앞으로 7일의 일정', href: W('calendar'), size: '1x1' },
+             { id: 'month', params: [P_CAL], title: '이번 달', description: '한 달을 한눈에', href: W('calendar'), size: '2x2' },
              { id: 'tasks', title: '할 일', description: '체크리스트 — 홈에서 바로 적고, 끝나면 체크', href: W('calendar'), size: '1x1' }] },
   { id: 'vault', title: '노트', description: 'Obsidian 볼트를 브라우저에서', about: '내 저장소의 마크다운 볼트를 읽고 고칩니다. 검색, 백링크, 최근 노트.', tags: ['글쓰기', '연구'], code: '', icon: '📝', href: '/vault', optional: true, default: true,
-    links: [{ label: '노트', href: '/vault' }], widgets: [{ id: 'recent', title: '최근 노트', description: '마지막으로 고친 노트 다섯', href: W('vault'), size: '1x1' },
-                                                          { id: 'tags', title: '태그', description: '볼트의 태그', href: W('vault'), size: '1x1' }, { id: 'home', title: 'Home', description: '볼트의 Home 노트를 그대로 — 큰 칸', href: W('vault'), size: '2x2' }] },
+    links: [{ label: '노트', href: '/vault' }], widgets: [{ id: 'recent', params: [P_VAULT, P_FORM_RECENT], title: '최근 노트', description: '마지막으로 고친 노트 다섯', href: W('vault'), size: '1x1' },
+                                                          { id: 'tags', params: [P_VAULT], title: '태그', description: '볼트의 태그', href: W('vault'), size: '1x1' }, { id: 'home', title: 'Home', description: '볼트의 Home 노트를 그대로 — 큰 칸', href: W('vault'), size: '2x2' }] },
   { id: 'eq-sandbox', title: '수식 플립플롭', description: '수식을 블록처럼 뒤집고 옮기는 작업판', about: '방정식의 항을 끌어 옮기고 뒤집어 정리합니다.', tags: ['연구', '도구'], code: '', icon: '🧮', href: '/apps/eq-sandbox/', optional: true,
     links: [{ label: '열기', href: '/apps/eq-sandbox/' }], widgets: [{ id: 'boards', title: '최근 작업판', description: '최근에 연 작업판으로 바로', href: '/apps/eq-sandbox/widget.js', size: '1x1' }] },
   { id: 'wordgen', title: '글타래', description: '소설을 위한 키워드와 집필 메모', about: '무작위 키워드로 이야기를 틔웁니다.', tags: ['글쓰기'], code: '', icon: '✍️', href: '/apps/wordgen/', optional: true,
@@ -34,9 +40,29 @@ const CARDS = [
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
-const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board'];
-// the sizes a cell may have (portal/site.py SIZES, as /me carries them)
-const SIZES = [{ id: '1x1', cols: 1, rows: 1 }, { id: '2x1', cols: 2, rows: 1 }, { id: '1x2', cols: 1, rows: 2 }, { id: '2x2', cols: 2, rows: 2 }];
+const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board', '/handbook'];
+// the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
+// tag of both), a card, and what one topic opens into
+const GRAPH = {
+  overview: {
+    nodes: [{ id: 'n:geo', type: 'entry', title: '로그 차트', n: 3 }, { id: 'n:num', type: 'entry', title: '자연수', n: 2 },
+            { id: 'card:geo-where', type: 'card', title: 'Geo: where things are' }, { id: 'tag:charts', type: 'tag', title: 'charts' },
+            { id: 'n:e1', type: 'row', kind: 'object', state: 'established', title: 'geo/E1 · the object', shared: true }],
+    links: [{ s: 'n:geo', t: 'n:num', kind: 'route', n: 1 }, { s: 'n:geo', t: 'card:geo-where', kind: 'card', n: 1 }, { s: 'n:geo', t: 'n:e1', kind: 'shared', n: 1 },
+            { s: 'n:num', t: 'n:e1', kind: 'shared', n: 1 }, { s: 'n:geo', t: 'tag:charts', kind: 'tag', n: 1 }, { s: 'n:num', t: 'tag:charts', kind: 'tag', n: 1 }],
+  },
+  entries: { 'n:geo': {
+    nodes: [{ id: 'n:e1', type: 'row', kind: 'object', state: 'established', label: 'E1', title: 'E1 · the object', mark: true },
+            { id: 'n:e2', type: 'row', kind: 'object', state: 'established', label: 'E2', title: 'E2 · its chart', mark: false },
+            { id: 'n:h1', type: 'row', kind: 'claim', state: 'open', label: 'H1', title: 'H1 · the chart is smooth', mark: false },
+            { id: 'tag:charts', type: 'tag', title: 'charts' }],
+    links: [{ s: 'n:e2', t: 'n:e1', kind: 'basis' }, { s: 'n:h1', t: 'n:e2', kind: 'basis' }, { s: 'n:e2', t: 'tag:charts', kind: 'tag' }],
+  } },
+};
+// the sizes a cell may have, in the grid's units — GRID of them make a cell's side (portal/site.py SIZES and GRID, as /me carries them)
+const GRID = 2;
+const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, { id: '1x1', cols: 2, rows: 2 }, { id: '2x1', cols: 4, rows: 2 }, { id: '1x2', cols: 2, rows: 4 }, { id: '2x2', cols: 4, rows: 4 },
+               { id: '3x1', cols: 6, rows: 2 }, { id: '3x2', cols: 6, rows: 4 }, { id: '4x2', cols: 8, rows: 4 }];
 // the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
 const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'settings', 'account', 'wordgen'].map(id => id + ':1');
 const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
@@ -58,6 +84,28 @@ function resetBoard() {
 
 // ── the calendar, in memory ───────────────────────────────────────────────
 let calendars, events, feeds, seq, tasks, devices;
+// where a vault may be: the tester's storage, a project's, and a project whose storage is not there yet (listed, not choosable)
+const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
+                { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }];
+let places = PLACES;
+// a project's permissions (portal/permissions.py): what every member does (the apps' own), the catalogue of the
+// project unit's features, and lab as its owner (the tester) sees it
+const COMMON = [{ name: '일정', what: '일정 만들기 · 고치기 · 지우기, 프로젝트 캘린더 만들기 · 고치기 · 지우기' },
+                { name: '할 일', what: '할 일 만들기 · 고치기 · 지우기 · 끝내기 · 끝난 것 치우기' },
+                { name: '노트', what: '프로젝트 볼트 등록 · 이름 바꾸기 · 빼기, 노트 읽고 쓰기' }];
+const CATALOGUE = [
+  { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
+  { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },
+  { app: 'tasks', name: '할 일', keys: [{ key: 'task.assign', name: '할 일의 담당 정하기' }] }];
+const ALL = CATALOGUE.flatMap((a) => a.keys.map((k) => k.key));
+let lab, labRights;  // lab's base, groups and grants; what the tester may do in lab (the calendar service's answer)
+function labView() {
+  return { cn: 'lab', gid: 30001, title: '실험실', description: '', join_policy: 'request', listed: true, created: 1, created_by: 'tester', archived: null,
+           members: ['tester', 'bob'], owner: 'tester', role: 'owner', member: true, requested: false, storage: null, storage_ready: false,
+           rights: [...ALL, 'roles', 'hand_over', 'delete'],
+           may: { manage: true, members: true, settings: true, grant: true, roles: true, hand_over: true, leave: false, join: false, archive: true, restore: false, delete: true },
+           policy: lab, catalogue: CATALOGUE, common: COMMON, requests: [], invites: [] };
+}
 const DAY = 86400_000;
 const parse = (s, allday) => (allday || /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : new Date(s));
 const fmt = (d, allday) => (allday ? d.toISOString().slice(0, 10) : d.toISOString().replace(/\.\d{3}Z$/, 'Z'));
@@ -124,6 +172,8 @@ function reset() {
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
   events = []; feeds = []; seq = 0; tasks = []; devices = []; slowLinks = 0;
+  lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
+  labRights = ALL.slice();
   resetWork();
   resetBoard();
   vaults = [{ id: 'v1', name: 'Research', path: '/data/tester/Research', status: 'ok', reason: '', created: 1 }];
@@ -155,7 +205,7 @@ async function handle(route) {
   }
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
-    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], menu: [], sizes: SIZES, look: LOOK });
+    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
   }
   if (p === '/apps/wordgen/api/me') return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
@@ -168,11 +218,26 @@ async function handle(route) {
     return json(route, 404, { error: 'no such api' });
   }
   if (p === '/account/api/v1/projects') return json(route, 200, { projects: [{ cn: 'lab', title: '실험실', member: true, role: 'owner', members: ['tester', 'bob'] }], may_create: true });
+  if (p === '/account/api/v1/projects/lab' && req.method() === 'GET') return json(route, 200, labView());
+  if (p === '/account/api/v1/projects/lab/base' && req.method() === 'PUT') { lab.base = ALL.filter((k) => (body(req).keys || []).includes(k)); return json(route, 200, labView()); }
+  if ((m = /^\/account\/api\/v1\/projects\/lab\/roles\/([\w-]+)$/.exec(p))) {
+    if (req.method() === 'DELETE') { lab.groups = lab.groups.filter((g) => g.id !== m[1]); return json(route, 200, labView()); }
+    const d = body(req), keys = ALL.filter((k) => (d.keys || []).includes(k));
+    if (m[1] === 'new') lab.groups.push({ id: `r${++seq}`, title: d.title, keys });
+    else { const g = lab.groups.find((x) => x.id === m[1]); if (!g) return json(route, 403, { error: '그런 권한 그룹이 없습니다.' }); g.keys = keys; if (g.id !== 'admin') g.title = d.title || g.title; }
+    return json(route, 200, labView());
+  }
+  if ((m = /^\/account\/api\/v1\/projects\/lab\/members\/(\w+)\/roles\/([\w-]+)$/.exec(p))) {
+    const held = lab.grants[m[1]] || [];
+    lab.grants[m[1]] = req.method() === 'PUT' ? [...held.filter((r) => r !== m[2]), m[2]] : held.filter((r) => r !== m[2]);
+    if (!lab.grants[m[1]].length) delete lab.grants[m[1]];
+    return json(route, 200, labView());
+  }
   // the calendar
   if (p.startsWith('/calendar/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/calendar/api/v1/'.length);
-    if (rest === 'calendars' && req.method() === 'GET') return json(route, 200, { calendars, projects: ['lab'] });
+    if (rest === 'calendars' && req.method() === 'GET') return json(route, 200, { calendars, projects: ['lab'], rights: { lab: labRights } });
     if (rest === 'calendars' && req.method() === 'POST') {
       const d = body(req);
       if (!d.name) return json(route, 400, { error: 'name 을(를) 적으세요.' });
@@ -193,6 +258,8 @@ async function handle(route) {
       devices.push(d); return json(route, 201, { ...d, username: uid, url: `${ORIGIN}/calendar/dav/` });
     }
     if ((m = /^devices\/(\w+)$/.exec(rest)) && req.method() === 'DELETE') { const n = devices.length; devices = devices.filter((d) => d.id !== m[1]); return n === devices.length ? json(route, 404, { error: '그런 기기가 없습니다.' }) : route.fulfill({ status: 204, body: '' }); }
+    if (rest === 'members' && req.method() === 'GET') return json(route, 200, { group: q.get('group'), members: ['bob', 'tester'] });
+    if (rest === 'tasklists' && req.method() === 'GET') return json(route, 200, { lists: [{ id: 'mine', name: '내 것만' }, { id: 'assigned', name: '내가 맡은 것만' }, { id: '@lab', name: '프로젝트 lab' }] });
     if (rest === 'tasks' && req.method() === 'GET') {
       const out = tasks.slice().sort((a, b) => (a.done - b.done) || (a.done ? b.updated - a.updated : a.rank - b.rank));
       return json(route, 200, { tasks: out });
@@ -201,14 +268,14 @@ async function handle(route) {
       const d = body(req), text = (d.text || '').trim();
       if (!text) return json(route, 400, { error: 'text 을(를) 적으세요.' });
       if (d.due && !/^\d{4}-\d{2}-\d{2}$/.test(d.due)) return json(route, 400, { error: 'due 는 날짜(2026-11-02)입니다.' });
-      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq };
+      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq, group: d.group || '', assignee: d.assignee || '', by: uid };
       tasks.push(x); return json(route, 201, x);
     }
     if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done).length; tasks = tasks.filter((x) => !x.done); return json(route, 200, { removed: n }); }
     if ((m = /^tasks\/(\w+)$/.exec(rest))) {
       const x = tasks.find((y) => y.id === m[1]);
       if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
-      if (req.method() === 'PATCH') { const d = body(req); for (const k of ['text', 'done', 'due', 'rank']) if (k in d) x[k] = d[k]; x.updated = ++seq; return json(route, 200, x); }
+      if (req.method() === 'PATCH') { const d = body(req); for (const k of ['text', 'done', 'due', 'rank', 'assignee']) if (k in d) x[k] = d[k]; x.updated = ++seq; return json(route, 200, x); }
       if (req.method() === 'DELETE') { tasks = tasks.filter((y) => y !== x); return route.fulfill({ status: 204, body: '' }); }
     }
     if (rest === 'events' && req.method() === 'GET') {
@@ -221,7 +288,7 @@ async function handle(route) {
       const d = body(req);
       if (!d.summary) return json(route, 400, { error: '제목 을(를) 적으세요.' });
       const e = { id: `e${++seq}`, cal: d.cal, summary: d.summary, description: d.description || '', location: d.location || '', start: d.start,
-                  end: d.end || d.start, allday: !!d.allday, rrule: d.rrule || '', exdates: d.exdates || [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0 };
+                  end: d.end || d.start, allday: !!d.allday, rrule: d.rrule || '', exdates: d.exdates || [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: d.assignee || '' };
       events.push(e);
       return json(route, 201, e);
     }
@@ -241,7 +308,7 @@ async function handle(route) {
   if (p.startsWith('/vault/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/vault/api/v1/'.length);
-    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: ['/data/tester'] });
+    if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: places.filter((p) => p.ready).map((p) => p.path), places });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
       const d = body(req), where = '/data/tester';
       if (d.path && d.path.split('/').includes('..')) return json(route, 400, { error: "경로에 '..' 은 쓰지 않습니다." });
@@ -357,6 +424,16 @@ async function handle(route) {
     }
     return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
   }
+  if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read-only, {error: {code, message}} as the handbook says it
+    if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
+    const id = new URL(req.url()).searchParams.get('id') || '';
+    const none = () => json(route, 404, { error: { code: 'not_found', message: `no node '${id}'` } });
+    if (p.endsWith('/graph')) return json(route, 200, GRAPH.overview);
+    if (p.endsWith('/graph/entry')) return GRAPH.entries[id] ? json(route, 200, { id, ...GRAPH.entries[id] }) : none();
+    const n = [...GRAPH.overview.nodes, ...Object.values(GRAPH.entries).flatMap(e => e.nodes)].find(x => x.id === id);
+    return n ? json(route, 200, { id, type: n.kind || n.type, state: n.state || '', author: 'model', title: n.title, name: '', content: `${n.title}\n본문`, cut: false,
+                                  out: { ref: 2 }, in: { ref: 1 } }) : none();
+  }
   if (p.startsWith('/board/api/v1/')) {  // the handbook's board: {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
     const B = board, admin = B.admin, rest = p.slice('/board/api/v1/'.length), method = req.method();
@@ -441,10 +518,16 @@ module.exports = {
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,
   signOut: () => { uid = null; },
+  sizes: () => SIZES,
+  grid: () => GRID,
   put: (app, key, value) => { store[app].set(key, JSON.stringify(app === 'site' && key === 'prefs' ? { guides: GUIDES, ...value } : value)); },
   get: (app, key) => { const v = store[app].get(key); return v === undefined ? undefined : JSON.parse(v); },
   events: () => events.slice(),
   tasks: () => tasks.slice(),
+  places: (list) => { places = list || PLACES; },
+  rights: (list) => { labRights = list || ALL.slice(); },
+  lab: () => lab,
+  addTask: (x) => { tasks.push({ id: `t${++seq}`, done: false, due: '', rank: tasks.length + 1, created: seq, updated: seq, group: '', assignee: '', by: uid, ...x }); },
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,

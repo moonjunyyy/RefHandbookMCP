@@ -8,6 +8,7 @@ from portal import tokens
 import base64
 
 from portal import caldav
+from portal import permissions as pm
 from portal.calendar import CalendarError, Rule, Store, create_app, expand, occurrences, parse_rule, parse_when
 from portal.config import Settings
 
@@ -24,9 +25,22 @@ def key():
 
 @pytest.fixture
 def client(tmp_path, key):
+    """Every member of a project holds its whole catalogue here (as 관리자 would): the permissions have their own test."""
     s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
     return TestClient(create_app(s, Store(":memory:"), key.public_key(),
-                                 projects_of=lambda uid: PROJECTS.get(uid, set()), members_of=lambda g: MEMBERS.get(g, [])))
+                                 projects_of=lambda uid: PROJECTS.get(uid, set()), members_of=lambda g: MEMBERS.get(g, []),
+                                 rights_of=lambda uid, g: set(pm.KEYS) if g in PROJECTS.get(uid, set()) else set()))
+
+
+@pytest.fixture
+def limited(tmp_path, key):
+    """alice holds everything in lab (its owner); bob the default base — nothing of the catalogue — until a test gives him more."""
+    held = {"alice": set(pm.KEYS), "bob": set(pm.DEFAULT_BASE)}
+    s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
+    app = create_app(s, Store(":memory:"), key.public_key(),
+                     projects_of=lambda uid: PROJECTS.get(uid, set()), members_of=lambda g: MEMBERS.get(g, []),
+                     rights_of=lambda uid, g: held.get(uid, set()) if g in PROJECTS.get(uid, set()) else set())
+    return TestClient(app), held
 
 
 def as_user(key, uid="alice", aud="calendar"):
@@ -367,3 +381,139 @@ def test_devices_and_the_caldav_round_trip(client, key):
     did = listed[0]["id"]
     assert client.delete(f"/calendar/api/v1/devices/{did}", headers=h).status_code == 204
     assert client.request("PROPFIND", "/calendar/dav/", headers=b).status_code == 401
+
+
+# ── a group's work: the 담당 of an event, a project's to-do list ───────────────────
+
+
+def test_an_event_of_a_project_may_name_one_member_as_its_assignee(client, key):
+    alice, bob, carol = as_user(key), as_user(key, "bob"), as_user(key, "carol")
+    cals = client.get("/calendar/api/v1/calendars", headers=alice).json()["calendars"]
+    mine = next(c["id"] for c in cals if c["kind"] == "user")
+    lab = next(c["id"] for c in cals if c["kind"] == "group")
+    when = {"start": "2026-11-02T09:00:00Z", "end": "2026-11-02T10:00:00Z"}
+    assert client.get("/calendar/api/v1/members?group=lab", headers=alice).json() == {"group": "lab", "members": ["alice", "bob"]}
+    assert client.get("/calendar/api/v1/members?group=lab", headers=carol).status_code == 404
+    e = post(client, alice, "events", {"cal": lab, "summary": "발표 준비", "assignee": "bob", **when}).json()
+    assert e["assignee"] == "bob"
+    # every member sees the same and any of them changes it; the change says who
+    assert client.get(f"/calendar/api/v1/events/{e['id']}", headers=bob).json()["assignee"] == "bob"
+    changed = post(client, bob, f"events/{e['id']}", {"assignee": "alice"}, "patch").json()
+    assert changed["assignee"] == "alice" and changed["updated_by"] == "bob"
+    assert post(client, bob, f"events/{e['id']}", {"summary": "발표"}, "patch").json()["assignee"] == "alice"  # another change keeps it
+    assert post(client, alice, f"events/{e['id']}", {"assignee": ""}, "patch").json()["assignee"] == ""
+    # not a member: refused; a person's own calendar has no one to assign
+    assert post(client, alice, "events", {"cal": lab, "summary": "x", "assignee": "carol", **when}).status_code == 400
+    assert post(client, alice, "events", {"cal": mine, "summary": "혼자", "assignee": "bob", **when}).json()["assignee"] == ""
+    # moved out of the project's calendar, the 담당 does not come along
+    post(client, alice, f"events/{e['id']}", {"assignee": "bob"}, "patch")
+    assert post(client, alice, f"events/{e['id']}", {"cal": mine}, "patch").json()["assignee"] == ""
+    # the occurrences the page draws carry it
+    post(client, alice, "events", {"cal": lab, "summary": "주간", "assignee": "bob", **when})
+    got = client.get("/calendar/api/v1/events?from=2026-11-01T00:00:00Z&to=2026-11-08T00:00:00Z", headers=bob).json()["events"]
+    assert [o["assignee"] for o in got if o["summary"] == "주간"] == ["bob"]
+
+
+def test_a_writer_that_does_not_know_the_assignee_leaves_it():
+    s = Store(":memory:")
+    c = s.main_calendar("lab", "group")
+    v = {"cal": c.id, "summary": "a", "description": "", "location": "", "start": "2026-11-02T09:00:00Z",
+         "end": "2026-11-02T10:00:00Z", "allday": False, "rrule": "", "exdates": []}
+    e = s.add_event("alice", **v, assignee="bob")
+    assert s.update_event(e.id, "phone", **{**v, "summary": "b"}).assignee == "bob"  # as a device's edit over CalDAV writes
+    assert s.update_event(e.id, "alice", **v, assignee="").assignee == ""
+
+
+def test_a_projects_permissions_decide_only_who_assigns(limited, key):
+    client, held = limited
+    alice, bob = as_user(key), as_user(key, "bob")
+    A = "/calendar/api/v1"
+    cals = client.get(f"{A}/calendars", headers=bob).json()
+    assert cals["rights"] == {"lab": []}
+    lab = next(c["id"] for c in cals["calendars"] if c["kind"] == "group")
+    own = next(c["id"] for c in cals["calendars"] if c["kind"] == "user")
+    at = {"start": "2026-11-03T09:00:00Z"}
+    # holding nothing of the catalogue: any event of the project is his to change and delete (the calendar's own
+    # functions), and a change that leaves the 담당 keeps it
+    hers = post(client, alice, "events", {"cal": lab, "summary": "a", "assignee": "alice", **at}).json()
+    r = post(client, bob, f"events/{hers['id']}", {"summary": "x"}, "patch")
+    assert r.status_code == 200 and r.json()["assignee"] == "alice"
+    mine = post(client, bob, "events", {"cal": lab, "summary": "b", **at}).json()
+    assert client.delete(f"{A}/events/{mine['id']}", headers=bob).status_code == 204
+    # … but giving one a 담당, another or none, is the project's permission
+    assert post(client, bob, f"events/{hers['id']}", {"assignee": "bob"}, "patch").status_code == 403
+    assert post(client, bob, f"events/{hers['id']}", {"assignee": ""}, "patch").status_code == 403
+    assert post(client, bob, "events", {"cal": lab, "summary": "c", "assignee": "bob", **at}).status_code == 403
+    # the project's calendars are every member's
+    c2 = post(client, bob, "calendars", {"name": "x", "group": "lab"}).json()
+    assert post(client, bob, f"calendars/{c2['id']}", {"name": "y"}, "patch").status_code == 200
+    assert client.delete(f"{A}/calendars/{c2['id']}", headers=bob).status_code == 204
+    # given event.assign (관리자, or a group the owner made), he gives an event's 담당 — and not a to-do's
+    held["bob"] |= {"event.assign"}
+    assert post(client, bob, f"events/{hers['id']}", {"assignee": "bob"}, "patch").json()["assignee"] == "bob"
+    t1 = post(client, alice, "tasks", {"text": "a", "group": "lab"}).json()
+    assert post(client, bob, f"tasks/{t1['id']}", {"assignee": "bob"}, "patch").status_code == 403
+    held["bob"] = set(pm.DEFAULT_BASE)
+    # a move out of the project: the 담당 does not come along, and nothing more is asked
+    moved = post(client, bob, f"events/{hers['id']}", {"cal": own}, "patch")
+    assert moved.status_code == 200 and moved.json()["assignee"] == ""
+    # to-dos: anyone's changed, checked off and deleted, the done ones cleared — the 담당 kept, not given
+    t2 = post(client, alice, "tasks", {"text": "a2", "group": "lab", "assignee": "alice"}).json()
+    assert post(client, bob, f"tasks/{t2['id']}", {"text": "z", "done": True}, "patch").json()["assignee"] == "alice"
+    assert post(client, bob, f"tasks/{t2['id']}", {"assignee": "bob"}, "patch").status_code == 403
+    assert post(client, bob, "tasks", {"text": "b", "group": "lab", "assignee": "alice"}).status_code == 403
+    tb = post(client, bob, "tasks", {"text": "b", "group": "lab"}).json()
+    assert client.delete(f"{A}/tasks/{tb['id']}", headers=bob).status_code == 204
+    assert client.post(f"{A}/tasks/clear-done?group=lab", headers=bob).json() == {"removed": 1}
+    assert client.delete(f"{A}/tasks/{t1['id']}", headers=bob).status_code == 204
+    # his own calendar and list are his alone, as before
+    assert post(client, bob, "events", {"cal": own, "summary": "o", **at}).status_code == 201
+    assert post(client, bob, "tasks", {"text": "o"}).status_code == 201
+    # a device over CalDAV writes a project's events as before the permissions: it never changes the 담당
+    password = post(client, bob, "devices", {"name": "폰"}).json()["password"]
+    b = basic("bob", password)
+    e3 = post(client, alice, "events", {"cal": lab, "summary": "e3", "assignee": "alice", **at}).json()
+    ics = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261103T090000Z\r\nDTEND:20261103T100000Z\r\n"
+           "SUMMARY:dev\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+    assert dav(client, "PUT", f"/calendar/dav/bob/{lab}/{e3['id']}.ics", b, ics).status_code == 204
+    assert dav(client, "PUT", f"/calendar/dav/bob/{lab}/new-one.ics", b, ics).status_code == 201
+    assert dav(client, "DELETE", f"/calendar/dav/bob/{lab}/{e3['id']}.ics", b).status_code == 204
+
+
+def test_a_project_has_a_to_do_list_of_its_own_with_an_assignee(client, key):
+    alice, bob, carol = as_user(key), as_user(key, "bob"), as_user(key, "carol")
+    T = "/calendar/api/v1/tasks"
+
+    def texts(h, view=""):
+        return [x["text"] for x in client.get(f"{T}?list={view}" if view else T, headers=h).json()["tasks"]]
+
+    own = post(client, alice, "tasks", {"text": "내 것"}).json()
+    assert (own["group"], own["assignee"], own["by"]) == ("", "", "alice")
+    x = post(client, alice, "tasks", {"text": "서버 점검", "group": "lab", "assignee": "bob", "due": "2026-11-03"}).json()
+    assert (x["group"], x["assignee"], x["by"]) == ("lab", "bob", "alice")
+    y = post(client, bob, "tasks", {"text": "회의록", "group": "lab"}).json()
+    # the project's list is the same for every member, and no one else's
+    assert texts(alice, "@lab") == texts(bob, "@lab") == ["서버 점검", "회의록"]
+    assert client.get(f"{T}?list=@lab", headers=carol).status_code == 404
+    assert post(client, carol, "tasks", {"text": "x", "group": "lab"}).status_code == 404
+    assert post(client, carol, f"tasks/{x['id']}", {"done": True}, "patch").status_code == 404
+    # mine is my own; assigned is what my projects gave me; all is both
+    assert texts(alice) == texts(alice, "mine") == ["내 것"]
+    assert texts(bob, "assigned") == ["서버 점검"] and texts(alice, "assigned") == []
+    post(client, bob, f"tasks/{y['id']}", {"assignee": "alice"}, "patch")
+    assert sorted(texts(alice, "all")) == ["내 것", "회의록"]
+    assert client.get(f"{T}?list=nope", headers=alice).status_code == 400
+    # any member changes a project's to-do, and the change says who; the 담당 is a member or no one
+    done = post(client, bob, f"tasks/{x['id']}", {"done": True}, "patch").json()
+    assert done["done"] and done["updated_by"] == "bob"
+    assert post(client, alice, f"tasks/{x['id']}", {"assignee": "carol"}, "patch").status_code == 400
+    assert post(client, alice, f"tasks/{own['id']}", {"assignee": "bob"}, "patch").status_code == 400  # my own list has no one to assign
+    assert post(client, bob, f"tasks/{own['id']}", {"done": True}, "patch").status_code == 404  # and it is no one else's
+    # done ones are cleared per list; a member deletes
+    assert client.post(f"{T}/clear-done?group=lab", headers=alice).json() == {"removed": 1}
+    assert client.post(f"{T}/clear-done?group=lab", headers=carol).status_code == 404
+    assert client.delete(f"{T}/{y['id']}", headers=alice).status_code == 204
+    assert texts(bob, "@lab") == [] and texts(alice) == ["내 것"]
+    # the lists a person may choose
+    assert [x["id"] for x in client.get("/calendar/api/v1/tasklists", headers=alice).json()["lists"]] == ["mine", "assigned", "@lab"]
+    assert [x["id"] for x in client.get("/calendar/api/v1/tasklists", headers=carol).json()["lists"]] == ["mine", "assigned"]
