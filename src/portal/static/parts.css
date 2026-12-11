@@ -106,8 +106,9 @@ tr.picked td { background: var(--accent-soft); }
    .actions is elsewhere — as one it left the table's columns and its ⋯ stood at the left of whatever width was over */
 td.actions, th.actions { display: table-cell; width: 1%; margin: 0; text-align: right; white-space: nowrap; }
 /* a table of files: the name takes the room the window gives and wraps; the size and the tools keep to the right; a phone
-   shows the name and the tools */
-table.files td.wrap { width: auto; max-width: none; overflow-wrap: anywhere; }
+   shows the name and the tools. max-width 0 sizes the name by the room left, not by its longest word, so a word longer
+   than that room breaks where it must (the root's overflow-wrap) and no other word is cut: never 'anywhere' */
+table.files td.wrap { width: 100%; max-width: 0; }
 @media (max-width: 560px) { table.files :is(th, td).num { display: none; } table.files td.wrap { min-width: 0; } }
 
 /* ── the main page ─────────────────────────────────────────────────── */
