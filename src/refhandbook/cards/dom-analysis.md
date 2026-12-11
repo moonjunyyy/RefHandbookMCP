@@ -1,6 +1,7 @@
 # Analysis, variational, PDE, kernel checks
 WHEN: the objects are functionals, equations, operators or kernels
 KEYS: analysis checks; variational; Euler-Lagrange; PDE; kernel; boundary term; 해석; 변분; 편미분
+GOAL: the functional, its space and its conditions come from the user's givens, and the result's node rests on them
 
 1. From the user's givens only: the variables, the functional, the admissible function space and regularity, the boundary and initial conditions, what is fixed and what is varied. What is not declared fixed is varied; an endpoint called an output is never an input.
 2. Variation: admissible variation → first variation → integration by parts → boundary term → Euler-Lagrange in full vector form → stationary solution → second variation if asked.

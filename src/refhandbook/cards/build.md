@@ -1,6 +1,7 @@
 # Build the artifact
 WHEN: the specification stands and the artifact is to be written
 KEYS: build; write the code; artifact; 빌드; 작성
+GOAL: the smallest artifact that meets every open directive, with every reader the specification listed changed in the same build
 
 1. Build the smallest artifact that satisfies every open directive. Minimality never removes a stated requirement.
 2. Use the user's symbols as names.

@@ -1,6 +1,7 @@
 # Signal and inverse problem checks
 WHEN: the objects are latent states, forward operators, sampling, observations or reconstructions
 KEYS: signal checks; inverse problem; forward model; identifiability; Fourier; sampling; 신호; 역문제; 식별
+GOAL: the forward model decides identifiability before any inverse method, and each parameter is reported with its uncertainty and degeneracy
 
 1. From the user's givens only: the latent parameters, the forward process, the sampling process, the observation model.
 2. Forward first: design no inverse method before the forward model decides identifiability.
