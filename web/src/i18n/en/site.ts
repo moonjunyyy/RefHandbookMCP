@@ -288,6 +288,8 @@ export const SITE: Record<string, string> = {
   '파일 열기': 'Open the file',
   '원본, 새 탭': 'as it is, in a new tab',
   '여기에 새 노트…': 'New note here…',
+  '여기에 새 폴더…': 'New folder here…',
+  '{name} 의 메뉴': 'Menu of {name}',
   // devices over CalDAV (pages/calendar.ts; docs/apps-vault-calendar.md §8.3)
   '기기 이름 (폰, 노트북…)': 'Device name (phone, laptop…)',
   '마지막 사용 {when}': 'last used {when}',

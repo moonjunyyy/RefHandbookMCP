@@ -6,11 +6,12 @@ behind the site sign-in (docs/vault.md).
     PATCH  /vault/api/v1/vaults/<id>  {name}             call it something else
     POST   /vault/api/v1/vaults/<id>/retry              ask root to stage it again now (after fixing the folder)
     DELETE /vault/api/v1/vaults/<id>                    forget it (the files stay)
-    GET    /vault/api/v1/vaults/<id>/tree               folders and notes (dotted folders hidden)
+    GET    /vault/api/v1/vaults/<id>/tree               folders (an empty one too) and notes (dotted folders hidden)
     GET    /vault/api/v1/vaults/<id>/file?path=         {path, text, sha256, mtime, size}
     PUT    /vault/api/v1/vaults/<id>/file?path=         {text}, If-Match: <sha256> (412 on a change meanwhile)
     GET    /vault/api/v1/vaults/<id>/raw?path=          an attachment (an image a note shows)
-    POST   /vault/api/v1/vaults/<id>/move {from, to}
+    POST   /vault/api/v1/vaults/<id>/move {from, to}             a note or a folder (with what it holds), never onto a name taken
+    POST   /vault/api/v1/vaults/<id>/mkdir {path}                a new folder (201; 409 when the name is taken)
     DELETE /vault/api/v1/vaults/<id>/file?path=         to .trash/
     GET    /vault/api/v1/vaults/<id>/search?q=          full text (FTS5), with snippets
     GET    /vault/api/v1/vaults/<id>/links?path=        {links, backlinks}
@@ -229,6 +230,17 @@ class Vault:
                     return
                 yield p.relative_to(self.root).as_posix(), p
 
+    def folders(self):  # noqa: ANN201
+        """The path of every folder, the dotted ones and the links left out, at most MAX_ENTRIES."""
+        n = 0
+        for dirpath, dirs, _ in os.walk(self.root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d)))
+            for d in dirs:
+                n += 1
+                if n > MAX_ENTRIES:
+                    return
+                yield (Path(dirpath) / d).relative_to(self.root).as_posix()
+
     def tree(self) -> dict:
         top: dict = {"name": "", "path": "", "type": "dir", "children": []}
         nodes: dict[str, dict] = {"": top}
@@ -251,6 +263,8 @@ class Vault:
             parent["children"].append({"name": rel.rpartition("/")[2], "path": rel,
                                        "type": "note" if is_note(rel) else "text" if is_text(rel) else "file",
                                        "mtime": st.st_mtime, "size": st.st_size})
+        for rel in self.folders():  # a folder that holds no file yet is a folder all the same
+            folder(rel)
         return top
 
     def read(self, rel: str) -> dict:
@@ -312,9 +326,23 @@ class Vault:
                 raise VaultError(404, t("그런 노트가 없습니다: {path}", path=src))
             if b.exists():
                 raise VaultError(409, t("이미 있는 이름입니다: {path}", path=dst))
+            if a.is_dir() and (dst == src or dst.startswith(src + "/")):
+                raise VaultError(400, t("폴더를 제 안으로 옮길 수 없습니다: {path}", path=dst))
             b.parent.mkdir(parents=True, exist_ok=True)
             os.replace(a, b)
         self._refreshed = 0
+
+    def mkdir(self, rel: str) -> str:
+        """A new folder (its parents with it); a name that is taken, by a folder or a note, is refused."""
+        p = self.resolve(rel)
+        with self._lock:
+            if p.exists() or p.is_symlink():
+                raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel))
+            try:
+                p.mkdir(parents=True)
+            except (FileExistsError, NotADirectoryError) as e:  # a note stands where a parent folder would
+                raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel)) from e
+        return rel
 
     def trash(self, rel: str) -> str:
         p = self.resolve(rel)
@@ -709,6 +737,13 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         src, dst = clean(str(d.get("from") or "")), clean(str(d.get("to") or ""))
         opened(uid, vid).move(src, dst)
         return {"path": dst}
+
+    @app.post(f"{PREFIX}/vaults/{{vid}}/mkdir")
+    async def mkdir(request: Request, vid: str):
+        uid = gate(request)
+        d = await body_of(request)
+        rel = clean(str(d.get("path") or ""))
+        return JSONResponse({"path": opened(uid, vid).mkdir(rel)}, status_code=201)
 
     @app.delete(f"{PREFIX}/vaults/{{vid}}/file")
     def trash(request: Request, vid: str):

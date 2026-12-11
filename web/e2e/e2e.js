@@ -836,6 +836,43 @@ async function run() {
   await pickItem(page, '열기');
   await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
   step('트리 행의 메뉴로 노트를 연다', (await texts(page, '.vault-side li.current a'))[0] === 'Lie algebras');
+  // (f2b) the tree is the site's one file view (lib/explorer.ts): a folder is made from its head; a folder's row has its menu —
+  // a note or a folder made in it, renamed or moved with what it holds, deleted whole (portal-projects U44, U45)
+  step('트리 머리에 새 노트와 새 폴더가 있다', (await texts(page, '.vault-side .tree-head button')).join() === '새 노트,새 폴더');
+  await page.click('.vault-side .tree-head button:text-is("새 폴더")');
+  await page.fill('dialog[open] input', 'Drafts');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts"]');
+  step('새 폴더가 만들어져 빈 채로 트리에 서고 열린 노트는 그대로다', mock.folders().has('Drafts') && (await texts(page, '.vault-side ul.tree summary')).includes('Drafts')
+    && (await texts(page, '.note-head h1'))[0] === 'Lie algebras' && (await texts(page, '.vault-side li.current a'))[0] === 'Lie algebras');
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts"] > summary');
+  step('폴더 줄의 메뉴: 여기에 새 노트·새 폴더, 이름 바꾸기·옮기기, 지우기', JSON.stringify(await menuItems(page)) === '["여기에 새 노트…","여기에 새 폴더…","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
+  await pickItem(page, '여기에 새 폴더…');
+  step('폴더 안의 새 폴더는 그 폴더의 경로로 시작한다', (await page.inputValue('dialog[open] input')) === 'Drafts/');
+  await page.fill('dialog[open] input', 'Drafts/2026');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts/2026"]');
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Ideas"] > summary');
+  await pickItem(page, '이름 바꾸기·옮기기…');
+  await page.fill('dialog[open] input', 'Drafts/Ideas');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts/Ideas"]');
+  step('폴더를 옮기면 그 안의 노트가 함께 간다', mock.files().has('Drafts/Ideas/Ops.md') && !mock.files().has('Ideas/Ops.md') && !(await page.$('.vault-side ul.tree details[data-dir="Ideas"]')));
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts/2026"] > summary');
+  await pickItem(page, '지우기');
+  await page.click('dialog[open] button.danger');
+  await sleep(400);
+  step('폴더를 지우면 트리에서 빠진다', !mock.folders().has('Drafts/2026') && !(await page.$('.vault-side ul.tree details[data-dir="Drafts/2026"]')));
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts/Ideas"] > summary');  // back where the steps after expect it
+  await pickItem(page, '이름 바꾸기·옮기기…');
+  await page.fill('dialog[open] input', 'Ideas');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Ideas"]');
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts"] > summary');
+  await pickItem(page, '지우기');
+  await page.click('dialog[open] button.danger');
+  await sleep(400);
+  step('트리가 처음대로 돌아왔다', mock.files().has('Ideas/Ops.md') && mock.folders().size === 0 && !(await page.$('.vault-side ul.tree details[data-dir="Drafts"]')));
   // (f3) adding a vault: inside the offered root; refused with a reason; a missing folder is a status card with a retry; taken off
   // with one place the dialog is still a list — the case in which it used to be the same fixed text as before
   mock.places([{ path: '/data/tester', group: null, ready: true, why: '' }]);
@@ -1309,6 +1346,14 @@ async function run() {
   const rowsOf = () => texts(page, 'main table tbody tr td:nth-child(2)');
   step('파일: 폴더의 항목과 머리의 새 폴더·폴더 내려받기', JSON.stringify(await rowsOf()) === '["notes.txt","runs/"]'
        && (await texts(page, 'main section > div.actions button')).join() === '새 폴더,폴더 내려받기 (zip)', JSON.stringify(await rowsOf()));
+  // the tree beside the folder is the same file view the notes have (lib/explorer.ts): a folder opens from it (portal-projects U46)
+  await page.waitForSelector('.side-pane ul.tree.explorer details[data-dir="runs"]');
+  step('파일: 폴더 옆에 트리가 있다 — 폴더가 먼저, 머리에 새 폴더', JSON.stringify(await texts(page, '.side-pane ul.tree.explorer > li')).startsWith('["runs') && (await texts(page, '.side-pane ul.tree.explorer > li[data-path] > a')).includes('notes.txt')
+    && (await texts(page, '.side-pane .tree-head button')).join() === '새 폴더', JSON.stringify(await texts(page, '.side-pane ul.tree.explorer > li')));
+  await page.click('.side-pane ul.tree.explorer details[data-dir="runs"] > summary a');
+  await page.waitForSelector('.side-pane ul.tree.explorer li.current > details[data-dir="runs"][open]');
+  step('트리의 폴더를 누르면 그 폴더가 열리고 트리에 표시된다', page.url().endsWith('/agents/files?path=runs') && !!(await page.$('main section')), page.url());
+  await open(page, `${BASE}/agents/files`, 'main table');
   await menuOf(page, 'main table tbody tr:has-text("notes.txt")');
   step('파일 줄의 오른쪽 클릭: 열기·내려받기·이름 바꾸기·옮기기·지우기', JSON.stringify(await menuItems(page)) === '["열기","내려받기","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
   let dl = page.waitForEvent('download');

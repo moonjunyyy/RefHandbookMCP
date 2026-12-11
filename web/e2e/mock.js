@@ -125,7 +125,7 @@ function expand(e, lo, hi) {
 }
 
 // ── the vault, in memory ──────────────────────────────────────────────────
-let vaults, files;
+let vaults, files, folders;  // folders: the ones made empty (a folder with a file in it is in the files' paths)
 const sha = (text) => require('crypto').createHash('sha256').update(text).digest('hex');
 function tree() {
   const top = { name: '', path: '', type: 'dir', children: [] };
@@ -140,6 +140,7 @@ function tree() {
     const parent = folder(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
     parent.children.push({ name: rel.split('/').pop(), path: rel, type: rel.endsWith('.md') ? 'note' : 'file', mtime: files.get(rel).mtime, size: files.get(rel).text.length });
   }
+  for (const rel of [...folders].sort()) folder(rel);
   return top;
 }
 const links = (text) => [...text.matchAll(/\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]/g)].map((m) => m[1].trim());
@@ -177,6 +178,7 @@ function reset() {
   resetWork();
   resetBoard();
   vaults = [{ id: 'v1', name: 'Research', path: '/data/tester/Research', status: 'ok', reason: '', created: 1 }];
+  folders = new Set();
   files = new Map([
     ['Home.md', { text: '# Home\n\nStart at [[Ideas/Operators]] and [[Lie algebras|the algebras]]. An operator $T$ acts. #math\n\n$$\\int_0^1 x\\,dx = \\tfrac12$$\n', mtime: 3 }],
     ['Ideas/Operators.md', { text: '# Operators\n\nSee [[Home]] and [[Missing note]]. #draft\n', mtime: 2 }],
@@ -330,8 +332,21 @@ async function handle(route) {
       v.status = 'ok'; v.reason = '';  // the folder was made meanwhile
       return json(route, 200, v);
     }
+    if ((m = /^vaults\/(\w+)\/mkdir$/.exec(rest)) && req.method() === 'POST') {
+      const d = body(req).path;
+      if (files.has(d) || folders.has(d) || [...files.keys()].some((k) => k.startsWith(`${d}/`))) return json(route, 409, { error: `이미 있는 이름입니다: ${d}` });
+      folders.add(d); return json(route, 201, { path: d });
+    }
     if ((m = /^vaults\/(\w+)\/move$/.exec(rest)) && req.method() === 'POST') {
       const d = body(req);
+      const held = [...files.keys()].filter((k) => k.startsWith(`${d.from}/`));
+      if (folders.has(d.from) || held.length) {  // a folder moves with what it holds
+        if (d.to === d.from || d.to.startsWith(`${d.from}/`)) return json(route, 400, { error: `폴더를 제 안으로 옮길 수 없습니다: ${d.to}` });
+        for (const k of held) { files.set(d.to + k.slice(d.from.length), files.get(k)); files.delete(k); }
+        for (const f of [...folders]) if (f === d.from || f.startsWith(`${d.from}/`)) { folders.delete(f); folders.add(d.to + f.slice(d.from.length)); }
+        if (!held.length) folders.add(d.to);
+        return json(route, 200, { path: d.to });
+      }
       if (!files.has(d.from)) return json(route, 404, { error: `그런 노트가 없습니다: ${d.from}` });
       if (files.has(d.to)) return json(route, 409, { error: `이미 있는 이름입니다: ${d.to}` });
       files.set(d.to, files.get(d.from)); files.delete(d.from); return json(route, 200, { from: d.from, to: d.to });
@@ -348,7 +363,11 @@ async function handle(route) {
         const text = body(req).text; files.set(rel, { text, mtime: Date.now() / 1000 });
         return json(route, 200, { path: rel, sha256: sha(text), mtime: Date.now() / 1000, size: text.length });
       }
-      if (what === 'file' && req.method() === 'DELETE') { if (!files.delete(rel)) return json(route, 404, { error: 'no such note' }); return json(route, 200, { path: rel, trash: `.trash/${rel}` }); }
+      if (what === 'file' && req.method() === 'DELETE') {
+        const held = [...files.keys()].filter((k) => k.startsWith(`${rel}/`)), dir = folders.has(rel) || held.length > 0;  // a folder goes whole
+        for (const k of held) files.delete(k);
+        for (const f of [...folders]) if (f === rel || f.startsWith(`${rel}/`)) folders.delete(f);
+        if (!dir && !files.delete(rel)) return json(route, 404, { error: 'no such note' }); return json(route, 200, { path: rel, trash: `.trash/${rel}` }); }
       if (what === 'search') { const s = (q.get('q') || '').toLowerCase(); const hits = s ? [...files].filter(([, f]) => f.text.toLowerCase().includes(s)).map(([path_, f]) => ({ path: path_, title: path_.split('/').pop().replace(/\.md$/, ''), snippet: f.text.slice(0, 60) })) : []; return json(route, 200, { q: s, hits }); }
       if (what === 'links' && slowLinks) { await new Promise((r) => setTimeout(r, slowLinks)); }
       if (what === 'links') { const own = links((files.get(rel) || { text: '' }).text).map((x) => ({ path: resolve(x), text: x })); const back = [...files].filter(([src, f]) => src !== rel && links(f.text).some((x) => resolve(x) === rel)).map(([src]) => src).sort(); return json(route, 200, { path: rel, links: own, backlinks: back }); }
@@ -531,6 +550,7 @@ module.exports = {
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,
+  folders: () => folders,
   work: () => work,
   resetWork,
   setFile: (rel, text) => { files.set(rel, { text, mtime: Date.now() / 1000 }); },

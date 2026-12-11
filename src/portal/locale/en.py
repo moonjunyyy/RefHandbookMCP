@@ -93,6 +93,7 @@ LANG: dict[str, str] = {
     '그 노트는 이제 없습니다.': 'That note is gone.',
     '그런 파일이 없습니다: {path}': 'No such file: {path}',
     '이미 있는 이름입니다: {path}': 'That name is taken: {path}',
+    '폴더를 제 안으로 옮길 수 없습니다: {path}': "A folder can't be moved into itself: {path}",
     '그런 디렉터리가 없습니다.': 'No such directory.',
     '그런 볼트가 없습니다.': 'No such vault.',
     '볼트가 아직 준비되지 않았습니다.': 'The vault is not ready yet.',
