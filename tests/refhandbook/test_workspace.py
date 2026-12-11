@@ -7,10 +7,14 @@ import time
 
 import pytest
 
-from refhandbook import Handbook, cap_api, cli
+from refhandbook import Handbook, cap_api, cli, graphs, work_api
 from refhandbook.agents import sandbox
 from refhandbook.agents.workspace import Runner, Workspace, WorkspaceError
 from refhandbook.kernel.graph import Forbidden, KernelError
+from refhandbook.kernel.packages import work
+from refhandbook.work_api import WorkError
+
+from .conftest import Work, token
 
 USERNS = dict((n, ok) for n, ok, _ in sandbox.check()).get("user namespaces", False)
 needs_sandbox = pytest.mark.skipif(not USERNS, reason="user namespaces are not available here")
@@ -26,6 +30,89 @@ def ws(tmp_path, monkeypatch):
     for runner, _ in cap_api._runners.values():
         runner.close()
     cap_api._runners.clear()
+
+
+@pytest.fixture
+def conv(ws, monkeypatch):
+    """A conversation on the sandbox's store (its session and the topic `geo`), with no runner in this process:
+    a submitted job stays queued until the test ends it."""
+    monkeypatch.setenv("RHB_RUNNER", "external")
+    w = Work(ws.hb)
+    w.E = w.topic()
+    yield w
+    graphs.bind(None)
+
+
+def _until_ended(jid: str, within: float = 30) -> str:
+    """A test waits for a job; the tools never do (check answers at once)."""
+    deadline = time.monotonic() + within
+    out = cap_api.job("check", jid)
+    while "PROMISE:" in out and time.monotonic() < deadline:
+        time.sleep(0.2)
+        out = cap_api.job("check", jid)
+    return out
+
+
+def _end_as_lost(ws, jid):
+    """End a job as a dead runner's is ended (reaped as lost): what any end does to the plans that await it."""
+    r = Runner(ws)
+    try:
+        j = ws.job(jid)
+        ws.g.update_node(jid, actor="kernel", state="running", expect=j["version"],
+                         attrs={"started": time.time(), "lease": time.time() - 1})
+        assert r.reap_lost() == 1
+    finally:
+        r.close()
+
+
+def test_a_run_that_outlasts_its_window_gives_a_promise_a_plan_keeps(ws, conv):
+    cap_api.cap("add", kind="script", name="slow", body="sleep 60\n")
+    t = time.monotonic()
+    out = cap_api.run("slow", ["--fast"], wait=0, session=conv.s, topic="geo", why="the check of E1")
+    assert time.monotonic() - t < 5
+    jid = out.split()[0]
+    assert out.splitlines()[0].startswith(f"{jid} slow --fast: queued for ")
+    assert "PROMISE: plan K1 (geo) awaits it: when the job ends the plan turns queued" in out and cap_api.NO_WAIT in out
+    plan = conv.g.node(conv.g.edges(type_=work.AWAITS, dst=jid)[0]["src"])
+    assert plan["type"] == "plan" and plan["state"] == work.AWAITING and plan["attrs"]["status"] == f"running: {jid}"
+    assert plan["content"] == "read back the run of `slow --fast`: the check of E1"
+    assert "→ K1 (geo)" in cap_api.job("list")
+    _end_as_lost(ws, jid)
+    plan = conv.g.node(plan["id"])
+    assert plan["state"] == work.DUE and plan["attrs"]["status"] == f"queued: {jid} lost"
+    later = work_api.start()  # a later conversation: start says what has come back
+    due = later.split(f"{work_api.DUE_HEADING}:")[1].splitlines()
+    assert due[1] == f"  K1 (geo) read back the run of `slow --fast`: the check of E1 — {jid} lost"
+    out = cap_api.job("check", jid)
+    assert f"{jid} slow --fast: lost" in out and "PLAN K1 (geo) awaited this run: record what it shows" in out
+    work_api.set_field(token(later), "geo/K1", "state", "done")
+    assert f"{work_api.DUE_HEADING}:" not in work_api.start()
+
+
+def test_check_never_waits_and_binds_a_job_no_plan_awaits(ws, conv):
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    jid = cap_api.run("s", wait=0).split()[0]
+    t = time.monotonic()
+    out = cap_api.job("check", jid)
+    assert time.monotonic() - t < 1
+    assert "PROMISE: none: no plan awaits it" in out and f"job(action='check', id='{jid}', session=" in out
+    old = cap_api.job("wait", jid, wait=30)
+    assert old.startswith("NOTE: wait no longer waits") and "PROMISE: none" in old
+    out = cap_api.job("check", jid, session=conv.s, topic="geo")
+    assert "PROMISE: plan K1 (geo) awaits it" in out
+    assert "NOT BOUND: plan K1 (geo) already awaits" in cap_api.job("check", jid, session=conv.s, topic="geo")
+    assert cap_api.job("status", jid).startswith(f"{jid} s: queued for ")
+
+
+def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(ws, conv):
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    with pytest.raises(WorkspaceError, match="needs both session and topic"):
+        cap_api.run("s", wait=0, session=conv.s)
+    with pytest.raises(WorkError, match="no topic 'nope'"):
+        cap_api.run("s", wait=0, session=conv.s, topic="nope")
+    with pytest.raises(WorkError, match="one node holds one statement"):
+        cap_api.run("s", wait=0, session=conv.s, topic="geo", why="First. Second. Third.")
+    assert cap_api.job("list") == "No jobs yet."
 
 
 def test_the_default_policy_is_the_kernels_and_a_models_widening_waits_for_the_user(ws):
@@ -184,8 +271,9 @@ def test_a_long_job_runs_on_while_the_conversation_does_other_work(ws):
     out = cap_api.run("slow", wait=0)
     jid = out.split()[0]
     assert ": queued" in out or ": running" in out
+    assert "PROMISE: none" in out and cap_api.NO_WAIT in out
     cap_api.files("write", "meanwhile.txt", text="other work")
-    out = cap_api.job("wait", jid, wait=30)
+    out = _until_ended(jid)
     assert ": done" in out and "finished" in out
     assert jid in cap_api.job("list")
 
@@ -201,7 +289,7 @@ def test_a_job_can_be_cancelled(ws):
                 break
         time.sleep(0.1)
     cap_api.job("cancel", jid)
-    out = cap_api.job("wait", jid, wait=20)
+    out = _until_ended(jid, 20)
     assert ": cancelled" in out
 
 

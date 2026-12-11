@@ -37,7 +37,8 @@ MAX_TEXT = 400         # one statement
 MAX_EVIDENCE = 400     # how it is known: a method and a locator, not the derivation
 MAX_MAP = 2000         # a topic's map: where its things are
 SHOWN = 12             # how many lines of one kind a view lists
-LINKS = (work.BASIS, "on", "replaces", "member", "of", "under")
+DUE_HEADING = "DUE"    # start's list of the plans whose awaited work has ended
+LINKS = (work.BASIS, "on", "replaces", "member", "of", "under", work.AWAITS)
 G = graphs.G
 
 
@@ -221,6 +222,33 @@ def _topics(g: Graph) -> list[str]:
     return out
 
 
+def _due(g: Graph) -> list[str]:
+    """The open plans whose awaited node has ended (a job run for them). The conversation that made a plan may be
+    gone, so start says what has come back; each is read back, what it shows recorded, and the plan set done."""
+    rows = g.db.execute(
+        "SELECT p.id, t.id, t.state FROM k_nodes p JOIN k_edges a ON a.src = p.id AND a.type = ?"
+        " JOIN k_nodes t ON t.id = a.dst"
+        " JOIN k_state_class f ON f.type = t.type AND f.state = t.state AND f.class = 'finished'"
+        " JOIN k_state_class k ON k.type = p.type AND k.state = p.state AND k.class = 'k_live'"
+        " WHERE p.type = 'plan' ORDER BY p.updated DESC", (work.AWAITS,)).fetchall()
+    if not rows:
+        return []
+    out = [f"{DUE_HEADING}: plans whose awaited work has ended: read each back, record what it shows, "
+           "then set the plan done"]
+    out += [f"  {called(g, p)} {(g.node(p)['content'] or '')[:90]} — {t} {state}" for p, t, state in rows[:SHOWN]]
+    if len(rows) > SHOWN:
+        out.append(f"  and {len(rows) - SHOWN} more: query(\"SELECT id, state, head FROM rows WHERE type = 'plan'"
+                   f" AND state = '{work.DUE}'\")")
+    return out + [""]
+
+
+def called(g: Graph, node: str) -> str:
+    """A node as another command's result names it: its short name and the name of the topic it is routed from."""
+    topics = _topics_of(g, node)
+    where = (g.node(topics[0])["attrs"].get("name") or topics[0]) if topics else "no topic"
+    return f"{_name(g, node)} ({where})"
+
+
 def _store_notes() -> list[str]:
     """What opening the store skipped: said at the start of every conversation until it is gone."""
     return [f"STORE: opening skipped {p}. The rest works; the server's log has the trace." for p in graphs.problems()]
@@ -230,7 +258,8 @@ def start(
     session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
-    it returns the session token every write names, the procedure to follow, and what is open."""
+    it returns the session token every write names, the procedure to follow, what is open, and the plans whose
+    awaited work (a job) has ended."""
     g = G()
     now = time.time()
     with g.tx():
@@ -244,7 +273,7 @@ def start(
             scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
     return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), "", PROCEDURE, "",
-                      *_signals(), "", *_topics(g)])
+                      *_signals(), "", *_due(g), *_topics(g)])
 
 
 # ── naming and finding ───────────────────────────────────────────────────
@@ -399,7 +428,13 @@ def add(
     """Add one node: one statement of one type, routed from one topic, resting on its basis. Refused when
     the text holds more than one statement or runs long: write one node per statement and link them.
     Returns the node's short name in the topic and its id."""
-    g = G()
+    return put(G(), session, type, text, topic, basis, state, by, evidence)[2]
+
+
+def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[str] | None = None, state: str = "",
+        by: str = "", evidence: str = "", *, dry: bool = False) -> tuple[str, str, str]:
+    """add, on a given graph, for a command that writes a node as part of its own act (the plan that keeps a job's
+    promise): the node's short name, its id, and add's line. dry: every refusal add would give, nothing written."""
     type = (type or "").strip().lower()
     if type not in work.TYPES and type != work.DOCUMENT:
         raise WorkError(f"REFUSED: type is one of {', '.join(work.TYPES)}, {work.DOCUMENT}. Nothing was written.")
@@ -414,6 +449,8 @@ def add(
         targets = [resolve(g, b, E["id"]) for b in basis or []]
         status = state.strip() or _default_state(type, by)
         k = _state(g, type, status)
+        if dry:
+            return "", "", ""
         rid = _next_name(g, E["id"], work.LETTER.get(type, work.DOC_LETTER))
         nid = "n:" + secrets.token_hex(16)
         sessions.claim(g, s, [nid])
@@ -428,7 +465,7 @@ def add(
             g.link(nid, work.BASIS, t, actor=ACTOR)
         _touch(g, s, nid, [E["id"]])
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
-    return f"{rid} {nid} · {type} [{status}]{rests}"
+    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}"
 
 
 def _dependents(g: Graph, node: str) -> list[str]:
@@ -525,7 +562,8 @@ def link(
     session: Annotated[str, Field(description="The session start returned.")],
     src: Annotated[str, Field(description="The node the link leaves: its id, or <topic>/<short name>.")],
     type: Annotated[str, Field(description="basis (src rests on dst) · on (a plan or directive works on dst) · "
-                                           "replaces (src stands in place of dst) · member · of · under")],
+                                           "replaces (src stands in place of dst) · member · of · under · "
+                                           "awaits (a plan waits for dst, a job, to end)")],
     dst: Annotated[str, Field(description="The node the link reaches.")],
 ) -> str:
     """Make one link between two nodes. basis is the only link a check follows: a node rests on what it
@@ -543,7 +581,7 @@ def link(
 def unlink(
     session: Annotated[str, Field(description="The session start returned.")],
     src: Annotated[str, Field(description="The node the link leaves.")],
-    type: Annotated[str, Field(description="basis · on · replaces · member · of · under")],
+    type: Annotated[str, Field(description="basis · on · replaces · member · of · under · awaits")],
     dst: Annotated[str, Field(description="The node the link reaches.")],
 ) -> str:
     """Take one link away. Both nodes stay."""
