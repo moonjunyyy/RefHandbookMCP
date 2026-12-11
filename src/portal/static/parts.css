@@ -632,6 +632,18 @@ ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td { background: v
 ul.tree.explorer li, ul.tree.explorer summary, table.files tbody tr { -webkit-touch-callout: none; }
 ul.tree.explorer summary a:hover { text-decoration: underline; }
 :is(.vault-side, .side-pane) .tree-head { display: flex; flex-wrap: wrap; gap: var(--s1); }
+/* files dropped from the desktop (lib/explorer.ts takeDrops): a folder of the tree or a row lights as above; a page's
+   folder as a whole (the Files page's open folder) is outlined */
+.side-main[data-explorer].drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
+/* files being sent (lib/upload.ts): a panel at the window's lower right, a row per file — its name, how far, a stop */
+.uploads { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 65; width: min(360px, calc(100vw - 2 * var(--s4)));
+           max-height: 50vh; overflow: auto; padding: var(--s3); background: var(--card); color: var(--text);
+           border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--shadow); }
+.uploads ul { margin: var(--s2) 0 0; }
+.uploads li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s1) 0; }
+.uploads li .name, .uploads li progress { grid-column: 1; }
+.uploads li progress { width: 100%; height: 6px; }
+.uploads li button { grid-column: 2; grid-row: 1 / span 2; padding: 0 var(--s2); }
 /* the vault's head: its name (or the chips when there are several) and its ⋯ */
 .vault-head { display: flex; align-items: center; gap: var(--s1); justify-content: space-between; }
 .vault-head .vault-name { font-weight: 600; }

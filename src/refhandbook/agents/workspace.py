@@ -45,6 +45,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import IO, Any
 
+from portal.uploads import Uploads, move_across
+
 from ..kernel import capabilities, capkinds  # noqa: F401 — registers the kernel's kinds
 from ..kernel.graph import Conflict, Graph, KernelError
 from ..store import Handbook, HandbookError
@@ -633,6 +635,40 @@ class Workspace:
         finally:
             os.close(sd)
         return "/".join(b)
+
+    def uploads(self) -> Uploads:
+        """The uploads into the workspace (portal/uploads.py): their parts gather beside it, in the store's own
+        folder the sandbox does not see, and the last piece moves the whole in."""
+        return Uploads(self.base / "uploads")
+
+    def taken(self, rel: str) -> bool:
+        """Whether something stands at `rel`; a path that leaves the workspace is refused, never 'free'."""
+        parts = self._parts(rel)
+        if not parts:
+            return True
+        try:
+            self.kind("/".join(parts))
+        except WorkspaceError:
+            return False
+        return True
+
+    def place(self, part: Path, rel: str) -> str:
+        """Puts an uploaded part at `rel` (its missing folders made), never over a name that is there: the
+        new path. The part is a file of the store's own (uploads()); what lies under the workspace is reached
+        by descriptors as everywhere here, no symlink followed."""
+        parts = self._parts(rel)
+        if not parts:
+            raise WorkspaceError("name a file")
+        d = self._dir_fd(parts[:-1], create=True)
+        try:
+            move_across(part, d, parts[-1], sandbox.rename_noreplace)
+        except FileExistsError as e:
+            raise WorkspaceError(f"{rel!r} already exists") from e
+        except OSError as e:
+            raise WorkspaceError(f"cannot put the upload at {rel!r}: {e.strerror}") from e
+        finally:
+            os.close(d)
+        return "/".join(parts)
 
     def open_file(self, rel: str) -> tuple[IO[bytes], int]:
         """A regular file of the workspace to read as bytes, and its size (a symlink or a special file is refused)."""

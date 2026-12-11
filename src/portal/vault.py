@@ -12,6 +12,8 @@ behind the site sign-in (docs/vault.md).
     GET    /vault/api/v1/vaults/<id>/raw?path=          an attachment (an image a note shows)
     POST   /vault/api/v1/vaults/<id>/move {from, to}             a note or a folder (with what it holds), never onto a name taken
     POST   /vault/api/v1/vaults/<id>/mkdir {path}                a new folder (201; 409 when the name is taken)
+    POST   /vault/api/v1/vaults/<id>/upload {path, size, rename?} a file of any kind, sent in pieces (portal/uploads.py):
+    GET · PUT · DELETE /vault/api/v1/vaults/<id>/upload/<up>      where it stands · the next piece at ?offset= · throw it away
     DELETE /vault/api/v1/vaults/<id>/file?path=         to .trash/
     GET    /vault/api/v1/vaults/<id>/search?q=          full text (FTS5), with snippets
     GET    /vault/api/v1/vaults/<id>/links?path=        {links, backlinks}
@@ -47,12 +49,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from refhandbook.agents import mounts
+from refhandbook.agents import mounts, sandbox
 
-from . import membership, tokens
+from . import membership, tokens, uploads
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -342,6 +345,31 @@ class Vault:
                 p.mkdir(parents=True)
             except (FileExistsError, NotADirectoryError) as e:  # a note stands where a parent folder would
                 raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel)) from e
+        return rel
+
+    def taken(self, rel: str) -> bool:
+        p = self.resolve(rel)
+        return p.exists() or p.is_symlink()
+
+    def part_of(self, rel: str, up: str) -> Path:
+        """Where an upload to `rel` gathers: beside it, hidden (a dotted name: the tree and the index leave it out),
+        so the last piece is a rename on one filesystem. The folders above are made now."""
+        p = self.resolve(rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p.parent / f".{p.name}.{up}.part"
+
+    def place(self, part: Path, rel: str) -> str:
+        """Puts an uploaded part at `rel` — at the first free name beside it when `rel` was taken meanwhile —
+        never over anything: the path it has."""
+        with self._lock:
+            rel = uploads.free(rel, self.taken)
+            p = self.resolve(rel)
+            d = os.open(p.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                uploads.move_across(part, d, p.name, sandbox.rename_noreplace)
+            finally:
+                os.close(d)
+        self._refreshed = 0
         return rel
 
     def trash(self, rel: str) -> str:
@@ -744,6 +772,63 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         d = await body_of(request)
         rel = clean(str(d.get("path") or ""))
         return JSONResponse({"path": opened(uid, vid).mkdir(rel)}, status_code=201)
+
+    # an upload in pieces (portal/uploads.py): the part is the upload's owner's and its vault's
+    sent = uploads.Uploads(data / "uploads")
+
+    def refused(e: uploads.UploadError) -> VaultError:
+        return VaultError(e.status, e.message)
+
+    def placed(v: Vault, up: uploads.Upload) -> dict:
+        path = v.place(Path(up.part), up.path)
+        sent.done(up)
+        return {"path": path, "size": up.size, "done": True}
+
+    @app.post(f"{PREFIX}/vaults/{{vid}}/upload")
+    async def upload_begin(request: Request, vid: str):
+        uid = gate(request)
+        d = await body_of(request)
+        rel = clean(str(d.get("path") or ""))
+        v = opened(uid, vid)
+        try:
+            target = uploads.free(rel, v.taken) if d.get("rename") is True else rel
+            if target == rel and v.taken(rel):
+                raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel))
+            up = sent.begin(f"{uid}/{vid}", target, d.get("size"), lambda i: v.part_of(target, i))
+            return JSONResponse(placed(v, up) if up.size == 0 else up.answer(), status_code=201)
+        except uploads.UploadError as e:
+            raise refused(e) from e
+
+    @app.get(f"{PREFIX}/vaults/{{vid}}/upload/{{up}}")
+    def upload_where(request: Request, vid: str, up: str):
+        try:
+            return sent.get(f"{gate(request)}/{vid}", up).answer()
+        except uploads.UploadError as e:
+            raise refused(e) from e
+
+    @app.put(f"{PREFIX}/vaults/{{vid}}/upload/{{up}}")
+    async def upload_piece(request: Request, vid: str, up: str):
+        uid = gate(request)
+        at = request.query_params.get("offset", "")
+        if not at.isdigit():
+            raise VaultError(400, t("offset 에 이 조각의 자리(보낸 바이트 수)를 주세요."))
+        v = opened(uid, vid)
+        try:
+            data_ = await uploads.piece(request)
+            got, now = await anyio.to_thread.run_sync(sent.append, f"{uid}/{vid}", up, int(at), data_)
+        except uploads.UploadError as e:
+            raise refused(e) from e
+        if now < got.size:
+            return {"id": got.id, "offset": now}
+        return await anyio.to_thread.run_sync(placed, v, got)
+
+    @app.delete(f"{PREFIX}/vaults/{{vid}}/upload/{{up}}")
+    def upload_cancel(request: Request, vid: str, up: str):
+        try:
+            sent.cancel(f"{gate(request)}/{vid}", up)
+        except uploads.UploadError as e:
+            raise refused(e) from e
+        return {"cancelled": up}
 
     @app.delete(f"{PREFIX}/vaults/{{vid}}/file")
     def trash(request: Request, vid: str):

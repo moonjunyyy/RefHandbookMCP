@@ -65,6 +65,7 @@ Without a stage root (`PORTAL_VAULT_STAGE` unset: a local run, the tests) the re
 | `GET /vaults/<id>/raw?path=` | an attachment a note shows (an image; `svg`, `html`, `xml` are sent as downloads, not rendered) |
 | `POST /vaults/<id>/move` `{from, to}` · `DELETE /vaults/<id>/file?path=` | rename or move a note or a folder (a folder with what it holds; never into itself, never onto a name taken); move to `.trash/` (Obsidian's own trash folder), a folder whole |
 | `POST /vaults/<id>/mkdir` `{path}` | a new folder (`201`; `409` when a folder or a note has the name); an empty folder stands in the tree |
+| `POST /vaults/<id>/upload` `{path, size, rename?}`, `GET`/`PUT`/`DELETE /vaults/<id>/upload/<up>` | a file of any kind from the person's computer, in pieces (docs/files.md §2): the part gathers hidden beside where it will stand; never over a name (`409`, or `rename` for `name (2).ext`); no execute bit |
 | `GET /vaults/<id>/search?q=` | full text (SQLite FTS5, unicode61) with snippets |
 | `GET /vaults/<id>/links?path=` | `{links: [{path, text}], backlinks: [path]}`; `GET /vaults/<id>/tags` |
 | `GET /vaults/<id>/recent?n=` | the notes last changed |

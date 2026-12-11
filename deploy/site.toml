@@ -820,7 +820,7 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
   burst = 60
   body = "5m"
   signin = false
-  note = "the vaults' JSON API (portal/vault.py): notes up to 4 MB; a 401 is answered as JSON"
+  note = "the vaults' JSON API (portal/vault.py): notes up to 4 MB, a file uploaded in pieces of 2 MiB (portal/uploads.py); a 401 is answered as JSON"
 
 [[app]]
 id = "eq-sandbox"
@@ -958,4 +958,11 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   body = "1m"
   signin = false
   note = "the agents' JSON API: a 401 is answered as JSON, not sent to the sign-in page"
+  [[app.route]]
+  path = "/agents/api/v1/files/upload"
+  limit = "api"
+  burst = 40
+  body = "4m"
+  signin = false
+  note = "a file into /work, sent in pieces (portal/uploads.py CHUNK, 2 MiB): a piece with room, under the site's and the router's own 4m"
 

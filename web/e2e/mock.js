@@ -197,6 +197,42 @@ const file = (route, root, rel) => {
 const cookie = (req, name) => (new RegExp(`(?:^|; )${name}=([^;]*)`).exec(req.headers().cookie || '') || [])[1];
 const body = (req) => JSON.parse(req.postData() || '{}');
 
+// uploads in pieces (portal/uploads.py): one protocol for every place. The mock's piece is 8 bytes, so a file takes several;
+// `taken` says whether a name stands in the place, `put` puts the whole there
+const sending = new Map();
+let sendingN = 0;
+function uploaded(route, req, id, taken, put) {
+  const CHUNK = 8;
+  const free = (p) => {
+    if (!taken(p)) return p;
+    const i = p.lastIndexOf('/'), head = p.slice(0, i + 1), name = p.slice(i + 1), dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    for (let n = 2; ; n++) { const c = `${head}${stem} (${n})${ext}`; if (!taken(c)) return c; }
+  };
+  if (!id && req.method() === 'POST') {
+    const d = body(req);
+    if (taken(d.path) && d.rename !== true) return json(route, 409, { error: { code: 'conflict', message: `이미 있는 이름입니다: ${d.path}` } });
+    const u = { id: `u${++sendingN}`, path: free(d.path), size: d.size, parts: [], at: 0 };
+    if (!u.size) { put(u.path, Buffer.alloc(0)); return json(route, 201, { path: u.path, size: 0, done: true }); }
+    sending.set(u.id, u);
+    return json(route, 201, { id: u.id, path: u.path, size: u.size, offset: 0, chunk: CHUNK });
+  }
+  const u = sending.get(id);
+  if (!u) return json(route, 404, { error: { code: 'not_found', message: '그런 올리기가 없습니다.' } });
+  if (req.method() === 'GET') return json(route, 200, { id, path: u.path, size: u.size, offset: u.at, chunk: CHUNK });
+  if (req.method() === 'DELETE') { sending.delete(id); return json(route, 200, { cancelled: id }); }
+  const at = Number(new URL(req.url()).searchParams.get('offset'));
+  const data = req.postDataBuffer() || Buffer.alloc(0);
+  if (at !== u.at) return json(route, 409, { error: { code: 'conflict', message: `the upload stands at ${u.at}` } });
+  u.parts.push(data);
+  u.at += data.length;
+  if (u.at < u.size) return json(route, 200, { id, offset: u.at });
+  const path = free(u.path);
+  put(path, Buffer.concat(u.parts));
+  sending.delete(id);
+  return json(route, 200, { path, size: u.size, done: true });
+}
+
 async function handle(route) {
   const req = route.request();
   const url = new URL(req.url());
@@ -332,6 +368,9 @@ async function handle(route) {
       v.status = 'ok'; v.reason = '';  // the folder was made meanwhile
       return json(route, 200, v);
     }
+    if ((m = /^vaults\/(\w+)\/upload(?:\/(\w+))?$/.exec(rest))) {
+      return uploaded(route, req, m[2], (x) => files.has(x) || folders.has(x), (x, data) => files.set(x, data.toString()));
+    }
     if ((m = /^vaults\/(\w+)\/mkdir$/.exec(rest)) && req.method() === 'POST') {
       const d = body(req).path;
       if (files.has(d) || folders.has(d) || [...files.keys()].some((k) => k.startsWith(`${d}/`))) return json(route, 409, { error: `이미 있는 이름입니다: ${d}` });
@@ -410,6 +449,8 @@ async function handle(route) {
       if (workDir(rel)) return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
       return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Content-Disposition': `attachment; filename="${name}"` }, body: work.get(rel) });
     }
+    const up = /^\/agents\/api\/v1\/files\/upload(?:\/(\w+))?$/.exec(p);
+    if (up) return uploaded(route, req, up[1], (x) => work.has(x) || workDir(x), (x, data) => work.set(x, data.toString()));
     if (p === '/agents/api/v1/files/mkdir' && req.method() === 'POST') {
       const d = body(req).path;
       if (work.has(d) || workDir(d)) return no(`'${d}' already exists`);

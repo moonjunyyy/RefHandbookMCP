@@ -190,6 +190,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
     } },
     fit: (from, to) => (from.endsWith('.md') && !/\.\w+$/.test(to) ? `${to}.md` : to),
     extra: e => [{ label: t('파일 열기'), detail: t('원본, 새 탭'), run: () => { window.open(rawHref(current.id, e.path), '_blank', 'noopener'); } }],
+    upload: `/vault/api/v1/vaults/${encodeURIComponent(current.id)}/upload`,
   }, {
     before: async () => !dirty() || await leaveEditor(),
     changed: async c => {

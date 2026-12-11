@@ -263,7 +263,7 @@ def test_reading_does_not_wait_for_the_index(client, home):
     import inspect
     import threading
     reads = {r.path.rsplit("/", 1)[1]: r.endpoint for r in client.app.routes if "GET" in (getattr(r, "methods", None) or ()) and "/vaults/{vid}/" in r.path}
-    assert set(reads) == {"tree", "file", "raw", "search", "links", "recent", "tags"}
+    assert set(reads) == {"tree", "file", "raw", "search", "links", "recent", "tags", "{up}"}  # {up}: where an upload stands
     assert not [name for name, fn in reads.items() if inspect.iscoroutinefunction(fn)]
     v = Vault(home / "data" / "alice" / "Obsidian" / "Research", ":memory:")
     got: list = []

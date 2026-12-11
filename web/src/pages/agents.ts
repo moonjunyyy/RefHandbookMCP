@@ -263,6 +263,7 @@ export async function files(): Promise<void> {
     removal: e => (e.kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: e.path })
       : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: e.path })),
     download: downloadHref,
+    upload: '/agents/api/v1/files/upload',
   }, {
     // the page again where the person is: the open thing follows its new name; what went leaves for the folder it was in
     changed: c => {
@@ -305,6 +306,7 @@ export async function files(): Promise<void> {
          button(t('지우기'), () => removePicked(), 'danger'),
          button(t('고르기 해제'), () => { picked.clear(); shown(); }, 'link')]
       : [button(t('새 폴더'), () => fileTree.makeFolder(path), 'secondary'),
+         button(t('올리기'), () => fileTree.send(path), 'secondary'),
          button(t('폴더 내려받기 (zip)'), () => location.assign(downloadHref(path)), 'secondary'),
          path && menuButton(() => entryMenu(path, 'dir', true))]);
   }
@@ -369,13 +371,17 @@ export async function files(): Promise<void> {
           menuButton(() => entryMenu(path, 'file', true))),
         d.text === null ? empty(t('텍스트가 아닌 파일입니다 ({size} B).', { size: num(d.size) }))
           : [meta(`${num(d.size)} B`), h('pre', { class: 'wrap' }, d.text)]);
-  const page = h('div', { class: 'with-side' }, sideToggle, side, h('div', { class: 'side-main' }, pane));
+  // files dropped from the desktop onto the folder go into it (onto a folder's row: into that folder)
+  const page = h('div', { class: 'with-side' }, sideToggle, side,
+    d.kind === 'dir' ? fileTree.takeDrops(h('div', { class: 'side-main', 'data-dir': path, 'data-explorer': 'work' }, pane))
+      : h('div', { class: 'side-main' }, pane));
   sideToggle.addEventListener('click', () => sideToggle.setAttribute('aria-expanded', String(page.classList.toggle('side-open'))));
   title(t('파일'));
   replace(main(),
     pageHead(t('파일'), agentTabs()), meta(h('code', null, '/work'), help([t('샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
       t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
-      t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.')])),
+      t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.'), ' ',
+      t('내 컴퓨터의 파일은 올리기로, 또는 폴더 위에 끌어다 놓아 올립니다. 올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
     page);
   void fileTree.reveal(path);
   if (d.kind === 'dir') shown();

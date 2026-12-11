@@ -5,10 +5,14 @@
 // and the agents' Files page both draw it. A row's actions are under its ⋯ and its right-click (R10); a folder
 // opens where it stands, and which folders are open is kept for the tab. A row is moved by dragging it onto a folder:
 // its name follows the pointer as a ghost — a mouse's once it has moved a little, a finger's after a long press.
+// Files come in from the person's computer where the place takes them (lib/upload.ts): picked from the head or a
+// folder's menu, or dropped from the desktop onto a folder of the tree (or onto a page's folder that takes drops).
 
 import { button, dialog, flash, go, h, link, menu as menuAt, menuButton, message, onMenu, replace } from '/auth/static/site.js';
 import type { Child, MenuItem, MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
+import { dropped, pick, upload } from './upload';
+import type { Item } from './upload';
 
 export type Kind = 'dir' | 'file' | 'other';  // other: a link or a special file — moved or deleted, never followed
 
@@ -25,7 +29,8 @@ export interface Entry {
 export type Change =
   | { kind: 'made'; path: string; file: boolean }
   | { kind: 'moved'; from: string; path: string }
-  | { kind: 'removed'; paths: string[] };
+  | { kind: 'removed'; paths: string[] }
+  | { kind: 'added'; paths: string[] };  // files sent from the person's computer
 
 export interface Source {
   id: string;                                       // names the place: its open folders are kept under it
@@ -41,6 +46,7 @@ export interface Source {
   fit?(from: string, to: string): string;           // the place's rule for a new name (a note keeps its .md)
   download?(path: string): string;                  // the address a file, or a folder as a zip, is downloaded from
   extra?(e: Entry): MenuItem[];                     // the place's own items for an entry
+  upload?: string;                                  // where the place takes files sent in pieces (lib/upload.ts), if it does
 }
 
 export interface Hooks {
@@ -67,6 +73,11 @@ export interface Explorer {
   /** Make an element a thing that is dragged onto the folders (a row of the tree is one; a row of the page's own list may be).
    * A folder outside the tree takes drops when it carries data-dir (its path) and data-explorer (the source's id). */
   drag<T extends HTMLElement>(el: T, e: Entry): T;
+  /** Send files from the person's computer into `dir`: picked (a folder with what it holds when `folder`), or given. */
+  send(dir: string, folder?: boolean, items?: Item[]): Promise<void>;
+  /** Make an element take files dropped from the desktop: onto a folder in it (data-dir), else onto the element as a
+   * whole when it carries data-dir itself. The tree takes them (outside every folder: the top). */
+  takeDrops<T extends HTMLElement>(el: T): T;
 }
 
 const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
@@ -171,6 +182,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     if (c.kind === 'moved') for (const d of [...open]) if (within(c.from, d)) { open.delete(d); open.add(c.path + d.slice(c.from.length)); }
     if (c.kind === 'removed') for (const d of [...open]) if (c.paths.some(p => within(p, d))) open.delete(d);
     if (c.kind === 'made') for (let d = c.file ? parentOf(c.path) : c.path; d; d = parentOf(d)) open.add(d);
+    if (c.kind === 'added') for (const p of c.paths) for (let d = parentOf(p); d; d = parentOf(d)) open.add(d);
     keep();
     if (!await hooks.changed(c)) await refresh();
   }
@@ -217,6 +229,8 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     if (e.kind === 'dir') {
       if (src.newFile) items.push({ label: src.newFile.here, run: () => newFile(e.path) });
       items.push({ label: t('여기에 새 폴더…'), run: () => makeFolder(e.path) });
+      if (src.upload) items.push({ label: t('여기에 올리기…'), run: () => send(e.path) },
+                                 { label: t('여기에 폴더 올리기…'), run: () => send(e.path, true) });
     }
     if (src.download && whole) items.push({ label: t('내려받기'), detail: e.kind === 'dir' ? 'zip' : '', run: () => location.assign(src.download!(e.path)) });
     items.push({ label: t('이름 바꾸기·옮기기…'), run: () => move(e) });
@@ -304,10 +318,52 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     return el;
   }
 
+  // files from the person's computer: sent into a folder, and what was sent is listed where it stands
+  async function send(dir: string, folder = false, given?: Item[]): Promise<void> {
+    const base = src.upload;
+    if (!base) return;
+    const items = given ?? await pick(folder);
+    if (!items.length) return;
+    await change(async () => ({ kind: 'added', paths: (await upload(base, dir, items)).map(s => s.path) }));
+  }
+
+  const carries = (ev: DragEvent): boolean => !!ev.dataTransfer?.types.includes('Files');
+  /** The folder a drop onto `target` goes into, under `root`: the nearest data-dir, else the top of the tree. */
+  function dropInto(target: EventTarget | null, root: HTMLElement): { dir: string; el: Element } | null {
+    const at = target instanceof Element ? target.closest<HTMLElement>('[data-dir]') : null;
+    if (at && root.contains(at)) return { dir: at.dataset.dir ?? '', el: at.matches('details') ? at.querySelector(':scope > summary') ?? at : at };
+    return root === tree ? { dir: '', el: tree } : null;
+  }
+
+  function takeDrops<T extends HTMLElement>(root: T): T {
+    if (!src.upload) return root;
+    root.addEventListener('dragover', ev => {
+      if (!carries(ev)) return;
+      const to = dropInto(ev.target, root);
+      if (!to) return;
+      ev.preventDefault();
+      ev.dataTransfer!.dropEffect = 'copy';
+      light(to.el);
+    });
+    root.addEventListener('dragleave', ev => { if (!(ev.relatedTarget instanceof Node && root.contains(ev.relatedTarget))) light(null); });
+    root.addEventListener('drop', ev => {
+      if (!carries(ev)) return;
+      const to = dropInto(ev.target, root);
+      light(null);
+      if (!to) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      void dropped(ev.dataTransfer!).then(items => send(to.dir, false, items));
+    });
+    return root;
+  }
+
   const head = (dir: () => string): HTMLElement => h('p', { class: 'tree-head' },
     src.newFile && button(src.newFile.label, () => newFile(dir()), 'secondary'),
-    button(t('새 폴더'), () => makeFolder(dir()), 'secondary'));
+    button(t('새 폴더'), () => makeFolder(dir()), 'secondary'),
+    src.upload && button(t('올리기'), () => send(dir()), 'secondary'));
 
+  takeDrops(tree);
   void fill(tree, '');
-  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, remove, drag };
+  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, remove, drag, send, takeDrops };
 }
