@@ -10,7 +10,8 @@ const LINES = require('./lines');
 const BASE = mock.ORIGIN;
 const WINDOWS = [[390, 844], [820, 1180], [1080, 1920], [1100, 820]];
 const PAGES = [['/', '.widgets'], ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'], ['/vault', '.note-body'], ['/board', 'main h1'],
-               ['/handbook', '.kg-canvas[data-nodes]'], ['/apps', '.catalog .store-card .app-tools'], ['/settings', '.value'], ['/projects', 'main h1']];
+               ['/handbook', '.kg-canvas[data-nodes]'], ['/apps', '.catalog .store-card .app-tools'], ['/settings', '.value'], ['/projects', 'main h1'],
+               ['/agents/files', 'main table.files tbody tr']];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MEASURE = () => {
@@ -25,6 +26,15 @@ const MEASURE = () => {
     let inside = false;  // inside something that scrolls or clips sideways it may reach past: that is the scroller's business
     for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') { inside = true; break; }
     if (!inside) bad.push(['reaches past the right edge', `${where(el)} ${Math.round(el.getBoundingClientRect().right)} > ${w}`]);
+  }
+  // a row's ⋯ stands at the row's right edge: in a table of files (its last column) and in the file view's tree
+  for (const [rows, name] of [['table.files tbody tr', 'a file row'], ['ul.tree.explorer li', 'a tree row']]) {
+    for (const row of document.querySelectorAll(rows)) {
+      const more = row.querySelector(':scope > button.more, :scope > td > button.more');
+      if (!more || !row.getBoundingClientRect().width) continue;
+      const gap = Math.round(row.getBoundingClientRect().right - more.getBoundingClientRect().right);
+      if (gap < 0 || gap > 20) { bad.push([`the ⋯ of ${name} is not at the row's right edge`, `${gap}px from it`]); break; }
+    }
   }
   const weeks = document.querySelector('.cal-weeks');
   if (weeks && weeks.querySelector('.cal-day')) {

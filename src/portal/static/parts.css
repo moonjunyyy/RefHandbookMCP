@@ -102,6 +102,13 @@ th.pick, td.pick { width: 1%; padding-right: 0; }
 th.pick input, td.pick input { display: inline-block; width: auto; margin: 0; vertical-align: middle; }
 tr.picked td { background: var(--accent-soft); }
 .actions .picked { align-self: center; margin-right: var(--s2); }
+/* a row's tools (its ⋯) are its last column: as narrow as they are, at the row's right edge. A cell is never the flex row
+   .actions is elsewhere — as one it left the table's columns and its ⋯ stood at the left of whatever width was over */
+td.actions, th.actions { display: table-cell; width: 1%; margin: 0; text-align: right; white-space: nowrap; }
+/* a table of files: the name takes the room the window gives and wraps; the size and the tools keep to the right; a phone
+   shows the name and the tools */
+table.files td.wrap { width: auto; max-width: none; overflow-wrap: anywhere; }
+@media (max-width: 560px) { table.files :is(th, td).num { display: none; } table.files td.wrap { min-width: 0; } }
 
 /* ── the main page ─────────────────────────────────────────────────── */
 .hero { padding: var(--s5) 0 var(--s5); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); }
@@ -584,7 +591,8 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 }
 
 /* ── the notes (§4.3): the tree beside the note; the note's head, its body as rendered, its editor */
-:is(.vault, .with-side) { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+/* the side's width goes with the window's: a quarter of it, never under 200px, 340px at most */
+:is(.vault, .with-side) { display: grid; grid-template-columns: minmax(200px, clamp(220px, 24vw, 340px)) minmax(0, 1fr); gap: var(--s5); align-items: start; }
 /* on a narrow screen the note comes first; the side (the vault, its search, its tree) opens above it from '목록' */
 :is(.vault-side-toggle, .side-toggle) { display: none; }
 @media (max-width: 760px) {
