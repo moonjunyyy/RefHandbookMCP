@@ -1,0 +1,24 @@
+{% extends "sso_base.html" %}
+{% block title %}{{ t('기억된 기기') }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ t('기억된 기기') }}</h1>
+  {% if rows %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>{{ t('기기') }}</th><th>{{ t('기억한 때') }}</th><th>{{ t('마지막 사용') }}</th><th>{{ t('끝나는 때') }}</th><th></th></tr></thead>
+    <tbody>
+    {% for d in rows %}
+      <tr>
+        <td>{{ d.label }}{% if d.id == mine %} <span class="tag ok">{{ t('이 기기') }}</span>{% endif %}</td>
+        <td>{{ d.created }}</td><td>{{ d.used }}</td><td>{{ d.until }}</td>
+        <td><form method="post" action="{{ signin }}/devices"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ d.id }}"><button class="secondary">{{ t('해제') }}</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <form method="post" action="{{ signin }}/devices" class="actions"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="all"><button class="danger">{{ t('모든 기기 해제') }}</button></form>
+  {% else %}<p class="muted">{{ t('기억된 기기가 없습니다.') }}</p>{% endif %}
+</section>
+{% endblock %}

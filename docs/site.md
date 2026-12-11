@@ -274,6 +274,21 @@ How it fits together:
   its sign-in step is replaced: signed in to the site, `/login` just asks "allow Claude as <uid>?".
 - The SSO runs as its own user with only the `HTTP/<domain>` keytab and the signing key; the
   portal's kadmin keytab never meets the most exposed process.
+- **Remembered devices** (`portal/devices.py`, `static/device.js`). "이 기기 기억하기" on the sign-in page
+  makes, right after the password, a key pair in that browser (WebCrypto ECDSA P-256, the private key not
+  extractable, kept in IndexedDB) and a token for it (`<site>_sso_device`, `Path=/auth`, `HttpOnly`,
+  `SameSite=Strict`, 30 days: `PORTAL_SSO_DEVICE_DAYS`). The store (`PORTAL_SSO_DEVICES_DB`, the SSO's
+  StateDirectory) keeps the public key and HMAC(token | key thumbprint), not the token. Back on the sign-in
+  page the browser signs a one-time challenge and shows its token: neither alone signs in. Every return
+  gives a new token, and a replaced token shown again ends the device. A device ends at its time, on
+  `/auth/devices` (one or all), when its person signs out on it, and with a new password (at `/auth/expired`,
+  or on the account page, which asks `/auth/api/v1/devices/end`).
+- **`fresh` routes.** A session a device opened has no password time. A route of the site file with
+  `fresh = true` (the account administration's API, Claude's consent `/login`, the approvals) is named in
+  `map $request_uri $auth_fresh`, nginx says `X-Auth-Fresh: 1`, and `/auth/check` answers 401 to such a
+  session; the sign-in page then asks that person for their password once more, and the password keeps
+  those routes open for the rest of the session (`PORTAL_SSO_FRESH_AGE`, 0 = as long as the session).
+  A password sign-in is fresh from the start: nothing changes for a browser that is not remembered.
 
 It is all installed by `sudo deploy/install.sh` (Setup, above).
 

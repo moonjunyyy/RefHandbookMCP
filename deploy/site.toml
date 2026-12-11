@@ -619,6 +619,15 @@ link = [{ label = "내 계정", href = "@@portal_root@@/", tr = { en = "My accou
   signin = false
   note = "the portal's JSON API: a 401 is answered as JSON, not sent to the sign-in page"
   [[app.route]]
+  path = "^@@portal_root@@/api/v1/(users|groups|requests|invites)(/|$)"
+  match = "regex"
+  limit = "api"
+  burst = 40
+  body = "64k"
+  signin = false
+  fresh = true
+  note = "the administration's API: a session a remembered device opened gives the password once more first"
+  [[app.route]]
   path = "@@portal_root@@/request"
   match = "exact"
   auth = "public"
@@ -924,7 +933,8 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   match = "exact"
   limit = "login"
   burst = 5
-  note = "consent after the site sign-in"
+  fresh = true
+  note = "consent after the site sign-in (a remembered device's session gives the password once more first)"
   [[app.route]]
   path = "^/(register|authorize|token|revoke)$"
   match = "regex"
@@ -945,6 +955,7 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   limit = "oauth"
   burst = 20
   body = "64k"
+  fresh = true
   note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
   [[app.route]]
   path = "/agents/"

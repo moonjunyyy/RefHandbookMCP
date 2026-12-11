@@ -227,6 +227,13 @@ class Settings:
     token_ttl: int = field(default_factory=lambda: int(_env("TOKEN_TTL", "60")))
     sso_cookie: str = field(default_factory=lambda: _env("SSO_COOKIE", f"{_f().name}_sso"))
     sso_max_age: int = field(default_factory=lambda: int(_env("SSO_MAX_AGE", "28800")))  # absolute, from sign-in
+    # Trusted devices (portal/devices.py): a browser a person chose to remember, for this many days. A session it
+    # opens has no password time: the site file's `fresh` routes ask for the password once more, and a password
+    # keeps them open for sso_fresh_age seconds (0: as long as the session).
+    sso_devices_db: str = field(default_factory=lambda: _env(
+        "SSO_DEVICES_DB", running_dir("STATE_DIRECTORY", _f().state_dir("sso")) + "/devices.db"))
+    sso_device_days: int = field(default_factory=lambda: int(_env("SSO_DEVICE_DAYS", "30")))
+    sso_fresh_age: int = field(default_factory=lambda: int(_env("SSO_FRESH_AGE", "0")))
 
     def __post_init__(self):
         if self.auth_mode not in ("local", "sso"):
