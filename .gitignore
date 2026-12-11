@@ -6,9 +6,10 @@ __pycache__/
 .ruff_cache/
 dist/
 node_modules/
-# macOS sync artifacts
+# macOS sync artifacts, and what an SMB share leaves of a file deleted while open
 ._*
 .DS_Store
+.smbdelete*
 # host-specific [site] keys (portal/facts.py: local_file)
 deploy/site.local.toml
 web/dist/
