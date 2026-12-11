@@ -16,10 +16,10 @@ BASIS = "basis"  # the source rests on the target: the only link a check follows
 
 # type -> (the letter its short names start with, what one node of it states, its states: the first is the default)
 TYPES: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "directive": ("U", "one thing the user asked, decided or corrected, in their words",
+    "directive": ("U", "one thing the user is after (an ask, a decision, a correction): its intent, inferred, not their wording",
                   ("active", "question", "answered", "done", "blocked", "superseded")),
     "criterion": ("C", "one criterion a judgment is made by", ("mandatory", "free", "superseded")),
-    "reading": ("R", "one reading of a term the user uses", ("proposed", "confirmed", "superseded", "refuted")),
+    "reading": ("R", "one reading of a term the user uses, or one possible intent of what they said", ("proposed", "confirmed", "superseded", "refuted")),
     "symbol": ("S", "one symbol and what it denotes", ("proposed", "confirmed", "superseded")),
     "assumption": ("A", "one premise", ("proposed", "on", "off", "superseded", "stale")),
     "unknown": ("Z", "one unknown, isolated so that nothing rests on its value", ("isolated", "superseded")),
