@@ -343,12 +343,13 @@ export async function files(): Promise<void> {
     const whole = e.kind === 'dir' || e.kind === 'file';
     const box = boxes[i] = h('input', { type: 'checkbox', 'aria-label': t('{name} 고르기', { name: e.name }) });
     box.addEventListener('click', (ev: MouseEvent) => pick(i, box.checked, ev.shiftKey));
-    return onMenu(h('tr', null,
+    // a row is dragged onto a folder — of the tree, or a folder's row here (the file view's drag)
+    return fileTree.drag(onMenu(h('tr', e.kind === 'dir' ? { 'data-dir': p, 'data-explorer': 'work' } : null,
       h('td', { class: 'pick' }, box),
       h('td', { class: 'wrap' }, whole ? link(filesHref(p), e.name + (e.kind === 'dir' ? '/' : ''))
         : [e.name, ' ', tag(e.kind === 'link' ? t('심볼릭 링크') : t('특수 파일'))]),
       h('td', { class: 'muted small num' }, e.kind === 'file' ? `${num(e.size)} B` : ''),
-      h('td', { class: 'actions' }, menuButton(() => entryMenu(p, e.kind)))), () => entryMenu(p, e.kind));
+      h('td', { class: 'actions' }, menuButton(() => entryMenu(p, e.kind)))), () => entryMenu(p, e.kind)), entryOf(p, e.kind, e.size));
   };
 
   // the tree beside what is open, as the notes have it; on a narrow screen it opens from '목록'

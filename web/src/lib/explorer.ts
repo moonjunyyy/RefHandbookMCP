@@ -3,9 +3,10 @@
 // (how a folder is listed and how each thing is done in that place: a vault, the sandbox's /work, a storage root);
 // the tree, the menus and the dialogs are this one part, so a place never lacks what another has. The notes' side
 // and the agents' Files page both draw it. A row's actions are under its ⋯ and its right-click (R10); a folder
-// opens where it stands, and which folders are open is kept for the tab.
+// opens where it stands, and which folders are open is kept for the tab. A row is moved by dragging it onto a folder:
+// its name follows the pointer as a ghost — a mouse's once it has moved a little, a finger's after a long press.
 
-import { button, dialog, flash, go, h, link, menuButton, message, onMenu, replace } from '/auth/static/site.js';
+import { button, dialog, flash, go, h, link, menu as menuAt, menuButton, message, onMenu, replace } from '/auth/static/site.js';
 import type { Child, MenuItem, MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
 
@@ -63,6 +64,9 @@ export interface Explorer {
   newFile(dir: string): Promise<void>;
   move(e: Entry): Promise<void>;
   remove(e: Entry): Promise<void>;
+  /** Make an element a thing that is dragged onto the folders (a row of the tree is one; a row of the page's own list may be).
+   * A folder outside the tree takes drops when it carries data-dir (its path) and data-explorer (the source's id). */
+  drag<T extends HTMLElement>(el: T, e: Entry): T;
 }
 
 const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
@@ -103,7 +107,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       const sub = h('ul', { class: 'tree' });
       const href = src.href(e);
       const d = h('details', { 'data-dir': e.path, open: open.has(e.path) },
-        onMenu(h('summary', null, href ? anchor(href, e.label ?? e.name) : (e.label ?? e.name)), () => menu(e)), sub);
+        drag(onMenu(h('summary', null, href ? anchor(href, e.label ?? e.name) : (e.label ?? e.name)), () => menu(e)), e), sub);
       d.addEventListener('toggle', () => {
         if (d.open) open.add(e.path); else open.delete(e.path);
         keep();
@@ -114,8 +118,8 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     }
     const href = e.kind === 'file' ? src.href(e) : null;
     const name = e.label ?? e.name;
-    return onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path },
-      href ? (e.blank ? h('a', { href, target: '_blank', rel: 'noopener' }, name) : anchor(href, name)) : name, more), () => menu(e));
+    return drag(onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path },
+      href ? (e.blank ? h('a', { href, target: '_blank', rel: 'noopener' }, name) : anchor(href, name)) : name, more), () => menu(e)), e);
   }
 
   /** Draw a folder's entries into its list: at once where they are at hand or were listed before, then as the place says. */
@@ -221,10 +225,89 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     return [{ title: e.path, items }];
   }
 
+  // dragging: the folder under the pointer is lit, and letting go there moves the row into it — on the tree outside every
+  // folder, to the top. Where the row already is, and a folder into itself, are not places to drop
+  let lit: Element | null = null;
+  const light = (el: Element | null): void => { if (lit === el) return; lit?.classList.remove('drop'); lit = el; el?.classList.add('drop'); };
+  function dropAt(e: Entry, x: number, y: number): { dir: string; el: Element } | null {
+    const under = document.elementFromPoint(x, y);
+    const hit = under?.closest<HTMLElement>('[data-dir]') ?? null;
+    const mine = hit !== null && (tree.contains(hit) || hit.dataset.explorer === src.id);
+    if (!mine && !(under && tree.contains(under))) return null;
+    const dir = mine ? hit!.dataset.dir ?? '' : '';
+    if (dir === parentOf(e.path) || (e.kind === 'dir' && within(e.path, dir))) return null;
+    return { dir, el: mine ? (hit!.matches('details') ? hit!.querySelector(':scope > summary') ?? hit! : hit!) : tree };
+  }
+
+  function drag<T extends HTMLElement>(el: T, e: Entry): T {
+    el.addEventListener('dragstart', ev => ev.preventDefault());  // the browser's own drag of a link is not this one
+    el.addEventListener('pointerdown', down => {
+      if (down.button !== 0 || (down.target instanceof Element && down.target.closest('button, input'))) return;
+      const touch = down.pointerType !== 'mouse';
+      let ghost: HTMLElement | null = null, moved = false;
+      const place = (x: number, y: number): void => {
+        if (!ghost) return;
+        ghost.style.transform = `translate(${x + 12}px, ${y + 12}px)`;
+        light(dropAt(e, x, y)?.el ?? null);
+      };
+      const begin = (x: number, y: number): void => {
+        ghost = h('div', { class: 'drag-ghost', role: 'status' }, e.label ?? e.name);
+        document.body.append(ghost);
+        document.body.classList.add('dragging');
+        place(x, y);
+      };
+      const timer = touch ? window.setTimeout(() => begin(down.clientX, down.clientY), 450) : 0;  // a finger: the long press
+      const move = (ev: PointerEvent): void => {
+        if (ev.pointerId !== down.pointerId) return;
+        const far = Math.hypot(ev.clientX - down.clientX, ev.clientY - down.clientY);
+        if (!ghost) {
+          if (touch) { if (far > 10) stop(); return; }  // it moved before the press was long: a scroll, not a drag
+          if (far < 6) return;
+          begin(ev.clientX, ev.clientY);
+        }
+        if (far > 6) moved = true;
+        ev.preventDefault();
+        place(ev.clientX, ev.clientY);
+      };
+      const still = (ev: TouchEvent): void => { if (ghost) ev.preventDefault(); };  // the page does not scroll under a ghost
+      const ours = (ev: Event): void => { ev.preventDefault(); ev.stopImmediatePropagation(); };  // the long press is the drag's while it lasts
+      function stop(): void {
+        window.clearTimeout(timer);
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        document.removeEventListener('pointercancel', stop);
+        document.removeEventListener('touchmove', still);
+        el.removeEventListener('contextmenu', ours, true);
+        ghost?.remove();
+        ghost = null;
+        document.body.classList.remove('dragging');
+        light(null);
+      }
+      function up(ev: PointerEvent): void {
+        if (ev.pointerId !== down.pointerId) return;
+        const dragged = ghost !== null;
+        const to = dragged && moved ? dropAt(e, ev.clientX, ev.clientY) : null;
+        stop();
+        if (!dragged) return;
+        const quiet = (c: Event): void => { c.preventDefault(); c.stopPropagation(); };  // the click that ends a drag opens nothing
+        document.addEventListener('click', quiet, { capture: true, once: true });
+        window.setTimeout(() => document.removeEventListener('click', quiet, true), 0);
+        if (to) void change(async () => ({ kind: 'moved', from: e.path, path: await src.move(e.path, inside(to.dir, e.name)) }));
+        else if (touch && !moved) menuAt({ x: ev.clientX, y: ev.clientY }, menu(e));  // pressed long and let go where it was: its menu
+      }
+      document.addEventListener('pointermove', move);
+      document.addEventListener('pointerup', up);
+      document.addEventListener('pointercancel', stop);
+      document.addEventListener('touchmove', still, { passive: false });
+      if (touch) el.addEventListener('contextmenu', ours, true);
+    });
+    return el;
+  }
+
   const head = (dir: () => string): HTMLElement => h('p', { class: 'tree-head' },
     src.newFile && button(src.newFile.label, () => newFile(dir()), 'secondary'),
     button(t('새 폴더'), () => makeFolder(dir()), 'secondary'));
 
   void fill(tree, '');
-  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, remove };
+  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, remove, drag };
 }

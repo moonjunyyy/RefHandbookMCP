@@ -622,6 +622,13 @@ ul.tree.explorer li > button.more[aria-expanded="true"] { visibility: visible; b
 @media (hover: none) { ul.tree.explorer li > button.more { visibility: visible; } ul.tree.explorer li { padding-right: var(--s6, 2rem); } }
 ul.tree.explorer li.current > details > summary, ul.tree.explorer li.current > details > summary a { font-weight: 600; color: var(--accent); }
 ul.tree.explorer summary a { color: inherit; text-decoration: none; }
+/* a row dragged onto a folder: its name follows the pointer; the folder it would go into is lit */
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 16rem; padding: var(--s1) var(--s3); overflow: hidden;
+              white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; color: var(--text); background: var(--card); border: 1px solid var(--accent);
+              border-radius: var(--control-radius); box-shadow: var(--shadow); }
+body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
+ul.tree.explorer li, ul.tree.explorer summary, table.files tbody tr { -webkit-touch-callout: none; }
 ul.tree.explorer summary a:hover { text-decoration: underline; }
 :is(.vault-side, .side-pane) .tree-head { display: flex; flex-wrap: wrap; gap: var(--s1); }
 /* the vault's head: its name (or the chips when there are several) and its ⋯ */
