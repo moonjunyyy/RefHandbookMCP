@@ -145,9 +145,9 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
 
 PROCEDURE = """\
 PROCEDURE: every message, in this order
-1. What the user asks, decides or corrects: add(type="directive", text=<their words>), one ask per node.
+1. What the user is after (an ask, a decision, a correction): write its intent, inferred from the message in its context, not their wording; a doubt about it is held as readings (sys-intent). Said again or made more specific: change the node that holds it (sys-restatement). Only a new ask: add(type="directive"), one per node.
 2. Before acting, read what the work rests on: open_node(<topic>) shows what is open in it; lookup(<situation>) finds the card to follow; refs and query read the rest.
-3. Act. Each result is one node: add(type, text, topic, basis=[what it rests on]). Each change is one set. A correction changes the node it corrects (set), and the replacement is a new node.
+3. Act. Each result is one node: add(type, text, topic, basis=[what it rests on]). Each change is one set. A correction changes the node it corrects in place (set), and what rests on it is re-judged.
 4. A directive you finished: set(state="done"). One you leave open: carry(node, why).
 5. Before the reply: end(session). It refuses while something is left, and says what.
 Every write names the session. A refusal says what to do: do that, and never work around it."""
@@ -415,7 +415,7 @@ def _rereads(fn: Any) -> Any:
 
 def add(
     session: Annotated[str, Field(description="The session start returned.")],
-    type: Annotated[str, Field(description="directive (what the user asked) · criterion · reading (of a term) · symbol · "
+    type: Annotated[str, Field(description="directive (what the user is after: its intent, inferred) · criterion · reading (of a term, or one possible intent) · symbol · "
                                            "assumption · unknown · result (from outside) · object (a definition) · claim · "
                                            "approximation · parked · plan (a next action) · document")],
     text: Annotated[str, Field(description=f"The one statement, at most {MAX_TEXT} characters. For a document: its title or path.")],
@@ -487,8 +487,8 @@ def set_field(
     value: Annotated[str, Field(description="The new value, whole (it replaces the old one; the log keeps the history).")],
 ) -> str:
     """Replace one field of one node. state takes one of the type's states, optionally with a note
-    ('blocked: user', 'superseded'). A state that withdraws a node (superseded, refuted, false, off, stale)
-    prints the nodes that rest on it: each is re-derived, set stale, or unlinked from it."""
+    ('blocked: user', 'superseded'). A new text, or a state that withdraws a node (superseded, refuted, false,
+    off, stale), prints the nodes that rest on it: each still holds, is re-derived, set stale, or unlinked from it."""
     g = G()
     field = (field or "").strip().lower()
     with g.tx():
@@ -519,6 +519,9 @@ def set_field(
         if field == "text":
             text = atom(value)
             g.update_node(nid, actor=ACTOR, content=text, attrs=stamp | ({"label": text} if n["type"] == work.DOCUMENT else {}))
+            if deps := _dependents(g, nid):  # what rested on the old text is re-judged against the new one
+                said = (" set\nRESTS ON IT: " + "; ".join(deps[:SHOWN]) + (f"; and {len(deps) - SHOWN} more" if len(deps) > SHOWN else "")
+                        + "\n  each: still holds, re-derive it, set it stale, or unlink this basis")
         elif field == "state":
             k = _state(g, n["type"], value)
             g.update_node(nid, actor=ACTOR, state=k,

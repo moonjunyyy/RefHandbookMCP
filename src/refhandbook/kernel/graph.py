@@ -479,7 +479,7 @@ class Graph:
 
     @staticmethod
     def _check_write(actor: str, validate: bool, origin: str | None) -> None:
-        """`origin` is the provenance a row claims (the model transcribes the user's words as
+        """`origin` is the provenance a row claims (the model records what the user is after as
         origin 'user'); it cannot be verified over a tool call. `author`, set by the kernel from the
         actor, is what actually wrote the node, and rules can read it with author(Id, A)."""
         if not validate and actor != "kernel":

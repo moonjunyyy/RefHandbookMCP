@@ -18,7 +18,8 @@ from .conftest import Work, token
 def test_start_returns_the_session_the_procedure_the_signals_and_the_topics(hb):
     out = work_api.start()
     assert out.startswith("SESSION S1-") and "PROCEDURE: every message, in this order" in out
-    assert "SIGNALS:" in out and "→ sys-correction" in out and out.count("→ sys-") == 9
+    assert "SIGNALS:" in out and "→ sys-correction" in out and out.count("→ sys-") == 11
+    assert "their words" not in out and "→ sys-intent" in out and "→ sys-restatement" in out
     assert "TOPICS: none yet. entry_node(title) makes one" in out
     assert len(out) < 3000  # what a conversation reads before anything else is short
 
@@ -179,6 +180,9 @@ def test_set_replaces_one_field_and_a_withdrawn_node_names_what_rests_on_it(w):
     assert w.set(e, "evidence", "followed") == "E1 evidence set"
     with pytest.raises(WorkError, match="holds 2"):
         w.set(e, "text", "one thing.\n\nand another.")
+    out = w.set(a, "text", "the metric is diagonal in the log chart")  # a correction in place: what rests on it is named
+    assert out.splitlines() == ["A1 text set", f"RESTS ON IT: E1 ({e})",
+                                "  each: still holds, re-derive it, set it stale, or unlink this basis"]
     with pytest.raises(WorkError, match="field is text, state, by or evidence"):
         w.set(e, "content", "x")
 

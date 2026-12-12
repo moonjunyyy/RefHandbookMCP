@@ -48,7 +48,7 @@ def test_a_card_is_a_situation_what_to_do_at_once_its_steps_and_its_keywords(hb)
     card = render.card(hb.get_entry("sys-correction"), [])
     assert "CONDITION  the user corrected something" in card and "CUES       assumption changed | correction | " in card
     assert "MEMORY ITEMS — do these first" in card and "Change exactly what was corrected, nothing more." in card
-    assert "\n  1. Change exactly what was corrected" in card and "\n  2. Quote the part the user rejected" in card and "#signal" in card.splitlines()[1]
+    assert "\n  1. Change exactly what was corrected" in card and "\n  2. Name the part the user rejected" in card and "#signal" in card.splitlines()[1]
     assert [f for f in hb.audit() if f["entry"].startswith("sys-") and f["level"] == "error"] == []
 
 
@@ -57,7 +57,9 @@ def test_the_signal_cards_are_found_from_the_situation_in_english_and_in_korean(
                        ("explain what went wrong", "sys-process-question"), ("same mistake again", "sys-repeated-correction"),
                        ("정정했다", "sys-correction"), ("또 틀렸다", "sys-repeated-correction"), ("왜 그랬나", "sys-process-question"),
                        ("찾지 못했다", "sys-absence"), ("explore the claim with and without it", "sys-explore"),
-                       ("split a card", "sys-split"), ("sandbox", "sys-sandbox")):
+                       ("split a card", "sys-split"), ("sandbox", "sys-sandbox"),
+                       ("문자 그대로 옮겨 적었다", "sys-intent"), ("write the user's intent, not their words", "sys-intent"),
+                       ("이전에도 말했는데 또 추가했다", "sys-restatement"), ("the same ask, restated", "sys-restatement")):
         assert card in [r["id"] for r in hb.lookup(said, limit=3)], said
     assert stems("정정했다") == ["정정했다", "정정"]
 
