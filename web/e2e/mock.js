@@ -40,7 +40,7 @@ const CARDS = [
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
-const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board', '/handbook'];
+const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board', '/handbook', '/handbook/tree'];
 // the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
 // tag of both), a card, and what one topic opens into
 const GRAPH = {
@@ -58,6 +58,16 @@ const GRAPH = {
             { id: 'tag:charts', type: 'tag', title: 'charts' }],
     links: [{ s: 'n:e2', t: 'n:e1', kind: 'basis' }, { s: 'n:h1', t: 'n:e2', kind: 'basis' }, { s: 'n:e2', t: 'tag:charts', kind: 'tag' }],
   } },
+  // the same topic read as a tree (refhandbook/entry_api.tree_rows): down from the topic, and up from its claim
+  trees: {
+    'n:geo|down': { root: { id: 'n:geo', title: '로그 차트', type: 'entry' }, context: 'n:geo', direction: 'down', total: 3, cut: 0, rows: [
+      { id: 'n:e1', depth: 0, name: 'E1', type: 'object', state: 'established', head: 'the object', also: [], outside: [], below: 0, seen: false, finished: false },
+      { id: 'n:e2', depth: 1, name: 'E2', type: 'object', state: 'established', head: 'its chart', also: [], outside: ['num/A1'], below: 0, seen: false, finished: false },
+      { id: 'n:h1', depth: 2, name: 'H1', type: 'claim', state: 'open', head: 'the chart is smooth', also: ['E1'], outside: [], below: 0, seen: false, finished: false }] },
+    'n:h1|up': { root: { id: 'n:h1', title: 'geo/H1 · the chart is smooth', type: 'claim' }, context: '', direction: 'up', total: 2, cut: 0, rows: [
+      { id: 'n:e2', depth: 0, name: 'geo/E2', type: 'object', state: 'established', head: 'its chart', also: [], outside: [], below: 0, seen: false, finished: false },
+      { id: 'n:e1', depth: 1, name: 'geo/E1', type: 'object', state: 'established', head: 'the object', also: [], outside: [], below: 0, seen: false, finished: false }] },
+  },
 };
 // the sizes a cell may have, in the grid's units — GRID of them make a cell's side (portal/site.py SIZES and GRID, as /me carries them)
 const GRID = 2;
@@ -490,6 +500,10 @@ async function handle(route) {
     const none = () => json(route, 404, { error: { code: 'not_found', message: `no node '${id}'` } });
     if (p.endsWith('/graph')) return json(route, 200, GRAPH.overview);
     if (p.endsWith('/graph/entry')) return GRAPH.entries[id] ? json(route, 200, { id, ...GRAPH.entries[id] }) : none();
+    if (p.endsWith('/tree')) {
+      const dir = new URL(req.url()).searchParams.get('dir') || 'down', tree = GRAPH.trees[`${id}|${dir}`];
+      return tree ? json(route, 200, tree) : json(route, 200, { root: { id, title: id, type: 'row' }, context: '', direction: dir, total: 0, cut: 0, rows: [] });
+    }
     const n = [...GRAPH.overview.nodes, ...Object.values(GRAPH.entries).flatMap(e => e.nodes)].find(x => x.id === id);
     return n ? json(route, 200, { id, type: n.kind || n.type, state: n.state || '', author: 'model', title: n.title, name: '', content: `${n.title}\n본문`, cut: false,
                                   out: { ref: 2 }, in: { ref: 1 } }) : none();

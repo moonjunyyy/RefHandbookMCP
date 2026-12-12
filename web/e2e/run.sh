@@ -32,6 +32,10 @@ case "$line" in *"violations: 0"*) ok=$((ok + 1));; *) bad=$((bad + 1));; esac
 if node graph-view.js > graph.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 graph.log
 grep '^FAIL' graph.log
+# the same graph read as a tree (tree-view.js)
+if node tree-view.js > tree.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 tree.log
+grep '^FAIL' tree.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 # the calendar's head, scale and room (calendar-scale.js)

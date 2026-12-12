@@ -581,7 +581,7 @@ public = true
 storage = true  # each person's settings (language, theme, start page, the apps they turned on, their main page)
 card = false
 build = "web/dist"
-pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/board", "/handbook"]
+pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/board", "/handbook", "/handbook/tree"]
   [[app.route]]
   path = "/agents"
   match = "exact"

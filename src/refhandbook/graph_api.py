@@ -11,6 +11,8 @@ Three readings, each small enough to draw:
     GET /handbook/api/v1/graph/entry?id=   one entry opened: the rows it routes to, the basis links between those
                                            rows, and their tags.
     GET /handbook/api/v1/node?id=          one node: what it is and what it says.
+    GET /handbook/api/v1/tree?id=&dir=     a topic or a node read as a tree (entry_api.tree_rows): down, what
+                                           rests on it; up, what it rests on. depth, k, live as there.
 
 Nothing is written. A person reads their own store only. The routes are installed on the handbook's server
 (remote.build), as the board's are."""
@@ -170,3 +172,14 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     @route("/node")
     async def one_node(request: Request) -> Any:
         return await read(request, lambda g: node(g, request.query_params.get("id", "")))
+
+    @route("/tree")
+    async def as_tree(request: Request) -> Any:
+        q = request.query_params
+
+        def number(key: str, default: int, top: int) -> int:
+            raw = q.get(key, "")
+            return max(1, min(top, int(raw))) if raw.isdigit() else default
+        return await read(request, lambda g: entry_api.tree_rows(
+            g, q.get("id", ""), q.get("dir", "down"), number("depth", 12, 12), number("k", 3000, 3000),
+            q.get("live", "") in ("1", "true"), q.get("entry", "")))
