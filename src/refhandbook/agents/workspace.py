@@ -29,6 +29,7 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
 
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import shutil
@@ -49,6 +50,7 @@ from portal.uploads import Uploads, move_across
 
 from ..kernel import capabilities, capkinds  # noqa: F401 — registers the kernel's kinds
 from ..kernel.graph import Conflict, Graph, KernelError
+from ..kernel.packages import work
 from ..store import Handbook, HandbookError
 from . import capkinds as _sandbox_kinds  # noqa: F401 — registers policy, script, layer
 from . import sandbox
@@ -467,6 +469,7 @@ class Workspace:
         if j["state"] == "queued":
             self.g.update_node(j["id"], actor=actor, state="cancelled", expect=j["version"])
             (self.base / "queue" / j["id"][4:]).unlink(missing_ok=True)
+            self.ended(j["id"])
         elif j["state"] == "running":
             self.g.update_node(j["id"], actor=actor, attrs={"cancel": True})
         return self.job(jid)
@@ -474,6 +477,25 @@ class Workspace:
     def output(self, j: dict[str, Any], which: str = "stdout") -> str:
         sha = j["attrs"].get(which)
         return self.g.get_blob(sha).decode(errors="replace") if sha else ""
+
+    def awaiting(self, jid: str) -> list[dict[str, Any]]:
+        """The plans that await this job (work package: plan --awaits--> job), in any state."""
+        return [self.g.node(e["src"]) for e in self.g.edges(type_=work.AWAITS, dst=jid)]
+
+    def ended(self, jid: str) -> list[str]:
+        """What follows a job's end: each plan still awaiting it becomes due, its status saying how the job
+        ended. Returns those plans. Never fails its caller: the job's own record stands whatever the plans do."""
+        try:
+            state = self.job(jid)["state"]
+            due = [p["id"] for p in self.awaiting(jid) if p["state"] == work.AWAITING]
+            for pid in due:
+                self.g.update_node(pid, actor="kernel", state=work.DUE,
+                                   attrs={"status": f"{work.DUE}: {jid} {state}", "clock": self.g.clock()})
+            return due
+        except Exception as e:  # noqa: BLE001 — the job has ended either way; the log says what the plans missed
+            with contextlib.suppress(Exception):
+                self.g.log("kernel", f"the plans awaiting {jid} were not made due: {type(e).__name__}: {e}", jid)
+            return []
 
     # ── files ────────────────────────────────────────────────────────────
     # The sandbox writes the workspace, so the host never follows a name in it: every path is walked
@@ -867,6 +889,7 @@ class Runner:
             for (jid,) in self.ws.g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running' "
                                                "AND json_extract(attrs, '$.lease') < ?", (time.time(),)).fetchall():
                 self.ws.g.update_node(jid, actor="kernel", state="lost", attrs={"finished": time.time()})
+                self.ws.ended(jid)
                 n += 1
         return n
 
@@ -1095,6 +1118,7 @@ class Runner:
             data = out.encode()
             result.update(stdout=self.ws.g.put_blob(_cap(data)), stdout_bytes=len(data), finished=time.time())
             self.ws.g.update_node(j["id"], actor="kernel", state=state, attrs=result)
+            self.ws.ended(j["id"])
             rec = self.ws.caps.find("layer", name)
             if rec is not None and rec["attrs"].get("building") == j["id"]:
                 if state == "done":
@@ -1155,6 +1179,7 @@ class Runner:
                             result[f"{which}_bytes"] = len(data)
                     result["finished"] = time.time()
                     self.ws.g.update_node(j["id"], actor="kernel", state=state, attrs=result)
+                    self.ws.ended(j["id"])
                 break
             except KernelError:
                 break  # the job moved on (reaped as lost): nothing to record

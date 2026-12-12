@@ -163,8 +163,12 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   call only what its policy shows; `requires` names the commands it needs, checked at every write
   and review. A user's script cannot be overwritten by the model.
 - **Job** — one run of one script version, queued by `run`. The tool waits up to 50 s and
-  otherwise returns the job id, so long computations run while the conversation goes on; while it
-  waits it releases the server's call lock. A local server runs jobs in process; a remote one
+  otherwise returns the job's promise at once, so long computations run while the conversation goes
+  on; while it waits it releases the server's call lock. The graph keeps the promise: given a session
+  and a topic, a plan in that topic awaits the job (`awaits`), the runner makes the plan due
+  (`queued`) when the job ends, and `start` lists it under DUE, so the result comes back even to a
+  later conversation. Nothing else waits: `job` `check` gives the result or the promise at once
+  (`status` and `wait` are its old names). A local server runs jobs in process; a remote one
   queues them for `refhandbook-runner.service`, the only unit that may create namespaces. Runners
   claim jobs by compare-and-swap; a job whose runner died is reaped as `lost`.
 
@@ -231,6 +235,7 @@ it. When a node's state withdraws it (superseded, refuted, false, off, stale), `
 rest on it, and until each is re-derived, set stale or unlinked, the topic's check says so
 (`w_c_bad_basis`) and a session that worked in the topic does not end. Other links say other things and
 license nothing: `replaces` (a replacement does not rest on what it replaces), `on` (where a plan works),
+`awaits` (what a plan waits to end: a job),
 a topic's `ref`, a tag.
 
 ## Scopes, not turns

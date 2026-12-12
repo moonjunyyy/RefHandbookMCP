@@ -10,9 +10,13 @@ Every record has a TTL. The sweep (at most once a minute, on these calls and in 
 what is due: a record whose check passes renews itself, one that fails is deprecated with the
 reason, and a deprecated one retires after its grace, keeping its history.
 
-Runs are jobs. `run` queues one and waits a little; a job that outlasts the wait keeps running and is
-read later with `job`. Where it runs: in this process for a local server (RHB_RUNNER=inprocess, the
-default), or in the runner unit for a remote one (RHB_RUNNER=external).
+Runs are jobs. `run` queues one and waits a little (MAX_WAIT at most); a job that outlasts that window keeps
+running, and `run` gives its promise at once instead of its result. The graph keeps the promise: given a
+session and a topic, a plan in that topic awaits the job (work package: plan --awaits--> job), the runner
+makes the plan due when the job ends, and `start` lists it, so the result comes back even to a later
+conversation. Nothing else waits for a job: `job(check)` answers at once. Where it runs: in this process
+for a local server (RHB_RUNNER=inprocess, the default), or in the runner unit for a remote one
+(RHB_RUNNER=external).
 
 The sandbox_* tools are deprecated aliases of these: they work, with a warning, until their alias
 records retire.
@@ -28,16 +32,22 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
-from .agents.workspace import DEFAULT_POLICY, Runner, Workspace, WorkspaceError
+from . import work_api
+from .agents.workspace import DEFAULT_POLICY, JOB_STATES, Runner, Workspace, WorkspaceError
 from .kernel.capabilities import DAY, KINDS, CapError, Registry
-from .store import Handbook
+from .kernel.packages import work
+from .store import Handbook, HandbookError
 
 _resolve: Callable[[], Handbook] | None = None
 _lock: threading.RLock = threading.RLock()
 _spaces: dict[int, Workspace] = {}
 _runners: dict[int, tuple[Runner, threading.Thread]] = {}
 SHOW = 20_000  # characters of output a tool result shows
-MAX_WAIT = 50.0
+MAX_WAIT = 50.0  # seconds run may wait for its job; nothing else waits for one
+LIVE = tuple(s for s, classes in JOB_STATES.items() if "live" in classes)  # a job not yet ended
+CHECK = ("check", "status", "wait")  # job's reading of one job: its result, or its promise (the last two: old names)
+CALL_SHOWN = 160  # characters of a run's call that its plan quotes
+NO_WAIT = "Do not check it again in this turn: go on with other work, or end the turn and say it is running."
 
 # Tools kept under their old names, each an alias record (kind alias, owner kernel) that retires
 # after DEPRECATION; until then the old name works and says what replaces it.
@@ -156,21 +166,100 @@ def _waiting() -> Iterator[None]:
 
 
 def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
+    """A job as a tool result: its output once it has ended, else its promise."""
     a = j["attrs"]
     head = f"{j['id']} {a.get('script')} {' '.join(a.get('args', []))}".rstrip() + f": {j['state']}"
-    if j["state"] in ("done", "failed", "cancelled", "lost"):
-        took = (a.get("finished", 0) - a.get("started", a.get("finished", 0))) if a.get("started") else 0
-        head += f" (exit {a.get('exit', '-')}, {took:.1f} s)" + (f" — {a['error']}" if a.get("error") else "")
-        out = [head]
-        for which in ("stdout", "stderr"):
-            text = ws.output(j, which)
-            if text:
-                cut = f"\n… {len(text) - show} more characters: job(action='output', id='{j['id']}', " \
-                      f"which='{which}', offset={show})" if len(text) > show else ""
-                out.append(f"--- {which} ({a.get(which + '_bytes', len(text))} bytes)\n{text[:show]}{cut}")
-        out += _hints(ws, j)
-        return "\n".join(out)
-    return head + f" — read it later with job(action='status', id='{j['id']}')"
+    if j["state"] in LIVE:
+        return _promise(ws, j, head)
+    head += f" (exit {a.get('exit', '-')}, {_flight(j)})" + (f" — {a['error']}" if a.get("error") else "")
+    out = [head]
+    for which in ("stdout", "stderr"):
+        text = ws.output(j, which)
+        if text:
+            cut = f"\n… {len(text) - show} more characters: job(action='output', id='{j['id']}', " \
+                  f"which='{which}', offset={show})" if len(text) > show else ""
+            out.append(f"--- {which} ({a.get(which + '_bytes', len(text))} bytes)\n{text[:show]}{cut}")
+    out += _hints(ws, j)
+    if plans := _awaiting(ws, j["id"]):
+        out.append(f"PLAN {_names(ws, plans)} awaited this run: record what it shows, then set the plan done.")
+    return "\n".join(out)
+
+
+def _took(seconds: float) -> str:
+    """A span as a person reads it: 0.4 s, 42 s, 3 min 12 s, 2 h 5 min."""
+    s = max(seconds, 0.0)
+    if s < 60:
+        return f"{s:.1f} s" if s < 10 else f"{s:.0f} s"
+    m, s = divmod(int(s), 60)
+    return f"{m} min {s} s" if m < 60 else f"{m // 60} h {m % 60} min"
+
+
+def _flight(j: dict[str, Any]) -> str:
+    """How long a job has been where it is (running since it started, queued since it was submitted), or, once
+    it has ended, how long it ran."""
+    a = j["attrs"]
+    if j["state"] in LIVE:
+        now = time.time()
+        return "for " + _took(now - (a.get("started") or a.get("submitted") or now))
+    return _took(a["finished"] - a["started"]) if a.get("started") and a.get("finished") else _took(0)
+
+
+def _awaiting(ws: Workspace, jid: str) -> list[dict[str, Any]]:
+    """The plans still open that await this job."""
+    return [p for p in ws.awaiting(jid) if p["state"] in work.CLASSES["k_live"]]
+
+
+def _names(ws: Workspace, plans: list[dict[str, Any]]) -> str:
+    return ", ".join(work_api.called(ws.g, p["id"]) for p in plans)
+
+
+def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
+    """What a job not yet ended gives back at once: how long it has been where it is, and the plan that keeps its
+    promise, or that none does and how to make one."""
+    plans = _awaiting(ws, j["id"])
+    keep = (f"PROMISE: plan {_names(ws, plans)} awaits it: when the job ends the plan turns {work.DUE}, and start "
+            f"lists it under {work_api.DUE_HEADING}." if plans else
+            "PROMISE: none: no plan awaits it, so only a check brings its result back. Make one: job(action='check', "
+            f"id='{j['id']}', session=<the session>, topic=<a topic>, why=<what the result is for>).")
+    return "\n".join([f"{head} {_flight(j)}", keep, NO_WAIT])
+
+
+def _plan_text(name: str, args: list[str], why: str) -> str:
+    """What a plan that awaits a run says: the run to read back (as code, so its arguments are one token) and
+    what the result is for."""
+    call = " ".join([name, *args]).replace("`", "'").replace("\n", " ")
+    call = call if len(call) <= CALL_SHOWN else call[:CALL_SHOWN - 1] + "…"
+    return f"read back the run of `{call}`" + (f": {why.strip()}" if why.strip() else "")
+
+
+def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, why: str, name: str,
+             args: list[str]) -> dict[str, Any] | None:
+    """The plan a job's promise is to be kept by, checked before anything is run or written (so a refusal leaves
+    nothing behind); None when the call names no session, topic, basis or why."""
+    if not (session or topic or basis or why):
+        return None
+    if not (session and topic):
+        raise WorkspaceError("REFUSED: the plan that keeps a job's promise needs both session and topic (basis and why "
+                             "go with them): name both, or neither. Nothing was run or written.")
+    plan = {"session": session, "topic": topic, "basis": list(basis or []), "text": _plan_text(name, args, why)}
+    work_api.put(ws.g, plan["session"], "plan", plan["text"], plan["topic"], plan["basis"], work.AWAITING, "model",
+                 dry=True)
+    return plan
+
+
+def _bind(ws: Workspace, jid: str, plan: dict[str, Any]) -> str:
+    """Make the plan that awaits a job: '' once it stands, else why not (the job runs on either way). A job that
+    ended meanwhile makes it due at once."""
+    try:
+        with ws.g.tx():
+            _, nid, _ = work_api.put(ws.g, plan["session"], "plan", plan["text"], plan["topic"], plan["basis"],
+                                     f"{work.AWAITING}: {jid}", "model", jid)
+            ws.g.link(nid, work.AWAITS, jid, actor=work_api.ACTOR)
+    except HandbookError as e:
+        return f"NOT BOUND: no plan awaits {jid}: {e}"
+    if ws.job(jid)["state"] not in LIVE:
+        ws.ended(jid)
+    return ""
 
 
 def _hints(ws: Workspace, j: dict[str, Any]) -> list[str]:
@@ -198,7 +287,7 @@ def _wait(ws: Workspace, jid: str, wait: float) -> dict[str, Any]:
     deadline = time.monotonic() + min(max(wait, 0.0), MAX_WAIT)
     while True:
         j = ws.job(jid)
-        if j["state"] not in ("queued", "running") or time.monotonic() >= deadline:
+        if j["state"] not in LIVE or time.monotonic() >= deadline:
             return j
         with _waiting():
             time.sleep(0.2)
@@ -334,12 +423,14 @@ def cap(action: Literal["kinds", "list", "show", "add", "update", "deprecate", "
     raise CapError(f"unknown action {action!r}")
 
 
-def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None) -> str:
-    """Run a script (or an alias of one) as a background job. Returns the result if it finishes
-    within `wait` seconds (at most 50); otherwise the job id, and the job keeps running while you do
-    other work (read it with job). `timeout` bounds the run (at most the policy's). /work is your
-    workspace (files); the policy says what else the sandbox holds (its commands, layers, mounts,
-    network)."""
+def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
+        session: str = "", topic: str = "", basis: list[str] | None = None, why: str = "") -> str:
+    """Run a script (or an alias of one) as a background job. Returns its result if it ends within `wait`
+    seconds (at most 50); otherwise its promise, at once. Name the `session` and a `topic` (with `basis`, and
+    `why`: what the result is for) and a plan in that topic awaits the job: when the job ends the plan turns due
+    and start lists it, so the result comes back even to a later conversation. Never wait for a job: go on, or
+    end the turn. `timeout` bounds the run (at most the policy's). /work is your workspace (files); the policy
+    says what else the sandbox holds (its commands, layers, mounts, network)."""
     ws = W()
     _sweep(ws)
     warn = []
@@ -354,25 +445,45 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
         name, args = target, list(ver["spec"].get("args") or []) + args
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
+    plan = _binding(ws, session, topic, basis, why, name, args)
     jid = ws.submit(name, args, actor="model", timeout=timeout)
     _ensure_runner(ws)
-    return "\n".join(warn + [_render(ws, _wait(ws, jid, wait))])
+    j = _wait(ws, jid, wait)
+    said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
+    return "\n".join(warn + [_render(ws, ws.job(jid))] + ([said] if said else []))
 
 
-def job(action: Literal["status", "output", "cancel", "list", "wait"] = "list", id: str = "",
-        which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, wait: float = 20.0) -> str:
-    """Jobs. list: the recent ones. status: one job, with its output if finished. wait: wait up to
-    `wait` seconds for it. output: its full stdout or stderr from `offset`. cancel: stop it."""
+def job(action: Literal["list", "check", "output", "cancel", "status", "wait"] = "list", id: str = "",
+        which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, wait: float = 0.0, session: str = "",
+        topic: str = "", basis: list[str] | None = None, why: str = "") -> str:
+    """Jobs. list: the recent ones. check: one job, at once (it never waits): its result if it has ended, else
+    its promise; with `session` and `topic` (`basis`, `why`) it makes the plan that awaits it, if none does.
+    output: its full stdout or stderr from `offset`. cancel: stop it. status and wait are old names of check;
+    `wait` is not used."""
     ws = W()
     if action == "list":
-        js = ws.jobs()
-        return "\n".join(f"{j['id']}  {j['state']:9} {j['attrs'].get('script')} {' '.join(j['attrs'].get('args', []))}"
-                         for j in js) or "No jobs yet."
-    if action == "status":
-        return _render(ws, ws.job(id))
-    if action == "wait":
+        rows = []
+        for j in ws.jobs():
+            a, plans = j["attrs"], _awaiting(ws, j["id"])
+            call = f"{a.get('script')} {' '.join(a.get('args', []))}".rstrip()
+            rows.append(f"{j['id']}  {j['state']:9} {_flight(j):>14}  {call}" + (f"  → {_names(ws, plans)}" if plans else ""))
+        return "\n".join(rows) or "No jobs yet."
+    if action in CHECK:
         _ensure_runner(ws)
-        return _render(ws, _wait(ws, ws.job(id)["id"], wait))
+        j = ws.job(id)
+        said = ""
+        if j["state"] in LIVE and (session or topic or basis or why):
+            if plans := _awaiting(ws, j["id"]):
+                said = f"NOT BOUND: plan {_names(ws, plans)} already awaits {j['id']}"
+            else:
+                a = j["attrs"]
+                plan = _binding(ws, session, topic, basis, why, a.get("script") or "", a.get("args", []))
+                said = _bind(ws, j["id"], plan)
+        out = [_render(ws, ws.job(j["id"]))] + ([said] if said else [])
+        if action == "wait":
+            out.insert(0, "NOTE: wait no longer waits: job(action='check') answers at once, with the promise of a job "
+                          "not yet ended.")
+        return "\n".join(out)
     if action == "output":
         text = ws.output(ws.job(id), which)
         chunk = text[offset:offset + 200_000]
@@ -436,8 +547,8 @@ def sandbox_run(script: str, args: list[str] | None = None, wait: float = 20.0, 
     return f"{deprecated('sandbox_run')}\n{run(script, args, wait, timeout)}"
 
 
-def sandbox_job(action: Literal["status", "output", "cancel", "list", "wait"] = "list", id: str = "",
-                which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, wait: float = 20.0) -> str:
+def sandbox_job(action: Literal["list", "check", "output", "cancel", "status", "wait"] = "list", id: str = "",
+                which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, wait: float = 0.0) -> str:
     """DEPRECATED: use job(action, id, …)."""
     return f"{deprecated('sandbox_job')}\n{job(action, id, which, offset, wait)}"
 

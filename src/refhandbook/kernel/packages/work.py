@@ -50,8 +50,12 @@ CLASSES: dict[str, set[str]] = {
     "k_live": {"queued", "running", "blocked"},
     "u_open": {"active", "question"},
 }
+AWAITS = "awaits"  # a plan waits for its target to end (a job): its next action is due when the target is finished
+AWAITING, DUE = "running", "queued"  # a plan's state while what it awaits is in flight, and once that has ended
 EDGES = (
     ("on", "worked_on_by", "A plan or a directive works on the target (where it works, not what it rests on)."),
+    (AWAITS, "awaited_by",
+     "A plan waits for the target to end (a job): its next action is due when the target is finished."),
     ("replaces", "replaced_by", "The source stands in place of the target; it does not rest on it."),
     ("member", "member_of", "A configuration contains this premise."),
     ("of", "has_verdict", "A verdict cell judges this claim."),

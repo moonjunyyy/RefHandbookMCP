@@ -122,10 +122,10 @@ card capability record, an import) save without a base and replace what is store
 | Tool | Purpose |
 | :- | :- |
 | `lookup` | Symptom to candidate cards, with condition and objective |
-| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each |
+| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended |
 | `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
-| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under` |
+| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
 | `carry` | Keep one open directive open past the session, with the reason |
 | `end` | Close the session; refused while an open directive of a topic it worked in is neither changed nor carried, or such a topic has a check error |
 | `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md) |
@@ -143,7 +143,7 @@ card capability record, an import) save without a base and replace what is store
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
-| `run`, `job`, `files` | Run a script in the user's sandbox as a background job, read jobs, and keep files in the workspace. No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only; the server's layers bring Python, Node and Rust (`refhandbook layers build`) |
+| `run`, `job`, `files` | Run a script in the user's sandbox as a background job (its result within the run's window, else a promise kept by a plan that awaits it; `job` `check` never waits), read jobs, and keep files in the workspace. No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only; the server's layers bring Python, Node and Rust (`refhandbook layers build`) |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
 refused unless a session of the store was used in the last 30 minutes (`server.GATED`, `work_api.in_use`):
