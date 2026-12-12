@@ -1,0 +1,14 @@
+{% extends "sso_base.html" %}
+{% block title %}{{ t('이 기기 기억하기') }}{% endblock %}
+{% block content %}
+<section class="card narrow"{% if ready %} data-device="enroll" data-base="{{ signin }}" data-csrf="{{ csrf }}" data-next="{{ next }}"{% endif %}>
+  <h1>{{ t('이 기기 기억하기') }}</h1>
+  {% if ready %}
+  <p class="muted" data-device-state="working">{{ t('이 브라우저에 기기 키를 만드는 중입니다…') }}</p>
+  <div class="flash error" data-device-state="failed" hidden>{{ t('이 브라우저는 기기 키를 만들지 못했습니다. 이번에는 기억하지 않고 이어갑니다.') }} <a href="{{ next }}">{{ t('계속') }}</a></div>
+  {% else %}
+  <p>{{ t('기기는 비밀번호로 로그인한 직후에만 기억합니다.') }} <a href="{{ signin }}/login?switch=1&amp;remember=1&amp;next={{ next|urlencode }}">{{ t('비밀번호로 다시 로그인') }}</a></p>
+  {% endif %}
+</section>
+{% if ready %}<script type="module" src="{{ signin }}/static/device.js"></script>{% endif %}
+{% endblock %}

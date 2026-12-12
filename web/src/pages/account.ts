@@ -1,7 +1,7 @@
 // The account portal's pages: one's own account, and (for helpdesk and admins) the users, the
 // account requests and the invitations. The operations are the portal API's (/account/api/v1).
 
-import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
+import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, site, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
@@ -54,7 +54,8 @@ export async function mine(): Promise<void> {
         h('dt', null, 'UID / GID'), h('dd', null, `${u.uid_number} / ${u.gid_number}`),
         h('dt', null, t('홈')), h('dd', null, h('code', null, u.home)),
         h('dt', null, t('그룹')), h('dd', null, u.groups.map((g: string) => tag(g))),
-        h('dt', null, t('역할')), h('dd', null, m.roles.filter(r => r !== 'user').join(', ') || t('사용자')))),
+        h('dt', null, t('역할')), h('dd', null, m.roles.filter(r => r !== 'user').join(', ') || t('사용자')),
+        h('dt', null, t('기억된 기기')), h('dd', null, h('a', { href: `${frame.signin}/devices` }, t('보기 · 해제'))))),
       section(t('프로필'), form({}, async (f, b) => {
         const v = values(f);
         if (await act(b, () => account().patch('/me', v))) flash('ok', t('저장했습니다.'));
@@ -66,7 +67,12 @@ export async function mine(): Promise<void> {
       h('section', { class: 'card section', id: 'password' }, h('h2', null, t('비밀번호 변경'), help(t('이 사이트와 SSH에 함께 쓰는 비밀번호입니다.'))),
         form({}, async (f, b) => {
           const done = await act(b, () => account().post('/me/password', values(f)));
-          if (done) { f.reset(); flash('ok', t('비밀번호를 바꿨습니다.')); }
+          if (done) {
+            f.reset();
+            // a new password ends the remembered devices, as it does at the sign-in (portal/sso.py)
+            const ended = await site.post('/devices/end').then((r: Json) => Number(r?.ended) || 0).catch(() => 0);
+            flash('ok', ended ? t('비밀번호를 바꿨습니다. 기억된 기기 {n}개도 해제했습니다.', { n: ended }) : t('비밀번호를 바꿨습니다.'));
+          }
           warn(done);  // after it: a warning stays in its place
         },
           h('label', null, t('지금 비밀번호'), h('input', { name: 'old', type: 'password', autocomplete: 'current-password', required: true })),

@@ -8,6 +8,9 @@ signed in, and the site file's services); /auth/check answers nginx for every pr
   X-Auth-Token: a one-minute EdDSA token for that backend (portal/tokens.py). Backends trust only
   the token, never a bare user header.
 - nothing valid -> 401; nginx redirects to /auth/login?next=...
+- a location the site file marks `fresh` (nginx says X-Auth-Fresh: 1) also needs a password in this session: a
+  session a remembered device opened (portal/devices.py) has none, so it is a 401 there, and the sign-in page
+  asks the signed-in person for their password once more.
 
 This process holds only the HTTP service keytab (to prove the KDC is genuine), never the portal's
 kadmin keytab: it is the most exposed piece, so it gets the least. Run it as its own user. When the site
@@ -30,6 +33,7 @@ from . import membership
 from . import site as site_mod
 from .accounts import SMB_WARNINGS
 from .config import Settings
+from .devices import DeviceError, LazyStore, label_of
 from .directory import Directory, DirectoryError
 from .facts import SIGNIN, facts
 from .kerberos import Kerberos, KerberosError, LoginResult
@@ -38,6 +42,7 @@ from .i18n import t
 from .validators import ValidationError
 
 HERE = Path(__file__).parent
+ENROLL_WINDOW = 600  # seconds after a password sign-in in which a browser may be remembered
 
 
 def safe_next(value: str | None) -> str:
@@ -64,7 +69,7 @@ def next_from_query(query: str) -> str:
     return safe_next(unquote(query[i + 6:])) if i >= 0 else "/"
 
 
-def create_app(settings: Settings | None = None, kerberos=None, signing_key=None, directory=None) -> FastAPI:
+def create_app(settings: Settings | None = None, kerberos=None, signing_key=None, directory=None, devices=None) -> FastAPI:
     s = settings or Settings()
     audiences = s.audiences()  # apps.toml is read at start: a bad file stops the SSO, not a request
     if len(s.sso_secret) < 32:
@@ -75,6 +80,9 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
     signing_key = signing_key or tokens.load_private_key(s.sso_signing_key_file)
     throttle = Throttle()
     audit.setup(s.audit_log)
+    devices = devices or LazyStore(s.sso_devices_db, s.sso_secret, s.sso_device_days)
+    device_cookie = f"{s.sso_cookie}_device"  # on the sign-in's path only: no backend ever sees it
+    fresh_age = s.sso_fresh_age or s.sso_max_age
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -109,6 +117,33 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
             return uid
         return None
 
+    def fresh(request: Request) -> bool:
+        """A password was given in this session, recently enough: not a session a remembered device opened."""
+        at = request.session.get("auth_at")
+        return bool(at) and time.time() - at <= fresh_age
+
+    def device_of(request: Request) -> str:
+        return request.cookies.get(device_cookie, "")
+
+    def keep_device(resp: Response, value: str) -> Response:
+        resp.set_cookie(device_cookie, value, max_age=s.sso_device_days * 86400, path=SIGNIN, secure=s.cookie_secure,
+                        httponly=True, samesite="strict")
+        return resp
+
+    def drop_device(resp: Response) -> Response:
+        resp.delete_cookie(device_cookie, path=SIGNIN, secure=s.cookie_secure, httponly=True, samesite="strict")
+        return resp
+
+    async def json_form(request: Request) -> dict | Response:
+        """A device page's JSON body, with the session's CSRF token in it; else the refusal to send back."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or not csrf_ok(request.session, data.get("csrf")):
+            return JSONResponse({"error": "Invalid or missing CSRF token. Reload the page and try again."}, 403)
+        return data
+
     def verify(raw_uid: str, password: str, addr: str) -> tuple[str | None, LoginResult]:
         """Throttled Kerberos check. Returns (uid, result)."""
         keys = (f"ip:{addr}", user_key(raw_uid))
@@ -134,6 +169,8 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         uid = session_user(request)
         if uid is None:
             return Response(status_code=401)
+        if request.headers.get("x-auth-fresh") == "1" and not fresh(request):
+            return Response(status_code=401)  # the sign-in page asks this person for their password once more
         headers = {"X-Remote-User": uid}
         aud = request.headers.get("x-auth-audience", "")
         if aud:
@@ -157,9 +194,15 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
     async def login_page(request: Request):
         nxt = next_from_query(request.url.query)
         uid = session_user(request)
-        if uid and request.query_params.get("switch") != "1":
-            return redirect(nxt)
-        return render(request, "sso_login.html", next=nxt, current=uid)
+        switch = request.query_params.get("switch") == "1"
+        if uid and not switch:
+            if fresh(request):
+                return redirect(nxt)
+            # signed in by a remembered device, sent here by a `fresh` location: the password once more
+            return render(request, "sso_login.html", next=nxt, current=uid, uid=uid, reauth=True)
+        # a browser that remembers this site signs in with its device first (static/device.js)
+        return render(request, "sso_login.html", next=nxt, current=uid, restore=not switch,
+                      remember=request.query_params.get("remember") == "1")
 
     @app.post(f"{SIGNIN}/login")
     async def login(request: Request):
@@ -188,21 +231,117 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
                    else t("비활성화되었거나 잠긴 계정입니다."))
             return render(request, "sso_login.html", 401, next=nxt, current=None, error=msg, uid=raw_uid)
         request.session.clear()  # new session on sign-in
-        request.session.update(uid=uid, login_at=time.time())
+        now = time.time()
+        request.session.update(uid=uid, login_at=now, auth_at=now)
         # signed in to no page in particular: the main page, which opens the person's start page if they chose one
-        return redirect(nxt if nxt != "/" else "/?start")
+        to = nxt if nxt != "/" else "/?start"
+        if data.get("remember") == "1":  # this browser is to be remembered: it makes its key on the next page
+            return redirect(f"{SIGNIN}/device?next={quote(to)}")
+        return redirect(to)
 
     @app.get(f"{SIGNIN}/logout")
     async def logout_page(request: Request):
-        return render(request, "sso_logout.html", current=session_user(request))
+        return render(request, "sso_logout.html", current=session_user(request), device=bool(device_of(request)))
 
     @app.post(f"{SIGNIN}/logout")
     async def logout(request: Request):
         data = await request.form()
-        if csrf_ok(request.session, data.get("csrf")):
-            audit.record(request.session.get("uid"), "sso_logout", None, True, ip(request))
-            request.session.clear()
-        return redirect("/")
+        if not csrf_ok(request.session, data.get("csrf")):
+            return redirect("/")
+        uid = request.session.get("uid")
+        audit.record(uid, "sso_logout", None, True, ip(request))
+        request.session.clear()
+        resp = redirect("/")
+        if device_of(request):  # signing out on a remembered browser forgets it: it would sign straight in again
+            if uid:
+                await run_in_threadpool(devices.end, uid, devices.id_of(device_of(request)))
+            drop_device(resp)
+        return resp
+
+    # ---- remembered devices (portal/devices.py; static/device.js) -------------------------------
+
+    @app.get(f"{SIGNIN}/device")
+    async def device_page(request: Request):
+        """Right after a password sign-in that asked to remember this browser: the page makes the key."""
+        uid, nxt = session_user(request), safe_next(request.query_params.get("next"))
+        if uid is None:
+            return redirect(f"{SIGNIN}/login?next={quote(nxt)}")
+        recent = time.time() - (request.session.get("auth_at") or 0) <= ENROLL_WINDOW
+        return render(request, "sso_device.html", current=uid, next=nxt, ready=recent)
+
+    @app.post(f"{SIGNIN}/device/enroll")
+    async def device_enroll(request: Request):
+        data = await json_form(request)
+        if isinstance(data, Response):
+            return data
+        uid = session_user(request)
+        if uid is None or time.time() - (request.session.get("auth_at") or 0) > ENROLL_WINDOW:
+            return JSONResponse({"error": t("비밀번호로 로그인한 직후에만 이 기기를 기억할 수 있습니다.")}, 401)
+        try:
+            value = await run_in_threadpool(devices.enroll, uid, data.get("jwk"), label_of(request.headers.get("user-agent", "")))
+        except DeviceError as e:
+            return JSONResponse({"error": str(e)}, 400)
+        audit.record(uid, "device_enroll", None, True, ip(request), devices.id_of(value))
+        return keep_device(JSONResponse({"next": safe_next(str(data.get("next") or "/"))}), value)
+
+    @app.post(f"{SIGNIN}/device/challenge")
+    async def device_challenge(request: Request):
+        data = await json_form(request)
+        if isinstance(data, Response):
+            return data
+        key = f"device:{ip(request)}"
+        if throttle.blocked(key):
+            return JSONResponse({"error": t("실패가 너무 많습니다. 15분 뒤 다시 시도하세요.")}, 429)
+        try:
+            return JSONResponse({"nonce": await run_in_threadpool(devices.challenge, device_of(request))})
+        except DeviceError as e:
+            throttle.fail(key)
+            return drop_device(JSONResponse({"error": str(e)}, 401))
+
+    @app.post(f"{SIGNIN}/device/restore")
+    async def device_restore(request: Request):
+        data = await json_form(request)
+        if isinstance(data, Response):
+            return data
+        key = f"device:{ip(request)}"
+        if throttle.blocked(key):
+            return JSONResponse({"error": t("실패가 너무 많습니다. 15분 뒤 다시 시도하세요.")}, 429)
+        try:
+            uid, value = await run_in_threadpool(devices.restore, device_of(request), str(data.get("nonce", "")),
+                                                 str(data.get("sig", "")))
+        except DeviceError as e:
+            throttle.fail(key)
+            audit.record(None, "device_restore", None, False, ip(request), f"{devices.id_of(device_of(request))}: {e}")
+            return drop_device(JSONResponse({"error": str(e)}, 401))
+        audit.record(uid, "device_restore", None, True, ip(request), devices.id_of(value))
+        request.session.clear()
+        request.session.update(uid=uid, login_at=time.time())  # no auth_at: no password was given in this session
+        nxt = safe_next(str(data.get("next") or "/"))
+        return keep_device(JSONResponse({"next": nxt if nxt != "/" else "/?start"}), value)
+
+    @app.get(f"{SIGNIN}/devices")
+    async def devices_page(request: Request):
+        uid = session_user(request)
+        if uid is None:
+            return redirect(f"{SIGNIN}/login?next={SIGNIN}/devices")
+        day = lambda x: time.strftime("%Y-%m-%d %H:%M", time.localtime(x))  # noqa: E731
+        rows = [dict(d, created=day(d["created"]), used=day(d["used"]), until=day(d["until"]))
+                for d in await run_in_threadpool(devices.of, uid)]
+        return render(request, "sso_devices.html", current=uid, rows=rows, mine=devices.id_of(device_of(request)))
+
+    @app.post(f"{SIGNIN}/devices")
+    async def devices_end(request: Request):
+        data = await request.form()
+        uid = session_user(request)
+        if uid is None or not csrf_ok(request.session, data.get("csrf")):
+            return redirect(f"{SIGNIN}/devices")
+        which = str(data.get("id", ""))
+        n = await run_in_threadpool(devices.end, uid, None if which == "all" else which)
+        audit.record(uid, "device_end", None, True, ip(request), which)
+        flash(request, "ok", t("기기 {n}개의 자동 로그인을 껐습니다.", n=n))
+        resp = redirect(f"{SIGNIN}/devices")
+        mine = devices.id_of(device_of(request))
+        return drop_device(resp) if mine and which in ("all", mine) else resp
 
     # ---- one-time and expired passwords (kpasswd; no admin rights) ----------------------------
 
@@ -245,6 +384,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
             flash(request, "error", str(e))
             return redirect(f"{SIGNIN}/expired")
         audit.record(uid, "change_expired_password", uid, True, ip(request))
+        await run_in_threadpool(devices.end, uid)  # a new password ends every remembered device of the person
         warning = await run_in_threadpool(smb_password, uid, new, ip(request))
         nxt = request.session.pop("expired_next", "/")
         request.session.pop("expired_uid", None)
@@ -252,6 +392,21 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         if warning:
             flash(request, "error", warning)
         return redirect(f"{SIGNIN}/login?next=" + nxt)
+
+    @app.post(f"{SIGNIN}/api/v1/devices/end")
+    async def api_devices_end(request: Request):
+        """For the account page, after a password change there (the portal's /me/password): every remembered
+        device of the person ends, as a password changed here ends them. JSON only: a form of another site cannot
+        send it (its content type would need a preflight, which no other origin passes)."""
+        uid = session_user(request)
+        if uid is None:
+            return JSONResponse({"error": "sign in first"}, 401)
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            return JSONResponse({"error": "JSON only"}, 415)
+        n = await run_in_threadpool(devices.end, uid)
+        audit.record(uid, "device_end", None, True, ip(request), "all, after a password change")
+        resp = JSONResponse({"ended": n})
+        return drop_device(resp) if device_of(request) else resp
 
     @app.get(f"{SIGNIN}/api/v1/me")
     async def api_me(request: Request):
