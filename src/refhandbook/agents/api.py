@@ -30,6 +30,9 @@ approval page (`approve_url`), the user's channel with no script on it.
                                       {from: [..], into}: several into one folder, all checked before any moves
     POST   files/mkdir                {path}: a new folder
     DELETE files?path=                a file, or a folder with what it holds (the workspace itself stays); several path=
+    POST   files/upload               {path, size, rename?}: a file sent in pieces (portal/uploads.py; docs/files.md §2):
+    GET    files/upload/{id}            where it stands · PUT files/upload/{id}?offset= the next piece (raw bytes);
+    DELETE files/upload/{id}            the last puts it at path · DELETE throws it away
 
 The workspace is the user's only way to their sandbox's files (/work: the scripts' and the runs'), so the
 pages manage it here; every name is resolved by Workspace on descriptors, no symlink followed.
@@ -51,6 +54,8 @@ from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
 from portal.api import ApiError, answer, bad, body, endpoint, missing, unauthorized
+from portal.i18n import t
+from portal.uploads import UploadError, Uploads, free, piece
 
 from ..store import Handbook, HandbookError
 from . import cron, crew, flows
@@ -547,3 +552,71 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 ws.remove(rel)
             return {"deleted": rels[0] if len(rels) == 1 else rels}
         return await locked(act)
+
+    # an upload, in pieces (portal/uploads.py): the store's lock is held to look at names and to put the whole in
+    # place, never while a piece is written (that is the part's own, under its own lock)
+
+    def refused(e: UploadError) -> ApiError:
+        return ApiError(e.status, "conflict" if e.status == 409 else "upload", e.message)
+
+    def ups_of(uid: str) -> tuple[Workspace, Uploads]:
+        ws = Workspace(stores(uid))
+        return ws, ws.uploads()
+
+    def put_in_place(ws: Workspace, ups: Uploads, up: Any) -> dict[str, Any]:
+        path = ws.place(Path(up.part), free(up.path, ws.taken))  # a name taken meanwhile: the file stands beside it
+        ups.done(up)
+        return {"path": path, "size": up.size, "done": True}
+
+    @route("/files/upload", ["POST"])
+    async def upload_begin(request: Request) -> Any:
+        uid = user(request)
+        d = await body(request)
+        rel = workspace_path(d.get("path"))
+
+        def act() -> Any:
+            ws, ups = ups_of(uid)
+            try:
+                target = free(rel, ws.taken) if d.get("rename") is True else rel
+                if target == rel and ws.taken(rel):
+                    raise UploadError(409, t("이미 있는 이름입니다: {path}", path=rel))
+                up = ups.begin(uid, target, d.get("size"), lambda i: ups.state / f"{i}.part")
+                if up.size == 0:  # nothing to send: the empty file is in place at once
+                    return put_in_place(ws, ups, up)
+                return up.answer()
+            except UploadError as e:
+                raise refused(e) from e
+        return answer(await locked(act), 201)
+
+    @route("/files/upload/{up}", ["GET"])
+    async def upload_where(request: Request) -> Any:
+        uid = user(request)
+        try:
+            return (await locked(lambda: ups_of(uid)[1])).get(uid, request.path_params["up"]).answer()
+        except UploadError as e:
+            raise refused(e) from e
+
+    @route("/files/upload/{up}", ["PUT"])
+    async def upload_piece(request: Request) -> Any:
+        uid = user(request)
+        at = request.query_params.get("offset", "")
+        if not at.isdigit():
+            raise bad("offset: where the piece goes (the bytes sent so far)")
+        try:
+            data = await piece(request)
+            ws, ups = await locked(lambda: ups_of(uid))
+            up, now = await anyio.to_thread.run_sync(ups.append, uid, request.path_params["up"], int(at), data)
+        except UploadError as e:
+            raise refused(e) from e
+        if now < up.size:
+            return {"id": up.id, "offset": now}
+        return await locked(lambda: put_in_place(ws, ups, up))
+
+    @route("/files/upload/{up}", ["DELETE"])
+    async def upload_cancel(request: Request) -> Any:
+        uid = user(request)
+        try:
+            await locked(lambda: ups_of(uid)[1].cancel(uid, request.path_params["up"]))
+        except UploadError as e:
+            raise refused(e) from e
+        return {"cancelled": request.path_params["up"]}

@@ -509,3 +509,20 @@ def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
     assert "from './site.js'" in shell and "await load();" in shell and "chrome();" in shell
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert index.index("/auth/static/theme.js") < index.index("/auth/static/style.css") and 'id="nav"' in index
+
+
+def test_the_widths_a_page_is_laid_out_by_are_one_scale():
+    """docs/frame.md §1.5: a page is laid out by ranges of the window's width — phone up to 560px, narrow to 760px,
+    middle to 1100px, wide to 1600px, widest past it — and every @media of the site's sheets that names a width names
+    one of those bounds (max-width: the bound, min-width: one past it). A bound of a page's own is how the site came to
+    fold at 560, 640, 720, 760 and 860 px, each page where its first author stopped."""
+    bounds = {560, 760, 1100, 1600}
+    stray = []
+    for sheet in sorted(STATIC.glob("*.css")):
+        for q in re.findall(r"@media[^{]*", sheet.read_text()):
+            for kind, n in re.findall(r"(max|min)-width:\s*(\d+)px", q):
+                if (int(n) if kind == "max" else int(n) - 1) not in bounds:
+                    stray.append(f"{sheet.name}: {q.strip()}")
+    assert not stray, stray
+    parts = (STATIC / "parts.css").read_text()
+    assert "max-width: var(--page-width)" in parts and "var(--page-width" in (STATIC / "chrome.css").read_text()

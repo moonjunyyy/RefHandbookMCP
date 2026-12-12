@@ -133,6 +133,7 @@ export const AGENTS: Record<string, string> = {
   '확인하고 등록': 'Check and add',
   '샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.': 'the sandbox\'s workspace used by scripts and agents.',
   '줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.': 'Each row\'s ⋯ (or a right-click) downloads it, renames or moves it, or deletes it.',
+  '내 컴퓨터의 파일은 올리기로, 또는 폴더 위에 끌어다 놓아 올립니다. 올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.': 'Files from your computer come in with Upload, or by dropping them onto a folder. An uploaded file is not executable: to run one, chmod +x it in the sandbox.',
   '새 폴더': 'New folder',
   '폴더 내려받기 (zip)': 'Download the folder (zip)',
   '내려받기': 'Download',

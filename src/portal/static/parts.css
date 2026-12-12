@@ -22,7 +22,16 @@ body { margin: 0; background: var(--bg); isolation: isolate; color: var(--text);
 nav { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; font-size: .9rem; }
 nav a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted); text-decoration: none; padding: var(--s1) 2px; }
 nav a:hover { color: var(--text); }
-main { background: var(--page-surface); max-width: 1100px; margin: 0 auto; padding: var(--s4) var(--s4) var(--s5); }
+/* the widths a page is laid out by (docs/frame.md §1.5) — every @media of the site's sheets names one of these bounds, and
+   web/e2e/responsive.js measures every page at both ends of each range:
+     phone ≤ 560px · narrow 561–760px · middle 761–1100px · wide 1101–1600px · widest from 1601px
+   A page is one column of --page-width (the header's edges follow it). A page that is a workspace — a grid of widgets or
+   apps, a calendar, the graph's canvas, a tree beside what is open — takes more of a wide window; a page to read keeps
+   its column, and its text its measure (.note-body, .about). */
+body { --page-width: 1100px; }
+@media (min-width: 1101px) { body:has(main :is(.with-side, .vault, .cal-weeks, .wk-body, .kg-canvas, .flow-editor, .widgets, .catalog)) { --page-width: min(1360px, calc(100vw - 2 * var(--s5))); } }
+@media (min-width: 1601px) { body:has(main :is(.with-side, .vault, .cal-weeks, .wk-body, .kg-canvas, .flow-editor, .widgets, .catalog)) { --page-width: 1560px; } }
+main { background: var(--page-surface); max-width: var(--page-width); margin: 0 auto; padding: var(--s4) var(--s4) var(--s5); }
 a { color: var(--accent); text-underline-offset: 3px; }
 a:hover { color: var(--accent-hover); }
 
@@ -102,6 +111,14 @@ th.pick, td.pick { width: 1%; padding-right: 0; }
 th.pick input, td.pick input { display: inline-block; width: auto; margin: 0; vertical-align: middle; }
 tr.picked td { background: var(--accent-soft); }
 .actions .picked { align-self: center; margin-right: var(--s2); }
+/* a row's tools (its ⋯) are its last column: as narrow as they are, at the row's right edge. A cell is never the flex row
+   .actions is elsewhere — as one it left the table's columns and its ⋯ stood at the left of whatever width was over */
+td.actions, th.actions { display: table-cell; width: 1%; margin: 0; text-align: right; white-space: nowrap; }
+/* a table of files: the name takes the room the window gives and wraps; the size and the tools keep to the right; a phone
+   shows the name and the tools. max-width 0 sizes the name by the room left, not by its longest word, so a word longer
+   than that room breaks where it must (the root's overflow-wrap) and no other word is cut: never 'anywhere' */
+table.files td.wrap { width: 100%; max-width: 0; }
+@media (max-width: 560px) { table.files :is(th, td).num { display: none; } table.files td.wrap { min-width: 0; } }
 
 /* ── the main page ─────────────────────────────────────────────────── */
 .hero { padding: var(--s5) 0 var(--s5); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); }
@@ -191,7 +208,7 @@ td.row-tools button { padding: 2px var(--s1); }
 ul.groups li { display: inline-flex; align-items: center; gap: var(--s1); margin: 0 var(--s2) var(--s1) 0; }
 /* the flow designer (web/src/pages/flows.ts) */
 .flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); align-items: start; }
-@media (max-width: 860px) { .flow-editor { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .flow-editor { grid-template-columns: 1fr; } }
 .flow-canvas { width: 100%; height: 520px; display: block; background: var(--soft); border: 1px solid var(--line);
                border-radius: var(--panel-radius); touch-action: none; cursor: grab; user-select: none; outline: none; }
 .flow-canvas.view { height: auto; max-height: 520px; cursor: default; }
@@ -228,7 +245,7 @@ ul.groups li { display: inline-flex; align-items: center; gap: var(--s1); margin
 .inline-field { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; }
 input.short { width: 5em; }
 /* a narrow screen: each route of the grant form is a small card (key, model, roles, tools), not a row */
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   table.routes thead { display: none; }
   table.routes tr { display: grid; grid-template-columns: 1fr; gap: var(--s2); padding: var(--s3); border-bottom: 1px solid var(--line); }
   table.routes td { display: block; border: 0; padding: 0; }
@@ -359,7 +376,7 @@ details.help > p { position: absolute; z-index: 20; margin: var(--s1) 0 0; paddi
 .peek .peek-notes { max-height: 9em; overflow: auto; white-space: pre-wrap; color: var(--muted); }
 .peek .actions { align-items: center; }
 .peek .actions .more { margin-left: auto; }
-@media (max-width: 640px) { .peek { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-height: 70vh; } }
+@media (max-width: 760px) { .peek { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-height: 70vh; } }
 button.more { background: none; border: 0; color: var(--muted); padding: 2px var(--s2); font: 600 1.05rem/1 var(--sans); border-radius: var(--control-radius); }
 button.more:hover { background: var(--soft); color: var(--text); }
 /* a dialog: a question with its answer, or a form; Enter and Esc close it */
@@ -511,6 +528,8 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 /* its height is the room down to the window's edge (--cal-h, calendar.ts fitMonth); it scrolls on with no bar: the weeks have no end to show.
    --cal-day-tall: how many times as tall as it is wide a day may be — past it a tall window shows more weeks, not taller days */
 .cal-weeks { --cal-day-tall: 1.15; position: relative; display: flex; flex-direction: column; max-height: var(--cal-h, min(70vh, 720px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+/* on a phone a day is a finger wide: its date and one line of an event make it a little taller than wide */
+@media (max-width: 560px) { .cal-weeks { --cal-day-tall: 1.25; } }
 .cal-weeks::-webkit-scrollbar, .wk-body::-webkit-scrollbar { display: none; }
 .cal-wds, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: none; }
 .cal-weeks, .cal-wds, .cal-week { gap: 1px; }  /* the lines between the days are the grid's ground showing through */
@@ -557,7 +576,7 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 .wk-col .wk-ev .cal-title { max-height: none; }
 .wk-col .wk-ghost { position: absolute; left: 0; z-index: 1; box-sizing: border-box; border: 1px dashed var(--accent); border-radius: 3px; background: var(--soft); pointer-events: none; }
 .wk-now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--bad); z-index: 2; pointer-events: none; }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .wk-row, .wk-body { grid-template-columns: 40px repeat(7, minmax(0, 1fr)); }
   .wk-day .wk-wd { display: none; }
 }
@@ -578,33 +597,64 @@ ul.plain li:first-child { border-top: 0; padding-top: 0; }
 .cal-list:empty, .cal-year:empty { display: none; }
 .cal-list-day .day-list { margin-top: var(--s1); }
 .cal-year { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--s5) var(--s4); }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .cal-ev .cal-time { display: none; }
   .cal-nav h1 { font-size: 1.1rem; min-width: 0; }
 }
 
 /* ── the notes (§4.3): the tree beside the note; the note's head, its body as rendered, its editor */
-.vault { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+/* the side's width goes with the window's: a quarter of it, never under 200px, 340px at most */
+:is(.vault, .with-side) { display: grid; grid-template-columns: minmax(200px, clamp(220px, 24vw, 340px)) minmax(0, 1fr); gap: var(--s5); align-items: start; }
 /* on a narrow screen the note comes first; the side (the vault, its search, its tree) opens above it from '목록' */
-.vault-side-toggle { display: none; }
+:is(.vault-side-toggle, .side-toggle) { display: none; }
 @media (max-width: 760px) {
-  .vault { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
-  .vault-side-toggle { display: inline-flex; justify-self: start; align-items: center; gap: var(--s1); max-width: 100%; }
-  .vault-side { display: none; }
-  .vault.side-open .vault-side { display: block; max-height: 65vh; overflow-y: auto; padding: var(--s2) var(--s3);
+  :is(.vault, .with-side) { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  :is(.vault-side-toggle, .side-toggle) { display: inline-flex; justify-self: start; align-items: center; gap: var(--s1); max-width: 100%; }
+  :is(.vault-side, .side-pane) { display: none; }
+  :is(.vault, .with-side).side-open :is(.vault-side, .side-pane) { display: block; max-height: 65vh; overflow-y: auto; padding: var(--s2) var(--s3);
                                  border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
 }
-.vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
-.vault-side .chips { margin: 0 0 var(--s1); }
-.vault-side ul.tree { margin: 0; padding: 0; font-size: .92rem; }
-.vault-side ul.tree li { margin: 0; padding: 2px 0; }
-.vault-side ul.tree li.current > a { font-weight: 600; color: var(--accent); }
-.vault-side ul.tree details > summary { padding: 2px 0; color: var(--text); }
-.vault-side ul.tree ul.tree { padding-left: var(--s3); }
-.vault-side ul.tree.hits li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
-.vault-side .snippet { margin: 2px 0 0; }
-.vault-side .tree-head { margin: 0 0 var(--s1); }
-.vault-side .tree-head button { font-size: .85rem; padding: var(--s1) var(--s3); }
+:is(.vault-side, .side-pane) input[type=search] { margin: var(--s2) 0 var(--s2); }
+:is(.vault-side, .side-pane) .chips { margin: 0 0 var(--s1); }
+:is(.vault-side, .side-pane) ul.tree { margin: 0; padding: 0; font-size: .92rem; }
+:is(.vault-side, .side-pane) ul.tree li { margin: 0; padding: 2px 0; }
+:is(.vault-side, .side-pane) ul.tree li.current > a { font-weight: 600; color: var(--accent); }
+:is(.vault-side, .side-pane) ul.tree details > summary { padding: 2px 0; color: var(--text); }
+:is(.vault-side, .side-pane) ul.tree ul.tree { padding-left: var(--s3); }
+:is(.vault-side, .side-pane) ul.tree.hits li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
+:is(.vault-side, .side-pane) .snippet { margin: 2px 0 0; }
+:is(.vault-side, .side-pane) .tree-head { margin: 0 0 var(--s1); }
+:is(.vault-side, .side-pane) .tree-head button { font-size: .85rem; padding: var(--s1) var(--s3); }
+/* the one file view (web/src/lib/explorer.ts) in that side: a row's ⋯ shows with the pointer or the focus on the row (always where
+   there is no pointer to hover with); the folder or the file that is open is marked */
+ul.tree.explorer li { position: relative; }
+ul.tree.explorer li > button.more { position: absolute; top: 0; right: 0; padding: 0 var(--s2); line-height: 1.35; visibility: hidden; }
+ul.tree.explorer li:hover:not(:has(li:hover)) > button.more, ul.tree.explorer li:focus-within:not(:has(li:focus-within)) > button.more,
+ul.tree.explorer li > button.more[aria-expanded="true"] { visibility: visible; background: var(--soft); }
+@media (hover: none) { ul.tree.explorer li > button.more { visibility: visible; } ul.tree.explorer li { padding-right: var(--s6, 2rem); } }
+ul.tree.explorer li.current > details > summary, ul.tree.explorer li.current > details > summary a { font-weight: 600; color: var(--accent); }
+ul.tree.explorer summary a { color: inherit; text-decoration: none; }
+/* a row dragged onto a folder: its name follows the pointer; the folder it would go into is lit */
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 16rem; padding: var(--s1) var(--s3); overflow: hidden;
+              white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; color: var(--text); background: var(--card); border: 1px solid var(--accent);
+              border-radius: var(--control-radius); box-shadow: var(--shadow); }
+body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
+ul.tree.explorer li, ul.tree.explorer summary, table.files tbody tr { -webkit-touch-callout: none; }
+ul.tree.explorer summary a:hover { text-decoration: underline; }
+:is(.vault-side, .side-pane) .tree-head { display: flex; flex-wrap: wrap; gap: var(--s1); }
+/* files dropped from the desktop (lib/explorer.ts takeDrops): a folder of the tree or a row lights as above; a page's
+   folder as a whole (the Files page's open folder) is outlined */
+.side-main[data-explorer].drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
+/* files being sent (lib/upload.ts): a panel at the window's lower right, a row per file — its name, how far, a stop */
+.uploads { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 65; width: min(360px, calc(100vw - 2 * var(--s4)));
+           max-height: 50vh; overflow: auto; padding: var(--s3); background: var(--card); color: var(--text);
+           border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--shadow); }
+.uploads ul { margin: var(--s2) 0 0; }
+.uploads li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s1) 0; }
+.uploads li .name, .uploads li progress { grid-column: 1; }
+.uploads li progress { width: 100%; height: 6px; }
+.uploads li button { grid-column: 2; grid-row: 1 / span 2; padding: 0 var(--s2); }
 /* the vault's head: its name (or the chips when there are several) and its ⋯ */
 .vault-head { display: flex; align-items: center; gap: var(--s1); justify-content: space-between; }
 .vault-head .vault-name { font-weight: 600; }
@@ -658,7 +708,7 @@ textarea.editor { width: 100%; min-height: 60vh; font: .95rem/1.55 var(--mono); 
 /* the widget sheet (R12): by app, a row per widget — a switch, its title, what it shows, its size; rows stay tight */
 dialog.wide, dialog:has(.pick-list) { max-width: min(860px, 96vw); }
 .pick-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); }
-@media (max-width: 720px) { .pick-wrap { grid-template-columns: minmax(0, 1fr); } .pick-preview { display: none; } }
+@media (max-width: 760px) { .pick-wrap { grid-template-columns: minmax(0, 1fr); } .pick-preview { display: none; } }
 .pick-list { max-height: min(60vh, 520px); overflow: auto; margin: 0 calc(-1 * var(--s2)); padding: 0 var(--s2); }
 .pick-preview { min-height: 160px; align-self: start; }
 .pick-preview .pick-preview-title { margin: 0 0 var(--s1); }
@@ -739,7 +789,7 @@ button.font-choice:hover { box-shadow: inset 0 0 0 1px var(--line); }
 button.font-choice[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
 .font-sample { overflow: hidden; max-height: 1lh; font-size: 1.08rem; font-weight: 400; line-height: 1.4; }
-@media (max-width: 640px) { button.font-choice { grid-template-columns: minmax(0, 1fr); gap: var(--s1); } }
+@media (max-width: 760px) { button.font-choice { grid-template-columns: minmax(0, 1fr); gap: var(--s1); } }
 
 .palette-editor { margin: var(--s3) 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); }
 .palette-editor summary { cursor: pointer; font-weight: 600; }

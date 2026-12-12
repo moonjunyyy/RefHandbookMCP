@@ -276,3 +276,41 @@ def test_download_rejects_duplicate_archive_names_before_streaming(api):
     r = call(api, "GET", "/files/download?path=a/item.txt&path=b/item.txt")
     assert r.status_code == 400
     assert "two of them have one name" in r.json()["error"]["message"]
+
+
+def test_a_file_is_uploaded_into_the_workspace_in_pieces(api):
+    import os
+    import stat
+
+    from portal.uploads import CHUNK
+
+    ws = Workspace(server._user_store("moon"))
+    ws.write("keep/notes.md", "mine")
+    raw = {"X-Auth-Token": site_token(api.key, "moon"), "X-Requested-With": "fetch", "Origin": BASE,
+           "Content-Type": "application/octet-stream"}
+    data = os.urandom(3000)
+    r = call(api, "POST", "/files/upload", {"path": "keep/in/tool.bin", "size": len(data)})
+    assert r.status_code == 201, r.text
+    up = r.json()
+    assert up["chunk"] == CHUNK and up["offset"] == 0
+    assert not ws.taken("keep/in/tool.bin") and ws.taken("keep")  # nothing stands there until the last piece
+    assert api.put(f"{V1}/files/upload/{up['id']}?offset=0", headers=raw, content=data[:1000]).json()["offset"] == 1000
+    assert api.put(f"{V1}/files/upload/{up['id']}?offset=0", headers=raw, content=data[:1000]).status_code == 409
+    assert call(api, "GET", f"/files/upload/{up['id']}").json()["offset"] == 1000
+    done = api.put(f"{V1}/files/upload/{up['id']}?offset=1000", headers=raw, content=data[1000:]).json()
+    assert done == {"path": "keep/in/tool.bin", "size": len(data), "done": True}
+    f, size = ws.open_file("keep/in/tool.bin")
+    with f:
+        assert f.read() == data and size == len(data)
+        assert not stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o111  # never executable (A15)
+    # a name taken: refused, or beside it when asked; nothing of the parts is left in sight
+    assert call(api, "POST", "/files/upload", {"path": "keep/notes.md", "size": 1}).status_code == 409
+    assert call(api, "POST", "/files/upload", {"path": "keep/notes.md", "size": 0, "rename": True}).json() == \
+        {"path": "keep/notes (2).md", "size": 0, "done": True}
+    assert ws.read("keep/notes.md") == "mine"
+    assert call(api, "POST", "/files/upload", {"path": "../out", "size": 1}).status_code == 400
+    assert call(api, "POST", "/files/upload", {"path": "x", "size": 1}, write_header=False).status_code == 403
+    up = call(api, "POST", "/files/upload", {"path": "big.iso", "size": 9}).json()
+    assert call(api, "DELETE", f"/files/upload/{up['id']}").json() == {"cancelled": up["id"]}
+    assert call(api, "GET", f"/files/upload/{up['id']}").status_code == 404
+    assert sorted(n for n, _, _ in ws.ls("keep")) == ["in", "notes (2).md", "notes.md"]

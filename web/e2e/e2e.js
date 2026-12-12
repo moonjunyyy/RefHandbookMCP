@@ -836,6 +836,75 @@ async function run() {
   await pickItem(page, '열기');
   await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
   step('트리 행의 메뉴로 노트를 연다', (await texts(page, '.vault-side li.current a'))[0] === 'Lie algebras');
+  // (f2b) the tree is the site's one file view (lib/explorer.ts): a folder is made from its head; a folder's row has its menu —
+  // a note or a folder made in it, renamed or moved with what it holds, deleted whole (portal-projects U44, U45)
+  step('트리 머리에 새 노트 · 새 폴더 · 올리기가 있다', (await texts(page, '.vault-side .tree-head button')).join() === '새 노트,새 폴더,올리기');
+  await page.click('.vault-side .tree-head button:text-is("새 폴더")');
+  await page.fill('dialog[open] input', 'Drafts');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts"]');
+  step('새 폴더가 만들어져 빈 채로 트리에 서고 열린 노트는 그대로다', mock.folders().has('Drafts') && (await texts(page, '.vault-side ul.tree summary')).includes('Drafts')
+    && (await texts(page, '.note-head h1'))[0] === 'Lie algebras' && (await texts(page, '.vault-side li.current a'))[0] === 'Lie algebras');
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts"] > summary');
+  step('폴더 줄의 메뉴: 여기에 새 노트·새 폴더, 이름 바꾸기·옮기기, 지우기', JSON.stringify(await menuItems(page)) === '["여기에 새 노트…","여기에 새 폴더…","여기에 올리기…","여기에 폴더 올리기…","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
+  await pickItem(page, '여기에 새 폴더…');
+  step('폴더 안의 새 폴더는 그 폴더의 경로로 시작한다', (await page.inputValue('dialog[open] input')) === 'Drafts/');
+  await page.fill('dialog[open] input', 'Drafts/2026');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts/2026"]');
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Ideas"] > summary');
+  await pickItem(page, '이름 바꾸기·옮기기…');
+  await page.fill('dialog[open] input', 'Drafts/Ideas');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts/Ideas"]');
+  step('폴더를 옮기면 그 안의 노트가 함께 간다', mock.files().has('Drafts/Ideas/Ops.md') && !mock.files().has('Ideas/Ops.md') && !(await page.$('.vault-side ul.tree details[data-dir="Ideas"]')));
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts/2026"] > summary');
+  await pickItem(page, '지우기');
+  await page.click('dialog[open] button.danger');
+  await sleep(400);
+  step('폴더를 지우면 트리에서 빠진다', !mock.folders().has('Drafts/2026') && !(await page.$('.vault-side ul.tree details[data-dir="Drafts/2026"]')));
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts/Ideas"] > summary');  // back where the steps after expect it
+  await pickItem(page, '이름 바꾸기·옮기기…');
+  await page.fill('dialog[open] input', 'Ideas');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.vault-side ul.tree details[data-dir="Ideas"]');
+  await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts"] > summary');
+  await pickItem(page, '지우기');
+  await page.click('dialog[open] button.danger');
+  await sleep(400);
+  step('트리가 처음대로 돌아왔다', mock.files().has('Ideas/Ops.md') && mock.folders().size === 0 && !(await page.$('.vault-side ul.tree details[data-dir="Drafts"]')));
+  // (f2c) a row dragged onto a folder moves there: its name follows the pointer as a ghost and the folder is lit; a finger
+  // drags after a long press (portal-projects U50)
+  const dragRow = async (from, to) => {  // a row's start to another's, as a hand does it: down, a little, across, up
+    const at = async (sel) => { const b = await (await page.$(sel)).boundingBox(); return [b.x + Math.min(b.width / 2, 30), b.y + b.height / 2]; };
+    const [sx, sy] = await at(from), [tx, ty] = await at(to);
+    await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(sx + 9, sy + 9, { steps: 3 }); await page.mouse.move(tx, ty, { steps: 6 });
+    const seen = [(await texts(page, '.drag-ghost'))[0], await page.evaluate(() => document.querySelector('.drop')?.tagName ?? '')];
+    await page.mouse.up();
+    return seen;
+  };
+  const dragged1 = await dragRow('.vault-side ul.tree li[data-path="Lie algebras.md"] > a', '.vault-side ul.tree details[data-dir="Ideas"] > summary');
+  await page.waitForSelector('.note-head h1:text-is("Ideas/Lie algebras")');
+  step('트리의 줄을 폴더로 끌면 이름이 포인터를 따라오고 그 폴더로 옮겨진다', dragged1.join() === 'Lie algebras,SUMMARY' && mock.files().has('Ideas/Lie algebras.md') && !(await page.$('.drag-ghost')), dragged1.join());
+  await dragRow('.vault-side ul.tree li[data-path="Ideas/Lie algebras.md"] > a', '.vault-side ul.tree li[data-path="Home.md"] > a');
+  await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
+  step('폴더 밖의 줄에 놓으면 맨 위로 옮겨진다', mock.files().has('Lie algebras.md') && !mock.files().has('Ideas/Lie algebras.md'));
+  const pressed = await page.evaluate(async () => {
+    const row = document.querySelector('.vault-side ul.tree li[data-path="Lie algebras.md"]'), to = document.querySelector('.vault-side ul.tree details[data-dir="Ideas"] > summary');
+    const at = (el) => { const b = el.getBoundingClientRect(); return { clientX: b.left + 20, clientY: b.top + b.height / 2 }; };
+    const ev = (type, p) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', button: 0, isPrimary: true, ...p });
+    row.dispatchEvent(ev('pointerdown', at(row)));
+    const early = !!document.querySelector('.drag-ghost');
+    await new Promise((r) => setTimeout(r, 600));
+    const late = !!document.querySelector('.drag-ghost');
+    document.dispatchEvent(ev('pointermove', at(to)));
+    document.dispatchEvent(ev('pointerup', at(to)));
+    return [early, late];
+  });
+  await page.waitForSelector('.note-head h1:text-is("Ideas/Lie algebras")');
+  step('손가락: 길게 눌러야 ghost 가 뜨고, 폴더에 놓으면 옮겨진다', pressed.join() === 'false,true' && mock.files().has('Ideas/Lie algebras.md'), pressed.join());
+  await dragRow('.vault-side ul.tree li[data-path="Ideas/Lie algebras.md"] > a', '.vault-side ul.tree li[data-path="Home.md"] > a');
+  await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
   // (f3) adding a vault: inside the offered root; refused with a reason; a missing folder is a status card with a retry; taken off
   // with one place the dialog is still a list — the case in which it used to be the same fixed text as before
   mock.places([{ path: '/data/tester', group: null, ready: true, why: '' }]);
@@ -1308,7 +1377,20 @@ async function run() {
   await open(page, `${BASE}/agents/files`, 'main table');
   const rowsOf = () => texts(page, 'main table tbody tr td:nth-child(2)');
   step('파일: 폴더의 항목과 머리의 새 폴더·폴더 내려받기', JSON.stringify(await rowsOf()) === '["notes.txt","runs/"]'
-       && (await texts(page, 'main section > div.actions button')).join() === '새 폴더,폴더 내려받기 (zip)', JSON.stringify(await rowsOf()));
+       && (await texts(page, 'main section > div.actions button')).join() === '새 폴더,올리기,폴더 내려받기 (zip)', JSON.stringify(await rowsOf()));
+  // the tree beside the folder is the same file view the notes have (lib/explorer.ts): a folder opens from it (portal-projects U46)
+  await page.waitForSelector('.side-pane ul.tree.explorer details[data-dir="runs"]');
+  step('파일: 폴더 옆에 트리가 있다 — 폴더가 먼저, 머리에 새 폴더', JSON.stringify(await texts(page, '.side-pane ul.tree.explorer > li')).startsWith('["runs') && (await texts(page, '.side-pane ul.tree.explorer > li[data-path] > a')).includes('notes.txt')
+    && (await texts(page, '.side-pane .tree-head button')).join() === '새 폴더,올리기', JSON.stringify(await texts(page, '.side-pane ul.tree.explorer > li')));
+  await page.click('.side-pane ul.tree.explorer details[data-dir="runs"] > summary a');
+  await page.waitForSelector('.side-pane ul.tree.explorer li.current > details[data-dir="runs"][open]');
+  step('트리의 폴더를 누르면 그 폴더가 열리고 트리에 표시된다', page.url().endsWith('/agents/files?path=runs') && !!(await page.$('main section')), page.url());
+  await open(page, `${BASE}/agents/files`, 'main table');
+  const dragged2 = await dragRow('main table tbody tr:has-text("notes.txt") td.wrap a', '.side-pane ul.tree.explorer details[data-dir="runs"] > summary');
+  await page.waitForSelector('main table tbody tr:has-text("notes.txt")', { state: 'detached' });
+  step('파일 줄을 트리의 폴더로 끌어 옮긴다', dragged2.join() === 'notes.txt,SUMMARY' && mock.work().has('runs/notes.txt') && !mock.work().has('notes.txt'), dragged2.join());
+  await page.evaluate(() => fetch('/agents/api/v1/files/move', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, body: JSON.stringify({ from: 'runs/notes.txt', to: 'notes.txt' }) }));
+  await open(page, `${BASE}/agents/files`, 'main table');
   await menuOf(page, 'main table tbody tr:has-text("notes.txt")');
   step('파일 줄의 오른쪽 클릭: 열기·내려받기·이름 바꾸기·옮기기·지우기', JSON.stringify(await menuItems(page)) === '["열기","내려받기","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
   let dl = page.waitForEvent('download');
@@ -1351,6 +1433,36 @@ async function run() {
   await page.click('dialog[open] button.danger');
   await page.waitForFunction(() => !document.querySelector('main table') || ![...document.querySelectorAll('main table tbody tr')].some((r) => r.textContent.includes('runs/')));
   step('폴더가 그 안의 것과 함께 지워진다', ![...mock.work().keys()].some((k) => k.startsWith('runs')), JSON.stringify([...mock.work().keys()]));
+  // files from the person's computer (lib/upload.ts; portal-projects U48): the head's 올리기 picks them and they go in pieces
+  // (the mock's piece is 8 bytes); a name taken asks, never overwrites, and the file goes beside it; files dropped from the
+  // desktop onto a folder of the tree go into that folder
+  mock.work().set('keep', null);
+  await open(page, `${BASE}/agents/files`, 'main section');
+  let chooser = page.waitForEvent('filechooser');
+  await page.click('main section .actions button:text-is("올리기")');
+  await (await chooser).setFiles([{ name: 'hello.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('0123456789abcdefXYZ') }]);
+  await page.waitForSelector('main table tbody tr:has-text("hello.bin")');
+  step('올리기: 고른 파일이 조각으로 가서 이 폴더에 선다', mock.work().get('hello.bin') === '0123456789abcdefXYZ', JSON.stringify(mock.work().get('hello.bin')));
+  allowed = 409;  // the taken name's answer: the scenario provokes it
+  chooser = page.waitForEvent('filechooser');
+  await page.click('main section .actions button:text-is("올리기")');
+  await (await chooser).setFiles([{ name: 'hello.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('again') }]);
+  await page.waitForSelector('dialog[open]');
+  step('같은 이름이 있으면 덮어쓰지 않는다고 묻는다', (await texts(page, 'dialog[open] p')).join().includes('덮어쓰지 않습니다'), JSON.stringify(await texts(page, 'dialog[open] p')));
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForSelector('main table tbody tr:has-text("hello (2).bin")');
+  allowed = 0;
+  step('옆에 다른 이름으로 올린다', mock.work().get('hello (2).bin') === 'again' && mock.work().get('hello.bin') === '0123456789abcdefXYZ');
+  await page.waitForSelector('.side-pane ul.tree.explorer details[data-dir="keep"] > summary');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['dropped bytes'], 'dropped.txt', { type: 'text/plain' }));
+    const el = document.querySelector('.side-pane ul.tree.explorer details[data-dir="keep"] > summary');
+    for (const type of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => !document.querySelector('.uploads progress:not([value="1"])'));
+  await sleep(500);
+  step('바탕화면에서 트리의 폴더로 떨어뜨리면 그 폴더에 올라간다', mock.work().get('keep/dropped.txt') === 'dropped bytes', JSON.stringify([...mock.work().keys()]));
   // the pick: boxes, Shift-click for a run, the head's box for all; the bar downloads, moves, deletes them together
   mock.resetWork();
   mock.work().set('keep', null);
@@ -1365,7 +1477,7 @@ async function run() {
   step('고른 것은 한 zip 으로 내려받는다', (await dl).suggestedFilename() === 'work.zip');
   await page.keyboard.press('Escape');
   await sleep(150);
-  step('Esc 가 고른 것을 풀고 머리를 돌려놓는다', (await headActs()).join() === '새 폴더,폴더 내려받기 (zip)' && (await page.$$('main table tbody tr.picked')).length === 0, JSON.stringify(await headActs()));
+  step('Esc 가 고른 것을 풀고 머리를 돌려놓는다', (await headActs()).join() === '새 폴더,올리기,폴더 내려받기 (zip)' && (await page.$$('main table tbody tr.picked')).length === 0, JSON.stringify(await headActs()));
   await page.click('main table tbody tr:has-text("notes.txt") td.pick input');
   await page.click('main table tbody tr:has-text("runs/") td.pick input');
   await page.click('main section > div.actions button:text-is("옮기기…")');

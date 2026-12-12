@@ -495,7 +495,11 @@ when the run ends done — the person's checkout changes only then, and runs sid
     zip, streamed as it is packed), rename or move (to a folder/name path; nothing is overwritten, a folder
     is not moved into itself), delete (a folder with what it holds); and a new folder. Every name is
     resolved on descriptors with no symlink followed (`Workspace.kind/mkdir/move/open_file/zip_dir`): a
-    symlink is moved or deleted as itself, never downloaded through, and left out of a zip.
+    symlink is moved or deleted as itself, never downloaded through, and left out of a zip. Files come in
+    from the person's computer (the head's 올리기, a folder's menu, or dropped from the desktop) in pieces, by the
+    site's one upload protocol (docs/files.md §2): the parts gather in `<store>.sandbox/uploads/`, which the
+    sandbox does not see, and the last piece renames the whole into `/work` (`Workspace.place`), never over a name;
+    an uploaded file has no execute bit. The page is the site's one file view (docs/files.md §1).
     (`agents/api.py` `files*`)
   - The model sees presets with `agent_run(action="presets")` and asks for a run from one with
     `agent_run(action="request", preset=…)`: prefilled for the user's approval, never started.

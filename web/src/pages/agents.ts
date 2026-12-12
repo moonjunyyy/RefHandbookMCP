@@ -7,6 +7,8 @@ import { n_, t } from '../lib/i18n';
 import { flowProgress, flowView, presetItem } from './flows';
 import { Key, providerName, roleName } from './grant';
 import { agentTabs } from './tabs';
+import { explorer, inside, parentOf, within as under } from '../lib/explorer';
+import type { Entry } from '../lib/explorer';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -231,8 +233,6 @@ export async function keys(): Promise<void> {
 
 const filesHref = (p: string) => (p ? `/agents/files?path=${encodeURIComponent(p)}` : '/agents/files');
 const downloadHref = (p: string) => `/agents/api/v1/files/download?path=${encodeURIComponent(p)}`;
-const inside = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
-const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
 const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
 
 /** The workspace (/work), the user's only way to the sandbox's files: a folder's entries or a file's text, and what
@@ -248,41 +248,34 @@ export async function files(): Promise<void> {
     [' / ', link(filesHref(parts.slice(0, i + 1).join('/')), p)])];
   const redraw = (p: string) => go(filesHref(p));  // the page again, at p (the same page: drawn anew)
 
-  async function makeFolder(dir: string): Promise<void> {
-    const name = h('input', { type: 'text', required: true, autofocus: true });
-    if (!await dialog(t('새 폴더'), h('div', { class: 'fields' }, h('label', null, t('이름 (폴더/이름)'), name)), { ok: t('만들기') })) return;
-    const q = trimmed(name.value);
-    if (!q) return;
-    await agents.post('/files/mkdir', { path: inside(dir, q) });
-    redraw(dir);
-  }
+  const entryOf = (p: string, kind: string, size?: number): Entry =>
+    ({ name: p.split('/').pop() ?? '', path: p, kind: kind === 'dir' ? 'dir' : kind === 'file' ? 'file' : 'other', size });
 
-  async function move(p: string): Promise<void> {
-    const to = h('input', { type: 'text', required: true, value: p, autofocus: true });
-    if (!await dialog(t('이름 바꾸기·옮기기'), h('div', { class: 'fields' }, h('label', null, t('새 경로 (폴더/이름)'), to)), { ok: t('옮기기') })) return;
-    const q = trimmed(to.value);
-    if (!q || q === p) return;
-    const r = await agents.post('/files/move', { from: p, to: q });
-    redraw(p === path ? r.path : path);  // the open file follows its new name; a row moved away leaves this folder
-  }
-
-  async function remove(p: string, kind: string): Promise<void> {
-    const what = kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: p })
-      : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: p });
-    if (!await dialog(t('지우기'), h('p', null, what), { ok: t('지우기'), danger: true })) return;
-    await agents.del(`/files?path=${encodeURIComponent(p)}`);
-    redraw(p === path ? parentOf(p) : path);
-  }
+  // the tree beside the folder, and what is done to an entry: the site's one file view (lib/explorer.ts), over /work
+  const fileTree = explorer({
+    id: 'work',
+    inApp: true,
+    list: async dir => ((await agents.get(`/files?path=${encodeURIComponent(dir)}`)).entries ?? []).map((e: Json) => entryOf(inside(dir, e.name), e.kind, e.size)),
+    href: e => (e.kind === 'other' ? null : filesHref(e.path)),
+    mkdir: p => agents.post('/files/mkdir', { path: p }),
+    move: async (from, to) => (await agents.post('/files/move', { from, to })).path,
+    remove: ps => agents.del(`/files?${ps.map(p => `path=${encodeURIComponent(p)}`).join('&')}`),
+    removal: e => (e.kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: e.path })
+      : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: e.path })),
+    download: downloadHref,
+    upload: '/agents/api/v1/files/upload',
+  }, {
+    // the page again where the person is: the open thing follows its new name; what went leaves for the folder it was in
+    changed: c => {
+      redraw(c.kind === 'moved' && under(c.from, path) ? c.path + path.slice(c.from.length)
+        : c.kind === 'removed' ? c.paths.reduce((at, p) => (under(p, at) ? parentOf(p) : at), path)
+        : path);
+      return true;
+    },
+  });
 
   /** An entry's actions, at its row and, for the open file, at its head. */
-  const entryMenu = (p: string, kind: string, opened = false): MenuSection[] => {
-    const whole = kind === 'dir' || kind === 'file';  // a link or a special file is moved or deleted, never followed
-    return [{ title: p, items: [
-      ...(whole && !opened ? [{ label: t('열기'), run: () => go(filesHref(p)) }] : []),
-      ...(whole ? [{ label: t('내려받기'), detail: kind === 'dir' ? 'zip' : '', run: () => location.assign(downloadHref(p)) }] : []),
-      { label: t('이름 바꾸기·옮기기…'), run: () => move(p) },
-      { label: t('지우기'), danger: true, run: () => remove(p, kind) } ] }];
-  };
+  const entryMenu = (p: string, kind: string, opened = false): MenuSection[] => fileTree.menu(entryOf(p, kind), opened);
 
   // the pick: entries of this folder handled together (their paths, in the folder's order)
   const entries: Json[] = d.kind === 'dir' ? d.entries : [];
@@ -312,7 +305,8 @@ export async function files(): Promise<void> {
          button(t('옮기기…'), () => movePicked(), 'secondary'),
          button(t('지우기'), () => removePicked(), 'danger'),
          button(t('고르기 해제'), () => { picked.clear(); shown(); }, 'link')]
-      : [button(t('새 폴더'), () => makeFolder(path), 'secondary'),
+      : [button(t('새 폴더'), () => fileTree.makeFolder(path), 'secondary'),
+         button(t('올리기'), () => fileTree.send(path), 'secondary'),
          button(t('폴더 내려받기 (zip)'), () => location.assign(downloadHref(path)), 'secondary'),
          path && menuButton(() => entryMenu(path, 'dir', true))]);
   }
@@ -351,30 +345,44 @@ export async function files(): Promise<void> {
     const whole = e.kind === 'dir' || e.kind === 'file';
     const box = boxes[i] = h('input', { type: 'checkbox', 'aria-label': t('{name} 고르기', { name: e.name }) });
     box.addEventListener('click', (ev: MouseEvent) => pick(i, box.checked, ev.shiftKey));
-    return onMenu(h('tr', null,
+    // a row is dragged onto a folder — of the tree, or a folder's row here (the file view's drag)
+    return fileTree.drag(onMenu(h('tr', e.kind === 'dir' ? { 'data-dir': p, 'data-explorer': 'work' } : null,
       h('td', { class: 'pick' }, box),
       h('td', { class: 'wrap' }, whole ? link(filesHref(p), e.name + (e.kind === 'dir' ? '/' : ''))
         : [e.name, ' ', tag(e.kind === 'link' ? t('심볼릭 링크') : t('특수 파일'))]),
       h('td', { class: 'muted small num' }, e.kind === 'file' ? `${num(e.size)} B` : ''),
-      h('td', { class: 'actions' }, menuButton(() => entryMenu(p, e.kind)))), () => entryMenu(p, e.kind));
+      h('td', { class: 'actions' }, menuButton(() => entryMenu(p, e.kind)))), () => entryMenu(p, e.kind)), entryOf(p, e.kind, e.size));
   };
 
+  // the tree beside what is open, as the notes have it; on a narrow screen it opens from '목록'
+  const here = d.kind === 'dir' ? path : parentOf(path);
+  const side = h('aside', { class: 'side-pane' }, fileTree.head(() => here), fileTree.tree);
+  const sideToggle = h('button', { type: 'button', class: 'secondary side-toggle', 'aria-expanded': 'false' },
+    h('span', { 'aria-hidden': 'true' }, '☰'), ' ', t('목록'), ' · /work');
+  const pane = d.kind === 'dir'
+    ? section(crumbs, head,
+        entries.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'files' },
+          h('thead', null, h('tr', null, h('th', { class: 'pick' }, all), h('th', null, t('이름')), h('th', { class: 'num' }, t('크기')), h('th'))),
+          h('tbody', null, entries.map(entryRow))))
+          : empty(t('비어 있습니다.')))
+    : section(crumbs,
+        h('div', { class: 'actions' },
+          button(t('내려받기'), () => location.assign(downloadHref(path))),
+          menuButton(() => entryMenu(path, 'file', true))),
+        d.text === null ? empty(t('텍스트가 아닌 파일입니다 ({size} B).', { size: num(d.size) }))
+          : [meta(`${num(d.size)} B`), h('pre', { class: 'wrap' }, d.text)]);
+  // files dropped from the desktop onto the folder go into it (onto a folder's row: into that folder)
+  const page = h('div', { class: 'with-side' }, sideToggle, side,
+    d.kind === 'dir' ? fileTree.takeDrops(h('div', { class: 'side-main', 'data-dir': path, 'data-explorer': 'work' }, pane))
+      : h('div', { class: 'side-main' }, pane));
+  sideToggle.addEventListener('click', () => sideToggle.setAttribute('aria-expanded', String(page.classList.toggle('side-open'))));
   title(t('파일'));
   replace(main(),
     pageHead(t('파일'), agentTabs()), meta(h('code', null, '/work'), help([t('샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
       t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
-      t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.')])),
-    d.kind === 'dir'
-      ? section(crumbs, head,
-          entries.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'files' },
-            h('thead', null, h('tr', null, h('th', { class: 'pick' }, all), h('th', null, t('이름')), h('th', { class: 'num' }, t('크기')), h('th'))),
-            h('tbody', null, entries.map(entryRow))))
-            : empty(t('비어 있습니다.')))
-      : section(crumbs,
-          h('div', { class: 'actions' },
-            button(t('내려받기'), () => location.assign(downloadHref(path))),
-            menuButton(() => entryMenu(path, 'file', true))),
-          d.text === null ? empty(t('텍스트가 아닌 파일입니다 ({size} B).', { size: num(d.size) }))
-            : [meta(`${num(d.size)} B`), h('pre', { class: 'wrap' }, d.text)]));
+      t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.'), ' ',
+      t('내 컴퓨터의 파일은 올리기로, 또는 폴더 위에 끌어다 놓아 올립니다. 올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
+    page);
+  void fileTree.reveal(path);
   if (d.kind === 'dir') shown();
 }

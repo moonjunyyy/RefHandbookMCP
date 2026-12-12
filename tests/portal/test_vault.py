@@ -113,6 +113,34 @@ def test_the_tree_the_notes_and_the_attachments(client, key, home):
     assert client.get(f"/vault/api/v1/vaults/{vid}/file?path=out.md", headers=alice).status_code == 400
 
 
+def test_folders_are_made_moved_and_trashed_like_notes(client, key, home):
+    alice = as_user(key)
+    vid = register(client, alice, "storage/Obsidian/Research").json()["id"]
+    api, post = f"/vault/api/v1/vaults/{vid}", {**alice, **JSON}
+    vault = home / "data" / "alice" / "Obsidian" / "Research"
+    made = client.post(f"{api}/mkdir", headers=post, json={"path": "Drafts/2026"})
+    assert made.status_code == 201 and made.json() == {"path": "Drafts/2026"} and (vault / "Drafts" / "2026").is_dir()
+    # a folder that holds nothing yet stands in the tree
+    tree = client.get(f"{api}/tree", headers=alice).json()
+    drafts = next(c for c in tree["children"] if c["path"] == "Drafts")
+    assert drafts["type"] == "dir" and [(c["path"], c["type"], c["children"]) for c in drafts["children"]] == [("Drafts/2026", "dir", [])]
+    for taken in ("Drafts", "Home.md", "Home.md/Sub"):  # a folder has the name; a note has it; a note stands where a parent would
+        assert client.post(f"{api}/mkdir", headers=post, json={"path": taken}).status_code == 409, taken
+    for bad in ("../out", ".hidden", ""):
+        assert client.post(f"{api}/mkdir", headers=post, json={"path": bad}).status_code == 400, bad
+    # a folder moves with what it holds, never into itself, never onto a name that is taken
+    assert client.post(f"{api}/move", headers=post, json={"from": "Ideas", "to": "Ideas/Old"}).status_code == 400
+    assert client.post(f"{api}/move", headers=post, json={"from": "Ideas", "to": "Drafts"}).status_code == 409
+    assert client.post(f"{api}/move", headers=post, json={"from": "Ideas", "to": "Drafts/Ideas"}).json() == {"path": "Drafts/Ideas"}
+    assert client.get(f"{api}/file?path=Drafts/Ideas/Operators.md", headers=alice).status_code == 200
+    found = {h["path"] for h in client.get(f"{api}/search?q=operator", headers=alice).json()["hits"]}
+    assert "Drafts/Ideas/Operators.md" in found and not any(p.startswith("Ideas/") for p in found)  # the index follows the move
+    # and goes to the trash whole
+    gone = client.delete(f"{api}/file?path=Drafts", headers=alice).json()
+    assert gone["trash"] == ".trash/Drafts" and (vault / ".trash" / "Drafts" / "Ideas" / "Operators.md").is_file()
+    assert "Drafts" not in {c["path"] for c in client.get(f"{api}/tree", headers=alice).json()["children"]}
+
+
 def test_writes_are_guarded_by_the_hash_they_read(client, key, home):
     alice = as_user(key)
     vid = register(client, alice, "storage/Obsidian/Research").json()["id"]
@@ -235,7 +263,7 @@ def test_reading_does_not_wait_for_the_index(client, home):
     import inspect
     import threading
     reads = {r.path.rsplit("/", 1)[1]: r.endpoint for r in client.app.routes if "GET" in (getattr(r, "methods", None) or ()) and "/vaults/{vid}/" in r.path}
-    assert set(reads) == {"tree", "file", "raw", "search", "links", "recent", "tags"}
+    assert set(reads) == {"tree", "file", "raw", "search", "links", "recent", "tags", "{up}"}  # {up}: where an upload stands
     assert not [name for name, fn in reads.items() if inspect.iscoroutinefunction(fn)]
     v = Vault(home / "data" / "alice" / "Obsidian" / "Research", ":memory:")
     got: list = []

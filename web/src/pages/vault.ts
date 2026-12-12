@@ -1,6 +1,7 @@
 // The notes (/vault, /vault/<vault>/<path>): a person's markdown vaults — the directories Obsidian opens —
 // read and written here (docs/apps-vault-calendar.md §4.3, §7.5). The first thing on the page is the
-// note (Home when there is one); beside it the tree, with a search above it, "new note" at its head and
+// note (Home when there is one); beside it the tree — the site's one file view (lib/explorer.ts): new note and
+// new folder at its head, every row's menu (open, rename or move, delete; a folder: a new note or folder in it) — and
 // the vault's menu (⋯: rename, its path, retry, take it off, add another). The note's head holds its
 // path, the view/edit switch, its backlinks and its menu (rename or move, the file itself, delete); every
 // row of the tree has one too (R10). Editing is in place: a text area and one button; the service refuses
@@ -13,6 +14,8 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { canLeave, watchDraft } from '../lib/navigation';
+import { explorer, within as under } from '../lib/explorer';
+import type { Entry } from '../lib/explorer';
 
 const vaults = api('/vault/api/v1');
 const LAST = 'vault.last';  // the vault this browser opened last
@@ -135,12 +138,22 @@ export async function vault(vid = '', path = ''): Promise<void> {
     return;
   }
 
-  const tree: Json = await v.get('/tree');
-  const notes = notesOf(tree);
-  const paths = new Set(notes.map(([p]) => p));
-  // a bare [[name]] is the first note of that name: looked up, not searched for among every note at every link
-  const byName = new Map<string, string>();
-  for (const [p] of notes) { const name = p.split('/').pop()!.toLowerCase(); if (!byName.has(name)) byName.set(name, p); }
+  let tree: Json = await v.get('/tree');
+  let notes: [string, string][] = [];
+  let paths = new Set<string>();
+  const byName = new Map<string, string>();  // a bare [[name]] is the first note of that name: looked up, not searched for among every note at every link
+  const dirs = new Map<string, Json>();      // every folder of the tree by its path: what the file view lists
+  /** What the page knows of the tree, read from it again when it has changed. */
+  function index(): void {
+    notes = notesOf(tree);
+    paths = new Set(notes.map(([p]) => p));
+    byName.clear();
+    for (const [p] of notes) { const name = p.split('/').pop()!.toLowerCase(); if (!byName.has(name)) byName.set(name, p); }
+    dirs.clear();
+    const walk = (node: Json) => { dirs.set(node.path, node); for (const c of node.children ?? []) if (c.type === 'dir') walk(c); };
+    walk(tree);
+  }
+  index();
   const md = await import('../lib/markdown');  // markdown-it; KaTeX comes with the first note that has mathematics
   const render = md.renderer({
     note: target => {
@@ -155,52 +168,49 @@ export async function vault(vid = '', path = ''): Promise<void> {
   const aside = h('aside', { class: 'vault-side' });
   const article = h('article', { class: 'note' });
 
-  /** Rename or move a note: its new path (folder/name). */
-  async function moveNote(p: string): Promise<void> {
-    const to = h('input', { type: 'text', required: true, value: p, autofocus: true });
-    const ok = await dialog(t('이름 바꾸기·옮기기'), h('div', { class: 'fields' }, h('label', null, t('새 경로 (폴더/이름)'), to)), { ok: t('옮기기') });
-    if (!ok) return;
-    let q = to.value.trim().replace(/^\/+|\/+$/g, '');
-    if (!q || q === p) return;
-    if (p.endsWith('.md') && !/\.\w+$/.test(q)) q += '.md';
-    if (dirty() && !await leaveEditor()) return;
-    try { await v.post('/move', { from: p, to: q }); go(noteHref(current.id, q)); } catch (e) { flash('error', message(e)); }
-  }
+  const entryOf = (c: Json): Entry => ({ name: c.name, path: c.path, kind: c.type === 'dir' ? 'dir' : 'file', size: c.size,
+    label: c.type === 'note' ? c.name.replace(/\.md$/, '') : c.name, blank: c.type === 'file' });
+  /** An open note, as the file view names it. */
+  const noteEntry = (p: string): Entry => ({ name: p.split('/').pop()!, path: p, kind: 'file' });
 
-  async function trashNote(p: string): Promise<void> {
-    if (!await dialog(t('노트 지우기'), h('p', null, p, ' ', h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))), { ok: t('지우기'), danger: true })) return;
-    try { await v.del(`/file?path=${encodeURIComponent(p)}`); go(opened?.path === p ? `/vault/${current.id}` : location.pathname); } catch (e) { flash('error', message(e)); }
-  }
+  // the tree and what is done in it: the site's one file view, over this vault (a deleted thing goes to .trash)
+  const files = explorer({
+    id: `vault.${current.id}`,
+    list: dir => (dirs.get(dir)?.children ?? []).map(entryOf),
+    href: e => e.kind === 'dir' ? null : e.blank ? rawHref(current.id, e.path) : noteHref(current.id, e.path),
+    mkdir: p => v.post('/mkdir', { path: p }),
+    move: async (from, to) => { await v.post('/move', { from, to }); return to; },
+    remove: async ps => { for (const p of ps) await v.del(`/file?path=${encodeURIComponent(p)}`); },
+    removal: e => [e.path, ' ', h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))],
+    trash: '.trash',
+    newFile: { label: t('새 노트'), here: t('여기에 새 노트…'), make: async q => {
+      const p = /\.\w+$/.test(q) ? q : `${q}.md`;
+      await v.put(`/file?path=${encodeURIComponent(p)}`, { text: `# ${p.split('/').pop()!.replace(/\.md$/, '')}\n\n` });
+      return p;
+    } },
+    fit: (from, to) => (from.endsWith('.md') && !/\.\w+$/.test(to) ? `${to}.md` : to),
+    extra: e => [{ label: t('파일 열기'), detail: t('원본, 새 탭'), run: () => { window.open(rawHref(current.id, e.path), '_blank', 'noopener'); } }],
+    upload: `/vault/api/v1/vaults/${encodeURIComponent(current.id)}/upload`,
+  }, {
+    before: async () => !dirty() || await leaveEditor(),
+    changed: async c => {
+      tree = await v.get('/tree');
+      index();
+      const at = opened?.path ?? '';
+      if (c.kind === 'made' && c.file) go(noteHref(current.id, c.path));  // a new note is opened
+      else if (c.kind === 'moved' && !dirs.has(c.path)) go(noteHref(current.id, c.path));  // a note is opened where it now is
+      else if (c.kind === 'moved' && at && under(c.from, at)) go(noteHref(current.id, c.path + at.slice(c.from.length)));  // the open note went with its folder
+      else if (c.kind === 'removed' && at && c.paths.some(p => under(p, at))) go(`/vault/${current.id}`);
+      else return false;  // the open note stands as it is: only the tree is listed again
+      return true;
+    },
+  });
 
-  /** A note's actions, at the note and at its row in the tree. */
-  const noteMenu = (p: string, here = false): MenuSection[] => [{ title: p.replace(/\.md$/, ''), items: [
-    ...(here ? [] : [{ label: t('열기'), run: () => go(noteHref(current.id, p)) }]),
-    { label: t('이름 바꾸기·옮기기…'), run: () => moveNote(p) },
-    { label: t('파일 열기'), detail: t('원본, 새 탭'), run: () => { window.open(rawHref(current.id, p), '_blank', 'noopener'); } },
-    { label: t('지우기'), danger: true, detail: '.trash', run: () => trashNote(p) } ] }];
-
-  const folderMenu = (dir: string): MenuSection[] => [{ title: dir, items: [
-    { label: t('여기에 새 노트…'), run: () => newNote(dir) } ] }];
-
-  function treeList(node: Json): HTMLElement {
-    return h('ul', { class: 'tree' }, (node.children ?? []).map((c: Json) => c.type === 'dir'
-      ? h('li', null, h('details', { open: !!opened && opened.path.startsWith(c.path + '/') },
-          onMenu(h('summary', null, c.name), () => folderMenu(c.path)), treeList(c)))
-      : c.type === 'note' || c.type === 'text'
-        ? onMenu(h('li', { class: opened?.path === c.path ? 'current' : null, 'data-path': c.path },
-            h('a', { href: noteHref(current.id, c.path) }, c.type === 'note' ? c.name.replace(/\.md$/, '') : c.name)), () => noteMenu(c.path))
-        : h('li', { class: 'muted' }, h('a', { href: rawHref(current.id, c.path), target: '_blank', rel: 'noopener' }, c.name))));
-  }
+  /** A note's actions, at the note and at its row in the tree: the file view's. */
+  const noteMenu = (p: string, here = false): MenuSection[] => files.menu(noteEntry(p), here);
 
   /** The tree stays as drawn; opening another note only moves the mark (and opens its folder). */
-  function markCurrent(): void {
-    for (const li of aside.querySelectorAll<HTMLElement>('ul.tree li.current')) li.classList.remove('current');
-    if (!opened) return;
-    const li = aside.querySelector<HTMLElement>(`ul.tree li[data-path="${CSS.escape(opened.path)}"]`);
-    if (!li) return;
-    li.classList.add('current');
-    for (let d = li.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
-  }
+  const markCurrent = (): void => { void files.reveal(opened?.path ?? ''); };
 
   const search = h('input', { type: 'search', placeholder: t('노트 찾기'), 'aria-label': t('노트 찾기') });
   const found = h('div');
@@ -221,28 +231,13 @@ export async function vault(vid = '', path = ''): Promise<void> {
     }, 250);
   });
   function drawTree(): void {
-    replace(found, treeList(tree));
+    replace(found, files.tree);
   }
-  replace(aside, vaultHead(), search,
-    h('p', { class: 'tree-head' }, button(t('새 노트'), () => newNote(folder), 'secondary')), found);
+  replace(aside, vaultHead(), search, files.head(() => folder), found);
   drawTree();
   // ?q=… opens the page on a search (the main page's tags widget leads here with a tag)
   const asked = new URLSearchParams(location.search).get('q');
   if (asked) { search.value = asked; search.dispatchEvent(new Event('input')); }
-
-  async function newNote(dir = ''): Promise<void> {
-    const name = h('input', { type: 'text', required: true, value: dir ? `${dir}/` : '', autofocus: true });
-    const ok = await dialog(t('새 노트'), h('div', { class: 'fields' }, h('label', null, t('이름 (폴더/이름)'), name)), { ok: t('만들기') });
-    if (!ok) return;
-    let p = name.value.trim().replace(/^\/+|\/+$/g, '');
-    if (!p) return;
-    if (!/\.\w+$/.test(p)) p += '.md';
-    if (dirty() && !await leaveEditor()) return;
-    try {
-      await v.put(`/file?path=${encodeURIComponent(p)}`, { text: `# ${p.split('/').pop()!.replace(/\.md$/, '')}\n\n` });
-      go(noteHref(current.id, p));
-    } catch (e) { flash('error', message(e)); }
-  }
 
   /** The backlinks, filled into their slot once the service answers — the note never waits for them (§8.2). */
   function backlinks(slot: HTMLElement, path: string): void {
@@ -268,7 +263,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
 
   async function drawNote(): Promise<void> {
     if (!opened) {
-      replace(article, empty(t('노트가 없습니다.')), h('p', { class: 'actions' }, button(t('새 노트'), () => newNote(folder))));
+      replace(article, empty(t('노트가 없습니다.')), h('p', { class: 'actions' }, button(t('새 노트'), () => files.newFile(folder))));
       return;
     }
     const o = opened;
@@ -306,7 +301,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
       replace(saved, t('저장됨 {time}', { time: new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }));
     });
     ta.addEventListener('keydown', ev => { if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') { ev.preventDefault(); save.click(); } });
-    replace(article, head, ta, h('p', { class: 'actions' }, save, ' ', saved, ' ', button(t('지우기'), () => trashNote(o.path), 'danger')));
+    replace(article, head, ta, h('p', { class: 'actions' }, save, ' ', saved, ' ', button(t('지우기'), () => files.remove(noteEntry(o.path)), 'danger')));
     ta.focus();
   }
 
@@ -354,7 +349,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
   };
   keys([
     { key: '/', label: t('노트 찾기'), run: () => { (aside.querySelector('input[type=search]') as HTMLInputElement | null)?.focus(); } },
-    { key: 'n', label: t('새 노트'), run: () => newNote(folder) },
+    { key: 'n', label: t('새 노트'), run: () => files.newFile(folder) },
     { key: 'e', label: t('편집'), run: async () => { if (!opened) return; if (editing) await leaveEditor(); else { editing = true; await drawNote(); } }, when: () => !!opened },
     { key: 'Escape', label: t('보기로'), run: async () => { await leaveEditor(); }, when: () => editing },
   ]);
