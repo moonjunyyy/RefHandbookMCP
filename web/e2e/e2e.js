@@ -80,7 +80,7 @@ async function run() {
   await shot(page, 'a-empty');
   await page.click('main a.primary');
   await page.waitForSelector('.catalog .store-card');
-  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .chips button.chip')).length >= 3 && (await cards(page)).length === 6 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
+  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .chips button.chip')).length >= 3 && (await cards(page)).length === 7 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
   step('계정은 가게의 카드가 아니라 이름 메뉴 안이다', !(await page.$('.catalog [data-app=account]')) && (await texts(page, 'header details.me div a')).includes('계정'));
 
   // (b) the store (round 7): the apps added come first as tiles that open them; the rest are cards with one action, 추가 — no switch
@@ -99,7 +99,7 @@ async function run() {
   await sleep(200);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
-  step('내 앱 타일은 추가한 순서, 남은 카드는 사이트 파일의 순서다', JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen","agents"]' && JSON.stringify(await cards(page)) === '["projects","calendar","vault"]',
+  step('내 앱 타일은 추가한 순서, 남은 카드는 사이트 파일의 순서다', JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen","agents"]' && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb"]',
     `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   step('타일은 아이콘과 이름이고, 누르면 그 앱이다', (await page.$eval('.my-app[data-app=wordgen] > a', (a) => a.getAttribute('href'))) === '/apps/wordgen/'
     && (await texts(page, '.my-app[data-app=wordgen] .my-app-name')).join() === '글타래' && !!(await page.$('.my-app[data-app=wordgen] .app-icon')));
@@ -107,7 +107,7 @@ async function run() {
   step('타일의 메뉴(우클릭·⋯): 앱 정보·빼기', JSON.stringify(await menuItems(page)) === '["앱 정보","빼기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '빼기');
   step('빼면 저장되고 카드로 돌아간다', JSON.stringify(mock.get('site', 'prefs').apps) === '["eq-sandbox","wordgen"]' && JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen"]'
-    && JSON.stringify(await cards(page)) === '["projects","calendar","vault","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
+    && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
   step("칩은 '전체'와 태그다('내 앱'은 칩이 아니라 위의 타일)", !(await texts(page, '.catalog .chips button.chip')).includes('내 앱') && (await texts(page, '.catalog .chips button.chip'))[0] === '전체');
@@ -164,7 +164,8 @@ async function run() {
   const rows = await page.$$eval('dialog .pick-row', (els) => els.map((e) => ({ app: e.dataset.app, w: e.dataset.widget, title: e.querySelector('.pick-title').textContent, desc: e.querySelector('.pick-desc').textContent, size: e.querySelector('.tag.size').textContent, h: e.getBoundingClientRect().height, on: e.querySelector('input').checked })));
   step('w 가 시트를 열고, 앱별 행마다 스위치·이름·설명·크기(cols×rows)다 (C24·C34)', rows.length === 9 && rows.every((r) => r.title && r.desc && r.size) && rows.filter((r) => r.w === 'launcher').length === 4
     && rows.find((r) => r.w === 'tasks').desc.startsWith('체크리스트') && rows.find((r) => r.w === 'today').size === '2×1' && rows.filter((r) => r.on).length === 4, JSON.stringify(rows.map((r) => [r.app, r.w, r.size, r.on])));
-  step('행은 44px 를 넘지 않는다', rows.every((r) => r.h <= 44), JSON.stringify(rows.map((r) => Math.round(r.h))));
+  const rootPx = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
+  step('행은 2.75rem(뿌리 16px 에서 44px)을 넘지 않는다', rows.every((r) => r.h <= 2.75 * rootPx), JSON.stringify([rootPx, ...rows.map((r) => Math.round(r.h))]));
   await page.hover('dialog .pick-row[data-app="eq-sandbox"][data-widget="boards"]');
   await page.waitForSelector('dialog .pick-preview .widget[data-widget=boards] .widget-list li');
   step('행을 짚으면 옆에 그 위젯이 실제로 뜬다 (C30)', (await texts(page, 'dialog .pick-preview .widget-list li a')).join() === '작업판 2,작업판 1' && (await texts(page, 'dialog .pick-preview-title')).join().includes('1×1'));
@@ -511,7 +512,8 @@ async function run() {
   await sleep(400);
   const ev2 = mock.events()[1];
   step('주 보기에서 다른 시각으로 끌면 그 시각으로 옮겨 길이를 지킨다', new Date(ev2.start).getTime() === new Date(`${todayKey}T14:00`).getTime() && new Date(ev2.end) - new Date(ev2.start) === 3600e3
-    && (await page.$eval(`.wk-col[data-day="${todayKey}"] .wk-ev`, (e) => Math.round(parseFloat(e.style.top)))) === Math.round(14 * H), JSON.stringify(ev2));
+    && (await page.$eval(`.wk-col[data-day="${todayKey}"] .wk-ev`, (e) => Math.round(parseFloat(e.style.top)))) === Math.round(14 * H),
+    `${ev2.start} – ${ev2.end}; top ${await page.$eval(`.wk-col[data-day="${todayKey}"] .wk-ev`, (e) => e.style.top)}, hour ${H} → ${await page.$eval('.wk-body .wk-hour', (e) => e.getBoundingClientRect().height)}`);
   // a repeating event is not dragged: its series is changed in the dialog
   await page.click(`.wk-col[data-day="${todayKey}"]`, { position: { x: 10, y: 16 * H + H / 9 } });
   await page.waitForSelector('.peek input[name=summary]');

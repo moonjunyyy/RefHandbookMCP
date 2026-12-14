@@ -37,6 +37,11 @@ const CARDS = [
     links: [{ label: '열기', href: '/apps/eq-sandbox/' }], widgets: [{ id: 'boards', title: '최근 작업판', description: '최근에 연 작업판으로 바로', href: '/apps/eq-sandbox/widget.js', size: '1x1' }] },
   { id: 'wordgen', title: '글타래', description: '소설을 위한 키워드와 집필 메모', about: '무작위 키워드로 이야기를 틔웁니다.', tags: ['글쓰기'], code: '', icon: '✍️', href: '/apps/wordgen/', optional: true,
     links: [{ label: '열기', href: '/apps/wordgen/' }], widgets: [] },
+  { id: 'smb', title: 'SMB 저장소', description: '내 저장소를 탐색기나 Finder 에 붙이는 주소', tags: ['자료'], icon: '🗄️', href: '', optional: true, links: [], widgets: [],
+    about: "내 저장소는 SMB 로 열립니다. 이 서버의 SMB 포트는 표준(445)이 아닌 38445 라서, Windows 에서는 먼저 아래 명령으로 한 번 연결한 뒤 탐색기 주소를 엽니다(Windows 11 24H2 이상). macOS·Linux 는 smb:// 주소를 Finder 의 '서버에 연결'이나 파일 관리자에 그대로 넣습니다.",
+    code: [{ label: 'Windows — 한 번 연결(명령 프롬프트)', value: 'net use \\\\samba.example.org\\{user} /TCPPORT:38445' },
+           { label: 'Windows — 탐색기 주소', value: '\\\\samba.example.org\\{user}' },
+           { label: 'macOS · Linux · 그 밖', value: 'smb://samba.example.org:38445/{user}' }] },
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
@@ -108,6 +113,13 @@ const CATALOGUE = [
   { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },
   { app: 'tasks', name: '할 일', keys: [{ key: 'task.assign', name: '할 일의 담당 정하기' }] }];
 const ALL = CATALOGUE.flatMap((a) => a.keys.map((k) => k.key));
+const ME = { uid: 'tester', display_name: '테스터', mail: 'tester@example.org', uid_number: 10001, gid_number: 10001, home: '/home/tester',
+             groups: ['admin', 'tester', 'user'], login_shell: '/bin/zsh' };
+const USERS = [{ uid: 'tester', display_name: '테스터', name: '테스터', mail: 'tester@example.org', groups: ['admin', 'tester', 'user'], disabled: false, complete: true },
+               { uid: 'bob', display_name: '밥', name: '밥', mail: 'bob@example.org', groups: ['bob', 'user', 'lab'], disabled: false, complete: true },
+               { uid: 'alice', display_name: '앨리스', name: '앨리스', mail: 'alice.long-address@example.org', groups: ['alice', 'user'], disabled: false, complete: false },
+               { uid: 'dave', display_name: '', name: '데이브', mail: 'dave@example.org', groups: ['dave'], disabled: true, complete: true },
+               { uid: 'erin', display_name: '에린', name: '에린', mail: '', groups: ['erin', 'user'], disabled: false, complete: true }];
 let lab, labRights;  // lab's base, groups and grants; what the tester may do in lab (the calendar service's answer)
 function labView() {
   return { cn: 'lab', gid: 30001, title: '실험실', description: '', join_policy: 'request', listed: true, created: 1, created_by: 'tester', archived: null,
@@ -264,6 +276,24 @@ async function handle(route) {
     if (req.method() === 'GET') { const v = s.get(m[2]); return v === undefined ? json(route, 404, { error: 'no such key' }) : route.fulfill({ status: 200, contentType: 'application/json', body: v }); }
     if (req.method() === 'PUT') { s.set(m[2], req.postData() || 'null'); return route.fulfill({ status: 204, body: '' }); }
     return json(route, 404, { error: 'no such api' });
+  }
+  if (p.startsWith('/account/api/v1/') && !p.startsWith('/account/api/v1/projects')) {
+    const rest = p.slice('/account/api/v1'.length);
+    if (rest === '/me' && req.method() === 'GET') return json(route, 200, { user: ME, roles: ['admin'], shells: ['/bin/bash', '/bin/zsh'], requests: true, invites: true,
+      may: { view_users: true, create_user: true, review_requests: true, manage_invites: true } });
+    if (rest === '/me' || rest === '/me/password') return json(route, 200, {});
+    if (rest === '/users') return json(route, 200, USERS.filter((u) => !q.get('q') || JSON.stringify(u).includes(q.get('q'))));
+    const one = /^\/users\/([a-z0-9_-]+)$/.exec(rest);
+    if (one) {
+      const u = USERS.find((x) => x.uid === one[1]);
+      if (!u) return json(route, 404, { error: { code: 'not_found', message: 'no such user' } });
+      return json(route, 200, { user: { ...u, uid_number: 10002, gid_number: 10002, home: `/home/${u.uid}`, login_shell: '/bin/bash', failed_logins: 0 },
+        may: { reset_password: true, unlock: true, set_enabled: true, delete_user: true, manage_groups: true }, addable_groups: ['admin', 'lab'] });
+    }
+    if (rest === '/requests') return json(route, 200, [{ id: 'r1', uid: 'carol', name: '캐롤', mail: 'carol@example.org', created: 1765000000,
+      purpose: '실험실의 공유 노트와 캘린더를 쓰려고 신청합니다. 다음 학기 세미나 준비에 씁니다.' }]);
+    if (rest === '/invites') return json(route, 200, [{ id: 'i1', note: '새로 온 학생에게', created_by: 'tester', created: 1765000000, expires: 1765600000 }]);
+    return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
   }
   if (p === '/account/api/v1/projects') return json(route, 200, { projects: [{ cn: 'lab', title: '실험실', member: true, role: 'owner', members: ['tester', 'bob'] }], may_create: true });
   if (p === '/account/api/v1/projects/lab' && req.method() === 'GET') return json(route, 200, labView());
@@ -430,6 +460,14 @@ async function handle(route) {
     }
     return json(route, 404, { error: 'no such api' });
   }
+  if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',
+    status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'] }]);
+  if (req.method() === 'GET' && p === '/agents/api/v1/options') return json(route, 200, { providers: ['anthropic', 'openai', 'custom'], formats: ['anthropic', 'openai-chat'] });
+  if (req.method() === 'GET' && p === '/agents/api/v1/presets') return json(route, 200, [{ name: 'daily', title: '아침 보고', goal: '오늘의 보고를 쓴다', schedules: [],
+    flow: { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', key: 'anthropic/main', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] } }]);
+  if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
+    { id: 'run:a1', title: '아침 보고', preset: 'daily', phase: 'done', agents: 1, tokens: 12000, requested_by: 'me', requested: 1765000000 },
+    { id: 'run:a2', title: '긴 조사 — 여러 블럭을 거치는 실행', preset: '', phase: 'requested', agents: 3, tokens: 0, requested_by: 'model', requested: 1765003600 }]);
   if (decodeURIComponent(p) === '/agents/api/v1/runs/run:b1' && req.method() === 'GET') {  // a run that ended, with its branches (agents/branches.py)
     return json(route, 200, { id: 'run:b1', title: '노트 정리', phase: 'done', state: 'closed', requested_by: 'user', goal: '노트 정리', input: '노트 정리',
       recipe: { input: '노트 정리', title: '', grant: {}, flow: null }, error: null, grant: null, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,

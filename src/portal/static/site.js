@@ -734,6 +734,30 @@ function button(text, fn, kind = "") {
   b.addEventListener("click", () => void act(b, async () => fn(b)));
   return b;
 }
+document.addEventListener("keydown", (ev) => {
+  const el = ev.target;
+  if (ev.key !== "Enter" || ev.isComposing || ev.repeat || !(el instanceof HTMLInputElement) || el.type !== "checkbox" || !el.closest("label.switch") || el.disabled) return;
+  ev.preventDefault();
+  el.click();
+});
+function labelCells() {
+  for (const table of document.querySelectorAll(".table-wrap > table:not(.files):not(.routes)")) {
+    const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
+    for (const tr of table.querySelectorAll("tbody tr"))
+      [...tr.children].forEach((td, i) => {
+        const n = names[i] ?? "";
+        if (td.getAttribute("data-label") !== n) td.setAttribute("data-label", n);
+      });
+  }
+}
+let labelling = 0;
+new MutationObserver(() => {
+  labelling ||= requestAnimationFrame(() => {
+    labelling = 0;
+    labelCells();
+  });
+}).observe(document.documentElement, { childList: true, subtree: true });
+labelCells();
 function toggle(label, on, fn, attrs = {}) {
   const input = h("input", { type: "checkbox", checked: on, ...attrs });
   input.addEventListener("change", () => {

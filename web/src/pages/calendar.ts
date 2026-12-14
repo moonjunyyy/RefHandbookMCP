@@ -560,7 +560,8 @@ export async function calendar(): Promise<void> {
    * wide times the ratio the style sheet declares (--cal-day-tall). A tall window shows more weeks, not taller days. */
   function dayHeight(weeks: number, height: number): number {
     const tall = Number.parseFloat(getComputedStyle(weeksBox).getPropertyValue('--cal-day-tall'));
-    const widest = tall > 0 && weeksBox.clientWidth > 0 ? Math.round(weeksBox.clientWidth / 7 * tall) : Infinity;
+    const day = weeksBox.querySelector('.cal-day')?.getBoundingClientRect().width || weeksBox.clientWidth / 7;
+    const widest = tall > 0 && day > 0 ? Math.floor(day * tall) : Infinity;
     return Math.max(44, Math.min(Math.floor((height - (wds.offsetHeight || 30)) / weeks) - 1, widest));
   }
   /** The month's weeks take the room there is: as many weeks of it as the scale says, more where its days would be
@@ -752,7 +753,7 @@ export async function calendar(): Promise<void> {
     const body = h('div', { class: 'wk-body' }, hours, cols);
     replace(week, headRow, allRow, body);
     // the hours take the room there is: at 24 hours shown the whole day fits and nothing scrolls
-    const height = room(body), hour = Math.max(12, (height - 2) / scale.hours);
+    const height = room(body), hour = Math.max(12, Math.floor((height - 2) / scale.hours * 4) / 4);  // quarter pixels: lines and blocks agree
     if (Math.abs(hour - HOUR) > 0.5) { HOUR = hour; drawWeek(); return; }
     body.style.maxHeight = `${height}px`;
     body.scrollTop = scale.hours < 24 ? 7 * HOUR : 0;  // on a larger scale: the morning first

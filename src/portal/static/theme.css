@@ -19,9 +19,22 @@
   /* the person's look (docs/frame.md §1.3) may redeclare these too: the root size every rem follows, the main
      page's columns, and an image under the page */
   --root-size: 100%; --home-grid: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); --page-image: none; --page-blur: 0px; --page-dim: 0%; --page-surface: transparent;
-  /* the scale of space (docs/frame.md §5 R14): every padding, gap and margin of the parts is one of these */
-  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
-  --pad: 16px; --pad-s: 10px; --gap: 10px; --cell: 110px;
+  /* the scale of space (docs/frame.md §5 R14): every padding, gap and margin of the parts is one of these. Each grows with
+     the window's width in a straight line from a phone (360px) to a wide window (1600px) and stays there past either end
+     (docs/frame.md §1.6): a page tightens and opens continuously, not at the bounds of §1.5 */
+  --s1: clamp(3px, 2.42px + .161vw, 5px); --s2: clamp(6px, 4.84px + .323vw, 10px); --s3: clamp(10px, 8.84px + .323vw, 14px);
+  --s4: clamp(12px, 9.68px + .645vw, 20px); --s5: clamp(18px, 13.94px + 1.129vw, 32px);
+  --pad: clamp(14px, 11.68px + .645vw, 22px); --pad-s: clamp(9px, 8.13px + .242vw, 12px); --gap: clamp(8px, 6.26px + .484vw, 14px);
+  --cell: 110px;
+  /* the height of a control a person presses or types in (buttons, fields, choices, switches, the header's menus):
+     with a mouse it grows with the window like the space; with a finger it is a fingertip's (docs/frame.md §1.6) */
+  --control-h: clamp(34px, 32.26px + .484vw, 40px);
+  /* the body's letters, and every control's (docs/frame.md §1.7 R7): one size, so a button is never smaller than the words
+     beside it; with a finger 16px, under which a phone zooms into the field it types in */
+  --body-size: .9375rem;
+  /* a small label in capitals (a table's head, a section's name, a menu's title, a list's group) and a heading's tracking:
+     spaced capitals in a monospace are a Latin convention — Hangul takes the sans, unspaced (§1.7 R5; :lang(ko) below) */
+  --label-font: .72rem var(--mono); --label-tracking: .08em; --label-case: uppercase; --heading-tracking: -.01em;
   --cell-items: 4;  /* the list rows a widget shows per row of its cell (web/frame/widgets.ts fit()) */
   /* an app's mark: inline (the header, a widget's head) and big (a launcher, a card) */
   --icon: 1.5em; --icon-big: 36px;
@@ -51,6 +64,9 @@
     color-scheme: dark;
   }
 }
+
+@media (pointer: coarse) { :root { --control-h: 44px; --body-size: 1rem; } }
+:root:lang(ko) { --label-font: .8rem var(--sans); --label-tracking: 0; --label-case: none; --heading-tracking: 0; }
 
 :root, .look-preview, .palette-preview {
   --panel-radius: clamp(0px, var(--radius), 24px);
