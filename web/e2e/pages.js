@@ -1,0 +1,31 @@
+// Every page of the site as the sweeps open it (fluid.js, rhythm.js): its path and what it shows once it is drawn; the
+// sign-in's pages are the server's, rendered by fluid-pages.py into out/ and served from there.
+const mock = require('./mock');
+
+const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], ['/app/calendar', '.store-head'], ['/app/smb', '.addresses'],
+               ['/settings', '.value'],
+               ['/account/', 'main form'], ['/account/admin/users', 'main table'], ['/account/admin/users/new', 'main form'],
+               ['/account/admin/users/bob', 'main dl'], ['/account/admin/requests', 'main .item'], ['/account/admin/invites', 'main table'],
+               ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'],
+               ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/board', 'main h1'],
+               ['/handbook', '.kg-canvas[data-nodes]'], ['/handbook/tree', '.kg-rows[data-rows]'], ['/projects', 'main h1'],
+               ['/projects/lab', 'main h1'], ['/agents/', 'main h1'], ['/agents/presets', 'main h1'], ['/agents/keys', 'main h1'],
+               ['/agents/files', 'main table.files tbody tr'],
+               ['/auth/login', 'section.card form'], ['/auth/device', 'section.card'], ['/auth/devices', 'section.card'], ['/auth/logout', 'section.card']];
+const SERVER = { '/auth/login': 'login', '/auth/device': 'device', '/auth/devices': 'devices', '/auth/logout': 'logout' };
+const APPS = ['refhandbook', 'calendar', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb'];
+
+/** A context with the mock site: a mouse, or a finger (touch, a phone's agent). */
+async function context(browser, finger, width) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'ko-KR', ...(finger ? { hasTouch: true, isMobile: true } : {}) });
+  await mock.install(ctx);
+  await ctx.route(/\/auth\/(login|device|devices|logout)(\?.*)?$/, (route) => {
+    const page = SERVER[new URL(route.request().url()).pathname];
+    return route.fulfill({ path: `${__dirname}/out/sso-${page}.html`, contentType: 'text/html' });
+  });
+  mock.reset();
+  mock.put('site', 'prefs', { apps: APPS });
+  return ctx;
+}
+
+module.exports = { PAGES, SERVER, APPS, context, BASE: mock.ORIGIN };

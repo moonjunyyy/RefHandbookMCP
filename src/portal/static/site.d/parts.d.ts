@@ -75,7 +75,6 @@ export declare function showPending(): void;
 export declare function act<T>(button: HTMLButtonElement | null, fn: () => Promise<T>): Promise<T | undefined>;
 /** A button: one verb, and the action it runs (held while it runs). kind: '' | 'secondary' | 'danger' | 'link'. */
 export declare function button(text: string, fn: (b: HTMLButtonElement) => void | Promise<unknown>, kind?: string): HTMLButtonElement;
-/** A switch: on or off, kept at once; it springs back when the keeping fails. */
 export declare function toggle(label: Child, on: boolean, fn: (on: boolean) => Promise<unknown>, attrs?: Record<string, unknown>): HTMLLabelElement;
 /** One choice of several, kept at once. */
 export declare function select(name: string, choices: [string, string][], value: string, fn: (v: string) => Promise<unknown>): HTMLSelectElement;

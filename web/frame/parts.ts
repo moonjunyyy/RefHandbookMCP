@@ -317,6 +317,30 @@ export function button(text: string, fn: (b: HTMLButtonElement) => void | Promis
 }
 
 /** A switch: on or off, kept at once; it springs back when the keeping fails. */
+// A switch (label.switch: toggle() below, and the server pages' own) takes Enter as it takes Space, on every page that
+// loads the frame: inside a form Enter would send the form instead (the sign-in's 'remember this device', 2026-12-14).
+document.addEventListener('keydown', ev => {
+  const el = ev.target;
+  if (ev.key !== 'Enter' || ev.isComposing || ev.repeat || !(el instanceof HTMLInputElement) || el.type !== 'checkbox'
+      || !el.closest('label.switch') || el.disabled) return;
+  ev.preventDefault();
+  el.click();
+});
+
+// A table of records names each cell's column on the cell (data-label), so a phone shows a row as a card of named values
+// (parts.css, ≤560px; docs/frame.md §1.7 R11) — the tables the pages draw and the server's pages' alike, as they appear.
+function labelCells(): void {
+  for (const table of document.querySelectorAll<HTMLTableElement>('.table-wrap > table:not(.files):not(.routes)')) {
+    const names = [...table.querySelectorAll('thead th')].map(th => th.textContent?.trim() ?? '');
+    for (const tr of table.querySelectorAll('tbody tr'))
+      [...tr.children].forEach((td, i) => { const n = names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });
+  }
+}
+let labelling = 0;
+new MutationObserver(() => { labelling ||= requestAnimationFrame(() => { labelling = 0; labelCells(); }); })
+  .observe(document.documentElement, { childList: true, subtree: true });
+labelCells();
+
 export function toggle(label: Child, on: boolean, fn: (on: boolean) => Promise<unknown>, attrs: Record<string, unknown> = {}): HTMLLabelElement {
   const input = h('input', { type: 'checkbox', checked: on, ...attrs });
   input.addEventListener('change', () => {
