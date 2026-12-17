@@ -25,7 +25,7 @@ from pydantic import Field
 
 from . import gates, graphs
 from .kernel import rules, scopes, sessions
-from .kernel.graph import Graph
+from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
 from .store import HandbookError
 
@@ -723,11 +723,15 @@ def topic_view(g: Graph, E: str) -> list[str]:
                    + (f", and {more} more" if more > 0 else ""))
     listed = ("w_o_directive", "w_o_plan", "w_o_rejudge")
     out += [f.message for f in rules.evaluate(g, "obligation", E, "entry") if f.rule not in listed]
-    found = rules.evaluate(g, "check", E, "entry")
-    errors = [f.message for f in found if f.severity == "block"]
-    warns = [f.message for f in found if f.severity == "warn"]
-    out.append(f"CHECK: {_count(len(errors), 'error')}, {_count(len(warns), 'warning')}")
-    out += [f"  ERROR {m}" for m in errors[:SHOWN]] + [f"  WARN  {m}" for m in warns[:SHOWN]]
+    try:
+        found = rules.evaluate(g, "check", E, "entry")
+    except KernelError as e:  # a rule over its budget: the topic is still read, and the view says what stopped
+        out.append(f"CHECK: not done: {e}")
+    else:
+        errors = [f.message for f in found if f.severity == "block"]
+        warns = [f.message for f in found if f.severity == "warn"]
+        out.append(f"CHECK: {_count(len(errors), 'error')}, {_count(len(warns), 'warning')}")
+        out += [f"  ERROR {m}" for m in errors[:SHOWN]] + [f"  WARN  {m}" for m in warns[:SHOWN]]
     out.append(f"NODES: {total} statements routed. refs(<this id>) lists them; "
                "query(\"SELECT id, type, state, head FROM rows WHERE topic = '<name>'\") reads many.")
     return out
