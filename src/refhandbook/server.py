@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import agents_api, cap_api, entry_api, graphs, render, work_api
+from . import agents_api, cap_api, entry_api, gates, graphs, render, work_api
 from .store import Handbook, HandbookError, slugify
 
 # What a conversation is given when the server is loaded. A client shows only its first few thousand
@@ -165,6 +165,7 @@ def _attached() -> Handbook:
 def lookup(
     situation: Annotated[str, Field(description="The situation as observed: error text, what the user just did, or a few words.")],
     limit: int = 5,
+    session: Annotated[str, Field(description="The session start returned: the lookup and the cards it offers are recorded; the session's writes wait until one of them (or sys-no-card) is opened.")] = "",
 ) -> str:
     """Find the cards that fit a situation: a fault, a request, or what just happened in the conversation
     (the user corrected something, a command was refused). Returns each candidate's condition, to be
@@ -173,6 +174,7 @@ def lookup(
     rows = hb.lookup(situation, limit)
     for r in rows:
         r["routes"] = _routes(hb, r["id"])
+    gates.note(session, "lookup", situation, offers=[r["id"] for r in rows])
     return render.candidates(situation, rows)
 
 
@@ -187,6 +189,7 @@ def _routes(hb: Handbook, card: str) -> list[tuple[str, str]]:
 def open_entry(
     id: str,
     rev: Annotated[int | None, Field(description="A kept earlier revision to show instead of the card in use.")] = None,
+    session: Annotated[str, Field(description="The session start returned: the card counts as read for its gates.")] = "",
 ) -> str:
     """Show one card: its condition, what to do at once, its numbered steps, and its related cards.
     Follow it in order. Its head line gives 'rev N': the base a later save_entry of this card names."""
@@ -202,6 +205,7 @@ def open_entry(
     if parts:
         card = (f"SPLIT BEFORE USE: this card holds more than one topic ({' · '.join(parts)}). Split it first "
                 "(lookup('split a card')), then follow the part that fits.\n\n" + card)
+    gates.note(session, "card", e["id"])
     return card
 
 

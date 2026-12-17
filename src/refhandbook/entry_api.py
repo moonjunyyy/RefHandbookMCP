@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from . import graphs
+from . import gates, graphs
 from .kernel.graph import ID_RE, Graph
 from .store import HandbookError
 
@@ -63,8 +63,10 @@ def entry_node(
     id: Annotated[str, Field(description="An entry node to retitle; empty makes a new one.")] = "",
     question: Annotated[str, Field(description="The question the topic answers; optional.")] = "",
     name: Annotated[str, Field(description="A short handle no other topic has (geo, handbook-graph): add(topic=…) and <name>/<short name> take it; optional.")] = "",
+    why_new: Annotated[str, Field(description="When existing topics share the new one's words: why this work is not theirs (one statement). Refused without it then.")] = "",
 ) -> str:
-    """Make a topic (an entry node: nodes are added to it and routed from it), or retitle one. Returns its id."""
+    """Make a topic (an entry node: nodes are added to it and routed from it), or retitle one. Returns its id.
+    A new topic whose words overlap an existing topic's is refused unless why_new says why it is not that topic's."""
     g = _g()
     name = name.strip()
     if name and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,60}", name):
@@ -78,6 +80,17 @@ def entry_node(
             _entry(g, id)
             g.update_node(id, actor=ACTOR, content=title, attrs=more or None)
             return f"entry {id}: {title}"
+        why = why_new.strip()
+        if len(why) > 400:
+            raise EntryError(f"REFUSED: why_new is {len(why)} characters (at most 400): one statement. Nothing was written.")
+        close = gates.similar_topics(g, title, question, name) if gates.ENABLED else []
+        if close and not why:
+            listed = "; ".join(f"{i} ({t}) shares {', '.join(w[:4])}" for i, t, w in close)
+            raise EntryError(f"REFUSED (gate): topics with the same words exist: {listed}. Work that is their line is added "
+                             "there (add(topic=…); a node may be routed from both with ref). If it is not their line, "
+                             "say why: entry_node(…, why_new='<one statement>'). Nothing was written.")
+        if why:
+            more["why_new"] = why
         nid = "n:" + secrets.token_hex(16)
         g.tick()  # each write is an event of its own: "latest" orders links by when they were made
         g.put_node(nid, "entry", actor=ACTOR, content=title, attrs=more)
@@ -251,6 +264,7 @@ def refs(
     types: Annotated[list[str] | None, Field(description="Only these link types (ref, tagged, basis, on, replaces, a card relation …); inverse names work too.")] = None,
     entry: Annotated[str, Field(description="The topic whose bookmarks and labels apply (default: the node itself when it is a topic).")] = "",
     seed: Annotated[int, Field(description="For order=random: 0 draws one; the same seed lists the same order.")] = 0,
+    session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
 ) -> str:
     """List a node's refs (or reverse refs) as (id, title) pairs, grouped by link type, k at a time. Reading
     only: nothing in the graph changes. Open one with open_node, or list its refs in turn."""
@@ -284,6 +298,7 @@ def refs(
     out = [head] + [line for typ, items in groups.items() for line in (f"{typ} ({len(items)})", *items)]
     if start + k < len(latest):
         out.append(f"next: cursor o:{start + k}" + (f" with seed {seed}" if order == "random" else ""))
+    gates.note(session, "read", node)
     return "\n".join(out)
 
 
@@ -294,6 +309,7 @@ def _names(g: Graph, sql: str, node: str, type_: str) -> str:
 
 def open_node(
     node: Annotated[str, Field(description="Any node id; a topic also by its name.")],
+    session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
 ) -> str:
     """Open one node: what it is, who wrote it, what it says, what it rests on, and how many links of each type
     leave and reach it (list them with refs). A topic shows what is open in it: its open directives, its
@@ -331,6 +347,7 @@ def open_node(
         if shown:
             lines += ["", "attrs: " + json.dumps(shown, ensure_ascii=False)[:600]]
     lines += ["", f"refs out: {count('src')}", f"refs in: {count('dst')}"]
+    gates.note(session, "read", node)
     return "\n".join(lines)
 
 
@@ -493,6 +510,7 @@ def tree(
                                             "history) unless something open is below it.")] = False,
     entry: Annotated[str, Field(description="For a node read down: the topic whose nodes are walked (default: the "
                                             "first topic that routes to it).")] = "",
+    session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
 ) -> str:
     """Read the graph as a tree: one line a node, indented under its parent, with its name, state, type and first
     words, and its id to open. A node has one parent here; what else it rests on is marked on its line (+on:
@@ -513,6 +531,7 @@ def tree(
         out.append(f"… {got['cut']} more lines: raise k, lower depth, or read a branch from its node")
     if not got["rows"]:
         out.append("(nothing below)")
+    gates.note(session, "read", got["root"]["id"])
     return "\n".join(out)
 
 

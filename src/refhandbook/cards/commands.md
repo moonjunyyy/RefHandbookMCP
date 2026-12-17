@@ -15,5 +15,6 @@ KEYS: commands; tools; how do I; which tool; 명령; 도구; 어떻게
 | read one node or a topic | open_node; its links: refs |
 | read many nodes | query (one SELECT) |
 | find and read a card | lookup, open_entry; write one: save_entry, relate |
+| read so that the gates count it | lookup · open_entry · open_node · refs · tree · query with session |
 | keep a short note of your own | memo |
 | compute | cap · run · job · files (lookup "sandbox") |

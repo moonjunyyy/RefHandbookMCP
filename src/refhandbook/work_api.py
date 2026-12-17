@@ -23,7 +23,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import graphs
+from . import gates, graphs
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph
 from .kernel.packages import work
@@ -146,7 +146,7 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
 PROCEDURE = """\
 PROCEDURE: every message, in this order
 1. What the user is after (an ask, a decision, a correction): write its intent, inferred from the message in its context, not their wording; a doubt about it is held as readings (sys-intent). Said again or made more specific: change the node that holds it (sys-restatement). Only a new ask: add(type="directive"), one per node.
-2. Before acting, read what the work rests on: open_node(<topic>) shows what is open in it; lookup(<situation>) finds the card to follow; refs and query read the rest.
+2. Before acting, read what the work rests on: open_node(<topic>) shows what is open in it; lookup(<situation>) finds the card to follow; refs and query read the rest. A read names the session (session=…): the GATES below count only such reads.
 3. Act. Each result is one node: add(type, text, topic, basis=[what it rests on]). Each change is one set. A correction changes the node it corrects in place (set), and what rests on it is re-judged.
 4. A directive you finished: set(state="done"). One you leave open: carry(node, why).
 5. Before the reply: end(session). It refuses while something is left, and says what.
@@ -163,6 +163,17 @@ def _signals() -> list[str]:
         return []
     return ["SIGNALS: when one fits, open its card (open_entry) before anything else"] + [
         f"  {r[1].strip()} → {r[0]}" for r in rows]
+
+
+GATES = """\
+GATES: a write is refused until its session has read what it needs (gates.py). Each refusal lists what to read.
+  every lookup is settled: one of the cards it offered is opened, or sys-no-card
+  after a directive is written, a lookup(situation, session) comes before any other write
+  after a refusal, sys-refusal is opened before the next write
+  a write that is a card's occasion (intent, restatement, correction, types, basis, evidence, …) waits for that card
+  a statement in a topic waits until the topic is read and sys-enter and the cards it bookmarks are opened
+  a verdict on a claim resting on a document waits for a reading of that document in the topic
+  a new topic whose words overlap an existing topic's needs why_new"""
 
 
 def _has(hb: Any, table: str) -> bool:
@@ -273,7 +284,7 @@ def start(
             scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
     return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), "", PROCEDURE, "",
-                      *_signals(), "", *_due(g), *_topics(g)])
+                      *_signals(), "", *([GATES, ""] if gates.ENABLED else []), *_due(g), *_topics(g)])
 
 
 # ── naming and finding ───────────────────────────────────────────────────
@@ -428,13 +439,14 @@ def add(
     """Add one node: one statement of one type, routed from one topic, resting on its basis. Refused when
     the text holds more than one statement or runs long: write one node per statement and link them.
     Returns the node's short name in the topic and its id."""
-    return put(G(), session, type, text, topic, basis, state, by, evidence)[2]
+    return put(G(), session, type, text, topic, basis, state, by, evidence, gated=True)[2]
 
 
 def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[str] | None = None, state: str = "",
-        by: str = "", evidence: str = "", *, dry: bool = False) -> tuple[str, str, str]:
+        by: str = "", evidence: str = "", *, dry: bool = False, gated: bool = False) -> tuple[str, str, str]:
     """add, on a given graph, for a command that writes a node as part of its own act (the plan that keeps a job's
-    promise): the node's short name, its id, and add's line. dry: every refusal add would give, nothing written."""
+    promise): the node's short name, its id, and add's line. dry: every refusal add would give, nothing written.
+    gated: the gates apply (the add command); a command's own node (a job's plan) is not the model's statement."""
     type = (type or "").strip().lower()
     if type not in work.TYPES and type != work.DOCUMENT:
         raise WorkError(f"REFUSED: type is one of {', '.join(work.TYPES)}, {work.DOCUMENT}. Nothing was written.")
@@ -449,6 +461,10 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         targets = [resolve(g, b, E["id"]) for b in basis or []]
         status = state.strip() or _default_state(type, by)
         k = _state(g, type, status)
+        if gated:
+            ctx = gates.context(g, "add", type=type, by=by, state=k, evidence=evidence, targets=targets,
+                                topics=[E["id"]], sid=s["id"])
+            gates.check(g, s, ctx | {"directive_write": type == "directive"})
         if dry:
             return "", "", ""
         rid = _next_name(g, E["id"], work.LETTER.get(type, work.DOC_LETTER))
@@ -464,6 +480,8 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         for t in dict.fromkeys(targets):
             g.link(nid, work.BASIS, t, actor=ACTOR)
         _touch(g, s, nid, [E["id"]])
+        if gated and type == "directive":
+            gates.wrote(g, s["id"], "directive", nid)
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
     return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}"
 
@@ -495,7 +513,16 @@ def set_field(
         s = _session(g, session)
         nid = resolve(g, node)
         n = g.node(nid)
+        if n["type"] == "entry":
+            ctx = gates.context(g, "set", type="entry", field=field, sid=s["id"])
+        else:
+            new = _state(g, n["type"], value) if field == "state" and (n["type"] in work.TYPES or n["type"] == work.DOCUMENT) else ""
+            basis = [e["dst"] for e in g.edges(src=nid, type_=work.BASIS)] if field == "state" and n["type"] == "claim" else []
+            ctx = gates.context(g, "set", type=n["type"], by=n.get("origin") or "", field=field, state=new, targets=basis,
+                                topics=_topics_of(g, nid), node=n, sid=s["id"])
+        ctx["directive_write"] = n["type"] == "directive"
         _claim(g, s, nid)
+        gates.check(g, s, ctx)
         said = ""
         if n["type"] == "entry":
             if field == "map":
@@ -542,6 +569,11 @@ def set_field(
         else:
             raise WorkError("REFUSED: field is text, state, by or evidence (a document also takes synced). "
                             "Nothing was written.")
+        if (field == "text" and ctx["other_writer"]) or (field == "state" and ctx["state"] in work.CLASSES["invalidating"]):
+            if extra := gates.corrected(g, s["id"], n):  # a later session's correction of it is a repeat
+                g.update_node(nid, actor="kernel", validate=False, attrs=extra)
+        if field == "text" and n["type"] == "directive":
+            gates.wrote(g, s["id"], "directive", nid)
         _touch(g, s, nid)
     return f"{_name(g, nid)} {field}{said or ' set'}"
 
@@ -575,6 +607,9 @@ def link(
     with g.tx():
         s = _session(g, session)
         a, t, b = _ends(g, src, type, dst)
+        n = g.node(a)
+        gates.check(g, s, gates.context(g, "link", type=n["type"], by=n.get("origin") or "", state=n.get("state") or "",
+                                        targets=[b] if t == work.BASIS else [], topics=_topics_of(g, a), sid=s["id"]))
         _claim(g, s, a)
         g.link(a, t, b, actor=ACTOR)
         _touch(g, s, a)
@@ -592,6 +627,7 @@ def unlink(
     with g.tx():
         s = _session(g, session)
         a, t, b = _ends(g, src, type, dst)
+        gates.check(g, s, gates.context(g, "unlink", sid=s["id"]))
         _claim(g, s, a)
         if not g.unlink(a, t, b, actor=ACTOR):
             raise WorkError(f"REFUSED: no {t} link {_name(g, a)} → {_name(g, b)}. Nothing was written.")
@@ -610,6 +646,7 @@ def carry(
     why = atom(why, "why")
     with g.tx():
         s = _session(g, session)
+        gates.check(g, s, gates.context(g, "carry", sid=s["id"]))
         nid = resolve(g, node)
         n = g.node(nid)
         if n["type"] != "directive" or n["state"] not in work.CLASSES["u_open"]:
@@ -630,6 +667,7 @@ def end(
     g = G()
     with g.tx():
         s = _session(g, session)
+        gates.check(g, s, gates.context(g, "end", sid=s["id"]))
         sn = _snode(s["id"])
         if idle.strip():
             g.update_node(sn, actor="kernel", validate=False, attrs={"idle": atom(idle, "idle")})
@@ -696,6 +734,23 @@ def topic_view(g: Graph, E: str) -> list[str]:
 
 
 link, unlink = _rereads(link), _rereads(unlink)
+
+
+def _noted(fn: Any) -> Any:
+    """A refused write is recorded for its session (gates: sys-refusal before the next write), then passed on."""
+
+    @functools.wraps(fn)
+    def run(session: str, *args: Any, **kwargs: Any) -> str:
+        try:
+            return fn(session, *args, **kwargs)
+        except Exception:
+            gates.refused(session, fn.__name__)
+            raise
+
+    return run
+
+
+add, set_field, link, unlink, carry, end = (_noted(f) for f in (add, set_field, link, unlink, carry, end))
 READ_TOOLS: list[Any] = []
 WRITE_TOOLS = [start, add, set_field, link, unlink, carry, end]
 TOOLS = {f.__name__: f for f in WRITE_TOOLS}

@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from pydantic import Field
 
-from . import graphs
+from . import gates, graphs
 from .store import HandbookError
 
 SECONDS = 5.0  # a query that runs longer is stopped
@@ -120,6 +120,7 @@ def query(
     q: Annotated[str, Field(description="One SELECT, in SQLite's syntax; 'tables' lists the tables and their columns.")],
     limit: Annotated[int, Field(ge=1, le=1000, description="How many rows to return at most.")] = 100,
     width: Annotated[int, Field(ge=10, le=4000, description="Where a cell is cut, in characters.")] = 120,
+    session: Annotated[str, Field(description="The session start returned: the read is recorded for its gates.")] = "",
 ) -> str:
     """Read the graph with one SELECT (SQLite syntax: JOIN, GROUP BY, WITH RECURSIVE). Reading only. Use it
     for a question about many nodes at once; open_node reads one node whole. Tables:
@@ -164,6 +165,7 @@ def query(
         if size > CHARS:
             break
         lines.append(line)
+    gates.note(session, "query", q)
     shown = len(lines) - 1
     more = "; there are more: narrow the WHERE, select fewer columns, or page with LIMIT … OFFSET" if shown < len(got) else ""
     return "\n".join(lines + [f"{shown} row{'' if shown == 1 else 's'}{more}"])

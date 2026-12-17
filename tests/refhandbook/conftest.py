@@ -71,6 +71,14 @@ class Work:
         return work_api.end(self.s, **kw)
 
 
+@pytest.fixture(autouse=True)
+def _gates_off(monkeypatch):
+    """The gates (gates.py) are tested in test_gates.py; the tests of everything else run without them."""
+    from refhandbook import gates
+
+    monkeypatch.setattr(gates, "ENABLED", False)
+
+
 @pytest.fixture
 def hb():
     hb = Handbook(":memory:")
