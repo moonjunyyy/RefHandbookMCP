@@ -105,7 +105,7 @@ RULES = [
     _r("w_doc_planned", "derive", 'w_doc_planned(Dn) :- attr(Dn, plan, P), P != null, P != "".'),
     # a session and the topics it worked in; a directive another open session has in hand
     _r("w_s_topic", "derive", """
-        w_s_topic(S, E) :- node(S, session, _), edge(S, touched, X), edge(E, ref, X), node(E, entry, _).
+        w_s_topic(S, E) :- node(S, session, _), edge(S, touched, X), not node(X, entry, _), edge(E, ref, X), node(E, entry, _).
         w_s_topic(S, E) :- node(S, session, _), edge(S, touched, E), node(E, entry, _).
     """),
     _r("w_held", "derive", "w_held(S, X) :- node(S, session, _), edge(T, touched, X), node(T, session, open), T != S."),

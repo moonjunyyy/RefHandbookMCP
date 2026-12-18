@@ -291,3 +291,16 @@ def test_the_commands_are_described_in_a_few_lines_each():
     for fn in work_api.WRITE_TOOLS:
         assert len(fn.__doc__) < 520, fn.__name__
     assert graphs.G is work_api.G
+
+
+def test_a_session_works_in_the_topics_of_the_statements_it_changed_not_of_the_entries_they_ref(hb):
+    """A topic that refs another topic's entry is not worked in by a session that only wrote in that other topic."""
+    w = Work(hb)
+    E1 = w.topic()
+    w.add("directive", "Chart the log measure")
+    w.end(idle="a test writes without a user")
+    w2 = Work(hb)
+    E2 = w2.topic(title="Chart notes", name="notes", why_new="its notes, not the chart")
+    entry_api.ref(E1, E2, "notes")
+    w2.add("plan", "collect the notes", topic="notes")
+    assert w2.end(idle="a test writes without a user").startswith("ENDED")

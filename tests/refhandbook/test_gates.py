@@ -128,3 +128,101 @@ def test_with_the_gates_off_nothing_is_refused_for_reading(w, monkeypatch):
     w.add("directive", "Chart the log measure")
     w.add("claim", "the chart is log")
     assert "GATES:" not in work_api.start()
+
+
+# ── the content the server can see: an absence claimed, a finished directive's check line ──
+
+def _frame_check_card(w, hb):
+    """A card tagged `check` in the topic's frame, as the project's '답 전 검사' card is."""
+    E = w.topic()
+    hb.save_entry(title="Reply check", condition="about to reply in this topic", tags=["check"],
+                  items=[{"text": "retrieve, derive, compare"}], atomic=True)
+    graphs.G()
+    entry_api.ref(E, "card:reply-check", "check")
+    entry_api.bookmark(E, "card:reply-check")
+    return E
+
+
+def _enter(w, E, *cards):
+    read(w, "sys-intent", "sys-types", "sys-enter", "sys-ungrounded", "sys-evidence", *cards)
+    entry_api.refs(E, order="bookmarked", session=w.s)
+
+
+def test_a_model_statement_of_absence_waits_for_the_absence_card_a_query_and_a_failed_call(w):
+    E = w.topic()
+    _enter(w, E)
+    out = refused(w.add, "claim", "the step from the pair to the line is a gap: nothing proves it")
+    assert "sys-absence" in out and "query(" in out and "not found:" in out
+    read(w, "sys-refusal", "sys-absence")
+    from refhandbook import query_api
+    query_api.query("SELECT id FROM rows WHERE topic = 'geo'", session=w.s)
+    out = refused(w.add, "claim", "the step from the pair to the line is a gap: nothing proves it")
+    assert "not found:" in out and "query(" not in out
+    read(w, "sys-refusal")
+    w.add("claim", "the step from the pair to the line is a gap: nothing proves it",
+          evidence="not found: query(rows of geo for 'pair line'), open_node(E)")
+    # a user's statement, a plan, and a statement that claims no lack pass as before
+    read(w, "sys-origin")
+    w.add("claim", "the step from the pair to the line is a gap", by="user")
+    w.add("plan", "look for the gap in the record")
+    w.add("claim", "the pair balance holds at every zero")
+
+
+def test_a_finished_directive_in_a_topic_with_a_check_card_carries_its_check_line_citing_nodes_the_session_read(w, hb):
+    E = _frame_check_card(w, hb)
+    _enter(w, E, "reply-check")
+    h = w.add("claim", "the chart is log")
+    u = w.add("directive", "Say where the chart stands")
+    server.lookup("where the chart stands", session=w.s)
+    read(w, "sys-no-card")
+    w.set(u, "state", "answered")
+    out = refused(w.end)
+    assert "check:" in out and "reply-check" in out
+    read(w, "sys-refusal")
+    w.set(u, "evidence", "chat: now. check: 회수 H1 · 유도 ok · 금지선 0 · 반론 0 · 입장 유지")
+    out = refused(w.end)
+    assert f"open_node({h!r}" in out and "H1" in out
+    read(w, "sys-refusal")
+    entry_api.open_node(h, session=w.s)
+    assert w.end().startswith("ENDED")
+
+
+def test_a_check_line_that_names_no_node_of_the_topic_or_nothing_at_all_is_refused(w, hb):
+    E = _frame_check_card(w, hb)
+    _enter(w, E, "reply-check")
+    u = w.add("directive", "Say where the chart stands")
+    server.lookup("where the chart stands", session=w.s)
+    read(w, "sys-no-card")
+    w.set(u, "state", "done")
+    w.set(u, "evidence", "check: 회수 Z99 · 유도 ok")
+    assert "Z99" in refused(w.end)
+    read(w, "sys-refusal")
+    w.set(u, "evidence", "check: 유도 ok · 금지선 0")
+    assert "cites no node" in refused(w.end)
+    read(w, "sys-refusal")
+    w.set(u, "evidence", "check: 회수 not found: query(rows of geo for 'chart stands') · 유도 ok")
+    assert w.end().startswith("ENDED")
+
+
+def test_a_query_whose_result_holds_a_node_counts_as_reading_it(w, hb):
+    from refhandbook import query_api
+    E = _frame_check_card(w, hb)
+    _enter(w, E, "reply-check")
+    h = w.add("claim", "the chart is log")
+    u = w.add("directive", "Say where the chart stands")
+    server.lookup("where the chart stands", session=w.s)
+    read(w, "sys-no-card")
+    query_api.query("SELECT topic, id, head FROM rows WHERE topic = 'geo' AND type = 'claim'", session=w.s)
+    w.set(u, "state", "answered")
+    w.set(u, "evidence", f"check: 회수 H1 {h} · 유도 ok")
+    assert w.end().startswith("ENDED")
+
+
+def test_a_topic_without_a_check_card_asks_for_no_check_line(w):
+    E = w.topic()
+    _enter(w, E)
+    u = w.add("directive", "Say where the chart stands")
+    server.lookup("where the chart stands", session=w.s)
+    read(w, "sys-no-card")
+    w.set(u, "state", "answered")
+    assert w.end().startswith("ENDED")

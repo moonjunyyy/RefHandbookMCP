@@ -22,6 +22,12 @@ recorded. The gates, in the order a refusal lists them:
              what the document says is read in the topic's frame before anything in it is judged.
   topic      entry_node making a topic whose words overlap an existing topic's is refused unless it says why
              the work is not that topic's (why_new).
+  absence    a model statement (claim, assumption, result, object) that says something is missing, unproven or
+             unusable (ABSENCE) waits for sys-absence, a query in the session, and an evidence that names the
+             failed calls ('not found: …'): an absence is never written from what was not searched.
+  check      end, after the session finished a directive (answered, done) in a topic whose frame holds a card
+             tagged 'check', waits for that directive's check line: 'check: …' in its evidence, every node it
+             cites one the session read (open_node, refs, tree, or a query whose result held its nid).
 
 What the server cannot see (what the user said, a draft not yet written) stays with the cards and the model:
 no gate pretends to judge it. A card the store does not hold is never required. Every gate is a refusal that
@@ -50,6 +56,17 @@ ENTER = "sys-enter"
 DECIDED = {"true", "false", "supports", "contradicts", "inconclusive"}  # a verdict on a claim
 NEEDS_BASIS = {"claim", "reading", "object", "symbol", "approximation"}  # a model statement of these rests on something
 FRAMED = set(work.TYPES) - {"directive", "plan", "parked"}  # what a model writes as the topic's knowledge
+ABSENT = "sys-absence"
+ABSENT_TYPES = {"claim", "assumption", "result", "object"}  # a model statement of absence is one of these
+# what a model statement says when it claims a lack: a gap, no proof, unusable because equivalent to an open problem
+ABSENCE = re.compile(r"빈 고리|빈 자리|빈 곳|미증명|증명 안 됨|증명되지 않|증명이 없|증명할 수 없|빠진 고리|빠져 있|더 필요하"  # i18n: data
+                     r"|열린 문제|동치라서|동치이므로|동치여서|\bgap\b|\bunproven\b|missing link|not (?:yet )?proven"  # i18n: data
+                     r"|cannot be (?:proven|shown|used)|no proof|open problem", re.I)
+CHECK_TAG = "check"  # a card so tagged in a topic's frame: a finished directive there carries a check line
+FINISHED = {"answered", "done"}  # the states in which a directive is finished
+RANGE = 50  # how many names a cited range (H105–H107) expands to at most
+_NODE = re.compile(r"n:[0-9a-f]{32}")
+_RID = re.compile(r"(?<![A-Za-z0-9_/])(?:([a-z][a-z0-9-]*)/)?([A-Z]{1,2})(\d+)(?:\s*[–-]\s*(?:[A-Z]{1,2})?(\d+))?(?![A-Za-z0-9])")
 
 _TABLE = ("CREATE TABLE IF NOT EXISTS k_session_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL,"
           " kind TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', ref INTEGER, at REAL NOT NULL)")
@@ -89,9 +106,10 @@ def _read(g: Graph, sid: str, node: str) -> bool:
                         (sid, node)).fetchone() is not None
 
 
-def note(session: str, kind: str, target: str = "", offers: Iterable[str] = ()) -> None:
+def note(session: str, kind: str, target: str = "", offers: Iterable[str] = (), reads: Iterable[str] = ()) -> None:
     """A read that names its session: the session must be open; the read is recorded (a lookup with the cards
-    it offered). A read that names no session is not recorded, and counts for no gate."""
+    it offered; a query with the nodes its result held, each a read). A read that names no session is not
+    recorded, and counts for no gate."""
     sid = (session or "").strip()
     if not sid:
         return
@@ -106,6 +124,8 @@ def note(session: str, kind: str, target: str = "", offers: Iterable[str] = ()) 
         rid = _record(g, sid, kind, target[:300])
         for card in dict.fromkeys(offers):
             _record(g, sid, "offer", card, rid)
+        for node in dict.fromkeys(reads):
+            _record(g, sid, "read", node, rid)
         g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (time.time(), sid))
 
 
@@ -204,9 +224,114 @@ def _reading_on(g: Graph, E: str, doc: str) -> bool:
         (work.BASIS, doc, E, *withdrawn)).fetchone() is not None
 
 
+# ── an absence claimed, a directive finished: what the server can see of the content ─────────
+
+def _tagged(card: str, tag: str) -> bool:
+    """Whether the store's card carries the tag."""
+    try:
+        return graphs.hb().db.execute("SELECT 1 FROM tags WHERE entry_id = ? AND tag = ?", (card, tag)).fetchone() is not None
+    except Exception:  # noqa: BLE001 — a store without cards tags none
+        return False
+
+
+def _entries_of(g: Graph, node: str) -> list[str]:
+    """The topics that route to the node."""
+    return [r[0] for r in g.db.execute(
+        "SELECT e.src FROM k_edges e JOIN k_nodes t ON t.id = e.src AND t.type = 'entry' WHERE e.dst = ? AND e.type = 'ref'"
+        " ORDER BY e.clock", (node,))]
+
+
+def _by_rid(g: Graph, E: str, rid: str) -> str | None:
+    """The node the topic calls by this short name."""
+    r = g.db.execute("SELECT dst FROM k_edges WHERE src = ? AND type = 'ref' AND json_extract(attrs, '$.label') = ?",
+                     (E, rid)).fetchone()
+    return r[0] if r else None
+
+
+def cited(line: str) -> list[tuple[str, str | None, list[str]]]:
+    """What a check line cites: (the token as written, the topic it names or None, the short names it expands to —
+    a node id is its own single name). A range H105–H107 expands to each name; a range runs at most RANGE names."""
+    out: list[tuple[str, str | None, list[str]]] = []
+    for m in _NODE.finditer(line):
+        out.append((m.group(0), None, [m.group(0)]))
+    for m in _RID.finditer(line):
+        topic, letters, a, b = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+        hi = int(b) if b else a
+        if hi < a:
+            a, hi = hi, a
+        names = [f"{letters}{i}" for i in range(a, min(hi, a + RANGE - 1) + 1)]
+        out.append((m.group(0), topic, names))
+    return out
+
+
+def _absence(g: Graph, sid: str, c: dict[str, Any], card: Callable[[str, str], None], need: list[str]) -> None:
+    """A model statement that says something is missing, unproven or unusable waits for the absence card, a search
+    of the record in this session, and an evidence that names the failed calls."""
+    if c["op"] not in ("add", "set") or not c["by"].startswith("model") or c["type"] not in ABSENT_TYPES:
+        return
+    text = c.get("text") or ""
+    if not text or not ABSENCE.search(text):
+        return
+    said = ABSENCE.search(text).group(0)
+    card(ABSENT, f"this says something is missing, unproven or unusable ({said!r}): an absence is claimed only "
+                 "behind a failed search")
+    if g.db.execute("SELECT 1 FROM k_session_events WHERE session = ? AND kind = 'query'", (sid,)).fetchone() is None:
+        need.append(f"query(<the topic's text, for what is said to be missing>, session={sid!r}) — {said!r} is an "
+                    "absence claim: the record is searched in this session before one is written")
+    ev = c.get("evidence") or ((c.get("node") or {}).get("attrs") or {}).get("evidence") or ""
+    if "not found:" not in ev.lower():
+        need.append(f"evidence 'not found: <the calls that failed>' — {said!r} is an absence claim: its evidence names "
+                    "the search that failed (or, if it was found, the statement is not one of absence)")
+
+
+def _finished(g: Graph, sid: str, need: list[str]) -> None:
+    """A directive the session finished (answered, done) in a topic whose frame holds a card tagged CHECK_TAG carries
+    its check line before end: 'check: …' in its evidence, every node it cites one the session read."""
+    done = [r[0] for r in g.db.execute("SELECT DISTINCT target FROM k_session_events WHERE session = ? AND kind = 'finished'",
+                                       (sid,))]
+    for nid in done:
+        n = g.get_node(nid)
+        if n is None or n["type"] != "directive" or n["state"] not in FINISHED:
+            continue
+        Es = _entries_of(g, nid)
+        cards = [f for E in Es for f in _frame(g, E) if _tagged(f, CHECK_TAG)]
+        if not cards:
+            continue
+        label = (n["attrs"] or {}).get("rid") or nid
+        ev = (n["attrs"] or {}).get("evidence") or ""
+        m = re.search(r"check:(.*)", ev, re.S | re.I)
+        if m is None:
+            need.append(f"set({label!r}, 'evidence', '<its evidence> check: <retrieval: the node ids read, or not found: "
+                        f"the calls> · <derivation> · <don\'t-lines> · <objections> · <stance>', session={sid!r}) — {label} was "
+                        f"finished in a topic whose frame holds {cards[0]}: its check line is written before end")
+            continue
+        line = m.group(1)
+        toks = cited(line)
+        if not toks and "not found:" not in line.lower():
+            need.append(f"{label}: its check line cites no node and names no failed call ('not found: <calls>'): the check "
+                        "is not done until the line says what was read or what was searched for and not found")
+            continue
+        for tok, topic, names in toks:
+            tops = Es
+            if topic:
+                r = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?",
+                                 (topic,)).fetchone()
+                tops = [r[0]] if r else []
+            for name in names:
+                target = name if name.startswith("n:") and g.get_node(name) is not None else None
+                if target is None and not name.startswith("n:"):
+                    target = next((x for E in tops if (x := _by_rid(g, E, name))), None)
+                if target is None:
+                    need.append(f"{label}: its check line names {tok} ({name}), which is no node of its topic — cite a node "
+                                "id, a short name of the topic, or <topic>/<short name>")
+                elif not _read(g, sid, target):
+                    need.append(f"open_node({target!r}, session={sid!r}) — {label}'s check line cites {name}: a cited node "
+                                "is one this session read (open_node, refs, tree, or a query whose result holds its nid)")
+
+
 def context(g: Graph, op: str, *, type: str = "", by: str = "", field: str = "", state: str = "", evidence: str = "",
             targets: Iterable[str] = (), topics: Iterable[str] = (), node: dict[str, Any] | None = None,
-            sid: str = "") -> dict[str, Any]:
+            sid: str = "", text: str = "") -> dict[str, Any]:
     """What a write is, as the gates read it."""
     nodes = [n for t in dict.fromkeys(targets) if (n := g.get_node(t)) is not None]
     other = corrected = False
@@ -215,7 +340,7 @@ def context(g: Graph, op: str, *, type: str = "", by: str = "", field: str = "",
         other = w is not None and w != sid
         corrected = any(x != sid for x in (node.get("attrs") or {}).get("corrected_by") or [])
     return {"op": op, "type": type, "by": (by or "").strip().lower(), "field": field, "state": state,
-            "evidence": evidence, "targets": nodes, "topics": list(topics), "node": node,
+            "evidence": evidence, "targets": nodes, "topics": list(topics), "node": node, "text": text,
             "other_writer": other, "corrected_before": corrected}
 
 
@@ -254,6 +379,9 @@ def check(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> None:
             hit = False
         if hit:
             card(cid, why)
+    _absence(g, sid, c, card, need)
+    if c["op"] == "end":
+        _finished(g, sid, need)
     if c["type"] in FRAMED and c["op"] in ("add", "set") and not c["by"].startswith(("user", "entailed")):
         for E in c["topics"][:1]:
             name = (g.node(E)["attrs"] or {}).get("name") or E

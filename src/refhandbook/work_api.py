@@ -463,7 +463,7 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         k = _state(g, type, status)
         if gated:
             ctx = gates.context(g, "add", type=type, by=by, state=k, evidence=evidence, targets=targets,
-                                topics=[E["id"]], sid=s["id"])
+                                topics=[E["id"]], sid=s["id"], text=text)
             gates.check(g, s, ctx | {"directive_write": type == "directive"})
         if dry:
             return "", "", ""
@@ -519,7 +519,7 @@ def set_field(
             new = _state(g, n["type"], value) if field == "state" and (n["type"] in work.TYPES or n["type"] == work.DOCUMENT) else ""
             basis = [e["dst"] for e in g.edges(src=nid, type_=work.BASIS)] if field == "state" and n["type"] == "claim" else []
             ctx = gates.context(g, "set", type=n["type"], by=n.get("origin") or "", field=field, state=new, targets=basis,
-                                topics=_topics_of(g, nid), node=n, sid=s["id"])
+                                topics=_topics_of(g, nid), node=n, sid=s["id"], text=value if field == "text" else "")
         ctx["directive_write"] = n["type"] == "directive"
         _claim(g, s, nid)
         gates.check(g, s, ctx)
@@ -574,6 +574,8 @@ def set_field(
                 g.update_node(nid, actor="kernel", validate=False, attrs=extra)
         if field == "text" and n["type"] == "directive":
             gates.wrote(g, s["id"], "directive", nid)
+        if field == "state" and n["type"] == "directive" and ctx["state"] in gates.FINISHED:
+            gates.wrote(g, s["id"], "finished", nid)  # end asks for its check line where the topic's frame has one
         _touch(g, s, nid)
     return f"{_name(g, nid)} {field}{said or ' set'}"
 
