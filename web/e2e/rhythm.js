@@ -15,7 +15,8 @@
 //   R10 a small mark beside a heading or a label (help's i) sits on the middle of its line;
 //   R11 a table is no wider than its box (one that is scrolls sideways inside it);
 //   R12 running text is the body's size (within 6%) — a page does not mix sizes of the same kind of text;
-//   R13 a pill (a tag, a chip) and a control's label stand on one line.
+//   R13 a pill (a tag, a chip) and a control's label stand on one line;
+//   R14 the header's content and the page's stand on one left edge and one right edge.
 // Three windows: a phone with a finger (390px), a narrow window (768px) and a wide one (1280px). First line of the
 // output: "rhythm: N pages × 3 windows, violations: M"; then each place once, with the windows it holds at.
 const { chromium } = require('playwright');
@@ -182,6 +183,13 @@ const RULES = () => {
       }
     }
     if (bands.length > 1) out.push(['R13', `${where(el)} in ${bands.length} lines`]);
+  }
+  // R14 — the header's edges are the page's
+  const head = document.querySelector('body > header'), page = document.querySelector('main');
+  if (head && page && seen(head) && seen(page)) {
+    const edge = (el) => { const b = box(el), cs = getComputedStyle(el); return [b.left + px(el, 'paddingLeft'), b.right - px(el, 'paddingRight')]; };
+    const [hl, hr] = edge(head), [pl, pr] = edge(page);
+    if (Math.abs(hl - pl) > 1.5 || Math.abs(hr - pr) > 1.5) out.push(['R14', `header ${Math.round(hl)}–${Math.round(hr)} · page ${Math.round(pl)}–${Math.round(pr)}`]);
   }
   // R10 — a mark on its line
   for (const m of document.querySelectorAll('details.help > summary')) {
