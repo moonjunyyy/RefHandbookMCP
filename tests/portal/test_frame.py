@@ -50,7 +50,57 @@ def test_the_tokens_are_the_only_place_a_colour_is_named():
 
 SPACE = re.compile(r"(?:^|[;{])\s*(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)?\s*:\s*([^;}]+)", re.M)
 PX = re.compile(r"\d+(?:\.\d+)?px")
-RATCHET_PX = 32  # px literals left in parts.css spacing declarations (hairlines of 1-3px, the page's width): only down from here
+RATCHET_PX = 32  # px literals left in parts.css spacing declarations (hairlines of 1-3px): only down from here
+
+
+_HAIRLINE = 3
+_LENGTH_PX = re.compile(r"(?<![\w.-])(\d+(?:\.\d+)?)px")
+_NOT_A_SIZE = re.compile(r"^(border(-\w+)*|outline(-\w+)*|box-shadow|text-shadow|filter|backdrop-filter|transition|animation|letter-spacing|"
+                         r"stroke(-\w+)*|text-underline-offset)$")
+# What may still name a length in px past a hairline, and why (docs/frame.md §1.6): everything else is the window's scale.
+_KEPT_PX = {"--shadow-pop": "a shadow's offset and blur", "--radius": "the person's corner (frame.ts writes it in px)",
+            "--radius-s": "the person's corner", "--panel-radius": "the corner's cap", "--control-radius": "the corner's cap",
+            "--grid-radius": "the corner's cap", "--reach": "the scale's own ends (360px, 1240px)",
+            "--control-h": "a fingertip's least height (pointer: coarse)", "initial-value": "a registered property's fallback"}
+
+
+def _declarations(text):
+    """(selector, property, value) of a style sheet, @-rules flattened."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    out, stack, buf = [], [], ""
+    for ch in text:
+        if ch == "{":
+            stack.append(buf.strip()); buf = ""
+        elif ch == "}":
+            if buf.strip() and stack:
+                for decl in buf.split(";"):
+                    if ":" in decl:
+                        prop, value = decl.split(":", 1)
+                        out.append((stack[-1], prop.strip(), value.strip()))
+            if stack:
+                stack.pop()
+            buf = ""
+        else:
+            buf += ch
+    return out
+
+
+def test_every_size_follows_the_window():
+    """docs/frame.md §1.6: every size of the site follows one measure of the window — the space a unit's multiples, the letters
+    and what holds them in rem, a panel bound to the window in vh — so no length past a hairline is named in px, but for
+    what _KEPT_PX names and the flow designer's picture (its blocks are measured in px by flows.ts)."""
+    theme = (STATIC / "theme.css").read_text()
+    assert "--window: min(100vw, 160vh)" in theme and "--reach:" in theme and "--u: calc(" in theme
+    assert all(f"--s{i}: " in theme for i in range(1, 6)) and theme.count("var(--u)") >= 8  # the space: one unit's multiples
+    stray = []
+    for name in ("theme.css", "chrome.css", "parts.css", "widgets.css", "guide.css", "background.css"):
+        for sel, prop, value in _declarations((STATIC / name).read_text()):
+            if _NOT_A_SIZE.match(prop) or not any(float(n) > _HAIRLINE for n in _LENGTH_PX.findall(value)):
+                continue
+            if prop in _KEPT_PX or (".flow-" in sel and prop in ("font", "font-size")):
+                continue
+            stray.append(f"{name}: {sel[:60]} {{ {prop}: {value[:60]} }}")
+    assert not stray, "lengths in px outside the window's scale:\n" + "\n".join(stray)
 
 
 def test_space_is_a_token_scale():

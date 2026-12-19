@@ -10,6 +10,11 @@
 //     a button's height, the header's height): more than 8% in 20px is a step, not a change;
 //   · the sign-in's form: the remember switch shares the button's row, or the button is not the form's width;
 //   · a switch does not take Enter (on the sign-in page and on the tree's page).
+// And the window's height (docs/frame.md §1.6: every size follows one measure, the width but never more than 1.6 times the
+// height): at 390px with a finger and at 768, 1280 and 1920px with a mouse the height goes from 480px to 1320px in steps
+// of 40px, and the scale's sizes (the root letter size, the unit of space, a control's height, a page's heading) must move
+// continuously (no step past 8%), never shrink as the window grows taller, and be the same for two windows of the same
+// measure — and a window cut short must be smaller than the same window at its full height.
 // The sign-in's pages are the server's, rendered by fluid-pages.py into out/ (run.sh). First line of the output:
 // "fluid: N pages × widths, violations: M"; then each violation once with the widths it holds at.
 const { chromium } = require('playwright');
@@ -127,6 +132,55 @@ const MEASURE = (finger) => {
       if (await page.evaluate(() => window.__sent)) note('Enter on a switch sends the form', path, '', 0, kind);
       else if (page.url() === url && (await page.$eval('label.switch input', (e) => e.checked)) === before) note('Enter does not turn a switch', path, '', 0, kind);
     }
+    await ctx.close();
+  }
+  // the window's height
+  const HEIGHTS = Array.from({ length: 22 }, (_, i) => 480 + 40 * i);  // 480 … 1320
+  const SCALE = () => {
+    const probe = (v) => { const d = document.createElement('div'); d.style.cssText = `position:absolute;visibility:hidden;width:${v}`; document.body.append(d); const w = d.getBoundingClientRect().width; d.remove(); return w; };
+    const h1 = document.querySelector('main h1');
+    return { root: Number.parseFloat(getComputedStyle(document.documentElement).fontSize), unit: probe('var(--u)'), control: probe('var(--control-h)'),
+             h1: h1 ? Number.parseFloat(getComputedStyle(h1).fontSize) : NaN };
+  };
+  const tall = [];
+  for (const [kind, width] of [['finger', 390], ['mouse', 768], ['mouse', 1280], ['mouse', 1920]]) {
+    const ctx = await context(browser, kind === 'finger', width);
+    const page = await ctx.newPage();
+    for (const [path, ready] of PAGES.filter(([p]) => ['/', '/account/', '/calendar', '/auth/login'].includes(p))) {
+      await page.setViewportSize({ width, height: HEIGHTS[0] });
+      await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' });
+      await page.waitForSelector(ready, { timeout: 8000 });
+      let last = null;
+      for (const h of HEIGHTS) {
+        await page.setViewportSize({ width, height: h });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const s = await page.evaluate(SCALE);
+        count++;
+        if (last) for (const k of Object.keys(s)) {
+          const a = last[k], b = s[k];
+          if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+          if (b < a - .5) note(`a size shrinks as the window grows taller (${k})`, path, `${a.toFixed(1)} → ${b.toFixed(1)}px`, `${width}×${h}`, kind);
+          if (a > 0 && Math.abs(b - a) / a > .08) note(`a size jumps between neighbouring heights (${k})`, path, `${a.toFixed(1)} → ${b.toFixed(1)}px`, `${width}×${h}`, kind);
+        }
+        last = s;
+      }
+    }
+    await ctx.close();
+  }
+  // two windows of one measure (min(width, 1.6 × height)) have one scale; a window cut short is a smaller one
+  {
+    const ctx = await context(browser, false, 1440);
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/account/`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('main form');
+    const at = async (w, h) => { await page.setViewportSize({ width: w, height: h }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); return page.evaluate(SCALE); };
+    for (const [[w1, h1], [w2, h2]] of [[[1440, 900], [1920, 900]], [[1280, 800], [1600, 800]], [[390, 844], [390, 1200]]]) {
+      const a = await at(w1, h1), b = await at(w2, h2);
+      for (const k of ['root', 'unit', 'control']) if (Math.abs(a[k] - b[k]) > .5) note(`two windows of one measure differ (${k})`, '/account/', `${w1}×${h1} ${a[k].toFixed(1)} · ${w2}×${h2} ${b[k].toFixed(1)}px`, `${w1}×${h1}`, 'mouse');
+    }
+    const full = await at(1280, 900), short = await at(1280, 560);
+    if (!(short.unit < full.unit - .5)) note('a window cut short is not smaller (unit)', '/account/', `1280×560 ${short.unit.toFixed(1)} · 1280×900 ${full.unit.toFixed(1)}px`, '1280×560', 'mouse');
+    tall.push(full, short);
     await ctx.close();
   }
   await browser.close();
