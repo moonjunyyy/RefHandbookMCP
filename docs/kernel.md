@@ -159,9 +159,27 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   to `$TMPDIR`) runs. A widening: the user turns it on in the policy form on `/agents` (or
   `refhandbook policy <name> --exec-work on`); the model proposes a policy of its own with it. A job
   refused with "Permission denied" under a policy without it says so (a HINT line in its result).
-- **Script** — the model's to add, revise, deprecate and remove with no approval, because it can
-  call only what its policy shows; `requires` names the commands it needs, checked at every write
-  and review. A user's script cannot be overwritten by the model.
+- **Script** — a body that fills a form (`agents/forms.py`, since 2026-12-20): the model adds, revises,
+  deprecates and removes one with no approval; `requires` names the commands it needs, checked at every
+  write and review. A user's script cannot be overwritten by the model. A script without a form runs
+  whatever its policy allows, so a version of one the model writes is a widening and waits for the user
+  (the scripts already in force stay in force; `RHB_FORMS=off` lifts it). Scripts had become a general
+  executor: a named record for every calculation, its result whatever it printed.
+- **Form** — what a script may be, the user's (kind `form`: a version the model writes waits for the
+  user): the input types it may declare (file, dir, text), the output types (number, integer, bool,
+  text, file), whether a pass condition is fixed when the script is registered, the policies it may run
+  under, and whether it is run once. Seeded: `test` (a condition over measured values) and `compute`
+  (a one-shot under the default policy). A script of a form declares `inputs` and `outputs` {name:
+  type} (and `condition`, over the value outputs: comparisons, arithmetic, and/or/not, abs/min/max,
+  read and never executed). Its run sees only what it declared: its own /work (the job's, gone with
+  it), each input at `/work/in/<name>` (a file or a folder of the workspace read-only, a text as a
+  file), no mount of the policy. It writes `/work/out/values.json` and `/work/out/<name>[.ext]`; the
+  runner reads them with no link followed, checks each against its type, judges the condition (the
+  verdict is the server's, and goes into the status of the plan that awaits the job), keeps files as
+  blobs, and drops the rest: its standard output always, its standard error unless it failed. A
+  one-shot is `run(name=<form>, body, interpreter, inputs, outputs)` with no record; an input given as
+  `@path` is a file or folder of the workspace. The same body run again asks a later session (shared
+  lane) to give it a name under a form or to stop repeating it.
 - **Job** — one run of one script version, queued by `run`. The tool waits up to 50 s and
   otherwise returns the job's promise at once, so long computations run while the conversation goes
   on; while it waits it releases the server's call lock. The graph keeps the promise: given a session
