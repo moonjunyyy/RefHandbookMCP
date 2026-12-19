@@ -108,8 +108,9 @@ def test_a_run_gives_every_declared_input_by_name_and_nothing_else(ws):
     jid = ws.submit("suite", actor="model", inputs={"suite": "@repo", "note": "the quick run"})
     a = ws.job(jid)["attrs"]
     assert a["form"] == "test" and a["condition"] == "failed == 0"
-    assert sorted(a["inputs"], key=lambda i: i["name"]) == [{"name": "note", "type": "text", "value": "the quick run"},
-                                                          {"name": "suite", "type": "dir", "value": "repo"}]
+    assert sorted(a["inputs"], key=lambda i: i["name"]) == [
+        {"name": "note", "type": "text", "value": "the quick run", "at": "/work/in/note"},
+        {"name": "suite", "type": "dir", "value": "repo", "at": "/work/in/suite"}]
 
 
 def test_a_formed_run_has_its_own_work_its_inputs_under_in_and_no_mount_of_the_policy(ws, tmp_path):
@@ -210,9 +211,129 @@ def test_a_one_shot_leaves_no_record_and_run_again_it_asks_for_a_name(ws):
     jid = out.split()[0]
     a = ws.job(jid)["attrs"]
     assert a["form"] == "compute" and a["policy"] == "default" and a["inputs"][0] == {
-        "name": "data", "type": "file", "value": "data.csv"} and a["inputs"][1]["type"] == "text"
+        "name": "data", "type": "file", "value": "data.csv", "at": "/work/in/data"} and a["inputs"][1]["type"] == "text"
     assert "compute" not in cap_api.cap("list", kind="script")
     out = cap_api.run("", body=body, outputs={"mean": "number"}, wait=0)
     assert out.startswith("AGAIN: the one-shot compute:") and "has run 2 times" in out
     with pytest.raises(CapError, match="not a one-shot"):
         cap_api.run("test", body=body, outputs={"ok": "bool"}, wait=0)
+
+
+# ── where an input stands, the standard streams, the arguments ──────────────────────────
+
+EDIT_SPEC = {"form": "edit", "interpreter": "sh", "outputs": {"log": "file"}, "stdout": "log",
+             "inputs": {"vault": {"type": "dir_rw", "at": "/Vault", "from": "/Vault"},
+                        "args": {"type": "text", "from": ""}}, "args_from": "args"}
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"inputs": {"x": {"type": "dir", "at": "/etc"}}}, "the system's"),
+    ({"inputs": {"x": {"type": "dir", "at": "/work/out/x"}}}, "the run's in or out folder"),
+    ({"inputs": {"x": {"type": "dir", "at": "/work"}}}, "only a folder it may change"),
+    ({"inputs": {"x": {"type": "dir", "at": "../up"}}}, "absolute path"),
+    ({"inputs": {"x": {"type": "text", "at": "/Vault"}}}, "a text is read from"),
+    ({"stdout": "passed"}, "stdout names a file output"),
+    ({"counts": {"report": "PASS"}}, "an integer output is counted"),
+    ({"counts": {"passed": "("}}, "counts passed"),
+    ({"args_from": "suite"}, "args_from names a text input"),
+    ({"inputs": {"x": "dir_rw"}}, "not a type this form takes"),
+])
+def test_where_an_input_stands_and_what_the_streams_give_are_checked(ws, change, said):
+    with pytest.raises(CapError, match=said):
+        ws.caps.add("script", "bad", spec={**TEST_SPEC, **change}, body="true\n", actor="model")
+
+
+def test_a_folder_of_a_policys_mount_stands_where_the_body_reads_it_and_a_changeable_one_only_where_the_mount_is(
+        ws, tmp_path, monkeypatch):
+    from refhandbook.agents import capkinds
+
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    ro = {"value": False}
+    monkeypatch.setattr(ws, "_policy_mounts", lambda name: [{"source": "v", "target": "/Vault", "rw": True}])
+    monkeypatch.setattr(capkinds, "mount_resolve", lambda w, source: (str(vault), ro["value"]))
+    ws.caps.add("script", "tidy", spec=dict(EDIT_SPEC), body="true\n", actor="model")
+    assert ws.resolve_input("/Vault/notes", "dir", "default") == str(vault / "notes")
+    jid = ws.submit("tidy", actor="model", inputs={"args": "--dry 'two words'"})
+    r = Runner(ws)
+    try:
+        spec = r._spec(ws.job(jid), tmp_path / "job")
+    finally:
+        r.close()
+    assert (str(vault), "/Vault") in spec.binds_rw and spec.argv[2:] == ["--dry", "two words"]
+    ro["value"] = True
+    with pytest.raises(WorkspaceError, match="is read-only"):
+        ws.submit("tidy", actor="model")
+    with pytest.raises(WorkspaceError, match="neither a path of the workspace nor under a mount"):
+        ws.resolve_input("/Elsewhere", "dir", "default")
+
+
+COUNTED = r'''
+import json, sys
+spec = json.load(open(sys.argv[1]))
+print("A1 holds: PASS"); print("A2 holds: PASS"); print("B1 off by 1e-3: FAIL"); print("done")
+'''
+
+
+def test_a_test_counted_from_its_output_is_judged_by_the_server_and_keeps_its_output_as_a_file(ws, monkeypatch):
+    ws.caps.add("script", "marks", body="true\n", actor="model", spec={
+        "form": "test", "interpreter": "sh", "outputs": {"log": "file", "passed": "integer", "failed": "integer"},
+        "stdout": "log", "counts": dict(forms.VERDICT), "condition": "failed == 0 and passed > 0"})
+    jid = ws.submit("marks", actor="model")
+    monkeypatch.setattr(wsmod.sandbox, "command", lambda p: [sys.executable, "-I", "-c", COUNTED, p])
+    r = Runner(ws)
+    try:
+        a = r.run_now(jid)["attrs"]
+    finally:
+        r.close()
+    assert a["values"] == {"passed": 2, "failed": 1} and a["verdict"]["passed"] is False
+    assert ws.g.get_blob(a["files"]["log"]["blob"]).decode().endswith("FAIL\ndone\n")
+
+
+# ── the scripts made before forms ───────────────────────────────────────────────────────
+
+MOUNTS = [{"source": "v", "target": "/Vault", "rw": True}, {"source": "w", "target": "/Workspace", "rw": False}]
+
+
+def test_an_old_script_goes_to_test_inspect_or_edit_by_what_its_body_shows():
+    calc = 'from mpmath import zeta\nprint("s=2 PASS" if 1 else "s=2 FAIL")\n'
+    t = forms.legacy_filling({"interpreter": "python3", "policy": "dev", "test": {"args": []}}, calc, MOUNTS)
+    assert t["form"] == "test" and t["counts"] == forms.VERDICT and "test" not in t and "inputs" not in t
+    assert forms.legacy_filling({}, "print(sum(range(10)))\n", MOUNTS)["form"] == "inspect"
+    tool = forms.legacy_filling({}, 'import sys\nroots = sys.argv[1:] or ["/Vault"]\n', MOUNTS)
+    assert tool["form"] == "edit" and tool["args_from"] == "args"
+    assert tool["inputs"] == {"work": {"type": "dir_rw", "at": "/work", "from": "/work"},
+                              "vault": {"type": "dir_rw", "at": "/Vault", "from": "/Vault"},
+                              "workspace": {"type": "dir", "at": "/Workspace", "from": "/Workspace"},
+                              "args": {"type": "text", "from": ""}}
+    assert forms.legacy_filling({}, "cat /work/x.txt\n", MOUNTS)["form"] == "edit"
+
+
+def test_the_upgrade_moves_every_formless_script_of_the_models_once_and_says_what_moved(ws, monkeypatch):
+    monkeypatch.setattr(forms, "REQUIRED", False)  # the old scripts, as they were made
+    ws.caps.add("script", "zeta-check", body='print("PASS")\nprint("FAIL" if 0 else "ok")\n', actor="model",
+                spec={"interpreter": "python3", "test": {"args": [], "expect": "PASS"}})
+    ws.caps.add("script", "grep-it", body='grep -rn "$1" /work\n', actor="model")
+    ws.caps.add("script", "users", body="echo hi\n", actor="user")
+    ws.g.db.execute("DELETE FROM k_meta WHERE key = ?", (forms.FORMS_UPGRADE,))
+    ws._upgrade_forms()
+    assert ws.script("zeta-check")["attrs"]["form"] == "test" and ws.script("grep-it")["attrs"]["form"] == "edit"
+    assert not ws.script("users")["attrs"].get("form")  # the user's own is the user's
+    assert ws.caps.version(ws.caps.get("script", "grep-it"))["body"] == 'grep -rn "$1" /work\n'
+    item = ws.g.db.execute("SELECT text FROM k_queue WHERE lane = 'user' AND why = 'the forms upgrade'").fetchone()[0]
+    assert "edit: 1 — grep-it" in item and "test: 1 — zeta-check" in item
+    assert forms.upgrade(ws.caps, ws._policy_mounts, 0.0) == []  # once
+
+
+def test_an_edit_script_whose_work_is_the_workspace_runs_there_as_before(ws, tmp_path, monkeypatch):
+    monkeypatch.setattr(forms, "REQUIRED", False)
+    ws.caps.add("script", "grep-it", body='grep -rn "$1" /work\n', actor="model")
+    ws.g.db.execute("DELETE FROM k_meta WHERE key = ?", (forms.FORMS_UPGRADE,))
+    ws._upgrade_forms()
+    jid = ws.submit("grep-it", actor="model", inputs={"args": "needle"})
+    r = Runner(ws)
+    try:
+        spec = r._spec(ws.job(jid), tmp_path / "job")
+    finally:
+        r.close()
+    assert spec.work == str(ws.work) and spec.argv[2:] == ["needle"]

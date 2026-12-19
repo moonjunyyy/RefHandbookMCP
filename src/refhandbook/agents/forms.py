@@ -6,24 +6,32 @@ each (2026-12-19: over a hundred scripts, most of them one-off calculations). A 
 fills, so what it takes, what decides it, and what it leaves are declared before it runs:
 
     form     the user's (kind form; a version the model writes waits for the user, like a widening grant):
-               inputs     the input types a script of it may declare: file, dir, text
+               inputs     the input types a script of it may declare: file, dir, text, dir_rw (a folder it may
+                          change: the edit form only)
                outputs    the output types it may declare: number, integer, bool, text (values), file
                condition  required (the pass condition is fixed when the script is registered) or none
                policies   the policies a script of it may run under ("*": any the user granted)
                once       a one-shot: it is not registered under a name; run(body=…) runs it, and what stays
                           is its result on the job (and on the plan that awaits it)
-    script   form, inputs {name: type}, outputs {name: type}, condition (if the form asks for one), interpreter,
-             policy, body. A script without a form is a version that widens what is granted: it waits for the
-             user's approval (REQUIRED; the old scripts in force stay in force).
-    run      the script sees only its declared inputs, under /work/in/<name> (a file or a folder read-only, a
-             text as a file), writes /work/out/values.json (an object of its value outputs) and /work/out/<name>
-             (a file output, any extension), and nothing else stays: its /work is the job's own and goes with
-             it, its standard output is dropped, its standard error is kept only when it failed. The runner
-             reads the outputs, checks them against their types, and judges the condition: the verdict is the
-             server's, not the script's.
+    script   form, inputs, outputs, condition (if the form asks for one), interpreter, policy, body, and:
+               inputs     {name: type} or {name: {type, at, from}}: `at` where the run sees it (default
+                          /work/in/<name>; a folder may stand where the body has always read it, as /Vault;
+                          a dir_rw at /work is the run's /work itself), `from` what it is when the run names
+                          none (a path of the workspace, or one under a mount of the script's policy)
+               stdout     the file output its standard output is kept as
+               counts     {integer output: pattern}: the lines of its standard output that match, counted
+               args_from  the text input whose words are its command-line arguments
+             A script without a form is a version that widens what is granted: it waits for the user's
+             approval (REQUIRED; FORMS_UPGRADE moved the old ones into forms).
+    run      the script sees only its declared inputs, writes /work/out/values.json (an object of its value
+             outputs) and /work/out/<name> (a file output, any extension), and nothing else stays: its /work is
+             the job's own and goes with it (unless a dir_rw input stands there), its standard output is kept
+             only as a declared output, its standard error only when it failed. The runner reads the outputs,
+             checks them against their types, and judges the condition: the verdict is the server's.
 
-The seeded forms are `test` (a condition over measured values: passed or failed) and `compute` (a one-shot
-calculation under the default policy). Nothing here knows a subject."""
+The seeded forms are test (a condition over measured values), compute (a one-shot calculation under the default
+policy), inspect (a named reading or calculation, no verdict) and edit (a named change of declared folders).
+Nothing here knows a subject."""
 
 from __future__ import annotations
 
@@ -31,6 +39,7 @@ import ast
 import json
 import math
 import os
+import posixpath
 import re
 import stat
 from typing import Any
@@ -38,30 +47,42 @@ from typing import Any
 from ..kernel.capabilities import DAY, CapError, Kind, Registry, register
 
 REQUIRED = os.environ.get("RHB_FORMS", "on").strip().lower() not in ("off", "0", "false", "no")
-INPUT_TYPES = ("file", "dir", "text")
+INPUT_TYPES = ("file", "dir", "text", "dir_rw")
 VALUE_TYPES = ("number", "integer", "bool", "text")
 OUTPUT_TYPES = (*VALUE_TYPES, "file")
 SLOT = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 VALUES = "values.json"  # what a script's value outputs are read from, under its out folder
-IN, OUT = "/work/in", "/work/out"
+WORK, IN, OUT = "/work", "/work/in", "/work/out"
 MAX_CONDITION = 400
+MAX_PATTERN = 200
 MAX_TEXT_IN = 64 * 1024  # a text input
 MAX_TEXT_OUT = 10_000  # a text value
 MAX_VALUES = 1 << 20  # values.json
 MAX_FILE = 8 << 20  # one file output
 STDERR_KEPT = 4096  # of a failed run's standard error
+SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc", "/dev", "/tmp",
+          "/run", "/job", "/root", "/sys", "/var")  # where no input stands
 
 SEEDS: dict[str, dict[str, Any]] = {
     "test": {"description": "a test: declared inputs in, measured values out, passed or failed by a condition over "
                             "them that is fixed when the script is registered",
-             "inputs": list(INPUT_TYPES), "outputs": list(OUTPUT_TYPES), "condition": "required", "policies": ["*"],
-             "once": False},
+             "inputs": ["file", "dir", "text"], "outputs": list(OUTPUT_TYPES), "condition": "required",
+             "policies": ["*"], "once": False},
     "compute": {"description": "one calculation: declared inputs in, declared values and files out, run once "
                                "(run(body=…)) under the default policy; it leaves its result and no record",
-                "inputs": list(INPUT_TYPES), "outputs": list(OUTPUT_TYPES), "condition": "none",
+                "inputs": ["file", "dir", "text"], "outputs": list(OUTPUT_TYPES), "condition": "none",
                 "policies": ["default"], "once": True},
+    "inspect": {"description": "a named reading or calculation: declared inputs, read-only, in; declared outputs "
+                               "out; no verdict (a test once a condition is fixed)",
+                "inputs": ["file", "dir", "text"], "outputs": list(OUTPUT_TYPES), "condition": "none",
+                "policies": ["*"], "once": False},
+    "edit": {"description": "a named change: the folders it may change are declared (dir_rw), with what it reads; "
+                            "declared outputs out",
+             "inputs": list(INPUT_TYPES), "outputs": list(OUTPUT_TYPES), "condition": "none", "policies": ["*"],
+             "once": False},
 }
 FORM_FIELDS = ("description", "inputs", "outputs", "condition", "policies", "once")
+FILLED = ("form", "inputs", "outputs", "condition", "stdout", "counts", "args_from")  # what a script of a form declares
 
 
 class FormError(CapError):
@@ -203,16 +224,34 @@ def form(reg: Registry, name: str) -> dict[str, Any]:
     return ver["spec"]
 
 
-def _slots(spec: dict[str, Any], field: str, allowed: list[str]) -> dict[str, str]:
-    got = spec.get(field) or {}
-    if not isinstance(got, dict):
-        raise FormError(f"{field} is {{name: type}}")
-    for k, t in got.items():
-        if not SLOT.match(str(k)):
-            raise FormError(f"{field} name {k!r}: a lowercase letter, then letters, digits or _ (up to 32)")
-        if t not in allowed:
-            raise FormError(f"{field} {k}: {t!r} is not a type this form takes ({', '.join(allowed)})")
-    return dict(got)
+def _at(name: str, t: str, at: Any) -> str:
+    """Where an input stands in the run. A text is a file under /work/in; a file or a folder may stand where the
+    body reads it, never over the system, the run's out folder, or the inputs' folder; a dir_rw may be /work."""
+    default = f"{IN}/{name}"
+    if at in (None, "", default):
+        return default
+    if t == "text":
+        raise FormError(f"input {name}: a text is read from {default}")
+    p = posixpath.normpath(str(at))
+    if not p.startswith("/") or p != str(at).rstrip("/") or "//" in str(at):
+        raise FormError(f"input {name}: at is an absolute path with no . or .. ({at!r})")
+    if p == WORK:
+        if t != "dir_rw":
+            raise FormError(f"input {name}: only a folder it may change stands at {WORK} (it becomes the run's /work)")
+        return p
+    under = lambda root: p == root or p.startswith(root + "/")  # noqa: E731
+    if p == "/" or any(under(r) for r in SYSTEM) or under(OUT) or under(IN):
+        raise FormError(f"input {name}: {p} is the system's, or the run's in or out folder")
+    return p
+
+
+def inputs_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A script's declared inputs, each as {type, at, from?}."""
+    out = {}
+    for k, v in (spec.get("inputs") or {}).items():
+        d = dict(v) if isinstance(v, dict) else {"type": v}
+        out[k] = d
+    return out
 
 
 def fill(reg: Registry, spec: dict[str, Any], *, named: bool = True) -> dict[str, Any]:
@@ -224,15 +263,44 @@ def fill(reg: Registry, spec: dict[str, Any], *, named: bool = True) -> dict[str
                         "body=…, inputs=…, outputs=…)")
     if not f["once"] and not named:
         raise FormError(f"form {spec['form']} is not a one-shot: register a script of it (cap kind script)")
-    spec["inputs"] = _slots(spec, "inputs", f["inputs"])
-    spec["outputs"] = _slots(spec, "outputs", f["outputs"])
-    if not spec["outputs"]:
+    raw = spec.get("inputs") or {}
+    if not isinstance(raw, dict):
+        raise FormError("inputs is {name: type} or {name: {type, at, from}}")
+    ins: dict[str, dict[str, Any]] = {}
+    for k, v in inputs_of(spec).items():
+        if not SLOT.match(str(k)):
+            raise FormError(f"inputs name {k!r}: a lowercase letter, then letters, digits or _ (up to 32)")
+        if set(v) - {"type", "at", "from"}:
+            raise FormError(f"input {k}: an input is {{type, at, from}}")
+        if v.get("type") not in f["inputs"]:
+            raise FormError(f"inputs {k}: {v.get('type')!r} is not a type this form takes ({', '.join(f['inputs'])})")
+        d = {"type": v["type"], "at": _at(k, v["type"], v.get("at"))}
+        if v.get("from") is not None:
+            if not isinstance(v["from"], str) or len(v["from"].encode()) > MAX_TEXT_IN:
+                raise FormError(f"input {k}: from is a path or a text of at most {MAX_TEXT_IN} bytes")
+            d["from"] = v["from"]
+        ins[k] = d
+    ats = [d["at"] for d in ins.values()]
+    if len(set(ats)) != len(ats):
+        raise FormError("two inputs stand at the same place")
+    spec["inputs"] = ins
+    outs = spec.get("outputs") or {}
+    if not isinstance(outs, dict):
+        raise FormError("outputs is {name: type}")
+    for k, t in outs.items():
+        if not SLOT.match(str(k)):
+            raise FormError(f"outputs name {k!r}: a lowercase letter, then letters, digits or _ (up to 32)")
+        if t not in f["outputs"]:
+            raise FormError(f"outputs {k}: {t!r} is not a type this form takes ({', '.join(f['outputs'])})")
+    spec["outputs"] = dict(outs)
+    if not outs:
         raise FormError("a script of a form declares what it leaves: outputs {name: type}")
-    if set(spec["inputs"]) & set(spec["outputs"]):
+    if set(ins) & set(outs):
         raise FormError("an input and an output share a name")
+    _adapters(spec, ins, outs)
     cond = str(spec.get("condition") or "").strip()
     if f["condition"] == "required":
-        values = {k for k, t in spec["outputs"].items() if t in VALUE_TYPES}
+        values = {k for k, t in outs.items() if t in VALUE_TYPES}
         used = names_in(parse_condition(cond)) if cond else set()
         if not cond or not used:
             raise FormError("this form's pass condition is fixed now, over the value outputs (e.g. 'failed == 0'): "
@@ -251,6 +319,37 @@ def fill(reg: Registry, spec: dict[str, Any], *, named: bool = True) -> dict[str
     if spec.get("test"):
         raise FormError("a script of a form has no self-test: its form says what decides it")
     return spec
+
+
+def _adapters(spec: dict[str, Any], ins: dict[str, dict[str, Any]], outs: dict[str, str]) -> None:
+    """stdout, counts and args_from: what of a run's standard streams and arguments the script declares."""
+    so = spec.get("stdout")
+    if so is not None and outs.get(so) != "file":
+        raise FormError(f"stdout names a file output, not {so!r}")
+    counts = spec.get("counts") or {}
+    if not isinstance(counts, dict):
+        raise FormError("counts is {integer output: pattern}")
+    for k, pat in counts.items():
+        if outs.get(k) != "integer":
+            raise FormError(f"counts {k}: an integer output is counted, not {outs.get(k)!r}")
+        if not isinstance(pat, str) or not pat or len(pat) > MAX_PATTERN:
+            raise FormError(f"counts {k}: a pattern of at most {MAX_PATTERN} characters")
+        try:
+            re.compile(pat)
+        except re.error as e:
+            raise FormError(f"counts {k}: {e}") from None
+    if counts:
+        spec["counts"] = dict(counts)
+    else:
+        spec.pop("counts", None)
+    af = spec.get("args_from")
+    if af is not None and ins.get(af, {}).get("type") != "text":
+        raise FormError(f"args_from names a text input, not {af!r}")
+    if any(d["at"] == WORK for d in ins.values()):
+        derived = set(counts) | ({so} if so else set())
+        if set(outs) - derived:
+            raise FormError(f"a script whose /work is a folder of yours leaves only what its standard output gives "
+                            f"(stdout, counts), not {', '.join(sorted(set(outs) - derived))}")
 
 
 # ── a run's outputs ──────────────────────────────────────────────────────
@@ -285,10 +384,34 @@ def _read_at(dfd: int, name: str, cap: int) -> bytes | None:
         os.close(fd)
 
 
-def collect(work: str, outputs: dict[str, str], condition: str | None) -> dict[str, Any]:
-    """What a run left, read from <work>/out with no link followed: {values, files {name: (file name, bytes)},
-    verdict (passed, condition) or None, errors [what does not fit], dropped [what was not declared]}."""
+def collect(work: str | None, outputs: dict[str, str], condition: str | None, *, stdout: bytes = b"",
+            stdout_to: str | None = None, counts: dict[str, str] | None = None) -> dict[str, Any]:
+    """What a run left: {values, files {name: (file name, bytes)}, verdict (passed, condition) or None, errors [what
+    does not fit], dropped [what was not declared]}. The out folder <work>/out is read with no link followed; work
+    None: the run's /work was a folder of the user's, and only its standard output is read."""
     out: dict[str, Any] = {"values": {}, "files": {}, "verdict": None, "errors": [], "dropped": []}
+    counts = counts or {}
+    if stdout_to:
+        out["files"][stdout_to] = ("stdout.txt", stdout[-MAX_FILE:])
+    if counts:
+        lines = stdout.decode(errors="replace").splitlines()
+        for k, pat in counts.items():
+            rx = re.compile(pat)
+            out["values"][k] = sum(1 for line in lines if rx.search(line))
+    rest = {k: t for k, t in outputs.items() if k not in counts and k != stdout_to}
+    if rest and work is None:
+        out["errors"].append(f"no out folder to read {', '.join(rest)} from")
+    elif rest:
+        _read_out(work, rest, out)
+    if condition and not out["errors"]:
+        try:
+            out["verdict"] = {"passed": evaluate(condition, out["values"]), "condition": condition}
+        except FormError as e:
+            out["errors"].append(str(e))
+    return out
+
+
+def _read_out(work: str, outputs: dict[str, str], out: dict[str, Any]) -> None:
     try:
         wfd = os.open(work, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
@@ -296,8 +419,8 @@ def collect(work: str, outputs: dict[str, str], condition: str | None) -> dict[s
         finally:
             os.close(wfd)
     except OSError:
-        out["errors"].append("it left no out folder (/work/out)")
-        return out
+        out["errors"].append(f"it left no out folder ({OUT})")
+        return
     try:
         names = os.listdir(dfd)
         values = {k: t for k, t in outputs.items() if t in VALUE_TYPES}
@@ -323,26 +446,91 @@ def collect(work: str, outputs: dict[str, str], condition: str | None) -> dict[s
                     else:
                         out["values"][k] = got[k]
                 out["dropped"] += sorted(set(got) - set(values))
-        for k, t in outputs.items():
-            if t != "file":
-                continue
-            hits = [n for n in names if n == k or (n.startswith(k + ".") and "/" not in n)]
+        files = {k for k, t in outputs.items() if t == "file"}
+        for k in files:
+            hits = [n for n in names if n == k or n.startswith(k + ".")]
             if len(hits) != 1:
                 out["errors"].append(f"file output {k}: {'none' if not hits else 'more than one'} of {OUT}/{k}[.ext]")
                 continue
             try:
-                data = _read_at(dfd, hits[0], MAX_FILE)
-                out["files"][k] = (hits[0], data or b"")
+                out["files"][k] = (hits[0], _read_at(dfd, hits[0], MAX_FILE) or b"")
             except FormError as e:
                 out["errors"].append(str(e))
-        declared = {VALUES} if values else set()
-        declared |= {f for f, _ in out["files"].values()}
+        declared = ({VALUES} if values else set()) | {f for k, (f, _) in out["files"].items() if k in files}
         out["dropped"] += sorted(set(names) - declared)
     finally:
         os.close(dfd)
-    if condition and not out["errors"]:
+
+
+# ── the scripts made before forms: moved into one, once per store ───────
+
+FORMS_UPGRADE = "forms:upgrade"  # k_meta: when the store's formless scripts were moved into forms
+DATA_PATH = re.compile(r"(?<![\w.$/-])/(?:Vault|Workspace|work|data|mnt|home|srv)(?=[/\s'\"`;:,)\]}]|$)")
+ARGV = re.compile(r"sys\.argv|argparse|\$[1-9@*#]|\$\{[1-9@*#]")
+VERDICT = {"passed": r"\bPASS\b", "failed": r"\bFAIL\b"}  # the marks a calculation printed per criterion
+
+
+def _slot(target: str) -> str:
+    s = re.sub(r"[^a-z0-9_]+", "_", target.lower()).strip("_") or "root"
+    return s if s[0].isalpha() else f"m_{s}"[:32]
+
+
+def legacy_filling(spec: dict[str, Any], body: str, mounts: list[dict[str, Any]]) -> dict[str, Any]:
+    """The form a script made before forms is moved into, by what its body shows, its body unchanged:
+
+      reads nothing of the user's and takes no arguments: a calculation. Printing PASS and FAIL marks, a test
+        (passed and failed counted from its output, condition failed == 0 and passed > 0); otherwise inspect.
+        Either way its output is kept as the file output log.
+      anything else (a path of the user's in its body, or arguments): edit, with what it could reach before,
+        declared — the workspace as its /work and each mount of its policy where it stood (changeable where the
+        mount is) — its arguments as the text input args, and its output as log. Its reach is the old one, now
+        written down: narrowing it is the owner's next step."""
+    new = {k: v for k, v in spec.items() if k not in ("test", *FILLED)}
+    out: dict[str, Any] = {"log": "file"}
+    if not DATA_PATH.search(body) and not ARGV.search(body):
+        if all(re.search(p, body) for p in VERDICT.values()):
+            return {**new, "form": "test", "outputs": {**out, "passed": "integer", "failed": "integer"},
+                    "stdout": "log", "counts": dict(VERDICT), "condition": "failed == 0 and passed > 0"}
+        return {**new, "form": "inspect", "outputs": out, "stdout": "log"}
+    ins: dict[str, Any] = {"work": {"type": "dir_rw", "at": WORK, "from": WORK}}
+    for m in mounts:
+        name = _slot(m["target"])
+        while name in ins:
+            name = f"{name}_"[:32]
+        ins[name] = {"type": "dir_rw" if m.get("rw") else "dir", "at": m["target"], "from": m["target"]}
+    filled: dict[str, Any] = {**new, "form": "edit", "inputs": ins, "outputs": out, "stdout": "log"}
+    if ARGV.search(body):
+        ins["args"] = {"type": "text", "from": ""}
+        filled["args_from"] = "args"
+    return filled
+
+
+def upgrade(reg: Registry, policy_mounts: Any, now: float) -> list[str]:
+    """Move every formless script the model owns into a form (legacy_filling), once per store: a new version by the
+    kernel, the body unchanged. Lines for the log and for the item that tells a later session what moved."""
+    g = reg.g
+    if g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (FORMS_UPGRADE,)).fetchone():
+        return []
+    moved: dict[str, list[str]] = {}
+    failed = []
+    for rec in reg.list("script", states=("active", "deprecated")):
+        if rec["author"] != "model" or not rec["attrs"].get("version"):
+            continue
+        name = rec["attrs"]["name"]
+        ver = reg.version(rec)
+        if ver["spec"].get("form"):
+            continue
         try:
-            out["verdict"] = {"passed": evaluate(condition, out["values"]), "condition": condition}
-        except FormError as e:
-            out["errors"].append(str(e))
-    return out
+            new = legacy_filling(ver["spec"], ver["body"] or "", policy_mounts(ver["spec"].get("policy")))
+            reg.update("script", name, spec=new, actor="kernel", replace=True,
+                       note=f"moved into the {new['form']} form (forms upgrade)")
+            moved.setdefault(new["form"], []).append(name)
+        except CapError as e:
+            failed.append(f"{name}: {e}")
+    with g.tx():  # a bare write would leave Python's implicit transaction open, and the store locked
+        g.db.execute("INSERT INTO k_meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                     (FORMS_UPGRADE, repr(now)))
+    lines = [f"{form_}: {len(names)} — {', '.join(sorted(names))}" for form_, names in sorted(moved.items())]
+    lines += [f"not moved: {x}" for x in failed]
+    g.log("kernel", "forms upgrade: " + "; ".join(lines)[:4000], FORMS_UPGRADE)
+    return lines

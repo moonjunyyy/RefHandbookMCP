@@ -33,6 +33,7 @@ import contextlib
 import hashlib
 import os
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -246,6 +247,7 @@ class Workspace:
         for name, spec in forms.SEEDS.items():  # what a script may be: the user's from here on
             if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:form:{name}",)).fetchone():
                 self.caps.seed("form", name, spec=dict(spec))
+        self._upgrade_forms()
         try:
             if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:policy:{self.DEV}",)).fetchone():
                 self.caps.seed("policy", self.DEV, spec=self.dev_policy_spec())
@@ -253,6 +255,28 @@ class Workspace:
                 self.refresh_dev()
         except KernelError as e:
             self.g.log("kernel", f"dev policy not seeded or refreshed: {e}", f"policy:{self.DEV}")
+
+    def _policy_mounts(self, name: str | None) -> list[dict[str, Any]]:
+        try:
+            return list(self.policy(name or self.DEFAULT)["attrs"].get("mounts") or [])
+        except WorkspaceError:
+            return []
+
+    def _upgrade_forms(self) -> None:
+        """The scripts made before forms, moved into one once (forms.upgrade); a later session is told what moved,
+        and that the edit scripts carry their old reach until narrowed. Never stops the workspace from opening."""
+        try:
+            lines = forms.upgrade(self.caps, self._policy_mounts, time.time())
+            if lines:
+                from .. import workqueue
+
+                with self.g.tx():
+                    workqueue.put(self.g, lane="user", kind="task", priority=1.5, why="the forms upgrade",
+                                  text="the scripts made before forms were moved into forms — " + " · ".join(lines)[:450]
+                                  + " — an edit script still reaches what it reached before: narrow each to what it uses")
+        except Exception as e:  # noqa: BLE001 — the log says what the upgrade missed; it is tried again next time
+            with contextlib.suppress(Exception):
+                self.g.log("kernel", f"forms upgrade not done: {type(e).__name__}: {e}", forms.FORMS_UPGRADE)
 
     def refresh_dev(self) -> str | None:
         """Bring the kernel's development policy to the server's configuration and newest layers:
@@ -458,26 +482,61 @@ class Workspace:
             return {}
         if args:
             raise WorkspaceError(f"a {spec['form']} script takes its inputs by name (inputs), not args")
-        want, given = dict(spec.get("inputs") or {}), dict(given or {})
-        if set(want) != set(given):
-            miss, extra = sorted(set(want) - set(given)), sorted(set(given) - set(want))
+        want, given = forms.inputs_of(spec), dict(given or {})
+        miss = sorted(k for k, d in want.items() if k not in given and "from" not in d)
+        extra = sorted(set(given) - set(want))
+        if miss or extra:
             said = "; ".join(w for w in (miss and f"missing {', '.join(miss)}", extra and f"not declared {', '.join(extra)}")
                              if w)
-            raise WorkspaceError(f"inputs: {said} (it takes {', '.join(f'{k}: {t}' for k, t in want.items()) or 'none'})")
+            takes = ", ".join(f"{k}: {d['type']}" + (" (has a default)" if "from" in d else "") for k, d in want.items())
+            raise WorkspaceError(f"inputs: {said} (it takes {takes or 'none'})")
         ins = []
-        for k, t in want.items():
-            v = given[k]
+        for k, d in want.items():
+            v = given.get(k, d.get("from"))
             if not isinstance(v, str):
                 raise WorkspaceError(f"input {k} is a string")
-            if t == "text":
+            if d["type"] == "text":
                 if len(v.encode()) > forms.MAX_TEXT_IN:
                     raise WorkspaceError(f"input {k}: a text of at most {forms.MAX_TEXT_IN} bytes")
             else:
                 v = v.removeprefix("@")
-                self.input_path(v, t)
-            ins.append({"name": k, "type": t, "value": v})
+                self.resolve_input(v, d["type"], spec.get("policy"))
+            ins.append({"name": k, "type": d["type"], "value": v, "at": d.get("at") or f"{forms.IN}/{k}"})
+        said = {k: spec[k] for k in ("stdout", "counts", "args_from") if spec.get(k)}
         return {"form": spec["form"], "inputs": ins, "outputs": dict(spec["outputs"]),
-                "condition": spec.get("condition") or None}
+                "condition": spec.get("condition") or None, **said}
+
+    def resolve_input(self, value: str, type_: str, policy: str | None) -> str:
+        """The host path of a file or folder given as an input: a path of the workspace (relative, or under /work),
+        or one under a mount of the script's policy (a folder to change only where the mount may be changed). No
+        link anywhere on the way."""
+        from .capkinds import mount_resolve
+
+        v = value
+        if v == forms.WORK or v.startswith(forms.WORK + "/"):
+            v = v[len(forms.WORK):].lstrip("/")
+        if not v.startswith("/"):
+            return self.input_path(v, "dir" if type_ == "dir_rw" else type_)
+        for m in self._policy_mounts(policy):
+            t = m["target"].rstrip("/")
+            if v != t and not v.startswith(t + "/"):
+                continue
+            src, ro = mount_resolve(self, m["source"])
+            if type_ == "dir_rw" and (ro or not m.get("rw")):
+                raise WorkspaceError(f"{value!r}: the mount at {t} is read-only, so it is no folder to change")
+            host = os.path.join(src, *[p for p in v[len(t):].split("/") if p])
+            base = os.path.realpath(src)
+            if os.path.realpath(host) != os.path.normpath(os.path.join(base, *[p for p in v[len(t):].split("/") if p])):
+                raise WorkspaceError(f"{value!r} goes through a link")
+            try:
+                st = os.lstat(host)
+            except FileNotFoundError:
+                raise WorkspaceError(f"no {value!r} under the mount at {t}") from None
+            got = "dir" if stat.S_ISDIR(st.st_mode) else "file" if stat.S_ISREG(st.st_mode) else "special"
+            if got != ("dir" if type_ == "dir_rw" else type_):
+                raise WorkspaceError(f"{value!r} is a {got}, not a {type_}")
+            return host
+        raise WorkspaceError(f"{value!r} is neither a path of the workspace nor under a mount of policy {policy!r}")
 
     def input_path(self, rel: str, type_: str) -> str:
         """The host path of a file or a folder of the workspace given as an input: no link anywhere on the way."""
@@ -1046,22 +1105,27 @@ class Runner:
             rw_mounts, branch_ids = self._branch_views(agent, pol, rw_mounts)
             ids.update(branch_ids)
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
-        work_dir, ins = str(self.ws.work), []
+        work_dir, ins, argv_more = str(self.ws.work), [], []
         if formed:  # its own /work: the inputs under in/, what it leaves under out/; it goes with the job
             wd = jobdir / "work"
             (wd / "in").mkdir(parents=True, exist_ok=True)
             (wd / "out").mkdir(exist_ok=True)
             work_dir = str(wd)
             for inp in j["attrs"]["inputs"]:
-                inside = f"{forms.IN}/{inp['name']}"
+                inside = inp.get("at") or f"{forms.IN}/{inp['name']}"
                 if inp["type"] == "text":
                     (wd / "in" / inp["name"]).write_text(inp["value"])
+                    if inp["name"] == j["attrs"].get("args_from"):
+                        argv_more = shlex.split(inp["value"])
                     continue
                 with self.lock:
-                    host = self.ws.input_path(inp["value"], inp["type"])
+                    host = self.ws.resolve_input(inp["value"], inp["type"], j["attrs"]["policy"])
+                if inside == forms.WORK:  # a folder of the user's is the run's /work, as before forms
+                    work_dir = host
+                    continue
                 st = os.stat(host)
                 ids[inside] = [st.st_dev, st.st_ino]
-                ins.append((host, inside))
+                (rw_mounts if inp["type"] == "dir_rw" else ins).append((host, inside))
         script = jobdir / "script"
         with self.lock:
             script.write_bytes(self.ws.g.get_blob(j["attrs"]["blob"]))
@@ -1079,7 +1143,7 @@ class Runner:
         out = self._egress(j["id"][4:], pol)
         env = {**env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
         return sandbox.Spec(
-            argv=[argv0, "/job/script", *j["attrs"]["args"]],
+            argv=[argv0, "/job/script", *j["attrs"]["args"], *argv_more],
             root=str(jobdir / "root"), work=work_dir, hostetc=str(self.hostetc),
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
             + ins + out.get("binds_ro", []), egress_port=out.get("egress_port"),
@@ -1273,7 +1337,11 @@ class Runner:
             result["egress"] = log
         left = None
         if j["attrs"].get("form") and state != "cancelled":
-            left = forms.collect(str(jobdir / "work"), j["attrs"]["outputs"], j["attrs"].get("condition"))
+            a = j["attrs"]
+            replaced = any(i.get("at") == forms.WORK for i in a.get("inputs") or [])
+            so = (jobdir / "stdout").read_bytes() if (jobdir / "stdout").exists() else b""
+            left = forms.collect(None if replaced else str(jobdir / "work"), a["outputs"], a.get("condition"),
+                                 stdout=so, stdout_to=a.get("stdout"), counts=a.get("counts"))
             result["values"], result["verdict"] = left["values"], left["verdict"]
             result["dropped"] = left["dropped"][:20]
             if left["errors"] and state == "done":

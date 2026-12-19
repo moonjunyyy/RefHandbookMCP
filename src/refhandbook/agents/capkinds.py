@@ -35,7 +35,7 @@ POLICY_FIELDS = {"commands", "network", "ports", "mounts", "layers", "exec_work"
 RESERVED = ("/", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc", "/dev",
             "/work", "/tmp", "/run", "/job", "/root", "/sys", "/var")
 CMD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
-FORMED = ("form", "inputs", "outputs", "condition")  # what a script of a form declares
+FORMED = forms.FILLED  # what a script of a form declares
 
 
 def _ws(reg: Registry) -> Any:

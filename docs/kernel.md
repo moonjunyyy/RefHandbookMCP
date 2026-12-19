@@ -163,17 +163,30 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   deprecates and removes one with no approval; `requires` names the commands it needs, checked at every
   write and review. A user's script cannot be overwritten by the model. A script without a form runs
   whatever its policy allows, so a version of one the model writes is a widening and waits for the user
-  (the scripts already in force stay in force; `RHB_FORMS=off` lifts it). Scripts had become a general
-  executor: a named record for every calculation, its result whatever it printed.
+  (`RHB_FORMS=off` lifts it). Scripts had become a general executor: a named record for every calculation,
+  its result whatever it printed. The ones made before forms were moved into forms once per store (the
+  forms upgrade, at the workspace's first opening; the body unchanged, a new version by the kernel): one
+  that reads nothing of the user's and takes no arguments is a calculation — a `test` when it prints PASS
+  and FAIL marks (counted, condition `failed == 0 and passed > 0`), else `inspect` — and keeps its output
+  as the file `log`; any other is `edit` with what it could reach before, declared (the workspace as its
+  /work, each mount of its policy where it stood, its arguments as the text input `args`). The user's
+  scripts are left as they are. A later session is told what moved, and to narrow each edit script.
 - **Form** — what a script may be, the user's (kind `form`: a version the model writes waits for the
   user): the input types it may declare (file, dir, text), the output types (number, integer, bool,
   text, file), whether a pass condition is fixed when the script is registered, the policies it may run
   under, and whether it is run once. Seeded: `test` (a condition over measured values) and `compute`
-  (a one-shot under the default policy). A script of a form declares `inputs` and `outputs` {name:
-  type} (and `condition`, over the value outputs: comparisons, arithmetic, and/or/not, abs/min/max,
-  read and never executed). Its run sees only what it declared: its own /work (the job's, gone with
-  it), each input at `/work/in/<name>` (a file or a folder of the workspace read-only, a text as a
-  file), no mount of the policy. It writes `/work/out/values.json` and `/work/out/<name>[.ext]`; the
+  (a one-shot under the default policy), `inspect` (a named reading or calculation, no verdict) and
+  `edit` (a named change: the folders it may change are declared, `dir_rw`). A script of a form declares
+  `inputs` ({name: type} or {name: {type, at, from}}: `at` where the run sees it, default
+  `/work/in/<name>`, so a folder may stand where the body has always read it, as /Vault, and a `dir_rw`
+  at /work is the run's /work itself; `from` what it is when the run names none: a path of the workspace
+  or one under a mount of the script's policy, changeable only where the mount is), `outputs` {name:
+  type}, `condition` (over the value outputs: comparisons, arithmetic, and/or/not, abs/min/max, read and
+  never executed), and how its standard streams and arguments count: `stdout` (the file output its
+  standard output is kept as), `counts` ({integer output: pattern}, the matching lines of its standard
+  output), `args_from` (the text input whose words are its arguments). Its run sees only what it
+  declared: its own /work (the job's, gone with it), each input where it stands (read-only unless
+  `dir_rw`; a text as a file), no other mount of the policy. It writes `/work/out/values.json` and `/work/out/<name>[.ext]`; the
   runner reads them with no link followed, checks each against its type, judges the condition (the
   verdict is the server's, and goes into the status of the plan that awaits the job), keeps files as
   blobs, and drops the rest: its standard output always, its standard error unless it failed. A
