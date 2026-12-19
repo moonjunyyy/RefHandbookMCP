@@ -24,13 +24,13 @@ export async function tree(): Promise<void> {
   const where = h('p', { class: 'kg-meta' });
   const body = h('div', { class: 'kg-rows' });
   const bar = h('div', { class: 'kg-bar' });
-  replace(main(), pageHead(t('지식 그래프'), handbookTabs()), bar,
+  replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), bar,
     h('div', { class: 'kg' }, h('div', { class: 'kg-stage kg-outline' }, where, body), side));
 
   const seen = await hb.get('/graph');
   const topics = (seen.nodes as Json[]).filter(n => n.type === 'entry')
     .sort((a, b) => String(a.title).localeCompare(String(b.title)));
-  if (!topics.length) { replace(main(), pageHead(t('지식 그래프'), handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
+  if (!topics.length) { replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
 
   const q = new URLSearchParams(location.search);
   let root = q.get('id') || topics[0].id, dir = q.get('dir') === 'up' ? 'up' : 'down', live = q.get('live') === '1';

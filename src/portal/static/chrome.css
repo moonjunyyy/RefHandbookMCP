@@ -47,6 +47,9 @@ body > header nav details.nav-menu > div { right: auto; left: 0; }
 body > header nav details > div::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--s2) - 2px); height: calc(var(--s2) + 2px); }  /* the pointer crosses the gap */
 body > header nav details > div a { display: block; padding: var(--s2) var(--s2); border-radius: var(--control-radius); color: var(--text); white-space: nowrap; }
 body > header nav details > div a:hover, body > header nav details > div a:focus-visible { background: var(--soft); }
+/* under '⋯', an app's pages besides the one its name opens: beneath its name, set in (parts.ts appBar) */
+body > header nav details > div a.sub { padding-inline-start: calc(var(--s2) + var(--s4)); color: var(--muted); }
+body > header nav details > div a.sub:hover, body > header nav details > div a.sub:focus-visible, body > header nav details > div a.sub[aria-current="page"] { color: var(--text); }
 body > header nav details > div hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
 body > header nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 /* the page's help, an item of the person's menu (guide.ts) */

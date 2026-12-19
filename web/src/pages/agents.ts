@@ -1,14 +1,12 @@
 // The agents' pages over /agents/api/v1: runs (start one from a preset, follow one), API keys, the
 // workspace's files (the presets, each a flow, are flows.ts's). Approving a run the model asked for is the approval page's.
 
-import { act, agents, button, dialog, empty, flashNext, form, go, h, help, keys as pageKeys, link, main, menuButton, meta, num, onMenu, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
-import type { Child, Json, MenuSection } from '/auth/static/site.js';
+import { act, agents, empty, flashNext, form, go, h, help, link, main, meta, num, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
+import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { flowProgress, flowView, presetItem } from './flows';
 import { Key, providerName, roleName } from './grant';
-import { agentTabs } from './tabs';
-import { explorer, inside, parentOf, within as under } from '../lib/explorer';
-import type { Entry } from '../lib/explorer';
+import { folderPage } from '../lib/folder';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -25,7 +23,7 @@ export async function runs(): Promise<void> {
   const waiting = list.filter(r => r.phase === 'requested').length;
   const mine = new Set(keys.map(k => k.ref));
   replace(main(),
-    pageHead(t('에이전트'), agentTabs()),
+    pageHead(t('에이전트')),
     !keys.length && h('p', { class: 'flash error' }, t('실행하려면 먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
     waiting > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 요청이 {n}건 있습니다.', { n: waiting }), ' ', h('a', { href: '/approvals' }, t('승인 화면으로'))),
     section(t('새 실행'),
@@ -132,7 +130,7 @@ async function drawRun(id: string, background = false): Promise<void> {
   const root = h('div');
   const g = r.grant;
   replace(root,
-    pageHead(r.title || r.id, agentTabs()), meta(h('code', null, r.id), ' ', phase(r.phase),
+    pageHead(r.title || r.id), meta(h('code', null, r.id), ' ', phase(r.phase),
       ' · ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') })),
     r.approve_url && h('p', { class: 'flash' }, t('Claude가 요청한 실행입니다. 승인 화면에서 키·모델·한도를 정해 승인하면 시작합니다.'), ' ',
       h('a', { href: r.approve_url }, t('승인 화면으로'))),
@@ -201,7 +199,7 @@ export async function keys(): Promise<void> {
   const provider = h('select', { name: 'provider', onchange: () => custom.classList.toggle('hidden', provider.value !== 'custom') },
     (opts.providers as string[]).map(p => h('option', { value: p }, p === 'custom' ? t('Custom (표준 형식 서버)') : providerName(p))));
   replace(main(),
-    pageHead(t('API 키'), agentTabs()),
+    pageHead(t('API 키')),
     section(t('등록된 키 ({n})', { n: list.length }), list.length ? list.map(k => h('div', { class: 'item' },
       h('div', { class: 'item-head' }, h('b', null, k.ref), tag(providerName(k.provider)), h('code', null, k.fingerprint),
         tag(k.status, k.status === 'ok' ? 'ok' : k.status === 'unchecked' ? 'warn' : 'bad'),
@@ -232,157 +230,26 @@ export async function keys(): Promise<void> {
 // ── files ───────────────────────────────────────────────────────────────────
 
 const filesHref = (p: string) => (p ? `/agents/files?path=${encodeURIComponent(p)}` : '/agents/files');
-const downloadHref = (p: string) => `/agents/api/v1/files/download?path=${encodeURIComponent(p)}`;
-const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
 
-/** The workspace (/work), the user's only way to the sandbox's files: a folder's entries or a file's text, and what
- * the user does with them — download (a folder as a zip), make a folder, rename or move, delete. An entry's actions
- * are its menu (⋯, the right-click, Shift+F10), as the vault's notes have theirs; several entries are picked by
- * their boxes (Shift-click picks a run of them, the head's box all) and handled together from the bar that picking
- * brings up (download as one zip, move into a folder, delete). Esc lets the pick go; Delete deletes it. */
+/** The workspace (/work), the user's only way to the sandbox's files: the site's one folder page (lib/folder.ts) over it —
+ * a folder's entries or a file's text, and what the user does with them (download, a folder as a zip, make a folder,
+ * rename or move, delete, upload), each entry's under its menu (⋯, the right-click, Shift+F10), several picked at once. */
 export async function files(): Promise<void> {
-  const path = trimmed(new URLSearchParams(location.search).get('path') ?? '');
-  const d = await agents.get(`/files?path=${encodeURIComponent(path)}`);
-  const parts = path.split('/').filter(Boolean);
-  const crumbs = [link(filesHref(''), '/work'), ...parts.map((p, i) =>
-    [' / ', link(filesHref(parts.slice(0, i + 1).join('/')), p)])];
-  const redraw = (p: string) => go(filesHref(p));  // the page again, at p (the same page: drawn anew)
-
-  const entryOf = (p: string, kind: string, size?: number): Entry =>
-    ({ name: p.split('/').pop() ?? '', path: p, kind: kind === 'dir' ? 'dir' : kind === 'file' ? 'file' : 'other', size });
-
-  // the tree beside the folder, and what is done to an entry: the site's one file view (lib/explorer.ts), over /work
-  const fileTree = explorer({
+  const path = new URLSearchParams(location.search).get('path')?.trim().replace(/^\/+|\/+$/g, '') ?? '';
+  const page = await folderPage({
     id: 'work',
-    inApp: true,
-    list: async dir => ((await agents.get(`/files?path=${encodeURIComponent(dir)}`)).entries ?? []).map((e: Json) => entryOf(inside(dir, e.name), e.kind, e.size)),
-    href: e => (e.kind === 'other' ? null : filesHref(e.path)),
-    mkdir: p => agents.post('/files/mkdir', { path: p }),
-    move: async (from, to) => (await agents.post('/files/move', { from, to })).path,
-    remove: ps => agents.del(`/files?${ps.map(p => `path=${encodeURIComponent(p)}`).join('&')}`),
+    name: '/work',
+    files: '/agents/api/v1/files',
+    href: filesHref,
     removal: e => (e.kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: e.path })
       : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: e.path })),
-    download: downloadHref,
-    upload: '/agents/api/v1/files/upload',
-  }, {
-    // the page again where the person is: the open thing follows its new name; what went leaves for the folder it was in
-    changed: c => {
-      redraw(c.kind === 'moved' && under(c.from, path) ? c.path + path.slice(c.from.length)
-        : c.kind === 'removed' ? c.paths.reduce((at, p) => (under(p, at) ? parentOf(p) : at), path)
-        : path);
-      return true;
-    },
-  });
-
-  /** An entry's actions, at its row and, for the open file, at its head. */
-  const entryMenu = (p: string, kind: string, opened = false): MenuSection[] => fileTree.menu(entryOf(p, kind), opened);
-
-  // the pick: entries of this folder handled together (their paths, in the folder's order)
-  const entries: Json[] = d.kind === 'dir' ? d.entries : [];
-  const picked = new Set<string>();
-  let anchor = -1;  // the row a Shift-click picks from
-  const boxes: HTMLInputElement[] = [];
-  const all = h('input', { type: 'checkbox', 'aria-label': t('모두 고르기'),
-                           onchange: () => { entries.forEach(e => (all.checked ? picked.add(e.name) : picked.delete(e.name))); shown(); } });
-  const head = h('div', { class: 'actions' });
-  const pickedPaths = () => entries.filter(e => picked.has(e.name)).map(e => inside(path, e.name));
-
-  function pick(i: number, on: boolean, run: boolean): void {
-    const [a, b] = run && anchor >= 0 ? [Math.min(anchor, i), Math.max(anchor, i)] : [i, i];
-    for (let k = a; k <= b; k++) (on ? picked.add(entries[k].name) : picked.delete(entries[k].name));
-    anchor = i;
-    shown();
-  }
-
-  /** The head of the folder: what to do with it, or, while something is picked, with the pick. */
-  function shown(): void {
-    entries.forEach((e, i) => { if (boxes[i]) { boxes[i].checked = picked.has(e.name); boxes[i].closest('tr')?.classList.toggle('picked', boxes[i].checked); } });
-    all.checked = picked.size > 0 && picked.size === entries.length;
-    all.indeterminate = picked.size > 0 && picked.size < entries.length;
-    replace(head, picked.size
-      ? [h('strong', { class: 'picked' }, t('{n}개 고름', { n: picked.size })),
-         button(t('내려받기'), () => location.assign(`/agents/api/v1/files/download?${pickedPaths().map(p => `path=${encodeURIComponent(p)}`).join('&')}`)),
-         button(t('옮기기…'), () => movePicked(), 'secondary'),
-         button(t('지우기'), () => removePicked(), 'danger'),
-         button(t('고르기 해제'), () => { picked.clear(); shown(); }, 'link')]
-      : [button(t('새 폴더'), () => fileTree.makeFolder(path), 'secondary'),
-         button(t('올리기'), () => fileTree.send(path), 'secondary'),
-         button(t('폴더 내려받기 (zip)'), () => location.assign(downloadHref(path)), 'secondary'),
-         path && menuButton(() => entryMenu(path, 'dir', true))]);
-  }
-
-  /** What the dialogs name: the picked entries, a few of them by name. */
-  const naming = (ps: string[]) => h('ul', { class: 'plain small' }, ps.slice(0, 8).map(p => h('li', null, h('code', null, p))),
-    ps.length > 8 && h('li', { class: 'muted' }, t('외 {n}개', { n: ps.length - 8 })));
-
-  async function movePicked(): Promise<void> {
-    const ps = pickedPaths();
-    const into = h('input', { type: 'text', value: path, autofocus: true });
-    if (!await dialog(t('{n}개 옮기기', { n: ps.length }), h('div', { class: 'fields' }, naming(ps),
-      h('label', null, t('옮길 폴더 (비우면 /work)'), into)), { ok: t('옮기기') })) return;
-    const q = trimmed(into.value);
-    if (q === path) return;
-    await agents.post('/files/move', { from: ps, into: q });
-    redraw(path);
-  }
-
-  async function removePicked(): Promise<void> {
-    const ps = pickedPaths();
-    if (!await dialog(t('{n}개 지우기', { n: ps.length }), h('div', null,
-      h('p', null, t('폴더는 그 안의 것과 함께 지워집니다. 되돌릴 수 없습니다.')), naming(ps)),
-      { ok: t('지우기'), danger: true })) return;
-    await agents.del(`/files?${ps.map(p => `path=${encodeURIComponent(p)}`).join('&')}`);
-    redraw(path);
-  }
-
-  pageKeys([
-    { key: 'Escape', label: t('고르기 해제'), run: () => { picked.clear(); shown(); }, when: () => picked.size > 0 },
-    { key: 'Delete', label: t('고른 것 지우기'), run: () => removePicked(), when: () => picked.size > 0 },
-  ]);
-
-  const entryRow = (e: Json, i: number) => {
-    const p = inside(path, e.name);
-    const whole = e.kind === 'dir' || e.kind === 'file';
-    const box = boxes[i] = h('input', { type: 'checkbox', 'aria-label': t('{name} 고르기', { name: e.name }) });
-    box.addEventListener('click', (ev: MouseEvent) => pick(i, box.checked, ev.shiftKey));
-    // a row is dragged onto a folder — of the tree, or a folder's row here (the file view's drag)
-    return fileTree.drag(onMenu(h('tr', e.kind === 'dir' ? { 'data-dir': p, 'data-explorer': 'work' } : null,
-      h('td', { class: 'pick' }, box),
-      h('td', { class: 'wrap' }, whole ? link(filesHref(p), e.name + (e.kind === 'dir' ? '/' : ''))
-        : [e.name, ' ', tag(e.kind === 'link' ? t('심볼릭 링크') : t('특수 파일'))]),
-      h('td', { class: 'muted small num' }, e.kind === 'file' ? `${num(e.size)} B` : ''),
-      h('td', { class: 'actions' }, menuButton(() => entryMenu(p, e.kind)))), () => entryMenu(p, e.kind)), entryOf(p, e.kind, e.size));
-  };
-
-  // the tree beside what is open, as the notes have it; on a narrow screen it opens from '목록'
-  const here = d.kind === 'dir' ? path : parentOf(path);
-  const side = h('aside', { class: 'side-pane' }, fileTree.head(() => here), fileTree.tree);
-  const sideToggle = h('button', { type: 'button', class: 'secondary side-toggle', 'aria-expanded': 'false' },
-    h('span', { 'aria-hidden': 'true' }, '☰'), ' ', t('목록'), ' · /work');
-  const pane = d.kind === 'dir'
-    ? section(crumbs, head,
-        entries.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'files' },
-          h('thead', null, h('tr', null, h('th', { class: 'pick' }, all), h('th', null, t('이름')), h('th', { class: 'num' }, t('크기')), h('th'))),
-          h('tbody', null, entries.map(entryRow))))
-          : empty(t('비어 있습니다.')))
-    : section(crumbs,
-        h('div', { class: 'actions' },
-          button(t('내려받기'), () => location.assign(downloadHref(path))),
-          menuButton(() => entryMenu(path, 'file', true))),
-        d.text === null ? empty(t('텍스트가 아닌 파일입니다 ({size} B).', { size: num(d.size) }))
-          : [meta(`${num(d.size)} B`), h('pre', { class: 'wrap' }, d.text)]);
-  // files dropped from the desktop onto the folder go into it (onto a folder's row: into that folder)
-  const page = h('div', { class: 'with-side' }, sideToggle, side,
-    d.kind === 'dir' ? fileTree.takeDrops(h('div', { class: 'side-main', 'data-dir': path, 'data-explorer': 'work' }, pane))
-      : h('div', { class: 'side-main' }, pane));
-  sideToggle.addEventListener('click', () => sideToggle.setAttribute('aria-expanded', String(page.classList.toggle('side-open'))));
+    removalOfMany: t('폴더는 그 안의 것과 함께 지워집니다. 되돌릴 수 없습니다.'),
+  }, path);
   title(t('파일'));
   replace(main(),
-    pageHead(t('파일'), agentTabs()), meta(h('code', null, '/work'), help([t('샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
+    pageHead(t('파일')), meta(h('code', null, '/work'), help([t('샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
       t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
       t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.'), ' ',
       t('내 컴퓨터의 파일은 올리기로, 또는 폴더 위에 끌어다 놓아 올립니다. 올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
     page);
-  void fileTree.reveal(path);
-  if (d.kind === 'dir') shown();
 }

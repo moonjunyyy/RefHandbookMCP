@@ -18,6 +18,16 @@ behind the site sign-in (docs/vault.md).
     GET    /vault/api/v1/vaults/<id>/search?q=          full text (FTS5), with snippets
     GET    /vault/api/v1/vaults/<id>/links?path=        {links, backlinks}
     GET    /vault/api/v1/vaults/<id>/recent?n=          the notes last changed
+    POST   /vault/api/v1/vaults/<id>/create             make the vault's missing folder (it stood in error: 'does not exist')
+
+The explorer (docs/files.md §3): a person's storage and their projects' as places, like SMB's list of shares —
+    GET    /vault/api/v1/storage                        {places: [{id, path, group, ready, why, status, reason, ro}]}
+    GET    /vault/api/v1/storage/<place>/files?path=    a folder's entries, or a file's text (null when not text)
+    GET    …/files/download?path=[&path=…]               a file as it is; a folder, or several entries, as one zip
+    GET    …/files/raw?path=                             a file to open in the browser (an image, a PDF, a text)
+    POST   …/files/mkdir {path} · …/files/move {from, to} | {from: [...], into}
+    DELETE …/files?path=[&path=…]                        to the root's .trash/
+    POST   …/files/upload {path, size, rename?}, GET · PUT · DELETE …/files/upload/<up>   in pieces (portal/uploads.py)
 
 The service runs as its own user and cannot see a person's files: root stages each registered
 directory, idmapped, under PORTAL_VAULT_STAGE (<name>-vault-mounts, the same reconciler as the
@@ -32,6 +42,10 @@ renames and forgets it (`group` in its JSON names the group). Membership is what
 A vault's `status` is ok, pending (root has not staged it yet) or error, and `reason` says why in the
 person's words, with what to do (docs/apps-vault-calendar.md §7.5, R11); a refused registration says
 where a vault may be (400).
+The storage root of each place a person has is staged for them by the same reconciler once they open the files page
+or the notes (they are recorded in `storage`; mounts.py ROOTS), so the explorer and a vault's 'create it?' write
+into it as the person, with the project's gid under a project's root. Its file operations are the site's one file
+core (portal/filecore.py), the agents' /work's too.
 """
 
 from __future__ import annotations
@@ -51,11 +65,11 @@ from pathlib import Path
 
 import anyio
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import membership, tokens, uploads
+from . import filecore, membership, tokens, uploads
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -69,6 +83,8 @@ TRASH = ".trash"
 MAX_TEXT = 4 << 20  # bytes of one note
 MAX_RAW = 64 << 20
 MAX_ENTRIES = 20000  # of one tree
+SHARED_DIR, SHARED_FILE = 0o2770, 0o660  # what the web makes in a project's storage (SMB's masks there)
+MAX_VIEW = 500_000  # bytes of a file's text the files page shows
 REFRESH_EVERY = 2.0  # seconds between two walks of the same vault
 GROUPS_EVERY = 30.0  # seconds a person's groups are kept before NSS is asked again
 WIKILINK = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]")
@@ -84,6 +100,10 @@ CREATE TABLE IF NOT EXISTS vaults (
     created REAL NOT NULL,
     UNIQUE (uid, path)
 );
+CREATE TABLE IF NOT EXISTS storage (
+    uid     TEXT PRIMARY KEY,
+    since   REAL NOT NULL
+);
 """
 INDEX = """
 CREATE TABLE IF NOT EXISTS notes (path TEXT PRIMARY KEY, title TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL);
@@ -96,9 +116,10 @@ CREATE TABLE IF NOT EXISTS tags (path TEXT NOT NULL, tag TEXT NOT NULL);
 
 
 class VaultError(ValueError):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, code: str = ""):
         super().__init__(message)
         self.status = status
+        self.code = code  # what the page acts on ('missing': a folder to make), beside the message it shows
 
 
 @dataclass(frozen=True)
@@ -155,6 +176,12 @@ class Registry:
         with self._lock:
             return self.db.execute("DELETE FROM vaults WHERE uid=? AND id=?", (uid, vid)).rowcount > 0
 
+    def visit(self, uid: str) -> bool:
+        """Records that the person uses the web's way into their storage (the files page, the notes): root stages
+        their whole storage from then on (mounts.py ROOTS). True the first time."""
+        with self._lock:
+            return self.db.execute("INSERT OR IGNORE INTO storage VALUES (?,?)", (uid, time.time())).rowcount > 0
+
     def rename(self, uid: str, vid: str, name: str) -> VaultRecord | None:
         with self._lock:
             self.db.execute("UPDATE vaults SET name=? WHERE uid=? AND id=?", (name, uid, vid))
@@ -193,6 +220,122 @@ def note_name(rel: str) -> str:
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+# ── a place of the explorer: a storage root ───────────────────────────────
+
+
+class Place(filecore.Files):
+    """A person's storage root, or a project's, as the service reaches it (staged by root, or the real path without a
+    stage): the site's one file core (portal/filecore.py), its refusals in the person's words with a status. Hidden
+    names (a dot first) are neither listed nor reached: the root's .trash among them (where a deletion goes)."""
+
+    WHAT = "the storage"
+    Error = VaultError
+    STATUS = {filecore.BAD: 400, filecore.MISSING: 404, filecore.EXISTS: 409}
+
+    def __init__(self, root: Path, ro: bool = False, shared: bool = False):
+        self.root = Path(root)
+        self.ro = ro
+        self.shared = shared  # a project's storage: what the web makes in it is the group's, as SMB makes it
+
+    @property
+    def top(self) -> Path:
+        return self.root
+
+    # In a project's storage the members share what is made: a folder 2770 and a file 0660, SMB's directory and create
+    # masks there (portal/provision.py share_sections) — the service's own umask would leave them its writer's alone.
+    def _standing(self, parts: list[str]) -> int:
+        """How many leading components of `parts` stand already as folders."""
+        for i in range(len(parts)):
+            try:
+                if self.kind("/".join(parts[:i + 1])) != "dir":
+                    return i
+            except VaultError:
+                return i
+        return len(parts)
+
+    def _settle(self, parts: list[str], since: int, file: bool) -> None:
+        """The folders made from `since` on (and the file at the end, `file`) take the shared modes."""
+        if not self.shared:
+            return
+        for i in range(since, len(parts) - (1 if file else 0)):
+            fd = self._dir_fd(parts[:i + 1])
+            try:
+                os.fchmod(fd, SHARED_DIR)
+            finally:
+                os.close(fd)
+        if file:
+            fd = self._open_file("/".join(parts), os.O_RDONLY)
+            try:
+                os.fchmod(fd, SHARED_FILE)
+            finally:
+                os.close(fd)
+
+    def mkdir(self, rel: str) -> str:
+        parts = self._parts(rel)
+        since = self._standing(parts)
+        made = super().mkdir(rel)
+        self._settle(parts, since, False)
+        return made
+
+    def move(self, src: str, dst: str) -> str:
+        parts = self._parts(dst)
+        since = self._standing(parts[:-1])
+        moved = super().move(src, dst)
+        self._settle(parts[:-1], since, False)
+        return moved
+
+    def place(self, part: Path, rel: str) -> str:
+        parts = self._parts(rel)
+        since = self._standing(parts[:-1])
+        put = super().place(part, rel)
+        self._settle(self._parts(put), since, True)
+        return put
+
+    def part_of(self, rel: str, up: str) -> Path:
+        """Where an upload to `rel` gathers: beside it, hidden (not listed), so the last piece is a rename on one
+        filesystem. The folders above are made now; a path that leads outside the root is refused."""
+        parts = self._parts(rel)
+        since = self._standing(parts[:-1])
+        os.close(self._dir_fd(parts[:-1], create=True))
+        self._settle(parts[:-1], since, False)
+        p = self.root.joinpath(*parts[:-1]) / f".{parts[-1]}.{up}.part"
+        if not mounts._under(os.path.realpath(p.parent), os.path.realpath(self.root)):
+            raise VaultError(400, t("저장소 밖으로 나가는 경로입니다: {path}", path=rel))
+        return p
+
+    def _fail(self, kind: str, message: str, path: str = "") -> Exception:
+        said = (t("그런 파일이나 폴더가 없습니다: {path}", path=path) if kind == filecore.MISSING
+                else t("이미 있는 이름입니다: {path}", path=path) if kind == filecore.EXISTS
+                else t("폴더를 제 안으로 옮길 수 없습니다: {path}", path=path) if "itself or inside it" in message
+                else t("할 수 없습니다: {why}", why=message))
+        return VaultError(self.STATUS.get(kind, 400), said)
+
+    def rel(self, rel: str, top: bool = False) -> str:
+        """A path in the place as kept (the vault's rule: no hidden or dot segments); '' the root itself when `top`."""
+        if top and not (rel or "").strip().strip("/"):
+            return ""
+        return clean(rel)
+
+    def writable(self) -> None:
+        if self.ro:
+            raise VaultError(403, t("읽기 전용으로 열린 저장소입니다."))
+
+    def listing(self, rel: str) -> list[dict]:
+        """A folder's entries as the explorer lists them: hidden names left out; a link or a special file as itself."""
+        return [{"name": n, "kind": k, "size": s, "mtime": m} for n, k, s, m in self.entries(rel or ".")
+                if not n.startswith(".")]
+
+    def trash(self, rel: str) -> str:
+        """Moves the entry to the root's .trash/ (as a vault's deletion does), beside one there of the same name."""
+        self.writable()
+        self.kind(rel)  # missing: refused before anything moves
+        target = f"{TRASH}/{rel}"
+        if self.taken(target):
+            stem, dot, ext = target.rpartition(".") if "." in target.rpartition("/")[2] else (target, "", "")
+            target = f"{stem}.{int(time.time())}{dot}{ext}" if dot else f"{target}.{int(time.time())}"
+        return self.move(rel, target)
 
 
 # ── one vault's files and index ───────────────────────────────────────────
@@ -550,17 +693,17 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         out: list[dict] = []
         for o in offered:
             if not mounts.is_group(o):
-                out.append({"path": mounts.expand(o.template, uid, n), "group": None, "ready": True, "why": ""})
+                out.append({"path": mounts.expand(o.template, uid, n), "group": None, "ready": True, "why": "", "ro": o.ro})
                 continue
             for g in gs:
                 root = mounts.expand(o.template, uid, n, g)
                 if os.path.isdir(root):
-                    out.append({"path": root, "group": g, "ready": True, "why": ""})
+                    out.append({"path": root, "group": g, "ready": True, "why": "", "ro": o.ro})
         shared = [o for o in offered if mounts.is_group(o)]
         for g in sorted(set(projects_of(uid)) - {p["group"] for p in out}):
             root = mounts.expand(shared[0].template, uid, n, g) if shared else ""
             why = "not-offered" if not shared else "not-member" if os.path.isdir(root) else "no-storage"
-            out.append({"path": root, "group": g, "ready": False, "why": why})
+            out.append({"path": root, "group": g, "ready": False, "why": why, "ro": bool(shared and shared[0].ro)})
         return out
 
     def where(uid: str) -> list[str]:
@@ -577,6 +720,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     @app.exception_handler(VaultError)
     async def vault_error(request: Request, e: VaultError):  # noqa: ANN202
+        if e.code:  # what the page acts on, with what it shows: {error: {code, message}} (the frame reads both forms)
+            return JSONResponse({"error": {"code": e.code, "message": str(e)}}, status_code=e.status)
         return err(e.status, str(e))
 
     def gate(request: Request) -> str:
@@ -623,10 +768,16 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             return ("pending", PENDING, None)
         return ("error", reason_of(st), None)
 
+    def gone(uid: str, rec: VaultRecord) -> bool:
+        """Whether the vault's folder is not there (what the card offers to make)."""
+        if stage_root is None:
+            return not Path(rec.path).exists()
+        return mounts.status_of(stage_root, uid).get(rec.path, "").endswith("does not exist")
+
     def item(uid: str, rec: VaultRecord) -> dict:
         st, why, _ = status(uid, rec)
         return {"id": rec.id, "name": rec.name, "path": rec.path, "status": st, "reason": why, "created": rec.created,
-                "group": rec.uid[1:] if rec.uid.startswith("@") else None}
+                "group": rec.uid[1:] if rec.uid.startswith("@") else None, "missing": st == "error" and gone(uid, rec)}
 
     def opened(uid: str, vid: str) -> Vault:
         rec = registry.find(owners(uid), vid)
@@ -642,6 +793,59 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                 (data / "index").mkdir(parents=True, exist_ok=True)
                 v = vaults[key] = Vault(root, str(data / "index" / f"{uid}-{rec.id}.db"))
         return v
+
+    # ── the storage: each place of the person's, staged whole for them (the explorer; a vault's 'create it?')
+    def visited(uid: str) -> None:
+        """The person uses the web's way into their storage: root stages it from now on — now, the first time."""
+        if registry.visit(uid) and stage_root is not None:
+            mounts.request(data)
+
+    def root_reason(said: str) -> str:
+        """What root said of a storage root, as the person reads it (a vault's folder has reason_of)."""
+        if said.endswith("does not exist"):
+            return t("이 저장소는 아직 만들어지지 않았습니다 — 만들어지면 여기에 붙습니다.")
+        if "is not yours" in said or "is not the group" in said:
+            return t("이 저장소의 주인이 맞지 않아 붙이지 않았습니다 — 관리자에게 물으세요.")
+        return reason_of(said)
+
+    def reached(uid: str, path: str) -> tuple[str, str, Path | None]:
+        """Whether a storage root can be reached now: (ok|pending|error, why in the person's words, the directory)."""
+        if stage_root is None:
+            p = Path(path)
+            return ("ok", "", p) if p.is_dir() else ("error", root_reason(f"{path} does not exist"), None)
+        st = mounts.status_of(stage_root, uid).get(path)
+        if st == "ok":
+            p = mounts.staged_path(stage_root, uid, path)
+            return ("ok", "", p) if p.is_dir() else ("pending", PENDING, None)
+        return ("pending", PENDING, None) if not st else ("error", root_reason(st), None)
+
+    def storage(uid: str) -> list[dict]:
+        """The person's places, like SMB's list of shares: their storage, then each project's — every project of
+        theirs, one where nothing can be reached yet with why (the vault's places)."""
+        out = []
+        for p in places(uid):
+            st, why = ("", "")
+            if p["ready"]:
+                st, why, _ = reached(uid, p["path"])
+            out.append({"id": mounts.key(p["path"]) if p["path"] else "", **p, "status": st, "reason": why})
+        return out
+
+    def place_of(uid: str, pid: str) -> Place:
+        for p in places(uid):
+            if p["ready"] and p["path"] and mounts.key(p["path"]) == pid:
+                st, why, root = reached(uid, p["path"])
+                if root is None:
+                    raise VaultError(409 if st == "pending" else 404, why)
+                return Place(root, p["ro"], p["group"] is not None)
+        raise VaultError(404, t("그런 저장소가 없습니다."))
+
+    def under(uid: str, host: str) -> tuple[Place, str] | None:
+        """The place a host path lies in, reached now, and the path inside it; None when its root is not reached yet."""
+        for p in places(uid):
+            if p["ready"] and p["path"] and mounts._under(host, p["path"]):
+                _, _, root = reached(uid, p["path"])
+                return (Place(root, p["ro"], p["group"] is not None), host[len(p["path"]):].strip("/")) if root is not None else None
+        return None
 
     async def body_of(request: Request) -> dict:
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
@@ -664,6 +868,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.get(f"{PREFIX}/vaults")
     async def list_vaults(request: Request):
         uid = gate(request)
+        visited(uid)  # the notes reach the person's storage too (a vault's 'create it?')
         return {"vaults": [item(uid, r) for r in registry.among(owners(uid))], "roots": where(uid), "places": places(uid)}
 
     @app.post(f"{PREFIX}/vaults")
@@ -688,6 +893,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         owner = f"@{group}" if group else uid  # under a group's root it is the group's: every member's
         if len(registry.of(owner)) >= 20:
             raise VaultError(409, t("볼트는 20개까지입니다."))
+        # a folder that is not there: where its storage root is reached, the page asks first ('missing') and the service
+        # makes it when the person says so; where it is not reached yet, root says so later and the card offers it
+        at = under(uid, host)
+        if at is not None and at[1] and not at[0].taken(at[1]):
+            if d.get("create") is not True:
+                raise VaultError(404, t("{path} 폴더가 없습니다. 만들까요?", path=host), code="missing")
+            at[0].writable()
+            at[0].mkdir(at[1])
         rec = registry.add(owner, name or host.rpartition("/")[2] or host, host)
         if stage_root is not None:
             mounts.request(data)  # root stages it now (<name>-vault-mounts.path), else within a minute
@@ -713,6 +926,25 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         rec = registry.find(owners(uid), vid)
         if not rec:
             raise VaultError(404, t("그런 볼트가 없습니다."))
+        vaults.pop(f"{uid}/{vid}", None)
+        if stage_root is not None:
+            mounts.request(data)
+        return item(uid, rec)
+
+    @app.post(f"{PREFIX}/vaults/{{vid}}/create")
+    def create_vault_folder(request: Request, vid: str):
+        """The vault's folder is not there (it stands in error, 'does not exist'): make it, as the person, in their
+        storage root (or the project's), then root looks again; the vault as it stands."""
+        uid = gate(request)
+        rec = registry.find(owners(uid), vid)
+        if not rec:
+            raise VaultError(404, t("그런 볼트가 없습니다."))
+        at = under(uid, rec.path)
+        if at is None:
+            raise VaultError(409, PENDING)
+        if at[1] and not at[0].taken(at[1]):
+            at[0].writable()
+            at[0].mkdir(at[1])
         vaults.pop(f"{uid}/{vid}", None)
         if stage_root is not None:
             mounts.request(data)
@@ -856,6 +1088,166 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.get(f"{PREFIX}/vaults/{{vid}}/tags")
     def tags(request: Request, vid: str):
         return {"tags": opened(gate(request), vid).tags()}
+
+    # ── the explorer: the person's places and the files in them (docs/files.md §3)
+    # Every call names the place by its id (a digest of its root's path); a place that is not the person's is not found.
+    STORE = f"{PREFIX}/storage"
+
+    @app.get(STORE)
+    def storage_places(request: Request):
+        uid = gate(request)
+        visited(uid)
+        return {"places": storage(uid)}
+
+    def path_of(request: Request, place: Place) -> str:
+        return place.rel(request.query_params.get("path", ""), top=True)
+
+    @app.get(f"{STORE}/{{pid}}/files")
+    def storage_files(request: Request, pid: str):
+        uid = gate(request)
+        place = place_of(uid, pid)
+        rel = path_of(request, place)
+        kind = place.kind(rel)
+        if kind == "dir":
+            return {"path": rel, "kind": "dir", "ro": place.ro, "entries": place.listing(rel)}
+        if kind != "file":
+            raise VaultError(400, t("링크나 특수 파일은 열지 않습니다: {path}", path=rel))
+        f, size = place.open_file(rel)
+        with f:
+            head = f.read(MAX_VIEW + 1)
+        text = head[:MAX_VIEW].decode(errors="replace")
+        if "\x00" in text[:8000]:
+            return {"path": rel, "kind": "file", "ro": place.ro, "size": size, "text": None}
+        cut = t("… ({size} 바이트 가운데 {shown} 바이트까지 보입니다)", size=size, shown=MAX_VIEW) if len(head) > MAX_VIEW else ""
+        return {"path": rel, "kind": "file", "ro": place.ro, "size": size, "text": text + (f"\n{cut}" if cut else "")}
+
+    @app.get(f"{STORE}/{{pid}}/files/download")
+    def storage_download(request: Request, pid: str):
+        """A file as it is; a folder (the root itself when the path is empty), or several entries, as one zip."""
+        uid = gate(request)
+        place = place_of(uid, pid)
+        many = [place.rel(p) for p in request.query_params.getlist("path")]
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if len(many) > 1:
+            place.zip_selection(many)
+            for r in many:
+                if place.kind(r) not in ("dir", "file"):
+                    raise VaultError(400, t("파일과 폴더만 함께 내려받습니다: {path}", path=r))
+            parents = {r.rpartition("/")[0] for r in many}
+            name = (parents.pop().rsplit("/", 1)[-1] if len(parents) == 1 else "") or "storage"
+            return StreamingResponse(filecore.piped(lambda out: place.zip_paths(many, out)), media_type="application/zip",
+                                     headers={**headers, "Content-Disposition": filecore.attachment(name + ".zip")})
+        rel = path_of(request, place)
+        kind = place.kind(rel)
+        name = rel.rsplit("/", 1)[-1] or "storage"
+        if kind == "dir":
+            return StreamingResponse(filecore.piped(lambda out: place.zip_dir(rel, out)), media_type="application/zip",
+                                     headers={**headers, "Content-Disposition": filecore.attachment(name + ".zip")})
+        if kind != "file":
+            raise VaultError(400, t("파일과 폴더만 내려받습니다: {path}", path=rel))
+        f, size = place.open_file(rel)
+        return StreamingResponse(filecore.file_chunks(f), media_type="application/octet-stream",
+                                 headers={**headers, "Content-Disposition": filecore.attachment(name), "Content-Length": str(size)})
+
+    @app.get(f"{STORE}/{{pid}}/files/raw")
+    def storage_raw(request: Request, pid: str):
+        """A file to open in the browser; one that could run as a page (an SVG, HTML) is only ever downloaded."""
+        uid = gate(request)
+        place = place_of(uid, pid)
+        rel = place.rel(request.query_params.get("path", ""))
+        f, size = place.open_file(rel)
+        kind = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+        how = "attachment" if kind in ("image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml") else "inline"
+        return StreamingResponse(filecore.file_chunks(f), media_type=kind,
+                                 headers={"Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff",
+                                          "Content-Disposition": how, "Content-Length": str(size)})
+
+    @app.post(f"{STORE}/{{pid}}/files/mkdir")
+    async def storage_mkdir(request: Request, pid: str):
+        uid = gate(request)
+        d = await body_of(request)
+        place = place_of(uid, pid)
+        place.writable()
+        return JSONResponse({"path": place.mkdir(place.rel(str(d.get("path") or "")))}, status_code=201)
+
+    @app.post(f"{STORE}/{{pid}}/files/move")
+    async def storage_move(request: Request, pid: str):
+        """{from, to}: one entry to its new path; {from: [...], into}: several into a folder ('' the root), all or none."""
+        uid = gate(request)
+        d = await body_of(request)
+        place = place_of(uid, pid)
+        place.writable()
+        if isinstance(d.get("from"), list):
+            srcs = [place.rel(str(x)) for x in d["from"]]
+            into = place.rel(str(d.get("into") or ""), top=True)
+            return {"moved": [{"from": a, "path": b} for a, b in zip(srcs, place.move_into(srcs, into))]}
+        src, dst = place.rel(str(d.get("from") or "")), place.rel(str(d.get("to") or ""))
+        return {"from": src, "path": place.move(src, dst)}
+
+    @app.delete(f"{STORE}/{{pid}}/files")
+    def storage_delete(request: Request, pid: str):
+        """To the root's .trash/ (as a vault's deletion), every one there before any goes."""
+        uid = gate(request)
+        place = place_of(uid, pid)
+        rels = [place.rel(p) for p in request.query_params.getlist("path")]
+        if not rels:
+            raise VaultError(400, t("경로를 주세요."))
+        for r in rels:
+            place.kind(r)
+        return {"deleted": rels, "trash": [place.trash(r) for r in rels]}
+
+    # an upload in pieces (portal/uploads.py): the part gathers hidden beside where the file will stand
+    def stored(place: Place, up: uploads.Upload) -> dict:
+        path = place.place(Path(up.part), uploads.free(up.path, place.taken))
+        sent.done(up)
+        return {"path": path, "size": up.size, "done": True}
+
+    @app.post(f"{STORE}/{{pid}}/files/upload")
+    async def storage_upload_begin(request: Request, pid: str):
+        uid = gate(request)
+        d = await body_of(request)
+        place = place_of(uid, pid)
+        place.writable()
+        rel = place.rel(str(d.get("path") or ""))
+        try:
+            target = uploads.free(rel, place.taken) if d.get("rename") is True else rel
+            if target == rel and place.taken(rel):
+                raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel))
+            up = sent.begin(f"{uid}/storage/{pid}", target, d.get("size"), lambda i: place.part_of(target, i))
+            return JSONResponse(stored(place, up) if up.size == 0 else up.answer(), status_code=201)
+        except uploads.UploadError as e:
+            raise refused(e) from e
+
+    @app.get(f"{STORE}/{{pid}}/files/upload/{{up}}")
+    def storage_upload_where(request: Request, pid: str, up: str):
+        try:
+            return sent.get(f"{gate(request)}/storage/{pid}", up).answer()
+        except uploads.UploadError as e:
+            raise refused(e) from e
+
+    @app.put(f"{STORE}/{{pid}}/files/upload/{{up}}")
+    async def storage_upload_piece(request: Request, pid: str, up: str):
+        uid = gate(request)
+        at = request.query_params.get("offset", "")
+        if not at.isdigit():
+            raise VaultError(400, t("offset 에 이 조각의 자리(보낸 바이트 수)를 주세요."))
+        place = place_of(uid, pid)
+        try:
+            data_ = await uploads.piece(request)
+            got, now = await anyio.to_thread.run_sync(sent.append, f"{uid}/storage/{pid}", up, int(at), data_)
+        except uploads.UploadError as e:
+            raise refused(e) from e
+        if now < got.size:
+            return {"id": got.id, "offset": now}
+        return await anyio.to_thread.run_sync(stored, place, got)
+
+    @app.delete(f"{STORE}/{{pid}}/files/upload/{{up}}")
+    def storage_upload_cancel(request: Request, pid: str, up: str):
+        try:
+            sent.cancel(f"{gate(request)}/storage/{pid}", up)
+        except uploads.UploadError as e:
+            raise refused(e) from e
+        return {"cancelled": up}
 
     @app.get("/vault/healthz")
     async def healthz():

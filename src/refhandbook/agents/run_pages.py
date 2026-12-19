@@ -58,9 +58,11 @@ def _flash(q: Any) -> str:
 
 
 def nav(here: str) -> str:
-    links = (("/approvals", t("승인 · 샌드박스")), ("/agents/", t("에이전트 실행")), ("/agents/presets", t("프리셋")),
-             ("/agents/files", t("파일")), ("/agents/keys", t("API 키")))
-    return "<nav class='chips'>" + "".join(
+    """The MCP app's pages as tabs. The frame (shell.js) puts the site file's list in their place (data-app-pages), as on
+    every page of the app; this is what a browser without scripts shows: the same pages, the graph among them."""
+    links = (("/handbook", t("지식 그래프")), ("/approvals", t("승인 · 샌드박스")), ("/agents/", t("에이전트 실행")),
+             ("/agents/presets", t("프리셋")), ("/agents/files", t("파일")), ("/agents/keys", t("API 키")))
+    return "<nav class='chips' data-app-pages>" + "".join(
         f"<a class='chip{' warn' if href == here else ''}' href='{href}'>{label}</a>" for href, label in links) + "</nav>"
 
 

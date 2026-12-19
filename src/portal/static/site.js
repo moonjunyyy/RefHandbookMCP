@@ -518,6 +518,9 @@ function chrome() {
     document.body.prepend(top);
   }
   header();
+  const own = document.querySelector("nav[data-app-pages]");
+  const pages = appPages();
+  if (own && pages.length > 1) own.replaceWith(chipsOf(pages));
   return top;
 }
 let refit = () => void 0;
@@ -531,18 +534,31 @@ function appLink(c) {
     c.title
   );
 }
+const pagesOf = (c) => c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
+const several = (c) => {
+  const p = pagesOf(c);
+  return p.length > 1 && p.some((l) => l.href !== c.href);
+};
+const pageLink = (l, cls) => h("a", { href: l.href, class: cls ?? null, "aria-current": current(l.href) && location.pathname.replace(/\/$/, "") === l.href.replace(/\/$/, "") ? "page" : null }, l.label);
+function appPages(path = location.pathname) {
+  const norm = (x) => x.replace(/\/$/, "") || "/";
+  const at = norm(path);
+  let best = null, len = -1;
+  for (const c of frame.cards) for (const l of pagesOf(c)) {
+    const n = norm(l.href);
+    if (n !== "/" && (at === n || at.startsWith(n + "/")) && n.length > len) {
+      best = c;
+      len = n.length;
+    }
+  }
+  return best && several(best) ? pagesOf(best).map((l) => ({ href: l.href, label: l.label })) : [];
+}
 function appBar() {
   const apps = onApps();
   const pinned = prefs.bar ? apps.filter((c) => prefs.bar.includes(c.id)) : apps;
   const items2 = pinned.map((c) => {
     const top = appLink(c);
-    const pages = c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
-    const el = pages.length > 1 && pages.some((l) => l.href !== c.href) ? hoverMenu(h(
-      "details",
-      { class: "nav-menu" },
-      h("summary", null, top),
-      h("div", null, pages.map((l) => h("a", { href: l.href, "aria-current": current(l.href) && location.pathname.replace(/\/$/, "") === l.href.replace(/\/$/, "") ? "page" : null }, l.label)))
-    )) : top;
+    const el = several(c) ? hoverMenu(h("details", { class: "nav-menu" }, h("summary", null, top), h("div", null, pagesOf(c).map((l) => pageLink(l))))) : top;
     return { card: c, el };
   });
   const rest = h("div", null);
@@ -553,7 +569,7 @@ function appBar() {
     const off = apps.filter((c) => !shown.has(c.id));
     replace(
       rest,
-      off.map(appLink),
+      off.map((c) => several(c) ? [appLink(c), pagesOf(c).filter((l) => l.href !== c.href).map((l) => pageLink(l, "sub"))] : appLink(c)),
       off.length > 0 && h("hr"),
       h("button", { type: "button", onclick: () => void editBar() }, t("앱 바 편집…")),
       h("a", { href: "/apps" }, t("앱 가게"))
@@ -660,14 +676,18 @@ let closing = false;
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
-function pageHead(heading, tabs) {
+function pageHead(heading, tabs, views) {
   if (typeof heading === "string") title(heading);
   return h(
     "div",
     { class: "page-head" },
     h("h1", null, heading),
-    tabs && h("nav", { class: "chips" }, tabs.map((tab) => h("a", { class: `chip${tabCurrent(tab.href, tabs.map((x) => x.href)) ? " warn" : ""}`, href: tab.href }, tab.label)))
+    chipsOf(tabs ?? appPages()),
+    views && chipsOf(views)
   );
+}
+function chipsOf(tabs) {
+  return tabs.length > 1 ? h("nav", { class: "chips" }, tabs.map((tab) => h("a", { class: `chip${tabCurrent(tab.href, tabs.map((x) => x.href)) ? " warn" : ""}`, href: tab.href }, tab.label))) : null;
 }
 function tabCurrent(href, all) {
   const path = location.pathname.replace(/\/$/, "");

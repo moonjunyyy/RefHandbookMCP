@@ -3,7 +3,9 @@
 Every place the site shows files is drawn by one part, and files come in from the person's computer by one protocol.
 A place gives only how its folders are listed and how a thing is made, moved, deleted, downloaded and sent there; what
 a person can do with files is then the same everywhere. The places: the agents' workspace (`/work`, the Files page of
-MCP) and a vault (the notes' tree).
+MCP), a vault (the notes' tree), and a person's or a project's storage (the files app, §3). On the server the places
+that are pages of files (/work, a storage) share one file core too (`src/portal/filecore.py`): walked on descriptors, no
+symlink followed, the same operations and the same downloads.
 
 ## 1. The file view (`web/src/lib/explorer.ts`)
 
@@ -51,3 +53,38 @@ request:
   vaults' API (5m). `tests/portal/test_uploads.py` checks that each is at least `CHUNK`.
 
 The pages show what is being sent in a panel at the window's lower right: a row per file, how far it is, and a stop.
+
+## 3. The files app: a person's storage and their projects' (`/files`)
+
+The way into one's storage from the web, besides SMB and ssh (portal-projects E54). Its first screen is the list SMB
+shows on connecting to the server: the person's own storage, then each project's they are in — a project with no
+storage yet, or that the system does not list them in yet, is in the list with why, not openable (the vault's places:
+`no-storage`, `not-member`, `not-offered`). A place opens on the site's one folder page (`web/src/lib/folder.ts`), the
+same page as /work: the tree beside the folder, each entry's menu, several picked at once, uploads (§2), a folder or a
+pick downloaded as a zip; a file the browser can show opens in a new tab ("브라우저에서 열기").
+
+- **Which places.** The vault service's offered roots (`PORTAL_VAULT_ROOTS`, docs/vault.md): an offer without `{group}`
+  is the person's own, one with `{group}` gives each group of theirs whose directory is there. A `:ro` offer is a
+  read-only place: listed and downloaded, never written.
+- **How the service reaches them.** As a vault's folder: root stages each root for the person through the vault
+  reconciler (`refhandbook mounts --picks vault`), idmapped, under `PORTAL_VAULT_STAGE` — a project's root with every id
+  as itself and the member and the group changed places with the service's, so what the web writes is the member's
+  with the project's gid. Whose roots are staged: those who have opened the files page or the notes (the registry's
+  `storage` table; `mounts.ROOTS` is that pick); the first visit asks root at once (the `.path` unit), and the list says
+  "준비 중" until the stage is there (it looks again by itself).
+- **Hidden names.** A name with a dot first is neither listed nor reached, as in a vault (and as SMB hides it).
+- **Deleting** moves the entry to the root's `.trash/` (a second of the same name beside the first); it is emptied over
+  SMB or ssh.
+- **In a project's storage** what the web makes is the group's the way SMB makes it there: a folder 2770, a file 0660.
+- **The API** (the vault service, `/vault/api/v1/storage`): `GET /storage` → `{places: [{id, path, group, ready, why, ro,
+  status, reason}]}` (`id`: a digest of the root's path); on `/storage/<id>/files`: `GET ?path=` (a folder's entries, or
+  a file's text — `null` when it is not text), `GET /download?path=[&path=…]`, `GET /raw?path=`, `POST /mkdir {path}`,
+  `POST /move {from, to}` or `{from: [...], into}`, `DELETE ?path=[&path=…]`, and the upload of §2. A place that is not
+  the person's is not found (404).
+
+The vault's "만들까요?" stands on the same stage: adding a vault whose folder is not there under a reached root is answered
+`404 {error: {code: "missing"}}`; the page asks, and `create: true` makes it (in a project's storage as the group's), then
+registers it. A vault already in error because its folder went offers "폴더 만들기" (`POST /vaults/<id>/create`).
+
+SMB lists the same: each project's share is listed to its members alone (`access based share enum`, portal/provision.py),
+and the SMB app gives the server's own address (`smb://<server>:<port>/`), which opens on that list.

@@ -74,10 +74,22 @@ def test_a_person_registers_a_directory_of_their_storage(client, key, home):
     assert r.status_code == 400 and f"{home}/data/alice" in r.json()["error"]  # the refusal says where a vault may be
     r = register(client, alice, "storage/Obsidian/../..")
     assert r.status_code == 400 and ".." in r.json()["error"]
-    gone = register(client, alice, "storage/Nowhere").json()
-    assert gone["status"] == "error" and "폴더가 없습니다" in gone["reason"]  # registered, but there is no such directory: it says so, and what to do
+    # a folder that is not there is asked about first ('make it?'), and made when the person says so
+    asked = register(client, alice, "storage/Nowhere")
+    assert asked.status_code == 404 and asked.json()["error"]["code"] == "missing" and "만들까요" in asked.json()["error"]["message"]
+    assert not (home / "data" / "alice" / "Nowhere").exists() and client.get("/vault/api/v1/vaults", headers=alice).json()["vaults"][1:] == []
+    made = client.post("/vault/api/v1/vaults", headers={**alice, **JSON}, json={"path": "storage/Nowhere", "create": True}).json()
+    assert made["status"] == "ok" and (home / "data" / "alice" / "Nowhere").is_dir()
+    # a vault whose folder went: the card says so, and what to do — make it again
+    (home / "data" / "alice" / "Nowhere").rmdir()
+    gone = next(v for v in client.get("/vault/api/v1/vaults", headers=alice).json()["vaults"] if v["id"] == made["id"])
+    assert gone["status"] == "error" and "폴더가 없습니다" in gone["reason"] and gone["missing"] is True
     assert client.get(f"/vault/api/v1/vaults/{gone['id']}/tree", headers=alice).status_code == 404
-    # the folder made, a retry finds it; the vault is called something else
+    assert client.post(f"/vault/api/v1/vaults/{gone['id']}/create", headers=bob).status_code == 404  # not bob's
+    again = client.post(f"/vault/api/v1/vaults/{gone['id']}/create", headers=alice).json()
+    assert again["status"] == "ok" and again["reason"] == "" and again["missing"] is False and (home / "data" / "alice" / "Nowhere").is_dir()
+    # or made by the person elsewhere (over SMB): a retry finds it
+    (home / "data" / "alice" / "Nowhere").rmdir()
     (home / "data" / "alice" / "Nowhere").mkdir()
     again = client.post(f"/vault/api/v1/vaults/{gone['id']}/retry", headers=alice).json()
     assert again["status"] == "ok" and again["reason"] == ""
@@ -295,17 +307,17 @@ def test_a_projects_vault_is_every_members(tmp_path, key):
     # the list 'add a vault' offers: those, and every other project of theirs with why no vault can be put there yet —
     # its storage is there and the system does not list them in the group (beta), or its storage is not there (ghost)
     assert c.get(V, headers=alice).json()["places"] == [
-        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": ""},
-        {"path": f"{tmp_path}/project/alpha", "group": "alpha", "ready": True, "why": ""},
-        {"path": f"{tmp_path}/project/beta", "group": "beta", "ready": False, "why": "not-member"},
-        {"path": f"{tmp_path}/project/ghost", "group": "ghost", "ready": False, "why": "no-storage"}]
-    assert c.get(V, headers=carol).json()["places"] == [{"path": f"{tmp_path}/data/carol", "group": None, "ready": True, "why": ""}]
+        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": "", "ro": False},
+        {"path": f"{tmp_path}/project/alpha", "group": "alpha", "ready": True, "why": "", "ro": False},
+        {"path": f"{tmp_path}/project/beta", "group": "beta", "ready": False, "why": "not-member", "ro": False},
+        {"path": f"{tmp_path}/project/ghost", "group": "ghost", "ready": False, "why": "no-storage", "ro": False}]
+    assert c.get(V, headers=carol).json()["places"] == [{"path": f"{tmp_path}/data/carol", "group": None, "ready": True, "why": "", "ro": False}]
     # a site that offers no project storage for notes says so for each project, and offers the person's own
     plain = TestClient(create_app(s, Registry(":memory:"), key.public_key(), data_dir=str(tmp_path / "state2"),
                                   roots=f"{tmp_path}/data/{{user}}=storage", projects_of=lambda uid: {"alpha"}))
     assert plain.get(V, headers=alice).json()["places"] == [
-        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": ""},
-        {"path": "", "group": "alpha", "ready": False, "why": "not-offered"}]
+        {"path": f"{tmp_path}/data/alice", "group": None, "ready": True, "why": "", "ro": False},
+        {"path": "", "group": "alpha", "ready": False, "why": "not-offered", "ro": False}]
     assert plain.get(V, headers=alice).json()["roots"] == [f"{tmp_path}/data/alice"]
     assert c.get(V, headers=carol).json()["roots"] == [f"{tmp_path}/data/carol"]
     r = register(c, alice, str(notes), "Notes")

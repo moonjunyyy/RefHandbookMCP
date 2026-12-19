@@ -43,7 +43,7 @@ export async function graph(): Promise<void> {
     .map(([k, label]) => h('span', { class: 'kg-key' }, h('span', { class: 'dot', style: `--ev: var(${COLOUR[k]})`, 'aria-hidden': 'true' }), label)));
   const tools = h('div', { class: 'kg-tools', role: 'group', 'aria-label': t('보기 크기') });
   const stage = h('div', { class: 'kg-stage' }, canvas, tools);
-  replace(main(), pageHead(t('지식 그래프'), handbookTabs()), legend, h('div', { class: 'kg' }, stage, side));
+  replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), legend, h('div', { class: 'kg' }, stage, side));
 
   let nodes: GNode[] = [], links: GLink[] = [];
   const byId = new Map<string, GNode>();
@@ -256,7 +256,7 @@ export async function graph(): Promise<void> {
   ]);
 
   const seen = await hb.get('/graph');
-  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프'), handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
+  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
   for (const raw of seen.nodes) add(raw);
   for (const l of seen.links) join(l);
   canvas.dataset.nodes = String(nodes.length);

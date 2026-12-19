@@ -13,7 +13,6 @@ import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { grantForm, Key, keyLabel, modelPicker, Options } from './grant';
 import { cronHelp, scheduling } from './schedule';
-import { agentTabs } from './tabs';
 
 export interface Step { id: string; title: string; key: string; model: string; command: string; team: boolean;
                        x: number; y: number }
@@ -176,7 +175,7 @@ export async function presets(name?: string): Promise<void> {
   const [list, keys] = await Promise.all([agents.get('/presets') as Promise<Json[]>, agents.get('/keys') as Promise<Key[]>]);
   const mine = new Set(keys.map(k => k.ref));
   replace(main(),
-    pageHead(t('프리셋'), agentTabs()),
+    pageHead(t('프리셋')),
     section(t('프리셋 ({n})', { n: list.length }),
       h('div', { class: 'actions' }, link('/agents/presets/new', t('새 프리셋'))),
       list.length ? list.map(p => presetItem(p, mine)) : empty(t('아직 프리셋이 없습니다. 새 프리셋으로 블럭 하나부터 시작하세요.'))));
@@ -544,7 +543,7 @@ async function editor(name: string | null): Promise<void> {
   }
 
   replace(main(),
-    pageHead(preset ? preset.title : past ? t('지난 실행으로 새 실행') : t('새 프리셋'), agentTabs()), meta(link('/agents/presets', t('프리셋 목록')),
+    pageHead(preset ? preset.title : past ? t('지난 실행으로 새 실행') : t('새 프리셋')), meta(link('/agents/presets', t('프리셋 목록')),
       help(t('블럭마다 키·모델·명령을 정하고, 끝난 뒤 어디로 갈지를 다음 동작(화살표)으로 잇습니다.'))),
     !keys.length && h('p', { class: 'flash error' }, t('블럭에 쓸 API 키가 없습니다. 먼저 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
     section(t('순서도'), head),

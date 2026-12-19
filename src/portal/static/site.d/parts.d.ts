@@ -44,6 +44,13 @@ export declare function setHelp(open: (() => void) | null): void;
  * the person's menu with the page's help) at the top of the page, made here when the page has none, then
  * filled. An app adds its content and its own controls under it, never a header, links or help of its own. */
 export declare function chrome(): HTMLElement;
+/** The pages of the app the page is one of — the card one of whose pages the page is under (the longest match) — when
+ * it has several: what the page's head shows as its tabs, so every page of an app is reached from each of its pages, not
+ * only from the header's menu (docs/frame.md §1). From the site file, never a list of the page's own. */
+export declare function appPages(path?: string): {
+    href: string;
+    label: string;
+}[];
 /** The header: the site's name (home), the apps' bar — an app with one page is a link, an app with more opens
  * their list under it, the rest under '⋯' — and their name: a menu with what is theirs (the account and its
  * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
@@ -51,7 +58,12 @@ export declare function header(): void;
 export declare function title(text: string): void;
 /** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
  * to be understood is a page to rename (docs/frame.md §5 R3). */
+/** The head of a page: its heading, and its tabs — the pages of its app (appPages) unless the page gives its own; `views`,
+ * a second row, are the ways one page shows its thing (the graph and the tree of one graph). */
 export declare function pageHead(heading: Child, tabs?: {
+    href: string;
+    label: string;
+}[], views?: {
     href: string;
     label: string;
 }[]): HTMLElement;

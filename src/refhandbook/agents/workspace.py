@@ -36,17 +36,16 @@ import shutil
 import signal
 import socket
 import sqlite3
-import stat
 import subprocess
 import tempfile
 import threading
 import time
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
-from portal.uploads import Uploads, move_across
+from portal.filecore import Files
+from portal.uploads import Uploads
 
 from ..kernel import capabilities, capkinds  # noqa: F401 — registers the kernel's kinds
 from ..kernel.graph import Conflict, Graph, KernelError
@@ -141,7 +140,7 @@ def _du(path: Path) -> int:
     return total
 
 
-class Workspace:
+class Workspace(Files):
     """One store's sandbox: its policies, scripts, layers, jobs and files. Every method that touches
     the store expects the caller to serialize access to the store's connection (the server's lock)."""
 
@@ -498,323 +497,24 @@ class Workspace:
             return []
 
     # ── files ────────────────────────────────────────────────────────────
-    # The sandbox writes the workspace, so the host never follows a name in it: every path is walked
-    # one component at a time on directory descriptors, with no symlink followed (O_NOFOLLOW), and
-    # only regular files are opened (O_NONBLOCK, then fstat), so a symlink swapped in by a running
-    # job, or a FIFO, cannot steer or stall a call.
+    # The sandbox writes the workspace, so the host never follows a name in it: the file operations are the site's one
+    # file core (portal/filecore.py), on descriptors, over /work — the same as a person's storage in the explorer.
 
-    @staticmethod
-    def _parts(rel: str) -> list[str]:
-        rel = (rel or ".").strip()
-        rel = rel[len("/work"):] if rel == "/work" or rel.startswith("/work/") else rel
-        parts = [p for p in rel.split("/") if p not in ("", ".")]
-        if "\x00" in rel:
-            raise WorkspaceError("a workspace path cannot contain NUL")
-        if any(p == ".." for p in parts):
-            raise WorkspaceError(f"{rel!r} is outside the workspace (no '..')")
-        return parts
+    WHAT = "the workspace"
+    ALIAS = "/work"
+    Error = WorkspaceError
 
-    def _dir_fd(self, parts: list[str], create: bool = False) -> int:
-        """A descriptor of the directory parts[...] beneath the workspace, symlinks refused."""
-        fd = os.open(self.work, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            for name in parts:
-                if create:
-                    try:
-                        os.mkdir(name, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass
-                try:
-                    nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
-                except (NotADirectoryError, OSError) as e:
-                    raise WorkspaceError(f"{'/'.join(parts)!r}: {name!r} is not a directory of the workspace "
-                                         f"(or is a symlink)") from e
-                os.close(fd)
-                fd = nxt
-            return fd
-        except BaseException:
-            os.close(fd)
-            raise
+    @property
+    def top(self) -> Path:
+        return self.work
 
-    def _open_file(self, rel: str, flags: int, mode: int = 0o644) -> int:
-        parts = self._parts(rel)
-        if not parts:
-            raise WorkspaceError("name a file")
-        d = self._dir_fd(parts[:-1], create=bool(flags & os.O_CREAT))
-        try:
-            fd = os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=d)
-        except OSError as e:
-            raise WorkspaceError(f"{rel!r}: {e.strerror} (a symlink, a special file, or missing)") from e
-        finally:
-            os.close(d)
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            os.close(fd)
-            raise WorkspaceError(f"{rel!r} is not a regular file")
-        os.set_blocking(fd, True)
-        return fd
-
-    def ls(self, rel: str = ".") -> list[tuple[str, str, int]]:
-        d = self._dir_fd(self._parts(rel))
-        try:
-            out = []
-            with os.scandir(d) as it:
-                for e in sorted(it, key=lambda e: e.name):
-                    st = e.stat(follow_symlinks=False)
-                    kind = _kind(st.st_mode)
-                    out.append((e.name, kind, st.st_size if kind == "file" else 0))
-            return out
-        finally:
-            os.close(d)
-
-    def read(self, rel: str, limit: int = 200_000) -> str:
-        fd = self._open_file(rel, os.O_RDONLY)
-        with os.fdopen(fd, "rb") as f:
-            size = os.fstat(f.fileno()).st_size
-            data = f.read(limit + 1)
-        text = data[:limit].decode(errors="replace")
-        return text + (f"\n… (cut at {limit} bytes of {size})" if len(data) > limit else "")
-
-    def write(self, rel: str, text: str) -> int:
-        fd = self._open_file(rel, os.O_WRONLY | os.O_CREAT)
-        with os.fdopen(fd, "w") as f:
-            f.truncate(0)
-            return f.write(text)
-
-    def remove(self, rel: str) -> None:
-        """Removes the name itself: a symlink is unlinked, never followed; a directory is removed with
-        its contents (shutil.rmtree on descriptors, which follows no symlink)."""
-        parts = self._parts(rel)
-        if not parts:
-            raise WorkspaceError("the workspace itself cannot be removed")
-        d = self._dir_fd(parts[:-1])
-        try:
-            st = os.stat(parts[-1], dir_fd=d, follow_symlinks=False)
-            if stat.S_ISDIR(st.st_mode):
-                shutil.rmtree(parts[-1], dir_fd=d)
-            else:
-                os.unlink(parts[-1], dir_fd=d)
-        except FileNotFoundError as e:
-            raise WorkspaceError(f"no {rel!r} in the workspace") from e
-        finally:
-            os.close(d)
-
-    def kind(self, rel: str) -> str:
-        """What the name is, not following it: 'dir', 'file', 'link' or 'special' (the workspace itself is a dir)."""
-        parts = self._parts(rel)
-        if not parts:
-            return "dir"
-        d = self._dir_fd(parts[:-1])
-        try:
-            st = os.stat(parts[-1], dir_fd=d, follow_symlinks=False)
-        except FileNotFoundError as e:
-            raise WorkspaceError(f"no {rel!r} in the workspace") from e
-        finally:
-            os.close(d)
-        return _kind(st.st_mode)
-
-    def mkdir(self, rel: str) -> str:
-        """A new folder (with the folders above it that are missing); an existing name is refused."""
-        parts = self._parts(rel)
-        if not parts:
-            raise WorkspaceError("name a folder")
-        d = self._dir_fd(parts[:-1], create=True)
-        try:
-            os.mkdir(parts[-1], 0o755, dir_fd=d)
-        except FileExistsError as e:
-            raise WorkspaceError(f"{rel!r} already exists") from e
-        finally:
-            os.close(d)
-        return "/".join(parts)
-
-    def move(self, src: str, dst: str) -> str:
-        """Renames `src` to `dst`, both inside the workspace: a file, or a folder with what it holds; a
-        symlink moves as itself, never followed. `dst` is the new path (folder/name), its missing folders
-        made; a name already there is refused atomically,
-        and so is a folder moved into itself. The new path is returned."""
-        a, b = self._parts(src), self._parts(dst)
-        if not a:
-            raise WorkspaceError("the workspace itself cannot be moved")
-        if not b:
-            raise WorkspaceError("name the new path")
-        if b[:len(a)] == a:
-            raise WorkspaceError(f"{dst!r} is {src!r} itself or inside it")
-        sd = self._dir_fd(a[:-1])
-        try:
-            try:
-                os.stat(a[-1], dir_fd=sd, follow_symlinks=False)
-            except FileNotFoundError as e:
-                raise WorkspaceError(f"no {src!r} in the workspace") from e
-            dd = self._dir_fd(b[:-1], create=True)
-            try:
-                try:
-                    sandbox.rename_noreplace(a[-1], b[-1], sd, dd)
-                except FileExistsError as e:
-                    raise WorkspaceError(f"{dst!r} already exists") from e
-                except OSError as e:
-                    raise WorkspaceError(f"cannot move {src!r} to {dst!r}: {e.strerror}") from e
-            finally:
-                os.close(dd)
-        finally:
-            os.close(sd)
-        return "/".join(b)
+    def _fail(self, kind: str, message: str, path: str = "") -> Exception:
+        return WorkspaceError(message)
 
     def uploads(self) -> Uploads:
         """The uploads into the workspace (portal/uploads.py): their parts gather beside it, in the store's own
         folder the sandbox does not see, and the last piece moves the whole in."""
         return Uploads(self.base / "uploads")
-
-    def taken(self, rel: str) -> bool:
-        """Whether something stands at `rel`; a path that leaves the workspace is refused, never 'free'."""
-        parts = self._parts(rel)
-        if not parts:
-            return True
-        try:
-            self.kind("/".join(parts))
-        except WorkspaceError:
-            return False
-        return True
-
-    def place(self, part: Path, rel: str) -> str:
-        """Puts an uploaded part at `rel` (its missing folders made), never over a name that is there: the
-        new path. The part is a file of the store's own (uploads()); what lies under the workspace is reached
-        by descriptors as everywhere here, no symlink followed."""
-        parts = self._parts(rel)
-        if not parts:
-            raise WorkspaceError("name a file")
-        d = self._dir_fd(parts[:-1], create=True)
-        try:
-            move_across(part, d, parts[-1], sandbox.rename_noreplace)
-        except FileExistsError as e:
-            raise WorkspaceError(f"{rel!r} already exists") from e
-        except OSError as e:
-            raise WorkspaceError(f"cannot put the upload at {rel!r}: {e.strerror}") from e
-        finally:
-            os.close(d)
-        return "/".join(parts)
-
-    def open_file(self, rel: str) -> tuple[IO[bytes], int]:
-        """A regular file of the workspace to read as bytes, and its size (a symlink or a special file is refused)."""
-        f = os.fdopen(self._open_file(rel, os.O_RDONLY), "rb")
-        return f, os.fstat(f.fileno()).st_size
-
-    def move_into(self, srcs: list[str], into: str) -> list[str]:
-        """Moves each of `srcs` into the folder `into` under its own name (the folder made if missing). Every
-        move is checked before any is made — a source missing, a name already there, two sources with one
-        name, a folder moved into itself — so a refusal leaves everything where it was. The new paths."""
-        dest = self._parts(into)
-        sources = [tuple(self._parts(s)) for s in srcs]
-        if not sources or any(not p for p in sources):
-            raise WorkspaceError("name what to move (not the workspace itself)")
-        selected = set(sources)
-        if any(p[:i] in selected for p in sources for i in range(1, len(p))):
-            raise WorkspaceError("select a folder or its contents, not both")
-        flat = [p[-1] for p in sources]
-        if len(set(flat)) != len(flat):
-            raise WorkspaceError("two of them have one name: move them one at a time")
-        targets = ["/".join(dest + [n]) for n in flat]
-        for s, t in zip(srcs, targets):
-            a = self._parts(s)
-            if dest[:len(a)] == a:
-                raise WorkspaceError(f"{into!r} is {s!r} itself or inside it")
-            self.kind(s)  # missing → refused
-            try:
-                self.kind(t)
-            except WorkspaceError:
-                continue
-            raise WorkspaceError(f"{t!r} already exists")
-        return [self.move(s, t) for s, t in zip(srcs, targets)]
-
-    def zip_dir(self, rel: str, out: IO[bytes]) -> int:
-        """Writes the folder `rel` (the workspace itself when empty) to `out` as a zip of what it holds, paths
-        relative to it. It walks descriptors as the rest of the class does: no symlink is followed, and only
-        folders and regular files are packed (a link or a special file is left out). `out` may be a pipe:
-        the zip is written as a stream. The number of files packed is returned."""
-        top = self._dir_fd(self._parts(rel))
-        try:
-            with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
-                return _zip_walk(z, top, "")
-        finally:
-            os.close(top)
-
-    def zip_selection(self, rels: list[str]) -> list[list[str]]:
-        """Normalize archive paths and reject colliding names before a response starts."""
-        parts = [self._parts(r) for r in rels]
-        if any(not p for p in parts):
-            raise WorkspaceError("name the entries (the workspace itself is zip_dir)")
-        if len({p[-1] for p in parts}) != len(parts):
-            raise WorkspaceError("two of them have one name")
-        return parts
-
-    def zip_paths(self, rels: list[str], out: IO[bytes]) -> int:
-        """Writes several entries to `out` as one zip, each under its own name: a file as itself, a folder with
-        what it holds (a link or a special file is left out, as in zip_dir). Two entries with one name are refused."""
-        parts = self.zip_selection(rels)
-        packed = 0
-        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            for p in parts:
-                d = self._dir_fd(p[:-1])
-                try:
-                    packed += _zip_entry(z, d, p[-1], "")
-                finally:
-                    os.close(d)
-        return packed
-
-
-def _zip_entry(z: zipfile.ZipFile, fd: int, name: str, prefix: str) -> int:
-    """Packs the entry `name` of the folder `fd` as `prefix + name`: a folder with what it holds, a regular file
-    as itself, anything else (a link, a special file, one gone since it was listed) left out. Files packed."""
-    try:
-        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return 0
-    arc = prefix + name
-    if stat.S_ISDIR(st.st_mode):
-        try:
-            sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
-        except OSError:
-            return 0  # swapped for a link since it was listed
-        try:
-            z.writestr(_zip_info(arc + "/", st, folder=True), b"")
-            return _zip_walk(z, sub, arc + "/")
-        finally:
-            os.close(sub)
-    if not stat.S_ISREG(st.st_mode):
-        return 0
-    try:
-        f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
-    except OSError:
-        return 0
-    with os.fdopen(f, "rb") as src:
-        fst = os.fstat(src.fileno())
-        if not stat.S_ISREG(fst.st_mode):
-            return 0
-        os.set_blocking(src.fileno(), True)
-        info = _zip_info(arc, fst)
-        info.file_size = fst.st_size
-        with z.open(info, "w", force_zip64=fst.st_size >= zipfile.ZIP64_LIMIT) as dst:
-            shutil.copyfileobj(src, dst, 1 << 20)
-    return 1
-
-
-def _zip_walk(z: zipfile.ZipFile, fd: int, prefix: str) -> int:
-    """Packs what the folder `fd` holds under `prefix`, in name order. Files packed."""
-    with os.scandir(fd) as it:
-        names = sorted(e.name for e in it)
-    return sum(_zip_entry(z, fd, n, prefix) for n in names)
-
-
-def _kind(mode: int) -> str:
-    return ("link" if stat.S_ISLNK(mode) else "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode)
-            else "special")
-
-
-def _zip_info(name: str, st: os.stat_result, folder: bool = False) -> zipfile.ZipInfo:
-    """A zip entry for `name` with the file's time (a zip holds none before 1980) and mode; a folder's is
-    stored, with the MS-DOS directory bit as zip readers expect."""
-    info = zipfile.ZipInfo(name, time.localtime(max(st.st_mtime, 315532800))[:6])
-    info.external_attr = (st.st_mode & 0xFFFF) << 16 | (0x10 if folder else 0)
-    info.compress_type = zipfile.ZIP_STORED if folder else zipfile.ZIP_DEFLATED
-    return info
 
 
 # ── the runner ───────────────────────────────────────────────────────────

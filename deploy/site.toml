@@ -581,7 +581,7 @@ public = true
 storage = true  # each person's settings (language, theme, start page, the apps they turned on, their main page)
 card = false
 build = "web/dist"
-pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/board", "/handbook", "/handbook/tree"]
+pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree"]
   [[app.route]]
   path = "/agents"
   match = "exact"
@@ -832,6 +832,19 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
   note = "the vaults' JSON API (portal/vault.py): notes up to 4 MB, a file uploaded in pieces of 2 MiB (portal/uploads.py); a 401 is answered as JSON"
 
 [[app]]
+id = "files"
+default = true
+title = "파일"
+icon = "🗂️"
+description = "내 저장소와 프로젝트 저장소를 브라우저에서"
+about = "SMB 로 붙이는 그 저장소를 웹에서 엽니다. 처음 화면은 SMB 의 저장소 목록처럼 내 저장소와 내가 속한 프로젝트의 저장소입니다. 그 안에서 폴더를 만들고, 올리고, 내려받고, 옮기고, 지웁니다."
+tags = ["자료"]
+tr.en = { title = "Files", description = "Your storage and your projects', in the browser", about = "Open in the browser the storage you attach over SMB. The first screen lists your storage and each of your projects', as SMB lists its shares. Inside, make folders, upload, download, move and delete." }
+menu_href = "/files"
+link = [{ label = "파일", href = "/files", tr = { en = "Files" } }]
+# its pages are the site app's (/files); its API is the vault service's (/vault/api/v1/storage, portal/vault.py), the route above
+
+[[app]]
 id = "eq-sandbox"
 title = "수식 플립플롭"
 icon = "🧮"
@@ -871,6 +884,7 @@ code = [
   { label = "Windows — 한 번 연결(명령 프롬프트)", value = "net use \\\\samba.m00nny.kr\\{user} /TCPPORT:38445", tr = { en = "Windows — connect once (Command Prompt)" } },
   { label = "Windows — 탐색기 주소", value = "\\\\samba.m00nny.kr\\{user}", tr = { en = "Windows — Explorer address" } },
   { label = "macOS · Linux · 그 밖", value = "smb://samba.m00nny.kr:38445/{user}", tr = { en = "macOS · Linux · others" } },
+  { label = "macOS · Linux — 저장소 목록 (내 저장소와 내 프로젝트)", value = "smb://samba.m00nny.kr:38445/", tr = { en = "macOS · Linux — the list of storages (yours and your projects')" } },
 ]
 
 [[app]]

@@ -1,6 +1,6 @@
 // The site's pages, over the services' APIs (docs/site.md "APIs and pages"), on the frame the sign-in
 // serves (/auth/static/site.js, docs/frame.md). One app for every page path: nginx serves this for /,
-// the portal's pages, the agents' pages and the board; the sign-in, Claude's consent and the approvals are server
+// the portal's pages, the agents' pages, the files and the board; the sign-in, Claude's consent and the approvals are server
 // pages of their own.
 
 import { chrome, frame, h, header, keys, load, main, message, pageHead, replace, section, showPending } from '/auth/static/site.js';
@@ -16,6 +16,7 @@ import { calendar } from './pages/calendar';
 import { graph } from './pages/graph';
 import { tree } from './pages/tree';
 import { vault } from './pages/vault';
+import * as files from './pages/files';
 import { home } from './pages/home';
 import * as projects from './pages/projects';
 import { settings } from './pages/settings';
@@ -31,6 +32,8 @@ function routes(): [RegExp, Page][] {
     [/^\/calendar\/?$/, calendar],
     [/^\/vault\/?$/, vault],
     [/^\/vault\/([a-z0-9]+)\/?(.*)$/, vault],
+    [/^\/files\/?$/, files.places],
+    [/^\/files\/([0-9a-f]+)\/?$/, files.place],
     [/^\/settings\/?$/, settings],
     [/^\/board\/?$/, boardPage],
     [/^\/handbook\/?$/, graph],
