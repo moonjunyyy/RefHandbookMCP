@@ -36,4 +36,12 @@ export const GRAPH: Record<string, string> = {
   '{n}줄 더 있음': '{n} more lines',
   '이 아래에는 아무것도 없습니다.': 'Nothing below this.',
   '노드를 누르면 여기에 내용이 보입니다': 'Press a node to read it here',
+  // lib/kg-edit.ts: the person edits what they read
+  '질문': 'Question',
+  '주제의 제목과 질문을 고칩니다.': 'Changes the topic’s title and question.',
+  '고친 글은 내 말이 되고, 이것에 기대는 것은 다음 세션이 다시 판정합니다.': 'What you write becomes yours; what rests on it is re-judged by the next session.',
+  '주제 고치기': 'Edit the topic',
+  '노드 고치기': 'Edit the node',
+  '고쳤습니다. 이것에 기대는 {n}개는 다음 세션이 다시 판정합니다.': 'Saved. The {n} that rest on it are re-judged by the next session.',
+  '고쳤습니다.': 'Saved.',
 };

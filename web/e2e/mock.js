@@ -74,6 +74,10 @@ const GRAPH = {
       { id: 'n:e1', depth: 1, name: 'geo/E1', type: 'object', state: 'established', head: 'the object', also: [], outside: [], below: 0, seen: false, finished: false }] },
   },
 };
+// what the person wrote on the site over the graph (refhandbook/graph_api.py edit): a topic's title (its content) and
+// question, a statement's text — by node id; reset() forgets it
+let said = new Map();
+const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config'];  // read on the graph pages, changed elsewhere
 // the sizes a cell may have, in the grid's units — GRID of them make a cell's side (portal/site.py SIZES and GRID, as /me carries them)
 const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, { id: '1x1', cols: 2, rows: 2 }, { id: '2x1', cols: 4, rows: 2 }, { id: '1x2', cols: 2, rows: 4 }, { id: '2x2', cols: 4, rows: 4 },
@@ -190,6 +194,7 @@ function resetWork() {
 
 function reset() {
   for (const s of Object.values(store)) s.clear();
+  said = new Map();
   extraCards = [];
   uid = 'tester';
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
@@ -532,7 +537,7 @@ async function handle(route) {
     }
     return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
   }
-  if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read-only, {error: {code, message}} as the handbook says it
+  if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read, and the person's edit of a node; {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
     const id = new URL(req.url()).searchParams.get('id') || '';
     const none = () => json(route, 404, { error: { code: 'not_found', message: `no node '${id}'` } });
@@ -542,9 +547,26 @@ async function handle(route) {
       const dir = new URL(req.url()).searchParams.get('dir') || 'down', tree = GRAPH.trees[`${id}|${dir}`];
       return tree ? json(route, 200, tree) : json(route, 200, { root: { id, title: id, type: 'row' }, context: '', direction: dir, total: 0, cut: 0, rows: [] });
     }
-    const n = [...GRAPH.overview.nodes, ...Object.values(GRAPH.entries).flatMap(e => e.nodes)].find(x => x.id === id);
-    return n ? json(route, 200, { id, type: n.kind || n.type, state: n.state || '', author: 'model', title: n.title, name: '', content: `${n.title}\n본문`, cut: false,
-                                  out: { ref: 2 }, in: { ref: 1 } }) : none();
+    const find = (i) => [...GRAPH.overview.nodes, ...Object.values(GRAPH.entries).flatMap(e => e.nodes)].find(x => x.id === i);
+    const shown = (n) => {  // /node: a topic's content is its title; a statement's title is its name and its first line
+      const w = said.get(n.id) || {}, type = n.kind || n.type, entry = type === 'entry';
+      const content = w.content ?? (entry ? n.title : `${n.title}\n본문`);
+      const title = entry ? content : w.content === undefined ? n.title : `${n.title.split(' · ')[0]} · ${content.split('\n')[0]}`;
+      return { id: n.id, type, state: n.state || '', author: w.content === undefined ? 'model' : 'user', title, name: '', content, cut: false,
+               out: { ref: 2 }, in: { ref: 1 }, ...(entry ? { question: w.question ?? '' } : {}) };
+    };
+    if (p.endsWith('/node/edit') && req.method() === 'POST') {  // the person's edit: a topic's title or question, a statement's text
+      const { id: at, field, value } = body(req), n = find(at);
+      if (!n) return json(route, 404, { error: { code: 'not_found', message: `no node '${at}'` } });
+      const type = n.kind || n.type, fields = type === 'entry' ? ['title', 'question'] : FIXED_KINDS.includes(type) ? [] : ['text'];
+      if (!fields.includes(field)) return json(route, 400, { error: { code: 'invalid', message: `a ${type} takes ${fields.join(', ') || 'nothing'} here` } });
+      const text = field === 'title' ? String(value).split(/\s+/).filter(Boolean).join(' ') : String(value).trim();
+      said.set(at, { ...(said.get(at) || {}), [field === 'question' ? 'question' : 'content']: text });
+      const rests = (GRAPH.entries['n:geo'].links || []).filter((l) => l.t === at && l.kind === 'basis').map((l) => find(l.s).title);
+      return json(route, 200, { ...shown(n), rests_on_it: type === 'entry' ? [] : rests });
+    }
+    const n = find(id);
+    return n ? json(route, 200, shown(n)) : none();
   }
   if (p.startsWith('/board/api/v1/')) {  // the handbook's board: {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
