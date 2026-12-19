@@ -1,37 +1,32 @@
-"""Gates: the steps of the procedure that were left to the model's will, refused by the server instead.
+"""Gates: the steps of the procedure that were left to the model's will, queued by the server instead.
 
-start's PROCEDURE and SIGNALS and the cards say what to read before what to write. A model that calls the
-procedure and still lets its first reaction decide the output skips them, and nothing stopped it (2026-12-18:
-sessions graded another AI's draft line by line without the card that covers exactly that, and only the
-user's correction brought the card in; a better keyword on the card did not help, since it was never looked
-up). So every step whose occasion the server can see is a gate here: the write that needs it is refused, with
-what to read, until the session has read it.
+start's PROCEDURE and the cards say what to read before what to write. A model that lets its first reaction
+decide the output skips them (2026-12-18: sessions graded another AI's draft line by line without the card that
+covers exactly that). These gates first refused the write until the read was done; the refusals came late (after
+the work was composed), so the model read to get past them, and each refusal asked for one more read
+(2026-12-19: twelve refused calls in one session). Now the same knowledge is put in the work queue instead
+(workqueue.py): a write always goes through, and what it needed and its session had not read is queued,
+mandatory, so the next pop takes it first. The gate and the queued item hold the same pair (a write, the read it
+waits for); only the time changes: before the next step instead of after the work.
 
-What the server sees is the session's own calls. Every write names the session; the reads that the gates
-count name it too (lookup, open_entry, open_node, refs, tree, query take `session`), and each such read is
-recorded. The gates, in the order a refusal lists them:
+What the server sees is the session's own calls. Every write names the session; the reads that count name it
+too (lookup, open_entry, open_node, refs, tree, query take `session`), and each such read is recorded, as is
+every card a pop shows. What a write may need, in the order its result lists them:
 
-  refusal    after a write of the session was refused, sys-refusal is opened before its next write.
   offers     every lookup the session made is settled: one of the cards it offered was opened, or sys-no-card.
-  lookup     after the session wrote a directive (added one, or changed one's text), its next other write
-             waits for a lookup: the card for what was asked is looked for before acting on it.
-  cards      a write that is a card's occasion waits for that card, opened once in the session (CARDS).
-  frame      a model statement in a topic waits until the session has read the topic (open_node, refs or tree)
-             and opened sys-enter and every card the topic bookmarks (its frame: map, where things are).
-  document   a verdict on a claim that rests on a document waits for a reading in the topic that rests on it:
-             what the document says is read in the topic's frame before anything in it is judged.
-  topic      entry_node making a topic whose words overlap an existing topic's is refused unless it says why
-             the work is not that topic's (why_new).
+  cards      a write that is a card's occasion needs that card, opened once in the session (CARDS).
+  frame      a model statement in a topic needs the topic read (open_node, refs or tree), sys-enter, and every
+             card the topic bookmarks (its frame: map, where things are).
+  document   a verdict on a claim that rests on a document needs a reading in the topic that rests on it.
   absence    a model statement (claim, assumption, result, object) that says something is missing, unproven or
-             unusable (ABSENCE) waits for sys-absence, a query in the session, and an evidence that names the
-             failed calls ('not found: …'): an absence is never written from what was not searched.
-  check      end, after the session finished a directive (answered, done) in a topic whose frame holds a card
-             tagged 'check', waits for that directive's check line: 'check: …' in its evidence, every node it
-             cites one the session read (open_node, refs, tree, or a query whose result held its nid).
+             unusable (ABSENCE) needs sys-absence, a query in the session, and an evidence that names the failed
+             calls ('not found: …').
+  check      a directive finished (answered, done) in a topic whose frame holds a card tagged 'check' needs its
+             check line: 'check: …' in its evidence, every node it cites one the session read.
+  refusal    a write refused for what it holds (two statements, a long text, a missing node) queues sys-refusal.
 
-What the server cannot see (what the user said, a draft not yet written) stays with the cards and the model:
-no gate pretends to judge it. A card the store does not hold is never required. Every gate is a refusal that
-says what to read, never an exception; RHB_GATES=off turns them all off (an emergency switch)."""
+What the server cannot see (what the user said, a draft not yet written) stays with the cards and the model.
+A card the store does not hold is never queued. RHB_GATES=off queues nothing (an emergency switch)."""
 
 from __future__ import annotations
 
@@ -71,10 +66,6 @@ _RID = re.compile(r"(?<![A-Za-z0-9_/])(?:([a-z][a-z0-9-]*)/)?([A-Z]{1,2})(\d+)(?
 _TABLE = ("CREATE TABLE IF NOT EXISTS k_session_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL,"
           " kind TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', ref INTEGER, at REAL NOT NULL)")
 _INDEX = "CREATE INDEX IF NOT EXISTS k_session_events_sk ON k_session_events (session, kind, target)"
-
-
-class GateRefused(HandbookError):
-    """A write the session has not read for. Its text lists what to read; nothing was written."""
 
 
 # ── the record of what a session read ────────────────────────────────────
@@ -135,19 +126,24 @@ def wrote(g: Graph, sid: str, kind: str, target: str) -> None:
     _record(g, sid, kind, target)
 
 
-def refused(session: str, command: str) -> None:
-    """A write of the session was refused: its next write waits for sys-refusal. Never raises: recording a
-    refusal must not hide the refusal it records."""
+def refused(session: str, command: str, why: str = "") -> None:
+    """A write of the session was refused for what it holds: sys-refusal is queued for it, mandatory. Never
+    raises: queuing it must not hide the refusal it follows."""
     sid = (session or "").strip()
     if not sid or not ENABLED:
         return
     try:
+        from . import workqueue
+
         g = graphs.G()
         with g.tx():
             if g.db.execute("SELECT 1 FROM k_sessions WHERE id = ? AND closed IS NULL", (sid,)).fetchone() is None:
                 return
             _ensure(g)
             _record(g, sid, "refused", command)
+            if REFUSAL in _cards() and not opened(g, sid, REFUSAL, _last(g, sid, "refused") - 1):
+                workqueue.put(g, lane="session", session=sid, kind="card", ref=REFUSAL, mandatory=True,
+                              why=f"{command} was refused" + (f": {why[:120]}" if why else ""))
     except Exception:  # noqa: BLE001 — the refusal itself is what the caller must see
         return
 
@@ -344,34 +340,29 @@ def context(g: Graph, op: str, *, type: str = "", by: str = "", field: str = "",
             "other_writer": other, "corrected_before": corrected}
 
 
-def check(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> None:
-    """Refuse the write unless the session has read what it needs. One refusal lists everything missing."""
+def needs(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> list[tuple[str | None, str]]:
+    """What the write needs and its session has not read: (a card, why) or (None, what to do). Nothing is
+    refused: the caller queues each (workqueue.needs_to_items) and the write goes through."""
     if not ENABLED:
-        return
+        return []
     _ensure(g)
     sid = s["id"]
     have = _cards()
-    need: list[str] = []
+    need: list[tuple[str | None, str]] = []
+    texts: list[str] = []  # what to do that is not a card to read
 
     def card(cid: str, why: str, after: int = 0) -> None:
         if cid in have and not opened(g, sid, cid, after):
-            need.append(f"open_entry({cid!r}, session={sid!r}) — {why}")
+            need.append((cid, why))
 
-    if r := _last(g, sid, "refused"):
-        card(REFUSAL, "a write of this session was refused: the card says what to do with a refusal", r)
     for lid, situation in g.db.execute("SELECT id, target FROM k_session_events WHERE session = ? AND kind = 'lookup'"
                                        " ORDER BY id", (sid,)).fetchall():
         offered = [x[0] for x in g.db.execute("SELECT target FROM k_session_events WHERE session = ? AND kind = 'offer'"
                                               " AND ref = ?", (sid, lid))]
         if not any(opened(g, sid, x, lid) for x in [*offered, NO_CARD]):
             said = ", ".join(offered[:5]) or "none"
-            need.append(f"settle lookup({situation[:60]!r}): open the offered card whose condition fits ({said}), "
-                        f"or {NO_CARD} if none fits — open_entry(id, session={sid!r})")
-    if not c.get("directive_write") and (d := _last(g, sid, "directive")):
-        if not g.db.execute("SELECT 1 FROM k_session_events WHERE session = ? AND kind = 'lookup' AND id > ?",
-                            (sid, d)).fetchone():
-            need.append(f"lookup(<what the user is after, as the situation>, session={sid!r}) — a directive was written "
-                        "and no lookup followed: the card for it is looked for before acting")
+            texts.append(f"settle lookup({situation[:60]!r}): open the offered card whose condition fits ({said}), "
+                         f"or {NO_CARD} if none fits")
     for cid, why, test in CARDS:
         try:
             hit = test(c)
@@ -379,32 +370,27 @@ def check(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> None:
             hit = False
         if hit:
             card(cid, why)
-    _absence(g, sid, c, card, need)
+    _absence(g, sid, c, card, texts)
     if c["op"] == "end":
-        _finished(g, sid, need)
+        _finished(g, sid, texts)
     if c["type"] in FRAMED and c["op"] in ("add", "set") and not c["by"].startswith(("user", "entailed")):
         for E in c["topics"][:1]:
             name = (g.node(E)["attrs"] or {}).get("name") or E
             if not _read(g, sid, E):
-                need.append(f"refs({E!r}, order='bookmarked', session={sid!r}) or open_node({name!r}, session={sid!r}) "
-                            f"— the topic is read before a statement is written in it")
-            card(ENTER, "the topic is entered by its procedure before a statement is written in it")
+                texts.append(f"read the topic {name}: open_node({name!r}, session) or refs({E!r}, order='bookmarked', "
+                             "session) — what was written there rests on what it holds")
+            card(ENTER, "the topic is entered by its procedure when a statement is written in it")
             for f in _frame(g, E):
-                card(f, f"the topic {name} bookmarks it: its frame is read before a statement is written in it")
+                card(f, f"the topic {name} bookmarks it: its frame")
     if c["type"] == "claim" and c["state"] in DECIDED:
         for t in c["targets"]:
             if t["type"] == work.DOCUMENT:
                 for E in c["topics"][:1]:
                     if not _reading_on(g, E, t["id"]):
                         label = (t["attrs"] or {}).get("rid") or t["id"]
-                        need.append(f"add(type='reading', basis=[{label!r}], …) in this topic first — a verdict on what "
-                                    f"rests on the document {label} waits for a reading of what it says in the topic's "
-                                    "frame")
-    if need:
-        if REFUSAL in have and not any(x.startswith(f"open_entry({REFUSAL!r}") for x in need):
-            need.append(f"open_entry({REFUSAL!r}, session={sid!r}) — this refusal counts as one")
-        raise GateRefused("REFUSED (gate): the session has not read what this write needs:\n  • " + "\n  • ".join(
-            dict.fromkeys(need)) + "\nRead each (with session=), then repeat the call. Nothing was written.")
+                        texts.append(f"add a reading of the document {label} in this topic (basis [{label!r}]): a "
+                                     "verdict on what rests on it stands on what it says, read in the frame")
+    return list(dict.fromkeys(need + [(None, t) for t in texts]))
 
 
 def corrected(g: Graph, sid: str, node: dict[str, Any]) -> dict[str, Any]:

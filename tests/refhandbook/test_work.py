@@ -17,11 +17,14 @@ from .conftest import Work, token
 
 def test_start_returns_the_session_the_procedure_the_signals_and_the_topics(hb):
     out = work_api.start()
-    assert out.startswith("SESSION S1-") and "PROCEDURE: every message, in this order" in out
-    assert "SIGNALS:" in out and "→ sys-correction" in out and out.count("→ sys-") == 11
+    assert out.startswith("SESSION S1-") and "PROCEDURE: you run a checklist" in out and "pop(session, said=" in out
+    signals = out.split("NEXT (taken for you")[0]
+    assert "SIGNALS:" in signals and "→ sys-correction" in signals and signals.count("→ sys-") == 11
     assert "their words" not in out and "→ sys-intent" in out and "→ sys-restatement" in out
     assert "TOPICS: none yet. entry_node(title) makes one" in out
-    assert len(out) < 3000  # what a conversation reads before anything else is short
+    head, first = out.split("NEXT (taken for you; ack it when done):")
+    assert len(head) < 3200  # what a conversation reads before anything else is short
+    assert "card sys-intake" in first  # and then the first item: the intake of the user's message
 
 
 def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_work_first(w):
@@ -240,34 +243,30 @@ def test_a_write_that_meets_another_sessions_change_is_refused_once_with_what_th
 
 # ── end ──────────────────────────────────────────────────────────────────
 
-def test_end_refuses_while_an_open_directive_of_a_topic_worked_in_is_neither_changed_nor_carried(w):
+def test_end_names_an_open_directive_of_a_topic_worked_in_and_closes(w):
     u = w.add("directive", "derive the chart")
     w.end()
     later = Work(w.hb)
     later.add("object", "the chart", by="user", evidence="followed")
-    with pytest.raises(WorkError) as e:
-        later.end()
-    assert "stays open:\n  DIRECTIVE U1 is open: this session neither changed it (set) nor carried it (carry)" in str(e.value)
-    assert work_api.carry(later.s, "geo/U1", "waiting for the user's metric") == "U1 carried: waiting for the user's metric"
-    assert later.end().startswith(f"ENDED {later.s}: 1 node changed: E1 [established]")
+    out = later.end()
+    assert out.startswith(f"ENDED {later.s}: 1 node changed: E1 [established]")
+    assert "DIRECTIVE U1 is open: this session neither changed it (set) nor carried it (carry)" in out
     third = Work(w.hb)
-    third.add("object", "the chart, in coordinates", by="user", evidence="followed")
+    assert work_api.carry(third.s, "geo/U1", "waiting for the user's metric") == "U1 carried: waiting for the user's metric"
     third.set(u, "state", "done")
     assert "U1 [done]" in third.end()
 
 
-def test_end_refuses_on_an_error_in_a_topic_worked_in_and_on_nodes_with_no_directive(w):
+def test_end_queues_an_error_of_a_topic_worked_in_for_a_later_session_and_notes_a_missing_directive(w):
     w.add("assumption", "the metric is diagonal", by="user")
     w.add("object", "the chart", basis=["A1"], by="entailed(A1)")
     w.set("geo/A1", "state", "off")
-    with pytest.raises(WorkError) as e:
-        w.end()
-    assert "geo: E1: rests on A1, which is off: re-derive E1, set it stale, or unlink that basis" in str(e.value)
-    assert "NO DIRECTIVE: nodes were written but none says what the user asked" in str(e.value)
-    w.set("geo/E1", "state", "stale")
-    with pytest.raises(WorkError, match="NO DIRECTIVE"):
-        w.end()
-    assert w.end(idle="the user asked nothing: housekeeping").startswith(f"ENDED {w.s}: 2 nodes changed")
+    out = w.end()
+    assert out.startswith(f"ENDED {w.s}: 2 nodes changed")
+    assert "fix: geo: E1: rests on A1, which is off: re-derive E1, set it stale, or unlink that basis" in out
+    assert "NO DIRECTIVE: nodes were written but none says what the user asked" in out
+    g = graphs.G()
+    assert g.db.execute("SELECT topic FROM k_queue WHERE lane = 'user' AND text LIKE 'fix: geo: E1%'").fetchone()[0] == w.E
 
 
 def test_a_session_that_wrote_nothing_ends_and_only_an_open_directive_is_carried(w):
@@ -281,8 +280,8 @@ def test_what_the_model_writes_cannot_stand_under_the_users_line(w):
     w.add("directive", "derive the chart")
     w.add("assumption", "smoothness", by="model", evidence="closure: U1")
     w.add("object", "the chart", basis=["A1"], by="user", evidence="followed")
-    with pytest.raises(WorkError, match="geo: E1: rests on A1, which the model wrote; a user node cannot"):
-        w.end()
+    assert "fix: geo: E1: rests on A1, which the model wrote; a user node cannot" in w.end()
+    w = Work(w.hb)
     w.add("assumption", "a premise with no closure", by="model")
     assert "A2: the model proposes it without 'closure:" in entry_api.open_node("geo")
 

@@ -11,6 +11,7 @@ A card file is short and has one shape:
 
     * <what to do at once, before reading on>
     1. <a step>
+    2. IF <a condition>: <what follows> >> sys-<card>     a branch: taken, it queues that card (ack branch=2)
     ! <a caution, placed before the step it concerns>
 
 A card is loaded as `sys-<file name>`. The files are the cards' only source: a saved copy is replaced when
@@ -32,6 +33,20 @@ MAX_STEPS = 7     # numbered steps of a procedure
 MAX_LINE = 280    # one step, caution or immediate item
 HEAD = re.compile(r"^(WHEN|KEYS|GOAL|TAGS|KIND):\s*(.*)$")
 STEP = re.compile(r"^(\d+)\.\s+(.*)$")
+BRANCH = re.compile(r"^IF\s+(.+?):\s*(.*?)(?:\s+>>\s*(\S+))?$")  # IF <when>: <text> >> <card>
+GOTO = re.compile(r"^(.*?)\s+>>\s*(\S+)$")  # <text> >> <card>
+
+
+def step(text: str) -> dict[str, Any]:
+    """A step line as an item: a branch (IF …: … >> card) carries its condition and the card it sends to."""
+    if m := BRANCH.match(text):
+        item: dict[str, Any] = {"when": m.group(1).strip(), "text": m.group(2).strip()}
+        if m.group(3):
+            item["goto"] = m.group(3)
+        return item
+    if m := GOTO.match(text):
+        return {"text": m.group(1).strip(), "goto": m.group(2)}
+    return {"text": text}
 
 
 class CardError(ValueError):
@@ -64,7 +79,7 @@ def parse(name: str, text: str) -> dict[str, Any]:
             elif line.startswith("! "):
                 items.append({"text": line[2:].strip(), "kind": "caution"})
             elif m := STEP.match(line):
-                items.append({"text": m.group(2).strip()})
+                items.append(step(m.group(2).strip()))
             elif items and line.startswith(" "):
                 items[-1]["text"] += " " + line.strip()
             else:

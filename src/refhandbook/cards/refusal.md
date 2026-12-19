@@ -5,7 +5,7 @@ GOAL: what the refusal names is resolved; nothing is worked around
 TAGS: signal
 
 * Report the output exactly as produced. Resolve what it names.
-1. Do what the message says: "no open session": start. One statement per node: split it. CONFLICT: open_node what it names, decide again, repeat the write. end's list: set or carry each directive, fix each error at its node.
+1. Do what the message says: "no open session": start. One statement per node: split it. CONFLICT: open_node what it names, decide again, repeat the write. A missing node: name it by its id or <topic>/<short name>.
 2. Never filter results, narrow a range or change a pass criterion in order to pass. A criterion changes only as a criterion node set with its reason, before the rerun.
 3. Diagnose a failed check at the node it names, then re-derive that node or lower its state.
 4. Writing around a command is a violation: no second record, no card used as a record, no reply that hides the refusal.

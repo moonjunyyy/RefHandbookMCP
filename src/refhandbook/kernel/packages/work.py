@@ -203,15 +203,15 @@ RULES = [
        "w_o_review(N) :- node(Self, entry, _), attr(Self, sessions, T), attr(Self, reviewed, R), N = T - R, N >= 7.",
        "REVIEW: {N} sessions since this topic's procedure was last reviewed (lookup('review'))", "entry", "info"),
 
-    # ── close: what keeps a session (Self) from ending ──
+    # ── close: what a session (Self) leaves; said at end, never holding it open (the work queue carries it) ──
     _r("w_b_directive", "close",
        "w_b_directive(R) :- w_s_topic(Self, E), w_row(E, X, R, directive), class(X, u_open),"
        " not edge(Self, touched, X), not edge(Self, carry, X), not w_held(Self, X).",
-       "DIRECTIVE {R} is open: this session neither changed it (set) nor carried it (carry)", "session"),
+       "DIRECTIVE {R} is open: this session neither changed it (set) nor carried it (carry)", "session", "warn"),
     _r("w_b_no_directive", "close",
        "w_b_no_directive(Self) :- w_wrote(Self), not w_touched_u(Self), not w_idle(Self).",
        "NO DIRECTIVE: nodes were written but none says what the user asked: add it as a directive, "
-       'or end(session, idle="<why nothing was asked>")', "session"),
+       'or end(session, idle="<why nothing was asked>")', "session", "warn"),
 ]
 
 

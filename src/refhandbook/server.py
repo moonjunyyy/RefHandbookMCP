@@ -22,12 +22,11 @@ from .store import Handbook, HandbookError, slugify
 MAX_INSTRUCTIONS = 900
 INSTRUCTIONS = """\
 start is the first tool call of every conversation: before anything else, and whatever the message says. \
-It returns the session every write names, the procedure to follow, and what is open.
-Then follow what start returned. In short: what the user asks or corrects becomes a node (add); what you \
-find becomes a node resting on its basis; a change is one set on the node changed; a known situation has a \
-card (lookup, then open_entry), followed in order.
-One node holds one statement and one card holds one procedure: both are refused when they hold more or run \
-long. A refusal says what to do: do that.
+It returns the session every write names, the procedure, what is open, and the first item of the work queue.
+Then run the queue like a checklist, not from memory: pop gives the next item and the card that says how; do \
+it; ack it, which hands you the next. Every later user message begins with pop(said=…). Push at once anything \
+you might forget. A card's IF step is a branch: ack(branch=…) queues only the branch taken.
+A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
 Computation runs in the user's sandbox: cap, run, job, files (lookup "sandbox")."""
 assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS
 

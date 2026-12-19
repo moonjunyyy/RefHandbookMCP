@@ -1,16 +1,19 @@
 """The work commands: one session per conversation, and the atomic writes of the graph.
 
     start    open the session: the first call of every conversation. It returns the session token every
-             write names, the procedure, the signals, and the topics with what is open in each.
+             write names, the procedure, the signals, the topics with what is open in each, and the first
+             item of the work queue (the intake of the user's message: workqueue.py).
     add      one node: one statement of one type, routed from one topic, resting on its basis.
     set      one field of one node.
     link     one edge.            unlink  take one edge away.
     carry    keep one open directive past this session, with the reason.
-    end      close the session; refused while something it answers for is left.
+    end      close the session: what it pushed and did not do is handed on to the shared queue.
 
 Each command does one thing to the graph, directly: there is no second store behind it. What a node may hold
 is checked where it is written (one statement, short); what a topic's nodes must satisfy is the work
-package's rules (kernel/packages/work.py). No MCP import here, so the server and its CLI run the same code."""
+package's rules (kernel/packages/work.py). What a write needed and its session had not read never holds the
+write up: it is queued, mandatory, and the write's result says so (gates.needs, workqueue.needs_to_items).
+No MCP import here, so the server and its CLI run the same code."""
 
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs
+from . import gates, graphs, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -144,13 +147,14 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
                "session, the procedure and what is open. Call start, then repeat this call. Nothing was written.")
 
 PROCEDURE = """\
-PROCEDURE: every message, in this order
-1. What the user is after (an ask, a decision, a correction): write its intent, inferred from the message in its context, not their wording; a doubt about it is held as readings (sys-intent). Said again or made more specific: change the node that holds it (sys-restatement). Only a new ask: add(type="directive"), one per node.
-2. Before acting, read what the work rests on: open_node(<topic>) shows what is open in it; lookup(<situation>) finds the card to follow; refs and query read the rest. A read names the session (session=…): the GATES below count only such reads.
-3. Act. Each result is one node: add(type, text, topic, basis=[what it rests on]). Each change is one set. A correction changes the node it corrects in place (set), and what rests on it is re-judged.
-4. A directive you finished: set(state="done"). One you leave open: carry(node, why).
-5. Before the reply: end(session). It refuses while something is left, and says what.
-Every write names the session. A refusal says what to do: do that, and never work around it."""
+PROCEDURE: you run a checklist; you do not keep it in mind. The one thing to remember:
+* Every user message begins with pop(session, said=<what they said, in a few words>).
+1. pop gives the next item and the card that says how: do what it says, nothing else, then ack(item, response) — ack hands you the next one. Read-do: the card is read as it is done, not recalled.
+2. A card's step that begins IF is a branch: ack(item, branch='<the steps whose IF held>') queues only the cards those steps send to.
+3. Anything you might forget, the moment you think of it: push(session, text). What only the user can settle: push(lane='wait').
+4. Each result is one node (add, resting on its basis); each change is one set. A write is never held up: what it needed and the session had not read is queued, mandatory, ahead of the rest.
+5. pop says REPLY when nothing is left: answer the user, put the wait items to them, end(session).
+Every write names the session. A refusal (what a node may hold, a missing node, a conflict) says what to fix: fix it."""
 
 
 def _signals() -> list[str]:
@@ -166,14 +170,10 @@ def _signals() -> list[str]:
 
 
 GATES = """\
-GATES: a write is refused until its session has read what it needs (gates.py). Each refusal lists what to read.
-  every lookup is settled: one of the cards it offered is opened, or sys-no-card
-  after a directive is written, a lookup(situation, session) comes before any other write
-  after a refusal, sys-refusal is opened before the next write
-  a write that is a card's occasion (intent, restatement, correction, types, basis, evidence, …) waits for that card
-  a statement in a topic waits until the topic is read and sys-enter and the cards it bookmarks are opened
-  a verdict on a claim resting on a document waits for a reading of that document in the topic
-  a new topic whose words overlap an existing topic's needs why_new"""
+QUEUE: mandatory first, in the order queued; then priority × exp(−α · waiting), the heaviest first (a session's
+items halve in an hour, shared ones in three days). Queued for you, mandatory: the card a write's occasion needs
+(intent, types, correction, …), a topic's reading and frame, a directive's lookup, sys-refusal after a refusal, a
+card's required card. end hands what you pushed and did not do to the shared lane: nothing pushed is lost."""
 
 
 def _has(hb: Any, table: str) -> bool:
@@ -267,10 +267,11 @@ def _store_notes() -> list[str]:
 
 def start(
     session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one.")] = "",
+    said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
-    it returns the session token every write names, the procedure to follow, what is open, and the plans whose
-    awaited work (a job) has ended."""
+    it returns the session token every write names, the procedure to follow, what is open, the plans whose
+    awaited work (a job) has ended, and the first item of the work queue."""
     g = G()
     now = time.time()
     with g.tx():
@@ -283,8 +284,13 @@ def start(
             s, _ = sessions.open(g, STORE, "chat", now=now)
             scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
+        if said.strip() or not session.strip():
+            workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
+                          text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
+        first = workqueue.take(g, s["id"], "", now)
     return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), "", PROCEDURE, "",
-                      *_signals(), "", *([GATES, ""] if gates.ENABLED else []), *_due(g), *_topics(g)])
+                      *_signals(), "", GATES, "", *_due(g), *_topics(g), "", "NEXT (taken for you; ack it when done):",
+                      first])
 
 
 # ── naming and finding ───────────────────────────────────────────────────
@@ -461,10 +467,11 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         targets = [resolve(g, b, E["id"]) for b in basis or []]
         status = state.strip() or _default_state(type, by)
         k = _state(g, type, status)
+        needs: list[tuple[str | None, str]] = []
         if gated:
             ctx = gates.context(g, "add", type=type, by=by, state=k, evidence=evidence, targets=targets,
                                 topics=[E["id"]], sid=s["id"], text=text)
-            gates.check(g, s, ctx | {"directive_write": type == "directive"})
+            needs = gates.needs(g, s, ctx | {"directive_write": type == "directive"})
         if dry:
             return "", "", ""
         rid = _next_name(g, E["id"], work.LETTER.get(type, work.DOC_LETTER))
@@ -482,8 +489,11 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         _touch(g, s, nid, [E["id"]])
         if gated and type == "directive":
             gates.wrote(g, s["id"], "directive", nid)
+            needs.append((None, f"lookup the card for what {rid} asks: lookup(<its situation>, session), then open the "
+                                "one whose condition fits"))
+        queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
-    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}"
+    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + workqueue.queued_note(queued)
 
 
 def _dependents(g: Graph, node: str) -> list[str]:
@@ -522,7 +532,7 @@ def set_field(
                                 topics=_topics_of(g, nid), node=n, sid=s["id"], text=value if field == "text" else "")
         ctx["directive_write"] = n["type"] == "directive"
         _claim(g, s, nid)
-        gates.check(g, s, ctx)
+        needs = gates.needs(g, s, ctx)
         said = ""
         if n["type"] == "entry":
             if field == "map":
@@ -537,7 +547,8 @@ def set_field(
                 raise WorkError("REFUSED: a topic's fields are map, question and reviewed (its title: entry_node). "
                                 "Nothing was written.")
             _touch(g, s, nid, [])
-            return f"{n['attrs'].get('name') or nid}: {field} set"
+            return f"{n['attrs'].get('name') or nid}: {field} set" + workqueue.queued_note(
+                workqueue.needs_to_items(g, s["id"], needs))
         row = n["type"] in work.TYPES or n["type"] == work.DOCUMENT
         if not row:
             raise WorkError(f"REFUSED: {nid} is a {n['type']}: set changes a statement node, a document or a topic. "
@@ -577,7 +588,8 @@ def set_field(
         if field == "state" and n["type"] == "directive" and ctx["state"] in gates.FINISHED:
             gates.wrote(g, s["id"], "finished", nid)  # end asks for its check line where the topic's frame has one
         _touch(g, s, nid)
-    return f"{_name(g, nid)} {field}{said or ' set'}"
+        queued = workqueue.needs_to_items(g, s["id"], needs)
+    return f"{_name(g, nid)} {field}{said or ' set'}" + workqueue.queued_note(queued)
 
 
 set_field = _rereads(set_field)
@@ -610,12 +622,14 @@ def link(
         s = _session(g, session)
         a, t, b = _ends(g, src, type, dst)
         n = g.node(a)
-        gates.check(g, s, gates.context(g, "link", type=n["type"], by=n.get("origin") or "", state=n.get("state") or "",
-                                        targets=[b] if t == work.BASIS else [], topics=_topics_of(g, a), sid=s["id"]))
+        needs = gates.needs(g, s, gates.context(g, "link", type=n["type"], by=n.get("origin") or "",
+                                                state=n.get("state") or "", targets=[b] if t == work.BASIS else [],
+                                                topics=_topics_of(g, a), sid=s["id"]))
         _claim(g, s, a)
         g.link(a, t, b, actor=ACTOR)
         _touch(g, s, a)
-    return f"{_name(g, a)} {t} {_name(g, b)}"
+        queued = workqueue.needs_to_items(g, s["id"], needs)
+    return f"{_name(g, a)} {t} {_name(g, b)}" + workqueue.queued_note(queued)
 
 
 def unlink(
@@ -629,7 +643,6 @@ def unlink(
     with g.tx():
         s = _session(g, session)
         a, t, b = _ends(g, src, type, dst)
-        gates.check(g, s, gates.context(g, "unlink", sid=s["id"]))
         _claim(g, s, a)
         if not g.unlink(a, t, b, actor=ACTOR):
             raise WorkError(f"REFUSED: no {t} link {_name(g, a)} → {_name(g, b)}. Nothing was written.")
@@ -648,7 +661,6 @@ def carry(
     why = atom(why, "why")
     with g.tx():
         s = _session(g, session)
-        gates.check(g, s, gates.context(g, "carry", sid=s["id"]))
         nid = resolve(g, node)
         n = g.node(nid)
         if n["type"] != "directive" or n["state"] not in work.CLASSES["u_open"]:
@@ -663,32 +675,47 @@ def end(
     session: Annotated[str, Field(description="The session start returned.")],
     idle: Annotated[str, Field(description="Only when nodes were written and the user asked nothing: why.")] = "",
 ) -> str:
-    """Close the session, before the reply. Refused while something it answers for is left: an open
-    directive of a topic it worked in that it neither changed nor carried, an error in such a topic, or
-    nodes written with no directive that says what was asked. The refusal lists each; settle it, end again."""
+    """Close the session, before the reply. Nothing holds it open: what it pushed and did not do goes to the
+    shared queue, an error in a topic it worked in is queued there for the next session of that topic, and the
+    open directives of those topics are listed (they stay in their topics)."""
     g = G()
     with g.tx():
         s = _session(g, session)
-        gates.check(g, s, gates.context(g, "end", sid=s["id"]))
         sn = _snode(s["id"])
         if idle.strip():
             g.update_node(sn, actor="kernel", validate=False, attrs={"idle": atom(idle, "idle")})
-        blocks = [f.message for f in scopes.findings(g, sn) if f.severity == "block"]
+        left = [t for c, t in gates.needs(g, s, gates.context(g, "end", sid=s["id"])) if c is None]
+        notes = [f.message for f in scopes.findings(g, sn) if f.severity in ("block", "warn")]
         touched = [e["dst"] for e in g.edges(src=sn, type_="touched")]
+        errors: list[tuple[str, str]] = []
         for E in touched:
             n = g.get_node(E)
             if n is not None and n["type"] == "entry":
                 name = n["attrs"].get("name") or E
-                blocks += [f"{name}: {f.message}" for f in rules.evaluate(g, "check", E, "entry") if f.severity == "block"]
-        if blocks:
-            raise WorkError(f"REFUSED: session {s['id']} stays open:\n  " + "\n  ".join(dict.fromkeys(blocks))
-                            + "\nSettle each, then end again.")
-        scopes.close(g, sn, actor=ACTOR)
+                errors += [(E, f"{name}: {f.message}") for f in rules.evaluate(g, "check", E, "entry")
+                           if f.severity == "block"]
+        handed = []
+        for t in left:
+            i, new = workqueue.put(g, lane="user", kind="task", text=t, why=f"left by {s['id']} at end", priority=2.0)
+            handed += [f"  {i} {t[:120]}"] if new else []
+        for E, msg in errors:
+            i, new = workqueue.put(g, lane="user", kind="task", text=f"fix: {msg}", why=f"found at {s['id']}'s end",
+                                   topic=E, priority=2.0)
+            handed += [f"  {i} fix: {msg[:120]}"] if new else []
+        lines = workqueue.end_session(g, s["id"])
+        scopes.close(g, sn, actor=ACTOR, expect=None)
         sessions.close(g, s["id"])
     changed = [f"{_name(g, i)} [{n['state']}]" for i in touched
                if (n := g.get_node(i)) is not None and n["type"] != "entry"]
-    return (f"ENDED {s['id']}: {_count(len(changed), 'node')} changed"
-            + (": " + ", ".join(changed[:2 * SHOWN]) + (" …" if len(changed) > 2 * SHOWN else "") if changed else ""))
+    out = (f"ENDED {s['id']}: {_count(len(changed), 'node')} changed"
+           + (": " + ", ".join(changed[:2 * SHOWN]) + (" …" if len(changed) > 2 * SHOWN else "") if changed else ""))
+    if handed:
+        out += "\nQUEUED FOR A LATER SESSION (shared lane):\n" + "\n".join(handed[:SHOWN])
+    if lines:
+        out += "\n" + "\n".join(lines)
+    if notes:
+        out += "\nNOTED (nothing is held open by these):\n  " + "\n  ".join(list(dict.fromkeys(notes))[:SHOWN])
+    return out
 
 
 # ── a topic, read ────────────────────────────────────────────────────────
@@ -749,8 +776,8 @@ def _noted(fn: Any) -> Any:
     def run(session: str, *args: Any, **kwargs: Any) -> str:
         try:
             return fn(session, *args, **kwargs)
-        except Exception:
-            gates.refused(session, fn.__name__)
+        except Exception as e:
+            gates.refused(session, fn.__name__, str(e))
             raise
 
     return run
@@ -758,5 +785,5 @@ def _noted(fn: Any) -> Any:
 
 add, set_field, link, unlink, carry, end = (_noted(f) for f in (add, set_field, link, unlink, carry, end))
 READ_TOOLS: list[Any] = []
-WRITE_TOOLS = [start, add, set_field, link, unlink, carry, end]
+WRITE_TOOLS = [start, add, set_field, link, unlink, carry, end, *workqueue.TOOLS]
 TOOLS = {f.__name__: f for f in WRITE_TOOLS}
