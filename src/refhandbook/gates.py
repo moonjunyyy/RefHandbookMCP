@@ -189,6 +189,8 @@ CARDS: list[tuple[str, str, Callable[[dict[str, Any]], bool]]] = [
     ("sys-verify", "this decides a claim true or false",
      lambda c: c["type"] == "claim" and c["state"] in ("true", "false") and (c["op"] == "add" or c["field"] == "state")),
     ("sys-map", "this writes a topic's map", lambda c: c["op"] == "set" and c["field"] == "map"),
+    ("sys-dispose", "this disposes of cards or statements, keeps them with a reason, or restores them",
+     lambda c: c["op"] == "dispose"),
 ]
 
 

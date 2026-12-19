@@ -139,6 +139,7 @@ card capability record, an import) save without a base and replace what is store
 | `delete_entry` | Remove a card and its relations |
 | `relate`, `unrelate` | Typed edges between cards |
 | `delete_node` | Delete a topic (an entry node) or a tag (docs/entry-graph.md): refused while it still has links, unless forced; only the caller's own nodes |
+| `dispose` | Take cards and statements out of the store (a copy is kept 30 days), keep them with the reason they stay, or restore one ("Upkeep" below). Each target is judged alone: one still in use is refused with what uses it |
 | `define_relation_type`, `relation_types` | The relation vocabulary |
 | `audit` | CAP 676 assessment checks over the whole handbook |
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
@@ -175,14 +176,30 @@ card (`sys-intake`) first. A card's step that begins `IF` is a branch: `ack(bran
 condition held, and only their cards are queued, after the choice. Whatever the model might forget it
 `push`es at once; `push` is never refused (without a session it goes to the shared lane). An item lives in
 a lane: `session` (this conversation), `user` (shared by every session of the store; a session takes the
-ones of the topics it worked in, or any with `pop(lane='user')`), or `wait` (only the user can settle it:
-never popped, put to the user in the reply). Order: mandatory items first, in the order queued; then the
+ones of the topics it worked in, or any with `pop(lane='user')`), `wait` (only the user can settle it:
+never popped, put to the user in the reply), or `upkeep` (disposal candidates, below; taken like the shared
+lane, a week's half-life). Order: mandatory items first, in the order queued; then the
 weight `k = priority · exp(−α · (now − ready))`, α = ln 2 / the lane's half-life (an hour for a session,
 three days for the shared lane). Within a lane the order of two items never changes as time passes (their
 ratio has no t), so the decay orders new items against old ones and marks an item whose weight fell under
 5 % of its priority as faded: listed, never dropped without a word. A popped item is leased for 30
 minutes; one never acked goes back. A card that requires another the session has not read queues that one
 first. At `end`, what the session pushed and did not do moves to the shared lane.
+
+**Upkeep** (`upkeep.py`). A store that only grows outgrows its reader: models add cards and statements and
+never take one away (2026-12-19). Each object's idleness is measured in its own rate of use: a card is used
+when a session opens it, a statement when a session reads it (a query that returned k nodes counts 1/k for
+each); being made is the first use, being kept a use; uses count from the store's first recorded read. With n
+uses, a the span from birth to the last use, t the time since and G the grace (7 days),
+`λ̂ = (n + 1) / (a + G)` and `s = λ̂ · t`; the object is a candidate when `e^(−s) < ε` (ε = 0.05). One never used
+is a candidate after G·ln(1/ε) ≈ 21 days, one used daily never is, s grows with silence alone and a use resets
+it. (The rate over the whole life, n / (a + t), caps s at n: a card used twice could never be a candidate.)
+Never offered: the server's own cards, the user's statements, a statement a live one rests on, a card another
+card's step goes to or that one requires. At most once a day `start` sweeps (in its own transaction, within
+five seconds, never stopping `start`): one item per topic in the `upkeep` lane, the card `sys-dispose` with the
+topic's twelve idlest, at most twenty items open. `dispose` takes targets out and keeps a copy for 30 days
+(`restore` brings one back with the links whose other end is still there), or keeps them with the reason
+(required). A topic never gives a disposed statement's short name to another (`names_top`).
 
 **What a write needed** (`gates.py`). The steps of the procedure whose occasion the server can see —
 the card a write's occasion needs (intent, types, correction, evidence …), the topic's reading and frame
