@@ -194,8 +194,9 @@ uses, a the span from birth to the last use, t the time since and G the grace (7
 `λ̂ = (n + 1) / (a + G)` and `s = λ̂ · t`; the object is a candidate when `e^(−s) < ε` (ε = 0.05). One never used
 is a candidate after G·ln(1/ε) ≈ 21 days, one used daily never is, s grows with silence alone and a use resets
 it. (The rate over the whole life, n / (a + t), caps s at n: a card used twice could never be a candidate.)
-Never offered: the server's own cards, the user's statements, a statement a live one rests on, a card another
-card's step goes to or that one requires. At most once a day `start` sweeps (in its own transaction, within
+Never offered: the server's own cards, the user's statements other than a finished directive (answered, done,
+superseded: the user's word, 2026-12-20), a statement a live one rests on, a card another card's step goes to or that
+one requires. At most once a day `start` sweeps (in its own transaction, within
 five seconds, never stopping `start`): one item per topic in the `upkeep` lane, the card `sys-dispose` with the
 topic's twelve idlest, at most twenty items open. `dispose` takes targets out and keeps a copy for 30 days
 (`restore` brings one back with the links whose other end is still there), or keeps them with the reason

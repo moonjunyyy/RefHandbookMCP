@@ -16,8 +16,9 @@ model has to think of it.
              One never used is a candidate after G·ln(1/ε); one used every day never is; s grows with idle time
              alone, and a use starts it again. (The rate over the whole life, n / (a + t), cannot pass ln(1/ε)
              with n ≤ 3: a card used twice would never be one, and one never used would need a rule of its own.)
-    not      the server's own cards (every deploy brings them back), the user's statements (their words are the
-             record), a statement a live one rests on, a card another card's step goes to or that one requires.
+    not      the server's own cards (every deploy brings them back), the user's statements other than a finished
+             directive (USER_DONE: what the user asked and has been answered or done, or replaced; 2026-12-20), a
+             statement a live one rests on, a card another card's step goes to or that one requires.
     sweep    at most once per SWEEP, from start: one item per topic in the upkeep lane — the card sys-dispose with
              that topic's idlest candidates (what no topic routes to goes under none). A topic whose item is still
              open is passed by; at most MAX_ITEMS are open at once. The sweep never stops start: past BUDGET, or
@@ -63,6 +64,7 @@ SYSTEM_TAG = "system"    # the server's own cards (cards.py)
 SWEPT = "upkeep:swept"   # k_meta: when the sweep last ran
 ACTIONS = ("dispose", "keep", "restore")
 RESTS = "live statement(s) rest on it"  # a refusal that a disposal later in the same call may lift
+USER_DONE = ("answered", "done", "superseded")  # the states in which the user's directive may go (2026-12-20)
 
 _TABLES = (
     "CREATE TABLE IF NOT EXISTS k_upkeep (target TEXT PRIMARY KEY, born REAL NOT NULL, kept REAL, why TEXT)",
@@ -156,8 +158,9 @@ def measures(g: Graph, now: float) -> list[dict[str, Any]]:
         marks = ",".join("?" * len(types))
         rows = g.db.execute(
             f"SELECT n.id FROM k_nodes n WHERE n.type IN ({marks}) AND n.author = 'model'"
-            " AND lower(n.origin) NOT LIKE 'user%' AND NOT EXISTS (" + _LIVE_DEPENDENT.format(x="n.id") + ")",
-            tuple(types)).fetchall()
+            " AND (lower(n.origin) NOT LIKE 'user%' OR (n.type = 'directive' AND n.state IN ("
+            + ",".join("?" * len(USER_DONE)) + "))) AND NOT EXISTS (" + _LIVE_DEPENDENT.format(x="n.id") + ")",
+            (*types, *USER_DONE)).fetchall()
         g.db.executemany("INSERT OR IGNORE INTO k_upkeep (target, born) VALUES (?, ?)",
                          [(i, min(now, nu[i][1] or now) if i in nu else now) for (i,) in rows])
         kept = {t: (b, k) for t, b, k in g.db.execute("SELECT target, born, kept FROM k_upkeep")}
@@ -277,8 +280,9 @@ def _dispose_node(g: Graph, s: dict[str, Any], nid: str, why: str, now: float) -
         return f"{nid}: refused — written by {n['author']}: the model disposes only of what it wrote"
     if n["type"] not in _row_types(g):
         return f"{nid}: refused — a {n['type']} is not a statement (a topic or a tag: delete_node; a memo: memo drop)"
-    if (n["origin"] or "").lower().startswith("user"):
-        return f"{nid}: refused — the user's statement: their words are the record, and only the user takes them away"
+    if (n["origin"] or "").lower().startswith("user") and not (n["type"] == "directive" and n["state"] in USER_DONE):
+        return (f"{nid}: refused — the user's statement, and not a finished directive ({', '.join(USER_DONE)}): "
+                "their words are the record while they stand")
     deps = [r[0] for r in g.db.execute(_LIVE_DEPENDENT.format(x="?"), (nid,))]
     if deps:
         return (f"{nid}: refused — {len(deps)} {RESTS} ({', '.join(work_api._name(g, d) for d in deps[:5])}): "
@@ -407,7 +411,8 @@ def dispose(
     """Take idle cards and statements out of the store, keep them with the reason, or bring one back. An upkeep
     item (sys-dispose) names the candidates; any card or statement can be disposed of the same way. Each target
     is judged alone: one refused (a statement a live one rests on, a card another card goes to or requires, the
-    server's own cards, the user's statements) says what still uses it, and the others go through."""
+    server's own cards, the user's statements other than a finished directive) says what still uses it, and the
+    others go through."""
     g, hb = graphs.G(), graphs.hb()
     act = (action or "dispose").strip().lower()
     if act not in ACTIONS:

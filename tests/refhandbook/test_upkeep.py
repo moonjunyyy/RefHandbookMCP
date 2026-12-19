@@ -153,7 +153,7 @@ def test_dispose_refuses_what_is_still_used_and_goes_through_with_the_rest(w):
     b = w.add("claim", "The base is ten.", basis=[a])
     u = w.add("directive", "Chart the log measure.", by="user")
     out = upkeep.dispose(w.s, [a, u], why="tidy")
-    assert "DISPOSE: 0 of 2" in out and "rest on it" in out and "the user's statement" in out
+    assert "DISPOSE: 0 of 2" in out and "rest on it" in out and "not a finished directive" in out
     out = upkeep.dispose(w.s, [a, b], why="both gone")  # b first lifts a's refusal, in the same call
     assert "DISPOSE: 2 of 2" in out and graphs.G().get_node(a) is None
 
@@ -203,3 +203,16 @@ def test_the_sweep_drops_copies_past_retain(w):
         out = upkeep.sweep(g, time.time() + upkeep.RETAIN + DAY)
     assert any("dropped" in line for line in out)
     assert g.db.execute("SELECT 1 FROM k_disposed WHERE target = ?", (b,)).fetchone() is None
+
+
+def test_a_finished_directive_of_the_users_is_offered_and_disposed_one_that_stands_is_not(w):
+    done = w.add("directive", "Chart the log measure.", by="user")
+    w.set(done, "state", "done")
+    live = w.add("directive", "Keep the base at ten.", by="user")
+    g = graphs.G()
+    with g.tx():
+        upkeep.sweep(g, later(g, 30))
+    text = next(r["text"] for r in upkeep._open_items(g) if r["topic"] == w.E)
+    assert done in text and live not in text
+    out = upkeep.dispose(w.s, [done, live], why="answered long ago")
+    assert "DISPOSE: 1 of 2" in out and graphs.G().get_node(done) is None and graphs.G().get_node(live) is not None
