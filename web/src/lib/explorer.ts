@@ -4,7 +4,9 @@
 // the tree, the menus and the dialogs are this one part, so a place never lacks what another has. The notes' side
 // and the agents' Files page both draw it. A row's actions are under its ⋯ and its right-click (R10); a folder
 // opens where it stands, and which folders are open is kept for the tab. A row is moved by dragging it onto a folder:
-// its name follows the pointer as a ghost — a mouse's once it has moved a little, a finger's after a long press.
+// its name follows the pointer as a ghost — a mouse's once it has moved a little, a finger's after a long press. Its
+// menu moves it too, without a drag (2026-12-20: a folder above, off the screen or not in the list, was hard to reach):
+// one folder up at once, or into any folder picked from the place's folders.
 // Files come in from the person's computer where the place takes them (lib/upload.ts): picked from the head or a
 // folder's menu, or dropped from the desktop onto a folder of the tree (or onto a page's folder that takes drops).
 
@@ -69,6 +71,8 @@ export interface Explorer {
   makeFolder(dir: string): Promise<void>;
   newFile(dir: string): Promise<void>;
   move(e: Entry): Promise<void>;
+  /** Move an entry into `dir` (the top: ''), or into a folder picked from the place's folders when `dir` is not given. */
+  moveTo(e: Entry, dir?: string): Promise<void>;
   remove(e: Entry): Promise<void>;
   /** Make an element a thing that is dragged onto the folders (a row of the tree is one; a row of the page's own list may be).
    * A folder outside the tree takes drops when it carries data-dir (its path) and data-explorer (the source's id). */
@@ -216,6 +220,54 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     await change(async () => ({ kind: 'moved', from: e.path, path: await src.move(e.path, to) }));
   }
 
+  /** Not a place to move `e` to: where it is, or (a folder) itself and what is under it. */
+  const barred = (e: Entry, dir: string): boolean => dir === parentOf(e.path) || (e.kind === 'dir' && within(e.path, dir));
+
+  /** The place's folders to pick from, one choice each, opened down to where `e` is; one folder up is picked first. */
+  function folders(e: Entry): { body: HTMLElement; picked: () => string | null } {
+    const at = parentOf(e.path);
+    const near = new Set<string>();
+    for (let d = at; d; d = parentOf(d)) near.add(d);
+    const first = at ? parentOf(at) : null;
+    const choice = (dir: string, name: string): HTMLElement => h('label', { class: barred(e, dir) ? 'muted' : null },
+      h('input', { type: 'radio', name: 'to', value: dir, disabled: barred(e, dir), checked: dir === first }), ' ', name);
+    async function fill(ul: HTMLElement, dir: string): Promise<void> {
+      ul.dataset.filled = '1';
+      let es: Entry[];
+      try { es = await src.list(dir); } catch (err) { replace(ul, h('li', { class: 'muted small' }, message(err))); return; }
+      replace(ul, order(es).filter(x => x.kind === 'dir' && !(e.kind === 'dir' && within(e.path, x.path))).map(x => {
+        const sub = h('ul', { class: 'tree' });
+        const d = h('details', { open: near.has(x.path) }, h('summary', null, choice(x.path, x.label ?? x.name)), sub);
+        d.addEventListener('toggle', () => { if (d.open && !sub.dataset.filled) void fill(sub, x.path); });
+        if (near.has(x.path)) void fill(sub, x.path);
+        return h('li', { class: 'dir' }, d);
+      }));
+    }
+    const top = h('ul', { class: 'tree' });
+    void fill(top, '');
+    const body = h('div', { class: 'fields' },
+      h('p', { class: 'muted small' }, t('{name} 을(를) 옮길 폴더', { name: e.label ?? e.name })),
+      h('ul', { class: 'tree explorer' }, h('li', { class: 'dir' }, choice('', t('맨 위')), top)));
+    const picked = (): string | null => body.querySelector<HTMLInputElement>('input[name="to"]:checked')?.value ?? null;
+    return { body, picked };
+  }
+
+  async function moveTo(e: Entry, dir?: string): Promise<void> {
+    let to = dir;
+    if (to === undefined) {
+      const f = folders(e);
+      if (!await dialog(t('옮기기'), f.body, { ok: t('옮기기') })) return;
+      const p = f.picked();
+      if (p === null) return;
+      to = p;
+    }
+    if (barred(e, to)) return;
+    let q = inside(to, e.name);
+    if (src.fit) q = src.fit(e.path, q);
+    const path = q;
+    await change(async () => ({ kind: 'moved', from: e.path, path: await src.move(e.path, path) }));
+  }
+
   async function remove(e: Entry): Promise<void> {
     if (!await dialog(t('지우기'), h('p', null, src.removal(e)), { ok: t('지우기'), danger: true })) return;
     await change(async () => { await src.remove([e.path]); return { kind: 'removed', paths: [e.path] }; });
@@ -233,6 +285,9 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
                                  { label: t('여기에 폴더 올리기…'), run: () => send(e.path, true) });
     }
     if (src.download && whole) items.push({ label: t('내려받기'), detail: e.kind === 'dir' ? 'zip' : '', run: () => location.assign(src.download!(e.path)) });
+    const at = parentOf(e.path);
+    items.push({ label: t('옮기기…'), run: () => moveTo(e) });
+    if (at) items.push({ label: t('한 단계 위로'), detail: parentOf(at) || t('맨 위'), run: () => moveTo(e, parentOf(at)) });
     items.push({ label: t('이름 바꾸기·옮기기…'), run: () => move(e) });
     if (e.kind === 'file') items.push(...(src.extra?.(e) ?? []));
     items.push({ label: t('지우기'), danger: true, detail: src.trash ?? '', run: () => remove(e) });
@@ -365,5 +420,5 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   takeDrops(tree);
   void fill(tree, '');
-  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, remove, drag, send, takeDrops };
+  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, moveTo, remove, drag, send, takeDrops };
 }
