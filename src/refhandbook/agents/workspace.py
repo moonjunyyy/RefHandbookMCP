@@ -30,8 +30,10 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -53,7 +55,7 @@ from ..kernel.graph import Conflict, Graph, KernelError
 from ..kernel.packages import work
 from ..store import Handbook, HandbookError
 from . import capkinds as _sandbox_kinds  # noqa: F401 — registers policy, script, layer
-from . import sandbox
+from . import forms, sandbox
 from .layers import LayerStore
 
 PKG = "sandbox"
@@ -242,6 +244,10 @@ class Workspace:
         for name, (hosts, desc) in EGRESS_PROFILES.items():
             if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:egress:{name}",)).fetchone():
                 self.caps.seed("egress", name, spec={"hosts": hosts, "ports": [443], "description": desc})
+        for name, spec in forms.SEEDS.items():  # what a script may be: the user's from here on
+            if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:form:{name}",)).fetchone():
+                self.caps.seed("form", name, spec=dict(spec))
+        self._upgrade_forms()
         try:
             if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:policy:{self.DEV}",)).fetchone():
                 self.caps.seed("policy", self.DEV, spec=self.dev_policy_spec())
@@ -249,6 +255,28 @@ class Workspace:
                 self.refresh_dev()
         except KernelError as e:
             self.g.log("kernel", f"dev policy not seeded or refreshed: {e}", f"policy:{self.DEV}")
+
+    def _policy_mounts(self, name: str | None) -> list[dict[str, Any]]:
+        try:
+            return list(self.policy(name or self.DEFAULT)["attrs"].get("mounts") or [])
+        except WorkspaceError:
+            return []
+
+    def _upgrade_forms(self) -> None:
+        """The scripts made before forms, moved into one once (forms.upgrade); a later session is told what moved,
+        and that the edit scripts carry their old reach until narrowed. Never stops the workspace from opening."""
+        try:
+            lines = forms.upgrade(self.caps, self._policy_mounts, time.time())
+            if lines:
+                from .. import workqueue
+
+                with self.g.tx():
+                    workqueue.put(self.g, lane="user", kind="task", priority=1.5, why="the forms upgrade",
+                                  text="the scripts made before forms were moved into forms — " + " · ".join(lines)[:450]
+                                  + " — an edit script still reaches what it reached before: narrow each to what it uses")
+        except Exception as e:  # noqa: BLE001 — the log says what the upgrade missed; it is tried again next time
+            with contextlib.suppress(Exception):
+                self.g.log("kernel", f"forms upgrade not done: {type(e).__name__}: {e}", forms.FORMS_UPGRADE)
 
     def refresh_dev(self) -> str | None:
         """Bring the kernel's development policy to the server's configuration and newest layers:
@@ -420,12 +448,15 @@ class Workspace:
 
     # ── jobs ─────────────────────────────────────────────────────────────
 
-    def submit(self, name: str, args: list[str] | None = None, *, actor: str, timeout: float | None = None) -> str:
+    def submit(self, name: str, args: list[str] | None = None, *, actor: str, timeout: float | None = None,
+               inputs: dict[str, str] | None = None) -> str:
         self.caps.in_force("script", _name(name, "script"))
         s = self.script(name)
         pol = self.policy(s["attrs"]["policy"])
-        if not isinstance(args, (list, tuple)) or not all(isinstance(a, str) for a in args or []):
+        args = [] if args is None else args
+        if not isinstance(args, (list, tuple)) or not all(isinstance(a, str) for a in args):
             raise WorkspaceError("args is a list of strings")
+        formed = self._formed(s["attrs"], args, inputs)
         limit = float(pol["attrs"]["timeout"])
         t = limit if timeout is None else float(timeout)
         if not 0 < t <= limit:
@@ -438,9 +469,121 @@ class Workspace:
         self.g.put_node(jid, "job", actor=actor, state="queued", content=name,
                         attrs={"script": name, "blob": s["attrs"]["blob"], "interpreter": s["attrs"]["interpreter"],
                                "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t,
-                               "version": s["attrs"].get("version"), "submitted": time.time()})
+                               "version": s["attrs"].get("version"), "submitted": time.time(), **formed})
         (self.base / "queue" / jid[4:]).touch()
         return jid
+
+    def _formed(self, spec: dict[str, Any], args: list[str] | None, given: dict[str, str] | None) -> dict[str, Any]:
+        """A run of a script of a form: each declared input given (a file or a folder of the workspace by its
+        path, a text as it is), nothing else; what the job records of it. {} for a script without a form."""
+        if not spec.get("form"):
+            if given:
+                raise WorkspaceError("inputs are for a script of a form; this one takes args")
+            return {}
+        if args:
+            raise WorkspaceError(f"a {spec['form']} script takes its inputs by name (inputs), not args")
+        want, given = forms.inputs_of(spec), dict(given or {})
+        miss = sorted(k for k, d in want.items() if k not in given and "from" not in d)
+        extra = sorted(set(given) - set(want))
+        if miss or extra:
+            said = "; ".join(w for w in (miss and f"missing {', '.join(miss)}", extra and f"not declared {', '.join(extra)}")
+                             if w)
+            takes = ", ".join(f"{k}: {d['type']}" + (" (has a default)" if "from" in d else "") for k, d in want.items())
+            raise WorkspaceError(f"inputs: {said} (it takes {takes or 'none'})")
+        ins = []
+        for k, d in want.items():
+            v = given.get(k, d.get("from"))
+            if not isinstance(v, str):
+                raise WorkspaceError(f"input {k} is a string")
+            if d["type"] == "text":
+                if len(v.encode()) > forms.MAX_TEXT_IN:
+                    raise WorkspaceError(f"input {k}: a text of at most {forms.MAX_TEXT_IN} bytes")
+            else:
+                v = v.removeprefix("@")
+                self.resolve_input(v, d["type"], spec.get("policy"))
+            ins.append({"name": k, "type": d["type"], "value": v, "at": d.get("at") or f"{forms.IN}/{k}"})
+        said = {k: spec[k] for k in ("stdout", "counts", "args_from") if spec.get(k)}
+        return {"form": spec["form"], "inputs": ins, "outputs": dict(spec["outputs"]),
+                "condition": spec.get("condition") or None, **said}
+
+    def resolve_input(self, value: str, type_: str, policy: str | None) -> str:
+        """The host path of a file or folder given as an input: a path of the workspace (relative, or under /work),
+        or one under a mount of the script's policy (a folder to change only where the mount may be changed). No
+        link anywhere on the way."""
+        from .capkinds import mount_resolve
+
+        v = value
+        if v == forms.WORK or v.startswith(forms.WORK + "/"):
+            v = v[len(forms.WORK):].lstrip("/")
+        if not v.startswith("/"):
+            return self.input_path(v, "dir" if type_ == "dir_rw" else type_)
+        for m in self._policy_mounts(policy):
+            t = m["target"].rstrip("/")
+            if v != t and not v.startswith(t + "/"):
+                continue
+            src, ro = mount_resolve(self, m["source"])
+            if type_ == "dir_rw" and (ro or not m.get("rw")):
+                raise WorkspaceError(f"{value!r}: the mount at {t} is read-only, so it is no folder to change")
+            host = os.path.join(src, *[p for p in v[len(t):].split("/") if p])
+            base = os.path.realpath(src)
+            if os.path.realpath(host) != os.path.normpath(os.path.join(base, *[p for p in v[len(t):].split("/") if p])):
+                raise WorkspaceError(f"{value!r} goes through a link")
+            try:
+                st = os.lstat(host)
+            except FileNotFoundError:
+                raise WorkspaceError(f"no {value!r} under the mount at {t}") from None
+            got = "dir" if stat.S_ISDIR(st.st_mode) else "file" if stat.S_ISREG(st.st_mode) else "special"
+            if got != ("dir" if type_ == "dir_rw" else type_):
+                raise WorkspaceError(f"{value!r} is a {got}, not a {type_}")
+            return host
+        raise WorkspaceError(f"{value!r} is neither a path of the workspace nor under a mount of policy {policy!r}")
+
+    def input_path(self, rel: str, type_: str) -> str:
+        """The host path of a file or a folder of the workspace given as an input: no link anywhere on the way."""
+        got = self.kind(rel)
+        if got != type_:
+            raise WorkspaceError(f"{rel!r} is a {got}, not a {type_}")
+        host = str(self.work.joinpath(*self._parts(rel)))
+        if os.path.realpath(host) != os.path.realpath(self.work) + host[len(str(self.work)):]:
+            raise WorkspaceError(f"{rel!r} reaches outside the workspace through a link")
+        return host
+
+    def submit_once(self, form: str, body: str, *, interpreter: str, inputs: dict[str, str] | None,
+                    outputs: dict[str, str] | None, actor: str, timeout: float | None = None) -> str:
+        """A one-shot of a form that is run once (forms.py): no record; the job holds its body and its result. An
+        input that starts with @ is a path of the workspace (a file or a folder), any other a text."""
+        if not (body or "").strip():
+            raise WorkspaceError("a one-shot needs its body")
+        given = {k: str(v) for k, v in (inputs or {}).items()}
+        decl = {k: (self.kind(v[1:]) if v.startswith("@") else "text") for k, v in given.items()}
+        pol_name = forms.form(self.caps, form)["policies"][0]
+        if pol_name == "*":
+            pol_name = self.DEFAULT
+        spec = forms.fill(self.caps, {"form": form, "inputs": decl, "outputs": dict(outputs or {}), "policy": pol_name},
+                          named=False)
+        pol = self.policy(pol_name)
+        interp = interpreter or "sh"
+        cmds = pol["attrs"]["commands"]
+        if cmds != ["*"] and interp not in cmds:
+            raise WorkspaceError(f"{interp!r} is not a command of policy {pol_name!r} (its commands: {' '.join(cmds)})")
+        limit = float(pol["attrs"]["timeout"])
+        t = limit if timeout is None else float(timeout)
+        if not 0 < t <= limit:
+            raise WorkspaceError(f"timeout must be in (0, {limit:g}] s under policy {pol_name!r}")
+        formed = self._formed(spec, [], given)
+        sha = hashlib.sha256(f"{interp}\0{body}".encode()).hexdigest()
+        jid = f"job:{secrets.token_hex(5)}"
+        self.g.put_node(jid, "job", actor=actor, state="queued", content=f"{form} {sha[:8]}",
+                        attrs={"script": f"{form}:{sha[:8]}", "blob": self.g.put_blob(body), "interpreter": interp,
+                               "policy": pol_name, "args": [], "timeout": t, "submitted": time.time(), "once": sha,
+                               **formed})
+        (self.base / "queue" / jid[4:]).touch()
+        return jid
+
+    def runs_of(self, sha: str) -> list[str]:
+        """The one-shot jobs with this body, oldest first."""
+        return [r[0] for r in self.g.db.execute(
+            "SELECT id FROM k_nodes WHERE type = 'job' AND json_extract(attrs, '$.once') = ? ORDER BY created", (sha,))]
 
     def submit_build(self, name: str, ver: dict[str, Any]) -> str:
         """A layer build as a job: the runner builds it and records the result on the layer's record."""
@@ -486,11 +629,13 @@ class Workspace:
         """What follows a job's end: each plan still awaiting it becomes due, its status saying how the job
         ended. Returns those plans. Never fails its caller: the job's own record stands whatever the plans do."""
         try:
-            state = self.job(jid)["state"]
+            j = self.job(jid)
+            state, v = j["state"], j["attrs"].get("verdict")
+            said = f" — {'passed' if v['passed'] else 'failed'}: {v['condition']}" if v else ""
             due = [p["id"] for p in self.awaiting(jid) if p["state"] == work.AWAITING]
             for pid in due:
                 self.g.update_node(pid, actor="kernel", state=work.DUE,
-                                   attrs={"status": f"{work.DUE}: {jid} {state}", "clock": self.g.clock()})
+                                   attrs={"status": f"{work.DUE}: {jid} {state}{said}"[:300], "clock": self.g.clock()})
             return due
         except Exception as e:  # noqa: BLE001 — the job has ended either way; the log says what the plans missed
             with contextlib.suppress(Exception):
@@ -947,6 +1092,9 @@ class Runner:
                     raise WorkspaceError(f"mount {m['source']}: now offered read-only; "
                                          "grant the policy again without rw")
                 mounts.append((src, m["target"], m["rw"]))
+        formed = bool(j["attrs"].get("form"))
+        if formed:
+            mounts = []  # a script of a form sees its declared inputs and nothing else of the user's
         ids = {}
         for src, dst, _ in mounts:
             st = os.stat(src)
@@ -957,6 +1105,27 @@ class Runner:
             rw_mounts, branch_ids = self._branch_views(agent, pol, rw_mounts)
             ids.update(branch_ids)
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
+        work_dir, ins, argv_more = str(self.ws.work), [], []
+        if formed:  # its own /work: the inputs under in/, what it leaves under out/; it goes with the job
+            wd = jobdir / "work"
+            (wd / "in").mkdir(parents=True, exist_ok=True)
+            (wd / "out").mkdir(exist_ok=True)
+            work_dir = str(wd)
+            for inp in j["attrs"]["inputs"]:
+                inside = inp.get("at") or f"{forms.IN}/{inp['name']}"
+                if inp["type"] == "text":
+                    (wd / "in" / inp["name"]).write_text(inp["value"])
+                    if inp["name"] == j["attrs"].get("args_from"):
+                        argv_more = shlex.split(inp["value"])
+                    continue
+                with self.lock:
+                    host = self.ws.resolve_input(inp["value"], inp["type"], j["attrs"]["policy"])
+                if inside == forms.WORK:  # a folder of the user's is the run's /work, as before forms
+                    work_dir = host
+                    continue
+                st = os.stat(host)
+                ids[inside] = [st.st_dev, st.st_ino]
+                (rw_mounts if inp["type"] == "dir_rw" else ins).append((host, inside))
         script = jobdir / "script"
         with self.lock:
             script.write_bytes(self.ws.g.get_blob(j["attrs"]["blob"]))
@@ -972,12 +1141,12 @@ class Runner:
             under = next((t for t in trees if found and found.startswith(os.path.realpath(t).rstrip("/") + "/")), None)
             argv0 = (found[len(os.path.realpath(under)):] if under else found) or interp
         out = self._egress(j["id"][4:], pol)
-        env = {**env, **out.get("env", {})}
+        env = {**env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
         return sandbox.Spec(
-            argv=[argv0, "/job/script", *j["attrs"]["args"]],
-            root=str(jobdir / "root"), work=str(self.ws.work), hostetc=str(self.hostetc),
+            argv=[argv0, "/job/script", *j["attrs"]["args"], *argv_more],
+            root=str(jobdir / "root"), work=work_dir, hostetc=str(self.hostetc),
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
-            + out.get("binds_ro", []), egress_port=out.get("egress_port"),
+            + ins + out.get("binds_ro", []), egress_port=out.get("egress_port"),
             binds_rw=rw_mounts,
             layers=trees, network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
@@ -1166,6 +1335,17 @@ class Runner:
             state, result["error"] = "failed", f"{type(e).__name__}: {e}"
         if (log := self._egress_done(j["id"][4:])):
             result["egress"] = log
+        left = None
+        if j["attrs"].get("form") and state != "cancelled":
+            a = j["attrs"]
+            replaced = any(i.get("at") == forms.WORK for i in a.get("inputs") or [])
+            so = (jobdir / "stdout").read_bytes() if (jobdir / "stdout").exists() else b""
+            left = forms.collect(None if replaced else str(jobdir / "work"), a["outputs"], a.get("condition"),
+                                 stdout=so, stdout_to=a.get("stdout"), counts=a.get("counts"))
+            result["values"], result["verdict"] = left["values"], left["verdict"]
+            result["dropped"] = left["dropped"][:20]
+            if left["errors"] and state == "done":
+                state, result["error"] = "failed", "the form was not filled: " + "; ".join(left["errors"][:5])
         if self.cg is not None:
             sandbox.Cgroups.remove(self.cg.base / j["id"][4:])
         for attempt in range(5):  # the result must land: a busy store is waited out, not dropped
@@ -1173,10 +1353,17 @@ class Runner:
                 with self.lock:
                     for which in ("stdout", "stderr"):
                         f = jobdir / which
+                        if j["attrs"].get("form") and (which == "stdout" or state == "done"):
+                            continue  # a script of a form leaves its declared outputs only (a failure, its error)
                         if f.exists():
                             data = f.read_bytes()
+                            if j["attrs"].get("form"):
+                                data = data[-forms.STDERR_KEPT:]
                             result[which] = self.ws.g.put_blob(_cap(data))
                             result[f"{which}_bytes"] = len(data)
+                    if left is not None:
+                        result["files"] = {k: {"name": fn, "blob": self.ws.g.put_blob(data), "bytes": len(data)}
+                                           for k, (fn, data) in left["files"].items()}
                     result["finished"] = time.time()
                     self.ws.g.update_node(j["id"], actor="kernel", state=state, attrs=result)
                     self.ws.ended(j["id"])

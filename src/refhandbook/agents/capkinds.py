@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ..kernel.capabilities import DAY, CapError, Kind, Registry, register
-from . import sandbox
+from . import forms, sandbox
 
 log = logging.getLogger("refhandbook.agents.capkinds")
 
@@ -35,6 +35,7 @@ POLICY_FIELDS = {"commands", "network", "ports", "mounts", "layers", "exec_work"
 RESERVED = ("/", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc", "/dev",
             "/work", "/tmp", "/run", "/job", "/root", "/sys", "/var")
 CMD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+FORMED = forms.FILLED  # what a script of a form declares
 
 
 def _ws(reg: Registry) -> Any:
@@ -475,13 +476,14 @@ class PolicyKind(Kind):
 
 class ScriptKind(Kind):
     name = "script"
-    description = ("a body run by an interpreter of its policy: spec {interpreter, policy, requires [commands], "
-                   "description, test {args, expect}}")
+    description = ("a body that fills a form (agents/forms.py): spec {form, inputs {name: file|dir|text}, outputs "
+                   "{name: number|integer|bool|text|file}, condition (when the form asks), interpreter, policy, "
+                   "requires [commands], description}. One without a form waits for the user's approval")
     ttl = 30 * DAY
     has_body = True
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
-        bad = set(spec) - {"interpreter", "policy", "requires", "description", "test"}
+        bad = set(spec) - {"interpreter", "policy", "requires", "description", "test", *FORMED}
         if bad:
             raise CapError(f"unknown script fields {sorted(bad)}")
         ws = _ws(reg)
@@ -507,14 +509,27 @@ class ScriptKind(Kind):
             if not isinstance(t, dict) or set(t) - {"args", "expect"} or not all(isinstance(a, str) for a in t.get("args", [])):
                 raise CapError("test is {args: [strings], expect: text the output must contain}")
         spec["description"] = str(spec.get("description", ""))
+        if spec.get("form"):
+            spec = forms.fill(reg, spec)
+        elif set(spec) & set(FORMED):
+            raise CapError(f"{', '.join(sorted(set(spec) & set(FORMED)))} belong to a form: name the form (spec.form)")
         return spec
+
+    def widens(self, reg: Registry, old: dict[str, Any] | None, new: dict[str, Any]) -> list[str]:
+        """A script without a form runs whatever its policy allows: that is the user's to grant."""
+        if forms.REQUIRED and not new.get("form"):
+            return ["a script without a form runs whatever its policy allows: only the user grants that "
+                    "(fill a form instead: cap(kind='form', action='list') lists them, and a filled one is in force "
+                    "at once)"]
+        return []
 
     def apply(self, reg: Registry, rec: dict[str, Any], ver: dict[str, Any]) -> None:
         ws = _ws(reg)
         s = ver["spec"]
         ws.materialize("script", rec["attrs"]["name"], {
             "interpreter": s["interpreter"], "blob": ws.g.put_blob(ver["body"]), "policy": s["policy"],
-            "size": len(ver["body"].encode()), "requires": s["requires"], "version": ver["version"]},
+            "size": len(ver["body"].encode()), "requires": s["requires"], "version": ver["version"],
+            **{k: s[k] for k in FORMED if k in s}},
             s["description"], state="active")
 
     def unapply(self, reg: Registry, rec: dict[str, Any]) -> None:

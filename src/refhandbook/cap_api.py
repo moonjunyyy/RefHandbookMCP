@@ -179,10 +179,30 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
             cut = f"\n… {len(text) - show} more characters: job(action='output', id='{j['id']}', " \
                   f"which='{which}', offset={show})" if len(text) > show else ""
             out.append(f"--- {which} ({a.get(which + '_bytes', len(text))} bytes)\n{text[:show]}{cut}")
+    out += _formed(j)
     out += _hints(ws, j)
     if plans := _awaiting(ws, j["id"]):
         out.append(f"PLAN {_names(ws, plans)} awaited this run: record what it shows, then set the plan done.")
     return "\n".join(out)
+
+
+def _formed(j: dict[str, Any]) -> list[str]:
+    """What a run of a form left: its values, the server's verdict, its files (by blob), what it wrote and did not
+    declare (dropped)."""
+    a = j["attrs"]
+    if not a.get("form"):
+        return []
+    out = []
+    if a.get("values"):
+        out.append("VALUES " + json.dumps(a["values"], ensure_ascii=False))
+    if v := a.get("verdict"):
+        out.append(f"VERDICT {'passed' if v['passed'] else 'FAILED'} — {v['condition']} (judged by the server)")
+    for k, f in (a.get("files") or {}).items():
+        out.append(f"FILE {k}: {f['name']} ({f['bytes']} B) — files(action='write', path=<where>, ref='{f['blob']}') "
+                   "puts it in the workspace")
+    if a.get("dropped"):
+        out.append(f"DROPPED (written, not declared): {', '.join(a['dropped'])}")
+    return out
 
 
 def _took(seconds: float) -> str:
@@ -424,15 +444,23 @@ def cap(action: Literal["kinds", "list", "show", "add", "update", "deprecate", "
 
 
 def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
-        session: str = "", topic: str = "", basis: list[str] | None = None, why: str = "") -> str:
+        session: str = "", topic: str = "", basis: list[str] | None = None, why: str = "",
+        inputs: dict[str, str] | None = None, body: str = "", interpreter: str = "",
+        outputs: dict[str, str] | None = None) -> str:
     """Run a script (or an alias of one) as a background job. Returns its result if it ends within `wait`
     seconds (at most 50); otherwise its promise, at once. Name the `session` and a `topic` (with `basis`, and
     `why`: what the result is for) and a plan in that topic awaits the job: when the job ends the plan turns due
     and start lists it, so the result comes back even to a later conversation. Never wait for a job: go on, or
-    end the turn. `timeout` bounds the run (at most the policy's). /work is your workspace (files); the policy
-    says what else the sandbox holds (its commands, layers, mounts, network)."""
+    end the turn. `timeout` bounds the run (at most the policy's).
+    A script of a form (cap kind form) takes `inputs` by name (a workspace path for a file or a folder, a text as
+    it is), sees them at /work/in/<name>, and leaves only what it declared: /work/out/values.json and
+    /work/out/<name> files; a test's pass condition is judged by the server. A one-shot: `body` (with
+    `interpreter`, `inputs` — a path as @path —, and `outputs` {name: type}) and `name` its form (default compute):
+    no record is made. A script without a form sees /work, your workspace, and what its policy holds."""
     ws = W()
     _sweep(ws)
+    if body.strip():
+        return _once(ws, name or ONCE, body, interpreter, inputs, outputs, wait, timeout, session, topic, basis, why)
     warn = []
     args = list(args or [])
     alias = ws.caps.find("alias", name)
@@ -445,12 +473,43 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
         name, args = target, list(ver["spec"].get("args") or []) + args
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
-    plan = _binding(ws, session, topic, basis, why, name, args)
-    jid = ws.submit(name, args, actor="model", timeout=timeout)
+    plan = _binding(ws, session, topic, basis, why, name, args or [f"{k}={v}" for k, v in (inputs or {}).items()])
+    jid = ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs)
     _ensure_runner(ws)
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
     return "\n".join(warn + [_render(ws, ws.job(jid))] + ([said] if said else []))
+
+
+ONCE = "compute"  # the form a one-shot fills when run names none
+
+
+def _once(ws: Workspace, form: str, body: str, interpreter: str, inputs: dict[str, str] | None,
+          outputs: dict[str, str] | None, wait: float, timeout: float | None, session: str, topic: str,
+          basis: list[str] | None, why: str) -> str:
+    """A one-shot: the job and its result, and no record. Run again with the same body, it says so, and a later
+    session is asked (shared lane) to give it a name under a form or to stop repeating it."""
+    plan = _binding(ws, session, topic, basis, why, form, [f"{k}={v}" for k, v in (inputs or {}).items()])
+    jid = ws.submit_once(form, body, interpreter=interpreter, inputs=inputs, outputs=outputs, actor="model",
+                         timeout=timeout)
+    _ensure_runner(ws)
+    runs = ws.runs_of(ws.job(jid)["attrs"]["once"])
+    note = []
+    if len(runs) > 1:
+        from . import workqueue
+
+        sha = ws.job(jid)["attrs"]["once"][:8]
+        text = (f"the one-shot {form}:{sha} has run {len(runs)} times ({', '.join(runs[-3:])}): give it a name under a "
+                "form (cap kind script, spec.form) or stop repeating it")
+        where = ""
+        with contextlib.suppress(HandbookError):
+            where = work_api._topic(ws.g, topic)["id"] if topic else ""
+        with ws.g.tx():
+            workqueue.put(ws.g, lane="user", kind="task", text=text, topic=where, why="a one-shot run again")
+        note.append(f"AGAIN: {text}")
+    j = _wait(ws, jid, wait)
+    said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
+    return "\n".join(note + [_render(ws, ws.job(jid))] + ([said] if said else []))
 
 
 def job(action: Literal["list", "check", "output", "cancel", "status", "wait"] = "list", id: str = "",

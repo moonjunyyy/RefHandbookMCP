@@ -93,3 +93,12 @@ def w(hb):
     w = Work(hb)
     w.E = w.topic()
     return w
+
+
+@pytest.fixture(autouse=True)
+def _forms_free(monkeypatch):
+    """A script without a form waits for the user (agents/forms.py, tested in test_forms.py); the tests of everything
+    else add such scripts freely."""
+    from refhandbook.agents import forms
+
+    monkeypatch.setattr(forms, "REQUIRED", False)

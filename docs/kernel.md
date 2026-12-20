@@ -159,9 +159,40 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   to `$TMPDIR`) runs. A widening: the user turns it on in the policy form on `/agents` (or
   `refhandbook policy <name> --exec-work on`); the model proposes a policy of its own with it. A job
   refused with "Permission denied" under a policy without it says so (a HINT line in its result).
-- **Script** — the model's to add, revise, deprecate and remove with no approval, because it can
-  call only what its policy shows; `requires` names the commands it needs, checked at every write
-  and review. A user's script cannot be overwritten by the model.
+- **Script** — a body that fills a form (`agents/forms.py`, since 2026-12-20): the model adds, revises,
+  deprecates and removes one with no approval; `requires` names the commands it needs, checked at every
+  write and review. A user's script cannot be overwritten by the model. A script without a form runs
+  whatever its policy allows, so a version of one the model writes is a widening and waits for the user
+  (`RHB_FORMS=off` lifts it). Scripts had become a general executor: a named record for every calculation,
+  its result whatever it printed. The ones made before forms were moved into forms once per store (the
+  forms upgrade, at the workspace's first opening; the body unchanged, a new version by the kernel): one
+  that reads nothing of the user's and takes no arguments is a calculation — a `test` when it prints PASS
+  and FAIL marks (counted, condition `failed == 0 and passed > 0`), else `inspect` — and keeps its output
+  as the file `log`; any other is `edit` with what it could reach before, declared (the workspace as its
+  /work, each mount of its policy where it stood, its arguments as the text input `args`). The user's
+  scripts are left as they are. A later session is told what moved, and to narrow each edit script.
+- **Form** — what a script may be, the user's (kind `form`: a version the model writes waits for the
+  user): the input types it may declare (file, dir, text), the output types (number, integer, bool,
+  text, file), whether a pass condition is fixed when the script is registered, the policies it may run
+  under, and whether it is run once. Seeded: `test` (a condition over measured values) and `compute`
+  (a one-shot under the default policy), `inspect` (a named reading or calculation, no verdict) and
+  `edit` (a named change: the folders it may change are declared, `dir_rw`). A script of a form declares
+  `inputs` ({name: type} or {name: {type, at, from}}: `at` where the run sees it, default
+  `/work/in/<name>`, so a folder may stand where the body has always read it, as /Vault, and a `dir_rw`
+  at /work is the run's /work itself; `from` what it is when the run names none: a path of the workspace
+  or one under a mount of the script's policy, changeable only where the mount is), `outputs` {name:
+  type}, `condition` (over the value outputs: comparisons, arithmetic, and/or/not, abs/min/max, read and
+  never executed), and how its standard streams and arguments count: `stdout` (the file output its
+  standard output is kept as), `counts` ({integer output: pattern}, the matching lines of its standard
+  output), `args_from` (the text input whose words are its arguments). Its run sees only what it
+  declared: its own /work (the job's, gone with it), each input where it stands (read-only unless
+  `dir_rw`; a text as a file), no other mount of the policy. It writes `/work/out/values.json` and `/work/out/<name>[.ext]`; the
+  runner reads them with no link followed, checks each against its type, judges the condition (the
+  verdict is the server's, and goes into the status of the plan that awaits the job), keeps files as
+  blobs, and drops the rest: its standard output always, its standard error unless it failed. A
+  one-shot is `run(name=<form>, body, interpreter, inputs, outputs)` with no record; an input given as
+  `@path` is a file or folder of the workspace. The same body run again asks a later session (shared
+  lane) to give it a name under a form or to stop repeating it.
 - **Job** — one run of one script version, queued by `run`. The tool waits up to 50 s and
   otherwise returns the job's promise at once, so long computations run while the conversation goes
   on; while it waits it releases the server's call lock. The graph keeps the promise: given a session
