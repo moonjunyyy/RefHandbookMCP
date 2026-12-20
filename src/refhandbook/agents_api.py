@@ -66,7 +66,8 @@ def _usage(u: dict[str, int]) -> str:
 def _tree(nodes: list[dict[str, Any]], depth: int = 0) -> list[str]:
     out = []
     for n in nodes:
-        out.append(f"{'  ' * depth}- {n['id']} {n['role']} [{n['status']}] {n['model']} · {n['steps']} turns · "
+        effort = "" if n.get("effort") is None else f" · effort {n['effort'] or '(none taken)'}"
+        out.append(f"{'  ' * depth}- {n['id']} {n['role']} [{n['status']}] {n['model']}{effort} · {n['steps']} turns · "
                    f"{_usage(n['usage'])}: {n['goal'][:120]}")
         out += _tree(n["children"], depth + 1)
     return out

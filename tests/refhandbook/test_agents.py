@@ -127,6 +127,122 @@ def test_the_chat_completions_adapter_round_trips_tool_calls():
     assert res[0] == {"role": "tool", "tool_call_id": "c1", "content": "run:1:n1"} and res[1]["role"] == "user"
 
 
+# ── effort: the grant's level, as each provider takes it ─────────────────
+
+
+def _ok(adapter):
+    """A provider's 200 answer with no tool call, in the adapter's wire format."""
+    return {"anthropic": {"content": [{"type": "text", "text": "ok"}], "usage": {}, "stop_reason": "end_turn"},
+            "openai": {"output": [], "usage": {}, "status": "completed"},
+            "openai-chat": {"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]},
+            "gemini": {"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]},
+                                       "finishReason": "STOP"}]}}[adapter.name]
+
+
+class ScriptedModel:
+    """A model behind one adapter that takes the effort levels `takes` (None: any) and answers a level
+    outside them as its provider does; records every request body."""
+
+    def __init__(self, adapter, takes, refusal, path):
+        self.adapter, self.takes, self.refusal, self.path, self.bodies = adapter, takes, refusal, path, []
+
+    def level(self, body):
+        for k in self.path:
+            if not isinstance(body, dict) or k not in body:
+                return None
+            body = body[k]
+        return body
+
+    async def post(self, url, json, headers):  # noqa: A002 — the request body
+        import copy
+        import json as jsonlib
+
+        from refhandbook.agents.http import Response
+
+        self.bodies.append(copy.deepcopy(json))
+        lv = self.level(json)
+        if lv is not None and self.takes is not None and lv not in self.takes:
+            return Response(400, {}, jsonlib.dumps({"error": {"message": self.refusal(lv)}}).encode())
+        return Response(200, {}, jsonlib.dumps(_ok(self.adapter)).encode())
+
+    def sent(self):
+        return [self.level(b) for b in self.bodies]
+
+
+def _step(adapter, http, model="m", effort="xhigh"):
+    return asyncio.run(adapter.step(http, "", model, "sys", [], adapter.user("hi"), P.Options(effort=effort)))
+
+
+def test_effort_levels_are_one_scale_tried_nearest_first():
+    from refhandbook.agents.team import EFFORTS
+
+    assert set(EFFORTS) - {""} <= set(P.EFFORT_SCALE)
+    assert P.effort_order("xhigh") == ["xhigh", "high", "max", "medium", "low", "minimal", "none"]
+    assert P.effort_order("low")[:3] == ["low", "minimal", "medium"]
+
+
+def test_gemini_gets_the_nearest_thinking_level_its_model_takes_and_keeps_it():
+    # the two refusals seen on the user's runs (gemini-3.1-pro-preview, gemini-pro-latest)
+    for refusal in (lambda lv: f"Thinking level {lv.upper()} is not supported for this model. Please retry with "
+                               "other thinking level.",
+                    lambda lv: "Invalid value at 'generation_config.thinking_config.thinking_level' "
+                               f"(type.googleapis.com/google.ai.generativelanguage.v1beta.ThinkingLevel), \"{lv}\""):
+        a = P.Gemini()
+        http = ScriptedModel(a, {"low", "medium", "high"}, refusal, a.effort_path)
+        step = _step(a, http, "gemini-3.1-pro-preview")
+        assert http.sent() == ["xhigh", "high"] and step.effort == "high" and step.text == "ok"
+        assert all(b["generationConfig"]["maxOutputTokens"] == 16000 for b in http.bodies)
+        _step(a, http, "gemini-3.1-pro-preview")  # the model's refusal is kept: no second 400
+        assert http.sent()[2:] == ["high"]
+
+
+def test_a_model_that_takes_no_level_runs_without_the_field():
+    a = P.Gemini()
+    http = ScriptedModel(a, set(), lambda lv: f"Invalid value at 'generation_config.thinking_config.thinking_level', "
+                                              f"\"{lv}\"", a.effort_path)
+    step = _step(a, http, "gemini-2.5-flash", "max")
+    assert http.sent() == ["max", "xhigh", "high", "medium", "low", "minimal", "none", None]
+    assert step.effort is None and "thinkingConfig" not in http.bodies[-1]["generationConfig"]
+    _step(a, http, "gemini-2.5-flash", "low")
+    assert http.sent()[8:] == [None]
+
+
+def test_openai_steps_reasoning_effort_down_and_keeps_its_other_retries():
+    refusal = lambda lv: f"Unsupported value: 'reasoning.effort' does not support '{lv}' with this model."  # noqa: E731
+    a = P.OpenAI()
+    http = ScriptedModel(a, {"low", "medium", "high"}, refusal, a.effort_path)
+    step = _step(a, http, "gpt-x", "max")
+    assert http.sent() == ["max", "xhigh", "high"] and step.effort == "high"
+    assert all("include" in b for b in http.bodies)  # an effort refusal is not taken for the encrypted one
+    c = P.OpenAIChat("http://gpu.lan/v1")
+    http = ScriptedModel(c, {"low", "medium", "high"}, refusal, c.effort_path)
+    assert _step(c, http, "qwen3").effort == "high" and http.sent() == ["xhigh", "high"]
+
+
+def test_anthropic_sends_the_level_as_is_and_other_400s_are_not_retried():
+    a = P.Anthropic()
+    http = ScriptedModel(a, None, str, a.effort_path)
+    assert _step(a, http, "claude-x").effort == "xhigh" and http.sent() == ["xhigh"]
+
+    class Bad(ScriptedModel):
+        async def post(self, url, json, headers):  # noqa: A002
+            from refhandbook.agents.http import Response
+
+            self.bodies.append(dict(json))
+            return Response(400, {}, b'{"error": {"message": "messages: field required"}}')
+
+    http = Bad(a, None, str, a.effort_path)
+    with pytest.raises(P.ProviderError):
+        _step(a, http, "claude-x")
+    assert http.sent() == ["xhigh"]
+
+
+def test_no_effort_puts_no_field():
+    for a in (P.Anthropic(), P.OpenAI(), P.OpenAIChat(), P.Gemini()):
+        http = ScriptedModel(a, None, str, a.effort_path)
+        assert _step(a, http, effort=None).effort is None and http.sent() == [None]
+
+
 # ── the routing policy ───────────────────────────────────────────────────
 
 
@@ -231,6 +347,32 @@ def test_a_run_splits_waits_and_returns_the_workers_notes(tmp_path, ks):
     lines = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()
     assert [x["kind"] for x in lines] == ["user", "turn", "results", "turn", "results", "turn", "results"]
     assert "You lead the run" in lines[0]["entries"][0]["text"]
+
+
+def test_the_tree_shows_the_effort_level_sent(tmp_path, ks):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+
+    class Stepped(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            s = await super().step(http, key, model, system, tools, history, opts)
+            s.effort = "high" if opts.effort == "xhigh" else opts.effort
+            return s
+
+    fake = Stepped(lambda agent, history, system: {"calls": [("finish", {"outcome": "done", "text": "ok"})]})
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _start(crew, effort="xhigh")
+    asyncio.run(_drive(crew, run))
+    tree = crew.team.tree(run)
+    assert tree[0]["effort"] == "high"
+    from refhandbook.agents_api import _tree
+
+    assert " · effort high · " in _tree(tree)[0]
+    (tmp_path / "b").mkdir()
+    crew2 = _crew(tmp_path / "b", ks, lambda agent, history, system: {"calls": [("finish", {"outcome": "done",
+                                                                                          "text": "ok"})]})
+    run2 = _start(crew2)
+    asyncio.run(_drive(crew2, run2))
+    assert crew2.team.tree(run2)[0]["effort"] is None and "effort" not in _tree(crew2.team.tree(run2))[0]
 
 
 def test_a_refused_key_moves_the_agent_to_the_next_route(tmp_path, ks):

@@ -283,6 +283,14 @@ loop:
     onto its API.
   - The provider-native turn is stored verbatim in the transcript, so the reasoning state is passed
     back exactly as the API requires.
+  - The grant's `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
+    medium < high < xhigh < max), put where each wire format takes it: Anthropic
+    `output_config.effort`, OpenAI Responses `reasoning.effort`, Chat Completions
+    `reasoning_effort`, Gemini `generationConfig.thinkingConfig.thinkingLevel`. Which levels a
+    model takes is the model's own and is not listed: a 400 that names the field marks the level
+    refused by that model, and the call goes again with the nearest level not refused (the lower
+    first at the same distance), or without the field once every level is refused. The adapter
+    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent.
   - A `fake` adapter replays scripted turns for tests.
 - **Crash safety:** a step is committed after the model's turn and after each tool result. A
   resumed agent re-sends its compiled context, and tool calls are not replayed.

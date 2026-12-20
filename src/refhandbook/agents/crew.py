@@ -645,6 +645,8 @@ class Crew:
             ctx.history += step.native
             with self.lock:
                 self.team.add_usage(aid, step.usage)
+                if opts.effort and self.g.node(aid)["attrs"].get("effort") != (step.effort or ""):
+                    self.team.update_agent(aid, effort=step.effort or "")  # what was sent: "" none
             if not step.calls:
                 nudges += 1
                 if step.refusal or nudges > NUDGES:

@@ -43,7 +43,9 @@ DEFAULT_GRANT: dict[str, Any] = {
     # moves to the next route for the role (docs/agents.md §6, "Routing").
     "routes": [],  # [{"key": "anthropic/main", "model": "claude-opus-5-5", "roles": ["lead", "verifier"]}]
     "policy": "default",  # the sandbox policy the agents' sh runs under
-    "effort": "",  # passed to providers that take one; "" leaves each provider's default
+    # a level of providers.EFFORT_SCALE, put where each provider takes it; a model that refuses it gets
+    # the nearest level it takes (the agent's `effort` is the one sent); "" leaves each provider's default
+    "effort": "",
     "context": "trim",
     "handoff": "digest",
     "retention": "verified",
@@ -402,7 +404,8 @@ class Team:
         return [self.g.node(e["dst"]) for e in self.g.edges(src=aid, type_="spawned")]
 
     def tree(self, run: str) -> list[dict[str, Any]]:
-        """The agents as a nested list: {id, role, status, provider, model, steps, usage, children}."""
+        """The agents as a nested list: {id, role, status, provider, model, effort, steps, usage, children};
+        effort is the level sent to the provider (None: the grant set none, "": the model took none)."""
 
         def walk(scope: str) -> list[dict[str, Any]]:
             out = []
@@ -412,7 +415,8 @@ class Team:
                 n = self.g.node(c["id"])
                 out.append({"id": n["id"], "role": _attr(n, "role"), "state": n["state"],
                             "status": _attr(n, "status"), "provider": _attr(n, "provider"),
-                            "model": _attr(n, "model"), "steps": _attr(n, "steps", 0), "usage": _attr(n, "usage", {}),
+                            "model": _attr(n, "model"), "effort": _attr(n, "effort"), "steps": _attr(n, "steps", 0),
+                            "usage": _attr(n, "usage", {}),
                             "goal": n["content"][:200], "children": walk(n["id"])})
             return out
 
