@@ -602,7 +602,7 @@ def keyed(monkeypatch, tmp_path, pair):
         checked.append((provider, fmt, base))
         if secret == "sk-refused-0000":
             raise K.KeyError_("제공자가 키를 거부했습니다 (401)")
-        return ["claude-opus-5-5", "claude-haiku-5-5"], "ok"
+        return {"claude-opus-5-5": {}, "claude-haiku-5-5": {}}, "ok"  # the provider's catalog
 
     monkeypatch.setattr(P, "check_key", fake_check)
     return checked, K.load_private(tmp_path / "k")
@@ -1026,3 +1026,172 @@ def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_
 
     asyncio.run(go())
     assert Runner.calls[-1][2] == "cancelled"
+
+
+# ── what the providers' lists say, prices, and the cost limit ────────────
+
+
+def _catalog(adapter, payload):
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    class Http:
+        async def get(self, url, headers=None):
+            return Response(200, {}, jsonlib.dumps(payload).encode())
+
+    return asyncio.run(adapter.catalog(Http(), ""))
+
+
+def test_the_model_lists_say_what_each_model_takes():
+    a = _catalog(P.Anthropic(), {"data": [
+        {"id": "claude-x", "max_tokens": 64000, "max_input_tokens": 200000, "capabilities": {"effort": {
+            "supported": True, "low": {"supported": True}, "medium": {"supported": True}, "high": {"supported": True},
+            "xhigh": {"supported": False}, "max": {"supported": True}}}},
+        {"id": "claude-old", "capabilities": None}]})
+    assert a["claude-x"] == {"effort": ["low", "medium", "high", "max"], "max_input": 200000, "max_output": 64000}
+    assert a["claude-old"] == {} and list(a) == ["claude-x", "claude-old"]  # the provider's order
+    g = _catalog(P.Gemini(), {"models": [
+        {"name": "models/gemini-a", "supportedGenerationMethods": ["generateContent"], "thinking": True,
+         "outputTokenLimit": 65536},
+        {"name": "models/gemini-b", "supportedGenerationMethods": ["generateContent"], "thinking": False},
+        {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]}]})
+    assert g == {"gemini-a": {"max_output": 65536}, "gemini-b": {"effort": []}}
+    c = _catalog(P.OpenAIChat("https://openrouter.ai/api/v1"), {"data": [
+        {"id": "x/y", "pricing": {"prompt": "0.000001", "completion": "0.000004", "input_cache_read": "0.0000001",
+                                  "internal_reasoning": "0"}},
+        {"id": "auto", "pricing": {"prompt": "-1", "completion": "-1"}}]})
+    assert c["x/y"]["price"] == {"input": 1e-06, "output": 4e-06, "cache_read": 1e-07} and c["auto"] == {}
+    assert _catalog(P.OpenAI(), {"data": [{"id": "b"}, {"id": "a"}]}) == {"a": {}, "b": {}}
+
+
+def test_a_level_the_model_does_not_list_is_never_sent():
+    a = P.Anthropic()
+    http = ScriptedModel(a, None, str, a.effort_path)
+    step = asyncio.run(a.step(http, "", "claude-x", "sys", [], a.user("hi"),
+                              P.Options(effort="xhigh", takes=["low", "medium", "high", "max"])))
+    assert http.sent() == ["high"] and step.effort == "high"  # no 400 needed to find it
+    g = P.Gemini()
+    http = ScriptedModel(g, None, str, g.effort_path)
+    step = asyncio.run(g.step(http, "", "gemini-b", "sys", [], g.user("hi"), P.Options(effort="high", takes=[])))
+    assert http.sent() == [None] and step.effort is None
+
+
+def test_tokens_are_billed_once_by_kind():
+    u = {"input": 1000, "cache_read": 600, "output": 300, "reasoning": 200}
+    assert P.OpenAI().billable(u) == {"input": 400, "output": 100, "cache_read": 600, "cache_write": 0, "reasoning": 200}
+    assert P.Gemini().billable(u) == {"input": 400, "output": 300, "cache_read": 600, "cache_write": 0, "reasoning": 200}
+    assert P.Anthropic().billable(u) == {"input": 1000, "output": 300, "cache_read": 600, "cache_write": 0,
+                                         "reasoning": 200}
+
+
+def _catalog_file(tmp_path, entries):
+    import json as jsonlib
+
+    f = tmp_path / "catalog.json"
+    f.write_text(jsonlib.dumps(entries))
+    return f
+
+
+CATALOG = {
+    "gemini/gemini-a": {"litellm_provider": "gemini", "input_cost_per_token": 1e-06, "output_cost_per_token": 6e-06,
+                        "input_cost_per_token_above_200k_tokens": 2e-06,
+                        "output_cost_per_token_above_200k_tokens": 9e-06, "cache_read_input_token_cost": 1e-07},
+    "gemini-a": {"litellm_provider": "vertex_ai-language-models", "input_cost_per_token": 5, "output_cost_per_token": 5},
+    "claude-opus-5-5": {"litellm_provider": "anthropic", "input_cost_per_token": 5e-06, "output_cost_per_token": 2.5e-05},
+    "sample_spec": {"litellm_provider": "one of the providers", "input_cost_per_token": 0.0},
+}
+
+
+def test_prices_come_from_the_catalog_by_provider_with_their_tiers(tmp_path):
+    from refhandbook.agents import costs
+
+    pr = costs.Prices(tmp_path, source=str(_catalog_file(tmp_path, CATALOG)))
+    assert pr.stale() and asyncio.run(pr.refresh(None)) and not pr.stale()
+    p = pr.lookup("gemini", "gemini-a")
+    assert p["input"] == 1e-06 and p["tiers"] == [{"above": 200000, "input": 2e-06, "output": 9e-06}]
+    assert pr.lookup("custom", "gemini-a") is None and pr.lookup("openai", "claude-opus-5-5") is None
+    small = {"input": 1000, "output": 100, "cache_read": 0, "cache_write": 0, "reasoning": 50}
+    assert costs.cost(p, small) == pytest.approx(1000 * 1e-06 + 150 * 6e-06)  # thoughts at the output price
+    big = {**small, "input": 250_000}
+    assert costs.cost(p, big) == pytest.approx(250_000 * 2e-06 + 150 * 9e-06)
+    assert costs.Prices(tmp_path / "off", source="").stale() is False
+
+
+def test_a_key_keeps_what_its_models_take_and_refused(ks):
+    ks.put("moon", "anthropic", "main", "test-secret-0001", models=["claude-x"],
+           model_info={"claude-x": {"effort": ["low", "high"]}, "elsewhere": {"effort": []}})
+    assert ks.info("moon", "anthropic", "main").model_info == {"claude-x": {"effort": ["low", "high"]}}
+    ks.learn("moon", "anthropic", "main", "claude-x", ["max"])
+    ks.learn("moon", "anthropic", "main", "claude-x", ["xhigh", "max"])
+    assert ks.get("moon", "anthropic", "main").model_info["claude-x"] == {"effort": ["low", "high"],
+                                                                          "refused": ["max", "xhigh"]}
+
+
+def test_the_crew_keeps_refusals_counts_cost_and_stops_at_the_cost_limit(tmp_path, ks):
+    from refhandbook.agents import costs
+
+    ks.put("moon", "anthropic", "main", "test-secret-0001")
+
+    class Refusing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            self.refused.setdefault(model, set()).add("xhigh")
+            s = await super().step(http, key, model, system, tools, history, opts)
+            s.usage = {"input": 100_000, "output": 1000}
+            return s
+
+    def busy(agent, history, system):  # never finishes: only a limit ends it
+        return {"calls": [("note", {"text": f"step {_turns(history)}"})]}
+
+    fake = Refusing(busy)
+    (tmp_path / "users").mkdir(exist_ok=True)
+    prices = costs.Prices(tmp_path, source=str(_catalog_file(tmp_path, CATALOG)))
+    asyncio.run(prices.refresh(None))
+    crew = C.Crew(Workspace(Handbook(tmp_path / "users" / "moon.db")), threading.RLock(), ks,
+                  adapter_for=lambda k: fake, prices=prices)
+    run = _start(crew, effort="xhigh", max_cost=1.5, max_steps=50)
+    asyncio.run(_drive(crew, run))
+    used = crew.team.run_usage(run)
+    per_call = round((100_000 * 5e-06 + 1000 * 2.5e-05) * 1e6)  # 0.525 USD
+    assert used["usd_micro"] == 3 * per_call  # the third call passed 1.5 USD: no fourth
+    assert "1.5 USD are used up" in (crew.g.node(run)["attrs"].get("cancel") or "")
+    assert ks.info("moon", "anthropic", "main").model_info["claude-opus-5-5"]["refused"] == ["xhigh"]
+
+
+def test_limits_say_what_they_cannot_hold(tmp_path, ks):
+    from refhandbook.agents import costs
+
+    ks.put("moon", "gemini", "g", "test-secret-0002", models=["gemini-a"])
+    ks.put("moon", "custom", "lan", "", fmt="openai-chat", base_url="https://models.example.org/v1", models=["qwen3"])
+    keys = ks.list("moon")
+    prices = costs.Prices(tmp_path, source=str(_catalog_file(tmp_path, CATALOG)))
+    asyncio.run(prices.refresh(None))
+    routes = [{"key": "gemini/g", "model": "gemini-a", "roles": ["lead"]},
+              {"key": "custom/lan", "model": "qwen3", "roles": ["worker"]}]
+    assert costs.limit_warnings({"routes": routes, "max_cost": 0, "max_tokens": 0}, keys, prices) == []
+    w = costs.limit_warnings({"routes": routes, "max_cost": 2, "max_tokens": 0}, keys, prices)
+    assert len(w) == 2 and w[0].startswith("gemini/g · gemini-a: Gemini") and w[1].startswith("custom/lan · qwen3:")
+    assert len(costs.limit_warnings({"routes": routes, "max_tokens": 1000}, keys, prices)) == 1  # no price needed
+
+
+def test_the_grant_takes_a_cost_limit_in_usd():
+    from refhandbook.agents.team import check_grant
+
+    r = [{"key": "anthropic/main", "model": "m", "roles": ["*"]}]
+    assert check_grant({"routes": r, "max_cost": "1.25"})["max_cost"] == 1.25
+    assert check_grant({"routes": r})["max_cost"] == 0
+    for bad in ("-1", "lots", "nan"):
+        with pytest.raises(TeamError):
+            check_grant({"routes": r, "max_cost": bad})
+
+
+def test_the_approval_form_has_a_cost_limit_and_says_gemini_cannot_be_limited(ks):
+    from refhandbook.agents import run_pages
+
+    ks.put("moon", "gemini", "g", "test-secret-0002", models=["gemini-a"])
+    ks.put("moon", "anthropic", "main", "test-secret-0001")
+    page = run_pages.grant_form("/x", ks.list("moon"), ["default"], "", goal=False)
+    assert "name=max_cost" in page and "Gemini 키(gemini/g)" in page
+    others = [k for k in ks.list("moon") if k.provider != "gemini"]
+    assert "Gemini 키" not in run_pages.grant_form("/x", others, ["default"], "", goal=False)
+

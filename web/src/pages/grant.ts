@@ -17,7 +17,8 @@ const LEVEL: Record<string, string> = {
 };
 const PROVIDER: Record<string, string> = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', custom: 'Custom' };
 const LIMITS: [string, string][] = [['max_agents', n_('동시 에이전트')], ['max_spawns', n_('총 에이전트 수')],
-  ['max_depth', n_('최대 깊이')], ['max_steps', n_('에이전트당 턴')], ['max_tokens', n_('토큰 한도 (0: 없음)')]];
+  ['max_depth', n_('최대 깊이')], ['max_steps', n_('에이전트당 턴')], ['max_tokens', n_('토큰 한도 (0: 없음)')],
+  ['max_cost', n_('비용 한도 USD (0: 없음)')]];
 const OTHER = '__other__';
 
 export const roleName = (r: string) => (ROLE[r] ? t(ROLE[r]) : r);
@@ -48,7 +49,7 @@ export const keyLabel = (k: Key) => `${k.ref} (${providerName(k.provider)}${k.st
 export function grantForm(opts: Options, initial?: Json):
     { el: HTMLElement; grant: () => Json } {
   const g = { ...opts.defaults, ...(initial ?? {}) };
-  const limitInputs = LIMITS.map(([k]) => h('input', { type: 'number', min: 0, name: k, value: g[k] ?? '' }));
+  const limitInputs = LIMITS.map(([k]) => h('input', { type: 'number', min: 0, step: 'any', name: k, value: g[k] ?? '' }));
   const level = (name: string, choices: string[]) =>
     h('select', { name }, choices.map(c => h('option', { value: c, selected: c === g[name] }, `${LEVEL[c] ? t(LEVEL[c]) : c} (${c})`)));
   const selects = {

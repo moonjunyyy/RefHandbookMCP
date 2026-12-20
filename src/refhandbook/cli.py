@@ -528,8 +528,10 @@ def _runner(args: argparse.Namespace) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     runners: dict[str, Runner] = {}
-    crews = CrewService(_agent_keys(Path(args.data_dir) if args.data_dir
-                                    else Path(args.db or default_db_path()).parent))
+    from .agents.costs import Prices
+
+    data = Path(args.data_dir) if args.data_dir else Path(args.db or default_db_path()).parent
+    crews = CrewService(_agent_keys(data), prices=Prices(data))
 
     def runner_for(db: str) -> Runner:
         r = runners.get(db)

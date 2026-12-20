@@ -291,7 +291,20 @@ loop:
     refused by that model, and the call goes again with the nearest level not refused (the lower
     first at the same distance), or without the field once every level is refused. The adapter
     keeps what each model refused; the agent's `effort` (in the tree) is the level last sent.
+  - Each adapter reads its provider's model list (`catalog`) for what it says of each model, kept
+    with the key: Anthropic lists the effort levels a model takes (they are sent as listed, so no
+    400 is needed to find them), Gemini whether it thinks at all (one that does not gets no level),
+    OpenAI nothing. Where the list says nothing, the 400 above finds the levels, and the runner
+    keeps them with the key (`refused`), so the next agent starts from them.
   - A `fake` adapter replays scripted turns for tests.
+- **Prices and budget** (agents/costs.py): each call's tokens, counted once by kind
+  (`Adapter.billable`), are priced at the model's price: the one its provider's list gives
+  (OpenRouter), else the LiteLLM catalog's (`RHB_AGENT_PRICES`: a URL or a file, fetched by the runner
+  once a day; empty turns it off), with its tiers by prompt size. The run's usage keeps the cost
+  (`usd_micro`) and the calls no price counted (`unpriced`). The grant's `max_cost` (USD; 0 only
+  counts) stops the run once it is spent, as `max_tokens` does with tokens. Gemini's thinking is not
+  set from either limit: the approval form and the run page say that it cannot be limited, and
+  that a route with no price is not counted by a cost limit.
 - **Crash safety:** a step is committed after the model's turn and after each tool result. A
   resumed agent re-sends its compiled context, and tool calls are not replayed.
 

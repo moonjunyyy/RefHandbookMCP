@@ -48,6 +48,7 @@ from typing import Any
 from ..kernel.graph import KernelError
 from ..kernel.scopes import ScopeRefused
 from ..store import HandbookError
+from . import costs
 from . import providers as P
 from .http import Client, HttpError
 from .keys import Key, KeyError_, KeyStore, scrub
@@ -255,8 +256,9 @@ class Crew:
 
     def __init__(self, ws: Workspace, lock: threading.RLock, keys: KeyStore | None, *,
                  runner: Any = None, adapter_for: Callable[[Key], P.Adapter] | None = None,
-                 http: Client | None = None):
+                 http: Client | None = None, prices: costs.Prices | None = None):
         self.ws, self.lock, self.keys, self.runner = ws, lock, keys, runner
+        self.prices = prices
         self.adapter_for = adapter_for or (lambda k: P.adapter(k.format, k.base_url))
         self.http = http
         with lock:
@@ -288,6 +290,8 @@ class Crew:
         """One planning pass; returns how many agent tasks it started."""
         if self.http is None:
             self.http = Client(timeout=900.0)
+        if self.prices is not None:
+            await self.prices.refresh(self.http)  # only when the kept catalog is old: a file's age otherwise
         for aid, t in list(self.tasks.items()):
             if t.done():
                 del self.tasks[aid]
@@ -635,16 +639,21 @@ class Crew:
                 if warn is None:
                     return  # out of budget: cancelled
                 self.team.update_agent(aid, status="running")
-                opts = P.Options(effort=grant.get("effort") or None, trim=n["attrs"]["context"] == "trim",
+                model = grant["routes"][ctx.route]["model"]
+                info = ctx.key.model_info.get(model) or {}
+                opts = P.Options(effort=grant.get("effort") or None, takes=info.get("effort"),
+                                 trim=n["attrs"]["context"] == "trim",
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
                                         "model": n["attrs"].get("model")})
-                model = grant["routes"][ctx.route]["model"]
+            ctx.adapter.refused.setdefault(model, set()).update(info.get("refused") or [])
             step = await self._call(ctx, model, opts)
+            model = grant["routes"][ctx.route]["model"] if ctx.route < len(grant["routes"]) else model
+            await self._learn(ctx, model)
             ctx.transcript.append(ctx.seg, "turn", step.native, step.calls)
             ctx.history += step.native
             with self.lock:
-                self.team.add_usage(aid, step.usage)
+                self.team.add_usage(aid, {**step.usage, **self._cost(ctx, model, step.usage)})
                 if opts.effort and self.g.node(aid)["attrs"].get("effort") != (step.effort or ""):
                     self.team.update_agent(aid, effort=step.effort or "")  # what was sent: "" none
             if not step.calls:
@@ -718,6 +727,27 @@ class Crew:
             brief = self._brief(ctx.aid, note)
         self._say(ctx, brief)
 
+    async def _learn(self, ctx: Ctx, model: str) -> None:
+        """Keep with the key the effort levels `model` refused in this call, for the agents after it."""
+        info = ctx.key.model_info.setdefault(model, {})
+        new = sorted(set(ctx.adapter.refused.get(model, ())) - set(info.get("refused") or []))
+        if not new:
+            return
+        info["refused"] = sorted(set(info.get("refused") or []) | set(new))
+        if self.keys is not None:
+            try:
+                await asyncio.to_thread(self.keys.learn, self.uid, ctx.key.provider, ctx.key.label, model, new)
+            except (KeyError_, OSError) as e:
+                log.warning("crew %s: keeping what %s refused: %s", self.uid, model, e)
+
+    def _cost(self, ctx: Ctx, model: str, usage: dict[str, int]) -> dict[str, int]:
+        """What one call cost, in micro-USD, for the run's usage; a model with no price counts the call as
+        unpriced."""
+        price = costs.price_of(ctx.key, model, self.prices)
+        if price is None:
+            return {"unpriced": 1}
+        return {"usd_micro": round(costs.cost(price, ctx.adapter.billable(usage)) * 1e6)}
+
     def _budget(self, n: dict[str, Any], grant: dict[str, Any]) -> str | None:
         """None if the agent is out of budget (it is cancelled here); else a warning to pass on, or ''."""
         a = n["attrs"]
@@ -732,9 +762,16 @@ class Crew:
             self.g.update_node(a["run"], actor=K, attrs={"cancel": f"the run's {max_tokens} tokens are used up",
                                                          "cancel_by": "kernel"})
             return None
-        if steps >= max_steps - 3 or (max_tokens and tokens >= 0.9 * max_tokens):
+        spent, max_cost = used.get("usd_micro", 0) / 1e6, float(grant.get("max_cost") or 0)
+        if max_cost and spent >= max_cost:
+            self.team.update_agent(n["id"], error="cost budget used up")
+            self.g.update_node(a["run"], actor=K, attrs={"cancel": f"the run's {max_cost:g} USD are used up",
+                                                         "cancel_by": "kernel"})
+            return None
+        if steps >= max_steps - 3 or (max_tokens and tokens >= 0.9 * max_tokens) or (max_cost and spent >= 0.9 * max_cost):
             return (f"Budget nearly used up ({steps}/{max_steps} turns" + (f", {tokens}/{max_tokens} tokens" if max_tokens
-                    else "") + "): wrap up now and finish with what you have.")
+                    else "") + (f", {spent:.2f}/{max_cost:g} USD" if max_cost else "")
+                    + "): wrap up now and finish with what you have.")
         return ""
 
     def _auto_finish(self, ctx: Ctx, step: P.Step) -> bool:
@@ -1117,8 +1154,9 @@ def _render_step(step: P.Step, results: list[tuple[P.ToolCall, str, bool]]) -> s
 class CrewService:
     """The crews of the runner process, on one asyncio loop in a thread of its own."""
 
-    def __init__(self, keys: KeyStore | None, adapter_for: Callable[[Key], P.Adapter] | None = None):
-        self.keys, self.adapter_for = keys, adapter_for
+    def __init__(self, keys: KeyStore | None, adapter_for: Callable[[Key], P.Adapter] | None = None,
+                 prices: costs.Prices | None = None):
+        self.keys, self.adapter_for, self.prices = keys, adapter_for, prices
         self.crews: dict[str, Crew] = {}
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, name="rhb-crew", daemon=True)
@@ -1128,7 +1166,7 @@ class CrewService:
         crew = self.crews.get(db)
         if crew is None:
             crew = self.crews[db] = Crew(runner.ws, runner.lock, self.keys, runner=runner,
-                                         adapter_for=self.adapter_for)
+                                         adapter_for=self.adapter_for, prices=self.prices)
             asyncio.run_coroutine_threadsafe(crew.serve(), self.loop)
         return crew
 
