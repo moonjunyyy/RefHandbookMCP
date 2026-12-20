@@ -168,24 +168,92 @@ function tree() {
 const links = (text) => [...text.matchAll(/\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]/g)].map((m) => m[1].trim());
 const resolve = (target) => { const t = target.replace(/^\/+|\/+$/g, ''); for (const c of [t, `${t}.md`]) if (files.has(c)) return c; const tail = `${t.split('/').pop().toLowerCase()}.md`; return [...files.keys()].find((p) => p.split('/').pop().toLowerCase() === tail) || null; };
 
-// ── the agents' workspace (/work), in memory: path → text for a file, null for a folder ────────────
-let work;
+// ── a place of files, in memory: path → text for a file, null for a folder — the agents' workspace (/work) and the
+// storage places of the files app (/files: the tester's own, a project's), each over the same API (lib/folder.ts)
+let work, stores;
 const under = (rel, top) => rel === top || rel.startsWith(`${top}/`);
-function workEntries(dir) {
+function entriesOf(map, dir) {
   const out = new Map();
-  for (const [rel, text] of work) {
+  for (const [rel, text] of map) {
     if (dir && !rel.startsWith(`${dir}/`)) continue;
     const rest = dir ? rel.slice(dir.length + 1) : rel;
-    if (!rest) continue;
+    if (!rest || rest.startsWith('.')) continue;  // a hidden name is not listed (a storage root's .trash)
     const name = rest.split('/')[0], deeper = rest.includes('/');
     if (!out.has(name)) out.set(name, deeper || text === null ? { name, kind: 'dir', size: 0 } : { name, kind: 'file', size: Buffer.byteLength(text) });
   }
   return [...out.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
-const workDir = (rel) => !rel || work.get(rel) === null || [...work.keys()].some((k) => k.startsWith(`${rel}/`));
+const isDir = (map, rel) => !rel || map.get(rel) === null || [...map.keys()].some((k) => k.startsWith(`${rel}/`));
 
 function resetWork() {
   work = new Map([['notes.txt', 'remember the milk\n'], ['runs/r1/report.md', '# done\n'], ['runs/r1/data/x.csv', '1,2\n']]);
+}
+
+// the storage places (portal/vault.py storage()): the tester's, a project's, and a project with no storage yet
+const STORAGE = [{ id: 'aaaa000011112222', path: '/data/tester', group: null, ready: true, why: '', ro: false, status: 'ok', reason: '' },
+                 { id: 'bbbb000011112222', path: '/project/chain', group: 'chain', ready: true, why: '', ro: false, status: 'ok', reason: '' },
+                 { id: '', path: '/project/lab', group: 'lab', ready: false, why: 'no-storage', ro: false, status: '', reason: '' }];
+function resetStores() {
+  stores = new Map([['aaaa000011112222', new Map([['Papers/draft.md', '# Draft\n'], ['photo.png', 'PNG'], ['.bashrc', 'hidden\n']])],
+                    ['bbbb000011112222', new Map([['plan.txt', 'the plan\n']])]]);
+}
+
+/** One place's files API (the agents' /files, a storage place's …/files): `sub` is what follows the files prefix. */
+function placeFiles(route, req, sub, q, map, opts) {
+  const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
+  const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
+  if (sub === '' && req.method() === 'GET') {
+    if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ...(opts.trash ? { ro: false } : {}) });
+    return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', size: Buffer.byteLength(map.get(rel)), text: map.get(rel) })
+      : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
+  }
+  if (sub === '/download' && q.getAll('path').length > 1) {
+    const ps = q.getAll('path'), parents = [...new Set(ps.map((x) => x.slice(0, Math.max(0, x.lastIndexOf('/')))))];
+    const name = (parents.length === 1 && parents[0].split('/').pop()) || opts.name;
+    if (ps.some((x) => !map.has(x) && !isDir(map, x))) return json(route, 404, { error: { code: 'not_found', message: 'no such file' } });
+    return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
+  }
+  if (sub === '/download') {
+    const name = rel.split('/').pop() || opts.name;
+    if (isDir(map, rel)) return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
+    return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Content-Disposition': `attachment; filename="${name}"` }, body: map.get(rel) });
+  }
+  if (sub === '/raw') return route.fulfill({ status: 200, contentType: 'text/plain', body: map.get(rel) || '' });
+  const up = /^\/upload(?:\/(\w+))?$/.exec(sub);
+  if (up) return uploaded(route, req, up[1], (x) => map.has(x) || isDir(map, x), (x, data) => map.set(x, data.toString()));
+  if (sub === '/mkdir' && req.method() === 'POST') {
+    const d = body(req).path;
+    if (map.has(d) || isDir(map, d)) return no(`'${d}' already exists`);
+    map.set(d, null); return json(route, 201, { path: d });
+  }
+  const move = (f, t) => { for (const k of [...map.keys()].filter((k) => under(k, f))) { map.set(t + k.slice(f.length), map.get(k)); map.delete(k); } };
+  if (sub === '/move' && req.method() === 'POST' && Array.isArray(body(req).from)) {
+    const { from, into } = body(req);
+    const pairs = from.map((f) => [f, (into ? `${into}/` : '') + f.split('/').pop()]);
+    for (const [f, t] of pairs) {
+      if (map.has(t) || isDir(map, t)) return no(`'${t}' already exists`);
+      if (under(into, f)) return no(`'${into}' is '${f}' itself or inside it`);
+    }
+    for (const [f, t] of pairs) move(f, t);
+    return json(route, 200, { moved: pairs.map(([f, t]) => ({ from: f, path: t })) });
+  }
+  if (sub === '/move' && req.method() === 'POST') {
+    const { from, to } = body(req);
+    if (map.has(to) || isDir(map, to)) return no(`'${to}' already exists`);
+    if (under(to, from)) return no(`'${to}' is '${from}' itself or inside it`);
+    if (![...map.keys()].some((k) => under(k, from))) return no(`no '${from}' in ${opts.name}`);
+    move(from, to);
+    return json(route, 200, { from, path: to });
+  }
+  if (sub === '' && req.method() === 'DELETE') {
+    const rels = q.getAll('path').map((x) => x.replace(/^\/+|\/+$/g, ''));
+    if (!rels.length || rels.some((x) => !x)) return no(`${opts.name} itself cannot be removed`);
+    if (rels.some((x) => ![...map.keys()].some((k) => under(k, x)))) return no(`no such entry in ${opts.name}`);
+    if (opts.trash) { for (const x of rels) move(x, `.trash/${x}`); return json(route, 200, { deleted: rels, trash: rels.map((x) => `.trash/${x}`) }); }
+    for (const x of rels) for (const k of [...map.keys()].filter((k) => under(k, x))) map.delete(k);
+    return json(route, 200, { deleted: rels.length === 1 ? rels[0] : rels });
+  }
+  return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
 }
 
 function reset() {
@@ -198,6 +266,7 @@ function reset() {
   lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
   labRights = ALL.slice();
   resetWork();
+  resetStores();
   resetBoard();
   vaults = [{ id: 'v1', name: 'Research', path: '/data/tester/Research', status: 'ok', reason: '', created: 1 }];
   folders = new Set();
@@ -386,14 +455,22 @@ async function handle(route) {
   if (p.startsWith('/vault/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/vault/api/v1/'.length);
+    if (rest === 'storage' && req.method() === 'GET') return json(route, 200, { places: STORAGE });
+    if ((m = /^storage\/(\w+)\/files(\/.*)?$/.exec(rest))) {
+      const map = stores.get(m[1]);
+      if (!map) return json(route, 404, { error: '그런 저장소가 없습니다.' });
+      return placeFiles(route, req, m[2] || '', q, map, { name: 'storage', trash: true });
+    }
     if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: places.filter((p) => p.ready).map((p) => p.path), places });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
       const d = body(req), where = '/data/tester';
       if (d.path && d.path.split('/').includes('..')) return json(route, 400, { error: "경로에 '..' 은 쓰지 않습니다." });
       if (!d.path || !(d.path === where || d.path.startsWith(`${where}/`))) return json(route, 400, { error: `${d.path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: ${where} 안의 폴더` });
-      const missing = /Nowhere/.test(d.path);
-      const v = { id: `v${vaults.length + 1}`, name: d.name || d.path.split('/').pop(), path: d.path, status: missing ? 'error' : 'ok',
-                  reason: missing ? '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.' : '', created: 2 };
+      // a folder that is not there: asked about first ({error: {code: 'missing'}}), made when the person says so
+      if (/Nowhere/.test(d.path) && d.create !== true) return json(route, 404, { error: { code: 'missing', message: `${d.path} 폴더가 없습니다. 만들까요?` } });
+      const gone = /Gone/.test(d.path);  // registered while its storage was not reached: root says later that it is not there
+      const v = { id: `v${vaults.length + 1}`, name: d.name || d.path.split('/').pop(), path: d.path, status: gone ? 'error' : 'ok', missing: gone,
+                  reason: gone ? '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.' : '', created: 2 };
       vaults.push(v); return json(route, 201, v);
     }
     if ((m = /^vaults\/(\w+)$/.exec(rest))) {
@@ -401,6 +478,12 @@ async function handle(route) {
       if (!v) return json(route, 404, { error: '그런 볼트가 없습니다.' });
       if (req.method() === 'PATCH') { const name = (body(req).name || '').trim(); if (!name) return json(route, 400, { error: '이름을 적으세요.' }); v.name = name; return json(route, 200, v); }
       if (req.method() === 'DELETE') { vaults = vaults.filter((x) => x !== v); return route.fulfill({ status: 204, body: '' }); }
+    }
+    if ((m = /^vaults\/(\w+)\/create$/.exec(rest)) && req.method() === 'POST') {
+      const v = vaults.find((x) => x.id === m[1]);
+      if (!v) return json(route, 404, { error: '그런 볼트가 없습니다.' });
+      v.status = 'ok'; v.reason = ''; v.missing = false;  // the folder made, as the person
+      return json(route, 200, v);
     }
     if ((m = /^vaults\/(\w+)\/retry$/.exec(rest)) && req.method() === 'POST') {
       const v = vaults.find((x) => x.id === m[1]);
@@ -479,58 +562,7 @@ async function handle(route) {
   }
   if (p.startsWith('/agents/api/v1/files')) {
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
-    const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
-    const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
-    if (p === '/agents/api/v1/files' && req.method() === 'GET') {
-      if (workDir(rel)) return json(route, 200, { path: rel, kind: 'dir', entries: workEntries(rel) });
-      return work.has(rel) ? json(route, 200, { path: rel, kind: 'file', size: Buffer.byteLength(work.get(rel)), text: work.get(rel) })
-        : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
-    }
-    if (p === '/agents/api/v1/files/download' && q.getAll('path').length > 1) {
-      const ps = q.getAll('path'), parents = [...new Set(ps.map((x) => x.slice(0, Math.max(0, x.lastIndexOf('/')))))];
-      const name = (parents.length === 1 && parents[0].split('/').pop()) || 'work';
-      if (ps.some((x) => !work.has(x) && !workDir(x))) return json(route, 404, { error: { code: 'not_found', message: 'no such file' } });
-      return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
-    }
-    if (p === '/agents/api/v1/files/download') {
-      const name = rel.split('/').pop() || 'work';
-      if (workDir(rel)) return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
-      return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Content-Disposition': `attachment; filename="${name}"` }, body: work.get(rel) });
-    }
-    const up = /^\/agents\/api\/v1\/files\/upload(?:\/(\w+))?$/.exec(p);
-    if (up) return uploaded(route, req, up[1], (x) => work.has(x) || workDir(x), (x, data) => work.set(x, data.toString()));
-    if (p === '/agents/api/v1/files/mkdir' && req.method() === 'POST') {
-      const d = body(req).path;
-      if (work.has(d) || workDir(d)) return no(`'${d}' already exists`);
-      work.set(d, null); return json(route, 201, { path: d });
-    }
-    if (p === '/agents/api/v1/files/move' && req.method() === 'POST' && Array.isArray(body(req).from)) {
-      const { from, into } = body(req);
-      const pairs = from.map((f) => [f, (into ? `${into}/` : '') + f.split('/').pop()]);
-      for (const [f, t] of pairs) {
-        if (work.has(t) || workDir(t)) return no(`'${t}' already exists`);
-        if (under(into, f)) return no(`'${into}' is '${f}' itself or inside it`);
-      }
-      for (const [f, t] of pairs) for (const k of [...work.keys()].filter((k) => under(k, f))) { work.set(t + k.slice(f.length), work.get(k)); work.delete(k); }
-      return json(route, 200, { moved: pairs.map(([f, t]) => ({ from: f, path: t })) });
-    }
-    if (p === '/agents/api/v1/files/move' && req.method() === 'POST') {
-      const { from, to } = body(req);
-      if (work.has(to) || workDir(to)) return no(`'${to}' already exists`);
-      if (under(to, from)) return no(`'${to}' is '${from}' itself or inside it`);
-      const moving = [...work.keys()].filter((k) => under(k, from));
-      if (!moving.length) return no(`no '${from}' in the workspace`);
-      for (const k of moving) { work.set(to + k.slice(from.length), work.get(k)); work.delete(k); }
-      return json(route, 200, { from, path: to });
-    }
-    if (p === '/agents/api/v1/files' && req.method() === 'DELETE') {
-      const rels = q.getAll('path').map((x) => x.replace(/^\/+|\/+$/g, ''));
-      if (!rels.length || rels.some((x) => !x)) return no('the workspace itself cannot be removed');
-      if (rels.some((x) => ![...work.keys()].some((k) => under(k, x)))) return no('no such entry in the workspace');
-      for (const x of rels) for (const k of [...work.keys()].filter((k) => under(k, x))) work.delete(k);
-      return json(route, 200, { deleted: rels.length === 1 ? rels[0] : rels });
-    }
-    return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
+    return placeFiles(route, req, p.slice('/agents/api/v1/files'.length), q, work, { name: 'work' });
   }
   if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read-only, {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
@@ -620,7 +652,7 @@ async function handle(route) {
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
   if (p.startsWith('/apps/wordgen/') && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
   if (p.startsWith('/apps/eq-sandbox/')) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
-  if (PAGES.includes(p) || p.startsWith('/account/') || p.startsWith('/app/') || p.startsWith('/vault/') || p.startsWith('/projects/') || p.startsWith('/agents/')) return file(route, DIST, 'index.html');
+  if (PAGES.includes(p) || p.startsWith('/account/') || p.startsWith('/app/') || p.startsWith('/vault/') || p.startsWith('/files') || p.startsWith('/projects/') || p.startsWith('/agents/')) return file(route, DIST, 'index.html');
   return route.fulfill({ status: 404, body: 'not found' });
 }
 
@@ -646,6 +678,7 @@ module.exports = {
   folders: () => folders,
   work: () => work,
   resetWork,
+  stores: () => stores,
   setFile: (rel, text) => { files.set(rel, { text, mtime: Date.now() / 1000 }); },
   devices: () => devices.slice(),
   slowLinks: (ms) => { slowLinks = ms; },

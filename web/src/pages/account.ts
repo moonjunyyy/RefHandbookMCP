@@ -26,7 +26,7 @@ function tabs(m: Me) {
   if (m.may.view_users) out.push({ href: `${p}/admin/users`, label: t('사용자') });
   if (m.requests && m.may.review_requests) out.push({ href: `${p}/admin/requests`, label: t('사용 신청') });
   if (m.invites && m.may.manage_invites) out.push({ href: `${p}/admin/invites`, label: t('초대 링크') });
-  return out.length > 1 ? out : undefined;
+  return out;  // one: no tabs (the head draws none for one)
 }
 
 const shellSelect = (m: Me, current = '') =>

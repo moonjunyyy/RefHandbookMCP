@@ -938,12 +938,28 @@ async function run() {
   await pickItem(page, '볼트 추가…');
   await page.waitForSelector('dialog[open] input[name=sub]');
   await page.fill('dialog input[name=sub]', 'Obsidian/Nowhere');
+  allowed = 404;  // the folder that is not there: the service asks before making it (portal-projects U42 (2))
   await page.click('dialog button:text-is("추가")');
+  await page.waitForSelector('dialog[open] h2:text-is("폴더 만들기")');
+  step('없는 폴더를 지정하면 만들까요 하고 묻는다', (await texts(page, 'dialog[open] p')).join().includes('만들까요') && (await texts(page, 'dialog[open] code')).join() === '/data/tester/Obsidian/Nowhere'
+    && mock.vaults().length === 1, JSON.stringify(await texts(page, 'dialog[open]')));
+  await page.click('dialog[open] button:text-is("만들고 추가")');
   await page.waitForSelector('.vault-head .chips');
-  step('등록된 볼트는 칩으로 선다', mock.vaults().length === 2 && mock.vaults()[1].path === '/data/tester/Obsidian/Nowhere' && mock.vaults()[1].status === 'error');
+  allowed = 0;
+  step('만들면 폴더가 생기고 볼트가 칩으로 선다', mock.vaults().length === 2 && mock.vaults()[1].path === '/data/tester/Obsidian/Nowhere' && mock.vaults()[1].status === 'ok');
+  // the folder went (over SMB, say): the card says so, and offers to make it again
+  Object.assign(mock.vaults()[1], { status: 'error', missing: true, reason: '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.' });
   await open(page, `${BASE}/vault/v2`, '.vault-status');
-  step('준비 안 된 볼트는 상태 카드다: 상태·경로·이유·다음 행동', (await texts(page, '.vault-status .tag')).join() === '오류' && (await texts(page, '.vault-status .reason'))[0].includes('폴더가 없습니다')
-    && JSON.stringify(await texts(page, '.vault-status .actions button')) === '["다시 시도","이름 바꾸기","볼트 빼기","다른 볼트 추가"]', JSON.stringify(await texts(page, '.vault-status')));
+  step('준비 안 된 볼트는 상태 카드다: 상태·경로·이유·다음 행동(없는 폴더는 만들기부터)', (await texts(page, '.vault-status .tag')).join() === '오류' && (await texts(page, '.vault-status .reason'))[0].includes('폴더가 없습니다')
+    && JSON.stringify(await texts(page, '.vault-status .actions button')) === '["폴더 만들기","다시 시도","이름 바꾸기","볼트 빼기","다른 볼트 추가"]', JSON.stringify(await texts(page, '.vault-status')));
+  await page.click('.vault-status button:text-is("폴더 만들기")');
+  await page.waitForSelector('dialog[open] h2:text-is("폴더 만들기")');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForSelector('.note-body');
+  step('카드의 폴더 만들기로 폴더가 생기고 볼트가 열린다', mock.vaults()[1].status === 'ok' && mock.vaults()[1].missing === false);
+  Object.assign(mock.vaults()[1], { status: 'error', missing: false, reason: '내 것이 아닌 폴더입니다. 내 저장소 안의 폴더를 등록하세요.' });
+  await open(page, `${BASE}/vault/v2`, '.vault-status');
+  step('있는 폴더의 오류에는 만들기가 없다', JSON.stringify(await texts(page, '.vault-status .actions button')) === '["다시 시도","이름 바꾸기","볼트 빼기","다른 볼트 추가"]', JSON.stringify(await texts(page, '.vault-status .actions button')));
   await page.click('.vault-status button:text-is("다시 시도")');
   await page.waitForSelector('.note-body');
   step('폴더를 고친 뒤 다시 시도하면 열린다', mock.vaults()[1].status === 'ok' && (await texts(page, '.note-head h1'))[0] === 'Home');
@@ -1380,6 +1396,9 @@ async function run() {
   const rowsOf = () => texts(page, 'main table tbody tr td:nth-child(2)');
   step('파일: 폴더의 항목과 머리의 새 폴더·폴더 내려받기', JSON.stringify(await rowsOf()) === '["notes.txt","runs/"]'
        && (await texts(page, 'main section > div.actions button')).join() === '새 폴더,올리기,폴더 내려받기 (zip)', JSON.stringify(await rowsOf()));
+  // the page's tabs are its app's pages as the site file declares them, the open one marked (site-frame U55)
+  step('페이지 머리의 탭은 그 앱의 쪽들이다(사이트 파일의 링크) — 열린 쪽이 표시된다', (await texts(page, 'main .page-head nav.chips a')).join() === '에이전트 실행,프리셋,파일'
+       && (await texts(page, 'main .page-head nav.chips a.warn')).join() === '파일', JSON.stringify(await texts(page, 'main .page-head nav.chips a')));
   // the tree beside the folder is the same file view the notes have (lib/explorer.ts): a folder opens from it (portal-projects U46)
   await page.waitForSelector('.side-pane ul.tree.explorer details[data-dir="runs"]');
   step('파일: 폴더 옆에 트리가 있다 — 폴더가 먼저, 머리에 새 폴더', JSON.stringify(await texts(page, '.side-pane ul.tree.explorer > li')).startsWith('["runs') && (await texts(page, '.side-pane ul.tree.explorer > li[data-path] > a')).includes('notes.txt')
@@ -1497,6 +1516,32 @@ async function run() {
   await page.waitForSelector('main p.empty');
   step('고른 것이 함께 지워진다', ![...mock.work().keys()].some((k) => k.startsWith('keep/')), JSON.stringify([...mock.work().keys()]));
   await shot(page, 'agents-files');
+  // (m2) the files app (/files): the person's storage and their projects' as places, like the shares SMB lists on connecting; a
+  // place opens on the same folder page as /work (lib/folder.ts), and deleting there goes to the place's .trash (portal-projects
+  // U43 U45 U49: the storage explorer)
+  await open(page, `${BASE}/files`, 'main ul.places');
+  step('파일 앱의 첫 화면은 저장소 목록이다: 내 저장소 · 내 프로젝트, 열 수 없는 곳은 이유와 함께', JSON.stringify(await texts(page, 'main ul.places .item-head > :first-child')) === '["내 저장소","프로젝트 chain","프로젝트 lab"]'
+    && (await page.$$('main ul.places .item-head a')).length === 2 && (await texts(page, 'main ul.places .reason')).join() === '저장소가 아직 없습니다', JSON.stringify(await texts(page, 'main ul.places li')));
+  await page.click('main ul.places .item-head a:text-is("내 저장소")');
+  await page.waitForSelector('main table.files tbody tr');
+  step('저장소를 열면 /work 와 같은 폴더 페이지다: 트리 · 항목(숨긴 이름 없이) · 머리', page.url().endsWith('/files/aaaa000011112222') && JSON.stringify(await rowsOf()) === '["Papers/","photo.png"]'
+    && (await texts(page, 'main section > div.actions button')).join() === '새 폴더,올리기,폴더 내려받기 (zip)' && !!(await page.$('.side-pane ul.tree.explorer details[data-dir="Papers"]')), JSON.stringify(await rowsOf()));
+  await menuOf(page, 'main table tbody tr:has-text("photo.png")');
+  step('저장소의 파일 메뉴: 열기 · 내려받기 · 옮기기 · 브라우저에서 열기 · 지우기', JSON.stringify(await menuItems(page)) === '["열기","내려받기","이름 바꾸기·옮기기…","브라우저에서 열기","지우기"]', JSON.stringify(await menuItems(page)));
+  await pickItem(page, '지우기');
+  step('저장소에서 지우기는 .trash 로 옮긴다고 묻는다', (await texts(page, 'dialog[open] p')).join().includes('.trash'), JSON.stringify(await texts(page, 'dialog[open] p')));
+  await page.click('dialog[open] button.danger');
+  await page.waitForFunction(() => ![...document.querySelectorAll('main table tbody tr')].some((r) => r.textContent.includes('photo.png')));
+  step('지운 것은 저장소의 .trash 로 가고 목록에서 빠진다', mock.stores().get('aaaa000011112222').has('.trash/photo.png') && JSON.stringify(await rowsOf()) === '["Papers/"]', JSON.stringify([...mock.stores().get('aaaa000011112222').keys()]));
+  await page.click('main section .actions button:text-is("새 폴더")');
+  await page.fill('dialog[open] input', 'Shared');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('main table tbody tr:has-text("Shared/")');
+  step('저장소에 새 폴더가 만들어진다', mock.stores().get('aaaa000011112222').get('Shared') === null);
+  await page.click('main .place-switch button.chip:text-is("프로젝트 chain")');
+  await page.waitForSelector('main table tbody tr:has-text("plan.txt")');
+  step('위의 칩으로 다른 저장소(프로젝트)로 간다', page.url().endsWith('/files/bbbb000011112222') && JSON.stringify(await rowsOf()) === '["plan.txt"]', page.url());
+  await shot(page, 'files-storage');
   // a run's branches (agents/branches.py): what became of each repository of its read-write mounts
   await open(page, `${BASE}/agents/runs/run:b1`, 'ul.branches');
   const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
@@ -1708,6 +1753,10 @@ async function run() {
   step('손가락으로 누른 머리글 메뉴는 열린 채 남는다', meOpen && !(await mp.$('header details.me[open]')));
   const moreItems = await texts(mp, 'header details.nav-more[open] > div a, header details.nav-more[open] > div button');
   step('⋯ 는 바에 없는 앱과 앱 바 편집 · 앱 가게를 보인다', moreItems.includes('🔧도구 6') || moreItems.includes('도구 6') ? moreItems.includes('앱 바 편집…') && moreItems.includes('앱 가게') : false, JSON.stringify(moreItems));
+  // an app under '⋯' keeps its pages: beneath its name, the ones its name does not open (site-frame U55: no page reached only by the bar's list)
+  const hiddenAgents = await mp.$eval('header .app-bar', (b) => [...b.children].some((k) => k.hidden && k.textContent.includes('에이전트')));
+  step('⋯ 로 접힌 앱도 제 쪽들을 그 이름 아래에 보인다', hiddenAgents && (await texts(mp, 'header details.nav-more[open] > div a.sub')).join() === '프리셋,파일',
+    JSON.stringify([hiddenAgents, await texts(mp, 'header details.nav-more[open] > div a.sub')]));
   await mp.tap('header details.nav-more[open] button:text-is("앱 바 편집…")');
   await mp.waitForSelector('dialog[open] .bar-edit');
   await mp.uncheck('dialog[open] .bar-edit li[data-app=x1] input[type=checkbox]');

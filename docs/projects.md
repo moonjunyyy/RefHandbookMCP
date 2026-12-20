@@ -9,7 +9,8 @@ people make, and the rest hangs off it:
 | of a group G | a person (G = their private group) | a project |
 |---|---|---|
 | storage root | their own data directory (`/data/<uid>`; the provisioner, below) | `<projects_root>/<cn>` (its sibling; the provisioner, below) |
-| SMB share | `[homes]`, as today | `[<cn>]`, `valid users = @<cn>` (the provisioner) |
+| SMB share | `[homes]`, as today | `[<cn>]`, `valid users = @<cn>`, listed to its members alone (the provisioner) |
+| on the web | the files app: "내 저장소" (docs/files.md §3) | the files app: "프로젝트 <cn>" (the same stage, the group's modes) |
 | vault (markdown) | a directory of their storage, which Obsidian opens | a directory of the project's, every member's (below) |
 | calendar | theirs | the project's |
 
@@ -197,7 +198,8 @@ for it when a project is made, archived, restored or deleted.
   `zfs create` and a copy by hand, as `--adopt` does for a person). Nothing is removed: an archived
   or deleted project keeps its files.
 - **The share**: one `[<cn>]` section for every project that has its root and is not archived —
-  `valid users = @<cn>`, `force group = <cn>`, `create mask = 0660`, `directory mask = 2770`. The
+  `valid users = @<cn>`, `force group = <cn>`, `create mask = 0660`, `directory mask = 2770`,
+  `access based share enum = yes` (the server's list of shares shows it to its members alone). The
   file is written only when it differs, and then `smbcontrol all reload-config` tells smbd. The
   host's admin includes it once: `include = /etc/samba/<name>-projects.conf` in `[global]` of
   `smb.conf`. Where `/etc/samba` is absent nothing is written. Who may sign in to SMB is not the

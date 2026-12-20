@@ -611,6 +611,7 @@ def test_each_live_project_with_its_root_has_a_share_and_the_file_is_written_onl
     text = conf.read_text()
     assert text.count("[") == 1 and f"[alpha]\n    path = {tmp_path / 'project' / 'alpha'}\n    valid users = @alpha\n    force group = alpha\n" in text
     assert "read only = no" in text and "create mask = 0660" in text and "directory mask = 2770" in text
+    assert "access based share enum = yes" in text  # the server's list shows a project's share to its members alone
     assert calls == [["smbcontrol", "all", "reload-config"]] and stat.S_IMODE(os.stat(conf).st_mode) == 0o644
     assert provision.shares(r, groups, sh) == [] and len(calls) == 1  # as it is: not written, smbd not told
     record(tmp_path, gamma=0)  # restored: its share comes back; archived again: withdrawn, the files stay

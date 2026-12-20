@@ -428,11 +428,14 @@ def plan(r: Rules, who: list[Person], sh: Sh = run, projects: Iterable[Person] =
 
 
 def share_sections(r: Rules, live: list[Person]) -> str:
-    """smb.conf sections, one share a project: the group's, and what is made through it stays the group's."""
+    """smb.conf sections, one share a project: the group's, and what is made through it stays the group's. The list a
+    client shows on connecting to the server holds a project's share only for its members (access based share enum:
+    Samba checks valid users as it lists) — one's own storage and one's projects, as the site's files page lists them."""
     out = [SHARES_HEAD]
     for p in live:
         out.append(f"[{p.name}]\n    path = {project_root(r, p.name)}\n    valid users = @{p.name}\n"
-                   f"    force group = {p.name}\n    read only = no\n    create mask = 0660\n    directory mask = 2770\n")
+                   f"    force group = {p.name}\n    read only = no\n    create mask = 0660\n    directory mask = 2770\n"
+                   f"    access based share enum = yes\n")
     return "\n".join(out)
 
 

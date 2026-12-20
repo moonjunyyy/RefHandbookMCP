@@ -104,6 +104,10 @@ export function chrome(): HTMLElement {
     document.body.prepend(top);
   }
   header();
+  // a page a service renders itself (the approvals) leaves its app's tabs to the frame: from the site file, as every page
+  const own = document.querySelector<HTMLElement>('nav[data-app-pages]');
+  const pages = appPages();
+  if (own && pages.length > 1) own.replaceWith(chipsOf(pages)!);
   return top;
 }
 
@@ -119,15 +123,37 @@ function appLink(c: Card): HTMLElement {
     c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title);
 }
 
+/** An app's pages, as the site file declares them (its links: each page once). */
+const pagesOf = (c: Card) => c.links.filter((l, i, all) => l.href && all.findIndex(x => x.href === l.href) === i);
+
+/** Whether an app has pages besides the one its name opens: they open in a list under it, in the bar and under '⋯' alike. */
+const several = (c: Card) => { const p = pagesOf(c); return p.length > 1 && p.some(l => l.href !== c.href); };
+
+/** The page of an app a link of the header is: marked when it is the page shown. */
+const pageLink = (l: { href: string; label: string }, cls?: string) =>
+  h('a', { href: l.href, class: cls ?? null, 'aria-current': current(l.href) && location.pathname.replace(/\/$/, '') === l.href.replace(/\/$/, '') ? 'page' : null }, l.label);
+
+/** The pages of the app the page is one of — the card one of whose pages the page is under (the longest match) — when
+ * it has several: what the page's head shows as its tabs, so every page of an app is reached from each of its pages, not
+ * only from the header's menu (docs/frame.md §1). From the site file, never a list of the page's own. */
+export function appPages(path = location.pathname): { href: string; label: string }[] {
+  const norm = (x: string) => x.replace(/\/$/, '') || '/';
+  const at = norm(path);
+  let best: Card | null = null, len = -1;
+  for (const c of frame.cards) for (const l of pagesOf(c)) {
+    const n = norm(l.href);
+    if (n !== '/' && (at === n || at.startsWith(n + '/')) && n.length > len) { best = c; len = n.length; }
+  }
+  return best && several(best) ? pagesOf(best).map(l => ({ href: l.href, label: l.label })) : [];
+}
+
 function appBar(): HTMLElement {
   const apps = onApps();
   const pinned = prefs.bar ? apps.filter(c => prefs.bar!.includes(c.id)) : apps;
   const items = pinned.map(c => {
     const top = appLink(c);
-    const pages = c.links.filter((l, i, all) => l.href && all.findIndex(x => x.href === l.href) === i);
-    const el = pages.length > 1 && pages.some(l => l.href !== c.href)
-      ? hoverMenu(h('details', { class: 'nav-menu' }, h('summary', null, top),
-          h('div', null, pages.map(l => h('a', { href: l.href, 'aria-current': current(l.href) && location.pathname.replace(/\/$/, '') === l.href.replace(/\/$/, '') ? 'page' : null }, l.label)))))
+    const el = several(c)
+      ? hoverMenu(h('details', { class: 'nav-menu' }, h('summary', null, top), h('div', null, pagesOf(c).map(l => pageLink(l)))))
       : top;
     return { card: c, el };
   });
@@ -137,7 +163,9 @@ function appBar(): HTMLElement {
   const fill = () => {
     const shown = new Set(items.filter(x => !x.el.hidden).map(x => x.card.id));
     const off = apps.filter(c => !shown.has(c.id));
-    replace(rest, off.map(appLink), off.length > 0 && h('hr'),
+    // an app under '⋯' keeps its pages: its name, then the pages besides the one its name opens (the bar's list, here)
+    replace(rest, off.map(c => (several(c) ? [appLink(c), pagesOf(c).filter(l => l.href !== c.href).map(l => pageLink(l, 'sub'))] : appLink(c))),
+      off.length > 0 && h('hr'),
       h('button', { type: 'button', onclick: () => void editBar() }, t('앱 바 편집…')),
       h('a', { href: '/apps' }, t('앱 가게')));
   };
@@ -227,12 +255,19 @@ export function title(text: string): void {
 
 /** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
  * to be understood is a page to rename (docs/frame.md §5 R3). */
-export function pageHead(heading: Child, tabs?: { href: string; label: string }[]): HTMLElement {
+/** The head of a page: its heading, and its tabs — the pages of its app (appPages) unless the page gives its own; `views`,
+ * a second row, are the ways one page shows its thing (the graph and the tree of one graph). */
+export function pageHead(heading: Child, tabs?: { href: string; label: string }[], views?: { href: string; label: string }[]): HTMLElement {
   if (typeof heading === 'string') title(heading);
   return h('div', { class: 'page-head' },
     h('h1', null, heading),
-    tabs && h('nav', { class: 'chips' }, tabs.map(tab =>
-      h('a', { class: `chip${tabCurrent(tab.href, tabs.map(x => x.href)) ? ' warn' : ''}`, href: tab.href }, tab.label))));
+    chipsOf(tabs ?? appPages()), views && chipsOf(views));
+}
+
+/** A row of tabs, the current one marked; none when there is one or none. */
+function chipsOf(tabs: { href: string; label: string }[]): HTMLElement | null {
+  return tabs.length > 1 ? h('nav', { class: 'chips' }, tabs.map(tab =>
+    h('a', { class: `chip${tabCurrent(tab.href, tabs.map(x => x.href)) ? ' warn' : ''}`, href: tab.href }, tab.label))) : null;
 }
 
 /** Whether a tab is the current page's: its own path, or the longest tab path the page is under. */

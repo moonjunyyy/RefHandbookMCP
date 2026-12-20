@@ -19,7 +19,7 @@ def test_the_shipped_file_declares_the_site():
     assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
     assert pages.pages == ("/", "/apps", "/app/", "/settings", "/projects", "/projects/", "/account/", "/agents/",
-                           "/calendar", "/vault", "/vault/", "/board", "/handbook", "/handbook/tree")
+                           "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree")
     assert pages.public and not pages.card
     # its files are public; each person's settings are in its store, behind the sign-in, for it alone
     assert pages.audience == "site" and pages.storage
@@ -162,9 +162,11 @@ def test_an_app_gives_its_ways_to_connect(tmp_path):
     """`code`: one line (a string), or one labelled address per client; {user} is the person looking."""
     smb = next(a for a in load().apps if a.id == "smb")
     assert [c.value for c in smb.code] == ["net use \\\\samba.m00nny.kr\\{user} /TCPPORT:38445",
-                                          "\\\\samba.m00nny.kr\\{user}", "smb://samba.m00nny.kr:38445/{user}"]
+                                          "\\\\samba.m00nny.kr\\{user}", "smb://samba.m00nny.kr:38445/{user}",
+                                          "smb://samba.m00nny.kr:38445/"]
     assert [c.label_in("en") for c in smb.code] == ["Windows — connect once (Command Prompt)",
-                                                    "Windows — Explorer address", "macOS · Linux · others"]
+                                                    "Windows — Explorer address", "macOS · Linux · others",
+                                                    "macOS · Linux — the list of storages (yours and your projects')"]
     assert smb.code[0].label_in("ko").startswith("Windows") and smb.text("title", "en") == "SMB Storage"
     f = tmp_path / "site.toml"
     f.write_text('[[app]]\nid = "x"\ntitle = "X"\ncode = "ssh x.example"\n')

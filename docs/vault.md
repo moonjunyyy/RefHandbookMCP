@@ -50,12 +50,17 @@ member has an index of their own for it.
 
 Without a stage root (`PORTAL_VAULT_STAGE` unset: a local run, the tests) the real path is used.
 
+**A person's whole storage.** Opening the notes or the files page records the person (the registry's `storage` table);
+the reconciler then also stages each offered root of theirs that is there — their own and each project's — as it stages a
+vault's folder (`mounts.ROOTS`). That is what the files app (docs/files.md §3) and a vault's "만들까요?" write through.
+
 ## The API (`/vault/api/v1`)
 
 | | |
 |---|---|
 | `GET /vaults` | `{vaults: [{id, name, path, status, reason, created}], roots: [...]}` — `status` is `ok`, `pending` or `error`; `reason` says why, in the person's language, with what to do (empty when ok) |
-| `POST /vaults` `{path, name}` | register a directory of their storage (name empty: the directory's) → 201; a path outside the offered roots is refused with where a vault may be (400) |
+| `POST /vaults` `{path, name, create?}` | register a directory of their storage (name empty: the directory's) → 201; a path outside the offered roots is refused with where a vault may be (400); a folder that is not there, under a root the service reaches, is asked about first — `404 {error: {code: "missing", message}}` — and made with `create: true` (docs/files.md §3) |
+| `POST /vaults/<id>/create` | the vault's folder went ('does not exist'): make it, as the person, then root looks again |
 | `PATCH /vaults/<id>` `{name}` | call it something else |
 | `POST /vaults/<id>/retry` | after fixing the folder: root looks again now; the vault as it stands |
 | `DELETE /vaults/<id>` | forget it; the files stay |

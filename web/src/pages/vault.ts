@@ -9,7 +9,7 @@
 // page is the thing to do: add one — a folder inside the storage the site offers, chosen from its roots.
 // A vault that is not ready is a card: its standing, why, and what to do next (R11).
 
-import { api, button, choice, dialog, empty, flash, frame, go, h, help, keys, main, menuButton, message, onMenu, pageHead, primaryLink, replace, tag, title, toggle } from '/auth/static/site.js';
+import { ApiError, api, button, choice, dialog, empty, flash, frame, go, h, help, keys, main, menuButton, message, onMenu, pageHead, primaryLink, replace, tag, title, toggle } from '/auth/static/site.js';
 import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
@@ -46,7 +46,22 @@ async function addVault(places: Json[]): Promise<boolean> {
   const rel = sub.value.trim().replace(/^\/+|\/+$/g, '');
   if (!rel) { flash('error', t('폴더의 경로를 적으세요.')); return false; }
   const base = root.value;
-  await vaults.post('/vaults', { path: base ? `${base}/${rel}` : rel, name: name.value.trim() });
+  const asked = { path: base ? `${base}/${rel}` : rel, name: name.value.trim() };
+  try {
+    await vaults.post('/vaults', asked);
+  } catch (e) {
+    // the folder is not there: the service asks before making it, in the person's storage (or the project's)
+    if (!(e instanceof ApiError) || e.code !== 'missing') throw e;
+    if (!await dialog(t('폴더 만들기'), h('p', null, e.message, ' ', h('code', null, asked.path)), { ok: t('만들고 추가') })) return false;
+    await vaults.post('/vaults', { ...asked, create: true });
+  }
+  return true;
+}
+
+/** Make a vault's folder that is not there (the vault stands in error: 'does not exist'). True when made. */
+async function makeFolder(v: Json): Promise<boolean> {
+  if (!await dialog(t('폴더 만들기'), h('p', null, t('이 볼트의 폴더가 없습니다. 만들까요?'), ' ', h('code', null, v.path)), { ok: t('만들기') })) return false;
+  await vaults.post(`/vaults/${v.id}/create`);
   return true;
 }
 
@@ -131,7 +146,8 @@ export async function vault(vid = '', path = ''): Promise<void> {
         h('p', { class: 'vault-path' }, h('code', null, current.path)),
         h('p', { class: 'reason' }, current.reason || t('볼트를 준비하는 중입니다. 잠시 뒤 다시 여세요.')),
         h('p', { class: 'actions' },
-          button(t('다시 시도'), async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(current.id); }),
+          current.missing && button(t('폴더 만들기'), async () => { if (await makeFolder(current)) await vault(current.id); }),
+          button(t('다시 시도'), async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(current.id); }, current.missing ? 'secondary' : undefined),
           button(t('이름 바꾸기'), async () => { if (await renameVault(current)) await vault(current.id); }, 'secondary'),
           button(t('볼트 빼기'), async () => { if (await removeVault(current)) { try { localStorage.removeItem(LAST); } catch { /* off */ } await vault(); } }, 'secondary'),
           button(t('다른 볼트 추가'), async () => { if (await addVault(roots)) await vault(); }, 'link'))));

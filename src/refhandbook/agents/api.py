@@ -42,17 +42,15 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import os
-import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
-from urllib.parse import quote
 
 import anyio
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
+from portal import filecore
 from portal.api import ApiError, answer, bad, body, endpoint, missing, unauthorized
 from portal.i18n import t
 from portal.uploads import UploadError, Uploads, free, piece
@@ -68,7 +66,6 @@ from .team import (CONTEXT_LEVELS, DEFAULT_GRANT, EFFORTS, HANDOFF_LEVELS, MAX_R
 from .workspace import Workspace, WorkspaceError
 
 PREFIX = "/agents/api/v1"
-CHUNK = 1 << 16
 log = logging.getLogger("refhandbook.agents.api")
 
 
@@ -108,41 +105,8 @@ def _note(n: dict[str, Any]) -> dict[str, Any]:
             "text": n["content"]}
 
 
-def _attachment(name: str) -> str:
-    """A Content-Disposition that saves the response as `name` (RFC 6266: an ASCII fallback, and the name itself)."""
-    plain = "".join(c if c.isascii() and c.isprintable() and c not in '"\\' else "_" for c in name) or "download"
-    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
-
-
-async def _file_chunks(f: IO[bytes]) -> AsyncIterator[bytes]:
-    """An open file's bytes, read off the event loop."""
-    try:
-        while chunk := await anyio.to_thread.run_sync(f.read, CHUNK):
-            yield chunk
-    finally:
-        f.close()
-
-
-async def _piped(write: Callable[[IO[bytes]], Any]) -> AsyncIterator[bytes]:
-    """What `write` writes to a stream, as it is written: `write` runs in a thread on a pipe's end and the
-    response reads the other. A reader that goes away closes its end, and the writer stops on the broken pipe."""
-    r, w = os.pipe()
-
-    def produce() -> None:
-        try:
-            with os.fdopen(w, "wb") as out:
-                write(out)
-        except BrokenPipeError:
-            pass
-        except Exception:  # noqa: BLE001 — the response is under way: cut it short, and say why in the log
-            log.exception("writing a download")
-
-    threading.Thread(target=produce, name="download", daemon=True).start()
-    try:
-        while chunk := await anyio.to_thread.run_sync(os.read, r, CHUNK):
-            yield chunk
-    finally:
-        os.close(r)
+# a download: a file's bytes, or a zip as it is packed — the site's one file core's (portal/filecore.py), the explorer's too
+_attachment, _file_chunks, _piped = filecore.attachment, filecore.file_chunks, filecore.piped
 
 
 def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request], str | None], data_dir: Path,

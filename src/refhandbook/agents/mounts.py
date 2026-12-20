@@ -20,7 +20,8 @@ what the sandbox writes lands as the user's own. Nothing else is mapped.
 What is staged: for users with a store whose account has a uid of at least UID_MIN (login.defs) and is
 in RHB_REQUIRE_GROUP if one is set, each directory a policy of theirs names that lies, symlinks
 resolved, under one of their offered roots and belongs to them — or, under a group's root, to that
-group.
+group. With --picks vault: each folder registered as a vault, and the whole storage (ROOTS: every offered
+root of theirs that is there) of each person who uses the web's way into it (portal/vault.py, docs/files.md §3).
 
 RHB_SANDBOX_MOUNTS, comma-separated, each FROM[=NAME][:ro]:
     FROM   a directory users may pick inside ({user} and {uid} name the user), e.g. /data/{user};
@@ -295,6 +296,15 @@ def picked(db: Path) -> list[tuple[str, bool]]:
 
 Picks = list[tuple[str, list[tuple[str, bool]]]]  # (user, [(source, rw)]) — what each user asked to have staged
 
+ROOTS = "{roots}"  # a pick of the user's whole storage: each offered root of theirs (the web's explorer, portal/vault.py)
+
+
+def whole(offered: list[Offer], user: str, uid: int, groups: Iterable[str]) -> list[tuple[str, bool]]:
+    """What ROOTS stands for: every root offered to the user — their own, and the root of each group of theirs that
+    is there (a group without a directory has no storage yet) — read-write unless the offer is :ro."""
+    groups = list(groups)
+    return [(r, not o.ro) for o in offered for r in roots_of(o, user, uid, groups, existing=is_group(o))]
+
 
 def handbook_picks(data_dir: Path, sources: Callable[[Path], list[tuple[str, bool]]] = picked) -> Picks:
     """What the handbook's users picked in their policies: one store per user under <data>/users/."""
@@ -317,8 +327,9 @@ def members_of(group: str) -> list[str]:
 
 
 def vault_picks(data_dir: Path, members: Callable[[str], list[str]] = members_of) -> Picks:
-    """What people registered as vaults (portal/vault.py: <data>/vault.db), each read-write. A vault kept
-    under @<group> is the group's: it is staged for every member, each through their own mapping."""
+    """What the vault service asks for (portal/vault.py: <data>/vault.db): the folders people registered as vaults,
+    each read-write — a vault kept under @<group> is the group's: it is staged for every member, each through their
+    own mapping — and, for each person who has opened the files page or the notes, their whole storage (ROOTS)."""
     db = data_dir / "vault.db"
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
@@ -328,6 +339,10 @@ def vault_picks(data_dir: Path, members: Callable[[str], list[str]] = members_of
         rows = con.execute("SELECT uid, path FROM vaults ORDER BY uid, path").fetchall()
     except sqlite3.Error:
         return []
+    try:
+        users = [u for (u,) in con.execute("SELECT uid FROM storage ORDER BY uid").fetchall()]
+    except sqlite3.Error:  # a registry from before the explorer: no one's storage yet
+        users = []
     finally:
         con.close()
     by: dict[str, list[tuple[str, bool]]] = {}
@@ -335,6 +350,9 @@ def vault_picks(data_dir: Path, members: Callable[[str], list[str]] = members_of
         for user in (members(uid[1:]) if uid.startswith("@") else [uid]):
             if (path, True) not in by.setdefault(user, []):
                 by[user].append((path, True))
+    for user in users:
+        if (ROOTS, True) not in by.setdefault(user, []):
+            by[user].append((ROOTS, True))
     return sorted((user, sorted(wanted)) for user, wanted in by.items())
 
 
@@ -369,6 +387,8 @@ def plan(data_dir: Path, stage: Path, service_uid: int, offered: list[Offer], *,
             continue
         status: dict[str, str] = {}
         gids = dict(groups(pw)) if of_groups else {}
+        wanted = [x for source, rw in wanted
+                  for x in (whole(offered, user, pw.pw_uid, gids) if source == ROOTS else [(source, rw)])]
         for source, rw in wanted:
             try:
                 host, offer = source_path(source, offered, user, pw.pw_uid, gids)

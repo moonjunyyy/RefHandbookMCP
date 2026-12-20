@@ -10,7 +10,7 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/board', 'main h1'],
                ['/handbook', '.kg-canvas[data-nodes]'], ['/handbook/tree', '.kg-rows[data-rows]'], ['/projects', 'main h1'],
                ['/projects/lab', 'main h1'], ['/agents/', 'main h1'], ['/agents/presets', 'main h1'], ['/agents/keys', 'main h1'],
-               ['/agents/files', 'main table.files tbody tr'],
+               ['/agents/files', 'main table.files tbody tr'], ['/files', 'main ul.places'], ['/files/aaaa000011112222', 'main table.files tbody tr'],
                ['/auth/login', 'section.card form'], ['/auth/device', 'section.card'], ['/auth/devices', 'section.card'], ['/auth/logout', 'section.card']];
 const SERVER = { '/auth/login': 'login', '/auth/device': 'device', '/auth/devices': 'devices', '/auth/logout': 'logout' };
 const APPS = ['refhandbook', 'calendar', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb'];
