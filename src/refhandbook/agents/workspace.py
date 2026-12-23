@@ -618,7 +618,14 @@ class Workspace(Files):
         return self.job(jid)
 
     def output(self, j: dict[str, Any], which: str = "stdout") -> str:
-        sha = j["attrs"].get(which)
+        """A job's standard output or error. A job of a form keeps no stream of its own under `stdout`: what
+        stands there is what its script declared (forms: the name of the file output its standard output is
+        kept as), so its output is that file's text, and none when the script declared none."""
+        a = j["attrs"]
+        sha = a.get(which)
+        if a.get("form") and which == "stdout":
+            kept = (a.get("files") or {}).get(sha) if sha else None
+            sha = kept["blob"] if kept else None
         return self.g.get_blob(sha).decode(errors="replace") if sha else ""
 
     def awaiting(self, jid: str) -> list[dict[str, Any]]:

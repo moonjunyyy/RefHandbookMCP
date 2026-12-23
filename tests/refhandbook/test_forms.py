@@ -290,6 +290,25 @@ def test_a_test_counted_from_its_output_is_judged_by_the_server_and_keeps_its_ou
     assert ws.g.get_blob(a["files"]["log"]["blob"]).decode().endswith("FAIL\ndone\n")
 
 
+def test_a_run_that_keeps_its_output_as_a_file_shows_that_file_as_its_output(ws, monkeypatch):
+    ws.caps.add("script", "marks", body="true\n", actor="model", spec={
+        "form": "test", "interpreter": "sh", "outputs": {"log": "file", "passed": "integer", "failed": "integer"},
+        "stdout": "log", "counts": dict(forms.VERDICT), "condition": "failed == 0 and passed > 0"})
+    jid = ws.submit("marks", actor="model")
+    assert ws.output(ws.job(jid)) == ""  # queued: the declared name is on the job, and it is not a blob
+    monkeypatch.setattr(wsmod.sandbox, "command", lambda p: [sys.executable, "-I", "-c", COUNTED, p])
+    r = Runner(ws)
+    try:
+        j = r.run_now(jid)
+    finally:
+        r.close()
+    assert j["attrs"]["stdout"] == "log"  # what the script declared: the name of a file output
+    assert ws.output(j).endswith("FAIL\ndone\n") and ws.output(j, "stderr") == ""
+    shown = cap_api.job("check", jid)
+    assert "B1 off by 1e-3: FAIL" in shown and "FILE log: stdout.txt" in shown
+    assert cap_api.job("output", jid).endswith("FAIL\ndone\n")
+
+
 # ── the scripts made before forms ───────────────────────────────────────────────────────
 
 MOUNTS = [{"source": "v", "target": "/Vault", "rw": True}, {"source": "w", "target": "/Workspace", "rw": False}]
