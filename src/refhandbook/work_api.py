@@ -171,9 +171,10 @@ def _signals() -> list[str]:
 
 GATES = """\
 QUEUE: mandatory first, in the order queued; then priority × exp(−α · waiting), the heaviest first (a session's
-items halve in an hour, shared ones in three days). Queued for you, mandatory: the card a write's occasion needs
-(intent, types, correction, …), a topic's reading and frame, a directive's lookup, sys-refusal after a refusal, a
-card's required card. end hands what you pushed and did not do to the shared lane: nothing pushed is lost."""
+items halve in an hour, shared ones in three days, upkeep ones in a week). Queued for you, mandatory: the card a
+write's occasion needs (intent, types, correction, …), a topic's reading and frame, a directive's lookup,
+sys-refusal after a refusal, a card's required card. end hands what you pushed and did not do to the shared lane:
+nothing pushed is lost."""
 
 
 def _has(hb: Any, table: str) -> bool:
@@ -274,6 +275,9 @@ def start(
     awaited work (a job) has ended, and the first item of the work queue."""
     g = G()
     now = time.time()
+    from . import upkeep  # upkeep reads this module's names
+
+    upkept = upkeep.run_sweep(g, now)  # at most once a day; it never stops a conversation from starting
     with g.tx():
         for old in sessions.open_sessions(g, STORE):
             if now - old["active"] > IDLE and old["id"] != session.strip():
@@ -288,7 +292,7 @@ def start(
             workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
-    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), "", PROCEDURE, "",
+    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "", PROCEDURE, "",
                       *_signals(), "", GATES, "", *_due(g), *_topics(g), "", "NEXT (taken for you; ack it when done):",
                       first])
 
@@ -350,7 +354,9 @@ def _name(g: Graph, node: str) -> str:
 
 
 def _next_name(g: Graph, E: str, letter: str) -> str:
-    top = 0
+    """The next short name of this letter in the topic: past every name it routes, and past every name of a
+    statement disposed of from it (names_top, upkeep.py), so a name is never given to a second node."""
+    top = int((g.node(E)["attrs"].get("names_top") or {}).get(letter) or 0)
     for a, rid in g.db.execute("SELECT e.attrs, json_extract(n.attrs, '$.rid') FROM k_edges e JOIN k_nodes n ON n.id = e.dst"
                                " WHERE e.src = ? AND e.type = 'ref'", (E,)):
         for name in (json.loads(a or "{}").get("label") or "", rid or ""):  # the route's label, the node's own name

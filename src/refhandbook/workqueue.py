@@ -8,7 +8,9 @@ what comes next, only to take it. Whatever it might forget it puts in the queue 
              user's message (the card sys-intake). It lives in a lane:
                session  this conversation's own items;
                user     shared by every session of the store (work handed on to a later one);
-               wait     what only the user can settle: never popped, put to the user in the reply.
+               wait     what only the user can settle: never popped, put to the user in the reply;
+               upkeep   what the store no longer uses, offered for disposal (upkeep.py): a session takes the
+                        ones of the topics it worked in, or any with pop(lane='upkeep').
     order    a mandatory item comes first, in the order it was queued (what a card requires, a branch's
              card, what a write needed and its session had not read). The rest go by their weight
                  k = priority · exp(−α · (now − ready)),   α = ln 2 / the lane's half-life,
@@ -41,8 +43,10 @@ from .kernel.graph import Graph
 from .store import HandbookError
 
 STORE = "store"  # the scope a conversation's session works on (work_api.STORE)
-LANES = ("session", "user", "wait")
-HALF_LIFE = {"session": 3600.0, "user": 3 * 86400.0, "wait": math.inf}  # seconds
+UPKEEP = "upkeep"
+LANES = ("session", "user", "wait", UPKEEP)
+SHARED = ("user", UPKEEP)  # the lanes every session of the store draws on
+HALF_LIFE = {"session": 3600.0, "user": 3 * 86400.0, "wait": math.inf, UPKEEP: 7 * 86400.0}  # seconds
 FADE = 0.05           # an item whose weight fell below this share of its priority is shown as faded
 LEASE = 30 * 60.0     # how long a popped item stays with its session before it goes back
 INTAKE = "sys-intake"  # the card a user's message is taken in by
@@ -154,14 +158,14 @@ def _touched_topics(g: Graph, sid: str) -> set[str]:
 
 
 def visible(g: Graph, sid: str, lane: str = "") -> list[dict[str, Any]]:
-    """The ready items this session may take: its own, the shared ones of the topics it worked in, and every
-    mandatory one meant for it. lane='user' takes from the whole shared lane."""
+    """The ready items this session may take: its own, the shared ones (user, upkeep) of the topics it worked in,
+    and every mandatory one meant for it. lane='user' or 'upkeep' takes from that whole lane."""
     own = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ?", (sid,))
-    shared = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'user'")
     if lane == "session":
         return own
-    if lane == "user":
-        return shared
+    if lane in SHARED:
+        return _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = ?", (lane,))
+    shared = _rows(g, f"SELECT * FROM k_queue WHERE state = 'ready' AND lane IN ({','.join('?' * len(SHARED))})", SHARED)
     topics = _touched_topics(g, sid)
     return own + [r for r in shared if r["mandatory"] or (r["topic"] and r["topic"] in topics)]
 
@@ -262,6 +266,9 @@ def reply_view(g: Graph, sid: str, now: float) -> str:
         top = sorted(shared, key=lambda r: -weight(r, now))[:3]
         out.append(f"SHARED: {len(shared)} item(s) wait for any session; pop(lane='user') takes one. Heaviest:")
         out += [describe(r, now) for r in top]
+    upkeep = g.db.execute("SELECT COUNT(*) FROM k_queue WHERE state = 'ready' AND lane = ?", (UPKEEP,)).fetchone()[0]
+    if upkeep:
+        out.append(f"UPKEEP: {upkeep} item(s) offer idle cards and statements for disposal; pop(lane='{UPKEEP}') takes one.")
     return "\n".join(out)
 
 
@@ -342,7 +349,7 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
 def pop(
     session: Annotated[str, Field(description="The session start returned.")],
     said: Annotated[str, Field(description="Only on the first pop after the user wrote: what they said, in a few words. Queues the intake of their message first.")] = "",
-    lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane.")] = "",
+    lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates.")] = "",
     peek: Annotated[bool, Field(description="List what is queued, take nothing.")] = False,
 ) -> str:
     """Take the next item: what to do now, with the card that says how. Every user message starts with

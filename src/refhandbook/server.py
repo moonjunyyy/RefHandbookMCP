@@ -120,7 +120,7 @@ def make(**settings: Any) -> MCPServer:
     for fn, annotations in TOOLS:
         if fn.__name__ in GATED:
             fn = _gated(fn)
-        elif fn in work_api.WRITE_TOOLS:
+        elif fn in work_api.WRITE_TOOLS or fn in upkeep.TOOLS:
             fn = _writes(fn)
         server.tool(annotations=annotations)(_serialized(fn))
     return server
@@ -333,13 +333,13 @@ def audit() -> str:
 
 # ── the graph, read; topics, routes and tags; the model's memo ───────────
 # The functions live in modules with no MCP import, so the server's CLI runs the same code.
-from . import memo_api, query_api  # noqa: E402
+from . import memo_api, query_api, upkeep  # noqa: E402
 
 for _fn in entry_api.READ_TOOLS + query_api.READ_TOOLS:
     tool(READ)(_fn)
 for _fn in entry_api.WRITE_TOOLS + memo_api.WRITE_TOOLS:
     tool(APPEND)(_fn)
-for _fn in entry_api.DELETE_TOOLS:
+for _fn in entry_api.DELETE_TOOLS + upkeep.TOOLS:
     tool(DELETE)(_fn)
 
 # ── the sandbox and the agents ───────────────────────────────────────────
