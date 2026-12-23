@@ -1,6 +1,7 @@
 // The knowledge graph read as a tree (/handbook/tree, web/src/pages/tree.ts), in Chromium against the mock site (run.sh
 // sets the roots): the two tabs of the handbook (the drawing and the tree), a topic's rows nested under what each rests
-// on with the rest marked on the line, a row pressed said beside the tree, the tree read up from it, the address
+// on with the rest marked on the line, a row pressed said beside the tree and edited there (the tree read again with
+// the row still chosen), the tree read up from it, the address
 // keeping the reading, the page within the window in both colour schemes and on a phone. Screenshots: out/tree-*.png.
 // First line of the output: "tree view: N steps, failed: M".
 const { chromium } = require('playwright');
@@ -41,6 +42,20 @@ const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth 
       await page.click('.kg-rows details details summary');  // E2's line, under the open E1: it opens and is said beside
       await sleep(300);
       step('줄을 누르면 펼쳐지고 옆에 말한다', (await side(page)).startsWith('E2 · its chart') && await page.$eval('.kg-rows details details', (d) => d.open), (await side(page)).slice(0, 40));
+      // what it says is edited beside the tree (lib/kg-edit.ts; graph_api.edit): the tree is read again and the line stays chosen
+      const acts = await page.$$eval('.kg-side .actions button', (b) => b.map((x) => x.textContent));
+      step('행 옆에는 고치기가 있다', JSON.stringify(acts) === JSON.stringify(['이것에 기대는 것', '이것이 기대는 것', '고치기']), JSON.stringify(acts));
+      await page.click('.kg-side .actions button:text-is("고치기")');
+      await page.waitForSelector('dialog[open] textarea[name=text]');
+      const was = await page.$eval('dialog[open] textarea[name=text]', (e) => e.value);
+      step('고치기 창은 그 행의 지금 글로 시작한다', was.startsWith('E2 · its chart') && !(await page.$('dialog[open] input[name=title]')), JSON.stringify(was));
+      await page.fill('dialog[open] textarea[name=text]', 'its chart over the whole line');
+      await page.click('dialog[open] button:text-is("저장")');
+      await page.waitForFunction(() => (document.querySelector('.kg-side h2') || {}).textContent === 'E2 · its chart over the whole line');
+      const toast = await page.$eval('.toast', (e) => e.textContent).catch(() => '');
+      step('고치면 옆에 새 글을 말하고, 기대는 것의 수를 알린다', toast.includes('1개는 다음 세션이 다시 판정합니다'), toast);
+      step('다시 읽은 트리에서도 그 줄이 골라져 있다', await page.$eval('.kg-rows .sel', (e) => e.dataset.id).catch(() => '') === 'n:e2'
+        && await page.$eval('.kg-rows details details', (d) => d.open));
       await page.click('.kg-rows button.kg-row');  // H1, a leaf
       await sleep(300);
       step('잎을 누르면 그것을 말하고 표시한다', (await side(page)).startsWith('H1 · the chart is smooth') && (await page.$$('.kg-rows .sel')).length === 1);

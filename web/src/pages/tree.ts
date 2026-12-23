@@ -1,12 +1,13 @@
 // The knowledge graph read as a tree (/handbook/tree; refhandbook/entry_api.tree_rows; docs/entry-graph.md). The store
 // stays a graph: each node is put under the first node of its topic it rests on, and what else it rests on is written
 // on its line (+ in the topic, ↗ in another). A topic is chosen; a node pressed is said beside the tree, and from there
-// the tree is read again from it — down (what rests on it) or up (what it rests on, across topics).
-// One file, importing no other page, as the drawing is.
+// the tree is read again from it — down (what rests on it) or up (what it rests on, across topics), and what it says
+// is edited there (lib/kg-edit.ts). One file, importing no other page, as the drawing is.
 
 import { api, button, empty, h, keys, main, message, pageHead, replace, select, tag, title, toggle } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
+import { editButton } from '../lib/kg-edit';
 import { handbookTabs } from '../lib/navigation';
 
 const hb = api('/handbook/api/v1');
@@ -57,13 +58,13 @@ export async function tree(): Promise<void> {
       const line = [h('b', null, r.name), ' ', tag(r.state, KIND[r.state] ?? ''), ' ', h('span', { class: 'muted small' }, r.type), ' ', r.head, ...marks];
       let li: HTMLElement;
       if (under) {
-        const summary = h('summary', { class: r.finished ? 'done' : '' }, ...line);
+        const summary = h('summary', { class: r.finished ? 'done' : '', 'data-id': r.id }, ...line);
         summary.addEventListener('click', () => void choose(r, summary));
         const details = h('details', null, summary, h('ul', { class: 'tree' }));
         (details as HTMLDetailsElement).open = r.depth < 1;
         li = h('li', null, details);
       } else {
-        const row = h('button', { type: 'button', class: `kg-row${r.finished ? ' done' : ''}` }, ...line);
+        const row = h('button', { type: 'button', class: `kg-row${r.finished ? ' done' : ''}`, 'data-id': r.id }, ...line);
         row.addEventListener('click', () => void choose(r, row));
         li = h('li', null, row);
       }
@@ -94,6 +95,13 @@ export async function tree(): Promise<void> {
     }
   }
 
+  /** The first line of the tree that is the node `id`, opened to be seen (after an edit the tree is read again). */
+  function line(id: string): HTMLElement | undefined {
+    const el = body.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+    for (let d = el?.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) (d as HTMLDetailsElement).open = true;
+    return el ?? undefined;
+  }
+
   /** A node pressed: it is said beside the tree, with the two ways to read the tree again from it. */
   async function choose(r: Json | null, el?: HTMLElement): Promise<void> {
     chosen?.classList.remove('sel');
@@ -110,7 +118,8 @@ export async function tree(): Promise<void> {
         h('dl', { class: 'kg-links' }, h('dt', null, t('나가는 연결')), h('dd', null, count(one.out)), h('dt', null, t('들어오는 연결')), h('dd', null, count(one.in))),
         h('div', { class: 'actions' },
           button(t('이것에 기대는 것'), () => go(r.id, 'down'), 'secondary'),
-          button(t('이것이 기대는 것'), () => go(r.id, 'up'), 'secondary')));
+          button(t('이것이 기대는 것'), () => go(r.id, 'up'), 'secondary'),
+          editButton(one, async () => { await go(root, dir); await choose(r, line(r.id)); })));
     } catch (e) {
       replace(side, h('p', null, message(e)));
     }

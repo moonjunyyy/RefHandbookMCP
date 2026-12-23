@@ -1,6 +1,6 @@
 // The knowledge graph's page (/handbook, web/src/pages/graph.ts), in Chromium against the mock site (run.sh sets the
 // roots): the overview is drawn (two topics and what joins them); a topic pressed opens into its rows and says itself
-// beside the drawing, and pressed again closes; a node dragged moves and is not taken for a press; the scale changes;
+// beside the drawing, where it is edited, and pressed again closes; a node dragged moves and is not taken for a press; the scale changes;
 // the drawing takes the room of the window; a larger scale moves the nodes apart and keeps the letters' size. First line of the output: "graph view: N steps, failed: M".
 const { chromium } = require('playwright');
 const mock = require('./mock');
@@ -43,8 +43,20 @@ const press = async (page, id) => { const [x, y] = await point(page, id); await 
   step('주제를 누르면 그 행으로 펼쳐진다', opened.length === 7 && opened.some((n) => n.id === 'n:h1'), JSON.stringify(opened.map((n) => n.id)));
   const said = await side(page);
   step('옆에 그 주제를 말한다', said.includes('로그 차트') && said.includes('행 3개'), said.replace(/\s+/g, ' ').slice(0, 120));
+  // the topic is edited beside the drawing (lib/kg-edit.ts; graph_api.edit): its title and question; the drawing takes the title
+  await page.click('.kg-side .actions button:text-is("고치기")');
+  await page.waitForSelector('dialog[open] input[name=title]');
+  step('주제의 고치기 창: 제목과 질문, 지금 제목으로 시작한다', await page.$eval('dialog[open] input[name=title]', (e) => e.value) === '로그 차트'
+    && !!(await page.$('dialog[open] textarea[name=question]')) && !(await page.$('dialog[open] textarea[name=text]')));
+  await page.fill('dialog[open] input[name=title]', '로그 차트, 고쳐 씀');
+  await page.fill('dialog[open] textarea[name=question]', '차트는 무엇을 지키는가?');
+  await page.click('dialog[open] button:text-is("저장")');
+  await page.waitForFunction(() => (document.querySelector('.kg-side h2') || {}).textContent === '로그 차트, 고쳐 씀');
+  const drawn = (await nodes(page)).find((n) => n.id === 'n:geo');
+  step('고친 제목이 옆과 그림에 함께 바뀌고, 열린 것은 그대로다', drawn.title === '로그 차트, 고쳐 씀' && (await nodes(page)).length === 7, JSON.stringify(drawn));
   await press(page, 'tag:charts');
   step('다른 노드를 누르면 그것을 말한다', (await side(page)).startsWith('charts'), (await side(page)).slice(0, 40));
+  step('태그는 여기서 고치지 않는다', !(await page.$('.kg-side .actions button')));
   await press(page, 'n:geo');
   step('다시 누르면 접힌다', (await nodes(page)).length === 5, String((await nodes(page)).length));
 
