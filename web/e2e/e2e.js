@@ -827,7 +827,7 @@ async function run() {
   // (f2) the note's menu: rename or move; a tree row's menu opens another note
   await page.click('.note-head button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('노트의 ⋯: 이름 바꾸기·옮기기, 파일 열기, 지우기', JSON.stringify(await menuItems(page)) === '["이름 바꾸기·옮기기…","파일 열기","지우기"]', JSON.stringify(await menuItems(page)));
+  step('노트의 ⋯: 옮기기, 한 단계 위로, 이름 바꾸기·옮기기, 파일 열기, 지우기', JSON.stringify(await menuItems(page)) === '["옮기기…","한 단계 위로","이름 바꾸기·옮기기…","파일 열기","지우기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '이름 바꾸기·옮기기…');
   await page.waitForSelector('dialog[open] input[type=text]');
   await page.fill('dialog input[type=text]', 'Ideas/Ops');
@@ -848,7 +848,7 @@ async function run() {
   step('새 폴더가 만들어져 빈 채로 트리에 서고 열린 노트는 그대로다', mock.folders().has('Drafts') && (await texts(page, '.vault-side ul.tree summary')).includes('Drafts')
     && (await texts(page, '.note-head h1'))[0] === 'Lie algebras' && (await texts(page, '.vault-side li.current a'))[0] === 'Lie algebras');
   await menuOf(page, '.vault-side ul.tree details[data-dir="Drafts"] > summary');
-  step('폴더 줄의 메뉴: 여기에 새 노트·새 폴더, 이름 바꾸기·옮기기, 지우기', JSON.stringify(await menuItems(page)) === '["여기에 새 노트…","여기에 새 폴더…","여기에 올리기…","여기에 폴더 올리기…","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
+  step('폴더 줄의 메뉴: 여기에 새 노트·새 폴더, 옮기기, 이름 바꾸기·옮기기, 지우기 (맨 위의 것엔 한 단계 위로가 없다)', JSON.stringify(await menuItems(page)) === '["여기에 새 노트…","여기에 새 폴더…","여기에 올리기…","여기에 폴더 올리기…","옮기기…","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '여기에 새 폴더…');
   step('폴더 안의 새 폴더는 그 폴더의 경로로 시작한다', (await page.inputValue('dialog[open] input')) === 'Drafts/');
   await page.fill('dialog[open] input', 'Drafts/2026');
@@ -1413,7 +1413,7 @@ async function run() {
   await page.evaluate(() => fetch('/agents/api/v1/files/move', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, body: JSON.stringify({ from: 'runs/notes.txt', to: 'notes.txt' }) }));
   await open(page, `${BASE}/agents/files`, 'main table');
   await menuOf(page, 'main table tbody tr:has-text("notes.txt")');
-  step('파일 줄의 오른쪽 클릭: 열기·내려받기·이름 바꾸기·옮기기·지우기', JSON.stringify(await menuItems(page)) === '["열기","내려받기","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
+  step('파일 줄의 오른쪽 클릭: 열기·내려받기·옮기기·이름 바꾸기·옮기기·지우기', JSON.stringify(await menuItems(page)) === '["열기","내려받기","옮기기…","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
   let dl = page.waitForEvent('download');
   await pickItem(page, '내려받기');
   step('파일 내려받기는 그 이름으로 저장된다', (await dl).suggestedFilename() === 'notes.txt');
@@ -1437,11 +1437,26 @@ async function run() {
   await page.keyboard.press('Enter');
   await sleep(400);
   step('옮기면 줄이 이 폴더를 떠나고 새 경로에 있다', mock.work().has('keep/notes.txt') && !mock.work().has('notes.txt') && JSON.stringify(await rowsOf()) === '["keep/","runs/"]', JSON.stringify(await rowsOf()));
+  // the menu moves a row without a drag (portal-projects U54): one folder up at once, or into a folder picked from the place's
+  await open(page, `${BASE}/agents/files?path=keep`, 'main table');
+  await menuOf(page, 'main table tbody tr:has-text("notes.txt")');
+  await pickItem(page, '한 단계 위로');
+  await sleep(400);
+  step('한 단계 위로: 폴더 안의 파일이 그 위 폴더로 간다', mock.work().has('notes.txt') && !mock.work().has('keep/notes.txt'));
+  await open(page, `${BASE}/agents/files`, 'main table');
+  await menuOf(page, 'main table tbody tr:has-text("notes.txt")');
+  await pickItem(page, '옮기기…');
+  await page.waitForSelector('dialog[open] input[name=to][value="keep"]');
+  step('옮기기…: 고를 폴더들이 보이고, 지금 있는 곳은 고를 수 없다', !!(await page.$('dialog[open] input[name=to][value=""][disabled]')) && !!(await page.$('dialog[open] input[name=to][value="runs"]')));
+  await page.check('dialog[open] input[name=to][value="keep"]');
+  await page.click('dialog[open] button:text-is("옮기기")');
+  await sleep(400);
+  step('고른 폴더로 옮겨진다', mock.work().has('keep/notes.txt') && !mock.work().has('notes.txt'));
   await open(page, `${BASE}/agents/files?path=keep/notes.txt`, 'main pre');
   step('열린 파일: 내려받기 + ⋯, 그리고 그 글', (await texts(page, 'main section > div.actions button')).join() === '내려받기,⋯' && (await texts(page, 'main pre')).join() === 'remember the milk');
   await page.click('main section .actions button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('열린 파일의 메뉴엔 열기가 없다', JSON.stringify(await menuItems(page)) === '["내려받기","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
+  step('열린 파일의 메뉴엔 열기가 없다', JSON.stringify(await menuItems(page)) === '["내려받기","옮기기…","한 단계 위로","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '지우기');
   step('지우기는 되돌릴 수 없다고 묻는다', (await texts(page, 'dialog[open] p')).join().includes('되돌릴 수 없습니다') && !!(await page.$('dialog[open] button.danger')));
   await page.click('dialog[open] button.danger');
