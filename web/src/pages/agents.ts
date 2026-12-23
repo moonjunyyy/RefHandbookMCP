@@ -43,13 +43,22 @@ export async function runs(): Promise<void> {
           : link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('다시')))))))) : empty(t('아직 실행이 없습니다.'))));
 }
 
+/** What a usage cost, and the calls no price counted (each after ' · '); '' when neither. */
+function spent(u: Json): string {
+  const out: string[] = [];
+  if (u.usd_micro) out.push(t('비용 {cost}', { cost: `$${(u.usd_micro / 1e6).toFixed(4)}` }));
+  if (u.unpriced) out.push(t('가격 모름 {n}턴', { n: u.unpriced }));
+  return out.map(x => ` · ${x}`).join('');
+}
+
 function tree(nodes: Json[]): Child {
   if (!nodes.length) return null;
   return h('ul', { class: 'tree' }, nodes.map(n => {
     const st = n.status || n.state;
     return h('li', null, h('b', null, n.id.split(':').pop()), ' ', tag(roleName(n.role)), ' ',
       tag(st, ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
-      h('span', { class: 'muted small' }, ` ${n.model} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) })),
+      h('span', { class: 'muted small' }, ` ${n.model} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
+        spent(n.usage)),
       h('div', { class: 'small' }, n.goal), tree(n.children));
   }));
 }
@@ -143,11 +152,13 @@ async function drawRun(id: string, background = false): Promise<void> {
         h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '))))),
       meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention} · 정책 {policy}',
         { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
-          context: g.context, retention: g.retention, policy: g.policy }))),
+          context: g.context, retention: g.retention, policy: g.policy }),
+        Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
+      (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
     section(t('에이전트'),
       meta(t('입력 {input} · 출력 {output} · 캐시 {cache} 토큰',
-        { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) })),
+        { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) }), spent(r.usage)),
       tree(r.tree) ?? empty(r.phase === 'requested' ? t('승인되면 시작합니다.') : t('아직 시작하지 않았습니다.')),
       r.state === 'open' && h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
         if (await act(e.target as HTMLButtonElement, () => agents.post(`/runs/${r.id}/cancel`))) void run(id);

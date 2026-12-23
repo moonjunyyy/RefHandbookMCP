@@ -29,6 +29,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -59,12 +60,13 @@ CREATE TABLE IF NOT EXISTS api_keys (
     format      TEXT NOT NULL DEFAULT '',
     base_url    TEXT NOT NULL DEFAULT '',
     models      TEXT NOT NULL DEFAULT '[]',
+    model_info  TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (uid, provider, label)
 );
 """
 # columns added after the first schema: (name, declaration)
 LATER = (("format", "TEXT NOT NULL DEFAULT ''"), ("base_url", "TEXT NOT NULL DEFAULT ''"),
-         ("models", "TEXT NOT NULL DEFAULT '[]'"))
+         ("models", "TEXT NOT NULL DEFAULT '[]'"), ("model_info", "TEXT NOT NULL DEFAULT '{}'"))
 
 
 class KeyError_(ValueError):
@@ -175,6 +177,9 @@ class KeyInfo:
     format: str = ""
     base_url: str = ""
     models: list[str] = field(default_factory=list)
+    # model → what its provider's list said (providers.Adapter.catalog) and what the runner learned
+    # (refused: the effort levels it answered with a 400)
+    model_info: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def ref(self) -> str:
@@ -194,6 +199,7 @@ class Key:
     secret: str = field(repr=False)
     format: str
     base_url: str
+    model_info: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def split_ref(ref: str) -> tuple[str, str]:
@@ -239,7 +245,7 @@ class KeyStore:
             db.close()
 
     def put(self, uid: str, provider: str, label: str, secret: str, *, fmt: str = "", base_url: str = "",
-            models: list[str] | None = None) -> KeyInfo:
+            models: list[str] | None = None, model_info: dict[str, dict[str, Any]] | None = None) -> KeyInfo:
         """Seal and store a key (replacing one of the same provider and label). A custom key names its
         format and base URL; the others speak their own format at their own endpoint."""
         if provider not in PROVIDERS:
@@ -262,17 +268,18 @@ class KeyStore:
         fp = fingerprint(secret)
         now = time.time()
         ms = sorted(set(models or []))[:500]
+        info = {m: dict(v) for m, v in (model_info or {}).items() if m in ms and isinstance(v, dict)}
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO api_keys (uid, provider, label, epk, nonce, ct, fingerprint, created,"
-                       " status, format, base_url, models) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)",
-                       (uid, provider, label, epk, nonce, ct, fp, now, fmt, base_url, json.dumps(ms)))
-        return KeyInfo(provider, label, fp, now, None, "ok", fmt, base_url, ms)
+                       " status, format, base_url, models, model_info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?)",
+                       (uid, provider, label, epk, nonce, ct, fp, now, fmt, base_url, json.dumps(ms), json.dumps(info)))
+        return KeyInfo(provider, label, fp, now, None, "ok", fmt, base_url, ms, info)
 
     def list(self, uid: str) -> list[KeyInfo]:
         with self._db() as db:
             rows = db.execute("SELECT provider, label, fingerprint, created, last_used, status, format, base_url,"
-                              " models FROM api_keys WHERE uid = ? ORDER BY provider, label", (uid,)).fetchall()
-        return [KeyInfo(*r[:8], json.loads(r[8] or "[]")) for r in rows]
+                              " models, model_info FROM api_keys WHERE uid = ? ORDER BY provider, label", (uid,)).fetchall()
+        return [KeyInfo(*r[:8], json.loads(r[8] or "[]"), json.loads(r[9] or "{}")) for r in rows]
 
     def info(self, uid: str, provider: str, label: str) -> KeyInfo | None:
         return next((k for k in self.list(uid) if (k.provider, k.label) == (provider, label)), None)
@@ -287,15 +294,30 @@ class KeyStore:
         if self.private is None:
             raise KeyError_("this process cannot open keys")
         with self._db() as db:
-            row = db.execute("SELECT epk, nonce, ct, format, base_url FROM api_keys WHERE uid = ? AND provider = ?"
-                             " AND label = ?", (uid, provider, label)).fetchone()
+            row = db.execute("SELECT epk, nonce, ct, format, base_url, model_info FROM api_keys WHERE uid = ?"
+                             " AND provider = ? AND label = ?", (uid, provider, label)).fetchone()
             if row is None:
                 raise KeyError_(f"no {provider} key {label!r} registered for {uid}")
             db.execute("UPDATE api_keys SET last_used = ? WHERE uid = ? AND provider = ? AND label = ?",
                        (time.time(), uid, provider, label))
         fmt, base = row[3] or NATIVE_FORMAT.get(provider, ""), row[4] or ""
         secret = unseal(self.private, row[0], row[1], row[2], _aad(uid, provider, label, fmt, base))
-        return Key(provider, label, secret, fmt, base)
+        return Key(provider, label, secret, fmt, base, json.loads(row[5] or "{}"))
+
+    def learn(self, uid: str, provider: str, label: str, model: str, refused: list[str]) -> dict[str, Any]:
+        """Add effort levels `model` refused (a 400 naming the field) to what the key keeps of it, so the
+        next agent sends a level it takes from its first call. Returns the model's info."""
+        with self._db() as db:
+            row = db.execute("SELECT model_info FROM api_keys WHERE uid = ? AND provider = ? AND label = ?",
+                             (uid, provider, label)).fetchone()
+            if row is None:
+                raise KeyError_(f"no {provider} key {label!r} registered for {uid}")
+            info = json.loads(row[0] or "{}")
+            m = info.setdefault(model, {})
+            m["refused"] = sorted(set(m.get("refused") or []) | set(refused))
+            db.execute("UPDATE api_keys SET model_info = ? WHERE uid = ? AND provider = ? AND label = ?",
+                       (json.dumps(info), uid, provider, label))
+        return m
 
     def mark(self, uid: str, provider: str, label: str, status: str) -> None:
         with self._db() as db:

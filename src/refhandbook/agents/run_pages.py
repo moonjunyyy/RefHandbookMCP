@@ -21,7 +21,9 @@ from typing import Any
 from portal.i18n import N_, t
 
 from ..store import HandbookError
+from . import costs
 from .keys import FORMATS, PROVIDERS, KeyInfo
+from .providers import ADAPTERS
 from .team import CONTEXT_LEVELS, DEFAULT_GRANT, EFFORTS, HANDOFF_LEVELS, MAX_ROUTES, RETENTION_LEVELS, ROLES, Team
 
 ROUTE_ROWS = 4
@@ -34,7 +36,8 @@ PHASE_TAGS = {"requested": "warn", "approved": "", "running": "ok", "done": "ok"
 PHASE_NAMES = {"requested": N_("승인 대기"), "approved": N_("시작 대기"), "running": N_("실행 중"), "done": N_("완료"),
                "cancelled": N_("취소됨"), "failed": N_("실패")}
 LIMIT_FIELDS = (("max_agents", N_("동시 에이전트")), ("max_spawns", N_("총 에이전트 수")), ("max_depth", N_("최대 깊이")),
-                ("max_steps", N_("에이전트당 턴")), ("max_tokens", N_("토큰 한도 (0: 없음)")))
+                ("max_steps", N_("에이전트당 턴")), ("max_tokens", N_("토큰 한도 (0: 없음)")),
+                ("max_cost", N_("비용 한도 USD (0: 없음)")))
 LEVEL_NAMES = {"full": N_("전체"), "trim": N_("오래된 출력 정리"), "digest": N_("주기적 요약"), "minimal": N_("최소"),
                "refs": N_("id만"), "all": N_("모두 보관"), "verified": N_("검증된 것만"), "exits": N_("결과만"),
                "purge": N_("결과 외 삭제")}
@@ -143,6 +146,9 @@ def grant_form(action: str, keys: list[KeyInfo], policies: list[str], hidden: st
               f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>{_models(keys)}")
     limits = "".join(f"<label>{t(label)}<input name={k} type=number min=0 step=any value='{_e(v[k])}'></label>"
                      for k, label in LIMIT_FIELDS)
+    unbounded = [k.ref for k in keys if getattr(ADAPTERS.get(k.format), "thinking_unbounded", False)]
+    hint = (f"<p class='muted small'>{_e(t('Gemini 키({keys})로 도는 경로는 사고를 한도로 제한할 수 없습니다.', keys=', '.join(unbounded)))}</p>"
+            if unbounded else "")  # no script on this page: said for the keys, not for the rows picked
 
     def levels(name: str, values: tuple[str, ...]) -> str:
         return _select(name, [(x, f"{t(LEVEL_NAMES.get(x, x))} ({x})") for x in values], str(v[name]))
@@ -158,7 +164,7 @@ def grant_form(action: str, keys: list[KeyInfo], policies: list[str], hidden: st
                f"<h3>{t('라우팅')}</h3><p class='muted small'>"
                f"{t('역할마다 위에서부터 첫 경로로 시작하고, 키가 거부되거나 제공자가 계속 실패하면 같은 역할의 다음 경로로 넘어갑니다. 워커에는 싼 모델을 두면 비용이 줄어듭니다.')}</p>"
                + routes)
-            + f"<h3>{t('한도')}</h3><div class='fields'>{limits}</div>"
+            + f"<h3>{t('한도')}</h3><div class='fields'>{limits}</div>{hint}"
             + f"<h3>{t('정리 · 실행 환경')}</h3><div class='fields'>"
             + f"<label>{t('문맥')} {levels('context', CONTEXT_LEVELS)}</label>"
             + f"<label>{t('전달')} {levels('handoff', HANDOFF_LEVELS)}</label>"
@@ -211,6 +217,14 @@ def _tokens(u: dict[str, int]) -> str:
     return f"{n:,}" if n else "-"
 
 
+def _spent(u: dict[str, int]) -> str:
+    """What the usage cost, and the calls no price counted: '' when neither."""
+    out = [t("비용 {cost}", cost=f"${u['usd_micro'] / 1e6:,.4f}")] if u.get("usd_micro") else []
+    if u.get("unpriced"):
+        out.append(t("가격 모름 {n}턴", n=u["unpriced"]))
+    return " · ".join(out)
+
+
 def _tree(nodes: list[dict[str, Any]]) -> str:
     if not nodes:
         return ""
@@ -220,7 +234,8 @@ def _tree(nodes: list[dict[str, Any]]) -> str:
         tag = "ok" if state in ("done", "running") else "bad" if state in ("cancelled", "failed") else "warn"
         items.append(f"<li><b>{_e(n['id'].rsplit(':', 1)[1])}</b> <span class='tag'>{_e(t(ROLE_NAMES.get(n['role'], n['role'])))}"
                      f"</span><span class='tag {tag}'>{_e(state)}</span><span class='muted small'>{_e(n['model'])} · "
-                     f"{t('{n}턴', n=n['steps'])} · {t('{n} 토큰', n=_e(_tokens(n['usage'])))}</span><div class='small'>{_e(n['goal'])}</div>"
+                     f"{t('{n}턴', n=n['steps'])} · {t('{n} 토큰', n=_e(_tokens(n['usage'])))}"
+                     f"{' · ' + _e(_spent(n['usage'])) if _spent(n['usage']) else ''}</span><div class='small'>{_e(n['goal'])}</div>"
                      f"{_tree(n['children'])}</li>")
     return f"<ul class='tree'>{''.join(items)}</ul>"
 
@@ -243,7 +258,7 @@ def draft_grant(f: dict[str, str]) -> dict[str, Any]:
 
 
 def run_page(uid: str, team: Team, run: str, keys: list[KeyInfo], policies: list[str], hidden: str, q: Any,
-             draft: dict[str, Any] | None = None) -> str:
+             draft: dict[str, Any] | None = None, prices: costs.Prices | None = None) -> str:
     """A run the model asked for: its grant form (prefilled from what it suggested, or from `draft`:
     what the user filled in and was refused)."""
     from .team import render_note
@@ -282,11 +297,16 @@ def run_page(uid: str, team: Team, run: str, keys: list[KeyInfo], policies: list
                  agents=grant["max_agents"], spawns=grant["max_spawns"], depth=grant["max_depth"],
                  steps=grant["max_steps"], tokens=grant["max_tokens"] or t("무제한"), context=grant["context"],
                  retention=grant["retention"], policy=grant["policy"])
+        if float(grant.get("max_cost") or 0):
+            said += " · " + t("비용 한도 {cost}", cost=f"${float(grant['max_cost']):g}")
+        warns = "".join(f"<p class='flash'>{_e(w)}</p>" for w in costs.limit_warnings(grant, keys, prices))
         out.append(f"<section class='card section'><h2>{t('허가')}</h2><ol>" + routes + "</ol>"
-                   f"<p class='muted small'>{_e(said)}</p></section>")
+                   f"<p class='muted small'>{_e(said)}</p>{warns}</section>")
     usage = team.run_usage(run)
     used = t("입력 {input} · 출력 {output} · 캐시 {cache} 토큰.", input=f"{usage.get('input', 0):,}",
              output=f"{usage.get('output', 0):,}", cache=f"{usage.get('cache_read', 0):,}")
+    if _spent(usage):
+        used += " " + _spent(usage)
     out.append(f"<section class='card section'><h2>{t('에이전트')}</h2><p class='muted small'>{used} "
                f"<a href='/agents/runs/{_e(run)}'>{t('새로고침')}</a></p>"
                + (_tree(team.tree(run)) or f"<p class='empty muted'>{t('아직 시작하지 않았습니다.')}</p>")

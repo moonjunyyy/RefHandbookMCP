@@ -283,7 +283,28 @@ loop:
     onto its API.
   - The provider-native turn is stored verbatim in the transcript, so the reasoning state is passed
     back exactly as the API requires.
+  - The grant's `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
+    medium < high < xhigh < max), put where each wire format takes it: Anthropic
+    `output_config.effort`, OpenAI Responses `reasoning.effort`, Chat Completions
+    `reasoning_effort`, Gemini `generationConfig.thinkingConfig.thinkingLevel`. Which levels a
+    model takes is the model's own and is not listed: a 400 that names the field marks the level
+    refused by that model, and the call goes again with the nearest level not refused (the lower
+    first at the same distance), or without the field once every level is refused. The adapter
+    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent.
+  - Each adapter reads its provider's model list (`catalog`) for what it says of each model, kept
+    with the key: Anthropic lists the effort levels a model takes (they are sent as listed, so no
+    400 is needed to find them), Gemini whether it thinks at all (one that does not gets no level),
+    OpenAI nothing. Where the list says nothing, the 400 above finds the levels, and the runner
+    keeps them with the key (`refused`), so the next agent starts from them.
   - A `fake` adapter replays scripted turns for tests.
+- **Prices and budget** (agents/costs.py): each call's tokens, counted once by kind
+  (`Adapter.billable`), are priced at the model's price: the one its provider's list gives
+  (OpenRouter), else the LiteLLM catalog's (`RHB_AGENT_PRICES`: a URL or a file, fetched by the runner
+  once a day; empty turns it off), with its tiers by prompt size. The run's usage keeps the cost
+  (`usd_micro`) and the calls no price counted (`unpriced`). The grant's `max_cost` (USD; 0 only
+  counts) stops the run once it is spent, as `max_tokens` does with tokens. Gemini's thinking is not
+  set from either limit: the approval form and the run page say that it cannot be limited, and
+  that a route with no price is not counted by a cost limit.
 - **Crash safety:** a step is committed after the model's turn and after each tool result. A
   resumed agent re-sends its compiled context, and tool calls are not replayed.
 

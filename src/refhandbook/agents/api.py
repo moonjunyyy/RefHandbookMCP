@@ -56,7 +56,7 @@ from portal.i18n import t
 from portal.uploads import UploadError, Uploads, free, piece
 
 from ..store import Handbook, HandbookError
-from . import cron, crew, flows
+from . import costs, cron, crew, flows
 from . import providers as P
 from . import keys as K
 from .branches import Branches
@@ -205,9 +205,9 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         ks = keystore()
         if ks.public is None:
             raise ApiError(503, "unavailable", "keys cannot be registered until the administrator finishes the setup")
-        models, status = await P.check_key(provider, secret, fmt, base)
+        catalog, status = await P.check_key(provider, secret, fmt, base)
         info = await anyio.to_thread.run_sync(lambda: ks.put(uid, provider, label, secret, fmt=fmt, base_url=base,
-                                                             models=models))
+                                                             models=list(catalog), model_info=catalog))
         if status != "ok":
             await anyio.to_thread.run_sync(lambda: ks.mark(uid, provider, label, status))
             info.status = status
@@ -283,6 +283,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             recipe.update(title=a.get("title", ""), grant=flows.limits(grant))
             return {**_run_summary(t, r), "goal": r["content"], "input": given, "recipe": recipe,
                     "error": a.get("error"), "grant": grant,
+                    "warnings": costs.limit_warnings(grant, keystore().list(uid), costs.Prices(data_dir)),
                     "flow": a.get("flow"), "flow_path": ra.get("flow_path") or [], "flow_end": ra.get("flow_end"),
                     "proposal": a.get("proposal") if a.get("phase") == "requested" else None,
                     "approve_url": approve_url(run) if a.get("phase") == "requested" else None,

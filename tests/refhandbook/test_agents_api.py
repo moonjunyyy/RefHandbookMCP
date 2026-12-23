@@ -41,7 +41,8 @@ def api(client, keyed):
     from refhandbook.agents import providers
 
     async def models_of(provider, secret, fmt, base):
-        return ({"anthropic": ["claude-opus-5-5", "claude-haiku-5-5"]}.get(provider, ["qwen3-32b", "llama4"]), "ok")
+        listed = {"anthropic": ["claude-opus-5-5", "claude-haiku-5-5"]}.get(provider, ["qwen3-32b", "llama4"])
+        return {m: {} for m in listed}, "ok"  # the provider's catalog: model -> what it says of it
 
     pages_check = providers.check_key
     providers.check_key = models_of

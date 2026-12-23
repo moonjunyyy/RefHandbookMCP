@@ -377,6 +377,15 @@ LANG: dict[str, str] = {
     '최대 깊이': 'Max depth',
     '에이전트당 턴': 'Turns per agent',
     '토큰 한도 (0: 없음)': 'Token limit (0: none)',
+    '비용 한도 USD (0: 없음)': 'Cost limit USD (0: none)',
+    '비용 한도 {cost}': 'cost limit {cost}',
+    '비용 {cost}': 'cost {cost}',
+    '가격 모름 {n}턴': '{n} turns unpriced',
+    'Gemini 키({keys})로 도는 경로는 사고를 한도로 제한할 수 없습니다.': 'Routes on a Gemini key ({keys}) cannot have their thinking limited.',
+    '{route}: Gemini 의 사고는 한도로 제한할 수 없습니다 — 비용과 토큰은 호출이 끝난 뒤에 셉니다':
+        "{route}: Gemini's thinking cannot be limited — cost and tokens are counted after each call",
+    '{route}: 가격을 몰라 비용 한도가 이 경로의 사용량을 세지 못합니다':
+        "{route}: no price known — the cost limit cannot count this route's usage",
     '전체': 'Full',
     '오래된 출력 정리': 'Trim old output',
     '주기적 요약': 'Periodic digest',

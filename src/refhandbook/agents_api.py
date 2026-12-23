@@ -60,13 +60,16 @@ def approval_url(run: str) -> str:
 
 
 def _usage(u: dict[str, int]) -> str:
-    return f"{u.get('input', 0)} in / {u.get('output', 0)} out" + (f" ({u['cache_read']} cached)" if u.get("cache_read") else "")
+    return (f"{u.get('input', 0)} in / {u.get('output', 0)} out" + (f" ({u['cache_read']} cached)" if u.get("cache_read") else "")
+            + (f" · {u['usd_micro'] / 1e6:.4f} USD" if u.get("usd_micro") else "")
+            + (f" · {u['unpriced']} calls unpriced" if u.get("unpriced") else ""))
 
 
 def _tree(nodes: list[dict[str, Any]], depth: int = 0) -> list[str]:
     out = []
     for n in nodes:
-        out.append(f"{'  ' * depth}- {n['id']} {n['role']} [{n['status']}] {n['model']} · {n['steps']} turns · "
+        effort = "" if n.get("effort") is None else f" · effort {n['effort'] or '(none taken)'}"
+        out.append(f"{'  ' * depth}- {n['id']} {n['role']} [{n['status']}] {n['model']}{effort} · {n['steps']} turns · "
                    f"{_usage(n['usage'])}: {n['goal'][:120]}")
         out += _tree(n["children"], depth + 1)
     return out
@@ -177,7 +180,7 @@ def _suggest(s: dict[str, Any] | None) -> dict[str, Any]:
     """The model's suggestion, kept to what the approval page shows (it decides nothing)."""
     if not isinstance(s, dict):
         return {}
-    keep = {k: s[k] for k in ("max_agents", "max_spawns", "max_depth", "max_steps", "max_tokens", "context",
+    keep = {k: s[k] for k in ("max_agents", "max_spawns", "max_depth", "max_steps", "max_tokens", "max_cost", "context",
                               "handoff", "retention", "policy", "effort") if k in s}
     roles = s.get("roles")
     if isinstance(roles, dict):
