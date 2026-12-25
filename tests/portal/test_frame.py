@@ -139,12 +139,15 @@ def _hosted_apps() -> list[tuple[Path, str]]:
 
 
 def test_every_hosted_app_takes_the_chrome_from_the_frame():
-    """docs/frame.md §1: the site's header, menus, help and fonts are the frame's on every page — an app calls
-    chrome() and writes no link to the site's pages, no header bar of the site's, no font source."""
+    """docs/frame.md §1, §1.8: the site's header, menus, help and fonts are the frame's on every page — an app exports what
+    draws its page into the element it is given, asks for the chrome only on a page of its own (npm run dev), and writes no
+    link to the site's pages, no header bar, no font source, no message or prompt of its own."""
     apps = _hosted_apps()
     assert apps, "no hosted app with its sources here"
     for d, text in apps:
-        assert "chrome()" in text, f"{d.name} does not take the site's chrome"
+        assert "chrome()" in text and "drawPage(" in text, f"{d.name} does not take the site's chrome"
+        assert re.search(r"export default (?:async )?function \w+\(host: HTMLElement, ctx: AppContext\)", text), f"{d.name} has no page module"
+        assert not re.search(r"<header|window\.(?:confirm|prompt|alert)\(|createElement\('dialog'\)", text), f"{d.name} draws a part the frame has"
         found = SITE_ROUTE.search(text)
         assert not found, f"{d.name} links a page of the site itself: {found and found.group(0)}"
         assert not re.search(r"fonts\.(?:googleapis|gstatic)|@font-face", text), f"{d.name} loads a font of its own"

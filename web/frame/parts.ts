@@ -471,7 +471,8 @@ export function keys(list: Key[]): void {
   document.addEventListener('keydown', ev => {
     if (ev.defaultPrevented || ev.isComposing || document.querySelector('dialog[open]') || openMenu || openPeek) return;
     const combo = `${ev.altKey ? 'Alt+' : ''}${ev.ctrlKey || ev.metaKey ? 'Ctrl+' : ''}${ev.key}`;
-    if (ev.key === '?' && !typing(ev.target)) { ev.preventDefault(); void keysDialog(); return; }
+    // a page that declared no keys has none to list (or keeps a list of its own: the equations')
+    if (ev.key === '?' && pageKeys.length && !typing(ev.target)) { ev.preventDefault(); void keysDialog(); return; }
     const hit = pageKeys.find(k => k.key === combo && (!k.when || k.when()));
     if (!hit) return;
     if (typing(ev.target) && !(ev.key === 'Escape' || ev.altKey || ev.ctrlKey || ev.metaKey)) return;
@@ -635,20 +636,16 @@ export function peek(at: MenuAt, body: Child, opts: { label: string; onClose?: (
 
 // ── moving about ──────────────────────────────────────────────────────────
 
-/** Go to a page of the pages app without a reload. */
+/** Go to a page of the site without a reload: the shell draws it (web/src/main.ts). */
 export function go(path: string): void {
   history.pushState(null, '', path);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-/** A move: a link. Inside the pages app it goes without a reload (an app's page reloads: it is another app). */
+/** A move: a link. Every link to a page of the site goes without a reload, the header's and an app's own alike: the
+ * shell takes the press (web/src/main.ts), so a plain `a` is as good. */
 export function link(href: string, ...children: Child[]): HTMLAnchorElement {
-  return h('a', { href, onclick: (ev: MouseEvent) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0 || !href.startsWith('/') || href.startsWith('/apps/') || href.startsWith(frame.signin)) return;
-    if (location.pathname.startsWith('/apps/')) return;  // this page is an app's: the pages are elsewhere
-    ev.preventDefault();
-    go(href);
-  } }, ...children);
+  return h('a', { href }, ...children);
 }
 
 /** The first thing to do on a page that has nothing yet: the one link that looks like a button. */

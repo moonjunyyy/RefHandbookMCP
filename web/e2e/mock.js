@@ -45,7 +45,18 @@ const CARDS = [
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
-const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board', '/handbook', '/handbook/tree'];
+// the apps' pages as /me carries them, and the paths nginx answers with the shell: read from the site file (portal/site.py
+// checks it; here each [[app]]'s own lines are enough), so the mock never says of an app what the site does not
+const DECLARED = require('fs').readFileSync(require('path').join(__dirname, '../../deploy/site.toml'), 'utf8').split(/^\[\[app\]\]$/m).slice(1).map((x) => {
+  const own = (k) => (new RegExp(`^${k} = (.*?)(?:  #.*)?$`, 'm').exec(x) || [])[1];
+  const app = JSON.parse(own('id')), module = JSON.parse(own('module') || '""');
+  const paths = JSON.parse((own('pages') || (module ? `["/apps/${app}/"]` : '[]')).replace(/@@portal_root@@/g, '/account'));
+  return { app, module: module && !module.startsWith('/') ? `/apps/${app}/${module}` : module, paths };
+});
+// the equations' build is in a repository of its own (EQ_ROOT): without its module the app's page here is a bare document
+const EQ_MODULE = require('fs').existsSync(require('path').join(EQ, 'app.js'));
+const PAGES = DECLARED.filter((x) => x.module && (x.app !== 'eq-sandbox' || EQ_MODULE));
+const shell = (p) => DECLARED.some((x) => (x.app === 'site' || PAGES.includes(x)) && x.paths.some((d) => (d !== '/' && d.endsWith('/') ? p.startsWith(d) && !p.startsWith('/apps/') || p === d : p === d)));
 // the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
 // tag of both), a card, and what one topic opens into
 const GRAPH = {
@@ -437,9 +448,9 @@ async function handle(route) {
   }
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
-    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
+    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], pages: uid ? PAGES : [], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
   }
-  if (p === '/apps/wordgen/api/me') return json(route, 200, { uid });
+  if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
   if ((m = /^\/apps\/(site|eq-sandbox|wordgen)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
@@ -779,14 +790,16 @@ async function handle(route) {
   }
   if (p === '/apps/eq-sandbox/widget.js') return file(route, EQ, 'widget.js');
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
-  if (p.startsWith('/apps/wordgen/') && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
-  if (p.startsWith('/apps/eq-sandbox/')) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
-  if (PAGES.includes(p) || p.startsWith('/account/') || p.startsWith('/app/') || p.startsWith('/vault/') || p.startsWith('/files') || p.startsWith('/projects/') || p.startsWith('/agents/') || /^\/approvals(\/|$)/.test(p)) return file(route, DIST, 'index.html');
+  if (p.startsWith('/apps/wordgen/') && !shell(p) && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
+  if (p.startsWith('/apps/eq-sandbox/') && EQ_MODULE && !shell(p)) return file(route, EQ, p.slice('/apps/eq-sandbox/'.length));
+  if (p.startsWith('/apps/eq-sandbox/') && !EQ_MODULE) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
+  if (shell(p)) return file(route, DIST, 'index.html');
   return route.fulfill({ status: 404, body: 'not found' });
 }
 
 module.exports = {
   ORIGIN,
+  equations: EQ_MODULE,
   addCard: card => extraCards.push(card),
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,

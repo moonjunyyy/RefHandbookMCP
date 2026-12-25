@@ -437,6 +437,8 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
                              "look": site.look_in(lang),
                              # signed out: nothing of the site's apps (their names, abouts, addresses) — the sign-in only
                              "cards": [card(a) for a in site.cards(groups)] if uid else [],
+                             # what the site's shell mounts: each app's module and its paths (docs/frame.md §1.8)
+                             "pages": site.pages_for(groups) if uid else [],
                              "menu": [{"label": ln.label, "href": ln.href} for ln in site.menu(groups, lang)] if uid else []},
                             headers={"Cache-Control": "no-store", "Vary": "Cookie, Accept-Language"})
 

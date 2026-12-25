@@ -13,6 +13,7 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/agents/files', 'main table.files tbody tr'], ['/files', 'main ul.places'],
                ['/approvals', 'main .item'], ['/approvals/policies', 'main .item'], ['/approvals/policies/dev', 'main .mount-row'], ['/approvals/records', 'main table.records'],
                ['/approvals/records/script/fsx', 'main dl.kv'], ['/approvals/jobs', 'main table.jobs'], ['/approvals/jobs/job:aa11', 'main pre'], ['/approvals/runs/run:ask1', 'main .route-row'], ['/files/aaaa000011112222', 'main table.files tbody tr'],
+               ['/apps/wordgen/', '.wordgen .wg-card'], ['/apps/wordgen/?tab=draft', '.wordgen textarea:enabled'], ['/apps/wordgen/?tab=dictionary', '.wordgen .wg-words-list li'],
                ['/auth/login', 'section.card form'], ['/auth/device', 'section.card'], ['/auth/devices', 'section.card'], ['/auth/logout', 'section.card']];
 const SERVER = { '/auth/login': 'login', '/auth/device': 'device', '/auth/devices': 'devices', '/auth/logout': 'logout' };
 const APPS = ['refhandbook', 'calendar', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb'];

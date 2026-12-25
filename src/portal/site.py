@@ -254,9 +254,13 @@ class App:
     # /apps/<id>/api/. Their routes are generated; the app's audience is its id.
     static: bool | str = False
     storage: bool = False
-    # A static app that is the site's pages: every path here serves its index.html (a path ending in
-    # "/": it and everything below; any other, "/" too: that path exactly); it reads the services' APIs.
+    # The app's pages (docs/frame.md §1.8): `module` is the ES module that draws them — a path under the app's own
+    # files (a static app) or an absolute one — and `pages` the paths it draws (a path ending in "/": it and
+    # everything below; any other, "/" too: that path exactly; none given, a static app's own /apps/<id>/). The
+    # site's shell answers every one of them and mounts the module, whoever built it: there is one kind of app.
+    # The shell is the static app with `pages` and no module: its paths are its own (the main page, the store, …).
     # `public`: its files need no sign-in (the APIs do; `storage` gives it each user's store, too).
+    module: str = ""
     pages: tuple[str, ...] = ()
     public: bool = False
     build: str = ""  # its built files in the code tree (web/dist): the installer publishes them when there
@@ -286,6 +290,16 @@ class Site:
                         for c in self.look.get(k, [])] if k != "columns" else list(self.look.get(k, [])))
                    for k in (*LOOK_KINDS, "columns")},
                 "fonts": self.look.get("fonts", ""), "groups": {g: words.get(w, w) for g, w in FONT_GROUPS.items()}}
+
+    @property
+    def shell(self) -> App | None:
+        """The app whose index.html answers every page: static, with paths of its own and no module."""
+        return next((a for a in self.apps if a.static and a.pages and not a.module), None)
+
+    def pages_for(self, groups: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+        """What the shell mounts, for someone in `groups`: each app's module and the paths it draws."""
+        return [{"app": a.id, "module": a.module, "paths": list(a.pages)} for a in self.apps
+                if a.module and (not a.groups or set(a.groups) & set(groups))]
 
     @property
     def audiences(self) -> tuple[str, ...]:
@@ -422,7 +436,9 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         data = _filled(data, f)
     except FactError as e:
         raise SiteError(str(e)) from e
-    apps, seen_ids, seen_paths = [], set(), set()
+    from dataclasses import replace
+
+    apps, seen_ids, seen_paths, shell = [], set(), set(), ""
     for d in data.get("app", []):
         d = dict(d)
         routes = tuple(_route(d.get("id", "?"), r) for r in d.pop("route", []))
@@ -446,27 +462,34 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
         if a.default and not a.optional:
             raise SiteError(f"app {a.id}: default is for an optional app (one that is not is always on)")
+        if a.module and not a.pages:
+            if not a.static:
+                raise SiteError(f"app {a.id}: a module draws pages: name their paths")
+            a = replace(a, pages=(f"/apps/{a.id}/",))
+        if a.pages and not (a.module or a.static):
+            raise SiteError(f"app {a.id}: pages need the module that draws them (or a static app that is the shell)")
+        if a.pages and not a.module:
+            if shell:
+                raise SiteError(f"app {a.id}: the site has one shell, and it is {shell}")
+            shell = a.id
         if a.static or a.storage:
             a = _hosted(a, f)
+        if a.module:
+            a = replace(a, module=_module(a, a.module, "module"))
         if a.widgets:
-            from dataclasses import replace
-
             if len({w.id for w in a.widgets}) < len(a.widgets):
                 raise SiteError(f"app {a.id}: a widget id is declared twice")
-            resolved = []
-            for w in a.widgets:  # a static app's module lives under its own files; a service names its path
-                if w.module.startswith("/"):
-                    resolved.append(replace(w, href=w.module))
-                elif a.static:
-                    resolved.append(replace(w, href=f"/apps/{a.id}/{w.module}"))
-                else:
-                    raise SiteError(f"app {a.id}: widget {w.id}: module {w.module!r} must be an absolute path (the app is not static)")
-            a = replace(a, widgets=tuple(resolved))
+            a = replace(a, widgets=tuple(replace(w, href=_module(a, w.module, f"widget {w.id}: module")) for w in a.widgets))
         if a.audience and not NAME.match(a.audience):
             raise SiteError(f"app {a.id}: audience {a.audience!r}: lowercase letters, digits and -")
+        apps.append(a)
         if a.id in seen_ids:
             raise SiteError(f"app {a.id} is declared twice")
         seen_ids.add(a.id)
+    if any(a.module for a in apps) and not shell:
+        raise SiteError("apps draw pages, and no static app of the file is the shell that mounts them")
+    apps = [_paged(a, shell) for a in apps]
+    for a in apps:
         for r in a.routes:
             key = (r.match, r.path, r.page)  # a page path stands in for another route once its app is live
             if key in seen_paths:
@@ -474,8 +497,34 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             seen_paths.add(key)
             if not (r.upstream or a.upstream) and not any(d in r.nginx for d in ("alias", "return", "rewrite")):
                 raise SiteError(f"app {a.id}: route {r.path} has no upstream (and no alias/return/rewrite of its own)")
-        apps.append(a)
     return Site(tuple(apps), _look(data))
+
+
+def _module(a: App, path: str, what: str) -> str:
+    """Where a module is: under a static app's own files, or the absolute path it names."""
+    if any(c in path for c in "{};\n "):
+        raise SiteError(f"app {a.id}: {what} is a path")
+    if path.startswith("/"):
+        return path
+    if not a.static:
+        raise SiteError(f"app {a.id}: {what} {path!r} must be an absolute path (the app is not static)")
+    return f"/apps/{a.id}/{path}"
+
+
+def _paged(a: App, shell: str) -> App:
+    """The routes of an app's pages: the shell's index.html answers each, whoever drew it, and the address stays."""
+    from dataclasses import replace
+
+    base, routes = f"/apps/{a.id}/", []
+    for page in a.pages:
+        if not page.startswith("/") or any(c in page for c in "{};\n "):
+            raise SiteError(f"app {a.id}: pages are paths (/, /account/)")
+        # a hosted app's own address is its files' too: the page is that address alone, and below it the files answer
+        # first (_hosted: what is no file is the page again)
+        exact = page == "/" or not page.endswith("/") or page == base
+        routes.append(Route(path=page, match="exact" if exact else "prefix", auth="public", page=True,
+                            nginx=f"rewrite ^ /apps/{shell}/index.html last;", note=f"a page: the shell answers, {a.id} draws it"))
+    return replace(a, routes=(*routes, *a.routes))
 
 
 def _hosted(a: App, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
@@ -502,13 +551,6 @@ def _hosted(a: App, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
                          nginx=f"alias {root.rstrip('/')}/;\nindex index.html;\ntry_files $uri {base}/index.html;\n"
                                'add_header Cache-Control "no-cache" always;',
                          note="its built files")]
-    for page in a.pages:
-        if not a.static or not page.startswith("/") or any(c in page for c in "{};\n "):
-            raise SiteError(f"app {a.id}: pages are paths (/, /account/) of a static app")
-        # the page's address stays; nginx answers it with the app's index.html, which routes itself
-        routes.append(Route(path=page, match="exact" if page == "/" or not page.endswith("/") else "prefix",
-                            auth="public", page=True,
-                            nginx=f"rewrite ^ {base}/index.html last;", note="the site's pages (an app)"))
     links = a.links or ((Link(N_("열기"), f"{base}/"),) if a.static else ())
     return replace(a, audience=audience, links=links, routes=(*routes, *a.routes))
 
@@ -565,7 +607,7 @@ def _location(a: App, r: Route, name: str) -> list[str]:
     if r.limit:
         body.append(f"limit_req zone={name}_{r.limit} burst={r.burst} nodelay;")
     upstream = r.upstream or a.upstream
-    if upstream and "alias" not in r.nginx and "return" not in r.nginx:
+    if upstream and not r.page and "alias" not in r.nginx and "return" not in r.nginx:
         body.append(f"include snippets/{name}-proxy.conf;")
         # a token goes only where nginx minted one for this app; everywhere else it is cleared
         body.append("proxy_set_header X-Auth-Token $auth_token;" if r.auth == "site" and a.audience
@@ -581,21 +623,25 @@ def _location(a: App, r: Route, name: str) -> list[str]:
 
 
 def page_paths(site: Site, live: set[str] | None = None) -> set[str]:
-    """The paths the site's pages apps answer (of those `live`: published; None: every one)."""
+    """The paths the site's shell answers (of the apps `live`: published; None: every one)."""
     return {r.path for a in site.apps if live is None or a.id in live for r in a.routes if r.page}
 
 
 def render_locations(site: Site, name: str, live: set[str] | None = None) -> str:
-    """Every app's locations. A pages app's page paths only if it is `live` (its build is published:
+    """Every app's locations. An app's page paths only if it is `live` (its build and the shell's are published:
     until then those paths stay with whatever served them before). None: every one."""
+    from dataclasses import replace
+
     out = ["# Generated by the installer (portal/deploy.py) from the site file: edit that, not this.",
            "# Included inside the site's server block."]
-    taken = page_paths(site, live)
+    taken = {(r.match, r.path) for a in site.apps if live is None or a.id in live for r in a.routes if r.page}
     for a in site.apps:
         routes = [r for r in a.routes if (not r.page or live is None or a.id in live)
-                  and (r.page or (r.match, r.path) not in {("prefix", p) for p in taken})]
+                  and (r.page or (r.match, r.path) not in taken)]
         if not routes:
             continue
+        if a.module and a.static and (live is None or a.id in live):  # what is no file of the app is a page of it: the shell's
+            routes = [replace(r, nginx=r.nginx.replace(f" /apps/{a.id}/index.html;", f" /apps/{site.shell.id}/index.html;")) for r in routes]
         out += ["", f"# ── {a.id}: {a.title} " + "─" * max(0, 60 - len(a.id) - len(a.title))]
         for r in routes:
             out += _location(a, r, name)

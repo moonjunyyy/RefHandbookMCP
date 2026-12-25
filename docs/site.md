@@ -253,13 +253,19 @@ routes with nowhere to go; a `site` route goes through the sign-in and carries a
 own app, and a `public` route clears any token header. Adding a service: one `[[app]]` in
 `deploy/site.toml`, then `sudo deploy/install.sh`.
 
+**One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
+app's `[[app]]` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
+at `/apps/site/apps/<id>.js`), 글타래's by the app itself (`module = "app.js"`, under `/apps/wordgen/`), and nothing else
+differs. nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
+
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
-own: an `[[app]]` with `static = true` is served at `/apps/<id>/` behind the sign-in, and with
+own: an `[[app]]` with `static = true` has its files served at `/apps/<id>/` behind the sign-in, and with
 `storage = true` each user gets a JSON store next to it, `/apps/<id>/api/store/<key>`
 (`portal/apps.py`, the `<site>-apps` unit), so what they save follows their account. Tokens for it
 are minted for the app's id alone, and the store checks the app in the path against them: one app's
-token does not open another's data. Publish a build with `sudo deploy/install.sh --app <id> <dist>`.
-An app built with relative paths (Vite `base: './'`) finds its store at `api/` next to its page.
+token does not open another's data. The installer publishes the build `build` names in the code tree
+(`apps/WordGenerator/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the module
+the site file names. Until a build with its module is published, the app's address stays the document of the build it has.
 
 How it fits together:
 - nginx asks the SSO (`/auth/check`) before every protected request. A browser is known by the
@@ -303,7 +309,9 @@ pages, as long as the API keeps its version.
 
 | path | who answers |
 |---|---|
-| `/`, `/apps`, `/app/<id>`, `/settings`, `/account/…`, `/agents/…`, `/approvals/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook` | the pages app (`[[app]] id = "site"`, `pages = [...]`): nginx answers each with its `index.html` |
+| `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`[[app]] id = "site"`: static, `pages`, no module): nginx answers each with its `index.html` |
+| `/account/…`, `/agents/…`, `/approvals/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
+| `/apps/site/apps/<id>.js` | the modules of the apps built with the shell (`web/src/apps/`) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |

@@ -10,12 +10,12 @@
 // holds is theme.css's (--cell-items beside --cell).
 
 import { Child, h, replace } from './dom';
-import { Card, Param, Placement, Size, Widget, cellsOf, frame, isUnit, prefs, sizeOf } from './frame';
-import { lang, locale, t } from './i18n';
-import { api, go } from './parts';
+import { Card, Param, Placement, Size, Widget, cellsOf, isUnit, sizeOf } from './frame';
+import { HostContext, hostContext } from './app';
+import { locale, t } from './i18n';
+import { api } from './parts';
 
-export interface WidgetContext { frame: typeof frame; prefs: typeof prefs; t: typeof t; lang: string; theme: string;
-                                 go: typeof go; api: typeof api; card: Card; widget: Widget; size: Size; params: Record<string, string> }
+export interface WidgetContext extends HostContext { card: Card; widget: Widget; size: Size; params: Record<string, string> }
 export type WidgetModule = { default: (host: HTMLElement, ctx: WidgetContext) => void | (() => void) | Promise<void | (() => void)> };
 
 /** The widget every app has: a launcher — its mark and name, the way in; an app with more than one page lists
@@ -104,7 +104,7 @@ export async function mount(cell: HTMLElement, c: Card, w: Widget, size: Size = 
   try {
     const mod = (await import(/* @vite-ignore */ w.href)) as WidgetModule;
     if (typeof mod.default !== 'function') throw new Error(`${w.href}: no default export`);
-    await mod.default(body, { frame, prefs, t, lang: lang(), theme: frame.theme, go, api, card: c, widget: w, size: cellsOf(size), params });
+    await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
   } catch (e) {
     console.warn('widget', c.id, w.id, e);  // the person sees the launcher; the console says why
     replace(body, launcher(c));

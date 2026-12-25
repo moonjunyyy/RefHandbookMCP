@@ -1387,7 +1387,7 @@ async function run() {
   await check.close();
 
   // (i) an app's own page: the same frame (header with the apps that are on, the theme) from site.js
-  await open(page, `${BASE}/apps/eq-sandbox/`, 'body[data-ready]');
+  await open(page, `${BASE}/apps/eq-sandbox/`, 'body > header details.me');
   step('앱 페이지도 같은 테마다', (await theme(page)) === 'dark');
   step('앱 페이지의 헤더도 같은 프레임이다(켠 앱 셋·이름 메뉴)', (await navApps(page)).length === 3 && !!(await page.$('header details.me')), JSON.stringify(await navApps(page)));
 

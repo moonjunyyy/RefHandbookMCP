@@ -159,9 +159,10 @@ export declare function peek(at: MenuAt, body: Child, opts: {
     el: HTMLElement;
     close: () => void;
 };
-/** Go to a page of the pages app without a reload. */
+/** Go to a page of the site without a reload: the shell draws it (web/src/main.ts). */
 export declare function go(path: string): void;
-/** A move: a link. Inside the pages app it goes without a reload (an app's page reloads: it is another app). */
+/** A move: a link. Every link to a page of the site goes without a reload, the header's and an app's own alike: the
+ * shell takes the press (web/src/main.ts), so a plain `a` is as good. */
 export declare function link(href: string, ...children: Child[]): HTMLAnchorElement;
 /** The first thing to do on a page that has nothing yet: the one link that looks like a button. */
 export declare function primaryLink(href: string, text: string): HTMLAnchorElement;

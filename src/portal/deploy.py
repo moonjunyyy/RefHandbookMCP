@@ -97,9 +97,14 @@ def _run(cmd: list[str]) -> int:
 
 
 def live_pages(f: Facts, site, root: Path = Path("/")) -> set[str]:  # noqa: ANN001 — site: portal.site.Site
-    """The pages apps whose build is published under `root`: their page paths go to them; until then
-    those paths stay with the services that served them (an update never leaves a path unanswered)."""
-    return {a.id for a in site.apps if a.pages and (root / f.apps_root.lstrip("/") / a.id / "index.html").exists()}
+    """The apps whose pages can be drawn: the shell's build is published under `root`, and the app's module with it (in
+    the shell's build, or in the app's own); until then those paths stay with the services that served them (an update
+    never leaves a path unanswered)."""
+    published = root / f.apps_root.lstrip("/")
+    if not site.shell or not (published / site.shell.id / "index.html").exists():
+        return set()
+    return {a.id for a in site.apps if a.pages and (not a.module or not a.module.startswith("/apps/")
+                                                    or (published / a.module.removeprefix("/apps/")).exists())}
 
 
 def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tuple[str, int]]:
@@ -553,6 +558,10 @@ def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path =
         return 1
     if not (dist / "index.html").is_file():
         print(f"{dist}: no index.html (build the app first)", file=sys.stderr)
+        return 1
+    own = f"/apps/{app_id}/"
+    if app.module.startswith(own) and not (dist / app.module.removeprefix(own)).is_file():
+        print(f"{dist}: no {app.module.removeprefix(own)}, the module the site file names for its pages (build the app first)", file=sys.stderr)
         return 1
     target = root / f.apps_root.lstrip("/") / app_id
     # each publication is a directory of its own; <id> is a symlink swapped onto it in one rename, so

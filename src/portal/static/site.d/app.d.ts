@@ -1,0 +1,42 @@
+import { Card, Page, frame, prefs } from './frame';
+import { t } from './i18n';
+import { api, go } from './parts';
+import { Store } from './store';
+/** What the site hands any piece of an app, a page or a widget. */
+export interface HostContext {
+    frame: typeof frame;
+    prefs: typeof prefs;
+    t: typeof t;
+    lang: string;
+    theme: string;
+    go: typeof go;
+    api: typeof api;
+}
+/** What a page is drawn with. `app`: the app's id; `card`: its words, when it has a card; `path`: the address asked for
+ * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: a stylesheet of the app's own
+ * (a file under `base`, or a path), there before the page is drawn and gone when it is left. */
+export interface AppContext extends HostContext {
+    app: string;
+    card: Card | null;
+    path: string;
+    base: string;
+    store: Store;
+    style: (file: string) => Promise<void>;
+}
+/** What leaving a page does: the shell calls it once, before anything else is drawn in the element. */
+export type Leave = () => void;
+export type AppModule = {
+    default: (host: HTMLElement, ctx: AppContext) => void | Leave | Promise<void | Leave>;
+};
+export declare const hostContext: () => HostContext;
+/** The context of a page, and how what it put in the document's head goes away with it. */
+export declare function pageContext(app: string, path: string): {
+    ctx: AppContext;
+    clear: Leave;
+};
+/** The app whose page a path is (the longest path declared), or null: the shell's own, or no page of the site. */
+export declare function pageAt(path: string): Page | null;
+/** Draw a page with an app's own function, and say how to leave it: what the app does, then what the site put there for it. */
+export declare function drawPage(draw: AppModule['default'], host: HTMLElement, app: string, path: string): Promise<Leave>;
+/** Draw an app's page into `host`: its module, imported once, with its context. The answer is how to leave it. */
+export declare function mountPage(host: HTMLElement, page: Page, path: string): Promise<Leave>;

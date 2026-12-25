@@ -188,6 +188,7 @@ const frame = {
   theme: "auto",
   frame: 0,
   cards: [],
+  pages: [],
   menu: [],
   sizes: [],
   grid: 1,
@@ -543,11 +544,11 @@ const several = (c) => {
 };
 const pageLink = (l, cls) => h("a", { href: l.href, class: cls ?? null, "aria-current": current(l.href) && location.pathname.replace(/\/$/, "") === l.href.replace(/\/$/, "") ? "page" : null }, l.label);
 function appPages(path = location.pathname) {
-  const norm = (x) => x.replace(/\/$/, "") || "/";
-  const at = norm(path);
+  const norm2 = (x) => x.replace(/\/$/, "") || "/";
+  const at = norm2(path);
   let best = null, len = -1;
   for (const c of frame.cards) for (const l of pagesOf(c)) {
-    const n = norm(l.href);
+    const n = norm2(l.href);
     if (n !== "/" && (at === n || at.startsWith(n + "/")) && n.length > len) {
       best = c;
       len = n.length;
@@ -693,10 +694,10 @@ function chipsOf(tabs) {
 }
 function tabCurrent(href, all) {
   const path = location.pathname.replace(/\/$/, "");
-  const norm = (x) => x.replace(/\/$/, "");
-  const under = all.filter((x) => path === norm(x) || path.startsWith(norm(x) + "/"));
-  const best = under.sort((a, b) => norm(b).length - norm(a).length)[0];
-  return best !== void 0 && norm(best) === norm(href);
+  const norm2 = (x) => x.replace(/\/$/, "");
+  const under = all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/"));
+  const best = under.sort((a, b) => norm2(b).length - norm2(a).length)[0];
+  return best !== void 0 && norm2(best) === norm2(href);
 }
 function section(heading, ...body) {
   return h("section", { class: "card section" }, heading && h("h2", null, heading), ...body);
@@ -901,7 +902,7 @@ function keys(list) {
   document.addEventListener("keydown", (ev) => {
     if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]") || openMenu || openPeek) return;
     const combo = `${ev.altKey ? "Alt+" : ""}${ev.ctrlKey || ev.metaKey ? "Ctrl+" : ""}${ev.key}`;
-    if (ev.key === "?" && !typing(ev.target)) {
+    if (ev.key === "?" && pageKeys.length && !typing(ev.target)) {
       ev.preventDefault();
       void keysDialog();
       return;
@@ -1104,12 +1105,7 @@ function go(path) {
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 function link(href, ...children) {
-  return h("a", { href, onclick: (ev) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0 || !href.startsWith("/") || href.startsWith("/apps/") || href.startsWith(frame.signin)) return;
-    if (location.pathname.startsWith("/apps/")) return;
-    ev.preventDefault();
-    go(href);
-  } }, ...children);
+  return h("a", { href }, ...children);
 }
 function primaryLink(href, text) {
   const a = link(href, text);
@@ -1118,6 +1114,133 @@ function primaryLink(href, text) {
 }
 const when = (ts) => ts ? new Date(ts * 1e3).toLocaleString(locale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-";
 const num = (n) => n ? n.toLocaleString(locale()) : "-";
+function store(app) {
+  const uid = frame.uid;
+  const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
+  const name = (key) => `store:${app}:${uid ?? ""}:${key}`;
+  const last = /* @__PURE__ */ new Map();
+  const waiting = /* @__PURE__ */ new Map();
+  function kept(key) {
+    try {
+      const raw = localStorage.getItem(name(key));
+      return raw === null ? null : JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  function keep(key, value) {
+    try {
+      localStorage.setItem(name(key), JSON.stringify(value));
+    } catch {
+    }
+  }
+  const put = (key, value) => {
+    keep(key, value);
+    if (!uid) return Promise.resolve(true);
+    const sent = (last.get(key) ?? Promise.resolve(true)).then(async () => {
+      try {
+        return (await fetch(at(key), {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(value)
+        })).ok;
+      } catch {
+        return false;
+      }
+    });
+    last.set(key, sent);
+    void sent.finally(() => {
+      if (last.get(key) === sent) last.delete(key);
+    });
+    return sent;
+  };
+  return {
+    uid,
+    put,
+    async get(key) {
+      if (!uid) return kept(key);
+      try {
+        const r = await fetch(at(key), { credentials: "same-origin" });
+        if (r.ok) {
+          const value = await r.json();
+          keep(key, value);
+          return value;
+        }
+      } catch {
+      }
+      return kept(key);
+    },
+    putSoon(key, value, ms, done) {
+      keep(key, value);
+      window.clearTimeout(waiting.get(key)?.timer);
+      const send = () => {
+        waiting.delete(key);
+        void put(key, value).then((ok) => done?.(ok));
+      };
+      waiting.set(key, { timer: window.setTimeout(send, ms), send });
+    },
+    flush() {
+      for (const w of [...waiting.values()]) {
+        window.clearTimeout(w.timer);
+        w.send();
+      }
+    }
+  };
+}
+const hostContext = () => ({ frame, prefs, t, lang: lang(), theme: frame.theme, go, api });
+function pageContext(app, path) {
+  const base = `/apps/${app}/`;
+  const sheets = [];
+  const style = (file) => new Promise((done) => {
+    const el = document.createElement("link");
+    el.rel = "stylesheet";
+    el.href = file.startsWith("/") ? file : base + file;
+    el.onload = el.onerror = () => done();
+    sheets.push(el);
+    document.head.append(el);
+  });
+  return {
+    ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style },
+    clear: () => {
+      for (const el of sheets.splice(0)) el.remove();
+    }
+  };
+}
+const norm = (x) => x.replace(/\/$/, "") || "/";
+const takes = (declared, path) => declared === "/" || !declared.endsWith("/") ? norm(declared) === norm(path) : path.startsWith(declared) || path === norm(declared);
+function pageAt(path) {
+  let best = null, len = -1;
+  for (const p of frame.pages) for (const d of p.paths) if (d.length > len && takes(d, path)) {
+    best = p;
+    len = d.length;
+  }
+  return best;
+}
+async function drawPage(draw, host, app, path) {
+  const { ctx, clear } = pageContext(app, path);
+  try {
+    const leave = await draw(host, ctx) ?? null;
+    return () => {
+      try {
+        leave?.();
+      } finally {
+        clear();
+      }
+    };
+  } catch (e) {
+    clear();
+    throw e;
+  }
+}
+async function mountPage(host, page, path) {
+  const mod = await import(
+    /* @vite-ignore */
+    page.module
+  );
+  if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
+  return drawPage(mod.default, host, page.app, path);
+}
 function launcher(c) {
   const pages = c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
   const more = pages.length > 1 && pages.some((l) => l.href !== c.href);
@@ -1210,7 +1333,7 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
       w.href
     );
     if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
-    await mod.default(body, { frame, prefs, t, lang: lang(), theme: frame.theme, go, api, card: c, widget: w, size: cellsOf(size), params });
+    await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
   } catch (e) {
     console.warn("widget", c.id, w.id, e);
     replace(body, launcher(c));
@@ -1532,6 +1655,7 @@ export {
   dayKey,
   dayStrip,
   dialog,
+  drawPage,
   editedColors,
   empty,
   fit,
@@ -1566,6 +1690,7 @@ export {
   meter,
   monthGrid,
   mount,
+  mountPage,
   n_,
   normalizeHex,
   num,
@@ -1573,6 +1698,7 @@ export {
   onMenu,
   openWord,
   ownCard,
+  pageAt,
   pageHead,
   paramsOf,
   peek,
@@ -1590,6 +1716,7 @@ export {
   sizeOf,
   spanStyle,
   stats,
+  store,
   svg,
   t,
   tag,

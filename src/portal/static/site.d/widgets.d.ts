@@ -1,15 +1,7 @@
 import { Child } from './dom';
-import { Card, Param, Placement, Size, Widget, frame, prefs } from './frame';
-import { t } from './i18n';
-import { api, go } from './parts';
-export interface WidgetContext {
-    frame: typeof frame;
-    prefs: typeof prefs;
-    t: typeof t;
-    lang: string;
-    theme: string;
-    go: typeof go;
-    api: typeof api;
+import { Card, Param, Placement, Size, Widget } from './frame';
+import { HostContext } from './app';
+export interface WidgetContext extends HostContext {
     card: Card;
     widget: Widget;
     size: Size;

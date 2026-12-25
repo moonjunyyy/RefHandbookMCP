@@ -44,9 +44,15 @@
 # from = { path, list, value, label } (the person's own objects, read from a path of the site) with all (the
 # word for no filter); tr.en = { label, all, choices = { value = label } }.
 #
-# An app the site hosts needs no routes: `static = true` serves its built files at /apps/<id>/
-# (publish them with `sudo deploy/install.sh --app <id> <dist>`), and `storage = true` gives each
-# user a JSON store at /apps/<id>/api/ (portal/apps.py). Both go through the sign-in.
+# There is one kind of app (docs/frame.md §1.8). An app's pages are drawn by its `module` — an ES module whose default
+# export draws into the element and with the context the site's shell hands it — at the paths `pages` names (one ending in
+# "/": it and everything below). Where the module was built makes no difference: in web/ with the site's own
+# (/apps/site/apps/<id>.js), or as an app of its own in apps/ (a path under its files; its `pages` are then
+# /apps/<id>/ unless said). The shell is the one static app with `pages` and no module.
+#
+# An app the site hosts needs no routes: `static = true` serves its built files at /apps/<id>/ (`build` names them in
+# the code tree, and the installer publishes them; or `sudo deploy/install.sh --app <id> <dist>`), and
+# `storage = true` gives each user a JSON store at /apps/<id>/api/ (portal/apps.py). Both go through the sign-in.
 
 [site]
 aliases = ["m00nny.kr"]
@@ -575,13 +581,13 @@ fonts = "/apps/site/fonts/"  # where the pages app serves the open fonts (web/fo
 [[app]]
 id = "site"
 title = "사이트 화면"
-description = "The site's pages (web/): the main page, the catalog, the settings, the account pages, the agents' pages, the calendar, the notes and the board, over the services' APIs."
+description = "The site's shell (web/): the header, the main page, the store and the settings; it mounts the pages of every app, each drawn by the module the app names."
 static = true
 public = true
 storage = true  # each person's settings (language, theme, start page, the apps they turned on, their main page)
 card = false
 build = "web/dist"
-pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/approvals", "/approvals/", "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree"]
+pages = ["/", "/apps", "/app/", "/settings"]  # the shell's own; every other page is of the app that names it
   [[app.route]]
   path = "/agents"
   match = "exact"
@@ -590,6 +596,8 @@ pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@porta
 
 [[app]]
 id = "account"
+module = "/apps/site/apps/account.js"
+pages = ["@@portal_root@@/"]
 title = "계정"
 icon = "👤"
 optional = false  # the account is not an app a person turns on: it lives in their own menu
@@ -648,6 +656,8 @@ link = [{ label = "내 계정", href = "@@portal_root@@/", tr = { en = "My accou
 
 [[app]]
 id = "projects"
+module = "/apps/site/apps/projects.js"
+pages = ["/projects", "/projects/"]
 default = true
 title = "프로젝트"
 icon = "🧩"
@@ -666,6 +676,8 @@ link = [{ label = "프로젝트", href = "/projects", tr = { en = "Projects" } }
 
 [[app]]
 id = "calendar"
+module = "/apps/site/apps/calendar.js"
+pages = ["/calendar"]
 default = true
 title = "캘린더"
 icon = "📅"
@@ -769,6 +781,8 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
 
 [[app]]
 id = "vault"
+module = "/apps/site/apps/vault.js"
+pages = ["/vault", "/vault/"]
 default = true
 title = "노트"
 icon = "📝"
@@ -833,6 +847,8 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
 
 [[app]]
 id = "files"
+module = "/apps/site/apps/files.js"
+pages = ["/files", "/files/"]
 default = true
 title = "파일"
 icon = "🗂️"
@@ -846,6 +862,8 @@ link = [{ label = "파일", href = "/files", tr = { en = "Files" } }]
 
 [[app]]
 id = "eq-sandbox"
+module = "app.js"  # its pages: /apps/eq-sandbox/, drawn in the shell
+build = "apps/equation-sandbox/dist"
 title = "수식 플립플롭"
 icon = "🧮"
 description = "식의 꼴을 손으로 바꾸고 같은 꼴을 모으는 작업판"
@@ -863,6 +881,8 @@ storage = true
 
 [[app]]
 id = "wordgen"
+module = "app.js"  # its pages: /apps/wordgen/, drawn in the shell
+build = "apps/WordGenerator/dist"
 title = "글타래"
 icon = "✍️"
 description = "소설을 위한 키워드와 집필 메모"
@@ -889,6 +909,8 @@ code = [
 
 [[app]]
 id = "board"
+module = "/apps/site/apps/board.js"
+pages = ["/board"]
 default = true
 title = "공개 보드"
 icon = "📌"
@@ -916,6 +938,8 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
 
 [[app]]
 id = "refhandbook"
+module = "/apps/site/apps/refhandbook.js"
+pages = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/"]
 # One backend, one app: the connector Claude plugs into, and its pages on this site. "핸드북" is the
 # connector's name and one of its functions (the cards and the graph); the app is wider, so it is named for
 # the whole. It was two apps until 2026-12-11 (핸드북: the graph; 에이전트: runs, presets, files, approvals, keys).
