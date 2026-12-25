@@ -8,11 +8,12 @@
 // One file, importing no other page: it can become an app of its own without being written again. Its tab beside the
 // tree (pages/tree.ts) reads the same graph as a tree.
 
-import { api, button, empty, h, keys, main, message, pageHead, replace, title } from '/auth/static/site.js';
+import { api, button, empty, h, keys, link, main, message, pageHead, replace, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { editButton } from '../lib/kg-edit';
 import { handbookTabs } from '../lib/navigation';
+import { nodeSays } from '../lib/kg-node';
 
 const hb = api('/handbook/api/v1');
 
@@ -243,13 +244,8 @@ export async function graph(): Promise<void> {
   async function say(n: GNode): Promise<void> {
     const one = await hb.get(`/node?id=${encodeURIComponent(n.id)}`);
     if (selected !== n) return;
-    const count = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(' · ') || '—';
     replace(side,
-      h('h2', null, one.title),
-      h('p', { class: 'kg-meta' }, [one.type, one.state, one.name, n.type === 'entry' ? t('행 {n}개', { n: String(n.n ?? 0) }) : '']
-        .filter(Boolean).join(' · ')),
-      one.content && one.content !== one.title ? h('pre', { class: 'kg-text' }, one.content + (one.cut ? ' …' : '')) : false,
-      h('dl', { class: 'kg-links' }, h('dt', null, t('나가는 연결')), h('dd', null, count(one.out)), h('dt', null, t('들어오는 연결')), h('dd', null, count(one.in))),
+      nodeSays(one, n.type === 'entry' && [' · ', link(`/handbook/tree?id=${encodeURIComponent(n.id)}`, t('행 {n}개', { n: String(n.n ?? 0) }))]),
       h('div', { class: 'actions' }, editButton(one, async now => {
         // a topic is drawn by its title; a statement keeps the name it is drawn with here, and takes its new first words
         const was = n.title.indexOf(' · '), named = String(now.title ?? n.title), is = named.indexOf(' · ');

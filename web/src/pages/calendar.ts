@@ -23,6 +23,7 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { taskList } from '../lib/tasks';
+import { projectRef, userRef } from '../lib/refs';
 
 const cal = api('/calendar/api/v1');
 const HIDDEN = 'cal.hidden';  // the calendars this browser keeps off the grid
@@ -451,8 +452,9 @@ export async function calendar(): Promise<void> {
     const card = peek(at, [
       h('h2', null, o.summary),
       h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), repeats && h('span', { class: 'muted' }, ' · ', t(repeats))),
-      c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name)),
-      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', h('code', null, o.assignee)),
+      c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name),
+        c.kind === 'group' && [' ', projectRef(c.owner, t('프로젝트 보기'))]),
+      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', userRef(o.assignee)),
       o.location && h('p', { class: 'peek-where' }, o.location),
       o.description && h('p', { class: 'peek-notes' }, o.description),
       h('p', { class: 'actions' },
@@ -479,7 +481,8 @@ export async function calendar(): Promise<void> {
     { items: [
       { label: t('이름·색 바꾸기…'), detail: c.kind === 'group' ? t('프로젝트 {g} 의 — 구성원이 함께 봅니다', { g: c.owner }) : undefined,
         run: async () => { if (await editCalendar(projects, c)) { calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh(); } } },
-      { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) } ] },
+      { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) },
+      ...(c.kind === 'group' ? [{ label: t('프로젝트 보기'), run: () => go(`/projects/${encodeURIComponent(c.owner)}`) }] : []) ] },
     { items: [
       { label: t('지우기'), danger: true, disabled: c.main, detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
         if (await dialog(t('캘린더 지우기'), h('p', null, t('{name} 과 그 일정을 모두 지웁니다.', { name: c.name })), { ok: t('지우기'), danger: true, confirmWith: c.name })) {

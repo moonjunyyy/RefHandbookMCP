@@ -127,6 +127,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
     { title: nameOf(current), items: [
       { label: t('이름 바꾸기…'), run: async () => { if (await renameVault(current)) await vault(current.id, opened?.path ?? ''); } },
       { label: t('경로'), detail: current.path, run: () => copyText(current.path) },
+      ...(current.group ? [{ label: t('프로젝트 보기'), run: () => go(`/projects/${encodeURIComponent(current.group)}`) }] : []),
       { label: t('다시 시도'), detail: t('폴더를 고친 뒤'), disabled: current.status === 'ok', run: async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(current.id); } },
       { label: t('볼트 빼기'), danger: true, detail: t('파일은 남습니다'), run: async () => { if (await removeVault(current)) { try { localStorage.removeItem(LAST); } catch { /* off */ } await vault(); } } } ] },
     { items: [{ label: t('볼트 추가…'), run: async () => { if (await addVault(roots)) await vault(current.id, opened?.path ?? ''); } }] }];

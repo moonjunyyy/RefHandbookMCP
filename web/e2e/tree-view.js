@@ -42,6 +42,12 @@ const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth 
       await page.click('.kg-rows details details summary');  // E2's line, under the open E1: it opens and is said beside
       await sleep(300);
       step('줄을 누르면 펼쳐지고 옆에 말한다', (await side(page)).startsWith('E2 · its chart') && await page.$eval('.kg-rows details details', (d) => d.open), (await side(page)).slice(0, 40));
+      // each number of links opens the nodes it counts, and a node is a way to read the tree from there; how it is known
+      // names the job that measured it, a link to its output (site-frame U56)
+      await page.click('.kg-side .kg-links summary:text-is("ref 1")');
+      const linked = await page.$$eval('.kg-side .kg-links details[open] a', (as) => as.map((a) => [a.textContent, a.getAttribute('href')]));
+      step('연결의 수를 누르면 그 노드들이 나오고, 각각 그 자리로 이어진다', JSON.stringify(linked) === JSON.stringify([['로그 차트', '/handbook/tree?id=n%3Ageo']]), JSON.stringify(linked));
+      step('근거에 적힌 작업은 그 출력으로 이어진다', (await page.$eval('.kg-side .kg-text a', (a) => a.getAttribute('href')).catch(() => '')) === '/approvals/jobs/job%3Aaa11bb22cc');
       // what it says is edited beside the tree (lib/kg-edit.ts; graph_api.edit): the tree is read again and the line stays chosen
       const acts = await page.$$eval('.kg-side .actions button', (b) => b.map((x) => x.textContent));
       step('행 옆에는 고치기가 있다', JSON.stringify(acts) === JSON.stringify(['이것에 기대는 것', '이것이 기대는 것', '고치기']), JSON.stringify(acts));

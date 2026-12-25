@@ -60,6 +60,7 @@ export const PROJECTS: Record<string, string> = {
   '복사했습니다.': 'Copied.',
   '복사': 'Copy',
   '프로젝트로': 'To the project',
+  '프로젝트 보기': 'See the project',
   '누구에게 줄 링크인지': 'Whom the link is for',
   '링크 만들기': 'Make a link',
   '메모': 'Note',

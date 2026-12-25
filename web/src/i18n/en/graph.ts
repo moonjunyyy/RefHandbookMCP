@@ -12,6 +12,7 @@ export const GRAPH: Record<string, string> = {
   '주제를 누르면 그 행으로 펼쳐지고, 노드를 누르면 여기에 내용이 보입니다': 'Press a topic to open it into its rows; press a node to read it here',
   '행 {n}개': '{n} rows',
   '나가는 연결': 'Links out',
+  '근거': 'How it is known',
   '들어오는 연결': 'Links in',
   '축소': 'Zoom out',
   '확대': 'Zoom in',

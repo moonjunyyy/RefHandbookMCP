@@ -26,8 +26,8 @@ export default async function widget(host: HTMLElement, ctx: WidgetContext): Pro
   const manages = mine.filter(p => p.may?.manage || p.role === 'owner').length;
   const room = fit(ctx);
   replace(host,
-    h('div', { class: 'widget-top' }, stats([{ n: mine.filter(p => !p.archived).length, label: t('프로젝트') },
-                                             ...(manages ? [{ n: manages, label: t('관리') }] : [])])),
+    h('div', { class: 'widget-top' }, stats([{ n: mine.filter(p => !p.archived).length, label: t('프로젝트'), href: '/projects' },
+                                             ...(manages ? [{ n: manages, label: t('관리'), href: '/projects' }] : [])])),
     items(mine.slice(0, room).map(p => ({
       href: `/projects/${p.cn}`, text: p.title, title: p.description || p.title,
       sub: [p.role === 'owner' ? t('주인') : '', p.archived ? t('보관됨') : p.description].filter(Boolean).join(' · '),

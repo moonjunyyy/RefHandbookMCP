@@ -289,7 +289,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                                "author": ver["author"], "asked": ver["created"], "note": ver["note"],
                                "widens": caps.kind(a["kind"]).widens(caps, now["spec"] if now else None, ver["spec"]),
                                "spec": ver["spec"], "now": now["spec"] if now else None, "body": (ver["body"] or "")[:SHOWN]})
-            rules = [{"id": r["id"], "phase": r["phase"], "severity": r["severity"], "message": r["message"], "why": r["why"],
+            rules = [{"id": r["id"], "record": ws.caps.find("rule", r["id"]) is not None, "phase": r["phase"], "severity": r["severity"], "message": r["message"], "why": r["why"],
                       "body": r["body"], "approval": r["approval"],
                       "replaces": [{"id": o["id"], "message": o.get("message", ""), "body": o.get("body", "")} for o in r["replaces"]]}
                      for r in proposals.open_proposals(ws.g)]

@@ -52,7 +52,7 @@ grep '^BAD' responsive.log | head -20
 # every page at every width from 320px to 1920px (fluid.js, docs/frame.md §1.6), and the rules of arrangement on every
 # page (rhythm.js, §1.7); the sign-in's pages are the server's, rendered first (fluid-pages.py)
 python3 fluid-pages.py > /dev/null
-for s in fluid rhythm; do
+for s in fluid rhythm links; do
   node $s.js > $s.log 2>&1
   line=$(head -1 $s.log)
   echo "$line"

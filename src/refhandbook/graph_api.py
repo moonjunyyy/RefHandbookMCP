@@ -41,6 +41,7 @@ from .store import Handbook, HandbookError
 
 PREFIX = "/handbook/api/v1"
 CONTENT = 6000  # how much of a node's content one reading carries
+LINKED = 60  # how many of a node's links, each way, are named one by one (the counts are of all)
 HIDDEN_TAGS = "tag:structure:"  # the mark of the structure is on every entry: it joins nothing
 
 
@@ -130,16 +131,27 @@ def opened(g: Graph, entry: str) -> dict[str, Any]:
 
 
 def node(g: Graph, node_id: str) -> dict[str, Any]:
-    """One node: what it is, what it says, and how many links of each type leave and reach it."""
+    """One node: what it is, what it says and how it is known, and the links that leave and reach it — how many of each
+    type, and the first of them by name, so a number leads to what it counts."""
     n = g.get_node(node_id)
     if n is None:
         raise ApiError(404, "not_found", f"no node {node_id!r}")
     count = lambda col: dict(g.db.execute(  # noqa: E731
         f"SELECT type, COUNT(*) FROM k_edges WHERE {col} = ? GROUP BY type ORDER BY type", (node_id,)))
+    rows = _row_types(g)
+
+    def named(col: str, other: str) -> list[dict[str, Any]]:
+        got = g.db.execute(
+            f"SELECT e.type, e.{other}, n.type, n.state FROM k_edges e JOIN k_nodes n ON n.id = e.{other} WHERE e.{col} = ?"
+            f" AND e.{other} NOT LIKE '{HIDDEN_TAGS}%' ORDER BY e.type, e.clock LIMIT {LINKED}", (node_id,)).fetchall()
+        return [{"link": link, "id": i, "type": type_, "state": state, "title": entry_api.title(g, i),
+                 "reads": type_ == "entry" or type_ in rows} for link, i, type_, state in got]  # reads: the tree can be read from it
+
     text = n["content"] or ""
     return {"id": node_id, "type": n["type"], "state": n["state"], "author": n["author"], "title": entry_api.title(g, node_id),
             "name": (n["attrs"] or {}).get("xref", ""), "content": text[:CONTENT], "cut": len(text) > CONTENT,
-            "out": count("src"), "in": count("dst")} | ({"question": (n["attrs"] or {}).get("question") or ""}
+            "evidence": (n["attrs"] or {}).get("evidence") or "",
+            "out": count("src"), "in": count("dst"), "leaves": named("src", "dst"), "reaches": named("dst", "src")} | ({"question": (n["attrs"] or {}).get("question") or ""}
                                                       if n["type"] == "entry" else {})
 
 

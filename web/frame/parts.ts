@@ -293,7 +293,7 @@ export function meta(...children: Child[]): HTMLElement {
   return h('p', { class: 'meta' }, ...children);
 }
 
-export function tag(text: string, kind = ''): HTMLElement {
+export function tag(text: Child, kind = ''): HTMLElement {
   return h('span', { class: `tag ${kind}`.trim() }, text);
 }
 

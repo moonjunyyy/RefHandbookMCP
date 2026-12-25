@@ -892,7 +892,10 @@ button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
 .kg-meta { margin: 0 0 var(--s2); color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 .kg-text { margin: 0 0 var(--s2); padding: var(--s2); max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; background: var(--soft); border-radius: var(--grid-radius); }
 .kg-links { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s2); margin: 0; color: var(--muted); font-size: .85rem; }
-.kg-links dd { margin: 0; overflow-wrap: anywhere; }
+.kg-links dd { margin: 0; overflow-wrap: break-word; }
+.kg-linked { margin: 0 0 var(--s1); font-size: .85rem; }
+.kg-links .kg-linked { font-size: inherit; }
+.kg-linked ul { margin: var(--s1) 0 var(--s2); max-height: 30vh; overflow: auto; }
 @media (max-width: 760px) { .kg { grid-template-columns: minmax(0, 1fr); } }
 /* the same graph read as a tree (pages/tree.ts): the drawing's card, its side, the site's ul.tree */
 .kg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }

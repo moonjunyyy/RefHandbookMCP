@@ -49,6 +49,7 @@ def test_a_proposal_is_approved_only_by_the_user(client):
         g.define_rule("rv_page", "check", "rv_page(R) :- w_row(Self, X, R, claim).", actor="model",
                       applies_to="entry", message="{R}")
     r = call(client, "GET", "/overview").json()["rules"][0]
+    assert r["record"] is False  # proposed in the kernel itself: no capability record to lead to
     assert r["id"] == "rv_page" and r["approval"] == proposals.approval_sha(g, "rv_page")[:12] and "w_row" in r["body"]
     yes = {"decision": "approve", "seen": r["approval"]}
     assert call(client, "POST", "/rules/rv_page", yes, write_header=False).status_code == 403  # a form of another site

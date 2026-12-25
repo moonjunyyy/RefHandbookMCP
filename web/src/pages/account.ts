@@ -5,6 +5,7 @@ import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, 
 import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
+import { projectRef, userRef } from '../lib/refs';
 
 interface Me { user: Json; roles: string[]; may: Record<string, boolean>; shells: string[]; requests: boolean; invites: boolean }
 
@@ -41,10 +42,14 @@ function oneTime(uid: string, password: string, what: string): HTMLElement {
       onclick: () => copyText(password) }, t('복사'))));
 }
 
+/** The groups that are projects, by name: each a page of its own (the rest are the system's, with nothing more to say). */
+const projectGroups = (): Promise<Set<string>> => account().get('/projects').then((r: Json) => new Set((r.projects as Json[]).map(p => String(p.cn))), () => new Set<string>());
+const groupTag = (g: string, projects: Set<string>): HTMLElement => tag(projects.has(g) ? projectRef(g) : g);
+
 // ── one's own account ───────────────────────────────────────────────────
 
 export async function mine(): Promise<void> {
-  const m = await load();
+  const [m, projects] = await Promise.all([load(), projectGroups()]);
   const u = m.user;
   replace(main(),
     pageHead(u.display_name || u.uid, tabs(m)),
@@ -53,7 +58,7 @@ export async function mine(): Promise<void> {
         h('dt', null, t('사용자명')), h('dd', null, h('code', null, u.uid)),
         h('dt', null, 'UID / GID'), h('dd', null, `${u.uid_number} / ${u.gid_number}`),
         h('dt', null, t('홈')), h('dd', null, h('code', null, u.home)),
-        h('dt', null, t('그룹')), h('dd', null, u.groups.map((g: string) => tag(g))),
+        h('dt', null, t('그룹')), h('dd', null, u.groups.map((g: string) => groupTag(g, projects))),
         h('dt', null, t('역할')), h('dd', null, m.roles.filter(r => r !== 'user').join(', ') || t('사용자')),
         h('dt', null, t('기억된 기기')), h('dd', null, h('a', { href: `${frame.signin}/devices` }, t('보기 · 해제'))))),
       section(t('프로필'), form({}, async (f, b) => {
@@ -87,7 +92,7 @@ export async function mine(): Promise<void> {
 export async function users(): Promise<void> {
   const m = await load();
   const q = new URLSearchParams(location.search).get('q') ?? '';
-  const list = (await account().get(`/users?q=${encodeURIComponent(q)}`)) as Json[];
+  const [list, projects] = await Promise.all([account().get(`/users?q=${encodeURIComponent(q)}`) as Promise<Json[]>, projectGroups()]);
   const p = frame.portal;
   replace(main(),
     pageHead(t('사용자'), tabs(m)),
@@ -101,7 +106,7 @@ export async function users(): Promise<void> {
         h('tbody', null, list.map(u => h('tr', null,
           h('td', null, link(`${p}/admin/users/${u.uid}`, h('code', null, u.uid))),
           h('td', null, u.display_name || u.name), h('td', null, u.mail),
-          h('td', { class: 'wrap' }, u.groups.join(', ')),
+          h('td', { class: 'wrap' }, u.groups.map((g: string, i: number) => [i > 0 && ', ', projects.has(g) ? projectRef(g) : g])),
           h('td', null, u.disabled ? tag(t('비활성'), 'bad') : !u.complete ? tag(t('불완전'), 'warn') : tag(t('활성'), 'ok')))))))
         : empty(t('맞는 사용자가 없습니다.'))));
 }
@@ -129,7 +134,7 @@ export async function newUser(): Promise<void> {
 export async function user(uid: string): Promise<void> {
   const m = await load();
   const p = frame.portal;
-  const d = await account().get(`/users/${encodeURIComponent(uid)}`);
+  const [d, projects] = await Promise.all([account().get(`/users/${encodeURIComponent(uid)}`), projectGroups()]);
   const u = d.user, may = d.may as Record<string, boolean>;
   const reload = () => user(uid);
   const actions = [
@@ -171,7 +176,7 @@ export async function user(uid: string): Promise<void> {
         h('dt', null, t('로그인 실패')), h('dd', null, String(u.failed_logins)))),
       section(t('작업'), actions.length ? actions : empty(uid === m.user.uid ? t('자기 계정은 내 계정에서 바꿉니다.') : t('이 계정에 할 수 있는 작업이 없습니다.'))),
       section(t('그룹'),
-        h('ul', { class: 'groups' }, u.groups.map((g: string) => h('li', null, tag(g),
+        h('ul', { class: 'groups' }, u.groups.map((g: string) => h('li', null, groupTag(g, projects),
           may.manage_groups && g !== uid && h('button', { class: 'link danger-text', onclick: async (e: Event) => {
             if (await act(e.target as HTMLButtonElement, () => account().del(`/users/${uid}/groups/${g}`))) reload();
           } }, t('빼기'))))),
@@ -196,7 +201,7 @@ export async function requests(): Promise<void> {
         form({ class: 'inline' }, async (f, b) => {
           const out = await act(b, () => account().post(`/requests/${r.id}/approve`, values(f)));
           if (out) replace(main(), pageHead(t('사용 신청'), tabs(m)), oneTime(out.user.uid, out.password, t('계정을 만들었습니다')),
-            h('p', null, link(`${frame.portal}/admin/requests`, t('다른 신청 보기'))));
+            h('p', { class: 'actions' }, link(`${frame.portal}/admin/users/${out.user.uid}`, t('계정 보기')), link(`${frame.portal}/admin/requests`, t('다른 신청 보기'))));
           warn(out);
         }, shellSelect(m), h('button', null, t('승인'))),
         h('button', { class: 'secondary', onclick: async (e: Event) => {
@@ -222,7 +227,7 @@ export async function invites(): Promise<void> {
       h('div', { class: 'actions' }, h('button', null, t('링크 만들기'))))),
     section(t('살아 있는 링크 ({n})', { n: list.length }), list.length ? h('div', { class: 'table-wrap' }, h('table', null,
       h('thead', null, h('tr', null, [t('메모'), t('만든 사람'), t('만든 때'), t('기한'), ''].map(x => h('th', null, x)))),
-      h('tbody', null, list.map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, i.created_by),
+      h('tbody', null, list.map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, userRef(i.created_by)),
         h('td', null, when(i.created)), h('td', null, when(i.expires)),
         h('td', null, h('button', { class: 'secondary', onclick: async (e: Event) => {
           if (await act(e.target as HTMLButtonElement, () => account().post(`/invites/${i.id}/revoke`))) void invites();

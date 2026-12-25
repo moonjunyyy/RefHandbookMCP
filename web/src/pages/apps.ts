@@ -27,6 +27,8 @@ export async function setOn(c: Card, on: boolean): Promise<void> {
 
 const fresh = (c: Card) => prefs.seen.length > 0 && !prefs.seen.includes(c.id);
 const mark = (c: Card, big = true) => h('span', { class: `app-icon${big ? ' big' : ''}`, 'aria-hidden': 'true' }, c.icon || c.title.slice(0, 1));
+/** An app's tag: the apps of the same one. */
+const tagged = (x: string) => tag(link(`/apps?tag=${encodeURIComponent(x)}`, x));
 const added = (c: Card) => prefs.apps.includes(c.id);
 
 /** The store: a search, the chips, the person's apps, the apps to add. */
@@ -72,7 +74,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
       h('div', { class: 'store-text' },
         h('h3', null, link(`/app/${c.id}`, c.title), fresh(c) && [' ', tag(t('새 앱'), 'ok')]),
         c.description && h('p', { class: 'desc' }, c.description),
-        c.tags.length > 0 && h('p', { class: 'tags' }, c.tags.map(x => tag(x)))),
+        c.tags.length > 0 && h('p', { class: 'tags' }, c.tags.map(tagged))),
       !!frame.uid && h('div', { class: 'app-tools' }, add(c)));
   }
   function add(c: Card): HTMLButtonElement {
@@ -126,7 +128,7 @@ export async function app(id: string): Promise<void> {
   function draw(): void {
     replace(head, mark(c!),
       h('div', { class: 'store-text' }, h('h1', null, c!.title, fresh(c!) && [' ', tag(t('새 앱'), 'ok')]),
-        c!.description && h('p', { class: 'desc' }, c!.description), c!.tags.length > 0 && h('p', { class: 'tags' }, c!.tags.map(x => tag(x)))));
+        c!.description && h('p', { class: 'desc' }, c!.description), c!.tags.length > 0 && h('p', { class: 'tags' }, c!.tags.map(tagged))));
     replace(acts,
       !frame.uid ? primaryLink(`${frame.signin}/login?next=/app/${c!.id}`, t('로그인'))
       : added(c!) ? [c!.href && c!.href.replace(/\/$/, '') !== `/app/${c!.id}` && primaryLink(c!.href, t('열기')), button(t('빼기'), async () => { await setOn(c!, false); draw(); }, 'secondary')]

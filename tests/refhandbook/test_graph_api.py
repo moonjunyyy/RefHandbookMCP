@@ -89,6 +89,10 @@ def test_a_node_says_what_it_is_and_nothing_is_written(client):
     one = get(client, "/node", id=e1).json()
     assert (one["type"], one["state"], one["name"], one["content"], one["cut"]) == ("object", "established", "geo/E1", "the object", False)
     assert one["in"]["ref"] == 2 and one["in"]["basis"] == 1  # two topics, and the statement that rests on it
+    # each number leads to what it counts: the topics that route to it, and the statement that rests on it, by name
+    assert sorted((x["link"], x["type"], x["reads"]) for x in one["reaches"] if x["type"] != "session") == [("basis", "object", True), ("ref", "entry", True), ("ref", "entry", True)]
+    assert {x["id"] for x in one["reaches"] if x["type"] == "entry"} == {geo, _num} and all(x["title"] for x in one["reaches"])
+    assert "evidence" in one
     assert get(client, "/node", id="n:nothing").status_code == 404
     get(client, "/graph")
     get(client, "/graph/entry", id=geo)

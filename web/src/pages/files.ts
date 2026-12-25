@@ -7,6 +7,7 @@ import { api, button, empty, frame, h, help, link, main, meta, pageHead, primary
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { folderPage, pathHere, placeSwitch } from '../lib/folder';
+import { projectRef } from '../lib/refs';
 
 const storage = api('/vault/api/v1/storage');
 
@@ -40,7 +41,7 @@ export async function places(): Promise<void> {
     return h('li', { class: 'item' },
       h('div', { class: 'item-head' }, open ? link(placeHref(p.id), nameOf(p)) : h('b', null, nameOf(p)),
         tag(t(word), kind), p.ro && tag(t('읽기 전용'))),
-      p.path && meta(h('code', null, p.path)),
+      (p.path || p.group) && meta(p.path && h('code', null, p.path), p.path && p.group && ' · ', p.group && projectRef(p.group, t('프로젝트 보기'))),
       !open && h('p', { class: 'reason' }, p.ready ? p.reason : t(WHY[p.why] ?? WHY['no-storage'])));
   };
   replace(main(), pageHead(t('파일')),
@@ -77,6 +78,6 @@ export async function place(pid: string): Promise<void> {
   }, path);
   title(`${path ? path.split('/').pop() + ' · ' : ''}${nameOf(p)} · ${t('파일')}`);
   replace(main(), pageHead(t('파일')),
-    meta(link('/files', t('저장소 목록')), ' · ', h('b', null, nameOf(p)), ' ', h('code', null, p.path), p.ro && [' ', tag(t('읽기 전용'))]),
+    meta(link('/files', t('저장소 목록')), ' · ', h('b', null, nameOf(p)), ' ', h('code', null, p.path), p.group && [' · ', projectRef(p.group, t('프로젝트 보기'))], p.ro && [' ', tag(t('읽기 전용'))]),
     switcher, page);
 }

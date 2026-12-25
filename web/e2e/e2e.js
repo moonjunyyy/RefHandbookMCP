@@ -362,7 +362,7 @@ async function run() {
   await sleep(200);
   // (e2) the calendar chip's menu (C25): rename, hide, its own address; a new calendar; deleted with its name typed
   await menuOf(page, '.cal-sources .chip:has-text("lab")');
-  step('캘린더 칩의 메뉴: 숨기기·이것만·이름·색·구독 주소·지우기', JSON.stringify(await menuItems(page)) === '["숨기기","이것만 보기","이름·색 바꾸기…","구독 주소…","지우기"]'
+  step('프로젝트 캘린더 칩의 메뉴: 숨기기·이것만·이름·색·구독 주소·프로젝트·지우기', JSON.stringify(await menuItems(page)) === '["숨기기","이것만 보기","이름·색 바꾸기…","구독 주소…","프로젝트 보기","지우기"]'
     && (await texts(page, '.menu[role=menu] .menu-item .detail')).some((d) => d.includes('프로젝트 lab')), JSON.stringify(await menuItems(page)));
   await pickItem(page, '이름·색 바꾸기…');
   await page.waitForSelector('dialog[open] input[name=name]');
@@ -1625,7 +1625,7 @@ async function run() {
   step('마운트된 폴더가 /work 옆에 있다', (await texts(page, 'main .place-switch a')).join() === '/work,/Vault,/Workspace', JSON.stringify(await texts(page, 'main .place-switch a')));
   await page.click('main .place-switch a:has-text("/Workspace")');
   await page.waitForSelector(rowSel('README.md'));
-  step('마운트된 폴더도 같은 폴더 페이지로 열린다 — 어느 정책이 붙였는지와 함께', page.url().endsWith('/agents/files/cccc000011112222') && (await rowsOf()).join() === 'src/,README.md' && (await texts(page, 'main .meta')).join().includes('정책 dev'), JSON.stringify([page.url(), await rowsOf(), await texts(page, 'main .meta')]));
+  step('마운트된 폴더도 같은 폴더 페이지로 열린다 — 어느 정책이 붙였는지와 함께', page.url().endsWith('/agents/files/cccc000011112222') && (await rowsOf()).join() === 'NNG-lean/,OnlineViL/,RefHandbookMCP/,src/,README.md' && (await texts(page, 'main .meta')).join().includes('정책 dev'), JSON.stringify([page.url(), await rowsOf(), await texts(page, 'main .meta')]));
   await menuOf(page, rowSel('README.md'));
   await pickItem(page, '지우기');
   step('거기서 지우면 그 폴더의 .trash 로 간다고 묻는다', (await texts(page, 'dialog[open] p')).join().includes('.trash 로 옮깁니다'), JSON.stringify(await texts(page, 'dialog[open] p')));
@@ -1684,7 +1684,7 @@ async function run() {
   const sent = appr().decided[2];
   step('모델이 요청한 실행: 키 · 모델 · 역할과 한도를 정해 승인하면 그 실행으로 간다', sent?.[0] === 'runs/run:ask1' && sent[1].grant.max_agents === 4 && sent[1].grant.routes[0].key === 'anthropic/main' && sent[1].grant.routes[0].roles.length === 3 && page.url().includes('/agents/runs/run%3Aask1'), JSON.stringify([sent, page.url()]));
   await open(page, `${BASE}/approvals`, 'main p.empty');
-  step('다 정하면 기다리는 것이 없다고 말하고, 정책과 기록으로 이어진다', (await texts(page, 'main section .actions a')).join() === '정책 2개,기능 기록 4개', JSON.stringify(await texts(page, 'main section')));
+  step('다 정하면 기다리는 것이 없다고 말하고, 정책과 기록으로 이어진다', (await texts(page, 'main section .actions a')).join() === '정책 2개,기능 기록 10개', JSON.stringify(await texts(page, 'main section')));
   await page.click('main a:text-is("정책 2개")');
   await page.click('main .item-head a:has-text("dev")');
   await page.waitForSelector('main .mount-row');

@@ -7,6 +7,7 @@ import { n_, t } from '../lib/i18n';
 import { flowProgress, flowView, presetItem } from './flows';
 import { Key, providerName, roleName } from './grant';
 import { folderPage, pathHere, placeSwitch } from '../lib/folder';
+import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from '../lib/refs';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -69,8 +70,7 @@ function flowSection(r: Json): HTMLElement {
   return section(t('순서도'),
     h('p', { class: 'small' }, h('b', null, t('지나온 길:')), ' ', path.length ? path.join(' → ') : t('아직 시작하지 않았습니다.')),
     end && h('p', { class: 'flash error' }, t('순서도가 중간에 멈췄습니다: {reason}', { reason: end })),
-    flowView(r.flow, states, taken),
-    r.preset && h('p', { class: 'small' }, link(`/agents/presets/${r.preset}`, t('이 프리셋 열기'))));
+    flowView(r.flow, states, taken));
 }
 
 let poll = 0, runVersion = 0;
@@ -89,13 +89,13 @@ function branchState(state: string): [string, string] {
 }
 
 /** The run's branch over the repositories of its read-write mounts: each one's place, what became of it, what git said. */
-function branches(b: Json | null): Child {
+function branches(b: Json | null, places: Json[]): Child {
   if (!b) return false;
   return section(h('span', null, t('브랜치'), ' ', h('code', null, b.branch)),
     b.why && meta(b.why),
     b.repos.length > 0 && h('ul', { class: 'plain branches' }, b.repos.map((r: Json) => {
       const [label, kind] = branchState(r.state);
-      return h('li', null, h('code', null, r.repo), ' ', tag(label, kind),
+      return h('li', null, sandboxPathRef(places, r.repo), ' ', tag(label, kind),
         r.files > 0 && [' ', h('span', { class: 'small' }, t('파일 {n}개', { n: r.files }))],
         r.why && h('pre', { class: 'wrap small' }, r.why));
     })));
@@ -124,6 +124,8 @@ async function drawRun(id: string, background = false): Promise<void> {
     }
     return;
   }
+  // where the repositories of the run's branch are among the person's files
+  const places: Json[] = r.branches?.repos?.length ? await agents.get('/places').then((x: Json) => x.places, () => []) : [];
   if (version !== runVersion || !here()) return;
   if (r.state === 'open') schedule();
   const data = JSON.stringify(r);
@@ -140,7 +142,7 @@ async function drawRun(id: string, background = false): Promise<void> {
   const g = r.grant;
   replace(root,
     pageHead(r.title || r.id), meta(h('code', null, r.id), ' ', phase(r.phase),
-      ' · ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') })),
+      ' · ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') }), r.preset && [' · ', t('프리셋'), ' ', presetRef(r.preset)]),
     r.approve_url && h('p', { class: 'flash' }, t('Claude가 요청한 실행입니다. 승인 화면에서 키·모델·한도를 정해 승인하면 시작합니다.'), ' ',
       h('a', { href: r.approve_url }, t('승인 화면으로'))),
     h('div', { role: 'status', class: 'muted small', 'data-run-update': '' }),
@@ -148,11 +150,11 @@ async function drawRun(id: string, background = false): Promise<void> {
     r.flow ? section(t('입력'), r.input ? h('p', null, r.input) : empty(t('없음 (블럭의 명령만으로 실행)')))
       : section(t('목표'), h('p', null, r.goal)),
     g && section(t('허가'),
-      h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, x.key), ` ${x.model} `,
+      h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
         h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '))))),
-      meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention} · 정책 {policy}',
+      meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
         { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
-          context: g.context, retention: g.retention, policy: g.policy }),
+          context: g.context, retention: g.retention }), ' · ', t('정책'), ' ', policyRef(g.policy),
         Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
       (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
@@ -182,7 +184,7 @@ async function drawRun(id: string, background = false): Promise<void> {
           h('button', { class: 'secondary' }, t('프리셋으로 저장'))))),
     r.result && section(h('span', null, t('결과'), ' ', tag(r.result.outcome)), h('pre', { class: 'wrap' }, r.result.text),
       r.result.notes.map((n: Json) => h('p', { class: 'small' }, `[${n.id}] ${n.text}`))),
-    branches(r.branches),
+    branches(r.branches, places),
     r.board.length > 0 && section(t('공유된 노트'), r.board.map((n: Json) =>
       h('p', { class: 'small' }, tag(n.state, n.state === 'verified' ? 'ok' : ''), ` ${n.text}`))));
   const field = root.querySelector<HTMLInputElement>('input[name=name]');
@@ -211,7 +213,7 @@ export async function keys(): Promise<void> {
     (opts.providers as string[]).map(p => h('option', { value: p }, p === 'custom' ? t('Custom (표준 형식 서버)') : providerName(p))));
   replace(main(),
     pageHead(t('API 키')),
-    section(t('등록된 키 ({n})', { n: list.length }), list.length ? list.map(k => h('div', { class: 'item' },
+    section(t('등록된 키 ({n})', { n: list.length }), list.length ? list.map(k => h('div', { class: 'item', id: k.ref },
       h('div', { class: 'item-head' }, h('b', null, k.ref), tag(providerName(k.provider)), h('code', null, k.fingerprint),
         tag(k.status, k.status === 'ok' ? 'ok' : k.status === 'unchecked' ? 'warn' : 'bad'),
         h('span', { class: 'muted small' }, `${FORMAT[k.format] ?? k.format}${k.base_url ? ' · ' + k.base_url : ''} · ${t('마지막 사용 {when}', { when: when(k.last_used) })}`)),
@@ -236,6 +238,7 @@ export async function keys(): Promise<void> {
           h('input', { name: 'secret', type: 'password', autocomplete: 'new-password' })),
         custom,
         h('div', { class: 'actions' }, h('button', null, t('확인하고 등록'))))));
+  intoView();
 }
 
 // ── files ───────────────────────────────────────────────────────────────────
@@ -280,4 +283,4 @@ export async function files(pid = WORK): Promise<void> {
 }
 
 /** The policies that mount a place, each a link to where it is set. */
-const policiesOf = (p: Json): Child => [t('정책'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', link(`/approvals/policies/${encodeURIComponent(n)}`, n)])];
+const policiesOf = (p: Json): Child => [t('정책'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', policyRef(n)])];

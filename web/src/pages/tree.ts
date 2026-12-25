@@ -9,6 +9,7 @@ import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { editButton } from '../lib/kg-edit';
 import { handbookTabs } from '../lib/navigation';
+import { nodeSays } from '../lib/kg-node';
 
 const hb = api('/handbook/api/v1');
 
@@ -110,12 +111,8 @@ export async function tree(): Promise<void> {
     if (!r) { replace(side, empty(t('노드를 누르면 여기에 내용이 보입니다'))); return; }
     try {
       const one = await hb.get(`/node?id=${encodeURIComponent(r.id)}`);
-      const count = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(' · ') || '—';
       replace(side,
-        h('h2', null, one.title),
-        h('p', { class: 'kg-meta' }, [one.type, one.state, one.name].filter(Boolean).join(' · ')),
-        one.content && one.content !== one.title ? h('pre', { class: 'kg-text' }, one.content + (one.cut ? ' …' : '')) : false,
-        h('dl', { class: 'kg-links' }, h('dt', null, t('나가는 연결')), h('dd', null, count(one.out)), h('dt', null, t('들어오는 연결')), h('dd', null, count(one.in))),
+        nodeSays(one),
         h('div', { class: 'actions' },
           button(t('이것에 기대는 것'), () => go(r.id, 'down'), 'secondary'),
           button(t('이것이 기대는 것'), () => go(r.id, 'up'), 'secondary'),

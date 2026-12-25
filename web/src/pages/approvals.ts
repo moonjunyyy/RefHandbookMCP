@@ -46,7 +46,7 @@ const HOST = 'host';  // what a policy without an image stands on: the host's us
 function value(key: string, v: Json): Child {
   if (typeof v === 'boolean') return v ? t('예') : t('아니오');
   if (key === 'policy' && typeof v === 'string' && v) return link(policyHref(v), v);
-  if (key === 'layers' && Array.isArray(v)) return v.map((x, i) => [i > 0 && ' ', link(recordHref('layer', String(x).split('@')[0]), String(x))]);
+  if ((key === 'layers' || key === 'parents') && Array.isArray(v) && v.length) return v.map((x, i) => [i > 0 && ' ', layerRef(String(x))]);
   if (key === 'egress' && Array.isArray(v)) return v.map((x, i) => [i > 0 && ' ', link(recordHref('egress', String(x)), String(x))]);
   if (Array.isArray(v) && v.every(x => typeof x === 'string' || typeof x === 'number')) return v.join(' ') || h('span', { class: 'muted' }, '-');
   if (v === null || v === undefined || v === '') return h('span', { class: 'muted' }, '-');
@@ -92,7 +92,7 @@ export async function waiting(): Promise<void> {
      changes(g.now, g.spec), folded(t('본문'), g.body), g.now && h('details', null, h('summary', null, t('설정 전부')), fields(g.spec))],
     t('승인'), yes => channel.post(`/grants/${seg(g.kind)}/${seg(g.name)}`, { version: g.version, decision: yes ? 'approve' : 'reject' }));
   const rule = (r: Json) => waits(
-    [link(recordHref('rule', r.id), h('b', null, r.id)), tag(r.phase), tag(t('승인하면 {severity}', { severity: r.severity }), 'warn')],
+    [r.record ? link(recordHref('rule', r.id), h('b', null, r.id)) : h('b', null, r.id), tag(r.phase), tag(t('승인하면 {severity}', { severity: r.severity }), 'warn')],
     [h('p', null, r.message), r.why && h('p', { class: 'small muted' }, r.why), h('pre', null, r.body),
      r.replaces.map((o: Json) => h('details', null, h('summary', null, t('승인하면 은퇴하는 규칙 {id}', { id: o.id })), h('p', { class: 'small muted' }, o.message), h('pre', null, o.body)))],
     r.replaces.length ? t('승인 ({ids} 대체)', { ids: r.replaces.map((o: Json) => o.id).join(' ') }) : t('승인'),

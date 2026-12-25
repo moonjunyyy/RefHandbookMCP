@@ -11,6 +11,7 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { flowView } from './flows';
 import { POLICIES } from './projects';
+import { userRef } from '../lib/refs';
 
 const board = api('/board/api/v1');
 const P = '/board';
@@ -19,7 +20,8 @@ const NOTICES = 'notice';
 const PROJECTS = 'project';
 /** What each kind of share is called; where a taken one lands, when it has a page of its own. */
 const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('레이어') };
-const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}` };
+const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}`,
+  layer: name => `/approvals/records/layer/${encodeURIComponent(name)}` };
 const kindName = (k: string) => t(KIND[k] ?? k);
 
 type Render = (text: string) => string;
@@ -138,8 +140,8 @@ function shareCard(s: Json, d: Board, reload: () => void): HTMLElement {
     h('div', { class: 'store-text' },
       h('h3', null, h('button', { type: 'button', class: 'link', onclick: () => void act(null, () => openShare(s, reload)) }, s.title)),
       s.about && h('p', { class: 'desc' }, s.about),
-      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(t('내 공유'), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
-      meta([h('code', null, s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
+      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(HOME[s.kind] ? link(HOME[s.kind](s.name), t('내 공유')) : t('내 공유'), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
+      meta([userRef(s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
         .flatMap((x, i) => [i > 0 && ' · ', h('span', null, x)]))),
     h('div', { class: 'app-tools' }, !mine && button(t('가져오기'), () => openShare(s, reload), 'secondary'),
       (mine || d.me.admin) && menuButton(menuOf, t('{title} 메뉴', { title: s.title }))));
@@ -171,7 +173,7 @@ async function openShare(s: Json, reload: () => void): Promise<void> {
   const full = await board.get(`/shares/${s.id}`);
   const take = await dialog(full.title, h('div', { class: 'share-detail' },
     full.about && h('p', null, full.about),
-    meta(kindName(full.kind), ' · ', h('code', null, full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
+    meta(kindName(full.kind), ' · ', userRef(full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
     full.kind === 'preset' ? presetPreview(full.payload) : layerPreview(full.payload)),
     { ok: t('가져오기'), cancel: t('닫기') });
   if (take) await takeDialog(full, reload);

@@ -209,7 +209,7 @@ const isDir = (map, rel) => !rel || map.get(rel) === null || [...map.keys()].som
 
 function resetWork() {
   work = new Map([['notes.txt', 'remember the milk\n'], ['runs/r1/report.md', '# done\n'], ['runs/r1/data/x.csv', '1,2\n']]);
-  mounted = new Map([['cccc000011112222', new Map([['src/main.py', 'print(1)\n'], ['README.md', '# Workspace\n'], ['.git/HEAD', 'ref: refs/heads/dev\n']])],
+  mounted = new Map([['cccc000011112222', new Map([['src/main.py', 'print(1)\n'], ['RefHandbookMCP/README.md', '# R\n'], ['NNG-lean/README.md', '# N\n'], ['OnlineViL/README.md', '# O\n'], ['README.md', '# Workspace\n'], ['.git/HEAD', 'ref: refs/heads/dev\n']])],
                      ['dddd000011112222', new Map([['Papers/a.pdf', '%PDF'], ['index.md', '# Vault\n']])]]);
 }
 const SANDBOX = [{ id: 'work', name: '/work', targets: ['/work'], source: '', ro: false, shared: false, policies: ['default', 'dev'], status: 'ok', reason: '' },
@@ -234,7 +234,7 @@ const policyOf = (name, more = {}) => ({ name, description: '', image: 'host', n
 function resetApprovals() {
   appr = {
     grants: [{ kind: 'policy', name: 'dev', version: 3, current: 2, author: 'model', asked: AT, note: '외부 접속 하나 더', widens: ['the egress npm'], now: { egress: ['pypi'], network: true }, spec: { egress: ['pypi', 'npm'], network: true }, body: '' }],
-    rules: [{ id: 'rv_basis', phase: 'check', severity: 'refuse', message: '근거 없는 주장', why: '같은 지적이 두 번 있었다', body: 'rv_basis(R) :- w_row(Self, X, R, claim).', approval: 'abcdef123456', replaces: [] }],
+    rules: [{ id: 'rv_basis', record: true, phase: 'check', severity: 'refuse', message: '근거 없는 주장', why: '같은 지적이 두 번 있었다', body: 'rv_basis(R) :- w_row(Self, X, R, claim).', approval: 'abcdef123456', replaces: [] }],
     runs: [{ id: 'run:ask1', title: '주간 정리', goal: '지난주 노트를 정리한다', preset: null, requested: AT, by: 'model' }],
     policies: [policyOf('default', { description: '기본: 계산, 네트워크 없음' }),
       policyOf('dev', { description: '개발', network: true, egress: ['pypi'], commands: ['*'], exec_work: true, layers: ['lean-mathlib@11'],
@@ -242,6 +242,12 @@ function resetApprovals() {
     records: [recordOf('policy', 'default', { spec: { network: false } }), recordOf('policy', 'dev', { pending: 3, spec: { network: true, layers: ['lean-mathlib@11'] } }),
       recordOf('script', 'fsx', { description: '이름 붙은 뿌리 위의 파일 동작을 한 모듈로 모은 것', spec: { policy: 'dev', interpreter: 'python3', requires: ['grep', 'find'] }, body: 'print("hi")\n' }),
       recordOf('script', 'old-probe', { state: 'retired', reason: 'unused for 60 days', retire_at: AT, replaced_by: 'fsx', spec: { policy: 'dev' }, body: 'true\n' }),
+      recordOf('rule', 'rv_basis', { state: 'proposed', version: 1, spec: { phase: 'check', severity: 'refuse', message: '근거 없는 주장' }, body: 'rv_basis(R) :- w_row(Self, X, R, claim).\n' }),
+      recordOf('egress', 'pypi', { description: 'Python 패키지', spec: { hosts: ['pypi.org', 'files.pythonhosted.org'], ports: [443] } }),
+      recordOf('egress', 'npm', { description: 'npm 패키지', spec: { hosts: ['registry.npmjs.org'], ports: [443] } }),
+      recordOf('egress', 'arxiv', { description: 'arXiv', spec: { hosts: ['arxiv.org', 'export.arxiv.org'], ports: [443] } }),
+      recordOf('egress', 'github', { description: 'GitHub', spec: { hosts: ['github.com'], ports: [443] } }),
+      recordOf('egress', 'web', { description: '공개 호스트 전부', spec: { hosts: ['*'], ports: [443] } }),
       recordOf('layer', 'lean-mathlib', { description: 'Lean 4 와 Mathlib', used_by: [{ kind: 'policy', name: 'dev' }], spec: { policy: 'dev' }, body: 'lake build\n' })],
     jobs: [{ id: 'job:aa11', state: 'done', script: 'fsx', args: ['ws', 'sh', '--cd=RefHandbookMCP', 'git log -3'], exit: 0, policy: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 9.1, verdict: null },
       { id: 'job:bb22', state: 'failed', script: 'fsx', args: [], exit: 1, policy: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 75, verdict: { passed: false, condition: 'failed == 0' } }],
@@ -480,6 +486,7 @@ async function handle(route) {
   }
   if (p === '/account/api/v1/projects') return json(route, 200, { projects: [{ cn: 'lab', title: '실험실', member: true, role: 'owner', members: ['tester', 'bob'] }], may_create: true });
   if (p === '/account/api/v1/projects/lab' && req.method() === 'GET') return json(route, 200, labView());
+  if (p === '/account/api/v1/projects/chain' && req.method() === 'GET') return json(route, 200, { ...labView(), cn: 'chain', gid: 30002, title: '사슬', storage: '/project/chain', storage_ready: true });
   if (p === '/account/api/v1/projects/lab/base' && req.method() === 'PUT') { lab.base = ALL.filter((k) => (body(req).keys || []).includes(k)); return json(route, 200, labView()); }
   if ((m = /^\/account\/api\/v1\/projects\/lab\/roles\/([\w-]+)$/.exec(p))) {
     if (req.method() === 'DELETE') { lab.groups = lab.groups.filter((g) => g.id !== m[1]); return json(route, 200, labView()); }
@@ -666,9 +673,16 @@ async function handle(route) {
   if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
     { id: 'run:a1', title: '아침 보고', preset: 'daily', phase: 'done', agents: 1, tokens: 12000, requested_by: 'me', requested: 1765000000 },
     { id: 'run:a2', title: '긴 조사 — 여러 블럭을 거치는 실행', preset: '', phase: 'requested', agents: 3, tokens: 0, requested_by: 'model', requested: 1765003600 }]);
+  if (/\/agents\/api\/v1\/runs\/run:a[12]$/.test(decodeURIComponent(p)) && req.method() === 'GET') {  // the list's runs, bare
+    const id = decodeURIComponent(p).split('/').pop(), asked = id === 'run:a2';
+    return json(route, 200, { id, title: asked ? '긴 조사' : '아침 보고', phase: asked ? 'requested' : 'done', state: 'closed', requested_by: asked ? 'model' : 'user', goal: '오늘의 보고', input: '', preset: asked ? null : 'daily',
+      recipe: { input: '', title: '', grant: {}, flow: null }, error: null, grant: null, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: asked ? '/approvals/runs/run:a2' : null,
+      usage: { input: 0, output: 0, cache_read: 0 }, tree: [], result: null, board: [], branches: null });
+  }
   if (decodeURIComponent(p) === '/agents/api/v1/runs/run:b1' && req.method() === 'GET') {  // a run that ended, with its branches (agents/branches.py)
-    return json(route, 200, { id: 'run:b1', title: '노트 정리', phase: 'done', state: 'closed', requested_by: 'user', goal: '노트 정리', input: '노트 정리',
-      recipe: { input: '노트 정리', title: '', grant: {}, flow: null }, error: null, grant: null, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,
+    return json(route, 200, { id: 'run:b1', title: '노트 정리', phase: 'done', state: 'closed', requested_by: 'user', goal: '노트 정리', input: '노트 정리', preset: 'daily',
+      recipe: { input: '노트 정리', title: '', grant: {}, flow: null }, error: null, warnings: [],
+      grant: { routes: [{ key: 'anthropic/main', model: 'claude-x', roles: ['lead', 'worker'] }], max_agents: 2, max_spawns: 6, max_depth: 1, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'verified', policy: 'dev' }, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,
       usage: { input: 10, output: 20, cache_read: 0 }, tree: [], result: { outcome: 'done', text: '정리했습니다', notes: [] }, board: [],
       branches: { branch: 'run/b1', why: '', repos: [
         { repo: '/Workspace/RefHandbookMCP', state: 'merged', files: 3, why: '' },
@@ -703,7 +717,9 @@ async function handle(route) {
       const content = w.content ?? (entry ? n.title : `${n.title}\n본문`);
       const title = entry ? content : w.content === undefined ? n.title : `${n.title.split(' · ')[0]} · ${content.split('\n')[0]}`;
       return { id: n.id, type, state: n.state || '', author: w.content === undefined ? 'model' : 'user', title, name: '', content, cut: false,
-               out: { ref: 2 }, in: { ref: 1 }, ...(entry ? { question: w.question ?? '' } : {}) };
+               evidence: entry ? '' : 'measured (job:aa11bb22cc)', out: { ref: 2 }, in: { ref: 1 },
+               leaves: entry ? [{ link: 'ref', id: 'n:e1', type: 'object', state: 'established', title: 'E1 · the object', reads: true }, { link: 'ref', id: 'card:geo-where', type: 'card', state: '', title: 'Geo: where things are', reads: false }] : [],
+               reaches: [{ link: 'ref', id: 'n:geo', type: 'entry', state: '', title: '로그 차트', reads: true }], ...(entry ? { question: w.question ?? '' } : {}) };
     };
     if (p.endsWith('/node/edit') && req.method() === 'POST') {  // the person's edit: a topic's title or question, a statement's text
       const { id: at, field, value } = body(req), n = find(at);

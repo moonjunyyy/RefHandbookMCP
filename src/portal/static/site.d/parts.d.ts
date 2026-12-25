@@ -73,7 +73,7 @@ export declare function empty(text: string): HTMLElement;
 export declare function help(text: Child): HTMLElement;
 /** What a thing says of itself under its name (its id, its state, its numbers): data, not an explanation. */
 export declare function meta(...children: Child[]): HTMLElement;
-export declare function tag(text: string, kind?: string): HTMLElement;
+export declare function tag(text: Child, kind?: string): HTMLElement;
 /** A result from elsewhere than where it was asked (saved, failed), one at a time, gone on its own; with
  * one action when there is one (undo). The result of an action in place is shown in place, not here. */
 export declare function flash(kind: 'ok' | 'error', text: string, action?: {
