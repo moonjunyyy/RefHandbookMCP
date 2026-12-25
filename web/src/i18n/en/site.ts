@@ -406,10 +406,8 @@ export const SITE: Record<string, string> = {
   '이 사이트는 프로젝트 저장소를 웹에 열지 않습니다': 'This site doesn\'t open project storage on the web',
   '구성원 목록이 아직 시스템에 반영되지 않았습니다': 'The system doesn\'t list you as a member yet',
   '저장소가 아직 없습니다': 'It has no storage yet',
-  '고른 것을 저장소의 .trash 로 옮깁니다.': 'Moves what you picked to the storage\'s .trash.',
   '브라우저에서 열기': 'Open in the browser',
   '새 탭': 'new tab',
-  '옮길 폴더 (비우면 {top})': 'Folder to move into (empty: {top})',
   // a vault's folder that is not there (pages/vault.ts)
   '폴더 만들기': 'Make the folder',
   '만들고 추가': 'Make it and add',

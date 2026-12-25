@@ -6,7 +6,7 @@ import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { flowProgress, flowView, presetItem } from './flows';
 import { Key, providerName, roleName } from './grant';
-import { folderPage } from '../lib/folder';
+import { folderPage, pathHere, placeSwitch } from '../lib/folder';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -240,27 +240,44 @@ export async function keys(): Promise<void> {
 
 // ── files ───────────────────────────────────────────────────────────────────
 
-const filesHref = (p: string) => (p ? `/agents/files?path=${encodeURIComponent(p)}` : '/agents/files');
+const WORK = 'work';  // the workspace's own id among the places (agents/places.py)
+const filesHref = (place: string, p = '') => `/agents/files${place === WORK ? '' : `/${place}`}${p ? `?path=${encodeURIComponent(p)}` : ''}`;
 
-/** The workspace (/work), the user's only way to the sandbox's files: the site's one folder page (lib/folder.ts) over it —
- * a folder's entries or a file's text, and what the user does with them (download, a folder as a zip, make a folder,
- * rename or move, delete, upload), each entry's under its menu (⋯, the right-click, Shift+F10), several picked at once. */
-export async function files(): Promise<void> {
-  const path = new URLSearchParams(location.search).get('path')?.trim().replace(/^\/+|\/+$/g, '') ?? '';
-  const page = await folderPage({
-    id: 'work',
-    name: '/work',
-    files: '/agents/api/v1/files',
-    href: filesHref,
-    removal: e => (e.kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: e.path })
-      : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: e.path })),
-    removalOfMany: t('폴더는 그 안의 것과 함께 지워집니다. 되돌릴 수 없습니다.'),
-  }, path);
+/** The sandbox's files: the workspace (/work) and, beside it, every directory of the person's a policy mounts, under the
+ * path the sandbox sees it at — one chip each, on the site's one folder page (lib/folder.ts). */
+export async function files(pid = WORK): Promise<void> {
+  const places: Json[] = (await agents.get('/places')).places;
+  const p = places.find(x => x.id === pid);
   title(t('파일'));
-  replace(main(),
-    pageHead(t('파일')), meta(h('code', null, '/work'), help([t('샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
-      t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
-      t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.'), ' ',
-      t('내 컴퓨터의 파일은 올리기로, 또는 폴더 위에 끌어다 놓아 올립니다. 올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
+  const switcher = placeSwitch(places.map(x => ({ id: x.id, name: x.name, off: x.status !== 'ok' })), pid, id => filesHref(id));
+  if (!p || p.status !== 'ok') {  // no policy mounts it, or root has not staged it (yet): why, and the way back
+    replace(main(), pageHead(t('파일')), switcher,
+      section(p ? p.name : t('없는 폴더'),
+        h('p', { class: 'reason' }, !p ? t('이 주소의 폴더를 마운트한 정책이 없습니다.')
+          : p.status === 'pending' ? t('준비 중입니다 — 정책을 저장하면 1분 안에 붙습니다.') : p.reason),
+        p && meta(h('code', null, p.source), ' · ', policiesOf(p)),
+        h('p', { class: 'actions' }, p ? link(filesHref(pid), t('다시 보기')) : link(filesHref(WORK), '/work'))));
+    return;
+  }
+  const mounted = p.id !== WORK;
+  const path = pathHere();
+  const page = await folderPage({
+    id: `sandbox.${pid}`,
+    name: p.name,
+    files: `/agents/api/v1${mounted ? `/places/${encodeURIComponent(pid)}` : ''}/files`,
+    href: x => filesHref(pid, x),
+    trash: mounted ? '.trash' : undefined,
+  }, path);
+  title(`${path ? path.split('/').pop() + ' · ' : ''}${p.name} · ${t('파일')}`);
+  replace(main(), pageHead(t('파일')), switcher,
+    mounted ? meta(h('code', null, p.source), p.targets.length > 1 && [' → ', h('code', null, p.targets.join(' '))], ' · ', policiesOf(p),
+        p.ro && [' ', tag(t('읽기 전용'))], ' ',
+        help(t('샌드박스 정책이 마운트한 내 폴더입니다. 정책이 쓰기를 허용하지 않으면 여기서도 읽기만 합니다. 지운 것은 그 폴더의 .trash 로 갑니다.')))
+      : meta(t('샌드박스의 작업 공간'), ' ', help([t('스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
+        t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
+        t('올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
     page);
 }
+
+/** The policies that mount a place, each a link to where it is set. */
+const policiesOf = (p: Json): Child => [t('정책'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', h('a', { href: `/approvals#policy-${n}` }, n)])];

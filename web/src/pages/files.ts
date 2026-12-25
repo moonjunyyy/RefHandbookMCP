@@ -1,12 +1,12 @@
 // The files app (/files): a person's storage and their projects' in the browser — the way into the filesystem besides
 // SMB and ssh (docs/files.md §3). The first screen is the list of places, like the shares SMB lists on connecting: their
 // own storage, then each project's; a place that cannot be opened yet says why. A place opens on the site's one folder
-// page (lib/folder.ts), as the sandbox's /work does: the tree beside the folder, each entry's menu, a pick, uploads.
+// page (lib/folder.ts), as the sandbox's places do.
 
-import { api, button, choice, empty, frame, go, h, help, link, main, meta, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
+import { api, button, empty, frame, h, help, link, main, meta, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
-import { folderPage } from '../lib/folder';
+import { folderPage, pathHere, placeSwitch } from '../lib/folder';
 
 const storage = api('/vault/api/v1/storage');
 
@@ -59,30 +59,24 @@ export async function place(pid: string): Promise<void> {
   if (!frame.uid) { signIn(location.pathname + location.search); return; }
   const list: Json[] = (await storage.get('')).places;
   const p = list.find(x => x.id === pid);
-  const others = list.filter(x => x.ready && x.status === 'ok');
   // the other places a step away, as SMB's list is: one chip each
-  const switcher = others.length > 1 && choice(others.map(x => [x.id, nameOf(x)] as [string, string]), pid, id => go(placeHref(id)),
-    { 'aria-label': t('저장소'), class: 'chips place-switch' });
+  const switcher = placeSwitch(list.filter(x => x.ready && x.status === 'ok').map(x => ({ id: x.id, name: nameOf(x) })), pid, id => placeHref(id));
   if (!p || !p.ready || p.status !== 'ok') {  // not there, or not ready: where it stands, and the way back
     replace(main(), pageHead(t('파일')),
       section(p ? nameOf(p) : t('없는 저장소'), h('p', { class: 'reason' }, p ? (p.reason || t(WHY[p.why] ?? WHY['no-storage'])) : t('이 주소의 저장소가 없습니다.')),
         h('p', { class: 'actions' }, link('/files', t('저장소 목록')))));
     return;
   }
-  const path = new URLSearchParams(location.search).get('path')?.trim().replace(/^\/+|\/+$/g, '') ?? '';
-  const files = `/vault/api/v1/storage/${encodeURIComponent(pid)}/files`;
+  const path = pathHere();
   const page = await folderPage({
     id: `storage.${pid}`,
     name: nameOf(p),
-    files,
+    files: `/vault/api/v1/storage/${encodeURIComponent(pid)}/files`,
     href: x => placeHref(pid, x),
-    removal: e => [e.path, ' ', h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))],
-    removalOfMany: t('고른 것을 저장소의 .trash 로 옮깁니다.'),
     trash: '.trash',
-    raw: x => `${files}/raw?path=${encodeURIComponent(x)}`,
   }, path);
   title(`${path ? path.split('/').pop() + ' · ' : ''}${nameOf(p)} · ${t('파일')}`);
   replace(main(), pageHead(t('파일')),
     meta(link('/files', t('저장소 목록')), ' · ', h('b', null, nameOf(p)), ' ', h('code', null, p.path), p.ro && [' ', tag(t('읽기 전용'))]),
-    switcher || null, page);
+    switcher, page);
 }

@@ -130,12 +130,19 @@ export interface Placement {
     params?: Record<string, string>;
     at?: Record<string, [number, number]>;
 }
+/** How the file views show a folder: names with a dot first too, sorted by which column, the other way round. */
+export interface FilesView {
+    hidden?: boolean;
+    sort?: string;
+    desc?: boolean;
+}
 export interface Prefs {
     lang: string;
     theme: Theme;
     start: string;
     apps: string[];
     bar?: string[];
+    files?: FilesView;
     home: Placement[];
     seen: string[];
     guides?: string[];

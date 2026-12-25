@@ -109,5 +109,5 @@ def _bytes(size: str) -> int:
 def test_the_routes_of_uploads_let_a_piece_through():
     site = tomllib.loads(SITE.read_text())
     routes = {r["path"]: r for a in site["app"] for r in a.get("route", [])}
-    for path in ("/agents/api/v1/files/upload", "/vault/api/"):
+    for path in ("/agents/api/v1/files/upload", "/agents/api/v1/places/", "/vault/api/"):
         assert _bytes(routes[path]["body"]) >= CHUNK, path

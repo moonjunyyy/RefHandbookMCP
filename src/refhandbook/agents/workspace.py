@@ -77,7 +77,11 @@ NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_."
 
 
 class WorkspaceError(HandbookError):
-    pass
+    """A refusal of the sandbox; of its files, `kind` says which (portal/filecore.py: BAD, MISSING, EXISTS)."""
+
+    def __init__(self, message: str, kind: str = "bad"):
+        super().__init__(message)
+        self.kind = kind
 
 
 def system_root(hb: Handbook) -> Path:
@@ -668,7 +672,7 @@ class Workspace(Files):
         return self.work
 
     def _fail(self, kind: str, message: str, path: str = "") -> Exception:
-        return WorkspaceError(message)
+        return WorkspaceError(message, kind)
 
     def uploads(self) -> Uploads:
         """The uploads into the workspace (portal/uploads.py): their parts gather beside it, in the store's own

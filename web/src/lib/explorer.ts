@@ -4,14 +4,16 @@
 // the tree, the menus and the dialogs are this one part, so a place never lacks what another has. The notes' side
 // and the agents' Files page both draw it. A row's actions are under its ⋯ and its right-click (R10); a folder
 // opens where it stands, and which folders are open is kept for the tab. A row is moved by dragging it onto a folder:
-// its name follows the pointer as a ghost — a mouse's once it has moved a little, a finger's after a long press. Its
+// its name follows the pointer as a ghost — a mouse's once it has moved a little, a finger's after a long press — and
+// goes with what else is picked. A folder held over for a moment opens, so any folder is reached in one drag. The
 // menu moves it too, without a drag (2026-12-20: a folder above, off the screen or not in the list, was hard to reach):
 // one folder up at once, or into any folder picked from the place's folders.
 // Files come in from the person's computer where the place takes them (lib/upload.ts): picked from the head or a
 // folder's menu, or dropped from the desktop onto a folder of the tree (or onto a page's folder that takes drops).
 
-import { button, dialog, flash, go, h, link, menu as menuAt, menuButton, message, onMenu, replace } from '/auth/static/site.js';
+import { button, dialog, flash, go, h, link, menu as menuAt, menuButton, message, onMenu, prefs, replace } from '/auth/static/site.js';
 import type { Child, MenuItem, MenuSection } from '/auth/static/site.js';
+import { mark as fileMark } from './filekind';
 import { t } from './i18n';
 import { dropped, pick, upload } from './upload';
 import type { Item } from './upload';
@@ -23,14 +25,27 @@ export interface Entry {
   path: string;     // from the top of the place, no leading slash
   kind: Kind;
   size?: number;
+  mode?: number;    // its rwx bits, where the place says them
   label?: string;   // the name as the tree shows it (a note without its .md)
   blank?: boolean;  // opens outside the page (a raw file, in a new tab)
 }
 
+/** A thing that went from one path to another. */
+export interface Move { from: string; path: string }
+
+/** Where the open thing is after some moved: its path under the one it went with, or as it was. */
+export const followed = (moves: Move[], path: string): string => {
+  const m = moves.find(x => within(x.from, path));
+  return m ? m.path + path.slice(m.from.length) : path;
+};
+
+/** A name the person's view leaves out unless they ask for it. */
+export const isHidden = (name: string): boolean => name.startsWith('.');
+
 /** What happened, for the page to follow (the open thing moved, went, or a new one is to be opened). */
 export type Change =
   | { kind: 'made'; path: string; file: boolean }
-  | { kind: 'moved'; from: string; path: string }
+  | { kind: 'moved'; moves: Move[] }
   | { kind: 'removed'; paths: string[] }
   | { kind: 'added'; paths: string[] };  // files sent from the person's computer
 
@@ -41,13 +56,15 @@ export interface Source {
   inApp?: boolean;                                  // its links go through the pages app (go); else the page handles them itself
   mkdir(path: string): Promise<unknown>;
   move(from: string, to: string): Promise<string>;  // the path it has now
+  moveAll?(from: string[], into: string): Promise<Move[]>;  // several into a folder, all or none (else one after another)
   remove(paths: string[]): Promise<unknown>;
-  removal(e: Entry): Child;                         // what deleting it does, as the dialog says it
+  removal(es: Entry[]): Child;                      // what deleting them does, as the dialog says it
   trash?: string;                                   // where deleted things go ('.trash'), shown beside "delete"
   newFile?: { label: string; here: string; make(path: string): Promise<string> };  // the place's own new file (a note)
   fit?(from: string, to: string): string;           // the place's rule for a new name (a note keeps its .md)
   download?(path: string): string;                  // the address a file, or a folder as a zip, is downloaded from
   extra?(e: Entry): MenuItem[];                     // the place's own items for an entry
+  ro?: boolean;                                     // nothing in it is changed from here
   upload?: string;                                  // where the place takes files sent in pieces (lib/upload.ts), if it does
 }
 
@@ -56,7 +73,13 @@ export interface Hooks {
   before?(): Promise<boolean>;
   /** After a change: the page follows it. True when the page drew itself anew (the tree need not). */
   changed(c: Change): boolean | void | Promise<boolean | void>;
+  /** A folder of the page held over with a drag: the page opens it (a folder of the tree opens where it stands). */
+  open?(dir: string): void;
 }
+
+/** How a row is dragged: `handle` — where a mouse takes hold of it (elsewhere on the row the page may do another thing);
+ * `along` — everything that goes with it (what is picked, when it is one of them). A finger holds it anywhere, long. */
+export interface Grip { handle?: string; along?(e: Entry): Entry[] }
 
 export interface Explorer {
   tree: HTMLElement;
@@ -71,12 +94,12 @@ export interface Explorer {
   makeFolder(dir: string): Promise<void>;
   newFile(dir: string): Promise<void>;
   move(e: Entry): Promise<void>;
-  /** Move an entry into `dir` (the top: ''), or into a folder picked from the place's folders when `dir` is not given. */
-  moveTo(e: Entry, dir?: string): Promise<void>;
-  remove(e: Entry): Promise<void>;
+  /** Move entries into `dir` (the top: ''), or into a folder picked from the place's folders when `dir` is not given. */
+  moveTo(es: Entry[], dir?: string): Promise<void>;
+  remove(es: Entry[]): Promise<void>;
   /** Make an element a thing that is dragged onto the folders (a row of the tree is one; a row of the page's own list may be).
    * A folder outside the tree takes drops when it carries data-dir (its path) and data-explorer (the source's id). */
-  drag<T extends HTMLElement>(el: T, e: Entry): T;
+  drag<T extends HTMLElement>(el: T, e: Entry, grip?: Grip): T;
   /** Send files from the person's computer into `dir`: picked (a folder with what it holds when `folder`), or given. */
   send(dir: string, folder?: boolean, items?: Item[]): Promise<void>;
   /** Make an element take files dropped from the desktop: onto a folder in it (data-dir), else onto the element as a
@@ -92,6 +115,16 @@ export const within = (dir: string, p: string) => p === dir || p.startsWith(`${d
 
 const order = (es: Entry[]) => [...es].sort((a, b) => (a.kind === 'dir' ? 0 : 1) - (b.kind === 'dir' ? 0 : 1)
   || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+const HOLD = 700;  // ms a drag is held over a folder before the folder opens
+const EDGE = 48;   // px from the window's edge where a drag scrolls the page
+
+/** The click that ends a drag opens nothing. */
+export function quietClick(): void {
+  const quiet = (c: Event): void => { c.preventDefault(); c.stopPropagation(); };
+  document.addEventListener('click', quiet, { capture: true, once: true });
+  window.setTimeout(() => document.removeEventListener('click', quiet, true), 0);
+}
 
 // what a place listed last, by folder: a page drawn again shows its tree at once and checks it behind
 const listed = new Map<string, Map<string, Entry[]>>();
@@ -122,7 +155,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       const sub = h('ul', { class: 'tree' });
       const href = src.href(e);
       const d = h('details', { 'data-dir': e.path, open: open.has(e.path) },
-        drag(onMenu(h('summary', null, href ? anchor(href, e.label ?? e.name) : (e.label ?? e.name)), () => menu(e)), e), sub);
+        drag(onMenu(h('summary', null, fileMark(e), href ? anchor(href, e.label ?? e.name) : (e.label ?? e.name)), () => menu(e)), e), sub);
       d.addEventListener('toggle', () => {
         if (d.open) open.add(e.path); else open.delete(e.path);
         keep();
@@ -133,14 +166,15 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     }
     const href = e.kind === 'file' ? src.href(e) : null;
     const name = e.label ?? e.name;
-    return drag(onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path },
+    return drag(onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path }, fileMark(e),
       href ? (e.blank ? h('a', { href, target: '_blank', rel: 'noopener' }, name) : anchor(href, name)) : name, more), () => menu(e)), e);
   }
 
   /** Draw a folder's entries into its list: at once where they are at hand or were listed before, then as the place says. */
   function fill(ul: HTMLElement, dir: string): Promise<void> {
     ul.dataset.filled = '1';
-    const draw = (es: Entry[], eager: boolean) => {
+    const draw = (all: Entry[], eager: boolean) => {
+      const es = all.filter(e => prefs.files?.hidden || !isHidden(e.name));
       replace(ul, order(es).map(e => row(e, eager)));
       if (!es.length && dir === '') replace(ul, h('li', { class: 'muted small' }, t('비어 있습니다.')));
       mark();
@@ -183,7 +217,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     let c: Change;
     try { c = await run(); } catch (e) { flash('error', message(e)); return; }
     cache.clear();
-    if (c.kind === 'moved') for (const d of [...open]) if (within(c.from, d)) { open.delete(d); open.add(c.path + d.slice(c.from.length)); }
+    if (c.kind === 'moved') for (const d of [...open]) { open.delete(d); open.add(followed(c.moves, d)); }
     if (c.kind === 'removed') for (const d of [...open]) if (c.paths.some(p => within(p, d))) open.delete(d);
     if (c.kind === 'made') for (let d = c.file ? parentOf(c.path) : c.path; d; d = parentOf(d)) open.add(d);
     if (c.kind === 'added') for (const p of c.paths) for (let d = parentOf(p); d; d = parentOf(d)) open.add(d);
@@ -217,25 +251,42 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     if (src.fit) q = src.fit(e.path, q);
     if (q === e.path) return;
     const to = q;
-    await change(async () => ({ kind: 'moved', from: e.path, path: await src.move(e.path, to) }));
+    await change(async () => ({ kind: 'moved', moves: [{ from: e.path, path: await src.move(e.path, to) }] }));
   }
 
-  /** Not a place to move `e` to: where it is, or (a folder) itself and what is under it. */
-  const barred = (e: Entry, dir: string): boolean => dir === parentOf(e.path) || (e.kind === 'dir' && within(e.path, dir));
+  /** Not a folder to move these to: where all of them are, or (one of them a folder) itself and what is under it. */
+  const barred = (es: Entry[], dir: string): boolean =>
+    es.every(e => dir === parentOf(e.path)) || es.some(e => e.kind === 'dir' && within(e.path, dir));
 
-  /** The place's folders to pick from, one choice each, opened down to where `e` is; one folder up is picked first. */
-  function folders(e: Entry): { body: HTMLElement; picked: () => string | null } {
-    const at = parentOf(e.path);
+  /** Move entries into a folder, those already in it left where they are: one call where the place takes several. */
+  const moveInto = (es: Entry[], dir: string): Promise<void> => change(async () => {
+    const going = es.filter(e => parentOf(e.path) !== dir);
+    const to = (e: Entry) => { const q = inside(dir, e.name); return src.fit ? src.fit(e.path, q) : q; };
+    if (going.length > 1 && src.moveAll) return { kind: 'moved', moves: await src.moveAll(going.map(e => e.path), dir) };
+    const moves: Move[] = [];
+    for (const e of going) moves.push({ from: e.path, path: await src.move(e.path, to(e)) });
+    return { kind: 'moved', moves };
+  });
+
+  /** What a dialog or a ghost calls these: the one's name, or how many. */
+  const nameOf = (es: Entry[]): string => (es.length === 1 ? es[0].label ?? es[0].name : t('{n}개', { n: es.length }));
+
+  /** The place's folders to pick from, one choice each, opened down to where these are; one folder up is picked first. */
+  function folders(es: Entry[]): { body: HTMLElement; picked: () => string | null } {
+    const at = parentOf(es[0].path);
     const near = new Set<string>();
     for (let d = at; d; d = parentOf(d)) near.add(d);
     const first = at ? parentOf(at) : null;
-    const choice = (dir: string, name: string): HTMLElement => h('label', { class: barred(e, dir) ? 'muted' : null },
-      h('input', { type: 'radio', name: 'to', value: dir, disabled: barred(e, dir), checked: dir === first }), ' ', name);
+    const choice = (dir: string, name: string): HTMLElement => h('label', { class: barred(es, dir) ? 'muted' : null },
+      h('input', { type: 'radio', name: 'to', value: dir, disabled: barred(es, dir), checked: dir === first }), ' ',
+      fileMark({ name, kind: 'dir' }), name);
     async function fill(ul: HTMLElement, dir: string): Promise<void> {
       ul.dataset.filled = '1';
-      let es: Entry[];
-      try { es = await src.list(dir); } catch (err) { replace(ul, h('li', { class: 'muted small' }, message(err))); return; }
-      replace(ul, order(es).filter(x => x.kind === 'dir' && !(e.kind === 'dir' && within(e.path, x.path))).map(x => {
+      let held: Entry[];
+      try { held = await src.list(dir); } catch (err) { replace(ul, h('li', { class: 'muted small' }, message(err))); return; }
+      const shown = (x: Entry) => x.kind === 'dir' && (prefs.files?.hidden || near.has(x.path) || !isHidden(x.name))
+        && !es.some(e => e.kind === 'dir' && within(e.path, x.path));
+      replace(ul, order(held).filter(shown).map(x => {
         const sub = h('ul', { class: 'tree' });
         const d = h('details', { open: near.has(x.path) }, h('summary', null, choice(x.path, x.label ?? x.name)), sub);
         d.addEventListener('toggle', () => { if (d.open && !sub.dataset.filled) void fill(sub, x.path); });
@@ -246,31 +297,33 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     const top = h('ul', { class: 'tree' });
     void fill(top, '');
     const body = h('div', { class: 'fields' },
-      h('p', { class: 'muted small' }, t('{name} 을(를) 옮길 폴더', { name: e.label ?? e.name })),
+      h('p', { class: 'muted small' }, t('{name} 을(를) 옮길 폴더', { name: nameOf(es) })), es.length > 1 && naming(es),
       h('ul', { class: 'tree explorer' }, h('li', { class: 'dir' }, choice('', t('맨 위')), top)));
     const picked = (): string | null => body.querySelector<HTMLInputElement>('input[name="to"]:checked')?.value ?? null;
     return { body, picked };
   }
 
-  async function moveTo(e: Entry, dir?: string): Promise<void> {
+  async function moveTo(es: Entry[], dir?: string): Promise<void> {
     let to = dir;
     if (to === undefined) {
-      const f = folders(e);
+      const f = folders(es);
       if (!await dialog(t('옮기기'), f.body, { ok: t('옮기기') })) return;
       const p = f.picked();
       if (p === null) return;
       to = p;
     }
-    if (barred(e, to)) return;
-    let q = inside(to, e.name);
-    if (src.fit) q = src.fit(e.path, q);
-    const path = q;
-    await change(async () => ({ kind: 'moved', from: e.path, path: await src.move(e.path, path) }));
+    if (!barred(es, to)) await moveInto(es, to);
   }
 
-  async function remove(e: Entry): Promise<void> {
-    if (!await dialog(t('지우기'), h('p', null, src.removal(e)), { ok: t('지우기'), danger: true })) return;
-    await change(async () => { await src.remove([e.path]); return { kind: 'removed', paths: [e.path] }; });
+  /** What a dialog names of several: a few of them, and how many more. */
+  const naming = (es: Entry[]) => h('ul', { class: 'plain small' }, es.slice(0, 8).map(e => h('li', null, h('code', null, e.path))),
+    es.length > 8 && h('li', { class: 'muted' }, t('외 {n}개', { n: es.length - 8 })));
+
+  async function remove(es: Entry[]): Promise<void> {
+    const body = es.length === 1 ? h('p', null, src.removal(es)) : h('div', null, h('p', null, src.removal(es)), naming(es));
+    if (!await dialog(es.length === 1 ? t('지우기') : t('{n}개 지우기', { n: es.length }), body, { ok: t('지우기'), danger: true })) return;
+    const paths = es.map(e => e.path);
+    await change(async () => { await src.remove(paths); return { kind: 'removed', paths }; });
   }
 
   function menu(e: Entry, here = false): MenuSection[] {
@@ -278,49 +331,72 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     const whole = e.kind !== 'other';
     const items: MenuItem[] = [];
     if (!here && whole && href) items.push({ label: t('열기'), run: () => { if (e.blank) window.open(href, '_blank', 'noopener'); else go(href); } });
-    if (e.kind === 'dir') {
+    if (e.kind === 'dir' && !src.ro) {
       if (src.newFile) items.push({ label: src.newFile.here, run: () => newFile(e.path) });
       items.push({ label: t('여기에 새 폴더…'), run: () => makeFolder(e.path) });
       if (src.upload) items.push({ label: t('여기에 올리기…'), run: () => send(e.path) },
                                  { label: t('여기에 폴더 올리기…'), run: () => send(e.path, true) });
     }
     if (src.download && whole) items.push({ label: t('내려받기'), detail: e.kind === 'dir' ? 'zip' : '', run: () => location.assign(src.download!(e.path)) });
+    if (src.ro) { items.push(...(src.extra?.(e) ?? [])); return [{ title: e.path, items }]; }  // nothing changes in it
     const at = parentOf(e.path);
-    items.push({ label: t('옮기기…'), run: () => moveTo(e) });
-    if (at) items.push({ label: t('한 단계 위로'), detail: parentOf(at) || t('맨 위'), run: () => moveTo(e, parentOf(at)) });
+    items.push({ label: t('옮기기…'), run: () => moveTo([e]) });
+    if (at) items.push({ label: t('한 단계 위로'), detail: parentOf(at) || t('맨 위'), run: () => moveTo([e], parentOf(at)) });
     items.push({ label: t('이름 바꾸기·옮기기…'), run: () => move(e) });
-    if (e.kind === 'file') items.push(...(src.extra?.(e) ?? []));
-    items.push({ label: t('지우기'), danger: true, detail: src.trash ?? '', run: () => remove(e) });
+    items.push(...(src.extra?.(e) ?? []));
+    items.push({ label: t('지우기'), danger: true, detail: src.trash ?? '', run: () => remove([e]) });
     return [{ title: e.path, items }];
   }
 
-  // dragging: the folder under the pointer is lit, and letting go there moves the row into it — on the tree outside every
-  // folder, to the top. Where the row already is, and a folder into itself, are not places to drop
+  // dragging: the folder under the pointer is lit, and letting go there moves what is dragged into it — on the tree
+  // outside every folder, to the top. Where it already is, and a folder into itself, are not places to drop. A folder
+  // held over opens: in the tree where it stands, on a page by the page (hooks.open), the drag going on
   let lit: Element | null = null;
   const light = (el: Element | null): void => { if (lit === el) return; lit?.classList.remove('drop'); lit = el; el?.classList.add('drop'); };
-  function dropAt(e: Entry, x: number, y: number): { dir: string; el: Element } | null {
-    const under = document.elementFromPoint(x, y);
-    const hit = under?.closest<HTMLElement>('[data-dir]') ?? null;
-    const mine = hit !== null && (tree.contains(hit) || hit.dataset.explorer === src.id);
-    if (!mine && !(under && tree.contains(under))) return null;
-    const dir = mine ? hit!.dataset.dir ?? '' : '';
-    if (dir === parentOf(e.path) || (e.kind === 'dir' && within(e.path, dir))) return null;
-    return { dir, el: mine ? (hit!.matches('details') ? hit!.querySelector(':scope > summary') ?? hit! : hit!) : tree };
+  function under(x: number, y: number): { dir: string; hit: HTMLElement | null } | null {
+    const at = document.elementFromPoint(x, y);
+    const hit = at?.closest<HTMLElement>('[data-dir]') ?? null;
+    if (hit && (tree.contains(hit) || hit.dataset.explorer === src.id)) return { dir: hit.dataset.dir ?? '', hit };
+    return at && tree.contains(at) ? { dir: '', hit: null } : null;
+  }
+  function dropAt(es: Entry[], x: number, y: number): { dir: string; el: Element } | null {
+    const to = under(x, y);
+    if (!to || barred(es, to.dir)) return null;
+    return { dir: to.dir, el: to.hit ? (to.hit.matches('details') ? to.hit.querySelector(':scope > summary') ?? to.hit : to.hit) : tree };
+  }
+  /** Open the folder a drag has been held over: true when there was one to open. */
+  function openAt(es: Entry[], x: number, y: number): void {
+    const to = under(x, y);
+    if (!to?.hit || es.some(e => e.kind === 'dir' && within(e.path, to.dir))) return;
+    if (to.hit instanceof HTMLDetailsElement) to.hit.open = true;
+    else if (!to.hit.contains(document.querySelector('table.files'))) hooks.open?.(to.dir);  // a row or a crumb, not the open folder's own page
   }
 
-  function drag<T extends HTMLElement>(el: T, e: Entry): T {
+  function drag<T extends HTMLElement>(el: T, e: Entry, grip: Grip = {}): T {
+    if (src.ro) return el;
     el.addEventListener('dragstart', ev => ev.preventDefault());  // the browser's own drag of a link is not this one
     el.addEventListener('pointerdown', down => {
-      if (down.button !== 0 || (down.target instanceof Element && down.target.closest('button, input'))) return;
+      const on = down.target instanceof Element ? down.target : null;
+      if (down.button !== 0 || on?.closest('button, input, td.pick')) return;
       const touch = down.pointerType !== 'mouse';
-      let ghost: HTMLElement | null = null, moved = false;
+      const es = grip.along?.(e) ?? [e];
+      // a mouse takes a row by its handle, or anywhere once it is picked
+      if (!touch && grip.handle && !on?.closest(grip.handle) && !el.classList.contains('picked')) return;
+      let ghost: HTMLElement | null = null, moved = false, over: Element | null = null, hold = 0;
       const place = (x: number, y: number): void => {
         if (!ghost) return;
         ghost.style.transform = `translate(${x + 12}px, ${y + 12}px)`;
-        light(dropAt(e, x, y)?.el ?? null);
+        light(dropAt(es, x, y)?.el ?? null);
+        const hit = under(x, y)?.hit ?? null;
+        if (hit !== over) {  // another folder: its own moment begins
+          over = hit;
+          window.clearTimeout(hold);
+          if (hit) hold = window.setTimeout(() => { openAt(es, x, y); over = null; }, HOLD);
+        }
+        if (y < EDGE) window.scrollBy(0, -EDGE / 3); else if (y > innerHeight - EDGE) window.scrollBy(0, EDGE / 3);
       };
       const begin = (x: number, y: number): void => {
-        ghost = h('div', { class: 'drag-ghost', role: 'status' }, e.label ?? e.name);
+        ghost = h('div', { class: 'drag-ghost', role: 'status' }, fileMark(es.length === 1 ? e : { name: '', kind: 'dir' }), nameOf(es));
         document.body.append(ghost);
         document.body.classList.add('dragging');
         place(x, y);
@@ -340,12 +416,15 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       };
       const still = (ev: TouchEvent): void => { if (ghost) ev.preventDefault(); };  // the page does not scroll under a ghost
       const ours = (ev: Event): void => { ev.preventDefault(); ev.stopImmediatePropagation(); };  // the long press is the drag's while it lasts
+      const esc = (ev: KeyboardEvent): void => { if (ghost && ev.key === 'Escape') { ours(ev); stop(); } };  // let go of nowhere
       function stop(): void {
         window.clearTimeout(timer);
+        window.clearTimeout(hold);
         document.removeEventListener('pointermove', move);
         document.removeEventListener('pointerup', up);
         document.removeEventListener('pointercancel', stop);
-        document.removeEventListener('touchmove', still);
+        document.removeEventListener('keydown', esc, true);
+        for (const at of [document, on]) at?.removeEventListener('touchmove', still as EventListener);
         el.removeEventListener('contextmenu', ours, true);
         ghost?.remove();
         ghost = null;
@@ -355,19 +434,20 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       function up(ev: PointerEvent): void {
         if (ev.pointerId !== down.pointerId) return;
         const dragged = ghost !== null;
-        const to = dragged && moved ? dropAt(e, ev.clientX, ev.clientY) : null;
+        const to = dragged && moved ? dropAt(es, ev.clientX, ev.clientY) : null;
         stop();
         if (!dragged) return;
-        const quiet = (c: Event): void => { c.preventDefault(); c.stopPropagation(); };  // the click that ends a drag opens nothing
-        document.addEventListener('click', quiet, { capture: true, once: true });
-        window.setTimeout(() => document.removeEventListener('click', quiet, true), 0);
-        if (to) void change(async () => ({ kind: 'moved', from: e.path, path: await src.move(e.path, inside(to.dir, e.name)) }));
+        quietClick();
+        if (to) void moveInto(es, to.dir);
         else if (touch && !moved) menuAt({ x: ev.clientX, y: ev.clientY }, menu(e));  // pressed long and let go where it was: its menu
       }
       document.addEventListener('pointermove', move);
       document.addEventListener('pointerup', up);
       document.addEventListener('pointercancel', stop);
-      document.addEventListener('touchmove', still, { passive: false });
+      document.addEventListener('keydown', esc, true);
+      // the finger's own target too: when the page opens another folder under the drag, the row it began on is gone from
+      // the document, and its touches no longer reach it
+      for (const at of [document, on]) at?.addEventListener('touchmove', still as EventListener, { passive: false });
       if (touch) el.addEventListener('contextmenu', ours, true);
     });
     return el;

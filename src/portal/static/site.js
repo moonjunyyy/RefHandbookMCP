@@ -308,6 +308,11 @@ function fromStored(raw, cards) {
   const p = { ...DEFAULTS, ...raw, apps: [...DEFAULTS.apps] };
   if ("apps" in raw) p.apps = Array.isArray(raw.apps) ? raw.apps : [];
   if (!Array.isArray(p.home)) p.home = [];
+  p.files = p.files && typeof p.files === "object" ? {
+    hidden: p.files.hidden === true,
+    desc: p.files.desc === true,
+    sort: typeof p.files.sort === "string" ? p.files.sort : void 0
+  } : void 0;
   if (p.bar !== void 0) p.bar = Array.isArray(p.bar) ? p.bar.filter((x) => typeof x === "string") : void 0;
   p.guides = Array.isArray(p.guides) ? p.guides.filter((x) => typeof x === "string") : [];
   if (!("apps" in raw) && (Array.isArray(raw.order) || Array.isArray(raw.hidden))) {

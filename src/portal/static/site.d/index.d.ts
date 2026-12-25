@@ -2,7 +2,7 @@ export declare const version = 1;
 export { h, append, replace, svg, values } from './dom';
 export type { Child } from './dom';
 export { frame, prefs, DEFAULTS, THEMES, LOOK_KINDS, FONT_KINDS, IMAGE, load, savePrefs, applyTheme, applyLook, lookTokens, lookColors, editedColors, onApps, ownCard, sizeOf, fontSheet, previewFonts } from './frame';
-export type { Address, Card, Widget, Param, Frame, Prefs, Placement, Theme, Size, Look, LookChoice, LookKind, LookPrefs, LookTokens, FontKind } from './frame';
+export type { Address, Card, FilesView, Widget, Param, Frame, Prefs, Placement, Theme, Size, Look, LookChoice, LookKind, LookPrefs, LookTokens, FontKind } from './frame';
 export { LANGS, setLang, resolveLang, lang, locale, t, n_ } from './i18n';
 export { main, api, site, agents, account, ApiError, message, chrome, header, title, pageHead, section, empty, help, tag, flash, flashNext, showPending, act, button, toggle, select, choice, form, dialog, go, link, primaryLink, when, num, meta, menu, onMenu, menuButton, closeMenu, peek, closePeek, keys, keysDialog } from './parts';
 export type { Json, MenuItem, MenuSection, MenuAt, Key } from './parts';

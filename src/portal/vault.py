@@ -79,11 +79,10 @@ PREFIX = "/vault/api/v1"
 TEXT = {".md", ".txt", ".json", ".canvas", ".csv"}
 NOTE = ".md"
 HIDDEN = (".obsidian", ".git", ".trash")
-TRASH = ".trash"
+TRASH = filecore.TRASH
 MAX_TEXT = 4 << 20  # bytes of one note
 MAX_RAW = 64 << 20
 MAX_ENTRIES = 20000  # of one tree
-SHARED_DIR, SHARED_FILE = 0o2770, 0o660  # what the web makes in a project's storage (SMB's masks there)
 MAX_VIEW = 500_000  # bytes of a file's text the files page shows
 REFRESH_EVERY = 2.0  # seconds between two walks of the same vault
 GROUPS_EVERY = 30.0  # seconds a person's groups are kept before NSS is asked again
@@ -225,77 +224,18 @@ def sha(data: bytes) -> str:
 # ── a place of the explorer: a storage root ───────────────────────────────
 
 
-class Place(filecore.Files):
+class Place(filecore.Storage):
     """A person's storage root, or a project's, as the service reaches it (staged by root, or the real path without a
-    stage): the site's one file core (portal/filecore.py), its refusals in the person's words with a status. Hidden
-    names (a dot first) are neither listed nor reached: the root's .trash among them (where a deletion goes)."""
+    stage): the site's one file core (portal/filecore.py), its refusals in the person's words with a status. A name
+    with a dot first is listed and reached like any other — the page leaves it out until the person asks to see it."""
 
     WHAT = "the storage"
     Error = VaultError
     STATUS = {filecore.BAD: 400, filecore.MISSING: 404, filecore.EXISTS: 409}
 
-    def __init__(self, root: Path, ro: bool = False, shared: bool = False):
-        self.root = Path(root)
-        self.ro = ro
-        self.shared = shared  # a project's storage: what the web makes in it is the group's, as SMB makes it
-
-    @property
-    def top(self) -> Path:
-        return self.root
-
-    # In a project's storage the members share what is made: a folder 2770 and a file 0660, SMB's directory and create
-    # masks there (portal/provision.py share_sections) — the service's own umask would leave them its writer's alone.
-    def _standing(self, parts: list[str]) -> int:
-        """How many leading components of `parts` stand already as folders."""
-        for i in range(len(parts)):
-            try:
-                if self.kind("/".join(parts[:i + 1])) != "dir":
-                    return i
-            except VaultError:
-                return i
-        return len(parts)
-
-    def _settle(self, parts: list[str], since: int, file: bool) -> None:
-        """The folders made from `since` on (and the file at the end, `file`) take the shared modes."""
-        if not self.shared:
-            return
-        for i in range(since, len(parts) - (1 if file else 0)):
-            fd = self._dir_fd(parts[:i + 1])
-            try:
-                os.fchmod(fd, SHARED_DIR)
-            finally:
-                os.close(fd)
-        if file:
-            fd = self._open_file("/".join(parts), os.O_RDONLY)
-            try:
-                os.fchmod(fd, SHARED_FILE)
-            finally:
-                os.close(fd)
-
-    def mkdir(self, rel: str) -> str:
-        parts = self._parts(rel)
-        since = self._standing(parts)
-        made = super().mkdir(rel)
-        self._settle(parts, since, False)
-        return made
-
-    def move(self, src: str, dst: str) -> str:
-        parts = self._parts(dst)
-        since = self._standing(parts[:-1])
-        moved = super().move(src, dst)
-        self._settle(parts[:-1], since, False)
-        return moved
-
-    def place(self, part: Path, rel: str) -> str:
-        parts = self._parts(rel)
-        since = self._standing(parts[:-1])
-        put = super().place(part, rel)
-        self._settle(self._parts(put), since, True)
-        return put
-
     def part_of(self, rel: str, up: str) -> Path:
-        """Where an upload to `rel` gathers: beside it, hidden (not listed), so the last piece is a rename on one
-        filesystem. The folders above are made now; a path that leads outside the root is refused."""
+        """Where an upload to `rel` gathers: beside it, hidden, so the last piece is a rename on one filesystem.
+        The folders above are made now; a path that leads outside the root is refused."""
         parts = self._parts(rel)
         since = self._standing(parts[:-1])
         os.close(self._dir_fd(parts[:-1], create=True))
@@ -313,29 +253,15 @@ class Place(filecore.Files):
         return VaultError(self.STATUS.get(kind, 400), said)
 
     def rel(self, rel: str, top: bool = False) -> str:
-        """A path in the place as kept (the vault's rule: no hidden or dot segments); '' the root itself when `top`."""
-        if top and not (rel or "").strip().strip("/"):
-            return ""
-        return clean(rel)
+        """A path in the place as kept, nothing that leaves it; '' is the root itself, taken only when `top`."""
+        parts = self._parts(rel)
+        if not parts and not top:
+            raise VaultError(400, t("경로를 주세요."))
+        return "/".join(parts)
 
     def writable(self) -> None:
         if self.ro:
             raise VaultError(403, t("읽기 전용으로 열린 저장소입니다."))
-
-    def listing(self, rel: str) -> list[dict]:
-        """A folder's entries as the explorer lists them: hidden names left out; a link or a special file as itself."""
-        return [{"name": n, "kind": k, "size": s, "mtime": m} for n, k, s, m in self.entries(rel or ".")
-                if not n.startswith(".")]
-
-    def trash(self, rel: str) -> str:
-        """Moves the entry to the root's .trash/ (as a vault's deletion does), beside one there of the same name."""
-        self.writable()
-        self.kind(rel)  # missing: refused before anything moves
-        target = f"{TRASH}/{rel}"
-        if self.taken(target):
-            stem, dot, ext = target.rpartition(".") if "." in target.rpartition("/")[2] else (target, "", "")
-            target = f"{stem}.{int(time.time())}{dot}{ext}" if dot else f"{target}.{int(time.time())}"
-        return self.move(rel, target)
 
 
 # ── one vault's files and index ───────────────────────────────────────────
@@ -1156,11 +1082,16 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         place = place_of(uid, pid)
         rel = place.rel(request.query_params.get("path", ""))
         f, size = place.open_file(rel)
-        kind = mimetypes.guess_type(rel)[0] or "application/octet-stream"
-        how = "attachment" if kind in ("image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml") else "inline"
-        return StreamingResponse(filecore.file_chunks(f), media_type=kind,
-                                 headers={"Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff",
-                                          "Content-Disposition": how, "Content-Length": str(size)})
+        return StreamingResponse(filecore.file_chunks(f), headers={**filecore.shown(rel.rsplit("/", 1)[-1]), "Content-Length": str(size)})
+
+    @app.get(f"{STORE}/{{pid}}/files/info")
+    def storage_info(request: Request, pid: str):
+        """One entry in full (a folder: what is in it all the way down), and the path SMB and ssh know it by."""
+        uid = gate(request)
+        place = place_of(uid, pid)
+        rel = path_of(request, place)
+        host = next(p["path"] for p in places(uid) if p["path"] and mounts.key(p["path"]) == pid)
+        return {**place.info(rel), "where": "/".join(x for x in (host.rstrip("/"), rel) if x)}
 
     @app.post(f"{STORE}/{{pid}}/files/mkdir")
     async def storage_mkdir(request: Request, pid: str):
@@ -1186,7 +1117,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     @app.delete(f"{STORE}/{{pid}}/files")
     def storage_delete(request: Request, pid: str):
-        """To the root's .trash/ (as a vault's deletion), every one there before any goes."""
+        """To the root's .trash/ (as a vault's deletion; from inside it, for good), every one there before any goes."""
         uid = gate(request)
         place = place_of(uid, pid)
         rels = [place.rel(p) for p in request.query_params.getlist("path")]
@@ -1194,7 +1125,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             raise VaultError(400, t("경로를 주세요."))
         for r in rels:
             place.kind(r)
-        return {"deleted": rels, "trash": [place.trash(r) for r in rels]}
+        return {"deleted": rels, "trash": [place.discard(r) for r in rels]}
 
     # an upload in pieces (portal/uploads.py): the part gathers hidden beside where the file will stand
     def stored(place: Place, up: uploads.Upload) -> dict:

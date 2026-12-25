@@ -10,11 +10,16 @@ symlink swapped in, or a FIFO, cannot steer or stall a call.
 
 A place says what it is called in its messages (`WHAT`), the prefix it is known by (`ALIAS`, '/work'), and how a
 refusal is raised (`_fail`: the workspace raises its own error, the storage the vault service's, with a status).
+
+`Files` is the core; `Storage` is a directory of a person's own (or a project's) storage — a storage root of the files
+app, a folder mounted in the sandbox: it may be read-only, what the web makes in a project's is the group's, and
+what is deleted goes to its .trash first.
 """
 
 from __future__ import annotations
 
 import logging
+import mimetypes
 import os
 import shutil
 import stat
@@ -33,6 +38,11 @@ from .uploads import move_across
 # what a refusal is, for a place that answers with a status: 400 bad, 404 missing, 409 exists
 BAD, MISSING, EXISTS = "bad", "missing", "exists"
 STREAM = 1 << 16  # bytes read at a time for a download
+TRASH = ".trash"  # where a storage keeps what was deleted, at its top (as Obsidian's own)
+SHARED_DIR, SHARED_FILE = 0o2770, 0o660  # what the web makes in a project's storage (SMB's masks there)
+COUNTED = 400  # folders of one listing whose entries are counted (each is opened for it)
+WALKED = 50_000  # entries a folder's total is taken over at most: past it the total is said to be at least that
+RUNS_AS_PAGE = ("image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml")  # only downloaded
 log = logging.getLogger("portal.filecore")
 
 
@@ -126,6 +136,56 @@ class Files:
             return out
         finally:
             os.close(d)
+
+    def listing(self, rel: str = ".") -> list[dict[str, Any]]:
+        """A folder's entries as a page lists them: name, kind, size of a file, mtime, mode (rwx bits), the number of a
+        folder's entries (`items`, for the first COUNTED folders) and where a link points (`target`: said, not followed)."""
+        d = self._dir_fd(self._parts(rel))
+        try:
+            out, counted = [], 0
+            with os.scandir(d) as it:
+                rows = sorted(((e.name, e.stat(follow_symlinks=False)) for e in it), key=lambda x: x[0])
+            for name, st in rows:
+                kind = _kind(st.st_mode)
+                row: dict[str, Any] = {"name": name, "kind": kind, "size": st.st_size if kind == "file" else 0,
+                                       "mtime": st.st_mtime, "mode": stat.S_IMODE(st.st_mode)}
+                if kind == "dir" and counted < COUNTED:
+                    counted += 1
+                    row["items"] = _count(d, name)
+                elif kind == "link":
+                    row["target"] = _target(d, name)
+                out.append(row)
+            return out
+        finally:
+            os.close(d)
+
+    def info(self, rel: str) -> dict[str, Any]:
+        """One entry in full: what the listing says of it, and for a folder what is in it all the way down — files,
+        folders, bytes; `more` when it holds more than WALKED entries and the walk stopped there."""
+        parts = self._parts(rel)
+        d = self._dir_fd(parts[:-1])
+        try:
+            name = parts[-1] if parts else "."
+            try:
+                st = os.stat(name, dir_fd=d, follow_symlinks=False)
+            except FileNotFoundError as e:
+                raise self._fail(MISSING, f"no {rel!r} in {self.WHAT}", rel) from e
+            kind = _kind(st.st_mode)
+            out: dict[str, Any] = {"path": "/".join(parts), "name": parts[-1] if parts else "", "kind": kind,
+                                   "size": st.st_size if kind == "file" else 0, "mtime": st.st_mtime,
+                                   "mode": stat.S_IMODE(st.st_mode)}
+            if kind == "link":
+                out["target"] = _target(d, name)
+        finally:
+            os.close(d)
+        if kind == "dir":
+            top = self._dir_fd(parts)
+            try:
+                out["items"] = _count(top, ".")
+                out["total"] = _total(top)
+            finally:
+                os.close(top)
+        return out
 
     def read(self, rel: str, limit: int = 200_000) -> str:
         fd = self._open_file(rel, os.O_RDONLY)
@@ -312,6 +372,148 @@ class Files:
         return packed
 
 
+class Storage(Files):
+    """A directory of a person's own storage, or a project's (`shared`), as a service reaches it: `ro` refuses every
+    change (`writable`); what the web makes in a project's is the group's, as SMB makes it there (a folder 2770, a file
+    0660 — the service's own umask would leave them its writer's alone); a deletion goes to the top's .trash, and a
+    deletion inside the .trash is for good."""
+
+    def __init__(self, root: Path, ro: bool = False, shared: bool = False):
+        self.root = Path(root)
+        self.ro = ro
+        self.shared = shared
+
+    @property
+    def top(self) -> Path:
+        return self.root
+
+    def writable(self) -> None:
+        """Refuses when the place is read-only."""
+        if self.ro:
+            raise self._fail(BAD, f"{self.WHAT} is read-only")
+
+    def _standing(self, parts: list[str]) -> int:
+        """How many leading components of `parts` stand already as folders."""
+        for i in range(len(parts)):
+            try:
+                if self.kind("/".join(parts[:i + 1])) != "dir":
+                    return i
+            except self.Error:
+                return i
+        return len(parts)
+
+    def _settle(self, parts: list[str], since: int, file: bool) -> None:
+        """The folders made from `since` on (and the file at the end, `file`) take the shared modes."""
+        if not self.shared:
+            return
+        for i in range(since, len(parts) - (1 if file else 0)):
+            fd = self._dir_fd(parts[:i + 1])
+            try:
+                os.fchmod(fd, SHARED_DIR)
+            finally:
+                os.close(fd)
+        if file:
+            fd = self._open_file("/".join(parts), os.O_RDONLY)
+            try:
+                os.fchmod(fd, SHARED_FILE)
+            finally:
+                os.close(fd)
+
+    def mkdir(self, rel: str) -> str:
+        self.writable()
+        parts = self._parts(rel)
+        since = self._standing(parts)
+        made = super().mkdir(rel)
+        self._settle(parts, since, False)
+        return made
+
+    def move(self, src: str, dst: str) -> str:
+        self.writable()
+        parts = self._parts(dst)
+        since = self._standing(parts[:-1])
+        moved = super().move(src, dst)
+        self._settle(parts[:-1], since, False)
+        return moved
+
+    def place(self, part: Path, rel: str) -> str:
+        self.writable()
+        parts = self._parts(rel)
+        since = self._standing(parts[:-1])
+        put = super().place(part, rel)
+        self._settle(self._parts(put), since, True)
+        return put
+
+    def discard(self, rel: str) -> str:
+        """Deletes the entry: into the top's .trash (a second of its name beside the first), where it now is; from inside
+        the .trash, or the .trash itself, for good — ''."""
+        self.writable()
+        parts = self._parts(rel)
+        self.kind(rel)  # missing: refused before anything moves
+        if parts and parts[0] == TRASH:
+            self.remove(rel)
+            return ""
+        target = f"{TRASH}/{'/'.join(parts)}"
+        if self.taken(target):
+            stem, dot, ext = target.rpartition(".") if "." in target.rpartition("/")[2] else (target, "", "")
+            target = f"{stem}.{int(time.time())}{dot}{ext}" if dot else f"{target}.{int(time.time())}"
+        return self.move(rel, target)
+
+
+def _count(fd: int, name: str) -> int | None:
+    """How many entries the folder `name` of `fd` holds; None when it cannot be read."""
+    try:
+        sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except OSError:
+        return None
+    try:
+        with os.scandir(sub) as it:
+            return sum(1 for _ in it)
+    except OSError:
+        return None
+    finally:
+        os.close(sub)
+
+
+def _target(fd: int, name: str) -> str:
+    try:
+        return os.readlink(name, dir_fd=fd)
+    except OSError:
+        return ""
+
+
+def _total(fd: int) -> dict[str, Any]:
+    """What the folder `fd` holds all the way down, nothing followed, over at most WALKED entries."""
+    out = {"files": 0, "folders": 0, "bytes": 0, "more": False}
+    seen = 0
+
+    def walk(d: int) -> bool:
+        nonlocal seen
+        with os.scandir(d) as it:
+            for e in it:
+                seen += 1
+                if seen > WALKED:
+                    return False
+                st = e.stat(follow_symlinks=False)
+                if stat.S_ISDIR(st.st_mode):
+                    out["folders"] += 1
+                    try:
+                        sub = os.open(e.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=d)
+                    except OSError:
+                        continue  # not readable, or swapped for a link since
+                    try:
+                        if not walk(sub):
+                            return False
+                    finally:
+                        os.close(sub)
+                else:
+                    out["files"] += 1
+                    out["bytes"] += st.st_size if stat.S_ISREG(st.st_mode) else 0
+        return True
+
+    out["more"] = not walk(fd)
+    return out
+
+
 def _zip_entry(z: zipfile.ZipFile, fd: int, name: str, prefix: str) -> int:
     """Packs the entry `name` of the folder `fd` as `prefix + name`: a folder with what it holds, a regular file
     as itself, anything else (a link, a special file, one gone since it was listed) left out. Files packed."""
@@ -376,6 +578,14 @@ def attachment(name: str) -> str:
     """A Content-Disposition that saves the response as `name` (RFC 6266: an ASCII fallback, and the name itself)."""
     plain = "".join(c if c.isascii() and c.isprintable() and c not in '"\\' else "_" for c in name) or "download"
     return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def shown(name: str) -> dict[str, str]:
+    """The headers of a file opened in the browser: its type, and inline — but one that could run as a page of this
+    site (an SVG, HTML) is only ever downloaded."""
+    kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return {"Content-Type": kind, "Content-Disposition": attachment(name) if kind in RUNS_AS_PAGE else "inline",
+            "Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff"}
 
 
 async def file_chunks(f: IO[bytes]) -> AsyncIterator[bytes]:

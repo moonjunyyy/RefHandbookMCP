@@ -124,6 +124,16 @@ def mount_resolve(ws: Any, source: str) -> tuple[str, bool]:
                    "not ready yet: the server mounts what a policy picks within a minute of its saving"))
 
 
+def mount_shared(ws: Any, host: str) -> bool:
+    """Whether a mountable directory is a project's: one of a group of the user's, not the user's own."""
+    from . import mounts
+
+    offered = _offers()
+    groups = mounts.group_names(ws.owner, offered)
+    return any(mounts.is_group(o) and any(mounts._under(host, r) for r in mounts.roots_of(o, ws.owner, ws.owner_uid, groups))
+               for o in offered)
+
+
 def mount_source(ws: Any, source: str) -> str:
     return mount_resolve(ws, source)[0]
 

@@ -56,7 +56,7 @@ function routes(): [RegExp, Page][] {
       return presets(name);
     }],
     [/^\/agents\/keys\/?$/, agents.keys],
-    [/^\/agents\/files\/?$/, agents.files],
+    [/^\/agents\/files(?:\/([0-9a-z]+))?\/?$/, agents.files],
   ];
 }
 

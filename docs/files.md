@@ -2,28 +2,39 @@
 
 Every place the site shows files is drawn by one part, and files come in from the person's computer by one protocol.
 A place gives only how its folders are listed and how a thing is made, moved, deleted, downloaded and sent there; what
-a person can do with files is then the same everywhere. The places: the agents' workspace (`/work`, the Files page of
-MCP), a vault (the notes' tree), and a person's or a project's storage (the files app, §3). On the server the places
-that are pages of files (/work, a storage) share one file core too (`src/portal/filecore.py`): walked on descriptors, no
+a person can do with files is then the same everywhere. The places: the sandbox's workspace and the directories its
+policies mount (the Files page of MCP, §4), a vault (the notes' tree), and a person's or a project's storage (the files
+app, §3). On the server the places that are pages of files share one file core too (`src/portal/filecore.py`): walked on descriptors, no
 symlink followed, the same operations and the same downloads.
 
-## 1. The file view (`web/src/lib/explorer.ts`)
+## 1. The file view (`web/src/lib/explorer.ts`) and the folder page (`web/src/lib/folder.ts`)
 
-A page gives a `Source`; the part draws the tree (folders first, opened where they stand, the open folders kept for the
-tab), a row's menu under its ⋯ and its right-click, the dialogs, and what follows a change (the page is told, the tree is
-listed again).
+A page gives a `Source`; the part gives a row's menu under its ⋯ and its right-click, the dialogs, dragging, and what
+follows a change. The notes draw its tree beside the note (folders first, opened where they stand, the open folders kept
+for the tab). A place whose files are pages of their own is drawn by the folder page: one list.
+
+**One list, no tree beside it** (portal-projects U59, 2026-12-25). The tree repeated the names of the list and took a
+quarter of the width; what it was for has its own way now: out of the folder — the path above the list and the first row
+(상위 폴더); into any folder of a drag — a folder held over opens (below); to a folder far away — 옮기기… has the tree
+to pick from. The notes keep their tree: there it stands beside a note, not beside the same list.
 
 | what | how |
 |---|---|
-| open | the row's link; a file the page cannot show opens raw in a new tab |
-| new folder · the place's new file | the tree's head (in the folder that is open) and a folder's menu |
-| rename · move | the menu (a path, folder/name), or dragging the row onto a folder: a mouse after 6px, a finger or a pen after a long press of 450ms; the row's name follows the pointer as a ghost |
-| delete | the menu; where it goes (`.trash` of a vault, gone in `/work`) is said in the dialog |
-| download | the menu; a folder as a zip |
-| upload | the tree's head ("올리기"), a folder's menu ("여기에 올리기…", "여기에 폴더 올리기…"), or files dropped from the desktop onto a folder (§2) |
+| read | each entry has its mark (a folder a filled shape in the accent, a file a sheet with the sign of its kind), its kind in words, its size (a folder: how many entries) and its time; the kinds are one table (`web/src/lib/filekind.ts`). A phone shows the three in a line under the name |
+| order | a press on a column, a press again the other way round (보기 holds the same); folders always first |
+| hidden names | a name with a dot first is left out, and the line under the list says how many; 보기 there, in the 보기 menu, or `.` shows them, dimmed. The order and this are the person's, kept with their account (`prefs.files`) |
+| details | 정보… : the exact size, what a folder holds all the way down, the mode, where it is (in the sandbox, or as ssh knows it) |
+| open | the row's link, a double click, a finger's tap; ↑ ↓ go through the names, Alt+↑ to the folder above; an image, a video or a sound is shown on its page |
+| pick | the boxes — a slide down them picks a run (a finger's too), Shift+click a run, the head's box or Ctrl+A all; a press on a row (Ctrl or ⌘ one more, Shift a run); a frame drawn with the mouse from anywhere that is not a name |
+| new folder · the place's new file | the head (in the folder that is open) and a folder's menu |
+| rename · move | the menu (한 단계 위로, 옮기기… with the folders to pick from, or a path), or a drag: a mouse takes the name (or a picked row anywhere) after 6px, a finger or a pen any of the row after a long press of 450ms; what is picked goes along; the ghost says the name or how many |
+| where a drag lands | a folder's row, the row up, a folder of the path, a folder of the tree. Held over for 700ms a folder opens and the drag goes on in it. Esc lets go of nowhere |
+| delete | the menu, Delete; where it goes (the place's `.trash`, or gone for good in `/work` and from inside a `.trash`) is said in the dialog. 휴지통 열기 is in the folder's ⋯; what is moved out of it is restored |
+| download | the menu; a folder or a pick as a zip |
+| upload | the head ("올리기"), a folder's menu ("여기에 올리기…", "여기에 폴더 올리기…"), or files dropped from the desktop onto a folder (§2) |
 
-A page's own folder takes drops too when it carries `data-dir` and `data-explorer` (the Files page's open folder and
-its folder rows).
+A thing of a page takes drags and drops as a folder when it carries `data-dir` (its path) and `data-explorer` (the
+place's id): the folder's rows, the path's links, the open folder as a whole.
 
 ## 2. Uploads in pieces (`src/portal/uploads.py`, `web/src/lib/upload.ts`)
 
@@ -60,8 +71,7 @@ The way into one's storage from the web, besides SMB and ssh (portal-projects E5
 shows on connecting to the server: the person's own storage, then each project's they are in — a project with no
 storage yet, or that the system does not list them in yet, is in the list with why, not openable (the vault's places:
 `no-storage`, `not-member`, `not-offered`). A place opens on the site's one folder page (`web/src/lib/folder.ts`), the
-same page as /work: the tree beside the folder, each entry's menu, several picked at once, uploads (§2), a folder or a
-pick downloaded as a zip; a file the browser can show opens in a new tab ("브라우저에서 열기").
+same page as /work (§1); a file the browser can show opens in a new tab ("브라우저에서 열기").
 
 - **Which places.** The vault service's offered roots (`PORTAL_VAULT_ROOTS`, docs/vault.md): an offer without `{group}`
   is the person's own, one with `{group}` gives each group of theirs whose directory is there. A `:ro` offer is a
@@ -72,13 +82,15 @@ pick downloaded as a zip; a file the browser can show opens in a new tab ("브�
   with the project's gid. Whose roots are staged: those who have opened the files page or the notes (the registry's
   `storage` table; `mounts.ROOTS` is that pick); the first visit asks root at once (the `.path` unit), and the list says
   "준비 중" until the stage is there (it looks again by itself).
-- **Hidden names.** A name with a dot first is neither listed nor reached, as in a vault (and as SMB hides it).
-- **Deleting** moves the entry to the root's `.trash/` (a second of the same name beside the first); it is emptied over
-  SMB or ssh.
+- **Hidden names.** A name with a dot first is listed and reached like any other — the page leaves it out until the person
+  asks (§1), as SMB marks it hidden and Finder or Explorer shows it on asking.
+- **Deleting** moves the entry to the root's `.trash/` (a second of the same name beside the first); deleting from inside
+  the `.trash` is for good.
 - **In a project's storage** what the web makes is the group's the way SMB makes it there: a folder 2770, a file 0660.
 - **The API** (the vault service, `/vault/api/v1/storage`): `GET /storage` → `{places: [{id, path, group, ready, why, ro,
-  status, reason}]}` (`id`: a digest of the root's path); on `/storage/<id>/files`: `GET ?path=` (a folder's entries, or
-  a file's text — `null` when it is not text), `GET /download?path=[&path=…]`, `GET /raw?path=`, `POST /mkdir {path}`,
+  status, reason}]}` (`id`: a digest of the root's path); on `/storage/<id>/files`: `GET ?path=` (a folder's entries —
+  `{name, kind, size, mtime, mode, items?, target?}` — or a file's text, `null` when it is not text), `GET /info?path=` (one
+  entry in full), `GET /download?path=[&path=…]`, `GET /raw?path=`, `POST /mkdir {path}`,
   `POST /move {from, to}` or `{from: [...], into}`, `DELETE ?path=[&path=…]`, and the upload of §2. A place that is not
   the person's is not found (404).
 
@@ -88,3 +100,20 @@ registers it. A vault already in error because its folder went offers "폴더 �
 
 SMB lists the same: each project's share is listed to its members alone (`access based share enum`, portal/provision.py),
 and the SMB app gives the server's own address (`smb://<server>:<port>/`), which opens on that list.
+
+## 4. The sandbox's files: the workspace and what the policies mount (`/agents/files`)
+
+The Files page of MCP shows the workspace (`/work`) and, beside it, every directory of the person's that a policy of
+theirs mounts, one chip each under the path the sandbox sees it at (`/Workspace`, `/Vault`) — the same folder page (§1),
+at `/agents/files/<id>` (`id`: the digest of the directory's path, as a storage place's).
+
+- **Which directories** (`src/refhandbook/agents/places.py`): the mounts of every policy, a directory once however many
+  policies mount it; its line says which, each a link to that policy. A directory of the person's that no policy mounts
+  is not reached from here (the files app is that way).
+- **How** the service reaches them: as the sandbox does, through root's staged, idmapped mount (`agents/mounts.py`), so
+  what the page writes is the person's own, or a project's with its modes. Not staged yet: the page says so.
+- **Writing.** Allowed where some policy mounts the directory `rw` and the administrator offers it so; otherwise the page
+  has no way to change anything there.
+- **Deleting** goes to the directory's own `.trash`; in `/work` it is for good.
+- **The API**: `GET /agents/api/v1/places`; a place's files at `/places/<id>/files…`, the workspace's at `/files…` — one
+  set of handlers, the calls of §3.

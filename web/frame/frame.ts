@@ -50,12 +50,16 @@ export type Theme = (typeof THEMES)[number];
  * the row of its first unit (from 1). A window of another width has places of its own; with none, the cells flow. */
 export interface Placement { app: string; widget: string; size?: string; title?: string; params?: Record<string, string>;
                              at?: Record<string, [number, number]> }
+/** How the file views show a folder: names with a dot first too, sorted by which column, the other way round. */
+export interface FilesView { hidden?: boolean; sort?: string; desc?: boolean }
+
 export interface Prefs {
   lang: string;        // 'auto' (the browser's), or a language the site has
   theme: Theme;        // 'auto' (the OS's), 'light' or 'dark'
   start: string;       // '/' (the main page) or an address of the site to open after signing in
   apps: string[];      // the apps the person turned on, in their order; a new account starts with the apps the site file marks default
   bar?: string[];      // of those, the ones on the header's bar (the rest are under its '⋯'); absent: all of them
+  files?: FilesView;   // how the file views show a folder
   home: Placement[];   // the main page's widgets, in the reading order of their places; [] = each app's first widget, as turned on
   seen: string[];      // app ids the person has been shown: any other is new to them
   guides?: string[]; // completed/skipped guide versions, separate from catalog discovery
@@ -204,6 +208,8 @@ function fromStored(raw: Record<string, unknown>, cards: Card[]): Prefs {
   const p: Prefs = { ...DEFAULTS, ...raw, apps: [...DEFAULTS.apps] } as Prefs;
   if ('apps' in raw) p.apps = Array.isArray(raw.apps) ? (raw.apps as string[]) : [];
   if (!Array.isArray(p.home)) p.home = [];
+  p.files = p.files && typeof p.files === 'object' ? { hidden: p.files.hidden === true, desc: p.files.desc === true,
+    sort: typeof p.files.sort === 'string' ? p.files.sort : undefined } : undefined;
   if (p.bar !== undefined) p.bar = Array.isArray(p.bar) ? p.bar.filter((x): x is string => typeof x === 'string') : undefined;
   p.guides = Array.isArray(p.guides) ? p.guides.filter((x): x is string => typeof x === 'string') : [];
   if (!('apps' in raw) && (Array.isArray(raw.order) || Array.isArray(raw.hidden))) {

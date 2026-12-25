@@ -990,4 +990,11 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   body = "4m"
   signin = false
   note = "a file into /work, sent in pieces (portal/uploads.py CHUNK, 2 MiB): a piece with room, under the site's and the router's own 4m"
+  [[app.route]]
+  path = "/agents/api/v1/places/"
+  limit = "api"
+  burst = 40
+  body = "4m"
+  signin = false
+  note = "the files of the directories the policies mount (refhandbook/agents/places.py): the same API and uploads as /work's"
 

@@ -174,24 +174,36 @@ const resolve = (target) => { const t = target.replace(/^\/+|\/+$/g, ''); for (c
 
 // ── a place of files, in memory: path → text for a file, null for a folder — the agents' workspace (/work) and the
 // storage places of the files app (/files: the tester's own, a project's), each over the same API (lib/folder.ts)
-let work, stores;
+let work, stores, mounted;  // mounted: the directories the policies mount, by their place's id (agents/places.py)
 const under = (rel, top) => rel === top || rel.startsWith(`${top}/`);
 function entriesOf(map, dir) {
   const out = new Map();
   for (const [rel, text] of map) {
     if (dir && !rel.startsWith(`${dir}/`)) continue;
     const rest = dir ? rel.slice(dir.length + 1) : rel;
-    if (!rest || rest.startsWith('.')) continue;  // a hidden name is not listed (a storage root's .trash)
+    if (!rest) continue;
     const name = rest.split('/')[0], deeper = rest.includes('/');
-    if (!out.has(name)) out.set(name, deeper || text === null ? { name, kind: 'dir', size: 0 } : { name, kind: 'file', size: Buffer.byteLength(text) });
+    if (!out.has(name)) out.set(name, { ...rowOf(map, dir ? `${dir}/${name}` : name, deeper || text === null), name });
   }
   return [...out.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+// what a listing says of an entry besides its name (portal/filecore.py listing); the time goes by the name, so a sort by it shows
+function rowOf(map, rel, dir) {
+  const inside = [...map.keys()].filter((k) => k.startsWith(`${rel}/`)).map((k) => k.slice(rel.length + 1).split('/')[0]);
+  const mtime = Date.UTC(2026, 11, 1 + (rel.length * 7) % 20, 3, 10) / 1000;
+  return dir ? { kind: 'dir', size: 0, mtime, mode: 0o755, items: new Set(inside).size }
+    : { kind: 'file', size: Buffer.byteLength(map.get(rel)), mtime, mode: /\.sh$|^tool$/.test(rel) ? 0o755 : 0o644 };
 }
 const isDir = (map, rel) => !rel || map.get(rel) === null || [...map.keys()].some((k) => k.startsWith(`${rel}/`));
 
 function resetWork() {
   work = new Map([['notes.txt', 'remember the milk\n'], ['runs/r1/report.md', '# done\n'], ['runs/r1/data/x.csv', '1,2\n']]);
+  mounted = new Map([['cccc000011112222', new Map([['src/main.py', 'print(1)\n'], ['README.md', '# Workspace\n'], ['.git/HEAD', 'ref: refs/heads/dev\n']])],
+                     ['dddd000011112222', new Map([['Papers/a.pdf', '%PDF'], ['index.md', '# Vault\n']])]]);
 }
+const SANDBOX = [{ id: 'work', name: '/work', targets: ['/work'], source: '', ro: false, shared: false, policies: ['default', 'dev'], status: 'ok', reason: '' },
+                { id: 'dddd000011112222', name: '/Vault', targets: ['/Vault'], source: '/data/tester/Vault', ro: true, shared: false, policies: ['dev'], status: 'ok', reason: '' },
+                { id: 'cccc000011112222', name: '/Workspace', targets: ['/Workspace'], source: '/data/tester/workspace', ro: false, shared: false, policies: ['dev'], status: 'ok', reason: '' }];
 
 // the storage places (portal/vault.py storage()): the tester's, a project's, and a project with no storage yet
 const STORAGE = [{ id: 'aaaa000011112222', path: '/data/tester', group: null, ready: true, why: '', ro: false, status: 'ok', reason: '' },
@@ -207,8 +219,8 @@ function placeFiles(route, req, sub, q, map, opts) {
   const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
   const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
   if (sub === '' && req.method() === 'GET') {
-    if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ...(opts.trash ? { ro: false } : {}) });
-    return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', size: Buffer.byteLength(map.get(rel)), text: map.get(rel) })
+    if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ro: !!opts.ro });
+    return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', ro: !!opts.ro, size: Buffer.byteLength(map.get(rel)), text: map.get(rel) })
       : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
   }
   if (sub === '/download' && q.getAll('path').length > 1) {
@@ -222,6 +234,14 @@ function placeFiles(route, req, sub, q, map, opts) {
     if (isDir(map, rel)) return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
     return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Content-Disposition': `attachment; filename="${name}"` }, body: map.get(rel) });
   }
+  if (sub === '/info') {
+    const held = [...map].filter(([k]) => !rel || k.startsWith(`${rel}/`));
+    if (rel && !map.has(rel) && !held.length) return json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
+    const row = rowOf(map, rel, isDir(map, rel));
+    return json(route, 200, { path: rel, name: rel.split('/').pop(), ...row, where: [opts.where, rel].filter(Boolean).join('/'),
+      ...(row.kind === 'dir' ? { total: { files: held.filter(([, x]) => x !== null).length, folders: 0, bytes: held.reduce((n, [, x]) => n + (x ? Buffer.byteLength(x) : 0), 0), more: false } } : {}) });
+  }
+  if (opts.ro && req.method() !== 'GET') return no(`${opts.where} is read-only`);
   if (sub === '/raw') return route.fulfill({ status: 200, contentType: 'text/plain', body: map.get(rel) || '' });
   const up = /^\/upload(?:\/(\w+))?$/.exec(sub);
   if (up) return uploaded(route, req, up[1], (x) => map.has(x) || isDir(map, x), (x, data) => map.set(x, data.toString()));
@@ -253,7 +273,7 @@ function placeFiles(route, req, sub, q, map, opts) {
     const rels = q.getAll('path').map((x) => x.replace(/^\/+|\/+$/g, ''));
     if (!rels.length || rels.some((x) => !x)) return no(`${opts.name} itself cannot be removed`);
     if (rels.some((x) => ![...map.keys()].some((k) => under(k, x)))) return no(`no such entry in ${opts.name}`);
-    if (opts.trash) { for (const x of rels) move(x, `.trash/${x}`); return json(route, 200, { deleted: rels, trash: rels.map((x) => `.trash/${x}`) }); }
+    if (opts.trash && !rels.every((x) => under(x, '.trash'))) { for (const x of rels) move(x, `.trash/${x}`); return json(route, 200, { deleted: rels, trash: rels.map((x) => `.trash/${x}`) }); }
     for (const x of rels) for (const k of [...map.keys()].filter((k) => under(k, x))) map.delete(k);
     return json(route, 200, { deleted: rels.length === 1 ? rels[0] : rels });
   }
@@ -464,7 +484,7 @@ async function handle(route) {
     if ((m = /^storage\/(\w+)\/files(\/.*)?$/.exec(rest))) {
       const map = stores.get(m[1]);
       if (!map) return json(route, 404, { error: '그런 저장소가 없습니다.' });
-      return placeFiles(route, req, m[2] || '', q, map, { name: 'storage', trash: true });
+      return placeFiles(route, req, m[2] || '', q, map, { name: 'storage', trash: true, where: STORAGE.find((x) => x.id === m[1]).path });
     }
     if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: places.filter((p) => p.ready).map((p) => p.path), places });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
@@ -565,9 +585,16 @@ async function handle(route) {
         { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md' },
         { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '' }] } });
   }
+  if (p === '/agents/api/v1/places') return json(route, 200, { places: SANDBOX });
+  const at = /^\/agents\/api\/v1\/places\/(\w+)\/files(\/.*)?$/.exec(p);
+  if (at) {
+    const place = SANDBOX.find((x) => x.id === at[1]);
+    return place ? placeFiles(route, req, at[2] || '', q, mounted.get(at[1]) || work, { name: place.name.slice(1), trash: true, ro: place.ro, where: place.name })
+      : json(route, 404, { error: { code: 'not_found', message: `no place ${at[1]}` } });
+  }
   if (p.startsWith('/agents/api/v1/files')) {
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
-    return placeFiles(route, req, p.slice('/agents/api/v1/files'.length), q, work, { name: 'work' });
+    return placeFiles(route, req, p.slice('/agents/api/v1/files'.length), q, work, { name: 'work', where: '/work' });
   }
   if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read, and the person's edit of a node; {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });

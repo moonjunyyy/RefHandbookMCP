@@ -14,7 +14,7 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { canLeave, watchDraft } from '../lib/navigation';
-import { explorer, within as under } from '../lib/explorer';
+import { explorer, followed, within as under } from '../lib/explorer';
 import type { Entry } from '../lib/explorer';
 
 const vaults = api('/vault/api/v1');
@@ -197,7 +197,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
     mkdir: p => v.post('/mkdir', { path: p }),
     move: async (from, to) => { await v.post('/move', { from, to }); return to; },
     remove: async ps => { for (const p of ps) await v.del(`/file?path=${encodeURIComponent(p)}`); },
-    removal: e => [e.path, ' ', h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))],
+    removal: es => [es.length === 1 ? [es[0].path, ' '] : null, h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))],
     trash: '.trash',
     newFile: { label: t('새 노트'), here: t('여기에 새 노트…'), make: async q => {
       const p = /\.\w+$/.test(q) ? q : `${q}.md`;
@@ -205,7 +205,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
       return p;
     } },
     fit: (from, to) => (from.endsWith('.md') && !/\.\w+$/.test(to) ? `${to}.md` : to),
-    extra: e => [{ label: t('파일 열기'), detail: t('원본, 새 탭'), run: () => { window.open(rawHref(current.id, e.path), '_blank', 'noopener'); } }],
+    extra: e => (e.kind !== 'file' ? [] : [{ label: t('파일 열기'), detail: t('원본, 새 탭'), run: () => { window.open(rawHref(current.id, e.path), '_blank', 'noopener'); } }]),
     upload: `/vault/api/v1/vaults/${encodeURIComponent(current.id)}/upload`,
   }, {
     before: async () => !dirty() || await leaveEditor(),
@@ -214,8 +214,8 @@ export async function vault(vid = '', path = ''): Promise<void> {
       index();
       const at = opened?.path ?? '';
       if (c.kind === 'made' && c.file) go(noteHref(current.id, c.path));  // a new note is opened
-      else if (c.kind === 'moved' && !dirs.has(c.path)) go(noteHref(current.id, c.path));  // a note is opened where it now is
-      else if (c.kind === 'moved' && at && under(c.from, at)) go(noteHref(current.id, c.path + at.slice(c.from.length)));  // the open note went with its folder
+      else if (c.kind === 'moved' && c.moves.length === 1 && !dirs.has(c.moves[0].path)) go(noteHref(current.id, c.moves[0].path));  // a note is opened where it now is
+      else if (c.kind === 'moved' && at && followed(c.moves, at) !== at) go(noteHref(current.id, followed(c.moves, at)));  // the open note went with its folder
       else if (c.kind === 'removed' && at && c.paths.some(p => under(p, at))) go(`/vault/${current.id}`);
       else return false;  // the open note stands as it is: only the tree is listed again
       return true;
@@ -317,7 +317,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
       replace(saved, t('저장됨 {time}', { time: new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }));
     });
     ta.addEventListener('keydown', ev => { if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') { ev.preventDefault(); save.click(); } });
-    replace(article, head, ta, h('p', { class: 'actions' }, save, ' ', saved, ' ', button(t('지우기'), () => files.remove(noteEntry(o.path)), 'danger')));
+    replace(article, head, ta, h('p', { class: 'actions' }, save, ' ', saved, ' ', button(t('지우기'), () => files.remove([noteEntry(o.path)]), 'danger')));
     ta.focus();
   }
 

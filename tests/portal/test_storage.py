@@ -3,6 +3,7 @@ of shares, and the files in each reached through the site's one file core (porta
 for it (refhandbook/agents/mounts.py ROOTS)."""
 import io
 import os
+import stat
 import pwd
 import zipfile
 
@@ -75,12 +76,16 @@ def test_a_folder_is_listed_and_a_file_shown_downloaded_or_opened(client, key, s
     pid = places(client, alice)["me"]["id"]
     top = client.get(f"{API}/{pid}/files", headers=alice).json()
     assert top["kind"] == "dir" and top["path"] == "" and top["ro"] is False
-    assert {(e["name"], e["kind"]) for e in top["entries"]} == {("Papers", "dir"), ("photo.png", "file"), ("data.bin", "file")}  # hidden left out
+    # every name is listed, a hidden one too: the page leaves those out until the person asks to see them
+    assert {(e["name"], e["kind"]) for e in top["entries"]} == {("Papers", "dir"), ("photo.png", "file"), ("data.bin", "file"), (".bashrc", "file")}
+    papers = next(e for e in top["entries"] if e["name"] == "Papers")
+    assert papers["items"] == 1 and papers["mode"] == stat.S_IMODE(os.stat(site / "data" / "alice" / "Papers").st_mode) and papers["mtime"] > 0
     note = client.get(f"{API}/{pid}/files?path=Papers/draft.md", headers=alice).json()
     assert note["kind"] == "file" and note["text"] == "# Draft\n" and note["size"] == 8
     assert client.get(f"{API}/{pid}/files?path=data.bin", headers=alice).json()["text"] is None  # not text: none shown
     assert client.get(f"{API}/{pid}/files?path=nope", headers=alice).status_code == 404
-    for bad in ("../bob", ".bashrc", "Papers/../../bob"):
+    assert client.get(f"{API}/{pid}/files?path=.bashrc", headers=alice).json()["text"] == "hidden\n"
+    for bad in ("../bob", "Papers/../../bob"):
         assert client.get(f"{API}/{pid}/files?path={bad}", headers=alice).status_code == 400, bad
     raw = client.get(f"{API}/{pid}/files/raw?path=photo.png", headers=alice)
     assert raw.status_code == 200 and raw.headers["content-type"] == "image/png" and raw.headers["content-disposition"] == "inline"
@@ -104,7 +109,8 @@ def test_folders_are_made_moved_and_deleted_to_the_roots_trash(client, key, site
     assert client.post(f"{API}/{pid}/files/mkdir", headers=post, json={"path": "Notes/2026"}).status_code == 201
     assert (me / "Notes" / "2026").is_dir()
     assert client.post(f"{API}/{pid}/files/mkdir", headers=post, json={"path": "Notes"}).status_code == 409
-    assert client.post(f"{API}/{pid}/files/mkdir", headers=post, json={"path": ".hidden"}).status_code == 400
+    assert client.post(f"{API}/{pid}/files/mkdir", headers=post, json={"path": "../bob/in"}).status_code == 400
+    assert client.post(f"{API}/{pid}/files/mkdir", headers=post, json={"path": ""}).status_code == 400
     r = client.post(f"{API}/{pid}/files/move", headers=post, json={"from": "Papers", "to": "Notes/Papers"})
     assert r.json() == {"from": "Papers", "path": "Notes/Papers"} and (me / "Notes" / "Papers" / "draft.md").is_file()
     assert client.post(f"{API}/{pid}/files/move", headers=post, json={"from": "Notes", "to": "Notes/In"}).status_code == 400
@@ -113,12 +119,32 @@ def test_folders_are_made_moved_and_deleted_to_the_roots_trash(client, key, site
     assert [m["path"] for m in r.json()["moved"]] == ["Notes/photo.png", "Notes/data.bin"]
     gone = client.delete(f"{API}/{pid}/files?path=Notes/Papers&path=Notes/photo.png", headers=alice).json()
     assert gone["trash"] == [".trash/Notes/Papers", ".trash/Notes/photo.png"] and (me / ".trash" / "Notes" / "Papers" / "draft.md").is_file()
-    assert ".trash" not in {e["name"] for e in client.get(f"{API}/{pid}/files", headers=alice).json()["entries"]}
     assert client.delete(f"{API}/{pid}/files?path=Notes/Papers", headers=alice).status_code == 404  # every one there first
     # a second one of the same name goes beside the first in the trash
     client.post(f"{API}/{pid}/files/mkdir", headers=post, json={"path": "Notes/Papers"})
     second = client.delete(f"{API}/{pid}/files?path=Notes/Papers", headers=alice).json()["trash"][0]
     assert second.startswith(".trash/Notes/Papers.") and (me / second).is_dir()
+    # what is in the trash comes back by a move, and is deleted from there for good
+    back = client.post(f"{API}/{pid}/files/move", headers=post, json={"from": ".trash/Notes/photo.png", "to": "photo.png"})
+    assert back.status_code == 200 and (me / "photo.png").is_file()
+    assert client.delete(f"{API}/{pid}/files?path=.trash/Notes", headers=alice).json()["trash"] == [""]
+    assert not (me / ".trash" / "Notes").exists()
+
+
+def test_one_entry_is_said_in_full(client, key, site):
+    alice = as_user(key)
+    pid, me = places(client, alice)["me"]["id"], site / "data" / "alice"
+    (me / "Papers" / "deep").mkdir()
+    (me / "Papers" / "deep" / "a.bin").write_bytes(b"12345")
+    d = client.get(f"{API}/{pid}/files/info?path=Papers", headers=alice).json()
+    assert d["kind"] == "dir" and d["items"] == 2 and d["total"] == {"files": 2, "folders": 1, "bytes": 13, "more": False}
+    assert d["where"] == f"{me}/Papers"  # as ssh knows it
+    f = client.get(f"{API}/{pid}/files/info?path=Papers/draft.md", headers=alice).json()
+    assert f["kind"] == "file" and f["size"] == 8 and "total" not in f
+    os.symlink("/etc", me / "out")
+    assert client.get(f"{API}/{pid}/files/info?path=out", headers=alice).json()["target"] == "/etc"  # said, not followed
+    assert client.get(f"{API}/{pid}/files/info?path=nope", headers=alice).status_code == 404
+    assert client.get(f"{API}/{pid}/files/info", headers=alice).json()["kind"] == "dir"  # the place itself
 
 
 def test_an_upload_comes_in_pieces_and_never_overwrites(client, key, site):
