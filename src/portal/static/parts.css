@@ -54,9 +54,9 @@ code { font-family: var(--mono); font-size: .88em; }
 /* a form is a column of its fields at one gap (docs/frame.md §1.7 R4): the gap spaces them, not each field's margin, so a
    pair of fields (.cols), a check, a note and the buttons stand as far apart as two fields do. A form that is a row
    (inline, row, search, launch) is not one of these */
-:is(.card, section, details.panel, dialog, .narrow) > form:not(.inline, .row, .search, .launch) { display: grid; gap: var(--s3); }
-:is(.card, section, details.panel, dialog, .narrow) > form:not(.inline, .row, .search, .launch) > :is(label, .cols, .actions, p, details) { margin: 0; }
-:is(.card, section, details.panel, dialog, .narrow) > form:not(.inline, .row, .search, .launch) > button { justify-self: start; }
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search, .launch) { display: grid; gap: var(--s3); }
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search, .launch) > :is(label, .cols, .actions, p, details) { margin: 0; }
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search, .launch) > button { justify-self: start; }
 /* a narrow card's form (the sign-in, a password, a confirmation): its button the form's width */
 .narrow > form:not(.inline, .row, .search, .launch) > button { justify-self: stretch; width: 100%; }
 .grid { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.75rem), 1fr)); }
@@ -132,19 +132,19 @@ th { font: var(--label-font); font-weight: 500; letter-spacing: var(--label-trac
 td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
 @media (max-width: 1100px) { th, td:not(.num, .actions) { white-space: normal; } td.wrap { min-width: 10em; } }
 /* a phone: a table of records shows each row as a card of named values — each cell carries its column's name (data-label,
-   set by the frame: parts.ts labelCells) — not a table wider than the window (docs/frame.md §1.7 R11). A table of files and
-   a table of routes have narrow forms of their own */
+   set by the frame: parts.ts labelCells) — not a table wider than the window (docs/frame.md §1.7 R11). A table of files has
+   a narrow form of its own */
 @media (max-width: 560px) {
-  .table-wrap > table:not(.files, .routes) thead { display: none; }
-  .table-wrap > table:not(.files, .routes) tr { display: grid; gap: var(--s1); padding: var(--s3); border-bottom: 1px solid var(--line); }
-  .table-wrap > table:not(.files, .routes) tbody tr:last-child { border-bottom: 0; }
-  .table-wrap > table:not(.files, .routes) td { display: block; position: relative; padding: 0 0 0 calc(min(32%, 8em) + var(--s2)); border: 0;
+  .table-wrap > table:not(.files) thead { display: none; }
+  .table-wrap > table:not(.files) tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); padding: var(--s3); border-bottom: 1px solid var(--line); }
+  .table-wrap > table:not(.files) tbody tr:last-child { border-bottom: 0; }
+  .table-wrap > table:not(.files) td { display: block; position: relative; padding: 0 0 0 calc(min(32%, 8em) + var(--s2)); border: 0;
                                                 white-space: normal; text-align: left; width: auto; min-width: 0; max-width: none; }
-  .table-wrap > table:not(.files, .routes) td::before { content: attr(data-label); position: absolute; left: 0; width: min(32%, 8em);
+  .table-wrap > table:not(.files) td::before { content: attr(data-label); position: absolute; left: 0; width: min(32%, 8em);
                                                         color: var(--muted); font-size: .85em; line-height: inherit; }
-  .table-wrap > table:not(.files, .routes) td[data-label=""] { padding-left: 0; }
-  .table-wrap > table:not(.files, .routes) td:empty { display: none; }
-  .table-wrap > table:not(.files, .routes) tbody tr:hover td { background: none; }
+  .table-wrap > table:not(.files) td[data-label=""] { padding-left: 0; }
+  .table-wrap > table:not(.files) td:empty { display: none; }
+  .table-wrap > table:not(.files) tbody tr:hover td { background: none; }
 }
 /* a table whose rows are picked (the agents' files): a narrow box column, the picked rows marked, and the count in the head */
 th.pick, td.pick { width: 1%; padding-right: 0; }
@@ -257,15 +257,6 @@ dl.kv dt { font-family: var(--mono); font-size: .9em; }
 details > summary { cursor: pointer; }
 details:not(.panel) { margin: var(--s2) 0; }
 details:not(.panel) > summary { font-size: .88rem; color: var(--accent); }
-details.panel { border: 1px solid var(--line); border-radius: var(--panel-radius); margin: var(--s2) 0; background: var(--card); }
-details.panel > summary { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: baseline; padding: var(--s3) var(--s3);
-                          list-style: none; }
-details.panel > summary::-webkit-details-marker { display: none; }
-details.panel > summary::before { content: "▸"; color: var(--muted); width: 1em; }
-details.panel[open] > summary::before { content: "▾"; }
-details.panel > summary .tag { margin: 0; }
-details.panel[open] > summary { border-bottom: 1px solid var(--line); }
-details.panel > form { padding: var(--s3); }
 .cols { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: start; margin-bottom: var(--s3); }
 .cols > label { margin: 0; }
 .fields { display: grid; gap: 0 var(--s3); grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr)); }
@@ -274,13 +265,7 @@ label .muted.small { font-weight: 400; margin-left: var(--s1); }
 label.check { margin-bottom: var(--s3); padding: var(--s2) 0; }
 .actions form + form { margin-top: 0; }  /* side by side, not stacked as .card form + form would */
 
-/* agent runs: the routing table and the agent tree */
-table.routes td { vertical-align: middle; }
-table.routes select, table.routes input { width: 100%; margin: 0; }
-table.routes td.roles { white-space: nowrap; }
-table.routes td.roles label.check { display: inline-flex; align-items: center; gap: var(--s1); margin: 0 var(--s2) 0 0;
-                                   padding: 0; }
-table.routes td.roles label.check input { margin: 0; }
+/* agent runs: the agent tree */
 ul.tree { list-style: none; margin: var(--s2) 0 0; padding-left: 0; }
 ul.tree ul.tree { padding-left: var(--s4); border-left: 1px solid var(--line); margin-left: var(--s1); }
 ul.tree li { padding: var(--s1) 0; }
@@ -336,18 +321,6 @@ ul.groups li { display: inline-flex; align-items: center; gap: var(--s1); margin
 .flow-label { cursor: pointer; }
 .inline-field { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; }
 input.short { width: 5em; }
-/* a narrow screen: each route of the grant form is a small card (key, model, roles, tools), not a row */
-@media (max-width: 760px) {
-  table.routes thead { display: none; }
-  table.routes tr { display: grid; grid-template-columns: 1fr; gap: var(--s2); padding: var(--s3); border-bottom: 1px solid var(--line); }
-  table.routes td { display: block; border: 0; padding: 0; }
-  table.routes td.num { font-weight: 700; }
-  table.routes td.num::before { content: "경로 "; }
-  table.routes td.roles { white-space: normal; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
-  table.routes td.roles label.check { white-space: nowrap; margin: 0; }
-  table.routes tbody tr:hover td { background: none; }
-  table.routes td.row-tools { text-align: right; }
-}
 /* a preset run from a list: its input, then its buttons, on one row (wrapping on a narrow screen) */
 form.launch { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
 form.launch input { flex: 1 1 15rem; width: auto; margin: 0; }
@@ -371,39 +344,18 @@ ol.layout .grow { flex: 1; }
 ol.layout label.check.inline { margin: 0; padding: 0; align-items: center; white-space: nowrap; }
 ol.layout label.check.inline input { margin: 0; }
 
-/* capability records (the handbook's /approvals): grouped by kind, one folded row per record. The row
-   says its state and why (when it is not in use) and cuts its description to two lines; opened, it shows
-   the spec, body, history and what its owner can do with it. */
-.rec-group { margin-top: var(--s3); }
-.rec-group > h3 { display: flex; gap: var(--s2); align-items: baseline; margin: 0 0 var(--s1); font-size: .95rem; }
-details.rec { margin: var(--s1) 0; }
-details.rec > summary { padding: var(--s2) var(--s3); }
-.rec-name { font: 600 .92rem var(--mono); }
-.rec-why, .rec-desc { flex-basis: 100%; margin-left: calc(1em + var(--s2)); font-size: .86rem; }
+/* a capability record in the list of them (/approvals/records): why it is not in use, and its description cut to two lines */
 .rec-why { color: var(--warn); }
 /* A text that may not grow is cut between words, not inside one: it wraps as any text does (theme.css keeps a word
    whole on a line) and only its first line — or two — is shown (max-height in lh). No ellipsis: one would stand
    inside a word. So here, the menu's detail, a tile's name, a day's event, a pick row, a font's sample, and the
    widgets' items and bars (widgets.css). Addresses and code (.clip, pre, code) go on being cut at the letter. */
 .rec-desc { color: var(--muted); white-space: normal; max-height: 2lh; overflow: hidden; }
-details.rec[open] .rec-desc { max-height: none; }
-.panel-body { padding: var(--s1) var(--s3) var(--s3); }
-.panel-foot { padding: 0 var(--s3) var(--s3); border-top: 1px solid var(--line); }
-.panel-body h4, .panel-foot h4 { margin: var(--s3) 0 var(--s1); font-size: .85rem; font-weight: 500; color: var(--muted); }
-ol.history { margin: 0; padding-left: 1.4em; font-size: .86rem; }
+ol.history { list-style: none; margin: 0; padding: 0; font-size: .86rem; }
 ol.history li { margin: 2px 0; overflow-wrap: anywhere; }
-.manage { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fit, minmax(14.375rem, 1fr)); }
-.manage > form, .card .manage > form + form { display: flex; flex-wrap: wrap; gap: var(--s1); align-items: center; margin: 0;
-                                              padding: var(--s2); border: 1px solid var(--line); border-radius: var(--panel-radius); }
-.manage .lab { flex-basis: 100%; font-size: .82rem; font-weight: 500; }
-.manage .lab .muted { font-weight: 400; }
-.manage input:not([type=checkbox]) { flex: 1 1 7.5rem; width: auto; margin: 0; padding: var(--s1) var(--s2); }
-.manage button { padding: var(--s1) var(--s3); }
-.manage label.check { flex-basis: 100%; margin: 0; padding: 0; font-size: .82rem; }
 details.edit > form { margin-top: var(--s2); }
 details.edit textarea, textarea[name=mounts] { font: .85em/1.45 var(--mono); }
-details.retired { margin-top: var(--s4); }
-.clip { display: inline-block; max-width: 34em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.clip { display: inline-block; max-width: min(34em, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         vertical-align: bottom; }
 
 /* ── the frame's own parts (docs/frame.md §1.2, §4) ─────────────────── */
@@ -731,6 +683,32 @@ ul.tree.explorer li > button.more[aria-expanded="true"] { visibility: visible; b
 @media (hover: none) { ul.tree.explorer li > button.more { visibility: visible; } ul.tree.explorer li { padding-right: var(--s6, 2rem); } }
 ul.tree.explorer li.current > details > summary, ul.tree.explorer li.current > details > summary a { font-weight: 600; color: var(--accent); }
 ul.tree.explorer summary a { color: inherit; text-decoration: none; }
+/* the approvals (web/src/pages/approvals.ts): what a person decides, what is in force, what ran */
+.item.decided { opacity: .6; }
+.record-about { white-space: pre-line; max-width: 78ch; }
+fieldset { min-width: 0; margin: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); }
+fieldset > legend { padding: 0 var(--s1); font-size: .9rem; font-weight: 600; }
+fieldset > p { margin: 0 0 var(--s2); }
+/* fields that come and go with a choice made above them: they stand in the form as its own fields do */
+form .fields-if { display: contents; }
+form .fields-if > :is(label, .cols, fieldset) { margin: 0; }
+.name-set { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
+.name-set label.check { margin: 0; }
+/* a mount, a route: its parts in a line while the window has the room, under one another on a narrow one */
+.mount-rows, .route-rows { display: grid; gap: var(--s2); margin: var(--s2) 0; }
+.mount-row { display: grid; grid-template-columns: minmax(0, 2fr) auto minmax(0, 1fr) auto auto auto; gap: var(--s2); align-items: center; }
+.route-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: var(--s2); align-items: center; }
+:is(.mount-row, .route-row) :is(input:not([type=checkbox]), select) { width: 100%; margin: 0; }
+:is(.mount-row, .route-row) label { margin: 0; }
+.route-roles { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+@media (max-width: 760px) {
+  .route-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .mount-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .mount-row, .route-row { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+  .mount-row > input, .route-row > :is(select, .model-pick, input) { grid-column: 1 / -1; }
+  .mount-row > .muted, .route-row > .muted { display: none; }
+}
+
 /* a row dragged onto a folder: its name follows the pointer; the folder it would go into is lit */
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 16rem; padding: var(--s1) var(--s3); overflow: hidden;
               white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; color: var(--text); background: var(--card); border: 1px solid var(--accent);

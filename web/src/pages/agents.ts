@@ -25,7 +25,7 @@ export async function runs(): Promise<void> {
   replace(main(),
     pageHead(t('에이전트')),
     !keys.length && h('p', { class: 'flash error' }, t('실행하려면 먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
-    waiting > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 요청이 {n}건 있습니다.', { n: waiting }), ' ', h('a', { href: '/approvals' }, t('승인 화면으로'))),
+    waiting > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 요청이 {n}건 있습니다.', { n: waiting }), ' ', link('/approvals', t('승인 화면으로'))),
     section(t('새 실행'),
       h('div', { class: 'actions' },
         link('/agents/presets/new', t('새로 만들어 실행')),
@@ -39,7 +39,7 @@ export async function runs(): Promise<void> {
           r.preset && [' · ', link(`/agents/presets/${r.preset}`, h('span', { class: 'muted small' }, r.preset))]),
         h('td', null, phase(r.phase)), h('td', { class: 'num' }, String(r.agents)), h('td', { class: 'num' }, num(r.tokens)),
         h('td', null, r.requested_by === 'model' ? 'Claude' : t('나')), h('td', null, when(r.requested)),
-        h('td', null, r.phase === 'requested' ? h('a', { href: `/approvals/runs/${r.id}` }, t('승인하기'))
+        h('td', null, r.phase === 'requested' ? link(`/approvals/runs/${encodeURIComponent(r.id)}`, t('승인하기'))
           : link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('다시')))))))) : empty(t('아직 실행이 없습니다.'))));
 }
 
@@ -280,4 +280,4 @@ export async function files(pid = WORK): Promise<void> {
 }
 
 /** The policies that mount a place, each a link to where it is set. */
-const policiesOf = (p: Json): Child => [t('정책'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', h('a', { href: `/approvals#policy-${n}` }, n)])];
+const policiesOf = (p: Json): Child => [t('정책'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', link(`/approvals/policies/${encodeURIComponent(n)}`, n)])];

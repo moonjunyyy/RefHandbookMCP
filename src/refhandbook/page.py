@@ -1,4 +1,4 @@
-"""The handbook's HTML pages (the consent page at /login, the approvals, a message of the sign-in flow): the
+"""The handbook's HTML pages (the consent page at /login, a message of the sign-in flow): the
 site's frame, as every page of the site takes it (docs/frame.md §1): theme.js and style.css from the
 sign-in, the site's header drawn by the frame (shell.js), and the site's security headers. No page of the
 handbook writes a document of its own: it gives page() a title and a body."""

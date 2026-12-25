@@ -138,7 +138,7 @@ async function run() {
     JSON.stringify(await navApps(page)));
   await page.hover('header details.nav-menu > summary');
   await sleep(150);
-  step('짚으면 그 앱의 쪽들이 아래로 펼쳐진다', (await texts(page, 'header details.nav-menu[open] > div a')).join() === '에이전트 실행,프리셋,파일', (await texts(page, 'header details.nav-menu > div a')).join());
+  step('짚으면 그 앱의 쪽들이 아래로 펼쳐진다', (await texts(page, 'header details.nav-menu[open] > div a')).join() === '에이전트 실행,승인,프리셋,파일', (await texts(page, 'header details.nav-menu > div a')).join());
   await page.hover('header details.nav-menu[open] > div a:text-is("파일")');
   await sleep(250);
   step('펼친 목록으로 내려가도 닫히지 않는다', !!(await page.$('header details.nav-menu[open]')));
@@ -1066,6 +1066,7 @@ async function run() {
   await page.fill('dialog[open] input[name=title]', '이번 주 전체');
   await page.click('dialog[open] button:text-is("저장")');
   await page.waitForFunction(([sel, name]) => [...document.querySelectorAll(sel)].some((e) => e.textContent.includes(name)), [`${w9cell} .widget-head`, '이번 주 전체']);
+  await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].every((e) => e.querySelector('.day-strip')), w9cell); // the head stands before the days are read
   w9 = await w9cells();
   step('하나 더: 같은 위젯이 두 칸에 서고 칸마다 제 설정이다; 설정이 없는 위젯에는 하나 더가 없다 (C57)', w9.length === 2 && w9[0].days === 3 && !w9[0].text.includes('설정 하나')
     && w9[1].days === 7 && w9[1].text.includes('설정 하나') && w9[1].head.endsWith('이번 주 전체') && w9home()[1].title === '이번 주 전체' && !w9home()[1].params && w9plain, JSON.stringify([w9, w9home()]));
@@ -1405,7 +1406,7 @@ async function run() {
        && (await texts(page, `${rowSel('runs')} td.kind, ${rowSel('runs')} td.num`)).join() === '폴더,1개' && (await texts(page, `${rowSel('notes.txt')} td.kind, ${rowSel('notes.txt')} td.num`)).join() === 'TXT 글,18 B'
        && (await page.$$('main table.files tbody td.time time')).length === 2, JSON.stringify(await texts(page, 'main table.files tbody tr')));
   // the page's tabs are its app's pages as the site file declares them, the open one marked (site-frame U55)
-  step('페이지 머리의 탭은 그 앱의 쪽들이다(사이트 파일의 링크) — 열린 쪽이 표시된다', (await texts(page, 'main .page-head nav.chips a')).join() === '에이전트 실행,프리셋,파일'
+  step('페이지 머리의 탭은 그 앱의 쪽들이다(사이트 파일의 링크) — 열린 쪽이 표시된다', (await texts(page, 'main .page-head nav.chips a')).join() === '에이전트 실행,승인,프리셋,파일'
        && (await texts(page, 'main .page-head nav.chips a.warn')).join() === '파일', JSON.stringify(await texts(page, 'main .page-head nav.chips a')));
   // the page is one list: no second list of the same names beside it (portal-projects U59); the path leads out of the folder
   step('폴더 옆에 목록이 또 있지 않다', !(await page.$('main .tree')));
@@ -1660,6 +1661,95 @@ async function run() {
   await page.waitForSelector('main table tbody tr:has-text("plan.txt")');
   step('위의 칩으로 다른 저장소(프로젝트)로 간다', page.url().endsWith('/files/bbbb000011112222') && JSON.stringify(await rowsOf()) === '["plan.txt"]', page.url());
   await shot(page, 'files-storage');
+  // (m3) the approvals (/approvals…, pages/approvals.ts): the site's own parts over their API (site-frame U38 — the pages a
+  // service drew kept a look and ways of their own), and every name on them leads to the thing in full (site-frame U56)
+  mock.resetApprovals();
+  const appr = mock.approvals;
+  const views = () => texts(page, 'main .page-head nav.chips:nth-of-type(2) a');
+  await open(page, `${BASE}/approvals`, 'main .item');
+  step('승인: 다른 페이지와 같은 머리 — 앱의 쪽들과 승인의 보기 넷', (await texts(page, 'main .page-head nav.chips:nth-of-type(1) a.warn')).join() === '승인' && (await views()).join() === '기다리는 것,정책,기능 기록,작업', JSON.stringify([await texts(page, 'main .page-head nav.chips a'), await views()]));
+  step('승인: 첫 화면은 기다리는 것만 보인다 — 실행 · 넓어지는 권한 · 제안된 규칙', (await texts(page, 'main section h2')).map((x) => x.replace(/ ?i?$/, '')).join() .startsWith('모델이 요청한 실행 (1),넓어지는 권한 (1),제안된 규칙 (1)'), JSON.stringify(await texts(page, 'main section h2')));
+  step('넓어지는 권한은 바뀌는 것만 견주어 보인다', (await texts(page, 'main section:nth-of-type(2) > .item > dl.kv dt')).join() === 'egress', JSON.stringify(await texts(page, 'main section:nth-of-type(2) dl.kv')));
+  await page.click('main section:nth-of-type(2) .item > .actions button:text-is("승인")');
+  await page.waitForSelector('main .item.decided');
+  step('승인하면 그 자리에서 승인함이 된다', (await texts(page, 'main .item.decided > .actions')).join() === '승인함' && JSON.stringify(appr().decided[0]) === '["grants/policy/dev",{"version":3,"decision":"approve"}]', JSON.stringify(appr().decided));
+  await page.click('main section:nth-of-type(3) .item > .actions button:text-is("거절")');
+  await page.waitForFunction(() => document.querySelectorAll('main .item.decided').length === 2);
+  step('규칙의 거절은 읽은 글의 해시와 함께 간다', JSON.stringify(appr().decided[1]) === '["rules/rv_basis",{"decision":"reject","seen":"abcdef123456"}]', JSON.stringify(appr().decided));
+  await page.click('main a:text-is("키와 한도를 정해 승인")');
+  await page.waitForSelector('main .route-row select');
+  await page.fill('main input[name=max_agents]', '4');
+  await page.click('main button:text-is("승인하고 시작")');
+  await sleep(300);
+  const sent = appr().decided[2];
+  step('모델이 요청한 실행: 키 · 모델 · 역할과 한도를 정해 승인하면 그 실행으로 간다', sent?.[0] === 'runs/run:ask1' && sent[1].grant.max_agents === 4 && sent[1].grant.routes[0].key === 'anthropic/main' && sent[1].grant.routes[0].roles.length === 3 && page.url().includes('/agents/runs/run%3Aask1'), JSON.stringify([sent, page.url()]));
+  await open(page, `${BASE}/approvals`, 'main p.empty');
+  step('다 정하면 기다리는 것이 없다고 말하고, 정책과 기록으로 이어진다', (await texts(page, 'main section .actions a')).join() === '정책 2개,기능 기록 4개', JSON.stringify(await texts(page, 'main section')));
+  await page.click('main a:text-is("정책 2개")');
+  await page.click('main .item-head a:has-text("dev")');
+  await page.waitForSelector('main .mount-row');
+  step('정책은 제 페이지에 양식 · 마운트의 상태 · 이 정책을 쓰는 것이 있다', page.url().endsWith('/approvals/policies/dev') && (await texts(page, 'main .mount-stands a')).join() === '파일 보기,파일 보기' && (await texts(page, 'main .used-by a')).join() === 'fsx,lean-mathlib', JSON.stringify(await texts(page, 'main .used-by li')));
+  await page.fill('main input[name=timeout]', 'soon');
+  allowed = 400;
+  await page.click('main .policy-form button:text-is("저장")');
+  await page.waitForSelector('.toast.error');
+  step('거절된 저장은 까닭을 말하고 적은 것을 남긴다', (await texts(page, '.toast.error')).join().includes('숫자로') && (await page.inputValue('main input[name=timeout]')) === 'soon');
+  allowed = 0;
+  await page.fill('main input[name=timeout]', '300');
+  await page.click('main button:text-is("마운트 더하기")');
+  await page.fill('main .mount-row:last-child [name=source]', '/data/tester/papers');
+  await page.fill('main .mount-row:last-child [name=target]', '/Papers');
+  await page.click('main .policy-form button:text-is("저장")');
+  await page.waitForFunction(() => document.querySelector('main .policy-form [role=status]')?.textContent === '저장함');
+  const dev = appr().policies.find((p) => p.name === 'dev');
+  step('정책의 저장은 그 자리에서 말하고, 마운트는 줄로 더한다', dev.timeout === '300' && dev.mounts.length === 3 && dev.mounts[2].target === '/Papers' && dev.layers.join() === 'lean-mathlib@11' && dev.commands.join() === '*', JSON.stringify(dev));
+  await open(page, `${BASE}/approvals/policies/default`, 'main .policy-form');
+  const askedOf = () => page.evaluate(() => [...document.querySelectorAll('main .policy-form :is(textarea, input:not([type=hidden]), select)[name]')].map((x) => (x.name === 'layer' ? `layer:${x.value}` : x.name)).filter((x) => /^(commands|network|ports|layer:.*)$/.test(x)).join());
+  const onHost = await askedOf();
+  await page.selectOption('main select[name=image]', 'sys:ubuntu-26.04');
+  const onImage = await askedOf();
+  await page.check('main input[name=layer]');
+  await page.check('main input[name=egress][value=web]');
+  await page.click('main .policy-form button:text-is("저장")');
+  await page.waitForFunction(() => document.querySelector('main .policy-form [role=status]')?.textContent === '저장함');
+  const boxed = appr().policies.find((p) => p.name === 'default');
+  step('정책에 이미지를 고르면 호스트의 명령과 네트워크는 묻지 않고, 그 이미지 위의 레이어를 내놓는다', onHost === 'commands,network,ports,layer:lean-mathlib,layer:sys:python' && onImage === 'layer:sys:python-on-ubuntu'
+    && boxed.image === 'sys:ubuntu-26.04' && boxed.network === false && boxed.layers.join() === 'sys:python-on-ubuntu' && boxed.egress.join() === 'web', JSON.stringify([onHost, onImage, boxed]));
+  await page.click('main .page-head a:text-is("정책")');
+  await page.waitForSelector('main .item');
+  step('정책의 목록은 컨테이너인 것과 나가는 길을 말한다', (await texts(page, 'main .item:has(a[href="/approvals/policies/default"]) .tag')).join().startsWith('외부 접속 web,컨테이너 sys:ubuntu-26.04'), JSON.stringify(await texts(page, 'main .item .tag')));
+  await open(page, `${BASE}/approvals/policies/dev`, 'main .mount-row');
+  await page.click('main .mount-stands a:text-is("파일 보기")');
+  await page.waitForSelector('main table.files tbody tr');
+  step('마운트에서 그 폴더의 파일로 이어진다', page.url().includes('/agents/files/'), page.url());
+  await page.click('main .meta a:text-is("dev")');
+  await page.waitForSelector('main .mount-row');
+  step('파일의 정책 이름에서 그 정책으로 돌아온다', page.url().endsWith('/approvals/policies/dev'), page.url());
+  await page.click('main .used-by a:has-text("fsx")');
+  await page.waitForSelector('main ol.history');
+  step('기록은 설정 · 본문 · 이력이 한 페이지다', page.url().endsWith('/approvals/records/script/fsx') && (await texts(page, 'main section > h2')).join() === '설정,본문,이력 (2)' && (await texts(page, 'main dl.kv a')).join() === 'dev', JSON.stringify(await texts(page, 'main section > h2')));
+  await page.click('main .meta button.more');
+  await page.waitForSelector('.menu[role=menu]');
+  step('기록의 ⋯: 이름 바꾸기 · 점검 · 폐기 예정 · 제거', JSON.stringify(await menuItems(page)) === '["이름 바꾸기…","지금 점검","폐기 예정으로…","제거…"]', JSON.stringify(await menuItems(page)));
+  await pickItem(page, '폐기 예정으로…');
+  await page.fill('dialog[open] input', '새 것이 있다');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('main .meta .tag.bad');
+  step('폐기 예정으로 두면 까닭이 그 페이지에 선다', (await texts(page, 'main > p.flash')).join().includes('새 것이 있다'), JSON.stringify(await texts(page, 'main > p.flash')));
+  await open(page, `${BASE}/approvals/records`, 'main table.records');
+  await page.fill('main input[type=search]', 'lean');
+  step('기록을 찾고 갈래로 좁힌다', (await texts(page, 'main table.records tbody a b')).join() === 'lean-mathlib' && page.url().includes('q=lean'), page.url());
+  await page.fill('main input[type=search]', '');
+  await page.click('main .chips button:has-text("은퇴")');
+  step('은퇴한 기록은 제 갈래에 있고, 대신한 것으로 이어진다', (await texts(page, 'main table.records tbody a')).join() === 'old-probe,대체: fsx', JSON.stringify(await texts(page, 'main table.records tbody a')));
+  await page.click('main .page-head a:text-is("작업")');
+  await page.waitForSelector('main table.jobs');
+  await page.click('main table.jobs tbody tr:first-child a');
+  await page.waitForSelector('main pre');
+  step('작업을 누르면 그 출력 · 스크립트 · 기다리는 계획으로 이어진다', page.url().endsWith('/approvals/jobs/job%3Aaa11') && (await texts(page, 'main pre')).join().includes('db494a2') && (await texts(page, 'main dl a')).join() === 'fsx,dev,끝나면 결과를 읽는다', JSON.stringify(await texts(page, 'main dl a')));
+  await open(page, `${BASE}/approvals#policy-dev`, 'main .mount-row');
+  step('예전의 정책 자리(#policy-…)도 그 정책으로 간다', page.url().endsWith('/approvals/policies/dev'), page.url());
+  await shot(page, 'approvals-policy');
   // a run's branches (agents/branches.py): what became of each repository of its read-write mounts
   await open(page, `${BASE}/agents/runs/run:b1`, 'ul.branches');
   const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
@@ -1873,7 +1963,7 @@ async function run() {
   step('⋯ 는 바에 없는 앱과 앱 바 편집 · 앱 가게를 보인다', moreItems.includes('🔧도구 6') || moreItems.includes('도구 6') ? moreItems.includes('앱 바 편집…') && moreItems.includes('앱 가게') : false, JSON.stringify(moreItems));
   // an app under '⋯' keeps its pages: beneath its name, the ones its name does not open (site-frame U55: no page reached only by the bar's list)
   const hiddenAgents = await mp.$eval('header .app-bar', (b) => [...b.children].some((k) => k.hidden && k.textContent.includes('에이전트')));
-  step('⋯ 로 접힌 앱도 제 쪽들을 그 이름 아래에 보인다', hiddenAgents && (await texts(mp, 'header details.nav-more[open] > div a.sub')).join() === '프리셋,파일',
+  step('⋯ 로 접힌 앱도 제 쪽들을 그 이름 아래에 보인다', hiddenAgents && (await texts(mp, 'header details.nav-more[open] > div a.sub')).join() === '승인,프리셋,파일',
     JSON.stringify([hiddenAgents, await texts(mp, 'header details.nav-more[open] > div a.sub')]));
   await mp.tap('header details.nav-more[open] button:text-is("앱 바 편집…")');
   await mp.waitForSelector('dialog[open] .bar-edit');

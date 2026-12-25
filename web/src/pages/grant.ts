@@ -1,7 +1,7 @@
 // What a run is given besides its blocks (a preset, a run): the limits, the pruning levels, the sandbox
 // policy and effort; and the parts a block's key and model are picked with.
 
-import { h } from '/auth/static/site.js';
+import { h, help, link } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 
@@ -66,7 +66,7 @@ export function grantForm(opts: Options, initial?: Json):
     h('div', { class: 'fields' },
       h('label', null, t('문맥'), selects.context), h('label', null, t('전달'), selects.handoff),
       h('label', null, t('보관'), selects.retention),
-      h('label', null, t('샌드박스 정책'), ' ', h('a', { class: 'small', href: '/approvals' }, t('정책 보기')), selects.policy),
+      h('label', null, t('샌드박스 정책'), ' ', h('span', { class: 'small' }, link('/approvals/policies', t('정책 보기'))), selects.policy),
       h('label', null, 'effort', selects.effort)));
 
   function grant(): Json {
@@ -76,4 +76,36 @@ export function grantForm(opts: Options, initial?: Json):
     return out;
   }
   return { el, grant };
+}
+
+/** The routes of a run with no flow of its own: a key, a model of it and the roles it serves, in order of preference (the
+ * first route of a role is where its agents start; the next ones are where they go when a key is refused or a provider
+ * keeps failing). It starts from what was proposed — routes, or a model per role — else one route for every role. */
+export function routesForm(keys: Key[], opts: Options, proposal: Json): { el: HTMLElement; routes: () => Json[] } {
+  const byRef = new Map(keys.map(k => [k.ref, k]));
+  const list: { key: string; model: string; roles: Set<string> }[] = [];
+  if (Array.isArray(proposal?.routes) && proposal.routes.length) for (const r of proposal.routes) list.push({ key: r.key, model: r.model, roles: new Set(r.roles) });
+  else for (const [role, model] of Object.entries((proposal?.roles ?? {}) as Record<string, string>)) {
+    const at = list.find(r => r.model === model);
+    if (at) at.roles.add(role);
+    else list.push({ key: (keys.find(k => k.models.includes(model)) ?? keys[0])?.ref ?? '', model, roles: new Set([role]) });
+  }
+  if (list.length && !list.some(r => r.roles.has('lead'))) list[0].roles.add('lead');
+  if (!list.length) list.push({ key: keys[0]?.ref ?? '', model: keys[0]?.models[0] ?? '', roles: new Set(opts.roles) });
+  const rows = h('div', { class: 'route-rows' });
+  const more = h('button', { type: 'button', class: 'secondary', onclick: () => { list.push({ key: keys[0]?.ref ?? '', model: '', roles: new Set() }); draw(); } }, t('경로 더하기'));
+  function draw(): void {
+    rows.replaceChildren(...list.map((r, i) => h('div', { class: 'route-row' },
+      h('span', { class: 'muted num' }, String(i + 1)),
+      h('select', { 'aria-label': t('키'), onchange: (e: Event) => { r.key = (e.target as HTMLSelectElement).value; r.model = ''; draw(); } },
+        !byRef.has(r.key) && h('option', { value: r.key, selected: true }, r.key || '—'), keys.map(k => h('option', { value: k.ref, selected: k.ref === r.key }, keyLabel(k)))),
+      modelPicker(byRef.get(r.key)?.models ?? [], r.model, m => { r.model = m; }),
+      h('div', { class: 'route-roles' }, opts.roles.map(role => h('label', { class: 'check' },
+        h('input', { type: 'checkbox', checked: r.roles.has(role), onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) r.roles.add(role); else r.roles.delete(role); } }), ' ', roleName(role)))),
+      h('button', { type: 'button', class: 'link', 'aria-label': t('이 경로 빼기'), disabled: list.length < 2, onclick: () => { list.splice(i, 1); draw(); } }, '✕'))));
+    more.hidden = list.length >= opts.max_routes;
+  }
+  draw();
+  return { el: h('div', { class: 'grant' }, h('h3', null, t('라우팅'), ' ', help(t('역할마다 위에서부터 첫 경로로 시작하고, 키가 거부되거나 제공자가 계속 실패하면 같은 역할의 다음 경로로 넘어갑니다. 워커에는 싼 모델을 두면 비용이 줄어듭니다.'))), rows, more),
+    routes: () => list.map(r => ({ key: r.key, model: r.model, roles: [...r.roles] })) };
 }

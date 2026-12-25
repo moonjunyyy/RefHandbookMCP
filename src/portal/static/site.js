@@ -523,9 +523,6 @@ function chrome() {
     document.body.prepend(top);
   }
   header();
-  const own = document.querySelector("nav[data-app-pages]");
-  const pages = appPages();
-  if (own && pages.length > 1) own.replaceWith(chipsOf(pages));
   return top;
 }
 let refit = () => void 0;
@@ -766,7 +763,7 @@ document.addEventListener("keydown", (ev) => {
   el.click();
 });
 function labelCells() {
-  for (const table of document.querySelectorAll(".table-wrap > table:not(.files):not(.routes)")) {
+  for (const table of document.querySelectorAll(".table-wrap > table:not(.files)")) {
     const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
     for (const tr of table.querySelectorAll("tbody tr"))
       [...tr.children].forEach((td, i) => {

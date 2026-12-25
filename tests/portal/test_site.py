@@ -19,7 +19,7 @@ def test_the_shipped_file_declares_the_site():
     assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
     assert pages.pages == ("/", "/apps", "/app/", "/settings", "/projects", "/projects/", "/account/", "/agents/",
-                           "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree")
+                           "/approvals", "/approvals/", "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree")
     assert pages.public and not pages.card
     # its files are public; each person's settings are in its store, behind the sign-in, for it alone
     assert pages.audience == "site" and pages.storage
@@ -41,7 +41,17 @@ def test_the_connector_and_its_pages_are_one_app():
     m = next(a for a in s.apps if a.id == "refhandbook")
     assert m.title == "MCP" and m.text("menu", "en") == "MCP"
     assert [ln.href for ln in m.links] == ["/handbook", "/approvals", "/agents/files", "/agents/", "/agents/presets", "/agents/keys"]
-    assert {"/mcp", "/handbook/api/", "/approvals", "/agents/", "/agents/api/"} <= {r.path for r in m.routes}
+    assert {"/mcp", "/handbook/api/", "/approvals/api/", "/agents/api/"} <= {r.path for r in m.routes}
+
+
+def test_every_page_an_app_links_to_is_of_one_kind():
+    """Every page of every app is drawn by the site's pages app, or by the app's own build under /apps/<id>/ — none by a
+    service on its own (site-frame U38): the approvals were, and kept a look and ways of their own through two fixes."""
+    s = load()
+    pages = site.page_paths(s)
+    drawn = lambda href: any(href == p or (p.endswith("/") and p != "/" and href.startswith(p)) for p in pages)  # noqa: E731
+    stray = [(a.id, ln.href) for a in s.apps for ln in a.links if not drawn(ln.href) and not ln.href.startswith(f"/apps/{a.id}/")]
+    assert not stray, stray
 
 
 def test_the_catalog_speaks_of_each_app_as_a_product():
@@ -114,14 +124,14 @@ def test_only_the_routes_minted_for_receive_a_token():
     block = _blocks(out)
     assert "proxy_set_header X-Auth-Token $auth_token;" in block("location /account/api/")
     assert "proxy_pass http://127.0.0.1:8080;" in block("location /account/api/")  # @@upstream:portal@@
-    for api in ("location /agents/api/", "location /approvals"):
+    for api in ("location /agents/api/", "location /approvals/api/"):
         assert "proxy_set_header X-Auth-Token $auth_token;" in block(api)
     for public in ("location = /account/request", "location /mcp", "location ^~ /.well-known/oauth-",
                    "location ~ ^/(register|authorize|token|revoke)$"):
         assert 'proxy_set_header X-Auth-Token "";' in block(public) and "auth_request" not in block(public)
     assert "proxy_buffering off;" in block("location /mcp")
     m = site.render_map(load(), "m00nny")
-    assert "~^/approvals(/|\\?|$)" in m and "~^/agents/api(/|\\?|$)" in m and "~^/login(\\?|$)" in m
+    assert "~^/approvals/api(/|\\?|$)" in m and "~^/agents/api(/|\\?|$)" in m and "~^/login(\\?|$)" in m
     assert "zone=m00nny_login" in m
 
 

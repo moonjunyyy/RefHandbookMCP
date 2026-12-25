@@ -4,7 +4,7 @@ Status: built and tested (P0–P4), with the differences listed under "Where the
 end. The sandbox and the workspace it shares with Chat sessions are in `docs/kernel.md`
 ("Capabilities", "The sandbox workspace"). The agents: `team.py` (runs, agents, notes, packets on the
 kernel graph), `crew.py` (the runner's planner and agent loop), `providers.py` (one adapter per wire
-format), `keys.py` (sealed per-user keys), `run_pages.py` and `pages.py` (/agents/keys, /agents/runs),
+format), `keys.py` (sealed per-user keys), `api.py` and `approvals.py` (the JSON behind the pages /agents/… and /approvals/…),
 `agents_api.py` (the `agent_run` and `agent_keys` tools); tests in `tests/refhandbook/test_agents.py`.
 
 A user who has registered their own API keys (Anthropic, OpenAI, Google, or any server that speaks one
@@ -533,14 +533,14 @@ when the run ends done — the person's checkout changes only then, and runs sid
     the model's suggestion (limits, a model per role) and returns the approval URL. Nothing runs
     before approval.
   - `agent_keys()`: the registered keys, without key material.
-- **Pages** (behind the site sign-in, linked from /agents):
+- **Pages** (behind the site sign-in; `web/src/pages/agents.ts`, `approvals.ts`):
   - `/agents/keys`: register (with the provider's model list as the check) and delete keys;
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
-  - `/agents/runs/<id>`: for a requested run, the grant form (routes, limits, pruning, sandbox
-    policy, effort) prefilled from the suggestion, approve or reject; then the grant, the live tree
-    with usage, the shared notes, the result, the run's branches (§7 "Branches": each repository merged,
-    left on the branch with what git said, or unchanged), and cancel. Every write is `user`, with the form token
-    and same-origin check of the approval page.
+  - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
+    from the suggestion, approve or reject;
+  - `/agents/runs/<id>`: the grant, the live tree with usage, the shared notes, the result, the run's branches
+    (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
+    Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;
     delete) and their schedules (cron, five fields or @daily/@weekly…, the server's time; on, off,
     delete). A schedule is the user's approval given ahead of time: when due, the runner opens the

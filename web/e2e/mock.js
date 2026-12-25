@@ -43,7 +43,7 @@ const CARDS = [
            { label: 'Windows — 탐색기 주소', value: '\\\\samba.example.org\\{user}' },
            { label: 'macOS · Linux · 그 밖', value: 'smb://samba.example.org:38445/{user}' }] },
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
-    links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
+    links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
 const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board', '/handbook', '/handbook/tree'];
 // the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
@@ -214,6 +214,83 @@ function resetStores() {
                     ['bbbb000011112222', new Map([['plan.txt', 'the plan\n']])]]);
 }
 
+// ── the approvals (refhandbook/agents/approvals.py), in memory: what waits, the policies, the records, the jobs
+let appr;
+const AT = Date.UTC(2026, 11, 20, 3, 10) / 1000;
+const recordOf = (kind, name, more = {}) => ({ kind, name, state: 'active', version: 2, pending: null, author: 'model', changed_by: 'user', changed: AT, review_after: AT + 30 * 86400,
+  retire_at: null, replaced_by: null, reason: null, description: '', spec: {}, body: '', has_body: kind === 'script' || kind === 'layer', used_by: [], history: [{ version: 2, author: 'user', created: AT, note: 'typed' }, { version: 1, author: 'model', created: AT - 86400, note: '' }], ...more });
+const policyOf = (name, more = {}) => ({ name, description: '', image: 'host', network: false, ports: 'any', egress: [], commands: ['sh', 'cat', 'python3'], exec_work: false, layers: [], mounts: [], timeout: 120, memory_mb: 1024, cpus: 1, disk_mb: 2048, tmp_mb: 512, concurrent: 2, ...more });
+function resetApprovals() {
+  appr = {
+    grants: [{ kind: 'policy', name: 'dev', version: 3, current: 2, author: 'model', asked: AT, note: '외부 접속 하나 더', widens: ['the egress npm'], now: { egress: ['pypi'], network: true }, spec: { egress: ['pypi', 'npm'], network: true }, body: '' }],
+    rules: [{ id: 'rv_basis', phase: 'check', severity: 'refuse', message: '근거 없는 주장', why: '같은 지적이 두 번 있었다', body: 'rv_basis(R) :- w_row(Self, X, R, claim).', approval: 'abcdef123456', replaces: [] }],
+    runs: [{ id: 'run:ask1', title: '주간 정리', goal: '지난주 노트를 정리한다', preset: null, requested: AT, by: 'model' }],
+    policies: [policyOf('default', { description: '기본: 계산, 네트워크 없음' }),
+      policyOf('dev', { description: '개발', network: true, egress: ['pypi'], commands: ['*'], exec_work: true, layers: ['lean-mathlib@11'],
+        mounts: [{ source: '/data/tester/workspace', target: '/Workspace', rw: true, place: 'cccc000011112222', status: 'ok', reason: '' }, { source: '/data/tester/Vault', target: '/Vault', rw: false, place: 'dddd000011112222', status: 'ok', reason: '' }] })],
+    records: [recordOf('policy', 'default', { spec: { network: false } }), recordOf('policy', 'dev', { pending: 3, spec: { network: true, layers: ['lean-mathlib@11'] } }),
+      recordOf('script', 'fsx', { description: '이름 붙은 뿌리 위의 파일 동작을 한 모듈로 모은 것', spec: { policy: 'dev', interpreter: 'python3', requires: ['grep', 'find'] }, body: 'print("hi")\n' }),
+      recordOf('script', 'old-probe', { state: 'retired', reason: 'unused for 60 days', retire_at: AT, replaced_by: 'fsx', spec: { policy: 'dev' }, body: 'true\n' }),
+      recordOf('layer', 'lean-mathlib', { description: 'Lean 4 와 Mathlib', used_by: [{ kind: 'policy', name: 'dev' }], spec: { policy: 'dev' }, body: 'lake build\n' })],
+    jobs: [{ id: 'job:aa11', state: 'done', script: 'fsx', args: ['ws', 'sh', '--cd=RefHandbookMCP', 'git log -3'], exit: 0, policy: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 9.1, verdict: null },
+      { id: 'job:bb22', state: 'failed', script: 'fsx', args: [], exit: 1, policy: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 75, verdict: { passed: false, condition: 'failed == 0' } }],
+    decided: [],
+  };
+}
+const actionsOf = (r) => (r.state === 'retired' ? ['restore'] : ['rename', 'deprecate', 'review', 'remove', ...(r.kind === 'policy' || r.kind === 'rule' ? [] : ['edit'])]);
+function approvals(route, req, rest) {
+  const no = (status, message) => json(route, status, { error: { code: status === 404 ? 'not_found' : 'invalid', message } });
+  const m = rest.split('/').map(decodeURIComponent), get = req.method() === 'GET';
+  const offered = { roots: [{ path: '/data/tester', ro: false, name: '' }], error: '', images: ['sys:ubuntu-26.04'], egress: ['arxiv', 'github', 'npm', 'pypi', 'web'],
+    layers: [{ name: 'lean-mathlib', image: 'host' }, { name: 'sys:python', image: 'host' }, { name: 'sys:python-on-ubuntu', image: 'sys:ubuntu-26.04' }] };
+  if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
+  if (rest === 'overview') return json(route, 200, { uid, grants: appr.grants, rules: appr.rules, runs: appr.runs, policies: appr.policies.length, records: appr.records.filter((r) => r.state !== 'retired').length });
+  if (m[0] === 'grants' || m[0] === 'rules' || (m[0] === 'runs' && !get)) {
+    const d = body(req);
+    appr.decided.push([m.join('/'), d]);
+    if (m[0] === 'grants') appr.grants = appr.grants.filter((g) => g.name !== m[2]);
+    if (m[0] === 'rules') appr.rules = appr.rules.filter((r) => r.id !== m[1]);
+    if (m[0] === 'runs') appr.runs = appr.runs.filter((r) => r.id !== m[1]);
+    return json(route, 200, { said: '했습니다' });
+  }
+  if (m[0] === 'runs') { const r = appr.runs.find((x) => x.id === m[1]); return json(route, 200, { id: m[1], title: r?.title ?? '', goal: r?.goal ?? '', input: r?.goal ?? '', waits: !!r, by: 'model', requested: AT, preset: null, error: null, flow: null, proposal: { max_agents: 2 }, unbounded: [] }); }
+  if (rest === 'policies') return json(route, 200, { policies: appr.policies.map((p) => ({ ...p, record: appr.records.find((r) => r.kind === 'policy' && r.name === p.name) ?? null })), base: policyOf(''), offered });
+  if (m[0] === 'policies') {
+    let p = appr.policies.find((x) => x.name === m[1]);
+    if (!get) {
+      const d = body(req);
+      if (/[^0-9.,]/.test(String(d.timeout ?? ''))) return no(400, `timeout: 숫자로 적어 주세요 ('${d.timeout}')`);
+      if (!p) { p = policyOf(m[1]); appr.policies.push(p); appr.records.push(recordOf('policy', m[1], { version: 1 })); }
+      Object.assign(p, { ...d, commands: d.commands === undefined ? ['*'] : d.commands.split(/\s+/).filter(Boolean), ports: d.ports === undefined || d.ports === 'any' ? 'any' : d.ports.split(' ').map(Number), mounts: d.mounts.filter((x) => x.source).map((x) => p.mounts.find((o) => o.source === x.source && o.target === x.target && o.rw === x.rw) ?? { ...x, place: '', status: 'pending', reason: '' }) });    }
+    if (!p) return no(404, `그런 정책이 없습니다: ${m[1]}`);
+    const r = appr.records.find((x) => x.kind === 'policy' && x.name === m[1]);
+    return json(route, 200, { ...p, record: r, actions: actionsOf(r), offered, used_by: appr.records.filter((x) => x.kind !== 'policy' && x.state !== 'retired' && x.spec.policy === m[1]).map((x) => ({ kind: x.kind, name: x.name })) });
+  }
+  if (rest === 'records') return json(route, 200, { records: appr.records });
+  if (m[0] === 'records') {
+    const r = appr.records.find((x) => x.kind === m[1] && x.name === m[2]);
+    if (!r) return no(404, `그런 기록이 없습니다: ${m[2]}`);
+    if (!get) {
+      const d = body(req);
+      appr.decided.push([m.join('/'), d]);
+      if (d.action === 'rename') r.name = d.new;
+      if (d.action === 'deprecate') { r.state = 'deprecated'; r.reason = d.why; }
+      if (d.action === 'remove') r.state = 'retired';
+      if (d.action === 'restore') { r.state = 'active'; r.reason = null; }
+      if (d.action === 'edit') { r.version += 1; r.spec = d.spec; r.body = d.body; r.history.unshift({ version: r.version, author: 'user', created: AT, note: d.note }); }
+      return json(route, 200, { said: `${m[2]}: 했습니다` });
+    }
+    return json(route, 200, { ...r, actions: actionsOf(r) });
+  }
+  if (rest.startsWith('jobs') && m.length === 1) return json(route, 200, { jobs: appr.jobs });
+  if (m[0] === 'jobs') {
+    const j = appr.jobs.find((x) => x.id === m[1]);
+    return j ? json(route, 200, { ...j, interpreter: 'python3', timeout: 120, form: null, values: null, why: '', record: { kind: 'script', name: 'fsx' }, awaited_by: [{ id: 'n:1', text: '끝나면 결과를 읽는다', state: 'done' }], stdout: 'db494a2 a job\n', stderr: j.state === 'failed' ? 'boom\n' : '', cut: { stdout: 0, stderr: 0 }, now: AT })
+      : no(404, '그런 작업이 없습니다');
+  }
+  return no(404, 'no such api');
+}
+
 /** One place's files API (the agents' /files, a storage place's …/files): `sub` is what follows the files prefix. */
 function placeFiles(route, req, sub, q, map, opts) {
   const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
@@ -292,6 +369,7 @@ function reset() {
   labRights = ALL.slice();
   resetWork();
   resetStores();
+  resetApprovals();
   resetBoard();
   vaults = [{ id: 'v1', name: 'Research', path: '/data/tester/Research', status: 'ok', reason: '', created: 1 }];
   folders = new Set();
@@ -570,7 +648,8 @@ async function handle(route) {
   }
   if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',
     status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'] }]);
-  if (req.method() === 'GET' && p === '/agents/api/v1/options') return json(route, 200, { providers: ['anthropic', 'openai', 'custom'], formats: ['anthropic', 'openai-chat'] });
+  if (req.method() === 'GET' && p === '/agents/api/v1/options') return json(route, 200, { providers: ['anthropic', 'openai', 'custom'], formats: ['anthropic', 'openai-chat'], roles: ['lead', 'worker', 'verifier'], context: ['full', 'trim'], handoff: ['digest', 'all'],
+    retention: ['all', 'verified'], efforts: ['', 'high'], policies: ['default', 'dev'], defaults: { max_agents: 3, max_spawns: 12, max_depth: 2, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', handoff: 'digest', retention: 'verified', policy: 'default', effort: '' }, max_routes: 8 });
   if (req.method() === 'GET' && p === '/agents/api/v1/presets') return json(route, 200, [{ name: 'daily', title: '아침 보고', goal: '오늘의 보고를 쓴다', schedules: [],
     flow: { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', key: 'anthropic/main', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] } }]);
   if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
@@ -585,6 +664,7 @@ async function handle(route) {
         { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md' },
         { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '' }] } });
   }
+  if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
   if (p === '/agents/api/v1/places') return json(route, 200, { places: SANDBOX });
   const at = /^\/agents\/api\/v1\/places\/(\w+)\/files(\/.*)?$/.exec(p);
   if (at) {
@@ -701,7 +781,7 @@ async function handle(route) {
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
   if (p.startsWith('/apps/wordgen/') && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
   if (p.startsWith('/apps/eq-sandbox/')) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
-  if (PAGES.includes(p) || p.startsWith('/account/') || p.startsWith('/app/') || p.startsWith('/vault/') || p.startsWith('/files') || p.startsWith('/projects/') || p.startsWith('/agents/')) return file(route, DIST, 'index.html');
+  if (PAGES.includes(p) || p.startsWith('/account/') || p.startsWith('/app/') || p.startsWith('/vault/') || p.startsWith('/files') || p.startsWith('/projects/') || p.startsWith('/agents/') || /^\/approvals(\/|$)/.test(p)) return file(route, DIST, 'index.html');
   return route.fulfill({ status: 404, body: 'not found' });
 }
 
@@ -726,6 +806,8 @@ module.exports = {
   files: () => files,
   folders: () => folders,
   work: () => work,
+  approvals: () => appr,
+  resetApprovals,
   resetWork,
   stores: () => stores,
   setFile: (rel, text) => { files.set(rel, { text, mtime: Date.now() / 1000 }); },

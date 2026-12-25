@@ -284,7 +284,7 @@ How it fits together:
   `/auth/devices` (one or all), when its person signs out on it, and with a new password (at `/auth/expired`,
   or on the account page, which asks `/auth/api/v1/devices/end`).
 - **`fresh` routes.** A session a device opened has no password time. A route of the site file with
-  `fresh = true` (the account administration's API, Claude's consent `/login`, the approvals) is named in
+  `fresh = true` (the account administration's API, Claude's consent `/login`, the approvals' API) is named in
   `map $request_uri $auth_fresh`, nginx says `X-Auth-Fresh: 1`, and `/auth/check` answers 401 to such a
   session; the sign-in page then asks that person for their password once more, and the password keeps
   those routes open for the rest of the session (`PORTAL_SSO_FRESH_AGE`, 0 = as long as the session).
@@ -303,16 +303,24 @@ pages, as long as the API keeps its version.
 
 | path | who answers |
 |---|---|
-| `/`, `/apps`, `/app/<id>`, `/settings`, `/account/…`, `/agents/…`, `/projects/…`, `/calendar`, `/vault/…`, `/board`, `/handbook` | the pages app (`[[app]] id = "site"`, `pages = [...]`): nginx answers each with its `index.html` |
+| `/`, `/apps`, `/app/<id>`, `/settings`, `/account/…`, `/agents/…`, `/approvals/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook` | the pages app (`[[app]] id = "site"`, `pages = [...]`): nginx answers each with its `index.html` |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
+| `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, policies, records, jobs (`refhandbook/agents/approvals.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
 | `/handbook/api/v1/…` | the knowledge graph of the person signed in, read-only: the topics and what joins them, one topic opened into its rows, one node (`refhandbook/graph_api.py`); `/handbook` draws it |
-| `/auth/login`, `/auth/expired`, `/login` (Claude's consent), `/approvals/…` | server pages with no script: who someone is, and what a model may do, are decided there |
+| `/auth/login`, `/auth/expired`, `/login` (Claude's consent) | server pages: who someone is, and whether Claude may act for them, are decided there |
 | `/account/request`, `/account/join/…` | the portal's public pages (no account yet) |
+
+The approvals were server pages with no script until 2026-12-25. The script was never what guarded them: a script of this
+origin could read the form's token from the page and send it back, so the token held off other sites only, as the header
+`X-Requested-With` with the origin check does now. What holds is unchanged — the sign-in's token for this backend, the
+password asked again on a remembered device (`fresh`), and `user` written by this API alone, which no tool of the model
+reaches. A page of an app's own (`/apps/<id>/`) is of this origin too: an app is installed by the administrator, as trusted
+as the pages.
 
 The portal's operations live once, in `portal/accounts.py` (permission, validation, audit); its pages
 and its API both call them.

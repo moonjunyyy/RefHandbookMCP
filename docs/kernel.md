@@ -78,7 +78,7 @@ script, a sandbox policy, a layer, a rule, a card, an alias. One tool family, `c
   waiting version, never carries it. A retired record comes back only through `restore`, checked
   like a new grant; a version the user rejected cannot be proposed again. A version the model writes
   that widens a grant (each kind says what widens: a policy's commands, network, ports, limits,
-  layers, mounts; a layer built with the network) waits for the user's approval on `/agents` (or
+  layers, mounts; a layer built with the network) waits for the user's approval on `/approvals` (or
   `refhandbook cap approve <kind> <name> --version N`), with the version in force kept meanwhile.
   Everything else is in force at once.
 - **TTL.** When `review_after` passes, the sweep (at most once a minute: on the cap tools, and in
@@ -239,11 +239,21 @@ per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the
 
 ## The approval page
 
-`/agents`, behind the site sign-in (nginx passes the SSO's X-Auth-Token for the
-audience `refhandbook`): grants waiting (each capability version that widens what the model may do,
-with what it widens; approve or reject), rule proposals with the hash of what each says, policies
-(grant or change, with layers and mounts), every capability record and recent jobs. Forms carry a token bound to the signed-in uid
-and must come from the site's own origin. What it writes is written as `user`.
+`/approvals`, pages of the site's own (`web/src/pages/approvals.ts`) over the API `/approvals/api/v1`
+(`agents/approvals.py`), behind the site sign-in (nginx passes the SSO's X-Auth-Token for the audience `refhandbook`,
+and asks for the password again on a remembered device). Four views, and a page of its own for each thing they name:
+
+- **기다리는 것** (`/approvals`): runs the model asked for (`/approvals/runs/<id>`: keys, models, limits, then approve), each
+  capability version that widens what the model may do — what it widens, and the fields that differ from the version in
+  force — and rule proposals, approved with the hash of what each says.
+- **정책** (`/approvals/policies`, `/approvals/policies/<name>`, `/approvals/new-policy`): the form (an image, or the host's
+  commands and network; egress, the layers built on the same base, mounts, limits), how each mount stands and its files, and what runs under the policy.
+- **기능 기록** (`/approvals/records`, `/approvals/records/<kind>/<name>`): every capability record, its settings, body, who uses it
+  and its history; rename, review, deprecate, remove, restore, a new version.
+- **작업** (`/approvals/jobs`, `/approvals/jobs/<id>`): the jobs, their output, and the plan that waits for each.
+
+A write carries the pages' header and must come from the site's own origin (`portal/api.py`). What it writes is written as
+`user`.
 
 ## Large arguments
 

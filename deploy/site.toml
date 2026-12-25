@@ -581,7 +581,7 @@ public = true
 storage = true  # each person's settings (language, theme, start page, the apps they turned on, their main page)
 card = false
 build = "web/dist"
-pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree"]
+pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/approvals", "/approvals/", "/calendar", "/vault", "/vault/", "/files", "/files/", "/board", "/handbook", "/handbook/tree"]
   [[app.route]]
   path = "/agents"
   match = "exact"
@@ -965,17 +965,13 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   stream = true
   note = "its own OAuth bearer tokens"
   [[app.route]]
-  path = "/approvals"
-  limit = "oauth"
-  burst = 20
-  body = "64k"
+  path = "/approvals/api/"
+  limit = "api"
+  burst = 40
+  body = "1m"
+  signin = false
   fresh = true
-  note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
-  [[app.route]]
-  path = "/agents/"
-  limit = "oauth"
-  burst = 20
-  note = "until the site's pages app is published: the handbook points to the approvals"
+  note = "the approvals' JSON API (the user's channel: rules, grants, policies, records, runs): a session a remembered device opened gives the password once more first"
   [[app.route]]
   path = "/agents/api/"
   limit = "api"

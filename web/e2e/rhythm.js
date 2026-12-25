@@ -14,7 +14,7 @@
 //   R9  a list of terms (dl) has even rows, and each term stands on the first line of its value;
 //   R10 a small mark beside a heading or a label (help's i) sits on the middle of its line;
 //   R11 a table is no wider than its box (one that is scrolls sideways inside it);
-//   R12 running text is the body's size (within 6%) — a page does not mix sizes of the same kind of text;
+//   R12 running text is the body's size (within 6%; the muted kinds — .small, .muted, .meta — have theirs) — a page does not mix sizes of the same kind of text;
 //   R13 a pill (a tag, a chip) and a control's label stand on one line;
 //   R14 the header's content and the page's stand on one left edge and one right edge.
 // Three windows: a phone with a finger (390px), a narrow window (768px) and a wide one (1280px). First line of the
@@ -99,7 +99,8 @@ const RULES = () => {
     if (!seen(f) || outside(f)) continue;
     const cs = getComputedStyle(f);
     if (/flex/.test(cs.display) && !/column/.test(cs.flexDirection)) continue;  // a form that is a row: R1, R2
-    const blocks = [...f.children].filter((e) => seen(e) && !(e.tagName === 'INPUT' && e.type === 'hidden'));
+    const own = (el) => [...el.children].flatMap((e) => (getComputedStyle(e).display === 'contents' ? own(e) : [e]));  // what stands in the form's column
+    const blocks = own(f).filter((e) => seen(e) && !(e.tagName === 'INPUT' && e.type === 'hidden'));
     if (blocks.length < 2) continue;
     const gaps = [];
     for (let i = 1; i < blocks.length; i++) gaps.push(Math.round(box(blocks[i]).top - box(blocks[i - 1]).bottom));
@@ -128,7 +129,7 @@ const RULES = () => {
     if (box(el).height < 1.8 * (lh || fz * 1.2)) continue;   // one line: no line height to see
     const r = lh / fz;
     if (!(r >= 1.45 && r <= 1.8)) out.push(['R6', `${where(el)} ${Number.isFinite(r) ? r.toFixed(2) : 'normal'}`]);
-    if (!el.closest('.small, .muted') && Math.abs(fz / bodySize - 1) > .06) out.push(['R12', `${where(el)} ${fz.toFixed(1)}px (body ${bodySize.toFixed(1)}px)`]);
+    if (!el.closest('.small, .muted, .meta') && Math.abs(fz / bodySize - 1) > .06) out.push(['R12', `${where(el)} ${fz.toFixed(1)}px (body ${bodySize.toFixed(1)}px)`]);
   }
   // R8, R11 — what stays in its box
   for (const el of document.querySelectorAll('main table, main pre, main code.address, main img, main .secret, body > section pre')) {

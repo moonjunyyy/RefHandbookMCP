@@ -104,10 +104,6 @@ export function chrome(): HTMLElement {
     document.body.prepend(top);
   }
   header();
-  // a page a service renders itself (the approvals) leaves its app's tabs to the frame: from the site file, as every page
-  const own = document.querySelector<HTMLElement>('nav[data-app-pages]');
-  const pages = appPages();
-  if (own && pages.length > 1) own.replaceWith(chipsOf(pages)!);
   return top;
 }
 
@@ -365,7 +361,7 @@ document.addEventListener('keydown', ev => {
 // A table of records names each cell's column on the cell (data-label), so a phone shows a row as a card of named values
 // (parts.css, ≤560px; docs/frame.md §1.7 R11) — the tables the pages draw and the server's pages' alike, as they appear.
 function labelCells(): void {
-  for (const table of document.querySelectorAll<HTMLTableElement>('.table-wrap > table:not(.files):not(.routes)')) {
+  for (const table of document.querySelectorAll<HTMLTableElement>('.table-wrap > table:not(.files)')) {
     const names = [...table.querySelectorAll('thead th')].map(th => th.textContent?.trim() ?? '');
     for (const tr of table.querySelectorAll('tbody tr'))
       [...tr.children].forEach((td, i) => { const n = names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });

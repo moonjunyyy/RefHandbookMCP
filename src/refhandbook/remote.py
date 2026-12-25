@@ -627,11 +627,6 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         log.info("consent given by %s (client %s)", uid, client_id)
         return RedirectResponse(target, status_code=303)
 
-    from .agents import pages
-
-    pages.install(m, stores=stores, uid_of=sso_tokens.uid, data_dir=Path(cfg.data_dir),
-                  public_url=cfg.public_url, lock=server._CALLS, login_url=cfg.login_url, allowed=accounts.exists)
-
     from .agents import api as agents_api
 
     def who(request: Request) -> str | None:
@@ -640,6 +635,11 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
 
     agents_api.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,
                        lock=server._CALLS)
+
+    from .agents import approvals  # the user's channel: what a model proposes, asks for, and may do
+
+    approvals.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,
+                      lock=server._CALLS)
 
     from . import board_api
 

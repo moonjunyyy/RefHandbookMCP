@@ -1,4 +1,4 @@
-"""The handbook's own pages (the approvals, the consent page, a message of the sign-in flow) take the site's
+"""The handbook's own pages (the consent page, a message of the sign-in flow) take the site's
 frame as every page does: theme.js and the stylesheet from the sign-in, the header's skeleton for the frame to
 fill, shell.js, and the site's own security policy. The chosen theme is on <html> from the first byte."""
 
@@ -14,7 +14,7 @@ from refhandbook.page import page
 
 @pytest.fixture
 def client():
-    app = Starlette(routes=[Route("/approvals", lambda request: page("Approvals", "<p>body</p>", login_url="/auth/login"))])
+    app = Starlette(routes=[Route("/login", lambda request: page("Allow", "<p>body</p>", login_url="/auth/login"))])
     return TestClient(Language(app))
 
 
@@ -26,17 +26,17 @@ def client():
 ])
 def test_the_page_carries_the_theme_the_person_chose(client, cookie, html):
     headers = {"accept-language": "en"} | ({"cookie": f"lang=en; theme={cookie}"} if cookie else {})
-    r = client.get("/approvals", headers=headers)
+    r = client.get("/login", headers=headers)
     assert html in r.text and "alert(1)" not in r.text
 
 
 def test_the_theme_of_one_request_does_not_stay_for_the_next(client):
-    assert "data-theme=dark" in client.get("/approvals", headers={"cookie": "theme=dark"}).text
-    assert "data-theme" not in client.get("/approvals").text
+    assert "data-theme=dark" in client.get("/login", headers={"cookie": "theme=dark"}).text
+    assert "data-theme" not in client.get("/login").text
 
 
 def test_the_page_is_in_the_sites_frame_not_in_one_of_its_own(client):
-    r = client.get("/approvals")
+    r = client.get("/login")
     head, _, body = r.text.partition("</head>")
     assert head.index("/auth/static/theme.js") < head.index("/auth/static/style.css")  # the look before the first paint
     assert "<header><a class=brand href='/' id=brand>" in body and "<nav id=nav></nav></header>" in body  # the frame's own skeleton

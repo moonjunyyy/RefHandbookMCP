@@ -1,7 +1,7 @@
 // The site's pages, over the services' APIs (docs/site.md "APIs and pages"), on the frame the sign-in
 // serves (/auth/static/site.js, docs/frame.md). One app for every page path: nginx serves this for /,
-// the portal's pages, the agents' pages, the files and the board; the sign-in, Claude's consent and the approvals are server
-// pages of their own.
+// the portal's pages, the agents' pages, the approvals, the files and the board; the sign-in and Claude's consent are
+// server pages of their own.
 
 import { chrome, frame, h, header, keys, load, main, message, pageHead, replace, section, showPending } from '/auth/static/site.js';
 import { t } from './lib/i18n';
@@ -9,6 +9,7 @@ import { canLeave } from './lib/navigation';
 import { closeGuide, pageGuide } from './lib/guides';
 import * as account from './pages/account';
 import * as agents from './pages/agents';
+import * as approvals from './pages/approvals';
 import { boardPage } from './pages/board';
 import { presets } from './pages/flows';
 import { app, apps } from './pages/apps';
@@ -56,6 +57,15 @@ function routes(): [RegExp, Page][] {
       return presets(name);
     }],
     [/^\/agents\/keys\/?$/, agents.keys],
+    [/^\/approvals\/?$/, approvals.waiting],
+    [/^\/approvals\/runs\/([^/]+)\/?$/, approvals.runAsked],
+    [/^\/approvals\/policies\/?$/, approvals.policies],
+    [/^\/approvals\/policies\/([^/]+)\/?$/, approvals.policy],
+    [/^\/approvals\/new-policy\/?$/, () => approvals.policy()],
+    [/^\/approvals\/records\/?$/, approvals.records],
+    [/^\/approvals\/records\/([^/]+)\/([^/]+)\/?$/, approvals.record],
+    [/^\/approvals\/jobs\/?$/, approvals.jobs],
+    [/^\/approvals\/jobs\/([^/]+)\/?$/, approvals.job],
     [/^\/agents\/files(?:\/([0-9a-z]+))?\/?$/, agents.files],
   ];
 }

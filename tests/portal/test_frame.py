@@ -385,7 +385,7 @@ def test_every_setting_is_said_in_both_languages():
 PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
-RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
+RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
            "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "tree.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
@@ -542,7 +542,7 @@ def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
     """docs/frame.md §1: the theme and the layout are the site's, on every page. A page a service renders itself
     comes from one of three shells, and each takes the frame the way the site's pages do (web/index.html):
     theme.js before the stylesheet, the header's skeleton, the frame's script. A new hand-made document
-    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals page lost the theme."""
+    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals, while a service drew them, lost the theme."""
     src = ROOT / "src"
     made = sorted(str(p.relative_to(src)) for p in src.rglob("*")
                   if p.suffix in (".py", ".html") and "<!doctype html" in p.read_text(encoding="utf-8").lower())

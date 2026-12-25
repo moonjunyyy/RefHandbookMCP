@@ -20,7 +20,7 @@ from refhandbook.agents.workspace import Workspace
 from refhandbook.kernel.graph import Forbidden
 from refhandbook.store import Handbook
 
-from .test_remote import BASE, _csrf, accounts, built, cfg, client, key, site_token  # noqa: F401 — fixtures
+from .test_remote import BASE, accounts, built, cfg, client, key, site_token  # noqa: F401 — fixtures
 
 NOTE = re.compile(r"\[(run:[0-9a-f]+:n\d+)\]")
 
@@ -796,79 +796,6 @@ def test_the_runner_fires_a_due_schedule_and_runs_it(tmp_path, ks):
 
 
 
-def test_a_run_the_model_asked_for_is_approved_on_the_approval_page(client, keyed, cfg):
-    """The approvals stay server pages: a run the model asked for gets its grant there (prefilled from
-    a preset when it asked from one); its own page is the pages app's."""
-    from refhandbook import agents_api, server
-    from refhandbook.agents.presets import Presets
-    from refhandbook.agents.team import Team
-
-    c, tok = client, {"X-Auth-Token": site_token(client.key), "Origin": BASE}
-    ws = Workspace(server._user_store("moon"))
-    ks = K.KeyStore.for_web(cfg.data_dir)
-    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop", models=["claude-opus-5-5", "claude-haiku-5-5"])
-    ks.put("moon", "custom", "gpu", "", fmt="openai-chat", base_url="https://models.example.org/v1", models=["qwen3"])
-    routes = [{"key": "anthropic/main", "model": "claude-opus-5-5", "roles": ["lead"]}] + [
-        {"key": "custom/gpu", "model": "qwen3", "roles": ["worker"]}] * 5
-    Presets(ws.g).save("weekly", "summarize the week", {**_grant(), "routes": routes})
-    agents_api.configure(lambda: server._user_store("moon"), server._CALLS)
-    out = agents_api.agent_run("request", preset="weekly")
-    asked = re.search(r"run (run:[0-9a-f]+)", out).group(1)
-    assert f"/approvals/runs/{asked}" in out
-    # from a preset: its flow runs (the preset of before flows: one team block told its goal); the page
-    # shows the blocks, and the user sets the limits only
-    page = c.get(f"/approvals/runs/{asked}", headers=tok).text
-    assert "summarize the week" in page and "name=route" not in page and "순서도" in page
-    limits = {"max_agents": "2", "max_spawns": "4", "max_depth": "1", "max_steps": "10", "max_tokens": "0",
-              "context": "trim", "handoff": "digest", "retention": "verified", "policy": "default", "effort": ""}
-    r = c.post(f"/approvals/runs/{asked}/approve", data={"csrf": _csrf(page), **limits}, headers=tok,
-               follow_redirects=False)
-    assert r.headers["location"].startswith(f"/agents/runs/{asked}")
-    t = Team(ws.g)
-    assert [(x["key"], x["model"]) for x in t.grant(asked)["routes"]] == [("anthropic/main", "claude-opus-5-5")]
-    assert t.g.node(asked)["attrs"]["flow"]["steps"][0]["team"]
-    # asked for with routes of its own: as many rows as it suggests, each key with its own models
-    asked = t.request_run("survey it", actor="model", proposal={"routes": routes})
-    page = c.get(f"/approvals/runs/{asked}", headers=tok).text
-    assert page.count("name=route") >= 6 * 5  # six routes drawn, not four
-    assert "list='models-custom/gpu'" in page and "<datalist id='models-custom/gpu'><option value='qwen3'>" in page
-    f = {"csrf": _csrf(page), "route0_key": "anthropic/main", "route0_model": "claude-opus-5-5", "route0_lead": "on",
-         **{k: v for i in range(1, 6) for k, v in ((f"route{i}_key", "custom/gpu"), (f"route{i}_model", "qwen3"),
-                                                     (f"route{i}_worker", "on"))}, **limits}
-    r = c.post(f"/approvals/runs/{asked}/approve", data={**f, "max_steps": "0", "max_agents": "3.0"}, headers=tok)
-    assert r.status_code == 400 and "max_steps" in r.text  # refused, and the form as it was filled in:
-    assert page.count("name=route") <= r.text.count("name=route") and "value='3.0'" in r.text
-    r = c.post(f"/approvals/runs/{asked}/approve", data=f, headers=tok, follow_redirects=False)
-    assert r.headers["location"].startswith(f"/agents/runs/{asked}")
-    assert len(t.grant(asked)["routes"]) == 6 and t.g.node(asked)["attrs"]["phase"] == "approved"
-    # approved: nothing to approve any more, the page sends to the run's own
-    r = c.get(f"/approvals/runs/{asked}", headers=tok, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/agents/runs/{asked}"
-    # another one, rejected
-    other = t.request_run("no", actor="model")
-    r = c.post(f"/approvals/runs/{other}/reject", data={"csrf": _csrf(page)}, headers=tok, follow_redirects=False)
-    assert "ok=" in r.headers["location"] and t.g.node(other)["attrs"]["phase"] == "cancelled"
-    r = c.post(f"/approvals/runs/{other}/approve", data=f, headers={**tok, "Origin": "https://evil.example"},
-               follow_redirects=False)
-    assert r.status_code == 403
-    # until the pages app is published, /agents/ points to the approvals
-    assert c.get("/agents/", headers=tok, follow_redirects=False).headers["location"] == "/approvals"
-
-
-def test_no_approval_page_tells_how_the_site_is_built(client, keyed):
-    from tests.portal.test_app import BACKEND_WORDS
-
-    from refhandbook import server
-    from refhandbook.agents.team import Team
-
-    c, tok = client, {"X-Auth-Token": site_token(client.key)}
-    asked = Team(Workspace(server._user_store("moon")).g).request_run("look", actor="model")
-    for path in ("/approvals", f"/approvals/runs/{asked}"):
-        page = c.get(path, headers=tok).text
-        found = BACKEND_WORDS.search(page)
-        assert not found, (path, found and page[max(0, found.start() - 80):found.end() + 40])
-
-
 # ── flows ──────────────────────────────────────────────────────────────
 
 from refhandbook.agents import flows  # noqa: E402
@@ -1183,15 +1110,3 @@ def test_the_grant_takes_a_cost_limit_in_usd():
     for bad in ("-1", "lots", "nan"):
         with pytest.raises(TeamError):
             check_grant({"routes": r, "max_cost": bad})
-
-
-def test_the_approval_form_has_a_cost_limit_and_says_gemini_cannot_be_limited(ks):
-    from refhandbook.agents import run_pages
-
-    ks.put("moon", "gemini", "g", "test-secret-0002", models=["gemini-a"])
-    ks.put("moon", "anthropic", "main", "test-secret-0001")
-    page = run_pages.grant_form("/x", ks.list("moon"), ["default"], "", goal=False)
-    assert "name=max_cost" in page and "Gemini 키(gemini/g)" in page
-    others = [k for k in ks.list("moon") if k.provider != "gemini"]
-    assert "Gemini 키" not in run_pages.grant_form("/x", others, ["default"], "", goal=False)
-
