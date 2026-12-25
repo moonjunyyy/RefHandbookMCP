@@ -1,0 +1,34 @@
+/* 글타래's own marks on the site's parts (parts.css has the rest): the drawn words, set large as the page's one
+   loud thing; a label beside its choices; the words as cards and as a list. Tokens only, under .wordgen only. */
+.wordgen .wg-serif { font-family: var(--serif); }
+.wordgen .wg-words { display: block; margin: 0 0 var(--s3); font: 600 clamp(1.25rem, 1rem + 1.6vw, 2rem)/1.55 var(--serif); white-space: pre-line; overflow-wrap: break-word; }
+.wordgen .wg-result p.muted { margin: 0; }
+.wordgen .wg-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: var(--s1) var(--s4); align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.wordgen h2 + .wg-row { border-top: 0; padding-top: 0; }
+.wordgen .wg-row .chips { margin: 0; }
+.wordgen .wg-row p { margin: var(--s1) 0 0; }
+.wordgen .wg-row label.switch { margin-top: var(--s2); }
+.wordgen .wg-name { padding-top: var(--s1); font-weight: 600; font-size: .92rem; }
+.wordgen .wg-range { display: flex; align-items: center; gap: var(--s3); max-width: 28rem; margin: var(--s2) 0 0; }
+.wordgen .wg-range input { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+.wordgen .wg-range output { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.wordgen .wg-add { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.wordgen .wg-add :is(input, select) { flex: 1 1 9rem; width: auto; min-width: 0; margin: 0; }
+.wordgen .wg-cards { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: var(--s3); margin: 0; padding: 0; }
+.wordgen .wg-card { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); }
+.wordgen .wg-card.locked { background: var(--accent-soft); border-color: var(--accent); }
+.wordgen .wg-card.locked .muted { color: var(--text); }
+.wordgen .wg-card.locked button.link { color: var(--accent-hover); }
+.wordgen .wg-card :is(h3, p) { margin: 0; }
+.wordgen .wg-card h3 { font-size: 1.15rem; line-height: 1.4; }
+.wordgen .wg-tools { display: flex; gap: var(--s3); margin-top: auto; padding-top: var(--s2); }
+.wordgen .wg-draft { min-height: 55vh; font-size: 1.05rem; line-height: 1.9; }
+.wordgen .wg-find { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.wordgen .wg-find input { flex: 1 1 14rem; width: auto; margin: 0; }
+.wordgen .wg-words-list { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0 var(--s4); margin: var(--s3) 0 0; padding: 0; }
+.wordgen .wg-words-list.one { grid-template-columns: minmax(0, 1fr); max-height: 45vh; overflow-y: auto; }
+.wordgen .wg-words-list li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+.wordgen .wg-words-list button.link { white-space: nowrap; }
+.wordgen .wg-pool form { display: grid; gap: var(--s3); margin-top: var(--s3); }
+.wordgen .wg-pool form > * { margin: 0; }
+@media (max-width: 560px) { .wordgen .wg-row { grid-template-columns: minmax(0, 1fr); } }

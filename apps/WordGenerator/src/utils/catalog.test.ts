@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BALANCE_MODES, DOMAINS, WORD_PARTS, categoryOf, keysOf } from '../data/labels';
-import { SHORTCUTS, shortcutFor } from '../config';
+import { SHORTCUTS } from '../config';
 import { wordPoolManager } from './wordPoolManager';
 import { generateKeywords } from './generator';
 import { splitList } from './format';
@@ -52,11 +52,9 @@ describe('balance modes', () => {
   });
 });
 
-describe('shortcuts', () => {
-  it('map each listed key to its action, and nothing with a modifier key held', () => {
-    for (const s of SHORTCUTS) {
-      for (const key of s.keys) expect(shortcutFor({ key, ctrlKey: false, metaKey: false, altKey: false })).toBe(s.action);
-    }
-    expect(shortcutFor({ key: 'c', ctrlKey: true, metaKey: false, altKey: false })).toBeUndefined();
+describe('keys', () => {
+  it('no key means two things', () => {
+    const all = SHORTCUTS.flatMap(s => s.keys);
+    expect(new Set(all).size).toBe(all.length);
   });
 });

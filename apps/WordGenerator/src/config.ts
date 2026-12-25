@@ -41,12 +41,8 @@ export const DEFAULTS: {
   newWord: { part: 'object', domain: 'physical' },
 };
 
-/** How long things stay on screen, and how long the draft waits after typing before it is saved. */
-export const TIMING_MS = {
-  toast: 2500,
-  copied: 2000,
-  draftSave: 800,
-} as const;
+/** How long the draft waits after typing before it is saved. */
+export const TIMING_MS = { draftSave: 800 } as const;
 
 /** The vocabulary dictionary lists this many words at first, and this many more per "더 보기". */
 export const DICTIONARY_PAGE = { first: 180, more: 120 } as const;
@@ -59,23 +55,14 @@ export const MAX_DRAWS_PER_KEYWORD = 30;
 
 export type ShortcutAction = 'generate' | 'copy';
 
-/**
- * Keyboard shortcuts (outside text fields, without Ctrl/⌘). `keys` are KeyboardEvent.key values;
- * `label` is how the hint shows them.
- */
-export const SHORTCUTS: { action: ShortcutAction; keys: string[]; label: string; description: string }[] = [
-  { action: 'generate', keys: [' ', 'r', 'R'], label: 'Space', description: '새로 뽑기' },
-  { action: 'copy', keys: ['c', 'C'], label: 'C', description: '복사' },
+/** The page's keys (the frame's keys(): not while typing, and listed with ?). `keys` are KeyboardEvent.key values. */
+export const SHORTCUTS: { action: ShortcutAction; keys: string[]; description: string }[] = [
+  { action: 'generate', keys: [' ', 'r'], description: '키워드 뽑기' },
+  { action: 'copy', keys: ['c'], description: '복사' },
 ];
 
-export function shortcutFor(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }):
-    ShortcutAction | undefined {
-  if (e.ctrlKey || e.metaKey || e.altKey) return undefined;
-  return SHORTCUTS.find(s => s.keys.includes(e.key))?.action;
-}
-
 /**
- * Word lists beyond the built-in one, fetched next to the page (public/lexicon) after it loads.
+ * Word lists beyond the built-in one, fetched from the app's own files (public/lexicon) as it opens.
  * Each can be switched off in the controls; `credit` is shown wherever its words are.
  */
 export const EXTRA_LEXICONS: {
