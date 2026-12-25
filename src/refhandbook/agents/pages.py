@@ -35,7 +35,7 @@ import shlex
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote, urlparse
 
 import anyio
@@ -49,6 +49,7 @@ from ..page import page
 from ..store import Handbook, HandbookError
 from . import keys as K
 from . import run_pages
+from .sandbox import HOST
 from .workspace import Workspace
 
 log = logging.getLogger("refhandbook.agents.pages")
@@ -268,6 +269,10 @@ def install(m: Any, *, stores: Callable[[str], Handbook], uid_of: Callable[[str]
                     changes["ports"] = "any" if ports == "any" else [int(x) for x in ports.split()]
                 except ValueError as e:
                     raise HandbookError(t("포트: 숫자 또는 any")) from e
+            if f.get("image"):
+                changes["image"] = f["image"]
+            if "egress" in f:
+                changes["egress"] = f["egress"].split()
             for k, label in LIMITS:
                 if f.get(k, "").strip():
                     changes[k] = _number(f[k], t(label), whole=k != "cpus")
@@ -428,6 +433,16 @@ def _rule(r: dict[str, Any], hidden: str) -> str:
             "</div></div>")
 
 
+class Choices(NamedTuple):
+    """What a policy form offers by name."""
+    images: list[str] = []
+    egress: list[str] = []
+
+
+def _choices(ws: Workspace) -> Choices:
+    return Choices(ws.layer_store().images(), [r["attrs"]["name"] for r in ws.caps.list("egress", states=("active",))])
+
+
 def _offered(ws: Workspace) -> str:
     """Where this user may pick directories to mount from, as the policy form says it."""
     from .capkinds import mount_roots
@@ -469,13 +484,16 @@ def _mount_status(ws: Workspace, a: dict[str, Any]) -> str:
 
 
 def _policy(name: str, a: dict[str, Any], p: dict[str, Any] | None, hidden: str, offered: str = "",
-            draft: dict[str, str] | None = None, status: str = "", manage: str = "", by: str = "") -> str:
+            choices: Choices | None = None, draft: dict[str, str] | None = None, status: str = "", manage: str = "", by: str = "") -> str:
     """One policy as a folded panel: a summary line, and its form when opened (a new one has a name field),
-    with what its owner can do with the record under it. `draft`: what was typed into this form and
+    with what its owner can do with the record under it. `choices`: the images and egress profiles there are. `draft`: what was typed into this form and
     refused: shown again as typed, the panel open. `by`: the version in force and who wrote it."""
     ports = "any" if a.get("ports") in (None, "any") else " ".join(map(str, a.get("ports") or []))
     mounts = "\n".join(_mount_line(m) for m in a.get("mounts") or [])
     d = draft or {}
+    image = a.get("image") or HOST
+    images, profiles = choices or Choices()
+    picks = [(HOST, t("없음 (호스트의 명령을 빌려 씀)")), *((x, x) for x in dict.fromkeys([*images, *([image] if image != HOST else [])]))]
 
     def val(key: str, current: str) -> str:
         return _e(d[key]) if key in d else _e(current)
@@ -486,7 +504,9 @@ def _policy(name: str, a: dict[str, Any], p: dict[str, Any] | None, hidden: str,
         head = (f"<b>{_e(name)}</b><span class='muted small'>{_e(by or p['author'])}</span>"
                 f"<span class='tag {'warn' if a['network'] else ''}'>{t('네트워크 켜짐') if a['network'] else t('네트워크 꺼짐')}"
                 f"{' · ' + _e(ports) if a['network'] else ''}</span>"
-                f"<span class='tag'>{t('명령 전부') if '*' in a['commands'] else t('명령 {n}개', n=len(a['commands']))}</span>"
+                + (f"<span class='tag'>{_e(' '.join(a['egress']))}</span>" if a.get("egress") and not a["network"] else "")
+                + (f"<span class='tag'>{t('컨테이너 {image}', image=_e(image))}</span>" if image != HOST else
+                   f"<span class='tag'>{t('명령 전부') if '*' in a['commands'] else t('명령 {n}개', n=len(a['commands']))}</span>")
                 + (f"<span class='tag warn'>{t('빌드 실행')}</span>" if a.get("exec_work") else "")
                 + (f"<span class='tag'>{t('마운트 {n}개', n=len(a['mounts']))}</span>" if a.get("mounts") else "") +
                 f"<span class='tag'>{_e(_shown(a.get('timeout', '')))}s · {_e(_shown(a.get('memory_mb', '')))} MB</span>"
@@ -503,7 +523,12 @@ def _policy(name: str, a: dict[str, Any], p: dict[str, Any] | None, hidden: str,
             f"<summary{anchor}>{head}</summary>"
             f"<form method=post action='/approvals/policy'>{hidden}"
             f"<div class='cols'>{ident}<label>{t('설명')} <input name=description value='{val('description', p['content'] if p else '')}'></label></div>"
-            f"<label>{t('명령')} <span class='muted small'>{t('공백으로 구분, * 는 모든 명령')}</span>"
+            f"<div class='cols'><label>{t('이미지')} <span class='muted small'>"
+            f"{t('고르면 샌드박스가 그 이미지의 컨테이너가 됩니다: 이미지에 있는 명령을 모두 쓰고, 네트워크는 외부 접속으로만 나갑니다.')}</span>"
+            f"{run_pages._select('image', picks, d.get('image', image))}</label>"
+            f"<label>{t('외부 접속')} <span class='muted small'>{t('공백으로 구분. 있는 것: {names}', names=_e(' '.join(profiles)) or '-')}</span>"
+            f"<input name=egress value='{val('egress', ' '.join(a.get('egress') or []))}'></label></div>"
+            f"<label>{t('명령')} <span class='muted small'>{t('공백으로 구분, * 는 모든 명령. 이미지를 고르면 쓰이지 않습니다.')}</span>"
             f"<textarea name=commands rows=3>{val('commands', ' '.join(a['commands']))}</textarea></label>"
             f"<div class='cols'><label>{t('레이어')} <span class='muted small'>{t('공백으로 구분')}</span>"
             f"<input name=layers value='{val('layers', ' '.join(a.get('layers') or []))}'></label>"
@@ -515,7 +540,7 @@ def _policy(name: str, a: dict[str, Any], p: dict[str, Any] | None, hidden: str,
             f" {t('네트워크 허용')}</label><label>{t('포트')} <input name=ports value='{val('ports', ports)}'></label></div>"
             f"<label class='check'><input type=checkbox name=exec_work {checked('exec_work', bool(a.get('exec_work')))}>"
             f" {t('빌드 결과 실행 허용')} <span class='muted small'>"
-            f"{t('/work·/tmp에서 만든 실행 파일(컴파일 결과, 빌드 도구)을 실행할 수 있게 합니다. 끄면 인터프리터로만 실행됩니다.')}"
+            f"{t('/work·/tmp에서 만든 실행 파일(컴파일 결과, 빌드 도구)을 실행할 수 있게 합니다. 끄면 인터프리터로만 실행됩니다. 이미지 위에서는 루트 전체에 쓸 수 있게 되고, 쓴 것은 실행이 끝나면 버려집니다.')}"
             "</span></label>"
             f"<div class='fields'>{limits}</div>"
             f"<div class='actions'><button>{t('저장')}</button></div></form>"
@@ -720,7 +745,7 @@ def _overview(ws: Workspace, uid: str, token: str, q: Any, draft: dict[str, str]
     rules = proposals.open_proposals(ws.g)
     policies = ws.policies()
     n_records, records = _records(ws, hidden)
-    offered = _offered(ws)
+    offered, choices = _offered(ws), _choices(ws)
 
     summary = "".join(f"<a class='chip{' warn' if n and warn else ''}' href='#{a}'>{label} <b>{n}</b></a>"
                       for a, label, n, warn in (("grants", t("승인 대기"), len(waiting), True),
@@ -743,12 +768,12 @@ def _overview(ws: Workspace, uid: str, token: str, q: Any, draft: dict[str, str]
                         t("제안은 경고로만 돌다가, 여기서 승인하면 막는 규칙이 됩니다."),
                         "".join(_rule(r, hidden) for r in rules) or _empty(t("열린 제안이 없습니다."))))
     out.append(_section("policies", t("샌드박스 정책 ({n})", n=len(policies)),
-                        t("정책이 곧 샌드박스입니다: 보이는 명령, 네트워크, 한도. 한 번 허용하면 그 안의 스크립트와 실행은 다시 묻지 않습니다. 정책을 눌러 펼치면 고칠 수 있습니다."),
-                        "".join(_policy(n, ws.policy(n)["attrs"], ws.policy(n), hidden, offered,
+                        t("정책이 곧 샌드박스입니다: 이미지나 보이는 명령, 네트워크, 한도. 한 번 허용하면 그 안의 스크립트와 실행은 다시 묻지 않습니다. 정책을 눌러 펼치면 고칠 수 있습니다."),
+                        "".join(_policy(n, ws.policy(n)["attrs"], ws.policy(n), hidden, offered, choices,
                                         draft if draft is not None and draft.get("name") == n else None,
                                         _mount_status(ws, ws.policy(n)["attrs"]), *_policy_record(ws, n, hidden))
                                 for n in policies)
-                        + _policy("", ws.base_policy(), None, hidden, offered,
+                        + _policy("", ws.base_policy(), None, hidden, offered, choices,
                                   draft if draft is not None and draft.get("name") not in policies else None)))
     out.append(_section("records", t("기능 기록 ({n})", n=n_records),
                         t("정책·스크립트·레이어·외부 접속·별칭·카드·규칙. 각 기록은 버전이 남고, 검토 기한이 지나면 스스로 점검해 갱신되거나 폐기 예정이 됩니다. 기록을 펼치면 내용과 이력을 보고 이름 바꾸기·폐기 예정·제거·복원을 할 수 있습니다."),

@@ -535,6 +535,8 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
             print(f"  still placeholders in it: set {', '.join(unset)} in [site] of {local_file(f.site_file)}")
     print(f"\nThe handbook's shared layers (Python, Node, Rust; uses the network once):\n"
           f"  sudo -u {f.user('handbook')} {venv}/bin/refhandbook layers build --data-dir /var/lib/{f.unit('handbook')}")
+    print(f"An image for the sandboxes to be containers of (docs/agents.md \"Images\" makes the archive):\n"
+          f"  … | sudo -u {f.user('handbook')} {venv}/bin/refhandbook images import NAME - --data-dir /var/lib/{f.unit('handbook')}")
     todo = _keytabs(f, root)
     if todo:
         print("\nOnly an admin can do these (then: systemctl restart "

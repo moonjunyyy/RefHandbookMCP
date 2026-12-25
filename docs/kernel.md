@@ -118,15 +118,18 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   every writable mount.
 - **Layer** — what a policy can stack on the base: a build script run as root inside a sandbox of a
   policy the model already holds (that policy's commands, network, ports, limits and timeout: a
-  build is never a wider sandbox), whose changes under `/usr/local`, `/opt` and `/etc` become a
-  read-only tree (`<db>.sandbox/layerstore/`). Built as a job. A policy pins each layer to a build
+  build is never a wider sandbox), whose changes become a read-only tree
+  (`<db>.sandbox/layerstore/`): on the host's userland those under `/usr/local`, `/opt` and `/etc`,
+  on an image any. It stands on the base its policy had when the version was written (`image` in its
+  spec, set by the kernel), and only a policy on the same base stacks it. Built as a job. A policy pins each layer to a build
   (`name@N`): what the user approved is that build, and a newer one reaches the policy only through
   a new policy version (a widening). A policy resolves its commands from its layers first: a file
   the layer itself holds, every symlink resolved inside the layer (a link out of it resolves to
   nothing); it may execute beneath `/usr/local` and `/opt`.
 - **Egress** — the only way out. A sandbox has a network namespace of its own with loopback only;
   a policy's `egress` profiles (capability kind `egress`: named hosts and ports; the kernel seeds
-  `pypi`, `npm`, `crates`, `github`, `huggingface`, `arxiv`, `python-tools`, `nodejs`, `rustup`)
+  `pypi`, `npm`, `crates`, `github`, `huggingface`, `arxiv`, `python-tools`, `nodejs`, `rustup`, and
+  `web`: any public host by name)
   make the runner open one unix socket per job (`agents/egress.py`), bound at `/run/egress`. A relay
   inside listens on `127.0.0.1:3128` and the job's environment names it as the HTTP(S) proxy, so
   pip, uv, npm, cargo, git and curl work unchanged; Landlock lets the command connect to that port
@@ -138,7 +141,13 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   reach another site; an encrypted ClientHello is refused). Every job is bounded (32 tunnels at
   once, 512 in all, bytes, idle time, lookups, a ring of its latest 200 requests), so none can
   starve another or the process the supervisor lives in. Adding a profile to a policy, or a host to a profile, is a widening. A
-  policy may still grant the host's whole network (`network`), port-limited by Landlock.
+  policy on the host's userland may still grant the host's whole network (`network`), port-limited by
+  Landlock; one on an image may not.
+- **Image** — a policy's `image` (`sys:<name>`, the administrator's: `refhandbook images import`; unset
+  or `host`: the host's userland) makes its sandbox a container: the whole root is the image's, every
+  command it holds can run (`commands` is `*`), its network is its own and reaches out by egress only.
+  With `exec_work` the whole root is the run's to write, and goes with the run. Choosing one, another,
+  or going back to the host's userland is a widening (docs/agents.md "Images").
 - **The server's layers** — `refhandbook layers build` (the administrator's terminal, with the
   host's network once) builds the bundled recipes (`agents/recipes/`: `python` = uv and a
   uv-managed CPython, `python-sci`, `node`, `rust`) into `<data dir>/layers`, shared read-only by
@@ -148,7 +157,8 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   download is checked against its publisher's checksum list. Rebuilding a layer rebuilds what
   stands on it; an old build stays while any store pins it or a running job stacks it. The kernel
   seeds a `dev` policy per store that grants only what the administrator configured: the server's
-  newest layers (with every command), the egress profiles named in `RHB_SANDBOX_EGRESS` (unset:
+  newest layers (with every command) on the base the newest was built on (`layers build --image NAME`:
+  an image), the egress profiles named in `RHB_SANDBOX_EGRESS` (unset:
   none) and `exec_work` with `RHB_SANDBOX_DEV_EXEC=1`; it follows that configuration while the
   kernel still owns it, and a user's edit stops that. A layer's `env` may not set what makes
   programs load or run something else (`LD_*`, `BASH_ENV`, `PYTHONSTARTUP`, `NODE_OPTIONS`, proxies,

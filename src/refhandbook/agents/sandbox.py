@@ -15,9 +15,11 @@ The launcher (this module's `launch`) does, in order:
        base host   — /usr is the host's, bound read-only; layers and the call's upper are
                      overlaid on /usr/local, /opt and /etc (the host's /etc is not used: a
                      prepared copy of the few files programs need is the lowest /etc layer);
-       base rootfs — an imported tree; layers are overlaid on its /usr, /etc, /opt and /var;
+       base image  — an image's tree (agents/images.py): the whole root is one overlay of the layers
+                     over it, read-only, or writable where the call has an upper of its own. The
+                     network namespace is always the sandbox's, and what the image holds can run;
      then /work (rw), extra binds, /tmp, /run, a minimal /dev, a fresh /proc, pivot_root, and the
-     root made read-only;
+     root made read-only (but over an image with an upper);
   5. restrict itself with Landlock (write only where the spec gives a writable mount) and a seccomp
      deny-list (mounts, namespaces, ptrace, bpf, io_uring, keyrings, modules, …);
   6. execve the command with a clean environment.
@@ -49,6 +51,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from . import images
 
 # ── constants ────────────────────────────────────────────────────────────
 
@@ -124,8 +128,13 @@ HOST_ETC = (
     "debian_version", "bash.bashrc", "profile", "profile.d", "inputrc", "magic", "gitconfig", "pip.conf",
     "python3", "vim", "perl", "R", "texmf", "fonts", "gai.conf", "login.defs", "environment", "manpath.config",
 )
-# Overlay points per base kind: the directories a layer may change.
-OVERLAY_POINTS = {"host": ("usr/local", "opt", "etc"), "rootfs": ("usr", "etc", "opt", "var")}
+HOST = "host"  # the base that is no image: the host's own /usr
+# Overlay points per base kind: the directories a layer may change ("." is the root itself).
+OVERLAY_POINTS = {HOST: ("usr/local", "opt", "etc"), "image": (".",)}
+# What of /proc a container does not write (bound read-only over itself) or read (hidden behind /dev/null).
+PROC_READONLY = ("bus", "fs", "irq", "sys", "sysrq-trigger")
+PROC_MASKED = ("kcore", "keys", "latency_stats", "sched_debug", "timer_list", "timer_stats")
+OPTIONS_MAX = os.sysconf("SC_PAGE_SIZE") - 1  # mount(2) takes one page of options
 
 
 class SandboxError(RuntimeError):
@@ -153,9 +162,9 @@ class Spec:
     argv: list[str]
     root: str  # an empty directory the launcher mounts the new root on
     work: str  # bound read-write at /work
-    base: str = "host"  # "host", or the path of an imported rootfs tree
+    base: str = HOST  # HOST, or the path of an image's tree
     layers: list[str] = field(default_factory=list)  # layer trees, top first
-    upper: str | None = None  # where this sandbox's changes to the overlay points persist (None: discarded)
+    upper: str | None = None  # where this sandbox's changes to the overlay points are kept (None: it can make none)
     hostetc: str | None = None  # the host base's prepared /etc (prepare_hostetc)
     binds_ro: list[tuple[str, str]] = field(default_factory=list)  # (host path, path inside)
     binds_rw: list[tuple[str, str]] = field(default_factory=list)
@@ -204,8 +213,12 @@ class Spec:
         d["binds_rw"] = [tuple(b) for b in d.get("binds_rw", [])]
         return cls(**d)
 
+    @property
+    def image(self) -> bool:
+        return self.base != HOST
+
     def overlay_points(self) -> tuple[str, ...]:
-        return OVERLAY_POINTS["host" if self.base == "host" else "rootfs"]
+        return OVERLAY_POINTS["image" if self.image else HOST]
 
     def resolved_commands(self) -> dict[str, str]:
         """name → the host file it runs (resolved on the host before the root is built)."""
@@ -229,7 +242,7 @@ class Spec:
         """Where execution is allowed. With a command view: the view and the dynamic loader only, so
         a helper binary elsewhere under /usr or /lib does not run by its path (the loader can still
         map any readable ELF: the view bounds the vocabulary, the namespaces bound the capability)."""
-        if self.commands is None or self.base != "host":
+        if self.commands is None or self.image:
             return ["/"]
         layered = ["/" + p for p in self.overlay_points() if p != "etc"] if self.layers else []
         loaders = set()
@@ -244,10 +257,13 @@ class Spec:
         return out
 
     def writable(self) -> list[str]:
-        """Paths inside the sandbox the command may write under."""
+        """Paths inside the sandbox the command may write under. Over an image with an upper that is the
+        whole root: what is not to be written there is mounted read-only."""
+        if self.image and self.upper is not None:
+            return ["/"]
         out = ["/work", "/tmp", "/run", "/dev/shm", "/dev/null", "/dev/zero", "/dev/full", "/dev/tty"] \
             + [d for _, d in self.binds_rw]
-        out += ["/" + p for p in self.overlay_points()]
+        out += ["/dev/pts"] if self.image else ["/" + p for p in self.overlay_points()]
         return out
 
 
@@ -604,8 +620,17 @@ def _mkdir(p: str, mode: int = 0o755) -> None:
 
 
 def _touch(p: str) -> None:
-    with open(p, "a"):
-        pass
+    if not os.path.exists(p):
+        with open(p, "a"):
+            pass
+
+
+def _options(lowers: list[str], rest: str) -> str:
+    out = f"lowerdir={':'.join(lowers)},{rest}"
+    if len(out.encode()) > OPTIONS_MAX:  # the kernel would cut it and look for a path that is not there
+        raise SandboxError(f"{len(lowers)} layers are more than one mount takes at these paths' length: "
+                           "build some of them as one")
+    return out
 
 
 def _overlay(target: str, lowers: list[str], upper: str | None, workdir: str | None) -> None:
@@ -615,19 +640,19 @@ def _overlay(target: str, lowers: list[str], upper: str | None, workdir: str | N
             mount(lowers[0], target, None, MS_BIND | MS_REC)
             mount_setattr(target, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
             return
-        mount("overlay", target, "overlay", MS_NOSUID | MS_NODEV | MS_RDONLY,
-              f"lowerdir={':'.join(lowers)},userxattr")
+        mount("overlay", target, "overlay", MS_NOSUID | MS_NODEV | MS_RDONLY, _options(lowers, "userxattr"))
         return
     _check_path(upper), _check_path(workdir or "")
     if not lowers:  # nothing below: the upper alone, read-write
         mount(upper, target, None, MS_BIND)
         return
     mount("overlay", target, "overlay", MS_NOSUID | MS_NODEV,
-          f"lowerdir={':'.join(lowers)},upperdir={upper},workdir={workdir},userxattr")
+          _options(lowers, f"upperdir={upper},workdir={workdir},userxattr"))
 
 
-def _point_key(point: str) -> str:
-    return point.replace("/", "_")
+def point_key(point: str) -> str:
+    """An overlay point's directory in the upper."""
+    return "root" if point == "." else point.replace("/", "_")
 
 
 def _command_view(root: str, commands: dict[str, str], keep: tuple[str, ...] = (), trees: tuple[str, ...] = ()) -> None:
@@ -661,88 +686,117 @@ def _bind_file_ro(src: str, target: str) -> None:
                   recursive=False)
 
 
-def _network_files(root: str, host: bool) -> None:
-    """With the network grant, the files a program needs to use it: the host's resolver, and, for an
-    imported rootfs without certificates, the host's CA bundle — each bound read-only over what the
-    root shows, so nothing is written into /etc (and nothing lands in a layer a build is writing).
+def _network_files(root: str) -> None:
+    """With the network grant, the host's resolver, bound read-only over what the root shows, so nothing is
+    written into /etc (and nothing lands in a layer a build is writing).
 
     Without this the sandbox keeps the empty resolv.conf of `prepare_hostetc` (right for a sandbox
     without the network) and every lookup fails with 'Name or service not known' although TCP gets
-    through. A rootfs base whose resolv.conf is a symlink (into /run, as systemd's is) gets the bind
-    where the link points inside the root, so the link is followed rather than replaced."""
-    src = os.path.realpath("/etc/resolv.conf")
-    if os.path.isfile(src):
-        target = f"{root}/etc/resolv.conf"
-        for _ in range(8):  # follow a link inside the root, never out of it
-            if not os.path.islink(target):
-                break
-            link = os.readlink(target)
-            target = os.path.normpath(f"{root}/{link.lstrip('/')}" if link.startswith("/")
-                                      else os.path.join(os.path.dirname(target), link))
-            if not (target + "/").startswith(root.rstrip("/") + "/"):
-                target = ""
-                break
-        if target and not os.path.islink(target) and not os.path.exists(target) \
-                and target.startswith(f"{root}/run/"):
-            _mkdir(os.path.dirname(target))  # the link's target lives on the sandbox's own /run tmpfs
-            _touch(target)
-        if target and os.path.isfile(target) and not os.path.islink(target):
-            _bind_file_ro(src, target)
-    if not host:
-        certs = f"{root}/etc/ssl/certs"
-        if os.path.isdir("/etc/ssl/certs") and os.path.isdir(certs) and not os.listdir(certs):
-            mount("/etc/ssl/certs", certs, None, MS_BIND | MS_REC)
-            mount_setattr(certs, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC)
+    through."""
+    src, target = os.path.realpath("/etc/resolv.conf"), f"{root}/etc/resolv.conf"
+    if os.path.isfile(src) and os.path.isfile(target) and not os.path.islink(target):
+        _bind_file_ro(src, target)
 
 
-def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
-    """The new root. Everything writable is mounted noexec: nothing the command writes can run as
-    code (not by execve, and not by mmap through the loader), only through an allowed interpreter."""
-    root = _check_path(spec.root)
-    mount("tmpfs", root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m")
-    host = spec.base == "host"
-    base = None if host else _check_path(spec.base)
-    upper = spec.upper
-
-    # top-level layout
-    if host:
-        for name in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
-            hp = "/" + name
-            if os.path.islink(hp):
-                os.symlink(os.readlink(hp), f"{root}/{name}")
-            elif os.path.isdir(hp):
-                _mkdir(f"{root}/{name}")
-                mount(hp, f"{root}/{name}", None, MS_BIND | MS_REC)
-                mount_setattr(f"{root}/{name}", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
-        _mkdir(f"{root}/usr")
-        mount("/usr", f"{root}/usr", None, MS_BIND | MS_REC)
-        mount_setattr(f"{root}/usr", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
-    else:
-        assert base is not None
-        for entry in os.scandir(base):
-            if entry.is_symlink():
-                os.symlink(os.readlink(entry.path), f"{root}/{entry.name}")
-
+def _host_root(spec: Spec, root: str, commands: dict[str, str] | None) -> None:
+    """The host's userland, read-only, with the layers and the call's upper over the overlay points."""
+    for name in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
+        hp = "/" + name
+        if os.path.islink(hp):
+            os.symlink(os.readlink(hp), f"{root}/{name}")
+        elif os.path.isdir(hp):
+            _mkdir(f"{root}/{name}")
+            mount(hp, f"{root}/{name}", None, MS_BIND | MS_REC)
+            mount_setattr(f"{root}/{name}", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
+    _mkdir(f"{root}/usr")
+    mount("/usr", f"{root}/usr", None, MS_BIND | MS_REC)
+    mount_setattr(f"{root}/usr", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
     for point in spec.overlay_points():
         target = f"{root}/{point}"
         _mkdir(target)
         lowers = [f"{lay}/{point}" for lay in spec.layers if os.path.isdir(f"{lay}/{point}")]
-        if host:
-            if point == "etc" and spec.hostetc:
-                lowers.append(spec.hostetc)
-        elif os.path.isdir(f"{base}/{point}"):
-            lowers.append(f"{base}/{point}")
-        if upper is not None:
-            k = _point_key(point)
-            up, wd = f"{upper}/{k}", f"{upper}/.work/{k}"
-            _mkdir(up), _mkdir(wd)
-            _overlay(target, lowers, up, wd)
+        if point == "etc" and spec.hostetc:
+            lowers.append(spec.hostetc)
+        if spec.upper is not None:
+            _overlay(target, lowers, *_upper(spec.upper, point))
         elif lowers:
             _overlay(target, lowers, None, None)
-
-    if commands is not None and host:
-        _command_view(root, commands, spec.overlay_points() if upper is not None else (),
+    if commands is not None:
+        _command_view(root, commands, spec.overlay_points() if spec.upper is not None else (),
                       tuple(os.path.realpath(t) for t in spec.layers))
+
+
+def _upper(upper: str, point: str) -> tuple[str, str]:
+    """An overlay point's upper and work directories, made."""
+    up, wd = f"{upper}/{point_key(point)}", f"{upper}/.work/{point_key(point)}"
+    _mkdir(up), _mkdir(wd)
+    return up, wd
+
+
+def _scaffold(spec: Spec, trees: list[str], at: str) -> None:
+    """What the launcher adds to an image: the places it mounts on, where the image has none, and the
+    sandbox's own name and user. A layer between the image's and the call's upper, so none of it is among
+    what the call changed."""
+    def place(inside: str, directory: bool) -> None:
+        rel = inside.strip("/")
+        there = images.resolve(trees, rel)[1]
+        if there is not None and os.path.isdir(there) == directory:
+            return
+        p = f"{at}/{rel}"
+        _mkdir(p if directory else os.path.dirname(p))
+        if not directory:
+            _touch(p)
+
+    for d in ("work", "tmp", "run", "proc", "dev", "root"):
+        place(d, True)
+    for src, dst in [*spec.binds_ro, *spec.binds_rw]:
+        if dst.strip("/").split("/", 1)[0] not in ("work", "tmp", "run", "proc", "dev"):  # those are mounts of their own
+            place(dst, os.path.isdir(src))
+    _mkdir(f"{at}/etc")
+    for name, ours in (("passwd", PASSWD), ("group", GROUP)):
+        there = images.resolve(trees, f"etc/{name}")[1]
+        have = Path(there).read_text(errors="replace") if there else ""
+        known = {line.split(":", 1)[0] for line in have.splitlines()}
+        # first: an image may have a user of the same number, and the first of a number is its name
+        _write(f"{at}/etc/{name}", "".join(f"{x}\n" for x in ours.splitlines() if x.split(":", 1)[0] not in known) + have)
+    _write(f"{at}/etc/hostname", spec.hostname + "\n")
+    if images.resolve(trees, "etc/hosts")[1] is None:
+        _write(f"{at}/etc/hosts", f"127.0.0.1 localhost {spec.hostname}\n::1 localhost\n")
+
+
+def _image_root(spec: Spec, stage: str) -> str:
+    """The image's root: one overlay of the upper (if any), the scaffold, the layers and the image."""
+    trees = [*spec.layers, _check_path(spec.base)]
+    scaffold, root = f"{stage}/scaffold", f"{stage}/root"
+    _mkdir(scaffold), _mkdir(root)
+    _scaffold(spec, trees, scaffold)
+    _overlay(root, [scaffold, *trees], *(_upper(spec.upper, ".") if spec.upper is not None else (None, None)))
+    return root
+
+
+def _proc(root: str, image: bool) -> None:
+    mount("proc", f"{root}/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC)
+    if not image:
+        return  # Landlock gives no write there
+    for name in PROC_READONLY:
+        if os.path.exists(p := f"{root}/proc/{name}"):
+            mount(p, p, None, MS_BIND | MS_REC)
+            mount_setattr(p, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC)
+    for name in PROC_MASKED:
+        if os.path.exists(p := f"{root}/proc/{name}"):
+            mount("/dev/null", p, None, MS_BIND)
+
+
+def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
+    """The new root. Unless the policy lets what is built run (work_exec), everything writable is mounted
+    noexec: nothing the command writes can run as code (not by execve, and not by mmap through the
+    loader), only through an allowed interpreter."""
+    root = _check_path(spec.root)
+    mount("tmpfs", root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m")
+    if spec.image:
+        root = _image_root(spec, root)
+    else:
+        _host_root(spec, root, commands)
 
     for d in ("work", "tmp", "run", "proc", "dev", "root"):
         _mkdir(f"{root}/{d}")
@@ -768,7 +822,7 @@ def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
         mount_setattr(target, MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | (MOUNT_ATTR_NOEXEC if rw else MOUNT_ATTR_RDONLY))
 
     if spec.network:
-        _network_files(root, host)
+        _network_files(root)
 
     # /dev: a tmpfs with the harmless host nodes bound in
     mount("tmpfs", f"{root}/dev", "tmpfs", MS_NOSUID, "mode=0755,size=1m")
@@ -784,18 +838,21 @@ def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
         os.symlink(tgt, f"{root}/dev/{name}")
     _mkdir(f"{root}/dev/shm")
     mount("tmpfs", f"{root}/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777,size=64m")
+    if spec.image:  # terminals of its own
+        _mkdir(f"{root}/dev/pts")
+        mount("devpts", f"{root}/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=0620")
+        os.symlink("pts/ptmx", f"{root}/dev/ptmx")
     # /dev itself: nothing is created there, and nothing there runs (its nodes and /dev/shm are
     # their own mounts and keep their modes)
     mount_setattr(f"{root}/dev", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC, recursive=False)
-    mount("proc", f"{root}/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC)
+    _proc(root, spec.image)
 
-    old = f"{root}/.oldroot"
-    _mkdir(old)
-    pivot_root(root, old)
+    os.chdir(root)
+    pivot_root(".", ".")  # the old root lands on the new one, and is taken off it (pivot_root(2))
+    umount(".", MNT_DETACH)
     os.chdir("/")
-    umount("/.oldroot", MNT_DETACH)
-    os.rmdir("/.oldroot")
-    mount_setattr("/", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV, recursive=False)
+    writable = spec.image and spec.upper is not None
+    mount_setattr("/", (0 if writable else MOUNT_ATTR_RDONLY) | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV, recursive=False)
 
 
 # ── launch ───────────────────────────────────────────────────────────────
@@ -922,15 +979,19 @@ def _child(spec: Spec, commands: dict[str, str] | None) -> None:
     build_root(spec, commands)
     name = spec.hostname.encode()
     _libc.sethostname(name, len(name))  # best effort: a failure leaves the host's name visible
-    if spec.egress_port and not spec.network:
+    if spec.image or (spec.egress_port and not spec.network):
         _lo_up()
+    if spec.egress_port and not spec.network:
         _relay(spec.egress_port, "/run/egress/sock", spec)
         tcp_ports = [spec.egress_port]
     else:
         tcp_ports = spec.ports if spec.network else None
-    landlock_restrict(["/"], spec.writable(), deny_tcp=not spec.network and not spec.egress_port,
-                      exec_paths=spec.executable(), tcp_ports=tcp_ports)
-    seccomp_install(deny_memfd=not _memfd_noexec())
+    deny_tcp = not spec.network and not spec.egress_port
+    if spec.image:  # its network is its own namespace: nothing on it but what it runs, and the relay
+        deny_tcp, tcp_ports = False, None
+    landlock_restrict(["/"], spec.writable(), deny_tcp=deny_tcp, exec_paths=spec.executable(), tcp_ports=tcp_ports)
+    # where what is built may run, memory is no way around that
+    seccomp_install(deny_memfd=not (spec.image and spec.work_exec) and not _memfd_noexec())
     env = {"PATH": HOST_PATH, "HOME": "/work",
            "USER": "agent" if spec.uid else "root", "LANG": "C.UTF-8", "TERM": "dumb", "TMPDIR": "/tmp"}
     env.update(spec.env)
@@ -1012,10 +1073,12 @@ def _raise_effective_caps() -> None:
 def launch(spec: Spec) -> int:
     if not spec.argv:
         raise SandboxError("nothing to run")
+    if spec.image and spec.network:
+        raise SandboxError("an image has a network of its own: the host's is not given to it")
     if spec.cgroup:
         _write(os.path.join(spec.cgroup, "cgroup.procs"), str(os.getpid()))
     _rlimits(spec)
-    commands = spec.resolved_commands() if spec.commands is not None else None
+    commands = spec.resolved_commands() if spec.commands is not None and not spec.image else None
     _enter_namespaces(spec)
     # From here, errors in the child are reported on stderr with status 125.
     pid = os.fork()

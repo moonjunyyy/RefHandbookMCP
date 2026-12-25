@@ -34,6 +34,7 @@ from .agents import flows
 from .agents import keys as K
 from .agents.capkinds import PIN_RE, SYS
 from .agents.presets import Presets
+from .agents.sandbox import HOST
 from .agents.team import TeamError
 from .agents.workspace import Workspace
 from .board import ABOUT_MAX, KINDS, NOTICE_MAX, TITLE_MAX, Board, BoardError
@@ -90,6 +91,8 @@ def layer_copy(ws: Workspace, name: str) -> tuple[str, dict[str, Any]]:
     if own:
         raise BoardError(t("이 레이어는 내 레이어 위에 쌓여 있어 공유할 수 없습니다: {parents} — 서버의 공유 레이어(sys:) 위의 레이어만 공유됩니다.",
                            parents=", ".join(own)))
+    if (image := spec.get("image") or HOST) != HOST:
+        raise BoardError(t("이 레이어는 이미지 {image} 위에서 지어져 공유할 수 없습니다. 호스트 위에 지은 레이어만 공유됩니다.", image=image))
     return spec.get("description") or name, {"script": ver["body"] or "", "parents": list(spec.get("parents") or []),
                                              "env": dict(spec.get("env") or {}), "description": spec.get("description", "")}
 

@@ -297,7 +297,7 @@ def test_a_card_record_commits_or_rolls_back_with_its_card(ws, monkeypatch):
 
 
 def test_a_layer_link_out_of_its_tree_resolves_to_nothing(tmp_path):
-    from refhandbook.agents.capkinds import resolve_command
+    from refhandbook.agents.capkinds import Stack
 
     tree = tmp_path / "tree"
     (tree / "usr/local/bin").mkdir(parents=True)
@@ -309,13 +309,13 @@ def test_a_layer_link_out_of_its_tree_resolves_to_nothing(tmp_path):
     (tree / "opt").mkdir()
     (tree / "usr/local/sbin").symlink_to(tmp_path)  # a directory link out of the tree
     for name in ("python3", "rel", "secret-tool"):
-        p = resolve_command(name, [str(tree)])
-        assert p is None or not p.startswith(str(tmp_path)), (name, p)
+        p = Stack("host", [str(tree)], {}).command(name)
+        assert p is None or not p[1].startswith(str(tmp_path)), (name, p)
     real = tree / "usr/local/bin/hello"
     real.write_text("#!/bin/sh\n")
     real.chmod(0o755)
     (tree / "usr/local/bin/hi").symlink_to("hello")
-    assert resolve_command("hi", [str(tree)]) == str(real)
+    assert Stack("host", [str(tree)], {}).command("hi") == ("/usr/local/bin/hello", str(real))
 
 
 def test_layer_builds_of_similar_names_are_kept_apart(ws, tmp_path):

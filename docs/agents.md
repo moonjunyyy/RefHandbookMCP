@@ -427,6 +427,42 @@ Launch sequence (the child process, before `execve`):
 On this development machine (WSL 6.18, Python 3.14.7), userns works, the Landlock ABI is 7, and
 cgroup v2 offers `cpuset cpu io memory pids`.
 
+### Images (agents/images.py)
+
+What is above describes a sandbox on the host's userland (`base host`): `/usr` borrowed read-only, a view of the
+commands a policy names, layers over `/usr/local`, `/opt` and `/etc`. A policy that names an `image` gets a container
+instead, from the same launcher and the same kernel primitives:
+
+| | on the host's userland | on an image |
+|---|---|---|
+| the root | the host's `/usr`, overlays at three places | one overlay: the run's upper · the scaffold · the layers · the image |
+| what runs | the commands the policy names (or all) | what the image and its layers hold |
+| writes | `/work`, `/tmp` | those; with `exec_work` the whole root, thrown away with the run |
+| network | none, the egress relay, or the host's (`network`) | its own namespace with loopback; out by the relay only |
+| `/proc`, `/dev` | Landlock gives no write to `/proc` | the parts of `/proc` containers do not write are read-only, those they do not read are hidden; terminals of its own (`/dev/pts`) |
+
+- **The scaffold** is what the launcher adds: the directories it mounts on, the sandbox's name, and the user `agent`. It
+  is a layer of its own between the image's and the run's, so none of it is among what a layer build keeps.
+- **One id.** The sandbox maps one id, the runner's, so every file of an image is its user's: `images import` gives the
+  tree to whoever runs it, whatever the archive says. A package that gives a file to another user than root therefore
+  does not install inside (`dpkg`: "error setting ownership … Invalid argument"); it is put in the image when that is made,
+  or comes from a source that does not chown (conda, pip, npm, a build into `/opt`).
+- **An archive** is a root filesystem's tar, or an OCI or `docker save` image archive (its layers applied in order, its
+  blobs checked against their digests, the manifest for this machine picked from an index). An image never changes
+  under its name: a newer one comes in under another, and the policies move to it as the user decides.
+
+Making one of the host's own release, on the host (debootstrap needs root; the archive goes to the handbook's user):
+
+```
+sudo debootstrap --variant=minbase --include=ca-certificates,python3,git,curl,wget,jq,unzip,file,patch,procps,bc,xz-utils,bzip2 \
+     "$(. /etc/os-release; echo "$VERSION_CODENAME")" /var/tmp/image
+sudo tar -C /var/tmp/image -c . | sudo -u <handbook user> <code>/.venv/bin/refhandbook images import NAME - --data-dir /var/lib/<name>-handbook
+```
+
+Then a policy on it (`/approvals`, or `refhandbook policy NAME --image sys:NAME`), and the layers built again under that
+policy: a layer stands on the base it was built on and on no other. The policies on the host's userland keep the
+builds they pin meanwhile.
+
 ### Runner unit (deploy/templates/runner.service)
 
 It differs from the handbook's unit (deploy/templates/handbook.service) in these lines:

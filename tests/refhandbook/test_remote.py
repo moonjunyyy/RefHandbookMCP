@@ -568,6 +568,22 @@ def test_a_proposal_is_approved_only_by_the_user_on_the_page(client):
     assert g.get_rule("rv_page")["authority"] == "sealed"
 
 
+def test_a_policys_image_and_egress_are_chosen_on_the_page(client):
+    from refhandbook.agents.workspace import Workspace
+
+    c, key = client, client.key
+    tok = {"X-Auth-Token": site_token(key), "Origin": BASE}
+    page = c.get("/approvals", headers=tok).text
+    assert "<select name=image" in page and "github" in page  # what there is to choose from
+    form = {"name": "out", "commands": "sh cat", "image": "host", "egress": "github pypi", "csrf": _csrf(page)}
+    r = c.post("/approvals/policy", data=form, headers=tok, follow_redirects=False)
+    assert r.status_code == 303
+    a = Workspace(server._user_store("moon")).policy("out")["attrs"]
+    assert (a["image"], a["egress"], a["commands"]) == ("host", ["github", "pypi"], ["sh", "cat"])
+    r = c.post("/approvals/policy", data={**form, "image": "sys:none"}, headers=tok, follow_redirects=False)
+    assert "sys:none" in r.text and Workspace(server._user_store("moon")).policy("out")["attrs"]["image"] == "host"
+
+
 def test_a_policy_is_granted_on_the_page(client):
     from refhandbook.agents.workspace import Workspace
 

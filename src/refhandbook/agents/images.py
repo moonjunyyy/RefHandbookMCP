@@ -1,0 +1,223 @@
+"""An image: the whole root tree a container stands on, and how a stack of trees reads as one.
+
+`unpack` makes the tree from an archive, whichever of these it is:
+
+    rootfs   a tar of a root filesystem (debootstrap, a distribution's base tarball, `docker export`)
+    oci      an OCI image layout (`skopeo copy … oci-archive:`, `podman save --format oci-archive`,
+             `docker save`): its layers applied in order, their whiteouts taken as deletions
+    docker   a `docker save` archive without the layout (manifest.json)
+
+The tree belongs to whoever unpacks it, whatever the archive says: a sandbox maps one id, so every file
+of an image is its user's. Device nodes are left out (a sandbox gets its /dev from the launcher) and
+set-id bits are cleared. A name, a link's target or a whiteout that would lead out of the tree is
+resolved with the tree as the root, as the sandbox will see it.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import platform
+import shutil
+import stat
+import tarfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import IO, Any
+
+WHITEOUT = ".wh."  # OCI: <dir>/.wh.<name> removes <name> of the layers below
+OPAQUE = ".wh..wh..opq"  # OCI: <dir>/.wh..wh..opq removes all the layers below hold in <dir>
+ARCH = {"x86_64": "amd64", "aarch64": "arm64"}  # the kernel's name of a machine → OCI's
+LINKS_MAX = 40  # links followed in one path, as the kernel's limit
+
+
+class ImageError(ValueError):
+    pass
+
+
+# ── a stack of trees, read as the overlay shows it ───────────────────────
+
+
+def _whited(p: str) -> bool:
+    st = os.lstat(p)
+    return stat.S_ISCHR(st.st_mode) and st.st_rdev == 0
+
+
+def _opaque(p: str) -> bool:
+    try:
+        return os.getxattr(p, "user.overlay.opaque") == b"y"
+    except OSError:
+        return False
+
+
+def resolve(trees: list[str], rel: str) -> tuple[str, str | None]:
+    """`rel` where `trees` (top first) stacked are the root: (the path with every link on it followed,
+    never out of the root; the host path of what stands there, None when nothing does)."""
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    done: list[str] = []
+    shown = [list(trees)]  # for each directory on the way down, the trees that show it
+    links = 0
+    while parts:
+        part = parts.pop(0)
+        if part == "..":
+            if done:
+                done.pop()
+                shown.pop()
+            continue
+        here: list[str] = []
+        for t in shown[-1]:
+            p = os.path.join(t, *done, part)
+            if not os.path.lexists(p):
+                continue
+            if _whited(p):
+                break
+            directory = os.path.isdir(p) and not os.path.islink(p)
+            if directory or not here:
+                here.append(t)
+            if not directory or _opaque(p):
+                break  # nothing below shows through
+        if here and os.path.islink(top := os.path.join(here[0], *done, part)):
+            links += 1
+            if links > LINKS_MAX:
+                raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), rel)
+            to = os.readlink(top)
+            parts = [p for p in to.split("/") if p not in ("", ".")] + parts
+            if to.startswith("/"):
+                done, shown = [], shown[:1]
+            continue
+        done.append(part)
+        shown.append(here)
+    path = "/".join(done)
+    return path, os.path.join(shown[-1][0], path) if shown[-1] else None
+
+
+# ── an archive into a tree ───────────────────────────────────────────────
+
+
+def _place(tree: str, name: str) -> str:
+    """Where an archive's name lands in the tree: its directory resolved inside, its last part as it is."""
+    parent, last = os.path.split(os.path.normpath("/" + name).lstrip("/"))
+    if not last:
+        return "."
+    return os.path.join(resolve([tree], parent)[0], last)
+
+
+def _remove(p: str) -> None:
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p)
+    elif os.path.lexists(p):
+        os.unlink(p)
+
+
+def _apply(tf: tarfile.TarFile, tree: str) -> None:
+    """One layer onto the tree: first what it removes of the layers below, then what it holds."""
+    members = tf.getmembers()
+    for m in members:
+        parent, last = os.path.split(m.name.rstrip("/"))
+        if not last.startswith(WHITEOUT):
+            continue
+        where = os.path.join(tree, resolve([tree], parent)[0])
+        if last == OPAQUE:
+            for entry in list(os.scandir(where)) if os.path.isdir(where) else []:
+                _remove(entry.path)
+        else:
+            _remove(os.path.join(where, last[len(WHITEOUT):]))
+
+    def held() -> Iterator[tarfile.TarInfo]:
+        for m in members:
+            if os.path.basename(m.name.rstrip("/")).startswith(WHITEOUT) or m.isdev():
+                continue
+            p = os.path.join(tree, _place(tree, m.name))
+            if os.path.lexists(p) and not (m.isdir() and os.path.isdir(p) and not os.path.islink(p)):
+                _remove(p)  # another kind of thing takes its place; it is never written through a link
+            yield m
+
+    def ours(m: tarfile.TarInfo, path: str) -> tarfile.TarInfo:
+        change: dict[str, Any] = {"name": _place(tree, m.name), "uid": None, "gid": None, "uname": None, "gname": None}
+        if m.islnk():
+            change["linkname"] = _place(tree, m.linkname)
+        return tarfile.tar_filter(m.replace(**change, deep=False), path)
+
+    tf.extractall(tree, members=held(), filter=ours)
+
+
+def _json(outer: tarfile.TarFile, name: str) -> Any:
+    try:
+        f = outer.extractfile(name)
+    except KeyError:
+        f = None
+    if f is None:
+        raise ImageError(f"the archive lacks {name}")
+    return json.loads(f.read())
+
+
+def _blob(outer: tarfile.TarFile, digest: str) -> IO[bytes]:
+    """A blob of the layout, checked against the digest that names it."""
+    algo, _, want = digest.partition(":")
+    if algo not in ("sha256", "sha512") or not want.isalnum():
+        raise ImageError(f"a digest this reader does not know: {digest[:80]!r}")
+    try:
+        f = outer.extractfile(f"blobs/{algo}/{want}")
+    except KeyError:
+        f = None
+    if f is None:
+        raise ImageError(f"the archive lacks the blob {digest}")
+    if (got := hashlib.file_digest(f, algo).hexdigest()) != want:
+        raise ImageError(f"the blob {digest} holds something else ({algo}:{got})")
+    f.seek(0)
+    return f
+
+
+def _manifest(outer: tarfile.TarFile, index: dict[str, Any], arch: str) -> dict[str, Any]:
+    """The one manifest of the index for this machine (an index may hold another)."""
+    found = {}
+    for d in index.get("manifests") or []:
+        p = d.get("platform")
+        if p is None or (p.get("os"), p.get("architecture")) == ("linux", arch):
+            found[d["digest"]] = d
+    if len(found) != 1:
+        names = ", ".join((d.get("annotations") or {}).get("org.opencontainers.image.ref.name") or k for k, d in found.items())
+        raise ImageError(f"the archive holds {len(found) or 'no'} image{'s' if found else ''} for linux/{arch}"
+                         + (f" ({names}): save one of them alone" if found else ""))
+    doc = json.loads(_blob(outer, next(iter(found))).read())
+    return _manifest(outer, doc, arch) if "manifests" in doc else doc
+
+
+def _layers(outer: tarfile.TarFile, names: set[str], arch: str) -> tuple[list[IO[bytes]], dict[str, Any]] | None:
+    """The layers of an image archive, lowest first, and its config; None when it is not one."""
+    if "index.json" in names and "oci-layout" in names:
+        doc = _manifest(outer, _json(outer, "index.json"), arch)
+        return [_blob(outer, x["digest"]) for x in doc["layers"]], json.loads(_blob(outer, doc["config"]["digest"]).read())
+    if "manifest.json" in names:
+        docs = _json(outer, "manifest.json")
+        if len(docs) != 1:
+            raise ImageError(f"the archive holds {len(docs)} images: save one of them alone")
+        files = [outer.extractfile(x) for x in docs[0]["Layers"]]
+        return [f for f in files if f is not None], _json(outer, docs[0]["Config"])
+    return None
+
+
+def unpack(archive: str | Path, tree: str | Path) -> dict[str, str]:
+    """The archive's root filesystem into `tree` (an empty directory). Returns the environment the image
+    asks for (an OCI config's; none for a bare root filesystem)."""
+    tree = str(tree)
+    env: dict[str, str] = {}
+    try:
+        with tarfile.open(archive) as outer:
+            names = {os.path.normpath(n) for n in outer.getnames()}
+            image = _layers(outer, names, ARCH.get(platform.machine(), platform.machine()))
+            if image is None:
+                _apply(outer, tree)
+            else:
+                layers, config = image
+                for f in layers:
+                    with tarfile.open(fileobj=f) as tf:
+                        _apply(tf, tree)
+                env = dict(x.split("=", 1) for x in (config.get("config") or {}).get("Env") or [] if "=" in x)
+    except (tarfile.TarError, KeyError, TypeError, json.JSONDecodeError) as e:
+        raise ImageError(f"not an archive this reader understands: {type(e).__name__}: {e}") from e
+    if resolve([tree], "bin/sh")[1] is None:
+        raise ImageError("no root filesystem in it: it has no /bin/sh")
+    return env

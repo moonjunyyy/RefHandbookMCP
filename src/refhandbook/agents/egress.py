@@ -43,11 +43,16 @@ ALLOW_PRIVATE = False  # tests only: admit loopback upstreams
 ALLOW_PLAIN = False  # tests only: tunnels that do not start with a TLS ClientHello naming the host
 
 
+ANY = "*"  # a pattern: every host by name, at a public address (the rest of what is asked of a tunnel stands)
+
+
 def host_ok(pattern: str) -> bool:
-    return bool(HOST_RE.match(pattern)) and "." in pattern.lstrip("*.")
+    return pattern == ANY or bool(HOST_RE.match(pattern)) and "." in pattern.lstrip("*.")
 
 
 def matches(host: str, pattern: str) -> bool:
+    if pattern == ANY:
+        return True
     host = host.lower().rstrip(".")
     if pattern.startswith("*."):
         return host.endswith(pattern[1:]) and host != pattern[2:]

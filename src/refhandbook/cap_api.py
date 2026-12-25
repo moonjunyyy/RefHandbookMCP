@@ -640,7 +640,7 @@ def policy_text(ws: Workspace, name: str = "") -> str:
                    f"{' ports ' + _ports(a.get('ports')) if a['network'] else ''} · "
                    f"timeout {a['timeout']:g} s · memory {a['memory_mb']} MB · cpus {a['cpus']} · disk {a['disk_mb']} MB · "
                    f"{a.get('concurrent', 2)} at once · built programs {'run' if a.get('exec_work') else 'do not run'}"
-                   f"\n  commands: {' '.join(a['commands'])}"
+                   + (f"\n  image: {a['image']}" if a.get("image", "host") != "host" else f"\n  commands: {' '.join(a['commands'])}")
                    + (f"\n  layers: {' '.join(a['layers'])}" if a.get("layers") else "")
                    + "".join(f"\n  mount {m['source']} at {m['target']}{' (rw)' if m['rw'] else ''}"
                              for m in a.get("mounts") or []))

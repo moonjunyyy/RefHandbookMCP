@@ -94,7 +94,7 @@ def system_layers(hb: Handbook) -> LayerStore | None:
     if hb.path == ":memory:":
         return None
     root = system_root(hb)
-    return LayerStore(root) if (root / "layers").is_dir() else None
+    return LayerStore(root) if (root / "layers").is_dir() or (root / "images").is_dir() else None
 
 
 def _owner(hb: Handbook) -> tuple[str, int]:
@@ -198,7 +198,7 @@ class Workspace(Files):
 
     @staticmethod
     def default_policy_spec() -> dict[str, Any]:
-        return {"commands": [c for c in DEFAULT_COMMANDS if shutil.which(c, path=sandbox.HOST_PATH)],
+        return {"image": sandbox.HOST, "commands": [c for c in DEFAULT_COMMANDS if shutil.which(c, path=sandbox.HOST_PATH)],
                 "network": False, "ports": [80, 443], "timeout": 120.0, "memory_mb": 2048, "cpus": 2.0,
                 "tmp_mb": 512, "disk_mb": 2048, "concurrent": 2, "mounts": [], "layers": [],
                 "description": "the default: computation, no network"}
@@ -208,15 +208,20 @@ class Workspace(Files):
     def dev_policy_spec(self) -> dict[str, Any]:
         """The kernel's policy for development work. It grants only what the server's administrator
         decided: the server's layers they built (every command with them), the egress profiles named
-        in RHB_SANDBOX_EGRESS (unset: none), and exec_work when RHB_SANDBOX_DEV_EXEC=1. Without any
-        of that it is the default."""
+        in RHB_SANDBOX_EGRESS (unset: none), and exec_work when RHB_SANDBOX_DEV_EXEC=1. It stands on
+        what the newest of those layers was built on (an image, or the host's userland), with the layers
+        built on the same. Without any of that it is the default."""
         from .capkinds import EGRESS_PROFILES
 
         spec = self.default_policy_spec()
         names = [n for n in os.environ.get("RHB_SANDBOX_EGRESS", "").split() if n in EGRESS_PROFILES]
         sys_layers = self.layer_store().system
         latest: dict[str, int] = {}
-        for lay in sys_layers.list() if sys_layers else []:
+        built = sys_layers.list() if sys_layers else []
+        on = max(built, key=lambda x: x.created).base if built else sandbox.HOST
+        for lay in built:
+            if lay.base != on:
+                continue
             base, _, n = lay.name.rpartition(".v")
             if n.isdigit():
                 latest[base] = max(latest.get(base, 0), int(n))
@@ -228,7 +233,8 @@ class Workspace(Files):
         good = [b for b in latest if current(b)]
         below = {p for b in good for p in sys_layers.get(f"{b}.v{latest[b]}").parents}
         tops = [b for b in good if f"{b}.v{latest[b]}" not in below]  # each stack once, by its top
-        spec.update(egress=names, exec_work=os.environ.get("RHB_SANDBOX_DEV_EXEC") == "1",
+        spec.update(image=on if on == sandbox.HOST else f"sys:{on}", egress=names,
+                    exec_work=os.environ.get("RHB_SANDBOX_DEV_EXEC") == "1",
                     layers=[f"sys:{b}@{latest[b]}" for b in sorted(tops)],
                     description="development: the server's layers and the egress the administrator configured")
         if tops or names:
@@ -787,12 +793,11 @@ class Runner:
         return egress.supervisor().close(key) if egress._sup is not None else {}
 
     def _spec(self, j: dict[str, Any], jobdir: Path) -> sandbox.Spec:
-        from .capkinds import layer_env, layer_trees, mount_resolve, resolve_command
+        from .capkinds import mount_resolve, stack
 
         with self.lock:
             pol = self.ws.policy(j["attrs"]["policy"])["attrs"]
-            trees = layer_trees(self.ws.caps, pol.get("layers") or []) if pol.get("layers") else []
-            env = layer_env(self.ws.caps, pol.get("layers") or []) if pol.get("layers") else {}
+            on = stack(self.ws.caps, pol)
             mounts = []
             for m in pol.get("mounts") or []:
                 src, ro = mount_resolve(self.ws, m["source"])
@@ -841,26 +846,38 @@ class Runner:
         limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
                                 address_space=self.cg is None)
         leaf = str(self.cg.leaf(j["id"][4:], limits)) if self.cg is not None else None
-        every = pol["commands"] == ["*"]
-        paths = None if every else {c: p for c in pol["commands"] if (p := resolve_command(c, trees))}
-        argv0 = f"/usr/bin/{interp}"
-        if every:  # no command view: the interpreter where a layer or the host has it, by its full path
-            found = resolve_command(interp, trees)
-            under = next((t for t in trees if found and found.startswith(os.path.realpath(t).rstrip("/") + "/")), None)
-            argv0 = (found[len(os.path.realpath(under)):] if under else found) or interp
         out = self._egress(j["id"][4:], pol)
-        env = {**env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
+        env = {**on.env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
         return sandbox.Spec(
-            argv=[argv0, "/job/script", *j["attrs"]["args"], *argv_more],
-            root=str(jobdir / "root"), work=work_dir, hostetc=str(self.hostetc),
+            argv=[self._program(on, pol, interp), "/job/script", *j["attrs"]["args"], *argv_more],
+            root=str(jobdir / "root"), work=work_dir, **self._stands(on, pol["commands"]),
+            # a container's root is the run's to write where what it writes may run; it goes with the job
+            upper=str(jobdir / "upper") if on.base != sandbox.HOST and pol.get("exec_work") else None,
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
             + ins + out.get("binds_ro", []), egress_port=out.get("egress_port"),
             binds_rw=rw_mounts,
-            layers=trees, network=bool(pol["network"]),
+            network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
-            timeout=float(j["attrs"]["timeout"]), commands=None if every else list(paths or {}),
-            command_paths=paths, bind_ids=ids, limits=limits, cgroup=leaf, env=env,
+            timeout=float(j["attrs"]["timeout"]), bind_ids=ids, limits=limits, cgroup=leaf, env=env,
             work_exec=bool(pol.get("exec_work")))
+
+    def _stands(self, on: Any, commands: list[str]) -> dict[str, Any]:
+        """Spec fields for what a sandbox stands on (capkinds.Stack) and the commands it shows of it."""
+        out: dict[str, Any] = {"base": on.base, "layers": on.trees}
+        if on.base == sandbox.HOST:
+            out["hostetc"] = str(self.hostetc)
+            if commands != ["*"]:
+                found = {c: p[1] for c in commands if (p := on.command(c))}
+                out.update(commands=list(found), command_paths=found)
+        return out
+
+    @staticmethod
+    def _program(on: Any, pol: dict[str, Any], name: str) -> str:
+        """The path a sandbox runs a command by: where the command view shows it, or where it is."""
+        if pol["commands"] != ["*"]:
+            return f"/usr/bin/{name}"
+        found = on.command(name)
+        return found[0] if found else name
 
     # ── a run's branches (agents/branches.py) ──────────────────────────────────────────────────────────
 
@@ -908,19 +925,12 @@ class Runner:
         no network, no /work of the workspace, these read-write binds only. A repository's config and hooks are an
         agent's to write; this is where they run, if anywhere."""
         from .branches import MARK, BranchError
-        from .capkinds import layer_env, layer_trees, resolve_command
+        from .capkinds import stack
 
         with self.lock:
-            trees = layer_trees(self.ws.caps, pol.get("layers") or []) if pol.get("layers") else []
-            lenv = layer_env(self.ws.caps, pol.get("layers") or []) if pol.get("layers") else {}
-        paths = {c: p for c in ("sh", "git") if (p := resolve_command(c, trees))}
-        if len(paths) < 2:
-            raise BranchError("sh or git is on neither the policy's layers nor the host")
-        every = pol["commands"] == ["*"]
-        argv0 = "/usr/bin/sh"
-        if every:  # no command view: sh where a layer or the host has it, by its path inside
-            under = next((t for t in trees if paths["sh"].startswith(os.path.realpath(t).rstrip("/") + "/")), None)
-            argv0 = paths["sh"][len(os.path.realpath(under)):] if under else paths["sh"]
+            on = stack(self.ws.caps, pol)
+        if on.missing(["sh", "git"]):
+            raise BranchError("sh or git is in none of what the policy's sandbox stands on")
         key = f"git-{run.split(':', 1)[1]}-{secrets.token_hex(3)}"
         jobdir = self.ws.base / "jobs" / key
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
@@ -932,11 +942,11 @@ class Runner:
         who = f"agents run {run.split(':', 1)[1]}"
         mail = f"{self.ws.owner}@{socket.getfqdn()}"
         spec = sandbox.Spec(
-            argv=[argv0, "/job/script"], root=str(jobdir / "root"), work=str(jobdir / "work"), hostetc=str(self.hostetc),
-            binds_ro=[(str(jobdir / "script"), "/job/script")], binds_rw=list(binds), layers=trees, network=False,
-            timeout=float(pol["timeout"]), commands=None if every else list(paths), command_paths=None if every else paths,
-            bind_ids=dict(ids), limits=limits, cgroup=leaf,
-            env={**lenv, "GIT_AUTHOR_NAME": who, "GIT_COMMITTER_NAME": who, "GIT_AUTHOR_EMAIL": mail,
+            argv=[self._program(on, pol, "sh"), "/job/script"], root=str(jobdir / "root"), work=str(jobdir / "work"),
+            **self._stands(on, pol["commands"] if pol["commands"] == ["*"] else ["sh", "git"]),
+            binds_ro=[(str(jobdir / "script"), "/job/script")], binds_rw=list(binds), network=False,
+            timeout=float(pol["timeout"]), bind_ids=dict(ids), limits=limits, cgroup=leaf,
+            env={**on.env, "GIT_AUTHOR_NAME": who, "GIT_COMMITTER_NAME": who, "GIT_AUTHOR_EMAIL": mail,
                  "GIT_COMMITTER_EMAIL": mail, **env})
         try:
             (jobdir / "spec.json").write_text(spec.to_json())
@@ -957,7 +967,7 @@ class Runner:
         """A layer build: a sandbox of the layer's policy (its commands, network, ports, limits and
         timeout), root inside it, over the pinned parents; its changes become the layer's tree. The
         layer's record learns the result (built, or the build's error)."""
-        from .capkinds import PIN_RE, layer_dir, layer_trees, prune_layers, resolve_command
+        from .capkinds import PIN_RE, Stack, layer_dir, prune_layers, stack
 
         name, v = j["attrs"]["build"], j["attrs"]["version"]
         result: dict[str, Any] = {}
@@ -966,7 +976,8 @@ class Runner:
             with self.lock:
                 ver = self.ws.caps.version(self.ws.caps.get("layer", name), v)
                 pol = self.ws.policy(ver["spec"]["policy"])["attrs"]
-                layer_trees(self.ws.caps, ver["spec"]["parents"])  # each pinned build is still there
+                image = ver["spec"].get("image") or sandbox.HOST  # what its policy stood on when it was written
+                stack(self.ws.caps, {"image": image, "layers": ver["spec"]["parents"]})  # each pinned build is still there
                 parents = [layer_dir(m.group(1), int(m.group(2))) for p in ver["spec"]["parents"]
                            for m in [PIN_RE.match(p)]]
                 body = self.ws.g.get_blob(j["attrs"]["blob"]).decode()
@@ -974,15 +985,15 @@ class Runner:
             d = layer_dir(name, v)
             if (store.root / "layers" / d).exists():
                 store.remove(d)
-            every = pol["commands"] == ["*"]
             limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
                                     address_space=self.cg is None)
             eg = self._egress(j["id"][4:], pol)
             _, code, out = store.build(
-                d, body, parents=parents, network=bool(pol["network"]),
+                d, body, base=image, parents=parents, network=bool(pol["network"]) and image == sandbox.HOST,
                 ports=None if pol.get("ports") in ("any", None) else list(pol["ports"]),
                 description=ver["spec"]["description"], timeout=float(pol["timeout"]), limits=limits,
-                commands=None if every else {c: p for c in pol["commands"] if (p := resolve_command(c, []))},
+                commands=None if image != sandbox.HOST or pol["commands"] == ["*"] else {
+                    c: p[1] for c in pol["commands"] if (p := Stack(sandbox.HOST, [], {}).command(c))},
                 build_env=eg.get("env"), env=ver["spec"].get("env") or {},
                 extra={k: v for k, v in eg.items() if k in ("binds_ro", "egress_port")})
             result["exit"] = code
@@ -1033,8 +1044,9 @@ class Runner:
                         if cancel and not result.get("cancelled"):
                             p.send_signal(signal.SIGTERM)  # the launcher kills the namespace's pid 1
                             result["cancelled"] = True
-                        if ticks % 10 == 0 and _du(self.ws.work) > disk_mb << 20 and not result.get("error"):
-                            p.send_signal(signal.SIGTERM)  # the workspace is over the policy's disk
+                        if ticks % 10 == 0 and _du(self.ws.work) + _du(jobdir / "upper") > disk_mb << 20 \
+                                and not result.get("error"):
+                            p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
                             result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB"
             result["exit"] = code
             state = ("cancelled" if result.get("cancelled") else "failed" if result.get("error")
@@ -1080,7 +1092,8 @@ class Runner:
                 break  # the job moved on (reaped as lost): nothing to record
             except sqlite3.OperationalError:
                 time.sleep(1 + attempt)
-        shutil.rmtree(jobdir, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            sandbox.rmtree(jobdir)  # an overlay's work directory too
 
     def close(self) -> None:
         self.pool.shutdown(wait=True)

@@ -203,8 +203,8 @@ def test_the_kernels_default_repairs_itself(ws, monkeypatch):
     rec = ws.caps.get("policy", "default")
     import refhandbook.agents.capkinds as ck
 
-    real = ck.resolve_command
-    monkeypatch.setattr(ck, "resolve_command", lambda n, t: None if n == "jq" else real(n, t))
+    real = ck.Stack.command
+    monkeypatch.setattr(ck.Stack, "command", lambda on, n: None if n == "jq" else real(on, n))
     if "jq" not in ws.policy("default")["attrs"]["commands"]:
         pytest.skip("jq is not installed here")
     events = ws.caps.sweep(now=rec["attrs"]["review_after"] + 1, force=True)
