@@ -122,7 +122,7 @@ export async function todo(): Promise<void> {
       x.due && h('span', { class: `tag small${late ? ' bad' : x.due === today ? ' warn' : ''}` },
         late ? t('{n}일 지남', { n: late }) : t('{day}까지', { day: dayWord(x.due) + (x.due_at ? ` ${hourOf(x.due_at)}` : '') })),
       x.assignee && x.assignee !== frame.uid && h('span', { class: 'tag small' }, `@${x.assignee}`),
-      x.group && view !== `@${x.group}` && h('span', { class: 'tag small' }, x.group)];
+      x.group && view !== `@${x.group}` && h('span', { class: 'tag small' }, projectRef(x.group))];
   }
   function row(x: Task, nested = false): HTMLElement {
     const box = h('input', { type: 'checkbox', checked: x.done, 'aria-label': t('끝냄: {text}', { text: x.text }) });

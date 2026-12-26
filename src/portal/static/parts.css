@@ -712,7 +712,7 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 .wk-day button.wk-num { border: 0; background: none; box-shadow: none; padding: 0; font: inherit; font-size: .95rem; cursor: pointer; }
 .wk-day button.wk-num:hover { box-shadow: inset 0 0 0 1px var(--accent); }
 .wk-allday { border-bottom: 1px solid var(--line); min-height: 1.75rem; }
-.wk-allcol { padding: 3px 2px; display: flex; flex-direction: column; gap: 2px; min-width: 0; border-left: 1px solid var(--line); }
+.wk-allcol { container: day / inline-size; padding: 3px 2px; display: flex; flex-direction: column; gap: 2px; min-width: 0; border-left: 1px solid var(--line); }
 .wk-body { display: grid; grid-template-columns: 3.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); max-height: min(70vh, 45rem); overflow-y: auto; scrollbar-width: none; }  /* the height is set to the room (calendar.ts drawWeek) */
 .wk-hours .wk-hour { font-size: .72rem; color: var(--muted); text-align: right; padding-right: var(--s1); transform: translateY(-.6em); font-variant-numeric: tabular-nums; }
 .wk-col { position: relative; border-left: 1px solid var(--line); cursor: pointer; }
@@ -769,7 +769,8 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 .cal-todo { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s1); font-size: .78rem; line-height: 1.35; cursor: grab; }
 .cal-todo input { flex: none; width: auto; height: 1em; margin: 0; }
 .cal-todo .cal-title { overflow: hidden; max-height: 1lh; min-width: 0; }
-.cal-todo .small { flex: 0 99 auto; min-width: 0; overflow: hidden; white-space: nowrap; }  /* gives its room to the text first */
+.cal-todo .small { flex: none; }
+@container day (max-width: 8.5rem) { .cal-todo .small { display: none; } }  /* a narrow day keeps its room for the text: the to-do's own page says when it is due */
 .cal-day { position: relative; }
 .cal-todos { position: absolute; left: 0; top: var(--s1); line-height: 1.8em; }
 .cal-ev.over .cal-title, .linked .over { color: var(--muted); text-decoration: line-through; }
