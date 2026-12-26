@@ -46,6 +46,12 @@ def node_id(out: str) -> str:
     return out.split()[1].rstrip(":")
 
 
+def said(out: str) -> str:
+    """A result without its last line, what the session holds (workqueue.have_line)."""
+    head, _, last = out.rpartition("\n")
+    return head if last.startswith("HAVE (") else out
+
+
 class Work:
     """One conversation on a store: its session, and the commands with the session filled in."""
 
@@ -62,10 +68,10 @@ class Work:
         return node_id(work_api.add(self.s, type, text, topic, **kw))
 
     def set(self, node: str, field: str, value: str) -> str:
-        return work_api.set_field(self.s, node, field, value)
+        return said(work_api.set_field(self.s, node, field, value))
 
     def link(self, src: str, type: str, dst: str) -> str:
-        return work_api.link(self.s, src, type, dst)
+        return said(work_api.link(self.s, src, type, dst))
 
     def end(self, **kw) -> str:
         return work_api.end(self.s, **kw)

@@ -37,9 +37,9 @@ def test_the_server_holds_the_cards_the_gates_name(w, hb):
         assert hb.exists(c), c
 
 
-def test_start_says_how_the_queue_orders_and_a_read_with_a_closed_session_is_refused(w):
+def test_start_hands_the_first_item_and_a_read_with_a_closed_session_is_refused(w):
     out = work_api.start()
-    assert "QUEUE:" in out and "NEXT" in out and workqueue.INTAKE in out
+    assert "HAVE (" in out and "IN HAND" in out and workqueue.INTAKE in out
     E = w.topic()
     with pytest.raises(HandbookError, match="no open session"):
         entry_api.refs(E, session="S999-none")

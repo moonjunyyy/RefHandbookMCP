@@ -1,8 +1,9 @@
 """The work commands: one session per conversation, and the atomic writes of the graph.
 
-    start    open the session: the first call of every conversation. It returns the session token every
-             write names, the procedure, the signals, the topics with what is open in each, and the first
-             item of the work queue (the intake of the user's message: workqueue.py).
+    start    open the session: the first call of every conversation. It returns, in this order, what the
+             conversation has (the session token every write names, the item in hand, what is queued, what came
+             back), what to do when (DO: a line a situation), the signal cards, the topics with what is open in
+             each, and the item in hand whole (the intake of the user's message: workqueue.py).
     add      one node: one statement of one type, routed from one topic, resting on its basis.
     set      one field of one node.
     link     one edge.            unlink  take one edge away.
@@ -146,15 +147,19 @@ def in_use(g: Graph, within: float = WINDOW) -> bool:
 NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every conversation: it returns the "
                "session, the procedure and what is open. Call start, then repeat this call. Nothing was written.")
 
-PROCEDURE = """\
-PROCEDURE: you run a checklist; you do not keep it in mind. The one thing to remember:
-* Every user message begins with pop(session, said=<what they said, in a few words>).
-1. pop gives the next item and the card that says how: do what it says, nothing else, then ack(item, response) — ack hands you the next one. Read-do: the card is read as it is done, not recalled.
-2. A card's step that begins IF is a branch: ack(item, branch='<the steps whose IF held>') queues only the cards those steps send to.
-3. Anything you might forget, the moment you think of it: push(session, text). What only the user can settle: push(lane='wait').
-4. Each result is one node (add, resting on its basis); each change is one set. A write is never held up: what it needed and the session had not read is queued, mandatory, ahead of the rest.
-5. pop says REPLY when nothing is left: answer the user, put the wait items to them, end(session).
-Every write names the session. A refusal (what a node may hold, a missing node, a conflict) says what to fix: fix it."""
+DO = """\
+DO (what you see → what you do; read it here each time, it is not to be remembered)
+  the user wrote                          → pop(session, said=<what they said, in a few words>), first, every message
+  an item is in hand                      → do that item and nothing else → ack(item, response=<what it came to>)
+  it holds more than one piece of work    → ack(…, queue=[<each piece, in order>]), before the first is begun
+  something new turns up (a failure, a fix, a check, a job to read back, a file to send)
+                                          → push(session, text) in the same message, then go on
+  a step of the card begins IF, and holds → ack(…, branch='<its number>'): only that card is queued
+  it rests on what can be looked up       → search beside it, in the same message (card sys-search)
+  a result · a change                     → add, one node on its basis · set
+  only the user can settle it             → push(session, text, lane='wait'): put to them at the reply
+  a call is refused                       → it says what to fix: fix it, call again
+  HAVE has nothing next                   → reply to the user, then end(session)"""
 
 
 def _signals() -> list[str]:
@@ -165,16 +170,8 @@ def _signals() -> list[str]:
         " ORDER BY id").fetchall() if _has(hb, "tags") else []
     if not rows:
         return []
-    return ["SIGNALS: when one fits, open its card (open_entry) before anything else"] + [
+    return ["SIGNALS (when one fits, open its card before anything else: open_entry)"] + [
         f"  {r[1].strip()} → {r[0]}" for r in rows]
-
-
-GATES = """\
-QUEUE: mandatory first, in the order queued; then priority × exp(−α · waiting), the heaviest first (a session's
-items halve in an hour, shared ones in three days, upkeep ones in a week). Queued for you, mandatory: the card a
-write's occasion needs (intent, types, correction, …), a topic's reading and frame, a directive's lookup,
-sys-refusal after a refusal, a card's required card. end hands what you pushed and did not do to the shared lane:
-nothing pushed is lost."""
 
 
 def _has(hb: Any, table: str) -> bool:
@@ -271,8 +268,8 @@ def start(
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
-    it returns the session token every write names, the procedure to follow, what is open, the plans whose
-    awaited work (a job) has ended, and the first item of the work queue."""
+    it returns the session token every write names, what you have (the item in hand, what is queued, the plans
+    whose awaited work has ended, the open topics) and what to do when."""
     g = G()
     now = time.time()
     from . import upkeep  # upkeep reads this module's names
@@ -292,9 +289,10 @@ def start(
             workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
-    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "", PROCEDURE, "",
-                      *_signals(), "", GATES, "", *_due(g), *_topics(g), "", "NEXT (taken for you; ack it when done):",
-                      first])
+        have = workqueue.have(g, s["id"], now)
+    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "",
+                      *have, "", *_due(g), DO, "", *_signals(), "", *_topics(g), "",
+                      "IN HAND (taken for you; ack it when done):", first])
 
 
 # ── naming and finding ───────────────────────────────────────────────────
@@ -776,19 +774,22 @@ link, unlink = _rereads(link), _rereads(unlink)
 
 
 def _noted(fn: Any) -> Any:
-    """A refused write is recorded for its session (gates: sys-refusal before the next write), then passed on."""
+    """A refused write is recorded for its session (gates: sys-refusal before the next write), then passed on. One
+    that went through says what the session holds."""
 
     @functools.wraps(fn)
     def run(session: str, *args: Any, **kwargs: Any) -> str:
         try:
-            return fn(session, *args, **kwargs)
+            out = fn(session, *args, **kwargs)
         except Exception as e:
             gates.refused(session, fn.__name__, str(e))
             raise
+        return out if fn is _end_call else f"{out}\n{workqueue.have_line(G(), session.strip())}"
 
     return run
 
 
+_end_call = end
 add, set_field, link, unlink, carry, end = (_noted(f) for f in (add, set_field, link, unlink, carry, end))
 READ_TOOLS: list[Any] = []
 WRITE_TOOLS = [start, add, set_field, link, unlink, carry, end, *workqueue.TOOLS]

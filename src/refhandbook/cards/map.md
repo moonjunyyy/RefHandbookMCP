@@ -7,4 +7,4 @@ GOAL: the topic's map names the knowledge the current move needs, and where each
 2. Type each piece: definition, result, method, data, prior work.
 3. Each piece is found, "not found", or a gap: after search the knowledge does not seem to exist, which makes it a candidate contribution, not a search failure.
 4. Write the map whole with set(<topic>, "map", …): it replaces the old one, and it points at nodes by their short names instead of repeating them.
-5. A move that meets a missing piece pauses, retrieves it (lookup "retrieve a reference"), and returns.
+5. IF pieces are missing: they are looked for together, beside the move; it waits only for one it cannot go on without >> sys-search

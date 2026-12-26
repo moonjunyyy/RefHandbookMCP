@@ -115,7 +115,7 @@ def test_start_goes_on_when_the_sweep_fails(hb, monkeypatch):
     monkeypatch.setattr(upkeep, "sweep", boom)
     out = work_api.start(said="hello")
     assert out.startswith("SESSION ") and "UPKEEP: the sweep was skipped (RuntimeError: disk on fire)" in out
-    assert "NEXT" in out
+    assert "IN HAND" in out
 
 
 def test_the_sweep_runs_at_most_once_a_day(w):

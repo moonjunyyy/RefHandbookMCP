@@ -8,5 +8,6 @@ GOAL: every part of the message is a node or a queued item, so nothing of it is 
 2. IF a node already holds what it asks (said again, narrowed): that node is changed, nothing added >> sys-restatement
 3. IF it rejects or corrects a node or a result: exactly what it corrects is changed >> sys-correction
 4. IF it asks why, says look, or asks about a step: the process is answered first >> sys-process-question
-5. Push each piece of work the message needs, one item each: push(session, text). What only the user can settle: push(lane='wait').
-6. ack this item with branch = the numbers of the steps whose IF held (e.g. '2,4'): their cards come next.
+5. IF its work rests on what can be looked up (a standard, prior work, a version, an earlier record), or it says to search: the search goes beside the work >> sys-search
+6. List its work, one line a piece, in the order to do it: what it asks, what that needs first, what is to be checked after. What only the user can settle: push(lane='wait').
+7. ack this item: branch = the numbers of the steps whose IF held (e.g. '2,4'), queue = the list. One piece is a list of one.

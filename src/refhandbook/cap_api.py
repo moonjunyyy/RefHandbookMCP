@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
-from . import work_api
+from . import work_api, workqueue
 from .agents.fs import FileSystem
 from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
 from .kernel.capabilities import DAY, KINDS, CapError
@@ -426,14 +426,16 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     _sweep(ws)
     plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
     jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
-    return _started(ws, jid, wait, plan)
+    return _started(ws, jid, wait, plan, session=session)
 
 
-def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None) -> str:
+def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,
+             session: str = "") -> str:
     _ensure_runner(ws)
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
-    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else [])])
+    held = [workqueue.have_line(ws.g, session.strip())] if session.strip() else []
+    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else []), *held])
 
 
 def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
@@ -460,7 +462,7 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
     plan = _binding(ws, session, topic, basis, why, " ".join([name, *(args or [f"{k}={v}" for k, v in (inputs or {}).items()])]))
-    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn)
+    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn, session)
 
 
 def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str = "",
