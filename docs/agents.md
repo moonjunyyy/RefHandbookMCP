@@ -4,7 +4,8 @@ Status: built and tested (P0–P4), with the differences listed under "Where the
 end. The sandbox and the workspace it shares with Chat sessions are in `docs/kernel.md`
 ("Capabilities", "The sandbox workspace"). The agents: `team.py` (runs, agents, notes, packets on the
 kernel graph), `crew.py` (the runner's planner and agent loop), `providers.py` (one adapter per wire
-format), `keys.py` (sealed per-user keys), `api.py` and `approvals.py` (the JSON behind the pages /agents/… and /approvals/…),
+format), `keys.py` (sealed per-user keys), `api.py`, `approvals.py` and `containers.py` (the JSON behind the pages /agents/…,
+/approvals/… and /sandbox/…), `fs.py` (a container's files by the paths it sees),
 `agents_api.py` (the `agent_run` and `agent_keys` tools); tests in `tests/refhandbook/test_agents.py`.
 
 A user who has registered their own API keys (Anthropic, OpenAI, Google, or any server that speaks one
@@ -459,9 +460,16 @@ sudo debootstrap --variant=minbase --include=ca-certificates,python3,git,curl,wg
 sudo tar -C /var/tmp/image -c . | sudo -u <handbook user> <code>/.venv/bin/refhandbook images import NAME - --data-dir /var/lib/<name>-handbook
 ```
 
-Then a policy on it (`/approvals`, or `refhandbook policy NAME --image sys:NAME`), and the layers built again under that
-policy: a layer stands on the base it was built on and on no other. The policies on the host's userland keep the
-builds they pin meanwhile.
+Then a container on it (`/sandbox`, or `refhandbook policy NAME --image sys:NAME`) that reaches where the units are fetched
+from, and the units built in it: a layer stands on the base it was built on and on no other. From the first image on,
+nothing new stands on the host's userland; what does keeps the builds it pins until it is moved.
+
+**Units.** What an image lacks is not added to it but kept beside it, one folder a function (`layerstore/layers/<name>.v<N>/tree`):
+a compiler, a Lean toolchain, a Python stack. A container picks them by name and build, in no order. That holds because two
+that would hide something of one another are refused together (`LayerStore.clash`: one path, held differently, neither built
+over the other); when one is meant to change another, it is built over it (`parents`), comes with it, and lies above it. A
+unit that keeps to `/opt/<name>` and puts its commands on the `PATH` through its `env` never clashes. So a chain of commits is a
+special case (each needs the one before), and merging two is not needed: what would have to be merged is built again.
 
 ### Runner unit (deploy/templates/runner.service)
 
@@ -533,7 +541,7 @@ when the run ends done — the person's checkout changes only then, and runs sid
     the model's suggestion (limits, a model per role) and returns the approval URL. Nothing runs
     before approval.
   - `agent_keys()`: the registered keys, without key material.
-- **Pages** (behind the site sign-in; `web/src/pages/agents.ts`, `approvals.ts`):
+- **Pages** (behind the site sign-in; `web/src/pages/agents.ts`, `approvals.ts`, `sandbox.ts`):
   - `/agents/keys`: register (with the provider's model list as the check) and delete keys;
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled

@@ -901,7 +901,7 @@ def _lo_up() -> None:
         fcntl.ioctl(s, 0x8914, struct.pack("16sH14s", b"lo", flags | 0x1, b""))  # SIOCSIFFLAGS, IFF_UP
 
 
-RELAY_MAX = 64  # connections at once through the relay
+RELAY_MAX = 64  # connections at once through the relay; the next ones wait in its queue
 
 
 def _drop_caps() -> None:
@@ -923,7 +923,7 @@ def _relay(port: int, target: str, spec: Spec) -> None:
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port))
-    srv.listen(128)
+    srv.listen(1024)
     if os.fork() != 0:
         srv.close()
         return
@@ -953,13 +953,12 @@ def _relay(port: int, target: str, spec: Spec) -> None:
                     slots.release()
 
         while True:
+            slots.acquire()  # before a connection is taken: one past the bound stays in the queue
             try:
                 c, _ = srv.accept()
             except OSError:
+                slots.release()
                 time.sleep(0.05)
-                continue
-            if not slots.acquire(blocking=False):
-                c.close()
                 continue
             u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:

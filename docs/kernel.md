@@ -95,14 +95,25 @@ script, a sandbox policy, a layer, a rule, a card, an alias. One tool family, `c
 
 ## The sandbox workspace
 
-One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` tools) and agents
-(`agents/workspace.py`). Policies, scripts and layers are capability records.
+One sandbox per user, shared by Chat sessions and agents (`agents/workspace.py`). Policies, scripts and
+layers are capability records (`cap`); what is done with them is one shell and one filesystem:
 
-- **Policy** — the sandbox itself: the commands it shows (its `/usr/bin` holds only those; every
-  other command directory is empty; `["*"]` shows every command of the host and its layers), the
-  network and its ports, the limits, the layers it stacks, and mounts of the user's own data. The
-  kernel installs `default`: a coreutils-like set, a shell and Python, no network. The user grants
-  on `/agents` or with `refhandbook policy <name> …` on the server; the model may propose one.
+| tool | what it is | what is strict | what is not |
+|---|---|---|---|
+| `shell` | a command line in a container | the container: what it holds, mounts and reaches | the line: nothing is declared, no record is made |
+| `files` | read · write · upload · download, by the paths the container sees (`agents/fs.py`) | only `/work` and the mounts, written only where the container may, no link followed, an upload in order and as its checksum says | relative paths, missing folders, writing over a file |
+| `job` | what a command or a script came to | | |
+| `run` | a script kept under a name | its form: declared inputs and outputs, a condition judged by the server | |
+
+- **Policy** — the sandbox itself, a container: the image it stands on, the units it stacks, what it may
+  reach (egress), the limits, and mounts of the user's own data. The kernel installs `default` and `dev`
+  on the server's image. The user grants on the site (`/sandbox`) or with `refhandbook policy <name> …`
+  on the server; the model may propose one. On a server without an image, and in the policies from
+  before it had one, a policy borrows the host's userland (`image: host`) and names the commands it
+  shows of it (its `/usr/bin` holds only those; `["*"]` shows every command of the host and its layers)
+  and the host's network and ports. Once there is an image nothing new stands on the host, and a policy
+  that was moved does not go back; a container's record holds none of those three fields
+  (`capkinds.HOST_FIELDS`).
 - **Mounts** — `{source, target, rw}`. A user picks a directory of theirs by its path
   (`/data/moon/workspace /mnt/ws rw` in the policy form). The administrator says only where users
   may pick from, `RHB_SANDBOX_MOUNTS`: comma-separated `FROM[=NAME][:ro]` (`{user}`, `{uid}` name
@@ -116,14 +127,16 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   (docs/projects.md). What it refused, and why, the
   policy form shows beside each mount. Read-only unless `rw`; a read-write mount is noexec like
   every writable mount.
-- **Layer** — what a policy can stack on the base: a build script run as root inside a sandbox of a
+- **Layer** — a unit of function (기능 단위 on the site) a policy stacks on its base: a build script run as root inside a sandbox of a
   policy the model already holds (that policy's commands, network, ports, limits and timeout: a
   build is never a wider sandbox), whose changes become a read-only tree
   (`<db>.sandbox/layerstore/`): on the host's userland those under `/usr/local`, `/opt` and `/etc`,
   on an image any. It stands on the base its policy had when the version was written (`image` in its
   spec, set by the kernel), and only a policy on the same base stacks it. Built as a job. A policy pins each layer to a build
   (`name@N`): what the user approved is that build, and a newer one reaches the policy only through
-  a new policy version (a widening). A policy resolves its commands from its layers first: a file
+  a new policy version (a widening). Units are picked in no order: two that hold one path differently
+  (`images.clashes`) are refused together unless one was built over the other (its `parents`, which come
+  along and lie beneath it), so nothing hides anything unsaid. A policy resolves its commands from its layers first: a file
   the layer itself holds, every symlink resolved inside the layer (a link out of it resolves to
   nothing); it may execute beneath `/usr/local` and `/opt`.
 - **Egress** — the only way out. A sandbox has a network namespace of its own with loopback only;
@@ -183,10 +196,9 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   scripts are left as they are. A later session is told what moved, and to narrow each edit script.
 - **Form** — what a script may be, the user's (kind `form`: a version the model writes waits for the
   user): the input types it may declare (file, dir, text), the output types (number, integer, bool,
-  text, file), whether a pass condition is fixed when the script is registered, the policies it may run
-  under, and whether it is run once. Seeded: `test` (a condition over measured values) and `compute`
-  (a one-shot under the default policy), `inspect` (a named reading or calculation, no verdict) and
-  `edit` (a named change: the folders it may change are declared, `dir_rw`). A script of a form declares
+  text, file), whether a pass condition is fixed when the script is registered, and the policies it may
+  run under. Seeded: `test` (a condition over measured values), `inspect` (a named reading or
+  calculation, no verdict) and `edit` (a named change: the folders it may change are declared, `dir_rw`). A script of a form declares
   `inputs` ({name: type} or {name: {type, at, from}}: `at` where the run sees it, default
   `/work/in/<name>`, so a folder may stand where the body has always read it, as /Vault, and a `dir_rw`
   at /work is the run's /work itself; `from` what it is when the run names none: a path of the workspace
@@ -199,17 +211,14 @@ One sandbox per user, shared by Chat sessions (the `cap`, `run`, `job`, `files` 
   `dir_rw`; a text as a file), no other mount of the policy. It writes `/work/out/values.json` and `/work/out/<name>[.ext]`; the
   runner reads them with no link followed, checks each against its type, judges the condition (the
   verdict is the server's, and goes into the status of the plan that awaits the job), keeps files as
-  blobs, and drops the rest: its standard output always, its standard error unless it failed. A
-  one-shot is `run(name=<form>, body, interpreter, inputs, outputs)` with no record; an input given as
-  `@path` is a file or folder of the workspace. The same body run again asks a later session (shared
-  lane) to give it a name under a form or to stop repeating it.
-- **Job** — one run of one script version, queued by `run`. The tool waits up to 50 s and
+  blobs, and drops the rest: its standard output always, its standard error unless it failed. What is
+  run once and not kept is a line of `shell` (until 2026-12-26 it was a form of its own, `compute`).
+- **Job** — one command line, or one run of one script version, queued by `shell` or `run`. The tool waits up to 50 s and
   otherwise returns the job's promise at once, so long computations run while the conversation goes
   on; while it waits it releases the server's call lock. The graph keeps the promise: given a session
   and a topic, a plan in that topic awaits the job (`awaits`), the runner makes the plan due
   (`queued`) when the job ends, and `start` lists it under DUE, so the result comes back even to a
-  later conversation. Nothing else waits: `job` `check` gives the result or the promise at once
-  (`status` and `wait` are its old names). A local server runs jobs in process; a remote one
+  later conversation. Nothing else waits: `job` `check` gives the result or the promise at once. A local server runs jobs in process; a remote one
   queues them for `refhandbook-runner.service`, the only unit that may create namespaces. Runners
   claim jobs by compare-and-swap; a job whose runner died is reaped as `lost`.
 
@@ -229,10 +238,10 @@ rule below.
   never bind, so the host's loopback services stay out of reach. UDP is not limited.
 - **Limits**: memory and cpu through a delegated cgroup leaf per job (the runner unit has
   `Delegate=yes`), else RLIMIT_AS; the workspace's size is watched during a run and a job that takes
-  it over the policy's `disk_mb` is stopped.
+  it over the policy's `disk_mb` is stopped (one that is over it already may not grow it: it is in the
+  shell that files are removed).
 - **The host never follows a name the sandbox can write**: `files` walks paths on directory
-  descriptors with O_NOFOLLOW, opens only regular files (O_NONBLOCK, then fstat), and removes a
-  symlink as a link.
+  descriptors with O_NOFOLLOW and opens only regular files (O_NONBLOCK, then fstat).
 
 Open: every user's jobs run as the runner's uid outside the namespaces. `Spec.outside_uid` maps a
 per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the workspaces.
@@ -241,16 +250,29 @@ per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the
 
 `/approvals`, pages of the site's own (`web/src/pages/approvals.ts`) over the API `/approvals/api/v1`
 (`agents/approvals.py`), behind the site sign-in (nginx passes the SSO's X-Auth-Token for the audience `refhandbook`,
-and asks for the password again on a remembered device). Four views, and a page of its own for each thing they name:
+and asks for the password again on a remembered device). Two views, and a page of its own for each thing they name:
 
 - **기다리는 것** (`/approvals`): runs the model asked for (`/approvals/runs/<id>`: keys, models, limits, then approve), each
   capability version that widens what the model may do — what it widens, and the fields that differ from the version in
   force — and rule proposals, approved with the hash of what each says.
-- **정책** (`/approvals/policies`, `/approvals/policies/<name>`, `/approvals/new-policy`): the form (an image, or the host's
-  commands and network; egress, the layers built on the same base, mounts, limits), how each mount stands and its files, and what runs under the policy.
 - **기능 기록** (`/approvals/records`, `/approvals/records/<kind>/<name>`): every capability record, its settings, body, who uses it
   and its history; rename, review, deprecate, remove, restore, a new version.
-- **작업** (`/approvals/jobs`, `/approvals/jobs/<id>`): the jobs, their output, and the plan that waits for each.
+
+The sandbox itself has a menu of its own, `/sandbox` (`web/src/pages/sandbox.ts` over `/sandbox/api/v1`,
+`agents/containers.py`; the same channel, sign-in and checks). It says the records by what they are — a policy on an image
+is a container, a layer built on one a unit — and asks for nothing a container does not have:
+
+- **컨테이너** (`/sandbox`, `/sandbox/containers/<name>`, `/sandbox/new-container`): an image, the units picked on it, the ways
+  out, the person's folders and where each stands, limits, and what runs in it. Under them **옮길 것**: the policies and layers from
+  before there were images. Nothing new comes there; each leaves when it is moved onto an image (the form names what it leaves
+  behind and which of its units are not on the image yet), built again, or removed. When it is empty on every server the host
+  base (`HOST`, `HOST_FIELDS`, `sandbox._host_root`) can go from the code.
+- **이미지** (`/sandbox/images`): what each is and what stands on it. The administrator brings one in (docs/agents.md "Images").
+- **기능 단위** (`/sandbox/units`, `/sandbox/units/<name>`, `/sandbox/new-unit`): by image; what a unit holds over what is beneath
+  it, its builds and which container takes each, and its script, from which it is built again.
+- **작업** (`/sandbox/jobs`, `/sandbox/jobs/<id>`): what ran, a command as it was typed, its output, and the plan that waits for it.
+
+The addresses these had among the approvals (`/approvals/policies…`, `/approvals/jobs…`) lead here.
 
 A write carries the pages' header and must come from the site's own origin (`portal/api.py`). What it writes is written as
 `user`.

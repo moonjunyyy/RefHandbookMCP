@@ -1,9 +1,10 @@
 """Forms: what a script may be. A script is a body that fills one form's blanks.
 
-A script was the device's way to grant more than a tool call may do (a policy's commands, its mounts, the
-network). Without a shape it became a general executor: any computation, any output, a new named record for
-each (2026-12-19: over a hundred scripts, most of them one-off calculations). A form fixes the shape a script
-fills, so what it takes, what decides it, and what it leaves are declared before it runs:
+What is done once is a line of the container's shell (cap_api.shell): nothing is declared and no record is
+made. A script is for what is kept under a name and run again. Without a shape it became a general executor:
+any computation, any output, a new named record for each (2026-12-19: over a hundred scripts, most of them
+one-off calculations). A form fixes the shape a script fills, so what it takes, what decides it, and what it
+leaves are declared before it runs:
 
     form     the user's (kind form; a version the model writes waits for the user, like a widening grant):
                inputs     the input types a script of it may declare: file, dir, text, dir_rw (a folder it may
@@ -11,8 +12,6 @@ fills, so what it takes, what decides it, and what it leaves are declared before
                outputs    the output types it may declare: number, integer, bool, text (values), file
                condition  required (the pass condition is fixed when the script is registered) or none
                policies   the policies a script of it may run under ("*": any the user granted)
-               once       a one-shot: it is not registered under a name; run(body=…) runs it, and what stays
-                          is its result on the job (and on the plan that awaits it)
     script   form, inputs, outputs, condition (if the form asks for one), interpreter, policy, body, and:
                inputs     {name: type} or {name: {type, at, from}}: `at` where the run sees it (default
                           /work/in/<name>; a folder may stand where the body has always read it, as /Vault;
@@ -29,8 +28,8 @@ fills, so what it takes, what decides it, and what it leaves are declared before
              only as a declared output, its standard error only when it failed. The runner reads the outputs,
              checks them against their types, and judges the condition: the verdict is the server's.
 
-The seeded forms are test (a condition over measured values), compute (a one-shot calculation under the default
-policy), inspect (a named reading or calculation, no verdict) and edit (a named change of declared folders).
+The seeded forms are test (a condition over measured values), inspect (a named reading or calculation, no
+verdict) and edit (a named change of declared folders).
 Nothing here knows a subject."""
 
 from __future__ import annotations
@@ -67,21 +66,17 @@ SEEDS: dict[str, dict[str, Any]] = {
     "test": {"description": "a test: declared inputs in, measured values out, passed or failed by a condition over "
                             "them that is fixed when the script is registered",
              "inputs": ["file", "dir", "text"], "outputs": list(OUTPUT_TYPES), "condition": "required",
-             "policies": ["*"], "once": False},
-    "compute": {"description": "one calculation: declared inputs in, declared values and files out, run once "
-                               "(run(body=…)) under the default policy; it leaves its result and no record",
-                "inputs": ["file", "dir", "text"], "outputs": list(OUTPUT_TYPES), "condition": "none",
-                "policies": ["default"], "once": True},
+             "policies": ["*"]},
     "inspect": {"description": "a named reading or calculation: declared inputs, read-only, in; declared outputs "
                                "out; no verdict (a test once a condition is fixed)",
                 "inputs": ["file", "dir", "text"], "outputs": list(OUTPUT_TYPES), "condition": "none",
-                "policies": ["*"], "once": False},
+                "policies": ["*"]},
     "edit": {"description": "a named change: the folders it may change are declared (dir_rw), with what it reads; "
                             "declared outputs out",
-             "inputs": list(INPUT_TYPES), "outputs": list(OUTPUT_TYPES), "condition": "none", "policies": ["*"],
-             "once": False},
+             "inputs": list(INPUT_TYPES), "outputs": list(OUTPUT_TYPES), "condition": "none", "policies": ["*"]},
 }
-FORM_FIELDS = ("description", "inputs", "outputs", "condition", "policies", "once")
+FORM_FIELDS = ("description", "inputs", "outputs", "condition", "policies")
+ONCE = "compute"  # the seeded form of what was run once and not kept (retired: that is the shell's)
 FILLED = ("form", "inputs", "outputs", "condition", "stdout", "counts", "args_from")  # what a script of a form declares
 
 
@@ -183,10 +178,11 @@ def _types(spec: dict[str, Any], field: str, allowed: tuple[str, ...]) -> list[s
 class FormKind(Kind):
     name = "form"
     description = ("what a script may be: its input types, output types, whether a pass condition is fixed at "
-                   "registration, the policies it may run under, and whether it is run once; only the user sets one")
+                   "registration, and the policies it may run under; only the user sets one")
     ttl = 365 * DAY
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
+        spec.pop("once", None)  # a form of what is run once: that is the shell's, and older forms still say no to it
         bad = set(spec) - set(FORM_FIELDS)
         if bad:
             raise FormError(f"unknown form fields {sorted(bad)}; known: {', '.join(FORM_FIELDS)}")
@@ -199,7 +195,6 @@ class FormKind(Kind):
         if not isinstance(pols, list) or not all(isinstance(p, str) and p for p in pols):
             raise FormError("a form's policies is a list of policy names, or ['*']")
         spec["policies"] = pols
-        spec["once"] = bool(spec.get("once", False))
         if spec["condition"] == "required" and not set(spec["outputs"]) & set(VALUE_TYPES):
             raise FormError("a form whose condition is required gives a value output to judge it on")
         spec["description"] = str(spec.get("description", ""))
@@ -254,15 +249,9 @@ def inputs_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def fill(reg: Registry, spec: dict[str, Any], *, named: bool = True) -> dict[str, Any]:
-    """A script's spec checked against its form: its inputs, outputs, condition and policy. `named`: it is being
-    registered under a name (a once-form is not)."""
+def fill(reg: Registry, spec: dict[str, Any]) -> dict[str, Any]:
+    """A script's spec checked against its form: its inputs, outputs, condition and policy."""
     f = form(reg, spec["form"])
-    if f["once"] and named:
-        raise FormError(f"a {spec['form']} script is run once and not kept under a name: run(name='{spec['form']}', "
-                        "body=…, inputs=…, outputs=…)")
-    if not f["once"] and not named:
-        raise FormError(f"form {spec['form']} is not a one-shot: register a script of it (cap kind script)")
     raw = spec.get("inputs") or {}
     if not isinstance(raw, dict):
         raise FormError("inputs is {name: type} or {name: {type, at, from}}")

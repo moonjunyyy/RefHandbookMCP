@@ -81,7 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     ly.add_argument("--root", help="where the layers go (default: next to the store, or RHB_SANDBOX_SYSTEM_LAYERS)")
     ly.add_argument("--recipes", help="a directory of recipes (recipes.toml and <name>.sh) instead of the bundled ones")
     ly.add_argument("--keep", type=int, default=2, help="builds of each layer to keep (default 2)")
-    ly.add_argument("--image", default="host", help="the image to build on (its name; default: the host's userland)")
+    ly.add_argument("--image", default="", help="the image to build on (its name; default: the one brought in last; "
+                                                "with none, the host's userland)")
     im = sub.add_parser("images", help="the server's images, which a policy's containers and layers stand on")
     im.add_argument("action", choices=["import", "list", "remove"])
     im.add_argument("name", nargs="?", default="")
@@ -436,6 +437,10 @@ def _layers(args: argparse.Namespace) -> int:
                   + (f"  (on {' '.join(lay.parents)})" if lay.parents else "")
                   + (f"  (image {lay.base})" if lay.base != sandbox.HOST else ""))
         return 0
+    if args.image == sandbox.HOST and store.newest_image():
+        print(f"error: this server has an image: build on it (--image {store.newest_image()})", file=sys.stderr)
+        return 2
+    base = args.image or store.newest_image() or sandbox.HOST
     names = set(args.names or book)
     for n in names:
         if n not in book:
@@ -487,7 +492,7 @@ def _layers(args: argparse.Namespace) -> int:
         sock = egress.supervisor().open(key, rules, egress.socket_root()) if prof else None
         try:
             _, code, out = store.build(
-                d, (recipes / f"{n}.sh").read_text(), base=args.image, parents=[built[p] for p in under(n)], network=False,
+                d, (recipes / f"{n}.sh").read_text(), base=base, parents=[built[p] for p in under(n)], network=False,
                 description=r.get("description", ""), timeout=float(r.get("timeout", 1800)),
                 build_env={"HOME": "/tmp", **(egress.proxy_env() if sock else {})}, env=r.get("env", {}),
                 extra={"binds_ro": [(str(recipes), "/recipes")] + ([(str(sock), "/run/egress")] if sock else []),

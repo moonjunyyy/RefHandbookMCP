@@ -641,6 +641,10 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     approvals.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,
                       lock=server._CALLS)
 
+    from .agents import containers  # the sandbox: its containers, images, units and jobs
+
+    containers.install(m, stores=stores, who=who, public_url=cfg.public_url, lock=server._CALLS)
+
     from . import board_api
 
     board_api.install(m, stores=stores, who=who, is_admin=accounts.is_admin, data_dir=Path(cfg.data_dir),

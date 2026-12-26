@@ -886,14 +886,11 @@ class Crew:
             pol = self.ws.policy(policy)["attrs"]
             if pol["commands"] != ["*"] and "sh" not in pol["commands"]:
                 raise TeamError(f"policy {policy} does not offer sh")
-            limit = float(pol["timeout"])
-            t = limit if timeout is None else max(1.0, min(float(timeout), limit))
-            body = f"mkdir -p {d} && cd {d} || exit 1\n{cmd}\n"
-            jid = f"job:{secrets.token_hex(5)}"
-            self.g.put_node(jid, "job", actor="model", state="queued", content=f"{ctx.aid}: {cmd[:200]}", attrs={
-                "script": f"agent:{ctx.aid.rsplit(':', 1)[1]}", "blob": self.g.put_blob(body), "interpreter": "sh",
-                "policy": policy, "args": [], "timeout": t, "submitted": time.time(), "agent": ctx.aid})
-            (self.ws.base / "queue" / jid[4:]).touch()
+            if not self.ws.taken(d):
+                self.ws.mkdir(d)
+            jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d, timeout=timeout and max(1.0, float(timeout)),
+                                         script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid)
+            t = self.ws.job(jid)["attrs"]["timeout"]
         if self.runner is not None:
             await asyncio.to_thread(self.runner.poll)
         end = time.time() + t + 120

@@ -16,6 +16,7 @@ resolved with the tree as the root, as the sandbox will see it.
 from __future__ import annotations
 
 import errno
+import filecmp
 import hashlib
 import json
 import os
@@ -91,6 +92,65 @@ def resolve(trees: list[str], rel: str) -> tuple[str, str | None]:
         shown.append(here)
     path = "/".join(done)
     return path, os.path.join(shown[-1][0], path) if shown[-1] else None
+
+
+# ── what one tree of a stack is, against the others ─────────────────────
+
+
+def _kind(p: str) -> str:
+    """What stands at a path of an overlay's tree: '' (nothing), 'gone' (a whiteout), 'dir', 'link' or 'file'."""
+    if not os.path.lexists(p):
+        return ""
+    if _whited(p):
+        return "gone"
+    if os.path.islink(p):
+        return "link"
+    return "dir" if os.path.isdir(p) else "file"
+
+
+def _same(a: str, b: str, kind: str) -> bool:
+    if kind == "link":
+        return os.readlink(a) == os.readlink(b)
+    if kind == "file":
+        return (os.stat(a).st_mode ^ os.stat(b).st_mode) & 0o111 == 0 and filecmp.cmp(a, b, shallow=False)
+    return True  # both gone
+
+
+def clashes(a: str, b: str, rel: str = "") -> Iterator[str]:
+    """The paths two trees hold differently. Where there is none, it makes no difference which of the two is
+    stacked over the other. Only directories both hold are read."""
+    try:
+        both = sorted(set(os.listdir(os.path.join(a, rel))) & set(os.listdir(os.path.join(b, rel))))
+    except NotADirectoryError:
+        return
+    for name in both:
+        at = os.path.join(rel, name)
+        pa, pb = os.path.join(a, at), os.path.join(b, at)
+        ka, kb = _kind(pa), _kind(pb)
+        if ka == kb == "dir":
+            if _opaque(pa) or _opaque(pb):  # one hides what the other put there
+                yield at
+            else:
+                yield from clashes(a, b, at)
+        elif ka != kb or not _same(pa, pb, ka):
+            yield at
+
+
+def holds(tree: str, below: list[str], rel: str = "") -> Iterator[tuple[str, str]]:
+    """What a tree is over the ones below it (top first), as the shallowest paths that say it: (path, how),
+    how being 'new', 'changed' (it takes the place of what is below) or 'gone' (it removes it)."""
+    for name in sorted(os.listdir(os.path.join(tree, rel))):
+        at = os.path.join(rel, name)
+        mine = _kind(os.path.join(tree, at))
+        under = next((k for t in below if (k := _kind(os.path.join(t, at)))), "")
+        if mine == "gone":
+            yield at, "gone"
+        elif under in ("", "gone"):
+            yield at, "new"
+        elif mine == under == "dir":
+            yield from holds(tree, below, at)
+        else:
+            yield at, "changed"
 
 
 # ── an archive into a tree ───────────────────────────────────────────────

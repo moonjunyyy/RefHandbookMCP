@@ -20,4 +20,6 @@ KEYS: commands; tools; how do I; which tool; 명령; 도구; 어떻게
 | find and read a card | lookup, open_entry; write one: save_entry, relate |
 | read so that the queue knows it was read | lookup · open_entry · open_node · refs · tree · query with session |
 | keep a short note of your own | memo |
-| compute | cap · run · job · files (lookup "sandbox") |
+| do anything in the sandbox | shell (a command line in a container); read what it came to: job |
+| move a file in or out of it | files: read · write · upload · download |
+| run a script kept under a name; keep one | run; cap (lookup "sandbox") |

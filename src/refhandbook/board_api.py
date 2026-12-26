@@ -85,26 +85,36 @@ def layer_copy(ws: Workspace, name: str) -> tuple[str, dict[str, Any]]:
     try:
         _, ver, _ = ws.caps.in_force("layer", name)
     except CapError as e:
-        raise BoardError(t("그런 레이어가 없습니다: {name}", name=name), 404) from e
+        raise BoardError(t("그런 기능 단위가 없습니다: {name}", name=name), 404) from e
     spec = ver["spec"]
     own = [p for p in spec.get("parents") or [] if not p.startswith(SYS)]
     if own:
-        raise BoardError(t("이 레이어는 내 레이어 위에 쌓여 있어 공유할 수 없습니다: {parents} — 서버의 공유 레이어(sys:) 위의 레이어만 공유됩니다.",
+        raise BoardError(t("내 다른 단위를 필요로 하는 것은 공유할 수 없습니다: {parents} — 서버의 것(sys:)만 필요로 하는 단위가 공유됩니다.",
                            parents=", ".join(own)))
-    if (image := spec.get("image") or HOST) != HOST:
-        raise BoardError(t("이 레이어는 이미지 {image} 위에서 지어져 공유할 수 없습니다. 호스트 위에 지은 레이어만 공유됩니다.", image=image))
+    image = spec.get("image") or HOST
+    if image == HOST and ws.layer_store().newest_image():
+        raise BoardError(t("{name} 은(는) 호스트 위에서 지은 것이라 공유할 수 없습니다. 이미지 위에서 다시 지은 뒤 공유해 주세요.", name=name))
+    if image != HOST and not image.startswith(SYS):
+        raise BoardError(t("{name} 은(는) 나만의 이미지 위에서 지은 것이라 공유할 수 없습니다.", name=name))
     return spec.get("description") or name, {"script": ver["body"] or "", "parents": list(spec.get("parents") or []),
-                                             "env": dict(spec.get("env") or {}), "description": spec.get("description", "")}
+                                             "env": dict(spec.get("env") or {}), "description": spec.get("description", ""),
+                                             **({"image": image} if image != HOST else {})}
 
 
 def layer_take(ws: Workspace, name: str, copy: dict[str, Any]) -> str:
-    """The copy as the taker's layer `name`, built under their default policy (what their sandbox already holds:
-    a build that needs more waits for them as any widening does)."""
+    """The copy as the taker's layer `name`, built in a container of theirs on the image it was made for (their
+    development one when it stands there), reaching what that container already does."""
     if ws.caps.find("layer", name):
-        raise BoardError(t("이미 있는 레이어 이름입니다: {name}", name=name), 409)
+        raise BoardError(t("이미 있는 기능 단위 이름입니다: {name}", name=name), 409)
     parents = [p.split("@", 1)[0] for p in copy.get("parents") or [] if PIN_RE.match(p)]
+    under, image = ws.DEFAULT, copy.get("image")
+    if image:
+        on = [p for p in ws.policies() if ws.policy(p)["attrs"].get("image") == image]
+        if not on:
+            raise BoardError(t("이 단위는 이미지 {image} 위의 것인데, 그 위에 선 컨테이너가 없습니다. 먼저 만들어 주세요.", image=image), 409)
+        under = ws.DEV if ws.DEV in on else on[0]
     try:
-        ws.caps.add("layer", name, spec={"policy": ws.DEFAULT, "parents": parents, "env": copy.get("env") or {},
+        ws.caps.add("layer", name, spec={"policy": under, "parents": parents, "env": copy.get("env") or {},
                                          "description": copy.get("description", "")}, body=str(copy.get("script", "")), actor="user")
     except CapError as e:
         raise BoardError(str(e)) from e

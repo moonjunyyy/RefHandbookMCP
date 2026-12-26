@@ -914,10 +914,10 @@ pages = ["/board"]
 default = true
 title = "공개 보드"
 icon = "📌"
-description = "공지, 함께 쓰는 프리셋과 레이어, 들어갈 수 있는 프로젝트"
-about = "관리자의 공지를 읽고, 사람들이 공유한 에이전트 프리셋과 샌드박스 레이어를 내 것으로 가져옵니다. 내 것도 공유할 수 있습니다 — API 키는 함께 가지 않습니다. 아직 들어가지 않은 프로젝트도 여기서 찾습니다."
+description = "공지, 함께 쓰는 프리셋과 기능 단위, 들어갈 수 있는 프로젝트"
+about = "관리자의 공지를 읽고, 사람들이 공유한 에이전트 프리셋과 샌드박스의 기능 단위를 내 것으로 가져옵니다. 내 것도 공유할 수 있습니다 — API 키는 함께 가지 않습니다. 아직 들어가지 않은 프로젝트도 여기서 찾습니다."
 tags = ["AI", "도구"]
-tr.en = { title = "Public Board", description = "News, shared presets and layers, open projects", about = "Read the administrators' notices and take the agent presets and sandbox layers people share as your own. Share yours too — your API keys never travel with them. Find the projects you have not joined yet." }
+tr.en = { title = "Public Board", description = "News, shared presets and units, open projects", about = "Read the administrators' notices and take the agent presets and sandbox units people share as your own. Share yours too — your API keys never travel with them. Find the projects you have not joined yet." }
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
 menu_href = "/board"
@@ -925,9 +925,9 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
   [[app.widget]]
   id = "news"
   title = "공개 보드"
-  description = "공지 — 고정된 것부터 — 와 새로 공유된 프리셋·레이어"
+  description = "공지 — 고정된 것부터 — 와 새로 공유된 프리셋·기능 단위"
   module = "/apps/site/widgets/board.js"
-  tr.en = { title = "Public board", description = "The notices, pinned first, and the presets and layers shared last" }
+  tr.en = { title = "Public board", description = "The notices, pinned first, and the presets and units shared last" }
   [[app.route]]
   path = "/board/api/"
   limit = "api"
@@ -939,16 +939,16 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
 [[app]]
 id = "refhandbook"
 module = "/apps/site/apps/refhandbook.js"
-pages = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/"]
+pages = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/", "/sandbox", "/sandbox/"]
 # One backend, one app: the connector Claude plugs into, and its pages on this site. "핸드북" is the
 # connector's name and one of its functions (the cards and the graph); the app is wider, so it is named for
 # the whole. It was two apps until 2026-12-11 (핸드북: the graph; 에이전트: runs, presets, files, approvals, keys).
 title = "MCP"
 icon = "📘"
 description = "Claude 에 붙이는 커넥터 — 지식 그래프, 승인, 샌드박스, 에이전트"
-about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 파일과 작업을 보고, 내 API 키로 에이전트 팀을 실행합니다."
+about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 컨테이너와 파일, 작업을 다루고, 내 API 키로 에이전트 팀을 실행합니다."
 tags = ["AI", "연구", "도구"]
-tr.en = { title = "MCP", menu = "MCP", description = "Graph, approvals, sandbox and agents for Claude", about = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, see sandbox files and run agent teams." }
+tr.en = { title = "MCP", menu = "MCP", description = "Graph, approvals, sandbox and agents for Claude", about = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, set up its sandbox and run agent teams." }
 code = "https://@@domain@@/mcp"
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
@@ -956,6 +956,7 @@ menu = "MCP"
 menu_href = "/handbook"
 link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge graph" } },
         { label = "승인", href = "/approvals", tr = { en = "Approvals" } },
+        { label = "샌드박스", href = "/sandbox", tr = { en = "Sandbox" } },
         { label = "샌드박스 파일", href = "/agents/files", tr = { en = "Sandbox files" } },
         { label = "에이전트 실행", href = "/agents/", tr = { en = "Agent runs" } },
         { label = "프리셋", href = "/agents/presets", tr = { en = "Presets" } },
@@ -995,7 +996,15 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   body = "1m"
   signin = false
   fresh = true
-  note = "the approvals' JSON API (the user's channel: rules, grants, policies, records, runs): a session a remembered device opened gives the password once more first"
+  note = "the approvals' JSON API (the user's channel: rules, grants, records, runs): a session a remembered device opened gives the password once more first"
+  [[app.route]]
+  path = "/sandbox/api/"
+  limit = "api"
+  burst = 40
+  body = "1m"
+  signin = false
+  fresh = true
+  note = "the sandbox's JSON API (refhandbook/agents/containers.py: containers, images, units, jobs), the user's channel as the approvals' is"
   [[app.route]]
   path = "/agents/api/"
   limit = "api"

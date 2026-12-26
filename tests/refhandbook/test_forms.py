@@ -54,8 +54,21 @@ def test_a_condition_is_read_never_executed():
 
 # ── the forms, and scripts that fill them ───────────────────────────────
 
-def test_the_test_and_compute_forms_are_seeded_and_a_models_form_waits_for_the_user(ws):
-    assert "form compute" in cap_api.cap("list", kind="form") and "form test" in cap_api.cap("list", kind="form")
+def test_the_forms_are_seeded_and_a_models_form_waits_for_the_user(ws):
+    listed = cap_api.cap("list", kind="form")
+    assert all(f"form {n}" in listed for n in ("test", "inspect", "edit")) and "compute" not in listed
+
+
+def test_the_form_of_what_was_run_once_is_retired_in_a_store_that_has_it(ws):
+    spec = {"inputs": ["file"], "outputs": ["number"], "condition": "none", "policies": ["default"], "once": True}
+    ws.g.db.execute("DELETE FROM k_meta WHERE key = 'cap:retired:form:compute'")
+    ws.caps.seed("form", "compute", spec=dict(spec))
+    ws._retire_once()
+    rec = ws.caps.get("form", "compute")
+    assert rec["state"] == "retired" and "shell" in rec["attrs"]["reason"]
+
+
+def test_a_models_form_waits_for_the_user(ws):
     out = cap_api.cap("add", kind="form", name="convert", spec={"inputs": ["file"], "outputs": ["file"]})
     assert "PROPOSED" in out and "only the user sets one" in out
 
@@ -80,11 +93,6 @@ def test_a_script_without_a_form_waits_for_the_user_and_one_that_fills_a_form_is
 def test_a_script_that_does_not_fill_its_form_is_refused(ws, change, said):
     with pytest.raises(CapError, match=said):
         ws.caps.add("script", "bad", spec={**TEST_SPEC, **change}, body="true\n", actor="model")
-
-
-def test_a_one_shot_form_is_not_kept_under_a_name(ws):
-    with pytest.raises(CapError, match="run once and not kept under a name"):
-        ws.caps.add("script", "calc", spec={"form": "compute", "outputs": {"x": "number"}}, body="true\n", actor="model")
 
 
 # ── a run: declared inputs in ────────────────────────────────────────────
@@ -200,23 +208,6 @@ def test_the_runner_keeps_the_declared_outputs_and_the_servers_verdict_and_drops
     plan = ws.g.node(ws.g.edges(type_=work.AWAITS, dst=jid)[0]["src"])
     assert plan["attrs"]["status"].endswith("done — failed: failed == 0")
     assert not (ws.work / "stray.txt").exists()
-
-
-# ── a one-shot ───────────────────────────────────────────────────────────
-
-def test_a_one_shot_leaves_no_record_and_run_again_it_asks_for_a_name(ws):
-    (ws.work / "data.csv").write_text("1\n2\n")
-    body = "python3 -c 'print(1)'\n"
-    out = cap_api.run("compute", body=body, inputs={"data": "@data.csv", "k": "3"}, outputs={"mean": "number"}, wait=0)
-    jid = out.split()[0]
-    a = ws.job(jid)["attrs"]
-    assert a["form"] == "compute" and a["policy"] == "default" and a["inputs"][0] == {
-        "name": "data", "type": "file", "value": "data.csv", "at": "/work/in/data"} and a["inputs"][1]["type"] == "text"
-    assert "compute" not in cap_api.cap("list", kind="script")
-    out = cap_api.run("", body=body, outputs={"mean": "number"}, wait=0)
-    assert out.startswith("AGAIN: the one-shot compute:") and "has run 2 times" in out
-    with pytest.raises(CapError, match="not a one-shot"):
-        cap_api.run("test", body=body, outputs={"ok": "bool"}, wait=0)
 
 
 # ── where an input stands, the standard streams, the arguments ──────────────────────────
