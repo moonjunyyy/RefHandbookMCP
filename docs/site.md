@@ -428,6 +428,10 @@ size = "1x1"             # 1x1 | 2x1 | 2x2 cells
 tr.en = { title = "Recent boards", description = "Straight to the boards you opened last" }
 ```
 
+A widget that moves to another app says where it was: `was = "<app>/<widget>"` (the to-dos', once
+`calendar/tasks`). A place a person saved under that address is the new one's, and the app it is of now
+is turned on with it (`web/frame/frame.ts` `fromStored`).
+
 The sizes a cell may have are one declaration (`portal/site.py` `SIZES`, carried in `/me` as `sizes`);
 the person picks widgets on the main page (위젯 고르기): a sheet of the apps that are on, a row per
 widget — a switch, the title, the description, the size — kept as it is switched, with the pointed-at

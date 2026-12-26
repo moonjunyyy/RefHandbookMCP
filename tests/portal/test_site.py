@@ -112,8 +112,12 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     assert cal.audience == "calendar" and cal.upstream.endswith(":8120") and cal.menu_href == "/calendar"
     assert [(w.id, w.href, w.size) for w in cal.widgets] == [("today", "/apps/site/widgets/calendar.js", "2x1"),
                                                             ("upcoming", "/apps/site/widgets/calendar.js", "1x2"),
-                                                            ("month", "/apps/site/widgets/calendar.js", "2x2"),
-                                                            ("tasks", "/apps/site/widgets/calendar.js", "1x2")]
+                                                            ("month", "/apps/site/widgets/calendar.js", "2x2")]
+    # the to-dos: an app of their own over the calendar service (the pages app's page, no route besides it)
+    todo = next(a for a in s.apps if a.id == "todo")
+    assert todo.default and todo.menu_href == "/todo" and all(r.page for r in todo.routes)
+    assert [(w.id, w.href, w.size, w.was) for w in todo.widgets] == [("tasks", "/apps/site/widgets/todo.js", "1x2", "calendar/tasks"),
+                                                                     ("late", "/apps/site/widgets/todo.js", "1x1", "")]
     routes = {r.path: r for r in cal.routes}
     assert not routes["/calendar/api/"].signin and routes["/calendar/feed/"].auth == "public"
     # CalDAV: public (the service answers its own 401 with Basic), a body for an event, and the discovery redirect

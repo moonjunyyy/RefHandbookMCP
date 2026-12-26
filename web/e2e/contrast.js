@@ -59,10 +59,10 @@ const MEASURE = (scope) => {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 }, locale: 'ko-KR', colorScheme: process.env.SCHEME || 'light' });
   await mock.install(ctx);
   mock.reset();
-  mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: ['eq-sandbox', 'calendar', 'vault', 'projects'],
+  mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: ['eq-sandbox', 'calendar', 'todo', 'vault', 'projects'],
                               home: [{ app: 'calendar', widget: 'today' }, { app: 'eq-sandbox', widget: 'boards' }, { app: 'vault', widget: 'recent' },
                                      { app: 'projects', widget: 'mine' }, { app: 'vault', widget: 'home' }, { app: 'eq-sandbox', widget: 'launcher' },
-                                     { app: 'calendar', widget: 'tasks' }],
+                                     { app: 'todo', widget: 'tasks' }],
                               seen: ['eq-sandbox', 'wordgen', 'agents'] });
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() }]);
   const page = await ctx.newPage();

@@ -4,7 +4,6 @@
 //              first; past muted, the one now, the next), the to-dos due checked off in place; a taller cell adds tomorrow.
 //   upcoming — the days ahead (the place's setting: 3, 7 or 14) as a strip (how full each is, in its calendars' colours), then their events by day.
 //   month    — the month, each day shaded by how full it is; a day picked shows its events under it; ‹ › move.
-//   tasks    — the to-do list (written and checked in place) by when it is due, with how much is done.
 // A place's settings (ctx.params): which calendar (today, upcoming, month), how many days and which form — the strip
 // and the list, or one of them (upcoming). A form that shades days carries its legend.
 // Built by web/ into dist/widgets/calendar.js and declared in the site file as an absolute module path.
@@ -12,7 +11,8 @@
 import { api, ago, dayKey, dayStrip, fit, h, items, legend, monthGrid, replace, stats } from '/auth/static/site.js';
 import type { Item, ItemGroup, WidgetContext } from '/auth/static/site.js';
 import { t } from '../src/lib/i18n';
-import { dueWord, taskList, Task } from '../src/lib/tasks';
+import { dueWord } from '../src/lib/tasks';
+import type { Task } from '../src/lib/todo';
 
 const cal = api('/calendar/api/v1');
 interface Calendar { id: string; name: string; color: string }
@@ -166,7 +166,6 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
 
 export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   replace(host, h('p', { class: 'muted small' }, '…'));
-  if (ctx.widget.id === 'tasks') { await taskList(host, { grouped: true, list: String(ctx.params?.list || 'all') }); return; }  // the place's own choice of list
   if (ctx.widget.id === 'upcoming') { await upcoming(host, ctx); return; }
   if (ctx.widget.id === 'month') { await month(host, ctx); return; }
   await today(host, ctx);

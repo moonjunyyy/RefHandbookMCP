@@ -48,6 +48,10 @@ grep '^FAIL' effort.log
 if node calendar-scale.js > scale.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 scale.log
 grep '^FAIL' scale.log
+# the to-dos, and what is linked to them (todo.js)
+if node todo.js > todo.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 todo.log
+grep '^FAIL' todo.log
 # the rules of the main page's arrangement, as they are (arrange.mjs: node reads web/src/lib/arrange.ts)
 if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 # the pages at tall and narrow windows (responsive.js)

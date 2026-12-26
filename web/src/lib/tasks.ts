@@ -1,23 +1,19 @@
 // To-dos (docs/calendar.md "To-dos"), kept by the calendar service (/calendar/api/v1/tasks): a person's own
 // list, and a list for each project — what is on a project's list is the project's (the same for every
 // member), with one member as its 담당 or none. A view says which are shown: mine · assigned (to me, on my
-// projects' lists) · all (both) · @<project>. Which view a place shows is the viewer's own choice. Drawn by the main page's `tasks` widget — grouped by when they are due (지남,
+// projects' lists) · all (both) · @<project>. Which view a place shows is the viewer's own choice. Their own page is /todo
+// (pages/todo.ts); here they are drawn by the main page's `tasks` widget — grouped by when they are due (지남,
 // 오늘, 7일 안, 나중, 기한 없음, then the done ones) under how much is done — and by the calendar's day
 // panel (the ones due that day, flat): a line is written in place (Enter), checked off in place, and the
 // rest — a due day, the text, taking it out — is on its menu (⋯ or right-click: R10). On a project's list
 // every member writes, checks off and takes out any to-do; giving one a 담당 is the project's permission
 // task.assign (portal/permissions.py, as the calendar service says it).
 
-import { api, button, dialog, groupHead, h, menuButton, meter, onMenu, replace, stats } from '/auth/static/site.js';
+import { button, dialog, go, groupHead, h, menuButton, meter, onMenu, replace, stats } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
-
-const cal = api('/calendar/api/v1');
-const pad = (n: number) => String(n).padStart(2, '0');
-const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const fromDay = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-
-export interface Task { id: string; text: string; done: boolean; due: string; rank: number; group?: string; assignee?: string }
+import { askTime, cal, comes, dayKey, fromDay } from './todo';
+import type { Task } from './todo';
 
 /** How a due day reads next to the line: today, tomorrow, overdue (by how much), or the date. */
 export function dueWord(due: string, today = dayKey(new Date())): { text: string; kind: '' | 'warn' | 'bad' } {
@@ -31,15 +27,15 @@ export function dueWord(due: string, today = dayKey(new Date())): { text: string
 }
 
 /** The to-do list, drawn into `host`; `filter` keeps only some (the day panel shows the ones due that day). */
-/** Where a to-do falls by its due day: overdue, today, the next seven days, later, none — or done. */
+/** Where a to-do falls by its days (the one it is due, the one it is meant for): overdue, today, the next seven days, later, none — or done. */
 type Bucket = 'late' | 'today' | 'week' | 'later' | 'none' | 'done';
 const WEEK = 7;  // the days ahead that count as soon (the main page's 'upcoming' shows as many)
 function bucketOf(x: Task, today: Date): Bucket {
   if (x.done) return 'done';
-  if (!x.due) return 'none';
-  const key = dayKey(today);
+  const on = comes(x), key = dayKey(today);
+  if (!on) return 'none';
   const week = new Date(today); week.setDate(today.getDate() + WEEK);
-  return x.due < key ? 'late' : x.due === key ? 'today' : x.due <= dayKey(week) ? 'week' : 'later';
+  return x.due && x.due < key ? 'late' : on <= key ? 'today' : on <= dayKey(week) ? 'week' : 'later';
 }
 const BUCKETS: [Bucket, () => string][] = [['late', () => t('지남')], ['today', () => t('오늘')], ['week', () => t('7일 안')],
                                           ['later', () => t('나중')], ['none', () => t('기한 없음')], ['done', () => t('끝남')]];
@@ -76,7 +72,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
     draw(items);
   }
   async function change(x: Task, body: Partial<Task>): Promise<void> {
-    await cal.patch(`/tasks/${x.id}`, body);
+    await cal.patch(`/tasks/${x.id}`, { ...body, ...(body.done ? { today: dayKey(new Date()) } : {}) });
     await load();
   }
   function dateOf(x: Task): Promise<void> {
@@ -101,6 +97,8 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       { label: t('담당 없음'), run: () => change(x, { assignee: '' }), disabled: !x.assignee },
       ...(members.get(x.group) ?? []).map(m => ({ label: m, run: () => change(x, { assignee: m }), disabled: x.assignee === m })) ] }] : []),
     { items: [
+      { label: t('열기'), detail: t('할 일에서'), run: () => go(`/todo?t=${encodeURIComponent(x.id)}`) },
+      ...(x.done ? [] : [{ label: t('시간 잡기…'), detail: t('캘린더에'), run: async () => { if (await askTime(x)) await load(); } }]),
       { label: t('고치기…'), run: () => textOf(x) },
       { label: x.done ? t('다시 할 일로') : t('끝남'), run: () => change(x, { done: !x.done }) },
       { label: t('지우기'), danger: true, run: async () => { await cal.del(`/tasks/${x.id}`); await load(); } } ] }];
@@ -125,7 +123,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       for (const x of items) by.set(bucketOf(x, now), [...(by.get(bucketOf(x, now)) ?? []), x]);
       replace(list, BUCKETS.filter(([b]) => by.get(b)?.length).map(([b, title]) => [groupHead(title(), String(by.get(b)!.length)),
                                                                                     h('ul', { class: 'tasks' }, by.get(b)!.map(row))]));
-      const late = by.get('late')?.length ?? 0, due = by.get('today')?.length ?? 0;
+      const late = by.get('late')?.length ?? 0, due = open.filter(x => x.due === today).length;
       replace(summary, stats([{ n: open.length, label: t('남음') }, { n: due, label: t('오늘 마감'), tone: due ? 'warn' : '' },
                               ...(late ? [{ n: late, label: t('지남'), tone: 'bad' as const }] : [])]),
         items.length > 0 && meter(items.length - open.length, items.length, t('{n}개 중 {m}개 끝남', { n: items.length, m: items.length - open.length })));
@@ -147,6 +145,3 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   await load();
   return load;
 }
-
-
-export { dayKey as taskDayKey };

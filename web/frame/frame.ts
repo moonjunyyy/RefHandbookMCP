@@ -15,7 +15,8 @@ export interface Size { id: string; cols: number; rows: number }
  * `from` a path of the site (`list` in its answer; an item's `value` and `label`) with `all`, the word for no filter. */
 export interface Param { id: string; label: string; default: string; choices?: { value: string; label: string }[];
                          from?: { path: string; list: string; value: string; label: string }; all?: string }
-export interface Widget { id: string; title: string; description: string; href: string; size: string; params?: Param[] }
+export interface Widget { id: string; title: string; description: string; href: string; size: string; params?: Param[];
+                         was?: string }  // "<app>/<widget>": what it was, under another app
 
 /** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
 export interface Address { label: string; value: string }
@@ -222,6 +223,13 @@ function fromStored(raw: Record<string, unknown>, cards: Card[]): Prefs {
     const ids = cards.filter(c => c.optional).map(c => c.id);
     const rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? order.length + ids.indexOf(id) : i; };
     p.apps = ids.filter(id => !hidden.has(id)).sort((a, b) => rank(a) - rank(b));
+  }
+  // a widget that is another app's now (the site file's `was`): the place a person gave it goes with it, and so does the app
+  for (const c of cards) for (const w of c.widgets) {
+    const [app, id] = (w.was ?? '').split('/');
+    if (!id || !p.home.some(x => x.app === app && x.widget === id)) continue;
+    p.home = p.home.map(x => (x.app === app && x.widget === id ? { ...x, app: c.id, widget: w.id } : x));
+    if (p.apps.includes(app) && !p.apps.includes(c.id)) p.apps = p.apps.flatMap(x => (x === app ? [x, c.id] : [x]));
   }
   if (!(THEMES as readonly string[]).includes(p.theme)) p.theme = 'auto';
   if (!p.look || typeof p.look !== 'object' || Array.isArray(p.look)) p.look = {};
