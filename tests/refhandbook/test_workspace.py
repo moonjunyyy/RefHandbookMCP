@@ -11,7 +11,7 @@ import time
 import pytest
 
 from refhandbook import Handbook, cap_api, cli, graphs, server, work_api
-from refhandbook.agents import fs, sandbox
+from refhandbook.agents import fs, sandbox, workspace
 from refhandbook.agents.workspace import Runner, Workspace, WorkspaceError
 from refhandbook.kernel.graph import Forbidden, KernelError
 from refhandbook.kernel.packages import work
@@ -380,6 +380,65 @@ def test_a_workspace_over_its_limit_is_cleaned_in_the_shell(ws):
     (ws.work / "big").write_bytes(b"x" * (3 << 20))
     out = cap_api.shell("sleep 6; rm big; ls | wc -l", wait=30)  # past the first look at its size
     assert "done (exit 0" in out and "\n0\n" in out, out
+
+
+@needs_sandbox
+def test_jobs_run_side_by_side_and_wait_for_no_walk_of_the_workspace(ws, monkeypatch):
+    walks = []
+
+    def walk(path):  # a workspace of a million files on a slow disk
+        walks.append(path)
+        time.sleep(3)
+        return 0
+
+    monkeypatch.setattr(workspace, "_walk", walk)
+    ws.set_policy("dev", actor="user", concurrent=4)
+    t = time.monotonic()
+    ids = [cap_api.shell("date +%s.%N; sleep 1; date +%s.%N", wait=0).split()[0] for _ in range(4)]
+    ends = [_until_ended(jid) for jid in ids]
+    assert time.monotonic() - t < 2.8, ends  # before the first walk is over
+    spans = [[float(x) for x in e.split("bytes)\n")[1].split()[:2]] for e in ends]
+    assert max(a for a, _ in spans) < min(b for _, b in spans), spans  # all four at one time
+    assert sum(p == ws.work for p in walks) == 1  # one walk, however many jobs
+
+
+@needs_sandbox
+def test_a_queued_job_says_what_it_waits_for(ws):
+    ws.set_policy("dev", actor="user", concurrent=1)
+    one = cap_api.shell("sleep 2; echo one", wait=0).split()[0]
+    deadline = time.monotonic() + 10
+    while ws.job(one)["state"] == "queued" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    two, out = cap_api.shell("echo two", wait=0), cap_api.shell("echo three", wait=0)
+    assert f"WAITS: container 'dev' runs 1 at once, over all of the user's conversations: {one} $ sleep 2; echo one" in two
+    assert "1 more wait before this one" in out and "more wait before" not in two
+    assert "\nthree\n" in _until_ended(out.split()[0]) and "WAITS" not in cap_api.job("check", one)
+
+
+def test_a_store_claims_no_job_it_has_no_thread_for(ws, monkeypatch):
+    ws.set_policy("dev", actor="user", concurrent=8)
+    r, go = Runner(ws, workers=2, cgroups=False), threading.Event()
+    monkeypatch.setattr(r, "_execute", lambda j: go.wait(10))
+    ids = [ws.submit_command("true", actor="model") for _ in range(3)]
+    try:
+        assert r.poll() == 2 and sorted(ws.job(i)["state"] for i in ids) == ["queued", "running", "running"]
+    finally:
+        go.set()
+        r.close()
+
+
+def test_a_line_that_sleeps_first_is_told_what_it_holds(ws):
+    assert "HINT: a line that begins by sleeping holds one of the places" in cap_api.shell("sleep 48; date", wait=0)
+    assert "HINT" not in cap_api.shell("sleep 1; date", wait=0)
+
+
+@needs_sandbox
+def test_a_job_that_fills_the_workspace_is_stopped(ws, monkeypatch):
+    monkeypatch.setattr(workspace.Size.__init__, "__defaults__", (0.5,))
+    ws.size.every = 0.5
+    ws.set_policy("dev", actor="user", disk_mb=2)
+    out = _until_ended(cap_api.shell("sleep 2; head -c 5000000 /dev/zero > big; sleep 20", wait=0).split()[0])
+    assert "stopped: the workspace went over the policy's 2 MB" in out
 
 
 @needs_sandbox

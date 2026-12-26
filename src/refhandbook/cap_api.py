@@ -34,6 +34,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -223,11 +224,38 @@ def _names(ws: Workspace, plans: list[dict[str, Any]]) -> str:
     return ", ".join(work_api.called(ws.g, p["id"]) for p in plans)
 
 
+def _behind(ws: Workspace, j: dict[str, Any]) -> list[str]:
+    """Why a job has not started: what its container runs now, as many as it runs at once, and how many wait before it."""
+    a = j["attrs"]
+    if j["state"] != "queued" or a.get("build"):
+        return []
+    try:
+        limit = int(ws.policy(a["policy"])["attrs"].get("concurrent", 2))
+    except WorkspaceError:
+        return []
+    others = [ws.g.node(i) for (i,) in ws.g.db.execute(
+        "SELECT id FROM k_nodes WHERE type = 'job' AND state IN ('queued', 'running') AND "
+        "json_extract(attrs, '$.policy') = ? AND json_extract(attrs, '$.build') IS NULL AND id != ?", (a["policy"], j["id"]))]
+    on = [o for o in others if o["state"] == "running"]
+    before = sum(o["state"] == "queued" and (o["attrs"].get("submitted") or 0) < (a.get("submitted") or 0) for o in others)
+    if len(on) < limit:
+        return []
+    runs = "; ".join(f"{o['id']} {_short(_call(o['attrs']))} {_flight(o)}" for o in on[:4])
+    return [f"WAITS: container {a['policy']!r} runs {limit} at once, over all of the user's conversations: {runs}."
+            + (f" {before} more wait before this one." if before else "")
+            + " How many is its policy's `concurrent`, the user's to raise."]
+
+
+def _short(call: str) -> str:
+    call = call.replace("\n", " ")
+    return call if len(call) <= 48 else call[:47] + "…"
+
+
 def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
     """What a job not yet ended gives back at once: how long it has been where it is, and what keeps its promise — the
     item of the queue it comes up as, the plan of a topic that awaits it — or that only a check brings it back."""
     plans, item = _awaiting(ws, j["id"]), workqueue.job_item(ws.g, j["id"])
-    out = [f"{head} {_flight(j)}"]
+    out = [f"{head} {_flight(j)}", *_behind(ws, j)]
     if plans:
         out.append(f"PROMISE: plan {_names(ws, plans)} awaits it: when the job ends the plan turns {work.DUE}, and start "
                    f"lists it under {work_api.DUE_HEADING}.")
@@ -448,13 +476,21 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     Its output comes back if it ends within `wait` seconds (at most 50); otherwise its promise, at once, and it
     goes on. Name the `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
     topic awaits it, so the result comes back even to a later conversation. With a `session` alone the queue holds
-    it: go on with the work, and what has ended comes up as the next item. `timeout` bounds the run (at most the
-    container's)."""
+    it: go on with the work, and what has ended comes up as the next item. Several that do not need each other: give
+    each `wait=0`, and they run side by side, as many as the container runs at once. `timeout` bounds the run (at
+    most the container's)."""
     ws = W()
     _sweep(ws)
     plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
     jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
-    return _started(ws, jid, wait, plan, session=session)
+    slept = _SLEEPS.match(command)
+    warn = ([f"HINT: a line that begins by sleeping holds one of the places its container runs at once. {BESIDE}; what a job "
+             "came to comes up in the queue (pop, ack) once it has ended, or by job(action='check') between two pieces."]
+            if slept and float(slept[1]) >= 10 else None)
+    return _started(ws, jid, wait, plan, warn, session=session)
+
+
+_SLEEPS = re.compile(r"\s*sleep\s+(\d+(?:\.\d+)?)s?\b")
 
 
 def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,

@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
                                        "--data-dir (remote)")
     rn.add_argument("--data-dir", help="the remote server's data directory (RHB_DATA_DIR)")
     rn.add_argument("--once", action="store_true", help="start what is queued, wait for it, and exit")
-    rn.add_argument("--workers", type=int, default=4)
+    rn.add_argument("--workers", type=int, default=0, help="jobs a store runs at once, over all its containers")
     sub.add_parser("sandbox-check", help="report the sandbox primitives this host offers")
     mo = sub.add_parser("mounts", help="root: stage the offered directories (RHB_SANDBOX_MOUNTS) for every user, "
                                        "idmapped to the handbook's user (<name>-mounts.service)")
@@ -683,7 +683,7 @@ def _runner(args: argparse.Namespace) -> int:
     import time
 
     from .agents.crew import CrewService
-    from .agents.workspace import Runner, Workspace
+    from .agents.workspace import WORKERS, Runner, Workspace
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     runners: dict[str, Runner] = {}
@@ -695,7 +695,7 @@ def _runner(args: argparse.Namespace) -> int:
     def runner_for(db: str) -> Runner:
         r = runners.get(db)
         if r is None:
-            r = runners[db] = Runner(Workspace(Handbook(db)), workers=args.workers)
+            r = runners[db] = Runner(Workspace(Handbook(db)), workers=args.workers or WORKERS)
         return r
 
     def stores() -> list[str]:

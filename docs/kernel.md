@@ -239,7 +239,14 @@ rule below.
 - **Limits**: memory and cpu through a delegated cgroup leaf per job (the runner unit has
   `Delegate=yes`), else RLIMIT_AS; the workspace's size is watched during a run and a job that takes
   it over the policy's `disk_mb` is stopped (one that is over it already may not grow it: it is in the
-  shell that files are removed).
+  shell that files are removed). It is measured beside the jobs, by one `du` at a time however many run,
+  and no job waits for it: a workspace of a million files takes seconds to walk, minutes on a slow disk.
+- **Side by side**: a job is a process of its own, and a thread of the runner that waits for it. How many
+  of one container run at once is its policy's `concurrent`, over all of the user's conversations; the
+  next ones are `queued`, and their promise says what they wait for (`WAITS`). A store runs at most 32
+  (`refhandbook runner --workers`). A tool call holds the server's lock while it reads or writes the
+  store and lets go of it while it waits for a job. A client may still send the calls of one message one
+  after the other: those that need not wait for each other are given `wait=0`.
 - **The host never follows a name the sandbox can write**: `files` walks paths on directory
   descriptors with O_NOFOLLOW and opens only regular files (O_NONBLOCK, then fstat).
 
