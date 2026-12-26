@@ -18,7 +18,7 @@ KEYS: commands; tools; how do I; which tool; 명령; 도구; 어떻게
 | make a topic, route it to a node | entry_node · ref · unref · bookmark · tag |
 | read one node or a topic | open_node; its links: refs |
 | read many nodes | query (one SELECT) |
-| find and read a card | lookup, open_entry; write one: save_entry, relate |
+| find a card or an ability; write one | lookup, open_entry; save_entry (tag skill: start lists it), relate |
 | read so that it counts as read | the same, with session |
 | keep a short note of your own | memo |
 | do anything in the sandbox | shell (a command line in a container); read what it came to: job |

@@ -2,6 +2,7 @@
 KIND: reference
 WHEN: something is to be computed, built or run
 KEYS: sandbox; shell; compute; run a script; job; promise; workspace; files; 샌드박스; 쉘; 명령; 계산; 실행; 파일
+TAGS: skill
 
 | tool | does |
 |---|---|

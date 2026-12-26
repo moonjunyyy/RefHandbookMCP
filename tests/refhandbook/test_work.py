@@ -19,14 +19,24 @@ def test_start_says_what_the_conversation_has_then_what_to_do_when(hb):
     out = work_api.start()
     assert out.startswith("SESSION S1-") and "pop(session, said=" in out
     head, first = out.split("IN HAND (taken for you; ack it when done):")
-    assert head.index("HAVE (0 of 1 done)") < head.index("DO (what you see") < head.index("SIGNALS") < head.index("TOPICS:")
+    assert head.index("HAVE (0 of 1 done)") < head.index("DO (what you see") < head.index("SIGNALS") < head.index("CAN (") < head.index("KNOW (")
     assert "in hand      1 sys-intake" in head and "next         nothing is queued" in head
-    assert "→ sys-correction" in head and head.count("→ sys-") == 12 and "→ sys-search" in head
+    signals = head.split("SIGNALS")[1].split("\nCAN (")[0]
+    assert "→ sys-correction" in signals and signals.count("→ sys-") == 12 and "→ sys-search" in signals
     assert "their words" not in out and "→ sys-intent" in out and "→ sys-restatement" in out
-    assert "TOPICS: none yet. entry_node(title) makes one" in out
+    assert "KNOW (topics): none yet. entry_node(title) makes one" in out
     assert "might forget" not in out  # work is queued on what is seen, not on a feeling
-    assert len(head) < 4000  # what a conversation reads before anything else is short
+    assert len(head) < 5200  # what a conversation reads before anything else is short
     assert "card sys-intake" in first  # and then the first item: the intake of the user's message
+
+
+def test_start_lists_the_abilities_beside_the_topics_and_anyone_adds_one(w, hb):
+    can = work_api.start().split("\nCAN (")[1].split("\nKNOW (")[0]
+    assert "→ sys-sandbox" in can and "→ sys-verify" in can and "→ sys-correction" not in can
+    assert "lookup(<what you see>)" in can
+    hb.save_entry(title="Draw a screen", condition="a page or a screen is to be made", items=[{"text": "draw"}], tags=["skill"], atomic=True)
+    lines = work_api.start().split("\nCAN (")[1].splitlines()
+    assert lines[1] == "  a page or a screen is to be made → draw-a-screen"  # the store's own first
 
 
 def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_work_first(w):
@@ -35,7 +45,7 @@ def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_wor
     w.add("directive", "derive the chart")
     w.add("plan", "run the check")
     w.add("claim", "the chart is conformal", by="user")
-    topics = work_api.start().split("TOPICS:")[1].splitlines()[1:]
+    topics = work_api.start().split("KNOW (")[1].splitlines()[1:]
     assert topics[0] == f"  {w.E}  geo · Log chart — 1 open directive, 1 plan, 1 to re-judge"
     assert topics[1] == f"  {quiet}  quiet · A quiet topic"
 

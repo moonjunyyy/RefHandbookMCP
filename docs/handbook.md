@@ -170,7 +170,16 @@ load tool descriptions late, so nothing a conversation must know before its firs
 Everything else is the result of `start`, in this order: the session; `HAVE`, what the conversation holds (the
 item in hand, what is on hold, what comes next, what waits for the reply, plans whose awaited work came back);
 `DO`, a line a situation, what is seen on the left and what is done on the right; the signal cards as
-`situation → card`; the topics with what is open in each; and the item in hand, whole.
+`situation → card`; `CAN`, the abilities; `KNOW`, the topics with what is open in each; the memos; and the item
+in hand, whole.
+
+**Abilities stand beside knowledge.** The graph is there so that nothing stands between what is known, what can be
+done and what is remembered. `start` used to list topics alone, so a conversation began from the ledger and never
+met a procedure it had not already thought to look up. A card tagged `skill` is the first card of a way of working:
+its condition says when, its steps send (`>>`) to the cards of its parts, and those name the script or the line of
+shell and what it runs in. `start` lists such cards as `situation → card`, a store's own before the server's, with
+what the development container holds and how many scripts are kept. Any conversation adds one: `save_entry` with the
+tag. A card that only says where things are is knowledge: it is routed from its topic and is not tagged.
 
 **Why that order, and where it is from.** Until 2026-12-26 `start` began with five sentences on how to work and a
 paragraph on how the queue is ordered, and `push` was for "anything you might forget". Models read it and queued

@@ -2,6 +2,7 @@
 WHEN: the user brings an idea and its standing among known work is wanted
 KEYS: is this known; novelty; related work; situate; 이미 있는 건가; 관련 연구; 위치
 GOAL: the idea's minimal claim, where it coincides with known work and where it diverges
+TAGS: skill
 
 1. Extract the minimal claim: what the idea asserts, before any polishing, and the objects involved.
 2. IF a neighbor is known only from recall: it is searched for, several at once, while the claim is stated >> sys-search

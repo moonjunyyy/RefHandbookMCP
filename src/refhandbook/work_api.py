@@ -2,8 +2,9 @@
 
     start    open the session: the first call of every conversation. It returns, in this order, what the
              conversation has (the session token every write names, the item in hand, what is queued, what came
-             back), what to do when (DO: a line a situation), the signal cards, the topics with what is open in
-             each, and the item in hand whole (the intake of the user's message: workqueue.py).
+             back), what to do when (DO: a line a situation), the signal cards, what it can do (CAN), what is
+             known (KNOW: the topics with what is open in each) and remembered (memos), side by side, and the
+             item in hand whole (the intake of the user's message: workqueue.py).
     add      one node: one statement of one type, routed from one topic, resting on its basis.
     set      one field of one node.
     link     one edge.            unlink  take one edge away.
@@ -174,6 +175,39 @@ def _signals() -> list[str]:
         f"  {r[1].strip()} → {r[0]}" for r in rows]
 
 
+ABILITY = "skill"  # the tag of a card that opens an ability: a way to do a kind of work, not where a thing is
+
+
+def _abilities(g: Graph) -> list[str]:
+    """What can be done here, found from the situation: the cards tagged `skill` (each the first card of one way of
+    working: its steps send to the others, the scripts and what they run in), then what the development container
+    holds, the scripts that are kept, and how to look for the rest. A card anyone tags is on the list."""
+    hb = graphs.hb()
+    rows = hb.db.execute(
+        "SELECT e.id, e.condition FROM entries e JOIN tags t ON t.entry_id = e.id WHERE t.tag = ?"
+        " ORDER BY e.id LIKE 'sys-%', e.updated_at DESC, e.id", (ABILITY,)).fetchall() if _has(hb, "tags") else []
+    out = ["CAN (abilities: when one fits, open its card — open_entry — and work by it; it is yours to use unasked)"]
+    out += [f"  {r[1].strip().splitlines()[0][:150]} → {r[0]}" for r in rows[:2 * SHOWN]]
+    if len(rows) > 2 * SHOWN:
+        out.append(f"  and {len(rows) - 2 * SHOWN} more: index(group_by='tag')")
+    dev = g.get_node("policy:dev")
+    held = [str(x).removeprefix("sys:").split("@")[0] for x in (dev["attrs"].get("layers") or [])] if dev else []
+    scripts = g.db.execute("SELECT COUNT(*) FROM k_nodes WHERE type = 'script' AND state = 'active'").fetchone()[0]
+    if dev:
+        out.append("  a command, a build, a calculation → shell(command)" + (f": the container holds {', '.join(held)}" if held else ""))
+    if scripts:
+        out.append(f"  a thing done here before → run(name): {_count(scripts, 'script')} kept, cap(action='list', kind='script')")
+    n = hb.db.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    out.append(f"  anything else → lookup(<what you see>): {_count(n, 'card')} by situation. A way of working that will be used "
+               f"again: save_entry(…, tags=['{ABILITY}'])")
+    return out
+
+
+def _memos(g: Graph) -> list[str]:
+    n = g.db.execute("SELECT COUNT(*) FROM k_nodes WHERE type = 'memo'").fetchone()[0]
+    return [f"REMEMBER  {_count(n, 'memo')} of earlier conversations: memo(action='list')"] if n else []
+
+
 def _has(hb: Any, table: str) -> bool:
     return hb.db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone() is not None
 
@@ -223,9 +257,9 @@ def _topics(g: Graph) -> list[str]:
         rows.append((not said, -c["updated"], f"  {i}  {name + ' · ' if name else ''}{head}"
                      + (" — " + ", ".join(said) if said else "")))
     if not rows:
-        return ["TOPICS: none yet. entry_node(title) makes one; every node is added to a topic."]
+        return ["KNOW (topics): none yet. entry_node(title) makes one; every node is added to a topic."]
     rows.sort()
-    out = ["TOPICS: open_node(<id>) shows what is open in one; entry_node(title) makes one"] + [r[2] for r in rows[:SHOWN]]
+    out = ["KNOW (topics: open_node(<id>) shows what is open in one; entry_node(title) makes one)"] + [r[2] for r in rows[:SHOWN]]
     if len(rows) > SHOWN:
         out.append(f"  and {len(rows) - SHOWN} more: query(\"SELECT nid, head FROM nodes WHERE type = 'entry'\")")
     return out
@@ -269,7 +303,7 @@ def start(
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
     it returns the session token every write names, what you have (the item in hand, what is queued, the plans
-    whose awaited work has ended, the open topics) and what to do when."""
+    whose awaited work has ended), what to do when, what can be done here (abilities), and what is known."""
     g = G()
     now = time.time()
     from . import upkeep  # upkeep reads this module's names
@@ -291,7 +325,7 @@ def start(
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
     return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "",
-                      *have, "", *_due(g), DO, "", *_signals(), "", *_topics(g), "",
+                      *have, "", *_due(g), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
                       "IN HAND (taken for you; ack it when done):", first])
 
 

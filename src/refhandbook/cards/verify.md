@@ -2,6 +2,7 @@
 WHEN: a claim is to be decided true or false
 KEYS: verify; check; prove; is it true; 검증; 확인해라; 맞는지
 GOAL: the claim's state follows an executed check against a criterion declared beforehand
+TAGS: skill
 
 * Anything a tool can decide is decided by the tool.
 1. IF the answer may be published or computed elsewhere: it is looked for while the check is set up, and compared >> sys-search
