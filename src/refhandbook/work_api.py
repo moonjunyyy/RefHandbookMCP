@@ -1,8 +1,10 @@
 """The work commands: one session per conversation, and the atomic writes of the graph.
 
-    start    open the session: the first call of every conversation. It returns the session token every
-             write names, the procedure, the signals, the topics with what is open in each, and the first
-             item of the work queue (the intake of the user's message: workqueue.py).
+    start    open the session: the first call of every conversation. It returns, in this order, what the
+             conversation has (the session token every write names, the item in hand, what is queued, what came
+             back), what to do when (DO: a line a situation), the signal cards, what it can do (CAN), what is
+             known (KNOW: the topics with what is open in each) and remembered (memos), side by side, and the
+             item in hand whole (the intake of the user's message: workqueue.py).
     add      one node: one statement of one type, routed from one topic, resting on its basis.
     set      one field of one node.
     link     one edge.            unlink  take one edge away.
@@ -146,15 +148,19 @@ def in_use(g: Graph, within: float = WINDOW) -> bool:
 NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every conversation: it returns the "
                "session, the procedure and what is open. Call start, then repeat this call. Nothing was written.")
 
-PROCEDURE = """\
-PROCEDURE: you run a checklist; you do not keep it in mind. The one thing to remember:
-* Every user message begins with pop(session, said=<what they said, in a few words>).
-1. pop gives the next item and the card that says how: do what it says, nothing else, then ack(item, response) — ack hands you the next one. Read-do: the card is read as it is done, not recalled.
-2. A card's step that begins IF is a branch: ack(item, branch='<the steps whose IF held>') queues only the cards those steps send to.
-3. Anything you might forget, the moment you think of it: push(session, text). What only the user can settle: push(lane='wait').
-4. Each result is one node (add, resting on its basis); each change is one set. A write is never held up: what it needed and the session had not read is queued, mandatory, ahead of the rest.
-5. pop says REPLY when nothing is left: answer the user, put the wait items to them, end(session).
-Every write names the session. A refusal (what a node may hold, a missing node, a conflict) says what to fix: fix it."""
+DO = """\
+DO (what you see → what you do; read it here each time, it is not to be remembered)
+  the user wrote                          → pop(session, said=<what they said, in a few words>), first, every message
+  an item is in hand                      → do that item and nothing else → ack(item, response=<what it came to>)
+  it holds more than one piece of work    → ack(…, queue=[<each piece, in order>]), before the first is begun
+  something new turns up (a failure, a fix, a check, a job to read back, a file to send)
+                                          → push(session, text) in the same message, then go on
+  a step of the card begins IF, and holds → ack(…, branch='<its number>'): only that card is queued
+  it rests on what can be looked up       → search beside it, in the same message (card sys-search)
+  a result · a change                     → add, one node on its basis · set
+  only the user can settle it             → push(session, text, lane='wait'): put to them at the reply
+  a call is refused                       → it says what to fix: fix it, call again
+  HAVE has nothing next                   → reply to the user, then end(session)"""
 
 
 def _signals() -> list[str]:
@@ -165,16 +171,41 @@ def _signals() -> list[str]:
         " ORDER BY id").fetchall() if _has(hb, "tags") else []
     if not rows:
         return []
-    return ["SIGNALS: when one fits, open its card (open_entry) before anything else"] + [
+    return ["SIGNALS (when one fits, open its card before anything else: open_entry)"] + [
         f"  {r[1].strip()} → {r[0]}" for r in rows]
 
 
-GATES = """\
-QUEUE: mandatory first, in the order queued; then priority × exp(−α · waiting), the heaviest first (a session's
-items halve in an hour, shared ones in three days, upkeep ones in a week). Queued for you, mandatory: the card a
-write's occasion needs (intent, types, correction, …), a topic's reading and frame, a directive's lookup,
-sys-refusal after a refusal, a card's required card. end hands what you pushed and did not do to the shared lane:
-nothing pushed is lost."""
+ABILITY = "skill"  # the tag of a card that opens an ability: a way to do a kind of work, not where a thing is
+
+
+def _abilities(g: Graph) -> list[str]:
+    """What can be done here, found from the situation: the cards tagged `skill` (each the first card of one way of
+    working: its steps send to the others, the scripts and what they run in), then what the development container
+    holds, the scripts that are kept, and how to look for the rest. A card anyone tags is on the list."""
+    hb = graphs.hb()
+    rows = hb.db.execute(
+        "SELECT e.id, e.condition FROM entries e JOIN tags t ON t.entry_id = e.id WHERE t.tag = ?"
+        " ORDER BY e.id LIKE 'sys-%', e.updated_at DESC, e.id", (ABILITY,)).fetchall() if _has(hb, "tags") else []
+    out = ["CAN (abilities: when one fits, take it — push(card=<id>), and its parts are queued as you go; unasked)"]
+    out += [f"  {r[1].strip().splitlines()[0][:150]} → {r[0]}" for r in rows[:2 * SHOWN]]
+    if len(rows) > 2 * SHOWN:
+        out.append(f"  and {len(rows) - 2 * SHOWN} more: index(group_by='tag')")
+    dev = g.get_node("policy:dev")
+    held = [str(x).removeprefix("sys:").split("@")[0] for x in (dev["attrs"].get("layers") or [])] if dev else []
+    scripts = g.db.execute("SELECT COUNT(*) FROM k_nodes WHERE type = 'script' AND state = 'active'").fetchone()[0]
+    if dev:
+        out.append("  a command, a build, a calculation → shell(command)" + (f": the container holds {', '.join(held)}" if held else ""))
+    if scripts:
+        out.append(f"  a thing done here before → run(name): {_count(scripts, 'script')} kept, cap(action='list', kind='script')")
+    n = hb.db.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    out.append(f"  anything else → lookup(<what you see>): {_count(n, 'card')} by situation. A way of working that will be used "
+               f"again: save_entry(…, tags=['{ABILITY}'])")
+    return out
+
+
+def _memos(g: Graph) -> list[str]:
+    n = g.db.execute("SELECT COUNT(*) FROM k_nodes WHERE type = 'memo'").fetchone()[0]
+    return [f"REMEMBER  {_count(n, 'memo')} of earlier conversations: memo(action='list')"] if n else []
 
 
 def _has(hb: Any, table: str) -> bool:
@@ -226,9 +257,9 @@ def _topics(g: Graph) -> list[str]:
         rows.append((not said, -c["updated"], f"  {i}  {name + ' · ' if name else ''}{head}"
                      + (" — " + ", ".join(said) if said else "")))
     if not rows:
-        return ["TOPICS: none yet. entry_node(title) makes one; every node is added to a topic."]
+        return ["KNOW (topics): none yet. entry_node(title) makes one; every node is added to a topic."]
     rows.sort()
-    out = ["TOPICS: open_node(<id>) shows what is open in one; entry_node(title) makes one"] + [r[2] for r in rows[:SHOWN]]
+    out = ["KNOW (topics: open_node(<id>) shows what is open in one; entry_node(title) makes one)"] + [r[2] for r in rows[:SHOWN]]
     if len(rows) > SHOWN:
         out.append(f"  and {len(rows) - SHOWN} more: query(\"SELECT nid, head FROM nodes WHERE type = 'entry'\")")
     return out
@@ -271,8 +302,8 @@ def start(
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
-    it returns the session token every write names, the procedure to follow, what is open, the plans whose
-    awaited work (a job) has ended, and the first item of the work queue."""
+    it returns the session token every write names, what you have (the item in hand, what is queued, the plans
+    whose awaited work has ended), what to do when, what can be done here (abilities), and what is known."""
     g = G()
     now = time.time()
     from . import upkeep  # upkeep reads this module's names
@@ -292,9 +323,10 @@ def start(
             workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
-    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "", PROCEDURE, "",
-                      *_signals(), "", GATES, "", *_due(g), *_topics(g), "", "NEXT (taken for you; ack it when done):",
-                      first])
+        have = workqueue.have(g, s["id"], now)
+    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "",
+                      *have, "", *_due(g), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
+                      "IN HAND (taken for you; ack it when done):", first])
 
 
 # ── naming and finding ───────────────────────────────────────────────────
@@ -776,19 +808,22 @@ link, unlink = _rereads(link), _rereads(unlink)
 
 
 def _noted(fn: Any) -> Any:
-    """A refused write is recorded for its session (gates: sys-refusal before the next write), then passed on."""
+    """A refused write is recorded for its session (gates: sys-refusal before the next write), then passed on. One
+    that went through says what the session holds."""
 
     @functools.wraps(fn)
     def run(session: str, *args: Any, **kwargs: Any) -> str:
         try:
-            return fn(session, *args, **kwargs)
+            out = fn(session, *args, **kwargs)
         except Exception as e:
             gates.refused(session, fn.__name__, str(e))
             raise
+        return out if fn is _end_call else f"{out}\n{workqueue.have_line(G(), session.strip())}"
 
     return run
 
 
+_end_call = end
 add, set_field, link, unlink, carry, end = (_noted(f) for f in (add, set_field, link, unlink, carry, end))
 READ_TOOLS: list[Any] = []
 WRITE_TOOLS = [start, add, set_field, link, unlink, carry, end, *workqueue.TOOLS]

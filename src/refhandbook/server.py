@@ -8,12 +8,13 @@ import threading
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import agents_api, cap_api, entry_api, gates, graphs, render, work_api
+from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
 # What a conversation is given when the server is loaded. A client shows only its first few thousand
@@ -22,10 +23,10 @@ from .store import Handbook, HandbookError, slugify
 MAX_INSTRUCTIONS = 900
 INSTRUCTIONS = """\
 start is the first tool call of every conversation: before anything else, and whatever the message says. \
-It returns the session every write names, the procedure, what is open, and the first item of the work queue.
-Then run the queue like a checklist, not from memory: pop gives the next item and the card that says how; do \
-it; ack it, which hands you the next. Every later user message begins with pop(said=…). Push at once anything \
-you might forget. A card's IF step is a branch: ack(branch=…) queues only the branch taken.
+It returns what you have (the session, the item in hand, what is queued) and what to do when.
+You have a queue; you do not keep work in mind. The user wrote → pop(said=…). An item in hand → do it, then \
+ack it with what it came to and the work it opened (queue=[…]); ack hands you the next. Something turns up → \
+push it in the same message. What can be looked up → search beside the work. Nothing left → reply, end.
 A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
 Computation runs in the user's sandbox: shell (a command line in it), files, job (lookup "sandbox")."""
 assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS
@@ -40,6 +41,14 @@ APPEND = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempoten
 _CALLS = threading.RLock()
 
 
+def _sent(out: Any) -> Any:
+    """What a tool gave, as it is sent: a picture goes beside its text, so that a model sees it."""
+    if not isinstance(out, Picture):
+        return out
+    return CallToolResult(content=[TextContent(type="text", text=str(out)), Image(data=out.data, format=out.mime[6:]).to_image_content()],
+                          structured_content={"result": str(out)})
+
+
 def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
     """One call at a time, and refusals keep their text: mcp 2 replaces the message of any exception
     other than ToolError with "Error executing tool <name>", and a REFUSED says what to do."""
@@ -48,7 +57,7 @@ def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
     def run(*args: Any, **kwargs: Any) -> Any:
         with _CALLS:
             try:
-                return fn(*args, **kwargs)
+                return _sent(fn(*args, **kwargs))
             except HandbookError as e:
                 raise ToolError(str(e)) from e
 

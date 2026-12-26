@@ -134,7 +134,7 @@ def test_a_stage_of_opening_that_fails_is_skipped_and_said_and_the_rest_opens(ol
     assert m.problems == ["the server's cards (OSError: the card files are gone)"]
     out = _client(monkeypatch, hb)("start")
     assert out.startswith("SESSION ") and "STORE: opening skipped the server's cards (OSError: the card files are gone)" in out
-    assert "TOPICS:" in out  # the graph works
+    assert "KNOW (" in out  # the graph works
 
 
 # ── a store this code cannot read ───────────────────────────────────────

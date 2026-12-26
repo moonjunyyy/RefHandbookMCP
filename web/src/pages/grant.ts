@@ -55,7 +55,10 @@ export function grantForm(opts: Options, initial?: Json):
   const selects = {
     context: level('context', opts.context), handoff: level('handoff', opts.handoff),
     retention: level('retention', opts.retention),
-    policy: h('select', { name: 'policy' }, opts.policies.map(p => h('option', { value: p, selected: p === g.policy }, p))),
+    policy: h('select', { name: 'policy', required: true },
+      // one that is no longer in force is said, not replaced by the first of the list: what a run may reach is chosen
+      !opts.policies.includes(g.policy) && h('option', { value: '', selected: true, disabled: true }, t('{name} — 없음, 골라 주세요', { name: g.policy })),
+      opts.policies.map(p => h('option', { value: p, selected: p === g.policy }, p))),
     effort: h('select', { name: 'effort' }, opts.efforts.map(e => h('option', { value: e, selected: e === (g.effort ?? '') },
       e || t('기본값')))),
   };

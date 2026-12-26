@@ -10,21 +10,33 @@ from refhandbook import Handbook, entry_api, graphs, server, work_api
 from refhandbook.kernel.packages import work
 from refhandbook.work_api import WorkError
 
-from .conftest import Work, token
+from .conftest import Work, said, token
 
 
 # ── the session: start comes first ───────────────────────────────────────
 
-def test_start_returns_the_session_the_procedure_the_signals_and_the_topics(hb):
+def test_start_says_what_the_conversation_has_then_what_to_do_when(hb):
     out = work_api.start()
-    assert out.startswith("SESSION S1-") and "PROCEDURE: you run a checklist" in out and "pop(session, said=" in out
-    signals = out.split("NEXT (taken for you")[0]
-    assert "SIGNALS:" in signals and "→ sys-correction" in signals and signals.count("→ sys-") == 11
+    assert out.startswith("SESSION S1-") and "pop(session, said=" in out
+    head, first = out.split("IN HAND (taken for you; ack it when done):")
+    assert head.index("HAVE (0 of 1 done)") < head.index("DO (what you see") < head.index("SIGNALS") < head.index("CAN (") < head.index("KNOW (")
+    assert "in hand      1 sys-intake" in head and "next         nothing is queued" in head
+    signals = head.split("SIGNALS")[1].split("\nCAN (")[0]
+    assert "→ sys-correction" in signals and signals.count("→ sys-") == 12 and "→ sys-search" in signals
     assert "their words" not in out and "→ sys-intent" in out and "→ sys-restatement" in out
-    assert "TOPICS: none yet. entry_node(title) makes one" in out
-    head, first = out.split("NEXT (taken for you; ack it when done):")
-    assert len(head) < 3200  # what a conversation reads before anything else is short
+    assert "KNOW (topics): none yet. entry_node(title) makes one" in out
+    assert "might forget" not in out  # work is queued on what is seen, not on a feeling
+    assert len(head) < 5200  # what a conversation reads before anything else is short
     assert "card sys-intake" in first  # and then the first item: the intake of the user's message
+
+
+def test_start_lists_the_abilities_beside_the_topics_and_anyone_adds_one(w, hb):
+    can = work_api.start().split("\nCAN (")[1].split("\nKNOW (")[0]
+    assert "→ sys-sandbox" in can and "→ sys-verify" in can and "→ sys-correction" not in can
+    assert "lookup(<what you see>)" in can
+    hb.save_entry(title="Draw a screen", condition="a page or a screen is to be made", items=[{"text": "draw"}], tags=["skill"], atomic=True)
+    lines = work_api.start().split("\nCAN (")[1].splitlines()
+    assert lines[1] == "  a page or a screen is to be made → draw-a-screen"  # the store's own first
 
 
 def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_work_first(w):
@@ -33,7 +45,7 @@ def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_wor
     w.add("directive", "derive the chart")
     w.add("plan", "run the check")
     w.add("claim", "the chart is conformal", by="user")
-    topics = work_api.start().split("TOPICS:")[1].splitlines()[1:]
+    topics = work_api.start().split("KNOW (")[1].splitlines()[1:]
     assert topics[0] == f"  {w.E}  geo · Log chart — 1 open directive, 1 plan, 1 to re-judge"
     assert topics[1] == f"  {quiet}  quiet · A quiet topic"
 
@@ -93,7 +105,7 @@ def test_add_makes_one_node_routed_from_its_topic_and_resting_on_its_basis(w):
     out = work_api.add(w.s, "object", "The chart is $x = \\log r$.", "geo", basis=["A1"], by="entailed(A1)",
                        evidence="computed: file:/work/x.py")
     rid, nid = out.split()[:2]
-    assert rid == "E1" and out.endswith("· object [established] · rests on A1")
+    assert rid == "E1" and said(out).endswith("· object [established] · rests on A1")
     n = w.g.node(nid)
     assert (n["type"], n["state"], n["origin"], n["author"]) == ("object", "established", "entailed(A1)", "model")
     assert n["attrs"]["rid"] == "E1" and n["attrs"]["xref"] == "geo/E1" and n["attrs"]["evidence"] == "computed: file:/work/x.py"
@@ -165,7 +177,7 @@ def test_a_basis_may_be_in_another_topic(w):
     w.add("result", "Mellin transform of a Gaussian", by="user", evidence="sourced: https://example.org/mellin")
     w.topic("The natural numbers", name="num")
     out = work_api.add(w.s, "object", "the sum over n of Gaussians", "num", basis=["geo/T1"], by="entailed(geo/T1)")
-    assert out.startswith("E1 ") and out.endswith("rests on T1")
+    assert out.startswith("E1 ") and said(out).endswith("rests on T1")
 
 
 # ── set, link, unlink ────────────────────────────────────────────────────
@@ -196,7 +208,7 @@ def test_link_and_unlink_make_and_take_one_edge(w):
     assert [e["dst"] for e in w.g.edges(src=b, type_=work.BASIS)] == [a]
     new = w.add("object", "the first, corrected", by="user")
     assert w.link(new, "replaces", a) == "E3 replaces E1"
-    assert work_api.unlink(w.s, b, "basis", a) == "E2 no longer basis E1" and not w.g.edges(src=b, type_=work.BASIS)
+    assert said(work_api.unlink(w.s, b, "basis", a)) == "E2 no longer basis E1" and not w.g.edges(src=b, type_=work.BASIS)
     with pytest.raises(WorkError, match="no basis link E2 → E1"):
         work_api.unlink(w.s, b, "basis", a)
     with pytest.raises(WorkError, match="type is one of basis, on, replaces"):
@@ -252,7 +264,7 @@ def test_end_names_an_open_directive_of_a_topic_worked_in_and_closes(w):
     assert out.startswith(f"ENDED {later.s}: 1 node changed: E1 [established]")
     assert "DIRECTIVE U1 is open: this session neither changed it (set) nor carried it (carry)" in out
     third = Work(w.hb)
-    assert work_api.carry(third.s, "geo/U1", "waiting for the user's metric") == "U1 carried: waiting for the user's metric"
+    assert said(work_api.carry(third.s, "geo/U1", "waiting for the user's metric")) == "U1 carried: waiting for the user's metric"
     third.set(u, "state", "done")
     assert "U1 [done]" in third.end()
 

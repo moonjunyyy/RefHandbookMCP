@@ -9,7 +9,7 @@ import pytest
 from refhandbook import entry_api, graphs, server, work_api
 from refhandbook.kernel import runtime
 
-from .conftest import node_id, token
+from .conftest import node_id, said, token
 from .test_remote import BASE, FakeAccounts, built, cfg, client, key, site_token  # noqa: F401 — fixtures
 
 G = "/handbook/api/v1"
@@ -147,6 +147,6 @@ def test_a_conversation_that_read_the_node_before_the_edit_is_refused_once(clien
         post(client, "/node/edit", {"id": e1, "field": "text", "value": "the object, edited"})
         with pytest.raises(work_api.WorkError, match="CONFLICT"):
             work_api.set_field(s, e1, "evidence", "given, read again")
-        assert work_api.set_field(s, e1, "evidence", "given, read again") == "E1 evidence set"
+        assert said(work_api.set_field(s, e1, "evidence", "given, read again")) == "E1 evidence set"
     finally:
         graphs.use_resolver(None)

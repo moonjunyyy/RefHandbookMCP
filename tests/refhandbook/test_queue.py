@@ -27,8 +27,36 @@ def test_start_takes_the_intake_of_the_users_message_first(hb, monkeypatch):
     monkeypatch.setattr(server, "_handbook", hb)
     graphs.G()
     out = work_api.start(said="chart the log measure")
-    assert "NEXT" in out and f"card {workqueue.INTAKE}" in out and "FOR        chart the log measure" in out
-    assert "BRANCHES: steps 2, 3, 4, 5" in out and "GO TO [sys-intent]" in out
+    assert "IN HAND" in out and f"card {workqueue.INTAKE}" in out and "FOR        chart the log measure" in out
+    assert "BRANCHES: steps 2, 3, 4, 5, 6" in out and "GO TO [sys-intent]" in out
+
+
+def test_an_ability_is_taken_as_work_and_its_parts_are_queued_in_order(w, hb):
+    for t in ("Part one", "Part two", "Elsewhere"):
+        hb.save_entry(title=t, condition=f"{t} of the whole", items=[{"text": "do it"}], atomic=True)
+    hb.save_entry(title="The whole", condition="a whole is to be made", tags=["skill"], atomic=True, items=[
+        {"when": "it is another's", "text": "go there", "goto": "elsewhere"},
+        {"text": "begin", "goto": "part-one"},
+        {"when": "that was all of it", "text": "the card ends", "ends": True},
+        {"text": "finish", "goto": "part-two"}])
+    sid, g = w.s, graphs.G()
+    with g.tx():
+        g.db.execute("UPDATE k_queue SET state = 'done'")
+
+    def whole():
+        workqueue.push(sid, card="the-whole")
+        shown = workqueue.pop(sid)
+        assert "PARTS: steps 2, 4" in shown and "BRANCHES: steps 1 " in shown
+        return item(shown)
+
+    out = workqueue.ack(sid, whole(), response="a whole", next=False)
+    assert out.index("step 2 → part-one") < out.index("step 4 → part-two") and "elsewhere" not in out
+    assert "[part-one]" in (one := workqueue.pop(sid))
+    workqueue.ack(sid, item(one), response="one", next=False)
+    assert "[part-two]" in (two := workqueue.pop(sid))
+    workqueue.ack(sid, item(two), response="two", next=False)
+    out = workqueue.ack(sid, whole(), response="only the first", branch="3", next=False)  # it ended there
+    assert "part-one" in out and "part-two" not in out
 
 
 def test_a_card_acked_with_a_branch_queues_only_the_card_of_that_branch(w):
@@ -150,3 +178,51 @@ def test_a_shared_item_of_a_topic_comes_to_a_session_that_works_in_that_topic(w,
     other.add("plan", "look at the chart")
     assert "re-derive the chart" in workqueue.pop(other.s)
     assert entry_api
+
+
+def test_every_answer_ends_with_what_the_session_holds(w):
+    i = item(workqueue.pop(w.s))
+    out = workqueue.push(w.s, ["draw the chart", "check its origin"])
+    assert out.startswith("PUSHED 2:") and "draw the chart" in out
+    last = out.splitlines()[-1]
+    assert last.startswith("HAVE (0 of 3 done)") and f"in hand {i} sys-intake" in last and "next 2: " in last
+    assert last.index("draw the chart") < last.index("check its origin")  # in the order they were given
+    out = work_api.add(w.s, "object", "the chart", "geo", by="user", evidence="given")
+    assert out.splitlines()[-1].startswith("HAVE (0 of 3 done)")
+    view = workqueue.pop(w.s, peek=True)
+    assert view.startswith("HAVE (0 of 3 done)") and "\n  in hand      " in view and "\n  next         " in view
+
+
+def test_an_item_left_for_a_new_message_is_on_hold_and_comes_back(w):
+    first = item(workqueue.pop(w.s))
+    out = workqueue.pop(w.s, said="wait, look at the metric first")
+    second = item(out)
+    assert out.splitlines()[-1].count(f"in hand {second} ") == 1 and f"on hold {first}" in out.splitlines()[-1]
+    out = workqueue.ack(w.s, second, response="the metric is diagonal", next=False)
+    assert f"in hand {first} " in out.splitlines()[-1]
+
+
+def test_an_ack_queues_the_work_it_opened_in_the_order_given(w):
+    i = item(workqueue.pop(w.s))
+    out = workqueue.ack(w.s, i, response="three pieces", queue=["find: how others draw it", "draw it", "check it"])
+    assert "queued:" in out and "DO         find: how others draw it" in out  # the first of them is next
+    assert "(1 of 4 done)" in out.splitlines()[-1] and "next 2: " in out.splitlines()[-1]
+    out = workqueue.ack(w.s, item(out.split("queued:")[1]), response="two ways")
+    assert "DO         draw it" in out
+
+
+def test_an_ack_that_says_nothing_or_queues_nothing_goes_through_and_is_told(w):
+    i = item(workqueue.pop(w.s, said="draw the chart"))
+    out = workqueue.ack(w.s, i, response="done")
+    assert f"ITEM {i} done." in out and "RESPONSE missing" in out and "NO WORK QUEUED from this message" in out
+    i = item(workqueue.pop(w.s, said="and its dual"))
+    out = workqueue.ack(w.s, i, response="one piece", queue=["draw the dual"])
+    assert "RESPONSE missing" not in out and "NO WORK QUEUED" not in out
+
+
+def test_work_on_no_list_is_told_so(w):
+    g = graphs.G()
+    with g.tx():
+        g.db.execute("UPDATE k_queue SET state = 'done' WHERE session = ?", (w.s,))
+    out = work_api.add(w.s, "object", "the chart", "geo", by="user", evidence="given")
+    assert "nothing in hand" in out.splitlines()[-1] and "push it" in out.splitlines()[-1]

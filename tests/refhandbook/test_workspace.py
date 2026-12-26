@@ -1,6 +1,7 @@
 """The shared sandbox workspace: the user grants a policy once; the model adds, revises and runs
 scripts within it as background jobs, with no approval per script or run."""
 
+import asyncio
 import base64
 import hashlib
 import os
@@ -9,8 +10,8 @@ import time
 
 import pytest
 
-from refhandbook import Handbook, cap_api, cli, graphs, work_api
-from refhandbook.agents import sandbox
+from refhandbook import Handbook, cap_api, cli, graphs, server, work_api
+from refhandbook.agents import fs, sandbox
 from refhandbook.agents.workspace import Runner, Workspace, WorkspaceError
 from refhandbook.kernel.graph import Forbidden, KernelError
 from refhandbook.kernel.packages import work
@@ -238,6 +239,24 @@ def test_files_are_read_and_written_by_the_paths_the_container_sees(ws):
         cap_api.files("read", "etc-link/hostname")
     with pytest.raises(WorkspaceError, match="unknown action 'remove'"):
         cap_api.files("remove", "data")
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def test_a_picture_is_read_as_a_picture_from_a_file_or_from_what_a_run_left(ws, monkeypatch):
+    cap_api.files("upload", "shots/sheet", data=base64.b64encode(PNG).decode())  # by its bytes, not by its name
+    assert cap_api.files("read", "shots/sheet") == f"/work/shots/sheet: image/png, {len(PNG)} bytes"
+    ref = ws.g.put_blob(PNG)
+    for given in ({"path": "shots/sheet"}, {"ref": ref}):
+        text, seen = asyncio.run(server.make().call_tool("files", {"action": "read", **given})).content
+        assert "image/png" in text.text and base64.b64decode(seen.data) == PNG and seen.mime_type == "image/png"
+    assert cap_api.files("read", ref=ws.g.put_blob("measured: 3")) == "measured: 3"
+    with pytest.raises(WorkspaceError, match="not a text"):
+        cap_api.files("read", ref=ws.g.put_blob(b"a\0b"))
+    monkeypatch.setattr(fs, "PICTURE_MAX", 20)
+    with pytest.raises(WorkspaceError, match="make it smaller in the shell"):
+        cap_api.files("read", "shots/sheet")
 
 
 def test_bytes_go_in_and_out_whole_or_in_pieces(ws):
@@ -607,3 +626,36 @@ def test_recipe_keeps_safe_relative_links(tmp_path):
     fetch.unpack(buf, str(tmp_path / "layer"), 1)
     assert (tmp_path / "layer/bin/npm").read_bytes() == b"node binary"
     assert (tmp_path / "layer/bin/npx").read_bytes() == b"node binary"
+
+
+def test_what_names_no_container_is_under_the_development_one(ws):
+    """The default policy may be out of force: a script or a unit that names none goes where a line of the shell does."""
+    assert ws.container() == "dev"
+    ws.dematerialize("policy", "default")
+    cap_api.cap("add", kind="script", name="plain", spec={"interpreter": "sh"}, body="echo hi\n")
+    ws.put_script("put", "echo hi\n", actor="user")
+    cap_api.cap("add", kind="layer", name="unit", body="true\n")
+    for kind, name in (("script", "plain"), ("script", "put"), ("layer", "unit")):
+        assert ws.caps.history(kind, name)[-1]["spec"]["policy"] == "dev", name
+    with pytest.raises(WorkspaceError, match="no policy 'default' in force"):  # one that is named is never replaced
+        cap_api.cap("add", kind="script", name="named", spec={"interpreter": "sh", "policy": "default"}, body="echo hi\n")
+
+
+def test_a_build_seen_before_it_is_committed_is_not_forgotten(ws, tmp_path, monkeypatch):
+    """A unit's build is queued inside the change of its record; the runner, another process, may see the marker first."""
+    monkeypatch.setenv("RHB_RUNNER", "external")
+    r = Runner(Workspace(Handbook(tmp_path / "u.db")), cgroups=False)
+    with ws.g.tx():
+        cap_api.cap("add", kind="layer", name="unit", body="true\n", spec={"policy": "dev"})
+        jid = ws.caps.get("layer", "unit")["attrs"]["building"]
+        marker = ws.base / "queue" / jid[4:]
+        assert marker.exists() and r._claim() is None and marker.exists()
+    assert (r._claim() or {}).get("id") == jid
+    # and one whose marker went is found again from the store
+    cap_api.job("cancel", jid)
+    again = ws.submit_command("true", actor="model")
+    (ws.base / "queue" / again[4:]).unlink()
+    assert r._claim() is None
+    r.reap_lost()
+    assert (r._claim() or {}).get("id") == again
+    r.close()

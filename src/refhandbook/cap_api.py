@@ -39,8 +39,8 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
-from . import work_api
-from .agents.fs import FileSystem
+from . import work_api, workqueue
+from .agents.fs import FileSystem, shown
 from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
 from .kernel.capabilities import DAY, KINDS, CapError
 from .kernel.packages import work
@@ -167,8 +167,8 @@ def _formed(j: dict[str, Any]) -> list[str]:
     if v := a.get("verdict"):
         out.append(f"VERDICT {'passed' if v['passed'] else 'FAILED'} — {v['condition']} (judged by the server)")
     for k, f in (a.get("files") or {}).items():
-        out.append(f"FILE {k}: {f['name']} ({f['bytes']} B) — files(action='upload', path=<where>, ref='{f['blob']}') "
-                   "makes it a file")
+        out.append(f"FILE {k}: {f['name']} ({f['bytes']} B) — files(action='read', ref='{f['blob']}') "
+                   "shows it (a picture too); action='upload', path=<where> with that ref makes it a file")
     if a.get("dropped"):
         out.append(f"DROPPED (written, not declared): {', '.join(a['dropped'])}")
     return out
@@ -426,14 +426,16 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     _sweep(ws)
     plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
     jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
-    return _started(ws, jid, wait, plan)
+    return _started(ws, jid, wait, plan, session=session)
 
 
-def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None) -> str:
+def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,
+             session: str = "") -> str:
     _ensure_runner(ws)
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
-    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else [])])
+    held = [workqueue.have_line(ws.g, session.strip())] if session.strip() else []
+    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else []), *held])
 
 
 def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
@@ -460,7 +462,7 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
     plan = _binding(ws, session, topic, basis, why, " ".join([name, *(args or [f"{k}={v}" for k, v in (inputs or {}).items()])]))
-    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn)
+    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn, session)
 
 
 def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str = "",
@@ -500,7 +502,8 @@ def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str =
 def files(action: Literal["read", "write", "upload", "download"] = "read", path: str = ".", text: str = "", data: str = "",
           ref: str = "", offset: int = 0, limit: int = 0, sha256: str = "", container: str = "") -> str:
     """The files of a container, by the paths it sees them at: /work/… (a relative path starts there) and the
-    folders it mounts, as /Workspace/… . read: a file's text from `offset` (bytes), or what is in a folder.
+    folders it mounts, as /Workspace/… . read: a file's text from `offset` (bytes), a picture as a picture, or what
+    is in a folder; with `ref`, a stored blob (a file a run left) in place of a path.
     write: the whole file, from `text` or a stored blob (`ref`). upload: a file from bytes: `data` in base64, or
     `ref`; a large one in pieces, each at the `offset` where the last ended, `sha256` (of the whole) with the last.
     download: a file's bytes in base64 from `offset`, with the size and sha256 of the whole. Missing folders are
@@ -508,7 +511,7 @@ def files(action: Literal["read", "write", "upload", "download"] = "read", path:
     ws = W()
     fs = FileSystem(ws, container)
     if action == "read":
-        return fs.read(path, offset, limit)
+        return shown(f"blob {ref[:12]}", ws.g.get_blob(ref)) if ref else fs.read(path, offset, limit)
     if action == "download":
         d = fs.download(path, offset, limit)
         head = f"{fs.name(path)}: bytes {d['offset']}-{d['offset'] + len(d['data'])} of {d['size']}, sha256 {d['sha256']}"

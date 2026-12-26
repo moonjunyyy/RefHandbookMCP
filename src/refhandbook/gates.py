@@ -1,6 +1,6 @@
 """Gates: the steps of the procedure that were left to the model's will, queued by the server instead.
 
-start's PROCEDURE and the cards say what to read before what to write. A model that lets its first reaction
+start's DO and the cards say what to read before what to write. A model that lets its first reaction
 decide the output skips them (2026-12-18: sessions graded another AI's draft line by line without the card that
 covers exactly that). These gates first refused the write until the read was done; the refusals came late (after
 the work was composed), so the model read to get past them, and each refusal asked for one more read

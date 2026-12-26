@@ -145,7 +145,7 @@ card capability record, an import) save without a base and replace what is store
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
-| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window, else a promise kept by a plan that awaits it); reading, writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
+| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window, else a promise kept by a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
 | `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
@@ -167,15 +167,41 @@ are declared with inverses, and search ranks alerting cues above free text.
 under 900 characters (`server.MAX_INSTRUCTIONS`, tested): `start` is the first tool call of every
 conversation. A client shows only the first few thousand characters of a server's instructions and may
 load tool descriptions late, so nothing a conversation must know before its first call is anywhere else.
-Everything else is the result of `start`: the session, the procedure (one thing to remember and five
-steps), the signal cards as `situation → card`, the topics with what is open in each, and the first item.
+Everything else is the result of `start`, in this order: the session; `HAVE`, what the conversation holds (the
+item in hand, what is on hold, what comes next, what waits for the reply, plans whose awaited work came back);
+`DO`, a line a situation, what is seen on the left and what is done on the right; the signal cards as
+`situation → card`; `CAN`, the abilities; `KNOW`, the topics with what is open in each; the memos; and the item
+in hand, whole.
+
+**Abilities stand beside knowledge.** The graph is there so that nothing stands between what is known, what can be
+done and what is remembered. `start` used to list topics alone, so a conversation began from the ledger and never
+met a procedure it had not already thought to look up. A card tagged `skill` is the first card of a way of working:
+its condition says when, its steps send (`>>`) to the cards of its parts, and those name the script or the line of
+shell and what it runs in. `start` lists such cards as `situation → card`, a store's own before the server's, with
+what the development container holds and how many scripts are kept. Any conversation adds one: `save_entry` with the
+tag. An ability is taken as work, `push(card=<id>)`: a step that sends on (`>>`) under no condition is a part, and the
+ack of the card queues its parts in order; under an `IF` it is a branch, queued when named. A card that only says
+where things are is knowledge: it is routed from its topic and is not tagged.
+
+**Why that order, and where it is from.** Until 2026-12-26 `start` began with five sentences on how to work and a
+paragraph on how the queue is ordered, and `push` was for "anything you might forget". Models read it and queued
+nothing: a description is not an instrument, and nobody notices that they are about to forget. The shape is now the
+one a flight deck's quick reference handbook has. From CAA CAP 676: a drill opens with what it is for and how to
+know it is the right one, then the actions, the situation on the left and the action on the right. From CAP 708
+(electronic checklists): what is outstanding is in view in one place, with how far along it is; a list put aside for
+a more urgent one keeps its state and comes back; what is unfinished is shown again before the end. From Degani and
+Wiener (NASA CR 177549): a response says the value, never "checked", and what matters most comes first, since
+interruptions come later. Not taken over: conditions as yes/no questions (CAP 708 5.3.1) — the cards say `IF`.
 
 **The work queue** (`workqueue.py`). The model runs a checklist; it does not keep one in mind. `pop` gives
-the next item and the card that says how; the model does it and `ack`s it, and `ack` hands it the next.
-The one thing it remembers is that every user message begins with `pop(said=…)`, which queues the intake
-card (`sys-intake`) first. A card's step that begins `IF` is a branch: `ack(branch=…)` names the steps whose
-condition held, and only their cards are queued, after the choice. Whatever the model might forget it
-`push`es at once; `push` is never refused (without a session it goes to the shared lane). An item lives in
+the next item and the card that says how; the model does it and `ack`s it with what it came to and the work
+it opened (`queue=[…]`, a piece a line), and `ack` hands it the next. Every user message begins with
+`pop(said=…)`, which queues the intake card (`sys-intake`) first; the item then in hand is on hold. Every
+answer to a call that names the session ends with a `HAVE` line: how many of its items are done, what is in
+hand, what is next. An ack with no real response, a message none of whose work was queued, and a write with
+nothing in hand are told so there, and go through. A card's step that begins `IF` is a branch: `ack(branch=…)` names the steps whose
+condition held, and only their cards are queued, after the choice. What turns up on the way (a failure, a
+fix, a job to read back) is `push`ed in the same message; `push` is never refused (without a session it goes to the shared lane). An item lives in
 a lane: `session` (this conversation), `user` (shared by every session of the store; a session takes the
 ones of the topics it worked in, or any with `pop(lane='user')`), `wait` (only the user can settle it:
 never popped, put to the user in the reply), or `upkeep` (disposal candidates, below; taken like the shared

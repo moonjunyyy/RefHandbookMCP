@@ -32,6 +32,7 @@ export const AGENTS: Record<string, string> = {
   '가격 모름 {n}턴': '{n} turns unpriced',
   '모델 이름': 'Model name',
   '직접 입력…': 'Type it…',
+  '{name} — 없음, 골라 주세요': '{name} — gone, choose one',
   '기본값': 'Default',
   '한도': 'Limits',
   '정리 · 실행 환경': 'Pruning · environment',

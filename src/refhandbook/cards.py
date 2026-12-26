@@ -6,7 +6,7 @@ A card file is short and has one shape:
     WHEN: <the situation, one line>          the card's condition
     KEYS: <cue>; <cue>; …                    what lookup finds it by
     GOAL: <what following it achieves>       optional
-    TAGS: signal                             optional; a signal card is listed by start
+    TAGS: signal                             optional; start lists a signal card under SIGNALS, a skill card under CAN
     KIND: reference                          optional; a reference card's text follows the blank line as it is
 
     * <what to do at once, before reading on>

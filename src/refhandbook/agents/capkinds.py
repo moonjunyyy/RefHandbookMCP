@@ -536,7 +536,7 @@ class ScriptKind(Kind):
             raise CapError(f"unknown script fields {sorted(bad)}")
         ws = _ws(reg)
         spec.setdefault("interpreter", "sh")
-        spec.setdefault("policy", ws.DEFAULT)
+        spec["policy"] = ws.container(spec.get("policy") or "")  # none named: where a line of the shell runs
         reqs = spec.get("requires") or []
         if isinstance(reqs, str):
             reqs = reqs.split()
@@ -628,7 +628,7 @@ class LayerKind(Kind):
             raise CapError(f"unknown layer fields {sorted(bad)} (a build runs under its policy: its network, "
                            "limits and timeout)")
         ws = _ws(reg)
-        spec.setdefault("policy", ws.DEFAULT)
+        spec["policy"] = ws.container(spec.get("policy") or "")  # none named: where a line of the shell runs
         pol = ws.policy(spec["policy"])["attrs"]  # in force: the build is a sandbox of that grant, never a wider one
         parents = spec.get("parents") or []
         if any(PIN_RE.match(p) and PIN_RE.match(p).group(1) == name for p in parents):

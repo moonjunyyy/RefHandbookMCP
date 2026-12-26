@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from refhandbook import server
+from refhandbook import Handbook, server
 from refhandbook.agents import keys as K
 from refhandbook.agents.presets import Presets
 from refhandbook.agents.team import Team
@@ -79,6 +79,19 @@ def test_each_key_lists_its_own_models(api):
     assert call(api, "DELETE", "/keys/custom/gpu").status_code == 404
     opts = call(api, "GET", "/options").json()
     assert opts["max_routes"] == 16 and "default" in opts["policies"] and opts["roles"] == ["lead", "worker", "verifier"]
+
+
+def test_a_run_is_given_a_container_that_is_in_force_or_none(api, cfg):
+    """The form starts on the development one; a grant under one that is out of force is refused, since which one a run
+    may reach is the user's to choose."""
+    ws = Workspace(Handbook(cfg.data_dir / "users" / "moon.db"))
+    call(api, "GET", "/options")
+    assert call(api, "GET", "/options").json()["defaults"]["policy"] == ws.container() == "dev"
+    ws.dematerialize("policy", "default")
+    route = ("anthropic/main", "claude-opus-5-5", ["lead"])
+    r = call(api, "POST", "/runs", {"goal": "survey", "grant": {**grant(route), "policy": "default"}})
+    assert r.status_code == 400 and "container 'default' is not in force: choose one of dev" in r.text
+    assert call(api, "POST", "/runs", {"goal": "survey", "grant": {**grant(route), "policy": "dev"}}).status_code == 201
 
 
 def test_a_run_takes_as_many_routes_as_it_needs(api, cfg):
