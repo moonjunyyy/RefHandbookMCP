@@ -10,7 +10,7 @@ export const GRAPH: Record<string, string> = {
   '카드': 'Card',
   '보기 크기': 'Scale',
   '함께 그릴 것': 'Drawn with the topics',
-  '한 주제가 다른 주제로 바로 이어집니다.': 'One of the two leads straight to the other.',
+  '바로 이어짐': 'one leads to the other',
   '함께 닿는 행': 'Statements both reach',
   '함께 가진 태그': 'Tags both have',
   '주제 목록': 'All topics',

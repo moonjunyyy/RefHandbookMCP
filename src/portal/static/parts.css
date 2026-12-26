@@ -476,7 +476,7 @@ dialog:has(.writing) { width: min(70rem, 94vw); max-width: none; }
 .writing-read { height: 100%; overflow: auto; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--bg); }
 .writing-read[data-empty]::before { content: attr(data-none); color: var(--muted); }
 .writing-read > :first-child { margin-top: 0; }
-@media (max-width: 860px) { .writing { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); height: 62vh; } }
+@media (max-width: 760px) { .writing { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); height: 62vh; } }
 /* the page's keys, as declared (R14) */
 ul.keys { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: var(--s5); }
 ul.keys li { display: flex; align-items: center; gap: var(--s3); padding: var(--s1) 0; break-inside: avoid; }
@@ -517,11 +517,11 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 .widget.carried { z-index: 5; box-shadow: var(--shadow-pop); pointer-events: none; opacity: .92; }
 .widget-drop { border: 2px solid var(--accent); border-radius: var(--panel-radius); background: var(--accent-soft); pointer-events: none; }
 .widget.resizing { z-index: 5; outline: 2px solid var(--accent); outline-offset: -2px; }
-.widget.resizing::after { content: attr(data-sizing); position: absolute; right: var(--s5); bottom: var(--s2); padding: 1px var(--s2); border-radius: var(--control-radius);
+.widget.resizing::after { content: attr(data-sizing); position: absolute; right: var(--s5); bottom: var(--s2); padding: 0 var(--s2); border-radius: var(--control-radius);
                           background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); font: 600 .8rem/1.4 var(--sans); }
 /* its mark is small, what takes it is a fingertip's */
 .widget-grip { position: absolute; right: 0; bottom: 0; width: 1.75rem; height: 1.75rem; cursor: nwse-resize; touch-action: none; opacity: 0; transition: opacity .12s; }
-.widget-grip::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: .7rem; height: .7rem;
+.widget-grip::after { content: ""; position: absolute; right: var(--s1); bottom: var(--s1); width: .7rem; height: .7rem;
                       border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-radius: 0 0 var(--control-radius) 0; }
 @media (pointer: coarse) { .widget-grip { opacity: .6; } }
 .widget:hover .widget-grip, .widget:focus .widget-grip, .widget:focus-within .widget-grip { opacity: .8; }
@@ -970,7 +970,7 @@ button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
 .kg-topics { list-style: none; margin: 0 0 var(--s3); padding: 0; }
 .kg-topics li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); font-size: .9rem; }
 .kg-topics li:first-child { border-top: 0; }
-.kg-topics button.link { min-width: 0; text-align: start; color: var(--text); overflow-wrap: anywhere; }
+.kg-topics button.link { min-width: 0; text-align: start; color: var(--text); }
 .kg-topics button.link:hover { color: var(--accent); }
 .kg-back { margin: 0 0 var(--s2); font-size: .85rem; }
 .kg-side h2 { margin: 0 0 var(--s1); font-size: 1.05rem; }

@@ -294,7 +294,7 @@ WIDGET = '[[app]]\nid = "x"\ntitle = "X"\nstatic = true\n[[app.widget]]\n'
 
 @pytest.mark.parametrize("bad, message", [
     (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\n[[app.widget]]\nid = "w"\ntitle = "W2"\nmodule = "w2.js"\n', "declared twice"),
-    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\nsize = "3x3"\n', "size is one of"),
+    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\nsize = "5x5"\n', "size is one of"),
     ('[[app]]\nid = "x"\ntitle = "X"\nstatic = true\noptional = false\ndefault = true\n', "default is for an optional app"),
     (WIDGET + 'id = "w"\ntitle = "W"\n', "needs id, title and module"),
     (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\ncolour = "red"\n', "unknown widget fields"),

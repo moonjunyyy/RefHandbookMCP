@@ -9,7 +9,7 @@
 // One file, importing no other page: it can become an app of its own without being written again. Its tab beside the
 // tree (pages/tree.ts) reads the same graph as a tree.
 
-import { api, button, empty, h, keys, link, main, message, pageHead, replace, title } from '/auth/static/site.js';
+import { api, button, empty, h, keys, link, main, message, pageHead, replace, tag, title } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { editButton } from '../lib/kg-edit';
 import { DENSE, disc, layOut, part, seed, shortName, tiesOf, viewOf } from '../lib/kg-map';
@@ -439,8 +439,7 @@ export async function graph(): Promise<void> {
     const name = (id: string) => button(shortName(at.get(id)!.title), () => pick(id), 'link');
     const list = (what: string, ids: string[]) => ids.length > 0 && [h('h3', null, `${what} ${ids.length}`),
       h('ul', { class: 'kg-topics' }, ids.map(i => h('li', null, button(raw.get(i)?.title ?? i, () => pick(i), 'link'))))];
-    replace(side, back(), h('h2', null, name(k.a), ' ↔ ', name(k.b)),
-      k.route && h('p', { class: 'muted' }, t('한 주제가 다른 주제로 바로 이어집니다.')),
+    replace(side, back(), h('h2', null, name(k.a), ' ↔ ', name(k.b), k.route && [' ', tag(t('바로 이어짐'))]),
       list(t('함께 닿는 행'), k.rows), list(t('함께 가진 태그'), k.tags));
   }
 
