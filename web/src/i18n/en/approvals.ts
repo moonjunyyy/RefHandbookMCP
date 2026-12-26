@@ -72,7 +72,7 @@ export const APPROVALS: Record<string, string> = {
   '안 됨': 'not mounted',
   '앞의 {size} 는 줄였습니다.': 'The first {size} are left out.',
   '여기서 정하는 것은 모델이 대신할 수 없습니다': 'What is decided here no model can decide for you',
-  '역할마다 위에서부터 첫 경로로 시작하고, 키가 거부되거나 제공자가 계속 실패하면 같은 역할의 다음 경로로 넘어갑니다. 워커에는 싼 모델을 두면 비용이 줄어듭니다.': 'Each role starts on its first route from the top, and moves to its next when a key is refused or a provider keeps failing. A cheap model for the workers lowers the cost.',
+  '역할마다 위에서부터 첫 경로로 시작하고, 키가 거부되거나 제공자가 계속 실패하면 같은 역할의 다음 경로로 넘어갑니다. 워커에는 싼 모델이나 낮은 사고 수준을 두면 비용이 줄어듭니다.': 'Each role starts on its first route from the top, and moves to its next when a key is refused or a provider keeps failing. A cheap model or a low effort for the workers lowers the cost.',
   '예': 'yes',
   '옛 이름은 새 이름을 가리키다 은퇴합니다': 'The old name points to the new one, then retires',
   '오류 출력': 'Error output',

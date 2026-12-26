@@ -991,8 +991,11 @@ class Runner:
                                          "grant the policy again without rw")
                 mounts.append((src, m["target"], m["rw"]))
         formed = bool(j["attrs"].get("form"))
-        if formed:
-            mounts = []  # a script of a form sees its declared inputs and nothing else of the user's
+        apart = formed or bool(j["attrs"].get("apart"))
+        if apart:
+            mounts = []  # a script of a form sees its declared inputs and nothing else of the user's; a run set apart, nothing
+        if apart and not formed:  # nor a way out: the container's tools alone (agents/prove.py)
+            pol = {**pol, "egress": [], "network": False}
         ids = {}
         for src, dst, _ in mounts:
             st = os.stat(src)
@@ -1004,11 +1007,13 @@ class Runner:
             ids.update(branch_ids)
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
         work_dir, ins, argv_more = str(self.ws.work), [], []
-        if formed:  # its own /work: the inputs under in/, what it leaves under out/; it goes with the job
+        if apart:  # its own /work, which goes with the job
+            work_dir = str(jobdir / "work")
+            Path(work_dir).mkdir(parents=True, exist_ok=True)
+        if formed:  # the inputs under in/, what it leaves under out/
             wd = jobdir / "work"
-            (wd / "in").mkdir(parents=True, exist_ok=True)
+            (wd / "in").mkdir(exist_ok=True)
             (wd / "out").mkdir(exist_ok=True)
-            work_dir = str(wd)
             for inp in j["attrs"]["inputs"]:
                 inside = inp.get("at") or f"{forms.IN}/{inp['name']}"
                 if inp["type"] == "text":

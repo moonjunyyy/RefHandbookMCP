@@ -157,8 +157,8 @@ async function run() {
   // (c) the widget module: eq-sandbox's recent boards, from its own store
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() - 1000 }, { id: 'b2', title: '작업판 2', updated: Date.now() }]);
   await open(page, `${BASE}/`, '.widgets');
-  step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 마지막 칸이 '위젯 고르기'다 (C29, 7차)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집")'))
-    && (await page.$eval('.widgets', (g) => g.lastElementChild.matches('button.add-widget') && g.lastElementChild.textContent.includes('위젯 고르기'))) && (await page.$eval('main', (m) => [...m.children].find((c) => !c.matches('.sr-only')).matches('.widgets'))));
+  step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 격자 안에는 위젯뿐이며, 그 아래 가운데에 '위젯 고르기'가 있다 (C29, U70)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집")'))
+    && (await page.$eval('.widgets', (g) => [...g.children].every((c) => c.matches('.widget')))) && (await texts(page, '.home-foot button:not([hidden])')).join() === '+위젯 고르기' && (await page.$eval('main', (m) => [...m.children].find((c) => !c.matches('.sr-only')).matches('.widgets'))));
   await page.keyboard.press('w');
   await page.waitForSelector('dialog[open] .pick-list');
   const rows = await page.$$eval('dialog .pick-row', (els) => els.map((e) => ({ app: e.dataset.app, w: e.dataset.widget, title: e.querySelector('.pick-title').textContent, desc: e.querySelector('.pick-desc').textContent, size: e.querySelector('.tag.size').textContent, h: e.getBoundingClientRect().height, on: e.querySelector('input').checked })));
@@ -185,7 +185,17 @@ async function run() {
   step('배치가 저장되었다', JSON.stringify(mock.get('site', 'prefs').home) === '[{"app":"eq-sandbox","widget":"launcher"},{"app":"wordgen","widget":"launcher"},{"app":"agents","widget":"launcher"},{"app":"calendar","widget":"launcher"},{"app":"eq-sandbox","widget":"boards"}]', JSON.stringify(mock.get('site', 'prefs').home));
   await shot(page, 'c-widgets');
 
-  // (d) in place: keyboard move, remove, a drag by the head, a resize by the grip and by the menu
+  // (c2) nothing was put by hand yet: the cells arrange themselves with no gap left, and there is nothing to fill (U70)
+  const whole = () => page.$eval('.widgets', (g) => { const n = getComputedStyle(g).gridTemplateColumns.split(' ').length, b = [...g.children].map((c) => [c.style.gridColumn, c.style.gridRow].map((x) => x.split(' / span ').map(Number)));
+    return { n, rows: Math.max(...b.map(([, [r, h]]) => r + h - 1)), taken: b.reduce((sum, [[, w], [, h]]) => sum + w * h, 0) }; });
+  const gridOf = await whole();
+  step('손대지 않은 홈은 빈틈없이 선다 — 위젯은 빈자리를 메우는 크기로 (U70)', gridOf.taken === gridOf.n * gridOf.rows && (await page.$eval('.home-foot button:text-is("빈자리 채우기")', (b) => b.hidden)), JSON.stringify(gridOf));
+
+  // (d) in place: keyboard move, remove, a drag by the head, a resize by the grip and by the menu; the launchers in a row,
+  // the widget after them, as someone put them
+  const inRow = mock.get('site', 'prefs');
+  mock.put('site', 'prefs', { ...inRow, home: inRow.home.map((p, i) => ({ ...p, at: { [gridOf.n]: [i + 1, 1] } })) });
+  await open(page, `${BASE}/`, '.widgets .widget[data-widget=boards] .widget-list');
   await page.focus('.widgets .widget:nth-child(5)');
   await page.keyboard.press('Alt+ArrowLeft');
   await sleep(300);
@@ -1187,7 +1197,7 @@ async function run() {
   // (w11) the grid's unit and the icon tile (U23-3)
   const w11sel = '.widgets .widget[data-widget=recent]';
   mock.put('site', 'prefs', { ...w9Prefs, apps: ['calendar', 'vault'], homeCustomized: true,
-                              home: [{ app: 'calendar', widget: 'launcher' }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id }, { app: 'calendar', widget: 'today', size: mock.sizes()[1].id }] });
+                              home: [{ app: 'calendar', widget: 'launcher', at: { 8: [1, 1] } }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id, at: { 8: [2, 1] } }, { app: 'calendar', widget: 'today', size: mock.sizes()[1].id, at: { 8: [3, 1] } }] });
   await open(page, `${BASE}/`, '.widgets .widget.unit');
   await page.waitForSelector('.widgets .widget[data-widget=today] .widget-head');
   const w11 = await page.evaluate(async () => {
@@ -1215,12 +1225,12 @@ async function run() {
   await sleep(400);
   step('좁은 창에서는 단위 둘이 한 줄이다 — 아이콘은 반 줄, 칸은 한 줄 전체, 옆으로 넘치지 않는다', w11row[1] === 2 && w11phone[0][0] === '1 / span 1' && w11phone[1][0] === '1 / span 2' && w11phone[2][0] === '1 / span 2'
     && Math.abs(w11phone[2][1] - w11row[0]) <= 1 && w11phone[0][1] < w11row[0] / 2 && w11row[2], JSON.stringify([w11phone, w11row]));
-  // (w12) U36: a 4×2, a 1×1 and icons. Flowed, the icons stand in the first row beside the 1×1; an icon put a unit down
+  // (w12) U36: a 4×2, a 1×1 and icons. The icons were put in the first row beside the 1×1; an icon put a unit down
   // stands in the second row, is there after a reload, and nothing is packed back up; a narrower window has places of its own
   const w12icon = '.widgets .widget[data-app=vault][data-widget=recent]';
   mock.put('site', 'prefs', { ...w9Prefs, apps: ['calendar', 'vault'], homeCustomized: true,
-                              home: [{ app: 'calendar', widget: 'today', size: '1x1' }, { app: 'calendar', widget: 'launcher' }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id },
-                                     { app: 'calendar', widget: 'upcoming', size: '4x2' }] });
+                              home: [{ app: 'calendar', widget: 'today', size: '1x1', at: { 8: [1, 1] } }, { app: 'calendar', widget: 'launcher', at: { 8: [3, 1] } }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id, at: { 8: [4, 1] } },
+                                     { app: 'calendar', widget: 'upcoming', size: '4x2', at: { 8: [1, 3] } }] });
   await open(page, `${BASE}/`, w12icon);
   const w12at = () => page.$$eval('.widgets > .widget', (cs) => Object.fromEntries(cs.map((c) => [c.dataset.widget, [c.style.gridColumn, c.style.gridRow].join(' | ')])));
   const w12flow = await w12at();
@@ -1242,6 +1252,17 @@ async function run() {
   await sleep(400);
   step('다른 폭의 창은 제 자리를 따로 가진다: 좁은 창에서는 순서대로 흐르고, 넓은 창으로 돌아오면 둔 자리 그대로다 (U36)',
     w12phone.recent === '2 / span 1 | 3 / span 1' && w12phone.upcoming === '1 / span 2 | 4 / span 4' && JSON.stringify(await w12at()) === JSON.stringify(w12put), JSON.stringify([w12phone, await w12at()]));
+  // and asked for, the gaps are filled: the four fill the grid, one a size larger, which is said and can be taken back;
+  // put by hand after that, a cell drawn larger keeps the size it has there, and only there
+  await page.click('.home-foot button:text-is("빈자리 채우기")');
+  await page.waitForFunction(() => document.querySelector('.home-foot button').hidden);
+  await sleep(300);
+  const w12full = await whole(), w12grown = await page.$eval('.widgets .widget[data-widget=today]', (c) => c.dataset.size);
+  await page.focus('.widgets .widget[data-widget=upcoming]');
+  await page.keyboard.press('Alt+ArrowDown');
+  await sleep(300);
+  const w12own = mock.get('site', 'prefs').home.find((p) => p.widget === 'today'), w12after = await page.$eval('.widgets .widget[data-widget=today]', (c) => c.dataset.size);
+  step('빈자리 채우기가 틈을 없앤다: 위젯을 한 크기 크게 그려서라도, 그 폭에서만 (U70)', w12full.taken >= w12full.n * w12full.rows - 2 && w12grown === '3x1' && w12after === '3x1' && w12own.size === '1x1' && JSON.stringify(w12own.at) === '{"8":[1,1,6,2]}', JSON.stringify([w12full, w12grown, w12own]));
   mock.put('site', 'prefs', w9Prefs);
 
   // (h) the theme: chosen in the settings, applied at once, kept as the cookie and in the account, survives a reload
@@ -1430,7 +1451,7 @@ async function run() {
   await check.focus('.widgets .widget');
   await check.keyboard.press('Delete');
   await check.waitForFunction(() => !document.querySelector('.widgets .widget'));
-  await open(check, BASE + '/', '.widgets .add-widget');
+  await open(check, BASE + '/', '.home-foot .add-widget');
   step('마지막 위젯을 빼면 다시 열어도 홈이 비어 있다', (await cells(check)).length === 0
     && mock.get('site', 'prefs').homeCustomized === true);
   mock.put('site', 'prefs', savedHome);

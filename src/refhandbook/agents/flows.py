@@ -8,6 +8,8 @@ finishes, it chooses which of its arrows to follow (finish(next=<label>)); with 
 nothing to choose, with none the flow ends there. The block the arrow leads to gets the previous
 block's result (its text, and the notes it carried) after its own command. Arrows may lead back: a
 block runs at most `max_visits` times in a run, and the flow stops when one would run once more.
+A block may set how hard its agent thinks (`effort`), and a team block that of its helpers
+(`helper_effort`); one that does not leaves it to the run's (team.effort_of).
 
 A run with a flow is conducted, not led: its root agent is the crew's conductor, which never calls a
 model. The run's routing is the blocks' keys and models; the user sets only the limits and levels.
@@ -24,11 +26,12 @@ from typing import Any
 
 from portal.i18n import t
 
-from .team import ROLES, TeamError, check_grant
+from .team import ROLES, TeamError, check_effort, check_grant
 
 STEP_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 MAX_STEPS = 32
 MAX_VISITS = 20
+EFFORT_FIELDS = ("effort", "helper_effort")  # kept on a block only where it sets one
 
 
 def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
@@ -61,8 +64,10 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         command = str(s.get("command", "")).strip()
         if not command:
             raise TeamError(f"block {title}: a command (what it is told to do)")
+        levels = {k: check_effort(s.get(k), f"block {title}: ") for k in EFFORT_FIELDS}
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
-                      "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y"))})
+                      "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
+                      **{k: v for k, v in levels.items() if v}})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -104,10 +109,11 @@ def from_grant(goal: str, grant: dict[str, Any] | None) -> dict[str, Any]:
     serving the lead, else the first), told the goal. Not checked: a grant with no route gives a
     block with no key or model, for the user to choose."""
     routes = (grant or {}).get("routes") or []
-    lead = next((r for r in routes if "lead" in r.get("roles", []) or "*" in r.get("roles", [])),
-                routes[0] if routes else {})
+    serves = lambda role: next((r for r in routes if role in r.get("roles", []) or "*" in r.get("roles", [])), {})  # noqa: E731
+    lead = serves("lead") or (routes[0] if routes else {})
+    levels = {"effort": lead.get("effort"), "helper_effort": serves("worker").get("effort")}
     return {"steps": [{"id": "main", "title": t("실행"), "key": lead.get("key", ""), "model": lead.get("model", ""),
-                       "command": goal.strip(), "team": True, "x": 40.0, "y": 60.0}],
+                       "command": goal.strip(), "team": True, "x": 40.0, "y": 60.0, **{k: v for k, v in levels.items() if v}}],
             "edges": [], "start": "main", "max_visits": 3}
 
 

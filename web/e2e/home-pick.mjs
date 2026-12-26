@@ -49,7 +49,7 @@ try {
   // ---- an app on, no widget on the home: a hint to the sheet
   mock.put('site', 'prefs', { apps: ['calendar'], home: [], homeCustomized: true });
   await page.goto(mock.ORIGIN + '/');
-  await page.waitForSelector('.widgets');
+  await page.waitForSelector('.home-foot');  // the grid itself is empty: nothing of the person's is in it
   await page.waitForSelector('.add-hint:not([hidden])');
   step('앱은 켰는데 위젯이 없으면 위젯 고르기를 알려 준다', (await cells(page)).length === 0 && (await texts(page, '.add-hint'))[0].includes('위젯 고르기'));
 
@@ -75,7 +75,7 @@ try {
   mock.put('site', 'prefs', { apps: ['calendar', 'vault', 'projects'], home: [{ app: 'calendar', widget: 'upcoming' }] });
   await page.goto(mock.ORIGIN + '/');
   await page.waitForSelector('.widgets .widget');
-  const open = async () => { await page.click('.widgets > button.add-widget'); await page.waitForSelector('dialog[open] .pick-row'); };
+  const open = async () => { await page.click('.home-foot button.add-widget'); await page.waitForSelector('dialog[open] .pick-row'); };
   const visible = () => page.$$eval('dialog[open] .pick-row', (rows) => rows.filter((r) => !r.hidden && r.offsetParent !== null).map((r) => `${r.dataset.app}/${r.dataset.widget}`));
   await open();
   const total = (await visible()).length;

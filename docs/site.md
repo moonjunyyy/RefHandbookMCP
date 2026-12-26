@@ -431,8 +431,10 @@ tr.en = { title = "Recent boards", description = "Straight to the boards you ope
 The sizes a cell may have are one declaration (`portal/site.py` `SIZES`, carried in `/me` as `sizes`);
 the person picks widgets on the main page (위젯 고르기): a sheet of the apps that are on, a row per
 widget — a switch, the title, the description, the size — kept as it is switched, with the pointed-at
-widget drawn beside the list by its own module; on the grid a widget is moved by dragging its head and
-resized by its corner (snapping to a declared size), with no edit mode. Every object on the pages has its
+widget drawn beside the list by its own module; on the grid a widget is moved by any part of it and
+resized by its corner (snapping to a declared size), with no edit mode. A width nobody arranged by hand
+arranges itself with no gap left, a widget drawn a declared size larger where that closes one
+(`docs/frame.md` §4). Every object on the pages has its
 menu where it is (right-click, its ⋯, Shift+F10): an event, a day, a calendar, a vault, a note, a row of
 the tree, a to-do, a widget cell; each page declares its keys and `?` lists them (`docs/frame.md` §5
 R10–R16).

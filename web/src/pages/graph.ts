@@ -16,6 +16,7 @@ import { DENSE, disc, layOut, part, seed, shortName, tiesOf, viewOf } from '../l
 import type { Disc, Raw, RawLink, Spot, Tie } from '../lib/kg-map';
 import { handbookTabs } from '../lib/navigation';
 import { nodeSays } from '../lib/kg-node';
+import { kindWord } from '../lib/kg-words';
 
 const hb = api('/handbook/api/v1');
 
@@ -33,12 +34,6 @@ const LETTERS = { entry: 13, other: 12 };
 const WIDE = 150;
 /** The grain of an opened topic's disc: the step from one of its statements to the next, in the map's measure. */
 const GRAIN = 11;
-/** The kinds of a statement, in the reader's words. */
-const KINDS: Record<string, () => string> = {
-  directive: () => t('지시'), criterion: () => t('기준'), reading: () => t('풀이'), symbol: () => t('기호'), assumption: () => t('가정'), unknown: () => t('모르는 것'), result: () => t('밖의 결과'),
-  object: () => t('정의'), claim: () => t('주장'), approximation: () => t('근사'), parked: () => t('미뤄 둔 것'), plan: () => t('할 일'), document: () => t('문서'),
-};
-const kindWord = (k: string): string => KINDS[k]?.() ?? k;
 const room = (el: HTMLElement) => Math.max(320, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 24));
 
 /** Where the person put a topic by hand: kept in this browser. */

@@ -3,17 +3,19 @@
 // (docs/apps-vault-calendar.md §8.1, R10·R15): a widget is taken by any part of it that is not a control (with a finger,
 // held for a moment) and put down where it is let go: while it is carried the others give way as they will when it
 // lands, and go back when it moves on. It stays there, and nothing is packed back up (lib/arrange.ts; a place belongs to
-// the window's count of columns, and a width never arranged flows in order) until the person asks for it (빈자리 채우기).
+// the window's count of columns) until the person asks for it (빈자리 채우기): then, as at a width never arranged by hand, the
+// cells arrange themselves with no gap left as far as their sizes allow, some drawn a size larger to fill one.
 // Its corner grip sizes it the same way, to one of the sizes the site declares. A cell is as tall as its size says,
 // whatever is in it: what does not fit scrolls inside. Every cell's ⋯ (right-click, Shift+F10) offers its settings (a
 // title, the size, what the widget declares: kept with that place), wider and taller, the four directions and taking it
 // off; by keyboard a focused cell moves a unit with Alt+←/→/↑/↓, is sized with Shift+Alt and the arrows, and leaves with
-// Delete; the grid's menu (right-click on a gap, or m) closes the gaps and returns to the standard layout. Whatever is
-// moved, sized, closed up, taken off or reset is said aloud (a live region, for a screen reader) and offered back (the toast's
-// 되돌리기, Ctrl+Z): the arrangement as it was is kept whole. Layouts belong to the window's count of columns, and the page
-// says so once there is one. A finger lifts the cell it has held (the cell grows a little, the phone gives a tick), and the
-// tools of a cell are always in sight where there is no pointer to find them. The grid's last cell, "위젯 고르기" (key w), is the
-// one tool, with no row of tools above the grid: a sheet of the apps added, a row per widget — a switch, what it shows, its size, and 하나 더 for another place of a widget that has settings — with the widget
+// Delete; the grid's menu (right-click on a gap, or m) fills the gaps and returns to the standard layout. Whatever is
+// moved, sized, filled, taken off or reset is said aloud (a live region, for a screen reader) and offered back (the toast's
+// 되돌리기, Ctrl+Z): the arrangement as it was is kept whole. A layout made by hand belongs to the window's count of columns,
+// and the page says so where there is one. A finger lifts the cell it has held (the cell grows a little, the phone gives a
+// tick), and the tools of a cell are always in sight where there is no pointer to find them. Under the grid, in the middle,
+// are its two tools (none stands above it, and none in it: a cell is the person's): 빈자리 채우기, where a width was arranged
+// by hand, and 위젯 고르기 (key w): a sheet of the apps added, found by words, a row per widget — a switch, what it shows, its size, and 하나 더 for another place of a widget that has settings — with the widget
 // itself drawn beside the list as the row is pointed at (the preview is the module, not a picture). With no
 // app on, the page is one action — add apps — which goes to the store (/apps); the main page itself is never
 // the store. Right after signing in it opens the person's start page; a visitor not signed in is sent to the sign-in page.
@@ -23,7 +25,7 @@ import { act, button, cellsOf, choicesOf, dialog, flash, frame, go, h, keys, isU
 import { setOn } from './apps';
 import type { Card, MenuSection, Placement, Size, Widget } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
-import { arrange, reading, room, settle } from '../lib/arrange';
+import { arrange, fill, reading, settle } from '../lib/arrange';
 import type { Box } from '../lib/arrange';
 
 /** The cells as the person has them: their own arrangement, else each app's launcher as turned on. */
@@ -105,10 +107,15 @@ export async function home(): Promise<void> {
   function laid(list: Placement[] = placements()): { shown: { p: Placement; i: number; c: Card; w: Widget; size: Size }[]; boxes: Box[]; n: number } {
     const n = units();
     const shown = list.flatMap((p, i) => { const r = resolve(p); return r ? [{ p, i, c: r[0], w: r[1], size: sizeOf(p.size ?? r[1].size) }] : []; });
-    return { shown, boxes: arrange(shown.map(x => x.size), shown.map(x => x.p.at?.[n]), n), n };
+    // a launcher has no more to show in a larger cell: the others may fill a gap
+    const boxes = arranged(list) ? arrange(shown.map(x => x.size), shown.map(x => x.p.at?.[n]), n)
+      : fill(shown.map(x => ({ cols: x.size.cols, rows: x.size.rows, grows: x.w.id !== LAUNCHER })), n, frame.grid, frame.sizes);
+    // each is drawn at the size it stands at; one narrowed to the window keeps its own
+    return { shown: shown.map((x, k) => ({ ...x, size: boxes[k].w === Math.min(x.size.cols, n) && boxes[k].h === x.size.rows ? x.size
+      : frame.sizes.find(s => s.cols === boxes[k].w && s.rows === boxes[k].h) ?? x.size })), boxes, n };
   }
-  /** Whether the person has put anything at this width: then every cell keeps its place, and a size grows in place. */
-  const arranged = (list: Placement[]): boolean => { const n = units(); return list.some(p => p.at?.[n]); };
+  /** Whether the person has put anything at this width by hand: then every cell keeps its place. */
+  function arranged(list: Placement[]): boolean { const n = units(); return list.some(p => p.at?.[n]); }
   /** A cell on the grid: its turn in the list, its box, and what it draws (the same of both: the element is kept). */
   interface Held { i: number; b: Box; key: string }
   const held = new Map<HTMLElement, Held>();
@@ -234,8 +241,7 @@ export async function home(): Promise<void> {
     addEventListener('pointermove', go); addEventListener('pointerup', off); addEventListener('pointercancel', off);
   }
 
-  function cell(c: Card, w: Widget, i = -1, p?: Placement, b?: Box): HTMLElement {
-    const size = sizeOf(p?.size ?? w.size);
+  function cell(c: Card, w: Widget, i = -1, p?: Placement, b?: Box, size: Size = sizeOf(p?.size ?? w.size)): HTMLElement {
     const el = h('article', { class: 'widget card', style: spanStyle(size.id), 'data-app': c.id, 'data-widget': w.id, 'data-size': size.id,
                               tabindex: i >= 0 ? 0 : null, 'aria-label': `${c.title} · ${p?.title || w.title}`,
                               'aria-keyshortcuts': i >= 0 ? 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown Shift+Alt+ArrowLeft Shift+Alt+ArrowRight Shift+Alt+ArrowUp Shift+Alt+ArrowDown Delete Shift+F10' : null,
@@ -280,7 +286,8 @@ export async function home(): Promise<void> {
   async function keep(next: Placement[] | (() => Placement[]), focus?: number): Promise<void> {
     await savePrefs(() => ({ home: typeof next === 'function' ? next() : next, homeCustomized: true }));
     draw();
-    if (focus !== undefined) (grid.children[Math.min(focus, grid.children.length - 1)] as HTMLElement | undefined)?.focus();
+    // the cell of that turn in the list, else (it is gone) the last one
+    if (focus !== undefined) ([...held].find(([, x]) => x.i === focus)?.[0] ?? grid.lastElementChild as HTMLElement | null)?.focus();
   }
   /** Put the cell i where `to` says, at this width (as `as`, when it is changed with it: a size). It stays there
    * and what it covers gives way downward (lib/arrange.ts settle); it is never off the grid nor more than a row
@@ -292,13 +299,18 @@ export async function home(): Promise<void> {
     const k = shown.findIndex(x => x.i === i);
     if (k < 0) return Promise.resolve();
     const b = boxes[k];
-    if (as) { const s = sizeOf(as.size ?? shown[k].w.size); b.w = Math.min(s.cols, n); b.h = s.rows; }
+    const sized = !!as && as.size !== shown[k].p.size;  // given a size: its own at every width, none it was drawn at to fill a gap
+    if (sized) { const s = sizeOf(as.size ?? shown[k].w.size); b.w = Math.min(s.cols, n); b.h = s.rows; }
     to(b);
     b.col = Math.max(1, Math.min(b.col, n - b.w + 1));
     b.row = Math.max(1, Math.min(b.row, Math.max(0, ...boxes.filter(x => x !== b).map(x => x.row + x.h - 1)) + 1));
     settle(boxes, k);
     const next = list.slice();
-    shown.forEach((x, m) => { next[x.i] = { ...(x.i === i && as ? as : x.p), at: { ...x.p.at, [n]: [boxes[m].col, boxes[m].row] } }; });
+    shown.forEach((x, m) => {
+      const { col, row, w, h } = boxes[m], me = x.i === i && as ? as : x.p, own = sizeOf(me.size ?? x.w.size);
+      const others = Object.fromEntries(Object.entries(x.p.at ?? {}).map(([at, v]) => [at, x.i === i && sized ? v.slice(0, 2) : v])) as Placement['at'];
+      next[x.i] = { ...me, at: { ...others, [n]: w === Math.min(own.cols, n) && h === own.rows ? [col, row] : [col, row, w, h] } };
+    });
     const order = reading(boxes).map(m => shown[m].i);
     const turn = [...order, ...list.map((_, m) => m).filter(m => !order.includes(m))];  // a cell that cannot be drawn now keeps a turn after the rest
     return keep(turn.map(m => next[m]), turn.indexOf(i));
@@ -344,19 +356,21 @@ export async function home(): Promise<void> {
   /** Whether the person has an arrangement of their own, which the standard layout would replace. */
   const customized = (): boolean => !!prefs.homeCustomized || prefs.home.length > 0;
   const remove = (i: number) => instead(placements().filter((_, k) => k !== i), t('위젯을 뺐습니다.'), i);
-  /** Close the gaps: the cells flow again at this width, in the reading order they stand in. */
+  /** Fill the gaps: the cells arrange themselves again at this width, from the reading order they stand in. */
   function pack(): Promise<void> {
     const n = units();
     return instead(placements().map(p => { const { [n]: _, ...at } = p.at ?? {}; return { ...p, at }; }), t('빈자리를 채웠습니다.'));
   }
-  /** A cell's size (or its settings with it). Where the person has put things at this width it grows where it
-   * stands and what it covers gives way; where they have not, the cells flow as they did. */
-  const change = (i: number, as: Placement, said = t('위젯을 바꿨습니다.')) => undoable(said, () =>
-    arranged(placements()) ? put(i, () => undefined, as) : keep(placements().map((p, k) => (k === i ? as : p)), i), said === t('크기를 바꿨습니다.'));
+  /** A cell's size (or its settings with it): it grows where it stands and what it covers gives way, and this width is
+   * then one arranged by hand. Settings alone move nothing. */
+  const change = (i: number, as: Placement, said = t('위젯을 바꿨습니다.')) => {
+    const { shown } = laid(), now = shown.find(x => x.i === i), sized = !!now && as.size !== undefined && as.size !== now.size.id;
+    return undoable(said, () => sized ? put(i, () => undefined, as) : keep(placements().map((p, k) => (k === i ? { ...as, size: p.size } : p)), i), sized);
+  };
   const resize = (i: number, s: Size) => change(i, { ...placements()[i], size: s.id }, t('크기를 바꿨습니다.'));
   /** A step wider or taller (a cell's side; from an icon, one cell). */
   const grow = (i: number, cols: number, rows: number): Promise<void> => {
-    const r = resolve(placements()[i]), s = r && stepped(sizeOf(placements()[i].size ?? r[1].size), cols, rows);
+    const now = laid().shown.find(x => x.i === i), s = now && stepped(now.size, cols, rows);
     return s ? resize(i, s) : Promise.resolve();
   };
 
@@ -367,9 +381,9 @@ export async function home(): Promise<void> {
     const r = p && resolve(p);
     if (!r) return;
     const [c, w] = r;
-    const now = paramsOf(w, p);
+    const now = paramsOf(w, p), drawnAt = laid().shown.find(x => x.i === i)?.size ?? sizeOf(p.size ?? w.size);
     const name = h('input', { type: 'text', name: 'title', maxlength: 60, value: p.title ?? '', placeholder: w.title });
-    const size = h('select', { name: 'size' }, frame.sizes.map(s => h('option', { value: s.id, selected: s.id === sizeOf(p.size ?? w.size).id }, sizeWord(s))));
+    const size = h('select', { name: 'size' }, frame.sizes.map(s => h('option', { value: s.id, selected: s.id === drawnAt.id }, sizeWord(s))));
     // a field whose choices cannot be read stays a text field: the dialog still opens, the other settings still keep
     const fields = await Promise.all((w.params ?? []).map(async d => {
       try {
@@ -494,13 +508,14 @@ export async function home(): Promise<void> {
     await dialog(t('위젯 고르기'), h('div', { class: 'pick-wrap' }, find, h('div', { class: 'pick-body' }, list, preview), foot), { justClose: true });
   }
 
-  // the grid's last cell is the way to more widgets: no row of tools above the grid (what the cells do is in their ⋯)
-  const more = h('button', { type: 'button', class: 'add-widget', 'aria-keyshortcuts': 'w', onclick: () => void pick() },
-    h('span', { class: 'add-mark', 'aria-hidden': 'true' }, '+'), t('위젯 고르기'));
+  // what is done to the grid as a whole is under it (what a cell does is in its ⋯)
+  const closing = button(t('빈자리 채우기'), pack, 'link');
+  const foot = h('div', { class: 'home-foot' }, closing,
+    h('button', { type: 'button', class: 'link add-widget', 'aria-keyshortcuts': 'w', onclick: () => void pick() },
+      h('span', { class: 'add-mark', 'aria-hidden': 'true' }, '+'), t('위젯 고르기')));
 
   /** The grid has the window's columns (the ruler's), each of them frame.grid units wide; a cell never asks for more
-   * units than that: the sizes are the site's, the columns the window's. Every cell stands at its box (laid()), and
-   * the way to more widgets takes the first free room, as the last cell of a flow did. */
+   * units than that: the sizes are the site's, the columns the window's. Every cell stands at its box (laid()). */
   const nothing = h('p', { class: 'empty-note add-hint', hidden: true }, t('올려 둔 위젯이 없습니다. 아래 + 위젯 고르기에서 앱의 내용을 이 자리에 올릴 수 있습니다.'));
   let drawn = 0;  // the unit columns the grid was last drawn for
   function draw(): void {
@@ -509,26 +524,25 @@ export async function home(): Promise<void> {
     nothing.hidden = shown.length > 0;
     grid.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
     grid.style.setProperty('--units', String(frame.grid));
-    const [col, row] = room(boxes, 1, 1, n, Math.max(1, ...boxes.map(b => b.row)));  // after the last cell, not in a gap left above it
-    more.style.gridColumn = String(col);
-    more.style.gridRow = String(row);
+    closing.hidden = !arranged(placements());  // while they arrange themselves there is no gap to fill
     // a cell that draws the same keeps its element: what it shows is not asked for again because another was moved
     const old = [...held];
     const els = shown.map((x, k) => {
       const key = JSON.stringify([x.p.app, x.p.widget, x.size.id, x.p.title ?? '', x.p.params ?? {}]);
       const at = old.findIndex(([, o]) => o.key === key);
-      const el = at < 0 ? cell(x.c, x.w, x.i, x.p, boxes[k]) : old.splice(at, 1)[0][0];
+      const el = at < 0 ? cell(x.c, x.w, x.i, x.p, boxes[k], x.size) : old.splice(at, 1)[0][0];
       held.set(el, { i: x.i, b: boxes[k], key });
       return el;
     });
     for (const [el] of old) { held.delete(el); unmount(el); }  // a cell no longer drawn lets go of its observers and its widget's timers
+    const read = reading(boxes).map(k => els[k]);  // Tab goes through them as they are seen
     slide(els, boxes, () => {
       els.forEach((el, k) => stand(el, boxes[k]));
-      if (els.length + 1 !== grid.children.length || els.some((el, k) => grid.children[k] !== el)) replace(grid, els, more);
+      if (read.length !== grid.children.length || read.some((el, k) => grid.children[k] !== el)) replace(grid, read);
     });
-    // a layout is kept for the count of columns the window gives: once there is one, say so
-    widthsNote.hidden = !customized();
-    widthsNote.textContent = t('이 배치는 지금 화면 폭({n}열)에만 적용됩니다. 폭이 달라지면 따로 배치합니다.', { n });
+    // a layout made by hand is kept for the count of columns the window gives: where there is one, say so (elsewhere the cells arrange themselves)
+    widthsNote.hidden = !arranged(placements());
+    widthsNote.textContent = t('이 배치는 지금 화면 폭({n}열)에만 적용됩니다. 폭이 달라지면 따로 배치합니다.', { n: columns() });
   }
   /** A window that gives another count of columns has places of its own: the grid is drawn again for it. */
   const fitColumns = (): void => { if (units() !== drawn) draw(); };
@@ -536,15 +550,15 @@ export async function home(): Promise<void> {
   /** The grid's own menu: another widget, the gaps, the standard layout — and what the layouts belong to. */
   const gridSections = (): MenuSection[] => [{ title: t('배치는 화면 폭(지금 {n}열)마다 따로 저장됩니다', { n: columns() }), items: [
     { label: t('위젯 고르기'), kbd: 'w', run: pick },
-    { label: t('빈자리 채우기'), run: pack },
+    { label: t('빈자리 채우기'), run: pack, disabled: !arranged(placements()) },
     { label: t('기본 배치로 되돌리기'), run: reset, disabled: !customized(), danger: true }] }];
   keys([
     { key: 'w', label: t('위젯 고르기'), run: pick },
-    { key: 'm', label: t('배치 메뉴'), run: () => { menu(more, gridSections(), { label: t('홈') }); } },
+    { key: 'm', label: t('배치 메뉴'), run: () => { menu(foot.lastElementChild as HTMLElement, gridSections(), { label: t('홈') }); } },
     { key: 'Ctrl+z', label: t('되돌리기'), when: () => !!undo && !document.activeElement?.matches('input, textarea, select, [contenteditable]'), run: () => undo?.() }]);
   replace(main(), h('h1', { class: 'sr-only' }, t('홈')),
     h('p', { id: 'home-hint', class: 'sr-only' }, t('위젯에서: Alt+방향키는 옮기고, Shift+Alt+방향키는 크기를 바꾸고, Delete는 빼고, Shift+F10은 메뉴를 열고, Ctrl+Z는 되돌립니다. m은 배치 메뉴입니다.')),
-    said, grid, nothing, widthsNote, ruler);
+    said, grid, nothing, foot, widthsNote, ruler);
   grid.addEventListener('dragstart', ev => ev.preventDefault());  // a link or a picture in a cell is carried with the cell
   grid.addEventListener('contextmenu', ev => {
     if (ev.target !== grid) return;

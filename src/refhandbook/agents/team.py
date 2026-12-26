@@ -21,6 +21,7 @@ from typing import Any
 from ..kernel import scopes
 from ..kernel.graph import CONTAINS, Forbidden, Graph, KernelError
 from . import package
+from .providers import EFFORT_SCALE
 
 K = "kernel"
 CONTEXT_LEVELS = ("full", "trim", "digest", "minimal")
@@ -30,7 +31,7 @@ NOTE_KINDS = ("fact", "finding", "plan", "decision", "question", "digest", "arti
 AGENT_LIVE = ("ready", "running", "waiting")
 ROLES = ("lead", "worker", "verifier")
 MAX_ROUTES = 16
-EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
+EFFORTS = ("", *EFFORT_SCALE)  # "": not set here (each provider's default, or what the run sets)
 
 DEFAULT_GRANT: dict[str, Any] = {
     "max_agents": 4,  # slots: agents open at once
@@ -41,11 +42,13 @@ DEFAULT_GRANT: dict[str, Any] = {
     "max_cost": 0,  # USD over the run (costs.py: the models' prices); 0: only counted
     # the routing policy: which key and model serve which roles, in order of preference. An agent
     # starts on the first route for its role; on a refused key or a provider that keeps failing it
-    # moves to the next route for the role (docs/agents.md §6, "Routing").
+    # moves to the next route for the role (docs/agents.md §6, "Routing"). A route may set the effort of
+    # the agents on it ("effort"); one that does not leaves it to the run's.
     "routes": [],  # [{"key": "anthropic/main", "model": "claude-opus-5-5", "roles": ["lead", "verifier"]}]
     "policy": "default",  # the sandbox policy the agents' sh runs under
     # a level of providers.EFFORT_SCALE, put where each provider takes it; a model that refuses it gets
-    # the nearest level it takes (the agent's `effort` is the one sent); "" leaves each provider's default
+    # the nearest level it takes (the agent's `effort` is the one sent); "" leaves each provider's default.
+    # It is the run's: what a block, its helpers or a route sets for itself comes first (effort_of)
     "effort": "",
     "context": "trim",
     "handoff": "digest",
@@ -273,11 +276,13 @@ class Team:
 
     def open_agent(self, run: str, *, role: str, goal: str, parent: str | None = None, model: str | None = None,
                    mode: str = "fresh", give: list[str] | None = None, context: str | None = None,
-                   handoff: str | None = None, actor: str = "model", variant: str = "", key: str | None = None) -> str:
+                   handoff: str | None = None, actor: str = "model", variant: str = "", key: str | None = None,
+                   effort: str = "", helper_effort: str = "") -> str:
         """Open an agent scope, claiming a free slot and an unused ticket. The kernel's gates decide:
         no slot, no ticket, too deep, or no grant raise ScopeRefused with the reasons. The agent
         starts on the first of the grant's routes for its role (with `model`, the first that runs it; with
-        `key` too, on that key only)."""
+        `key` too, on that key only). `effort` is its own level and `helper_effort` that of the agents it
+        spawns (a flow's block sets both); a spawned agent's come from its parent, never from the model."""
         grant = self.grant(run)
         if mode not in ("fresh", "split", "clone", "root"):
             raise TeamError("mode: fresh, split or clone")
@@ -293,7 +298,10 @@ class Team:
         ho = handoff or grant["handoff"]
         if ctx not in CONTEXT_LEVELS or ho not in HANDOFF_LEVELS:
             raise TeamError(f"context: {'|'.join(CONTEXT_LEVELS)}; handoff: {'|'.join(HANDOFF_LEVELS)}")
-        depth = 0 if parent is None else int(_attr(self.g.node(parent), "depth", 0)) + 1
+        up = None if parent is None else self.g.node(parent)
+        depth = 0 if up is None else int(_attr(up, "depth", 0)) + 1
+        if up is not None and _attr(up, "helper_effort"):  # its helpers', and theirs
+            effort, helper_effort = effort or _attr(up, "helper_effort"), helper_effort or _attr(up, "helper_effort")
         slot = self.free_slot(run)
         tickets = self.free_tickets(run)
         aid = f"{run}:a{self._seq(run, 'a')}"
@@ -305,6 +313,7 @@ class Team:
                                   "run": run, "role": role, "depth": depth, "parent": parent, "mode": mode,
                                   "variant": variant, "route": i, "routes": routes, "provider": provider,
                                   "key": label, "model": route["model"], "context": ctx, "handoff": ho,
+                                  **{k: v for k, v in (("effort_own", effort), ("helper_effort", helper_effort)) if v},
                                   "status": "ready", "steps": 0, "usage": {}, "created_at": _now(), "segment": 0,
                                   "transcript": f"transcripts/{aid.rsplit(':', 1)[1]}.jsonl"})
             if parent:
@@ -413,8 +422,13 @@ class Team:
         return [self.g.node(e["dst"]) for e in self.g.edges(src=aid, type_="spawned")]
 
     def tree(self, run: str) -> list[dict[str, Any]]:
-        """The agents as a nested list: {id, role, status, provider, model, effort, steps, usage, children};
-        effort is the level sent to the provider (None: the grant set none, "": the model took none)."""
+        """The agents as a nested list: {id, role, status, provider, model, effort, asked, steps, usage,
+        children}; effort is the level sent to the provider (None: none was set, "": the model took none) and
+        asked the one set for the agent (effort_of): the two differ where its model has no such level."""
+        try:
+            grant = self.grant(run)
+        except TeamError:
+            grant = {}
 
         def walk(scope: str) -> list[dict[str, Any]]:
             out = []
@@ -424,7 +438,8 @@ class Team:
                 n = self.g.node(c["id"])
                 out.append({"id": n["id"], "role": _attr(n, "role"), "state": n["state"],
                             "status": _attr(n, "status"), "provider": _attr(n, "provider"),
-                            "model": _attr(n, "model"), "effort": _attr(n, "effort"), "steps": _attr(n, "steps", 0),
+                            "model": _attr(n, "model"), "effort": _attr(n, "effort"),
+                            "asked": effort_of(grant, n), "steps": _attr(n, "steps", 0),
                             "usage": _attr(n, "usage", {}),
                             "goal": n["content"][:200], "children": walk(n["id"])})
             return out
@@ -641,8 +656,7 @@ def check_grant(grant: dict[str, Any]) -> dict[str, Any]:
         raise TeamError("max_cost: a number (USD)") from e
     if not 0 <= cfg["max_cost"] < float("inf"):
         raise TeamError("max_cost: 0 (no limit) or more, in USD")
-    if cfg["effort"] not in EFFORTS:
-        raise TeamError(f"effort: {'|'.join(e or '(default)' for e in EFFORTS)}")
+    cfg["effort"] = check_effort(cfg["effort"])
     cfg["routes"] = check_routes(cfg["routes"])
     if not (1 <= cfg["max_agents"] <= 64 and 1 <= cfg["max_spawns"] <= 1024 and 0 <= cfg["max_depth"] <= 16):
         raise TeamError("limits out of range: 1–64 agents at once, 1–1024 spawns, depth 0–16")
@@ -655,9 +669,26 @@ def check_grant(grant: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
+def check_effort(level: Any, where: str = "") -> str:
+    """An effort level as it is kept, or "" (not set there)."""
+    level = str(level or "").strip().lower()
+    if level not in EFFORTS:
+        raise TeamError(f"{where}effort: {'|'.join(e or '(default)' for e in EFFORTS)}")
+    return level
+
+
+def effort_of(grant: dict[str, Any], agent: dict[str, Any], route: int | None = None) -> str:
+    """The effort level set for an agent: its own (its block's, or its block's for helpers), else that of the
+    route it is on, else the run's; "" leaves the provider's default. What is sent is the nearest the model takes."""
+    routes = grant.get("routes") or []
+    i = int(_attr(agent, "route", 0)) if route is None else route
+    on = routes[i] if 0 <= i < len(routes) else {}
+    return _attr(agent, "effort_own") or on.get("effort") or grant.get("effort") or ""
+
+
 def check_routes(routes: Any) -> list[dict[str, Any]]:
-    """The routing policy as the grant keeps it: each route a key ('provider/label'), a model and
-    the roles it serves ('*' for all); at least one serves the lead (the root agent)."""
+    """The routing policy as the grant keeps it: each route a key ('provider/label'), a model, the roles it
+    serves ('*' for all) and, where it sets one, their effort; at least one serves the lead (the root agent)."""
     from .keys import KeyError_, split_ref
 
     if not isinstance(routes, list) or not routes:
@@ -679,7 +710,8 @@ def check_routes(routes: Any) -> list[dict[str, Any]]:
         roles = list(ROLES) if "*" in roles else [x for x in ROLES if x in roles]
         if not roles:
             raise TeamError(f"route {r['key']} {model}: roles among {', '.join(ROLES)}")
-        out.append({"key": r["key"], "model": model, "roles": roles})
+        effort = check_effort(r.get("effort"), f"route {r['key']} {model}: ")
+        out.append({"key": r["key"], "model": model, "roles": roles, **({"effort": effort} if effort else {})})
     if not any("lead" in r["roles"] for r in out):
         raise TeamError("no route serves the lead (the agent that starts the run)")
     return out
