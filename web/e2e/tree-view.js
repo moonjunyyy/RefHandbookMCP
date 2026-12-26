@@ -31,7 +31,7 @@ const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth 
     await page.waitForSelector('.kg-rows[data-rows]');
     await sleep(200);
     if (scheme === 'light') {
-      const tabs = await page.$$eval('.page-head .chips a', (a) => a.map((x) => [x.textContent, x.getAttribute('href'), x.classList.contains('warn')]));
+      const tabs = await page.$$eval('.page-head :is(.tabs, .segs) a', (a) => a.map((x) => [x.textContent, x.getAttribute('href'), x.hasAttribute('aria-current')]));
       step('두 탭: 그래프와 트리, 지금 쪽이 트리', JSON.stringify(tabs) === JSON.stringify([['그래프', '/handbook', false], ['트리', '/handbook/tree', true]]), JSON.stringify(tabs));
       const rows = await page.$$eval('.kg-rows li', (li) => li.map((x) => { let d = 0; for (let p = x.parentElement; p && !p.classList.contains('kg-rows'); p = p.parentElement) if (p.tagName === 'UL') d++; return [d, x.querySelector('b').textContent]; }));
       step('주제의 행이 기대는 것 아래에 놓인다', JSON.stringify(rows) === JSON.stringify([[1, 'E1'], [2, 'E2'], [3, 'H1']]), JSON.stringify(rows));

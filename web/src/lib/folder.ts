@@ -12,7 +12,7 @@
 // with the mouse over the rows, or by a press on a row (Ctrl or ⌘ one more, Shift a run), and are dragged, downloaded,
 // moved or deleted together. How a folder is shown (the order, the hidden names) is the person's, kept with their account.
 
-import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu, menuButton, message, num, onMenu, prefs, replace, savePrefs, section, tag } from '/auth/static/site.js';
+import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu, menuButton, message, num, onMenu, prefs, replace, savePrefs, section, settle, tag } from '/auth/static/site.js';
 import type { Child, FilesView, Json, MenuItem, MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
 import { copyText } from './clipboard';
@@ -32,15 +32,15 @@ const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
 /** The path the page's address names. */
 export const pathHere = () => trimmed(new URLSearchParams(location.search).get('path') ?? '');
 
-/** The places beside the one that is open, one chip each (as SMB's list of shares is a step away); none when it is the only
+/** The places beside the one that is open, a tab each (as SMB's list of shares is a step away); none when it is the only
  * one. `off`: a place that does not open now — its page says why. */
 export function placeSwitch(places: { id: string; name: string; off?: boolean }[], at: string, href: (id: string) => string): HTMLElement | null {
-  return places.length < 2 ? null : h('nav', { class: 'chips place-switch', 'aria-label': t('저장소') }, places.map(p => {
+  return places.length < 2 ? null : settle(h('nav', { class: 'tabs place-switch', 'aria-label': t('저장소') }, places.map(p => {
     const a = link(href(p.id), mark({ name: p.name, kind: 'dir' }), p.name);
-    a.className = `chip${p.id === at ? ' warn' : ''}${p.off ? ' muted' : ''}`;
+    if (p.off) a.className = 'off';
     if (p.id === at) a.setAttribute('aria-current', 'true');
     return a;
-  }));
+  })), 'places');
 }
 
 /** The columns a folder is sorted by: what of an entry is compared, and whether the greatest comes first when pressed. */

@@ -14,7 +14,7 @@
   --bg: var(--light-bg); --card: var(--light-card); --soft: var(--light-soft); --text: var(--light-text); --muted: var(--light-muted); --line: var(--light-line);
   --light-accent: #92400e; --dark-accent: #f59e0b; --accent: var(--light-accent); --accent-hover: #78350f; --accent-text: #fffbeb; --accent-soft: #fef3c7;
   --ok: var(--light-ok); --bad: var(--light-bad); --bad-text: #fff; --warn: var(--light-warn);
-  --shadow: 0 1px 2px rgb(28 25 23 / .05); --shadow-pop: 0 8px 24px rgb(28 25 23 / .16); --scrim: rgb(28 25 23 / .35);
+  --shadow: 0 1px 2px rgb(28 25 23 / .05); --lift: 0%; --shadow-pop: 0 8px 24px rgb(28 25 23 / .16); --scrim: rgb(28 25 23 / .35);
   --radius: 10px; --radius-s: 6px;
   /* the person's look (docs/frame.md §1.3) may redeclare these too: the root size every rem follows, the main
      page's columns, and an image under the page */
@@ -60,14 +60,14 @@
 :root[data-theme="dark"] {
   --bg: var(--dark-bg); --card: var(--dark-card); --soft: var(--dark-soft); --text: var(--dark-text); --muted: var(--dark-muted); --line: var(--dark-line);
   --accent: var(--dark-accent); --accent-hover: #fbbf24; --accent-text: #1c1917; --accent-soft: #3b2a12;
-  --ok: var(--dark-ok); --bad: var(--dark-bad); --bad-text: #1c1917; --warn: var(--dark-warn); --shadow: none; --shadow-pop: 0 8px 24px rgb(0 0 0 / .5); --scrim: rgb(0 0 0 / .55);
+  --ok: var(--dark-ok); --bad: var(--dark-bad); --bad-text: #1c1917; --warn: var(--dark-warn); --shadow: none; --lift: 16%; --shadow-pop: 0 8px 24px rgb(0 0 0 / .5); --scrim: rgb(0 0 0 / .55);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: var(--dark-bg); --card: var(--dark-card); --soft: var(--dark-soft); --text: var(--dark-text); --muted: var(--dark-muted); --line: var(--dark-line);
     --accent: var(--dark-accent); --accent-hover: #fbbf24; --accent-text: #1c1917; --accent-soft: #3b2a12;
-    --ok: var(--dark-ok); --bad: var(--dark-bad); --bad-text: #1c1917; --warn: var(--dark-warn); --shadow: none; --shadow-pop: 0 8px 24px rgb(0 0 0 / .5); --scrim: rgb(0 0 0 / .55);
+    --ok: var(--dark-ok); --bad: var(--dark-bad); --bad-text: #1c1917; --warn: var(--dark-warn); --shadow: none; --lift: 16%; --shadow-pop: 0 8px 24px rgb(0 0 0 / .5); --scrim: rgb(0 0 0 / .55);
     color-scheme: dark;
   }
 }
@@ -81,6 +81,13 @@
   --panel-radius: clamp(0px, var(--radius), 24px);
   --control-radius: clamp(0px, var(--radius-s), 12px);
   --grid-radius: clamp(0px, var(--radius-s), 8px);
+  --piece-radius: max(0px, calc(var(--control-radius) - 2px));  /* of a piece in a tray, whose edge is 2px outside it */
+  /* a row of choices (parts.css .segs): the tray pressed into what it lies on, the piece raised out of it — a card's
+     colour by day, lighter than the card by night (--lift), where nothing casts a shadow — and the words not chosen */
+  --tray: color-mix(in srgb, var(--text) 7%, transparent);
+  --raised: color-mix(in srgb, var(--text) var(--lift), var(--card));
+  --shadow-raised: 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent), 0 1px 2px rgb(28 25 23 / .1);
+  --unchosen: color-mix(in srgb, var(--text) 40%, var(--muted));
 }
 
 /* Where a line may end: at a space, not inside a word. Korean breaks between any two syllables

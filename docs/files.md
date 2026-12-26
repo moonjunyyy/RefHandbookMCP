@@ -104,7 +104,7 @@ and the SMB app gives the server's own address (`smb://<server>:<port>/`), which
 ## 4. The sandbox's files: the workspace and what the policies mount (`/agents/files`)
 
 The Files page of MCP shows the workspace (`/work`) and, beside it, every directory of the person's that a policy of
-theirs mounts, one chip each under the path the sandbox sees it at (`/Workspace`, `/Vault`) — the same folder page (§1),
+theirs mounts, a tab each under the path the sandbox sees it at (`/Workspace`, `/Vault`) — the same folder page (§1),
 at `/agents/files/<id>` (`id`: the digest of the directory's path, as a storage place's).
 
 - **Which directories** (`src/refhandbook/agents/places.py`): the mounts of every policy, a directory once however many

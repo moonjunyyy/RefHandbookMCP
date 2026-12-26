@@ -1,7 +1,7 @@
 // The public board (docs/board.md): the administrators' notices, what people share with each other — an agents'
 // preset or a sandbox layer, each a copy that whoever takes it makes their own (a preset's keys never travel: its
 // blocks run on the taker's own keys of the same providers; a layer is built again in the taker's sandbox, under
-// their policy) — and the projects one has not joined yet. The chips narrow it to one kind, the search to some
+// their policy) — and the projects one has not joined yet. The tray of kinds narrows it to one kind, the search to some
 // words. Nothing else is posted: no comment, no post of one's own besides a share (docs/board.md "What is not
 // here"). The kinds and the limits are the board's (GET / says them); the projects are the account service's.
 
@@ -47,7 +47,7 @@ export async function boardPage(): Promise<void> {
 
   const search = h('input', { type: 'search', value: params.get('q') ?? '', placeholder: t('보드에서 찾기'), 'aria-label': t('보드에서 찾기'),
                               oninput: () => { draw(); remember(); } });
-  const chips = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')]],
+  const kinds = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')]],
                        view, v => { view = v; draw(); remember(); }, { 'aria-label': t('보드의 갈래') });
   const body = h('div');
 
@@ -84,7 +84,7 @@ export async function boardPage(): Promise<void> {
     h('div', { class: 'board-tools' }, search,
       h('div', { class: 'actions' }, button(t('공유하기'), () => shareDialog(d, reload)),
         d.me.admin && button(t('공지 쓰기'), () => noticeDialog(d, null, reload), 'secondary'))),
-    chips, body);
+    kinds, body);
 }
 
 // ── notices ─────────────────────────────────────────────────────────────

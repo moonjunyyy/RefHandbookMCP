@@ -59,8 +59,8 @@ const RULES = () => {
   const outside = (el) => el.closest('body > header, svg, .kg-canvas, .flow-canvas, .menu, .peek, dialog:not([open]), .widget-tools');
   // a control is what looks like one: a field, a choice, a button of the button's look (parts.css); a button that is a part
   // of its own (a day's number, an event, a chip, a row) is not
-  const CONTROL = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=color]):not([type=file]), select:not([multiple]), button:not([class]), button.secondary, button.danger, button.primary, a.button, a.primary';
-  const controls = [...document.querySelectorAll(CONTROL)].filter((e) => seen(e) && !outside(e) && !listRow(e));
+  const CONTROL = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=color]):not([type=file]), select:not([multiple]), button:not([class]), button.secondary, button.danger, button.primary, a.button, a.primary, .segs:not([data-look=palette])';
+  const controls = [...document.querySelectorAll(CONTROL)].filter((e) => seen(e) && !outside(e) && !listRow(e) && !e.parentElement.closest('.segs'));  // a tray of choices is the control, not its pieces
   const depth = (a, top) => { let n = 0; for (let e = a; e && e !== top; e = e.parentElement) n++; return n; };
   const lca = (a, b) => { const up = new Set(); for (let e = a; e; e = e.parentElement) up.add(e); for (let e = b; e; e = e.parentElement) if (up.has(e)) return e; return null; };
   const mates = (a, b) => {
@@ -72,7 +72,7 @@ const RULES = () => {
     return c && !['BODY', 'MAIN', 'HTML'].includes(c.tagName) && depth(a, c) <= 4 && depth(b, c) <= 4;
   };
   // R1, R2 — a row
-  const single = controls.filter((e) => e.tagName !== 'TEXTAREA' && !e.classList.contains('chip'));
+  const single = controls.filter((e) => e.tagName !== 'TEXTAREA');
   for (let i = 0; i < single.length; i++) for (let j = i + 1; j < single.length; j++) {
     const a = single[i], b = single[j];
     if (!mates(a, b)) continue;
@@ -88,7 +88,7 @@ const RULES = () => {
   }
   // R3 — the scale's height; R7 — the body's letters
   for (const c of controls) {
-    if (c.tagName === 'TEXTAREA' || c.classList.contains('chip')) continue;
+    if (c.tagName === 'TEXTAREA') continue;
     const h = box(c).height;
     if (Math.abs(h - CH) > 1.5) out.push(['R3', `${where(c)} ${Math.round(h)}px (scale ${Math.round(CH)}px)`]);
     const f = px(c, 'fontSize');

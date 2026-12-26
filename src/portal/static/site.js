@@ -685,12 +685,59 @@ function pageHead(heading, tabs, views) {
     "div",
     { class: "page-head" },
     h("h1", null, heading),
-    chipsOf(tabs ?? appPages()),
-    views && chipsOf(views)
+    pagesRow("tabs", tabs ?? appPages()),
+    views && pagesRow("segs", views)
   );
 }
-function chipsOf(tabs) {
-  return tabs.length > 1 ? h("nav", { class: "chips" }, tabs.map((tab) => h("a", { class: `chip${tabCurrent(tab.href, tabs.map((x) => x.href)) ? " warn" : ""}`, href: tab.href }, tab.label))) : null;
+function pagesRow(kind, pages) {
+  if (pages.length < 2) return null;
+  const all = pages.map((x) => x.href);
+  return settle(h("nav", { class: kind }, pages.map((p) => h("a", { href: p.href, "aria-current": tabCurrent(p.href, all) ? "page" : null }, p.label))), all.join(" "));
+}
+function cut(row) {
+  const left = row.scrollLeft > 1, right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+  if (left || right) row.dataset.cut = left && right ? "both" : left ? "start" : "end";
+  else delete row.dataset.cut;
+}
+const WIDTHS = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((all) => {
+  for (const e of all) cut(e.target);
+});
+const MARKED = /* @__PURE__ */ new WeakMap(), LEFT = /* @__PURE__ */ new Map();
+const SLIDE = 180;
+function settle(row, name = "") {
+  const on = row.querySelector(':scope > [aria-current], :scope > [aria-pressed="true"]');
+  const mark2 = row.querySelector(":scope > * > .mark") ?? h("span", { class: "mark", "aria-hidden": "true" });
+  if (!on) {
+    mark2.remove();
+    return row;
+  }
+  on.append(mark2);
+  const place = () => {
+    if (!row.isConnected || !mark2.isConnected) return;
+    for (const a of mark2.getAnimations()) a.cancel();
+    const at = row.getBoundingClientRect(), to = mark2.getBoundingClientRect();
+    if (!MARKED.has(row)) {
+      row.addEventListener("scroll", () => cut(row), { passive: true });
+      WIDTHS?.observe(row);
+    }
+    const now = new DOMRect(to.x - at.x + row.scrollLeft, to.y - at.y, to.width, to.height);
+    const left = name ? LEFT.get(name) : void 0, there = !!left && left.at.x === now.x && left.at.y === now.y;
+    const late = left && there ? performance.now() - left.since : 0;
+    const from = MARKED.get(row) ?? (left && there ? late < SLIDE ? left.from : void 0 : left?.at);
+    const moves = !!from && to.width > 0 && from.width > 0 && (from.x !== now.x || from.y !== now.y);
+    MARKED.set(row, now);
+    if (name) LEFT.set(name, { at: now, from: moves ? from : void 0, since: performance.now() - late });
+    if (moves && from && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      mark2.animate([
+        { transformOrigin: "0 0", transform: `translate(${from.x - now.x}px, ${from.y - now.y}px) scale(${from.width / now.width}, ${from.height / now.height})` },
+        { transformOrigin: "0 0", transform: "none" }
+      ], { duration: SLIDE, easing: "cubic-bezier(.3, .7, .3, 1)" }).currentTime = late;
+    if (row.scrollWidth > row.clientWidth) row.scrollLeft = Math.max(0, now.x - (row.clientWidth - now.width) / 2);
+    cut(row);
+  };
+  if (row.isConnected) place();
+  else requestAnimationFrame(place);
+  return row;
 }
 function tabCurrent(href, all) {
   const path = location.pathname.replace(/\/$/, "");
@@ -812,21 +859,15 @@ function select(name, choices, value, fn) {
   return el;
 }
 function choice(choices, value, fn, attrs = {}) {
-  const row = h("div", { class: "chips", role: "group", ...attrs });
-  const draw = () => replace(row, choices.map(([v, label]) => h("button", {
-    type: "button",
-    class: "chip",
-    "aria-pressed": v === value ? "true" : "false",
-    onclick: () => {
-      if (v !== value) {
-        value = v;
-        draw();
-        fn(v);
-      }
-    }
-  }, label)));
-  draw();
-  return row;
+  const name = String(attrs["data-row"] ?? attrs["data-look"] ?? "");
+  const row = h("div", { class: "segs", role: "group", ...attrs }, choices.map(([v, label]) => h("button", { type: "button", "aria-pressed": String(v === value), onclick: (ev) => {
+    if (v === value) return;
+    value = v;
+    for (const b of row.children) b.setAttribute("aria-pressed", String(b === ev.currentTarget));
+    settle(row, name);
+    fn(v);
+  } }, label)));
+  return settle(row, name);
 }
 function form(attrs, fn, ...children) {
   const f = h("form", { ...attrs }, ...children);
@@ -1711,6 +1752,7 @@ export {
   section,
   select,
   setLang,
+  settle,
   showPending,
   site,
   sizeOf,

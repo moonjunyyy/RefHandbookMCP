@@ -54,6 +54,18 @@ const MEASURE = (rules) => {
     if (row.matches('.chips') && dh > rules.rowHeight) out.bad.push({ where: where(row), what: 'chip heights differ', value: dh });
     if (dc > rules.centre) out.bad.push({ where: where(row), what: 'row centres differ', value: dc });
   }
+  // a row of which one is chosen (parts.css .tabs, .segs): one line, no wider than its place, its one mark on the chosen
+  // one, and that one in sight — a row that is cut says so (data-cut)
+  for (const row of document.querySelectorAll('.tabs, .segs')) {
+    if (!vis(row)) continue;
+    const kids = [...row.children].filter(vis), box = r(row), on = row.querySelector(':scope > [aria-current], :scope > [aria-pressed="true"]');
+    const say = (what, value) => out.bad.push({ where: where(row), what, value });
+    if (!row.matches('[data-look="palette"]') && new Set(kids.map((k) => Math.round(r(k).top))).size > 1) say('the row takes more than one line', kids.length);
+    if (row.parentElement.clientWidth + 1 < box.width) say('the row is wider than its place', Math.round(box.width - row.parentElement.clientWidth));
+    if ((row.scrollWidth > row.clientWidth + 1) !== !!row.dataset.cut) say('a cut row that does not say so', row.scrollWidth - row.clientWidth);
+    if (row.querySelectorAll('.mark').length !== (on ? 1 : 0) || (on && !on.querySelector(':scope > .mark'))) say('the mark is not on the chosen one', row.querySelectorAll('.mark').length);
+    if (on && (r(on).left < box.left - 1 || r(on).right > box.right + 1)) say('the chosen one is out of sight', Math.round(r(on).left - box.left));
+  }
   // clipped text: a text element wider than its box, or a card column wider than the card
   for (const el of document.querySelectorAll('h1, h2, h3, a, button, .chip, .desc, .tag, .widget-head, .launcher')) {
     if (!vis(el)) continue;
@@ -131,7 +143,7 @@ const MEASURE = (rules) => {
   await page.click('.cal-day.today .cal-num');
   await page.waitForSelector('.day-list .cal-ev');
   await measure('calendar');
-  await page.click('.cal-nav .chip:text-is("주")');
+  await page.click('.cal-nav .segs button:text-is("주")');
   await page.waitForSelector('.wk-body');
   await page.waitForTimeout(100);
   await measure('week');

@@ -200,7 +200,6 @@ tr.hidden-name > td:not(.pick, .actions) { opacity: .72; }
 .file-mark.is-dir path { fill-opacity: .28; }
 :is(ul.tree.explorer, .drag-ghost, .file-about) .file-mark { margin-right: var(--s1); }
 .place-switch { margin: 0 0 var(--s3); }
-.place-switch .chip { display: inline-flex; align-items: center; gap: var(--s1); }
 .place-switch + .meta { margin-top: 0; }
 .file-shown { display: block; max-width: 100%; max-height: 70vh; margin: var(--s3) auto 0; border-radius: var(--control-radius); }
 audio.file-shown { width: 100%; }
@@ -234,6 +233,34 @@ input.short { display: inline-block; width: 6rem; }
 /* ── pages of records and decisions (the handbook's /agents) ────────── */
 .page-head { margin: var(--s2) 0 var(--s4); }
 .page-head h1 { margin-bottom: var(--s1); }
+/* one of several, in two shapes (docs/frame.md §1.7). The pages beside each other (.tabs): words on a line, the current one's
+   part of it in the accent. Which view of one thing, or which value (.segs): one tray, the chosen piece raised out of it.
+   A row keeps to one line: wider than its place it scrolls, its cut end fading (data-cut, parts.ts). What is chosen carries
+   the row's one mark (.mark), which slides there from where it was (parts.ts settle) */
+.tabs, .segs { display: flex; flex-wrap: nowrap; align-items: stretch; max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
+               scrollbar-width: none; font-size: var(--body-size); line-height: 1.2; }
+:is(.tabs, .segs)::-webkit-scrollbar { display: none; }
+:is(.tabs, .segs)[data-cut] { --cut: calc(8 * var(--u)); --from: var(--text); --to: var(--text);  /* a mask: only what is opaque counts */
+  mask-image: linear-gradient(to right, var(--from), var(--text) var(--cut), var(--text) calc(100% - var(--cut)), var(--to)); }
+:is(.tabs, .segs):is([data-cut="end"], [data-cut="both"]) { --to: transparent; }
+:is(.tabs, .segs):is([data-cut="start"], [data-cut="both"]) { --from: transparent; }
+:is(.tabs, .segs) > :is(a, button) { position: relative; isolation: isolate; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: var(--s1); margin: 0; border: 0; background: none; box-shadow: none; font: inherit; font-weight: 500; color: var(--unchosen); white-space: nowrap;
+  text-decoration: none; cursor: pointer; transition: color .16s; }
+:is(.tabs, .segs) > :is(a, button):hover { color: var(--text); background: none; }
+:is(.tabs, .segs) > :is(a, button):focus-visible { outline-offset: -2px; }
+:is(.tabs, .segs) > :is([aria-current], [aria-pressed="true"]) { color: var(--text); -webkit-text-stroke: .025em; }  /* heavier, no wider: choosing moves nothing beside it */
+:is(.tabs, .segs) > .off { opacity: .6; }
+:is(.tabs, .segs) .mark { position: absolute; z-index: -1; pointer-events: none; }
+.tabs { gap: var(--s5); box-shadow: inset 0 -1px var(--line); }
+.tabs > :is(a, button) { min-height: calc(var(--control-h) + var(--s1)); padding: 0; }
+.tabs .mark { inset: auto 0 0; height: 2px; background: var(--accent); }
+.segs { gap: 0; width: fit-content; height: var(--control-h); padding: 2px; border-radius: var(--control-radius); background: var(--tray); }
+.segs:not(:first-child) { margin-top: var(--s3); }
+.segs > :is(a, button) { min-height: 0; padding: 0 var(--s4); border-radius: var(--piece-radius); }
+.segs .mark { inset: 0; border-radius: var(--piece-radius); background: var(--raised); box-shadow: var(--shadow-raised); }
+@media (forced-colors: active) { :is(.tabs, .segs) .mark { background: Highlight; forced-color-adjust: none; } .segs .mark { inset: auto 0 0; height: 3px; } }
+/* several at once, each on or off (.chips of .chip[aria-pressed]: the calendars shown): a box in its colour, ticked, and its name */
 .chips { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
 .chip { display: inline-flex; gap: var(--s1); align-items: baseline; padding: var(--s1) var(--s3); border: 1px solid var(--line);
         border-radius: 999px; background: var(--card); color: var(--text); text-decoration: none; font-size: .88rem; }
@@ -377,7 +404,11 @@ label.switch input:disabled { opacity: .5; cursor: default; }
 .value > label { margin: 0; }
 .value select { margin: 0; width: auto; min-width: 12em; }
 .value > .label { font-weight: 500; font-size: .92rem; }
-.value .chips { margin-top: 0; }
+/* the colours are many, and each is seen before it is read: they stand in columns, the chosen one outlined */
+.segs[data-look="palette"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5em, 1fr)); gap: 2px; width: 100%; height: auto; padding: 0; background: none; }
+.segs[data-look="palette"] > button { justify-content: flex-start; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2); border-radius: var(--control-radius); }
+.segs[data-look="palette"] .mark { border-radius: var(--control-radius); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.value > .segs { margin-top: 0; }
 .value .inline-field { display: flex; gap: var(--s2); align-items: center; }
 .value .inline-field input { margin: 0; }
 /* a palette's mark in its chip: the accent it brings (set by the page through the CSSOM); theme.css's own takes the token */
@@ -491,11 +522,7 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 .meta { margin: calc(-1 * var(--s2)) 0 var(--s4); color: var(--muted); font-size: .9em; }
 section .meta, .item .meta { margin: 0 0 var(--s2); }
 
-/* ── the store (docs/apps-vault-calendar.md §1): chips that pick one view, the person's apps, cards to add, the app's page */
-.chips button.chip { cursor: pointer; font: inherit; font-size: .88rem; line-height: 1.2; }
-.chips button.chip[aria-pressed="true"] { background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); border-color: var(--accent); }
-.chips button.chip:hover { color: var(--accent); background: var(--card); }
-.chips button.chip[aria-pressed="true"]:hover { color: var(--accent-fill-text, var(--accent-text)); background: var(--accent-fill-hover, var(--accent-hover)); }
+/* ── the store (docs/apps-vault-calendar.md §1): the kinds that pick one view, the person's apps, cards to add, the app's page */
 .store { display: grid; gap: var(--s3); margin-top: var(--s3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.75rem), 1fr)); }
 .store-card { display: flex; gap: var(--s3); align-items: center; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius);
               background: var(--card); box-shadow: var(--shadow); }
@@ -548,7 +575,7 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 .store-card.share h3 button.link:hover { color: var(--accent); text-decoration: none; }
 .store-card .meta { margin: var(--s1) 0 0; }
 .store-card.share .meta > span { white-space: nowrap; }
-.board-tools + .chips { margin-bottom: var(--s4); }
+.board-tools + .segs { margin: var(--s3) 0 var(--s4); }
 .store-card.share .app-tools { display: flex; gap: var(--s1); align-items: center; }
 .share-detail { width: min(40rem, 86vw); }
 .share-detail .meta { margin: 0 0 var(--s3); }
@@ -565,12 +592,20 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 .cal-scale button.link:disabled { opacity: .4; cursor: default; }
 .cal-nav button.link { font-size: 1.4rem; line-height: 1; padding: 2px var(--s2); }
 .cal-nav > a { margin-left: var(--s2); }
-.cal-nav .chips { margin: 0 0 0 var(--s2); gap: var(--s1); }
-.cal-nav .chips .chip { font-size: .8rem; padding: 3px var(--s2); }
+.cal-nav .segs { margin: 0 0 0 var(--s2); }
+.cal-nav .segs > button { padding: 0 var(--s3); }
 .cal-sources { margin: 0; }
-.cal-sources .chip { --ev: var(--accent); }
+.cal-sources .chip { --ev: var(--accent); display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2);
+  border: 0; border-radius: var(--control-radius); background: none; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; }
+.cal-sources .chip:hover { background: var(--tray); color: var(--text); }
+.cal-sources .chip .dot { position: relative; flex: none; width: 1em; height: 1em; margin: 0; border-radius: 3px; background: none; box-shadow: inset 0 0 0 1.5px var(--ev);
+  transition: box-shadow .16s; }
+.cal-sources .chip[aria-pressed="true"] .dot { box-shadow: inset 0 0 0 .5em var(--ev); }
+.cal-sources .chip .dot::after { content: ""; position: absolute; left: .34em; top: .14em; width: .2em; height: .46em; border: solid var(--card); border-width: 0 .13em .13em 0;
+  transform: rotate(45deg); opacity: 0; transition: opacity .16s; }
+.cal-sources .chip[aria-pressed="true"] .dot::after { opacity: 1; }
+.cal-sources .chip[aria-pressed="false"] { color: var(--unchosen); }
 .dot { display: inline-block; width: .65em; height: .65em; border-radius: 50%; background: var(--ev, var(--accent)); margin-right: 2px; }
-.chip[aria-pressed="false"] .dot { opacity: .35; }
 .cal-grid { display: flex; flex-direction: column; background: var(--line); border: 1px solid var(--line);
             border-radius: var(--grid-radius); overflow: hidden; }
 /* the month: weeks in a column that scrolls on, under the weekday names (calendar.ts drawGrid) */
@@ -664,7 +699,7 @@ ul.addresses li > :is(code, a) { min-width: 0; }
                                  border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
 }
 .vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
-.vault-side .chips { margin: 0 0 var(--s1); }
+.vault-side .segs { margin: 0; }
 .vault-side ul.tree { margin: 0; padding: 0; font-size: .92rem; }
 .vault-side ul.tree li { margin: 0; padding: 2px 0; }
 .vault-side ul.tree li.current > a { font-weight: 600; color: var(--accent); }
@@ -739,10 +774,10 @@ ul.tree.explorer summary a:hover { text-decoration: underline; }
 .uploads li .name, .uploads li progress { grid-column: 1; }
 .uploads li progress { width: 100%; height: .375rem; }
 .uploads li button { grid-column: 2; grid-row: 1 / span 2; padding: 0 var(--s2); }
-/* the vault's head: its name (or the chips when there are several) and its ⋯ */
+/* the vault's head: its name (or the tray of them when there are several) and its ⋯ */
 .vault-head { display: flex; align-items: center; gap: var(--s1); justify-content: space-between; }
 .vault-head .vault-name { font-weight: 600; }
-.vault-head .chips { flex: 1; }
+.vault-head .segs { flex: 0 1 auto; }
 /* a vault that is not ready: its standing, why, what to do (R11) */
 .vault-status { max-width: 35rem; margin-top: var(--s3); }
 .vault-status h2 { margin: 0; }
