@@ -118,6 +118,35 @@ def test_a_new_topic_that_shares_an_existing_topics_words_needs_why_new(w):
     assert out.startswith("entry ")
 
 
+def test_every_change_of_the_premises_brings_the_check_of_the_whole_set(w):
+    w.topic()
+
+    def check():
+        return [r[0] for r in graphs.G().db.execute(
+            "SELECT id FROM k_queue WHERE session = ? AND ref = 'sys-consistency' AND state = 'ready' AND mandatory = 1", (w.s,))]
+
+    a = w.add("assumption", "The measure is bounded")
+    w.add("assumption", "The order is total")
+    q = queued(w)
+    assert len(check()) == 1 and q.index("sys-premises") < q.index("sys-consistency")  # written in a row: checked together
+    for change in (lambda: w.add("assumption", "The clock is discrete"), lambda: w.set(a, "text", "The measure is finite"),
+                   lambda: w.set(a, "state", "on")):
+        read(w, "sys-consistency")
+        workqueue.ack(w.s, check()[0], response="together: the counting measure", next=False)
+        assert not check()
+        change()
+        assert len(check()) == 1  # again, though the card was already read in this session
+    w.set(a, "evidence", "chat: today")
+    assert len(check()) == 1
+
+
+def test_the_card_of_premises_sends_on_to_the_check_with_no_branch_named(w):
+    i = workqueue.push(w.s, card="sys-premises")
+    n = graphs.G().db.execute("SELECT id FROM k_queue WHERE session = ? AND ref = 'sys-premises'", (w.s,)).fetchone()[0]
+    assert str(n) in i
+    assert "sys-consistency queued" in workqueue.ack(w.s, n, response="one premise, by the user", next=False)
+
+
 def test_with_the_gates_off_nothing_is_queued_for_a_write(w, monkeypatch):
     monkeypatch.setattr(gates, "ENABLED", False)
     w.topic()
