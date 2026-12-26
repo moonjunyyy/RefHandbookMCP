@@ -68,7 +68,7 @@ const MEASURE = (rules) => {
   }
   // clipped text: a text element wider than its box, or a card column wider than the card
   for (const el of document.querySelectorAll('h1, h2, h3, a, button, .chip, .desc, .tag, .widget-head, .launcher')) {
-    if (!vis(el)) continue;
+    if (!vis(el) || el.matches('.sr-only')) continue;  // read out, not seen: cut to nothing on purpose
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible') out.bad.push({ where: where(el), what: 'clipped', value: el.scrollWidth - el.clientWidth });
   }
   // the store card: the icon column's top aligns with the title's text top; its one action is vertically centred on the card

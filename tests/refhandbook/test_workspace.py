@@ -361,11 +361,12 @@ def test_a_mounted_folder_is_read_by_its_path_and_written_where_the_container_ma
 
 @needs_sandbox
 def test_a_command_line_runs_in_the_container_and_declares_nothing(ws):
+    kept = cap_api.cap("list", kind="script")  # the ones everyone is given
     out = cap_api.shell("mkdir -p a/b && echo hi > a/b/f\ncat a/b/f; pwd", wait=30)
     assert "$ mkdir -p a/b && echo hi > a/b/f …: done (exit 0" in out and "hi\n/work" in out
     out = cap_api.shell("ls; rm -r /work/a; exit 3", cwd="a/b", wait=30)
     assert "failed (exit 3" in out and "\nf\n" in out and not (ws.work / "a").exists()
-    assert "script" not in cap_api.cap("list", kind="script")  # no record is made
+    assert cap_api.cap("list", kind="script") == kept  # no record is made
     assert "$ ls; rm -r /work/a; exit 3" in cap_api.job("list")
     a = ws.jobs(1)[0]["attrs"]
     assert (a["policy"], a["script"]) == ("dev", "shell") and "form" not in a
