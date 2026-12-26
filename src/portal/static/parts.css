@@ -675,7 +675,8 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 .cal-day-panel h3.small { margin: var(--s4) 0 var(--s1); font-weight: 600; }
 .cal-day-panel .day-tasks .tasks-widget form.tasks-add input { max-width: 26.25rem; }
 .cal-sources-row { display: flex; align-items: center; gap: var(--s1); }
-.cal-day-panel .section-head .actions { display: inline-flex; align-items: center; gap: var(--s1); }
+.cal-day-panel .section-head { align-items: center; }
+.cal-day-panel .section-head .actions { display: inline-flex; margin: 0; align-items: center; gap: var(--s1); }
 .cal-nav h1 button.link, .cal-day-panel h2 button.link { font: inherit; padding: 0; color: inherit; }
 .cal-list { display: grid; gap: var(--s4); }
 .cal-list:empty, .cal-year:empty { display: none; }
@@ -841,7 +842,7 @@ dialog.wide, dialog:has(.pick-list) { max-width: min(53.75rem, 96vw); }
 .pick-row .pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .pick-row .pick-title { font-weight: 600; font-size: .92rem; }
 .pick-row .pick-desc { overflow: hidden; max-height: 1lh; }
-.pick-row .tag.size { flex: none; }
+.pick-row .tag.size { flex: none; margin: 0; }
 .pick-row .pick-more { flex: none; display: flex; align-items: center; gap: var(--s2); }
 /* devices over CalDAV (§8.3): the address, the username, a password shown once, the devices made */
 ul.devices { margin: 0; padding: 0; }

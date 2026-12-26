@@ -108,12 +108,22 @@ def test_check_never_waits_and_binds_a_job_no_plan_awaits(ws, conv):
 def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(ws, conv):
     cap_api.cap("add", kind="script", name="s", body="true\n")
     with pytest.raises(WorkspaceError, match="needs both session and topic"):
-        cap_api.run("s", wait=0, session=conv.s)
+        cap_api.run("s", wait=0, topic="geo")
+    with pytest.raises(WorkspaceError, match="needs both session and topic"):
+        cap_api.run("s", wait=0, session=conv.s, why="the count")
     with pytest.raises(WorkError, match="no topic 'nope'"):
         cap_api.run("s", wait=0, session=conv.s, topic="nope")
     with pytest.raises(WorkError, match="one node holds one statement"):
         cap_api.run("s", wait=0, session=conv.s, topic="geo", why="First. Second. Third.")
     assert cap_api.job("list") == "No jobs yet."
+
+
+def test_a_session_named_alone_says_whose_queue_the_answer_ends_with(ws, conv):
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    out = cap_api.run("s", wait=0, session=conv.s)
+    assert "PROMISE: none" in out and out.splitlines()[-1].startswith("HAVE (")
+    assert cap_api.job("check", out.split()[0], session=conv.s).splitlines()[-1].startswith("HAVE (")
+    assert cap_api.run("s", wait=0, session="S9-gone").splitlines()[-1] == "no open session 'S9-gone': start opens one"
 
 
 def test_the_default_policy_is_the_kernels_and_a_models_widening_waits_for_the_user(ws):

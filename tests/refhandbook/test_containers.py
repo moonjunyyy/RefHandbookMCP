@@ -141,6 +141,16 @@ def test_the_images_and_the_units_say_what_stands_on_what(client, shared):
     assert call(client, "GET", "/units/nope").status_code == 404
 
 
+def test_a_layer_of_the_servers_that_is_no_build_of_a_unit_hides_none_of_them(client, shared):
+    shared("small")
+    shared("tool.v1", "small", files=["opt/tool/bin/a"])
+    for odd in ("bare", "tool.vim"):  # brought in by hand, under a name that says no build
+        shared(odd, "small", files=[f"opt/{odd}/x"])
+    assert [u["name"] for u in call(client, "GET", "/units").json()["units"]] == ["sys:tool"]
+    assert list(call(client, "GET", "/sizes").json()["units"]) == ["sys:tool@1"]
+    assert ws_of().policy("dev")["attrs"]["layers"] == ["sys:tool@1"]
+
+
 def test_everyone_starts_with_the_servers_units_a_way_to_packages_and_room_to_build(client, shared, monkeypatch):
     """Whoever comes to a server with an image has two containers that work without a choice of theirs: the development
     one, and the default, the same without a way out. Neither has a folder of theirs: that is theirs to give."""

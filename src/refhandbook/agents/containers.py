@@ -38,7 +38,7 @@ from ..store import Handbook, HandbookError
 from . import images, places
 from .approvals import SHOWN, _actions, _line, _used_by
 from .capkinds import SYS, layer_dir, mount_roots, share_unit
-from .layers import LayerError, LayerStore
+from .layers import LayerError, LayerStore, split_build
 from .sandbox import HOST
 from .workspace import Workspace, _du
 
@@ -66,9 +66,8 @@ def _builds(store: LayerStore | None, name: str) -> list[dict[str, Any]]:
     """The builds of a layer that are there, the newest first: {build, image, created, needs, network}."""
     out = []
     for x in store.list() if store else []:
-        base, _, n = x.name.rpartition(".v")
-        if base == name and n.isdigit():
-            out.append({"build": int(n), "image": x.base, "created": x.created, "needs": x.parents})
+        if (of := split_build(x.name)) and of[0] == name:
+            out.append({"build": of[1], "image": x.base, "created": x.created, "needs": x.parents})
     return sorted(out, key=lambda b: -b["build"])
 
 
@@ -91,7 +90,7 @@ def units(ws: Workspace) -> list[dict[str, Any]]:
                     "job": a.get("building"), "error": a.get("build_error") or "", "description": rec["content"] or "",
                     "needs": spec.get("parents") or [], "env": spec.get("env") or {}, "server": False, "record": _line(ws, rec)})
     system = store.system
-    for name in sorted({x.name.rpartition(".v")[0] for x in system.list()}) if system else []:
+    for name in sorted({of[0] for x in system.list() if (of := split_build(x.name))}) if system else []:
         newest = _builds(system, name)[0]
         lay = system.get(f"{name}.v{newest['build']}")
         out.append({"name": SYS + name, "image": HOST if lay.base == HOST else SYS + lay.base, "to": HOST if lay.base == HOST else SYS + lay.base,
@@ -190,9 +189,9 @@ def listed_images(ws: Workspace) -> list[dict[str, Any]]:
 def trees(ws: Workspace) -> tuple[dict[str, str], dict[str, str]]:
     """Where each image and each build of a unit is, to be measured outside the store's lock."""
     store = ws.layer_store()
-    builds = {f"{name}@{n}": str(store.tree(x.name)) for x in store.list() for name, _, n in [x.name.rpartition(".v")]}
+    builds = {f"{of[0]}@{of[1]}": str(store.tree(x.name)) for x in store.list() if (of := split_build(x.name))}
     if store.system:
-        builds |= {f"{SYS}{name}@{n}": str(store.system.tree(x.name)) for x in store.system.list() for name, _, n in [x.name.rpartition(".v")]}
+        builds |= {f"{SYS}{of[0]}@{of[1]}": str(store.system.tree(x.name)) for x in store.system.list() if (of := split_build(x.name))}
     return {name: store.base_path(name) for name in store.images()}, builds
 
 

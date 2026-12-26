@@ -1240,6 +1240,9 @@ async function run() {
     JSON.stringify([await chipsOf('palette'), await chipsOf('size'), await chipsOf('columns')]));
   const ownAccent = await prop('--accent');
   const ownRadius = await prop('--radius');
+  // the root size is the person's (16px as theme.css has it) and what the window's reach adds to it (docs/frame.md §1.6)
+  const letterPx = async () => parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
+  const ownRoot = await letterPx();
   const pal = LOOK.palette.find((c) => Object.keys(c.dark).length);
   await pickLook('palette', pal.label);
   step('색을 고르면 바로 그 팔레트의 토큰이 된다(어두운 테마 = dark 값)', (await prop('--accent')) === pal.dark.accent && (await prop('--accent-soft')) === pal.dark['accent-soft'], `${await prop('--accent')} vs ${pal.dark.accent}`);
@@ -1286,8 +1289,8 @@ async function run() {
   await shot(page, 'h-fonts');
   const size = LOOK.size.find((c) => c.tokens['root-size']);
   await pickLook('size', size.label);
-  step('글자 크기: 뿌리 글자 크기가 바뀌고 글이 따라 커지거나 작아진다', (await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) === `${16 * parseFloat(size.tokens['root-size']) / 100}px`,
-    await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
+  step('글자 크기: 뿌리 글자 크기가 바뀌고 글이 따라 커지거나 작아진다', Math.abs(await letterPx() - ownRoot - 16 * (parseFloat(size.tokens['root-size']) / 100 - 1)) < .02,
+    `${ownRoot} → ${await letterPx()}`);
   const n = LOOK.columns.find((x) => x >= 3);
   await pickLook('columns', `${n}칸`);
   step('홈 칸 수가 계정에 남는다', mock.get('site', 'prefs').look.columns === n);
@@ -1364,7 +1367,7 @@ async function run() {
   await page.click('button:text-is("모양 초기화")');
   await page.waitForFunction(() => document.querySelector('select[name=theme]').value === 'auto');
   step('모양 초기화는 테마와 모양을 되돌리고 홈 칸 수는 유지한다', (await prop('--radius')) === ownRadius
-    && (await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) === '16px' && JSON.stringify(await linked()) === JSON.stringify(defaults)
+    && Math.abs(await letterPx() - ownRoot) < .02 && JSON.stringify(await linked()) === JSON.stringify(defaults)
     && mock.get('site', 'prefs').theme === 'auto' && JSON.stringify(mock.get('site', 'prefs').look) === JSON.stringify({ columns: n }));
   await page.click('[data-look=columns] button:text-is("자동")');
   await page.waitForFunction(() => !JSON.parse(localStorage.getItem('look')).both['home-grid']);
@@ -1863,7 +1866,7 @@ async function run() {
 
   // (k) an older account: hidden/order become the apps that are on
   mock.reset();
-  mock.put('site', 'prefs', { lang: 'auto', start: '/', order: ['agents', 'eq-sandbox'], hidden: ['wordgen', 'projects', 'calendar', 'vault'], seen: ['eq-sandbox', 'wordgen', 'agents'] });
+  mock.put('site', 'prefs', { lang: 'auto', start: '/', order: ['agents', 'eq-sandbox'], hidden: ['wordgen', 'projects', 'calendar', 'vault', 'smb'], seen: ['eq-sandbox', 'wordgen', 'agents'] });
   const ctx3 = await browser.newContext({ viewport: { width: 1100, height: 820 }, locale: 'ko-KR' });
   await mock.install(ctx3);
   const page3 = await ctx3.newPage();

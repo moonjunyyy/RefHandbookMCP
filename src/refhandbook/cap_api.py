@@ -42,6 +42,7 @@ from typing import Any, Literal
 from . import work_api, workqueue
 from .agents.fs import FileSystem, shown
 from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
+from .kernel import sessions
 from .kernel.capabilities import DAY, KINDS, CapError
 from .kernel.packages import work
 from .store import Handbook, HandbookError
@@ -225,12 +226,13 @@ def _plan_text(call: str, why: str) -> str:
 
 def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, why: str, call: str) -> dict[str, Any] | None:
     """The plan a job's promise is to be kept by, checked before anything is run or written (so a refusal leaves
-    nothing behind); None when the call names no session, topic, basis or why."""
-    if not (session or topic or basis or why):
+    nothing behind). None when the call names no topic, basis or why: a session alone only says whose queue the
+    answer ends with."""
+    if not (topic or basis or why):
         return None
     if not (session and topic):
         raise WorkspaceError("REFUSED: the plan that keeps a job's promise needs both session and topic (basis and why "
-                             "go with them): name both, or neither. Nothing was run or written.")
+                             "go with them). Nothing was run or written.")
     plan = {"session": session, "topic": topic, "basis": list(basis or []), "text": _plan_text(call, why)}
     work_api.put(ws.g, plan["session"], "plan", plan["text"], plan["topic"], plan["basis"], work.AWAITING, "model",
                  dry=True)
@@ -436,8 +438,15 @@ def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, 
     _ensure_runner(ws)
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
-    held = [workqueue.have_line(ws.g, session.strip())] if session.strip() else []
-    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else []), *held])
+    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else []), *_held(ws, session)])
+
+
+def _held(ws: Workspace, session: str) -> list[str]:
+    """What the session holds, as every answer that names one ends (none for a session that is not open)."""
+    try:
+        return [workqueue.have_line(ws.g, sessions.get(ws.g, session.strip(), work_api.STORE)["id"])] if session.strip() else []
+    except sessions.SessionError:
+        return [f"no open session {session.strip()!r}: start opens one"]
 
 
 def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
@@ -484,13 +493,13 @@ def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str =
         _ensure_runner(ws)
         j = ws.job(id)
         said = ""
-        if j["state"] in LIVE and (session or topic or basis or why):
+        if j["state"] in LIVE and (topic or basis or why):
             if plans := _awaiting(ws, j["id"]):
                 said = f"NOT BOUND: plan {_names(ws, plans)} already awaits {j['id']}"
             else:
                 plan = _binding(ws, session, topic, basis, why, _call(j["attrs"]))
                 said = _bind(ws, j["id"], plan)
-        return "\n".join([_render(ws, ws.job(j["id"]))] + ([said] if said else []))
+        return "\n".join([_render(ws, ws.job(j["id"])), *([said] if said else []), *_held(ws, session)])
     if action == "output":
         text = ws.output(ws.job(id), which)
         chunk = text[offset:offset + 200_000]

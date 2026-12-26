@@ -44,6 +44,12 @@ class LayerError(ValueError):
     pass
 
 
+def split_build(name: str) -> tuple[str, int] | None:
+    """The unit and the build a layer's name says ("gcc.v3": gcc, 3); None for a layer that is no build of one."""
+    plain, _, n = name.rpartition(".v")
+    return (plain, int(n)) if plain and n.isdigit() else None
+
+
 def _name(name: str, what: str = "layer") -> str:
     if not NAME_RE.match(name) or name == HOST:
         raise LayerError(f"{what} name {name!r}: lowercase letters, digits, '.', '_' and '-', and not {HOST!r}")
@@ -314,9 +320,10 @@ class LayerStore:
         if held := next((x.name for x in mine if x.origin == origin and x.created == lay.created), None):
             return held
         parents = [self.share(src, p, by) for p in lay.parents]
-        plain, _, n = name.rpartition(".v")
-        last = max((int(x.name.rpartition(".v")[2]) for x in self.list() if x.name.rpartition(".v")[0] == plain), default=0)
-        at = f"{plain}.v{max(int(n), last + 1)}"
+        if (of := split_build(name)) is None:
+            raise LayerError(f"{name}: not a build of a unit (<name>.v<number>)")
+        last = max((b[1] for x in self.list() if (b := split_build(x.name)) and b[0] == of[0]), default=0)
+        at = f"{of[0]}.v{max(of[1], last + 1)}"
         (self.root / "layers").mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=f".share-{at}.", dir=self.root / "layers"))
         try:

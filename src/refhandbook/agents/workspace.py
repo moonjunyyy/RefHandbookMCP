@@ -292,7 +292,7 @@ class Workspace(Files):
         spec.update(image=f"sys:{on}" if given else on, egress=names,
                     exec_work=os.environ.get("RHB_SANDBOX_DEV_EXEC", "1" if given else "") == "1",
                     layers=[f"sys:{b}@{latest[b]}" for b in sorted(tops)],
-                    description="development: the server's layers and the egress the administrator configured")
+                    description="development: the server's units, and the ways out its administrator gives")
         if tops or names:
             spec["commands"] = ["*"]
         return spec

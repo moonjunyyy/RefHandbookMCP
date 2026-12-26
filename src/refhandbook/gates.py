@@ -342,6 +342,49 @@ def context(g: Graph, op: str, *, type: str = "", by: str = "", field: str = "",
             "other_writer": other, "corrected_before": corrected}
 
 
+def _unsettled(g: Graph, sid: str) -> list[str]:
+    """The lookups of the session after which no card was opened."""
+    out = []
+    for lid, situation in g.db.execute("SELECT id, target FROM k_session_events WHERE session = ? AND kind = 'lookup'"
+                                       " ORDER BY id", (sid,)).fetchall():
+        offered = [x[0] for x in g.db.execute("SELECT target FROM k_session_events WHERE session = ? AND kind = 'offer'"
+                                              " AND ref = ?", (sid, lid))]
+        if not any(opened(g, sid, x, lid) for x in [*offered, NO_CARD]):
+            said = ", ".join(offered[:5]) or "none"
+            out.append(f"settle lookup({situation[:60]!r}): open the offered card whose condition fits ({said}), "
+                       f"or {NO_CARD} if none fits")
+    return out
+
+
+LOOK_UP = "lookup the card for what "  # a directive's (work_api.put)
+_TOPIC_TO_READ = re.compile(r"^read the topic .*refs\('([^']+)'", re.S)
+
+
+def met(g: Graph, sid: str, row: dict[str, Any], used: set[int]) -> int | None:
+    """The reading of the session (its event) by which what a write needed (`needs`, queued as `row`) was met after it
+    was queued: then it is no longer something to do. None while it is; what is not a reading (an evidence to write)
+    is never met by itself. `used`: lookups that met another item, since each directive is looked up for itself."""
+    _ensure(g)
+
+    def since(kind: str, target: str = "") -> list[int]:
+        return [r[0] for r in g.db.execute("SELECT id FROM k_session_events WHERE session = ? AND kind = ? AND at >= ?"
+                                           + (" AND target = ?" if target else "") + " ORDER BY id",
+                                           (sid, kind, row["created"], *([target] if target else [])))]
+
+    text = row["text"] or ""
+    if row["kind"] == "card":
+        ids = since("card", row["ref"])
+    elif text.startswith("settle lookup("):
+        ids = [] if text in _unsettled(g, sid) else since("card")
+    elif text.startswith(LOOK_UP):
+        ids = [] if _unsettled(g, sid) else [i for i in since("lookup") if i not in used]
+    elif m := _TOPIC_TO_READ.match(text):
+        ids = since("read", m.group(1))
+    else:
+        ids = since("query") if text.startswith("query(") else []
+    return ids[0] if ids else None
+
+
 def needs(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> list[tuple[str | None, str]]:
     """What the write needs and its session has not read: (a card, why) or (None, what to do). Nothing is
     refused: the caller queues each (workqueue.needs_to_items) and the write goes through."""
@@ -357,14 +400,7 @@ def needs(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> list[tuple[str | No
         if cid in have and not opened(g, sid, cid, after):
             need.append((cid, why))
 
-    for lid, situation in g.db.execute("SELECT id, target FROM k_session_events WHERE session = ? AND kind = 'lookup'"
-                                       " ORDER BY id", (sid,)).fetchall():
-        offered = [x[0] for x in g.db.execute("SELECT target FROM k_session_events WHERE session = ? AND kind = 'offer'"
-                                              " AND ref = ?", (sid, lid))]
-        if not any(opened(g, sid, x, lid) for x in [*offered, NO_CARD]):
-            said = ", ".join(offered[:5]) or "none"
-            texts.append(f"settle lookup({situation[:60]!r}): open the offered card whose condition fits ({said}), "
-                         f"or {NO_CARD} if none fits")
+    texts += _unsettled(g, sid)
     for cid, why, test in CARDS:
         try:
             hit = test(c)
