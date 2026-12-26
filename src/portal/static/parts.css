@@ -543,6 +543,13 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 .widget-grip::after { content: ""; position: absolute; right: var(--s1); bottom: var(--s1); width: .7rem; height: .7rem;
                       border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-radius: 0 0 var(--control-radius) 0; }
 @media (pointer: coarse) { .widget-grip { opacity: .6; } }
+/* a fingertip has no hover: the tools stay in view, at a fingertip's size; a lifted widget grows a little, so it is seen to be held */
+@media (pointer: coarse) {
+  .widget .widget-tools { opacity: 1; }
+  .widget-grip, .widget .widget-tools button { min-width: var(--control-h); min-height: var(--control-h); }
+  .widget { -webkit-touch-callout: none; }
+  .widget.lifting { transform: scale(1.03); box-shadow: var(--shadow-pop); }
+}
 .widget:hover .widget-grip, .widget:focus .widget-grip, .widget:focus-within .widget-grip { opacity: .8; }
 .launcher { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: var(--s2); }
 .launcher h2 { display: flex; align-items: center; gap: var(--s2); font-size: 1.1rem; margin: 0; }
@@ -1020,3 +1027,9 @@ button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
 .kg-row { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .kg-outline .done { opacity: .6; }
 .kg-outline .sel { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--grid-radius); }
+/* read by a screen reader, not seen */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.widths-note { margin: .5rem 0 0; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

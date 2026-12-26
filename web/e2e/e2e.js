@@ -158,7 +158,7 @@ async function run() {
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() - 1000 }, { id: 'b2', title: '작업판 2', updated: Date.now() }]);
   await open(page, `${BASE}/`, '.widgets');
   step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 마지막 칸이 '위젯 고르기'다 (C29, 7차)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집")'))
-    && (await page.$eval('.widgets', (g) => g.lastElementChild.matches('button.add-widget') && g.lastElementChild.textContent.includes('위젯 고르기'))) && (await page.$eval('main', (m) => m.firstElementChild.matches('.widgets'))));
+    && (await page.$eval('.widgets', (g) => g.lastElementChild.matches('button.add-widget') && g.lastElementChild.textContent.includes('위젯 고르기'))) && (await page.$eval('main', (m) => [...m.children].find((c) => !c.matches('.sr-only')).matches('.widgets'))));
   await page.keyboard.press('w');
   await page.waitForSelector('dialog[open] .pick-list');
   const rows = await page.$$eval('dialog .pick-row', (els) => els.map((e) => ({ app: e.dataset.app, w: e.dataset.widget, title: e.querySelector('.pick-title').textContent, desc: e.querySelector('.pick-desc').textContent, size: e.querySelector('.tag.size').textContent, h: e.getBoundingClientRect().height, on: e.querySelector('input').checked })));
