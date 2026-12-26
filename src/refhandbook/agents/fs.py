@@ -31,6 +31,39 @@ from .workspace import Workspace, WorkspaceError
 
 READ_MAX = 200_000  # bytes of a text one read gives
 PIECE_MAX = 600_000  # bytes one download gives
+PICTURE_MAX = 3_500_000  # bytes of a picture shown as one (a client takes about 5 MB, in base64)
+
+
+class Picture(str):
+    """What a read of a picture gives: its name, kind and size as text, and the picture itself, which the server sends
+    beside the text (server.shown), so that a model sees it. To every other reader it is the text."""
+
+    data: bytes
+    mime: str
+
+
+def picture(name: str, data: bytes, size: int) -> Picture | None:
+    """`data` (all of it, or its beginning when it is larger than a picture may be) as a picture, by its first bytes."""
+    mime = ("image/png" if data.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg" if data.startswith(b"\xff\xd8\xff")
+            else "image/gif" if data.startswith((b"GIF87a", b"GIF89a"))
+            else "image/webp" if data.startswith(b"RIFF") and data[8:12] == b"WEBP" else "")
+    if not mime:
+        return None
+    if size > PICTURE_MAX:
+        raise WorkspaceError(f"{name}: a picture of {size} bytes, over the {PICTURE_MAX} that are shown: make it smaller in "
+                             "the shell (magick in.png -resize 1600x out.jpg), then read that")
+    p = Picture(f"{name}: {mime}, {size} bytes")
+    p.data, p.mime = data, mime
+    return p
+
+
+def shown(name: str, data: bytes) -> str:
+    """Bytes held elsewhere than in a file (a stored blob), read as a file is."""
+    if p := picture(name, data, len(data)):
+        return p
+    if b"\0" in data[:READ_MAX]:
+        raise WorkspaceError(f"{name}: not a text ({len(data)} bytes): upload it to a path, and look at it in the shell")
+    return data[:READ_MAX].decode(errors="replace") + (f"\n… {len(data) - READ_MAX} more bytes" if len(data) > READ_MAX else "")
 
 
 class FileSystem:
@@ -73,6 +106,10 @@ class FileSystem:
             return self._folder(place, rel)
         f, size = place.open_file(rel)
         with f:
+            if offset <= 0 and limit <= 0:
+                head = f.read(16)
+                if picture(path, head, 0) and (p := picture(self.name(path), head + f.read(PICTURE_MAX), size)):
+                    return p
             f.seek(max(0, offset))
             data = f.read(min(limit, READ_MAX) if limit > 0 else READ_MAX)
         if b"\0" in data:

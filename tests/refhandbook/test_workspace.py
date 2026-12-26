@@ -1,6 +1,7 @@
 """The shared sandbox workspace: the user grants a policy once; the model adds, revises and runs
 scripts within it as background jobs, with no approval per script or run."""
 
+import asyncio
 import base64
 import hashlib
 import os
@@ -9,8 +10,8 @@ import time
 
 import pytest
 
-from refhandbook import Handbook, cap_api, cli, graphs, work_api
-from refhandbook.agents import sandbox
+from refhandbook import Handbook, cap_api, cli, graphs, server, work_api
+from refhandbook.agents import fs, sandbox
 from refhandbook.agents.workspace import Runner, Workspace, WorkspaceError
 from refhandbook.kernel.graph import Forbidden, KernelError
 from refhandbook.kernel.packages import work
@@ -238,6 +239,24 @@ def test_files_are_read_and_written_by_the_paths_the_container_sees(ws):
         cap_api.files("read", "etc-link/hostname")
     with pytest.raises(WorkspaceError, match="unknown action 'remove'"):
         cap_api.files("remove", "data")
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def test_a_picture_is_read_as_a_picture_from_a_file_or_from_what_a_run_left(ws, monkeypatch):
+    cap_api.files("upload", "shots/sheet", data=base64.b64encode(PNG).decode())  # by its bytes, not by its name
+    assert cap_api.files("read", "shots/sheet") == f"/work/shots/sheet: image/png, {len(PNG)} bytes"
+    ref = ws.g.put_blob(PNG)
+    for given in ({"path": "shots/sheet"}, {"ref": ref}):
+        text, seen = asyncio.run(server.make().call_tool("files", {"action": "read", **given})).content
+        assert "image/png" in text.text and base64.b64decode(seen.data) == PNG and seen.mime_type == "image/png"
+    assert cap_api.files("read", ref=ws.g.put_blob("measured: 3")) == "measured: 3"
+    with pytest.raises(WorkspaceError, match="not a text"):
+        cap_api.files("read", ref=ws.g.put_blob(b"a\0b"))
+    monkeypatch.setattr(fs, "PICTURE_MAX", 20)
+    with pytest.raises(WorkspaceError, match="make it smaller in the shell"):
+        cap_api.files("read", "shots/sheet")
 
 
 def test_bytes_go_in_and_out_whole_or_in_pieces(ws):

@@ -7,7 +7,7 @@ TAGS: skill
 | tool | does |
 |---|---|
 | shell | a command line in a container: list, find, move, delete, git, python, build |
-| files | what crosses its edge, by the paths the container sees (/work/…, /Workspace/…): read (a folder: what is in it) · write · upload · download |
+| files | what crosses its edge, by the paths the container sees (/work/…, /Workspace/…): read (a folder: what is in it; a picture: seen) · write · upload · download |
 | job | what a command or a script came to: list · check (the result, or the promise: it never waits) · output · cancel |
 | run | a script kept under a name (or an alias of one) |
 | cap | the capability records: policies, units, scripts, forms |
