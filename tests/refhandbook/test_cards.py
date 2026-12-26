@@ -105,8 +105,8 @@ def test_a_card_that_runs_long_is_refused_by_the_tool_as_one_that_holds_more_tha
     hb = Handbook(":memory:")
     with pytest.raises(HandbookError, match="is not concise: line 1 over 280 characters"):
         hb.save_entry(title="Long", condition="c", items=[{"text": "x" * 281}], atomic=True)
-    with pytest.raises(HandbookError, match=r"is not concise: 2\d\d\d characters of text \(at most 2000\)"):
-        hb.save_entry(title="Long", condition="c", kind="reference", body="word " * 420, atomic=True)
+    with pytest.raises(HandbookError, match=r"is not concise: 3\d\d\d characters of text \(at most 3200\)"):
+        hb.save_entry(title="Long", condition="c", kind="reference", body="word " * 660, atomic=True)
     assert not hb.exists("long")
     assert verbosity(hb.save_entry(title="Short", condition="c", items=[{"text": "df -h"}], atomic=True)) == []
 

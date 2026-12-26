@@ -266,7 +266,7 @@ one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`K
 queues that card). A file over 1,600 characters, with more than 7 steps or a line over 280
 characters, or holding more than one topic, is not loaded: it is split. The signal cards (tag `signal`)
 are the ones `start` lists. A card saved through `save_entry` is held to the same idea: one topic, at most
-2,000 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
+3,200 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
 
 **From a store of 0.10.** Opening a store that kept ledgers in tables moves it once (`kernel/graph_only.py`;
 docs/kernel.md "Running on a server"): each ledger's topic takes what the ledger held, the tables are

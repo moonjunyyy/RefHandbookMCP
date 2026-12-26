@@ -155,7 +155,7 @@ def decomposition(entry: dict[str, Any]) -> list[str]:
 
 
 # ── concision: a card is short ───────────────────────────────────────────
-MAX_CARD = 2000  # characters of a card's own text: condition, objective, body and lines
+MAX_CARD = 3200  # characters of a card's own text: condition, objective, body and lines (cards are in English)
 MAX_LINE = 280   # one step, caution or note
 
 
