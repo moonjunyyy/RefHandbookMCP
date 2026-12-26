@@ -2,7 +2,7 @@
 WHEN: a screen, web page, landing page, app screen or HTML report is to be made, or the look of an existing one reshaped
 KEYS: UI; frontend; web page; landing page; mockup; HTML report; make it look good; 화면 만들기; 웹 페이지; 랜딩 페이지; 디자인; 목업; 보고서 HTML; 예쁘게
 GOAL: a screen that fits this subject only, made in order: plan, compared with the defaults, built, looked at in a real browser
-TAGS: skill
+TAGS: skill words
 SOURCE: Anthropic's frontend-design skill (Apache 2.0), divided and reworded here; the script that looks (screen-check) and the measures for Hangul are this handbook's.
 
 * What the request fixed (colors, type, layout, a model to follow) is followed to the letter. It comes before every card below.

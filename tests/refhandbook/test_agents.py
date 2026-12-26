@@ -702,7 +702,7 @@ def test_the_installed_code_imports_without_the_dev_packages():
     src = pathlib.Path(__file__).resolve().parents[2] / "src"
     mods = sorted(".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__")
                   for p in src.rglob("*.py") if not p.name.startswith("._")
-                  and not {"__pycache__", "recipes"} & set(p.parts))  # recipes are scripts the sandbox runs
+                  and not {"__pycache__", "recipes", "scripts"} & set(p.parts))  # these run in the sandbox, not in the server
     code = ("import sys, importlib\n"
             "for dev in ('httpx', 'pytest'): sys.modules[dev] = None\n"
             f"for m in {mods!r}:\n"

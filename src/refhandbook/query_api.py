@@ -3,7 +3,7 @@
 The reading tools open one node or list one node's links (entry_api). A question about many nodes at once
 (which statements of a topic are unfinished, what two topics share, the state of every statement by name)
 took one call per node. `query` answers it in one call, and its language is not a new one: SQLite's
-SELECT, over five tables that lay the store out for reading.
+SELECT, over six tables that lay the store out for reading.
 
 Nothing is stored for those tables: each is a WITH clause put in front of the query. The query changes
 nothing and reads nothing else. An authorizer allows SELECT, reads of the store's tables named in READABLE
@@ -61,9 +61,15 @@ TABLES: dict[str, tuple[str, str, str]] = {
     "cards": ("id, kind, title, rev, condition, objective, body, updated, nid",
               "the handbook cards; nid is the card's node (card:<id>)",
               "SELECT id, kind, title, revision, condition, objective, body, updated_at, 'card:' || id FROM main.entries"),
+    "uses": ("card, times, first, last",
+             "how often each card was opened by a conversation that named its session (open_entry, or a pop that showed "
+             "it), and when; a card never opened has times 0",
+             "SELECT c.id, count(u.at), datetime(min(u.at), 'unixepoch'), datetime(max(u.at), 'unixepoch') FROM main.entries c "
+             "LEFT JOIN main.k_session_events u ON u.kind = 'card' AND u.target = c.id GROUP BY c.id"),
 }
 PRELUDE = ", ".join(f"{name}({cols}) AS ({select})" for name, (cols, _what, select) in TABLES.items())
 READABLE = {"k_nodes", "k_edges", "k_types", "k_type_class", "k_state_class", "entries"}
+COLUMNS = {"k_session_events": {"kind", "target", "at"}}  # of a table that also holds what is not shown (a session's token)
 FUNCTIONS = frozenset("""-> ->> abs avg char coalesce concat concat_ws count date datetime dense_rank first_value
     format glob group_concat hex ifnull iif instr json_array_length json_extract json_type julianday lag last_value
     lead length like lower ltrim max min nullif printf quote rank replace round row_number rtrim sign strftime
@@ -83,7 +89,7 @@ def _authorizer(db: sqlite3.Connection):  # noqa: ANN202
     def allow(action: int, a: str | None, b: str | None, _db: str | None, _inner: str | None) -> int:
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
             return sqlite3.SQLITE_OK
-        if action == sqlite3.SQLITE_READ and (a in READABLE or (b == "" and a not in stored)):
+        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and a not in stored)):
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_FUNCTION and (b or "").lower() in FUNCTIONS:
             return sqlite3.SQLITE_OK
@@ -148,6 +154,7 @@ def query(
     nodes(nid, type, state, name, head, content, author, origin, updated): every node
     links(src, type, dst, label, bookmark, clock): every link (ref, tagged, basis, on, replaces, card relations)
     verdicts(topic, claim, config, verdict, nid) · cards(id, kind, title, rev, condition, objective, body, updated, nid)
+    uses(card, times, first, last): how often a card was opened
     Example, the unfinished claims of a topic:
     SELECT id, state, head FROM rows WHERE topic = 'geo' AND type = 'claim' AND NOT finished
     The result is tab-separated under a header line, cells cut at `width`, rows at `limit`."""

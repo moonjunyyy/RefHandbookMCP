@@ -7,7 +7,7 @@ import time
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from refhandbook import Handbook, entry_api, graphs, server, work_api
+from refhandbook import Handbook, cards, entry_api, graphs, server, work_api
 from refhandbook.kernel.packages import work
 from refhandbook.work_api import WorkError
 
@@ -23,11 +23,11 @@ def test_start_says_what_the_conversation_has_then_what_to_do_when(hb):
     assert head.index("HAVE (0 of 1 done)") < head.index("DO (what you see") < head.index("SIGNALS") < head.index("CAN (") < head.index("KNOW (")
     assert "in hand      1 sys-intake" in head and "next         nothing is queued" in head
     signals = head.split("SIGNALS")[1].split("\nCAN (")[0]
-    assert "→ sys-correction" in signals and signals.count("→ sys-") == 12 and "→ sys-search" in signals
+    assert "→ sys-correction" in signals and signals.count("→ sys-") == 13 and "→ sys-search" in signals
     assert "their words" not in out and "→ sys-intent" in out and "→ sys-restatement" in out
     assert "KNOW (topics): none yet. entry_node(title) makes one" in out
     assert "might forget" not in out  # work is queued on what is seen, not on a feeling
-    assert len(head) < 5200  # what a conversation reads before anything else is short
+    assert len(head) < 6500  # what a conversation reads before anything else is short, all it can do included
     assert "card sys-intake" in first  # and then the first item: the intake of the user's message
 
 
@@ -37,7 +37,18 @@ def test_start_lists_the_abilities_beside_the_topics_and_anyone_adds_one(w, hb):
     assert "lookup(<what you see>)" in can
     hb.save_entry(title="Draw a screen", condition="a page or a screen is to be made", items=[{"text": "draw"}], tags=["skill"], atomic=True)
     lines = work_api.start().split("\nCAN (")[1].splitlines()
-    assert lines[1] == "  a page or a screen is to be made → draw-a-screen"  # the store's own first
+    assert lines[1] == "  yours    Draw a screen → draw-a-screen"  # the store's own first
+    hb.save_entry(title="Plot a sweep", condition="a sweep is to be drawn", items=[{"text": "draw"}], tags=["skill", "data"], atomic=True)
+    data = next(ln for ln in work_api.start().split("\nCAN (")[1].splitlines() if ln.startswith("  data "))
+    assert data.startswith("  data     Plot a sweep → plot-a-sweep · ") and "→ sys-table" in data  # in its kind, before the server's
+
+
+def test_every_ability_of_the_server_is_under_a_kind_of_work_and_none_is_left_out(w):
+    can = work_api.start().split("\nCAN (")[1].split("\nKNOW (")[0]
+    of = {e["id"]: e["tags"] for e in cards.load()[1] if work_api.ABILITY in e["tags"]}
+    assert len(of) >= 50 and all(len(set(tags) & set(work_api.KINDS)) == 1 for tags in of.values())
+    assert all(f"→ {i}" in can for i in of) and "more: lookup" not in can and f"  {work_api.OWN}" not in can
+    assert all(ln.count("→") <= work_api.SHOWN for ln in can.splitlines())
 
 
 def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_work_first(w):

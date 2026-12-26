@@ -2,7 +2,7 @@
 WHEN: a claim may hinge on a premise, the user asks "what if", or a model premise is to be tried
 KEYS: what if; explore; with and without; hinge; boundary; configuration; 가정을 바꾸면; 만약; 경계
 GOAL: how the claim's truth depends on the premises is on record, and the user's line is untouched
-TAGS: skill
+TAGS: skill math
 
 * Explore freely; every explored result names the premises it rests on.
 1. State the question: the claim, the premises that vary, and what answers it (a boundary, a minimal sufficient set, a counterexample).

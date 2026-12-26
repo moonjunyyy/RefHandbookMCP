@@ -2,7 +2,7 @@
 WHEN: the user asks for an implementation, or a claim is empirical and the user agreed to measure it
 KEYS: implement; code; build it; 구현; 코드로
 GOAL: every component traces to the node it realizes
-TAGS: skill
+TAGS: skill code
 
 * If the user asked to implement, implement. A symbolic alternative may be offered once, after.
 1. Read what stands first: open_node on the topic, its bookmarked routes (refs, order bookmarked), and the cards it routes to. What they fix is taken from there, not rebuilt from the code in hand.

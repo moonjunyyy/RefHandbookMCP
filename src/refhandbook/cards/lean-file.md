@@ -2,7 +2,7 @@
 WHEN: one Lean file (attached, or outside a repository) is to be checked or fixed, and what counts is whether it stands in its own project's version of Lean and Mathlib
 KEYS: Lean; Mathlib; lean-toolchain; LEAN_PATH; olean; does it compile; sorry; 린; 첨부 lean; 컴파일 되는지; 증명 확인; 도구체인
 GOAL: the verdict is of that toolchain, with the log and the axioms it rests on
-TAGS: skill
+TAGS: skill math
 
 * Keep the original as it came, with its sha256; work on a copy under /work.
 1. Read the project's lean-toolchain and, in lake-manifest.json, its Mathlib commit. A verdict of another version is no verdict of this one: say which it is.

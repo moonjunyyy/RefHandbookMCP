@@ -2,7 +2,7 @@
 WHEN: a computation or a build is to run for minutes or hours, or one was cut off, or ended and left nothing
 KEYS: long job; build; nohup; background; killed; exit 143; exit 137; Terminated; timeout; no output; parameter sweep; grid scan; 오래 걸리는 계산; 종료됨; 출력 없음; 격자 계산; 중간 결과
 GOAL: whatever stops it, what was found so far is on disk, and the rest can go on from there
-TAGS: skill
+TAGS: skill running
 
 1. Time one case first. What the whole takes is that times the number of cases: say it before starting.
 2. One case a unit, each with its own `timeout`: a case that hangs or dies costs only itself. Independent cases run side by side, as many as the container has CPUs.

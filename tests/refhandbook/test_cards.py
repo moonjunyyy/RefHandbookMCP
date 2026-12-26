@@ -28,7 +28,7 @@ def test_every_card_is_short_holds_one_topic_and_says_when_it_applies():
         assert decomposition({**e, "items": [{"kind": "step", "phase": "action", "ends": False, "goto": None, **i}
                                              for i in e["items"]]}) == [], e["id"]
     sizes = {p.name: len(p.read_text()) for p in Path(cards.__file__).parent.joinpath("cards").glob("*.md")}
-    assert max(sizes.values()) <= cards.MAX_CARD and sum(sizes.values()) < 80_000, sizes  # the pages they replace: 135 KB, one of 9.5 KB
+    assert max(sizes.values()) <= cards.MAX_CARD, sizes  # one is read at a time: what bounds them together is what start shows (test_work)
 
 
 @pytest.mark.parametrize("text, why", [
@@ -63,6 +63,32 @@ def test_the_signal_cards_are_found_from_the_situation_in_english_and_in_korean(
                        ("이전에도 말했는데 또 추가했다", "sys-restatement"), ("the same ask, restated", "sys-restatement")):
         assert card in [r["id"] for r in hb.lookup(said, limit=3)], said
     assert stems("정정했다") == ["정정했다", "정정"]
+
+
+SITUATIONS = [ln.split("\t") for ln in (Path(__file__).parent / "data" / "situations.tsv").read_text(encoding="utf-8").splitlines()
+              if ln and not ln.startswith("#")]
+
+
+def test_what_a_person_says_brings_its_card_among_the_first_three(hb):
+    """The abilities are found by what people say. 4 of these 111 were before the abilities by kind of work (2026-12-27)."""
+    missed = [(said, card) for said, card, _set in SITUATIONS if card not in [r["id"] for r in hb.lookup(said, limit=3)]]
+    assert len(missed) <= 1, missed
+    held = {e["id"] for e in cards.load()[1]}
+    assert {card for _s, card, _k in SITUATIONS} <= held
+
+
+def test_a_card_that_runs_a_script_names_one_that_is_given_with_the_inputs_it_takes():
+    from refhandbook.agents import workspace
+
+    given = {n: set(spec["inputs"]) for n, (spec, _body) in workspace.given_scripts().items()}
+    called: dict[str, set[str]] = {}
+    for e in cards.load()[1]:
+        for i in e["items"]:
+            for name, ins in re.findall(r"run\(name='([\w-]+)', inputs=\{(.*?)\}\)", i["text"]):
+                names = set(re.findall(r"'(\w+)':", ins))
+                assert name in given and names and names <= given[name], (e["id"], name, names)
+                called.setdefault(name, set()).update(names)
+    assert set(called) == set(given)  # and none is given that no card runs
 
 
 def test_the_cards_are_loaded_once_and_again_when_a_file_changes(hb, monkeypatch):

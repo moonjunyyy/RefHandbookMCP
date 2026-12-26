@@ -184,20 +184,34 @@ def _signals() -> list[str]:
 
 
 ABILITY = "skill"  # the tag of a card that opens an ability: a way to do a kind of work, not where a thing is
+KINDS = ("code", "data", "math", "papers", "words", "choice", "running")  # the kinds of work: an ability's second tag
+OWN = "yours"  # the line of an ability tagged with none of them
+CUE = 60       # an ability's title, as start shows it
 
 
 def _abilities(g: Graph) -> list[str]:
-    """What can be done here, found from the situation: the cards tagged `skill` (each the first card of one way of
-    working: its steps send to the others, the scripts and what they run in), then what the development container
-    holds, the scripts that are kept, and how to look for the rest. A card anyone tags is on the list."""
+    """What can be done here, by kind of work: the cards tagged `skill` (each the first card of one way of working: its
+    steps send to the others, the scripts and what they run in), a line a kind, then what the development container
+    holds, the scripts that are kept, and how to look for the rest. A card anyone tags is on the list.
+
+    A flat list of situations was one line of 150 characters a card and stopped at 24 cards. Picking one of a flat
+    list gets worse with its length and with how alike its entries are, and picking a kind first repairs it
+    (arXiv 2601.04748): so the kinds are the lines, and a card says itself by its title."""
     hb = graphs.hb()
     rows = hb.db.execute(
-        "SELECT e.id, e.condition FROM entries e JOIN tags t ON t.entry_id = e.id WHERE t.tag = ?"
-        " ORDER BY e.id LIKE 'sys-%', e.updated_at DESC, e.id", (ABILITY,)).fetchall() if _has(hb, "tags") else []
-    out = ["CAN (abilities: when one fits, take it — push(card=<id>), and its parts are queued as you go; unasked)"]
-    out += [f"  {r[1].strip().splitlines()[0][:150]} → {r[0]}" for r in rows[:2 * SHOWN]]
-    if len(rows) > 2 * SHOWN:
-        out.append(f"  and {len(rows) - 2 * SHOWN} more: index(group_by='tag')")
+        "SELECT e.id, e.title, (SELECT group_concat(k.tag, ' ') FROM tags k WHERE k.entry_id = e.id)"
+        " FROM entries e JOIN tags t ON t.entry_id = e.id WHERE t.tag = ?"
+        " ORDER BY e.id LIKE 'sys-%', e.id", (ABILITY,)).fetchall() if _has(hb, "tags") else []
+    kinds: dict[str, list[str]] = {k: [] for k in (OWN, *KINDS)}
+    for id_, title, tags in rows:
+        kind = next((k for k in KINDS if k in tags.split()), OWN)
+        cue = title.strip()
+        kinds[kind].append(f"{cue if len(cue) <= CUE else cue[:CUE - 1].rstrip() + '…'} → {id_}")
+    out = ["CAN (abilities, by kind of work: when one fits, take it — push(card=<id>), and its parts are queued as you go; unasked)"]
+    for kind, said in kinds.items():
+        if said:
+            more = f" · and {len(said) - SHOWN} more: lookup" if len(said) > SHOWN else ""
+            out.append(f"  {kind:<8} " + " · ".join(said[:SHOWN]) + more)
     dev = g.get_node("policy:dev")
     held = [str(x).removeprefix("sys:").split("@")[0] for x in (dev["attrs"].get("layers") or [])] if dev else []
     scripts = g.db.execute("SELECT COUNT(*) FROM k_nodes WHERE type = 'script' AND state = 'active'").fetchone()[0]
@@ -207,7 +221,7 @@ def _abilities(g: Graph) -> list[str]:
         out.append(f"  a thing done here before → run(name): {_count(scripts, 'script')} kept, cap(action='list', kind='script')")
     n = hb.db.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
     out.append(f"  anything else → lookup(<what you see>): {_count(n, 'card')} by situation. A way of working that will be used "
-               f"again: save_entry(…, tags=['{ABILITY}'])")
+               f"again: save_entry(…, tags=['{ABILITY}', '<kind>'])")
     return out
 
 

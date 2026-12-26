@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from refhandbook import Handbook, entry_api, graphs, query_api, server
+from refhandbook import Handbook, entry_api, gates, graphs, query_api, server
 from refhandbook.store import HandbookError
 
 from .conftest import node_id as _id
@@ -74,6 +74,17 @@ def test_cards_and_verdicts_are_tables_too(rs, g):  # noqa: F811
     assert _rows(query_api.query("SELECT nid, head, name FROM nodes WHERE type = 'tag' AND head = 'Storage'")) == [
         "tag:storage\tStorage\t", "1 row"]
     assert "ledger" not in listed and "ledger" not in query_api.query.__doc__
+
+
+def test_how_often_a_card_was_opened_is_a_table_and_whose_conversation_it_was_is_not_shown(rs, g):  # noqa: F811
+    rs.hb.save_entry(title="Disk full", condition="ENOSPC", items=[{"text": "df -h"}])
+    ask = "SELECT times, last IS NULL AS never FROM uses WHERE card = 'disk-full'"
+    assert _rows(query_api.query(ask)) == ["0\t1", "1 row"]
+    gates.note(rs.s, "card", "disk-full")
+    assert _rows(query_api.query(ask)) == ["1\t0", "1 row"]
+    for q in ("SELECT session FROM k_session_events", "SELECT * FROM main.k_session_events"):
+        with pytest.raises(HandbookError, match="prohibited"):
+            query_api.query(q)
 
 
 @pytest.mark.parametrize("q, why", [

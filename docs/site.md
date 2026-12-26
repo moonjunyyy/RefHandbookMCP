@@ -360,7 +360,7 @@ Updates do not refuse anyone:
 
 ## A version
 
-The site has one version, `pyproject.toml`'s (`0.12.0`): the handbook's server says it to its clients, `/me`
+The site has one version, `pyproject.toml`'s (`0.13.0`): the handbook's server says it to its clients, `/me`
 carries it, the settings show it. A deploy says which it brings (`version 0.11.0 → 0.12.0`), and when the
 code changed under the same version, it says that too.
 

@@ -107,7 +107,8 @@ def test_a_containers_folders_say_where_they_stand_and_which_place_they_are(clie
     h = {"X-Auth-Token": site_token(client.key)}
     assert d["mounts"][0]["place"] in {p["id"] for p in client.get("/agents/api/v1/places", headers=h).json()["places"]}
     ws_of().put_script("probe", "cat /etc/hostname", actor="model", policy="dev", description="x")
-    assert call(client, "GET", "/containers/dev").json()["used_by"] == [{"kind": "script", "name": "probe"}]
+    used = call(client, "GET", "/containers/dev").json()["used_by"]
+    assert {"kind": "script", "name": "probe"} in used and {"kind": "script", "name": "grid-order"} in used  # its own, and what everyone is given
 
 
 def test_the_containers_open_without_the_default_one(client):
