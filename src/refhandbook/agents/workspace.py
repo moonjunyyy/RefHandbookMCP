@@ -207,14 +207,21 @@ class Workspace(Files):
                 "tmp_mb": 512, "disk_mb": 2048, "concurrent": 2, "mounts": [], "layers": [],
                 "description": "the default: computation, no network"}
 
+    def fresh_policy_spec(self) -> dict[str, Any]:
+        """The default policy of a store that has none: on the server's image, when it has one."""
+        spec = self.default_policy_spec()
+        image = self.layer_store().newest_image()
+        return {**spec, "image": image} if image else spec
+
     DEV = "dev"
 
     def dev_policy_spec(self) -> dict[str, Any]:
         """The kernel's policy for development work. It grants only what the server's administrator
         decided: the server's layers they built (every command with them), the egress profiles named
         in RHB_SANDBOX_EGRESS (unset: none), and exec_work when RHB_SANDBOX_DEV_EXEC=1. It stands on
-        what the newest of those layers was built on (an image, or the host's userland), with the layers
-        built on the same. Without any of that it is the default."""
+        what the newest of those layers was built on, with the layers built on the same: once the server
+        has an image, on an image (the one brought in last while no layer is built on one). Without any of
+        that it is the default."""
         from .capkinds import EGRESS_PROFILES
 
         spec = self.default_policy_spec()
@@ -222,7 +229,9 @@ class Workspace(Files):
         sys_layers = self.layer_store().system
         latest: dict[str, int] = {}
         built = sys_layers.list() if sys_layers else []
-        on = max(built, key=lambda x: x.created).base if built else sandbox.HOST
+        if image := sys_layers.newest_image() if sys_layers else None:
+            built = [x for x in built if x.base != sandbox.HOST]
+        on = max(built, key=lambda x: x.created).base if built else image or sandbox.HOST
         for lay in built:
             if lay.base != on:
                 continue
@@ -316,7 +325,7 @@ class Workspace(Files):
         with self.g.tx():
             self.g.db.execute("INSERT INTO k_meta VALUES ('cap:adopted:sandbox', ?)", (repr(time.time()),))
             old = legacy.pop(f"policy:{DEFAULT_POLICY}", None)
-            spec = self.default_policy_spec()
+            spec = self.fresh_policy_spec() if old is None else self.default_policy_spec()
             if old is not None:
                 spec.update({k: v for k, v in old["attrs"].items() if k in POLICY_FIELDS})
                 spec["description"] = old["content"] or spec["description"]
@@ -416,7 +425,7 @@ class Workspace(Files):
     def base_policy(self) -> dict[str, Any]:
         """What a new policy starts from: the default policy as it is in force, or, if the user took it
         out of force, its definition."""
-        return self.policy(DEFAULT_POLICY)["attrs"] if DEFAULT_POLICY in self.policies() else self.default_policy_spec()
+        return self.policy(DEFAULT_POLICY)["attrs"] if DEFAULT_POLICY in self.policies() else self.fresh_policy_spec()
 
     def policies(self) -> list[str]:
         return [r[0].split(":", 1)[1] for r in

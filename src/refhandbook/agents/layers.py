@@ -144,30 +144,57 @@ class LayerStore:
         own = sorted(p.name for p in d.iterdir() if (p / "image.json").is_file()) if d.is_dir() else []
         return own + ([SYS + n for n in self.system.images()] if self.system else [])
 
+    def newest_image(self) -> str | None:
+        """The image a new policy stands on when none is named: the one brought in last (an image never changes
+        under its name, so the last one in is the current one), the server's first."""
+        for store, prefix in ((self.system, SYS), (self, "")):
+            if store is not None and (d := store.root / "images").is_dir():
+                own = [store.image(p.name) for p in d.iterdir() if (p / "image.json").is_file()]
+                if own:
+                    return prefix + max(own, key=lambda x: x.created).name
+        return None
+
     def resolve(self, names: list[str]) -> tuple[str, list[str]]:
-        """The base and the lower stack (top first) for a selection of layers: each layer is
-        followed by its parents; a layer already in the stack is not repeated. All must share one
-        base (HOST when there are none)."""
-        stack: list[str] = []
+        """The base and the lower stack (top first) for a selection of layers and all they stand on: a
+        layer is above every one of its parents, whichever was named first, and is there once. All must
+        share one base (HOST when there are none)."""
+        done: list[str] = []  # bottom first
         base: str | None = None
 
         def visit(n: str, seen: tuple[str, ...]) -> None:
             nonlocal base
             if n in seen:
                 raise LayerError(f"layer {n!r} is its own parent")
+            if n in done:
+                return
             lay = self.get(n)
             if base is None:
                 base = lay.base
             elif lay.base != base:
                 raise LayerError(f"layer {n!r} is on base {lay.base!r}, the others on {base!r}")
-            if n not in stack:
-                stack.append(n)
-            for p in lay.parents:
+            for p in reversed(lay.parents):
                 visit(p, seen + (n,))
+            done.append(n)
 
-        for n in names:
+        for n in reversed(names):
             visit(n, ())
-        return base or HOST, stack
+        return base or HOST, done[::-1]
+
+    def clash(self, names: list[str]) -> tuple[str, str, str] | None:
+        """Two layers of a stack that hold one path differently though neither was built over the other, and
+        the path. With none, the order the layers were named in says nothing about what the sandbox sees."""
+        def over(n: str) -> set[str]:
+            return {p for q in self.get(n).parents for p in (q, *over(q))}
+
+        stack = self.resolve(names)[1]
+        below = {n: over(n) for n in stack}
+        for i, a in enumerate(stack):
+            for b in stack[i + 1:]:
+                if b not in below[a] and a not in below[b]:
+                    path = next(images.clashes(str(self.tree(a)), str(self.tree(b))), None)
+                    if path is not None:
+                        return a, b, path
+        return None
 
     def _write(self, layer: Layer) -> None:
         d = self.root / "layers" / layer.name

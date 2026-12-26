@@ -144,6 +144,24 @@ def test_a_stack_of_trees_reads_as_one_root(tmp_path):
         images.resolve(trees, "loop")
 
 
+def test_two_trees_clash_only_where_they_hold_one_path_differently(tmp_path):
+    a, b, base = tmp_path / "a", tmp_path / "b", tmp_path / "base"
+    for t, own in ((a, "one"), (b, "two")):
+        (t / "opt" / own).mkdir(parents=True)
+        (t / "opt" / own / "f").write_text(own)
+        (t / "etc").mkdir()
+        (t / "etc/same").write_text("same")
+        (t / "etc/link").symlink_to("same")
+    (base / "etc").mkdir(parents=True)
+    (base / "etc/same").write_text("the image's")
+    assert list(images.clashes(str(a), str(b))) == []
+    # what a tree is over the one below it, by the shallowest path that says it
+    assert list(images.holds(str(a), [str(base)])) == [("etc/link", "new"), ("etc/same", "changed"), ("opt", "new")]
+    (b / "etc/same").write_text("other")
+    (b / "opt/one").write_text("a file where the other has a directory")
+    assert list(images.clashes(str(a), str(b))) == ["etc/same", "opt/one"]
+
+
 # ── an image that runs ───────────────────────────────────────────────────
 
 
@@ -266,17 +284,23 @@ def test_more_layers_than_one_mount_takes_are_refused_with_the_reason(box, tmp_p
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch, rootfs):
+def opened(tmp_path, monkeypatch):
+    """Opens the store of a user of the server (its images are in shared/, when it has any)."""
     monkeypatch.setenv("RHB_RUNNER", "inprocess")
     monkeypatch.setenv("RHB_SANDBOX_SYSTEM_LAYERS", str(tmp_path / "shared"))
-    LayerStore(tmp_path / "shared").import_image("small", rootfs, description="a shell")
     hb = Handbook(tmp_path / "u.db")
     cap_api.configure(lambda: hb, threading.RLock())
     cap_api._spaces.clear()
-    yield cap_api.W()
+    yield cap_api.W
     for runner, _ in cap_api._runners.values():
         runner.close()
     cap_api._runners.clear()
+
+
+@pytest.fixture
+def ws(tmp_path, rootfs, opened):
+    LayerStore(tmp_path / "shared").import_image("small", rootfs, description="a shell")
+    return opened()
 
 
 def _built(ws, name):
@@ -290,19 +314,65 @@ def _built(ws, name):
 
 
 def test_a_policys_image_is_the_users_grant_and_takes_the_place_of_its_commands(ws):
-    out = cap_api.cap("add", kind="policy", name="box", spec={"image": "sys:small"})
-    assert "PROPOSED" in out and "a container on image sys:small" in out
+    assert "PROPOSED" in cap_api.cap("add", kind="policy", name="box", spec={"image": "sys:small", "exec_work": True})
     ws.caps.approve("policy", "box", 1, actor="user")
     a = ws.policy("box")["attrs"]
-    assert a["image"] == "sys:small" and a["commands"] == ["*"]
+    assert a["image"] == "sys:small" and a["commands"] == ["*"]  # what the runner reads
+    # what is kept says nothing of the host: which of its commands, its network, its ports
+    assert not {"commands", "network", "ports"} & set(ws.caps.version(ws.caps.get("policy", "box"))["spec"])
     with pytest.raises(KernelError, match="a network of its own"):
         ws.set_policy("box", actor="user", network=True)
     with pytest.raises(KernelError, match="no image 'sys:none'; there are sys:small"):
         ws.set_policy("box", actor="user", image="sys:none")
     with pytest.raises(KernelError, match="not a command of policy 'box': python3"):  # the image holds none
         cap_api.cap("add", kind="script", name="py", spec={"policy": "box", "interpreter": "python3"}, body="1\n")
-    assert ws.policy("default")["attrs"]["image"] == "host"  # what stood before stands
+    assert ws.policy("default")["attrs"]["image"] == ws.policy("dev")["attrs"]["image"] == "sys:small"  # a new store's
     assert "image: sys:small" in cap_api.policy_text(ws, "box")
+
+
+def test_once_the_server_has_an_image_nothing_new_stands_on_the_host(tmp_path, rootfs, opened):
+    ws = opened()
+    ws.set_policy("old", actor="user", commands=["sh", "cat"], network=True, ports=[443])
+    assert ws.policy("default")["attrs"]["image"] == "host"
+    LayerStore(tmp_path / "shared").import_image("small", rootfs)
+    # what stood before stands, and is changed where it stands
+    ws.set_policy("old", actor="user", commands=["sh"], timeout=60)
+    assert (a := ws.policy("old")["attrs"])["image"] == "host" and a["commands"] == ["sh"] and a["ports"] == [443]
+    assert ws.caps.review_now("policy", "old", actor="user")== "policy old: renewed"
+    out = cap_api.cap("add", kind="policy", name="mine")  # against a default on the host it is the user's to grant
+    assert "PROPOSED" in out and "a container on image sys:small" in out
+    with pytest.raises(KernelError, match="a new policy is a container on it .image sys:small"):
+        ws.set_policy("new", actor="user", image="host", commands=["sh"])
+    with pytest.raises(KernelError, match="a layer is built under a policy on it .sys:small"):
+        cap_api.cap("add", kind="layer", name="hosts", spec={"policy": "old"}, body="mkdir -p /opt/x\n")
+    ws.set_policy("new", actor="user")  # no image named: the server's
+    assert ws.policy("new")["attrs"]["image"] == "sys:small"
+    # moved, it does not come back
+    ws.set_policy("old", actor="user", image="sys:small", network=False)
+    assert "ports" not in ws.caps.version(ws.caps.get("policy", "old"))["spec"]
+    with pytest.raises(KernelError, match="a new policy is a container"):
+        ws.set_policy("old", actor="user", image="host")
+
+
+@needs_sandbox
+def test_units_are_chosen_in_no_order_and_two_that_disagree_are_not_chosen_together(ws):
+    ws.set_policy("box", actor="user", image="sys:small", exec_work=True)
+    for name, script, parents in (("one", "mkdir -p /opt/one /etc/u; echo one > /opt/one/f; echo same > /etc/u/s", []),
+                                  ("two", "mkdir -p /opt/two /etc/u; echo two > /opt/two/f; echo same > /etc/u/s", []),
+                                  ("odd", "mkdir -p /opt/one; echo odd > /opt/one/f", []),
+                                  ("over", "echo over > /opt/one/f", ["one"])):
+        cap_api.cap("add", kind="layer", name=name, spec={"policy": "box", "parents": parents}, body=script + "\n")
+        assert (a := _built(ws, name)).get("built") == 1, a.get("build_error")
+    ws.set_policy("both", actor="user", image="sys:small", layers=["two", "one"])
+    assert ws.policy("both")["attrs"]["layers"] == ["one@1", "two@1"]  # one way of writing it
+    with pytest.raises(CapError, match="layers odd@1 and one@1 both hold /opt/one/f, and differently"):
+        ws.set_policy("both", actor="user", layers=["one", "odd"])
+    # one built over the other: they go together, and what was built over is above, whichever is named first
+    for order in (["one", "over"], ["over", "one"]):
+        ws.set_policy("both", actor="user", layers=order)
+        cap_api.cap("add" if order[0] == "one" else "update", kind="script", name="see", spec={"policy": "both"}, body="cat /opt/one/f\n")
+        assert "\nover" in (out := cap_api.run("see", wait=30)), out
+    assert ws.layer_store().resolve(["one.v1", "two.v1", "over.v1"])[1] == ["two.v1", "over.v1", "one.v1"]
 
 
 @needs_sandbox
@@ -336,7 +406,7 @@ def test_the_users_folders_are_mounted_in_the_container_where_the_policy_says(ws
 
 
 @needs_sandbox
-def test_a_layer_on_an_image_keeps_whatever_it_changed_and_stands_on_that_image_only(ws):
+def test_a_layer_on_an_image_keeps_whatever_it_changed_and_stands_on_that_image_only(ws, rootfs):
     ws.set_policy("box", actor="user", image="sys:small", exec_work=True)
     cap_api.cap("add", kind="layer", name="low", spec={"policy": "box", "env": {"PATH": "/srv/low:$PATH"}},
                 body="rm /etc/gone; mkdir -p /srv/low; echo '#!/bin/sh\necho of low' > /srv/low/hi; chmod 755 /srv/low/hi\n")
@@ -351,15 +421,22 @@ def test_a_layer_on_an_image_keeps_whatever_it_changed_and_stands_on_that_image_
                 body="cat /srv/said; hi; test -e /etc/gone || echo gone\n")
     out = cap_api.run("see", wait=30)
     assert out.count("of low") == 2 and "gone" in out, out
-    with pytest.raises(KernelError, match="built on image sys:small, not on the host's userland"):
-        ws.set_policy("host", actor="user", layers=["low"])
+    # another image: neither the layer nor what it was built on moves along
+    LayerStore(ws.layer_store().system.root).import_image("other", rootfs)
+    with pytest.raises(CapError, match="built on image sys:small, not on image sys:other"):
+        ws.set_policy("box", actor="user", image="sys:other", layers=["low"])
+    ws.set_policy("box", actor="user", image="sys:other")
+    assert ws.caps.version(ws.caps.get("layer", "low"))["spec"]["image"] == "sys:small"
+
+
+@needs_sandbox
+def test_a_layer_from_before_the_image_stands_on_the_host_only(tmp_path, rootfs, opened):
+    ws = opened()
     cap_api.cap("add", kind="layer", name="hosts", body="mkdir -p /opt/x\n")
     assert _built(ws, "hosts").get("built") == 1
+    LayerStore(tmp_path / "shared").import_image("small", rootfs)
     with pytest.raises(CapError, match="built on the host's userland, not on image sys:small"):
         ws.set_policy("both", actor="user", layers=["hosts"])
-    # a later version of the policy moves neither the layer nor what it was built on
-    ws.set_policy("box", actor="user", image="host")
-    assert ws.caps.version(ws.caps.get("layer", "low"))["spec"]["image"] == "sys:small"
 
 
 @needs_sandbox
@@ -406,7 +483,8 @@ def test_images_are_brought_in_listed_and_removed_from_the_terminal(tmp_path, ro
     ws = Workspace(Handbook(data / "users" / "moon.db"))
     ws.set_policy("box", actor="user", image="sys:small")
     assert cli.main(["images", "remove", "small", *at]) == 1 and "moon uses image 'small': box" in capsys.readouterr().err
-    ws.set_policy("box", actor="user", image="host")
+    for name in ws.policies():
+        ws.caps.remove("policy", name, actor="user")
     assert cli.main(["images", "remove", "small", *at]) == 0 and store.images() == []
     with pytest.raises(LayerError, match="there is none"):
         store.image("small")
@@ -423,7 +501,8 @@ def test_the_servers_layers_are_built_on_an_image_and_dev_follows_them(tmp_path,
     (recipes / "tool.sh").write_text("mkdir -p /usr/local/bin; echo '#!/bin/sh' > /usr/local/bin/tool; chmod 755 /usr/local/bin/tool\n")
     at = ["--data-dir", str(data)]
     assert cli.main(["images", "import", "small", str(rootfs), *at]) == 0
-    assert cli.main(["layers", "build", *at, "--recipes", str(recipes), "--image", "small"]) == 0, capsys.readouterr().err
+    assert cli.main(["layers", "build", *at, "--recipes", str(recipes), "--image", "host"]) == 2
+    assert cli.main(["layers", "build", *at, "--recipes", str(recipes)]) == 0, capsys.readouterr().err  # on the image
     from refhandbook.agents.workspace import Workspace
 
     dev = Workspace(Handbook(data / "users" / "moon.db")).policy("dev")["attrs"]
