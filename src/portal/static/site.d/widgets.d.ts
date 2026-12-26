@@ -30,9 +30,27 @@ export declare function choicesOf(d: Param): Promise<{
     value: string;
     label: string;
 }[]>;
-/** Draw a widget into its cell: the module when there is one, the launcher otherwise or on failure. `size`: the
- * cell's (the person's own, else the widget's declared one); `p`: the place, for its title and its settings. */
+/** The cell is gone (the grid drew without it, the page left): its observers stop and the module's cleanup runs
+ * — what a widget set up (a timer, a listener) goes with it. A cleanup that is not ready yet (the module is still
+ * loading) runs when it comes. */
+export declare function unmount(cell: HTMLElement): void;
+/** Draw a widget into its cell: the module when there is one, the launcher otherwise or on failure (with the
+ * reason and a retry). `size`: the cell's (the person's own, else the widget's declared one); `p`: the place, for
+ * its title and its settings. The module's `default` may return a cleanup: it runs on `unmount`, and before the
+ * module is asked again (a refresh, §4.2) — so `default` is called again on the same host after its cleanup. */
 export declare function mount(cell: HTMLElement, c: Card, w: Widget, size?: Size, p?: Placement): Promise<void>;
+/** Ask every cell on the page again: the module's cleanup runs, then `default` is called again on the same host.
+ * A cell that left the document without being unmounted is let go. */
+export declare function refresh(): void;
+/** What a widget shows while its data comes. */
+export declare function loading(host: HTMLElement): void;
+/** What a widget shows when its data did not come: why, and a way to try again. */
+export declare function failed(host: HTMLElement, e: unknown, retry: () => void): void;
+/** A widget's whole life in one place: `loading` while `run` works, then whatever `run` drew; when it throws, the
+ * reason and a retry (`failed`) — except on a refresh, where what is shown stays (the data of a moment ago is
+ * better than none). `run` may return a cleanup; guard returns one that also stops a retry still to come.
+ * `export default (host, ctx) => guard(host, async () => { …draw… })` */
+export declare function guard(host: HTMLElement, run: () => Promise<void | (() => void)>): Promise<() => void>;
 /** How many list rows a cell holds: its rows × --cell-items (theme.css, beside --cell). */
 export declare function fit(ctx: {
     size: Size;

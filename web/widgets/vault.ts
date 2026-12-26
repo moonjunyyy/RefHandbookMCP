@@ -6,7 +6,7 @@
 //   home   — the vault's Home note, rendered. The Home widget renders markdown without the page's mathematics (that
 //            module is heavier than a widget should be): formulas show as written.
 
-import { activity, api, ago, bars, dayKey, fit, h, items, replace, stats } from '/auth/static/site.js';
+import { ApiError, activity, api, ago, bars, dayKey, fit, guard, h, items, replace, stats } from '/auth/static/site.js';
 import type { WidgetContext } from '/auth/static/site.js';
 import { t } from '../src/lib/i18n';
 import MarkdownIt from 'markdown-it';
@@ -56,18 +56,20 @@ async function home(host: HTMLElement, vid: string): Promise<void> {
     body.innerHTML = md.render(String(note.text).replace(/^---\n[\s\S]*?\n---\n/, '').replace(/!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
       (_m, target: string, alias?: string) => `[${alias ?? target}](${href(vid, target.trim().endsWith('.md') ? target.trim() : `${target.trim()}.md`)})`));
     replace(host, body);
-  } catch {
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;  // no Home note is an answer; anything else is a failure
     replace(host, h('p', { class: 'muted small' }, h('a', { href: `/vault/${vid}` }, t('Home 노트가 없습니다.'))));
   }
 }
 
-export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
-  replace(host, h('p', { class: 'muted small' }, '…'));
-  const listed = await vaults.get('/vaults');
-  const usable = (listed.vaults as { id: string; name: string; status: string }[]).filter(x => x.status === 'ok');
-  const v = usable.find(x => x.id === ctx.params?.vault) ?? usable[0];  // the place's vault when it is usable, else the first
-  if (!v) { replace(host, h('p', { class: 'muted small' }, h('a', { href: '/vault' }, t('볼트 추가')))); return; }
-  if (ctx.widget.id === 'home') { await home(host, v.id); return; }
-  if (ctx.widget.id === 'tags') { await tags(host, ctx, v.id); return; }
-  await recent(host, ctx, v.id);
+export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<() => void> {
+  return guard(host, async () => {
+    const listed = await vaults.get('/vaults');
+    const usable = (listed.vaults as { id: string; name: string; status: string }[]).filter(x => x.status === 'ok');
+    const v = usable.find(x => x.id === ctx.params?.vault) ?? usable[0];  // the place's vault when it is usable, else the first
+    if (!v) { replace(host, h('p', { class: 'muted small' }, h('a', { href: '/vault' }, t('볼트 추가')))); return; }
+    if (ctx.widget.id === 'home') { await home(host, v.id); return; }
+    if (ctx.widget.id === 'tags') { await tags(host, ctx, v.id); return; }
+    await recent(host, ctx, v.id);
+  });
 }
