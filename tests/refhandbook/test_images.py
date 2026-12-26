@@ -306,7 +306,8 @@ def ws(tmp_path, rootfs, opened):
 def _built(ws, name):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
-        a = ws.caps.get("layer", name)["attrs"]
+        with cap_api._lock:  # the runner's thread is on the same connection
+            a = ws.caps.get("layer", name)["attrs"]
         if a.get("building") is None:
             return a
         time.sleep(0.1)
@@ -414,7 +415,7 @@ def test_a_layer_on_an_image_keeps_whatever_it_changed_and_stands_on_that_image_
     lay = ws.layer_store().get("low.v1")
     tree = ws.layer_store().tree("low.v1")
     assert lay.base == "sys:small" and sorted(p.name for p in tree.iterdir()) == ["etc", "srv"]
-    cap_api.cap("add", kind="layer", name="high", spec={"policy": "box", "parents": ["low"]}, body="hi=/srv/low/hi; $hi > /srv/said\n")
+    cap_api.cap("add", kind="layer", name="high", spec={"policy": "box", "parents": ["low"]}, body="hi > /srv/said\n")  # by its name
     assert (a := _built(ws, "high")).get("built") == 1, a.get("build_error")
     ws.set_policy("both", actor="user", image="sys:small", layers=["high"])
     cap_api.cap("add", kind="script", name="see", spec={"policy": "both", "requires": ["hi"]},
@@ -427,6 +428,16 @@ def test_a_layer_on_an_image_keeps_whatever_it_changed_and_stands_on_that_image_
         ws.set_policy("box", actor="user", image="sys:other", layers=["low"])
     ws.set_policy("box", actor="user", image="sys:other")
     assert ws.caps.version(ws.caps.get("layer", "low"))["spec"]["image"] == "sys:small"
+
+
+@needs_sandbox
+def test_a_build_keeps_the_end_of_what_it_said_however_much_it_complained(tmp_path, rootfs):
+    store = LayerStore(tmp_path / "shared")
+    store.import_image("small", rootfs)
+    _, code, out = store.build("loud", "i=0; while [ $i -lt 3000 ]; do echo complaint-$i >&2; i=$((i+1)); done; echo smoke ok; mkdir -p /srv/x\n",
+                               base="small")
+    assert code == 0 and "smoke ok" in out and "complaint-2999" in out and "complaint-0\n" not in out
+    assert "characters before this" in out
 
 
 @needs_sandbox

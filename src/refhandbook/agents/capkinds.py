@@ -33,6 +33,7 @@ from typing import Any
 
 from ..kernel.capabilities import DAY, CapError, Kind, Registry, register
 from . import forms, images, sandbox
+from .layers import ENV_HOOKS
 from .sandbox import HOST
 
 log = logging.getLogger("refhandbook.agents.capkinds")
@@ -172,12 +173,6 @@ def _mounts(ws: Any, mounts: Any) -> list[dict[str, Any]]:
 # build. A new version of the layer does not reach the policy until a new version of the policy
 # moves the pin, which is a widening like any other. Pinned trees are kept.
 
-# Variables that make a program load or run something besides itself, or trust or route elsewhere.
-# A layer, which every script under a policy stacking it runs with, may not set them.
-ENV_HOOKS = re.compile(r"^(LD_\w+|GCONV_PATH|BASH_ENV|ENV|SHELLOPTS|PS4|PROMPT_COMMAND|PYTHON(STARTUP|PATH|HOME|INSPECT|"
-                       r"USERBASE|EXECUTABLE|WARNINGS)|PERL5(LIB|OPT)|PERLLIB|RUBY(OPT|LIB)|NODE_(OPTIONS|PATH)|"
-                       r"SSL_CERT_\w+|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|\w*_PROXY|\w*_proxy|"
-                       r"GIT_(SSH\w*|EXEC_PATH|CONFIG\w*|ASKPASS)|MALLOC_\w+)$")
 PIN_RE = re.compile(r"^((?:sys:)?[a-z0-9][a-z0-9._-]{0,63})(?:@(\d+))?$")
 SYS = "sys:"
 
@@ -266,10 +261,7 @@ def _file(trees: list[str], rel: str) -> str | None:
 
 def stack(reg: Registry, spec: dict[str, Any]) -> Stack:
     """The stack a policy's spec names: its image (the host's userland when it names none), its pinned
-    layers and their pinned parents. The environment is the image's, then each layer's from the bottom
-    up; "$PATH" (any $VAR) in a layer's value is what the ones below, or the sandbox's default, made of it."""
-    from string import Template
-
+    layers and their pinned parents, and the environment they make (LayerStore.environment)."""
     store, image, pins = _store(reg), spec.get("image") or HOST, spec.get("layers") or []
     try:
         dirs = [layer_dir(m.group(1), int(m.group(2))) for p in pins for m in [PIN_RE.match(p)]]
@@ -277,13 +269,8 @@ def stack(reg: Registry, spec: dict[str, Any]) -> Stack:
         if names and on != image:
             raise CapError(f"layers {' '.join(pins)} are built on {_base_name(on)}, not on {_base_name(image)}: "
                            "build them again under a policy on it")
-        env = {"PATH": sandbox.HOST_PATH}
-        if image != HOST:
-            env |= {k: v for k, v in store.image(image).env.items() if not ENV_HOOKS.match(k)}
-        for d in reversed(names):
-            for k, v in store.get(d).env.items():
-                env[k] = Template(v).safe_substitute(env)
-        return Stack(store.base_path(image), [os.path.realpath(store.tree(d)) for d in names], env)
+        return Stack(store.base_path(image), [os.path.realpath(store.tree(d)) for d in names],
+                     store.environment(image, names))
     except (ValueError, TypeError, AttributeError) as e:  # LayerError is a ValueError
         raise CapError(f"image {image}: {e}" if not pins else f"layers {' '.join(pins)}: {e}") from e
 

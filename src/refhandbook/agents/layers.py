@@ -23,10 +23,19 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from string import Template
 from typing import Any
 
 from . import images, sandbox
 from .sandbox import HOST
+
+# Variables that make a program load or run something besides itself, or trust or route elsewhere.
+# A layer, which every script under a policy stacking it runs with, may not set them.
+ENV_HOOKS = re.compile(r"^(LD_\w+|GCONV_PATH|BASH_ENV|ENV|SHELLOPTS|PS4|PROMPT_COMMAND|PYTHON(STARTUP|PATH|HOME|INSPECT|"
+                       r"USERBASE|EXECUTABLE|WARNINGS)|PERL5(LIB|OPT)|PERLLIB|RUBY(OPT|LIB)|NODE_(OPTIONS|PATH)|"
+                       r"SSL_CERT_\w+|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|\w*_PROXY|\w*_proxy|"
+                       r"GIT_(SSH\w*|EXEC_PATH|CONFIG\w*|ASKPASS)|MALLOC_\w+)$")
+OUT = 20_000  # characters of each stream of a build that are kept: its end
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
@@ -213,14 +222,27 @@ class LayerStore:
 
     # ── making layers ────────────────────────────────────────────────────
 
+    def environment(self, base: str, names: list[str]) -> dict[str, str]:
+        """What a sandbox over `base` and the layers `names` (as resolve orders them, top first) sets: the image's
+        own, then each layer's from the bottom up; "$PATH" (any $VAR) in a layer's value is what the ones below, or
+        the sandbox's default, made of it."""
+        env = {"PATH": sandbox.HOST_PATH}
+        if base != HOST:
+            env |= {k: v for k, v in self.image(base).env.items() if not ENV_HOOKS.match(k)}
+        for n in reversed(names):
+            for k, v in self.get(n).env.items():
+                env[k] = Template(v).safe_substitute(env)
+        return env
+
     def build(self, name: str, script: str, *, base: str = HOST, parents: list[str] | None = None,
               network: bool = False, description: str = "", timeout: float = 3600.0,
               limits: sandbox.Limits | None = None, ports: list[int] | None = None,
               commands: dict[str, str] | None = None, build_env: dict[str, str] | None = None,
               env: dict[str, str] | None = None, extra: dict[str, Any] | None = None) -> tuple[Layer, int, str]:
         """Run `script` (shell text) as root in a sandbox over base + parents and keep what it
-        changed under the overlay points as layer `name`. Returns (layer, exit status, output);
-        the layer is kept only if the script exits 0."""
+        changed under the overlay points as layer `name`. What the parents set is set here too, so
+        their commands go by their names. Returns (layer, exit status, output: the end of what it
+        said, and of what it complained of); the layer is kept only if the script exits 0."""
         _name(name)
         parents = list(parents or [])
         if (self.root / "layers" / name).exists():
@@ -245,12 +267,14 @@ class LayerStore:
                 command_paths=commands,
                 timeout=timeout, limits=limits or sandbox.Limits(memory_mb=8192, pids=4096, fsize_mb=16384,
                                                                   tmp_mb=4096, cpus=4.0),
-                env={"HOME": "/root", "DEBIAN_FRONTEND": "noninteractive", **(build_env or {})}, cwd="/work",
+                env={**self.environment(base, stack), "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive",
+                     **(build_env or {})}, cwd="/work",
                 **(extra or {}))
             (work / "spec.json").write_text(spec.to_json())
             r = subprocess.run(sandbox.command(str(work / "spec.json")), capture_output=True, text=True,
                                timeout=timeout + 30)
-            out = (r.stdout + r.stderr)[-20000:]
+            out = "".join(s if len(s) <= OUT else f"… ({len(s) - OUT} characters before this)\n{s[-OUT:]}"
+                          for s in (r.stdout, r.stderr))
             if r.returncode != 0:
                 return Layer(name, base, parents, description, "", network), r.returncode, out
             final = self.root / "layers" / name
