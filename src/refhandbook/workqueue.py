@@ -28,6 +28,8 @@ not "checked"; what waits for a later phase is listed for it (at the reply).
     ack      the item is done (or dropped, or put back for later). For a card, `branch` names the steps
              whose IF held: the card each sends to (GO TO) is queued next, mandatory: only the branch taken
              is expanded, after the choice is made. ack returns the next item.
+    job      a command that goes on past its call is an item too (kind job, state running): it stands beside the
+             rest, nobody asks after it, and when it has ended it comes up as the next item, with what it came to.
     lease    an item popped and never acked goes back to the queue when its lease runs out: nothing waits on
              a session that ended without saying so.
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from pydantic import Field
@@ -47,6 +50,7 @@ from pydantic import Field
 from . import gates, graphs, render
 from .kernel import sessions
 from .kernel.graph import Graph
+from .kernel.packages.work import AWAITS
 from .store import HandbookError
 
 STORE = "store"  # the scope a conversation's session works on (work_api.STORE)
@@ -83,6 +87,10 @@ _TABLE = """CREATE TABLE IF NOT EXISTS k_queue (
     closed REAL)"""
 _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, session)"
 OPEN = ("ready", "leased")
+RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
+JOB_WEIGHT = 2.0      # what has ended is read back before ordinary work, while it is still of use
+# What a job came to, in words (cap_api sets it: the job's record is the sandbox's, the queue only holds its place).
+job_says: Callable[[str], str] | None = None
 
 
 class QueueError(HandbookError):
@@ -143,8 +151,47 @@ def put(g: Graph, *, lane: str = "session", session: str = "", kind: str = "task
     return int(cur.lastrowid), True
 
 
+def await_job(g: Graph, sid: str, jid: str, what: str, now: float | None = None) -> int:
+    """A job that goes on, in the queue of the session that started it: said there while it runs, and the next item once
+    it has ended. One item a job."""
+    ensure(g)
+    now = time.time() if now is None else now
+    if (old := job_item(g, jid)) is not None:
+        return old
+    cur = g.db.execute("INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, state, created)"
+                       " VALUES ('session', ?, 'job', ?, ?, '', '', ?, 0, ?, ?, ?)", (sid, jid, what[:MAX_TEXT], JOB_WEIGHT, now, RUNNING, now))
+    return int(cur.lastrowid)
+
+
+def job_item(g: Graph, jid: str) -> int | None:
+    """The item a job stands in the queue as, while it is not done."""
+    ensure(g)
+    row = g.db.execute("SELECT id FROM k_queue WHERE kind = 'job' AND ref = ? AND state IN ('running', 'ready', 'leased')", (jid,)).fetchone()
+    return int(row[0]) if row else None
+
+
+def job_read(g: Graph, jid: str, said: str, now: float | None = None) -> None:
+    """What a job came to has been read (job check): its item is done, and not handed out a second time."""
+    ensure(g)
+    g.db.execute("UPDATE k_queue SET state = 'done', closed = ?, response = ?, lease_session = NULL, lease_until = NULL"
+                 " WHERE kind = 'job' AND ref = ? AND state IN ('running', 'ready', 'leased')", (time.time() if now is None else now, said, jid))
+
+
+def _goes_on(g: Graph, jid: str) -> bool:
+    return g.db.execute("SELECT 1 FROM k_nodes n JOIN k_state_class c ON c.type = n.type AND c.state = n.state AND c.class = 'live'"
+                        " WHERE n.id = ?", (jid,)).fetchone() is not None
+
+
+def _come_in(g: Graph, now: float) -> None:
+    """The jobs that have ended since: each one's item is ready to be taken."""
+    for r in _rows(g, "SELECT id, ref FROM k_queue WHERE state = 'running'"):
+        if not _goes_on(g, r["ref"]):
+            g.db.execute("UPDATE k_queue SET state = 'ready', ready = ? WHERE id = ?", (now, r["id"]))
+
+
 def _release(g: Graph, now: float) -> None:
-    """Leases that ran out: the item goes back, as it was."""
+    """Leases that ran out: the item goes back, as it was. Jobs that ended: theirs come up."""
+    _come_in(g, now)
     g.db.execute("UPDATE k_queue SET state = 'ready', lease_session = NULL, lease_until = NULL"
                  " WHERE state = 'leased' AND lease_until < ?", (now,))
 
@@ -272,6 +319,8 @@ def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
                         "IF held>'): only their cards are queued next."]
         if parts:
             out += ["", f"PARTS: steps {', '.join(map(str, parts))} — their cards are queued in this order when you ack this one."]
+    elif row["kind"] == "job":
+        out += ["", job_says(row["ref"]) if job_says else f"{row['ref']} has ended: job(action='check', id='{row['ref']}') says what it came to."]
     elif row["kind"] == "task":
         rows = hb.lookup(row["text"], 3) if row["text"] else []
         if rows:
@@ -294,11 +343,15 @@ def held(g: Graph, sid: str, now: float) -> dict[str, Any]:
     ready = _rows(g, "SELECT * FROM k_queue WHERE (state = 'ready' OR (state = 'leased' AND lease_until < ?))"
                      " AND lane = 'session' AND session = ?", (now, sid))
     ready.sort(key=lambda r: (not r["mandatory"], r["id"] if r["mandatory"] else -weight(r, now), r["id"]))
+    jobs = _rows(g, "SELECT * FROM k_queue WHERE state = 'running' AND lane = 'session' AND session = ? ORDER BY id", (sid,))
+    ended = [r for r in jobs if not _goes_on(g, r["ref"])]  # ended since the queue was last taken from: the next to come
+    ready = ended + ready
     wait = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'wait' AND session = ? ORDER BY id", (sid,))
     done = g.db.execute("SELECT COUNT(*) FROM k_queue WHERE state IN ('done', 'dropped') AND session = ? AND lane = 'session'",
                         (sid,)).fetchone()[0]
-    return {"now": hand[:1], "hold": hand[1:], "next": ready, "reply": wait, "done": done,
-            "all": done + len(ready) + len([r for r in hand if r["lane"] == "session"])}
+    running = [r for r in jobs if r not in ended]
+    return {"now": hand[:1], "hold": hand[1:], "next": ready, "running": running, "reply": wait, "done": done,
+            "all": done + len(ready) + len(running) + len([r for r in hand if r["lane"] == "session"])}
 
 
 def _name(row: dict[str, Any], width: int = 60) -> str:
@@ -312,7 +365,7 @@ def have(g: Graph, sid: str, now: float) -> list[str]:
     """What the session holds, a line each: the head of start's answer, and pop(peek=True)."""
     h = held(g, sid, now)
     out = [f"HAVE ({h['done']} of {h['all']} done)"]
-    for label, rows in (("in hand", h["now"]), ("on hold", h["hold"]), ("next", h["next"]), ("at the reply", h["reply"])):
+    for label, rows in (("in hand", h["now"]), ("on hold", h["hold"]), ("next", h["next"]), ("running", h["running"]), ("at the reply", h["reply"])):
         for n, r in enumerate(rows[:SHOWN]):
             out.append(f"  {label if n == 0 else '':<13}{_name(r, 110)}")
         if len(rows) > SHOWN:
@@ -332,6 +385,8 @@ def have_line(g: Graph, sid: str, now: float | None = None) -> str:
         said.append("on hold " + ", ".join(str(r["id"]) for r in h["hold"][:4]))
     said.append(f"next {len(h['next'])}: " + " · ".join(_name(r, 40) for r in h["next"][:2]) + (" · …" if len(h["next"]) > 2 else "")
                 if h["next"] else "next nothing")
+    if h["running"]:
+        said.append(f"running {len(h['running'])}: " + " · ".join(_name(r, 40) for r in h["running"][:2]) + (" · …" if len(h["running"]) > 2 else ""))
     if h["reply"]:
         said.append(f"at the reply {len(h['reply'])}")
     return f"HAVE ({h['done']} of {h['all']} done)  " + " | ".join(said)
@@ -353,7 +408,10 @@ def reply_view(g: Graph, sid: str, now: float) -> str:
                     " ORDER BY id", (sid,))
     shared = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'user'")
     out = ["REPLY: nothing is queued for this session. Write the reply to the user, then end(session).",
-           "  first: is anything you did or started on no list (a job still running, a fix not sent, a thing seen broken)? push it"]
+           "  first: is anything you did or started on no list (a fix not sent, a thing seen broken)? push it"]
+    if going := held(g, sid, now)["running"]:
+        out.append("  still running: " + " · ".join(_name(r, 80) for r in going[:SHOWN]) + ". Write what does not hang on it, then pop again: what "
+                   "has ended by then comes up. One that goes on past the reply is said to be running; it is handed on at end")
     if wait:
         out.append("PUT TO THE USER (only they can settle these; ack each once asked):")
         out += [describe(r, now) for r in wait[:SHOWN]]
@@ -428,10 +486,16 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
     queued for its own writes ends with it. Lines for end's result."""
     ensure(g)
     now = time.time() if now is None else now
-    rows = _rows(g, "SELECT * FROM k_queue WHERE state IN ('ready', 'leased') AND lane = 'session' AND session = ?", (sid,))
+    rows = _rows(g, "SELECT * FROM k_queue WHERE state IN ('ready', 'leased', 'running') AND lane = 'session' AND session = ?", (sid,))
     handed = []
     for r in rows:
-        if r["kind"] == "task" and not r["mandatory"]:
+        if r["kind"] == "job" and g.edges(type_=AWAITS, dst=r["ref"]):  # a plan in a topic keeps its promise
+            g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'a plan awaits it' WHERE id = ?", (now, r["id"]))
+        elif r["kind"] == "job":
+            g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = CASE state WHEN 'running' THEN 'running' ELSE 'ready' END,"
+                         " lease_session = NULL, lease_until = NULL WHERE id = ?", (r["id"],))
+            handed.append(describe(r | {"lane": "user"}, now))
+        elif r["kind"] == "task" and not r["mandatory"]:
             g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = 'ready', lease_session = NULL,"
                          " lease_until = NULL WHERE id = ?", (r["id"],))
             handed.append(describe(r | {"lane": "user"}, now))

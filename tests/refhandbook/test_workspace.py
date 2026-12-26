@@ -50,7 +50,7 @@ def _until_ended(jid: str, within: float = 30) -> str:
     """A test waits for a job; the tools never do (check answers at once)."""
     deadline = time.monotonic() + within
     out = cap_api.job("check", jid)
-    while "PROMISE:" in out and time.monotonic() < deadline:
+    while cap_api.BESIDE in out and time.monotonic() < deadline:
         time.sleep(0.2)
         out = cap_api.job("check", jid)
     return out
@@ -75,7 +75,7 @@ def test_a_run_that_outlasts_its_window_gives_a_promise_a_plan_keeps(ws, conv):
     assert time.monotonic() - t < 5
     jid = out.split()[0]
     assert out.splitlines()[0].startswith(f"{jid} slow --fast: queued for ")
-    assert "PROMISE: plan K1 (geo) awaits it: when the job ends the plan turns queued" in out and cap_api.NO_WAIT in out
+    assert "PROMISE: plan K1 (geo) awaits it: when the job ends the plan turns queued" in out and cap_api.BESIDE in out
     plan = conv.g.node(conv.g.edges(type_=work.AWAITS, dst=jid)[0]["src"])
     assert plan["type"] == "plan" and plan["state"] == work.AWAITING and plan["attrs"]["status"] == f"running: {jid}"
     assert plan["content"] == "read back the run of `slow --fast`: the check of E1"
@@ -98,7 +98,7 @@ def test_check_never_waits_and_binds_a_job_no_plan_awaits(ws, conv):
     t = time.monotonic()
     out = cap_api.job("check", jid)
     assert time.monotonic() - t < 1
-    assert "PROMISE: none: no plan awaits it" in out and f"job(action='check', id='{jid}', session=" in out
+    assert "PROMISE" not in out and f"{cap_api.BESIDE}, and ask after it between one piece and the next: job(action='check', id='{jid}')" in out
     out = cap_api.job("check", jid, session=conv.s, topic="geo")
     assert "PROMISE: plan K1 (geo) awaits it" in out
     assert "NOT BOUND: plan K1 (geo) already awaits" in cap_api.job("check", jid, session=conv.s, topic="geo")
@@ -121,9 +121,54 @@ def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(w
 def test_a_session_named_alone_says_whose_queue_the_answer_ends_with(ws, conv):
     cap_api.cap("add", kind="script", name="s", body="true\n")
     out = cap_api.run("s", wait=0, session=conv.s)
-    assert "PROMISE: none" in out and out.splitlines()[-1].startswith("HAVE (")
+    assert cap_api.BESIDE in out and out.splitlines()[-1].startswith("HAVE (") and "running 1: " in out.splitlines()[-1]
     assert cap_api.job("check", out.split()[0], session=conv.s).splitlines()[-1].startswith("HAVE (")
     assert cap_api.run("s", wait=0, session="S9-gone").splitlines()[-1] == "no open session 'S9-gone': start opens one"
+
+
+def test_a_job_that_goes_on_stands_in_the_queue_and_comes_up_when_it_has_ended(ws, conv):
+    """Nobody asks after it and no turn ends for it: the work goes on, and pop hands out what the job came to."""
+    from refhandbook import workqueue
+
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    with conv.g.tx():
+        workqueue.ensure(conv.g)
+        conv.g.db.execute("UPDATE k_queue SET state = 'done'")
+    workqueue.push(conv.s, ["draw the chart", "check its origin"])
+    out = cap_api.run("s", wait=0, session=conv.s)
+    jid = out.split()[0]
+    n = workqueue.job_item(conv.g, jid)
+    assert f"Item {n} of the queue is this job" in out and "end the turn" not in out
+    out = workqueue.pop(conv.s)  # while it runs, the work
+    assert "DO         draw the chart" in out and "running 1: " in out.splitlines()[-1]
+    chart = int(out.split("ITEM ", 1)[1].split()[0])
+    assert "\n  running      " in workqueue.pop(conv.s, peek=True)
+    _end_as_lost(ws, jid)
+    out = workqueue.ack(conv.s, chart, response="drawn")  # it has ended: before the ordinary work that is left
+    assert f"ITEM {n} · job {jid}" in out and f"{jid} s: lost" in out and "running" not in out.splitlines()[-1]
+    out = workqueue.ack(conv.s, n, response="the runner died")
+    assert "DO         check its origin" in out
+    # read by hand before its turn comes: done, and not handed out again
+    jid = cap_api.run("s", wait=0, session=conv.s).split()[0]
+    _end_as_lost(ws, jid)
+    assert ": lost" in cap_api.job("check", jid, session=conv.s) and workqueue.job_item(conv.g, jid) is None
+
+
+def test_a_job_still_running_when_the_session_ends_is_handed_on(ws, conv):
+    from refhandbook import workqueue
+
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    with conv.g.tx():
+        workqueue.ensure(conv.g)
+        conv.g.db.execute("UPDATE k_queue SET state = 'done'")
+    alone = cap_api.run("s", wait=0, session=conv.s).split()[0]
+    kept = cap_api.run("s", wait=0, session=conv.s, topic="geo").split()[0]
+    assert "still running: " in workqueue.pop(conv.s)  # nothing else is queued: the reply says so
+    work_api.end(conv.s)
+    assert workqueue.job_item(conv.g, kept) is None  # the plan in the topic keeps it
+    _end_as_lost(ws, alone)
+    later = token(work_api.start())
+    assert f"{alone} s: lost" in workqueue.pop(later, lane="user")
 
 
 def test_the_default_policy_is_the_kernels_and_a_models_widening_waits_for_the_user(ws):
@@ -362,7 +407,7 @@ def test_a_long_job_runs_on_while_the_conversation_does_other_work(ws):
     out = cap_api.run("slow", wait=0)
     jid = out.split()[0]
     assert ": queued" in out or ": running" in out
-    assert "PROMISE: none" in out and cap_api.NO_WAIT in out
+    assert "PROMISE" not in out and cap_api.BESIDE in out and f"job(action='check', id='{jid}')" in out
     cap_api.files("write", "meanwhile.txt", text="other work")
     out = _until_ended(jid)
     assert ": done" in out and "finished" in out
