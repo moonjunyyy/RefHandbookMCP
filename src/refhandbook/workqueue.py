@@ -268,10 +268,13 @@ def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
 def held(g: Graph, sid: str, now: float) -> dict[str, Any]:
     """What the session has: the item in hand (the one taken last), those on hold, what is queued in the order it
     will come, what is kept for the reply, and how many of its items are done of how many."""
+    # Reading only: this is the last line of every answer, said after the write's own transaction has ended, and a write
+    # here would open another that nothing closes. An item whose lease ran out is read as waiting (take puts it back).
     ensure(g)
-    _release(g, now)
-    hand = _rows(g, "SELECT * FROM k_queue WHERE state = 'leased' AND lease_session = ? ORDER BY lease_until DESC, id DESC", (sid,))
-    ready = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ?", (sid,))
+    hand = _rows(g, "SELECT * FROM k_queue WHERE state = 'leased' AND lease_session = ? AND lease_until >= ?"
+                    " ORDER BY lease_until DESC, id DESC", (sid, now))
+    ready = _rows(g, "SELECT * FROM k_queue WHERE (state = 'ready' OR (state = 'leased' AND lease_until < ?))"
+                     " AND lane = 'session' AND session = ?", (now, sid))
     ready.sort(key=lambda r: (not r["mandatory"], r["id"] if r["mandatory"] else -weight(r, now), r["id"]))
     wait = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'wait' AND session = ? ORDER BY id", (sid,))
     done = g.db.execute("SELECT COUNT(*) FROM k_queue WHERE state IN ('done', 'dropped') AND session = ? AND lane = 'session'",

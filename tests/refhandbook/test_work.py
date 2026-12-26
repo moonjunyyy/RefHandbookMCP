@@ -1,6 +1,7 @@
 """The work commands (work_api): one session per conversation, and the atomic writes of the graph."""
 
 import asyncio
+import sqlite3
 import time
 
 import pytest
@@ -10,7 +11,7 @@ from refhandbook import Handbook, entry_api, graphs, server, work_api
 from refhandbook.kernel.packages import work
 from refhandbook.work_api import WorkError
 
-from .conftest import Work, said, token
+from .conftest import Work, node_id, said, token
 
 
 # ── the session: start comes first ───────────────────────────────────────
@@ -315,3 +316,65 @@ def test_a_session_works_in_the_topics_of_the_statements_it_changed_not_of_the_e
     entry_api.ref(E1, E2, "notes")
     w2.add("plan", "collect the notes", topic="notes")
     assert w2.end(idle="a test writes without a user").startswith("ENDED")
+
+
+def test_what_a_call_wrote_is_kept_when_it_returns(tmp_path, monkeypatch):
+    """Every write a call makes is there for another process (the runner, the site) once it has answered. On
+    2026-12-26 the line that ends each answer (workqueue.have_line) wrote outside any transaction: the first add
+    left one open, no job was seen by the runner after it, and a restart would have dropped the rest."""
+    from refhandbook import cap_api, workqueue
+    from refhandbook.agents.workspace import Workspace
+    from refhandbook.store import Handbook
+
+    monkeypatch.setenv("RHB_RUNNER", "external")
+    hb = Handbook(tmp_path / "u.db")
+    monkeypatch.setattr(server, "_handbook", hb)
+    monkeypatch.setattr(cap_api, "_resolve", lambda: hb)
+    graphs.bind(hb)
+    other = sqlite3.connect(tmp_path / "u.db", timeout=0.2)
+    seen = lambda sql, *a: other.execute(sql, a).fetchone()  # noqa: E731
+    try:
+        sid = token(work_api.start(said="measure it"))
+        assert seen("SELECT 1 FROM k_sessions WHERE id = ?", sid)
+        entry_api.entry_node("Log chart", name="geo")
+        n = node_id(work_api.add(sid, "claim", "the chart is flat", "geo", state="open"))
+        assert seen("SELECT 1 FROM k_nodes WHERE id = ?", n)
+        work_api.set_field(sid, n, "state", "true")
+        assert seen("SELECT state FROM k_nodes WHERE id = ?", n) == ("true",)
+        i = int(workqueue.push(sid, "draw it").split()[1])
+        assert seen("SELECT state FROM k_queue WHERE id = ?", i) == ("ready",)
+        assert "HAVE (" in cap_api.shell("echo hi", wait=0, session=sid, topic="geo")
+        assert seen("SELECT count(*) FROM k_nodes WHERE type = 'job' AND state = 'queued'") == (1,)
+        workqueue.ack(sid, 1, response="taken in")
+        assert seen("SELECT state FROM k_queue WHERE id = 1") == ("done",)
+        hb.save_entry(title="A chart", condition="a chart is wanted", items=[{"text": "draw"}])
+        assert seen("SELECT 1 FROM entries WHERE id = 'a-chart'")
+        work_api.end(sid)
+        assert seen("SELECT closed IS NOT NULL FROM k_sessions WHERE id = ?", sid) == (1,)
+        hb.db.execute("UPDATE k_queue SET why = 'alone' WHERE id = 1")  # a write outside a transaction is kept at once
+        assert seen("SELECT why FROM k_queue WHERE id = 1") == ("alone",) and not hb.db.in_transaction
+        assert isinstance(Workspace(hb).policies(), list)
+    finally:
+        other.close()
+        graphs.bind(None)
+        hb.close()
+
+
+def test_a_commit_that_fails_leaves_no_transaction_open(hb):
+    g = graphs.G()
+    g.db.execute("CREATE TABLE a (id INTEGER PRIMARY KEY)")
+    g.db.execute("CREATE TABLE b (a INTEGER REFERENCES a(id) DEFERRABLE INITIALLY DEFERRED)")
+    for unit in (g.tx, hb._tx):
+        with pytest.raises(sqlite3.IntegrityError), unit():
+            g.db.execute("INSERT INTO b VALUES (7)")  # refused only when it is committed
+        assert not g.db.in_transaction and g.db.execute("SELECT count(*) FROM b").fetchone()[0] == 0
+
+
+def test_an_item_whose_lease_ran_out_is_said_to_wait_without_being_written(w):
+    from refhandbook import workqueue
+
+    i = int(workqueue.push(w.s, "draw it").split()[1])
+    with w.g.tx():
+        w.g.db.execute("UPDATE k_queue SET state = 'leased', lease_session = ?, lease_until = 1 WHERE id = ?", (w.s, i))
+    before = w.g.db.total_changes
+    assert f"{i} draw it" in workqueue.have_line(w.g, w.s).split("next ")[1] and w.g.db.total_changes == before

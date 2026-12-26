@@ -337,9 +337,12 @@ class Handbook:
         if self.path != ":memory:":  # the server and the runner share the file: readers never block a writer
             self.db.execute("PRAGMA journal_mode = WAL")
             self.db.execute("PRAGMA busy_timeout = 30000")
-            self.db.isolation_level = "IMMEDIATE"  # `with db:` takes the write lock first (see Graph.transaction)
+        # Transactions are opened by name only (_tx here, Graph.transaction): Python's own way opens one at the first
+        # write outside them and leaves it to the caller to end, and one nobody ends holds back every later write of
+        # the connection, unseen by the runner and lost with the process. A lone write is now kept at once.
+        self.db.isolation_level = None
         self.db.executescript(SCHEMA)
-        with self.db:
+        with self._tx():
             self.db.executemany(
                 "INSERT OR IGNORE INTO relation_types VALUES (?, ?, ?)", DEFAULT_RELATION_TYPES
             )
@@ -372,8 +375,14 @@ class Handbook:
         """A write unit: its own transaction, or a savepoint inside a caller's (a capability record
         writing a card commits or rolls back with the record)."""
         if not self.db.in_transaction:
-            with self.db:
+            self.db.execute("BEGIN IMMEDIATE")  # the write lock first (see Graph.transaction)
+            try:
                 yield
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
             return
         name = f"hb_{id(self) & 0xffff:x}_{os.getpid()}"
         self.db.execute(f"SAVEPOINT {name}")

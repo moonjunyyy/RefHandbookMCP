@@ -91,6 +91,7 @@ def hb():
     graphs.bind(hb)
     yield hb
     graphs.bind(None)
+    assert not hb.db.in_transaction, "a transaction was left open: what is written after it is seen by no one else"
 
 
 @pytest.fixture
