@@ -41,7 +41,7 @@ def test_the_connector_and_its_pages_are_one_app():
     assert "agents" not in {a.id for a in s.apps}
     m = next(a for a in s.apps if a.id == "refhandbook")
     assert m.title == "MCP" and m.text("menu", "en") == "MCP"
-    assert [ln.href for ln in m.links] == ["/handbook", "/approvals", "/agents/files", "/agents/", "/agents/presets", "/agents/keys"]
+    assert [ln.href for ln in m.links] == ["/handbook", "/approvals", "/sandbox", "/agents/files", "/agents/", "/agents/presets", "/agents/keys"]
     assert {"/mcp", "/handbook/api/", "/approvals/api/", "/agents/api/"} <= {r.path for r in m.routes}
 
 

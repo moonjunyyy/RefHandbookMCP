@@ -1,4 +1,4 @@
-// Names that have a page of their own, as links to it (site-frame U56). A policy, a preset, a key, a project, a person, a
+// Names that have a page of their own, as links to it (site-frame U56). A policy (a container), a preset, a key, a project, a person, a
 // job is named on many pages; where each one's page is is said here once, so a page that names one writes the same link.
 
 import { frame, h, link } from '/auth/static/site.js';
@@ -7,8 +7,8 @@ import type { Child, Json } from '/auth/static/site.js';
 const seg = encodeURIComponent;
 type Words = Child;
 
-export const policyRef = (name: string, words: Words = name): HTMLElement => link(`/approvals/policies/${seg(name)}`, words);
-export const jobRef = (id: string, words: Words = id): HTMLElement => link(`/approvals/jobs/${seg(id)}`, words);
+export const policyRef = (name: string, words: Words = name): HTMLElement => link(`/sandbox/containers/${seg(name)}`, words);
+export const jobRef = (id: string, words: Words = id): HTMLElement => link(`/sandbox/jobs/${seg(id)}`, words);
 export const presetRef = (name: string, words: Words = name): HTMLElement => link(`/agents/presets/${seg(name)}`, words);
 export const projectRef = (cn: string, words: Words = cn): HTMLElement => link(`/projects/${seg(cn)}`, words);
 

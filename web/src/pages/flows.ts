@@ -559,7 +559,7 @@ async function editor(name: string | null): Promise<void> {
         h('label', { class: 'inline-field' }, t('한 블럭 최대 반복 (회)'), ' ', visits)),
       h('div', { class: 'flow-editor' }, canvas, panel)),
     section(t('예약'), schedules),
-    h('details', { class: 'panel' }, h('summary', null, t('한도 · 실행 환경'), help(t('라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 샌드박스 정책을 정합니다.'))), gf.el));
+    h('details', { class: 'panel' }, h('summary', null, t('한도 · 실행 환경'), help(t('라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 컨테이너를 정합니다.'))), gf.el));
   gf.el.addEventListener('input', changed);
   gf.el.addEventListener('change', changed);
   draw();

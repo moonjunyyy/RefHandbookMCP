@@ -27,8 +27,7 @@ Then run the queue like a checklist, not from memory: pop gives the next item an
 it; ack it, which hands you the next. Every later user message begins with pop(said=…). Push at once anything \
 you might forget. A card's IF step is a branch: ack(branch=…) queues only the branch taken.
 A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
-Computation runs in the user's sandbox: shell runs a command line in it, files moves files in and out, job says \
-what a command came to; run and cap are for what is kept under a name (lookup "sandbox")."""
+Computation runs in the user's sandbox: shell (a command line in it), files, job (lookup "sandbox")."""
 assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)

@@ -43,7 +43,7 @@ const CARDS = [
            { label: 'Windows — 탐색기 주소', value: '\\\\samba.example.org\\{user}' },
            { label: 'macOS · Linux · 그 밖', value: 'smb://samba.example.org:38445/{user}' }] },
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
-    links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
+    links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '샌드박스', href: '/sandbox' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
 // the apps' pages as /me carries them, and the paths nginx answers with the shell: read from the site file (portal/site.py
 // checks it; here each [[app]]'s own lines are enough), so the mock never says of an app what the site does not
@@ -94,7 +94,7 @@ const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, { id: '1x1', cols: 2, rows: 2 }, { id: '2x1', cols: 4, rows: 2 }, { id: '1x2', cols: 2, rows: 4 }, { id: '2x2', cols: 4, rows: 4 },
                { id: '3x1', cols: 6, rows: 2 }, { id: '3x2', cols: 6, rows: 4 }, { id: '4x2', cols: 8, rows: 4 }];
 // the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
-const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'settings', 'account', 'wordgen'].map(id => id + ':1');
+const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen'].map(id => id + ':1');
 const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
@@ -109,7 +109,7 @@ function resetBoard() {
     shares: [{ id: 's1', kind: 'preset', name: 'daily', author: 'bob', title: '아침 보고', about: '매일 아침 보고서', version: 1, imports: 0, created: 1, updated: 1,
                hidden: false, hidden_why: null, payload: { title: '아침 보고', goal: '오늘의 보고', limits: { policy: 'default', max_turns: 20 }, flow } }],
     mine: { preset: [{ name: 'daily', title: '아침 보고', why: '' }],
-            layer: [{ name: 'greeter', title: 'a hello tool', why: '' }, { name: 'child', title: 'child', why: '이 레이어는 내 레이어 위에 쌓여 있어 공유할 수 없습니다: base@1' }] } };
+            layer: [{ name: 'greeter', title: 'a hello tool', why: '' }, { name: 'child', title: 'child', why: '이 기능 단위는 내 기능 단위 위에 쌓여 있어 공유할 수 없습니다: base@1' }] } };
 }
 
 // ── the calendar, in memory ───────────────────────────────────────────────
@@ -230,16 +230,26 @@ let appr;
 const AT = Date.UTC(2026, 11, 20, 3, 10) / 1000;
 const recordOf = (kind, name, more = {}) => ({ kind, name, state: 'active', version: 2, pending: null, author: 'model', changed_by: 'user', changed: AT, review_after: AT + 30 * 86400,
   retire_at: null, replaced_by: null, reason: null, description: '', spec: {}, body: '', has_body: kind === 'script' || kind === 'layer', used_by: [], history: [{ version: 2, author: 'user', created: AT, note: 'typed' }, { version: 1, author: 'model', created: AT - 86400, note: '' }], ...more });
-const policyOf = (name, more = {}) => ({ name, description: '', image: 'host', network: false, ports: 'any', egress: [], commands: ['sh', 'cat', 'python3'], exec_work: false, layers: [], mounts: [], timeout: 120, memory_mb: 1024, cpus: 1, disk_mb: 2048, tmp_mb: 512, concurrent: 2, ...more });
+const IMAGE = 'sys:ubuntu-26.04';
+const containerOf = (name, more = {}) => ({ name, description: '', image: IMAGE, egress: [], exec_work: false, units: [], mounts: [], timeout: 120, memory_mb: 1024, cpus: 1, disk_mb: 2048, tmp_mb: 512, concurrent: 2, ...more });
+const unitOf = (name, more = {}) => ({ name, image: IMAGE, to: IMAGE, build: 1, state: 'built', job: null, error: '', description: '', needs: [], env: {}, server: false, container: 'build', script: `mkdir -p /opt/${name}\n`, holds: [{ path: `/opt/${name}`, how: 'new' }], ...more });
 function resetApprovals() {
   appr = {
-    grants: [{ kind: 'policy', name: 'dev', version: 3, current: 2, author: 'model', asked: AT, note: '외부 접속 하나 더', widens: ['the egress npm'], now: { egress: ['pypi'], network: true }, spec: { egress: ['pypi', 'npm'], network: true }, body: '' }],
+    grants: [{ kind: 'policy', name: 'dev', version: 3, current: 2, author: 'model', asked: AT, note: '외부 접속 하나 더', widens: ['the egress npm'], now: { image: IMAGE, egress: ['pypi'] }, spec: { image: IMAGE, egress: ['pypi', 'npm'] }, body: '' }],
     rules: [{ id: 'rv_basis', record: true, phase: 'check', severity: 'refuse', message: '근거 없는 주장', why: '같은 지적이 두 번 있었다', body: 'rv_basis(R) :- w_row(Self, X, R, claim).', approval: 'abcdef123456', replaces: [] }],
     runs: [{ id: 'run:ask1', title: '주간 정리', goal: '지난주 노트를 정리한다', preset: null, requested: AT, by: 'model' }],
-    policies: [policyOf('default', { description: '기본: 계산, 네트워크 없음' }),
-      policyOf('dev', { description: '개발', network: true, egress: ['pypi'], commands: ['*'], exec_work: true, layers: ['lean-mathlib@11'],
-        mounts: [{ source: '/data/tester/workspace', target: '/Workspace', rw: true, place: 'cccc000011112222', status: 'ok', reason: '' }, { source: '/data/tester/Vault', target: '/Vault', rw: false, place: 'dddd000011112222', status: 'ok', reason: '' }] })],
-    records: [recordOf('policy', 'default', { spec: { network: false } }), recordOf('policy', 'dev', { pending: 3, spec: { network: true, layers: ['lean-mathlib@11'] } }),
+    containers: [containerOf('build', { description: '기능 단위를 짓는 곳', egress: ['github', 'pypi'], exec_work: true }),
+      containerOf('dev', { description: '개발', egress: ['pypi'], exec_work: true, units: ['tool-text@1', 'node@2'],
+        mounts: [{ source: '/data/tester/workspace', target: '/Workspace', rw: true, place: 'cccc000011112222', status: 'ok', reason: '' }, { source: '/data/tester/Vault', target: '/Vault', rw: false, place: 'dddd000011112222', status: 'ok', reason: '' }] }),
+      // from before there was an image: it borrows the host's commands
+      containerOf('sci', { description: '과학 계산', image: 'host', units: ['sci-python@7', 'tool-text@1'], host: { commands: ['sh', 'cat', 'python3'], network: false, ports: 'any' } })],
+    units: [unitOf('tool-text', { description: '글과 찾기 도구: jq, ripgrep, fd', build: 2, env: { PATH: '/opt/tool-text/bin:$PATH' } }),
+      unitOf('node', { description: 'Node LTS 와 npm', build: 2 }),
+      unitOf('ml-python', { description: 'torch(CPU)와 timm', needs: ['node@2'], holds: [{ path: '/usr/local/lib/python3.14/dist-packages/torch', how: 'new' }, { path: '/etc/ld.so.cache', how: 'changed' }] }),
+      unitOf('lean-438', { description: 'Lean 4.38.0-rc2', build: null, state: 'building', job: 'job:cc33', holds: [] }),
+      unitOf('sys:fonts', { description: '한글 글꼴', server: true, container: null, script: '' }),
+      unitOf('sci-python', { description: 'numpy, scipy, sympy', image: 'host', to: 'host', build: 7, container: 'sci', script: 'pip install numpy\n' })],
+    records: [recordOf('policy', 'dev', { pending: 3, spec: { image: IMAGE, layers: ['tool-text@1', 'node@2'] } }), recordOf('policy', 'build', {}), recordOf('policy', 'sci', { spec: { image: 'host' } }),
       recordOf('script', 'fsx', { description: '이름 붙은 뿌리 위의 파일 동작을 한 모듈로 모은 것', spec: { policy: 'dev', interpreter: 'python3', requires: ['grep', 'find'] }, body: 'print("hi")\n' }),
       recordOf('script', 'old-probe', { state: 'retired', reason: 'unused for 60 days', retire_at: AT, replaced_by: 'fsx', spec: { policy: 'dev' }, body: 'true\n' }),
       recordOf('rule', 'rv_basis', { state: 'proposed', version: 1, spec: { phase: 'check', severity: 'refuse', message: '근거 없는 주장' }, body: 'rv_basis(R) :- w_row(Self, X, R, claim).\n' }),
@@ -248,9 +258,12 @@ function resetApprovals() {
       recordOf('egress', 'arxiv', { description: 'arXiv', spec: { hosts: ['arxiv.org', 'export.arxiv.org'], ports: [443] } }),
       recordOf('egress', 'github', { description: 'GitHub', spec: { hosts: ['github.com'], ports: [443] } }),
       recordOf('egress', 'web', { description: '공개 호스트 전부', spec: { hosts: ['*'], ports: [443] } }),
-      recordOf('layer', 'lean-mathlib', { description: 'Lean 4 와 Mathlib', used_by: [{ kind: 'policy', name: 'dev' }], spec: { policy: 'dev' }, body: 'lake build\n' })],
-    jobs: [{ id: 'job:aa11', state: 'done', script: 'fsx', args: ['ws', 'sh', '--cd=RefHandbookMCP', 'git log -3'], exit: 0, policy: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 9.1, verdict: null },
-      { id: 'job:bb22', state: 'failed', script: 'fsx', args: [], exit: 1, policy: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 75, verdict: { passed: false, condition: 'failed == 0' } }],
+      recordOf('layer', 'tool-text', { description: '글과 찾기 도구', used_by: [{ kind: 'policy', name: 'dev' }], spec: { policy: 'build' }, body: 'mkdir -p /opt/tool-text\n' }),
+      recordOf('layer', 'node', { spec: { policy: 'build' } }), recordOf('layer', 'ml-python', { spec: { policy: 'build' } }), recordOf('layer', 'lean-438', { spec: { policy: 'build' } }), recordOf('layer', 'sci-python', { spec: { policy: 'sci' } })],
+    jobs: [{ id: 'job:aa11', state: 'done', script: 'fsx', args: ['ws', 'sh', '--cd=RefHandbookMCP', 'git log -3'], exit: 0, command: null, unit: null, container: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 9.1, verdict: null },
+      { id: 'job:bb22', state: 'failed', script: 'fsx', args: [], exit: 1, command: null, unit: null, container: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 75, verdict: { passed: false, condition: 'failed == 0' } },
+      { id: 'job:cc33', state: 'running', script: 'layer:lean-438', command: null, unit: 'lean-438', args: [], exit: null, container: 'build', author: 'kernel', submitted: AT, started: AT, ended: null, verdict: null },
+      { id: 'job:dd44', state: 'done', script: 'shell', command: 'cd RefHandbookMCP && git log -3\ngit status --short', unit: null, args: [], exit: 0, container: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 0.4, verdict: null }],
     decided: [],
   };
 }
@@ -258,10 +271,8 @@ const actionsOf = (r) => (r.state === 'retired' ? ['restore'] : ['rename', 'depr
 function approvals(route, req, rest) {
   const no = (status, message) => json(route, status, { error: { code: status === 404 ? 'not_found' : 'invalid', message } });
   const m = rest.split('/').map(decodeURIComponent), get = req.method() === 'GET';
-  const offered = { roots: [{ path: '/data/tester', ro: false, name: '' }], error: '', images: ['sys:ubuntu-26.04'], egress: ['arxiv', 'github', 'npm', 'pypi', 'web'],
-    layers: [{ name: 'lean-mathlib', image: 'host' }, { name: 'sys:python', image: 'host' }, { name: 'sys:python-on-ubuntu', image: 'sys:ubuntu-26.04' }] };
   if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
-  if (rest === 'overview') return json(route, 200, { uid, grants: appr.grants, rules: appr.rules, runs: appr.runs, policies: appr.policies.length, records: appr.records.filter((r) => r.state !== 'retired').length });
+  if (rest === 'overview') return json(route, 200, { uid, grants: appr.grants, rules: appr.rules, runs: appr.runs, containers: appr.containers.length, records: appr.records.filter((r) => r.state !== 'retired').length });
   if (m[0] === 'grants' || m[0] === 'rules' || (m[0] === 'runs' && !get)) {
     const d = body(req);
     appr.decided.push([m.join('/'), d]);
@@ -271,18 +282,6 @@ function approvals(route, req, rest) {
     return json(route, 200, { said: '했습니다' });
   }
   if (m[0] === 'runs') { const r = appr.runs.find((x) => x.id === m[1]); return json(route, 200, { id: m[1], title: r?.title ?? '', goal: r?.goal ?? '', input: r?.goal ?? '', waits: !!r, by: 'model', requested: AT, preset: null, error: null, flow: null, proposal: { max_agents: 2 }, unbounded: [] }); }
-  if (rest === 'policies') return json(route, 200, { policies: appr.policies.map((p) => ({ ...p, record: appr.records.find((r) => r.kind === 'policy' && r.name === p.name) ?? null })), base: policyOf(''), offered });
-  if (m[0] === 'policies') {
-    let p = appr.policies.find((x) => x.name === m[1]);
-    if (!get) {
-      const d = body(req);
-      if (/[^0-9.,]/.test(String(d.timeout ?? ''))) return no(400, `timeout: 숫자로 적어 주세요 ('${d.timeout}')`);
-      if (!p) { p = policyOf(m[1]); appr.policies.push(p); appr.records.push(recordOf('policy', m[1], { version: 1 })); }
-      Object.assign(p, { ...d, commands: d.commands === undefined ? ['*'] : d.commands.split(/\s+/).filter(Boolean), ports: d.ports === undefined || d.ports === 'any' ? 'any' : d.ports.split(' ').map(Number), mounts: d.mounts.filter((x) => x.source).map((x) => p.mounts.find((o) => o.source === x.source && o.target === x.target && o.rw === x.rw) ?? { ...x, place: '', status: 'pending', reason: '' }) });    }
-    if (!p) return no(404, `그런 정책이 없습니다: ${m[1]}`);
-    const r = appr.records.find((x) => x.kind === 'policy' && x.name === m[1]);
-    return json(route, 200, { ...p, record: r, actions: actionsOf(r), offered, used_by: appr.records.filter((x) => x.kind !== 'policy' && x.state !== 'retired' && x.spec.policy === m[1]).map((x) => ({ kind: x.kind, name: x.name })) });
-  }
   if (rest === 'records') return json(route, 200, { records: appr.records });
   if (m[0] === 'records') {
     const r = appr.records.find((x) => x.kind === m[1] && x.name === m[2]);
@@ -299,10 +298,62 @@ function approvals(route, req, rest) {
     }
     return json(route, 200, { ...r, actions: actionsOf(r) });
   }
-  if (rest.startsWith('jobs') && m.length === 1) return json(route, 200, { jobs: appr.jobs });
+  return no(404, 'no such api');
+}
+
+// ── the sandbox (refhandbook/agents/containers.py), over the same store: the containers, the images, the units, the jobs
+function sandbox(route, req, rest) {
+  const no = (status, message) => json(route, status, { error: { code: status === 404 ? 'not_found' : 'invalid', message } });
+  const m = rest.split('?')[0].split('/').map(decodeURIComponent), get = req.method() === 'GET';
+  const recordFor = (kind, name) => appr.records.find((r) => r.kind === kind && r.name === name) ?? null;
+  const onImage = (u) => u.image !== 'host' || u.to !== 'host';
+  const stacked = (name) => appr.containers.flatMap((c) => c.units.filter((x) => x.split('@')[0] === name).map((x) => ({ container: c.name, build: Number(x.split('@')[1]) })));
+  const unitLine = (u) => ({ name: u.name, image: u.image, to: u.to, build: u.build, state: u.state, job: u.job, error: u.error, description: u.description, needs: u.needs, env: u.env, server: u.server, record: recordFor('layer', u.name) });
+  const offered = { images: [IMAGE], image: IMAGE, roots: [{ path: '/data/tester', ro: false, name: '' }], error: '', egress: ['arxiv', 'github', 'npm', 'pypi', 'web'].map((name) => ({ name, description: name })),
+    units: appr.units.filter((u) => u.build && u.image !== 'host').map((u) => ({ name: u.name, image: u.image, build: u.build, description: u.description, needs: u.needs })) };
+  if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
+  if (rest === 'containers') {
+    const lines = appr.containers.map((c) => ({ ...c, record: recordFor('policy', c.name) }));
+    return json(route, 200, { containers: lines.filter((c) => c.image !== 'host'), moving: { containers: lines.filter((c) => c.image === 'host'), units: appr.units.filter((u) => !onImage(u)).map(unitLine) },
+      waiting: appr.records.filter((r) => r.pending).map((r) => ({ kind: r.kind, name: r.name })), base: { timeout: 120, memory_mb: 2048, cpus: 2, disk_mb: 2048, tmp_mb: 512, concurrent: 2 }, offered });
+  }
+  if (m[0] === 'containers') {
+    let c = appr.containers.find((x) => x.name === m[1]);
+    if (!get) {
+      const d = body(req);
+      if (/[^0-9.,]/.test(String(d.timeout ?? ''))) return no(400, `timeout: 숫자로 적어 주세요 ('${d.timeout}')`);
+      if (!c) { c = containerOf(m[1]); appr.containers.push(c); appr.records.push(recordOf('policy', m[1], { version: 1 })); }
+      const pin = (x) => (x.includes('@') ? x : `${x}@${appr.units.find((u) => u.name === x).build}`);
+      Object.assign(c, { ...d, units: d.units ? d.units.map(pin) : c.units, mounts: d.mounts.filter((x) => x.source).map((x) => c.mounts.find((o) => o.source === x.source && o.target === x.target && o.rw === x.rw) ?? { ...x, place: '', status: 'pending', reason: '' }) });
+      if (c.image !== 'host') delete c.host;
+    }
+    if (!c) return no(404, `그런 컨테이너가 없습니다: ${m[1]}`);
+    const r = recordFor('policy', m[1]);
+    return json(route, 200, { ...c, record: r, actions: actionsOf(r), offered, used_by: appr.records.filter((x) => x.kind !== 'policy' && x.state !== 'retired' && x.spec.policy === m[1]).map((x) => ({ kind: x.kind, name: x.name })) });
+  }
+  if (rest === 'images') return json(route, 200, { images: [{ name: IMAGE, description: '우분투 26.04 와 파이썬 3.14', created: '2026-12-25T16:26:00+0900', sha256: 'ab'.repeat(32), current: true,
+    containers: appr.containers.filter((c) => c.image === IMAGE).map((c) => c.name), units: appr.units.filter((u) => u.image === IMAGE).map((u) => u.name) }] });
+  if (rest === 'sizes') return json(route, 200, { images: { [IMAGE]: 3.1e9 }, units: Object.fromEntries(appr.units.flatMap((u) => [1, 2, 7].map((b) => [`${u.name}@${b}`, 1.2e8 * b]))) });
+  if (rest === 'units') return json(route, 200, { units: appr.units.filter(onImage).map((u) => ({ ...unitLine(u), containers: stacked(u.name) })), images: [IMAGE], moving: appr.units.filter((u) => !onImage(u)).length });
+  if (m[0] === 'units') {
+    let u = appr.units.find((x) => x.name === m[1]);
+    if (!get) {
+      const d = body(req);
+      if (!d.script.trim()) return no(400, 'a layer needs a body');
+      if (!u) { u = unitOf(m[1], { build: null, holds: [] }); appr.units.push(u); appr.records.push(recordOf('layer', m[1], { version: 1, spec: { policy: d.container } })); }
+      Object.assign(u, { container: d.container, needs: d.needs, description: d.description, env: Object.fromEntries(d.env.split('\n').filter(Boolean).map((x) => x.split(/=(.*)/s).slice(0, 2))), script: d.script, to: IMAGE, state: 'building', job: 'job:cc33' });
+      return json(route, 200, { said: `${m[1]}: 짓기 시작했습니다.` });
+    }
+    if (!u) return no(404, `그런 기능 단위가 없습니다: ${m[1]}`);
+    const by = stacked(u.name), r = recordFor('layer', u.name);
+    return json(route, 200, { ...unitLine(u), container: u.container, script: u.script, holds: u.holds, more: false, containers: by, used_by: r?.used_by ?? [], actions: r ? actionsOf(r) : [],
+      builds: u.build ? [...new Set([u.build, ...by.map((x) => x.build)])].sort((a, b) => b - a).map((b) => ({ build: b, image: u.image, created: '2026-12-26T13:00:00+0900', needs: u.needs, containers: by.filter((x) => x.build === b).map((x) => x.container) })) : [],
+      offered: { ...offered, containers: appr.containers.filter((c) => c.image !== 'host').map((c) => c.name) } });
+  }
+  if (m[0] === 'jobs' && m.length === 1) return json(route, 200, { jobs: appr.jobs });
   if (m[0] === 'jobs') {
     const j = appr.jobs.find((x) => x.id === m[1]);
-    return j ? json(route, 200, { ...j, interpreter: 'python3', timeout: 120, form: null, values: null, why: '', record: { kind: 'script', name: 'fsx' }, awaited_by: [{ id: 'n:1', text: '끝나면 결과를 읽는다', state: 'done' }], stdout: 'db494a2 a job\n', stderr: j.state === 'failed' ? 'boom\n' : '', cut: { stdout: 0, stderr: 0 }, now: AT })
+    return j ? json(route, 200, { ...j, interpreter: 'python3', timeout: 120, form: null, values: null, why: '', cwd: null, record: j.script === 'fsx' ? { kind: 'script', name: 'fsx' } : null, awaited_by: [{ id: 'n:1', text: '끝나면 결과를 읽는다', state: 'done' }], stdout: 'db494a2 a job\n', stderr: j.state === 'failed' ? 'boom\n' : '', cut: { stdout: 0, stderr: 0 }, now: AT })
       : no(404, '그런 작업이 없습니다');
   }
   return no(404, 'no such api');
@@ -690,6 +741,7 @@ async function handle(route) {
         { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '' }] } });
   }
   if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
+  if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
   if (p === '/agents/api/v1/places') return json(route, 200, { places: SANDBOX });
   const at = /^\/agents\/api\/v1\/places\/(\w+)\/files(\/.*)?$/.exec(p);
   if (at) {

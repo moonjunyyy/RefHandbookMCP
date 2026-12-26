@@ -38,8 +38,6 @@ export const AGENTS: Record<string, string> = {
   '문맥': 'Context',
   '전달': 'Handoff',
   '보관': 'Retention',
-  '샌드박스 정책': 'Sandbox policy',
-  '정책 보기': 'See the policies',
   // pages/schedule.ts
   '예약은 cron 다섯 칸(분 시 일 월 요일, 서버 시간)입니다.': 'A schedule is a five-field cron (minute hour day month weekday, server time).',
   '평일 9시': '9:00 on weekdays',
@@ -242,7 +240,7 @@ export const AGENTS: Record<string, string> = {
   '한 블럭 최대 반복 (회)': 'Max visits per block',
   '예약': 'Schedules',
   '한도 · 실행 환경': 'Limits · environment',
-  '라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 샌드박스 정책을 정합니다.': 'Routing comes from each block\'s key and model. Here you set the turn and token limits and the sandbox policy.',
+  '라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 컨테이너를 정합니다.': 'Routing comes from each block\'s key and model. Here you set the turn and token limits and the container.',
   // a run's branches (agents/branches.py)
   '작업 중': 'In progress',
   '병합됨': 'Merged',

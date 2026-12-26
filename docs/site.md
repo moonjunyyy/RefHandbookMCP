@@ -290,7 +290,7 @@ How it fits together:
   `/auth/devices` (one or all), when its person signs out on it, and with a new password (at `/auth/expired`,
   or on the account page, which asks `/auth/api/v1/devices/end`).
 - **`fresh` routes.** A session a device opened has no password time. A route of the site file with
-  `fresh = true` (the account administration's API, Claude's consent `/login`, the approvals' API) is named in
+  `fresh = true` (the account administration's API, Claude's consent `/login`, the approvals' and the sandbox's APIs) is named in
   `map $request_uri $auth_fresh`, nginx says `X-Auth-Fresh: 1`, and `/auth/check` answers 401 to such a
   session; the sign-in page then asks that person for their password once more, and the password keeps
   those routes open for the rest of the session (`PORTAL_SSO_FRESH_AGE`, 0 = as long as the session).
@@ -310,12 +310,13 @@ pages, as long as the API keeps its version.
 | path | who answers |
 |---|---|
 | `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`[[app]] id = "site"`: static, `pages`, no module): nginx answers each with its `index.html` |
-| `/account/…`, `/agents/…`, `/approvals/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
+| `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
 | `/apps/site/apps/<id>.js` | the modules of the apps built with the shell (`web/src/apps/`) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
-| `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, policies, records, jobs (`refhandbook/agents/approvals.py`); a `fresh` route |
+| `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
+| `/sandbox/api/v1/…` | the sandbox: containers, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |

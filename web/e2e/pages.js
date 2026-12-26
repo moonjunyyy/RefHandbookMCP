@@ -11,8 +11,10 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/handbook', '.kg-canvas[data-nodes]'], ['/handbook/tree', '.kg-rows[data-rows]'], ['/projects', 'main h1'],
                ['/projects/lab', 'main h1'], ['/agents/', 'main h1'], ['/agents/presets', 'main h1'], ['/agents/keys', 'main h1'],
                ['/agents/files', 'main table.files tbody tr'], ['/files', 'main ul.places'],
-               ['/approvals', 'main .item'], ['/approvals/policies', 'main .item'], ['/approvals/policies/dev', 'main .mount-row'], ['/approvals/records', 'main table.records'],
-               ['/approvals/records/script/fsx', 'main dl.kv'], ['/approvals/jobs', 'main table.jobs'], ['/approvals/jobs/job:aa11', 'main pre'], ['/approvals/runs/run:ask1', 'main .route-row'], ['/files/aaaa000011112222', 'main table.files tbody tr'],
+               ['/approvals', 'main .item'], ['/approvals/records', 'main table.records'],
+               ['/approvals/records/script/fsx', 'main dl.kv'], ['/sandbox', 'main .item'], ['/sandbox/containers/dev', 'main .mount-row'], ['/sandbox/containers/sci', 'main .policy-form'],
+               ['/sandbox/new-container', 'main .unit-row'], ['/sandbox/images', 'main .item dl'], ['/sandbox/units', 'main .item'], ['/sandbox/units/ml-python', 'main table.builds'], ['/sandbox/new-unit', 'main form#build'],
+               ['/sandbox/jobs', 'main table.jobs'], ['/sandbox/jobs/job:dd44', 'main pre'], ['/approvals/runs/run:ask1', 'main .route-row'], ['/files/aaaa000011112222', 'main table.files tbody tr'],
                ['/apps/wordgen/', '.wordgen .wg-card'], ['/apps/wordgen/?tab=draft', '.wordgen textarea:enabled'], ['/apps/wordgen/?tab=dictionary', '.wordgen .wg-words-list li'],
                ['/auth/login', 'section.card form'], ['/auth/device', 'section.card'], ['/auth/devices', 'section.card'], ['/auth/logout', 'section.card']];
 const SERVER = { '/auth/login': 'login', '/auth/device': 'device', '/auth/devices': 'devices', '/auth/logout': 'logout' };

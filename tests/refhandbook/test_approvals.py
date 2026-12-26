@@ -1,10 +1,9 @@
 """The approvals' JSON API (/approvals/api/v1, refhandbook/agents/approvals.py): the user's channel — a proposal, a wider
-capability, a policy, a record, a run a model asked for. Only the signed-in user of this server decides, from the site's own
+capability, a record, a run a model asked for. Only the signed-in user of this server decides, from the site's own
 pages (the write header and the origin), and what is written is written as `user`."""
 
 from __future__ import annotations
 
-import json
 import re
 
 import pytest
@@ -12,7 +11,7 @@ import pytest
 from refhandbook import server
 from refhandbook.agents import keys as K
 from refhandbook.agents.team import Team
-from refhandbook.agents.workspace import DEFAULT_POLICY, Workspace
+from refhandbook.agents.workspace import Workspace
 
 from .test_agents import _grant, keyed, pair  # noqa: F401 — fixtures
 from .test_remote import BASE, accounts, built, cfg, client, key, site_token  # noqa: F401 — fixtures
@@ -37,7 +36,7 @@ def test_the_approvals_need_the_site_sign_in_and_an_allowed_account(client):
     assert client.get(V1 + "/overview").status_code == 401
     assert call(client, "GET", "/overview", uid="nobody").status_code == 401  # signed in, but not an account of this server
     d = call(client, "GET", "/overview").json()
-    assert d["uid"] == "moon" and d["grants"] == d["rules"] == d["runs"] == [] and d["policies"] == len(ws_of().policies())
+    assert d["uid"] == "moon" and d["grants"] == d["rules"] == d["runs"] == [] and d["containers"] == len(ws_of().policies())
     assert client.get("/approvals").status_code == 404  # the pages are the site's pages app's
 
 
@@ -60,73 +59,6 @@ def test_a_proposal_is_approved_only_by_the_user(client):
     assert g.get_rule("rv_page")["authority"] == "proposed"
     assert "rv_page" in call(client, "POST", "/rules/rv_page", yes).json()["said"]
     assert g.get_rule("rv_page")["authority"] == "sealed"
-
-
-def test_a_policy_is_set_by_its_fields(client):
-    r = call(client, "PUT", "/policies/net", {"commands": ["sh", "cat"], "network": True, "timeout": "30"})
-    assert r.status_code == 200, r.text
-    w = ws_of()
-    a = w.policy("net")["attrs"]
-    assert w.caps.get("policy", "net")["author"] == "user" and a["network"] is True and a["commands"] == ["sh", "cat"] and a["exec_work"] is False
-    # a field that is not named stays as it is
-    d = call(client, "PUT", "/policies/net", {"exec_work": True}).json()
-    assert d["exec_work"] is True and d["network"] is True and w.policy("net")["attrs"]["exec_work"] is True
-    # numbers as a person writes them; a refusal says why and changes nothing
-    d = call(client, "PUT", "/policies/net", {"timeout": "30.0", "memory_mb": "1,024"}).json()
-    assert d["timeout"] == 30 and d["memory_mb"] == 1024
-    for change, why in (({"memory_mb": "1.5"}, "정수로 적어 주세요"), ({"timeout": "soon"}, "숫자로 적어 주세요"), ({"ports": "80 x"}, "포트"),
-                        ({"commands": "no-such-tool-xyz"}, "no-such-tool-xyz"), ({"network": "on"}, "true or false"),
-                        ({"mounts": [{"source": "/data/moon/ws", "target": ""}]}, "마운트")):
-        r = call(client, "PUT", "/policies/net", change)
-        assert r.status_code == 400 and why in r.json()["error"]["message"], (change, r.text)
-    assert call(client, "GET", "/policies/net").json()["timeout"] == 30
-    got = call(client, "GET", "/policies").json()
-    assert {"net", DEFAULT_POLICY} <= {p["name"] for p in got["policies"]} and got["base"]["commands"] and got["offered"]["error"] == ""
-    assert call(client, "GET", "/policies/nope").status_code == 404
-
-
-def test_a_policys_image_egress_and_layers_are_chosen_from_what_there_is(client, tmp_path, monkeypatch):
-    from refhandbook.agents.layers import LayerStore
-
-    shared = tmp_path / "shared"
-    monkeypatch.setenv("RHB_SANDBOX_SYSTEM_LAYERS", str(shared))
-    for name, base, created in (("python.v1", "host", "2026-12-01"), ("python.v2", "small", "2026-12-02"), ("node.v1", "host", "2026-12-01")):
-        d = shared / "layers" / name
-        (d / "tree").mkdir(parents=True)
-        (d / "layer.json").write_text(json.dumps({"name": name, "base": base, "parents": [], "description": "", "created": created, "network": False}))
-    assert LayerStore(shared).list()
-    offered = call(client, "GET", "/policies").json()["offered"]
-    assert offered["images"] == [] and {"github", "web"} <= set(offered["egress"])
-    # the server's layers too, each with the base its newest build stands on: a policy on another cannot stack it
-    assert offered["layers"] == [{"name": "sys:node", "image": "host"}, {"name": "sys:python", "image": "sys:small"}]
-    d = call(client, "PUT", "/policies/out", {"commands": ["sh", "cat"], "image": "host", "egress": ["github", "pypi"]}).json()
-    assert (d["image"], d["egress"]) == ("host", ["github", "pypi"])
-    r = call(client, "PUT", "/policies/out", {"image": "sys:none"})
-    assert r.status_code == 400 and "sys:none" in r.text and ws_of().policy("out")["attrs"]["image"] == "host"
-
-
-def test_a_policys_mounts_say_where_they_stand_and_which_place_they_are(client, tmp_path, monkeypatch):
-    ws = tmp_path / "home" / "moon" / "work space"
-    ws.mkdir(parents=True)
-    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "home" / "{user}"))
-    r = call(client, "PUT", "/policies/dev", {"commands": ["sh"], "mounts": [{"source": str(ws), "target": "/Workspace", "rw": True}]})
-    assert r.status_code == 200, r.text  # a path with a space is a path: nothing to quote
-    d = call(client, "GET", "/policies/dev").json()
-    assert d["mounts"] == [{"source": str(ws), "target": "/Workspace", "rw": True, "place": d["mounts"][0]["place"], "status": "ok", "reason": ""}]
-    assert d["offered"]["roots"][0]["path"] == str(tmp_path / "home" / "moon")
-    h = {"X-Auth-Token": site_token(client.key)}
-    assert d["mounts"][0]["place"] in {p["id"] for p in client.get("/agents/api/v1/places", headers=h).json()["places"]}
-    ws_of().put_script("probe", "cat /etc/hostname", actor="model", policy="dev", description="x")
-    assert call(client, "GET", "/policies/dev").json()["used_by"] == [{"kind": "script", "name": "probe"}]
-
-
-def test_the_policies_open_without_the_default_one(client):
-    """The user may retire the default policy and keep others: a new one then starts from the default's definition."""
-    w = ws_of()
-    w.set_policy("dev", actor="user", commands=["sh", "cat"])
-    w.caps.remove("policy", DEFAULT_POLICY, actor="user")
-    d = call(client, "GET", "/policies").json()
-    assert [p["name"] for p in d["policies"]] == ["dev"] and d["base"]["timeout"] == Workspace.default_policy_spec()["timeout"]
 
 
 def test_a_wider_capability_the_model_asked_for_is_granted_or_refused(client):
@@ -184,20 +116,6 @@ def test_a_record_is_shown_in_full_and_changed(client):
     assert change("script", "probe", action="nonsense").status_code == 400
 
 
-def test_a_job_is_shown_with_its_output(client):
-    w = ws_of()
-    w.put_script("probe", "echo hi", actor="model", description="x")
-    jid = w.submit("probe", ["a b"], actor="model")
-    w.g.update_node(jid, actor="kernel", state="done", attrs={"exit": 0, "stdout": w.g.put_blob("hi\n"), "started": 10.0, "finished": 12.5})
-    line = call(client, "GET", "/jobs").json()["jobs"][0]
-    assert (line["id"], line["state"], line["script"], line["args"], line["exit"]) == (jid, "done", "probe", ["a b"], 0)
-    d = call(client, "GET", f"/jobs/{jid}").json()
-    assert d["stdout"] == "hi\n" and d["ended"] - d["started"] == 2.5 and d["record"] == {"kind": "script", "name": "probe"}
-    assert call(client, "GET", "/jobs/job:0000000000").status_code == 404
-    other = w.submit("probe", [], actor="model")
-    assert call(client, "POST", f"/jobs/{other}/cancel").json()["state"] == "cancelled"
-
-
 LIMITS = {"max_agents": 2, "max_spawns": 4, "max_depth": 1, "max_steps": 10, "max_tokens": 0,
           "context": "trim", "handoff": "digest", "retention": "verified", "policy": "default", "effort": ""}
 
@@ -250,7 +168,7 @@ def test_the_keys_whose_thinking_no_limit_bounds_are_named(client, keyed, cfg):
     assert call(client, "GET", f"/runs/{asked}").json()["unbounded"] == ["gemini/g"]
 
 
-@pytest.mark.parametrize("path", ["/overview", "/policies", "/records", "/jobs"])
+@pytest.mark.parametrize("path", ["/overview", "/records"])
 def test_no_answer_tells_how_the_site_is_built(client, path):
     from tests.portal.test_app import BACKEND_WORDS
 

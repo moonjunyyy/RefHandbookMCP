@@ -250,16 +250,29 @@ per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the
 
 `/approvals`, pages of the site's own (`web/src/pages/approvals.ts`) over the API `/approvals/api/v1`
 (`agents/approvals.py`), behind the site sign-in (nginx passes the SSO's X-Auth-Token for the audience `refhandbook`,
-and asks for the password again on a remembered device). Four views, and a page of its own for each thing they name:
+and asks for the password again on a remembered device). Two views, and a page of its own for each thing they name:
 
 - **기다리는 것** (`/approvals`): runs the model asked for (`/approvals/runs/<id>`: keys, models, limits, then approve), each
   capability version that widens what the model may do — what it widens, and the fields that differ from the version in
   force — and rule proposals, approved with the hash of what each says.
-- **정책** (`/approvals/policies`, `/approvals/policies/<name>`, `/approvals/new-policy`): the form (an image, or the host's
-  commands and network; egress, the layers built on the same base, mounts, limits), how each mount stands and its files, and what runs under the policy.
 - **기능 기록** (`/approvals/records`, `/approvals/records/<kind>/<name>`): every capability record, its settings, body, who uses it
   and its history; rename, review, deprecate, remove, restore, a new version.
-- **작업** (`/approvals/jobs`, `/approvals/jobs/<id>`): the jobs, their output, and the plan that waits for each.
+
+The sandbox itself has a menu of its own, `/sandbox` (`web/src/pages/sandbox.ts` over `/sandbox/api/v1`,
+`agents/containers.py`; the same channel, sign-in and checks). It says the records by what they are — a policy on an image
+is a container, a layer built on one a unit — and asks for nothing a container does not have:
+
+- **컨테이너** (`/sandbox`, `/sandbox/containers/<name>`, `/sandbox/new-container`): an image, the units picked on it, the ways
+  out, the person's folders and where each stands, limits, and what runs in it. Under them **옮길 것**: the policies and layers from
+  before there were images. Nothing new comes there; each leaves when it is moved onto an image (the form names what it leaves
+  behind and which of its units are not on the image yet), built again, or removed. When it is empty on every server the host
+  base (`HOST`, `HOST_FIELDS`, `sandbox._host_root`) can go from the code.
+- **이미지** (`/sandbox/images`): what each is and what stands on it. The administrator brings one in (docs/agents.md "Images").
+- **기능 단위** (`/sandbox/units`, `/sandbox/units/<name>`, `/sandbox/new-unit`): by image; what a unit holds over what is beneath
+  it, its builds and which container takes each, and its script, from which it is built again.
+- **작업** (`/sandbox/jobs`, `/sandbox/jobs/<id>`): what ran, a command as it was typed, its output, and the plan that waits for it.
+
+The addresses these had among the approvals (`/approvals/policies…`, `/approvals/jobs…`) lead here.
 
 A write carries the pages' header and must come from the site's own origin (`portal/api.py`). What it writes is written as
 `user`.

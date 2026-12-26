@@ -7,6 +7,7 @@ import { BOARD } from './board';
 import { FILES } from './files';
 import { GRAPH } from './graph';
 import { PROJECTS } from './projects';
+import { SANDBOX } from './sandbox';
 import { SITE } from './site';
 
-export const EN: Record<string, string> = { ...SITE, ...ACCOUNT, ...AGENTS, ...PROJECTS, ...BOARD, ...GRAPH, ...FILES, ...APPROVALS };
+export const EN: Record<string, string> = { ...SITE, ...ACCOUNT, ...AGENTS, ...PROJECTS, ...BOARD, ...GRAPH, ...FILES, ...APPROVALS, ...SANDBOX };

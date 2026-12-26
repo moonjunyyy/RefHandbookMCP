@@ -19,7 +19,7 @@ const ALL = '';
 const NOTICES = 'notice';
 const PROJECTS = 'project';
 /** What each kind of share is called; where a taken one lands, when it has a page of its own. */
-const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('레이어') };
+const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
 const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}`,
   layer: name => `/approvals/records/layer/${encodeURIComponent(name)}` };
 const kindName = (k: string) => t(KIND[k] ?? k);
@@ -72,7 +72,7 @@ export async function boardPage(): Promise<void> {
           : empty(narrowed ? t('찾는 공지가 없습니다.') : t('공지가 없습니다.'))),
       (view === ALL || d.kinds.includes(view)) && section(view === ALL ? t('공유') : kindName(view),
         shares.length ? h('div', { class: 'store' }, shares.map(s => shareCard(s, d, reload)))
-          : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 레이어를 공유해 보세요.'))),
+          : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
       showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(t('들어갈 수 있는 프로젝트'),
         !Array.isArray(open) ? empty(message(open))
           : open.length ? h('div', { class: 'store' }, open.map(projectCard))
@@ -185,7 +185,7 @@ async function takeDialog(s: Json, reload: () => void): Promise<void> {
   const ok = await dialog(t('{title} 가져오기', { title: s.title }), h('div', null,
     h('label', null, t('내 {kind}의 이름', { kind: kindName(s.kind) }), name),
     help(s.kind === 'preset' ? t('블럭마다 내 {providers} 키로 돌아갑니다 — 키는 공유되지 않습니다.', { providers })
-      : t('내 샌드박스에서, 내 기본 정책으로 다시 빌드합니다.'))), { ok: t('가져오기') });
+      : t('같은 이미지 위의 내 컨테이너에서 다시 짓습니다.'))), { ok: t('가져오기') });
   if (!ok) return;
   const r = await act(null, () => board.post(`/shares/${s.id}/import`, { as: name.value.trim() }));
   if (!r) return;

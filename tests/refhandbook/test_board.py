@@ -4,6 +4,8 @@ own; an administrator hides (with the reason) and writes the notices; nothing el
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from refhandbook import server
@@ -78,6 +80,28 @@ def test_a_layer_travels_as_its_script_and_is_built_by_its_taker(api):
     rec = kim.caps.get("layer", "hello")
     assert rec["author"] == "user" and kim.caps.in_force("layer", "hello")[1]["body"] == "mkdir -p /usr/local/bin\n"
     assert board(api, "POST", f"/shares/{s['id']}/import", {"as": "hello"}, uid="kim").status_code == 409
+
+
+def test_a_unit_on_the_servers_image_is_built_in_a_container_of_the_takers_on_it(api, tmp_path, monkeypatch):
+    shared = tmp_path / "shared" / "images"
+    old = Workspace(server._user_store("moon"))
+    old.caps.add("layer", "from-before", spec={"description": "d"}, body="true\n", actor="user")
+    monkeypatch.setenv("RHB_SANDBOX_SYSTEM_LAYERS", str(shared.parent))
+    (shared / "small" / "tree").mkdir(parents=True)
+    (shared / "small" / "image.json").write_text(json.dumps({"name": "small", "description": "", "created": "2026", "sha256": "0"}))
+    moon, kim = (Workspace(server._user_store(u)) for u in ("moon", "kim"))
+    moon.caps.add("layer", "hi", spec={"policy": "dev", "description": "a tool"}, body="true\n", actor="user")
+    s = board(api, "POST", "/shares", {"kind": "layer", "name": "hi"}).json()
+    assert board(api, "GET", f"/shares/{s['id']}").json()["payload"]["image"] == "sys:small"
+    why = {x["name"]: x["why"] for x in board(api, "GET", "/mine").json()["layer"]}
+    assert "호스트 위에서" in why["from-before"] and why["hi"] == ""
+    for name in ("default", "dev"):
+        kim.caps.remove("policy", name, actor="user")
+    r = board(api, "POST", f"/shares/{s['id']}/import", {"as": "hi"}, uid="kim")
+    assert r.status_code == 409 and "sys:small" in r.text
+    kim.set_policy("mine", actor="user")
+    assert board(api, "POST", f"/shares/{s['id']}/import", {"as": "hi"}, uid="kim").status_code == 201
+    assert kim.caps.in_force("layer", "hi")[1]["spec"]["policy"] == "mine"
 
 
 def test_a_layer_on_ones_own_layers_does_not_travel():

@@ -7,10 +7,10 @@
 const { chromium } = require('playwright');
 const { PAGES, SERVER, context, BASE } = require('./pages');
 
-const NAMES = [['정책', 'dev', '/approvals/policies/dev'], ['프리셋', 'daily', '/agents/presets/daily'], ['키', 'anthropic/main', '/agents/keys'],
+const NAMES = [['컨테이너', 'dev', '/sandbox/containers/dev'], ['프리셋', 'daily', '/agents/presets/daily'], ['키', 'anthropic/main', '/agents/keys'],
                ['프로젝트', 'lab', '/projects/lab'], ['사람', 'bob', '/account/admin/users/bob'],
-               ['스크립트', 'fsx', '/approvals/records/script/fsx'], ['레이어', 'lean-mathlib', '/approvals/records/layer/lean-mathlib']];
-const MORE = [['/agents/runs/run:b1', 'ul.branches'], ['/handbook/tree?id=n:e1', '.kg-rows[data-rows]'], ['/approvals/new-policy', 'main form']];
+               ['스크립트', 'fsx', '/approvals/records/script/fsx'], ['기능 단위', 'tool-text', '/sandbox/units/tool-text']];
+const MORE = [['/agents/runs/run:b1', 'ul.branches'], ['/handbook/tree?id=n:e1', '.kg-rows[data-rows]'], ['/sandbox/new-container', 'main form']];
 
 /** The names a page says without a link, each with where. */
 function unlinked(names) {

@@ -154,7 +154,7 @@ async function drawRun(id: string, background = false): Promise<void> {
         h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '))))),
       meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
         { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
-          context: g.context, retention: g.retention }), ' · ', t('정책'), ' ', policyRef(g.policy),
+          context: g.context, retention: g.retention }), ' · ', t('컨테이너'), ' ', policyRef(g.policy),
         Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
       (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
@@ -256,8 +256,8 @@ export async function files(pid = WORK): Promise<void> {
   if (!p || p.status !== 'ok') {  // no policy mounts it, or root has not staged it (yet): why, and the way back
     replace(main(), pageHead(t('파일')), switcher,
       section(p ? p.name : t('없는 폴더'),
-        h('p', { class: 'reason' }, !p ? t('이 주소의 폴더를 마운트한 정책이 없습니다.')
-          : p.status === 'pending' ? t('준비 중입니다 — 정책을 저장하면 1분 안에 붙습니다.') : p.reason),
+        h('p', { class: 'reason' }, !p ? t('이 주소의 폴더를 붙인 컨테이너가 없습니다.')
+          : p.status === 'pending' ? t('준비 중입니다 — 컨테이너를 저장하면 1분 안에 붙습니다.') : p.reason),
         p && meta(h('code', null, p.source), ' · ', policiesOf(p)),
         h('p', { class: 'actions' }, p ? link(filesHref(pid), t('다시 보기')) : link(filesHref(WORK), '/work'))));
     return;
@@ -275,7 +275,7 @@ export async function files(pid = WORK): Promise<void> {
   replace(main(), pageHead(t('파일')), switcher,
     mounted ? meta(h('code', null, p.source), p.targets.length > 1 && [' → ', h('code', null, p.targets.join(' '))], ' · ', policiesOf(p),
         p.ro && [' ', tag(t('읽기 전용'))], ' ',
-        help(t('샌드박스 정책이 마운트한 내 폴더입니다. 정책이 쓰기를 허용하지 않으면 여기서도 읽기만 합니다. 지운 것은 그 폴더의 .trash 로 갑니다.')))
+        help(t('컨테이너가 붙인 내 폴더입니다. 컨테이너가 쓸 수 없으면 여기서도 읽기만 합니다. 지운 것은 그 폴더의 .trash 로 갑니다.')))
       : meta(t('샌드박스의 작업 공간'), ' ', help([t('스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
         t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
         t('올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
@@ -283,4 +283,4 @@ export async function files(pid = WORK): Promise<void> {
 }
 
 /** The policies that mount a place, each a link to where it is set. */
-const policiesOf = (p: Json): Child => [t('정책'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', policyRef(n)])];
+const policiesOf = (p: Json): Child => [t('컨테이너'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', policyRef(n)])];

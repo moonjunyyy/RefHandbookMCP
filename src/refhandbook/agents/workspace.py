@@ -30,7 +30,6 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import secrets
 import shlex
@@ -622,7 +621,7 @@ class Workspace(Files):
         jid = f"job:{secrets.token_hex(5)}"
         self.g.put_node(jid, "job", actor="kernel", state="queued", content=f"layer {name}",
                         attrs={"build": name, "version": ver["version"], "script": f"layer:{name}", "args": [],
-                               "blob": self.g.put_blob(ver["body"]), "policy": None,
+                               "blob": self.g.put_blob(ver["body"]), "policy": None, "under": ver["spec"]["policy"],
                                "timeout": float(self.policy(ver["spec"]["policy"])["attrs"]["timeout"]),
                                "submitted": time.time()})
         (self.base / "queue" / jid[4:]).touch()

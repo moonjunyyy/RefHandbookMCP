@@ -6,7 +6,7 @@ import { ago, api, fit, h, items, replace, stats, tag } from '/auth/static/site.
 import type { Item, Json, WidgetContext } from '/auth/static/site.js';
 import { n_, t } from '../src/lib/i18n';
 
-const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('레이어') };
+const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
 const P = '/board';
 const NOTICES = `${P}?view=notice`;
 

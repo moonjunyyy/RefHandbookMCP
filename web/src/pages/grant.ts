@@ -66,7 +66,7 @@ export function grantForm(opts: Options, initial?: Json):
     h('div', { class: 'fields' },
       h('label', null, t('문맥'), selects.context), h('label', null, t('전달'), selects.handoff),
       h('label', null, t('보관'), selects.retention),
-      h('label', null, t('샌드박스 정책'), ' ', h('span', { class: 'small' }, link('/approvals/policies', t('정책 보기'))), selects.policy),
+      h('label', null, t('컨테이너'), ' ', h('span', { class: 'small' }, link('/sandbox', t('컨테이너 보기'))), selects.policy),
       h('label', null, 'effort', selects.effort)));
 
   function grant(): Json {
