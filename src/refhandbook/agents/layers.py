@@ -81,6 +81,7 @@ class Layer:
         return self.__dict__.copy()
 
 
+_DIFFER: dict[tuple[tuple[str, str], ...], str | None] = {}  # LayerStore._differ
 SYS = "sys:"  # an image or a layer of the server's shared store: the administrator's, read by every user
 
 
@@ -224,10 +225,18 @@ class LayerStore:
         for i, a in enumerate(stack):
             for b in stack[i + 1:]:
                 if b not in below[a] and a not in below[b]:
-                    path = next(images.clashes(str(self.tree(a)), str(self.tree(b))), None)
+                    path = self._differ(a, b)
                     if path is not None:
                         return a, b, path
         return None
+
+    def _differ(self, a: str, b: str) -> str | None:
+        """The first path two layers hold differently. A build never changes, so two are compared once in a process:
+        what everyone gets is worked out from every pair of the server's, while a store waits for it."""
+        key = tuple((str(self.tree(n)), self.get(n).created) for n in (a, b))
+        if key not in _DIFFER:
+            _DIFFER[key] = next(images.clashes(key[0][0], key[1][0]), None)
+        return _DIFFER[key]
 
     def _write(self, layer: Layer) -> None:
         d = self.root / "layers" / layer.name
