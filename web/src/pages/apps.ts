@@ -6,7 +6,7 @@
 // added. The app's page says more — what it does, the widgets it offers the main page, its links — and its one
 // action is 추가, or 열기 with 빼기 beside it. Seeing the store marks every app seen (its "new" tag goes).
 
-import { button, cellsOf, isUnit, choice, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
+import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
@@ -78,7 +78,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
       !!frame.uid && h('div', { class: 'app-tools' }, add(c)));
   }
   function add(c: Card): HTMLButtonElement {
-    const b = button(t('추가'), async () => { await setOn(c, true); draw(); }, 'secondary');
+    const b = button(t('추가'), async () => { await setOn(c, true); draw(); flash('ok', t('{app}을(를) 추가했습니다.', { app: c.title }), { label: t('홈에서 보기'), run: () => go('/') }); }, 'secondary');
     b.setAttribute('aria-label', t('{app} 추가', { app: c.title }));
     return b;
   }
