@@ -8,6 +8,8 @@ approval page (`approve_url`), the user's channel with no script on it.
     GET    me                         who is signed in
     GET    options                    the vocabulary a form needs: roles, levels, efforts, policies,
                                       the grant's defaults, the models each provider suggests
+    POST   lean                       {text}: one Lean file, checked in the user's own container apart from their files
+                                      (agents/prove.py) → {report}; 504 when Lean has not answered in time
     GET    keys                       the user's keys, each with its own models
     POST   keys                       {provider, label, secret, format?, base_url?}: checked, sealed
     DELETE keys/{provider}/{label}
@@ -65,7 +67,7 @@ from ..store import Handbook, HandbookError
 from . import costs, cron, crew, flows
 from . import providers as P
 from . import keys as K
-from . import places
+from . import places, prove
 from .branches import Branches
 from .presets import Presets
 from .team import (CONTEXT_LEVELS, DEFAULT_GRANT, EFFORTS, HANDOFF_LEVELS, MAX_ROUTES, RETENTION_LEVELS, ROLES,
@@ -187,6 +189,25 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 "effort_order": {e: P.effort_order(e) for e in EFFORTS if e},
                 "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
                 "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
+
+    # ── a Lean file, checked ─────────────────────────────────────────────
+
+    @route("/lean", ["POST"])
+    async def lean(request: Request) -> Any:
+        uid = user(request)
+        text = (await body(request)).get("text")
+        if not isinstance(text, str):
+            raise bad("text: the Lean file")
+        ws = await locked(lambda: Workspace(stores(uid)))
+        jid = await locked(lambda: prove.ask(ws, text))
+        with anyio.move_on_after(prove.WAIT):
+            while True:
+                j = await locked(lambda: ws.job(jid))
+                if j["state"] in prove.ENDED:
+                    return {"report": await locked(lambda: prove.report(ws, j))}
+                await anyio.sleep(prove.STEP)
+        await locked(lambda: ws.cancel(jid, actor="user"))
+        raise ApiError(504, "late", t("Lean 이 {n}초 안에 답하지 않았습니다", n=int(prove.WAIT)))
 
     # ── keys ─────────────────────────────────────────────────────────────
 

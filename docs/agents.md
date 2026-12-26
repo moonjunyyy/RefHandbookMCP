@@ -600,6 +600,13 @@ when the run ends done — the person's checkout changes only then, and runs sid
     (`agents/api.py` `files*`)
   - The model sees presets with `agent_run(action="presets")` and asks for a run from one with
     `agent_run(action="request", preset=…)`: prefilled for the user's approval, never started.
+- **A Lean file for a page of the site** (`agents/prove.py`): `POST /agents/api/v1/lean {text}` → `{report}`. An app
+  that holds a statement and its proof as one Lean file (the equations' 묻기) has it checked in the person's own
+  development container, by the Lean a layer of it brings (`/opt/<layer>/LEAN_BIN`, `LEAN_PATH`). A Lean file runs what
+  it says, so the job is set *apart*: its own empty `/work`, none of the folders the container mounts, no way out
+  (`apart` on a job, `Runner._spec`). The report says which file was checked (its sha256) and how Lean ended, then
+  every line that refuses: an error, or a proof left open (`sorry`). A run that Lean did not finish is an error of the
+  request, never a report; after 150 s it is cancelled (504).
 - **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`, `refhandbook
   sandbox-exec` (internal); `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
   (the installer, once).

@@ -93,6 +93,9 @@ LANG: dict[str, str] = {
     '그 노트는 이제 없습니다.': 'That note is gone.',
     '그런 파일이 없습니다: {path}': 'No such file: {path}',
     '이미 있는 이름입니다: {path}': 'That name is taken: {path}',
+    '개발 컨테이너에 Lean 이 없습니다 — Lean 이 든 레이어를 올리면 여기서 검사합니다': 'Your development container has no Lean — with a layer that brings it, files are checked here',
+    'Lean 이 끝까지 돌지 못했습니다 ({why})': 'Lean did not run to its end ({why})',
+    'Lean 이 {n}초 안에 답하지 않았습니다': 'Lean did not answer within {n} seconds',
     '{path} 폴더가 없습니다. 만들까요?': 'There is no folder {path}. Make it?',
     # ── the explorer: the storage places and their files (portal/vault.py) ──
     '그런 저장소가 없습니다.': 'No such storage.',
