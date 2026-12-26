@@ -3,7 +3,7 @@ WHEN: a step of a proof, a derivation or a calculation does not follow, and it i
 KEYS: stuck; can't get past; proof; derivation; next step; cannot prove; 증명이 막혔다; 막혔어; 유도가 안 된다; 다음 단계; 풀리지 않는다; 진도가 안 나간다
 GOAL: the step goes through in the user's line, or what each attempt showed is on record with the next one named
 TAGS: skill math
-SOURCE: G. Pólya, How to Solve It (its four phases), reworded.
+SOURCE: G. Pólya, How to Solve It (1945), from a summary of its four phases.
 
 * The line is the user's. The way to it is changed here: never the statement, its generality, or a premise added in silence.
 1. Write what is given, what is wanted, and the premises not used yet. What the step lacks is often one of those.
