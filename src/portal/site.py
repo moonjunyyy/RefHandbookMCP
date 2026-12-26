@@ -218,6 +218,7 @@ class Widget:
     module: str
     size: str = "1x1"
     description: str = ""  # one line: what the piece shows or does, for the person choosing it (docs/frame.md §4)
+    was: str = ""  # "<app>/<widget>": the widget this one was, under another app — a place a person gave that is this one's (web/frame)
     href: str = ""  # filled by load(): the module's absolute path
     params: tuple[Param, ...] = ()  # its settings, kept with each place a person gives it ([[app.widget.param]])
     tr: dict[str, dict[str, str]] = field(default_factory=dict, compare=False, hash=False)
@@ -419,6 +420,8 @@ def _widget(app_id: str, d: dict) -> Widget:
         raise SiteError(f"app {app_id}: a widget needs id, title and module") from e
     if not NAME.match(w.id):
         raise SiteError(f"app {app_id}: widget id {w.id!r}: lowercase letters, digits and -")
+    if w.was and [bool(NAME.match(x)) for x in w.was.split("/")] != [True, True]:
+        raise SiteError(f"app {app_id}: widget {w.id}: was is <app>/<widget>")
     if w.size not in SIZES:
         raise SiteError(f"app {app_id}: widget {w.id}: size is one of {tuple(SIZES)}")
     if not w.module or any(c in w.module for c in "{};\n "):

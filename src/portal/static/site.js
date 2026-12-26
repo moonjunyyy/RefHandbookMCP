@@ -338,6 +338,12 @@ function fromStored(raw, cards) {
     };
     p.apps = ids.filter((id) => !hidden.has(id)).sort((a, b) => rank(a) - rank(b));
   }
+  for (const c of cards) for (const w of c.widgets) {
+    const [app, id] = (w.was ?? "").split("/");
+    if (!id || !p.home.some((x) => x.app === app && x.widget === id)) continue;
+    p.home = p.home.map((x) => x.app === app && x.widget === id ? { ...x, app: c.id, widget: w.id } : x);
+    if (p.apps.includes(app) && !p.apps.includes(c.id)) p.apps = p.apps.flatMap((x) => x === app ? [x, c.id] : [x]);
+  }
   if (!THEMES.includes(p.theme)) p.theme = "auto";
   if (!p.look || typeof p.look !== "object" || Array.isArray(p.look)) p.look = {};
   return p;

@@ -11,13 +11,7 @@ the site sign-in (docs/calendar.md).
     GET    /calendar/api/v1/freebusy?group=cn&from&to  the members' busy spans, without their titles
     GET/POST/DELETE /calendar/api/v1/feeds[/<token>]   subscription addresses, read-only
     GET    /calendar/feed/<token>.ics                 the feed itself (a public route: the token is the key)
-    GET    /calendar/api/v1/members?group=cn         the members of a project of theirs (whom its items may be assigned to)
-    GET    /calendar/api/v1/tasks[?list=]            to-dos: mine (default) · assigned (to me, on my projects' lists) · all (both) · @<project>
-    POST   /calendar/api/v1/tasks                    {text, due?, group?, assignee?}  (group: on that project's list)
-    PATCH  /calendar/api/v1/tasks/<id>               text, done, due, rank, assignee
-    DELETE /calendar/api/v1/tasks/<id>
-    POST   /calendar/api/v1/tasks/clear-done[?group=] takes out the ones that are done (of my list, or of that project's)
-    GET    /calendar/api/v1/tasklists                the lists a person may choose: mine, assigned, each project's
+    …/tasks · /tasklists · /members · /links          to-dos, and what belongs together (portal/todo.py)
     GET    /calendar/api/v1/devices                  the device passwords (name, when made and last used — never the password)
     POST   /calendar/api/v1/devices {name}           a new one: the password is in the answer, once
     DELETE /calendar/api/v1/devices/<id>
@@ -29,10 +23,8 @@ all-day events as dates (2026-11-02, the end exclusive), which is what the ICS f
 Repeats are an RRULE subset expanded here: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY, INTERVAL, COUNT, UNTIL,
 BYDAY (weekly), plus EXDATE (the instances taken out; they still count toward COUNT, as the standard
 says). A write must say `Content-Type: application/json` (as portal/apps.py: a cross-site form cannot).
-To-dos (docs/calendar.md "To-dos") are short lines with a done mark and a due date, kept here because the
-main page's `tasks` widget and the day panel show them next to the events of the day; they are not events
-and do not go into the feeds. A person has a list of their own, and each project has one: what is on a
-project's list is the project's — every member reads and changes it, and a change says who made it.
+To-dos stand on lists of their own and links join them to events and notes (portal/todo.py, docs/todo.md); they are
+not events and do not go into the feeds.
 An event on a project's calendar and a to-do on a project's list may name one member as its 담당 (the one
 it is assigned to); a person's own have none: there is no one else to choose.
 """
@@ -49,14 +41,16 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import caldav, membership, permissions, tokens
+from . import caldav, membership, permissions, todo, tokens
+from .caltime import (DATE, MAX_OCCURRENCES, CalendarError, Rule, fmt, ics_time, occurrences, parse_bound, parse_rule,  # noqa: F401 — read from here too
+                      parse_when)
 from .config import Settings
 from .i18n import N_, t
 from .security import SecurityHeadersMiddleware
@@ -66,11 +60,6 @@ PREFIX = "/calendar/api/v1"
 FEED = "/calendar/feed"
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z$")
-FREQS = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
-DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
-MAX_OCCURRENCES = 1000  # of one event in one query: a bound, not a feature
 MAX_SPAN_DAYS = 400  # of one events query
 MAIN_NAME = N_("내 캘린더")  # a person's main calendar, named in their language when first seen
 
@@ -111,17 +100,6 @@ CREATE TABLE IF NOT EXISTS feeds (
     name    TEXT NOT NULL DEFAULT '',
     created REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS tasks (
-    id      TEXT PRIMARY KEY,
-    uid     TEXT NOT NULL,
-    text    TEXT NOT NULL,
-    done    INTEGER NOT NULL DEFAULT 0,
-    due     TEXT NOT NULL DEFAULT '',   -- 2026-11-02, or '' when it has no day
-    rank    REAL NOT NULL,              -- the order the person keeps: lower first; a new one goes last
-    created REAL NOT NULL,
-    updated REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS tasks_uid ON tasks(uid, done, rank);
 CREATE TABLE IF NOT EXISTS tombstones (
     cal     TEXT NOT NULL,              -- an event deleted from this calendar, at this version (sync-collection)
     id      TEXT NOT NULL,
@@ -137,184 +115,14 @@ CREATE TABLE IF NOT EXISTS devices (
     last_used REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS devices_uid ON devices(uid);
-"""
+""" + todo.SCHEMA
 # columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them): table → (column, DDL)
 MIGRATIONS = (("calendars", "version", "INTEGER NOT NULL DEFAULT 0"),   # grows with every change under it: the ctag / sync-token
               ("events", "ver", "INTEGER NOT NULL DEFAULT 0"),            # the calendar's version at the last write
               ("events", "ical_uid", "TEXT NOT NULL DEFAULT ''"),         # the UID a CalDAV client gave, kept as it came
               ("events", "assignee", "TEXT NOT NULL DEFAULT ''"),         # the 담당: one member of the calendar's project, or none
-              ("tasks", "grp", "TEXT NOT NULL DEFAULT ''"),               # the project whose list it is on; '': the person's own (uid)
-              ("tasks", "assignee", "TEXT NOT NULL DEFAULT ''"),          # the 담당 of a project's to-do: one member, or none
-              ("tasks", "updated_by", "TEXT NOT NULL DEFAULT ''"))        # who changed it last
-MAX_TASKS = 200  # open or done, on one list (a person's, a project's)
+              *todo.MIGRATIONS)
 MAX_DEVICES = 20  # of one person
-
-
-class CalendarError(ValueError):
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
-
-
-# ── time ──────────────────────────────────────────────────────────────────
-
-
-def parse_when(text: str, allday: bool) -> datetime:
-    """A stored or given time as a UTC datetime (a date at midnight when allday)."""
-    if allday:
-        if not DATE.match(text):
-            raise CalendarError(400, t("종일 일정의 날짜는 YYYY-MM-DD 꼴입니다."))
-        try:
-            d = date.fromisoformat(text)
-        except ValueError as e:
-            raise CalendarError(400, t("종일 일정의 날짜는 YYYY-MM-DD 꼴입니다.")) from e
-        return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
-    if not INSTANT.match(text):
-        raise CalendarError(400, t("시각은 UTC 로 YYYY-MM-DDTHH:MM:SSZ 꼴입니다."))
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
-    except ValueError as e:
-        raise CalendarError(400, t("시각은 UTC 로 YYYY-MM-DDTHH:MM:SSZ 꼴입니다.")) from e
-
-
-def parse_bound(text: str) -> datetime:
-    """A query bound: a date or an instant."""
-    return parse_when(text, allday=bool(DATE.match(text)))
-
-
-def fmt(dt: datetime, allday: bool) -> str:
-    return dt.date().isoformat() if allday else dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def ics_time(dt: datetime, allday: bool) -> str:
-    return dt.strftime("%Y%m%d") if allday else dt.strftime("%Y%m%dT%H%M%SZ")
-
-
-# ── repeats ───────────────────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class Rule:
-    freq: str
-    interval: int = 1
-    count: int | None = None
-    until: datetime | None = None
-    byday: tuple[int, ...] = ()  # weekday numbers (Monday 0), weekly only
-
-    def text(self) -> str:
-        parts = [f"FREQ={self.freq}"]
-        if self.interval != 1:
-            parts.append(f"INTERVAL={self.interval}")
-        if self.byday:
-            parts.append("BYDAY=" + ",".join(DAYS[d] for d in self.byday))
-        if self.count is not None:
-            parts.append(f"COUNT={self.count}")
-        if self.until is not None:
-            parts.append("UNTIL=" + self.until.strftime("%Y%m%dT%H%M%SZ"))
-        return ";".join(parts)
-
-
-def parse_rule(text: str) -> Rule | None:
-    """The RRULE subset this service expands; CalendarError on anything else."""
-    text = (text or "").strip()
-    if not text:
-        return None
-    fields: dict[str, str] = {}
-    for part in text.split(";"):
-        k, _, v = part.partition("=")
-        k = k.strip().upper()
-        if not k or not v or k in fields:
-            raise CalendarError(400, t("반복 규칙을 읽을 수 없습니다: {rule}", rule=text))
-        fields[k] = v.strip().upper()
-    freq = fields.pop("FREQ", "")
-    if freq not in FREQS:
-        raise CalendarError(400, t("반복은 DAILY·WEEKLY·MONTHLY·YEARLY 중 하나입니다."))
-    try:
-        interval = int(fields.pop("INTERVAL", "1"))
-        count = int(fields.pop("COUNT")) if "COUNT" in fields else None
-    except ValueError as e:
-        raise CalendarError(400, t("반복 규칙을 읽을 수 없습니다: {rule}", rule=text)) from e
-    if interval < 1 or interval > 366 or (count is not None and not 1 <= count <= MAX_OCCURRENCES):
-        raise CalendarError(400, t("반복 규칙을 읽을 수 없습니다: {rule}", rule=text))
-    until = None
-    if "UNTIL" in fields:
-        u = fields.pop("UNTIL")
-        try:
-            until = (datetime.strptime(u, "%Y%m%dT%H%M%SZ") if "T" in u else datetime.strptime(u, "%Y%m%d")).replace(tzinfo=timezone.utc)
-        except ValueError as e:
-            raise CalendarError(400, t("반복 규칙을 읽을 수 없습니다: {rule}", rule=text)) from e
-    byday: tuple[int, ...] = ()
-    if "BYDAY" in fields:
-        if freq != "WEEKLY":
-            raise CalendarError(400, t("BYDAY 는 매주 반복에서만 씁니다."))
-        try:
-            byday = tuple(sorted({DAYS.index(d) for d in fields.pop("BYDAY").split(",")}))
-        except ValueError as e:
-            raise CalendarError(400, t("반복 규칙을 읽을 수 없습니다: {rule}", rule=text)) from e
-    if fields:
-        raise CalendarError(400, t("반복 규칙에서 모르는 부분: {part}", part=", ".join(sorted(fields))))
-    if count is not None and until is not None:
-        raise CalendarError(400, t("COUNT 와 UNTIL 은 함께 쓰지 않습니다."))
-    return Rule(freq, interval, count, until, byday)
-
-
-def _add_months(d: datetime, months: int) -> datetime | None:
-    y, m = divmod(d.month - 1 + months, 12)
-    try:
-        return d.replace(year=d.year + y, month=m + 1)
-    except ValueError:
-        return None  # no such day that month (the 31st, Feb 29): the standard skips it
-
-
-def occurrences(start: datetime, rule: Rule | None) -> Iterator[datetime]:
-    """The starts of an event's instances, in order, from its first; finite under COUNT/UNTIL, else
-    the caller stops. Weekly BYDAY: the named days of every INTERVAL-th week from the week of `start`
-    (weeks start on Monday), none before `start`."""
-    if rule is None:
-        yield start
-        return
-    n = 0
-
-    def ok(dt: datetime) -> bool:
-        return rule.until is None or dt <= rule.until
-
-    if rule.freq == "WEEKLY" and rule.byday:
-        week = start - timedelta(days=start.weekday())
-        w = 0
-        while True:
-            for d in rule.byday:
-                dt = week + timedelta(days=w * 7 * rule.interval + d)
-                if dt < start:
-                    continue
-                if not ok(dt) or (rule.count is not None and n >= rule.count):
-                    return
-                n += 1
-                yield dt
-            w += 1
-            if w > 100000:
-                return
-        return
-    k = 0
-    while True:
-        if rule.freq == "DAILY":
-            dt: datetime | None = start + timedelta(days=k * rule.interval)
-        elif rule.freq == "WEEKLY":
-            dt = start + timedelta(days=7 * k * rule.interval)
-        elif rule.freq == "MONTHLY":
-            dt = _add_months(start, k * rule.interval)
-        else:
-            dt = _add_months(start, 12 * k * rule.interval)
-        k += 1
-        if k > 100000:
-            return
-        if dt is None:
-            continue
-        if not ok(dt):
-            return
-        if rule.count is not None and n >= rule.count:
-            return
-        n += 1  # only generated instances count: a month without the day is not one
-        yield dt
 
 
 # ── the store ─────────────────────────────────────────────────────────────
@@ -366,27 +174,7 @@ class Event:
                 "assignee": self.assignee}
 
 
-@dataclass
-class Task:
-    id: str
-    uid: str
-    text: str
-    done: bool
-    due: str
-    rank: float
-    created: float
-    updated: float
-    group: str = ""  # the project whose list it is on; "": the person's own
-    assignee: str = ""  # the 담당 of a project's to-do: a member, or none
-    updated_by: str = ""
-
-    def json(self) -> dict:
-        return {"id": self.id, "text": self.text, "done": self.done, "due": self.due, "rank": self.rank,
-                "created": self.created, "updated": self.updated, "group": self.group, "assignee": self.assignee,
-                "by": self.uid, "updated_by": self.updated_by}
-
-
-class Store:
+class Store(todo.TaskStore):
     def __init__(self, path: str):
         if path != ":memory:":
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -397,6 +185,7 @@ class Store:
         for table, column, ddl in MIGRATIONS:
             if column not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        self.db.executescript(todo.TRIGGERS)
         if path != ":memory:":
             os.chmod(path, 0o600)
 
@@ -561,65 +350,6 @@ class Store:
             n = self.db.execute("DELETE FROM feeds WHERE uid=? AND token=?", (uid, token)).rowcount
         return n > 0
 
-    # to-dos: a person's own list (grp ''), and a list for each project (grp: its cn)
-    TASK_ORDER = " ORDER BY done, CASE WHEN done THEN -updated ELSE rank END"  # open ones first in the list's order, then the done, latest first
-
-    def _task(self, row: tuple) -> Task:
-        return Task(row[0], row[1], row[2], bool(row[3]), row[4], row[5], row[6], row[7], row[8], row[9], row[10])
-
-    def tasks_of(self, uid: str) -> list[Task]:
-        """The person's own list."""
-        with self._lock:
-            rows = self.db.execute("SELECT * FROM tasks WHERE uid=? AND grp=''" + self.TASK_ORDER, (uid,)).fetchall()
-        return [self._task(r) for r in rows]
-
-    def tasks_in(self, group: str) -> list[Task]:
-        """A project's list."""
-        with self._lock:
-            rows = self.db.execute("SELECT * FROM tasks WHERE grp=?" + self.TASK_ORDER, (group,)).fetchall()
-        return [self._task(r) for r in rows]
-
-    def tasks_for(self, uid: str, groups: list[str]) -> list[Task]:
-        """What is assigned to the person on the lists of these projects."""
-        if not groups:
-            return []
-        q = ",".join("?" * len(groups))
-        with self._lock:
-            rows = self.db.execute(f"SELECT * FROM tasks WHERE assignee=? AND grp IN ({q})" + self.TASK_ORDER,
-                                   (uid, *groups)).fetchall()
-        return [self._task(r) for r in rows]
-
-    def task(self, tid: str) -> Task | None:
-        with self._lock:
-            row = self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
-        return self._task(row) if row else None
-
-    def add_task(self, uid: str, text: str, due: str, group: str = "", assignee: str = "") -> Task:
-        tid = uuid.uuid4().hex[:12]
-        now = time.time()
-        with self._lock:
-            last = (self.db.execute("SELECT MAX(rank) FROM tasks WHERE grp=?", (group,)) if group else
-                    self.db.execute("SELECT MAX(rank) FROM tasks WHERE uid=? AND grp=''", (uid,))).fetchone()[0]
-            self.db.execute("INSERT INTO tasks VALUES (?,?,?,0,?,?,?,?,?,?,?)",
-                            (tid, uid, text, due, (last or 0.0) + 1.0, now, now, group, assignee, uid))
-            return self._task(self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
-
-    def update_task(self, tid: str, by: str, **v) -> Task:  # noqa: ANN003
-        sets = ", ".join(f"{k}=?" for k in v)
-        with self._lock:
-            self.db.execute(f"UPDATE tasks SET {sets}, updated=?, updated_by=? WHERE id=?", (*v.values(), time.time(), by, tid))
-            return self._task(self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
-
-    def delete_task(self, tid: str) -> bool:
-        with self._lock:
-            return self.db.execute("DELETE FROM tasks WHERE id=?", (tid,)).rowcount > 0
-
-    def clear_done_tasks(self, uid: str, group: str = "") -> int:
-        with self._lock:
-            if group:
-                return self.db.execute("DELETE FROM tasks WHERE grp=? AND done=1", (group,)).rowcount
-            return self.db.execute("DELETE FROM tasks WHERE uid=? AND grp='' AND done=1", (uid,)).rowcount
-
 
 # ── expansion ─────────────────────────────────────────────────────────────
 
@@ -645,13 +375,14 @@ def expand(e: Event, lo: datetime, hi: datetime) -> list[dict]:
     return out
 
 
-def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str = "calendar") -> str:
-    """The calendars as an iCalendar feed: the events as kept (RRULE and EXDATE included). A UID a
-    CalDAV client gave is kept as it came; the service's own are <id>@<domain>."""
-    def esc(s: str) -> str:
-        return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+def escape(s: str) -> str:
+    """A text value of iCalendar (RFC 5545 §3.3.11)."""
+    return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
-    def fold(line: str) -> str:  # RFC 5545 §3.1: lines of at most 75 octets, continued with a space
+
+def content_lines(lines: list[str]) -> str:
+    """Lines as iCalendar sends them (RFC 5545 §3.1): at most 75 octets each, continued with a space."""
+    def fold(line: str) -> str:
         out, b = [], line.encode()
         while len(b) > 75:
             cut = 75
@@ -661,32 +392,37 @@ def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str =
             b = b" " + b[cut:]
         out.append(b.decode())
         return "\r\n".join(out)
+    return "\r\n".join(fold(ln) for ln in lines) + "\r\n"
 
+
+def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str = "calendar") -> str:
+    """The calendars as an iCalendar feed: the events as kept (RRULE and EXDATE included). A UID a
+    CalDAV client gave is kept as it came; the service's own are <id>@<domain>."""
     names = {c.id: c.name for c in calendars}
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//m00nny//calendar//KO", "CALSCALE:GREGORIAN",
-             f"X-WR-CALNAME:{esc(name)}"]
+             f"X-WR-CALNAME:{escape(name)}"]
     for e in events:
         s, en = parse_when(e.start, e.allday), parse_when(e.end, e.allday)
         kind = ";VALUE=DATE" if e.allday else ""
-        lines += ["BEGIN:VEVENT", f"UID:{esc(e.ical_uid) if e.ical_uid else f'{e.id}@{domain}'}",
+        lines += ["BEGIN:VEVENT", f"UID:{escape(e.ical_uid) if e.ical_uid else f'{e.id}@{domain}'}",
                   f"DTSTAMP:{ics_time(datetime.fromtimestamp(e.updated, timezone.utc), False)}",
                   f"LAST-MODIFIED:{ics_time(datetime.fromtimestamp(e.updated, timezone.utc), False)}",
                   f"CREATED:{ics_time(datetime.fromtimestamp(e.created, timezone.utc), False)}",
                   f"DTSTART{kind}:{ics_time(s, e.allday)}", f"DTEND{kind}:{ics_time(en, e.allday)}",
-                  f"SUMMARY:{esc(e.summary)}", f"SEQUENCE:{e.seq}", f"STATUS:{e.status}"]
+                  f"SUMMARY:{escape(e.summary)}", f"SEQUENCE:{e.seq}", f"STATUS:{e.status}"]
         if e.description:
-            lines.append(f"DESCRIPTION:{esc(e.description)}")
+            lines.append(f"DESCRIPTION:{escape(e.description)}")
         if e.location:
-            lines.append(f"LOCATION:{esc(e.location)}")
+            lines.append(f"LOCATION:{escape(e.location)}")
         if names.get(e.cal):
-            lines.append(f"CATEGORIES:{esc(names[e.cal])}")
+            lines.append(f"CATEGORIES:{escape(names[e.cal])}")
         if e.rrule:
             lines.append(f"RRULE:{parse_rule(e.rrule).text()}")  # type: ignore[union-attr]
         for x in e.exdates:
             lines.append(f"EXDATE{kind}:{ics_time(parse_when(x, e.allday), e.allday)}")
         lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
-    return "\r\n".join(fold(ln) for ln in lines) + "\r\n"
+    return content_lines(lines)
 
 
 # ── the service ───────────────────────────────────────────────────────────
@@ -883,6 +619,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         for e in store.events_of(ids):
             out += expand(e, lo, hi)
         out.sort(key=lambda o: (o["start"], o["summary"]))
+        mine_of = projects_of(uid)
+        for_tasks = store.tasks_at({o["id"] for o in out})  # an event that is time taken for a to-do says so, and whether it is done
+        for o in out:
+            o["tasks"] = [{"id": x.id, "text": x.text, "done": x.done} for x in for_tasks.get(o["id"], [])
+                          if (x.group in mine_of if x.group else x.uid == uid)]
         return {"events": out}
 
     @app.post(f"{PREFIX}/events")
@@ -984,114 +725,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         return Response(text, media_type="text/calendar; charset=utf-8",
                         headers={"Cache-Control": "private, max-age=300", "Content-Disposition": "inline; filename=calendar.ics"})
 
-    # ── to-dos: the person's own list, and a list for each of their projects
-    VIEWS = ("", "mine", "assigned", "all")  # besides @<project>
-
-    def member_of(uid: str, group: str) -> str:
-        if not group or group not in projects_of(uid):
-            raise CalendarError(404, t("그런 프로젝트가 없습니다."))
-        return group
-
-    def task_values(data: dict, current: Task | None, group: str = "") -> dict:
-        v: dict = {}
-        if "text" in data or current is None:
-            v["text"] = text_field(data, "text", 200, required=True)
-        if "due" in data:
-            due = text_field(data, "due", 10)
-            if due and not DATE.match(due):
-                raise CalendarError(400, t("due 는 날짜(2026-11-02)입니다."))
-            v["due"] = due
-        if "done" in data:
-            if not isinstance(data["done"], bool):
-                raise CalendarError(400, t("done 은 참/거짓입니다."))
-            v["done"] = int(data["done"])
-        if "rank" in data:
-            if not isinstance(data["rank"], (int, float)) or isinstance(data["rank"], bool):
-                raise CalendarError(400, t("rank 는 수입니다."))
-            v["rank"] = float(data["rank"])
-        if "assignee" in data:  # the 담당: a member of the list's project, or none; a person's own list has none
-            name = text_field(data, "assignee", 64)
-            if name and (not group or name not in members_of(group)):
-                raise CalendarError(400, t("담당은 그 프로젝트의 구성원이어야 합니다."))
-            v["assignee"] = name
-        return v
-
-    def task_refusal(uid: str, x: Task | None, group: str, v: dict) -> str:
-        """Why `uid` may not give this to-do of a project's list the 담당 in `v` ("" when they may). Making, changing,
-        checking off and deleting a project's to-dos are every member's; setting or changing the 담당 — a feature of
-        the project unit — needs task.assign (portal/permissions.py). A person's own list has no 담당."""
-        if not group or "assignee" not in v or v["assignee"] == (x.assignee if x else "") or "task.assign" in rights_of(uid, group):
-            return ""
-        return t("이 프로젝트에서 담당을 정할 권한이 없습니다.")
-
-    def owned_task(uid: str, tid: str) -> Task:
-        """A to-do the person may change: their own, or one on the list of a project of theirs."""
-        x = store.task(tid)
-        if not x or (x.group not in projects_of(uid) if x.group else x.uid != uid):
-            raise CalendarError(404, t("그런 할 일이 없습니다."))
-        return x
-
-    def listed(uid: str, view: str) -> list[Task]:
-        """The to-dos of one view: mine · assigned (to me, on my projects' lists) · all (both) · @<project>."""
-        if view.startswith("@"):
-            return store.tasks_in(member_of(uid, view[1:]))
-        if view not in VIEWS:
-            raise CalendarError(400, t("list 는 mine · assigned · all · @프로젝트 가운데 하나입니다."))
-        own = store.tasks_of(uid) if view != "assigned" else []
-        given = store.tasks_for(uid, sorted(projects_of(uid))) if view in ("assigned", "all") else []
-        return sorted(own + given, key=lambda x: (x.done, -x.updated if x.done else x.rank))
-
-    @app.get(f"{PREFIX}/members")
-    async def list_members(request: Request):
-        uid = gate(request)
-        group = member_of(uid, request.query_params.get("group", ""))
-        return {"group": group, "members": sorted(members_of(group))}
-
-    @app.get(f"{PREFIX}/tasklists")
-    async def task_lists(request: Request):
-        uid = gate(request)
-        return {"lists": [{"id": "mine", "name": t("내 것만")}, {"id": "assigned", "name": t("내가 맡은 것만")}]
-                         + [{"id": f"@{g}", "name": t("프로젝트 {g}", g=g)} for g in sorted(projects_of(uid))]}
-
-    @app.get(f"{PREFIX}/tasks")
-    async def list_tasks(request: Request):
-        uid = gate(request)
-        return {"tasks": [x.json() for x in listed(uid, request.query_params.get("list", ""))]}
-
-    @app.post(f"{PREFIX}/tasks")
-    async def add_task(request: Request):
-        uid = gate(request)
-        data = await body_of(request)
-        group = member_of(uid, text_field(data, "group", 64)) if data.get("group") else ""
-        v = task_values(data, None, group)
-        refuse(task_refusal(uid, None, group, v))
-        if len(store.tasks_in(group) if group else store.tasks_of(uid)) >= MAX_TASKS:
-            raise CalendarError(409, t("할 일은 {n}개까지입니다. 끝난 것을 먼저 치우세요.", n=MAX_TASKS))
-        return JSONResponse(store.add_task(uid, v["text"], v.get("due", ""), group, v.get("assignee", "")).json(), status_code=201)
-
-    @app.post(f"{PREFIX}/tasks/clear-done")
-    async def clear_done(request: Request):
-        uid = gate(request)
-        group = request.query_params.get("group", "")
-        return {"removed": store.clear_done_tasks(uid, member_of(uid, group) if group else "")}
-
-    @app.patch(f"{PREFIX}/tasks/{{tid}}")
-    async def update_task(request: Request, tid: str):
-        uid = gate(request)
-        current = owned_task(uid, tid)
-        v = task_values(await body_of(request), current, current.group)
-        if not v:
-            return current.json()
-        refuse(task_refusal(uid, current, current.group, v))
-        return store.update_task(tid, uid, **v).json()
-
-    @app.delete(f"{PREFIX}/tasks/{{tid}}")
-    async def delete_task(request: Request, tid: str):
-        uid = gate(request)
-        owned_task(uid, tid)
-        store.delete_task(tid)
-        return Response(status_code=204)
-
     # ── devices: a password per device for CalDAV (docs/calendar.md)
     @app.get(f"{PREFIX}/devices")
     async def list_devices(request: Request):
@@ -1117,6 +750,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             raise CalendarError(404, t("그런 기기가 없습니다."))
         return Response(status_code=204)
 
+    todo.mount(app, store, PREFIX, gate=gate, body_of=body_of, text_field=text_field, visible=visible, owned_event=owned_event,
+               projects_of=projects_of, members_of=members_of, rights_of=rights_of)
     caldav.mount(app, store, visible, projects_of)
 
     @app.get("/calendar/healthz")

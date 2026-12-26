@@ -75,6 +75,9 @@ vault's folder (`mounts.ROOTS`). That is what the files app (docs/files.md §3) 
 | `GET /vaults/<id>/links?path=` | `{links: [{path, text}], backlinks: [path]}`; `GET /vaults/<id>/tags` |
 | `GET /vaults/<id>/recent?n=` | the notes last changed |
 
+What a note is linked to besides notes — to-dos and events — is the calendar service's (docs/todo.md
+"Links"): the page shows 이어진 것 under the head, and tells that service when it renames or moves a note.
+
 A path is relative to the vault, cleaned (`clean()`: no `.` or `..` segments, no empty ones, each
 segment ≤ 255 bytes); anything else is `400`. A write must say `Content-Type: application/json`.
 Errors are `{error}` with the status.

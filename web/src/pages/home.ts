@@ -22,8 +22,8 @@
 
 import { act, button, cellsOf, choicesOf, dialog, flash, frame, go, h, keys, isUnit, main, menu, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle, unmount,
          tag, title, toggle, widgetsOf, LAUNCHER } from '/auth/static/site.js';
-import { setOn } from './apps';
 import type { Card, MenuSection, Placement, Size, Widget } from '/auth/static/site.js';
+import { setOn } from '../lib/added';
 import { t } from '../lib/i18n';
 import { arrange, fill, reading, settle } from '../lib/arrange';
 import type { Box } from '../lib/arrange';

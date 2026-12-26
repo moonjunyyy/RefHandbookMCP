@@ -67,7 +67,7 @@ async function run() {
 
   // (a0) a new account (no settings kept): the calendar, the projects and the notes are on — three launchers, three apps in the header (C22)
   await open(page, `${BASE}/`, '.widgets');
-  step('새 계정은 사이트 파일이 default 로 표시한 앱(프로젝트·캘린더·노트, 그 순)이 켜진 채 시작한다 (C34)', JSON.stringify(await cells(page)) === '["projects/launcher","calendar/launcher","vault/launcher"]' && (await navApps(page)).length === 3, JSON.stringify(await cells(page)));
+  step('새 계정은 사이트 파일이 default 로 표시한 앱(프로젝트·캘린더·할 일·노트, 그 순)이 켜진 채 시작한다 (C34)', JSON.stringify(await cells(page)) === '["projects/launcher","calendar/launcher","todo/launcher","vault/launcher"]' && (await navApps(page)).length === 4, JSON.stringify(await cells(page)));
   step('켜진 것은 아직 저장되지 않았다(설정 없음 = 기본)', mock.get('site', 'prefs') === undefined);
   mock.put('site', 'prefs', { apps: [] });
   // (a) an account that turned everything off: the main page is one action, which goes to the store; the header holds only the person's menu
@@ -80,7 +80,7 @@ async function run() {
   await shot(page, 'a-empty');
   await page.click('main a.primary');
   await page.waitForSelector('.catalog .store-card');
-  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .segs button')).length >= 3 && (await cards(page)).length === 7 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
+  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .segs button')).length >= 3 && (await cards(page)).length === 8 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
   step('계정은 가게의 카드가 아니라 이름 메뉴 안이다', !(await page.$('.catalog [data-app=account]')) && (await texts(page, 'header details.me div a')).includes('계정'));
 
   // (b) the store (round 7): the apps added come first as tiles that open them; the rest are cards with one action, 추가 — no switch
@@ -99,7 +99,7 @@ async function run() {
   await sleep(200);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
-  step('내 앱 타일은 추가한 순서, 남은 카드는 사이트 파일의 순서다', JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen","agents"]' && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb"]',
+  step('내 앱 타일은 추가한 순서, 남은 카드는 사이트 파일의 순서다', JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen","agents"]' && JSON.stringify(await cards(page)) === '["projects","calendar","todo","vault","smb"]',
     `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   step('타일은 아이콘과 이름이고, 누르면 그 앱이다', (await page.$eval('.my-app[data-app=wordgen] > a', (a) => a.getAttribute('href'))) === '/apps/wordgen/'
     && (await texts(page, '.my-app[data-app=wordgen] .my-app-name')).join() === '글타래' && !!(await page.$('.my-app[data-app=wordgen] .app-icon')));
@@ -107,13 +107,13 @@ async function run() {
   step('타일의 메뉴(우클릭·⋯): 앱 정보·빼기', JSON.stringify(await menuItems(page)) === '["앱 정보","빼기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '빼기');
   step('빼면 저장되고 카드로 돌아간다', JSON.stringify(mock.get('site', 'prefs').apps) === '["eq-sandbox","wordgen"]' && JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen"]'
-    && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
+    && JSON.stringify(await cards(page)) === '["projects","calendar","todo","vault","smb","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
   step("칩은 '전체'와 태그다('내 앱'은 칩이 아니라 위의 타일)", !(await texts(page, '.catalog .segs button')).includes('내 앱') && (await texts(page, '.catalog .segs button'))[0] === '전체');
   await page.click('.catalog .segs button:text-is("일정")');
   await sleep(100);
-  step('태그 칩은 그 갈래만(타일도 카드도)', JSON.stringify(await cards(page)) === '["calendar"]' && (await tiles(page)).length === 0 && page.url().endsWith('?tag=%EC%9D%BC%EC%A0%95'), page.url());
+  step('태그 칩은 그 갈래만(타일도 카드도)', JSON.stringify(await cards(page)) === '["calendar","todo"]' && (await tiles(page)).length === 0 && page.url().endsWith('?tag=%EC%9D%BC%EC%A0%95'), page.url());
   await page.click('.catalog .segs button:text-is("전체")');
   await page.fill('.catalog input[type=search]', '글');
   await sleep(100);
@@ -162,8 +162,8 @@ async function run() {
   await page.keyboard.press('w');
   await page.waitForSelector('dialog[open] .pick-list');
   const rows = await page.$$eval('dialog .pick-row', (els) => els.map((e) => ({ app: e.dataset.app, w: e.dataset.widget, title: e.querySelector('.pick-title').textContent, desc: e.querySelector('.pick-desc').textContent, size: e.querySelector('.tag.size').textContent, h: e.getBoundingClientRect().height, on: e.querySelector('input').checked })));
-  step('w 가 시트를 열고, 앱별 행마다 스위치·이름·설명·크기(cols×rows)다 (C24·C34)', rows.length === 9 && rows.every((r) => r.title && r.desc && r.size) && rows.filter((r) => r.w === 'launcher').length === 4
-    && rows.find((r) => r.w === 'tasks').desc.startsWith('체크리스트') && rows.find((r) => r.w === 'today').size === '2×1' && rows.filter((r) => r.on).length === 4, JSON.stringify(rows.map((r) => [r.app, r.w, r.size, r.on])));
+  step('w 가 시트를 열고, 앱별 행마다 스위치·이름·설명·크기(cols×rows)다 (C24·C34)', rows.length === 8 && rows.every((r) => r.title && r.desc && r.size) && rows.filter((r) => r.w === 'launcher').length === 4
+    && rows.find((r) => r.w === 'boards').desc.startsWith('최근에 연') && rows.find((r) => r.w === 'today').size === '2×1' && rows.filter((r) => r.on).length === 4, JSON.stringify(rows.map((r) => [r.app, r.w, r.size, r.on])));
   const rootPx = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
   step('행은 2.75rem(뿌리 16px 에서 44px)을 넘지 않는다', rows.every((r) => r.h <= 2.75 * rootPx), JSON.stringify([rootPx, ...rows.map((r) => Math.round(r.h))]));
   await page.hover('dialog .pick-row[data-app="eq-sandbox"][data-widget="boards"]');
@@ -440,21 +440,21 @@ async function run() {
   step('체크하면 끝난 것으로 저장되고 줄이 그어진다', mock.tasks()[0].done === true && !!(await page.$('.cal-day-panel ul.tasks li.done')));
   // a project's to-do: shown with its project and its 담당, and given to a member from its menu
   const viaApi = (method, path, data) => page.evaluate(async ([m, p, d]) => { await fetch(`/calendar/api/v1/${p}`, { method: m, headers: { 'Content-Type': 'application/json' }, body: d ? JSON.stringify(d) : undefined }); }, [method, path, data]);
-  await viaApi('POST', 'tasks', { text: '서버 점검', group: 'lab', due: todayKey });
+  await viaApi('POST', 'tasks', { text: '서버 점검', group: 'lab', assignee: 'tester', due: todayKey });  // the day shows one's own and what one is assigned
   await page.keyboard.press('t');
   await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("서버 점검")');
   await menuOf(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .text');  // the row's own menu (⋯ shows on hover only in the narrow panel)
-  const assignMenu = await menuItems(page);
+  const assignMenu = await menuItems(page), sharedTags = (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join();
   await pickItem(page, 'bob');
-  await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("@bob")');
+  await page.waitForFunction(() => ![...document.querySelectorAll('.cal-day-panel ul.tasks li')].some((li) => li.textContent.includes('서버 점검')));
   const shared = mock.tasks().find((x) => x.text === '서버 점검');
-  step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡긴다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
-    && (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join() === '오늘,@bob,lab', JSON.stringify([assignMenu, shared]));
+  step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡기면 내 날에서 빠진다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
+    && sharedTags === '오늘,@tester,lab', JSON.stringify([assignMenu, sharedTags, shared]));
   await viaApi('DELETE', `tasks/${shared.id}`);
   // a project's permissions: holding nothing of the catalogue, another member's to-do on the project's list is
   // changed, checked off and taken out like any (the app's own), and only not given a 담당
   mock.rights([]);
-  mock.addTask({ text: '남의 일', group: 'lab', by: 'bob', due: todayKey });
+  mock.addTask({ text: '남의 일', group: 'lab', by: 'bob', assignee: 'tester', due: todayKey });
   await page.keyboard.press('t');
   await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("남의 일")');
   await menuOf(page, '.cal-day-panel ul.tasks li:has-text("남의 일") .tag');
@@ -790,9 +790,9 @@ async function run() {
   await page.goto(`${BASE}/vault`);
   await page.waitForSelector('.note-body', { timeout: 4000 });
   const bodyAt = Date.now() - t0;
-  step('본문이 백링크 응답(1.5s 지연)을 기다리지 않는다 (C31)', bodyAt < 1200 && !(await page.$('details.backlinks')), `${bodyAt}ms`);
-  await page.waitForSelector('details.backlinks', { timeout: 4000 });
-  step('백링크는 그 뒤에 채워진다', (await texts(page, 'details.backlinks summary'))[0] === '백링크 1');
+  step('본문이 백링크 응답(1.5s 지연)을 기다리지 않는다 (C31)', bodyAt < 1200 && !(await page.$('details.backlinks:not(.joined)')), `${bodyAt}ms`);
+  await page.waitForSelector('details.backlinks:not(.joined)', { timeout: 4000 });
+  step('백링크는 그 뒤에 채워진다', (await texts(page, 'details.backlinks:not(.joined) summary'))[0] === '백링크 1');
   mock.slowLinks(0);
   step('수식이 있는 노트가 KaTeX 청크를 가져왔다', fetched.some((u) => /katex/i.test(u)), fetched.filter((u) => /assets/.test(u)).join(' '));
   step('노트의 첫 요소는 Home 노트다', (await texts(page, '.note-head h1'))[0] === 'Home' && (await texts(page, '.note-body h1'))[0] === 'Home');
@@ -802,7 +802,7 @@ async function run() {
   step('수식이 그려진다', (await page.$$('.note-body .katex')).length >= 2 && !!(await page.$('.note-body .katex-display')));
   step('트리에 폴더와 노트가 있고 머리에 새 노트와 볼트의 ⋯ 가 있다', (await texts(page, '.vault-side ul.tree summary')).includes('Ideas') && (await texts(page, '.vault-side ul.tree a')).includes('Home')
     && (await texts(page, '.vault-side .tree-head button')).includes('새 노트') && !!(await page.$('.vault-side .vault-head button.more')));
-  step('백링크가 ⓘ 한 줄이다', (await texts(page, 'details.backlinks summary'))[0] === '백링크 1');
+  step('백링크가 ⓘ 한 줄이다', (await texts(page, 'details.backlinks:not(.joined) summary'))[0] === '백링크 1');
   await page.fill('.vault-side input[type=search]', 'bracket');
   await page.waitForSelector('.tree.hits');
   step('검색 결과가 트리 자리에 온다', (await texts(page, '.tree.hits li a')).join() === 'Lie algebras');
@@ -1043,7 +1043,7 @@ async function run() {
   step('할 일 위젯: 홈에서 바로 적고 목록에 선다 (C26)', mock.tasks().length === 2 && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .text')).join() === '초록 고치기'
     && (await texts(page, '.widget[data-widget=tasks] .tasks-foot')).join().includes('1개 남음'), JSON.stringify(await texts(page, '.widget[data-widget=tasks]')));
   await menuOf(page, '.widget[data-widget=tasks] ul.tasks li:not(.done)');
-  step('할 일의 메뉴: 기한·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘까지","내일까지","날짜 고르기…","기한 없애기","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
+  step('할 일의 메뉴: 기한·열기·시간 잡기·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘까지","내일까지","날짜 고르기…","기한 없애기","열기","시간 잡기…","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '내일까지');
   step('기한을 주면 그 표가 선다', mock.tasks().find((x) => x.text === '초록 고치기').due > todayKey && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .tag')).join() === '내일');
   await page.click('.widget[data-widget=tasks] .tasks-foot button:text-is("끝난 것 치우기")');
@@ -1115,7 +1115,7 @@ async function run() {
   await page.waitForSelector('dialog[open] .pick-row[data-app=calendar][data-widget=upcoming]');
   await page.click('dialog[open] .pick-row[data-app=calendar][data-widget=upcoming] button:text-is("하나 더")');
   await page.waitForSelector('dialog[open] .pick-row[data-app=calendar][data-widget=upcoming] .tag:text-is("×2")');
-  const w9plain = !(await page.$('dialog[open] .pick-row[data-app=calendar][data-widget=tasks] button:text-is("하나 더")'));
+  const w9plain = !(await page.$('dialog[open] .pick-row[data-app=todo][data-widget=tasks] button:text-is("하나 더")'));
   await page.keyboard.press('Escape');
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 2 && [...document.querySelectorAll(sel)].every((e) => e.querySelector('.day-strip')), w9cell);
   await w9menu(1, '설정');
@@ -1460,7 +1460,7 @@ async function run() {
   // (i) an app's own page: the same frame (header with the apps that are on, the theme) from site.js
   await open(page, `${BASE}/apps/eq-sandbox/`, 'body > header details.me');
   step('앱 페이지도 같은 테마다', (await theme(page)) === 'dark');
-  step('앱 페이지의 헤더도 같은 프레임이다(켠 앱 셋·이름 메뉴)', (await navApps(page)).length === 3 && !!(await page.$('header details.me')), JSON.stringify(await navApps(page)));
+  step('앱 페이지의 헤더도 같은 프레임이다(켠 앱 넷·이름 메뉴)', (await navApps(page)).length === 4 && !!(await page.$('header details.me')), JSON.stringify(await navApps(page)));
 
   // (m) the agents' files: the workspace is the user's only way to the sandbox's files — each entry's menu downloads, renames or
   // moves, deletes; a folder is made; a folder downloads as a zip (site-agent-files U1). Only the workspace is set afresh: the
@@ -1926,7 +1926,7 @@ async function run() {
   const page3 = await ctx3.newPage();
   watch(page3);
   await open(page3, `${BASE}/`, '.widgets');
-  step('옛 계정은 보이던 앱이 켜진 채 깨어난다', JSON.stringify(await cells(page3)) === '["agents/launcher","eq-sandbox/launcher"]', JSON.stringify(await cells(page3)));
+  step('옛 계정은 보이던 앱이 켜진 채 깨어난다', JSON.stringify(await cells(page3)) === '["agents/launcher","eq-sandbox/launcher","todo/launcher"]', JSON.stringify(await cells(page3)));
   await ctx3.close();
 
   // (l) signed out: the main page sends the visitor straight to the sign-in page (next=/), drawing nothing of its own

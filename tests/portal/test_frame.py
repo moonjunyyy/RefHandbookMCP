@@ -271,7 +271,7 @@ def test_the_frame_declares_the_sizes_and_the_default_apps(app):
     from the site file through /me — no list in the code."""
     c, _ = sign_in(app)
     me = c.get("/auth/api/v1/me").json()
-    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "vault", "files", "board"]  # the board: the notices reach everyone
+    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "todo", "vault", "files", "board"]  # the board: the notices reach everyone
     assert all(c["optional"] for c in me["cards"] if c["default"])
     assert me["sizes"] == [{"id": k, "cols": c, "rows": r} for k, (c, r) in site.SIZES.items()]
     # the grid's unit: one size is one unit (the icon tile, the first — the default), the others are whole cells
@@ -362,7 +362,9 @@ def test_the_frame_carries_a_widgets_settings(app):
     me = c.get("/auth/api/v1/me").json()
     widgets = {w["id"]: w for w in next(x for x in me["cards"] if x["id"] == "calendar")["widgets"]}
     assert [p["id"] for p in widgets["upcoming"]["params"]] == ["days", "calendar", "form"]
-    assert [p["id"] for p in widgets["tasks"]["params"]] == ["list"]  # which list a place shows: the viewer's own choice
+    todo = {w["id"]: w for w in next(x for x in me["cards"] if x["id"] == "todo")["widgets"]}
+    assert [p["id"] for p in todo["tasks"]["params"]] == ["list"]  # which list a place shows: the viewer's own choice
+    assert todo["tasks"]["was"] == "calendar/tasks" and "was" not in todo["late"]  # a place saved under the old address shows the same widget
     assert widgets["upcoming"]["params"][0]["default"] == "7" and widgets["upcoming"]["params"][1]["all"] == "모든 캘린더"
     en = c.get("/auth/api/v1/me", headers={"Accept-Language": "en"}).json()
     days = next(w for x in en["cards"] if x["id"] == "calendar" for w in x["widgets"] if w["id"] == "upcoming")["params"][0]
@@ -389,7 +391,7 @@ PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0}
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 

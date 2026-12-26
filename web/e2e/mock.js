@@ -30,8 +30,10 @@ const CARDS = [
     links: [{ label: '프로젝트', href: '/projects' }], widgets: [{ id: 'mine', title: '내 프로젝트', description: '내가 든 프로젝트와 그 캘린더로 바로', href: W('projects'), size: '1x2' }] },
   { id: 'calendar', title: '캘린더', description: '내 일정과 프로젝트 일정을 한 달력에', about: '내 캘린더와 프로젝트의 캘린더를 한 달력에 겹쳐 봅니다. 구독 주소를 폰에 넣을 수 있습니다.', tags: ['일정'], code: '', icon: '📅', href: '/calendar', optional: true, default: true,
     links: [{ label: '캘린더', href: '/calendar' }], widgets: [{ id: 'today', params: [P_CAL], title: '오늘', description: '오늘의 일정과 마감인 할 일 — 넓은 칸', href: W('calendar'), size: '2x1' }, { id: 'upcoming', params: [P_DAYS, P_CAL, P_FORM_UP], title: '다가오는 일', description: '앞으로 7일의 일정', href: W('calendar'), size: '1x2' },
-             { id: 'month', params: [P_CAL], title: '이번 달', description: '한 달을 한눈에', href: W('calendar'), size: '2x2' },
-             { id: 'tasks', title: '할 일', description: '체크리스트 — 홈에서 바로 적고, 끝나면 체크', href: W('calendar'), size: '1x2' }] },
+             { id: 'month', params: [P_CAL], title: '이번 달', description: '한 달을 한눈에', href: W('calendar'), size: '2x2' }] },
+  { id: 'todo', title: '할 일', description: '오늘 할 것과 앞으로 할 것, 내 것과 프로젝트의 것', about: '할 날과 기한을 따로 적고, 캘린더에 그 일을 할 시간을 잡습니다.', tags: ['일정'], code: '', icon: '☑️', href: '/todo', optional: true, default: true,
+    links: [{ label: '할 일', href: '/todo' }], widgets: [{ id: 'tasks', was: 'calendar/tasks', title: '할 일', description: '체크리스트 — 홈에서 바로 적고, 끝나면 체크', href: W('todo'), size: '1x2' },
+             { id: 'late', title: '밀린 것', description: '기한이 지난 할 일 — 늦은 날수만큼 긴 막대', href: W('todo'), size: '1x1' }] },
   { id: 'vault', title: '노트', description: 'Obsidian 볼트를 브라우저에서', about: '내 저장소의 마크다운 볼트를 읽고 고칩니다. 검색, 백링크, 최근 노트.', tags: ['글쓰기', '연구'], code: '', icon: '📝', href: '/vault', optional: true, default: true,
     links: [{ label: '노트', href: '/vault' }], widgets: [{ id: 'recent', params: [P_VAULT, P_FORM_RECENT], title: '최근 노트', description: '마지막으로 고친 노트 다섯', href: W('vault'), size: '1x2' },
                                                           { id: 'tags', params: [P_VAULT], title: '태그', description: '볼트의 태그', href: W('vault'), size: '1x2' }, { id: 'home', title: 'Home', description: '볼트의 Home 노트를 그대로 — 큰 칸', href: W('vault'), size: '2x2' }] },
@@ -95,7 +97,7 @@ const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config']; 
 const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, ...[1, 2, 3, 4].flatMap((r) => [1, 2, 3, 4].map((c) => ({ id: `${c}x${r}`, cols: c * GRID, rows: r * GRID })))];
 // the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
-const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen'].map(id => id + ':1');
+const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen'].map(id => id + ':1');
 const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
@@ -119,6 +121,13 @@ function resetBoard() {
 
 // ── the calendar, in memory ───────────────────────────────────────────────
 let calendars, events, feeds, seq, tasks, devices;
+let ties;  // the links: pairs of addresses (portal/todo.py links)
+const TASK_FIELDS = ['text', 'done', 'due', 'rank', 'assignee', 'state', 'day', 'due_at', 'note', 'est', 'star', 'rrule', 'parent'];
+function newTask(d) {
+  const x = { text: '', done: false, state: '', day: '', due: '', due_at: '', note: '', est: 0, star: false, rrule: '', parent: '', done_at: 0, group: '', assignee: '', by: uid, rank: tasks.length + 1, ...d,
+              id: `t${++seq}`, created: seq, updated: d.updated || seq };
+  tasks.push(x); return x;
+}
 // where a vault may be: the tester's storage, a project's, and a project whose storage is not there yet (listed, not choosable)
 const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
                 { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }];
@@ -438,7 +447,7 @@ function reset() {
   uid = 'tester';
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
-  events = []; feeds = []; seq = 0; tasks = []; devices = []; slowLinks = 0;
+  events = []; feeds = []; seq = 0; tasks = []; ties = []; devices = []; slowLinks = 0;
   lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
   labRights = ALL.slice();
   resetWork();
@@ -585,28 +594,62 @@ async function handle(route) {
     if ((m = /^devices\/(\w+)$/.exec(rest)) && req.method() === 'DELETE') { const n = devices.length; devices = devices.filter((d) => d.id !== m[1]); return n === devices.length ? json(route, 404, { error: '그런 기기가 없습니다.' }) : route.fulfill({ status: 204, body: '' }); }
     if (rest === 'members' && req.method() === 'GET') return json(route, 200, { group: q.get('group'), members: ['bob', 'tester'] });
     if (rest === 'tasklists' && req.method() === 'GET') return json(route, 200, { lists: [{ id: 'mine', name: '내 것만' }, { id: 'assigned', name: '내가 맡은 것만' }, { id: '@lab', name: '프로젝트 lab' }] });
+    // the to-dos and the links (portal/todo.py): what each view holds, one level under another, and what is linked to what
+    const shownTask = (x) => ({ ...x, blocks: ties.filter((l) => l.includes(`task:${x.id}`)).map((l) => events.find((e) => l.includes(`event:${e.id}`))).filter(Boolean)
+      .sort((a, b) => a.start.localeCompare(b.start)).map((e) => ({ id: e.id, cal: e.cal, summary: e.summary, start: e.start, end: e.end, allday: e.allday })) });
     if (rest === 'tasks' && req.method() === 'GET') {
-      const out = tasks.slice().sort((a, b) => (a.done - b.done) || (a.done ? b.updated - a.updated : a.rank - b.rank));
-      return json(route, 200, { tasks: out });
+      const list = q.get('list') || 'mine', own = (x) => !x.group && x.by === uid;
+      const has = list[0] === '@' ? (x) => x.group === list.slice(1) : { mine: own, assigned: (x) => x.assignee === uid, all: (x) => own(x) || x.assignee === uid, every: (x) => own(x) || !!x.group }[list];
+      if (!has) return json(route, 400, { error: 'list' });
+      return json(route, 200, { tasks: tasks.filter(has).sort((a, b) => (a.done - b.done) || (a.done ? b.updated - a.updated : a.rank - b.rank)).map(shownTask) });
     }
     if (rest === 'tasks' && req.method() === 'POST') {
       const d = body(req), text = (d.text || '').trim();
       if (!text) return json(route, 400, { error: 'text 을(를) 적으세요.' });
       if (d.due && !/^\d{4}-\d{2}-\d{2}$/.test(d.due)) return json(route, 400, { error: 'due 는 날짜(2026-11-02)입니다.' });
-      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq, group: d.group || '', assignee: d.assignee || '', by: uid };
-      tasks.push(x); return json(route, 201, x);
+      return json(route, 201, shownTask(newTask({ ...d, text })));
     }
-    if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done).length; tasks = tasks.filter((x) => !x.done); return json(route, 200, { removed: n }); }
+    if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done && !x.group).length; tasks = tasks.filter((x) => !x.done || x.group); return json(route, 200, { removed: n }); }
+    if ((m = /^tasks\/(\w+)\/block$/.exec(rest)) && req.method() === 'POST') {
+      const x = tasks.find((y) => y.id === m[1]), d = body(req);
+      if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
+      const end = d.end || new Date(new Date(d.start).getTime() + (x.est || 60) * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const e = { id: `e${++seq}`, cal: d.cal || 'u-1', summary: x.text, description: '', location: '', start: d.start, end, allday: false, rrule: '', exdates: [], status: 'CONFIRMED',
+                  created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: '' };
+      events.push(e); ties.push([`event:${e.id}`, `task:${x.id}`]);
+      if (d.day && !x.day) x.day = d.day;
+      return json(route, 201, { event: e, task: shownTask(x) });
+    }
     if ((m = /^tasks\/(\w+)$/.exec(rest))) {
       const x = tasks.find((y) => y.id === m[1]);
       if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
-      if (req.method() === 'PATCH') { const d = body(req); for (const k of ['text', 'done', 'due', 'rank', 'assignee']) if (k in d) x[k] = d[k]; x.updated = ++seq; return json(route, 200, x); }
-      if (req.method() === 'DELETE') { tasks = tasks.filter((y) => y !== x); return route.fulfill({ status: 204, body: '' }); }
+      if (req.method() === 'GET') return json(route, 200, shownTask(x));
+      if (req.method() === 'PATCH') {
+        const d = body(req); for (const k of TASK_FIELDS) if (k in d) x[k] = d[k];
+        x.updated = Date.now() / 1000 + ++seq / 1000;
+        if ('done' in d) { x.done_at = d.done ? x.updated : 0; if (d.done) x.state = ''; }
+        if (d.done && x.rrule === 'FREQ=DAILY') { newTask({ ...x, id: undefined, rrule: '' }); const next = d.today.slice(0, 8) + String(+d.today.slice(8) + 1).padStart(2, '0'); Object.assign(x, { done: false, done_at: 0, day: x.day && next, due: x.due && next }); }
+        return json(route, 200, shownTask(x));
+      }
+      if (req.method() === 'DELETE') { tasks = tasks.filter((y) => y !== x && y.parent !== x.id); ties = ties.filter((l) => !l.includes(`task:${x.id}`)); return route.fulfill({ status: 204, body: '' }); }
+    }
+    if (rest === 'links/moved' && req.method() === 'POST') { const d = body(req), at = (s) => (d.from.endsWith('/') ? s.startsWith(d.from) : s === d.from); ties = ties.map((l) => l.map((s) => (at(s) ? d.to + s.slice(d.from.length) : s))); return json(route, 200, { moved: 1 }); }
+    if (rest === 'links' && req.method() === 'POST') { const d = body(req); ties.push([d.a, d.b].sort()); return json(route, 201, { a: d.a, b: d.b }); }
+    if (rest === 'links' && req.method() === 'DELETE') { const a = q.get('a'), b = q.get('b'); ties = ties.filter((l) => !(l.includes(a) && l.includes(b))); return route.fulfill({ status: 204, body: '' }); }
+    if (rest === 'links' && req.method() === 'GET') {
+      const of = q.get('of');
+      return json(route, 200, { of, links: ties.filter((l) => l.includes(of)).map((l) => l.find((s) => s !== of)).map((address) => {
+        const [kind, id] = [address.slice(0, address.indexOf(':')), address.slice(address.indexOf(':') + 1)];
+        if (kind === 'task') { const x = tasks.find((y) => y.id === id); return x && { address, kind, id, title: x.text, done: x.done, due: x.due, day: x.day, group: x.group }; }
+        if (kind === 'event') { const e = events.find((y) => y.id === id); return e && { address, kind, id, title: e.summary, start: e.start, end: e.end, allday: e.allday, cal: e.cal }; }
+        return { address, kind, vault: id.slice(0, id.indexOf('/')), path: id.slice(id.indexOf('/') + 1) };
+      }).filter(Boolean) });
     }
     if (rest === 'events' && req.method() === 'GET') {
       const lo = parse(q.get('from')), hi = parse(q.get('to'));
       const want = (q.get('cal') || '').split(',').filter(Boolean);
-      const out = events.filter((e) => !want.length || want.includes(e.cal)).flatMap((e) => expand(e, lo, hi)).sort((a, b) => a.start.localeCompare(b.start));
+      const out = events.filter((e) => !want.length || want.includes(e.cal)).flatMap((e) => expand(e, lo, hi)).sort((a, b) => a.start.localeCompare(b.start))
+        .map((e) => ({ ...e, tasks: ties.filter((l) => l.includes(`event:${e.id}`)).map((l) => tasks.find((x) => l.includes(`task:${x.id}`))).filter(Boolean).map((x) => ({ id: x.id, text: x.text, done: x.done })) }));
       return json(route, 200, { events: out });
     }
     if (rest === 'events' && req.method() === 'POST') {
@@ -622,7 +665,7 @@ async function handle(route) {
       if (!e) return json(route, 404, { error: '그런 일정이 없습니다.' });
       if (req.method() === 'GET') return json(route, 200, e);
       if (req.method() === 'PATCH') { Object.assign(e, body(req), { seq: e.seq + 1, updated_by: uid }); return json(route, 200, e); }
-      if (req.method() === 'DELETE') { events = events.filter((x) => x !== e); return route.fulfill({ status: 204, body: '' }); }
+      if (req.method() === 'DELETE') { events = events.filter((x) => x !== e); ties = ties.filter((l) => !l.includes(`event:${e.id}`)); return route.fulfill({ status: 204, body: '' }); }
     }
     if (rest === 'feeds' && req.method() === 'GET') return json(route, 200, { feeds: feeds.map((f) => ({ ...f, url: `${ORIGIN}/calendar/feed/${f.token}.ics` })) });
     if (rest === 'feeds' && req.method() === 'POST') { const f = { token: `tok${++seq}`, cals: body(req).cals || [], name: body(req).name || '', created: 1 }; feeds.push(f); return json(route, 201, { ...f, url: `${ORIGIN}/calendar/feed/${f.token}.ics` }); }
@@ -911,7 +954,11 @@ module.exports = {
   places: (list) => { places = list || PLACES; },
   rights: (list) => { labRights = list || ALL.slice(); },
   lab: () => lab,
-  addTask: (x) => { tasks.push({ id: `t${++seq}`, done: false, due: '', rank: tasks.length + 1, created: seq, updated: seq, group: '', assignee: '', by: uid, ...x }); },
+  today: () => { const d = new Date(), pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; },
+  addTask: (x) => newTask(x),
+  addEvent: (x) => { const e = { id: `e${++seq}`, cal: 'u-1', description: '', location: '', allday: false, rrule: '', exdates: [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: '', ...x }; events.push(e); return e; },
+  tie: (a, b) => { ties.push([a, b].sort()); },
+  ties: () => ties.map((l) => l.slice()),
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,

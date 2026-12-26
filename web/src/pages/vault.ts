@@ -14,6 +14,7 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { canLeave, watchDraft } from '../lib/navigation';
+import { linked } from '../lib/linked';
 import { explorer, followed, within as under } from '../lib/explorer';
 import type { Entry } from '../lib/explorer';
 
@@ -196,7 +197,12 @@ export async function vault(vid = '', path = ''): Promise<void> {
     list: dir => (dirs.get(dir)?.children ?? []).map(entryOf),
     href: e => e.kind === 'dir' ? null : e.blank ? rawHref(current.id, e.path) : noteHref(current.id, e.path),
     mkdir: p => v.post('/mkdir', { path: p }),
-    move: async (from, to) => { await v.post('/move', { from, to }); return to; },
+    move: async (from, to) => {
+      await v.post('/move', { from, to });
+      const end = dirs.has(from) ? '/' : '', at = (p: string) => `note:${current.id}/${p}${end}`;
+      await api('/calendar/api/v1').post('/links/moved', { from: at(from), to: at(to) }).catch(() => { /* no calendar here: nothing was linked */ });
+      return to;
+    },
     remove: async ps => { for (const p of ps) await v.del(`/file?path=${encodeURIComponent(p)}`); },
     removal: es => [es.length === 1 ? [es[0].path, ' '] : null, h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))],
     trash: '.trash',
@@ -265,6 +271,16 @@ export async function vault(vid = '', path = ''): Promise<void> {
         list.length ? h('ul', { class: 'plain' }, list.map(p => h('li', null, h('a', { href: noteHref(current.id, p) }, p.replace(/\.md$/, ''))))) : empty(t('없음'))));
     }).catch(() => { /* the links are a convenience: the note stands without them */ });
   }
+  /** The to-dos and events linked to the note (docs/todo.md), as the backlinks are: they come after it. */
+  function joined(slot: HTMLElement, path: string): void {
+    const list = h('div'), count = h('summary', null, t('이어진 것'));
+    const said = () => { const n = list.querySelectorAll('.linked li').length; replace(count, n ? t('이어진 것 {n}', { n }) : t('이어진 것')); };
+    void linked(list, `note:${current.id}/${path}`, { add: ['task'], name: path.replace(/\.md$/, ''), group: current.group ?? '', changed: said }).then(() => {
+      if (opened?.path !== path) return;
+      said();
+      replace(slot, h('details', { class: 'help backlinks joined' }, count, list));
+    }).catch(() => { /* no calendar here */ });
+  }
 
   let area: HTMLTextAreaElement | null = null;
   const dirty = () => !!(editing && area && opened && area.value !== opened.text);
@@ -284,7 +300,7 @@ export async function vault(vid = '', path = ''): Promise<void> {
       return;
     }
     const o = opened;
-    const links = h('span', { class: 'backlinks-slot' });
+    const links = h('span', { class: 'backlinks-slot' }), linkedTo = h('span', { class: 'backlinks-slot' });
     const editorToggle = toggle(t('편집'), editing, async on => {
       if (on) { editing = true; await drawNote(); }
       else if (!await leaveEditor()) editorToggle.querySelector('input')!.checked = true;
@@ -293,9 +309,10 @@ export async function vault(vid = '', path = ''): Promise<void> {
       h('h1', null, o.path.replace(/\.md$/, '')),
       h('span', { class: 'actions' },
         editorToggle,
-        links,
+        links, linkedTo,
         menuButton(() => noteMenu(o.path, true)))), () => noteMenu(o.path, true));
     backlinks(links, o.path);
+    if (o.path.endsWith('.md')) joined(linkedTo, o.path);
     if (!editing) {
       area = null;
       const body = h('div', { class: 'note-body' });

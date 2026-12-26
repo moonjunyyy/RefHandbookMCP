@@ -429,7 +429,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
                     **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
                     "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],
                     "widgets": [{"id": w.id, "title": w.text("title", lang), "description": w.text("description", lang),
-                                 "href": w.href, "size": w.size,
+                                 "href": w.href, "size": w.size, **({"was": w.was} if w.was else {}),
                                  **({"params": [p.json(lang) for p in w.params]} if w.params else {})}
                                 for w in a.widgets]}
         return JSONResponse({"uid": uid, "title": s.site_title, "signin": SIGNIN, "portal": facts().portal_root,

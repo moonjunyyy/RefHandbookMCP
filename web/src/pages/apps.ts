@@ -9,21 +9,10 @@
 import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
+import { setOn } from '../lib/added';
 import { copyText } from '../lib/clipboard';
 
 const ALL = '';
-
-/** Add an app or take it out: it enters (leaves) the person's apps and, when they arranged their main page by
- * hand, its launcher enters (its widgets leave) that arrangement. */
-export async function setOn(c: Card, on: boolean): Promise<void> {
-  await savePrefs(() => {
-    const apps = on ? [...prefs.apps.filter(x => x !== c.id), c.id] : prefs.apps.filter(x => x !== c.id);
-    let home = prefs.home;
-    if (home.length || prefs.homeCustomized) home = on ? [...home.filter(p => p.app !== c.id || p.widget !== 'launcher'), { app: c.id, widget: 'launcher' }]
-      : home.filter(p => p.app !== c.id);
-    return { apps, home };
-  });
-}
 
 const fresh = (c: Card) => prefs.seen.length > 0 && !prefs.seen.includes(c.id);
 const mark = (c: Card, big = true) => h('span', { class: `app-icon${big ? ' big' : ''}`, 'aria-hidden': 'true' }, c.icon || c.title.slice(0, 1));

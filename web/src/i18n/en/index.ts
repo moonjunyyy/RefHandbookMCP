@@ -9,5 +9,6 @@ import { GRAPH } from './graph';
 import { PROJECTS } from './projects';
 import { SANDBOX } from './sandbox';
 import { SITE } from './site';
+import { TODO } from './todo';
 
-export const EN: Record<string, string> = { ...SITE, ...ACCOUNT, ...AGENTS, ...PROJECTS, ...BOARD, ...GRAPH, ...FILES, ...APPROVALS, ...SANDBOX };
+export const EN: Record<string, string> = { ...SITE, ...ACCOUNT, ...AGENTS, ...PROJECTS, ...BOARD, ...GRAPH, ...FILES, ...APPROVALS, ...SANDBOX, ...TODO };
