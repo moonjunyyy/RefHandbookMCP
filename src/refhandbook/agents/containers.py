@@ -169,9 +169,8 @@ def shared_as(ws: Workspace, u: dict[str, Any]) -> str:
     store = ws.layer_store()
     if u["server"] or not u["build"] or store.system is None:
         return ""
-    d = layer_dir(u["name"], u["build"])
-    at = next((x.name for x in store.system.list() if x.origin == f"{ws.owner}/{d}" and x.created == store.get(d).created), "")
-    return f"{SYS}{at.rpartition('.v')[0]}@{at.rpartition('.v')[2]}" if at else ""
+    at = store.given()(d := layer_dir(u["name"], u["build"]))
+    return "@".join(at.rsplit(".v", 1)) if at != d else ""
 
 
 def listed_images(ws: Workspace) -> list[dict[str, Any]]:

@@ -467,7 +467,10 @@ nothing new stands on the host's userland; what does keeps the builds it pins un
 **Units.** What an image lacks is not added to it but kept beside it, one folder a function (`layerstore/layers/<name>.v<N>/tree`):
 a compiler, a Lean toolchain, a Python stack. A container picks them by name and build, in no order. That holds because two
 that would hide something of one another are refused together (`LayerStore.clash`: one path, held differently, neither built
-over the other); when one is meant to change another, it is built over it (`parents`), comes with it, and lies above it. A
+over the other); when one is meant to change another, it is built over it (`parents`), comes with it, and lies above it. What a
+system writes of itself while it works is no part of a unit (`images.TRACES`: `/var/log`, `/var/cache`, `/tmp`, apt's lists): it is
+never compared, and what of it nobody reads again is not kept. And a unit is one, whichever store it is reached in: a user's that
+was given to everyone and the server's of it are the same (`LayerStore.given`), and a stack holds it once. A
 unit that keeps to `/opt/<name>` and puts its commands on the `PATH` through its `env` never clashes. So a chain of commits is a
 special case (each needs the one before), and merging two is not needed: what would have to be merged is built again.
 
@@ -487,7 +490,8 @@ their owner changes them, and until then they follow the server:
 
 A unit is built once, by whoever needs it first, and given to everyone as it is: `share` links its files into the
 server's store with what it stands on, under the maker's name and build number, so nothing is built or copied again
-and the maker's own may go. One that holds a path of another of the server's differently is refused; should two such meet
+and the maker's own may go. Any order does, and what does not go keeps none of the others back. A bundled recipe
+(`layers build`) never takes the place of a unit a user gave. One that holds a path of another of the server's differently is refused; should two such meet
 anyway, the older is given and the log names the other. What cannot be read of the settings is said in the log and left as
 it was: a slip there takes nobody's container away.
 

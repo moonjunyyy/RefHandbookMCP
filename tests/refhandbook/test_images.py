@@ -162,6 +162,31 @@ def test_two_trees_clash_only_where_they_hold_one_path_differently(tmp_path):
     assert list(images.clashes(str(a), str(b))) == ["etc/same", "opt/one"]
 
 
+def test_what_a_build_leaves_of_itself_is_no_part_of_a_unit(tmp_path):
+    a, b, out = tmp_path / "a", tmp_path / "b", tmp_path / "out"
+    kept = ("var/cache/fontconfig/x", "var/lib/dpkg/status", "var/log/apt")
+    for t in (a, b):
+        for f in ("var/log/apt/eipp.log.xz", "var/log/dpkg.log", "var/cache/apt/pkgcache.bin", "var/lib/apt/lists/x", "tmp/x", *kept[:1]):
+            (t / f).parent.mkdir(parents=True, exist_ok=True)
+            (t / f).write_text(f"{t.name} {f}")
+        (t / "var/lib/dpkg").mkdir()
+        (t / "var/lib/dpkg/status").write_text("the same")
+    assert list(images.clashes(str(a), str(b))) == []
+    (b / "var/lib/dpkg/status").write_text("another")  # the packages a system has are no trace
+    assert list(images.clashes(str(a), str(b))) == ["var/lib/dpkg/status"]
+    images.sweep(str(a))
+    assert sorted(str(p.relative_to(a)) for p in a.rglob("*") if p.is_file()) == sorted(kept[:2]) and (a / kept[2]).is_dir()
+    # a script may have put a link in its place, which leads out of the tree
+    (out / "log").mkdir(parents=True)
+    (out / "log/keep").write_text("the host's")
+    shutil.rmtree(b / "var/log")
+    (b / "var/log").symlink_to(out / "log")
+    shutil.rmtree(b / "tmp")
+    (b / "tmp").symlink_to(out)
+    images.sweep(str(b))
+    assert (out / "log/keep").exists()
+
+
 # ── an image that runs ───────────────────────────────────────────────────
 
 
@@ -546,6 +571,18 @@ def test_the_terminal_gives_everyone_a_users_units_and_takes_one_back(tmp_path, 
     assert cli.main(["layers", "share", "--from", "moon", *at]) == 0  # none named: what their development container stacks
     out = capsys.readouterr().out
     assert "one@3 → sys:one@3" in out and "ann: dev stacks sys:one@3 sys:two@3" in out and "moon: dev stacks one@3 two@3" in out
+    # one that does not go keeps none of the others back, and what did not go is said last
+    assert cli.main(["layers", "share", "nope", "two", "--from", "moon", *at]) == 1
+    said = capsys.readouterr()
+    assert "two → sys:two@3" in said.out and said.err.startswith("not given: nope: ")
+    # a recipe does not take the place of what a user gave, and says what gives a user's
+    book = tmp_path / "recipes"
+    book.mkdir()
+    (book / "recipes.toml").write_text('[one]\ndescription = "another one"\n')
+    build = ["layers", "build", *at, "--recipes", str(book)]
+    assert cli.main(build) == 0 and "one: the server has moon/one.v3 by this name, which stays" in capsys.readouterr().out
+    assert cli.main([*build, "one"]) == 2 and "layers remove one" in capsys.readouterr().err
+    assert cli.main([*build, "--from", "moon"]) == 2 and "layers share --from moon" in capsys.readouterr().err
     # one a user chose by name is not taken from under them; one only the server gives goes, and everyone lets go of it
     ann = open_("ann")
     ann.set_policy("box", actor="user", layers=["sys:one"])

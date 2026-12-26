@@ -20,9 +20,9 @@ env = { MPLBACKEND = "Agg", MPLCONFIGDIR = "/work/.cache/matplotlib" }
 
 [node]
 description = "Node.js LTS with npm and npx; packages come from npm through egress"
-egress = ["nodejs"]
+egress = ["nodejs", "conda-forge", "github"]
 timeout = 1800
-env = { NPM_CONFIG_CACHE = "/work/.cache/npm", NPM_CONFIG_PREFIX = "/work/.npm-global", NPM_CONFIG_UPDATE_NOTIFIER = "false", PATH = "$PATH:/work/.npm-global/bin" }
+env = { NPM_CONFIG_CACHE = "/work/.cache/npm", NPM_CONFIG_PREFIX = "/work/.npm-global", NPM_CONFIG_UPDATE_NOTIFIER = "false", PATH = "/opt/node/bin:$PATH:/work/.npm-global/bin" }
 
 [rust]
 description = "Rust stable (rustup, minimal profile): cargo, rustc; crates come through egress"

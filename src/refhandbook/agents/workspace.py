@@ -186,7 +186,7 @@ class Workspace(Files):
         self.on_queue()
 
     def layer_store(self) -> LayerStore:
-        return LayerStore(self.base / "layerstore", system=system_layers(self.hb))
+        return LayerStore(self.base / "layerstore", system=system_layers(self.hb), owner=self.owner)
 
     # ── the version in force, as the runner reads it ─────────────────────
 
@@ -273,6 +273,8 @@ class Workspace(Files):
                        and current(p.rpartition(".v")[0]) for p in sys_layers.get(f"{b}.v{latest[b]}").parents)
 
         good = [b for b in latest if current(b)]
+        for b in sorted(set(latest) - set(good)):
+            log.warning("the server's layer %s is not given to everyone: it stands on an older build of another", b)
         below = {p for b in good for p in sys_layers.get(f"{b}.v{latest[b]}").parents}
         tops = [b for b in good if f"{b}.v{latest[b]}" not in below]  # each stack once, by its top
         if sys_layers and tops and sys_layers.clash([f"{b}.v{latest[b]}" for b in tops]):
