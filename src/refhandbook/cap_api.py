@@ -1,4 +1,13 @@
-"""The capability tools: `cap` for every kind of record, and `run` / `job` / `files` for the sandbox.
+"""The capability tools: `cap` for every kind of record, and for the sandbox its shell and its files —
+
+    shell   a command line in a container, everything that is done there: look, find, move, build, compute
+    files   read, write, upload, download: what crosses its edge, by the paths the container sees
+    job     what a command line or a script that is still going, or has ended, came to
+    run     a script that is kept under a name (cap kind script), its inputs and outputs declared by its form
+
+What is strict is what others rely on: a container reaches what the user granted it and no more, a wider grant
+waits for them, a named test is judged by the server on a condition fixed beforehand. A command line declares
+nothing, and how a path or a time is written is not what it is refused for.
 
 Plain functions, like work_api: the MCP server registers them and the CLI can call them. A tool
 call is the model's (actor `model`). The model keeps its own capabilities up to date: it adds,
@@ -10,20 +19,18 @@ Every record has a TTL. The sweep (at most once a minute, on these calls and in 
 what is due: a record whose check passes renews itself, one that fails is deprecated with the
 reason, and a deprecated one retires after its grace, keeping its history.
 
-Runs are jobs. `run` queues one and waits a little (MAX_WAIT at most); a job that outlasts that window keeps
-running, and `run` gives its promise at once instead of its result. The graph keeps the promise: given a
+Runs are jobs. `shell` and `run` queue one and wait a little (MAX_WAIT at most); a job that outlasts that window keeps
+running, and its promise is given at once instead of its result. The graph keeps the promise: given a
 session and a topic, a plan in that topic awaits the job (work package: plan --awaits--> job), the runner
 makes the plan due when the job ends, and `start` lists it, so the result comes back even to a later
 conversation. Nothing else waits for a job: `job(check)` answers at once. Where it runs: in this process
 for a local server (RHB_RUNNER=inprocess, the default), or in the runner unit for a remote one
 (RHB_RUNNER=external).
-
-The sandbox_* tools are deprecated aliases of these: they work, with a warning, until their alias
-records retire.
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -33,8 +40,9 @@ from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
 from . import work_api
-from .agents.workspace import DEFAULT_POLICY, JOB_STATES, Runner, Workspace, WorkspaceError
-from .kernel.capabilities import DAY, KINDS, CapError, Registry
+from .agents.fs import FileSystem
+from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
+from .kernel.capabilities import DAY, KINDS, CapError
 from .kernel.packages import work
 from .store import Handbook, HandbookError
 
@@ -43,23 +51,10 @@ _lock: threading.RLock = threading.RLock()
 _spaces: dict[int, Workspace] = {}
 _runners: dict[int, tuple[Runner, threading.Thread]] = {}
 SHOW = 20_000  # characters of output a tool result shows
-MAX_WAIT = 50.0  # seconds run may wait for its job; nothing else waits for one
+MAX_WAIT = 50.0  # seconds a call may wait for its job; nothing else waits for one
 LIVE = tuple(s for s, classes in JOB_STATES.items() if "live" in classes)  # a job not yet ended
-CHECK = ("check", "status", "wait")  # job's reading of one job: its result, or its promise (the last two: old names)
 CALL_SHOWN = 160  # characters of a run's call that its plan quotes
 NO_WAIT = "Do not check it again in this turn: go on with other work, or end the turn and say it is running."
-
-# Tools kept under their old names, each an alias record (kind alias, owner kernel) that retires
-# after DEPRECATION; until then the old name works and says what replaces it.
-DEPRECATION = 30 * DAY
-DEPRECATED_TOOLS = {
-    "sandbox_script": ("cap(kind='script', action=add|update|show|list|remove|history, …); run(name, args) for test",
-                       {"kind": "script"}),
-    "sandbox_policy": ("cap(kind='policy', action='list' or 'show', name=…)", {"kind": "policy"}),
-    "sandbox_run": ("run(name, args, wait, timeout)", {}),
-    "sandbox_job": ("job(action, id, …)", {}),
-    "sandbox_files": ("files(action, path, …)", {}),
-}
 
 
 def configure(resolve: Callable[[], Handbook], lock: threading.RLock) -> None:
@@ -89,41 +84,7 @@ def W() -> Workspace:
     if ws is None or ws.hb is not hb:
         ws = _spaces[id(hb)] = Workspace(hb)
         ws.on_queue = lambda: _ensure_runner(ws)
-        ensure_deprecations(ws.caps)
     return ws
-
-
-def ensure_deprecations(caps: Registry) -> None:
-    """The alias records of the deprecated tool names, once per store: deprecated from the start,
-    retiring DEPRECATION after this store first saw them."""
-    g = caps.g
-    for old, (new, fixed) in DEPRECATED_TOOLS.items():
-        mark = f"cap:deprecated-tool:{old}"
-        if g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (mark,)).fetchone():
-            continue  # created once: once it retires (and is purged), the old name stays gone
-        with g.tx():
-            g.db.execute("INSERT INTO k_meta VALUES (?, ?)", (mark, repr(time.time())))
-        name = old.replace("_", "-")
-        if caps.find("alias", name) is not None:
-            continue
-        caps.add("alias", name, spec={"target": "tool:" + new.split("(")[0], "fixed": fixed,
-                                      "description": f"the old tool {old}: use {new}"}, actor="kernel")
-        rec = caps.get("alias", name)
-        g.update_node(rec["id"], actor="kernel", state="deprecated",
-                         attrs={"reason": f"{old} is replaced by {new}", "retire_at": time.time() + DEPRECATION})
-
-
-def deprecated(old: str, caps: Registry | None = None) -> str:
-    """The warning line for a call under an old name, or a refusal once its alias has retired."""
-    caps = caps or W().caps
-    ensure_deprecations(caps)
-    rec = caps.find("alias", old.replace("_", "-"))
-    new = DEPRECATED_TOOLS[old][0]
-    if rec is None or rec["state"] == "retired":
-        raise CapError(f"{old} has been removed: use {new}")
-    when = time.strftime("%Y-%m-%d", time.localtime(rec["attrs"].get("retire_at") or time.time()))
-    return (f"DEPRECATED {old}: this call worked, but every later call must use {new} instead; the old name "
-            f"stops working {when}")
 
 
 def _inprocess() -> bool:
@@ -165,10 +126,18 @@ def _waiting() -> Iterator[None]:
         _lock._acquire_restore(state)  # type: ignore[attr-defined]
 
 
+def _call(a: dict[str, Any]) -> str:
+    """What a job ran, in a line: its command, or its script and arguments."""
+    if a.get("command"):
+        lines = a["command"].splitlines()
+        return f"$ {lines[0][:CALL_SHOWN]}" + (" …" if len(lines) > 1 or len(lines[0]) > CALL_SHOWN else "")
+    return " ".join([str(a.get("script")), *a.get("args", [])])
+
+
 def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
     """A job as a tool result: its output once it has ended, else its promise."""
     a = j["attrs"]
-    head = f"{j['id']} {a.get('script')} {' '.join(a.get('args', []))}".rstrip() + f": {j['state']}"
+    head = f"{j['id']} {_call(a)}: {j['state']}"
     if j["state"] in LIVE:
         return _promise(ws, j, head)
     head += f" (exit {a.get('exit', '-')}, {_flight(j)})" + (f" — {a['error']}" if a.get("error") else "")
@@ -198,8 +167,8 @@ def _formed(j: dict[str, Any]) -> list[str]:
     if v := a.get("verdict"):
         out.append(f"VERDICT {'passed' if v['passed'] else 'FAILED'} — {v['condition']} (judged by the server)")
     for k, f in (a.get("files") or {}).items():
-        out.append(f"FILE {k}: {f['name']} ({f['bytes']} B) — files(action='write', path=<where>, ref='{f['blob']}') "
-                   "puts it in the workspace")
+        out.append(f"FILE {k}: {f['name']} ({f['bytes']} B) — files(action='upload', path=<where>, ref='{f['blob']}') "
+                   "makes it a file")
     if a.get("dropped"):
         out.append(f"DROPPED (written, not declared): {', '.join(a['dropped'])}")
     return out
@@ -244,16 +213,15 @@ def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
     return "\n".join([f"{head} {_flight(j)}", keep, NO_WAIT])
 
 
-def _plan_text(name: str, args: list[str], why: str) -> str:
+def _plan_text(call: str, why: str) -> str:
     """What a plan that awaits a run says: the run to read back (as code, so its arguments are one token) and
     what the result is for."""
-    call = " ".join([name, *args]).replace("`", "'").replace("\n", " ")
+    call = call.replace("`", "'").replace("\n", " ")
     call = call if len(call) <= CALL_SHOWN else call[:CALL_SHOWN - 1] + "…"
     return f"read back the run of `{call}`" + (f": {why.strip()}" if why.strip() else "")
 
 
-def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, why: str, name: str,
-             args: list[str]) -> dict[str, Any] | None:
+def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, why: str, call: str) -> dict[str, Any] | None:
     """The plan a job's promise is to be kept by, checked before anything is run or written (so a refusal leaves
     nothing behind); None when the call names no session, topic, basis or why."""
     if not (session or topic or basis or why):
@@ -261,7 +229,7 @@ def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, w
     if not (session and topic):
         raise WorkspaceError("REFUSED: the plan that keeps a job's promise needs both session and topic (basis and why "
                              "go with them): name both, or neither. Nothing was run or written.")
-    plan = {"session": session, "topic": topic, "basis": list(basis or []), "text": _plan_text(name, args, why)}
+    plan = {"session": session, "topic": topic, "basis": list(basis or []), "text": _plan_text(call, why)}
     work_api.put(ws.g, plan["session"], "plan", plan["text"], plan["topic"], plan["basis"], work.AWAITING, "model",
                  dry=True)
     return plan
@@ -443,24 +411,42 @@ def cap(action: Literal["kinds", "list", "show", "add", "update", "deprecate", "
     raise CapError(f"unknown action {action!r}")
 
 
-def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
-        session: str = "", topic: str = "", basis: list[str] | None = None, why: str = "",
-        inputs: dict[str, str] | None = None, body: str = "", interpreter: str = "",
-        outputs: dict[str, str] | None = None) -> str:
-    """Run a script (or an alias of one) as a background job. Returns its result if it ends within `wait`
-    seconds (at most 50); otherwise its promise, at once. Name the `session` and a `topic` (with `basis`, and
-    `why`: what the result is for) and a plan in that topic awaits the job: when the job ends the plan turns due
-    and start lists it, so the result comes back even to a later conversation. Never wait for a job: go on, or
-    end the turn. `timeout` bounds the run (at most the policy's).
-    A script of a form (cap kind form) takes `inputs` by name (a workspace path for a file or a folder, a text as
-    it is), sees them at /work/in/<name>, and leaves only what it declared: /work/out/values.json and
-    /work/out/<name> files; a test's pass condition is judged by the server. A one-shot: `body` (with
-    `interpreter`, `inputs` — a path as @path —, and `outputs` {name: type}) and `name` its form (default compute):
-    no record is made. A script without a form sees /work, your workspace, and what its policy holds."""
+def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, timeout: float | None = None,
+          session: str = "", topic: str = "", basis: list[str] | None = None, why: str = "") -> str:
+    """Run a command line in a container of the user's, as in a terminal: list, find, grep, move, delete, git,
+    python, build. All it needs is in the line (several lines are a script of the shell; a here-document carries a
+    file or a program). `container` is a policy's name (cap(action='list', kind='policy'); empty: the development
+    one), `cwd` where it starts (default /work). What stays: /work and the folders the container mounts
+    read-write, by the same paths `files` uses. The rest of its root goes when the command ends.
+    Its output comes back if it ends within `wait` seconds (at most 50); otherwise its promise, at once, and it
+    goes on. Name the `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
+    topic awaits it, so the result comes back even to a later conversation. Never wait for it: go on, or end the
+    turn. `timeout` bounds the run (at most the container's)."""
     ws = W()
     _sweep(ws)
-    if body.strip():
-        return _once(ws, name or ONCE, body, interpreter, inputs, outputs, wait, timeout, session, topic, basis, why)
+    plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
+    jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
+    return _started(ws, jid, wait, plan)
+
+
+def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None) -> str:
+    _ensure_runner(ws)
+    j = _wait(ws, jid, wait)
+    said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
+    return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else [])])
+
+
+def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None,
+        session: str = "", topic: str = "", basis: list[str] | None = None, why: str = "",
+        inputs: dict[str, str] | None = None) -> str:
+    """Run a script that is kept under a name (cap kind script), or an alias of one; what is done once is a line of
+    `shell`. Its result comes back as a command's does there (`wait`, `session`, `topic`, `basis`, `why`, `timeout`).
+    A script of a form (cap kind form) takes `inputs` by name (a path for a file or a folder, a text as it is),
+    sees them at /work/in/<name>, and leaves only what it declared: /work/out/values.json and /work/out/<name>
+    files; a test's pass condition is judged by the server. A script without a form takes `args`, and sees /work
+    and what its policy holds."""
+    ws = W()
+    _sweep(ws)
     warn = []
     args = list(args or [])
     alias = ws.caps.find("alias", name)
@@ -473,61 +459,24 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
         name, args = target, list(ver["spec"].get("args") or []) + args
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
-    plan = _binding(ws, session, topic, basis, why, name, args or [f"{k}={v}" for k, v in (inputs or {}).items()])
-    jid = ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs)
-    _ensure_runner(ws)
-    j = _wait(ws, jid, wait)
-    said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
-    return "\n".join(warn + [_render(ws, ws.job(jid))] + ([said] if said else []))
+    plan = _binding(ws, session, topic, basis, why, " ".join([name, *(args or [f"{k}={v}" for k, v in (inputs or {}).items()])]))
+    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn)
 
 
-ONCE = "compute"  # the form a one-shot fills when run names none
-
-
-def _once(ws: Workspace, form: str, body: str, interpreter: str, inputs: dict[str, str] | None,
-          outputs: dict[str, str] | None, wait: float, timeout: float | None, session: str, topic: str,
-          basis: list[str] | None, why: str) -> str:
-    """A one-shot: the job and its result, and no record. Run again with the same body, it says so, and a later
-    session is asked (shared lane) to give it a name under a form or to stop repeating it."""
-    plan = _binding(ws, session, topic, basis, why, form, [f"{k}={v}" for k, v in (inputs or {}).items()])
-    jid = ws.submit_once(form, body, interpreter=interpreter, inputs=inputs, outputs=outputs, actor="model",
-                         timeout=timeout)
-    _ensure_runner(ws)
-    runs = ws.runs_of(ws.job(jid)["attrs"]["once"])
-    note = []
-    if len(runs) > 1:
-        from . import workqueue
-
-        sha = ws.job(jid)["attrs"]["once"][:8]
-        text = (f"the one-shot {form}:{sha} has run {len(runs)} times ({', '.join(runs[-3:])}): give it a name under a "
-                "form (cap kind script, spec.form) or stop repeating it")
-        where = ""
-        with contextlib.suppress(HandbookError):
-            where = work_api._topic(ws.g, topic)["id"] if topic else ""
-        with ws.g.tx():
-            workqueue.put(ws.g, lane="user", kind="task", text=text, topic=where, why="a one-shot run again")
-        note.append(f"AGAIN: {text}")
-    j = _wait(ws, jid, wait)
-    said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
-    return "\n".join(note + [_render(ws, ws.job(jid))] + ([said] if said else []))
-
-
-def job(action: Literal["list", "check", "output", "cancel", "status", "wait"] = "list", id: str = "",
-        which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, wait: float = 0.0, session: str = "",
+def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str = "",
+        which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, session: str = "",
         topic: str = "", basis: list[str] | None = None, why: str = "") -> str:
-    """Jobs. list: the recent ones. check: one job, at once (it never waits): its result if it has ended, else
-    its promise; with `session` and `topic` (`basis`, `why`) it makes the plan that awaits it, if none does.
-    output: its full stdout or stderr from `offset`. cancel: stop it. status and wait are old names of check;
-    `wait` is not used."""
+    """What a command (shell) or a script (run) came to. list: the recent ones. check: one, at once (it never
+    waits): its result if it has ended, else its promise; with `session` and `topic` (`basis`, `why`) it makes the
+    plan that awaits it, if none does. output: its full stdout or stderr from `offset`. cancel: stop it."""
     ws = W()
     if action == "list":
         rows = []
         for j in ws.jobs():
             a, plans = j["attrs"], _awaiting(ws, j["id"])
-            call = f"{a.get('script')} {' '.join(a.get('args', []))}".rstrip()
-            rows.append(f"{j['id']}  {j['state']:9} {_flight(j):>14}  {call}" + (f"  → {_names(ws, plans)}" if plans else ""))
+            rows.append(f"{j['id']}  {j['state']:9} {_flight(j):>14}  {_call(a)}" + (f"  → {_names(ws, plans)}" if plans else ""))
         return "\n".join(rows) or "No jobs yet."
-    if action in CHECK:
+    if action == "check":
         _ensure_runner(ws)
         j = ws.job(id)
         said = ""
@@ -535,14 +484,9 @@ def job(action: Literal["list", "check", "output", "cancel", "status", "wait"] =
             if plans := _awaiting(ws, j["id"]):
                 said = f"NOT BOUND: plan {_names(ws, plans)} already awaits {j['id']}"
             else:
-                a = j["attrs"]
-                plan = _binding(ws, session, topic, basis, why, a.get("script") or "", a.get("args", []))
+                plan = _binding(ws, session, topic, basis, why, _call(j["attrs"]))
                 said = _bind(ws, j["id"], plan)
-        out = [_render(ws, ws.job(j["id"]))] + ([said] if said else [])
-        if action == "wait":
-            out.insert(0, "NOTE: wait no longer waits: job(action='check') answers at once, with the promise of a job "
-                          "not yet ended.")
-        return "\n".join(out)
+        return "\n".join([_render(ws, ws.job(j["id"]))] + ([said] if said else []))
     if action == "output":
         text = ws.output(ws.job(id), which)
         chunk = text[offset:offset + 200_000]
@@ -553,75 +497,35 @@ def job(action: Literal["list", "check", "output", "cancel", "status", "wait"] =
     raise WorkspaceError(f"unknown action {action!r}")
 
 
-def files(action: Literal["ls", "read", "write", "remove"] = "ls", path: str = ".", text: str = "",
-          ref: str = "") -> str:
-    """Files in your workspace (/work inside the sandbox). ls a directory, read a file, write `text`
-    (or a blob `ref`) to a file, remove a file or directory."""
+def files(action: Literal["read", "write", "upload", "download"] = "read", path: str = ".", text: str = "", data: str = "",
+          ref: str = "", offset: int = 0, limit: int = 0, sha256: str = "", container: str = "") -> str:
+    """The files of a container, by the paths it sees them at: /work/… (a relative path starts there) and the
+    folders it mounts, as /Workspace/… . read: a file's text from `offset` (bytes), or what is in a folder.
+    write: the whole file, from `text` or a stored blob (`ref`). upload: a file from bytes: `data` in base64, or
+    `ref`; a large one in pieces, each at the `offset` where the last ended, `sha256` (of the whole) with the last.
+    download: a file's bytes in base64 from `offset`, with the size and sha256 of the whole. Missing folders are
+    made. Anything else (find, move, delete, unpack) is a line of `shell`. `container` as there."""
     ws = W()
-    if action == "ls":
-        rows = ws.ls(path)
-        return "\n".join(f"{kind:4} {size:>10}  {name}" for name, kind, size in rows) or "(empty)"
+    fs = FileSystem(ws, container)
     if action == "read":
-        return ws.read(path)
-    if action == "write":
-        if ref:
-            if text:
-                raise WorkspaceError("pass text or ref, not both")
-            text = ws.g.get_blob(ref).decode()
-        return f"wrote {ws.write(path, text)} characters to /work/{path.lstrip('/')}"
-    if action == "remove":
-        ws.remove(path)
-        return f"removed /work/{path.lstrip('/')}"
-    raise WorkspaceError(f"unknown action {action!r}")
-
-
-# ── the old names ────────────────────────────────────────────────────────
-
-def sandbox_script(action: Literal["add", "update", "show", "list", "retire", "test"], name: str = "",
-                   body: str = "", ref: str = "", interpreter: str = "sh", description: str = "",
-                   policy: str = DEFAULT_POLICY, args: list[str] | None = None) -> str:
-    """DEPRECATED: use cap(kind='script', …) and run(…). Works until its alias retires."""
-    warn = deprecated("sandbox_script")
-    if action == "list":
-        out = cap("list", kind="script")
-    elif action in ("add", "update"):
-        ws = W()
-        if ref:
-            body = ws.g.get_blob(ref).decode()
-        ws.put_script(name, body, actor="model", interpreter=interpreter, description=description, policy=policy)
-        out = f"script {name} saved ({len(body.encode())} bytes, {interpreter}, policy {policy})"
-    elif action == "show":
-        out = cap("show", kind="script", name=name)
-    elif action == "retire":
-        out = cap("remove", kind="script", name=name, why="retired through sandbox_script")
-    elif action == "test":
-        out = run(name, args or [], wait=MAX_WAIT)
+        return fs.read(path, offset, limit)
+    if action == "download":
+        d = fs.download(path, offset, limit)
+        head = f"{fs.name(path)}: bytes {d['offset']}-{d['offset'] + len(d['data'])} of {d['size']}, sha256 {d['sha256']}"
+        return head + (f", next offset {d['next']}" if d["next"] is not None else ", the end") + "\n" + base64.b64encode(d["data"]).decode()
+    if action not in ("write", "upload"):
+        raise WorkspaceError(f"unknown action {action!r}: read, write, upload or download")
+    given = [k for k, v in (("text", text), ("data", data), ("ref", ref)) if v]
+    if len(given) > 1:
+        raise WorkspaceError(f"one source for a file, not {' and '.join(given)}")
+    if data:
+        try:
+            raw = base64.b64decode("".join(data.split()), validate=True)
+        except ValueError as e:
+            raise WorkspaceError(f"data is base64: {e}") from e
     else:
-        raise WorkspaceError(f"unknown action {action!r}")
-    return f"{warn}\n{out}"
-
-
-def sandbox_run(script: str, args: list[str] | None = None, wait: float = 20.0, timeout: float | None = None) -> str:
-    """DEPRECATED: use run(name, args, wait, timeout)."""
-    return f"{deprecated('sandbox_run')}\n{run(script, args, wait, timeout)}"
-
-
-def sandbox_job(action: Literal["list", "check", "output", "cancel", "status", "wait"] = "list", id: str = "",
-                which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, wait: float = 0.0) -> str:
-    """DEPRECATED: use job(action, id, …)."""
-    return f"{deprecated('sandbox_job')}\n{job(action, id, which, offset, wait)}"
-
-
-def sandbox_files(action: Literal["ls", "read", "write", "remove"] = "ls", path: str = ".", text: str = "",
-                  ref: str = "") -> str:
-    """DEPRECATED: use files(action, path, …)."""
-    return f"{deprecated('sandbox_files')}\n{files(action, path, text, ref)}"
-
-
-def sandbox_policy(name: str = "") -> str:
-    """DEPRECATED: use cap(kind='policy', action='list' or 'show', name=…)."""
-    warn = deprecated("sandbox_policy")
-    return f"{warn}\n" + (cap("show", kind="policy", name=name) if name else cap("list", kind="policy"))
+        raw = ws.g.get_blob(ref) if ref else text.encode()
+    return fs.write(path, raw) if action == "write" else fs.upload(path, raw, offset, sha256)
 
 
 def _ports(p: Any) -> str:
@@ -650,8 +554,8 @@ def policy_text(ws: Workspace, name: str = "") -> str:
 def blob(action: Literal["put", "append", "info"], text: str = "", ref: str = "") -> str:
     """Content-addressed text in your store: a large argument is sent once, in pieces if needed, and then
     named by its hash. put: store text, get its ref. append: a new blob = the blob `ref` followed by `text`
-    (the old ref is consumed). info: the size of `ref`. cap and files take `ref` in place of a long body or
-    text. Blobs are kept 7 days."""
+    (the old ref is consumed). info: the size of `ref`. cap (a body) and files (write, upload) take `ref` in place
+    of a long text. Blobs are kept 7 days."""
     g = W().g
     if action == "put":
         sha = g.put_blob(text)
@@ -666,7 +570,6 @@ def blob(action: Literal["put", "append", "info"], text: str = "", ref: str = ""
 
 
 READ_TOOLS: list[Callable[..., str]] = []
-WRITE_TOOLS = [_locked(f) for f in (cap, run, job, files, blob)]
-DEPRECATED = [_locked(f) for f in (sandbox_script, sandbox_run, sandbox_job, sandbox_files, sandbox_policy)]
-globals().update({f.__name__: f for f in WRITE_TOOLS + DEPRECATED})
-TOOLS = {f.__name__: f for f in WRITE_TOOLS + DEPRECATED}
+WRITE_TOOLS = [_locked(f) for f in (cap, shell, files, job, run, blob)]
+globals().update({f.__name__: f for f in WRITE_TOOLS})
+TOOLS = {f.__name__: f for f in WRITE_TOOLS}

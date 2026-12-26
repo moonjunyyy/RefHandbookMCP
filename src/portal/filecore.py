@@ -312,6 +312,10 @@ class Files:
         f = os.fdopen(self._open_file(rel, os.O_RDONLY), "rb")
         return f, os.fstat(f.fileno()).st_size
 
+    def open_put(self, rel: str) -> IO[bytes]:
+        """A regular file of the place to read and write as bytes, made (with its missing folders) when there is none."""
+        return os.fdopen(self._open_file(rel, os.O_RDWR | os.O_CREAT), "r+b")
+
     def move_into(self, srcs: list[str], into: str) -> list[str]:
         """Moves each of `srcs` into the folder `into` under its own name (the folder made if missing). Every
         move is checked before any is made — a source missing, a name already there, two sources with one
@@ -442,6 +446,15 @@ class Storage(Files):
         put = super().place(part, rel)
         self._settle(self._parts(put), since, True)
         return put
+
+    def open_put(self, rel: str) -> IO[bytes]:
+        self.writable()
+        parts = self._parts(rel)
+        since, fresh = self._standing(parts[:-1]), not self.taken(rel)
+        f = super().open_put(rel)
+        if fresh:
+            self._settle(parts, since, True)
+        return f
 
     def discard(self, rel: str) -> str:
         """Deletes the entry: into the top's .trash (a second of its name beside the first), where it now is; from inside

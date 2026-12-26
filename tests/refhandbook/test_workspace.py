@@ -1,6 +1,8 @@
 """The shared sandbox workspace: the user grants a policy once; the model adds, revises and runs
 scripts within it as background jobs, with no approval per script or run."""
 
+import base64
+import hashlib
 import os
 import threading
 import time
@@ -96,12 +98,10 @@ def test_check_never_waits_and_binds_a_job_no_plan_awaits(ws, conv):
     out = cap_api.job("check", jid)
     assert time.monotonic() - t < 1
     assert "PROMISE: none: no plan awaits it" in out and f"job(action='check', id='{jid}', session=" in out
-    old = cap_api.job("wait", jid, wait=30)
-    assert old.startswith("NOTE: wait no longer waits") and "PROMISE: none" in old
     out = cap_api.job("check", jid, session=conv.s, topic="geo")
     assert "PROMISE: plan K1 (geo) awaits it" in out
     assert "NOT BOUND: plan K1 (geo) already awaits" in cap_api.job("check", jid, session=conv.s, topic="geo")
-    assert cap_api.job("status", jid).startswith(f"{jid} s: queued for ")
+    assert cap_api.job("check", jid).startswith(f"{jid} s: queued for ")
 
 
 def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(ws, conv):
@@ -212,17 +212,6 @@ def test_the_kernels_default_repairs_itself(ws, monkeypatch):
     assert "jq" not in ws.policy("default")["attrs"]["commands"]
 
 
-def test_old_tool_names_work_with_a_warning_until_their_alias_retires(ws):
-    out = cap_api.sandbox_script("add", "legacy", body="echo hi\n")
-    assert out.startswith("DEPRECATED sandbox_script: this call worked, but every later call must use cap(kind='script'")
-    assert cap_api.sandbox_policy().startswith("DEPRECATED sandbox_policy")
-    rec = ws.caps.get("alias", "sandbox-script")
-    ws.caps.sweep(now=rec["attrs"]["retire_at"] + 1, force=True)
-    with pytest.raises(KernelError, match="sandbox_script has been removed"):
-        cap_api.sandbox_script("list")
-    assert cap_api.cap("list", kind="script").count("legacy") == 1  # the new name goes on
-
-
 def test_an_alias_runs_its_script_with_fixed_arguments(ws):
     cap_api.cap("add", kind="script", name="echo-all", body="echo \"$@\"\n")
     cap_api.cap("add", kind="alias", name="greet", spec={"target": "script:echo-all", "args": ["hello"]})
@@ -232,18 +221,91 @@ def test_an_alias_runs_its_script_with_fixed_arguments(ws):
         assert "hello world" in out
 
 
-def test_files_stay_inside_the_workspace(ws, tmp_path):
-    cap_api.files("write", "data/a.txt", text="1\n2\n3\n")
-    assert cap_api.files("read", "data/a.txt") == "1\n2\n3\n"
-    assert "file" in cap_api.files("ls", "data")
-    for bad in ("../u.db", "/../../etc/passwd", "data/../../u.db"):
+def test_files_are_read_and_written_by_the_paths_the_container_sees(ws):
+    assert cap_api.files("write", "data/a.txt", text="1\n2\n3\n") == "wrote 6 bytes to /work/data/a.txt"
+    assert cap_api.files("read", "/work/data/a.txt") == cap_api.files("read", "data/a.txt") == "1\n2\n3\n"
+    assert cap_api.files("read", "data/a.txt", offset=2, limit=2) == "2\n\n… 2 more bytes: offset=4"
+    assert "a.txt" in cap_api.files("read", "data") and "data/" in cap_api.files("read", "/work")  # a folder: what is in it
+    for bad in ("../u.db", "data/../../u.db"):
         with pytest.raises(WorkspaceError, match="outside the workspace"):
             cap_api.files("read", bad)
+    with pytest.raises(WorkspaceError, match="without '..'"):
+        cap_api.files("read", "/work/../../etc/passwd")
+    with pytest.raises(WorkspaceError, match=r"not among the files of container 'dev': /work \(rw\)"):
+        cap_api.files("read", "/etc/passwd")
     os.symlink("/etc", ws.work / "etc-link")
     with pytest.raises(WorkspaceError, match="symlink"):
         cap_api.files("read", "etc-link/hostname")
-    cap_api.files("remove", "data")
-    assert not (ws.work / "data").exists()
+    with pytest.raises(WorkspaceError, match="unknown action 'remove'"):
+        cap_api.files("remove", "data")
+
+
+def test_bytes_go_in_and_out_whole_or_in_pieces(ws):
+    raw = bytes(range(256)) * 40
+    sha = hashlib.sha256(raw).hexdigest()
+    b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731
+    assert cap_api.files("upload", "x/raw.bin", data=b64(raw), sha256=sha) == f"/work/x/raw.bin: {len(raw)} bytes, sha256 {sha}"
+    head, got = cap_api.files("download", "x/raw.bin", limit=1000).split("\n")
+    assert f"of {len(raw)}, sha256 {sha}, next offset 1000" in head and base64.b64decode(got) == raw[:1000]
+    assert cap_api.files("download", "x/raw.bin", offset=10_000).split("\n")[0].endswith("the end")
+    with pytest.raises(WorkspaceError, match="not a text"):
+        cap_api.files("read", "x/raw.bin")
+    # in pieces: in order, and what arrived is what was sent
+    cap_api.files("upload", "y.bin", data=b64(raw[:5000]))
+    with pytest.raises(WorkspaceError, match="the next piece begins at offset 5000, not 6000"):
+        cap_api.files("upload", "y.bin", data=b64(raw[6000:]), offset=6000)
+    assert sha in cap_api.files("upload", "y.bin", data=b64(raw[5000:]), offset=5000, sha256=sha)
+    with pytest.raises(WorkspaceError, match="not what was sent"):
+        cap_api.files("upload", "y.bin", data=b64(raw), sha256="0" * 64)
+    with pytest.raises(WorkspaceError, match="begins at offset 0"):
+        cap_api.files("upload", "z.bin", data=b64(raw), offset=10)
+    cap_api.files("upload", "kept.bin", ref=ws.g.put_blob(raw))  # what a run left
+    assert (ws.work / "kept.bin").read_bytes() == raw
+    with pytest.raises(WorkspaceError, match="one source for a file, not text and data"):
+        cap_api.files("write", "a", text="a", data="YQ==")
+
+
+def test_a_mounted_folder_is_read_by_its_path_and_written_where_the_container_may(ws, tmp_path, monkeypatch):
+    mine = tmp_path / "data" / ws.owner
+    for d in ("workspace/deep", "vault"):
+        (mine / d).mkdir(parents=True)
+    (mine / "vault/n.md").write_text("a note\n")
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    src = str(tmp_path / "data" / "{user}")
+    ws.set_policy("dev", actor="user", mounts=[{"source": f"{src}/workspace", "target": "/Workspace", "rw": True},
+                                               {"source": f"{src}/vault", "target": "/Vault"},
+                                               {"source": f"{src}/vault", "target": "/Workspace/deep"}])
+    assert cap_api.files("read", "/Vault/n.md") == cap_api.files("read", "/Workspace/deep/n.md") == "a note\n"  # the nearer mount
+    assert cap_api.files("write", "/Workspace/new/a.txt", text="x") == "wrote 1 bytes to /Workspace/new/a.txt"
+    assert (mine / "workspace/new/a.txt").read_text() == "x"
+    with pytest.raises(WorkspaceError, match="/Vault is read-only"):
+        cap_api.files("write", "/Vault/n.md", text="x")
+    with pytest.raises(WorkspaceError, match=r"container 'default': /work \(rw\)\."):
+        cap_api.files("read", "/Vault/n.md", container="default")
+    assert (mine / "vault/n.md").read_text() == "a note\n"
+
+
+@needs_sandbox
+def test_a_command_line_runs_in_the_container_and_declares_nothing(ws):
+    out = cap_api.shell("mkdir -p a/b && echo hi > a/b/f\ncat a/b/f; pwd", wait=30)
+    assert "$ mkdir -p a/b && echo hi > a/b/f …: done (exit 0" in out and "hi\n/work" in out
+    out = cap_api.shell("ls; rm -r /work/a; exit 3", cwd="a/b", wait=30)
+    assert "failed (exit 3" in out and "\nf\n" in out and not (ws.work / "a").exists()
+    assert "script" not in cap_api.cap("list", kind="script")  # no record is made
+    assert "$ ls; rm -r /work/a; exit 3" in cap_api.job("list")
+    a = ws.jobs(1)[0]["attrs"]
+    assert (a["policy"], a["script"]) == ("dev", "shell") and "form" not in a
+    assert ws.job(cap_api.shell("true", container="default", timeout=10_000, wait=0).split()[0])["attrs"]["timeout"] == 120
+    with pytest.raises(WorkspaceError, match="no policy 'nope'"):
+        cap_api.shell("true", container="nope")
+
+
+@needs_sandbox
+def test_a_workspace_over_its_limit_is_cleaned_in_the_shell(ws):
+    ws.set_policy("dev", actor="user", disk_mb=1)
+    (ws.work / "big").write_bytes(b"x" * (3 << 20))
+    out = cap_api.shell("sleep 6; rm big; ls | wc -l", wait=30)  # past the first look at its size
+    assert "done (exit 0" in out and "\n0\n" in out, out
 
 
 @needs_sandbox
@@ -293,10 +355,11 @@ def test_a_job_can_be_cancelled(ws):
     assert ": cancelled" in out
 
 
-def test_a_run_longer_than_the_policy_is_refused(ws):
+def test_a_run_takes_at_most_what_its_policy_gives(ws):
     cap_api.cap("add", kind="script", name="s", body="true\n")
-    with pytest.raises(WorkspaceError, match=r"timeout must be in \(0, 120\]"):
-        cap_api.run("s", timeout=1000)
+    assert ws.job(ws.submit("s", [], actor="model", timeout=1000))["attrs"]["timeout"] == 120
+    with pytest.raises(WorkspaceError, match="above 0"):
+        cap_api.run("s", timeout=0)
 
 
 @needs_sandbox
@@ -338,7 +401,7 @@ def test_through_the_server_a_waiting_run_does_not_hold_up_other_calls(tmp_path,
     cap_api.configure(server.handbook, server._CALLS)
     cap_api._spaces.clear()
     tools = {t.name for t in asyncio.run(server.make().list_tools())}
-    assert {"cap", "run", "job", "files", "sandbox_script", "sandbox_run"} <= tools
+    assert {"cap", "shell", "files", "job", "run"} <= tools and not any(t.startswith("sandbox_") for t in tools)
 
     async def call(tool, **arguments):
         return (await server.make().call_tool(tool, arguments)).content[0].text
@@ -353,7 +416,7 @@ def test_through_the_server_a_waiting_run_does_not_hold_up_other_calls(tmp_path,
     t = threading.Thread(target=slow)
     t.start()
     time.sleep(0.5)
-    asyncio.run(call("files", action="ls"))
+    asyncio.run(call("files", action="read"))
     other_at = time.monotonic()
     t.join(30)
     assert "done-slow" in done["run"] and other_at < done["run_at"]

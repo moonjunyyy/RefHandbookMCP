@@ -167,7 +167,7 @@ class Workspace(Files):
             (self.base / d).mkdir(parents=True, exist_ok=True)
         self.work = self.base / "work"
         self.owner, self.owner_uid = _owner(hb)
-        self.on_queue = lambda: None  # the in-process runner's wake-up (sandbox_api)
+        self.on_queue = lambda: None  # the in-process runner's wake-up (cap_api)
         self.caps = capabilities.Registry(self.g, {"ws": self, "hb": hb})
         self._adopt()
         self._seed()
@@ -266,6 +266,7 @@ class Workspace(Files):
         for name, spec in forms.SEEDS.items():  # what a script may be: the user's from here on
             if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:form:{name}",)).fetchone():
                 self.caps.seed("form", name, spec=dict(spec))
+        self._retire_once()
         self._upgrade_forms()
         try:
             if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:policy:{self.DEV}",)).fetchone():
@@ -296,6 +297,17 @@ class Workspace(Files):
         except Exception as e:  # noqa: BLE001 — the log says what the upgrade missed; it is tried again next time
             with contextlib.suppress(Exception):
                 self.g.log("kernel", f"forms upgrade not done: {type(e).__name__}: {e}", forms.FORMS_UPGRADE)
+
+    def _retire_once(self) -> None:
+        """The seeded form of what was run once and not kept, taken out of force once: that is a line of the shell."""
+        mark = f"cap:retired:form:{forms.ONCE}"
+        if self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (mark,)).fetchone():
+            return
+        rec = self.caps.find("form", forms.ONCE)
+        with self.g.tx():
+            self.g.db.execute("INSERT INTO k_meta VALUES (?, ?)", (mark, repr(time.time())))
+            if rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
+                self.caps.remove("form", forms.ONCE, actor="kernel", why="what is run once is a line of the container's shell (shell)")
 
     def refresh_dev(self) -> str | None:
         """Bring the kernel's development policy to the server's configuration and newest layers:
@@ -476,21 +488,59 @@ class Workspace(Files):
         if not isinstance(args, (list, tuple)) or not all(isinstance(a, str) for a in args):
             raise WorkspaceError("args is a list of strings")
         formed = self._formed(s["attrs"], args, inputs)
-        limit = float(pol["attrs"]["timeout"])
-        t = limit if timeout is None else float(timeout)
-        if not 0 < t <= limit:
-            raise WorkspaceError(f"timeout must be in (0, {limit:g}] s under policy {pol['id'][7:]!r}")
+        t = self._bound(pol, timeout)
         used = _du(self.work) // (1 << 20)
         if used > int(pol["attrs"]["disk_mb"]):
             raise WorkspaceError(f"the workspace uses {used} MB, over the policy's {pol['attrs']['disk_mb']} MB: "
                                  "remove files first")
+        return self._enqueue(name, actor, {
+            "script": name, "blob": s["attrs"]["blob"], "interpreter": s["attrs"]["interpreter"],
+            "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t, "version": s["attrs"].get("version"), **formed})
+
+    @staticmethod
+    def _bound(pol: dict[str, Any], timeout: float | None) -> float:
+        """How long a run may take: what was asked for, at most what its policy gives."""
+        limit = float(pol["attrs"]["timeout"])
+        if timeout is not None and not float(timeout) > 0:
+            raise WorkspaceError("timeout is a number of seconds above 0")
+        return limit if timeout is None else min(float(timeout), limit)
+
+    def _enqueue(self, content: str, actor: str, attrs: dict[str, Any]) -> str:
         jid = f"job:{secrets.token_hex(5)}"
-        self.g.put_node(jid, "job", actor=actor, state="queued", content=name,
-                        attrs={"script": name, "blob": s["attrs"]["blob"], "interpreter": s["attrs"]["interpreter"],
-                               "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t,
-                               "version": s["attrs"].get("version"), "submitted": time.time(), **formed})
+        self.g.put_node(jid, "job", actor=actor, state="queued", content=content, attrs={**attrs, "submitted": time.time()})
         (self.base / "queue" / jid[4:]).touch()
         return jid
+
+    SHELL = "shell"  # what a job says it ran when it ran a command line
+
+    def container(self, name: str = "") -> str:
+        """The policy a command line or a path is under: the named one, else the development one, else the default."""
+        if name:
+            self.policy(name)
+            return _name(name, "policy")
+        return self.DEV if self.DEV in self.policies() else self.DEFAULT
+
+    def submit_command(self, command: str, *, actor: str, container: str = "", cwd: str = "", timeout: float | None = None,
+                       **attrs: Any) -> str:
+        """A command line as a job, in the container's shell (bash where it has one): everything the container holds
+        and reaches is there, nothing is declared beforehand, and no record is made. What it may do is the container's
+        grant; a full workspace does not stop it, since it is in the shell that files are removed."""
+        if not (command or "").strip():
+            raise WorkspaceError("name the command to run")
+        name = self.container(container)
+        pol = self.policy(name)
+        cmds = pol["attrs"]["commands"]
+        from .capkinds import stack
+
+        have = (lambda c: stack(self.caps, pol["attrs"]).command(c) is not None) if cmds == ["*"] else cmds.__contains__
+        shell = next((c for c in ("bash", "sh") if have(c)), None)
+        if shell is None:
+            raise WorkspaceError(f"container {name!r} has no shell")
+        line = command.strip().splitlines()[0]
+        return self._enqueue(line[:200], actor, {
+            "script": self.SHELL, "command": command.strip()[:2000], "blob": self.g.put_blob(command.rstrip() + "\n"),
+            "interpreter": shell, "policy": name, "args": [], "cwd": os.path.normpath(os.path.join("/work", cwd or ".")),
+            "timeout": self._bound(pol, timeout), **attrs})
 
     def _formed(self, spec: dict[str, Any], args: list[str] | None, given: dict[str, str] | None) -> dict[str, Any]:
         """A run of a script of a form: each declared input given (a file or a folder of the workspace by its
@@ -566,43 +616,6 @@ class Workspace(Files):
         if os.path.realpath(host) != os.path.realpath(self.work) + host[len(str(self.work)):]:
             raise WorkspaceError(f"{rel!r} reaches outside the workspace through a link")
         return host
-
-    def submit_once(self, form: str, body: str, *, interpreter: str, inputs: dict[str, str] | None,
-                    outputs: dict[str, str] | None, actor: str, timeout: float | None = None) -> str:
-        """A one-shot of a form that is run once (forms.py): no record; the job holds its body and its result. An
-        input that starts with @ is a path of the workspace (a file or a folder), any other a text."""
-        if not (body or "").strip():
-            raise WorkspaceError("a one-shot needs its body")
-        given = {k: str(v) for k, v in (inputs or {}).items()}
-        decl = {k: (self.kind(v[1:]) if v.startswith("@") else "text") for k, v in given.items()}
-        pol_name = forms.form(self.caps, form)["policies"][0]
-        if pol_name == "*":
-            pol_name = self.DEFAULT
-        spec = forms.fill(self.caps, {"form": form, "inputs": decl, "outputs": dict(outputs or {}), "policy": pol_name},
-                          named=False)
-        pol = self.policy(pol_name)
-        interp = interpreter or "sh"
-        cmds = pol["attrs"]["commands"]
-        if cmds != ["*"] and interp not in cmds:
-            raise WorkspaceError(f"{interp!r} is not a command of policy {pol_name!r} (its commands: {' '.join(cmds)})")
-        limit = float(pol["attrs"]["timeout"])
-        t = limit if timeout is None else float(timeout)
-        if not 0 < t <= limit:
-            raise WorkspaceError(f"timeout must be in (0, {limit:g}] s under policy {pol_name!r}")
-        formed = self._formed(spec, [], given)
-        sha = hashlib.sha256(f"{interp}\0{body}".encode()).hexdigest()
-        jid = f"job:{secrets.token_hex(5)}"
-        self.g.put_node(jid, "job", actor=actor, state="queued", content=f"{form} {sha[:8]}",
-                        attrs={"script": f"{form}:{sha[:8]}", "blob": self.g.put_blob(body), "interpreter": interp,
-                               "policy": pol_name, "args": [], "timeout": t, "submitted": time.time(), "once": sha,
-                               **formed})
-        (self.base / "queue" / jid[4:]).touch()
-        return jid
-
-    def runs_of(self, sha: str) -> list[str]:
-        """The one-shot jobs with this body, oldest first."""
-        return [r[0] for r in self.g.db.execute(
-            "SELECT id FROM k_nodes WHERE type = 'job' AND json_extract(attrs, '$.once') = ? ORDER BY created", (sha,))]
 
     def submit_build(self, name: str, ver: dict[str, Any]) -> str:
         """A layer build as a job: the runner builds it and records the result on the layer's record."""
@@ -872,6 +885,7 @@ class Runner:
             network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
             timeout=float(j["attrs"]["timeout"]), bind_ids=ids, limits=limits, cgroup=leaf, env=env,
+            cwd=j["attrs"].get("cwd") or "/work",
             work_exec=bool(pol.get("exec_work")))
 
     def _stands(self, on: Any, commands: list[str]) -> dict[str, Any]:
@@ -1042,6 +1056,7 @@ class Runner:
             (jobdir / "spec.json").write_text(spec.to_json())
             with self.lock:
                 disk_mb = int(self.ws.policy(j["attrs"]["policy"])["attrs"]["disk_mb"])
+            room = max(disk_mb << 20, _du(self.ws.work))  # over it already: it may not grow, and is there to be cleaned
             with open(jobdir / "stdout", "wb") as out, open(jobdir / "stderr", "wb") as err:
                 p = subprocess.Popen(sandbox.command(str(jobdir / "spec.json")), stdout=out, stderr=err,
                                      stdin=subprocess.DEVNULL, start_new_session=True)
@@ -1057,7 +1072,7 @@ class Runner:
                         if cancel and not result.get("cancelled"):
                             p.send_signal(signal.SIGTERM)  # the launcher kills the namespace's pid 1
                             result["cancelled"] = True
-                        if ticks % 10 == 0 and _du(self.ws.work) + _du(jobdir / "upper") > disk_mb << 20 \
+                        if ticks % 10 == 0 and _du(self.ws.work) + _du(jobdir / "upper") > room \
                                 and not result.get("error"):
                             p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
                             result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB"

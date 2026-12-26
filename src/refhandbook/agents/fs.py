@@ -1,0 +1,140 @@
+"""The files of a container by the paths it sees them at: the one way in and out of them that is not a shell.
+
+    read       a file's text, or what is in a folder
+    write      a file from a text
+    upload     a file from bytes, in pieces if it is large
+    download   a file's bytes, in pieces if it is large
+
+Everything else that is done with files (finding, moving, deleting, unpacking) is a line of the container's
+shell. The model's `files` tool (cap_api) is this, so a path means one thing wherever it is written:
+/work/notes.md, /Workspace/project/README.md. (A run's agents reach /work alone this way: over a mounted
+repository they work in a branch of their own, which only their shell shows: agents/branches.py.)
+
+What is fixed and what is not. Fixed: a path reaches the workspace (/work) and what the container mounts, and
+nothing else; it is written only where the container may write; no link is followed on the way (portal/filecore);
+an upload is put together in order, and is refused when it is not what its checksum says. Free: a path may be
+relative (from /work), folders that are missing are made, and a file is replaced by writing it again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from typing import Any
+
+from portal import filecore
+
+from .capkinds import mount_resolve, mount_shared
+from .places import Mounted
+from .workspace import Workspace, WorkspaceError
+
+READ_MAX = 200_000  # bytes of a text one read gives
+PIECE_MAX = 600_000  # bytes one download gives
+
+
+class FileSystem:
+    """The files of one container of a store (`container`: a policy's name; empty: the development one)."""
+
+    def __init__(self, ws: Workspace, container: str = ""):
+        self.ws = ws
+        self.container = ws.container(container)
+        self.mounts = ws.policy(self.container)["attrs"].get("mounts") or []
+
+    def at(self, path: str) -> tuple[filecore.Files, str]:
+        """(the place a path is in, the path inside it): a mount hides what is above it, as in the container."""
+        p = (path or ".").strip()
+        if not p.startswith("/"):
+            return self.ws, p
+        parts = [x for x in p.split("/") if x not in ("", ".")]
+        if ".." in parts:
+            raise WorkspaceError(f"{path!r}: write the path without '..'")
+        p = "/" + "/".join(parts)
+        under = [m for m in self.mounts if p == m["target"] or p.startswith(m["target"].rstrip("/") + "/")]
+        if under:
+            m = max(under, key=lambda m: len(m["target"]))
+            root, ro = mount_resolve(self.ws, m["source"])
+            return (Mounted(Path(root), m["target"], ro or not m.get("rw"), mount_shared(self.ws, m["source"])),
+                    p[len(m["target"].rstrip("/")):].lstrip("/"))
+        if p == self.ws.ALIAS or p.startswith(self.ws.ALIAS + "/"):
+            return self.ws, p[len(self.ws.ALIAS):].lstrip("/")
+        raise WorkspaceError(f"{path!r} is not among the files of container {self.container!r}: {self.places()}. "
+                             "What is in its image or a unit is read in its shell")
+
+    def places(self) -> str:
+        """Where its files are, in words: each path, and whether it may be written."""
+        return ", ".join([f"{self.ws.ALIAS} (rw)", *(f"{m['target']} ({'rw' if m.get('rw') else 'ro'})" for m in self.mounts)])
+
+    # ── the four ─────────────────────────────────────────────────────────
+
+    def read(self, path: str, offset: int = 0, limit: int = 0) -> str:
+        place, rel = self.at(path)
+        if place.kind(rel) == "dir":
+            return self._folder(place, rel)
+        f, size = place.open_file(rel)
+        with f:
+            f.seek(max(0, offset))
+            data = f.read(min(limit, READ_MAX) if limit > 0 else READ_MAX)
+        if b"\0" in data:
+            raise WorkspaceError(f"{path}: not a text ({size} bytes): download it, or look at it in the shell")
+        end = max(0, offset) + len(data)
+        return data.decode(errors="replace") + (f"\n… {size - end} more bytes: offset={end}" if end < size else "")
+
+    @staticmethod
+    def _folder(place: filecore.Files, rel: str) -> str:
+        rows = place.entries(rel)
+        return "\n".join(f"{kind:4} {size if kind == 'file' else '':>12}  {name}{'/' if kind == 'dir' else ''}"
+                         for name, kind, size, _ in rows) or "(empty)"
+
+    def write(self, path: str, data: bytes) -> str:
+        """The whole file, replaced."""
+        self._put(path, data, None)
+        return f"wrote {len(data)} bytes to {self.name(path)}"
+
+    def upload(self, path: str, data: bytes, offset: int = 0, sha256: str = "") -> str:
+        """A piece at `offset`: 0 begins the file, and each next one begins where the last one ended."""
+        size, got = self._put(path, data, offset, sha256)
+        return f"{self.name(path)}: {size} bytes, sha256 {got}"
+
+    def download(self, path: str, offset: int = 0, limit: int = 0) -> dict[str, Any]:
+        """{data, offset, size, sha256 (of the whole file), next (None at the end)}."""
+        place, rel = self.at(path)
+        if place.kind(rel) == "dir":
+            raise WorkspaceError(f"{path} is a folder: pack it in the shell (tar -czf /work/x.tar.gz …), then download that")
+        f, size = place.open_file(rel)
+        with f:
+            sha = hashlib.file_digest(f, "sha256").hexdigest()
+            f.seek(max(0, offset))
+            data = f.read(min(limit, PIECE_MAX) if limit > 0 else PIECE_MAX)
+        end = max(0, offset) + len(data)
+        return {"data": data, "offset": max(0, offset), "size": size, "sha256": sha, "next": end if end < size else None}
+
+    def name(self, path: str) -> str:
+        """The absolute path a path means."""
+        p = (path or ".").strip()
+        return p if p.startswith("/") else os.path.normpath(f"{self.ws.ALIAS}/{p}")
+
+    def _put(self, path: str, data: bytes, offset: int | None, sha256: str = "") -> tuple[int, str]:
+        """(size, sha256) of the file once `data` is in it: at `offset`, which is where it ends now, or as the whole."""
+        place, rel = self.at(path)
+        fresh = not place.taken(rel)
+        if not fresh and place.kind(rel) == "dir":
+            raise WorkspaceError(f"{path} is a folder: name a file in it")
+        if offset and fresh:
+            raise WorkspaceError(f"{path}: an upload begins at offset 0")
+        with place.open_put(rel) as f:
+            size = os.fstat(f.fileno()).st_size
+            if offset and offset != size:
+                raise WorkspaceError(f"{path}: the next piece begins at offset {size}, not {offset}")
+            if not offset:
+                f.truncate(0)
+            f.seek(offset or 0)
+            f.write(data)
+            f.flush()
+            f.seek(0)
+            got = hashlib.file_digest(f, "sha256").hexdigest()
+            size = os.fstat(f.fileno()).st_size
+        if sha256 and sha256.lower() != got:
+            raise WorkspaceError(f"{path}: what arrived is not what was sent (sha256 {got}, {size} bytes): send it again "
+                                 "from offset 0")
+        return size, got
