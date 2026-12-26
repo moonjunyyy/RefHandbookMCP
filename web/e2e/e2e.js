@@ -461,21 +461,29 @@ async function run() {
   // the project's page: who may do what — the base, 관리자, a group made from the catalogue and given to a member
   const pp = await ctx.newPage();
   watch(pp);
-  await open(pp, `${BASE}/projects/lab`, '.perm[data-perm=base]');
-  const baseChecked = await pp.$$eval('.perm[data-perm=base] fieldset.perm-app > label.check input', (bs) => bs.filter((b) => b.checked).map((b) => b.name));
-  const commonLines = await texts(pp, '.perm-common-list li');
-  step('프로젝트 화면의 권한: 앱의 기능(구성원 모두)이 따로 보이고, 모든 구성원의 것(처음엔 없음)과 관리자 그룹이 앱별 체크 목록으로 보인다',
-    JSON.stringify(baseChecked) === '[]' && !!(await pp.$('.perm[data-perm=admin]')) && commonLines.length === 3 && commonLines[0].startsWith('일정'),
-    JSON.stringify([baseChecked, commonLines]));
+  await open(pp, `${BASE}/projects/lab`, '.perm table.rights');
+  const held = (perm) => pp.$$eval(`table.rights input[data-perm="${perm}"]`, (bs) => bs.filter((b) => b.checked).map((b) => b.name));
+  const [baseHeld, adminHeld, anyone] = [await held('base'), await held('admin'), await texts(pp, 'table.rights tr:has(td.anyone) td:first-child')];
+  step('프로젝트 화면의 권한은 표 하나다: 앱의 기능은 "누구나", 모든 구성원의 것(처음엔 없음)과 관리자 그룹은 열마다 칸',
+    !baseHeld.length && adminHeld.length === 6 && anyone.length === 6 && anyone[0].startsWith('일정') && await pp.$eval('.perm .actions button', (b) => b.disabled),
+    JSON.stringify([baseHeld, adminHeld, anyone]));
   await pp.fill('main form.row input[name=title]', '일정관리자');
   await pp.click('main form.row:has(input[name=title]) button');
-  await pp.waitForFunction(() => document.querySelectorAll('.perm').length === 3);  // the base, 관리자, the new one
+  await pp.waitForFunction(() => document.querySelectorAll('table.rights thead th').length === 4);  // the features, the base, 관리자, the new one
   const rid = mock.lab().groups.find((g) => g.title === '일정관리자').id;
-  await pp.check(`.perm[data-perm=${rid}] fieldset.perm-app:has(legend:has-text("일정")) legend input`);
-  await pp.click(`.perm[data-perm=${rid}] .actions button.secondary`);
-  await pp.waitForFunction((r) => !!document.querySelector(`.perm[data-perm=${r}] input[name="event.assign"]:checked`), rid);
-  step('그룹을 만들고 앱의 머리 칸을 체크해 저장하면 그 앱의 기능이 모두 그 그룹의 것이 된다',
-    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]', JSON.stringify(mock.lab()));
+  await pp.check(`table.rights input[data-perm="${rid}"][name="event.assign"]`);
+  await pp.check('table.rights tr.of input[data-perm=base]');  // 프로젝트's head box: all three of its features
+  await pp.click('.perm .actions button');
+  for (let i = 0; i < 40 && !mock.lab().groups.find((g) => g.id === rid).keys.length; i++) await sleep(50);  // the columns go one after the other
+  await pp.waitForFunction((r) => !!document.querySelector(`table.rights input[data-perm="${r}"][name="event.assign"]:checked`) && document.querySelector('.perm .actions button').disabled, rid);
+  step('바뀐 열을 저장 한 번이 모두 저장한다: 새 그룹의 한 칸과, 앱의 머리 칸이 고른 모든 구성원의 셋',
+    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]' && JSON.stringify(mock.lab().base) === '["members","settings","grant"]', JSON.stringify(mock.lab()));
+  await pp.click(`table.rights th[data-perm="${rid}"] button.more`);
+  await pp.click('.menu [role=menuitem]:has-text("이름 바꾸기")');
+  await pp.fill('dialog input[name=title]', '담당 정하는 이');
+  await pp.click('dialog button[type=submit]');
+  await pp.waitForFunction((r) => (document.querySelector(`table.rights th[data-perm="${r}"]`)?.textContent || '').startsWith('담당 정하는 이'), rid);
+  step('그룹의 이름은 머리의 ⋯ 에서 바꾸고, 가진 것은 그대로다', JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]', JSON.stringify(mock.lab()));
   await pp.selectOption('li[data-member=bob] select', rid);
   await pp.waitForSelector(`li[data-member=bob] .tag[data-role=${rid}]`);
   step('구성원 줄에서 권한 그룹을 주면 그 구성원 옆에 붙는다', JSON.stringify(mock.lab().grants) === JSON.stringify({ bob: [rid] }), JSON.stringify(mock.lab().grants));

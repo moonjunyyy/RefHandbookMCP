@@ -76,6 +76,7 @@ input:is([type=checkbox], [type=radio], [type=range]) { height: auto; padding: 0
 input:focus, select:focus, textarea:focus { border-color: var(--accent);
                                             box-shadow: 0 0 0 3px var(--accent-soft); }
 input:disabled { background: var(--soft); color: var(--muted); }
+button:disabled:not(.link, .menu-item) { opacity: .5; cursor: default; }  /* nothing to do yet, or it is being done */
 textarea { resize: vertical; }
 :where(a, button, summary):focus-visible,
 :where(input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -130,6 +131,19 @@ tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: var(--soft); }
 th { font: var(--label-font); font-weight: 500; letter-spacing: var(--label-tracking); text-transform: var(--label-case); color: var(--muted); }
 td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
+/* who may do what: a row a feature under what it is of, a column a holder, and a box where they meet — the features on the
+   left as wide as they need, the columns alike */
+.grid > .whole { grid-column: 1 / -1; }
+.perm { margin-bottom: var(--s4); }
+.perm > .table-wrap { width: fit-content; max-width: 100%; margin-top: 0; box-shadow: none; }
+table.rights :is(th, td) { padding-block: var(--s2); }
+table.rights :is(th, td):not(:first-child) { text-align: center; min-width: 8rem; }
+table.rights thead th { vertical-align: bottom; color: var(--text); }
+table.rights thead th small { display: block; font-weight: 400; }
+table.rights tr.of, table.rights tr.of:hover > td { background: var(--soft); }
+table.rights tr.of th { font: inherit; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--text); }
+table.rights input { display: inline-block; width: auto; margin: 0; vertical-align: middle; }
+table.rights td.anyone { font-size: .85em; }
 @media (max-width: 1100px) { th, td:not(.num, .actions) { white-space: normal; } td.wrap { min-width: 10em; } }
 /* a phone: a table of records shows each row as a card of named values — each cell carries its column's name (data-label,
    set by the frame: parts.ts labelCells) — not a table wider than the window (docs/frame.md §1.7 R11). A table of files has
@@ -145,6 +159,8 @@ td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
   .table-wrap > table:not(.files) td[data-label=""] { padding-left: 0; }
   .table-wrap > table:not(.files) td:empty { display: none; }
   .table-wrap > table:not(.files) tbody tr:hover td { background: none; }
+  .table-wrap > table:not(.files) tbody th { padding: 0; border: 0; }
+  .perm > .table-wrap { width: auto; }
 }
 /* a table whose rows are picked (the agents' files): a narrow box column, the picked rows marked, and the count in the head */
 th.pick, td.pick { width: 1%; padding-right: 0; }
@@ -272,6 +288,7 @@ input.short { display: inline-block; width: 6rem; }
 .card.section > h2:has(+ p.muted) { margin-bottom: 2px; }  /* a heading over its line, not over a form (R4) */
 .card.section > p.muted { margin: 0 0 var(--s3); }
 .empty { margin: var(--s1) 0; padding: var(--s3) var(--s3); border: 1px dashed var(--line); border-radius: var(--panel-radius); font-size: .9rem; }
+.card.section > :is(h2, form) + .empty { margin-top: var(--s3); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s3); }  /* one middle for a row's controls, links and marks (R2) */
 .item { padding: var(--s4) 0; border-top: 1px solid var(--line); }
 .item:first-of-type { border-top: 0; padding-top: var(--s1); }
@@ -309,7 +326,9 @@ td.num { text-align: right; white-space: nowrap; width: 1%; }
 .model-pick select, .model-pick input { margin: 0; }
 td.row-tools { white-space: nowrap; }
 td.row-tools button { padding: 2px var(--s1); }
-ul.groups li { display: inline-flex; align-items: center; gap: var(--s1); margin: 0 var(--s2) var(--s1) 0; }
+ul.groups li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1); margin: 0 var(--s2) var(--s1) 0; }
+ul.groups li button.link { white-space: nowrap; }
+ul.groups li select { width: auto; margin: 0; }
 /* the flow designer (web/src/pages/flows.ts) */
 .flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) 18.75rem; gap: var(--s4); align-items: start; }
 @media (max-width: 760px) { .flow-editor { grid-template-columns: 1fr; } }

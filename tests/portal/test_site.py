@@ -210,8 +210,9 @@ def test_an_app_gives_its_ways_to_connect(tmp_path):
     assert [c.value for c in smb.code] == ["net use \\\\samba.m00nny.kr\\{user} /TCPPORT:38445",
                                           "\\\\samba.m00nny.kr\\{user}", "smb://samba.m00nny.kr:38445/{user}",
                                           "smb://samba.m00nny.kr:38445/"]
-    assert [c.label_in("en") for c in smb.code] == ["Windows — connect once (Command Prompt)",
-                                                    "Windows — Explorer address", "macOS · Linux · others",
+    assert [c.label_in("en") for c in smb.code] == ["Windows — once, in the Command Prompt (Windows 11 24H2 or later)",
+                                                    "Windows — from then on, in Explorer's address bar",
+                                                    "macOS — in Finder's Connect to Server · Linux — in the file manager's address bar",
                                                     "macOS · Linux — the list of storages (yours and your projects')"]
     assert smb.code[0].label_in("ko").startswith("Windows") and smb.text("title", "en") == "SMB Storage"
     f = tmp_path / "site.toml"

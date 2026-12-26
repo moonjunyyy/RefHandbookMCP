@@ -139,7 +139,8 @@ def test_permission_groups_the_base_and_the_published_file(tmp_path):
     assert v["rights"] == [] and not v["may"]["members"] and not v["may"]["grant"]  # the base: nothing of the catalogue
     assert [g["id"] for g in v["policy"]["groups"]] == ["admin"] and v["policy"]["base"] == []
     assert [x["app"] for x in v["catalogue"]] == ["project", "calendar", "tasks"]
-    assert [c["name"] for c in v["common"]] == ["일정", "할 일", "노트"]  # what the apps do: every member's, shown apart
+    assert [c["name"] for c in v["common"]] == ["일정", "할 일", "노트"]  # what the apps do: every member's
+    assert all(isinstance(w, str) and "," not in w for c in v["common"] for w in c["what"])  # a line each, not a sentence
     # the owner alone makes groups and sets the base; giving a group needs 'grant'
     assert api(h, s, "PUT", f"{P}/lab/roles/new", {"title": "x", "keys": []}).status_code == 403
     assert api(a, s, "PUT", f"{P}/lab/roles/new", {"title": "y", "keys": ["nope"]}).status_code == 400

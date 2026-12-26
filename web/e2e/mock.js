@@ -38,10 +38,10 @@ const CARDS = [
   { id: 'wordgen', title: '글타래', description: '소설을 위한 키워드와 집필 메모', about: '무작위 키워드로 이야기를 틔웁니다.', tags: ['글쓰기'], code: '', icon: '✍️', href: '/apps/wordgen/', optional: true,
     links: [{ label: '열기', href: '/apps/wordgen/' }], widgets: [] },
   { id: 'smb', title: 'SMB 저장소', description: '내 저장소를 탐색기나 Finder 에 붙이는 주소', tags: ['자료'], icon: '🗄️', href: '', optional: true, links: [], widgets: [],
-    about: "내 저장소는 SMB 로 열립니다. 이 서버의 SMB 포트는 표준(445)이 아닌 38445 라서, Windows 에서는 먼저 아래 명령으로 한 번 연결한 뒤 탐색기 주소를 엽니다(Windows 11 24H2 이상). macOS·Linux 는 smb:// 주소를 Finder 의 '서버에 연결'이나 파일 관리자에 그대로 넣습니다.",
-    code: [{ label: 'Windows — 한 번 연결(명령 프롬프트)', value: 'net use \\\\samba.example.org\\{user} /TCPPORT:38445' },
-           { label: 'Windows — 탐색기 주소', value: '\\\\samba.example.org\\{user}' },
-           { label: 'macOS · Linux · 그 밖', value: 'smb://samba.example.org:38445/{user}' }] },
+    about: "저장소를 탐색기, Finder, 파일 관리자에 붙입니다. 포트는 표준(445)이 아닌 38445 입니다.",
+    code: [{ label: "Windows — 처음 한 번, 명령 프롬프트에 (Windows 11 24H2 이상)", value: 'net use \\\\samba.example.org\\{user} /TCPPORT:38445' },
+           { label: "Windows — 그다음부터, 탐색기 주소창에", value: '\\\\samba.example.org\\{user}' },
+           { label: "macOS — Finder 의 '서버에 연결'에 · Linux — 파일 관리자 주소창에", value: 'smb://samba.example.org:38445/{user}' }] },
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '샌드박스', href: '/sandbox' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
@@ -123,9 +123,9 @@ const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { p
 let places = PLACES;
 // a project's permissions (portal/permissions.py): what every member does (the apps' own), the catalogue of the
 // project unit's features, and lab as its owner (the tester) sees it
-const COMMON = [{ name: '일정', what: '일정 만들기 · 고치기 · 지우기, 프로젝트 캘린더 만들기 · 고치기 · 지우기' },
-                { name: '할 일', what: '할 일 만들기 · 고치기 · 지우기 · 끝내기 · 끝난 것 치우기' },
-                { name: '노트', what: '프로젝트 볼트 등록 · 이름 바꾸기 · 빼기, 노트 읽고 쓰기' }];
+const COMMON = [{ app: 'calendar', name: '일정', what: ['일정 만들기 · 고치기 · 지우기', '프로젝트 캘린더 만들기 · 고치기 · 지우기'] },
+                { app: 'tasks', name: '할 일', what: ['할 일 만들기 · 고치기 · 지우기 · 끝내기', '끝난 할 일 치우기'] },
+                { app: 'vault', name: '노트', what: ['프로젝트 볼트 등록 · 이름 바꾸기 · 빼기', '노트 읽고 쓰기'] }];
 const CATALOGUE = [
   { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
   { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },

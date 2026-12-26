@@ -866,10 +866,10 @@ document.addEventListener("keydown", (ev) => {
 });
 function labelCells() {
   for (const table of document.querySelectorAll(".table-wrap > table:not(.files)")) {
-    const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
+    const names = [...table.querySelectorAll("thead th")].map((th) => th.dataset.name ?? th.textContent?.trim() ?? "");
     for (const tr of table.querySelectorAll("tbody tr"))
       [...tr.children].forEach((td, i) => {
-        const n = names[i] ?? "";
+        const n = td.colSpan > 1 ? "" : names[i] ?? "";
         if (td.getAttribute("data-label") !== n) td.setAttribute("data-label", n);
       });
   }

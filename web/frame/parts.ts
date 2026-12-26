@@ -445,9 +445,9 @@ document.addEventListener('keydown', ev => {
 // (parts.css, ≤560px; docs/frame.md §1.7 R11) — the tables the pages draw and the server's pages' alike, as they appear.
 function labelCells(): void {
   for (const table of document.querySelectorAll<HTMLTableElement>('.table-wrap > table:not(.files)')) {
-    const names = [...table.querySelectorAll('thead th')].map(th => th.textContent?.trim() ?? '');
+    const names = [...table.querySelectorAll<HTMLElement>('thead th')].map(th => th.dataset.name ?? th.textContent?.trim() ?? '');
     for (const tr of table.querySelectorAll('tbody tr'))
-      [...tr.children].forEach((td, i) => { const n = names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });
+      [...tr.children].forEach((td, i) => { const n = (td as HTMLTableCellElement).colSpan > 1 ? '' : names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });
   }
 }
 let labelling = 0;

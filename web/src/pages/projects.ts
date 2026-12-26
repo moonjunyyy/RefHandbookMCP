@@ -2,11 +2,11 @@
 // one), a project (its members and their permission groups, how one joins, who may do what, what its
 // owner and managers do), and an invitation link. The operations are the portal API's
 // (/account/api/v1/projects); who may do what is the project's (portal/permissions.py): what the apps do
-// is every member's (shown apart), and of the project unit's own features one owner holds all, the base
+// is every member's, and of the project unit's own features one owner holds all, the base
 // is every member's, and groups the owner makes from the catalogue are given to members.
 
-import { account, act, api as service, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
-import type { Json } from '/auth/static/site.js';
+import { account, act, api as service, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, menuButton, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
+import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { taskList } from '../lib/tasks';
@@ -74,32 +74,44 @@ export async function projects(): Promise<void> {
 
 // ── who may do what ─────────────────────────────────────────────────────
 
-/** One list of permissions (the base, or a group's): each app a set of boxes, its head box checking all
- * of its features (a whole app, or some of it). `save` gets the checked keys; read-only without it. */
-function permissions(catalogue: Json[], held: string[], save?: (keys: string[]) => Promise<unknown>, extra: (HTMLElement | false)[] = []): HTMLElement {
-  const boxes: HTMLInputElement[] = [];
-  const apps = catalogue.map(app => {
-    const items = (app.keys as Json[]).map(k => {
-      const b = h('input', { type: 'checkbox', name: k.key, checked: held.includes(k.key), disabled: !save }) as HTMLInputElement;
-      boxes.push(b);
-      return h('label', { class: 'check' }, b, ' ', k.name);
+interface Column { id: string; title: string; held: string[]; head: Child; save: (keys: string[]) => Promise<unknown> }
+
+/** Who may do what, as a table: a row a feature, under the app it is of; a column for every member and one for each
+ * group, a box where they meet. What the apps do is any member's: a word, no box. An app of several features has a box a
+ * column beside its name, for all of them. One 저장 takes every column that changed; read-only without `edit`. */
+function permissions(catalogue: Json[], common: Json[], columns: Column[], edit: boolean, done: () => void): HTMLElement {
+  const boxes = new Map(columns.map(c => [c.id, [] as HTMLInputElement[]]));
+  const box = (c: Column, name: string, label: string, checked = false) =>
+    h('input', { type: 'checkbox', name, 'data-perm': c.id, 'aria-label': `${c.title}: ${label}`, checked, disabled: !edit }) as HTMLInputElement;
+  const apps = [...catalogue.map(a => ({ app: a.app as string, name: a.name as string })), ...common.filter(c => !catalogue.some(a => a.app === c.app)).map(c => ({ app: c.app as string, name: c.name as string }))];
+  const save = h('button', { type: 'button', class: 'secondary', disabled: true, onclick: async () => {
+    if (await act(save, async () => { for (const c of changed()) await c.save(keysOf(c)); return true; })) done();
+  } }, t('저장')) as HTMLButtonElement;
+  const keysOf = (c: Column) => boxes.get(c.id)!.filter(b => b.checked).map(b => b.name);
+  const changed = () => columns.filter(c => boxes.get(c.id)!.some(b => b.checked !== c.held.includes(b.name)));
+  const bodies = apps.map(({ app, name }) => {
+    const keys = (catalogue.find(a => a.app === app)?.keys ?? []) as Json[], free = (common.find(c => c.app === app)?.what ?? []) as string[];
+    const mine = new Map(columns.map(c => [c.id, keys.map(k => box(c, k.key, k.name, c.held.includes(k.key)))]));
+    for (const c of columns) boxes.get(c.id)!.push(...mine.get(c.id)!);
+    const heads = keys.length < 2 ? [] : columns.map(c => {
+      const all = box(c, app, name), own = mine.get(c.id)!;
+      const sync = () => { const n = own.filter(b => b.checked).length; all.checked = n === own.length; all.indeterminate = n > 0 && n < own.length; };
+      all.addEventListener('change', () => { for (const b of own) b.checked = all.checked; });
+      for (const b of own) b.addEventListener('change', sync);
+      sync();
+      return all;
     });
-    const mine = items.map(l => l.querySelector('input') as HTMLInputElement);
-    const all = h('input', { type: 'checkbox', disabled: !save, 'aria-label': app.name }) as HTMLInputElement;
-    const sync = () => {
-      const n = mine.filter(b => b.checked).length;
-      all.checked = n === mine.length; all.indeterminate = n > 0 && n < mine.length;
-    };
-    all.addEventListener('change', () => { for (const b of mine) b.checked = all.checked; sync(); });
-    for (const b of mine) b.addEventListener('change', sync);
-    sync();
-    return h('fieldset', { class: 'perm-app' }, h('legend', null, h('label', { class: 'check' }, all, ' ', h('b', null, app.name))), items);
+    return h('tbody', { 'data-app': app },
+      h('tr', { class: 'of' }, h('th', { scope: 'rowgroup', colspan: heads.length ? 1 : columns.length + 1 }, name), heads.map(b => h('td', null, b))),
+      free.map(w => h('tr', null, h('td', null, w), h('td', { class: 'anyone muted', colspan: columns.length }, t('누구나')))),
+      keys.map((k, i) => h('tr', null, h('td', null, k.name), columns.map(c => h('td', null, mine.get(c.id)![i])))));
   });
-  return h('div', { class: 'perm-list' }, h('div', { class: 'perm-apps' }, apps),
-    (save || extra.length > 0) && h('div', { class: 'actions' },
-      save && h('button', { type: 'button', class: 'secondary', onclick: async (e: Event) => {
-        await act(e.target as HTMLButtonElement, () => save(boxes.filter(b => b.checked).map(b => b.name)));
-      } }, t('저장')), extra));
+  const el = h('div', { class: 'perm' },
+    h('div', { class: 'table-wrap' }, h('table', { class: 'rights' },
+      h('thead', null, h('tr', null, h('th', null), columns.map(c => h('th', { scope: 'col', 'data-perm': c.id, 'data-name': c.title }, c.head)))), bodies)),
+    edit && h('div', { class: 'actions' }, save));
+  el.addEventListener('change', () => { save.disabled = !changed().length; });
+  return el;
 }
 
 // ── one project ─────────────────────────────────────────────────────────
@@ -137,37 +149,36 @@ export async function project(cn: string): Promise<void> {
           if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}`))) reload();
         } }, t('빼기'))]);
   }));
-  // who may do what: what the apps do (every member's, not a permission), then the base every member holds and
-  // each group, from the catalogue of the project unit's features — the owner edits, the members read
+  // who may do what: the project unit's features (the catalogue) by who holds them, beside what any member does in the
+  // apps — the owner edits, the members read
   const catalogue = (p.catalogue ?? []) as Json[];
   const common = (p.common ?? []) as Json[];
   const edit = may.roles && live;
-  const rights = policy && section(t('권한'),
-    common.length > 0 && h('div', { class: 'item perm-common' },
-      h('div', { class: 'item-head' }, h('b', null, t('앱의 기능')), help(t('구성원이면 누구나 합니다. 권한으로 나누지 않습니다.'))),
-      h('ul', { class: 'perm-common-list' }, common.map(c => h('li', null, h('b', null, c.name), ' — ', c.what)))),
-    h('div', { class: 'item perm', 'data-perm': 'base' },
-      h('div', { class: 'item-head' }, h('b', null, t('모든 구성원')), help(t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.'))),
-      permissions(catalogue, policy.base as string[], edit ? keys => api().put(`${path}/base`, { keys }).then(reload) : undefined)),
-    groups.map(g => {
-      const title = h('input', { name: 'title', value: g.title, maxlength: 64, required: true, 'aria-label': t('권한 그룹 이름') }) as HTMLInputElement;
-      const holders = Object.entries(grants).filter(([, rs]) => rs.includes(g.id)).map(([u]) => u);
-      return h('div', { class: 'item perm', 'data-perm': g.id },
-        h('div', { class: 'item-head' }, edit && g.id !== 'admin' ? title : h('b', null, g.title),
-          h('span', { class: 'muted small' }, holders.length ? holders.join(', ') : t('준 사람 없음'))),
-        permissions(catalogue, g.keys as string[],
-          edit ? keys => api().put(`${path}/roles/${g.id}`, { title: title.value.trim(), keys }).then(reload) : undefined,
-          [edit && g.id !== 'admin' && h('button', { type: 'button', class: 'link danger-text', onclick: async (e: Event) => {
+  const who = (h: string[]) => h.length ? h.join(', ') : t('준 사람 없음');
+  const columns: Column[] = policy ? [
+    { id: 'base', title: t('모든 구성원'), held: policy.base as string[], save: keys => api().put(`${path}/base`, { keys }),
+      head: t('모든 구성원') },
+    ...groups.map(g => ({ id: g.id as string, title: g.title as string, held: g.keys as string[],
+      save: (keys: string[]) => api().put(`${path}/roles/${g.id}`, { title: g.title, keys }),
+      head: [h('span', null, g.title), edit && g.id !== 'admin' && menuButton(() => [{ items: [
+          { label: t('이름 바꾸기…'), run: async () => {
+            const name = h('input', { name: 'title', value: g.title, maxlength: 64, required: true }) as HTMLInputElement;
+            if (!await dialog(t('이름 바꾸기'), h('label', null, t('새 이름'), name), { ok: t('바꾸기') })) return;
+            if (name.value.trim() && await act(null, () => api().put(`${path}/roles/${g.id}`, { title: name.value.trim(), keys: g.keys }))) reload();
+          } },
+          { label: t('지우기…'), danger: true, run: async () => {
             if (!await dialog(t('권한 그룹 지우기'), h('p', null, t('{g} 을(를) 지웁니다. 받은 구성원에게서도 빠집니다.', { g: g.title })), { ok: t('지우기'), danger: true })) return;
-            if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/roles/${g.id}`))) reload();
-          } }, t('그룹 지우기'))]));
-    }),
+            if (await act(null, () => api().del(`${path}/roles/${g.id}`))) reload();
+          } }] }]),
+        h('small', { class: 'muted' }, who(Object.entries(grants).filter(([, rs]) => rs.includes(g.id)).map(([u]) => u)))] }))] : [];
+  const rights = policy && section([t('권한'), help(t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.'))], permissions(catalogue, common, columns, edit, reload),
     edit && form({ class: 'row' }, async (f, b) => {
       const title = String(values(f).title).trim();
       if (title && await act(b, () => api().put(`${path}/roles/new`, { title, keys: [] }))) reload();
     }, h('input', { name: 'title', required: true, maxlength: 64, placeholder: t('새 권한 그룹 (예: 일정관리자)') }), h('button', { class: 'secondary' }, t('그룹 만들기'))));
+  if (rights) rights.classList.add('whole');
   const joining = [
-    may.join && form({ class: 'inline' }, async (f, b) => {
+    may.join && form({ class: 'row' }, async (f, b) => {
       const r = await act(b, () => api().post(`${path}/join`, values(f)));
       if (r) { flash('ok', r.member ? t('프로젝트에 들어왔습니다.') : t('가입을 신청했습니다. 소유자가 승인하면 들어갑니다.')); reload(); }
     }, p.join_policy === 'request' && h('input', { name: 'note', maxlength: 200, placeholder: t('소유자에게 한마디 (선택)') }),
@@ -230,7 +241,7 @@ export async function project(cn: string): Promise<void> {
               if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/requests/${r.id}/reject`))) reload();
             } }, t('거절'))))) : empty(t('기다리는 신청이 없습니다.'))),
       may.manage && section(t('초대 링크'),
-        !p.archived && form({ class: 'inline' }, async (f, b) => {
+        !p.archived && form({ class: 'row' }, async (f, b) => {
           const r = await act(b, () => api().post(`${path}/invites`, values(f)));
           if (r) replace(main(), pageHead(p.title), section(t('링크를 만들었습니다'),
             h('p', null, t('이 링크는 지금 한 번만 보입니다. 받은 사람이 로그인한 채 열면 바로 구성원이 됩니다.')),

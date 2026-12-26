@@ -67,9 +67,10 @@ not permissions:
 | 노트 | register, rename and remove the project's vaults; read and write its notes (the files are every member's over SMB) |
 
 A **permission** is one of the features that exist only in the project unit and that no app or
-standard has, named by a key (`src/portal/permissions.py`, the catalogue). The project page shows the
-table above apart from them, and each app of the catalogue as a set of boxes, its head box checking
-all of its features.
+standard has, named by a key (`src/portal/permissions.py`, the catalogue). The project page shows
+both in one table: a row a feature under the app it is of, a column for every member and one for each
+group, and a box where they meet; what the apps do says "누구나" there, with no box. An app of
+several features has a box a column beside its name, for all of them.
 
 | app | key | allows |
 |---|---|---|

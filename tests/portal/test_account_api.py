@@ -136,7 +136,7 @@ def test_the_frame_knows_who_and_what_they_may_see(tmp_path, key, monkeypatch):
     assert account["icon"] and account["href"] == "/account/"  # where it opens, for the app list
     assert me["uid"] == "moon" and "사용자 관리" in [ln["label"] for ln in account["links"]]
     smb = next(x for x in me["cards"] if x["id"] == "smb")  # its ways to connect, each with its label
-    assert smb["code"][-2] == {"label": "macOS · Linux · 그 밖", "value": "smb://samba.m00nny.kr:38445/{user}"}
+    assert smb["code"][-2] == {"label": "macOS — Finder 의 '서버에 연결'에 · Linux — 파일 관리자 주소창에", "value": "smb://samba.m00nny.kr:38445/{user}"}
     assert smb["code"][-1]["value"] == "smb://samba.m00nny.kr:38445/"  # the server's list: one's storage and one's projects
     c, _ = sign_in(app)
     account = next(x for x in c.get("/auth/api/v1/me").json()["cards"] if x["id"] == "account")
