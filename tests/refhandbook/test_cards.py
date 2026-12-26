@@ -1,6 +1,7 @@
 """The cards that come with the server (cards.py, the folder cards): short, one situation each, found from the
 situation, and the only source of the sys- cards."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ def test_every_card_is_short_holds_one_topic_and_says_when_it_applies():
         assert decomposition({**e, "items": [{"kind": "step", "phase": "action", "ends": False, "goto": None, **i}
                                              for i in e["items"]]}) == [], e["id"]
     sizes = {p.name: len(p.read_text()) for p in Path(cards.__file__).parent.joinpath("cards").glob("*.md")}
-    assert max(sizes.values()) <= cards.MAX_CARD and sum(sizes.values()) < 60_000, sizes  # the pages they replace: 135 KB, one of 9.5 KB
+    assert max(sizes.values()) <= cards.MAX_CARD and sum(sizes.values()) < 80_000, sizes  # the pages they replace: 135 KB, one of 9.5 KB
 
 
 @pytest.mark.parametrize("text, why", [
@@ -130,3 +131,18 @@ def test_card_relation_names_live_in_their_own_namespace(hb):
     g = runtime.attach(hb).g
     assert [e["dst"] for e in g.edges(src=f"card:{a}", type_="rel_next")] == [f"card:{b}"]
     assert not g.edges(src=f"card:{a}", type_="next")
+
+
+def test_a_card_whose_matter_comes_from_elsewhere_says_so():
+    e = cards.parse("t", "# T\nWHEN: w\nKEYS: k\nSOURCE: the maker's guide (its licence)\n\n1. step")
+    assert e["items"][-1] == {"text": "Source: the maker's guide (its licence)", "kind": "note"}
+
+
+def test_an_ability_of_the_server_sends_to_cards_that_are_there_and_reads_in_english():
+    entries = {e["id"]: e for e in cards.load()[1]}
+    for e in entries.values():
+        assert all(i["goto"] in entries for i in e["items"] if i.get("goto")), e["id"]
+        said = " ".join([e["title"], e["condition"], e["objective"], e["body"], *(i["text"] for i in e["items"])])
+        assert "skill" not in e["tags"] or not re.search("[가-힣]", said), e["id"]  # the keywords alone are the user's words
+    design = [i["goto"] for i in entries["sys-design"]["items"] if i.get("goto")]
+    assert design[0] == "sys-design-subject" and design[-1] == "sys-design-look" and len(design) == 7

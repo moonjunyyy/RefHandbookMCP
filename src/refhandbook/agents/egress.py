@@ -22,6 +22,7 @@ and what they ask for is allowed, only not all at the same moment.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import os
 import re
@@ -207,6 +208,8 @@ class Supervisor:
             if await self._turn(j, held):
                 upstream = await self._tunnel(j, r, w)
             else:
+                with contextlib.suppress(Exception):  # what it asks is taken first: closed on unread, it would not hear why
+                    await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 2)
                 w.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 await asyncio.wait_for(w.drain(), 10)
         except Exception:  # noqa: BLE001 — a connection's trouble ends that connection, nothing else

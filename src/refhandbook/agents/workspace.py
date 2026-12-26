@@ -30,6 +30,7 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -45,6 +46,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -157,6 +159,17 @@ def _du(path: Path) -> int:
             except OSError:
                 pass
     return total
+
+
+@functools.cache
+def given_scripts() -> dict[str, tuple[dict[str, Any], str]]:
+    """The scripts everyone has, by name: (their record, their body). agents/scripts/scripts.toml declares them."""
+    here = Path(__file__).parent / "scripts"
+    out = {}
+    for name, d in tomllib.loads((here / "scripts.toml").read_text(encoding="utf-8")).items():
+        body = (here / d.pop("body")).read_text(encoding="utf-8")
+        out[name] = (d, body)
+    return out
 
 
 def _walk(path: Path) -> int:
@@ -361,15 +374,15 @@ class Workspace(Files):
         self.follow()
 
     def _given(self) -> str:
-        """What the kernel's two policies are made from, as a mark: they are worked out again only when it changes."""
+        """What the kernel's policies and scripts are made from, as a mark: they are worked out again only when it changes."""
         root = system_root(self.hb) if self.hb.path != ":memory:" else None
         seen = [str(p.stat().st_mtime_ns) if root and (p := root / d).is_dir() else "" for d in ("images", "layers")]
         env = [os.environ.get(k, "-") for k in ("RHB_SANDBOX_EGRESS", "RHB_SANDBOX_LIMITS", "RHB_SANDBOX_DEV_EXEC")]
-        return hashlib.sha256(json.dumps([str(root), seen, env, GIVEN_EGRESS, GIVEN_LIMITS]).encode()).hexdigest()[:16]
+        return hashlib.sha256(json.dumps([str(root), seen, env, GIVEN_EGRESS, GIVEN_LIMITS, given_scripts()]).encode()).hexdigest()[:16]
 
     def follow(self) -> None:
-        """The development and the default policy, made once per store (one the user removed stays removed), and
-        brought to what the server gives everyone whenever that has changed, while the kernel still owns them: a
+        """The development and the default policy, and the scripts everyone has (agents/scripts), made once per store
+        (one the user removed stays removed), and brought to what the server gives everyone whenever that has changed, while the kernel still owns them: a
         user's edit is left alone. Also a policy whose record says it is in force and that is not there is put back."""
         mark = self._given()
         failed = f"{mark} failed {int(time.time() // 3600)}"  # what did not go is tried again in an hour, or when it changed
@@ -383,14 +396,23 @@ class Workspace(Files):
                 self.g.log("kernel", f"policy {rec['attrs']['name']} could not be put back: {e}", rec["id"])
         if (row := self.g.db.execute("SELECT value FROM k_meta WHERE key = 'policies:given'").fetchone()) and row[0] in (mark, failed):
             return
+        told = bool(row) and row[0].startswith(f"{mark} failed")  # what does not go is said once, not every hour
         for name, spec in ((self.DEV, self.dev_policy_spec), (DEFAULT_POLICY, self.fresh_policy_spec)):
             try:
                 if name == self.DEV and self.caps.seed("policy", name, spec=spec()):
                     continue
-                self._refresh(name, spec())
+                self._refresh("policy", name, spec())
             except KernelError as e:
                 mark = failed
                 self.g.log("kernel", f"{name} policy not seeded or refreshed: {e}", f"policy:{name}")
+        for name, (spec, body) in given_scripts().items():  # after the policies: a script stands on what one shows
+            try:
+                if not self.caps.seed("script", name, spec=dict(spec), body=body):
+                    self._refresh("script", name, dict(spec), body)
+            except KernelError as e:  # its container has not what it needs yet
+                mark = failed
+                if not told:
+                    self.g.log("kernel", f"script {name} not given: {e}", f"script:{name}")
         with self.g.tx():
             self.g.db.execute("INSERT INTO k_meta VALUES ('policies:given', ?) ON CONFLICT(key) DO UPDATE SET"
                               " value = excluded.value", (mark,))
@@ -428,15 +450,15 @@ class Workspace(Files):
             if rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
                 self.caps.remove("form", forms.ONCE, actor="kernel", why="what is run once is a line of the container's shell (shell)")
 
-    def _refresh(self, name: str, spec: dict[str, Any]) -> str | None:
-        """Bring one of the kernel's policies to `spec`: only while the kernel still owns its versions."""
-        rec = self.caps.find("policy", name)
+    def _refresh(self, kind: str, name: str, spec: dict[str, Any], body: str | None = None) -> str | None:
+        """Bring one of the kernel's records to `spec` (and `body`): only while the kernel still owns its versions."""
+        rec = self.caps.find(kind, name)
         if rec is None or rec["author"] != "kernel" or rec["state"] != "active" or not rec["attrs"].get("version"):
             return None
         if self.caps.version(rec)["author"] != "kernel":
             return None
-        _, msg = self.caps.update("policy", name, spec=spec, actor="kernel", replace=True,
-                                  note="the server's configuration or layers changed")
+        _, msg = self.caps.update(kind, name, spec=spec, body=body, actor="kernel", replace=True,
+                                  note="what the server gives everyone changed")
         return None if msg.endswith("unchanged") else msg
 
     def _adopt(self) -> None:

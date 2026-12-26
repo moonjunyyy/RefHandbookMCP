@@ -773,3 +773,39 @@ def test_a_build_seen_before_it_is_committed_is_not_forgotten(ws, tmp_path, monk
     r.reap_lost()
     assert (r._claim() or {}).get("id") == again
     r.close()
+
+
+def _give(monkeypatch, **scripts):
+    monkeypatch.setattr(workspace, "given_scripts", lambda: {
+        n.replace("_", "-"): ({"interpreter": "sh", "policy": "dev", "description": n, "form": "inspect", "inputs": {}, "outputs": {"n": "integer"}}, b)
+        for n, b in scripts.items()})
+
+
+def test_a_script_everyone_has_follows_the_server_until_the_user_changes_it(ws, monkeypatch):
+    _give(monkeypatch, look="echo 1\n", count="echo 1\n", gone="echo 1\n")
+    ws.follow()
+    body = lambda n: ws.g.get_blob(ws.script(n)["attrs"]["blob"]).decode()  # noqa: E731
+    assert [ws.caps.find("script", n)["author"] for n in ("look", "count", "gone")] == ["kernel"] * 3
+    ws.caps.update("script", "count", body="echo mine\n", actor="user")
+    ws.caps.remove("script", "gone", actor="user", why="not wanted")
+    _give(monkeypatch, look="echo 2\n", count="echo 2\n", gone="echo 2\n")
+    ws.follow()
+    assert (body("look"), body("count")) == ("echo 2\n", "echo mine\n")
+    assert ws.caps.find("script", "gone")["state"] == "retired"
+
+
+def test_a_script_whose_container_has_not_what_it_needs_waits_and_is_said_once(ws, monkeypatch):
+    monkeypatch.setattr(workspace, "given_scripts", lambda: {"look": ({"interpreter": "no-such-interpreter", "policy": "dev"}, "x\n")})
+    said = lambda: ws.g.db.execute("SELECT count(*) FROM k_log WHERE event LIKE 'script look not given%'").fetchone()[0]  # noqa: E731
+    ws.follow()
+    assert ws.caps.find("script", "look") is None and said() == 1
+    now = time.time()
+    monkeypatch.setattr(workspace.time, "time", lambda: now + 3700)
+    ws.follow()
+    assert said() == 1
+
+
+def test_the_scripts_that_are_given_are_whole():
+    given = workspace.given_scripts()
+    spec, body = given["screen-check"]
+    assert set(spec["outputs"]) >= {"overflow", "contrast", "focus", "report", "sheet"} and "chromium" in body

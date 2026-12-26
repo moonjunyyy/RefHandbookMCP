@@ -265,7 +265,12 @@ one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`K
 (`* `) and numbered steps; a step `IF <condition>: <text> >> sys-<card>` is a branch (`ack(branch=…)`
 queues that card). A file over 1,600 characters, with more than 7 steps or a line over 280
 characters, or holding more than one topic, is not loaded: it is split. The signal cards (tag `signal`)
-are the ones `start` lists. A card saved through `save_entry` is held to the same idea: one topic, at most
+are the ones `start` lists, and those tagged `skill` the abilities it lists under CAN: each the first card of
+one way of working, whose steps send to the others (`design`: a screen made in seven parts; `long-job`;
+`lean-file`). A card whose matter comes from elsewhere says so (`SOURCE`): `design` is Anthropic's
+frontend-design skill (Apache License 2.0), divided and reworded. The scripts such a card runs are given with
+it: `src/refhandbook/agents/scripts/` (`scripts.toml` declares them), put in every store once as the kernel's
+records and brought to what stands there while the user has not changed them. A card saved through `save_entry` is held to the same idea: one topic, at most
 3,200 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
 
 **From a store of 0.10.** Opening a store that kept ledgers in tables moves it once (`kernel/graph_only.py`;
