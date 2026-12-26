@@ -206,14 +206,10 @@ def _schema(hb: Handbook) -> tuple[int, str]:
 def _stage(m: Store, what: str, fn: Callable[[], object]) -> None:
     """One stage of opening, by itself. A stage that fails is undone, said (the log, `m.problems`) and
     skipped: the stages that do not need it still run, and the store opens."""
-    db = m.hb.db
     try:
-        fn()
-        if db.in_transaction:  # each stage is durable by itself: a later one that fails undoes only its own work
-            db.commit()
+        with m.hb._tx():  # each stage is durable by itself: a later one that fails undoes only its own work
+            fn()
     except Exception as e:  # noqa: BLE001 — whatever it is, it does not take the server down
-        if db.in_transaction:
-            db.rollback()
         m.problems.append(f"{what} ({type(e).__name__}: {e})")
         log.exception("opening %s: %s failed and was skipped", m.hb.path, what)
 
@@ -265,12 +261,9 @@ def attach(hb: Handbook) -> Store:
             try:
                 if hb.backup("pre-graph"):
                     log.info("backed up %s to %s.pre-graph", hb.path, hb.path)
-                graph_only.migrate(m)
-                if hb.db.in_transaction:
-                    hb.db.commit()
+                with hb._tx():
+                    graph_only.migrate(m)
             except Exception as e:  # noqa: BLE001 — a store that cannot be moved stays as it was, and the server stays up
-                if hb.db.in_transaction:
-                    hb.db.rollback()
                 m.blocked = ("REFUSED: this store could not be moved to the graph and is as it was, at schema 2 "
                              f"({type(e).__name__}: {e}). Reading it, the cards and the sandbox work; a write to its "
                              "graph is refused until a server version that completes the move opens it. `refhandbook "

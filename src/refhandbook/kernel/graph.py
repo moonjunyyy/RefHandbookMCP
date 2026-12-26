@@ -306,10 +306,10 @@ class Graph:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield
+            self.db.execute("COMMIT")  # one that fails (a full disk) is undone too: it must not stay open
         except BaseException:
             self._undo("ROLLBACK")
             raise
-        self.db.execute("COMMIT")
 
     @contextmanager
     def budget(self, seconds: float) -> Iterator[None]:
