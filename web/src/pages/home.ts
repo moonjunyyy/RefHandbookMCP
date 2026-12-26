@@ -14,8 +14,9 @@
 // app on, the page is one action — add apps — which goes to the store (/apps); the main page itself is never
 // the store. Right after signing in it opens the person's start page; a visitor not signed in is sent to the sign-in page.
 
-import { act, button, cellsOf, choicesOf, dialog, flash, frame, h, keys, isUnit, main, menu, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle,
+import { act, button, cellsOf, choicesOf, dialog, flash, frame, go, h, keys, isUnit, main, menu, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle,
          tag, title, toggle, widgetsOf, LAUNCHER } from '/auth/static/site.js';
+import { setOn } from './apps';
 import type { Card, MenuSection, Placement, Size, Widget } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { arrange, reading, room, settle } from '../lib/arrange';
@@ -64,7 +65,21 @@ export async function home(): Promise<void> {
   }
   title('');
   if (!onApps().length) {  // nothing on yet: the one thing to do, which is in the store
-    replace(main(), h('div', { class: 'empty-home' }, primaryLink('/apps', t('앱 추가'))));
+    const offered = frame.cards.filter(c => c.optional && !prefs.apps.includes(c.id)).slice(0, 4);
+    const starter = (c: Card): HTMLElement => {
+      const b = button(t('켜기'), async () => {
+        await setOn(c, true);
+        await home();
+      }, 'secondary');
+      b.setAttribute('aria-label', t('{app} 켜기', { app: c.title }));
+      return h('li', { class: 'starter' }, h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon || c.title.slice(0, 1)),
+        h('span', { class: 'starter-text' }, h('strong', null, c.title), c.description && h('span', { class: 'small' }, c.description)), b);
+    };
+    replace(main(), h('div', { class: 'empty-home' },
+      h('h2', null, t('아직 올려 둔 앱이 없습니다')),
+      h('p', { class: 'empty-note' }, t('홈은 추가한 앱의 위젯이 모이는 곳입니다. 앱을 켜면 바로 이 자리에 올라오고, 위치와 크기는 나중에 끌어서 바꿀 수 있습니다.')),
+      offered.length > 0 && h('ul', { class: 'starters', 'aria-label': t('바로 켤 수 있는 앱') }, offered.map(starter)),
+      primaryLink('/apps', t('앱 추가'))));
     keys([]);
     return;
   }
@@ -309,20 +324,38 @@ export async function home(): Promise<void> {
     const now = paramsOf(w, p);
     const name = h('input', { type: 'text', name: 'title', maxlength: 60, value: p.title ?? '', placeholder: w.title });
     const size = h('select', { name: 'size' }, frame.sizes.map(s => h('option', { value: s.id, selected: s.id === sizeOf(p.size ?? w.size).id }, sizeWord(s))));
-    const fields = await Promise.all((w.params ?? []).map(async d =>
-      [d, h('select', { name: d.id }, (await choicesOf(d)).map(o => h('option', { value: o.value, selected: o.value === now[d.id] }, o.label)))] as const));
+    // a field whose choices cannot be read stays a text field: the dialog still opens, the other settings still keep
+    const fields = await Promise.all((w.params ?? []).map(async d => {
+      try {
+        const opts = await choicesOf(d);
+        return [d, h('select', { name: d.id }, opts.map(o => h('option', { value: o.value, selected: o.value === now[d.id] }, o.label)))] as const;
+      } catch {
+        return [d, h('input', { type: 'text', name: d.id, value: now[d.id] ?? d.default ?? '', placeholder: t('목록을 읽지 못했습니다') })] as const;
+      }
+    }));
     const body = h('div', { class: 'fields' }, h('label', null, t('제목'), name), h('label', null, t('크기'), size),
-      fields.map(([d, field]) => h('label', null, d.label, field)));
+      fields.map(([d, field]) => h('label', null, d.label, field)),
+      button(t('기본값으로'), async () => {
+        name.value = '';
+        size.value = sizeOf(w.size).id;
+        for (const [d, field] of fields) field.value = d.default ?? '';
+      }, 'link'));
+    // the place is known by what it was, not by where in the list: the list may have changed while this was open
+    const same = (q: Placement | undefined) => !!q && q.app === p.app && q.widget === p.widget && q.title === p.title
+      && JSON.stringify(q.params ?? {}) === JSON.stringify(p.params ?? {});
     if (!await dialog(`${c.title} · ${w.title}`, body, { ok: t('저장') })) return;
     const kept: Record<string, string> = {};
     for (const [d, field] of fields) if (field.value !== d.default) kept[d.id] = field.value;
     const own = name.value.trim();
-    const q = placements()[i];
+    const list = placements();
+    const at = same(list[i]) ? i : list.findIndex(same);
+    if (at < 0) { flash('error', t('설정하던 위젯이 이미 없습니다.')); return; }
+    const q = list[at];
     const next: Placement = { app: q.app, widget: q.widget, size: size.value };
     if (own) next.title = own;
     if (Object.keys(kept).length) next.params = kept;
     if (q.at) next.at = q.at;
-    await change(i, next);
+    await change(at, next);
   }
 
   /** The sheet of widgets (R12): by app, each a row — a switch, the title, what it shows, its size — kept as
@@ -330,7 +363,10 @@ export async function home(): Promise<void> {
    * drawn beside the list, by its own module (R16). */
   async function pick(): Promise<void> {
     const isOn = (c: Card, w: Widget) => placements().some(p => p.app === c.id && p.widget === w.id);
-    const preview = h('div', { class: 'pick-preview', 'aria-live': 'polite' });
+    // what is pointed at: the words in a small status line (read out), the cell drawn beside it is only to be seen
+    const status = h('p', { class: 'pick-preview-title small muted', 'aria-live': 'polite' });
+    const sample = h('div', { class: 'pick-sample', 'aria-hidden': 'true' });
+    const preview = h('div', { class: 'pick-preview' }, status, sample);
     let timer = 0;
     let shown = '';
     const show = (c: Card, w: Widget) => {
@@ -340,36 +376,76 @@ export async function home(): Promise<void> {
       timer = window.setTimeout(() => {
         shown = key;
         const s = sizeOf(w.size);
-        replace(preview, h('p', { class: 'pick-preview-title small muted' }, w.id === LAUNCHER ? c.title : `${c.title} · ${w.title}`, ' ', sizeWord(s)),
-          cell(c, w));
-        (preview.lastElementChild as HTMLElement).style.setProperty('--rows', String(cellsOf(s).rows));
-        (preview.lastElementChild as HTMLElement).classList.add(cellsOf(s).cols > 1 ? 'wide' : 'narrow');
+        status.textContent = `${w.id === LAUNCHER ? c.title : `${c.title} · ${w.title}`} ${sizeWord(s)}`;
+        const el = cell(c, w);
+        el.style.setProperty('--rows', String(cellsOf(s).rows));
+        el.classList.add(cellsOf(s).cols > 1 ? 'wide' : 'narrow');
+        replace(sample, el);
       }, 150);
     };
-    const rows = onApps().map(c => h('div', { class: 'pick-group' },
-      h('h3', null, c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title),
-      widgetsOf(c).map(w => {
+    const groups: { box: HTMLElement; rows: HTMLElement[] }[] = [];
+    const list = h('div', { class: 'pick-list' });
+    for (const c of onApps()) {
+      const rowsOf: HTMLElement[] = [];
+      const box = h('div', { class: 'pick-group' },
+        h('h3', null, c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title));
+      for (const w of widgetsOf(c)) {
         // another place of a widget that has settings: the count placed, and 하나 더
         const more = h('span', { class: 'pick-more' });
+        let row: HTMLElement | null = null;
         const fill = () => {
           const n = placements().filter(p => p.app === c.id && p.widget === w.id).length;
+          const box2 = row?.querySelector('input[type=checkbox]') as HTMLInputElement | null;
+          if (box2) box2.checked = n > 0;  // one of several switched off leaves the switch on
           replace(more, n > 1 && tag(`×${n}`), n > 0 && (w.params ?? []).length > 0
             && button(t('하나 더'), async () => { await keep(() => [...placements(), { app: c.id, widget: w.id }]); fill(); }, 'link'));
         };
-        fill();
-        const row = h('div', { class: 'pick-row', 'data-app': c.id, 'data-widget': w.id,
-                               onmouseenter: () => show(c, w), onfocusin: () => show(c, w) },
+        const name = w.id === LAUNCHER ? t('바로가기') : w.title;
+        const desc = w.id === LAUNCHER ? t('앱의 이름과 링크') : w.description;
+        row = h('div', { class: 'pick-row', 'data-app': c.id, 'data-widget': w.id,
+                         'data-find': `${c.title} ${name} ${desc ?? ''}`.toLowerCase(),
+                         onmouseenter: () => show(c, w), onfocusin: () => show(c, w), onclick: () => show(c, w) },
           toggle('', isOn(c, w), async on => {
-            await keep(() => on ? [...placements(), { app: c.id, widget: w.id }] : placements().filter(p => !(p.app === c.id && p.widget === w.id)));
+            await keep(() => {
+              const now = placements();
+              if (on) return [...now, { app: c.id, widget: w.id }];
+              // switched off: the last of its places goes, the others stay
+              let at = -1;
+              now.forEach((p, i) => { if (p.app === c.id && p.widget === w.id) at = i; });
+              return now.filter((_, i) => i !== at);
+            });
             fill();
           }, { 'aria-label': `${c.title} · ${w.title}` }),
           h('div', { class: 'pick-text' },
-            h('span', { class: 'pick-title' }, w.id === LAUNCHER ? t('바로가기') : w.title),
-            h('span', { class: 'pick-desc muted small' }, w.id === LAUNCHER ? t('앱의 이름과 링크') : w.description)),
+            h('span', { class: 'pick-title' }, name),
+            h('span', { class: 'pick-desc muted small' }, desc)),
           more, tag(sizeWord(sizeOf(w.size)), 'size'));
-        return row;
-      })));
-    await dialog(t('위젯 고르기'), h('div', { class: 'pick-wrap' }, h('div', { class: 'pick-list' }, rows), preview), { justClose: true });
+        fill();
+        rowsOf.push(row);
+        box.append(row);
+      }
+      groups.push({ box, rows: rowsOf });
+      list.append(box);
+    }
+    const none = h('p', { class: 'empty-note small', hidden: true }, t('찾는 위젯이 없습니다.'));
+    const find = h('input', { type: 'search', class: 'pick-search', autocomplete: 'off', 'aria-label': t('위젯 찾기'), placeholder: t('위젯 찾기'),
+      // Enter here must not close the sheet
+      onkeydown: (ev: KeyboardEvent) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); } },
+      oninput: () => {
+        const q = (find as HTMLInputElement).value.trim().toLowerCase();
+        let seen = 0;
+        for (const g of groups) {
+          let any = false;
+          for (const r of g.rows) { const hit = !q || (r.dataset.find ?? '').includes(q); r.hidden = !hit; if (hit) any = true; }
+          g.box.hidden = !any;
+          if (any) seen++;
+        }
+        none.hidden = seen > 0;
+      } });
+    const foot = h('p', { class: 'pick-foot small' }, t('찾는 앱이 없나요?'), ' ',
+      button(t('앱 더 찾기'), () => { (foot.closest('dialog') as HTMLDialogElement | null)?.close(''); go('/apps'); }, 'link'));
+    list.append(none);
+    await dialog(t('위젯 고르기'), h('div', { class: 'pick-wrap' }, find, h('div', { class: 'pick-body' }, list, preview), foot), { justClose: true });
   }
 
   // the grid's last cell is the way to more widgets: no row of tools above the grid (what the cells do is in their ⋯)
@@ -379,10 +455,12 @@ export async function home(): Promise<void> {
   /** The grid has the window's columns (the ruler's), each of them frame.grid units wide; a cell never asks for more
    * units than that: the sizes are the site's, the columns the window's. Every cell stands at its box (laid()), and
    * the way to more widgets takes the first free room, as the last cell of a flow did. */
+  const nothing = h('p', { class: 'empty-note add-hint', hidden: true }, t('올려 둔 위젯이 없습니다. 아래 + 위젯 고르기에서 앱의 내용을 이 자리에 올릴 수 있습니다.'));
   let drawn = 0;  // the unit columns the grid was last drawn for
   function draw(): void {
     const { shown, boxes, n } = laid();
     drawn = n;
+    nothing.hidden = shown.length > 0;
     grid.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
     grid.style.setProperty('--units', String(frame.grid));
     const [col, row] = room(boxes, 1, 1, n, Math.max(1, ...boxes.map(b => b.row)));  // after the last cell, not in a gap left above it
@@ -407,7 +485,7 @@ export async function home(): Promise<void> {
   const fitColumns = (): void => { if (units() !== drawn) draw(); };
 
   keys([{ key: 'w', label: t('위젯 고르기'), run: pick }]);
-  replace(main(), grid, ruler);
+  replace(main(), grid, nothing, ruler);
   grid.addEventListener('dragstart', ev => ev.preventDefault());  // a link or a picture in a cell is carried with the cell
   grid.addEventListener('contextmenu', ev => {
     if (ev.target !== grid) return;
