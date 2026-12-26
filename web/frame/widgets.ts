@@ -95,6 +95,11 @@ export async function mount(cell: HTMLElement, c: Card, w: Widget, size: Size = 
   cell.classList.toggle('unit', unit);
   if (unit) { replace(cell, tile(c, w.id === LAUNCHER ? c.title : p?.title || w.title)); return; }
   const body = h('div', { class: 'widget-body' });
+  // more of it than the cell holds scrolls inside; while there is more below, its end fades (parts.css)
+  const cut = (): void => { body.toggleAttribute('data-cut', body.scrollTop + body.clientHeight < body.scrollHeight - 2); };
+  body.addEventListener('scroll', cut, { passive: true });
+  new ResizeObserver(cut).observe(body);
+  new MutationObserver(cut).observe(body, { childList: true, subtree: true });
   const params = paramsOf(w, p);
   const words = h('span', { class: 'widget-said' });
   replace(cell, w.id === LAUNCHER ? null : h('div', { class: 'widget-head' },

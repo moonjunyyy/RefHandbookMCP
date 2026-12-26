@@ -3,7 +3,7 @@
 // module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
 // Claude's consent are server pages of their own.
 
-import { chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, message, mountPage, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, message, mountPage, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
 import type { Leave } from '/auth/static/site.js';
 import { t } from './lib/i18n';
 import { app } from './lib/app';
@@ -54,7 +54,7 @@ async function render(before = ''): Promise<void> {
   } catch (e) {
     // an app whose build is from before it had a module is a document of its own still: the server answers its address
     if (page && before && e instanceof TypeError && page.paths.some(p => p.startsWith('/apps/'))) { location.assign(location.href); return; }
-    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e))));
+    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e)), h('p', { class: 'actions' }, button(t('다시 시도'), () => render(path)))));
   } finally {
     drawing = false;
   }

@@ -12,6 +12,7 @@ import { n_, t } from '../lib/i18n';
 import { flowView } from './flows';
 import { POLICIES } from './projects';
 import { userRef } from '../lib/refs';
+import { writing } from '../lib/writing';
 
 const board = api('/board/api/v1');
 const P = '/board';
@@ -110,15 +111,17 @@ function noticeItem(n: Json, d: Board, render: Render, reload: () => void): HTML
 
 async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promise<void> {
   const head = h('input', { name: 'title', required: true, maxlength: d.limits.title, value: n?.title ?? '', autocomplete: 'off' });
-  const text = h('textarea', { name: 'body', required: true, rows: 8, maxlength: d.limits.notice }, n?.body ?? '');
+  const text = h('textarea', { id: 'notice-body', name: 'body', required: true, rows: 8, maxlength: d.limits.notice }, n?.body ?? '');
   const pin = h('input', { type: 'checkbox', name: 'pinned', checked: !!n?.pinned });
-  const ok = await dialog(n ? t('공지 고치기') : t('공지 쓰기'), h('div', null,
+  const ok = await dialog(n?.id ? t('공지 고치기') : t('공지 쓰기'), h('div', null,
     h('label', null, t('제목'), head),
-    h('label', null, t('내용'), help(t('마크다운으로 씁니다. HTML 은 글자 그대로 보입니다.')), text),
-    h('label', { class: 'check' }, pin, ' ', t('맨 위에 고정'))), { ok: n ? t('저장') : t('올리기') });
+    h('label', { for: 'notice-body' }, t('내용'), help(t('마크다운으로 씁니다. HTML 은 글자 그대로 보입니다.'))), writing(text),
+    h('label', { class: 'check' }, pin, ' ', t('맨 위에 고정'))), { ok: n?.id ? t('저장') : t('올리기') });
   if (!ok) return;
   const v = { title: head.value, body: text.value, pinned: pin.checked };
-  if (await act(null, () => n ? board.patch(`/notices/${n.id}`, v) : board.post('/notices', v))) reload();
+  const id = n?.id;
+  if (await act(null, () => id ? board.patch(`/notices/${id}`, v) : board.post('/notices', v))) reload();
+  else await noticeDialog(d, { ...n, ...v }, reload);  // it did not go: what was written is still there to send
 }
 
 // ── shares ──────────────────────────────────────────────────────────────

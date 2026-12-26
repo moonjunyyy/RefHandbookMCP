@@ -38,7 +38,7 @@
 # (its widgets: [[app.widget]], docs/frame.md §4). `optional = false` keeps an app out of the catalog and in
 # the person's own menu (the account); `default = true` has an optional app on for an account with no settings
 # kept yet (docs/frame.md §2). A widget: id, title, description (one line, for the person choosing it),
-# module, size (one of portal/site.py SIZES: columns x rows of cells, 1x1 … 4x2, or icon — the person may resize a placed one),
+# module, size (one of portal/site.py SIZES: columns x rows of cells, 1x1 … 4x4, or icon — the person may resize a placed one),
 # tr.en = { title, description }. Its settings, which a person keeps with each place they give the widget:
 # [[app.widget.param]] — id, label, and either default with choices = [{ value, label }] or
 # from = { path, list, value, label } (the person's own objects, read from a path of the site) with all (the
@@ -672,6 +672,7 @@ link = [{ label = "프로젝트", href = "/projects", tr = { en = "Projects" } }
   title = "내 프로젝트"
   description = "내가 속한 프로젝트 — 몇 개인지, 구성원과 내 역할"
   module = "/apps/site/widgets/projects.js"
+  size = "1x2"
   tr.en = { title = "My projects", description = "The projects you belong to — how many, their members and your role" }
 
 [[app]]
@@ -707,6 +708,7 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
   title = "다가오는 일"
   description = "앞으로 7일 — 날마다 얼마나 찼는지와 그 일정"
   module = "/apps/site/widgets/calendar.js"
+  size = "1x2"
   tr.en = { title = "Coming up", description = "The next seven days — how full each is, and its events" }
     [[app.widget.param]]
     id = "days"
@@ -744,6 +746,7 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
   title = "할 일"
   description = "체크리스트 — 마감별로 묶고 얼마나 끝냈는지, 홈에서 바로 적고 체크"
   module = "/apps/site/widgets/calendar.js"
+  size = "1x2"
   tr.en = { title = "Tasks", description = "A checklist — grouped by when it is due, how much is done, written and ticked on the main page" }
     [[app.widget.param]]
     id = "list"
@@ -799,6 +802,7 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
   title = "최근 노트"
   description = "7일 동안 고친 노트 수와 2주의 흐름, 최근에 고친 노트"
   module = "/apps/site/widgets/vault.js"
+  size = "1x2"
   tr.en = { title = "Recent notes", description = "How many notes changed in 7 days, two weeks of it, the notes changed last" }
     [[app.widget.param]]
     id = "vault"
@@ -817,6 +821,7 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
   title = "태그"
   description = "볼트의 태그를 노트 수만큼의 막대로 — 누르면 그 태그로 찾기"
   module = "/apps/site/widgets/vault.js"
+  size = "1x2"
   tr.en = { title = "Tags", description = "The vault's tags as bars by their notes — open one to search for it" }
     [[app.widget.param]]
     id = "vault"
@@ -927,6 +932,7 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
   title = "공개 보드"
   description = "공지 — 고정된 것부터 — 와 새로 공유된 프리셋·기능 단위"
   module = "/apps/site/widgets/board.js"
+  size = "1x2"
   tr.en = { title = "Public board", description = "The notices, pinned first, and the presets and units shared last" }
   [[app.route]]
   path = "/board/api/"

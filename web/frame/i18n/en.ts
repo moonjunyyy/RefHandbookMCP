@@ -14,6 +14,7 @@ export const EN: Record<string, string> = {
   '로그아웃': 'Sign out',
   '로그인': 'Sign in',
   '도움말': 'Help',
+  '쓰던 글을 버릴까요?': 'Throw away what you were writing?',
   '확인': 'OK',
   '취소': 'Cancel',
   '열기': 'Open',

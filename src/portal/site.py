@@ -32,7 +32,8 @@ NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 # GRID-th of a cell's side: the room of an app's mark with its name under it. A size counts units (columns, rows):
 # "icon" is one unit — what a launcher takes, and the first, so the default; the ones named NxM are N by M cells.
 GRID = 2
-SIZES: dict[str, tuple[int, int]] = {"icon": (1, 1), "1x1": (2, 2), "2x1": (4, 2), "1x2": (2, 4), "2x2": (4, 4), "3x1": (6, 2), "3x2": (6, 4), "4x2": (8, 4)}
+# A cell is as tall as its size says (parts.css .widgets), so a widget of a list wants a tall one: any of 1-4 by 1-4 cells.
+SIZES: dict[str, tuple[int, int]] = {"icon": (1, 1)} | {f"{c}x{r}": (c * GRID, r * GRID) for r in range(1, 5) for c in range(1, 5)}
 THEMES = ("auto", "light", "dark")  # the values of a person's theme (docs/frame.md §1)
 FRAME = 1  # the version of the frame the sign-in serves (/auth/static/site.js, theme.css, parts.css)
 # The catalog's tags (docs/apps-vault-calendar.md §1.1): a fixed vocabulary an app picks from, so the catalog

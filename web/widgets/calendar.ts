@@ -136,7 +136,7 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   let colour: (o: Occurrence) => string = () => '';
   const counts = new Map<string, number>();
   const agenda = h('div', { class: 'month-agenda' });
-  const grid = h('div');
+  const grid = h('div', { class: 'month-room' });
   const room = Math.max(1, fit(ctx) - ctx.size.rows * 2);  // the month takes most of the cell: the picked day's list gets the rest
   function drawAgenda(): void {
     const day = onDay(list, picked);

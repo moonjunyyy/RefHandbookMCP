@@ -60,6 +60,7 @@ const EN = {
   "로그아웃": "Sign out",
   "로그인": "Sign in",
   "도움말": "Help",
+  "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
   "취소": "Cancel",
   "열기": "Open",
@@ -435,15 +436,19 @@ async function call(method, url, body) {
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== void 0) headers["Content-Type"] = "application/json";
   let r;
-  try {
-    r = await fetch(url, {
-      method,
-      headers,
-      body: body === void 0 ? void 0 : JSON.stringify(body),
-      credentials: "same-origin"
-    });
-  } catch {
-    throw new ApiError(0, "network", t("서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요."));
+  for (let again = 0; ; again++) {
+    try {
+      r = await fetch(url, {
+        method,
+        headers,
+        body: body === void 0 ? void 0 : JSON.stringify(body),
+        credentials: "same-origin"
+      });
+      break;
+    } catch {
+      if (method !== "GET" || again === 2) throw new ApiError(0, "network", t("서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요."));
+      await new Promise((go2) => setTimeout(go2, 400 * 4 ** again));
+    }
   }
   const text = await r.text();
   let data = null;
@@ -753,7 +758,29 @@ function empty(text) {
   return h("p", { class: "empty muted" }, text);
 }
 function help(text) {
-  return h("details", { class: "help" }, h("summary", { title: t("도움말") }, "i"), h("p", null, text));
+  const words = h("p", null, text);
+  const d = h("details", { class: "help" }, h("summary", { title: t("도움말") }, "i"), words);
+  const away = (ev) => {
+    if (!(ev.target instanceof Node && d.contains(ev.target))) d.open = false;
+  };
+  const esc = (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      d.open = false;
+      d.querySelector("summary")?.focus();
+    }
+  };
+  d.addEventListener("toggle", () => {
+    for (const [f, fn] of [["pointerdown", away], ["focusin", away], ["keydown", esc]]) d.open ? document.addEventListener(f, fn, true) : document.removeEventListener(f, fn, true);
+    if (!d.open) return;
+    words.style.setProperty("--shift", "0px");
+    const r = words.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12;
+    if (r.right > edge) words.style.setProperty("--shift", `${Math.max(12 - r.left, edge - r.right)}px`);
+    if (r.bottom > innerHeight) words.scrollIntoView({ block: "nearest" });
+  });
+  words.addEventListener("click", (ev) => ev.preventDefault());
+  return d;
 }
 function meta(...children) {
   return h("p", { class: "meta" }, ...children);
@@ -915,6 +942,9 @@ function dialog(heading, body, opts = {}) {
     d.addEventListener("close", () => {
       resolve(d.returnValue === "ok");
       d.remove();
+    });
+    d.addEventListener("cancel", (ev) => {
+      if ([...d.querySelectorAll("textarea")].some((x) => x.value.trim() && x.value !== x.defaultValue) && !confirm(t("쓰던 글을 버릴까요?"))) ev.preventDefault();
     });
     d.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" || ev.isComposing) return;
@@ -1350,6 +1380,12 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
     return;
   }
   const body = h("div", { class: "widget-body" });
+  const cut2 = () => {
+    body.toggleAttribute("data-cut", body.scrollTop + body.clientHeight < body.scrollHeight - 2);
+  };
+  body.addEventListener("scroll", cut2, { passive: true });
+  new ResizeObserver(cut2).observe(body);
+  new MutationObserver(cut2).observe(body, { childList: true, subtree: true });
   const params = paramsOf(w, p);
   const words = h("span", { class: "widget-said" });
   replace(cell, w.id === LAUNCHER ? null : h(

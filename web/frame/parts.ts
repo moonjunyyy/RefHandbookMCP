@@ -26,11 +26,16 @@ async function call(method: string, url: string, body?: unknown): Promise<Json> 
   if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let r: Response;
-  try {
-    r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-                           credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, 'network', t('서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.'));
+  for (let again = 0; ; again++) {
+    try {
+      r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+                             credentials: 'same-origin' });
+      break;
+    } catch {
+      // a reading that met a dropped connection (a service restarting, a machine that was busy) is asked again, twice
+      if (method !== 'GET' || again === 2) throw new ApiError(0, 'network', t('서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.'));
+      await new Promise(go => setTimeout(go, 400 * 4 ** again));
+    }
   }
   const text = await r.text();
   let data: Json = null;
@@ -330,7 +335,20 @@ export function empty(text: string): HTMLElement {
 
 /** One line of help, shown when asked for: the only place an explanation lives (§5 R3). */
 export function help(text: Child): HTMLElement {
-  return h('details', { class: 'help' }, h('summary', { title: t('도움말') }, 'i'), h('p', null, text));
+  const words = h('p', null, text);
+  const d = h('details', { class: 'help' }, h('summary', { title: t('도움말') }, 'i'), words) as HTMLDetailsElement;
+  const away = (ev: Event) => { if (!(ev.target instanceof Node && d.contains(ev.target))) d.open = false; };
+  const esc = (ev: Event) => { if ((ev as KeyboardEvent).key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); d.open = false; d.querySelector('summary')?.focus(); } };
+  d.addEventListener('toggle', () => {
+    for (const [f, fn] of [['pointerdown', away], ['focusin', away], ['keydown', esc]] as const) d.open ? document.addEventListener(f, fn, true) : document.removeEventListener(f, fn, true);
+    if (!d.open) return;
+    words.style.setProperty('--shift', '0px');
+    const r = words.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12;
+    if (r.right > edge) words.style.setProperty('--shift', `${Math.max(12 - r.left, edge - r.right)}px`);
+    if (r.bottom > innerHeight) words.scrollIntoView({ block: 'nearest' });
+  });
+  words.addEventListener('click', ev => ev.preventDefault());  // reading it is no press on the label it stands in
+  return d;
 }
 
 /** What a thing says of itself under its name (its id, its state, its numbers): data, not an explanation. */
@@ -481,6 +499,10 @@ export function dialog(heading: string, body: Child, opts: { ok?: string; cancel
         h('div', { class: 'actions' },
           !opts.justClose && h('button', { type: 'button', class: 'secondary', onclick: () => d.close('') }, opts.cancel ?? t('취소')), okBtn)));
     d.addEventListener('close', () => { resolve(d.returnValue === 'ok'); d.remove(); });
+    // Esc does not throw away a text being written without asking
+    d.addEventListener('cancel', ev => {
+      if ([...d.querySelectorAll('textarea')].some(x => x.value.trim() && x.value !== x.defaultValue) && !confirm(t('쓰던 글을 버릴까요?'))) ev.preventDefault();
+    });
     // Enter confirms wherever the focus is — a select, a checkbox, a switch, the dialog itself — not only in a text
     // input (the form's implicit submission); a textarea keeps Enter, a button keeps its own; Esc is the dialog's own
     d.addEventListener('keydown', ev => {

@@ -1,17 +1,20 @@
 // The main page (/): the person's widgets — the pieces the apps they added offer (docs/frame.md §4),
 // at the places and in the sizes they gave them. The first thing on the page is the grid, handled in place
-// (docs/apps-vault-calendar.md §8.1, R10·R15): a widget is moved by dragging its head (a launcher: the cell)
-// to a place on the grid — it stays there, what it covers gives way downward, and nothing is packed back up
-// (lib/arrange.ts; a place belongs to the window's count of columns, and a width never arranged flows in order) —
-// resized by dragging its corner grip (it snaps to one of the sizes the site declares),
-// and every cell's ⋯ (right-click, Shift+F10) offers its settings (a title, the size, what the widget declares: kept with that place), the sizes, the four directions and taking it off; by keyboard a
-// focused cell moves a unit with Alt+←/→/↑/↓ and leaves with Delete. The grid's last cell, "위젯 고르기" (key w), is the
+// (docs/apps-vault-calendar.md §8.1, R10·R15): a widget is taken by any part of it that is not a control (with a finger,
+// held for a moment) and put down where it is let go: while it is carried the others give way as they will when it
+// lands, and go back when it moves on. It stays there, and nothing is packed back up (lib/arrange.ts; a place belongs to
+// the window's count of columns, and a width never arranged flows in order) until the person asks for it (빈자리 채우기).
+// Its corner grip sizes it the same way, to one of the sizes the site declares. A cell is as tall as its size says,
+// whatever is in it: what does not fit scrolls inside. Every cell's ⋯ (right-click, Shift+F10) offers its settings (a
+// title, the size, what the widget declares: kept with that place), wider and taller, the four directions and taking it
+// off; by keyboard a focused cell moves a unit with Alt+←/→/↑/↓, is sized with Shift+Alt and the arrows, and leaves with
+// Delete. The grid's last cell, "위젯 고르기" (key w), is the
 // one tool, with no row of tools above the grid: a sheet of the apps added, a row per widget — a switch, what it shows, its size, and 하나 더 for another place of a widget that has settings — with the widget
 // itself drawn beside the list as the row is pointed at (the preview is the module, not a picture). With no
 // app on, the page is one action — add apps — which goes to the store (/apps); the main page itself is never
 // the store. Right after signing in it opens the person's start page; a visitor not signed in is sent to the sign-in page.
 
-import { act, button, cellsOf, choicesOf, dialog, frame, h, keys, isUnit, main, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle,
+import { act, button, cellsOf, choicesOf, dialog, flash, frame, h, keys, isUnit, main, menu, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle,
          tag, title, toggle, widgetsOf, LAUNCHER } from '/auth/static/site.js';
 import type { Card, MenuSection, Placement, Size, Widget } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
@@ -33,9 +36,17 @@ function resolve(p: Placement): [Card, Widget] | null {
 
 const sizeWord = (s: Size) => isUnit(s) ? t('아이콘') : `${cellsOf(s).cols}×${cellsOf(s).rows}`;
 
-/** The declared size nearest to a wanted (cols, rows) — what a dragged corner snaps to. */
-function nearest(cols: number, rows: number): Size {
-  return frame.sizes.reduce((best, s) => Math.abs(s.cols - cols) + Math.abs(s.rows - rows) < Math.abs(best.cols - cols) + Math.abs(best.rows - rows) ? s : best, frame.sizes[0]);
+/** The declared size nearest to a wanted (cols, rows), none wider than `most` — what a dragged corner snaps to. */
+function nearest(cols: number, rows: number, most: number): Size {
+  const off = (s: Size): number => Math.abs(s.cols - cols) + Math.abs(s.rows - rows);
+  return frame.sizes.filter(s => s.cols <= most).reduce((best, s) => off(s) < off(best) ? s : best, frame.sizes[0]);
+}
+
+/** The declared size a step (a cell's side) wider or taller than one; from an icon, one cell; null when there is none. */
+function stepped(s: Size, cols: number, rows: number): Size | null {
+  const g = frame.grid, up = cols + rows > 0;
+  const to = isUnit(s) ? (up ? [g, g] : [0, 0]) : [s.cols + cols * g, s.rows + rows * g];
+  return frame.sizes.find(x => x.cols === to[0] && x.rows === to[1]) ?? null;
 }
 
 export async function home(): Promise<void> {
@@ -75,46 +86,128 @@ export async function home(): Promise<void> {
   }
   /** Whether the person has put anything at this width: then every cell keeps its place, and a size grows in place. */
   const arranged = (list: Placement[]): boolean => { const n = units(); return list.some(p => p.at?.[n]); };
-  /** The unit under a point of the page: the columns are even; the rows are as tall as their cells made them. */
-  function unitAt(x: number, y: number): [number, number] {
-    const r = grid.getBoundingClientRect();
+  /** A cell on the grid: its turn in the list, its box, and what it draws (the same of both: the element is kept). */
+  interface Held { i: number; b: Box; key: string }
+  const held = new Map<HTMLElement, Held>();
+
+  /** Give the cells their boxes; one that goes elsewhere slides there from where it is seen. */
+  function slide(els: readonly (HTMLElement | null)[], boxes: readonly Box[], put: () => void = () => els.forEach((el, k) => { if (el) stand(el, boxes[k]); })): void {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const was = els.map(el => el?.isConnected ? el.getBoundingClientRect() : null);
+    for (const el of els) for (const a of el?.getAnimations() ?? []) a.cancel();
+    put();
+    if (still) return;
+    els.forEach((el, k) => {
+      const from = was[k], to = el?.getBoundingClientRect();
+      if (!el || !from || !to || (Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1)) return;
+      el.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.3, .7, .3, 1)' });
+    });
+  }
+
+  // where a carried cell would stand
+  const outline = h('div', { class: 'widget-drop', 'aria-hidden': 'true' });
+
+  /** Carry a cell (or its corner) with the pointer until it is let go: the others stand as they will then. `ev` is where
+   * it was taken. Esc puts everything back. */
+  function carry(el: HTMLElement, ev: PointerEvent, what: 'move' | 'size'): void {
+    const { shown, boxes: start, n } = laid();
+    const els = shown.map(x => [...held].find(([, h]) => h.i === x.i)?.[0] ?? null);
+    const k = els.indexOf(el);
+    if (k < 0) return;
     const style = getComputedStyle(grid);
     const gap = parseFloat(style.columnGap) || 0;
-    const n = units();
-    const col = Math.floor((x - r.left + gap / 2) / ((r.width - gap * (n - 1)) / n + gap)) + 1;
-    let row = 1;
-    let top = r.top - gap / 2;
-    for (const tall of style.gridTemplateRows.split(' ').map(parseFloat).filter(v => !Number.isNaN(v))) {
-      if (y < top + tall + gap) break;
-      top += tall + gap;
-      row++;
-    }
-    return [col, row];
+    const right = (grid.clientWidth + gap) / n, down = parseFloat(style.gridAutoRows) + gap;  // from one unit to the next
+    const low = Math.max(0, ...start.filter((_, m) => m !== k).map(b => b.row + b.h - 1)) + 1;
+    const from = { x: ev.clientX, y: ev.clientY + scrollY };
+    let at = { x: ev.clientX, y: ev.clientY };
+    let want: Size = shown[k].size;
+    let now = start;
+    let seen = '';
+    getSelection()?.removeAllRanges();
+    document.body.classList.add('arranging');
+    el.classList.add(what === 'move' ? 'carried' : 'resizing');
+    grid.classList.add('arranging');
+    grid.style.setProperty('--right', `${right}px`); grid.style.setProperty('--down', `${down}px`);
+
+    const draw1 = (): void => {
+      const dx = at.x - from.x, dy = at.y + scrollY - from.y;
+      const b = { ...start[k] };
+      if (what === 'move') {
+        el.style.transform = `translate(${dx}px, ${dy}px)`;
+        b.col = Math.max(1, Math.min(b.col + Math.round(dx / right), n - b.w + 1));
+        b.row = Math.max(1, Math.min(b.row + Math.round(dy / down), low));
+      } else {
+        // its left edge stays: it grows as far as the grid goes to the right. One not drawn wider or narrower keeps the
+        // width it has, which can be more than this window shows
+        const own = shown[k].size.cols, aside = Math.abs(dx) < right / 2;
+        want = nearest(aside ? own : b.w + dx / right, b.h + dy / down, aside ? own : n - b.col + 1);
+        if (aside && want.cols !== own) want = frame.sizes.find(s => s.cols === own && s.rows === want.rows) ?? want;
+        b.w = Math.min(want.cols, n); b.h = want.rows;
+      }
+      const key = [b.col, b.row, b.w, b.h, want.id].join();
+      if (key === seen) return;
+      seen = key;
+      now = start.map(x => ({ ...x }));
+      now[k] = b;
+      settle(now, k);
+      if (what === 'size') { stand(el, b); el.dataset.size = want.id; el.dataset.sizing = sizeWord(want); }
+      else { stand(outline, b); if (outline.parentElement !== grid) grid.appendChild(outline); }
+      slide(els.map((x, m) => m === k ? null : x), now);
+    };
+    // near an edge of the window the page goes on under the pointer
+    let frameId = 0;
+    const edge = (): void => {
+      const by = at.y < 72 ? at.y - 72 : at.y > innerHeight - 72 ? at.y - innerHeight + 72 : 0;
+      if (by) { scrollBy(0, by / 5); draw1(); }
+      frameId = requestAnimationFrame(edge);
+    };
+    const move = (e: PointerEvent): void => { if (e.pointerId === ev.pointerId) { at = { x: e.clientX, y: e.clientY }; draw1(); } };
+    const hold = (e: Event): void => e.preventDefault();  // a finger that carries does not scroll, nor open the browser's menu
+    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); } };
+    const up = (e: PointerEvent): void => { if (e.pointerId === ev.pointerId) end(e.type === 'pointerup'); };
+    const end = (keepIt: boolean): void => {
+      cancelAnimationFrame(frameId);
+      for (const [t, f, o] of on) removeEventListener(t, f as EventListener, o);
+      addEventListener('click', stop, { capture: true, once: true });  // the press that carried it is no click on what is in it
+      setTimeout(() => removeEventListener('click', stop, true));
+      document.body.classList.remove('arranging'); grid.classList.remove('arranging');
+      const changed = keepIt && (what === 'size' ? want.id !== shown[k].size.id : now[k].col !== start[k].col || now[k].row !== start[k].row);
+      const b = now[k], p = shown[k].p;
+      const back = (): void => slide(els, start, () => {
+        els.forEach((x, m) => { if (x) stand(x, start[m]); });
+        el.style.transform = ''; el.dataset.size = shown[k].size.id; delete el.dataset.sizing;
+        el.classList.remove('carried', 'resizing'); outline.remove();
+      });
+      if (!changed) { back(); return; }
+      if (what === 'move') slide(els, now, () => { els.forEach((x, m) => { if (x) stand(x, now[m]); }); el.style.transform = ''; el.classList.remove('carried'); outline.remove(); });
+      void act(null, () => what === 'move' ? put(shown[k].i, x => { x.col = b.col; x.row = b.row; }) : put(shown[k].i, () => undefined, { ...p, size: want.id }))
+        .then(done => { if (done === undefined || !el.isConnected) return; if (el.dataset.sizing) back(); }, back);
+    };
+    const stop = (e: Event): void => { e.preventDefault(); e.stopPropagation(); };
+    const on: [string, unknown, AddEventListenerOptions][] = [['pointermove', move, {}], ['pointerup', up, {}], ['pointercancel', up, {}], ['keydown', key, { capture: true }],
+      ['touchmove', hold, { passive: false }], ['contextmenu', hold, { capture: true }]];
+    for (const [t, f, o] of on) addEventListener(t, f as EventListener, o);
+    frameId = requestAnimationFrame(edge);
+    draw1();
   }
-  // a drag in flight: which cell, and the unit of it the pointer holds; the outline is where it would stand
-  let grab: { i: number; dx: number; dy: number; w: number; h: number } | null = null;
-  const outline = h('div', { class: 'widget-drop', 'aria-hidden': 'true' });
-  const target = (ev: DragEvent): Box | null => {
-    if (!grab) return null;
-    const [col, row] = unitAt(ev.clientX, ev.clientY);
-    return { col: Math.max(1, Math.min(col - grab.dx, units() - grab.w + 1)), row: Math.max(1, row - grab.dy), w: grab.w, h: grab.h };
-  };
-  grid.addEventListener('dragover', ev => {
-    const b = target(ev);
-    if (!b) return;
-    ev.preventDefault();
-    stand(outline, b);
-    if (outline.parentElement !== grid) grid.appendChild(outline);
-  });
-  grid.addEventListener('dragleave', ev => { if (!(ev.relatedTarget instanceof Node) || !grid.contains(ev.relatedTarget)) outline.remove(); });
-  grid.addEventListener('drop', ev => {
-    const b = target(ev);
-    const held = grab;
-    outline.remove();
-    if (!b || !held) return;
-    ev.preventDefault();
-    void act(null, () => put(held.i, at => { at.col = b.col; at.row = b.row; }));
-  });
+  /** What in a cell is its own to press, type in or select: a cell is not taken by it. */
+  const OWN = 'a, button, input, select, textarea, label, summary, [contenteditable], .note-body, .widget-grip';
+  /** A press on a cell takes it: a mouse once it has gone a little way, a finger once it has stayed a moment. */
+  function takes(el: HTMLElement, ev: PointerEvent): void {
+    const on = ev.target as Element;
+    if (ev.button !== 0 || !ev.isPrimary) return;
+    const own = on.closest(OWN);
+    if (own && el.contains(own) && el.dataset.widget !== LAUNCHER) return;  // a launcher is nothing but its link: it is taken by it
+    const finger = ev.pointerType !== 'mouse';
+    const start = (): void => { off(); carry(el, ev, 'move'); };
+    const go = (e: PointerEvent): void => {
+      if (e.pointerId !== ev.pointerId || Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < (finger ? 10 : 5)) return;
+      if (finger) off(); else start();  // a finger that goes at once scrolls
+    };
+    const timer = finger ? window.setTimeout(start, 320) : 0;
+    const off = (): void => { clearTimeout(timer); removeEventListener('pointermove', go); removeEventListener('pointerup', off); removeEventListener('pointercancel', off); };
+    addEventListener('pointermove', go); addEventListener('pointerup', off); addEventListener('pointercancel', off);
+  }
 
   function cell(c: Card, w: Widget, i = -1, p?: Placement, b?: Box): HTMLElement {
     const size = sizeOf(p?.size ?? w.size);
@@ -122,75 +215,38 @@ export async function home(): Promise<void> {
                               tabindex: i >= 0 ? 0 : null, 'aria-label': `${c.title} · ${p?.title || w.title}` });
     void mount(el, c, w, size, p);  // the module draws as much as the cell's size holds
     if (i < 0 || !b) return el;
-    stand(el, b);
-    const sections = (): MenuSection[] => [
-      { title: `${c.title} · ${p?.title || w.title}`, items: [{ label: t('설정'), run: () => settings(i) }] },
-      { items: frame.sizes.map(s => ({ label: sizeWord(s), detail: s.id === size.id ? t('지금') : undefined, disabled: s.id === size.id,
-                                                                      run: () => resize(i, s) })) },
-      { items: [
-        { label: t('왼쪽으로'), kbd: 'Alt+←', run: () => shift(i, -1, 0), disabled: b.col <= 1 },
-        { label: t('오른쪽으로'), kbd: 'Alt+→', run: () => shift(i, 1, 0), disabled: b.col + b.w - 1 >= units() },
-        { label: t('위로'), kbd: 'Alt+↑', run: () => shift(i, 0, -1), disabled: b.row <= 1 },
-        { label: t('아래로'), kbd: 'Alt+↓', run: () => shift(i, 0, 1) },
-        { label: t('빼기'), kbd: 'Del', run: () => remove(i), danger: true } ] }];
-    // the handle: the head of a widget, the whole cell of a launcher
-    const handle = w.id === LAUNCHER ? el : (el.querySelector('.widget-head') as HTMLElement | null) ?? el;
-    handle.setAttribute('draggable', 'true');
-    handle.classList.add('handle');
-    handle.addEventListener('dragstart', ev => {
-      ev.dataTransfer?.setData('text/plain', String(i));
-      ev.dataTransfer!.effectAllowed = 'move';
-      el.classList.add('dragging');
-      const [col, row] = unitAt(ev.clientX, ev.clientY);  // the unit of the cell the pointer holds goes where the pointer goes
-      grab = { i, dx: Math.max(0, Math.min(col - b.col, b.w - 1)), dy: Math.max(0, Math.min(row - b.row, b.h - 1)), w: b.w, h: b.h };
-    });
-    handle.addEventListener('dragend', () => { el.classList.remove('dragging'); grab = null; outline.remove(); });
+    const me = (): Held => held.get(el)!;
+    const sections = (): MenuSection[] => {
+      const { i, b } = me();
+      const { cols, rows } = size, n = units();
+      return [
+        { title: `${c.title} · ${p?.title || w.title}`, items: [{ label: t('설정'), run: () => settings(i) }] },
+        { items: [
+          { label: t('넓게'), kbd: 'Shift+Alt+→', run: () => grow(i, 1, 0), disabled: !stepped(size, 1, 0) || cols >= n },
+          { label: t('좁게'), kbd: 'Shift+Alt+←', run: () => grow(i, -1, 0), disabled: !stepped(size, -1, 0) },
+          { label: t('길게'), kbd: 'Shift+Alt+↓', run: () => grow(i, 0, 1), disabled: !stepped(size, 0, 1) },
+          { label: t('짧게'), kbd: 'Shift+Alt+↑', run: () => grow(i, 0, -1), disabled: !stepped(size, 0, -1) },
+          { label: t('아이콘으로'), run: () => resize(i, frame.sizes.find(isUnit) ?? size), disabled: cols * rows === 1 } ] },
+        { items: [
+          { label: t('왼쪽으로'), kbd: 'Alt+←', run: () => shift(i, -1, 0), disabled: b.col <= 1 },
+          { label: t('오른쪽으로'), kbd: 'Alt+→', run: () => shift(i, 1, 0), disabled: b.col + b.w - 1 >= n },
+          { label: t('위로'), kbd: 'Alt+↑', run: () => shift(i, 0, -1), disabled: b.row <= 1 },
+          { label: t('아래로'), kbd: 'Alt+↓', run: () => shift(i, 0, 1) },
+          { label: t('빈자리 채우기'), run: pack },
+          { label: t('빼기'), kbd: 'Del', run: () => remove(i), danger: true } ] }];
+    };
+    el.addEventListener('pointerdown', ev => takes(el, ev));
     el.addEventListener('keydown', ev => {
       if (ev.target !== el) return;  // a key inside the widget's own content is its own
       const by: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-      if (ev.altKey && by[ev.key]) { ev.preventDefault(); void act(null, () => shift(i, by[ev.key][0], by[ev.key][1])); }
-      if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); void act(null, () => remove(i)); }
+      if (ev.altKey && by[ev.key]) { ev.preventDefault(); void act(null, () => (ev.shiftKey ? grow : shift)(me().i, by[ev.key][0], by[ev.key][1])); }
+      if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); void act(null, () => remove(me().i)); }
     });
     onMenu(el, sections);
     el.appendChild(h('div', { class: 'widget-tools' }, menuButton(sections)));
-    // the grip: dragged, the cell takes the nearest declared size; let go, it is kept
-    const grip = h('div', { class: 'widget-grip', title: t('크기'), 'aria-hidden': 'true' });
-    grip.addEventListener('pointerdown', ev => {
-      ev.preventDefault();
-      grip.setPointerCapture(ev.pointerId);
-      const r0 = el.getBoundingClientRect();
-      const gap = parseFloat(getComputedStyle(grid).gap) || 0;
-      const shown = Math.min(size.cols, columns() * frame.grid);  // a cell wider than the grid is drawn as wide as the grid
-      const unitW = (r0.width - gap * (shown - 1)) / shown;
-      const least = (parseFloat(getComputedStyle(grid).getPropertyValue('--cell')) - gap * (frame.grid - 1)) / frame.grid || 1;  // a unit row's least height (parts.css .widgets)
-      const unitH = Math.max(least, (r0.height - gap * (size.rows - 1)) / size.rows);
-      const maxCols = Math.max(1, Math.round((grid.clientWidth + gap) / (unitW + gap)));
-      let want: Size = size;
-      const at = (e: PointerEvent) => {
-        const cols = Math.min(maxCols, Math.max(1, Math.round((e.clientX - r0.left + gap / 2) / (unitW + gap))));
-        const rows = Math.max(1, Math.round((e.clientY - r0.top + gap / 2) / (unitH + gap)));
-        return nearest(Math.min(cols, Math.max(...frame.sizes.map(s => s.cols))), Math.min(rows, Math.max(...frame.sizes.map(s => s.rows))));
-      };
-      // while it is dragged the cell grows from where it stands (never past the grid's last column)
-      const onMove = (e: PointerEvent) => {
-        want = at(e);
-        stand(el, { col: b.col, row: b.row, w: Math.min(want.cols, units() - b.col + 1), h: want.rows });
-        el.dataset.size = want.id;
-        el.classList.add('resizing');
-      };
-      const back = () => { stand(el, b); el.dataset.size = size.id; };
-      const onUp = (e: PointerEvent) => {
-        grip.removeEventListener('pointermove', onMove); grip.removeEventListener('pointerup', onUp); grip.removeEventListener('pointercancel', onUp);
-        el.classList.remove('resizing');
-        if (e.type !== 'pointercancel' && want.id !== size.id) void act(null, async () => {
-          try { await resize(i, want); }
-          finally { back(); }  // kept: the grid was drawn again and this cell is gone; not kept: as it was
-        });
-        else back();
-      };
-      grip.addEventListener('pointermove', onMove); grip.addEventListener('pointerup', onUp); grip.addEventListener('pointercancel', onUp);
-    });
-    el.appendChild(grip);
+    // the grip: the corner carried, the cell takes the nearest declared size; let go, it is kept
+    el.appendChild(h('div', { class: 'widget-grip', title: t('크기'), 'aria-hidden': 'true',
+      onpointerdown: (ev: PointerEvent) => { if (ev.button === 0) { ev.preventDefault(); ev.stopPropagation(); carry(el, ev, 'size'); } } }));
     return el;
   }
 
@@ -221,11 +277,27 @@ export async function home(): Promise<void> {
     return keep(turn.map(m => next[m]), turn.indexOf(i));
   }
   const shift = (i: number, cols: number, rows: number) => put(i, b => { b.col += cols; b.row += rows; });
-  const remove = (i: number) => keep(placements().filter((_, k) => k !== i), i);
+  /** Keep an arrangement that takes something away, and offer the one before it. */
+  async function instead(next: Placement[], said: string, focus?: number): Promise<void> {
+    const before = placements();
+    await keep(next, focus);
+    flash('ok', said, { label: t('되돌리기'), run: () => void act(null, () => keep(before)) });
+  }
+  const remove = (i: number) => instead(placements().filter((_, k) => k !== i), t('위젯을 뺐습니다.'), i);
+  /** Close the gaps: the cells flow again at this width, in the reading order they stand in. */
+  function pack(): Promise<void> {
+    const n = units();
+    return instead(placements().map(p => { const { [n]: _, ...at } = p.at ?? {}; return { ...p, at }; }), t('빈자리를 채웠습니다.'));
+  }
   /** A cell's size (or its settings with it). Where the person has put things at this width it grows where it
    * stands and what it covers gives way; where they have not, the cells flow as they did. */
   const change = (i: number, as: Placement) => arranged(placements()) ? put(i, () => undefined, as) : keep(placements().map((p, k) => (k === i ? as : p)), i);
   const resize = (i: number, s: Size) => change(i, { ...placements()[i], size: s.id });
+  /** A step wider or taller (a cell's side; from an icon, one cell). */
+  const grow = (i: number, cols: number, rows: number): Promise<void> => {
+    const r = resolve(placements()[i]), s = r && stepped(sizeOf(placements()[i].size ?? r[1].size), cols, rows);
+    return s ? resize(i, s) : Promise.resolve();
+  };
 
   /** A place's own settings: its title, its size, and what the widget declares — each a choice, the person's
    * own objects read when this opens. Kept with the place; a setting left at the widget's own is not kept. */
@@ -270,7 +342,7 @@ export async function home(): Promise<void> {
         const s = sizeOf(w.size);
         replace(preview, h('p', { class: 'pick-preview-title small muted' }, w.id === LAUNCHER ? c.title : `${c.title} · ${w.title}`, ' ', sizeWord(s)),
           cell(c, w));
-        (preview.lastElementChild as HTMLElement).style.minHeight = `${cellsOf(s).rows * 120}px`;
+        (preview.lastElementChild as HTMLElement).style.setProperty('--rows', String(cellsOf(s).rows));
         (preview.lastElementChild as HTMLElement).classList.add(cellsOf(s).cols > 1 ? 'wide' : 'narrow');
       }, 150);
     };
@@ -313,16 +385,35 @@ export async function home(): Promise<void> {
     drawn = n;
     grid.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
     grid.style.setProperty('--units', String(frame.grid));
-    const [col, row] = room(boxes, 1, 1, n);
+    const [col, row] = room(boxes, 1, 1, n, Math.max(1, ...boxes.map(b => b.row)));  // after the last cell, not in a gap left above it
     more.style.gridColumn = String(col);
     more.style.gridRow = String(row);
-    replace(grid, shown.map((x, k) => cell(x.c, x.w, x.i, x.p, boxes[k])), more);
+    // a cell that draws the same keeps its element: what it shows is not asked for again because another was moved
+    const old = [...held];
+    const els = shown.map((x, k) => {
+      const key = JSON.stringify([x.p.app, x.p.widget, x.size.id, x.p.title ?? '', x.p.params ?? {}]);
+      const at = old.findIndex(([, o]) => o.key === key);
+      const el = at < 0 ? cell(x.c, x.w, x.i, x.p, boxes[k]) : old.splice(at, 1)[0][0];
+      held.set(el, { i: x.i, b: boxes[k], key });
+      return el;
+    });
+    for (const [el] of old) held.delete(el);
+    slide(els, boxes, () => {
+      els.forEach((el, k) => stand(el, boxes[k]));
+      if (els.length + 1 !== grid.children.length || els.some((el, k) => grid.children[k] !== el)) replace(grid, els, more);
+    });
   }
   /** A window that gives another count of columns has places of its own: the grid is drawn again for it. */
   const fitColumns = (): void => { if (units() !== drawn) draw(); };
 
   keys([{ key: 'w', label: t('위젯 고르기'), run: pick }]);
   replace(main(), grid, ruler);
+  grid.addEventListener('dragstart', ev => ev.preventDefault());  // a link or a picture in a cell is carried with the cell
+  grid.addEventListener('contextmenu', ev => {
+    if (ev.target !== grid) return;
+    ev.preventDefault();
+    menu({ x: ev.clientX, y: ev.clientY }, [{ items: [{ label: t('위젯 고르기'), kbd: 'w', run: pick }, { label: t('빈자리 채우기'), run: pack }] }], { label: t('홈') });
+  });
   draw();
   new ResizeObserver(fitColumns).observe(ruler);  // the ruler's width is the grid's: only a change of its columns moves a cell
 }

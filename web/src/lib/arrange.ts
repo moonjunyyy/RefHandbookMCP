@@ -11,9 +11,9 @@ export type Place = [number, number];
 const covers = (a: Box, b: Box): boolean =>
   a.col < b.col + b.w && b.col < a.col + a.w && a.row < b.row + b.h && b.row < a.row + a.h;
 
-/** The first free room of w by h units among the boxes, in reading order (w is at most n). */
-export function room(boxes: readonly (Box | null)[], w: number, h: number, n: number): Place {
-  for (let row = 1; ; row++) {
+/** The first free room of w by h units among the boxes, in reading order from a row on (w is at most n). */
+export function room(boxes: readonly (Box | null)[], w: number, h: number, n: number, from = 1): Place {
+  for (let row = from; ; row++) {
     for (let col = 1; col + w - 1 <= n; col++) {
       const want = { col, row, w, h };
       if (!boxes.some(b => b && covers(b, want))) return [col, row];
@@ -21,9 +21,9 @@ export function room(boxes: readonly (Box | null)[], w: number, h: number, n: nu
   }
 }
 
-/** The cells' boxes on a grid of n unit columns: a kept place holds while it is on the grid and free (the earlier
- * cell's, where two were kept on the same room); every other cell takes the first free room, in order. A cell wider
- * than the grid is as wide as the grid. */
+/** The cells' boxes on a grid of n unit columns: a kept place holds while it is on the grid; where another holds it by
+ * now (the earlier cell, one that has grown), the cell stands just below, in its own columns. Every other cell takes the
+ * first free room, in order. A cell wider than the grid is as wide as the grid. */
 export function arrange(sizes: readonly { cols: number; rows: number }[], places: readonly (Place | undefined)[], n: number): Box[] {
   const out: (Box | null)[] = sizes.map(() => null);
   sizes.forEach((s, i) => {
@@ -31,8 +31,9 @@ export function arrange(sizes: readonly { cols: number; rows: number }[], places
     if (!Array.isArray(at)) return;
     const [col, row] = at;
     const want = { col, row, w: Math.min(s.cols, n), h: s.rows };
-    if (Number.isInteger(col) && Number.isInteger(row) && col >= 1 && row >= 1 && col + want.w - 1 <= n
-        && !out.some(b => b && covers(b, want))) out[i] = want;
+    if (!(Number.isInteger(col) && Number.isInteger(row) && col >= 1 && row >= 1 && col + want.w - 1 <= n)) return;
+    for (let b; (b = out.find(x => x && covers(x, want))); ) want.row = b.row + b.h;
+    out[i] = want;
   });
   sizes.forEach((s, i) => {
     if (out[i]) return;

@@ -27,8 +27,8 @@ assert.deepEqual(b.map(at), kept);
 assert.deepEqual(arrange(sizes, [[1, 1], [9, 1], undefined, [11, 2], [9, 3]], 12).map(at), [[1, 1], [9, 1], [11, 1], [11, 2], [9, 3]]);  // a new cell: the first free room
 assert.deepEqual(arrange([S.icon, S.icon], [[3, 4], [1, 9]], 12).map(at), [[3, 4], [1, 9]]);  // room left empty stays empty
 
-// a kept place that is off the grid, or taken by an earlier cell, is not held
-assert.deepEqual(arrange([S['1x1'], S['1x1']], [[1, 1], [2, 2]], 12).map(at), [[1, 1], [3, 1]]);
+// a kept place that is off the grid is not held; one taken by an earlier cell gives way downward
+assert.deepEqual(arrange([S["1x1"], S["1x1"]], [[1, 1], [2, 2]], 12).map(at), [[1, 1], [2, 3]]);  // just below, in its own columns
 assert.deepEqual(arrange([S['1x1']], [[12, 1]], 12).map(at), [[1, 1]]);
 assert.deepEqual(arrange([S.icon, S.icon], [[0, 1], ['2', 1]], 12).map(at), [[1, 1], [2, 1]]);
 

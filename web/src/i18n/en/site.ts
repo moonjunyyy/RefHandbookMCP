@@ -412,4 +412,16 @@ export const SITE: Record<string, string> = {
   '폴더 만들기': 'Make the folder',
   '만들고 추가': 'Make it and add',
   '이 볼트의 폴더가 없습니다. 만들까요?': 'This vault\'s folder isn\'t there. Make it?',
+  // the home handled in place, a long text and its reading, a page that did not load
+  '넓게': 'Wider',
+  '좁게': 'Narrower',
+  '길게': 'Taller',
+  '짧게': 'Shorter',
+  '아이콘으로': 'As an icon',
+  '빈자리 채우기': 'Close the gaps',
+  '위젯을 뺐습니다.': 'The widget is off the page.',
+  '빈자리를 채웠습니다.': 'The gaps are closed.',
+  '되돌리기': 'Undo',
+  '보이는 모습': 'As it will be read',
+  '쓴 글이 여기에 보입니다.': 'What you write is shown here.',
 };
