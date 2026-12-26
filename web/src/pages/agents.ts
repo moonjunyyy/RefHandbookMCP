@@ -247,7 +247,7 @@ const WORK = 'work';  // the workspace's own id among the places (agents/places.
 const filesHref = (place: string, p = '') => `/agents/files${place === WORK ? '' : `/${place}`}${p ? `?path=${encodeURIComponent(p)}` : ''}`;
 
 /** The sandbox's files: the workspace (/work) and, beside it, every directory of the person's a policy mounts, under the
- * path the sandbox sees it at — one chip each, on the site's one folder page (lib/folder.ts). */
+ * path the sandbox sees it at — a tab each, on the site's one folder page (lib/folder.ts). */
 export async function files(pid = WORK): Promise<void> {
   const places: Json[] = (await agents.get('/places')).places;
   const p = places.find(x => x.id === pid);

@@ -385,7 +385,7 @@ Every app of the site file (`[[app]]`) is off until a person turns it on — exc
 calendar, the notes; `/me` says which, the code names none); a kept choice, an empty one too, stays as
 it is. The catalog (`/apps`)
 is a store: a card for each app they may see (`groups`) — its `icon`, its `title` (a link to the
-app's page), its one line (`description`), its `tags` — with a switch; a search and a row of chips
+app's page), its one line (`description`), its `tags` — with a switch; a search and a tray of kinds
 (전체 · 내 앱 · each tag) narrow the cards, and the order is the site file's. The app's page
 (`/app/<id>`) says more: `about` (what it does, one to three sentences), the widgets it offers the
 main page, its links, its address (`code`), and the same switch — on, and 열기 is its first action.

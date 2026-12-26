@@ -96,7 +96,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     }
     return [dot, c.label];
   };
-  /** A kind of the look: its choices as chips (the first is theme.css's own), and the way back to it. */
+  /** A kind of the look: its choices in a tray (the first is theme.css's own), and the way back to it. */
   const lookValue = (kind: LookKind, label: string) => {
     const choices = frame.look[kind] ?? [];
     if (choices.length < 2) return false;

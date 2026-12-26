@@ -398,6 +398,8 @@ LANG: dict[str, str] = {
     '관리자만 다시 보일 수 있습니다.': 'Only an administrator can show it again.',
     '공지는 관리자가 씁니다.': 'Notices are written by administrators.',
     '그런 기능 단위가 없습니다: {name}': 'No such unit: {name}',
+    '관리자만 할 수 있습니다': 'Only an administrator can do this',
+    '{name}: 이제 모든 사용자의 개발 컨테이너에 있습니다.': '{name}: now in every user\'s development container.',
     '이미 있는 기능 단위 이름입니다: {name}': 'A unit of that name exists: {name}',
     '이 단위는 이미지 {image} 위의 것인데, 그 위에 선 컨테이너가 없습니다. 먼저 만들어 주세요.': 'This unit is for the image {image}, and no container of yours stands on it. Make one first.',
     '{name} 은(는) 나만의 이미지 위에서 지은 것이라 공유할 수 없습니다.': '{name} is built on an image of your own and cannot be shared.',

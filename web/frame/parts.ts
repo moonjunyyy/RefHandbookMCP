@@ -257,13 +257,58 @@ export function pageHead(heading: Child, tabs?: { href: string; label: string }[
   if (typeof heading === 'string') title(heading);
   return h('div', { class: 'page-head' },
     h('h1', null, heading),
-    chipsOf(tabs ?? appPages()), views && chipsOf(views));
+    pagesRow('tabs', tabs ?? appPages()), views && pagesRow('segs', views));
 }
 
-/** A row of tabs, the current one marked; none when there is one or none. */
-function chipsOf(tabs: { href: string; label: string }[]): HTMLElement | null {
-  return tabs.length > 1 ? h('nav', { class: 'chips' }, tabs.map(tab =>
-    h('a', { class: `chip${tabCurrent(tab.href, tabs.map(x => x.href)) ? ' warn' : ''}`, href: tab.href }, tab.label))) : null;
+/** A row of pages, the current one marked: an app's (`tabs`: words on a line, the current one underlined) or the views of
+ * one page of it (`segs`: one tray, the current one raised). None when there is one or none. */
+function pagesRow(kind: 'tabs' | 'segs', pages: { href: string; label: string }[]): HTMLElement | null {
+  if (pages.length < 2) return null;
+  const all = pages.map(x => x.href);
+  return settle(h('nav', { class: kind }, pages.map(p =>
+    h('a', { href: p.href, 'aria-current': tabCurrent(p.href, all) ? 'page' : null }, p.label))), all.join(' '));
+}
+
+/** Which ends of a row that is wider than its place are cut (`data-cut`): parts.css fades them, so it reads as going on. */
+function cut(row: HTMLElement): void {
+  const left = row.scrollLeft > 1, right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+  if (left || right) row.dataset.cut = left && right ? 'both' : left ? 'start' : 'end'; else delete row.dataset.cut;
+}
+const WIDTHS = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(all => { for (const e of all) cut(e.target as HTMLElement); });
+
+/** Where a row's mark is: of a row that stays, and of one that is drawn again with its page (by its name) — with where
+ * it was on its way from, and since when, so that a row drawn again in the middle of it goes on from there. */
+const MARKED = new WeakMap<HTMLElement, DOMRect>(), LEFT = new Map<string, { at: DOMRect; from?: DOMRect; since: number }>();
+const SLIDE = 180;  // ms
+
+/** Puts the mark of a row (`.tabs`, `.segs`) on the one that is chosen (aria-current, aria-pressed): one mark, which slides
+ * there from where it was, since that is what changed. `name`: the row's, when a page draws it anew. Call it again
+ * whenever the choice changes; a row that never calls it shows the choice all the same (parts.css). */
+export function settle(row: HTMLElement, name = ''): HTMLElement {
+  const on = row.querySelector<HTMLElement>(':scope > [aria-current], :scope > [aria-pressed="true"]');
+  const mark = row.querySelector<HTMLElement>(':scope > * > .mark') ?? h('span', { class: 'mark', 'aria-hidden': 'true' });
+  if (!on) { mark.remove(); return row; }
+  on.append(mark);
+  const place = () => {
+    if (!row.isConnected || !mark.isConnected) return;
+    for (const a of mark.getAnimations()) a.cancel();  // measured where it stands, not where it was passing
+    const at = row.getBoundingClientRect(), to = mark.getBoundingClientRect();
+    if (!MARKED.has(row)) { row.addEventListener('scroll', () => cut(row), { passive: true }); WIDTHS?.observe(row); }
+    const now = new DOMRect(to.x - at.x + row.scrollLeft, to.y - at.y, to.width, to.height);  // in the row: the page may have moved
+    const left = name ? LEFT.get(name) : undefined, there = !!left && left.at.x === now.x && left.at.y === now.y;
+    const late = left && there ? performance.now() - left.since : 0;  // it is already on its way here
+    const from = MARKED.get(row) ?? (left && there ? (late < SLIDE ? left.from : undefined) : left?.at);
+    const moves = !!from && to.width > 0 && from.width > 0 && (from.x !== now.x || from.y !== now.y);
+    MARKED.set(row, now);
+    if (name) LEFT.set(name, { at: now, from: moves ? from : undefined, since: performance.now() - late });
+    if (moves && from && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+      mark.animate([{ transformOrigin: '0 0', transform: `translate(${from.x - now.x}px, ${from.y - now.y}px) scale(${from.width / now.width}, ${from.height / now.height})` },
+        { transformOrigin: '0 0', transform: 'none' }], { duration: SLIDE, easing: 'cubic-bezier(.3, .7, .3, 1)' }).currentTime = late;
+    if (row.scrollWidth > row.clientWidth) row.scrollLeft = Math.max(0, now.x - (row.clientWidth - now.width) / 2);
+    cut(row);
+  };
+  if (row.isConnected) place(); else requestAnimationFrame(place);
+  return row;
 }
 
 /** Whether a tab is the current page's: its own path, or the longest tab path the page is under. */
@@ -394,14 +439,19 @@ export function select(name: string, choices: [string, string][], value: string,
   return el;
 }
 
-/** One of several, as a row of chips (a filter, a view): the chosen one is pressed. */
+/** One of several, in one tray (a filter, a view, a setting): the chosen one is raised. `attrs`: `data-row` names the row
+ * when choosing draws the page again, so that its mark still goes from where it was. */
 export function choice(choices: [string, Child][], value: string, fn: (v: string) => void, attrs: Record<string, unknown> = {}): HTMLElement {
-  const row = h('div', { class: 'chips', role: 'group', ...attrs });
-  const draw = () => replace(row, choices.map(([v, label]) =>
-    h('button', { type: 'button', class: 'chip', 'aria-pressed': v === value ? 'true' : 'false',
-                  onclick: () => { if (v !== value) { value = v; draw(); fn(v); } } }, label)));
-  draw();
-  return row;
+  const name = String(attrs['data-row'] ?? attrs['data-look'] ?? '');
+  const row = h('div', { class: 'segs', role: 'group', ...attrs }, choices.map(([v, label]) =>
+    h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: (ev: Event) => {
+      if (v === value) return;
+      value = v;
+      for (const b of row.children) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
+      settle(row, name);
+      fn(v);
+    } }, label)));
+  return settle(row, name);
 }
 
 /** A form that, when submitted, runs `fn` with its button held. */

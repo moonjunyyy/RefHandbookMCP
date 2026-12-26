@@ -60,7 +60,7 @@ const MEASURE = (finger) => {
   }
   // controls a finger can hit
   if (finger) {
-    const controls = 'button:not(.link):not(.more), a.button, input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]), select, label.switch, body > header nav summary, body > header nav > a, body > header nav .app-bar > a, .page-head .chips a';
+    const controls = 'button:not(.link):not(.more), a.button, input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]), select, label.switch, body > header nav summary, body > header nav > a, body > header nav .app-bar > a, .page-head :is(.tabs, .segs) a';
     for (const el of document.querySelectorAll(controls)) {
       if (!seen(el) || el.closest('details:not([open]) > :not(summary), .peek, dialog:not([open])')) continue;
       const h = box(el).height;

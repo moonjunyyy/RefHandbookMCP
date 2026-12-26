@@ -80,7 +80,7 @@ async function run() {
   await shot(page, 'a-empty');
   await page.click('main a.primary');
   await page.waitForSelector('.catalog .store-card');
-  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .chips button.chip')).length >= 3 && (await cards(page)).length === 7 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
+  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .segs button')).length >= 3 && (await cards(page)).length === 7 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
   step('계정은 가게의 카드가 아니라 이름 메뉴 안이다', !(await page.$('.catalog [data-app=account]')) && (await texts(page, 'header details.me div a')).includes('계정'));
 
   // (b) the store (round 7): the apps added come first as tiles that open them; the rest are cards with one action, 추가 — no switch
@@ -110,11 +110,11 @@ async function run() {
     && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
-  step("칩은 '전체'와 태그다('내 앱'은 칩이 아니라 위의 타일)", !(await texts(page, '.catalog .chips button.chip')).includes('내 앱') && (await texts(page, '.catalog .chips button.chip'))[0] === '전체');
-  await page.click('.catalog .chips button.chip:text-is("일정")');
+  step("칩은 '전체'와 태그다('내 앱'은 칩이 아니라 위의 타일)", !(await texts(page, '.catalog .segs button')).includes('내 앱') && (await texts(page, '.catalog .segs button'))[0] === '전체');
+  await page.click('.catalog .segs button:text-is("일정")');
   await sleep(100);
   step('태그 칩은 그 갈래만(타일도 카드도)', JSON.stringify(await cards(page)) === '["calendar"]' && (await tiles(page)).length === 0 && page.url().endsWith('?tag=%EC%9D%BC%EC%A0%95'), page.url());
-  await page.click('.catalog .chips button.chip:text-is("전체")');
+  await page.click('.catalog .segs button:text-is("전체")');
   await page.fill('.catalog input[type=search]', '글');
   await sleep(100);
   step('검색이 타일과 카드를 함께 거르고 주소에 남는다', JSON.stringify(await tiles(page)) === '["wordgen"]' && JSON.stringify(await cards(page)) === '["vault"]' && page.url().includes('q=%EA%B8%80'),
@@ -474,7 +474,7 @@ async function run() {
   await drag('.cal-day.selected .cal-ev', `.cal-day[data-day="${nextKey}"]`);
   step('달력에서 일정을 다른 날로 끌면 그 날로 옮겨 저장된다', mock.events()[0].start === nextKey && (await texts(page, `.cal-day[data-day="${nextKey}"] .cal-ev`)).some((x) => x.includes('랩 미팅'))
     && !(await page.$('.cal-day.selected .cal-ev')), JSON.stringify(mock.events()[0]));
-  await page.click('.cal-nav .chip:text-is("주")');
+  await page.click('.cal-nav .segs button:text-is("주")');
   await page.waitForSelector('.wk-body');
   step('주 보기: 일곱 날의 머리·종일 줄·시간 격자, 달력은 비고 주소가 기억한다', (await page.$$('.wk-head .wk-day')).length === 7 && (await page.$$('.wk-allcol')).length === 7 && (await page.$$('.wk-col')).length === 7
     && (await page.$$('.wk-hours .wk-hour')).length === 24 && (await page.$$('.cal-grid .cal-day')).length === 0 && page.url().includes('v=week')
@@ -529,10 +529,24 @@ async function run() {
   step('반복 일정은 끌 수 없고 표시가 있다', (await page.$eval('.wk-ev.repeats', (e) => e.getAttribute('draggable'))) === null && (await page.$eval('.wk-ev:not(.repeats)', (e) => e.getAttribute('draggable'))) === 'true'
     && mock.events()[2].rrule === 'FREQ=WEEKLY');
   await open(page, `${BASE}/calendar?v=week&d=${todayKey}`, '.wk-body');
-  step('주소로 돌아와도 주 보기다', (await texts(page, '.cal-nav .chip[aria-pressed="true"]')).join() === '주' && (await page.$$('.wk-col')).length === 7
+  step('주소로 돌아와도 주 보기다', (await texts(page, '.cal-nav .segs button[aria-pressed="true"]')).join() === '주' && (await page.$$('.wk-col')).length === 7
     && (await page.$eval('.cal-nav > a', (a) => a.getAttribute('href'))) === `/calendar?v=week&d=${todayKey}`);
   await shot(page, 'e-calendar-week');
-  await page.click('.cal-nav .chip:text-is("월")');
+  // one mark, which goes from the old choice to the new one (docs/frame.md §1.7, U63): in a row that stays, in one the page
+  // draws again, and not at all for who asked for less motion
+  const slides = (sel) => page.$eval(sel, (row) => ({ marks: row.querySelectorAll('.mark').length, on: row.querySelector('.mark')?.parentElement.textContent,
+    moves: row.querySelector('.mark')?.getAnimations().length, from: row.querySelector('.mark')?.getAnimations()[0]?.effect.getKeyframes()[0].transform }));
+  const clicked = (sel) => page.$eval(sel, (el) => { el.click(); return new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); });
+  await clicked('.cal-nav .segs button:nth-child(4)');
+  const slid = await slides('.cal-nav .segs');
+  step('보기를 바꾸면 표시 하나가 옛 자리에서 새 자리로 미끄러진다 (U63)', slid.marks === 1 && slid.on === '일' && slid.moves === 1 && /translate\(-/.test(slid.from), JSON.stringify(slid));
+  await page.waitForTimeout(400);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await clicked('.cal-nav .segs button:nth-child(3)');
+  const still = await slides('.cal-nav .segs');
+  step('움직임을 줄인 기기에서는 바로 선다', still.marks === 1 && still.on === '주' && still.moves === 0, JSON.stringify(still));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.click('.cal-nav .segs button:text-is("월")');
   await page.waitForSelector('.cal-grid .cal-day');
   step('월로 돌아오면 달력이고 주소에서 v가 빠진다', (await weeksOk(page)) && !page.url().includes('v='));
 
@@ -686,8 +700,8 @@ async function run() {
   await page.waitForFunction(() => document.querySelectorAll('.wk-col').length === 1);
   step('y 는 연이고, 연에서 날을 누르면 그 날의 일 보기다 (C41, C43)', page.url().includes(`v=day&d=${todayKey}`), page.url());
   await open(page, `${BASE}/calendar?v=day&d=${todayKey}`, '.wk-body');
-  step('주소로 다시 열어도 그 보기와 그 날이다 (C41)', (await page.$$('.wk-col')).length === 1 && (await texts(page, '.cal-nav .chip[aria-pressed="true"]')).join() === '일'
-    && JSON.stringify(await texts(page, '.cal-nav .chip')) === '["연","월","주","일","목록"]');
+  step('주소로 다시 열어도 그 보기와 그 날이다 (C41)', (await page.$$('.wk-col')).length === 1 && (await texts(page, '.cal-nav .segs button[aria-pressed="true"]')).join() === '일'
+    && JSON.stringify(await texts(page, '.cal-nav .segs button')) === '["연","월","주","일","목록"]');
   // g goes to a date (C44)
   await page.keyboard.press('m');
   await page.waitForSelector('.cal-weeks .cal-week');
@@ -946,7 +960,7 @@ async function run() {
   step('없는 폴더를 지정하면 만들까요 하고 묻는다', (await texts(page, 'dialog[open] p')).join().includes('만들까요') && (await texts(page, 'dialog[open] code')).join() === '/data/tester/Obsidian/Nowhere'
     && mock.vaults().length === 1, JSON.stringify(await texts(page, 'dialog[open]')));
   await page.click('dialog[open] button:text-is("만들고 추가")');
-  await page.waitForSelector('.vault-head .chips');
+  await page.waitForSelector('.vault-head .segs');
   allowed = 0;
   step('만들면 폴더가 생기고 볼트가 칩으로 선다', mock.vaults().length === 2 && mock.vaults()[1].path === '/data/tester/Obsidian/Nowhere' && mock.vaults()[1].status === 'ok');
   // the folder went (over SMB, say): the card says so, and offers to make it again
@@ -1216,8 +1230,8 @@ async function run() {
   // under the page — the site file's choices as /me carries them, each kept with the account and put on at once as tokens on <html>
   const LOOK = JSON.parse(process.env.LOOK_JSON);
   const prop = (name) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
-  const chipsOf = (kind) => texts(page, `[data-look=${kind}] button.chip`);
-  const pickLook = async (kind, label) => { await page.click(`[data-look=${kind}] button.chip:text-is("${label}")`); await sleep(300); await page.waitForSelector(`[data-look=${kind}]`); };
+  const chipsOf = (kind) => texts(page, `[data-look=${kind}] button`);
+  const pickLook = async (kind, label) => { await page.click(`[data-look=${kind}] button:text-is("${label}")`); await sleep(300); await page.waitForSelector(`[data-look=${kind}]`); };
   const fontsOf = (kind) => page.$$(`[data-look=${kind}] button.font-choice`);
   step('모양 묶음: 사이트 파일이 선언한 색·모서리·글꼴(본문·제목·코드)·글자 크기·홈 칸 수와 배경 이미지 칸', (await chipsOf('palette')).length === LOOK.palette.length && (await chipsOf('corner')).length === LOOK.corner.length
     && (await fontsOf('type')).length === LOOK.type.length && (await fontsOf('heading')).length === LOOK.heading.length && (await fontsOf('mono')).length === LOOK.mono.length
@@ -1226,6 +1240,9 @@ async function run() {
     JSON.stringify([await chipsOf('palette'), await chipsOf('size'), await chipsOf('columns')]));
   const ownAccent = await prop('--accent');
   const ownRadius = await prop('--radius');
+  // the root size is the person's (16px as theme.css has it) and what the window's reach adds to it (docs/frame.md §1.6)
+  const letterPx = async () => parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
+  const ownRoot = await letterPx();
   const pal = LOOK.palette.find((c) => Object.keys(c.dark).length);
   await pickLook('palette', pal.label);
   step('색을 고르면 바로 그 팔레트의 토큰이 된다(어두운 테마 = dark 값)', (await prop('--accent')) === pal.dark.accent && (await prop('--accent-soft')) === pal.dark['accent-soft'], `${await prop('--accent')} vs ${pal.dark.accent}`);
@@ -1272,8 +1289,8 @@ async function run() {
   await shot(page, 'h-fonts');
   const size = LOOK.size.find((c) => c.tokens['root-size']);
   await pickLook('size', size.label);
-  step('글자 크기: 뿌리 글자 크기가 바뀌고 글이 따라 커지거나 작아진다', (await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) === `${16 * parseFloat(size.tokens['root-size']) / 100}px`,
-    await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
+  step('글자 크기: 뿌리 글자 크기가 바뀌고 글이 따라 커지거나 작아진다', Math.abs(await letterPx() - ownRoot - 16 * (parseFloat(size.tokens['root-size']) / 100 - 1)) < .02,
+    `${ownRoot} → ${await letterPx()}`);
   const n = LOOK.columns.find((x) => x >= 3);
   await pickLook('columns', `${n}칸`);
   step('홈 칸 수가 계정에 남는다', mock.get('site', 'prefs').look.columns === n);
@@ -1350,7 +1367,7 @@ async function run() {
   await page.click('button:text-is("모양 초기화")');
   await page.waitForFunction(() => document.querySelector('select[name=theme]').value === 'auto');
   step('모양 초기화는 테마와 모양을 되돌리고 홈 칸 수는 유지한다', (await prop('--radius')) === ownRadius
-    && (await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) === '16px' && JSON.stringify(await linked()) === JSON.stringify(defaults)
+    && Math.abs(await letterPx() - ownRoot) < .02 && JSON.stringify(await linked()) === JSON.stringify(defaults)
     && mock.get('site', 'prefs').theme === 'auto' && JSON.stringify(mock.get('site', 'prefs').look) === JSON.stringify({ columns: n }));
   await page.click('[data-look=columns] button:text-is("자동")');
   await page.waitForFunction(() => !JSON.parse(localStorage.getItem('look')).both['home-grid']);
@@ -1406,8 +1423,8 @@ async function run() {
        && (await texts(page, `${rowSel('runs')} td.kind, ${rowSel('runs')} td.num`)).join() === '폴더,1개' && (await texts(page, `${rowSel('notes.txt')} td.kind, ${rowSel('notes.txt')} td.num`)).join() === 'TXT 글,18 B'
        && (await page.$$('main table.files tbody td.time time')).length === 2, JSON.stringify(await texts(page, 'main table.files tbody tr')));
   // the page's tabs are its app's pages as the site file declares them, the open one marked (site-frame U55)
-  step('페이지 머리의 탭은 그 앱의 쪽들이다(사이트 파일의 링크) — 열린 쪽이 표시된다', (await texts(page, 'main .page-head nav.chips a')).join() === '에이전트 실행,승인,샌드박스,프리셋,파일'
-       && (await texts(page, 'main .page-head nav.chips a.warn')).join() === '파일', JSON.stringify(await texts(page, 'main .page-head nav.chips a')));
+  step('페이지 머리의 탭은 그 앱의 쪽들이다(사이트 파일의 링크) — 열린 쪽이 표시된다', (await texts(page, 'main .page-head nav.tabs a')).join() === '에이전트 실행,승인,샌드박스,프리셋,파일'
+       && (await texts(page, 'main .page-head nav.tabs a[aria-current]')).join() === '파일', JSON.stringify(await texts(page, 'main .page-head nav.tabs a')));
   // the page is one list: no second list of the same names beside it (portal-projects U59); the path leads out of the folder
   step('폴더 옆에 목록이 또 있지 않다', !(await page.$('main .tree')));
   await page.click(`${rowSel('runs')} a.file-name`);
@@ -1657,7 +1674,7 @@ async function run() {
   await page.keyboard.press('Enter');
   await page.waitForSelector('main table tbody tr[data-name="Shared"]');
   step('저장소에 새 폴더가 만들어진다', mock.stores().get('aaaa000011112222').get('Shared') === null);
-  await page.click('main .place-switch a.chip:has-text("프로젝트 chain")');
+  await page.click('main .place-switch a:has-text("프로젝트 chain")');
   await page.waitForSelector('main table tbody tr:has-text("plan.txt")');
   step('위의 칩으로 다른 저장소(프로젝트)로 간다', page.url().endsWith('/files/bbbb000011112222') && JSON.stringify(await rowsOf()) === '["plan.txt"]', page.url());
   await shot(page, 'files-storage');
@@ -1665,9 +1682,9 @@ async function run() {
   // service drew kept a look and ways of their own), and every name on them leads to the thing in full (site-frame U56)
   mock.resetApprovals();
   const appr = mock.approvals;
-  const views = () => texts(page, 'main .page-head nav.chips:nth-of-type(2) a');
+  const views = () => texts(page, 'main .page-head nav.segs a');
   await open(page, `${BASE}/approvals`, 'main .item');
-  step('승인: 다른 페이지와 같은 머리 — 앱의 쪽들과 승인의 보기 둘', (await texts(page, 'main .page-head nav.chips:nth-of-type(1) a.warn')).join() === '승인' && (await views()).join() === '기다리는 것,기능 기록', JSON.stringify([await texts(page, 'main .page-head nav.chips a'), await views()]));
+  step('승인: 다른 페이지와 같은 머리 — 앱의 쪽들과 승인의 보기 둘', (await texts(page, 'main .page-head nav.tabs a[aria-current]')).join() === '승인' && (await views()).join() === '기다리는 것,기능 기록', JSON.stringify([await texts(page, 'main .page-head nav.tabs a'), await views()]));
   step('승인: 첫 화면은 기다리는 것만 보인다 — 실행 · 넓어지는 권한 · 제안된 규칙', (await texts(page, 'main section h2')).map((x) => x.replace(/ ?i?$/, '')).join() .startsWith('모델이 요청한 실행 (1),넓어지는 권한 (1),제안된 규칙 (1)'), JSON.stringify(await texts(page, 'main section h2')));
   step('넓어지는 권한은 바뀌는 것만 견주어 보인다', (await texts(page, 'main section:nth-of-type(2) > .item > dl.kv dt')).join() === 'egress', JSON.stringify(await texts(page, 'main section:nth-of-type(2) dl.kv')));
   await page.click('main section:nth-of-type(2) .item > .actions button:text-is("승인")');
@@ -1689,7 +1706,7 @@ async function run() {
   await page.click('main a:text-is("컨테이너 3개")');
   await page.waitForSelector('main .item');
   const heads = () => texts(page, 'main section > h2');
-  step('샌드박스: 컨테이너 · 이미지 · 기능 단위 · 작업이 제 메뉴다', page.url().endsWith('/sandbox') && (await views()).join() === '컨테이너,이미지,기능 단위,작업' && (await texts(page, 'main .page-head nav.chips:nth-of-type(1) a.warn')).join() === '샌드박스', JSON.stringify([page.url(), await views()]));
+  step('샌드박스: 컨테이너 · 이미지 · 기능 단위 · 작업이 제 메뉴다', page.url().endsWith('/sandbox') && (await views()).join() === '컨테이너,이미지,기능 단위,작업' && (await texts(page, 'main .page-head nav.tabs a[aria-current]')).join() === '샌드박스', JSON.stringify([page.url(), await views()]));
   step('호스트 위에 남은 것은 컨테이너와 섞이지 않고 옮길 것에 모인다', (await texts(page, 'main section:nth-of-type(1) .item-head > a')).join() === 'build,dev' && (await texts(page, 'main section:nth-of-type(2) .item-head > a')).join() === 'sci,sci-python' && (await heads())[1].startsWith('옮길 것 (2)'), JSON.stringify(await texts(page, 'main .item-head > a')));
   step('승인을 기다리는 것이 있으면 그 화면으로 이어진다', (await texts(page, 'main p.flash')).join().includes('dev'), JSON.stringify(await texts(page, 'main p.flash')));
   await shot(page, 'sandbox-containers');
@@ -1775,7 +1792,7 @@ async function run() {
   await page.fill('main input[type=search]', 'tool-text');
   step('기록을 찾고 갈래로 좁힌다', (await texts(page, 'main table.records tbody a b')).join() === 'tool-text' && page.url().includes('q=tool-text'), page.url());
   await page.fill('main input[type=search]', '');
-  await page.click('main .chips button:has-text("은퇴")');
+  await page.click('main .segs button:has-text("은퇴")');
   step('은퇴한 기록은 제 갈래에 있고, 대신한 것으로 이어진다', (await texts(page, 'main table.records tbody a')).join() === 'old-probe,대체: fsx', JSON.stringify(await texts(page, 'main table.records tbody a')));
   await open(page, `${BASE}/sandbox/jobs`, 'main table.jobs');
   await page.click('main table.jobs tbody tr:first-child a');
@@ -1849,7 +1866,7 @@ async function run() {
 
   // (k) an older account: hidden/order become the apps that are on
   mock.reset();
-  mock.put('site', 'prefs', { lang: 'auto', start: '/', order: ['agents', 'eq-sandbox'], hidden: ['wordgen', 'projects', 'calendar', 'vault'], seen: ['eq-sandbox', 'wordgen', 'agents'] });
+  mock.put('site', 'prefs', { lang: 'auto', start: '/', order: ['agents', 'eq-sandbox'], hidden: ['wordgen', 'projects', 'calendar', 'vault', 'smb'], seen: ['eq-sandbox', 'wordgen', 'agents'] });
   const ctx3 = await browser.newContext({ viewport: { width: 1100, height: 820 }, locale: 'ko-KR' });
   await mock.install(ctx3);
   const page3 = await ctx3.newPage();
@@ -1884,10 +1901,10 @@ async function run() {
   await open(bp, `${BASE}/board`, '.notice');
   step('보드: 고정 공지가 그려지고, 공유 카드는 종류·올린 이·판·가져간 수를 말한다', !!(await bp.$('.notice.pinned .note-body strong'))
     && (await shareCard('[data-share=s1]')).join().includes('bob') && (await shareCard('[data-share=s1]')).join().includes('판 1'), (await shareCard('')).join(' | '));
-  step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.chips button.chip')) === '["전체","공지","프리셋","기능 단위","프로젝트"]', JSON.stringify(await texts(bp, '.chips button.chip')));
-  await bp.click('.chips button.chip:text-is("기능 단위")');
+  step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.segs button')) === '["전체","공지","프리셋","기능 단위","프로젝트"]', JSON.stringify(await texts(bp, '.segs button')));
+  await bp.click('.segs button:text-is("기능 단위")');
   step('기능 단위 칩: 프리셋 공유는 빠지고 공지도 빠지며 주소에 남는다', !(await bp.$('[data-share=s1]')) && !(await bp.$('.notice')) && bp.url().includes('view=layer'), bp.url());
-  await bp.click('.chips button.chip:text-is("전체")');
+  await bp.click('.segs button:text-is("전체")');
   await bp.fill('.board-tools input[type=search]', '없는말');
   step('검색이 공지와 공유를 함께 거른다', !(await bp.$('.notice')) && !(await bp.$('[data-share]')) && bp.url().includes('q='));
   await bp.fill('.board-tools input[type=search]', '');

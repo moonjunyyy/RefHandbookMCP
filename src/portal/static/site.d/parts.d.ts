@@ -67,6 +67,10 @@ export declare function pageHead(heading: Child, tabs?: {
     href: string;
     label: string;
 }[]): HTMLElement;
+/** Puts the mark of a row (`.tabs`, `.segs`) on the one that is chosen (aria-current, aria-pressed): one mark, which slides
+ * there from where it was, since that is what changed. `name`: the row's, when a page draws it anew. Call it again
+ * whenever the choice changes; a row that never calls it shows the choice all the same (parts.css). */
+export declare function settle(row: HTMLElement, name?: string): HTMLElement;
 export declare function section(heading: Child, ...body: Child[]): HTMLElement;
 export declare function empty(text: string): HTMLElement;
 /** One line of help, shown when asked for: the only place an explanation lives (§5 R3). */
@@ -90,7 +94,8 @@ export declare function button(text: string, fn: (b: HTMLButtonElement) => void 
 export declare function toggle(label: Child, on: boolean, fn: (on: boolean) => Promise<unknown>, attrs?: Record<string, unknown>): HTMLLabelElement;
 /** One choice of several, kept at once. */
 export declare function select(name: string, choices: [string, string][], value: string, fn: (v: string) => Promise<unknown>): HTMLSelectElement;
-/** One of several, as a row of chips (a filter, a view): the chosen one is pressed. */
+/** One of several, in one tray (a filter, a view, a setting): the chosen one is raised. `attrs`: `data-row` names the row
+ * when choosing draws the page again, so that its mark still goes from where it was. */
 export declare function choice(choices: [string, Child][], value: string, fn: (v: string) => void, attrs?: Record<string, unknown>): HTMLElement;
 /** A form that, when submitted, runs `fn` with its button held. */
 export declare function form(attrs: Record<string, unknown>, fn: (f: HTMLFormElement, b: HTMLButtonElement | null) => Promise<void>, ...children: Child[]): HTMLFormElement;

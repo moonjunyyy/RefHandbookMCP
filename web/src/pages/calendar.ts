@@ -4,7 +4,7 @@
 // week and the day (hours on a grid), and the list (the days ahead that have events). Moving along time is
 // scrolling the month, a swipe or a sideways wheel on the hours, ‹ › and ← →; the title goes up one level
 // and a day goes down to its day (the picked day's title in the month, a day's head in the week); g goes to a date. The head is one row: what is pressed first (the arrows, today, the views, the scale) and the title after it, so that nothing pressed moves when the title's length changes; then today,
-// the view, a chip per calendar (off: hidden on this browser), and the subscription address. In the month,
+// the view, a box to tick per calendar (off: hidden on this browser), and the subscription address. In the month,
 // a day pressed opens below the grid: its events, and "+ 일정". On the hours, a slot pressed is a small card
 // there: a title and Enter make an hour's event at that time, and 자세히 takes it to the dialog. An event
 // pressed shows its card (what, when, whose; 편집, 지우기, its menu). An event is written, changed or
@@ -13,8 +13,8 @@
 // series is changed in the dialog. Times are kept in UTC by the service (docs/calendar.md) and shown in
 // the browser's own.
 // Every object has its menu where it is (docs/apps-vault-calendar.md §7.4, R10): an event (open, copy,
-// move or copy to another calendar, delete), a day (new event, the week), a calendar's chip (rename and
-// recolour, hide, only this one, its own subscription address, delete), and the chips' ⋯ (new calendar,
+// move or copy to another calendar, delete), a day (new event, the week), a calendar's name (rename and
+// recolour, hide, only this one, its own subscription address, delete), and the ⋯ after them (new calendar,
 // show all, the phone subscription, connecting a device over CalDAV with a device password — §8.3). The day
 // panel also lists the to-dos due that day (§7.3).
 
@@ -473,7 +473,7 @@ export async function calendar(): Promise<void> {
     { label: t('종일 일정'), run: async () => { if (await editEvent(calendars, k, undefined, undefined, true).catch(e => { flash('error', message(e)); return false; })) await refresh(); } },
     view === 'month' ? { label: t('이 주 보기'), run: () => show('week', k) } : { label: t('이 달 보기'), run: () => show('month', k) } ] }];
 
-  /** A calendar's actions, at its chip: what it shows, its settings, its own address, and its end. */
+  /** A calendar's actions, at its name: what it shows, its settings, its own address, and its end. */
   const calMenu = (c: Json): MenuSection[] => [
     { title: c.name, items: [
       { label: off.has(c.id) ? t('보이기') : t('숨기기'), detail: t('이 브라우저에서'), run: () => { if (off.has(c.id)) off.delete(c.id); else off.add(c.id); keepHidden(off); drawHead(); draw(); } },
@@ -585,7 +585,7 @@ export async function calendar(): Promise<void> {
       h('div', { class: 'cal-nav' },
         button('‹', () => move(-1), 'link'), button('›', () => move(1), 'link'),
         link(view !== 'month' ? `/calendar?v=${view}&d=${today}` : `/calendar?d=${today}`, t('오늘')),
-        choice([['year', t('연')], ['month', t('월')], ['week', t('주')], ['day', t('일')], ['list', t('목록')]], view, v => show(v as View), { 'aria-label': t('보기') }),
+        choice([['year', t('연')], ['month', t('월')], ['week', t('주')], ['day', t('일')], ['list', t('목록')]], view, v => show(v as View), { 'aria-label': t('보기'), 'data-row': 'cal-view' }),
         scaleBox(), titleBox),
       h('div', { class: 'cal-sources-row' },
         h('div', { class: 'chips cal-sources', role: 'group', 'aria-label': t('캘린더') }, calendars.map(c =>

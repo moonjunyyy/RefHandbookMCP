@@ -121,7 +121,7 @@ def test_corners_are_the_tokens_a_look_redeclares():
     """§1.3: the corners a person picks (--radius, --radius-s) reach every part — a corner in parts.css uses a size-limited token, a pill (999px), a circle (50%) or a hairline (≤ 3px), never a number of its own."""
     parts = "".join((STATIC / f).read_text() for f in ("parts.css", "chrome.css", "widgets.css"))
     own = [v.strip() for v in RADIUS.findall(parts)
-           if any(not re.fullmatch(r"0|999px|50%|[0-3]px", w) for w in re.sub(r"var\(--(?:panel|control|grid)-radius\)", "", v).split())]
+           if any(not re.fullmatch(r"0|999px|50%|[0-3]px", w) for w in re.sub(r"var\(--(?:panel|control|grid|piece)-radius\)", "", v).split())]
     assert not own, f"corners of their own in parts.css: {own}"
 
 

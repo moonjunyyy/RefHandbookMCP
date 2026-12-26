@@ -471,6 +471,26 @@ over the other); when one is meant to change another, it is built over it (`pare
 unit that keeps to `/opt/<name>` and puts its commands on the `PATH` through its `env` never clashes. So a chain of commits is a
 special case (each needs the one before), and merging two is not needed: what would have to be merged is built again.
 
+**What everyone gets.** A person who opens the handbook for the first time has two containers that work, with nothing
+to choose (`Workspace.follow`): `dev`, where a line of the shell, a script or a unit that names none runs, and `default`,
+the same without a way out, which a new container starts from and is measured against. Both are the kernel's until
+their owner changes them, and until then they follow the server:
+
+| | what they are given | the administrator's say |
+|---|---|---|
+| image | the server's newest one that units are built on | `refhandbook images import` |
+| units | every unit of the server's | `refhandbook layers share [NAME …] --from USER`, or "모두에게 주기" on a unit's page; back with `layers remove NAME` |
+| ways out (`dev`) | where packages, sources and models come from (`GIVEN_EGRESS`); not `web`, any host at all | `RHB_SANDBOX_EGRESS="pypi npm …"`, `none` for none |
+| limits | an hour, 4 GB, two CPUs, 20 GB of `/work`, two at once (`GIVEN_LIMITS`) | `RHB_SANDBOX_LIMITS="memory_mb=8192 …"` |
+| running what is built | yes | `RHB_SANDBOX_DEV_EXEC=0` |
+| folders of theirs | none: that is theirs to give, on `/sandbox` | `RHB_SANDBOX_MOUNTS` says where they may pick from |
+
+A unit is built once, by whoever needs it first, and given to everyone as it is: `share` links its files into the
+server's store with what it stands on, under the maker's name and build number, so nothing is built or copied again
+and the maker's own may go. One that holds a path of another of the server's differently is refused; should two such meet
+anyway, the older is given and the log names the other. What cannot be read of the settings is said in the log and left as
+it was: a slip there takes nobody's container away.
+
 ### Runner unit (deploy/templates/runner.service)
 
 It differs from the handbook's unit (deploy/templates/handbook.service) in these lines:

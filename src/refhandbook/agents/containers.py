@@ -15,6 +15,7 @@ write header and origin, and what is written is written as `user`.
     GET    units                  the units, by the image each stands on
     GET    units/{name}           one in full: what it holds, its script, its builds and what stacks each
     PUT    units/{name}           {container, needs, description, env, script, note}: a new version, built at once
+    POST   units/{name}/share     an administrator's: the unit, with what it needs, becomes the server's and everyone's
     GET    sizes                  {images: {name: bytes}, units: {name@build: bytes}}: measured apart, a tree being large
     GET    jobs?limit=            the last jobs · GET jobs/{id}: one in full, with its output · POST jobs/{id}/cancel
 """
@@ -30,14 +31,14 @@ from typing import Any
 import anyio
 from starlette.requests import Request
 
-from portal.api import bad, body, endpoint, missing, unauthorized
+from portal.api import ApiError, bad, body, endpoint, missing, unauthorized
 from portal.i18n import t
 
 from ..store import Handbook, HandbookError
 from . import images, places
 from .approvals import SHOWN, _actions, _line, _used_by
-from .capkinds import SYS, layer_dir, mount_roots
-from .layers import LayerError, LayerStore
+from .capkinds import SYS, layer_dir, mount_roots, share_unit
+from .layers import LayerError, LayerStore, split_build
 from .sandbox import HOST
 from .workspace import Workspace, _du
 
@@ -65,9 +66,8 @@ def _builds(store: LayerStore | None, name: str) -> list[dict[str, Any]]:
     """The builds of a layer that are there, the newest first: {build, image, created, needs, network}."""
     out = []
     for x in store.list() if store else []:
-        base, _, n = x.name.rpartition(".v")
-        if base == name and n.isdigit():
-            out.append({"build": int(n), "image": x.base, "created": x.created, "needs": x.parents})
+        if (of := split_build(x.name)) and of[0] == name:
+            out.append({"build": of[1], "image": x.base, "created": x.created, "needs": x.parents})
     return sorted(out, key=lambda b: -b["build"])
 
 
@@ -90,7 +90,7 @@ def units(ws: Workspace) -> list[dict[str, Any]]:
                     "job": a.get("building"), "error": a.get("build_error") or "", "description": rec["content"] or "",
                     "needs": spec.get("parents") or [], "env": spec.get("env") or {}, "server": False, "record": _line(ws, rec)})
     system = store.system
-    for name in sorted({x.name.rpartition(".v")[0] for x in system.list()}) if system else []:
+    for name in sorted({of[0] for x in system.list() if (of := split_build(x.name))}) if system else []:
         newest = _builds(system, name)[0]
         lay = system.get(f"{name}.v{newest['build']}")
         out.append({"name": SYS + name, "image": HOST if lay.base == HOST else SYS + lay.base, "to": HOST if lay.base == HOST else SYS + lay.base,
@@ -164,6 +164,16 @@ def unit(ws: Workspace, name: str) -> dict[str, Any]:
             "offered": {"containers": [p for p in ws.policies() if (ws.policy(p)["attrs"].get("image") or HOST) != HOST], **_offered(ws)}}
 
 
+def shared_as(ws: Workspace, u: dict[str, Any]) -> str:
+    """The name the build in use of a user's unit has among the server's ('' when it is not there)."""
+    store = ws.layer_store()
+    if u["server"] or not u["build"] or store.system is None:
+        return ""
+    d = layer_dir(u["name"], u["build"])
+    at = next((x.name for x in store.system.list() if x.origin == f"{ws.owner}/{d}" and x.created == store.get(d).created), "")
+    return f"{SYS}{at.rpartition('.v')[0]}@{at.rpartition('.v')[2]}" if at else ""
+
+
 def listed_images(ws: Workspace) -> list[dict[str, Any]]:
     store, all_units = ws.layer_store(), units(ws)
     out = []
@@ -179,9 +189,9 @@ def listed_images(ws: Workspace) -> list[dict[str, Any]]:
 def trees(ws: Workspace) -> tuple[dict[str, str], dict[str, str]]:
     """Where each image and each build of a unit is, to be measured outside the store's lock."""
     store = ws.layer_store()
-    builds = {f"{name}@{n}": str(store.tree(x.name)) for x in store.list() for name, _, n in [x.name.rpartition(".v")]}
+    builds = {f"{of[0]}@{of[1]}": str(store.tree(x.name)) for x in store.list() if (of := split_build(x.name))}
     if store.system:
-        builds |= {f"{SYS}{name}@{n}": str(store.system.tree(x.name)) for x in store.system.list() for name, _, n in [x.name.rpartition(".v")]}
+        builds |= {f"{SYS}{of[0]}@{of[1]}": str(store.system.tree(x.name)) for x in store.system.list() if (of := split_build(x.name))}
     return {name: store.base_path(name) for name in store.images()}, builds
 
 
@@ -290,7 +300,8 @@ def job_full(ws: Workspace, jid: str) -> dict[str, Any]:
             "now": time.time()}
 
 
-def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request], str | None], public_url: str, lock: Any) -> None:
+def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request], str | None], public_url: str, lock: Any,
+            is_admin: Callable[[str], bool] = lambda _: False) -> None:
     """Register the API's routes on the MCP server `m` (remote.build)."""
     from urllib.parse import urlparse
 
@@ -352,7 +363,23 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
 
     @route("/units/{name}", ["GET"])
     async def unit_get(request: Request) -> Any:
-        return await on(request, lambda ws: unit(ws, request.path_params["name"]))
+        admin = is_admin(who(request) or "")
+
+        def get(ws: Workspace) -> Any:
+            u = unit(ws, request.path_params["name"])
+            # shared: the server's build that this one is; to_share: whether this person may make it so
+            shared = shared_as(ws, u)
+            return {**u, "shared": shared, "to_share": admin and not u["server"] and bool(u["build"]) and u["image"].startswith(SYS) and not shared}
+        return await on(request, get)
+
+    @route("/units/{name}/share", ["POST"])
+    async def unit_share(request: Request) -> Any:
+        name = request.path_params["name"]
+        if (uid := who(request)) is not None and not is_admin(uid):
+            raise ApiError(403, "forbidden", t("관리자만 할 수 있습니다"))
+        bring = await on(request, lambda ws: share_unit(ws, name))
+        at = await anyio.to_thread.run_sync(bring)  # without the lock: a large unit has many files
+        return {"said": t("{name}: 이제 모든 사용자의 개발 컨테이너에 있습니다.", name=at)}
 
     @route("/units/{name}", ["PUT"])
     async def unit_set(request: Request) -> Any:

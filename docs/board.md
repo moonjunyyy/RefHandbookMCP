@@ -93,7 +93,7 @@ the site's origin. Errors are `{error: {code, message}}`, the message in the req
 ## The page
 
 `/board`: a search and the actions (share; write a notice, for an administrator) on one row, then
-chips — all, notices, each kind the board names, projects — that narrow the page to one view; the
+a tray of kinds — all, notices, each kind the board names, projects — that narrows the page to one view; the
 view and the search stay in the address (`?view=preset&q=…`). A share's card says its kind, author,
 version, how often it was taken and when; its title opens what it carries (a preset's blocks drawn
 as the presets page draws them, each block's command, the limits; a layer's base, env and script),

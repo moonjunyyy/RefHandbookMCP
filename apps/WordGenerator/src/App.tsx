@@ -2,8 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { dialog, flash, h, keys } from '/auth/static/site.js';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { dialog, flash, h, keys, settle } from '/auth/static/site.js';
 import type { Store } from '/auth/static/site.js';
 import { Controls } from './components/Controls';
 import { Dictionary } from './components/Dictionary';
@@ -28,6 +28,7 @@ const tabOf = (search: string): Tab => { const t = new URLSearchParams(search).g
 const tabHref = (t: Tab): string => (t === DEFAULTS.tab ? location.pathname : `${location.pathname}?tab=${t}`);
 
 export default function App({ store, base }: { store: Store; base: string }) {
+  const row = useRef<HTMLElement>(null);
   const [count, setCountRaw] = useState<number>(KEYWORD_COUNT.initial);
   const setCount = useCallback((n: number) => setCountRaw(clampCount(n)), []);  // every change goes through the limits (config.ts)
   const [balance, setBalance] = useState<BalanceMode>(DEFAULTS.mode);
@@ -36,6 +37,7 @@ export default function App({ store, base }: { store: Store; base: string }) {
   const [tab, setTabRaw] = useState<Tab>(() => tabOf(location.search));
   /** Another of the page's views: it stays the same page (the set drawn stays), and the address says which. */
   const setTab = useCallback((t: Tab) => { setTabRaw(t); history.replaceState(null, '', tabHref(t)); }, []);
+  useLayoutEffect(() => { if (row.current) settle(row.current); }, [tab]);
   const [pool, setPool] = useState(false);
   const [keywords, setKeywords] = useState<KeywordItem[]>([]);
   const [sets, setSets] = useState<SavedKeywordSet[]>([]);
@@ -133,9 +135,9 @@ export default function App({ store, base }: { store: Store; base: string }) {
     <>
       <div className="page-head">
         <h1>글타래</h1>
-        <nav className="chips" aria-label="글타래 메뉴">
+        <nav className="tabs" aria-label="글타래 메뉴" ref={row}>
           {keysOf(TABS).map(t => (
-            <a key={t} className={`chip${t === tab ? ' warn' : ''}`} href={tabHref(t)} aria-current={t === tab ? 'page' : undefined}
+            <a key={t} href={tabHref(t)} aria-current={t === tab ? 'page' : undefined}
                onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); setTab(t); }}>
               {TABS[t]}{t === 'saved' && sets.length > 0 && ` ${num(sets.length)}`}
             </a>

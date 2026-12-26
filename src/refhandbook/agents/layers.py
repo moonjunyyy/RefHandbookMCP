@@ -44,6 +44,12 @@ class LayerError(ValueError):
     pass
 
 
+def split_build(name: str) -> tuple[str, int] | None:
+    """The unit and the build a layer's name says ("gcc.v3": gcc, 3); None for a layer that is no build of one."""
+    plain, _, n = name.rpartition(".v")
+    return (plain, int(n)) if plain and n.isdigit() else None
+
+
 def _name(name: str, what: str = "layer") -> str:
     if not NAME_RE.match(name) or name == HOST:
         raise LayerError(f"{what} name {name!r}: lowercase letters, digits, '.', '_' and '-', and not {HOST!r}")
@@ -68,6 +74,7 @@ class Layer:
     created: str
     network: bool
     env: dict[str, str] = field(default_factory=dict)  # what a sandbox stacking it needs ($PATH expands)
+    origin: str = ""  # of a layer of the server's that a user built: "<user>/<its name there>" (LayerStore.share)
 
     def to_json(self) -> dict[str, Any]:
         return self.__dict__.copy()
@@ -294,6 +301,40 @@ class LayerStore:
             return layer, 0, out
         finally:
             sandbox.rmtree(work)
+
+    # ── a user's unit, given to everyone ─────────────────────────────────
+
+    def share(self, src: LayerStore, name: str, by: str) -> str:
+        """Bring the layer `name` of a user's store, with what it stands on, into this one, the server's: its name
+        here. Nothing is built again, and on one file system nothing is copied: a build never changes, so its files
+        are linked, and it stays when its maker removes theirs. What was brought before is not brought twice. It
+        must stand on an image of the server's: nobody else has the maker's own."""
+        if name.startswith(SYS):
+            return name[len(SYS):]
+        lay = src.get(name)
+        if not lay.base.startswith(SYS):
+            raise LayerError(f"{name}: it stands on {'the host' if lay.base == HOST else f'the image {lay.base!r} of {by}'}, "
+                             "not on an image of the server's: build it again on one")
+        mine = self.list()
+        origin = f"{by}/{name}"
+        if held := next((x.name for x in mine if x.origin == origin and x.created == lay.created), None):
+            return held
+        parents = [self.share(src, p, by) for p in lay.parents]
+        if (of := split_build(name)) is None:
+            raise LayerError(f"{name}: not a build of a unit (<name>.v<number>)")
+        last = max((b[1] for x in self.list() if (b := split_build(x.name)) and b[0] == of[0]), default=0)
+        at = f"{of[0]}.v{max(of[1], last + 1)}"
+        (self.root / "layers").mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=f".share-{at}.", dir=self.root / "layers"))
+        try:
+            images.link_tree(src.tree(name), tmp / "tree")
+            shared = Layer(at, lay.base[len(SYS):], parents, lay.description, lay.created, lay.network, dict(lay.env), origin)
+            (tmp / "layer.json").write_text(json.dumps(shared.to_json(), indent=2) + "\n")
+            tmp.chmod(0o755)
+            os.rename(tmp, self.root / "layers" / at)
+        finally:
+            sandbox.rmtree(tmp)
+        return at
 
     # ── bringing images in ───────────────────────────────────────────────
 

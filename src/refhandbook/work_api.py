@@ -527,7 +527,7 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         _touch(g, s, nid, [E["id"]])
         if gated and type == "directive":
             gates.wrote(g, s["id"], "directive", nid)
-            needs.append((None, f"lookup the card for what {rid} asks: lookup(<its situation>, session), then open the "
+            needs.append((None, f"{gates.LOOK_UP}{rid} asks: lookup(<its situation>, session), then open the "
                                 "one whose condition fits"))
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""

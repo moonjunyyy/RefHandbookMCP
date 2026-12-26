@@ -32,7 +32,8 @@ not "checked"; what waits for a later phase is listed for it (at the reply).
              a session that ended without saying so.
 
 A write is never held up by the queue: what a write needed and its session had not read is queued instead,
-mandatory, ahead of the rest (gates.needs)."""
+mandatory, ahead of the rest (gates.needs); what the session reads by itself before its turn comes is then done
+(gates.met), and not handed to it a second time."""
 
 from __future__ import annotations
 
@@ -148,6 +149,18 @@ def _release(g: Graph, now: float) -> None:
                  " WHERE state = 'leased' AND lease_until < ?", (now,))
 
 
+def _met(g: Graph, sid: str, now: float) -> None:
+    """What a write needed and the session has read since, without being handed it: done, and not handed to it again."""
+    said = "read since: event "
+    used = {int(r[0][len(said):]) for r in g.db.execute("SELECT response FROM k_queue WHERE session = ? AND response LIKE ?",
+                                                        (sid, said + "%"))}
+    for r in _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ? AND mandatory = 1"
+                      " AND parent IS NULL AND ref != ? ORDER BY id", (sid, INTAKE)):
+        if (by := gates.met(g, sid, r, used)) is not None:
+            used.add(by)
+            g.db.execute("UPDATE k_queue SET state = 'done', closed = ?, response = ? WHERE id = ?", (now, f"{said}{by}", r["id"]))
+
+
 def _touched_topics(g: Graph, sid: str) -> set[str]:
     sn = f"session:{sid}"
     out = set()
@@ -222,9 +235,14 @@ def _head(row: dict[str, Any], now: float) -> str:
     return f"ITEM {row['id']} · {row['kind']}{' ' + row['ref'] if row['ref'] else ''} · {row['lane']} · {how}"
 
 
+def _first(text: str | None) -> str:
+    """The first line of a text ('' when it has none)."""
+    return next(iter((text or "").strip().splitlines()), "")
+
+
 def describe(row: dict[str, Any], now: float) -> str:
     """One line for a listing."""
-    what = row["ref"] if row["kind"] == "card" else (row["text"] or "").splitlines()[0][:90]
+    what = row["ref"] if row["kind"] == "card" else _first(row["text"])[:90]
     return f"  {row['id']} [{'mandatory' if row['mandatory'] else f'{weight(row, now):.2f}'}] {row['kind']}: {what}" + (
         f"  — {row['why'][:80]}" if row["why"] else "")
 
@@ -284,9 +302,9 @@ def held(g: Graph, sid: str, now: float) -> dict[str, Any]:
 
 
 def _name(row: dict[str, Any], width: int = 60) -> str:
-    what = row["ref"] if row["kind"] == "card" else (row["text"] or "").strip().splitlines()[0]
-    if row["kind"] == "card" and row["text"]:
-        what += f" — {row['text'].strip().splitlines()[0]}"
+    what = row["ref"] if row["kind"] == "card" else _first(row["text"])
+    if row["kind"] == "card" and _first(row["text"]):
+        what += f" — {_first(row['text'])}"
     return f"{row['id']} {what[:width].rstrip()}{'…' if len(what) > width else ''}"
 
 
@@ -372,6 +390,7 @@ def take(g: Graph, sid: str, lane: str = "", now: float | None = None) -> str:
     now = time.time() if now is None else now
     ensure(g)
     _release(g, now)
+    _met(g, sid, now)
     pick = choose(visible(g, sid, lane), now)
     if pick is None and not lane and (open_ := held(g, sid, now)["now"]):  # before the end, what is not finished is shown again
         return (f"NOT FINISHED: item {open_[0]['id']} was taken and not reported. Do it and ack it, or ack(outcome='dropped') "
@@ -444,6 +463,7 @@ def pop(
                 mandatory=True, why="the user wrote", now=now)
         if peek:
             _release(g, now)
+            _met(g, s["id"], now)
             rows = sorted(visible(g, s["id"], lane), key=lambda r: (not r["mandatory"], r["id"] if r["mandatory"]
                                                                        else -weight(r, now)))
             out = have(g, s["id"], now)

@@ -60,7 +60,7 @@ export async function place(pid: string): Promise<void> {
   if (!frame.uid) { signIn(location.pathname + location.search); return; }
   const list: Json[] = (await storage.get('')).places;
   const p = list.find(x => x.id === pid);
-  // the other places a step away, as SMB's list is: one chip each
+  // the other places a step away, as SMB's list is: a tab each
   const switcher = placeSwitch(list.filter(x => x.ready && x.status === 'ok').map(x => ({ id: x.id, name: nameOf(x) })), pid, id => placeHref(id));
   if (!p || !p.ready || p.status !== 'ok') {  // not there, or not ready: where it stands, and the way back
     replace(main(), pageHead(t('파일')),

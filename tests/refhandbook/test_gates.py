@@ -62,6 +62,28 @@ def test_a_card_already_read_is_not_queued_again(w):
     assert "sys-intent" not in q and "sys-types" not in q
 
 
+def test_what_a_write_needed_is_done_once_the_session_has_read_it_and_is_not_handed_to_it_again(w):
+    E = w.topic()
+    w.add("directive", "Chart the log measure")
+    w.add("directive", "Name the chart's origin")
+    w.add("claim", "the chart is log")
+    asked = [t for t in queued(w) if t.startswith(gates.LOOK_UP)]
+    assert len(asked) == 2 and {"sys-intent", "sys-types", "sys-enter"} <= set(queued(w))
+    read(w, "sys-intent", "sys-types", "sys-enter")
+    server.lookup("a measure is to be charted", session=w.s)
+    workqueue.pop(w.s, peek=True)
+    assert [t for t in queued(w) if t.startswith(gates.LOOK_UP)] == asked  # looked up, and no card opened of what it offered
+    read(w, gates.NO_CARD)
+    workqueue.pop(w.s, peek=True)
+    left = queued(w)
+    assert not {"sys-intent", "sys-types", "sys-enter"} & set(left)
+    assert [t for t in left if t.startswith(gates.LOOK_UP)] == asked[1:]  # one lookup, one directive
+    assert any(t.startswith("read the topic geo") for t in left)
+    entry_api.refs(E, session=w.s)
+    workqueue.pop(w.s, peek=True)
+    assert not any(t.startswith("read the topic geo") for t in queued(w))
+
+
 def test_an_unsettled_lookup_is_queued_to_be_settled(w):
     w.topic()
     read(w, "sys-intent", "sys-types")

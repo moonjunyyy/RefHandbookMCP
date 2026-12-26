@@ -151,7 +151,7 @@ const MEASURE = (scope) => {
   await page.waitForSelector('dialog .device-made input');
   await measure('devices', 'dialog');
   await page.keyboard.press('Escape');
-  await page.click('.cal-nav .chip:text-is("주")');
+  await page.click('.cal-nav .segs button:text-is("주")');
   await page.waitForSelector('.wk-body');
   await page.waitForTimeout(100);
   await measure('week');
@@ -168,7 +168,7 @@ const MEASURE = (scope) => {
   await page.keyboard.press('y');
   await page.waitForSelector('.cal-year .month');
   await measure('year');
-  await page.click('.cal-nav .chip:text-is("월")');
+  await page.click('.cal-nav .segs button:text-is("월")');
   await page.waitForSelector('.day-list .cal-ev');
   await page.click('.day-list .cal-ev');
   await page.waitForSelector('.peek');
