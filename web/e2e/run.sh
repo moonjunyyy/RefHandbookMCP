@@ -40,6 +40,10 @@ head -1 tree.log
 grep '^FAIL' tree.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+# how hard an agent thinks, set on a block, its helpers and a route (effort.js)
+if node effort.js > effort.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 effort.log
+grep '^FAIL' effort.log
 # the calendar's head, scale and room (calendar-scale.js)
 if node calendar-scale.js > scale.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 scale.log

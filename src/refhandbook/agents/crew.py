@@ -51,16 +51,17 @@ from ..store import HandbookError
 from . import costs
 from . import providers as P
 from .http import Client, HttpError
-from .keys import Key, KeyError_, KeyStore, scrub
+from .keys import RELIST, Key, KeyError_, KeyStore, scrub
 from . import flows
 from .presets import Presets
-from .team import NOTE_KINDS, ROLES, Team, TeamError, render_note
+from .team import NOTE_KINDS, ROLES, Team, TeamError, effort_of, render_note
 from .branches import branch_name
 from .workspace import Workspace
 
 log = logging.getLogger("refhandbook.crew")
 
 K = "kernel"
+RELIST_WAIT = 20.0  # seconds the first agent on a key waits for a newer model list, at most
 LEASE = 120.0  # seconds; renewed before every step and while waiting
 TICK = 1.0
 SHOW = 6000  # characters of a tool result the model sees (head and tail of longer output)
@@ -269,6 +270,7 @@ class Crew:
         self.rid = f"crew:{os.getpid()}:{secrets.token_hex(3)}"
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.sems: dict[str, asyncio.Semaphore] = {}
+        self.relisted: dict[tuple[str, str], float] = {}  # a key → when its provider was last asked for its models
         self.ending: list[tuple[str, str]] = []  # runs that just ended, and how: their branches are finished next
         self.stopped = False
 
@@ -488,7 +490,8 @@ class Crew:
         choices = [{"label": e["label"], "to": flows.step(flow, e["to"])["title"]} for e in flows.outs(flow, sid)]
         try:
             child = t.open_agent(run, role="lead" if s.get("team") else "worker", goal=goal, parent=aid, model=s["model"], key=s["key"],
-                                 give=(before or {}).get("give") or [], actor=K, variant=s["title"])
+                                 give=(before or {}).get("give") or [], actor=K, variant=s["title"],
+                                 effort=s.get("effort", ""), helper_effort=s.get("helper_effort", "") if s.get("team") else "")
         except ScopeRefused:
             # no slot just now (the block before is still releasing its own): the next look tries again
             path = [*path, {"step": sid, "after": before}]
@@ -625,6 +628,7 @@ class Crew:
         else:
             ctx = Ctx(aid, a["run"], a["role"], int(a.get("segment", 0)), i, self.adapter_for(key), key,
                       Transcript(run_root / a["transcript"]))
+            await self._relist(ctx)
             self._load(ctx)
         nudges = 0
         while True:
@@ -641,7 +645,7 @@ class Crew:
                 self.team.update_agent(aid, status="running")
                 model = grant["routes"][ctx.route]["model"]
                 info = ctx.key.model_info.get(model) or {}
-                opts = P.Options(effort=grant.get("effort") or None, takes=info.get("effort"),
+                opts = P.Options(effort=effort_of(grant, n, ctx.route) or None, takes=info.get("effort"),
                                  trim=n["attrs"]["context"] == "trim",
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
@@ -726,6 +730,22 @@ class Crew:
             self.team.update_agent(ctx.aid, segment=ctx.seg)
             brief = self._brief(ctx.aid, note)
         self._say(ctx, brief)
+
+    async def _relist(self, ctx: Ctx) -> None:
+        """Ask the provider for its model list again when the one kept with the key is old (keys.RELIST): what a
+        model takes and costs changes, and only this process can open the key to ask. A provider that does not
+        answer is asked again after as long; the list kept stands."""
+        key, who = ctx.key, (ctx.key.provider, ctx.key.label)
+        if self.keys is None or self.http is None or time.time() - max(key.listed, self.relisted.get(who, 0)) < RELIST:
+            return
+        self.relisted[who] = time.time()
+        try:
+            async with asyncio.timeout(RELIST_WAIT):
+                catalog = await ctx.adapter.catalog(self.http, key.secret)
+            if catalog:
+                key.model_info = await asyncio.to_thread(self.keys.relist, self.uid, key.provider, key.label, catalog)
+        except (P.ProviderError, HttpError, KeyError_, NotImplementedError, OSError, TimeoutError, ValueError) as e:
+            log.warning("crew %s: the model list of %s/%s: %s", self.uid, *who, e)
 
     async def _learn(self, ctx: Ctx, model: str) -> None:
         """Keep with the key the effort levels `model` refused in this call, for the agents after it."""
@@ -847,6 +867,7 @@ class Crew:
                 continue
             old = ctx.adapter
             ctx.key, ctx.adapter, ctx.route = key, self.adapter_for(key), j
+            await self._relist(ctx)
             with self.lock:
                 self.team.update_agent(ctx.aid, route=j, provider=provider, key=label, model=route["model"],
                                        last_switch=why[:500])

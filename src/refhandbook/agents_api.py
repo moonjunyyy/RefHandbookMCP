@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from .agents.keys import KeyStore
-from .agents.team import ROLES, Team, TeamError, render_note
+from .agents.team import EFFORTS, ROLES, Team, TeamError, render_note
 from .store import Handbook
 
 _resolve: Callable[[], Handbook] | None = None
@@ -69,6 +69,8 @@ def _tree(nodes: list[dict[str, Any]], depth: int = 0) -> list[str]:
     out = []
     for n in nodes:
         effort = "" if n.get("effort") is None else f" · effort {n['effort'] or '(none taken)'}"
+        if effort and n.get("asked") and n["asked"] != n["effort"]:
+            effort += f" (set {n['asked']})"
         out.append(f"{'  ' * depth}- {n['id']} {n['role']} [{n['status']}] {n['model']}{effort} · {n['steps']} turns · "
                    f"{_usage(n['usage'])}: {n['goal'][:120]}")
         out += _tree(n["children"], depth + 1)
@@ -85,7 +87,8 @@ def agent_run(
     title: str = "",
     suggest: Annotated[dict[str, Any] | None, Field(
         description="request: what you suggest for the grant, shown to the user, who decides: e.g. "
-                    "{max_agents, max_spawns, max_depth, max_steps, context, roles: {lead: model, worker: model}}")] = None,
+                    "{max_agents, max_spawns, max_depth, max_steps, context, roles: {lead: model, worker: model}, "
+                    "effort: level, efforts: {lead: level, worker: level}}")] = None,
     why: str = "",
     preset: Annotated[str, Field(description="request: start from this preset of the user's (its goal, unless "
                                              "goal is given, and its grant, prefilled for the user's approval)")] = "",
@@ -185,6 +188,8 @@ def _suggest(s: dict[str, Any] | None) -> dict[str, Any]:
     roles = s.get("roles")
     if isinstance(roles, dict):
         keep["roles"] = {r: str(m)[:200] for r, m in roles.items() if r in ROLES}
+    if isinstance(s.get("efforts"), dict):
+        keep["efforts"] = {r: str(e) for r, e in s["efforts"].items() if r in ROLES and e in EFFORTS}
     return json.loads(json.dumps(keep, default=str))
 
 

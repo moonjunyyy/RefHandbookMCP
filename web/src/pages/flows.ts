@@ -11,11 +11,11 @@
 import { act, agents, empty, flash, flashNext, form, go, h, help, link, main, meta, pageHead, replace, section, svg, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
-import { grantForm, Key, keyLabel, modelPicker, Options } from './grant';
+import { effortPicker, grantForm, Key, keyLabel, modelPicker, Options } from './grant';
 import { cronHelp, scheduling } from './schedule';
 
 export interface Step { id: string; title: string; key: string; model: string; command: string; team: boolean;
-                       x: number; y: number }
+                       effort?: string; helper_effort?: string; x: number; y: number }
 export interface Edge { from: string; to: string; label: string }
 export interface Flow { steps: Step[]; edges: Edge[]; start: string; max_visits: number }
 
@@ -25,7 +25,8 @@ const W = 220, H = 86, GAP_X = 340, GAP_Y = 140;
 export function normalize(raw: Json): Flow {
   const steps: Step[] = (raw.steps ?? []).map((s: Json) => ({
     id: s.id, title: s.title ?? s.id, key: s.key ?? '', model: s.model ?? '', command: s.command ?? s.goal ?? '',
-    team: !!s.team, x: Number(s.x) || 0, y: Number(s.y) || 0 }));
+    team: !!s.team, ...(s.effort ? { effort: s.effort } : {}), ...(s.helper_effort ? { helper_effort: s.helper_effort } : {}),
+    x: Number(s.x) || 0, y: Number(s.y) || 0 }));
   return { steps, edges: (raw.edges ?? []).map((e: Json) => ({ from: e.from, to: e.to, label: e.label ?? '' })),
            start: raw.start ?? steps[0]?.id ?? '', max_visits: Number(raw.max_visits) || 3 };
 }
@@ -87,11 +88,13 @@ const textWidth = (t: string) => [...t].reduce((w, c) => w + (c.charCodeAt(0) > 
 
 function blockShape(s: Step, opts: { selected?: boolean; start?: boolean; state?: StepState }): SVGGElement {
   const st = opts.state, missing = !st && lacks(s);
+  const level = [s.effort, s.team && s.helper_effort].filter(Boolean).join(' / ');  // its own, and its helpers'
   return svg('g', { class: `flow-block${opts.selected ? ' selected' : ''}${st ? ' st-' + st.state : ''}${missing ? ' incomplete' : ''}`,
                     transform: `translate(${s.x},${s.y})`, 'data-step': s.id },
     svg('rect', { width: W, height: H, rx: 10 }),
     svg('text', { x: 14, y: 26, class: 'flow-title' }, (opts.start ? '▶ ' : '') + clip(s.title || s.id, 20)),
-    svg('text', { x: 14, y: 48, class: 'flow-meta' }, (s.team ? t('팀') + ' · ' : '') + (s.model ? clip(s.model, 28) : t('모델 없음'))),
+    svg('text', { x: 14, y: 48, class: 'flow-meta' }, (s.team ? t('팀') + ' · ' : '') + (s.model ? clip(s.model, 28 - (level ? level.length + 1 : 0)) : t('모델 없음'))),
+    level && svg('text', { x: W - 14, y: 48, class: 'flow-meta flow-level', 'text-anchor': 'end' }, level),
     svg('text', { x: 14, y: 70, class: 'flow-goal' },
       st ? st.label : missing ? t(missing) : clip(s.command.replace(/\s+/g, ' '), 28)),
     svg('circle', { class: 'port in', cx: 0, cy: H / 2, r: 6, 'data-port': 'in' }),
@@ -333,9 +336,11 @@ async function editor(name: string | null): Promise<void> {
             keys.map(x => h('option', { value: x.ref, selected: x.ref === s.key }, keyLabel(x)))))
         : h('p', { class: 'flash error' }, t('먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
       k && field(t('모델'), t('이 키의 모델'), modelPicker(k.models, s.model, m => {
-        if (m !== s.model) { s.model = m; changed(); drawShapes(); } })),
+        if (m !== s.model) { s.model = m; changed(); draw(); } })),  // the levels to choose from are the model's
+      k && field(t('사고 수준'), '', effortPicker(opts, s.effort ?? '', v => { s.effort = v || undefined; changed(); drawShapes(); }, k.levels?.[s.model], gf.effort())),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.team, onchange: (e: Event) => {
-        s.team = (e.target as HTMLInputElement).checked; changed(); drawShapes(); } }), t('팀으로 실행'), help(t('켜면 이 블럭의 에이전트가 일을 나눠 하위 에이전트에게 맡기고 결과를 모읍니다.'))),
+        s.team = (e.target as HTMLInputElement).checked; changed(); draw(); } }), t('팀으로 실행'), help(t('켜면 이 블럭의 에이전트가 일을 나눠 하위 에이전트에게 맡기고 결과를 모읍니다.'))),
+      s.team && field(t('워커의 사고 수준'), t('이 블럭이 일을 맡기는 에이전트'), effortPicker(opts, s.helper_effort ?? '', v => { s.helper_effort = v || undefined; changed(); drawShapes(); }, undefined, gf.effort())),
       field(t('명령'), s.id === flow.start ? t('시작 블럭: 명령과 함께 실행의 입력을 받습니다.') : t('앞 블럭의 결과가 이 명령 뒤에 붙어 전달됩니다.'),
         h('textarea', { rows: 7, 'aria-label': t('이 블럭이 할 일'), oninput: (e: Event) => {
           s.command = (e.target as HTMLTextAreaElement).value; changed(); drawShapes(); } }, s.command)),
@@ -561,7 +566,7 @@ async function editor(name: string | null): Promise<void> {
     section(t('예약'), schedules),
     h('details', { class: 'panel' }, h('summary', null, t('한도 · 실행 환경'), help(t('라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 컨테이너를 정합니다.'))), gf.el));
   gf.el.addEventListener('input', changed);
-  gf.el.addEventListener('change', changed);
+  gf.el.addEventListener('change', () => { changed(); drawPanel(); });  // a block that sets no level has the run's
   draw();
   void drawSchedules();
   // once the canvas has its size, and whenever it changes (a narrow window, a turned phone)

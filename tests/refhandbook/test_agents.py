@@ -243,6 +243,74 @@ def test_no_effort_puts_no_field():
         assert _step(a, http, effort=None).effort is None and http.sent() == [None]
 
 
+def test_an_agents_effort_is_its_own_then_its_routes_then_the_runs():
+    from refhandbook.agents.team import check_effort, check_grant, effort_of
+
+    g = check_grant({"effort": "medium", "routes": [
+        {"key": "anthropic/main", "model": "a", "roles": ["lead"], "effort": "XHigh"},
+        {"key": "gemini/main", "model": "g", "roles": ["worker", "verifier"]}]})
+    assert g["routes"][0]["effort"] == "xhigh" and "effort" not in g["routes"][1]
+    agent = lambda route, **a: {"attrs": {"route": route, **a}}  # noqa: E731
+    assert effort_of(g, agent(0)) == "xhigh" and effort_of(g, agent(1)) == "medium"
+    assert effort_of(g, agent(0, effort_own="low")) == "low" and effort_of(g, agent(0), 1) == "medium"
+    assert effort_of({"routes": []}, agent(3)) == ""
+    assert check_effort(None) == "" and check_effort("minimal") == "minimal"
+    for bad in ({"effort": "hard"}, {"routes": [{"key": "anthropic/main", "model": "a", "effort": "hard"}]}):
+        with pytest.raises(TeamError):
+            check_grant({"routes": [{"key": "anthropic/main", "model": "a"}], **bad})
+
+
+def test_a_block_and_its_helpers_think_as_hard_as_each_is_set(tmp_path, ks):
+    """A flow: a team block at high whose helpers are at low, then a block that sets nothing. Each call carries its own
+    level, and what a model gave in its place is told apart from what was set."""
+    ks.put("moon", "anthropic", "main", "test-secret-0002")
+    asked = []
+
+    class Told(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.agent["goal"].splitlines()[0], opts.effort))
+            s = await super().step(http, key, model, system, tools, history, opts)
+            s.effort = "medium" if opts.effort == "low" else opts.effort
+            return s
+
+    def policy(agent, history, system):
+        if agent["goal"].startswith("lead it"):
+            if not _turns(history):
+                return {"calls": [("spawn", {"mode": "fresh", "role": "worker", "goal": "help"})]}
+            if _turns(history) == 1:
+                return {"calls": [("wait", {})]}
+        return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
+
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: Told(policy))
+    from refhandbook.agents import flows
+    flow = flows.check({"steps": [
+        {"id": "a", "title": "A", "key": "anthropic/main", "model": "m", "command": "lead it", "team": True,
+         "effort": "high", "helper_effort": "low"},
+        {"id": "b", "title": "B", "key": "anthropic/main", "model": "m", "command": "end it"}],
+        "edges": [{"from": "a", "to": "b"}], "start": "a"})
+    assert "effort" not in flow["steps"][1]
+    with crew.lock:
+        run = crew.team.begin("", {"effort": "medium", "max_agents": 4}, title="t", flow=flow)
+        C.mark(crew.ws, run)
+    asyncio.run(_drive(crew, run))
+    assert set(asked) == {("lead it", "high"), ("help", "low"), ("end it", "medium")}
+    root = crew.team.tree(run)[0]
+    lead, last = root["children"]
+    assert (lead["asked"], lead["effort"]) == ("high", "high") and (last["asked"], last["effort"]) == ("medium", "medium")
+    assert (lead["children"][0]["asked"], lead["children"][0]["effort"]) == ("low", "medium")
+    from refhandbook.agents_api import _tree
+    assert any(" · effort medium (set low) · " in x for x in _tree([root]))
+
+
+def test_a_routing_table_reads_as_a_block_with_its_levels():
+    from refhandbook.agents import flows
+
+    f = flows.from_grant("do it", {"routes": [{"key": "a/x", "model": "m", "roles": ["lead"], "effort": "high"},
+                                              {"key": "a/x", "model": "n", "roles": ["worker"], "effort": "low"}]})
+    assert f["steps"][0]["effort"] == "high" and f["steps"][0]["helper_effort"] == "low"
+    assert "effort" not in flows.from_grant("do it", {"routes": [{"key": "a/x", "model": "m", "roles": ["*"]}]})["steps"][0]
+
+
 # ── the routing policy ───────────────────────────────────────────────────
 
 
@@ -366,7 +434,7 @@ def test_the_tree_shows_the_effort_level_sent(tmp_path, ks):
     assert tree[0]["effort"] == "high"
     from refhandbook.agents_api import _tree
 
-    assert " · effort high · " in _tree(tree)[0]
+    assert " · effort high (set xhigh) · " in _tree(tree)[0]  # both, where they differ
     (tmp_path / "b").mkdir()
     crew2 = _crew(tmp_path / "b", ks, lambda agent, history, system: {"calls": [("finish", {"outcome": "done",
                                                                                           "text": "ok"})]})
@@ -990,6 +1058,62 @@ def test_the_model_lists_say_what_each_model_takes():
         {"id": "auto", "pricing": {"prompt": "-1", "completion": "-1"}}]})
     assert c["x/y"]["price"] == {"input": 1e-06, "output": 4e-06, "cache_read": 1e-07} and c["auto"] == {}
     assert _catalog(P.OpenAI(), {"data": [{"id": "b"}, {"id": "a"}]}) == {"a": {}, "b": {}}
+
+
+def test_gemini_says_its_levels_in_its_own_description():
+    """Google's model list says whether a model thinks, not how: the levels are the values of the request's field in its
+    discovery document, found along the path the adapter writes the level to."""
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    seen = []
+    described = {"schemas": {
+        "GenerateContentRequest": {"properties": {"generationConfig": {"$ref": "GenerationConfig"}}},
+        "GenerationConfig": {"properties": {"thinkingConfig": {"$ref": "ThinkingConfig"}}},
+        "ThinkingConfig": {"properties": {"thinkingLevel": {"type": "string", "enum": [
+            "THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]}}}}}
+
+    class Http:
+        async def get(self, url, headers=None):
+            seen.append(url)
+            d = described if "discovery" in url else {"models": [
+                {"name": "models/g3", "supportedGenerationMethods": ["generateContent"], "thinking": True},
+                {"name": "models/old", "supportedGenerationMethods": ["generateContent"]}]}
+            return Response(200, {}, jsonlib.dumps(d).encode())
+
+    got = asyncio.run(P.Gemini().catalog(Http(), ""))
+    assert got == {"g3": {"effort": ["minimal", "low", "medium", "high", "xhigh"]}, "old": {}}
+    assert seen[1] == "https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta"
+    seen.clear()
+    asyncio.run(P.Gemini("https://proxy.example.org/v1beta").catalog(Http(), ""))  # another server: its list alone
+    assert len(seen) == 1
+
+
+def test_an_old_model_list_is_read_again_and_keeps_what_was_learned(tmp_path, ks):
+    ks.put("moon", "gemini", "main", "test-secret-0001", models=["g3"], model_info={"g3": {}})
+    ks.learn("moon", "gemini", "main", "g3", ["xhigh"])
+    assert ks.info("moon", "gemini", "main").levels["g3"] == [x for x in P.EFFORT_SCALE if x != "xhigh"]
+    asked = []
+
+    class Listing(P.Fake):
+        async def catalog(self, http, key):  # noqa: ANN001
+            asked.append(key)
+            return {"g3": {"effort": ["low", "high", "xhigh"]}, "g4": {"effort": ["low"]}}
+
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: Listing(
+        lambda agent, history, system: {"calls": [("finish", {"outcome": "done", "text": "ok"})]}))
+    asyncio.run(_drive(crew, _start(crew, routes=[{"key": "gemini/main", "model": "g3", "roles": ["*"]}])))
+    assert asked == []  # the list is of today
+    with ks._db() as db:
+        db.execute("UPDATE api_keys SET listed = 0")  # a key kept before the time was
+    for _ in range(2):
+        asyncio.run(_drive(crew, _start(crew, routes=[{"key": "gemini/main", "model": "g3", "roles": ["*"]}])))
+    assert asked == ["test-secret-0001"]
+    info = ks.info("moon", "gemini", "main")
+    assert info.models == ["g3", "g4"] and info.levels == {"g3": ["low", "high"], "g4": ["low"]}
+    assert ks.relist("moon", "gemini", "main", {"g3": {"effort": ["low", "high", "xhigh", "max"]}})["g3"] == {
+        "effort": ["low", "high", "xhigh", "max"]}  # its provider says otherwise now: what was refused is asked again
 
 
 def test_a_level_the_model_does_not_list_is_never_sent():

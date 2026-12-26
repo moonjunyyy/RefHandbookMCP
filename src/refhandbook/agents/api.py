@@ -79,7 +79,7 @@ log = logging.getLogger("refhandbook.agents.api")
 def _key(k: K.KeyInfo) -> dict[str, Any]:
     return {"ref": k.ref, "provider": k.provider, "label": k.label, "format": k.format, "base_url": k.base_url,
             "fingerprint": k.fingerprint, "status": k.status, "created": k.created, "last_used": k.last_used,
-            "models": k.offered,
+            "models": k.offered, "levels": k.levels,
             "models_listed": bool(k.models)}
 
 
@@ -183,6 +183,8 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         policies, usual = await locked(lambda: (lambda ws: (ws.policies(), ws.container()))(Workspace(stores(uid))))
         return {"roles": list(ROLES), "context": list(CONTEXT_LEVELS), "handoff": list(HANDOFF_LEVELS),
                 "retention": list(RETENTION_LEVELS), "efforts": list(EFFORTS), "policies": policies,
+                # a level → those sent in its place, the nearest first: the first a model takes is what it gets
+                "effort_order": {e: P.effort_order(e) for e in EFFORTS if e},
                 "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
                 "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
 

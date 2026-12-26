@@ -324,6 +324,9 @@ td.num { text-align: right; white-space: nowrap; width: 1%; }
 .hidden { display: none !important; }
 .model-pick { display: flex; gap: var(--s1); }
 .model-pick select, .model-pick input { margin: 0; }
+/* how hard an agent thinks, and under it what its model gets where that is another level */
+.effort-pick { display: grid; min-width: 0; }
+.effort-sent:not(:empty) { margin-top: var(--s1); }
 td.row-tools { white-space: nowrap; }
 td.row-tools button { padding: 2px var(--s1); }
 ul.groups li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1); margin: 0 var(--s2) var(--s1) 0; }
@@ -799,9 +802,10 @@ form .fields-if > :is(label, .cols, fieldset) { margin: 0; }
 /* a mount, a route: its parts in a line while the window has the room, under one another on a narrow one */
 .mount-rows, .route-rows { display: grid; gap: var(--s2); margin: var(--s2) 0; }
 .mount-row { display: grid; grid-template-columns: minmax(0, 2fr) auto minmax(0, 1fr) auto auto auto; gap: var(--s2); align-items: center; }
-.route-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: var(--s2); align-items: center; }
+.route-row { display: grid; grid-template-columns: auto minmax(0, 4fr) minmax(0, 4fr) minmax(0, 3fr) auto auto; gap: var(--s2); align-items: center; }
 :is(.mount-row, .route-row) :is(input:not([type=checkbox]), select) { width: 100%; margin: 0; }
 :is(.mount-row, .route-row) label { margin: 0; }
+.route-row > .num { font-variant-numeric: tabular-nums; min-width: 1em; }  /* each row is a grid of its own: the same first column in all */
 .route-roles { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
 @media (max-width: 760px) {
   .unit-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -809,7 +813,7 @@ form .fields-if > :is(label, .cols, fieldset) { margin: 0; }
   .route-row { grid-template-columns: minmax(0, 1fr) auto; }
   .mount-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .mount-row, .route-row { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
-  .mount-row > input, .route-row > :is(select, .model-pick, input) { grid-column: 1 / -1; }
+  .mount-row > input, .route-row > :is(select, .model-pick, .effort-pick, input) { grid-column: 1 / -1; }
   .mount-row > .muted, .route-row > .muted { display: none; }
 }
 
