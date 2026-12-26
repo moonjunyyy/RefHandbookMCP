@@ -12,6 +12,7 @@
 import { button, dialog, go, groupHead, h, menuButton, meter, onMenu, replace, stats } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
+import { projectRef } from './refs';
 import { askTime, cal, comes, dayKey, fromDay } from './todo';
 import type { Task } from './todo';
 
@@ -110,7 +111,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       h('label', { class: 'check inline' }, box, h('span', { class: 'text' }, x.text)),
       due.text && h('span', { class: `tag small ${due.kind}`.trim() }, due.text),
       x.assignee && h('span', { class: 'tag small' }, `@${x.assignee}`),
-      !group && x.group && h('span', { class: 'tag small' }, x.group),
+      !group && x.group && h('span', { class: 'tag small' }, projectRef(x.group)),
       menuButton(() => sections(x)));
     onMenu(li, () => sections(x));
     return li;
