@@ -14,7 +14,8 @@ too (lookup, open_entry, open_node, refs, tree, query take `session`), and each 
 every card a pop shows. What a write may need, in the order its result lists them:
 
   offers     every lookup the session made is settled: one of the cards it offered was opened, or sys-no-card.
-  cards      a write that is a card's occasion needs that card, opened once in the session (CARDS).
+  cards      a write that is a card's occasion needs that card, opened once in the session (CARDS); the check of
+             the premises together (EACH) is needed again whenever one is added, reworded or switched on.
   frame      a model statement in a topic needs the topic read (open_node, refs or tree), sys-enter, and every
              card the topic bookmarks (its frame: map, where things are).
   document   a verdict on a claim that rests on a document needs a reading in the topic that rests on it.
@@ -158,7 +159,16 @@ def _not_basis(n: dict[str, Any]) -> bool:
     return n.get("state") in work.CLASSES["not_basis"]
 
 
-# (card, the occasion as the refusal says it, the test of a write's context). Each is opened once a session.
+def _premise(c: dict[str, Any]) -> bool:
+    """A premise added, reworded or switched on."""
+    return c["type"] == "assumption" and (c["op"] == "add" or (c["op"] == "set" and (
+        c["field"] == "text" or (c["field"] == "state" and c["state"] == "on"))))
+
+
+# The cards done again at each such write, not opened once: the set of premises is another set after every change.
+# (While one is still queued, another write adds none: several premises written in a row are checked together.)
+EACH = {"sys-consistency"}
+# (card, the occasion as the refusal says it, the test of a write's context). Each is opened once a session (but EACH).
 CARDS: list[tuple[str, str, Callable[[dict[str, Any]], bool]]] = [
     ("sys-intent", "this writes what the user is after or said",
      lambda c: c["op"] == "add" and (c["type"] == "directive" or c["by"].startswith("user"))),
@@ -181,6 +191,7 @@ CARDS: list[tuple[str, str, Callable[[dict[str, Any]], bool]]] = [
     ("sys-evidence", "this writes a node's evidence",
      lambda c: (c["op"] == "add" and bool(c["evidence"])) or (c["op"] == "set" and c["field"] == "evidence")),
     ("sys-premises", "this adds a premise", lambda c: c["op"] == "add" and c["type"] == "assumption"),
+    ("sys-consistency", "this changes the set of premises: the whole set is checked together again", _premise),
     ("sys-define", "this defines an object", lambda c: c["op"] == "add" and c["type"] == "object"),
     ("sys-reading", "this adds a reading (of a term, or of what the user is after)",
      lambda c: c["op"] == "add" and c["type"] == "reading"),
@@ -354,7 +365,7 @@ def needs(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> list[tuple[str | No
     texts: list[str] = []  # what to do that is not a card to read
 
     def card(cid: str, why: str, after: int = 0) -> None:
-        if cid in have and not opened(g, sid, cid, after):
+        if cid in have and (cid in EACH or not opened(g, sid, cid, after)):
             need.append((cid, why))
 
     for lid, situation in g.db.execute("SELECT id, target FROM k_session_events WHERE session = ? AND kind = 'lookup'"
