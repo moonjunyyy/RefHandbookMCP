@@ -389,7 +389,7 @@ PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0}
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "chat.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 

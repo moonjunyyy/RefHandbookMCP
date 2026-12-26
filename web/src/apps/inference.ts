@@ -1,0 +1,12 @@
+// The chat: one page, a conversation of the person's at each address (docs/inference.md).
+
+import { app } from '../lib/app';
+import { t } from '../lib/i18n';
+import { chat } from '../pages/chat';
+
+export default app(() => [
+  [/^\/chat\/?$/, () => chat()],
+  [/^\/chat\/([0-9a-z]+)\/?$/, (id: string) => chat(id)],
+], () => [{ at: /^\/chat(?:\/|$)/, id: 'chat', title: t('대화'), steps: [
+      { title: t('대화 목록'), text: t('대화는 계정에 남습니다. 이름을 누르면 그 대화로 가고, 오른쪽 단추로 이름을 바꾸거나 지웁니다.'), target: '.chat-side' },
+      { title: t('보내기와 멈추기'), text: t('답은 쓰이는 대로 보입니다. 멈추기(또는 Esc)로 끊으면 받은 데까지 남습니다. 설정에서 시스템 지시와 온도를 정합니다.'), target: '.chat-compose' }] }]);

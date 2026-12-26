@@ -279,3 +279,66 @@ def test_every_palette_of_the_look_reads_in_both_themes():
                 if r < 4.5:
                     low.append(f"{p['id']} {scheme}: {fg} on {bg} {r:.2f}")
     assert not low, "palettes below 4.5:1:\n" + "\n".join(low)
+
+
+def _host(tmp_path, name, text, local=""):
+    """A site file in a directory of its own, with this host's site.local.toml beside it (facts() is kept per path)."""
+    d = tmp_path / name
+    d.mkdir()
+    (d / "site.toml").write_text(text)
+    if local:
+        (d / "site.local.toml").write_text(local)
+    return d / "site.toml"
+
+
+def test_an_app_of_another_host_is_in_the_site_only_where_this_host_gives_its_keys(tmp_path):
+    """`requires` (docs/inference.md §2): the [site] keys that only this host has (site.local.toml). Without every one of
+    them the app is not in the site — no card, route or audience — and its placeholders are never asked for; with them
+    it is there, filled, and its token goes only to it."""
+    entry = ('[[app]]\nid = "x"\ntitle = "X"\naudience = "x"\nrequires = ["x_upstream", "x_cert"]\n'
+             'upstream = "@@x_upstream@@/"\n[[app.route]]\npath = "/x/api/"\nstream = true\n'
+             'nginx = "proxy_ssl_certificate @@x_cert@@;"\n')
+    for name, local in [("none", ""), ("one", '[site]\nx_upstream = "https://gpu.example:8443"\n'),
+                        ("empty", '[site]\nx_upstream = "https://gpu.example:8443"\nx_cert = ""\n')]:
+        f = _host(tmp_path, name, entry, local)
+        s = site.load(f, facts(str(f)))
+        assert s.apps == () and s.audiences == (), name
+    f = _host(tmp_path, "both", entry, '[site]\nx_upstream = "https://gpu.example:8443"\nx_cert = "/etc/m/x.pem"\n')
+    s = site.load(f, facts(str(f)))
+    (x,) = s.apps
+    assert x.requires == ("x_upstream", "x_cert") and x.upstream == "https://gpu.example:8443/" and s.audiences == ("x",)
+    block = _blocks(site.render_locations(s, "m00nny"))("location /x/api/")
+    assert "proxy_pass https://gpu.example:8443/;" in block and "proxy_ssl_certificate /etc/m/x.pem;" in block
+    assert "proxy_set_header X-Auth-Token $auth_token;" in block and "proxy_buffering off;" in block
+    for bad in ('requires = "x_upstream"', 'requires = ["X-Up"]', "requires = [3]"):
+        f = _host(tmp_path, f"bad{abs(hash(bad))}", f'[[app]]\nid = "y"\ntitle = "Y"\n{bad}\n')
+        with pytest.raises(site.SiteError, match="requires"):
+            site.load(f, facts(str(f)))
+
+
+INFERENCE = {"inference_upstream": "https://gpu1.example.org:8443", "inference_ca": "/etc/m00nny/inference/ca.pem",
+             "inference_cert": "/etc/m00nny/inference/web.pem", "inference_key": "/etc/m00nny/inference/web.key"}
+
+
+def test_the_chat_is_an_app_where_the_host_reaches_an_inference_server(tmp_path):
+    """docs/inference.md: the chat (/chat) is in the shipped file but only where this host gives the inference server's
+    address and the certificates to reach it; its API is the server's /v1/, through the sign-in with a token for
+    `inference` alone, over TLS with this host's client certificate, streamed; each person's conversations are in the
+    app's store."""
+    assert "inference" not in {a.id for a in load().apps}  # a host without the four keys: no such app
+    local = "[site]\n" + "".join(f'{k} = "{v}"\n' for k, v in INFERENCE.items())
+    f = _host(tmp_path, "gpu", SITE.read_text(), local)
+    s = site.load(f, facts(str(f)))
+    chat = next(a for a in s.apps if a.id == "inference")
+    assert chat.module == "/apps/site/apps/inference.js" and chat.pages == ("/chat", "/chat/") and chat.storage
+    assert chat.audience == "inference" and "inference" in s.audiences and chat.icon and chat.text("title", "en") == "Chat"
+    out = site.render_locations(s, "m00nny")
+    api = _blocks(out)("location /chat/api/")
+    assert "auth_request /_auth;" in api and "proxy_set_header X-Auth-Token $auth_token;" in api
+    assert "proxy_pass https://gpu1.example.org:8443/;" in api and "proxy_buffering off;" in api
+    for line in (f"proxy_ssl_certificate {INFERENCE['inference_cert']};", f"proxy_ssl_certificate_key {INFERENCE['inference_key']};",
+                 f"proxy_ssl_trusted_certificate {INFERENCE['inference_ca']};", "proxy_ssl_verify on;"):
+        assert line in api, line
+    assert "error_page 401 = @signin;" not in api  # a page's fetch hears its 401 as JSON
+    assert "location /apps/inference/api/ {" in out  # the conversations: each person's store
+    assert "inference;" in site.render_map(s, "m00nny")
