@@ -60,6 +60,7 @@ from .layers import LayerStore
 PKG = "sandbox"
 VERSION = "1"
 DEFAULT_POLICY = "default"
+UNSEEN = 3600.0  # seconds a marker may stand for a job the store does not show yet
 # The default policy's vocabulary: a coreutils-like set, a shell and Python for computation, no network.
 # Only the commands installed on the host are kept.
 DEFAULT_COMMANDS = (
@@ -739,7 +740,11 @@ class Runner:
             for marker in sorted((self.ws.base / "queue").iterdir(), key=lambda p: p.stat().st_mtime):
                 jid = f"job:{marker.name}"
                 j = self.ws.g.get_node(jid)
-                if j is None or j["state"] != "queued":
+                if j is None:  # its writer has not committed it yet (a build is queued inside its record's change)
+                    if time.time() - marker.stat().st_mtime > UNSEEN:
+                        marker.unlink(missing_ok=True)
+                    continue
+                if j["state"] != "queued":
                     marker.unlink(missing_ok=True)
                     continue
                 if j["attrs"].get("build"):  # one layer build at a time per store
@@ -770,9 +775,14 @@ class Runner:
         return None
 
     def reap_lost(self) -> int:
-        """Running jobs whose lease ran out belong to a runner that died."""
+        """Running jobs whose lease ran out belong to a runner that died. A queued job whose marker is gone gets
+        it back: the store says what waits, the marker only where to look."""
         n = 0
         with self.lock:
+            for (jid,) in self.ws.g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'queued'").fetchall():
+                marker = self.ws.base / "queue" / jid[4:]
+                if not marker.exists():
+                    marker.touch()
             for (jid,) in self.ws.g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running' "
                                                "AND json_extract(attrs, '$.lease') < ?", (time.time(),)).fetchall():
                 self.ws.g.update_node(jid, actor="kernel", state="lost", attrs={"finished": time.time()})

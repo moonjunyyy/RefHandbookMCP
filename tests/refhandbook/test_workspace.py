@@ -620,3 +620,23 @@ def test_what_names_no_container_is_under_the_development_one(ws):
         assert ws.caps.history(kind, name)[-1]["spec"]["policy"] == "dev", name
     with pytest.raises(WorkspaceError, match="no policy 'default' in force"):  # one that is named is never replaced
         cap_api.cap("add", kind="script", name="named", spec={"interpreter": "sh", "policy": "default"}, body="echo hi\n")
+
+
+def test_a_build_seen_before_it_is_committed_is_not_forgotten(ws, tmp_path, monkeypatch):
+    """A unit's build is queued inside the change of its record; the runner, another process, may see the marker first."""
+    monkeypatch.setenv("RHB_RUNNER", "external")
+    r = Runner(Workspace(Handbook(tmp_path / "u.db")), cgroups=False)
+    with ws.g.tx():
+        cap_api.cap("add", kind="layer", name="unit", body="true\n", spec={"policy": "dev"})
+        jid = ws.caps.get("layer", "unit")["attrs"]["building"]
+        marker = ws.base / "queue" / jid[4:]
+        assert marker.exists() and r._claim() is None and marker.exists()
+    assert (r._claim() or {}).get("id") == jid
+    # and one whose marker went is found again from the store
+    cap_api.job("cancel", jid)
+    again = ws.submit_command("true", actor="model")
+    (ws.base / "queue" / again[4:]).unlink()
+    assert r._claim() is None
+    r.reap_lost()
+    assert (r._claim() or {}).get("id") == again
+    r.close()
