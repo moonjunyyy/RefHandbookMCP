@@ -186,7 +186,7 @@ def _abilities(g: Graph) -> list[str]:
     rows = hb.db.execute(
         "SELECT e.id, e.condition FROM entries e JOIN tags t ON t.entry_id = e.id WHERE t.tag = ?"
         " ORDER BY e.id LIKE 'sys-%', e.updated_at DESC, e.id", (ABILITY,)).fetchall() if _has(hb, "tags") else []
-    out = ["CAN (abilities: when one fits, open its card — open_entry — and work by it; it is yours to use unasked)"]
+    out = ["CAN (abilities: when one fits, take it — push(card=<id>), and its parts are queued as you go; unasked)"]
     out += [f"  {r[1].strip().splitlines()[0][:150]} → {r[0]}" for r in rows[:2 * SHOWN]]
     if len(rows) > 2 * SHOWN:
         out.append(f"  and {len(rows) - 2 * SHOWN} more: index(group_by='tag')")

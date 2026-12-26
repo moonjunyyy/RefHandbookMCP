@@ -3,7 +3,7 @@ WHEN: the user wrote a message: pop(session, said=…) queues this card first
 KEYS: intake; a new message; the user wrote; take in the message; 접수; 새 메시지; 사용자의 말
 GOAL: every part of the message is a node or a queued item, so nothing of it is left to memory
 
-* Read the message whole, in the order it was written, before doing anything. An ability start lists under CAN whose situation is this one is opened first.
+* Read the message whole, in the order it was written, before doing anything. An ability under CAN (start) whose situation this is: push(card=<its id>).
 1. IF it asks, decides or corrects something no node holds yet: its intents become directives, by the card >> sys-intent
 2. IF a node already holds what it asks (said again, narrowed): that node is changed, nothing added >> sys-restatement
 3. IF it rejects or corrects a node or a result: exactly what it corrects is changed >> sys-correction

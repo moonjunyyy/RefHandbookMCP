@@ -245,12 +245,15 @@ def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
             out.append(f"the card {row['ref']} is no longer in the store: ack this item (outcome='dropped').")
             return "\n".join(out)
         gates.note(sid, "card", e["id"])
-        branches = [(n, it) for n, it in enumerate((i for i in e["items"] if i["kind"] == "step"), 1)
-                    if it.get("goto") and it.get("when")]
+        sends = [(n, it) for n, it in enumerate((i for i in e["items"] if i["kind"] == "step"), 1) if it.get("goto")]
+        branches = [(n, it) for n, it in sends if it.get("when")]
+        parts = [n for n, it in sends if not it.get("when")]
         out += ["", render.card(e, hb.neighbors(e["id"]))]
         if branches:
             out += ["", f"BRANCHES: steps {', '.join(str(n) for n, _ in branches)} — ack(item, branch='<the steps whose "
                         "IF held>'): only their cards are queued next."]
+        if parts:
+            out += ["", f"PARTS: steps {', '.join(map(str, parts))} — their cards are queued in this order when you ack this one."]
     elif row["kind"] == "task":
         rows = hb.lookup(row["text"], 3) if row["text"] else []
         if rows:
@@ -540,12 +543,17 @@ def ack(
             g.db.execute("UPDATE k_queue SET state = ?, closed = ?, response = ?, lease_session = NULL,"
                          " lease_until = NULL WHERE id = ?", (oc, now, (response or "").strip() or None, row["id"]))
             lines.append(f"ITEM {row['id']} {oc}.")
-        if oc == "done" and row["kind"] == "card" and branch.strip():
+        if oc == "done" and row["kind"] == "card":
             try:
                 steps = [i for i in hb.get_entry(row["ref"])["items"] if i["kind"] == "step"]
             except Exception:  # noqa: BLE001 — the card is gone: nothing to branch to
                 steps = []
-            for n in dict.fromkeys(int(x) for x in _BRANCH.findall(branch)):
+            # the branches named, and the parts: a step that sends on under no condition is work whenever the card is.
+            # A named step at which the card ends leaves out the parts after it.
+            named = list(dict.fromkeys(int(x) for x in _BRANCH.findall(branch)))
+            stop = min((n for n in named if 1 <= n <= len(steps) and steps[n - 1].get("ends")), default=len(steps) + 1)
+            parts = [n for n, st in enumerate(steps, 1) if st.get("goto") and not st.get("when") and n < stop]
+            for n in sorted({*named, *parts}):
                 if not 1 <= n <= len(steps):
                     lines.append(f"  step {n}: the card has no such step")
                     continue

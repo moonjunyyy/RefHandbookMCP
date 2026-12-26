@@ -31,6 +31,34 @@ def test_start_takes_the_intake_of_the_users_message_first(hb, monkeypatch):
     assert "BRANCHES: steps 2, 3, 4, 5, 6" in out and "GO TO [sys-intent]" in out
 
 
+def test_an_ability_is_taken_as_work_and_its_parts_are_queued_in_order(w, hb):
+    for t in ("Part one", "Part two", "Elsewhere"):
+        hb.save_entry(title=t, condition=f"{t} of the whole", items=[{"text": "do it"}], atomic=True)
+    hb.save_entry(title="The whole", condition="a whole is to be made", tags=["skill"], atomic=True, items=[
+        {"when": "it is another's", "text": "go there", "goto": "elsewhere"},
+        {"text": "begin", "goto": "part-one"},
+        {"when": "that was all of it", "text": "the card ends", "ends": True},
+        {"text": "finish", "goto": "part-two"}])
+    sid, g = w.s, graphs.G()
+    with g.tx():
+        g.db.execute("UPDATE k_queue SET state = 'done'")
+
+    def whole():
+        workqueue.push(sid, card="the-whole")
+        shown = workqueue.pop(sid)
+        assert "PARTS: steps 2, 4" in shown and "BRANCHES: steps 1 " in shown
+        return item(shown)
+
+    out = workqueue.ack(sid, whole(), response="a whole", next=False)
+    assert out.index("step 2 → part-one") < out.index("step 4 → part-two") and "elsewhere" not in out
+    assert "[part-one]" in (one := workqueue.pop(sid))
+    workqueue.ack(sid, item(one), response="one", next=False)
+    assert "[part-two]" in (two := workqueue.pop(sid))
+    workqueue.ack(sid, item(two), response="two", next=False)
+    out = workqueue.ack(sid, whole(), response="only the first", branch="3", next=False)  # it ended there
+    assert "part-one" in out and "part-two" not in out
+
+
 def test_a_card_acked_with_a_branch_queues_only_the_card_of_that_branch(w):
     out = workqueue.pop(w.s, said="no, the chart is not log")
     i = item(out)
