@@ -52,13 +52,20 @@ function spent(u: Json): string {
   return out.map(x => ` · ${x}`).join('');
 }
 
+/** How hard an agent thinks: the level its model got, after the one that was set where the two differ. */
+function thinks(n: Json): string {
+  if (n.effort === null || n.effort === undefined) return '';
+  const got = n.effort || t('받지 않음');
+  return ` · ${t('사고 수준')} ${n.asked && n.asked !== n.effort ? `${n.asked} → ${got}` : got}`;
+}
+
 function tree(nodes: Json[]): Child {
   if (!nodes.length) return null;
   return h('ul', { class: 'tree' }, nodes.map(n => {
     const st = n.status || n.state;
     return h('li', null, h('b', null, n.id.split(':').pop()), ' ', tag(roleName(n.role)), ' ',
       tag(st, ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
-      h('span', { class: 'muted small' }, ` ${n.model} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
+      h('span', { class: 'muted small' }, ` ${n.model}${thinks(n)} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
         spent(n.usage)),
       h('div', { class: 'small' }, n.goal), tree(n.children));
   }));
@@ -151,10 +158,10 @@ async function drawRun(id: string, background = false): Promise<void> {
       : section(t('목표'), h('p', null, r.goal)),
     g && section(t('허가'),
       h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
-        h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '))))),
+        h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '), x.effort && ` · ${t('사고 수준')} ${x.effort}`)))),
       meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
         { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
-          context: g.context, retention: g.retention }), ' · ', t('컨테이너'), ' ', policyRef(g.policy),
+          context: g.context, retention: g.retention }), ' · ', g.effort && `${t('사고 수준')} ${g.effort} · `, t('컨테이너'), ' ', policyRef(g.policy),
         Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
       (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
@@ -202,6 +209,20 @@ const FORMAT: Record<string, string> = {
   'openai-chat': 'OpenAI Chat Completions (vLLM, Ollama, OpenRouter …)', gemini: 'Gemini generateContent',
 };
 
+/** A key's models, together where they take the same levels of thinking; those not known yet last. */
+function modelsOf(k: Json): Child {
+  const by = new Map<string, string[]>();
+  for (const m of k.models as string[]) {
+    const levels = k.levels?.[m] as string[] | undefined;
+    const said = !levels ? '' : levels.length ? levels.join(' · ') : t('받지 않음');
+    by.set(said, [...by.get(said) ?? [], m]);
+  }
+  const names = (ms: string[]) => h('p', { class: 'small' }, ms.map(m => h('code', null, m, ' ')));
+  if (by.size === 1 && by.has('')) return names(by.get('')!);
+  return h('dl', { class: 'kv' }, [...by].sort(([a], [b]) => Number(!a) - Number(!b)).map(([said, ms]) =>
+    [h('dt', null, said || t('아직 모름')), h('dd', null, names(ms))]));
+}
+
 export async function keys(): Promise<void> {
   const [list, opts] = await Promise.all([agents.get('/keys') as Promise<Json[]>, agents.get('/options')]);
   const custom = h('div', { class: 'cols hidden' },
@@ -220,7 +241,7 @@ export async function keys(): Promise<void> {
       k.used_by.length > 0 && h('p', { class: 'small' }, t('쓰는 프리셋:'), ' ',
         k.used_by.map((n: string, i: number) => [i ? ', ' : '', link(`/agents/presets/${n}`, n)])),
       h('details', null, h('summary', null, k.models_listed ? t('모델 {n}개', { n: k.models.length }) : t('모델 {n}개 (제공자 목록 없음: 추천 목록)', { n: k.models.length })),
-        h('p', { class: 'small' }, k.models.map((m: string) => h('code', null, m, ' ')))),
+        modelsOf(k)),
       h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
         const users = k.used_by.length ? '\n' + t('이 키를 쓰는 프리셋({names})은 블럭의 키를 다시 고를 때까지 실행되지 않습니다.', { names: k.used_by.join(', ') }) : '';
         if (!confirm(t('{key} 키를 지울까요?', { key: k.ref }) + users)) return;

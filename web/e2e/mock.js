@@ -13,6 +13,8 @@ const EQ = process.env.EQ_ROOT;           // eq-sandbox public/ (widget.js)
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
                 '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
 
+const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];  // agents/providers.EFFORT_SCALE; the order each is tried in is effort_order's
+let kept = {};  // the presets saved here, as they were sent
 const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map() };
 const W = (app) => `/apps/site/widgets/${app}.js`;
 // a widget's settings as /me carries them (deploy/site.toml's [[app.widget.param]])
@@ -429,6 +431,7 @@ function placeFiles(route, req, sub, q, map, opts) {
 }
 
 function reset() {
+  kept = {};
   for (const s of Object.values(store)) s.clear();
   said = new Map();
   extraCards = [];
@@ -719,9 +722,12 @@ async function handle(route) {
     return json(route, 404, { error: 'no such api' });
   }
   if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',
-    status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'] }]);
+    status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'], levels: { 'claude-x': ['low', 'medium', 'high', 'xhigh', 'max'] } },
+    { ref: 'gemini/main', provider: 'gemini', label: 'main', fingerprint: 'AIza…e5hU', status: 'ok', format: 'gemini', base_url: '', last_used: 1765000000, used_by: [], models_listed: true,
+      models: ['gemini-flash', 'gemini-pro', 'gemini-tiny'], levels: { 'gemini-pro': ['low', 'medium', 'high'], 'gemini-tiny': [] } }]);
   if (req.method() === 'GET' && p === '/agents/api/v1/options') return json(route, 200, { providers: ['anthropic', 'openai', 'custom'], formats: ['anthropic', 'openai-chat'], roles: ['lead', 'worker', 'verifier'], context: ['full', 'trim'], handoff: ['digest', 'all'],
-    retention: ['all', 'verified'], efforts: ['', 'high'], policies: ['default', 'dev'], defaults: { max_agents: 3, max_spawns: 12, max_depth: 2, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', handoff: 'digest', retention: 'verified', policy: 'default', effort: '' }, max_routes: 8 });
+    retention: ['all', 'verified'], efforts: ['', ...EFFORTS], effort_order: Object.fromEntries(EFFORTS.map((e, i) => [e, [...EFFORTS].sort((a, b) => Math.abs(EFFORTS.indexOf(a) - i) - Math.abs(EFFORTS.indexOf(b) - i) || EFFORTS.indexOf(a) - EFFORTS.indexOf(b))])), policies: ['default', 'dev'], defaults: { max_agents: 3, max_spawns: 12, max_depth: 2, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', handoff: 'digest', retention: 'verified', policy: 'default', effort: '' }, max_routes: 8 });
+  if (req.method() === 'PUT' && p.startsWith('/agents/api/v1/presets/')) { const name = p.split('/').pop(), b = body(req); kept[name] = b; return json(route, 200, { name, title: b.title, goal: b.goal, grant: b.grant, flow: b.flow, schedules: [] }); }
   if (req.method() === 'GET' && p === '/agents/api/v1/presets') return json(route, 200, [{ name: 'daily', title: '아침 보고', goal: '오늘의 보고를 쓴다', schedules: [],
     flow: { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', key: 'anthropic/main', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] } }]);
   if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
@@ -890,6 +896,7 @@ async function handle(route) {
 
 module.exports = {
   ORIGIN,
+  preset: (name) => kept[name],
   equations: EQ_MODULE,
   addCard: card => extraCards.push(card),
   install: (context) => context.route(`${ORIGIN}/**`, handle),

@@ -127,7 +127,7 @@ const MEASURE = (rules) => {
   await page.waitForSelector('.menu[role=menu]');
   await measure('cell-menu');
   await page.keyboard.press('Escape');
-  await page.click('.widgets > button.add-widget');
+  await page.click('.home-foot .add-widget');
   await page.waitForSelector('dialog[open] .pick-list');
   await page.hover('dialog .pick-row[data-app="calendar"][data-widget="today"]');
   await page.waitForSelector('dialog .pick-preview .widget');

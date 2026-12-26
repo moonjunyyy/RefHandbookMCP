@@ -284,19 +284,27 @@ loop:
     onto its API.
   - The provider-native turn is stored verbatim in the transcript, so the reasoning state is passed
     back exactly as the API requires.
-  - The grant's `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
+  - How hard an agent thinks (`team.effort_of`): its own level (a flow's block sets its agent's, and a
+    team block that of the agents it hands work to, `helper_effort`, which theirs inherit), else its
+    route's, else the run's. The model never sets one: a spawn has no such parameter.
+  - An `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
     medium < high < xhigh < max), put where each wire format takes it: Anthropic
     `output_config.effort`, OpenAI Responses `reasoning.effort`, Chat Completions
     `reasoning_effort`, Gemini `generationConfig.thinkingConfig.thinkingLevel`. Which levels a
     model takes is the model's own and is not listed: a 400 that names the field marks the level
     refused by that model, and the call goes again with the nearest level not refused (the lower
     first at the same distance), or without the field once every level is refused. The adapter
-    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent.
+    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent, and
+    `asked` the one set for it: the page shows both where they differ (xhigh → high).
   - Each adapter reads its provider's model list (`catalog`) for what it says of each model, kept
     with the key: Anthropic lists the effort levels a model takes (they are sent as listed, so no
     400 is needed to find them), Gemini whether it thinks at all (one that does not gets no level),
-    OpenAI nothing. Where the list says nothing, the 400 above finds the levels, and the runner
-    keeps them with the key (`refused`), so the next agent starts from them.
+    OpenAI nothing. Gemini's levels are read from the API's own description (the values its discovery
+    document names for the field, found along `effort_path`): which of them one model takes is not said
+    there. Where nothing is said, the 400 above finds the levels, and the runner keeps them with the key
+    (`refused`), so the next agent starts from them.
+  - A key's model list is read again by the runner, the one process that can open the key, when it is
+    older than `keys.RELIST` (a day): new models and levels come in without the key being registered again.
   - A `fake` adapter replays scripted turns for tests.
 - **Prices and budget** (agents/costs.py): each call's tokens, counted once by kind
   (`Adapter.billable`), are priced at the model's price: the one its provider's list gives
@@ -592,6 +600,13 @@ when the run ends done — the person's checkout changes only then, and runs sid
     (`agents/api.py` `files*`)
   - The model sees presets with `agent_run(action="presets")` and asks for a run from one with
     `agent_run(action="request", preset=…)`: prefilled for the user's approval, never started.
+- **A Lean file for a page of the site** (`agents/prove.py`): `POST /agents/api/v1/lean {text}` → `{report}`. An app
+  that holds a statement and its proof as one Lean file (the equations' 묻기) has it checked in the person's own
+  development container, by the Lean a layer of it brings (`/opt/<layer>/LEAN_BIN`, `LEAN_PATH`). A Lean file runs what
+  it says, so the job is set *apart*: its own empty `/work`, none of the folders the container mounts, no way out
+  (`apart` on a job, `Runner._spec`). The report says which file was checked (its sha256) and how Lean ended, then
+  every line that refuses: an error, or a proof left open (`sorry`). A run that Lean did not finish is an error of the
+  request, never a report; after 150 s it is cancelled (504).
 - **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`, `refhandbook
   sandbox-exec` (internal); `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
   (the installer, once).

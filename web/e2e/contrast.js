@@ -111,7 +111,7 @@ const MEASURE = (scope) => {
   await menuAt('.widgets .widget:nth-child(2)');
   await measure('cell-menu', '.menu[role=menu]');
   await page.keyboard.press('Escape');
-  await page.click('.widgets > button.add-widget');
+  await page.click('.home-foot .add-widget');
   await page.waitForSelector('dialog[open] .pick-list');
   await page.hover('dialog .pick-row[data-app="eq-sandbox"][data-widget="boards"]');
   await page.waitForSelector('dialog .pick-preview .widget-list');

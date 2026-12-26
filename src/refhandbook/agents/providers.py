@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -37,6 +38,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .http import Client, HttpError, Response
+
+log = logging.getLogger("refhandbook.agents.providers")
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1"
 OPENAI_URL = "https://api.openai.com/v1"
@@ -641,8 +644,26 @@ class Gemini(Adapter):
         return Step([content], "".join(texts), calls, usage, stop,
                     refusal=stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"), effort=level)
 
+    async def _levels(self, http, key) -> list[str] | None:  # noqa: ANN001
+        """The levels the API itself names for the effort field, read from its own description (Google's discovery
+        document): the request's schema followed along effort_path to the field's values. None when it is not said.
+        Its model list does not say which of them a model takes: that is found out (Adapter._effort_refused)."""
+        root, _, version = self.base.rpartition("/")
+        try:
+            r = await http.get(f"{root}/$discovery/rest?version={version}", headers=self._headers(key))
+            schemas = r.json()["schemas"] if r.status_code == 200 else {}
+            at = schemas["GenerateContentRequest"]
+            for name in self.effort_path:
+                at = at["properties"][name]
+                at = schemas[at["$ref"]] if "$ref" in at else at
+            return [x for x in EFFORT_SCALE if x.upper() in at["enum"]] or None
+        except (HttpError, KeyError, TypeError, ValueError) as e:
+            log.info("gemini: its description names no effort levels: %r", e)
+            return None
+
     async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models?pageSize=200", headers=self._headers(key)), "gemini")
+        levels = None if self.custom else await self._levels(http, key)
         out: dict[str, dict[str, Any]] = {}
         for m in sorted(d.get("models", []), key=lambda m: m.get("name", "")):
             if "generateContent" not in (m.get("supportedGenerationMethods") or []):
@@ -650,6 +671,8 @@ class Gemini(Adapter):
             info: dict[str, Any] = {}
             if m.get("thinking") is False:
                 info["effort"] = []  # it does not think: no level is sent
+            elif m.get("thinking") and levels:
+                info["effort"] = list(levels)
             for field_, name in (("inputTokenLimit", "max_input"), ("outputTokenLimit", "max_output")):
                 if isinstance(m.get(field_), int) and m[field_] > 0:
                     info[name] = m[field_]
