@@ -13,6 +13,7 @@ from refhandbook.agents.presets import Presets
 from refhandbook.agents.workspace import Workspace
 from refhandbook.board import ABOUT_MAX, NOTICE_MAX, TITLE_MAX, BoardError
 from refhandbook.board_api import layer_copy
+from refhandbook.reports import TEXT_MAX
 
 from .test_agents import keyed, pair  # noqa: F401 — fixtures
 from .test_agents_api import api, call, grant  # noqa: F401 — fixtures and helpers
@@ -37,7 +38,7 @@ def test_the_board_is_behind_the_sign_in_and_its_writes_are_the_pages(api):
     assert api.get(B + "/").status_code == 401
     r = board(api, "GET", "/")
     assert r.status_code == 200 and r.json()["me"] == {"uid": "moon", "admin": False} and r.json()["kinds"] == ["preset", "layer"]
-    assert r.json()["limits"] == {"title": TITLE_MAX, "about": ABOUT_MAX, "notice": NOTICE_MAX}  # the page's fields read the board's own
+    assert r.json()["limits"] == {"title": TITLE_MAX, "about": ABOUT_MAX, "notice": NOTICE_MAX, "report": TEXT_MAX}  # the page's fields read the board's own
     assert board(api, "GET", "/", uid="root").json()["me"]["admin"] is True
     assert board(api, "POST", "/shares", {"kind": "preset", "name": "x"}, write_header=False).status_code == 403
 

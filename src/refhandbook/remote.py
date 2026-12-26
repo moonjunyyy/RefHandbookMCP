@@ -645,10 +645,18 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
 
     containers.install(m, stores=stores, who=who, public_url=cfg.public_url, lock=server._CALLS, is_admin=accounts.is_admin)
 
-    from . import board_api
+    from portal import api as site_api
 
+    from . import board_api, reports
+
+    from . import version as running
+
+    Path(cfg.data_dir).mkdir(parents=True, exist_ok=True)
+    kept = reports.Reports(Path(cfg.data_dir) / "board.db", running)
+    reports.reach = reports.Reach(kept, server.asking, accounts.is_admin)
+    site_api.on_fault = lambda request, e: reports.seen(f"{request.method} {reports.shape_of(request.url.path)}: {type(e).__name__}", uid=who(request) or "?", at="site")
     board_api.install(m, stores=stores, who=who, is_admin=accounts.is_admin, data_dir=Path(cfg.data_dir),
-                      public_url=cfg.public_url, lock=server._CALLS)
+                      public_url=cfg.public_url, lock=server._CALLS, reports=kept, version=running())
 
     from . import graph_api  # the entry graph as nodes and links, for the site's page /handbook
 

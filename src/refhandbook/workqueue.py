@@ -47,7 +47,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, render
+from . import gates, graphs, render, reports
 from .kernel import sessions
 from .kernel.graph import Graph
 from .kernel.packages.work import AWAITS
@@ -55,6 +55,8 @@ from .store import HandbookError
 
 STORE = "store"  # the scope a conversation's session works on (work_api.STORE)
 UPKEEP = "upkeep"
+FEEDBACK = "feedback"  # not a lane of this store: the site's list of what stood in the way (reports.py)
+REPORT = "report:"     # an item that is one of that list's: its ref, and what its ack answers
 LANES = ("session", "user", "wait", UPKEEP)
 SHARED = ("user", UPKEEP)  # the lanes every session of the store draws on
 HALF_LIFE = {"session": 3600.0, "user": 3 * 86400.0, "wait": math.inf, UPKEEP: 7 * 86400.0}  # seconds
@@ -481,6 +483,29 @@ def queued_note(lines: list[str]) -> str:
     return ("\nQUEUED (mandatory: the next pop takes these first; the write above went through):\n" + "\n".join(lines))
 
 
+def _reports_in(g: Graph, sid: str, now: float) -> str:
+    """The site's open reports as items of this session, the one met most first; '' when they came, else why not."""
+    list_, uid, admin = reports.here() or (None, "", False)
+    if list_ is None or not admin:
+        return "The list of reports is an administrator's to take from; push(lane='feedback') leaves one."
+    for x in reversed(list_.list(uid, True, reports.OPEN)[:SHOWN]):
+        put(g, session=sid, ref=REPORT + x["id"], text=x["text"][:MAX_TEXT], priority=1.0 + math.log1p(x["people"]) + math.log1p(x["n"]) / 4, now=now,
+            why=f"feedback · {x['source']} · {x['n']}×, {x['people']} people" + (f" · at {x['at']}" if x["at"] else ""))
+    return ""
+
+
+def _answer_report(row: dict[str, Any], outcome: str, response: str) -> list[str]:
+    """An item that is a report, acked: its state and the answer go to who left it."""
+    if not row["ref"].startswith(REPORT) or (at := reports.here()) is None:
+        return []
+    list_, uid, admin = at
+    try:
+        list_.settle(row["ref"][len(REPORT):], uid, admin, "done" if outcome == "done" else "aside", response)
+        return ["  the report is answered with this response: who left it reads it"]
+    except ValueError as e:  # the board's own refusal (board.BoardError)
+        return [f"  the report was not answered: {e}"]
+
+
 def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
     """A session ends: what it pushed and did not do goes to the shared lane (nothing pushed is lost); what was
     queued for its own writes ends with it. Lines for end's result."""
@@ -489,7 +514,9 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
     rows = _rows(g, "SELECT * FROM k_queue WHERE state IN ('ready', 'leased', 'running') AND lane = 'session' AND session = ?", (sid,))
     handed = []
     for r in rows:
-        if r["kind"] == "job" and g.edges(type_=AWAITS, dst=r["ref"]):  # a plan in a topic keeps its promise
+        if r["ref"].startswith(REPORT):  # it stays on the site's list: the next to take from it finds it there
+            g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'back on the list' WHERE id = ?", (now, r["id"]))
+        elif r["kind"] == "job" and g.edges(type_=AWAITS, dst=r["ref"]):  # a plan in a topic keeps its promise
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'a plan awaits it' WHERE id = ?", (now, r["id"]))
         elif r["kind"] == "job":
             g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = CASE state WHEN 'running' THEN 'running' ELSE 'ready' END,"
@@ -512,7 +539,7 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
 def pop(
     session: Annotated[str, Field(description="The session start returned.")],
     said: Annotated[str, Field(description="Only on the first pop after the user wrote: what they said, in a few words. Queues the intake of their message first.")] = "",
-    lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates.")] = "",
+    lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates; 'feedback': what stood in people's way (an administrator's).")] = "",
     peek: Annotated[bool, Field(description="List what is queued, take nothing.")] = False,
 ) -> str:
     """Take the next item: what to do now, with the card that says how. Every user message starts with
@@ -525,6 +552,10 @@ def pop(
         if said.strip():
             put(g, lane="session", session=s["id"], kind="card", ref=INTAKE, text=said.strip()[:MAX_TEXT],
                 mandatory=True, why="the user wrote", now=now)
+        if lane == FEEDBACK:
+            if why := _reports_in(g, s["id"], now):
+                return f"{why}\n{have_line(g, s['id'], now)}"
+            lane = ""
         if peek:
             _release(g, now)
             _met(g, s["id"], now)
@@ -546,7 +577,7 @@ def push(
     text: Annotated[str | list[str], Field(description="What to do, in words; several pieces of work: a list, one item each, in the order to do them.")] = "",
     card: Annotated[str, Field(description="Or a card to follow (its id): the item is that card.")] = "",
     priority: Annotated[float, Field(description="Its weight before it decays; 1 is ordinary.")] = 1.0,
-    lane: Annotated[str, Field(description="session (this conversation) · user (shared: a later session) · wait (only the user can settle it: put to them in the reply).")] = "session",
+    lane: Annotated[str, Field(description="session (this conversation) · user (shared: a later session) · wait (only the user can settle it: put to them in the reply) · feedback (something of this service itself stood in the way: what you were doing, what happened, what would have helped).")] = "session",
     topic: Annotated[str, Field(description="For a shared item: the topic (id) whose sessions take it.")] = "",
 ) -> str:
     """Queue work as it turns up, in the same message: a failure, a fix, a thing to check, a job to read back, a
@@ -558,6 +589,10 @@ def push(
         s = _session(g, session)
         sid = s["id"] if s else ""
         ln = (lane or "session").strip().lower()
+        if ln == FEEDBACK and (left := _leave_word(text if isinstance(text, str) else "; ".join(str(x) for x in text))):
+            return left + (f"\n{have_line(g, sid, now)}" if sid else "")
+        if ln == FEEDBACK:  # a server of one person has no list: a later session takes it
+            ln = "user"
         if ln not in LANES:
             ln = "session"
         if ln == "session" and not sid:
@@ -581,6 +616,18 @@ def push(
         row = get(g, i)
         line = f"\n{have_line(g, sid, now)}" if sid else ""
     return f"PUSHED {i}" + ("" if new else " (already queued: the same item)") + f" · {ln} · " + describe(row, now).strip() + line
+
+
+def _leave_word(text: str) -> str:
+    """A model's word on the site's list; '' where there is none."""
+    at = reports.here()
+    if at is None or not text.strip():
+        return ""
+    try:
+        x = at[0].leave(at[1], "model", text)
+    except ValueError as e:
+        return f"NOT LEFT: {e}"
+    return "LEFT on the site's list of reports" + (f": met {x['n']} times now" if x["n"] > 1 else "") + ". Go on with the work; the administrators answer it."
 
 
 _BRANCH = re.compile(r"\d+")
@@ -630,6 +677,7 @@ def ack(
             g.db.execute("UPDATE k_queue SET state = ?, closed = ?, response = ?, lease_session = NULL,"
                          " lease_until = NULL WHERE id = ?", (oc, now, (response or "").strip() or None, row["id"]))
             lines.append(f"ITEM {row['id']} {oc}.")
+            lines += _answer_report(row, oc, (response or "").strip())
         if oc == "done" and row["kind"] == "card":
             try:
                 steps = [i for i in hb.get_entry(row["ref"])["items"] if i["kind"] == "step"]

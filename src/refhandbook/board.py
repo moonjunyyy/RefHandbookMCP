@@ -20,6 +20,7 @@ The kinds and their limits are declared below, once; the API (board_api.py) and 
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -46,8 +47,19 @@ CREATE TABLE IF NOT EXISTS shares (
   UNIQUE (kind, author, name));
 CREATE TABLE IF NOT EXISTS notices (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL,
-  pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
+  pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL, release TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS releases_passed (version TEXT PRIMARY KEY, by TEXT NOT NULL, at REAL NOT NULL);
 """
+RELEASES = Path(__file__).parent / "releases"  # <version>.md: what a version changed, for the people who use the site
+
+
+def release_notice(version: str) -> tuple[str, str] | None:
+    """The notice a version is announced by: its title (the file's heading) and its body; None when it has none."""
+    f = RELEASES / f"{version}.md"
+    if not re.fullmatch(r"\d+(\.\d+)*", version) or not f.is_file():
+        return None
+    head, _, body = f.read_text().partition("\n")
+    return head.lstrip("# ").strip(), body.strip()
 
 
 class BoardError(ValueError):
@@ -115,6 +127,8 @@ class Board:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.executescript(SCHEMA)
+        if "release" not in {r[1] for r in self._db.execute("PRAGMA table_info(notices)")}:  # a board made before 0.12
+            self._db.execute("ALTER TABLE notices ADD COLUMN release TEXT NOT NULL DEFAULT ''")
         self._lock = threading.Lock()
 
     # ── shares ───────────────────────────────────────────────────────────
@@ -211,15 +225,30 @@ class Board:
             raise BoardError(t("그런 공지가 없습니다."), 404)
         return n
 
-    def post(self, actor: str, admin: bool, title: str, body: str, pinned: bool = False) -> Notice:
+    def unannounced(self, version: str) -> dict[str, str] | None:
+        """The running version's notice while nobody has posted it nor said it is not to be: the administrator's draft."""
+        n = release_notice(version)
+        with self._lock:
+            told = self._db.execute("SELECT 1 FROM notices WHERE release = ? UNION SELECT 1 FROM releases_passed WHERE version = ?",
+                                    (version, version)).fetchone()
+        return None if n is None or told else {"version": version, "title": n[0], "body": n[1]}
+
+    def pass_over(self, version: str, actor: str, admin: bool) -> None:
+        """A version that is not announced."""
+        if not admin:
+            raise BoardError(t("공지는 관리자가 씁니다."), 403)
+        with self._lock, self._db:
+            self._db.execute("INSERT OR IGNORE INTO releases_passed VALUES (?, ?, ?)", (version[:40], actor, round(time.time(), 3)))
+
+    def post(self, actor: str, admin: bool, title: str, body: str, pinned: bool = False, release: str = "") -> Notice:
         if not admin:
             raise BoardError(t("공지는 관리자가 씁니다."), 403)
         title, body = _text(title, TITLE_MAX, t("제목")), _text(body, NOTICE_MAX, t("내용"), oneline=False)
         now = round(time.time(), 3)
         nid = secrets.token_hex(6)
         with self._lock, self._db:
-            self._db.execute("INSERT INTO notices (id, title, body, author, pinned, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                             (nid, title, body, actor, int(bool(pinned)), now, now))
+            self._db.execute("INSERT INTO notices (id, title, body, author, pinned, created, updated, release) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                             (nid, title, body, actor, int(bool(pinned)), now, now, str(release or "")[:40]))
         return self.notice(nid)
 
     def edit(self, nid: str, admin: bool, *, title: Any = None, body: Any = None, pinned: Any = None) -> Notice:

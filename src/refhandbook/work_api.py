@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, workqueue
+from . import gates, graphs, reports, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -158,9 +158,17 @@ DO (what you see → what you do; read it here each time, it is not to be rememb
   a step of the card begins IF, and holds → ack(…, branch='<its number>'): only that card is queued
   it rests on what can be looked up       → search beside it, in the same message (card sys-search)
   a result · a change                     → add, one node on its basis · set
+  this service itself stood in the way    → push(session, <what you did, what happened, what would help>, lane='feedback')
   only the user can settle it             → push(session, text, lane='wait'): put to them at the reply
   a call is refused                       → it says what to fix: fix it, call again
   HAVE has nothing next                   → reply to the user, then end(session)"""
+
+
+def _feedback() -> list[str]:
+    """For an administrator's conversation: how much stands on the site's list of what got in people's way."""
+    list_, uid, admin = reports.here() or (None, "", False)
+    n = len(list_.list(uid, True, ("open",))) if list_ is not None and admin else 0
+    return [f"FEEDBACK: {n} report(s) wait; pop(lane='{workqueue.FEEDBACK}') takes the one met most, and its ack answers it.", ""] if n else []
 
 
 def _signals() -> list[str]:
@@ -325,7 +333,7 @@ def start(
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
     return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "",
-                      *have, "", *_due(g), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
+                      *have, "", *_due(g), *_feedback(), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
                       "IN HAND (taken for you; ack it when done):", first])
 
 

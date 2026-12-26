@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from . import agents_api, cap_api, entry_api, gates, graphs, render, work_api
+from . import agents_api, cap_api, entry_api, gates, graphs, render, reports, work_api
 from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
@@ -59,7 +59,11 @@ def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
             try:
                 return _sent(fn(*args, **kwargs))
             except HandbookError as e:
+                reports.seen(f"{fn.__name__}: {reports.shape_of(str(e))}", at="mcp")
                 raise ToolError(str(e)) from e
+            except Exception as e:
+                reports.seen(f"{fn.__name__}: {type(e).__name__}", at="mcp")
+                raise
 
     return run
 
@@ -140,15 +144,20 @@ _handbook: Handbook | None = None
 _user_store: Callable[[str], Handbook] | None = None
 
 
+def asking() -> str:
+    """Whose call this is: the access token's user."""
+    from mcp.server.auth.middleware.auth_context import get_access_token
+
+    token = get_access_token()
+    if token is None or not token.subject:
+        raise HandbookError("not signed in: this server needs an access token with a user")
+    return token.subject
+
+
 def handbook() -> Handbook:
     global _handbook
     if _user_store is not None:
-        from mcp.server.auth.middleware.auth_context import get_access_token
-
-        token = get_access_token()
-        if token is None or not token.subject:
-            raise HandbookError("not signed in: this server needs an access token with a user")
-        return _user_store(token.subject)
+        return _user_store(asking())
     if _handbook is None:
         _handbook = Handbook()
     graphs.bind(_handbook)  # the graph commands work on this store; its first use loads the server's cards

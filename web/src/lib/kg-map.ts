@@ -58,7 +58,7 @@ export function tiesOf(nodes: readonly Raw[], links: readonly RawLink[]): Tie[] 
 
 /** A title's own name: what stands before the colon or the dash that begins its description. */
 export function shortName(title: string): string {
-  const cut = title.search(/(?<=\S)(: | — | \(탑다운)/);
+  const cut = title.search(/(?<=\S)(: | — | \([^()]*: )/);
   return cut >= 2 ? title.slice(0, cut) : title;
 }
 

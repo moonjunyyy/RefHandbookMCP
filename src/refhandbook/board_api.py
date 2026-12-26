@@ -38,6 +38,7 @@ from .agents.sandbox import HOST
 from .agents.team import TeamError
 from .agents.workspace import Workspace
 from .board import ABOUT_MAX, KINDS, NOTICE_MAX, TITLE_MAX, Board, BoardError
+from .reports import ANSWER_MAX, STATES, TEXT_MAX, Reports
 from .kernel.capabilities import CapError
 from .store import Handbook
 
@@ -122,7 +123,7 @@ def layer_take(ws: Workspace, name: str, copy: dict[str, Any]) -> str:
 
 
 def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request], str | None],
-            is_admin: Callable[[str], bool], data_dir: Path, public_url: str, lock: Any) -> None:
+            is_admin: Callable[[str], bool], data_dir: Path, public_url: str, lock: Any, reports: Reports, version: str) -> None:
     """Register the board's routes on the MCP server `m` (remote.build)."""
     from urllib.parse import urlparse
 
@@ -136,7 +137,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 try:
                     return await fn(request)
                 except BoardError as e:
-                    raise ApiError(e.status, {400: "invalid", 403: "forbidden", 404: "not_found", 409: "conflict"}.get(e.status, "invalid"),
+                    raise ApiError(e.status, {400: "invalid", 403: "forbidden", 404: "not_found", 409: "conflict", 429: "too_many"}.get(e.status, "invalid"),
                                    str(e)) from e
             m.custom_route(PREFIX + path, methods=methods)(api(wrapped))
             return fn
@@ -163,7 +164,8 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         uid, admin = user(request)
         kind = request.query_params.get("kind") or None
         return {"me": {"uid": uid, "admin": admin}, "kinds": list(KINDS),
-                "limits": {"title": TITLE_MAX, "about": ABOUT_MAX, "notice": NOTICE_MAX},
+                "limits": {"title": TITLE_MAX, "about": ABOUT_MAX, "notice": NOTICE_MAX, "report": TEXT_MAX}, "version": version,
+                "release": board.unannounced(version) if admin else None,
                 "shares": [s.json() for s in board.shares(uid, admin, kind)], "notices": [n.json() for n in board.notices()]}
 
     @route("/mine", ["GET"])
@@ -248,7 +250,39 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     async def post(request: Request) -> Any:
         uid, admin = user(request)
         d = await body(request)
-        return answer(board.post(uid, admin, d.get("title", ""), d.get("body", ""), bool(d.get("pinned"))).json(), 201)
+        return answer(board.post(uid, admin, d.get("title", ""), d.get("body", ""), bool(d.get("pinned")), str(d.get("release") or "")).json(), 201)
+
+    @route("/releases/{version}/pass", ["POST"])
+    async def passed(request: Request) -> Any:
+        uid, admin = user(request)
+        board.pass_over(request.path_params["version"], uid, admin)
+        return {"passed": request.path_params["version"]}
+
+    # ── reports: what stood in the way of someone using the site (reports.py) ──
+
+    @route("/reports", ["GET"])
+    async def listed(request: Request) -> Any:
+        uid, admin = user(request)
+        return {"me": {"uid": uid, "admin": admin}, "states": list(STATES), "limits": {"report": TEXT_MAX, "answer": ANSWER_MAX},
+                "reports": reports.list(uid, admin)}
+
+    @route("/reports", ["POST"])
+    async def left(request: Request) -> Any:
+        uid, _ = user(request)
+        d = await body(request)
+        return answer(reports.leave(uid, "person", d.get("text", ""), d.get("at", "")), 201)
+
+    @route("/reports/{rid}", ["PATCH"])
+    async def settled(request: Request) -> Any:
+        uid, admin = user(request)
+        d = await body(request)
+        return reports.settle(request.path_params["rid"], uid, admin, str(d.get("state") or "open"), d.get("answer"))
+
+    @route("/reports/{rid}", ["DELETE"])
+    async def gone(request: Request) -> Any:
+        uid, admin = user(request)
+        reports.remove(request.path_params["rid"], uid, admin)
+        return {"deleted": request.path_params["rid"]}
 
     @route("/notices/{nid}", ["PATCH"])
     async def edit(request: Request) -> Any:

@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
-from . import work_api, workqueue
+from . import reports, work_api, workqueue
 from .agents.fs import FileSystem, shown
 from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
 from .kernel import sessions
@@ -145,6 +145,7 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
     head = f"{j['id']} {_call(a)}: {j['state']}"
     if j["state"] in LIVE:
         return _promise(ws, j, head)
+    _note_missing(ws, j)
     head += f" (exit {a.get('exit', '-')}, {_flight(j)})" + (f" — {a['error']}" if a.get("error") else "")
     out = [head]
     for which in ("stdout", "stderr"):
@@ -158,6 +159,21 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
     if plans := _awaiting(ws, j["id"]):
         out.append(f"PLAN {_names(ws, plans)} awaited this run: record what it shows, then set the plan done.")
     return "\n".join(out)
+
+
+_NOTED: dict[str, None] = {}  # the jobs whose output was looked through, the last of them (a job is shown more than once)
+
+
+def _note_missing(ws: Workspace, j: dict[str, Any]) -> None:
+    """The commands a run's container had not got, counted once a run on the site's list of what stood in the way."""
+    if reports.reach is None or j["id"] in _NOTED:
+        return
+    _NOTED[j["id"]] = None
+    while len(_NOTED) > 512:
+        _NOTED.pop(next(iter(_NOTED)))
+    tail = "\n".join(ws.output(j, which)[-65536:] for which in ("stdout", "stderr"))
+    for c in reports.missing_commands(tail.encode()):
+        reports.seen(f"no such command in the container: {c}", at="sandbox")
 
 
 def _formed(j: dict[str, Any]) -> list[str]:
