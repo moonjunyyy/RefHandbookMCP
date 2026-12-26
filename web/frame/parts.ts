@@ -222,6 +222,7 @@ export function header(): void {
           own.flatMap(c => [h('a', { href: c.href }, c.title), ...c.links.filter(l => l.href !== c.href).map(l => h('a', { href: l.href }, l.label))]),
           h('a', { href: '/apps' }, t('앱')),
           h('a', { href: '/settings' }, t('설정')),
+          heard() && h('button', { type: 'button', onclick: () => void report() }, t('불편 알리기')),
           pageHelp && h('button', { type: 'button', onclick: () => pageHelp?.() }, t('사용 안내')),
           h('hr'),
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
@@ -390,13 +391,32 @@ export function showPending(): void {
 
 // ── actions ───────────────────────────────────────────────────────────────
 
-/** Run an action: the button waits while it runs; a refusal is shown; what succeeded shows in place. */
+/** Where word of what stood in the way is left and read: the app that declares it (the site file's `reports`). */
+const heard = (): { post: string; page: string } | undefined => frame.uid ? frame.cards.find(c => c.reports)?.reports : undefined;
+
+/** Say what stood in the way (docs/board.md, "Reports"): the words, and the page they were said on — its place among
+ * the site's pages, not what was open in it. `what` is what they saw, to go on from. */
+export async function report(what = ''): Promise<void> {
+  const to = heard();
+  if (!to) return;
+  const names = location.pathname.split('/').slice(1), own = names.findIndex(s => !/^[a-z-]+$/.test(s));
+  const at = `/${(own < 0 ? names : names.slice(0, own)).join('/')}`;
+  const text = h('textarea', { name: 'report', class: 'long', required: true, maxlength: 2000, placeholder: t('무엇을 하려다 어디서 막혔나요?') }, what && `${what}\n`);
+  if (!await dialog(t('불편 알리기'), h('div', null, h('label', null, t('내용'), text),
+    h('p', { class: 'muted small' }, t('화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.', { at }))), { ok: t('보내기') })) return;
+  if (await act(null, () => api(to.post).post('', { text: text.value, at }))) {
+    flash('ok', t('알렸습니다. 답은 보드의 제보에 남습니다.'), { label: t('보기'), run: () => go(to.page) });
+  }
+}
+
+/** Run an action: the button waits while it runs; a refusal is shown; what succeeded shows in place. A fault of the
+ * service's own can be told of from where it is shown. */
 export async function act<T>(button: HTMLButtonElement | null, fn: () => Promise<T>): Promise<T | undefined> {
   if (button) button.disabled = true;
   try {
     return await fn();
   } catch (e) {
-    flash('error', message(e));
+    flash('error', message(e), e instanceof ApiError && e.status >= 500 && heard() ? { label: t('알리기'), run: () => void report(message(e)) } : undefined);
     return undefined;
   } finally {
     if (button) button.disabled = false;
@@ -501,6 +521,8 @@ export function dialog(heading: string, body: Child, opts: { ok?: string; cancel
     d.addEventListener('close', () => { resolve(d.returnValue === 'ok'); d.remove(); });
     // Esc does not throw away a text being written without asking
     d.addEventListener('cancel', ev => {
+      const said = d.querySelector<HTMLDetailsElement>('details.help[open]');
+      if (said) { said.open = false; ev.preventDefault(); return; }  // the words opened last close first
       if ([...d.querySelectorAll('textarea')].some(x => x.value.trim() && x.value !== x.defaultValue) && !confirm(t('쓰던 글을 버릴까요?'))) ev.preventDefault();
     });
     // Enter confirms wherever the focus is — a select, a checkbox, a switch, the dialog itself — not only in a text

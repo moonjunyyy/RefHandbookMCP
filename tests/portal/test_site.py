@@ -111,9 +111,9 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     cal = next(a for a in s.apps if a.id == "calendar")
     assert cal.audience == "calendar" and cal.upstream.endswith(":8120") and cal.menu_href == "/calendar"
     assert [(w.id, w.href, w.size) for w in cal.widgets] == [("today", "/apps/site/widgets/calendar.js", "2x1"),
-                                                            ("upcoming", "/apps/site/widgets/calendar.js", "1x1"),
+                                                            ("upcoming", "/apps/site/widgets/calendar.js", "1x2"),
                                                             ("month", "/apps/site/widgets/calendar.js", "2x2"),
-                                                            ("tasks", "/apps/site/widgets/calendar.js", "1x1")]
+                                                            ("tasks", "/apps/site/widgets/calendar.js", "1x2")]
     routes = {r.path: r for r in cal.routes}
     assert not routes["/calendar/api/"].signin and routes["/calendar/feed/"].auth == "public"
     # CalDAV: public (the service answers its own 401 with Basic), a body for an event, and the discovery redirect
@@ -124,7 +124,7 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     assert cal.default and vault.default if (vault := next(a for a in s.apps if a.id == "vault")) else False
     vault = next(a for a in s.apps if a.id == "vault")
     assert vault.audience == "vault" and vault.upstream.endswith(":8110")
-    assert [(w.id, w.size) for w in vault.widgets] == [("recent", "1x1"), ("tags", "1x1"), ("home", "2x2")]
+    assert [(w.id, w.size) for w in vault.widgets] == [("recent", "1x2"), ("tags", "1x2"), ("home", "2x2")]
     assert {r.path for r in vault.routes if not r.page} == {"/vault/api/"} and next(r for r in vault.routes if not r.page).body == "5m"
     projects = next(a for a in s.apps if a.id == "projects")
     assert not projects.audience and all(r.page for r in projects.routes) and projects.widgets[0].href == "/apps/site/widgets/projects.js"

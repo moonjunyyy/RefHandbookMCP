@@ -600,6 +600,15 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 .notice .item-head button.more { margin-left: auto; }
 .notice .note-body { margin-top: var(--s2); font-size: .95rem; }
 .notice .note-body > :last-child { margin-bottom: 0; }
+.board-tools ~ .segs + div { margin-top: var(--s4); }
+.release { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); margin: var(--s4) 0; }
+.release .actions { margin: 0; }
+.reports { display: flex; flex-direction: column; }
+.report { padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.report:first-child { border-top: 0; }
+.report .item-head button.more { margin-left: auto; }
+.report-text { margin: var(--s1) 0 0; white-space: pre-line; }
+.report-answer { margin: var(--s2) 0 0; padding-left: var(--s3); border-left: 2px solid var(--ok); white-space: pre-line; }
 .store-card.share { align-items: flex-start; }
 .store-card.share[data-hidden] { border-style: dashed; }
 .store-card.share h3 button.link { font: inherit; color: var(--text); text-align: left; }

@@ -60,6 +60,14 @@ const EN = {
   "로그아웃": "Sign out",
   "로그인": "Sign in",
   "도움말": "Help",
+  "보기": "See it",
+  "보내기": "Send",
+  "내용": "Text",
+  "불편 알리기": "Report a problem",
+  "무엇을 하려다 어디서 막혔나요?": "What were you doing, and where did it stop you?",
+  "화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.": "The page’s address {at} goes with it. Only you and the administrators see it.",
+  "알렸습니다. 답은 보드의 제보에 남습니다.": "Reported. The answer will be under Reports on the board.",
+  "알리기": "Report",
   "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
   "취소": "Cancel",
@@ -648,6 +656,7 @@ function header() {
           own.flatMap((c) => [h("a", { href: c.href }, c.title), ...c.links.filter((l) => l.href !== c.href).map((l) => h("a", { href: l.href }, l.label))]),
           h("a", { href: "/apps" }, t("앱")),
           h("a", { href: "/settings" }, t("설정")),
+          heard() && h("button", { type: "button", onclick: () => void report() }, t("불편 알리기")),
           pageHelp && h("button", { type: "button", onclick: () => pageHelp?.() }, t("사용 안내")),
           h("hr"),
           h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
@@ -815,12 +824,30 @@ function showPending() {
   if (pending) flash(...pending);
   pending = null;
 }
+const heard = () => frame.uid ? frame.cards.find((c) => c.reports)?.reports : void 0;
+async function report(what = "") {
+  const to = heard();
+  if (!to) return;
+  const names = location.pathname.split("/").slice(1), own = names.findIndex((s) => !/^[a-z-]+$/.test(s));
+  const at = `/${(own < 0 ? names : names.slice(0, own)).join("/")}`;
+  const text = h("textarea", { name: "report", class: "long", required: true, maxlength: 2e3, placeholder: t("무엇을 하려다 어디서 막혔나요?") }, what && `${what}
+`);
+  if (!await dialog(t("불편 알리기"), h(
+    "div",
+    null,
+    h("label", null, t("내용"), text),
+    h("p", { class: "muted small" }, t("화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.", { at }))
+  ), { ok: t("보내기") })) return;
+  if (await act(null, () => api(to.post).post("", { text: text.value, at }))) {
+    flash("ok", t("알렸습니다. 답은 보드의 제보에 남습니다."), { label: t("보기"), run: () => go(to.page) });
+  }
+}
 async function act(button2, fn) {
   if (button2) button2.disabled = true;
   try {
     return await fn();
   } catch (e) {
-    flash("error", message(e));
+    flash("error", message(e), e instanceof ApiError && e.status >= 500 && heard() ? { label: t("알리기"), run: () => void report(message(e)) } : void 0);
     return void 0;
   } finally {
     if (button2) button2.disabled = false;
@@ -944,6 +971,12 @@ function dialog(heading, body, opts = {}) {
       d.remove();
     });
     d.addEventListener("cancel", (ev) => {
+      const said2 = d.querySelector("details.help[open]");
+      if (said2) {
+        said2.open = false;
+        ev.preventDefault();
+        return;
+      }
       if ([...d.querySelectorAll("textarea")].some((x) => x.value.trim() && x.value !== x.defaultValue) && !confirm(t("쓰던 글을 버릴까요?"))) ev.preventDefault();
     });
     d.addEventListener("keydown", (ev) => {
@@ -1783,6 +1816,7 @@ export {
   previewFonts,
   primaryLink,
   replace,
+  report,
   resolveLang,
   savePrefs,
   section,

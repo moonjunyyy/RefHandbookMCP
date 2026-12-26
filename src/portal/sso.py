@@ -426,13 +426,14 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
             return {"id": a.id, "title": a.text("title", lang), "description": a.text("description", lang),
                     "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code], "icon": a.icon, "href": a.menu_href or (a.links[0].href if a.links else f"/app/{a.id}"),
                     "optional": a.optional, "default": a.default,
+                    **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
                     "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],
                     "widgets": [{"id": w.id, "title": w.text("title", lang), "description": w.text("description", lang),
                                  "href": w.href, "size": w.size,
                                  **({"params": [p.json(lang) for p in w.params]} if w.params else {})}
                                 for w in a.widgets]}
         return JSONResponse({"uid": uid, "title": s.site_title, "signin": SIGNIN, "portal": facts().portal_root,
-                             "lang": lang, "theme": theme, "frame": site_mod.FRAME,
+                             "lang": lang, "theme": theme, "frame": site_mod.FRAME, "version": site_mod.version() if uid else "",
                              "sizes": [{"id": k, "cols": c, "rows": r} for k, (c, r) in site_mod.SIZES.items()], "grid": site_mod.GRID,
                              "look": site.look_in(lang),
                              # signed out: nothing of the site's apps (their names, abouts, addresses) — the sign-in only

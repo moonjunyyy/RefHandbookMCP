@@ -19,7 +19,8 @@ export interface Widget { id: string; title: string; description: string; href: 
 
 /** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
 export interface Address { label: string; value: string }
-export interface Card { id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;
+export interface Card { reports?: { post: string; page: string };
+                        id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;
                         href: string; optional: boolean; default: boolean; links: { label: string; href: string }[]; widgets: Widget[] }
 /** One choice of the person's look (docs/frame.md §1.3), as the site file declares it: the tokens it redeclares —
  * a palette for each theme, the others once. The first choice of a kind is theme.css's own (nothing redeclared).
@@ -41,7 +42,7 @@ export interface LookPrefs { palette?: string; corner?: string; type?: string; h
 /** An app's pages (docs/frame.md §1.8): the module that draws them, and their paths (one ending in "/": and everything below). */
 export interface Page { app: string; module: string; paths: string[] }
 export interface Frame { uid: string | null; title: string; signin: string; portal: string; lang: string;
-                         theme: string; frame: number; cards: Card[]; pages: Page[]; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
+                         theme: string; frame: number; version?: string; cards: Card[]; pages: Page[]; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];

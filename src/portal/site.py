@@ -35,6 +35,18 @@ GRID = 2
 # A cell is as tall as its size says (parts.css .widgets), so a widget of a list wants a tall one: any of 1-4 by 1-4 cells.
 SIZES: dict[str, tuple[int, int]] = {"icon": (1, 1)} | {f"{c}x{r}": (c * GRID, r * GRID) for r in range(1, 5) for c in range(1, 5)}
 THEMES = ("auto", "light", "dark")  # the values of a person's theme (docs/frame.md §1)
+
+
+def version() -> str:
+    """The site's version (pyproject.toml's, of the installed distribution): shown in the settings."""
+    from importlib import metadata
+
+    try:
+        return metadata.version("refhandbookmcp")
+    except metadata.PackageNotFoundError:  # a source tree on sys.path without an install
+        return ""
+
+
 FRAME = 1  # the version of the frame the sign-in serves (/auth/static/site.js, theme.css, parts.css)
 # The catalog's tags (docs/apps-vault-calendar.md §1.1): a fixed vocabulary an app picks from, so the catalog
 # can filter by them and every language has their words.
@@ -271,6 +283,9 @@ class App:
     # `default = true`: on for an account that has no settings kept yet (docs/frame.md §2 R13); a kept
     # choice stays as it is. The frame reads it from /auth/api/v1/me — no list of app ids in the code.
     default: bool = False
+    # where a person's word of what stood in the way goes, and the page it is read on (docs/board.md, "Reports"): the
+    # frame offers it in the name's menu of every page while some app declares it
+    reports: tuple[str, str] = ("", "")
     widgets: tuple[Widget, ...] = ()  # what it offers the main page ([[app.widget]], docs/frame.md §4)
     routes: tuple[Route, ...] = ()
 
@@ -458,7 +473,10 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         bad = set(d) - known
         if bad:
             raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
-        a = App(**d, routes=routes, links=links, widgets=widgets, code=code)
+        said = d.pop("reports", {})
+        if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
+            raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
+        a = App(**d, routes=routes, links=links, widgets=widgets, code=code, reports=(said.get("post", ""), said.get("page", "")))
         if not NAME.match(a.id):
             raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
         if a.default and not a.optional:

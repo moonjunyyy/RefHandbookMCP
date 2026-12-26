@@ -358,6 +358,23 @@ Updates do not refuse anyone:
 - nginx is reloaded, not restarted. The runner resumes its agents after a restart (their leases
   expire and the next runner takes them).
 
+## A version
+
+The site has one version, `pyproject.toml`'s (`0.12.0`): the handbook's server says it to its clients, `/me`
+carries it, the settings show it. A deploy says which it brings (`version 0.11.0 → 0.12.0`), and when the
+code changed under the same version, it says that too.
+
+What people meet changed → the version goes up, in the same change:
+
+1. `version` in `pyproject.toml`, and the project's own entry in `uv.lock`: the second number for something new,
+   the third for a repair, the first when something people relied on goes away.
+2. `src/refhandbook/releases/<version>.md`: what changed, written for the people who use the site — a title (at
+   most 80 characters, with the version in it), then at most 4000 of Markdown, in the order they will meet it, saying
+   what to do where a thing they did works differently. No names of files, branches or modules.
+
+After the deploy the board offers it to an administrator as a draft notice (docs/board.md); posting it is theirs.
+`tests/refhandbook/test_reports.py` holds the three together.
+
 ## The frame: what every page and app shares
 
 The sign-in serves one frame to every page of the site and every app it hosts (docs/frame.md):

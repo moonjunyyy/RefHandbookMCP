@@ -33,8 +33,10 @@ from __future__ import annotations
 
 import argparse
 import grp
+import hashlib
 import os
 import pwd
+import re
 import secrets
 import shutil
 import subprocess
@@ -281,6 +283,32 @@ def _chown(p: Path, user: str, real: bool) -> None:
         os.chown(p, 0, gid)
 
 
+def _version(tree: Path) -> str:
+    """The version a code tree says it is (its pyproject.toml's), '' where there is none."""
+    f = tree / "pyproject.toml"
+    m = re.search(r'^version = "([^"]+)"', f.read_text(), re.M) if f.is_file() else None
+    return m.group(1) if m else ""
+
+
+def _digest(tree: Path) -> str:
+    """What a tree's own code is, to tell one deploy from the next: its Python, its pages' build and its site's files."""
+    h = hashlib.sha256()
+    for top in ("src", "web/dist", "deploy"):
+        for f in sorted(p for p in (tree / top).rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            h.update(str(f.relative_to(tree)).encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()
+
+
+def _said_version(was: str, now: str, changed: bool) -> list[str]:
+    """The version this deploy brings, and what is left to do about it (docs/site.md, "A version")."""
+    if was and was != now:
+        return [f"version {was} → {now}: its notice waits on /board for an administrator to read and post"]
+    if was and changed:
+        return [f"version {now} as before, and the code changed: a change people meet raises it (pyproject.toml, uv.lock, "
+                f"src/refhandbook/releases/<version>.md)"]
+    return [f"version {now}"]
+
+
 def _sync_code(src: Path, dst: Path) -> None:
     """Copy the code tree to where the services run it. Every file is made readable by all (0644, 0755
     if it was executable) and every directory 0755, whatever the working tree had: an editor that saves
@@ -475,7 +503,9 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
             sh(["useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin",
                 f.user(role)])
     code = root / f.code.lstrip("/")
+    was, before = _version(code), _digest(code)
     _sync_code(src, code)
+    notes += _said_version(was, _version(code), before != _digest(code))
     venv = code / ".venv"
     if _sync_venv(code, venv, sh) != 0:
         return 1
@@ -538,7 +568,9 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
         unset = [k for k in ROUTER_KEYS if k not in f.extra]
         if unset:
             print(f"  still placeholders in it: set {', '.join(unset)} in [site] of {local_file(f.site_file)}")
-    print(f"\nThe handbook's shared layers (Python, Node, Rust; uses the network once):\n"
+    print(f"\nThe units everyone's containers may stand on: a user's own given to all, or the bundled recipes built "
+          f"(Python, Node, Rust; uses the network):\n"
+          f"  sudo -u {f.user('handbook')} {venv}/bin/refhandbook layers share --from USER --data-dir /var/lib/{f.unit('handbook')}\n"
           f"  sudo -u {f.user('handbook')} {venv}/bin/refhandbook layers build --data-dir /var/lib/{f.unit('handbook')}")
     print(f"An image for the sandboxes to be containers of (docs/agents.md \"Images\" makes the archive):\n"
           f"  … | sudo -u {f.user('handbook')} {venv}/bin/refhandbook images import NAME - --data-dir /var/lib/{f.unit('handbook')}")

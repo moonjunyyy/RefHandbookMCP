@@ -927,6 +927,7 @@ audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
 menu_href = "/board"
 link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" } }]
+reports = { post = "/board/api/v1/reports", page = "/board?view=report" }  # where 불편 알리기 (every page's name menu) leaves word, and where it is read
   [[app.widget]]
   id = "news"
   title = "공개 보드"

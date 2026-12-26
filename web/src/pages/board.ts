@@ -1,17 +1,18 @@
 // The public board (docs/board.md): the administrators' notices, what people share with each other — an agents'
 // preset or a sandbox layer, each a copy that whoever takes it makes their own (a preset's keys never travel: its
 // blocks run on the taker's own keys of the same providers; a layer is built again in the taker's sandbox, under
-// their policy) — and the projects one has not joined yet. The tray of kinds narrows it to one kind, the search to some
+// their policy) — and the projects one has not joined yet, and what stands in the way of using the site (reports.ts). The tray of kinds narrows it to one kind, the search to some
 // words. Nothing else is posted: no comment, no post of one's own besides a share (docs/board.md "What is not
 // here"). The kinds and the limits are the board's (GET / says them); the projects are the account service's.
 
-import { account, act, api, button, choice, dialog, empty, flash, go, h, help, link, main, menuButton, message, meta, pageHead, replace,
+import { account, act, api, button, choice, dialog, empty, flash, go, h, help, link, main, menuButton, message, meta, pageHead, replace, report,
          section, tag, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { flowView } from './flows';
 import { POLICIES } from './projects';
 import { userRef } from '../lib/refs';
+import { reports } from './reports';
 import { writing } from '../lib/writing';
 
 const board = api('/board/api/v1');
@@ -19,6 +20,7 @@ const P = '/board';
 const ALL = '';
 const NOTICES = 'notice';
 const PROJECTS = 'project';
+const REPORTS = 'report';
 /** What each kind of share is called; where a taken one lands, when it has a page of its own. */
 const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
 const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}`,
@@ -28,7 +30,7 @@ const kindName = (k: string) => t(KIND[k] ?? k);
 type Render = (text: string) => string;
 
 interface Board { me: { uid: string; admin: boolean }; kinds: string[]; limits: { title: number; about: number; notice: number };
-                  shares: Json[]; notices: Json[] }
+                  shares: Json[]; notices: Json[]; release?: { version: string; title: string; body: string } | null }
 
 /** The words a search looks in. */
 const words = (...parts: unknown[]) => parts.filter(Boolean).join(' ').toLowerCase();
@@ -44,11 +46,11 @@ export async function boardPage(): Promise<void> {
   const render: Render = d.notices.length ? (await import('../lib/markdown')).renderer({ note: () => null, raw: p => p }) : s => s;
   const reload = () => boardPage();
   let view = params.get('view') ?? ALL;
-  if (![ALL, NOTICES, PROJECTS, ...d.kinds].includes(view)) view = ALL;
+  if (![ALL, NOTICES, PROJECTS, REPORTS, ...d.kinds].includes(view)) view = ALL;
 
   const search = h('input', { type: 'search', value: params.get('q') ?? '', placeholder: t('보드에서 찾기'), 'aria-label': t('보드에서 찾기'),
                               oninput: () => { draw(); remember(); } });
-  const kinds = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')]],
+  const kinds = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')], [REPORTS, t('제보')]],
                        view, v => { view = v; draw(); remember(); }, { 'aria-label': t('보드의 갈래') });
   const body = h('div');
 
@@ -63,6 +65,7 @@ export async function boardPage(): Promise<void> {
   const showing = (which: string) => view === ALL || view === which;
 
   function draw(): void {
+    if (view === REPORTS) { reports(body, found).catch(e => replace(body, empty(message(e)))); return; }
     const notices = d.notices.filter(n => found(words(n.title, n.body)));
     const shares = d.shares.filter(s => showing(s.kind) && found(words(s.title, s.about, s.name, s.author, kindName(s.kind))));
     const open = Array.isArray(projects) ? projects.filter(p => found(words(p.title, p.description, p.cn))) : projects;
@@ -83,9 +86,18 @@ export async function boardPage(): Promise<void> {
   draw();
   replace(main(), pageHead(t('공개 보드')),
     h('div', { class: 'board-tools' }, search,
-      h('div', { class: 'actions' }, button(t('공유하기'), () => shareDialog(d, reload)),
+      h('div', { class: 'actions' }, button(t('공유하기'), () => shareDialog(d, reload)), button(t('불편 알리기'), async () => { await report(); if (view === REPORTS) draw(); }, 'secondary'),
         d.me.admin && button(t('공지 쓰기'), () => noticeDialog(d, null, reload), 'secondary'))),
-    kinds, body);
+    d.release && releaseRow(d, reload), kinds, body);
+}
+
+/** A version just deployed brings its notice (refhandbook/releases/<version>.md): the administrator's draft, until it
+ * is posted or it is said that it is not to be. */
+function releaseRow(d: Board, reload: () => void): HTMLElement {
+  const r = d.release!;
+  return h('div', { class: 'card release' }, h('b', null, t('{version} 공지가 준비되어 있습니다', { version: r.version })),
+    h('div', { class: 'actions' }, button(t('읽고 올리기'), () => noticeDialog(d, { title: r.title, body: r.body, release: r.version }, reload)),
+      button(t('올리지 않기'), async () => { await board.post(`/releases/${r.version}/pass`, {}); reload(); }, 'link')));
 }
 
 // ── notices ─────────────────────────────────────────────────────────────
@@ -118,7 +130,7 @@ async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promi
     h('label', { for: 'notice-body' }, t('내용'), help(t('마크다운으로 씁니다. HTML 은 글자 그대로 보입니다.'))), writing(text),
     h('label', { class: 'check' }, pin, ' ', t('맨 위에 고정'))), { ok: n?.id ? t('저장') : t('올리기') });
   if (!ok) return;
-  const v = { title: head.value, body: text.value, pinned: pin.checked };
+  const v = { title: head.value, body: text.value, pinned: pin.checked, ...(n?.release ? { release: n.release } : {}) };
   const id = n?.id;
   if (await act(null, () => id ? board.patch(`/notices/${id}`, v) : board.post('/notices', v))) reload();
   else await noticeDialog(d, { ...n, ...v }, reload);  // it did not go: what was written is still there to send

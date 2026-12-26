@@ -123,7 +123,7 @@ card capability record, an import) save without a base and replace what is store
 | :- | :- |
 | `lookup` | Symptom to candidate cards, with condition and objective |
 | `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended; under NEXT, the first item of the work queue (the intake of the user's message) |
-| `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused |
+| `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused; `push(lane='feedback')` leaves word of what of the service itself stood in the way, and an administrator's `pop(lane='feedback')` takes it up (docs/board.md, "Reports") |
 | `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
 | `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |

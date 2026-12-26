@@ -22,7 +22,7 @@ const P_FORM_UP = { id: 'form', label: '모양', default: 'both', choices: [{ va
 const P_FORM_RECENT = { id: 'form', label: '모양', default: 'both', choices: [{ value: 'both', label: '흐름과 목록' }, { value: 'list', label: '목록만' }] };
 const P_VAULT = { id: 'vault', label: '볼트', default: '', from: { path: '/vault/api/v1/vaults', list: 'vaults', value: 'id', label: 'name' }, all: '첫 볼트' };
 const CARDS = [
-  { id: 'account', title: '계정', description: '내 프로필과 비밀번호', about: '프로필과 비밀번호를 고칩니다.', tags: [], code: '', icon: '👤', href: '/account/', optional: false,
+  { id: 'account', reports: { post: '/board/api/v1/reports', page: '/board?view=report' }, title: '계정', description: '내 프로필과 비밀번호', about: '프로필과 비밀번호를 고칩니다.', tags: [], code: '', icon: '👤', href: '/account/', optional: false,
     links: [{ label: '내 계정', href: '/account/' }, { label: '사용자 관리', href: '/account/admin/users' }], widgets: [] },
   { id: 'projects', title: '프로젝트', description: '함께 쓰는 그룹', about: '프로젝트는 사람들이 직접 만드는 그룹입니다.', tags: ['자료'], code: '', icon: '🧩', href: '/projects', optional: true, default: true,
     links: [{ label: '프로젝트', href: '/projects' }], widgets: [{ id: 'mine', title: '내 프로젝트', description: '내가 든 프로젝트와 그 캘린더로 바로', href: W('projects'), size: '1x2' }] },
@@ -104,6 +104,10 @@ let board;
 function resetBoard() {
   const flow = { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] };
   board = { admin: false, seq: 1,
+    release: { version: '0.12.0', title: '0.12.0 업데이트 안내', body: '## 홈\n\n- 위젯은 아무 데나 잡고 끕니다.' },
+    reports: [{ id: 'ra', source: 'service', text: 'no such command in the container: /usr/bin/time', at: 'sandbox', state: 'open', answer: '', n: 12, first: 1.7e9, last: 1.7e9, who: ['tester', 'bora'] },
+              { id: 'rb', source: 'model', text: '조회가 칸을 120자에서 자른다', at: '', state: 'open', answer: '', n: 1, first: 1.7e9, last: 1.7e9, who: ['bora'] },
+              { id: 'rc', source: 'person', text: '도움말이 세로로 길게 선다', at: '/sandbox', state: 'done', answer: '0.12.0 에서 고쳤습니다.', n: 1, first: 1.7e9, last: 1.7e9, who: ['tester'] }],
     notices: [{ id: 'n1', title: '점검 안내', body: '토요일 밤 **두 시간** 멈춥니다.', author: 'root', pinned: true, created: 1, updated: 1 }],
     shares: [{ id: 's1', kind: 'preset', name: 'daily', author: 'bob', title: '아침 보고', about: '매일 아침 보고서', version: 1, imports: 0, created: 1, updated: 1,
                hidden: false, hidden_why: null, payload: { title: '아침 보고', goal: '오늘의 보고', limits: { policy: 'default', max_turns: 20 }, flow } }],
@@ -504,7 +508,7 @@ async function handle(route) {
   }
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
-    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], pages: uid ? PAGES : [], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
+    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, version: '0.12.0', cards: [...CARDS, ...extraCards], pages: uid ? PAGES : [], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
   }
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
@@ -793,11 +797,31 @@ async function handle(route) {
     const bare = ({ payload, ...x }) => x;  // eslint-disable-line no-unused-vars
     const now = () => Date.now() / 1000;
     if (rest === '' && method === 'GET') {
-      return json(route, 200, { me: { uid, admin }, kinds: ['preset', 'layer'], limits: { title: 80, about: 240, notice: 4000 },
+      return json(route, 200, { me: { uid, admin }, kinds: ['preset', 'layer'], limits: { title: 80, about: 240, notice: 4000, report: 2000 }, version: '0.12.0', release: admin ? B.release : null,
         shares: B.shares.filter(seen).sort((a, b) => b.updated - a.updated).map(bare),
         notices: [...B.notices].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated) });
     }
     if (rest === 'mine' && method === 'GET') return json(route, 200, B.mine);
+    const pass = /^releases\/([\d.]+)\/pass$/.exec(rest);
+    if (pass && method === 'POST') { B.release = null; return json(route, 200, { passed: pass[1] }); }
+    // what stands in the way (refhandbook/reports.py): read by who left it and the administrators, who answer it
+    if (rest === 'reports' && method === 'GET') return json(route, 200, { me: { uid, admin }, states: ['open', 'doing', 'done', 'aside'], limits: { report: 2000, answer: 1000 },
+      reports: B.reports.filter((r) => admin || r.who.includes(uid)).map(({ who, ...r }) => ({ ...r, people: who.length, mine: who.includes(uid), by: admin ? who : [] })) });
+    if (rest === 'reports' && method === 'POST') {
+      const r = { id: `r${B.seq++}`, source: 'person', text: String(body(req).text).trim(), at: body(req).at || '', state: 'open', answer: '', n: 1, first: now(), last: now(), who: [uid] };
+      B.reports.unshift(r);
+      return json(route, 201, r);
+    }
+    const rep = /^reports\/(\w+)$/.exec(rest);
+    if (rep) {
+      const r = B.reports.find((x) => x.id === rep[1]);
+      if (!r) return no(404, '그런 제보가 없습니다.');
+      if (method === 'DELETE') { B.reports.splice(B.reports.indexOf(r), 1); return json(route, 200, { deleted: r.id }); }
+      if (!admin) return no(403, '제보에는 관리자가 답합니다.');
+      const d = body(req);
+      Object.assign(r, { state: d.state, answer: d.answer ?? r.answer, answered: now() });
+      return json(route, 200, r);
+    }
     if (rest === 'shares' && method === 'POST') {
       const d = body(req);
       const item = (B.mine[d.kind] || []).find((x) => x.name === d.name && !x.why);

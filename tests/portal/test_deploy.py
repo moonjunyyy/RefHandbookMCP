@@ -370,6 +370,20 @@ def test_the_calendar_and_the_vault_have_their_units():
     assert "OnUnitActiveSec=1min" in files["/etc/systemd/system/m00nny-vault-mounts.timer"][0]
 
 
+def test_a_deploy_says_the_version_it_brings_and_when_it_was_not_raised(tmp_path):
+    from portal import deploy
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    for tree, v, code in ((old, "0.11.0", "a = 1"), (new, "0.12.0", "a = 2")):
+        (tree / "src").mkdir(parents=True)
+        (tree / "src" / "m.py").write_text(code)
+        (tree / "pyproject.toml").write_text(f'[project]\nname = "x"\nversion = "{v}"\n')
+    assert deploy._version(old) == "0.11.0" and deploy._version(tmp_path) == "" and deploy._digest(old) != deploy._digest(new)
+    assert "0.11.0 → 0.12.0" in deploy._said_version("0.11.0", "0.12.0", True)[0]
+    assert "raises it" in deploy._said_version("0.12.0", "0.12.0", True)[0]
+    assert deploy._said_version("0.12.0", "0.12.0", False) == ["version 0.12.0"] == deploy._said_version("", "0.12.0", True)
+
+
 def test_the_code_is_copied_readable_whatever_the_working_tree_had(tmp_path):
     """An editor that saves a file 0600 (or 0700) must not leave the services unable to import it."""
     from portal.deploy import _sync_code

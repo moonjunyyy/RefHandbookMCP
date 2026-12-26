@@ -424,4 +424,5 @@ export const SITE: Record<string, string> = {
   '되돌리기': 'Undo',
   '보이는 모습': 'As it will be read',
   '쓴 글이 여기에 보입니다.': 'What you write is shown here.',
+  '버전 {version}': 'Version {version}',
 };

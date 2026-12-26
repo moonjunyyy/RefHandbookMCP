@@ -13,7 +13,7 @@ export { frame, prefs, DEFAULTS, THEMES, LOOK_KINDS, FONT_KINDS, IMAGE, load, sa
 export type { Address, Card, Page, FilesView, Widget, Param, Frame, Prefs, Placement, Theme, Size, Look, LookChoice, LookKind, LookPrefs, LookTokens, FontKind } from './frame';
 export { LANGS, setLang, resolveLang, lang, locale, t, n_ } from './i18n';
 export { main, api, site, agents, account, ApiError, message, chrome, header, title, pageHead, section, empty, help, tag,
-         flash, flashNext, showPending, act, button, toggle, select, choice, settle, form, dialog, go, link, primaryLink, when, num, meta,
+         flash, flashNext, showPending, act, report, button, toggle, select, choice, settle, form, dialog, go, link, primaryLink, when, num, meta,
          menu, onMenu, menuButton, closeMenu, peek, closePeek, keys, keysDialog } from './parts';
 export type { Json, MenuItem, MenuSection, MenuAt, Key } from './parts';
 export { launcher, LAUNCHER, widgetsOf, mount, paramsOf, choicesOf, widgetList, openWord, spanStyle, fit, dayKey, ago, items, groupHead, stats, meter, dayStrip, monthGrid, bars, activity, legend } from './widgets';

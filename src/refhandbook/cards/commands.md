@@ -8,7 +8,7 @@ KEYS: commands; tools; how do I; which tool; 명령; 도구; 어떻게
 | open the session: what you have, what to do when | start(said) |
 | take the next thing to do, with its card | pop(session, said) — said: on each new user message |
 | report it, queue what it opened, take a branch | ack(session, item, response, queue, branch, outcome) |
-| queue work as it turns up | push(session, text or a list, card, priority, lane: session · user · wait) |
+| queue work as it turns up | push(session, text or a list, card, priority, lane: session · user · wait · feedback) |
 | see what you have | the HAVE line of every answer; pop(session, peek=True) |
 | add one statement | add(session, type, text, topic, basis, state, by, evidence) |
 | change one field | set(session, node, field, value) |

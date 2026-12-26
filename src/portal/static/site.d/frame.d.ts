@@ -38,6 +38,10 @@ export interface Address {
     value: string;
 }
 export interface Card {
+    reports?: {
+        post: string;
+        page: string;
+    };
     id: string;
     title: string;
     description: string;
@@ -113,6 +117,7 @@ export interface Frame {
     lang: string;
     theme: string;
     frame: number;
+    version?: string;
     cards: Card[];
     pages: Page[];
     menu: {

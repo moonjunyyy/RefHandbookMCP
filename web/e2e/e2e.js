@@ -1926,7 +1926,7 @@ async function run() {
   await open(bp, `${BASE}/board`, '.notice');
   step('보드: 고정 공지가 그려지고, 공유 카드는 종류·올린 이·판·가져간 수를 말한다', !!(await bp.$('.notice.pinned .note-body strong'))
     && (await shareCard('[data-share=s1]')).join().includes('bob') && (await shareCard('[data-share=s1]')).join().includes('판 1'), (await shareCard('')).join(' | '));
-  step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.segs button')) === '["전체","공지","프리셋","기능 단위","프로젝트"]', JSON.stringify(await texts(bp, '.segs button')));
+  step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.segs button')) === '["전체","공지","프리셋","기능 단위","프로젝트","제보"]', JSON.stringify(await texts(bp, '.segs button')));
   await bp.click('.segs button:text-is("기능 단위")');
   step('기능 단위 칩: 프리셋 공유는 빠지고 공지도 빠지며 주소에 남는다', !(await bp.$('[data-share=s1]')) && !(await bp.$('.notice')) && bp.url().includes('view=layer'), bp.url());
   await bp.click('.segs button:text-is("전체")');
@@ -1996,7 +1996,41 @@ async function run() {
   await bp.waitForSelector('.notice:has(b:text-is("새 기능"))');
   step('관리자가 쓴 공지가 고정 공지 다음에 서고, 마크다운으로 그려진다', JSON.stringify(await texts(bp, '.notice .item-head b')) === '["점검 안내","새 기능"]'
     && !!(await bp.$('.notice:has(b:text-is("새 기능")) .note-body li')), JSON.stringify(await texts(bp, '.notice .item-head b')));
-  await bp.click('[data-share=s1] button.more');
+// a version's notice waits for the administrator, and what stands in people's way is one list
+  step('새 버전의 공지가 관리자를 기다린다', (await texts(bp, '.release b')).join() === '0.12.0 공지가 준비되어 있습니다');
+  await bp.click('.release button:text-is("읽고 올리기")');
+  await bp.waitForSelector('dialog[open] .writing-read li');
+  step('읽고 올리기는 그 판의 글로 시작한다', (await bp.$eval('dialog[open] input[name=title]', (i) => i.value)) === '0.12.0 업데이트 안내' && (await bp.$eval('dialog[open] h2', (h) => h.textContent)) === '공지 쓰기');
+  await bp.click('dialog[open] button:text-is("취소")');
+  await bp.click('.release button:text-is("올리지 않기")');
+  await bp.waitForFunction(() => !document.querySelector('.release'));
+  await bp.hover('header details.me summary');
+  await bp.click('header details.me button:text-is("불편 알리기")');
+  await bp.waitForSelector('dialog[open] textarea[name=report]');
+  await bp.fill('dialog[open] textarea[name=report]', '공유 카드의 메뉴가 안 열린다');
+  step('불편 알리기: 어느 쪽에서나 이름 메뉴에 있고, 보던 쪽의 주소가 함께 간다', (await texts(bp, 'dialog[open]')).join().includes('/board'));
+  await bp.click('dialog[open] button[type=submit]');
+  await bp.waitForSelector('.flash.ok');
+  await bp.click('.flash.ok button:text-is("보기")');
+  await bp.waitForSelector('.report');
+  const reps = () => bp.$$eval('.report', (rs) => rs.map((r) => [r.dataset.state, r.querySelector('.report-text').textContent, r.querySelector('.item-head').innerText.replace(/\s+/g, ' ')]));
+  const r1 = await reps();
+  step('제보는 사람 · 모델 · 자동 집계가 한 목록이고, 관리자는 모두 본다', r1.length === 3 && r1[0][1] === '공유 카드의 메뉴가 안 열린다' && r1.some((r) => r[1] === '컨테이너에 없는 명령: /usr/bin/time' && r[2].includes('2명이 12번') && r[2].includes('자동 집계'))
+    && r1.some((r) => r[2].includes('모델')) && bp.url().includes('view=report'), JSON.stringify(r1));
+  await bp.click('.report[data-report=ra] button.more');
+  await bp.waitForSelector('.menu[role=menu]');
+  await pickItem(bp, '답하기…');
+  await bp.fill('dialog[open] textarea[name=answer]', 'tool-sys 단위에 있습니다.');
+  await bp.click('dialog[open] button[type=submit]');
+  await bp.waitForFunction(() => document.querySelectorAll('.report').length === 2);
+  await bp.click('.segs button:text-is("답한 것")');
+  step('관리자의 답은 답한 것에 남는다', (await texts(bp, '.report-answer')).join('|') === 'tool-sys 단위에 있습니다.|0.12.0 에서 고쳤습니다.', JSON.stringify(await texts(bp, '.report-answer')));
+  mock.boardAdmin(false);
+  await open(bp, `${BASE}/board?view=report`, '.report');
+  step('다른 사람은 자기 것만 본다', (await reps()).every((r) => !r[1].includes('조회가')) && !(await bp.$('.release')), JSON.stringify(await reps()));
+  mock.boardAdmin(true);
+  await open(bp, `${BASE}/board`, '.notice');
+    await bp.click('[data-share=s1] button.more');
   await bp.waitForSelector('.menu[role=menu]');
   step('관리자의 남의 공유 메뉴: 숨기기·내리기', JSON.stringify(await menuItems(bp)) === '["숨기기","내리기"]', JSON.stringify(await menuItems(bp)));
   await pickItem(bp, '숨기기');

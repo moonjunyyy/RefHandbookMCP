@@ -87,7 +87,11 @@ export declare function flash(kind: 'ok' | 'error', text: string, action?: {
 /** A message for the page about to be shown (after go()): the router shows it once that page is drawn. */
 export declare function flashNext(kind: 'ok' | 'error', text: string): void;
 export declare function showPending(): void;
-/** Run an action: the button waits while it runs; a refusal is shown; what succeeded shows in place. */
+/** Say what stood in the way (docs/board.md, "Reports"): the words, and the page they were said on — its place among
+ * the site's pages, not what was open in it. `what` is what they saw, to go on from. */
+export declare function report(what?: string): Promise<void>;
+/** Run an action: the button waits while it runs; a refusal is shown; what succeeded shows in place. A fault of the
+ * service's own can be told of from where it is shown. */
 export declare function act<T>(button: HTMLButtonElement | null, fn: () => Promise<T>): Promise<T | undefined>;
 /** A button: one verb, and the action it runs (held while it runs). kind: '' | 'secondary' | 'danger' | 'link'. */
 export declare function button(text: string, fn: (b: HTMLButtonElement) => void | Promise<unknown>, kind?: string): HTMLButtonElement;
