@@ -607,3 +607,16 @@ def test_recipe_keeps_safe_relative_links(tmp_path):
     fetch.unpack(buf, str(tmp_path / "layer"), 1)
     assert (tmp_path / "layer/bin/npm").read_bytes() == b"node binary"
     assert (tmp_path / "layer/bin/npx").read_bytes() == b"node binary"
+
+
+def test_what_names_no_container_is_under_the_development_one(ws):
+    """The default policy may be out of force: a script or a unit that names none goes where a line of the shell does."""
+    assert ws.container() == "dev"
+    ws.dematerialize("policy", "default")
+    cap_api.cap("add", kind="script", name="plain", spec={"interpreter": "sh"}, body="echo hi\n")
+    ws.put_script("put", "echo hi\n", actor="user")
+    cap_api.cap("add", kind="layer", name="unit", body="true\n")
+    for kind, name in (("script", "plain"), ("script", "put"), ("layer", "unit")):
+        assert ws.caps.history(kind, name)[-1]["spec"]["policy"] == "dev", name
+    with pytest.raises(WorkspaceError, match="no policy 'default' in force"):  # one that is named is never replaced
+        cap_api.cap("add", kind="script", name="named", spec={"interpreter": "sh", "policy": "default"}, body="echo hi\n")

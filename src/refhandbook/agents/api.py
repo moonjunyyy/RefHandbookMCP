@@ -180,10 +180,10 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     @route("/options", ["GET"])
     async def options(request: Request) -> Any:
         uid = user(request)
-        policies = await locked(lambda: Workspace(stores(uid)).policies())
+        policies, usual = await locked(lambda: (lambda ws: (ws.policies(), ws.container()))(Workspace(stores(uid))))
         return {"roles": list(ROLES), "context": list(CONTEXT_LEVELS), "handoff": list(HANDOFF_LEVELS),
                 "retention": list(RETENTION_LEVELS), "efforts": list(EFFORTS), "policies": policies,
-                "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"}, "max_routes": MAX_ROUTES,
+                "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
                 "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
 
     # ── keys ─────────────────────────────────────────────────────────────
