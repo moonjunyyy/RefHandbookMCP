@@ -8,7 +8,11 @@
 // whatever is in it: what does not fit scrolls inside. Every cell's ⋯ (right-click, Shift+F10) offers its settings (a
 // title, the size, what the widget declares: kept with that place), wider and taller, the four directions and taking it
 // off; by keyboard a focused cell moves a unit with Alt+←/→/↑/↓, is sized with Shift+Alt and the arrows, and leaves with
-// Delete. The grid's last cell, "위젯 고르기" (key w), is the
+// Delete; the grid's menu (right-click on a gap, or m) closes the gaps and returns to the standard layout. Whatever is
+// moved, sized, closed up, taken off or reset is said aloud (a live region, for a screen reader) and offered back (the toast's
+// 되돌리기, Ctrl+Z): the arrangement as it was is kept whole. Layouts belong to the window's count of columns, and the page
+// says so once there is one. A finger lifts the cell it has held (the cell grows a little, the phone gives a tick), and the
+// tools of a cell are always in sight where there is no pointer to find them. The grid's last cell, "위젯 고르기" (key w), is the
 // one tool, with no row of tools above the grid: a sheet of the apps added, a row per widget — a switch, what it shows, its size, and 하나 더 for another place of a widget that has settings — with the widget
 // itself drawn beside the list as the row is pointed at (the preview is the module, not a picture). With no
 // app on, the page is one action — add apps — which goes to the store (/apps); the main page itself is never
@@ -87,6 +91,10 @@ export async function home(): Promise<void> {
   // the grid's columns are asked of a ruler beside it (the same columns with nothing in them): a cell wider than the
   // grid makes columns of its own, so the grid itself cannot say how many the window gives it
   const ruler = h('div', { class: 'widgets-ruler', 'aria-hidden': 'true' });
+  /** The live region for what is done to the arrangement (a screen reader hears it; nothing is shown), and the note under the grid. */
+  const said = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+  let saying = 0;
+  const widthsNote = h('p', { class: 'widths-note muted small', hidden: true });
   const columns = (): number => getComputedStyle(ruler).gridTemplateColumns.split(' ').filter(s => s.endsWith('px')).length || 1;
 
   /** The unit columns the window gives: the ruler's columns, each frame.grid units wide. */
@@ -195,7 +203,8 @@ export async function home(): Promise<void> {
       });
       if (!changed) { back(); return; }
       if (what === 'move') slide(els, now, () => { els.forEach((x, m) => { if (x) stand(x, now[m]); }); el.style.transform = ''; el.classList.remove('carried'); outline.remove(); });
-      void act(null, () => what === 'move' ? put(shown[k].i, x => { x.col = b.col; x.row = b.row; }) : put(shown[k].i, () => undefined, { ...p, size: want.id }))
+      void act(null, () => what === 'move' ? undoable(t('옮겼습니다.'), () => put(shown[k].i, x => { x.col = b.col; x.row = b.row; }), true)
+                           : undoable(t('크기를 바꿨습니다.'), () => put(shown[k].i, () => undefined, { ...p, size: want.id }), true))
         .then(done => { if (done === undefined || !el.isConnected) return; if (el.dataset.sizing) back(); }, back);
     };
     const stop = (e: Event): void => { e.preventDefault(); e.stopPropagation(); };
@@ -214,20 +223,23 @@ export async function home(): Promise<void> {
     const own = on.closest(OWN);
     if (own && el.contains(own) && el.dataset.widget !== LAUNCHER) return;  // a launcher is nothing but its link: it is taken by it
     const finger = ev.pointerType !== 'mouse';
-    const start = (): void => { off(); carry(el, ev, 'move'); };
+    const start = (): void => { off(); navigator.vibrate?.(15); carry(el, ev, 'move'); };
     const go = (e: PointerEvent): void => {
       if (e.pointerId !== ev.pointerId || Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < (finger ? 10 : 5)) return;
       if (finger) off(); else start();  // a finger that goes at once scrolls
     };
     const timer = finger ? window.setTimeout(start, 320) : 0;
-    const off = (): void => { clearTimeout(timer); removeEventListener('pointermove', go); removeEventListener('pointerup', off); removeEventListener('pointercancel', off); };
+    const lift = finger ? window.setTimeout(() => el.classList.add('lifting'), 120) : 0;  // the cell answers the finger before it is taken
+    const off = (): void => { clearTimeout(timer); clearTimeout(lift); el.classList.remove('lifting'); removeEventListener('pointermove', go); removeEventListener('pointerup', off); removeEventListener('pointercancel', off); };
     addEventListener('pointermove', go); addEventListener('pointerup', off); addEventListener('pointercancel', off);
   }
 
   function cell(c: Card, w: Widget, i = -1, p?: Placement, b?: Box): HTMLElement {
     const size = sizeOf(p?.size ?? w.size);
     const el = h('article', { class: 'widget card', style: spanStyle(size.id), 'data-app': c.id, 'data-widget': w.id, 'data-size': size.id,
-                              tabindex: i >= 0 ? 0 : null, 'aria-label': `${c.title} · ${p?.title || w.title}` });
+                              tabindex: i >= 0 ? 0 : null, 'aria-label': `${c.title} · ${p?.title || w.title}`,
+                              'aria-keyshortcuts': i >= 0 ? 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown Shift+Alt+ArrowLeft Shift+Alt+ArrowRight Shift+Alt+ArrowUp Shift+Alt+ArrowDown Delete Shift+F10' : null,
+                              'aria-describedby': i >= 0 ? 'home-hint' : null });
     void mount(el, c, w, size, p);  // the module draws as much as the cell's size holds
     if (i < 0 || !b) return el;
     const me = (): Held => held.get(el)!;
@@ -248,14 +260,14 @@ export async function home(): Promise<void> {
           { label: t('위로'), kbd: 'Alt+↑', run: () => shift(i, 0, -1), disabled: b.row <= 1 },
           { label: t('아래로'), kbd: 'Alt+↓', run: () => shift(i, 0, 1) },
           { label: t('빈자리 채우기'), run: pack },
-          { label: t('빼기'), kbd: 'Del', run: () => remove(i), danger: true } ] }];
+          { label: t('빼기'), kbd: 'Delete', run: () => remove(i), danger: true } ] }];
     };
     el.addEventListener('pointerdown', ev => takes(el, ev));
     el.addEventListener('keydown', ev => {
       if (ev.target !== el) return;  // a key inside the widget's own content is its own
       const by: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (ev.altKey && by[ev.key]) { ev.preventDefault(); void act(null, () => (ev.shiftKey ? grow : shift)(me().i, by[ev.key][0], by[ev.key][1])); }
-      if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); void act(null, () => remove(me().i)); }
+      if (ev.key === 'Delete') { ev.preventDefault(); void act(null, () => remove(me().i)); }  // not Backspace: it is too near a mistake
     });
     onMenu(el, sections);
     el.appendChild(h('div', { class: 'widget-tools' }, menuButton(sections)));
@@ -291,13 +303,46 @@ export async function home(): Promise<void> {
     const turn = [...order, ...list.map((_, m) => m).filter(m => !order.includes(m))];  // a cell that cannot be drawn now keeps a turn after the rest
     return keep(turn.map(m => next[m]), turn.indexOf(i));
   }
-  const shift = (i: number, cols: number, rows: number) => put(i, b => { b.col += cols; b.row += rows; });
-  /** Keep an arrangement that takes something away, and offer the one before it. */
-  async function instead(next: Placement[], said: string, focus?: number): Promise<void> {
-    const before = placements();
-    await keep(next, focus);
-    flash('ok', said, { label: t('되돌리기'), run: () => void act(null, () => keep(before)) });
+  /** The arrangement as it is kept now, whole: what 되돌리기 puts back (not the cells as they flow, which would keep a layout never made). */
+  const snapshot = () => ({ home: JSON.parse(JSON.stringify(prefs.home)) as Placement[], homeCustomized: !!prefs.homeCustomized });
+  /** What a screen reader is told, politely and once: the region is emptied first, so that the same words said twice are heard twice. */
+  const say = (text: string): void => {
+    said.textContent = '';
+    clearTimeout(saying);
+    saying = window.setTimeout(() => { said.textContent = text; saying = window.setTimeout(() => { said.textContent = ''; }, 6000); }, 60);
+  };
+  /** Where the focused cell stands, in words: its name, column and row, its size and how many there are. */
+  function where(): string {
+    const el = document.activeElement as HTMLElement | null, at = el && held.get(el);
+    if (!el || !at) return '';
+    return t('{name}, {col}열 {row}행, {size}, 전체 {n}칸', { name: el.getAttribute('aria-label') ?? '', col: at.b.col, row: at.b.row, size: sizeWord(sizeOf(el.dataset.size)), n: held.size });
   }
+  /** What the last change can be undone by (the toast's 되돌리기 and Ctrl+Z), or nothing. */
+  let undo: (() => void) | null = null;
+  /** Do a change to the arrangement, offer it back and say it: the layout is kept as it was before, whole. */
+  async function undoable(text: string, did: () => Promise<unknown>, place = false): Promise<void> {
+    const before = snapshot();
+    await did();
+    const back = (): void => {
+      undo = null;
+      document.querySelector('.toast')?.remove();
+      void act(null, async () => { await savePrefs(() => before); draw(); say(t('되돌렸습니다.')); });
+    };
+    undo = back;
+    say(place ? where() : text);
+    flash('ok', text, { label: t('되돌리기'), run: back });
+  }
+  const shift = (i: number, cols: number, rows: number) => undoable(t('옮겼습니다.'), () => put(i, b => { b.col += cols; b.row += rows; }), true);
+  /** Keep an arrangement that takes something away, and offer the one before it. */
+  const instead = (next: Placement[], said: string, focus?: number): Promise<void> => undoable(said, () => keep(next, focus));
+  /** Back to the standard layout: each app's launcher as turned on, in the order the apps stand. */
+  const reset = (): Promise<void> => undoable(t('기본 배치로 되돌렸습니다.'), async () => {
+    await savePrefs(() => ({ home: [], homeCustomized: false }));
+    draw();
+    (grid.firstElementChild as HTMLElement | null)?.focus();
+  });
+  /** Whether the person has an arrangement of their own, which the standard layout would replace. */
+  const customized = (): boolean => !!prefs.homeCustomized || prefs.home.length > 0;
   const remove = (i: number) => instead(placements().filter((_, k) => k !== i), t('위젯을 뺐습니다.'), i);
   /** Close the gaps: the cells flow again at this width, in the reading order they stand in. */
   function pack(): Promise<void> {
@@ -306,8 +351,9 @@ export async function home(): Promise<void> {
   }
   /** A cell's size (or its settings with it). Where the person has put things at this width it grows where it
    * stands and what it covers gives way; where they have not, the cells flow as they did. */
-  const change = (i: number, as: Placement) => arranged(placements()) ? put(i, () => undefined, as) : keep(placements().map((p, k) => (k === i ? as : p)), i);
-  const resize = (i: number, s: Size) => change(i, { ...placements()[i], size: s.id });
+  const change = (i: number, as: Placement, said = t('위젯을 바꿨습니다.')) => undoable(said, () =>
+    arranged(placements()) ? put(i, () => undefined, as) : keep(placements().map((p, k) => (k === i ? as : p)), i), said === t('크기를 바꿨습니다.'));
+  const resize = (i: number, s: Size) => change(i, { ...placements()[i], size: s.id }, t('크기를 바꿨습니다.'));
   /** A step wider or taller (a cell's side; from an icon, one cell). */
   const grow = (i: number, cols: number, rows: number): Promise<void> => {
     const r = resolve(placements()[i]), s = r && stepped(sizeOf(placements()[i].size ?? r[1].size), cols, rows);
@@ -480,17 +526,30 @@ export async function home(): Promise<void> {
       els.forEach((el, k) => stand(el, boxes[k]));
       if (els.length + 1 !== grid.children.length || els.some((el, k) => grid.children[k] !== el)) replace(grid, els, more);
     });
+    // a layout is kept for the count of columns the window gives: once there is one, say so
+    widthsNote.hidden = !customized();
+    widthsNote.textContent = t('이 배치는 지금 화면 폭({n}열)에만 적용됩니다. 폭이 달라지면 따로 배치합니다.', { n });
   }
   /** A window that gives another count of columns has places of its own: the grid is drawn again for it. */
   const fitColumns = (): void => { if (units() !== drawn) draw(); };
 
-  keys([{ key: 'w', label: t('위젯 고르기'), run: pick }]);
-  replace(main(), grid, nothing, ruler);
+  /** The grid's own menu: another widget, the gaps, the standard layout — and what the layouts belong to. */
+  const gridSections = (): MenuSection[] => [{ title: t('배치는 화면 폭(지금 {n}열)마다 따로 저장됩니다', { n: columns() }), items: [
+    { label: t('위젯 고르기'), kbd: 'w', run: pick },
+    { label: t('빈자리 채우기'), run: pack },
+    { label: t('기본 배치로 되돌리기'), run: reset, disabled: !customized(), danger: true }] }];
+  keys([
+    { key: 'w', label: t('위젯 고르기'), run: pick },
+    { key: 'm', label: t('배치 메뉴'), run: () => { menu(more, gridSections(), { label: t('홈') }); } },
+    { key: 'Ctrl+z', label: t('되돌리기'), when: () => !!undo && !document.activeElement?.matches('input, textarea, select, [contenteditable]'), run: () => undo?.() }]);
+  replace(main(), h('h1', { class: 'sr-only' }, t('홈')),
+    h('p', { id: 'home-hint', class: 'sr-only' }, t('위젯에서: Alt+방향키는 옮기고, Shift+Alt+방향키는 크기를 바꾸고, Delete는 빼고, Shift+F10은 메뉴를 열고, Ctrl+Z는 되돌립니다. m은 배치 메뉴입니다.')),
+    said, grid, nothing, widthsNote, ruler);
   grid.addEventListener('dragstart', ev => ev.preventDefault());  // a link or a picture in a cell is carried with the cell
   grid.addEventListener('contextmenu', ev => {
     if (ev.target !== grid) return;
     ev.preventDefault();
-    menu({ x: ev.clientX, y: ev.clientY }, [{ items: [{ label: t('위젯 고르기'), kbd: 'w', run: pick }, { label: t('빈자리 채우기'), run: pack }] }], { label: t('홈') });
+    menu({ x: ev.clientX, y: ev.clientY }, gridSections(), { label: t('홈') });
   });
   draw();
   new ResizeObserver(fitColumns).observe(ruler);  // the ruler's width is the grid's: only a change of its columns moves a cell

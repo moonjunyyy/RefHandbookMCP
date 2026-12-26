@@ -51,6 +51,7 @@ grep '^FAIL' scale.log
 # the rules of the main page's arrangement, as they are (arrange.mjs: node reads web/src/lib/arrange.ts)
 if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node home-pick.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # empty home, first-visit guide, widget picker + settings dialog
+if node home-keys.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # the main page by keyboard, screen reader, touch, reduced motion (web/src/pages/home.ts)
 # the pages at tall and narrow windows (responsive.js)
 if node responsive.js > responsive.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 responsive.log
