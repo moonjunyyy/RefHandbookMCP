@@ -55,6 +55,9 @@ const EN = {
   "서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.": "The server is not reachable. Try again in a moment.",
   "요청이 실패했습니다 ({status})": "The request failed ({status})",
   "내 메뉴": "My menu",
+  "불러오는 중…": "Loading…",
+  "불러오지 못했습니다.": "Could not load this.",
+  "다시 시도": "Retry",
   "앱": "Apps",
   "설정": "Settings",
   "로그아웃": "Sign out",
@@ -1405,7 +1408,24 @@ async function said(w, params) {
   }
   return out;
 }
+const mounted = /* @__PURE__ */ new Map();
+function unmount(cell) {
+  const m = mounted.get(cell);
+  if (!m) return;
+  mounted.delete(cell);
+  m.gone = true;
+  m.off();
+  const stop = m.stop;
+  m.stop = () => {
+  };
+  try {
+    stop();
+  } catch (e) {
+    console.warn("widget cleanup", e);
+  }
+}
 async function mount(cell, c, w, size = sizeOf(w.size), p) {
+  unmount(cell);
   const unit = isUnit(size);
   cell.classList.toggle("unit", unit);
   if (unit) {
@@ -1417,8 +1437,9 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
     body.toggleAttribute("data-cut", body.scrollTop + body.clientHeight < body.scrollHeight - 2);
   };
   body.addEventListener("scroll", cut2, { passive: true });
-  new ResizeObserver(cut2).observe(body);
-  new MutationObserver(cut2).observe(body, { childList: true, subtree: true });
+  const resize = new ResizeObserver(cut2), mutate = new MutationObserver(cut2);
+  resize.observe(body);
+  mutate.observe(body, { childList: true, subtree: true });
   const params = paramsOf(w, p);
   const words = h("span", { class: "widget-said" });
   replace(cell, w.id === LAUNCHER ? null : h(
@@ -1433,21 +1454,134 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
   if (!p?.title) void said(w, params).then((list) => {
     if (list.length) replace(words, " — ", list.join(" · "));
   });
+  const m = {
+    body,
+    gone: false,
+    busy: false,
+    stop: () => {
+    },
+    off: () => {
+      resize.disconnect();
+      mutate.disconnect();
+    },
+    run: async () => {
+      if (m.gone || m.busy || w.id === LAUNCHER || !w.href) return;
+      m.busy = true;
+      try {
+        const done = m.stop;
+        m.stop = () => {
+        };
+        try {
+          done();
+        } catch (e) {
+          console.warn("widget cleanup", e);
+        }
+        const mod = await import(
+          /* @vite-ignore */
+          w.href
+        );
+        if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
+        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
+        if (typeof stop !== "function") return;
+        if (m.gone) stop();
+        else m.stop = stop;
+      } catch (e) {
+        console.warn("widget", c.id, w.id, e);
+        if (m.gone) return;
+        body.removeAttribute("data-ready");
+        replace(body, launcher(c), failedNote(e, () => {
+          void m.run();
+        }));
+      } finally {
+        m.busy = false;
+      }
+    }
+  };
+  mounted.set(cell, m);
   if (w.id === LAUNCHER || !w.href) {
     replace(body, launcher(c));
     return;
   }
-  try {
-    const mod = await import(
-      /* @vite-ignore */
-      w.href
-    );
-    if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
-    await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
-  } catch (e) {
-    console.warn("widget", c.id, w.id, e);
-    replace(body, launcher(c));
+  watch();
+  await m.run();
+}
+const STALE_MS = 6e4;
+let hiddenAt = 0, today = "", watching = false;
+function refresh() {
+  today = dayKey(/* @__PURE__ */ new Date());
+  for (const [cell, m] of [...mounted]) {
+    if (!cell.isConnected) {
+      unmount(cell);
+      continue;
+    }
+    void m.run();
   }
+}
+function watch() {
+  if (watching) return;
+  watching = true;
+  today = dayKey(/* @__PURE__ */ new Date());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (hiddenAt && Date.now() - hiddenAt > STALE_MS || dayKey(/* @__PURE__ */ new Date()) !== today) refresh();
+    hiddenAt = 0;
+  });
+  const midnight = () => {
+    const n = /* @__PURE__ */ new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
+    setTimeout(() => {
+      if (document.visibilityState !== "hidden") refresh();
+      midnight();
+    }, next.getTime() - n.getTime());
+  };
+  midnight();
+}
+function loading(host) {
+  replace(host, h("p", { class: "muted small", role: "status" }, t("불러오는 중…")));
+}
+function failedNote(e, retry) {
+  return h(
+    "div",
+    { class: "widget-failed", "aria-live": "polite" },
+    h("p", { class: "muted small" }, t("불러오지 못했습니다."), " ", message(e)),
+    button(t("다시 시도"), () => retry(), "small")
+  );
+}
+function failed(host, e, retry) {
+  replace(host, failedNote(e, retry));
+}
+async function guard(host, run) {
+  let gone = false, stop = () => {
+  };
+  const go2 = async (again) => {
+    const ready = host.hasAttribute("data-ready");
+    if (!ready || again) loading(host);
+    try {
+      const out = await run();
+      if (typeof out === "function") {
+        if (gone) out();
+        else stop = out;
+      }
+      host.setAttribute("data-ready", "");
+    } catch (e) {
+      console.warn("widget", e);
+      if (gone || ready && !again) return;
+      host.removeAttribute("data-ready");
+      failed(host, e, () => {
+        void go2(true);
+      });
+    }
+  };
+  await go2(false);
+  return () => {
+    gone = true;
+    const s = stop;
+    stop = () => {
+    };
+    s();
+  };
 }
 function fit(ctx) {
   const per = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue("--cell-items"), 10);
@@ -1518,9 +1652,9 @@ function meter(value, max, label) {
 }
 const LEVELS = 3;
 const level = (n, max) => n <= 0 || max <= 0 ? 0 : Math.max(1, Math.ceil(LEVELS * n / max));
-function dayStrip(days, today = /* @__PURE__ */ new Date()) {
+function dayStrip(days, today2 = /* @__PURE__ */ new Date()) {
   const max = Math.max(0, ...days.map((d) => d.n));
-  const now = dayKey(today);
+  const now = dayKey(today2);
   return h("ol", { class: "day-strip" }, days.map((d) => {
     const label = `${d.date.toLocaleDateString(locale(), { month: "long", day: "numeric", weekday: "long" })} · ${t("{n}개", { n: d.n })}`;
     const dots = h(
@@ -1768,6 +1902,7 @@ export {
   drawPage,
   editedColors,
   empty,
+  failed,
   fit,
   flash,
   flashNext,
@@ -1776,6 +1911,7 @@ export {
   frame,
   go,
   groupHead,
+  guard,
   guide,
   h,
   header,
@@ -1789,6 +1925,7 @@ export {
   legend,
   link,
   load,
+  loading,
   locale,
   lookColors,
   lookTokens,
@@ -1815,6 +1952,7 @@ export {
   prefs,
   previewFonts,
   primaryLink,
+  refresh,
   replace,
   report,
   resolveLang,
@@ -1835,6 +1973,7 @@ export {
   tile,
   title,
   toggle,
+  unmount,
   values,
   version,
   when,

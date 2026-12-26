@@ -3,7 +3,7 @@
 // the person's role — the archived ones last, muted. The list is the account service's (its API under the
 // portal's root).
 
-import { account, fit, h, items, replace, stats } from '/auth/static/site.js';
+import { account, fit, guard, h, items, replace, stats } from '/auth/static/site.js';
 import type { WidgetContext } from '/auth/static/site.js';
 import { t } from '../src/lib/i18n';
 
@@ -18,19 +18,20 @@ function faces(members: string[]): HTMLElement {
     members.length > FACES && h('span', { class: 'face' }, `+${members.length - FACES}`));
 }
 
-export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
-  replace(host, h('p', { class: 'muted small' }, '…'));
-  const r = await account().get('/projects');
-  const mine = (r.projects as Project[]).filter(p => p.member || p.role === 'owner')
-    .sort((a, b) => Number(Boolean(a.archived)) - Number(Boolean(b.archived)) || a.title.localeCompare(b.title));
-  const manages = mine.filter(p => p.may?.manage || p.role === 'owner').length;
-  const room = fit(ctx);
-  replace(host,
-    h('div', { class: 'widget-top' }, stats([{ n: mine.filter(p => !p.archived).length, label: t('프로젝트'), href: '/projects' },
-                                             ...(manages ? [{ n: manages, label: t('관리'), href: '/projects' }] : [])])),
-    items(mine.slice(0, room).map(p => ({
-      href: `/projects/${p.cn}`, text: p.title, title: p.description || p.title,
-      sub: [p.role === 'owner' ? t('주인') : '', p.archived ? t('보관됨') : p.description].filter(Boolean).join(' · '),
-      aside: faces(p.members), state: p.archived ? 'past' as const : undefined })),
-      t('프로젝트가 없습니다.'), mine.length > room ? { href: '/projects', n: mine.length - room } : undefined));
+export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<() => void> {
+  return guard(host, async () => {
+    const r = await account().get('/projects');
+    const mine = (r.projects as Project[]).filter(p => p.member || p.role === 'owner')
+      .sort((a, b) => Number(Boolean(a.archived)) - Number(Boolean(b.archived)) || a.title.localeCompare(b.title));
+    const manages = mine.filter(p => p.may?.manage || p.role === 'owner').length;
+    const room = fit(ctx);
+    replace(host,
+      h('div', { class: 'widget-top' }, stats([{ n: mine.filter(p => !p.archived).length, label: t('프로젝트'), href: '/projects' },
+                                               ...(manages ? [{ n: manages, label: t('관리'), href: '/projects' }] : [])])),
+      items(mine.slice(0, room).map(p => ({
+        href: `/projects/${p.cn}`, text: p.title, title: p.description || p.title,
+        sub: [p.role === 'owner' ? t('주인') : '', p.archived ? t('보관됨') : p.description].filter(Boolean).join(' · '),
+        aside: faces(p.members), state: p.archived ? 'past' as const : undefined })),
+        t('프로젝트가 없습니다.'), mine.length > room ? { href: '/projects', n: mine.length - room } : undefined));
+  });
 }

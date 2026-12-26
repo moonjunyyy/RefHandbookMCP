@@ -14,7 +14,7 @@
 // app on, the page is one action — add apps — which goes to the store (/apps); the main page itself is never
 // the store. Right after signing in it opens the person's start page; a visitor not signed in is sent to the sign-in page.
 
-import { act, button, cellsOf, choicesOf, dialog, flash, frame, h, keys, isUnit, main, menu, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle,
+import { act, button, cellsOf, choicesOf, dialog, flash, frame, h, keys, isUnit, main, menu, menuButton, mount, onApps, onMenu, paramsOf, prefs, primaryLink, replace, savePrefs, sizeOf, spanStyle, unmount,
          tag, title, toggle, widgetsOf, LAUNCHER } from '/auth/static/site.js';
 import type { Card, MenuSection, Placement, Size, Widget } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
@@ -397,7 +397,7 @@ export async function home(): Promise<void> {
       held.set(el, { i: x.i, b: boxes[k], key });
       return el;
     });
-    for (const [el] of old) held.delete(el);
+    for (const [el] of old) { held.delete(el); unmount(el); }  // a cell no longer drawn lets go of its observers and its widget's timers
     slide(els, boxes, () => {
       els.forEach((el, k) => stand(el, boxes[k]));
       if (els.length + 1 !== grid.children.length || els.some((el, k) => grid.children[k] !== el)) replace(grid, els, more);

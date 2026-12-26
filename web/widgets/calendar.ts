@@ -9,7 +9,7 @@
 // and the list, or one of them (upcoming). A form that shades days carries its legend.
 // Built by web/ into dist/widgets/calendar.js and declared in the site file as an absolute module path.
 
-import { api, ago, dayKey, dayStrip, fit, h, items, legend, monthGrid, replace, stats } from '/auth/static/site.js';
+import { api, ago, dayKey, dayStrip, failed, fit, guard, h, items, legend, monthGrid, replace, stats } from '/auth/static/site.js';
 import type { Item, ItemGroup, WidgetContext } from '/auth/static/site.js';
 import { t } from '../src/lib/i18n';
 import { dueWord, taskList, Task } from '../src/lib/tasks';
@@ -148,7 +148,7 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   function drawGrid(): void {
     replace(grid, monthGrid({ year, month: mon, counts, today: now, picked,
       pick: k => { picked = k; drawGrid(); drawAgenda(); },
-      move: by => { const d = new Date(year, mon + by, 1); year = d.getFullYear(); mon = d.getMonth(); void load(); } }));
+      move: by => { const d = new Date(year, mon + by, 1); year = d.getFullYear(); mon = d.getMonth(); void load().catch(e => failed(host, e, () => { void load().catch(() => {}); })); } }));
   }
   async function load(): Promise<void> {
     const first = new Date(year, mon, 1);
@@ -164,10 +164,11 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   await load();
 }
 
-export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
-  replace(host, h('p', { class: 'muted small' }, '…'));
-  if (ctx.widget.id === 'tasks') { await taskList(host, { grouped: true, list: String(ctx.params?.list || 'all') }); return; }  // the place's own choice of list
-  if (ctx.widget.id === 'upcoming') { await upcoming(host, ctx); return; }
-  if (ctx.widget.id === 'month') { await month(host, ctx); return; }
-  await today(host, ctx);
+export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<() => void> {
+  return guard(host, async () => {
+    if (ctx.widget.id === 'tasks') { await taskList(host, { grouped: true, list: String(ctx.params?.list || 'all') }); return; }  // the place's own choice of list
+    if (ctx.widget.id === 'upcoming') { await upcoming(host, ctx); return; }
+    if (ctx.widget.id === 'month') { await month(host, ctx); return; }
+    await today(host, ctx);
+  });
 }
