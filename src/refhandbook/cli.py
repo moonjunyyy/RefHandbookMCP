@@ -73,9 +73,12 @@ def main(argv: list[str] | None = None) -> int:
     po.add_argument("--mount", action="append", metavar="SOURCE:TARGET[:rw]",
                     help="mount an offered directory (NAME[/sub/path] of RHB_SANDBOX_MOUNTS) at TARGET; "
                          "repeat; 'none' clears")
-    ly = sub.add_parser("layers", help="the server's shared layers: build them (with the network), list them")
-    ly.add_argument("action", choices=["build", "list", "recipes"])
-    ly.add_argument("names", nargs="*", help="recipes to build (default: all)")
+    ly = sub.add_parser("layers", help="the server's shared layers, which everyone's development container stacks: "
+                                       "build them, give everyone a user's, take one back, list them")
+    ly.add_argument("action", choices=["build", "share", "remove", "list", "recipes"])
+    ly.add_argument("names", nargs="*", help="build: recipes (default: all); share: a user's units, NAME or NAME@BUILD "
+                                             "(default: what their development container stacks); remove: NAME or NAME@BUILD")
+    ly.add_argument("--from", dest="maker", default="", metavar="USER", help="share: whose units")
     ly.add_argument("--data-dir", help="the remote server's data directory: layers go to <dir>/layers, and every "
                                         "user's dev policy moves to the new builds")
     ly.add_argument("--root", help="where the layers go (default: next to the store, or RHB_SANDBOX_SYSTEM_LAYERS)")
@@ -437,6 +440,8 @@ def _layers(args: argparse.Namespace) -> int:
                   + (f"  (on {' '.join(lay.parents)})" if lay.parents else "")
                   + (f"  (image {lay.base})" if lay.base != sandbox.HOST else ""))
         return 0
+    if args.action in ("share", "remove"):
+        return _share_layers(args, store, stores)
     if args.image == sandbox.HOST and store.newest_image():
         print(f"error: this server has an image: build on it (--image {store.newest_image()})", file=sys.stderr)
         return 2
@@ -513,20 +518,10 @@ def _layers(args: argparse.Namespace) -> int:
         print(out.strip().splitlines()[-1] if out.strip() else "", flush=True)
     # every user's dev policy moves to the new builds (while the kernel owns it); then old builds
     # go, unless a store still pins one or a running job stacks it
-    from .agents.capkinds import in_use
-
-    keep: set[str] = set()
-    for db in stores:
-        try:
-            ws = Workspace(Handbook(str(db)))  # opening a store brings its kernel-owned dev policy up to date
-            ws.refresh_dev()
-            if "dev" in ws.policies():
-                print(f"{db.stem}: dev stacks {' '.join(ws.policy('dev')['attrs'].get('layers') or []) or 'nothing'}")
-            keep |= {x[len("sys:"):] for x in in_use(ws.caps) if x.startswith("sys:")}
-        except HandbookError as e:
-            print(f"{db.stem}: dev policy not moved: {e}", file=sys.stderr)
-            print("keeping every old build (a store could not be read)", file=sys.stderr)
-            return 0
+    keep = _everyone(stores)
+    if keep is None:
+        print("keeping every old build (a store could not be read)", file=sys.stderr)
+        return 0
     for n in order:
         olds = sorted((x.name for x in store.list() if x.name.rpartition(".v")[0] == n),
                       key=lambda x: int(x.rpartition(".v")[2]))
@@ -539,6 +534,77 @@ def _layers(args: argparse.Namespace) -> int:
                 pass  # a newer layer stands on it
     shutil.rmtree(root / "hostetc", ignore_errors=True)  # prepared again on the next build
     return 0
+
+
+def _everyone(stores: list[Path]) -> set[str] | None:
+    """Open every user's store, which brings the policies the kernel still owns to what the server now gives; the
+    server's builds that some store pins or a job of it stacks (None: a store could not be read)."""
+    from .agents.capkinds import in_use
+    from .agents.workspace import Workspace
+
+    keep: set[str] = set()
+    whole = True
+    for db in stores:
+        try:
+            ws = Workspace(Handbook(str(db)))
+            if "dev" in ws.policies():
+                print(f"{db.stem}: dev stacks {' '.join(ws.policy('dev')['attrs'].get('layers') or []) or 'nothing'}")
+            keep |= {x[len("sys:"):] for x in in_use(ws.caps) if x.startswith("sys:")}
+        except HandbookError as e:
+            print(f"{db.stem}: dev policy not moved: {e}", file=sys.stderr)
+            whole = False
+    return keep if whole else None
+
+
+def _share_layers(args: argparse.Namespace, store: Any, stores: list[Path]) -> int:
+    """share: a user's units become the server's, which every development container the kernel owns then stacks.
+    remove: one of the server's goes, once no store names it."""
+    from .agents import sandbox
+    from .agents.capkinds import share_unit
+    from .agents.layers import LayerError
+    from .agents.workspace import Workspace
+
+    try:
+        if args.action == "share":
+            db = next((p for p in stores if p.stem == args.maker), None) if args.data_dir else stores[0]
+            if db is None:
+                raise LayerError(f"--from {args.maker or '<user>'}: no such store (there: {', '.join(p.stem for p in stores) or 'none'})")
+            ws = Workspace(Handbook(str(db)))
+            names = args.names or [x for x in ws.policy(ws.container())["attrs"].get("layers") or [] if not x.startswith("sys:")]
+            for n in names:
+                print(f"{n} → {share_unit(ws, n)()}")
+            _everyone(stores)
+            return 0
+        if not args.names:
+            raise LayerError("layers remove NAME[@BUILD]")
+        gone = []
+        for n in args.names:
+            name, _, build = n.removeprefix("sys:").partition("@")
+            here = [x.name for x in store.list() if x.name.rpartition(".v")[0] == name and build in ("", x.name.rpartition(".v")[2])]
+            if not here:
+                raise LayerError(f"the server has no unit {n}")
+            gone += here
+        aside = store.root / ".withdrawn"  # out of what is given first: then the kernel's policies let go of it
+        aside.mkdir(exist_ok=True)
+        for d in gone:
+            (store.root / "layers" / d).rename(aside / d)
+        try:
+            held = _everyone(stores)
+            stays = [x.name for x in store.list() if any(p in gone for p in x.parents)]
+            if held is None or held & set(gone) or stays:
+                raise LayerError(f"still used, so it stays: {', '.join(sorted((held or set()) & set(gone)) or stays) or 'a store could not be read'}")
+        except BaseException:
+            for d in gone:
+                (aside / d).rename(store.root / "layers" / d)
+            _everyone(stores)
+            raise
+        for d in gone:
+            sandbox.rmtree(aside / d)
+            print(f"sys:{d.rpartition('.v')[0]}@{d.rpartition('.v')[2]} removed")
+        return 0
+    except (LayerError, HandbookError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
 
 
 def _cap(args: argparse.Namespace, hb: Handbook) -> int:

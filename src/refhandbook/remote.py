@@ -643,7 +643,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
 
     from .agents import containers  # the sandbox: its containers, images, units and jobs
 
-    containers.install(m, stores=stores, who=who, public_url=cfg.public_url, lock=server._CALLS)
+    containers.install(m, stores=stores, who=who, public_url=cfg.public_url, lock=server._CALLS, is_admin=accounts.is_admin)
 
     from . import board_api
 

@@ -136,6 +136,31 @@ def clashes(a: str, b: str, rel: str = "") -> Iterator[str]:
             yield at
 
 
+def link_tree(src: Path, dst: Path) -> None:
+    """The tree `src` again at `dst`: its directories made anew, its files the same files (links), or copies where a
+    link cannot be made (another file system). What an overlay reads in it stays: the marks on a directory that hide
+    what is below, a removed path's device, the times and modes."""
+    dst.mkdir()
+    st = os.lstat(src)
+    with os.scandir(src) as rows:
+        for e in rows:
+            to = dst / e.name
+            if e.is_dir(follow_symlinks=False):
+                link_tree(Path(e.path), to)
+                continue
+            try:
+                os.link(e.path, to, follow_symlinks=False)
+            except OSError:
+                kind = e.stat(follow_symlinks=False)
+                if stat.S_ISCHR(kind.st_mode):
+                    os.mknod(to, kind.st_mode, kind.st_rdev)
+                else:
+                    shutil.copy2(e.path, to, follow_symlinks=False)
+    if os.geteuid() == 0:  # run by root: it is its runner's, as the tree it comes from
+        os.chown(dst, st.st_uid, st.st_gid)
+    shutil.copystat(src, dst)  # after what is in it, whose making changes its times
+
+
 def holds(tree: str, below: list[str], rel: str = "") -> Iterator[tuple[str, str]]:
     """What a tree is over the ones below it (top first), as the shallowest paths that say it: (path, how),
     how being 'new', 'changed' (it takes the place of what is below) or 'gone' (it removes it)."""

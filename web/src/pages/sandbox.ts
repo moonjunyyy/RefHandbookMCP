@@ -260,6 +260,7 @@ export async function unit(name = ''): Promise<void> {
     !fresh && section(t('이 단위'), h('dl', null, h('dt', null, t('이미지')), h('dd', null, u.image === HOST ? t('호스트') : imageRef(u.image)),
       u.container && [h('dt', null, t('짓는 컨테이너')), h('dd', null, policyRef(u.container))],
       u.needs.length > 0 && [h('dt', null, t('필요한 단위')), h('dd', null, list(u.needs, n => unitRef(n)))],
+      u.shared && [h('dt', null, t('모두에게 준 것')), h('dd', null, unitRef(u.shared))],
       Object.keys(u.env).length > 0 && [h('dt', null, t('환경')), h('dd', null, Object.entries(u.env).map(([k, v]) => h('div', null, h('code', null, `${k}=${v}`))))])),
     u.holds.length > 0 && section([t('담은 것'), help(t('이미지에 더한 것을 가장 얕은 경로로 보입니다.'))], h('ul', { class: 'plain holds' }, u.holds.map((x: Json) => h('li', null, h('code', null, x.path), ' ', HOW[x.how]?.[0] && tag(t(HOW[x.how][0]), HOW[x.how][1])))),
       u.more && h('p', { class: 'small muted' }, t('더 있습니다.'))),
@@ -267,6 +268,8 @@ export async function unit(name = ''): Promise<void> {
       h('thead', null, h('tr', null, [t('빌드'), t('크기'), t('지은 때'), t('이미지'), t('쓰는 컨테이너')].map(x => h('th', null, x)))),
       h('tbody', null, u.builds.map((b: Json) => h('tr', null, h('td', null, `@${b.build}`), h('td', null, sizeOf(`${u.name}@${b.build}`)), h('td', { class: 'small' }, when(Date.parse(b.created) / 1000)),
         h('td', null, b.image === HOST ? t('호스트') : imageRef(b.image)), h('td', null, b.containers.length ? list(b.containers, (n: string) => policyRef(n)) : '-'))))))),
+    u.to_share && section([t('모두에게 주기'), help(t('지은 것을 필요한 단위와 함께 서버의 것으로 올립니다. 기본 구성을 그대로 쓰는 사용자의 개발 컨테이너에 바로 들어가고, 내 것은 그대로 남습니다. 거두는 것은 서버의 터미널에서 합니다: refhandbook layers remove'))],
+      h('div', { class: 'actions' }, button(t('모든 사용자에게 주기'), async () => { await channel.post(`/units/${seg(u.name)}/share`); await unit(u.name); }, 'secondary'))),
     !u.server && section(fresh ? '' : t('다시 짓기'), builders.length ? f : empty(t('이미지 위에 선 컨테이너가 없어 지을 곳이 없습니다.'))),
     u.used_by.length > 0 && section(t('이것을 쓰는 것 ({n})', { n: u.used_by.length }), usedBy(u.used_by)),
     !fresh && u.record && section(t('기록'), h('p', { class: 'actions' }, link(historyHref('layer', u.name), t('버전과 이력')))));

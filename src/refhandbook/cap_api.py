@@ -84,6 +84,8 @@ def W() -> Workspace:
     if ws is None or ws.hb is not hb:
         ws = _spaces[id(hb)] = Workspace(hb)
         ws.on_queue = lambda: _ensure_runner(ws)
+    else:
+        ws.follow()  # what the server gives everyone may have changed since the store was opened
     return ws
 
 

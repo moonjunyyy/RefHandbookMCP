@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -323,6 +324,31 @@ def in_use(reg: Registry) -> set[str]:
             if m and m.group(2):
                 out.add(layer_dir(m.group(1), int(m.group(2))))
     return out
+
+
+def share_unit(ws: Any, entry: str) -> Callable[[], str]:
+    """Give everyone a unit of this store (LayerStore.share): it becomes the server's, which the development container
+    of every user stacks while the kernel owns it. The administrator's act. Refused when it holds a path of another
+    of the server's differently, since then one of the two would be given to nobody. What is left to do is returned,
+    to be called without the store's lock (it touches files only, and there may be many); it gives the server's name."""
+    from .layers import LayerStore
+    from .workspace import system_root
+
+    name, _, n = pin(ws.caps, entry).partition("@")
+    if name.startswith(SYS):
+        raise CapError(f"{name} is the server's already")
+    d, store = layer_dir(name, int(n)), ws.layer_store()
+    base = store.get(d).base
+    given = [layer_dir(p, int(v)) for x in ws.dev_policy_spec()["layers"] for p, _, v in [x.partition("@")] if p != SYS + name]
+    if found := store.clash([d, *(x for x in given if store.get(x).base == base)]):
+        raise CapError(f"{name}@{n}: {found[0]} and {found[1]} both hold /{found[2]}, and differently: build one over the "
+                       "other, or take the server's away first (layers remove)")
+    shared, owner = LayerStore(system_root(ws.hb)), ws.owner
+
+    def bring() -> str:
+        at = shared.share(store, d, owner)
+        return f"{SYS}{at.rpartition('.v')[0]}@{at.rpartition('.v')[2]}"
+    return bring
 
 
 def prune_layers(reg: Registry, name: str | None = None) -> list[str]:
@@ -692,6 +718,9 @@ EGRESS_PROFILES = {
                       "release-assets.githubusercontent.com"], "uv and its managed Pythons"),
     "nodejs": (["nodejs.org"], "Node.js releases"),
     "rustup": (["static.rust-lang.org", "sh.rustup.rs"], "the Rust toolchain (rustup)"),
+    "conda-forge": (["conda.anaconda.org", "repo.anaconda.com", "binstar-cio-packages-prod.s3.amazonaws.com"],
+                    "conda-forge packages (micromamba, conda)"),
+    "mathlib-cache": (["mathlib4.lean-cache.cloud", "lakecache.blob.core.windows.net"], "Mathlib's built files (lake exe cache get)"),
     "web": (["*"], "any public host over https: reading pages, downloading sources"),
 }
 

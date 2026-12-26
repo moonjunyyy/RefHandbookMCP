@@ -315,7 +315,7 @@ def _built(ws, name):
 
 
 def test_a_policys_image_is_the_users_grant_and_takes_the_place_of_its_commands(ws):
-    assert "PROPOSED" in cap_api.cap("add", kind="policy", name="box", spec={"image": "sys:small", "exec_work": True})
+    assert "PROPOSED" in cap_api.cap("add", kind="policy", name="box", spec={"image": "sys:small", "egress": ["pypi"]})
     ws.caps.approve("policy", "box", 1, actor="user")
     a = ws.policy("box")["attrs"]
     assert a["image"] == "sys:small" and a["commands"] == ["*"]  # what the runner reads
@@ -334,6 +334,7 @@ def test_a_policys_image_is_the_users_grant_and_takes_the_place_of_its_commands(
 def test_once_the_server_has_an_image_nothing_new_stands_on_the_host(tmp_path, rootfs, opened):
     ws = opened()
     ws.set_policy("old", actor="user", commands=["sh", "cat"], network=True, ports=[443])
+    ws.set_policy("default", actor="user", timeout=60)  # the user's own from here on: it stays where it stands
     assert ws.policy("default")["attrs"]["image"] == "host"
     LayerStore(tmp_path / "shared").import_image("small", rootfs)
     # what stood before stands, and is changed where it stands
@@ -520,3 +521,37 @@ def test_the_servers_layers_are_built_on_an_image_and_dev_follows_them(tmp_path,
     assert (dev["image"], dev["layers"], dev["commands"]) == ("sys:small", ["sys:tool@1"], ["*"])
     assert cli.main(["layers", "list", *at, "--recipes", str(recipes)]) == 0 and "(image small)" in capsys.readouterr().out
     assert cli.main(["images", "remove", "small", *at]) == 1  # the user's dev stands on it
+
+
+def test_the_terminal_gives_everyone_a_users_units_and_takes_one_back(tmp_path, rootfs, monkeypatch, capsys):
+    from refhandbook.agents.workspace import Workspace
+
+    data = tmp_path / "data"
+    (data / "users").mkdir(parents=True)
+    at = ["--data-dir", str(data)]
+    assert cli.main(["images", "import", "small", str(rootfs), *at]) == 0
+    open_ = lambda uid: Workspace(Handbook(data / "users" / f"{uid}.db"))  # noqa: E731
+    moon = open_("moon")
+    open_("ann")
+    for name in ("one", "two"):
+        d = moon.layer_store().root / "layers" / f"{name}.v3"
+        (d / "tree/opt" / name).mkdir(parents=True)
+        (d / "tree/opt" / name / "f").write_text(name)
+        (d / "layer.json").write_text(json.dumps({"name": f"{name}.v3", "base": "sys:small", "parents": [], "description": name,
+                                                  "created": "2026-12-05T00:00:00+0900", "network": False}))
+        rec, _ = moon.caps.add("layer", name, spec={"policy": "dev"}, body="true\n", actor="user")
+        moon.g.update_node(rec["id"], actor="kernel", attrs={"built": 3, "building": None})
+    moon.set_policy("dev", actor="user", layers=["one", "two"])
+    assert cli.main(["layers", "share", *at]) == 1 and "no such store (there: ann, moon)" in capsys.readouterr().err
+    assert cli.main(["layers", "share", "--from", "moon", *at]) == 0  # none named: what their development container stacks
+    out = capsys.readouterr().out
+    assert "one@3 → sys:one@3" in out and "ann: dev stacks sys:one@3 sys:two@3" in out and "moon: dev stacks one@3 two@3" in out
+    # one a user chose by name is not taken from under them; one only the server gives goes, and everyone lets go of it
+    ann = open_("ann")
+    ann.set_policy("box", actor="user", layers=["sys:one"])
+    assert cli.main(["layers", "remove", "one", *at]) == 1 and "still used, so it stays: one.v3" in capsys.readouterr().err
+    assert open_("ann").policy("dev")["attrs"]["layers"] == ["sys:one@3", "sys:two@3"]
+    assert cli.main(["layers", "remove", "sys:two@3", *at]) == 0 and "sys:two@3 removed" in capsys.readouterr().out
+    assert open_("ann").policy("dev")["attrs"]["layers"] == ["sys:one@3"]
+    assert (moon.layer_store().root / "layers/two.v3/tree/opt/two/f").read_text() == "two"  # its maker's stays
+    assert cli.main(["layers", "remove", "two", *at]) == 1 and "the server has no unit two" in capsys.readouterr().err

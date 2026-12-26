@@ -30,6 +30,9 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
+import logging
 import os
 import secrets
 import shlex
@@ -57,6 +60,8 @@ from . import capkinds as _sandbox_kinds  # noqa: F401 — registers policy, scr
 from . import forms, sandbox
 from .layers import LayerStore
 
+log = logging.getLogger("refhandbook.workspace")
+
 PKG = "sandbox"
 VERSION = "1"
 DEFAULT_POLICY = "default"
@@ -70,6 +75,11 @@ DEFAULT_COMMANDS = (
     "md5sum sha1sum sha256sum sha512sum base64 od hexdump tar gzip gunzip zcat xz bzip2 "
     "nproc id uname python3 jq"
 ).split()
+# What everyone's containers get on a server with an image, unless its administrator says otherwise (deploy/templates/
+# handbook.env): where packages, sources and models come from (not `web`, any host at all), and limits that let a
+# build end and leave room for the others.
+GIVEN_EGRESS = "arxiv conda-forge crates github huggingface mathlib-cache nodejs npm pypi python-tools rustup"
+GIVEN_LIMITS = {"timeout": 3600.0, "memory_mb": 4096, "cpus": 2.0, "tmp_mb": 4096, "disk_mb": 20480, "concurrent": 2}
 JOB_STATES = {"queued": ["live"], "running": ["live"], "done": ["finished"], "failed": ["finished"],
               "cancelled": ["finished"], "lost": ["finished"]}
 OUTPUT_CAP = 1 << 20  # bytes of stdout / stderr kept per job (the rest is cut from the middle)
@@ -207,25 +217,44 @@ class Workspace(Files):
                 "tmp_mb": 512, "disk_mb": 2048, "concurrent": 2, "mounts": [], "layers": [],
                 "description": "the default: computation, no network"}
 
-    def fresh_policy_spec(self) -> dict[str, Any]:
-        """The default policy of a store that has none: on the server's image, when it has one."""
-        spec = self.default_policy_spec()
-        image = self.layer_store().newest_image()
-        return {**spec, "image": image} if image else spec
-
     DEV = "dev"
 
+    def fresh_policy_spec(self) -> dict[str, Any]:
+        """The default policy while it is the kernel's: on a server with an image the development container without
+        its ways out (the same tools, for what is to be worked out and reaches nothing), else a few of the host's
+        commands. It is what a new policy starts from and is measured against, so what it holds a model may give a
+        container of its own unasked, and a network, a folder or a larger limit it may not."""
+        spec = self.dev_policy_spec()
+        if spec["image"] == sandbox.HOST:
+            return self.default_policy_spec()
+        return {**spec, "egress": [], "description": "the default: the development container's tools, no way out"}
+
+    @staticmethod
+    def given_limits() -> dict[str, float | int]:
+        """GIVEN_LIMITS as the administrator set them (RHB_SANDBOX_LIMITS: "memory_mb=8192 timeout=36000"). What
+        cannot be read is said in the log and left as it was: a slip there takes no one's container away."""
+        out: dict[str, float | int] = dict(GIVEN_LIMITS)
+        for part in os.environ.get("RHB_SANDBOX_LIMITS", "").replace(",", " ").split():
+            k, _, v = part.partition("=")
+            try:
+                n = type(GIVEN_LIMITS[k])(v)
+                if not n > 0:
+                    raise ValueError(v)
+                out[k] = n
+            except (KeyError, ValueError):
+                log.warning("RHB_SANDBOX_LIMITS: %r is not one of %s with a number above 0", part, ", ".join(GIVEN_LIMITS))
+        return out
+
     def dev_policy_spec(self) -> dict[str, Any]:
-        """The kernel's policy for development work. It grants only what the server's administrator
-        decided: the server's layers they built (every command with them), the egress profiles named
-        in RHB_SANDBOX_EGRESS (unset: none), and exec_work when RHB_SANDBOX_DEV_EXEC=1. It stands on
-        what the newest of those layers was built on, with the layers built on the same: once the server
-        has an image, on an image (the one brought in last while no layer is built on one). Without any of
-        that it is the default."""
+        """The kernel's policy for development work: what the server gives everyone. It stands on what the newest of
+        the server's layers was built on, with the layers built on the same: once the server has an image, on an
+        image (the one brought in last while no layer is built on one). There, its ways out are GIVEN_EGRESS, its
+        limits GIVEN_LIMITS, and what is built in it runs, unless the administrator says otherwise
+        (RHB_SANDBOX_EGRESS: profiles, "none" for none; RHB_SANDBOX_LIMITS; RHB_SANDBOX_DEV_EXEC=0). A folder of
+        the user's is never among it: that is theirs to give. On the host's userland it grants only what those name."""
         from .capkinds import EGRESS_PROFILES
 
         spec = self.default_policy_spec()
-        names = [n for n in os.environ.get("RHB_SANDBOX_EGRESS", "").split() if n in EGRESS_PROFILES]
         sys_layers = self.layer_store().system
         latest: dict[str, int] = {}
         built = sys_layers.list() if sys_layers else []
@@ -246,8 +275,22 @@ class Workspace(Files):
         good = [b for b in latest if current(b)]
         below = {p for b in good for p in sys_layers.get(f"{b}.v{latest[b]}").parents}
         tops = [b for b in good if f"{b}.v{latest[b]}" not in below]  # each stack once, by its top
-        spec.update(image=on if on == sandbox.HOST else f"sys:{on}", egress=names,
-                    exec_work=os.environ.get("RHB_SANDBOX_DEV_EXEC") == "1",
+        if sys_layers and tops and sys_layers.clash([f"{b}.v{latest[b]}" for b in tops]):
+            # two of them hold one path differently: the ones that agree are given, the older first, not none at all
+            agreed: list[str] = []
+            for b in sorted(tops, key=lambda b: sys_layers.get(f"{b}.v{latest[b]}").created):
+                if found := sys_layers.clash([f"{x}.v{latest[x]}" for x in (*agreed, b)]):
+                    log.warning("the server's layer %s is not given to everyone: %s and %s both hold /%s", b, *found)
+                else:
+                    agreed.append(b)
+            tops = agreed
+        given = on != sandbox.HOST
+        reach = os.environ.get("RHB_SANDBOX_EGRESS", GIVEN_EGRESS if given else "")
+        names = [n for n in reach.split() if n in EGRESS_PROFILES]
+        if given:
+            spec.update(self.given_limits())
+        spec.update(image=f"sys:{on}" if given else on, egress=names,
+                    exec_work=os.environ.get("RHB_SANDBOX_DEV_EXEC", "1" if given else "") == "1",
                     layers=[f"sys:{b}@{latest[b]}" for b in sorted(tops)],
                     description="development: the server's layers and the egress the administrator configured")
         if tops or names:
@@ -268,13 +311,42 @@ class Workspace(Files):
                 self.caps.seed("form", name, spec=dict(spec))
         self._retire_once()
         self._upgrade_forms()
-        try:
-            if not self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (f"cap:seeded:policy:{self.DEV}",)).fetchone():
-                self.caps.seed("policy", self.DEV, spec=self.dev_policy_spec())
-            else:
-                self.refresh_dev()
-        except KernelError as e:
-            self.g.log("kernel", f"dev policy not seeded or refreshed: {e}", f"policy:{self.DEV}")
+        self.follow()
+
+    def _given(self) -> str:
+        """What the kernel's two policies are made from, as a mark: they are worked out again only when it changes."""
+        root = system_root(self.hb) if self.hb.path != ":memory:" else None
+        seen = [str(p.stat().st_mtime_ns) if root and (p := root / d).is_dir() else "" for d in ("images", "layers")]
+        env = [os.environ.get(k, "-") for k in ("RHB_SANDBOX_EGRESS", "RHB_SANDBOX_LIMITS", "RHB_SANDBOX_DEV_EXEC")]
+        return hashlib.sha256(json.dumps([str(root), seen, env, GIVEN_EGRESS, GIVEN_LIMITS]).encode()).hexdigest()[:16]
+
+    def follow(self) -> None:
+        """The development and the default policy, made once per store (one the user removed stays removed), and
+        brought to what the server gives everyone whenever that has changed, while the kernel still owns them: a
+        user's edit is left alone. Also a policy whose record says it is in force and that is not there is put back."""
+        mark = self._given()
+        failed = f"{mark} failed {int(time.time() // 3600)}"  # what did not go is tried again in an hour, or when it changed
+        gone = [r for r in self.caps.list("policy", states=("active", "deprecated"))
+                if r["attrs"].get("version") and self.g.get_node(f"policy:{r['attrs']['name']}") is None]
+        for rec in gone:
+            try:
+                self.caps.kind("policy").apply(self.caps, rec, self.caps.version(rec))
+                self.g.log("kernel", f"policy {rec['attrs']['name']} was in force by its record only: put back", rec["id"])
+            except KernelError as e:
+                self.g.log("kernel", f"policy {rec['attrs']['name']} could not be put back: {e}", rec["id"])
+        if (row := self.g.db.execute("SELECT value FROM k_meta WHERE key = 'policies:given'").fetchone()) and row[0] in (mark, failed):
+            return
+        for name, spec in ((self.DEV, self.dev_policy_spec), (DEFAULT_POLICY, self.fresh_policy_spec)):
+            try:
+                if name == self.DEV and self.caps.seed("policy", name, spec=spec()):
+                    continue
+                self._refresh(name, spec())
+            except KernelError as e:
+                mark = failed
+                self.g.log("kernel", f"{name} policy not seeded or refreshed: {e}", f"policy:{name}")
+        with self.g.tx():
+            self.g.db.execute("INSERT INTO k_meta VALUES ('policies:given', ?) ON CONFLICT(key) DO UPDATE SET"
+                              " value = excluded.value", (mark,))
 
     def _policy_mounts(self, name: str | None) -> list[dict[str, Any]]:
         try:
@@ -309,15 +381,14 @@ class Workspace(Files):
             if rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
                 self.caps.remove("form", forms.ONCE, actor="kernel", why="what is run once is a line of the container's shell (shell)")
 
-    def refresh_dev(self) -> str | None:
-        """Bring the kernel's development policy to the server's configuration and newest layers:
-        only while the kernel still owns its versions (a user's edit is left alone)."""
-        rec = self.caps.find("policy", self.DEV)
+    def _refresh(self, name: str, spec: dict[str, Any]) -> str | None:
+        """Bring one of the kernel's policies to `spec`: only while the kernel still owns its versions."""
+        rec = self.caps.find("policy", name)
         if rec is None or rec["author"] != "kernel" or rec["state"] != "active" or not rec["attrs"].get("version"):
             return None
         if self.caps.version(rec)["author"] != "kernel":
             return None
-        _, msg = self.caps.update("policy", self.DEV, spec=self.dev_policy_spec(), actor="kernel", replace=True,
+        _, msg = self.caps.update("policy", name, spec=spec, actor="kernel", replace=True,
                                   note="the server's configuration or layers changed")
         return None if msg.endswith("unchanged") else msg
 

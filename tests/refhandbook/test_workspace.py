@@ -631,7 +631,7 @@ def test_recipe_keeps_safe_relative_links(tmp_path):
 def test_what_names_no_container_is_under_the_development_one(ws):
     """The default policy may be out of force: a script or a unit that names none goes where a line of the shell does."""
     assert ws.container() == "dev"
-    ws.dematerialize("policy", "default")
+    ws.caps.remove("policy", "default", actor="user")
     cap_api.cap("add", kind="script", name="plain", spec={"interpreter": "sh"}, body="echo hi\n")
     ws.put_script("put", "echo hi\n", actor="user")
     cap_api.cap("add", kind="layer", name="unit", body="true\n")

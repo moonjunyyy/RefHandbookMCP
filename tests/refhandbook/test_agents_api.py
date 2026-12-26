@@ -87,7 +87,7 @@ def test_a_run_is_given_a_container_that_is_in_force_or_none(api, cfg):
     ws = Workspace(Handbook(cfg.data_dir / "users" / "moon.db"))
     call(api, "GET", "/options")
     assert call(api, "GET", "/options").json()["defaults"]["policy"] == ws.container() == "dev"
-    ws.dematerialize("policy", "default")
+    ws.caps.remove("policy", "default", actor="user")
     route = ("anthropic/main", "claude-opus-5-5", ["lead"])
     r = call(api, "POST", "/runs", {"goal": "survey", "grant": {**grant(route), "policy": "default"}})
     assert r.status_code == 400 and "container 'default' is not in force: choose one of dev" in r.text

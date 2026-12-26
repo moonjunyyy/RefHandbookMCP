@@ -169,11 +169,11 @@ layers are capability records (`cap`); what is done with them is one shell and o
   reaches out as a sandbox does, through the supervisor to its recipe's profiles only, and every
   download is checked against its publisher's checksum list. Rebuilding a layer rebuilds what
   stands on it; an old build stays while any store pins it or a running job stacks it. The kernel
-  seeds a `dev` policy per store that grants only what the administrator configured: the server's
-  newest layers (with every command) on the base the newest was built on (`layers build --image NAME`:
-  an image), the egress profiles named in `RHB_SANDBOX_EGRESS` (unset:
-  none) and `exec_work` with `RHB_SANDBOX_DEV_EXEC=1`; it follows that configuration while the
-  kernel still owns it, and a user's edit stops that. A layer's `env` may not set what makes
+  seeds a `dev` and a `default` policy per store, which follow what the server gives everyone while
+  the kernel still owns them; a user's edit stops that. On an image: the server's newest layers, the
+  usual package hosts, room to build ([agents.md](agents.md), "What everyone gets"). On the host's
+  userland `dev` grants only what the administrator named: the server's layers (with every command),
+  the egress profiles in `RHB_SANDBOX_EGRESS`, and `exec_work` with `RHB_SANDBOX_DEV_EXEC=1`. A layer's `env` may not set what makes
   programs load or run something else (`LD_*`, `BASH_ENV`, `PYTHONSTARTUP`, `NODE_OPTIONS`, proxies,
   certificate paths, …). An interpreter a layer keeps under `/opt` is linked into the command
   view, so it finds its own prefix.
