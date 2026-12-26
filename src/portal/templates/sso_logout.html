@@ -6,6 +6,7 @@
   {% if current %}
   <p>{{ t('사이트 전체(계정, 핸드북 연결 화면)에서 {uid} 로그인을 끝냅니다.', uid=current) }}
      {{ t('이미 연결된 Claude 커넥터는 그대로 유지됩니다.') }}</p>
+  {% if device %}<p class="muted small">{{ t('이 브라우저는 기억된 기기입니다. 로그아웃하면 기억도 지웁니다.') }}</p>{% endif %}
   <form method="post" action="{{ signin }}/logout">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button>{{ t('로그아웃') }}</button>

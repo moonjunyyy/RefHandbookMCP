@@ -1,7 +1,7 @@
 import { BUILTIN_LEXICON, Lexicon, uniqueList } from '../data/massiveLexicon';
 import { keysOf, verbKindOf } from '../data/labels';
 import { SemanticDomain, VerbKind, WordPartType } from '../types';
-import { splitList } from './format';
+import { newId, splitList } from './format';
 
 export type { SemanticDomain } from '../types';
 
@@ -139,7 +139,7 @@ class WordPoolManager {
   }
 
   private makeItem(text: string, part: WordPartType, domain: SemanticDomain): PoolWordItem {
-    return { id: `custom-${crypto.randomUUID()}`, text, part, domain, isUserCustom: true };
+    return { id: newId('custom'), text, part, domain, isUserCustom: true };
   }
 
   /**

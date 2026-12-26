@@ -597,6 +597,17 @@ class Program:
 
     _runs = itertools.count(1)
 
+    @staticmethod
+    def _known(db: Any, table: str, arity: int) -> None:
+        """Tell the planner what a finished table holds: an index over its columns and its row counts.
+        A temp table has neither, and the planner then guesses the join order of the rules that read it:
+        on a topic of a thousand nodes it put two unbound scans of the topic's refs outermost in
+        w_c_external (26 s where the indexed order takes milliseconds)."""
+        if arity:
+            cols = ", ".join(f"c{i}" for i in range(arity))
+            db.execute(f"CREATE INDEX temp.{table}_k ON {table} ({cols})")
+        db.execute(f"ANALYZE temp.{table}")
+
     def evaluate(self, db: Any, self_id: str, targets: set[str], max_rounds: int = 1000) -> dict[str, list[tuple]]:
         """Evaluate what the targets need, with Self bound, and return each target's tuples."""
         need = self.needed(targets)
@@ -619,14 +630,20 @@ class Program:
                 for rnd in itertools.count():
                     added = 0
                     for p, sql in sqls:
-                        cur = db.execute(f"INSERT INTO {tables[p]} SELECT * FROM ({sql}) EXCEPT SELECT * FROM {tables[p]}",
-                                         {"self": self_id})
+                        try:
+                            cur = db.execute(f"INSERT INTO {tables[p]} SELECT * FROM ({sql}) EXCEPT "
+                                             f"SELECT * FROM {tables[p]}", {"self": self_id})
+                        except sqlite3.OperationalError as e:
+                            e.rule = p  # type: ignore[attr-defined]  # the one that was running: evaluate() names it
+                            raise
                         added += max(cur.rowcount, 0)
                     if not recursive or added == 0:
                         break
                     if rnd >= max_rounds:
                         raise KernelError(f"rules {', '.join(live)} did not reach a fixpoint in {max_rounds} rounds "
                                           "(arithmetic in a recursive rule?)")
+                for p in live:
+                    self._known(db, f"idb{run}_{p}", self.arity[p])
             return {p: [tuple(r) for r in db.execute(f"SELECT * FROM {tables[p]}")] for p in targets if p in tables}
         finally:
             for t in made:
@@ -706,8 +723,9 @@ def evaluate(graph: Any, phase: str, self_id: str, scope_type: str) -> list[Find
         except sqlite3.OperationalError as e:
             if "interrupt" not in str(e):
                 raise
-            raise KernelError(f"the {phase} rules took over {FIRM_BUDGET:.0f} s on {self_id}; a sealed rule needs a "
-                              "cheaper body (refhandbook proposals / the approval page)") from e
+            which = f" (it stopped in rule {e.rule})" if getattr(e, "rule", "") else ""
+            raise KernelError(f"the {phase} rules took over {FIRM_BUDGET:.0f} s on {self_id}{which}; a sealed rule "
+                              "needs a cheaper body (refhandbook proposals / the approval page)") from e
     for r in soft:
         try:
             with graph.budget(PROPOSED_BUDGET):

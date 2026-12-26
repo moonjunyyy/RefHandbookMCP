@@ -44,9 +44,15 @@
 # from = { path, list, value, label } (the person's own objects, read from a path of the site) with all (the
 # word for no filter); tr.en = { label, all, choices = { value = label } }.
 #
-# An app the site hosts needs no routes: `static = true` serves its built files at /apps/<id>/
-# (publish them with `sudo deploy/install.sh --app <id> <dist>`), and `storage = true` gives each
-# user a JSON store at /apps/<id>/api/ (portal/apps.py). Both go through the sign-in.
+# There is one kind of app (docs/frame.md §1.8). An app's pages are drawn by its `module` — an ES module whose default
+# export draws into the element and with the context the site's shell hands it — at the paths `pages` names (one ending in
+# "/": it and everything below). Where the module was built makes no difference: in web/ with the site's own
+# (/apps/site/apps/<id>.js), or as an app of its own in apps/ (a path under its files; its `pages` are then
+# /apps/<id>/ unless said). The shell is the one static app with `pages` and no module.
+#
+# An app the site hosts needs no routes: `static = true` serves its built files at /apps/<id>/ (`build` names them in
+# the code tree, and the installer publishes them; or `sudo deploy/install.sh --app <id> <dist>`), and
+# `storage = true` gives each user a JSON store at /apps/<id>/api/ (portal/apps.py). Both go through the sign-in.
 
 [site]
 aliases = ["m00nny.kr"]
@@ -575,13 +581,13 @@ fonts = "/apps/site/fonts/"  # where the pages app serves the open fonts (web/fo
 [[app]]
 id = "site"
 title = "사이트 화면"
-description = "The site's pages (web/): the main page, the catalog, the settings, the account pages, the agents' pages, the calendar, the notes and the board, over the services' APIs."
+description = "The site's shell (web/): the header, the main page, the store and the settings; it mounts the pages of every app, each drawn by the module the app names."
 static = true
 public = true
 storage = true  # each person's settings (language, theme, start page, the apps they turned on, their main page)
 card = false
 build = "web/dist"
-pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@portal_root@@/", "/agents/", "/calendar", "/vault", "/vault/", "/board", "/handbook"]
+pages = ["/", "/apps", "/app/", "/settings"]  # the shell's own; every other page is of the app that names it
   [[app.route]]
   path = "/agents"
   match = "exact"
@@ -590,6 +596,8 @@ pages = ["/", "/apps", "/app/", "/settings", "/projects", "/projects/", "@@porta
 
 [[app]]
 id = "account"
+module = "/apps/site/apps/account.js"
+pages = ["@@portal_root@@/"]
 title = "계정"
 icon = "👤"
 optional = false  # the account is not an app a person turns on: it lives in their own menu
@@ -619,6 +627,15 @@ link = [{ label = "내 계정", href = "@@portal_root@@/", tr = { en = "My accou
   signin = false
   note = "the portal's JSON API: a 401 is answered as JSON, not sent to the sign-in page"
   [[app.route]]
+  path = "^@@portal_root@@/api/v1/(users|groups|requests|invites)(/|$)"
+  match = "regex"
+  limit = "api"
+  burst = 40
+  body = "64k"
+  signin = false
+  fresh = true
+  note = "the administration's API: a session a remembered device opened gives the password once more first"
+  [[app.route]]
   path = "@@portal_root@@/request"
   match = "exact"
   auth = "public"
@@ -639,6 +656,8 @@ link = [{ label = "내 계정", href = "@@portal_root@@/", tr = { en = "My accou
 
 [[app]]
 id = "projects"
+module = "/apps/site/apps/projects.js"
+pages = ["/projects", "/projects/"]
 default = true
 title = "프로젝트"
 icon = "🧩"
@@ -657,6 +676,8 @@ link = [{ label = "프로젝트", href = "/projects", tr = { en = "Projects" } }
 
 [[app]]
 id = "calendar"
+module = "/apps/site/apps/calendar.js"
+pages = ["/calendar"]
 default = true
 title = "캘린더"
 icon = "📅"
@@ -760,6 +781,8 @@ link = [{ label = "캘린더", href = "/calendar", tr = { en = "Calendar" } }]
 
 [[app]]
 id = "vault"
+module = "/apps/site/apps/vault.js"
+pages = ["/vault", "/vault/"]
 default = true
 title = "노트"
 icon = "📝"
@@ -820,10 +843,27 @@ link = [{ label = "노트", href = "/vault", tr = { en = "Notes" } }]
   burst = 60
   body = "5m"
   signin = false
-  note = "the vaults' JSON API (portal/vault.py): notes up to 4 MB; a 401 is answered as JSON"
+  note = "the vaults' JSON API (portal/vault.py): notes up to 4 MB, a file uploaded in pieces of 2 MiB (portal/uploads.py); a 401 is answered as JSON"
+
+[[app]]
+id = "files"
+module = "/apps/site/apps/files.js"
+pages = ["/files", "/files/"]
+default = true
+title = "파일"
+icon = "🗂️"
+description = "내 저장소와 프로젝트 저장소를 브라우저에서"
+about = "SMB 로 붙이는 그 저장소를 웹에서 엽니다. 처음 화면은 SMB 의 저장소 목록처럼 내 저장소와 내가 속한 프로젝트의 저장소입니다. 그 안에서 폴더를 만들고, 올리고, 내려받고, 옮기고, 지웁니다."
+tags = ["자료"]
+tr.en = { title = "Files", description = "Your storage and your projects', in the browser", about = "Open in the browser the storage you attach over SMB. The first screen lists your storage and each of your projects', as SMB lists its shares. Inside, make folders, upload, download, move and delete." }
+menu_href = "/files"
+link = [{ label = "파일", href = "/files", tr = { en = "Files" } }]
+# its pages are the site app's (/files); its API is the vault service's (/vault/api/v1/storage, portal/vault.py), the route above
 
 [[app]]
 id = "eq-sandbox"
+module = "app.js"  # its pages: /apps/eq-sandbox/, drawn in the shell
+build = "apps/equation-sandbox/dist"
 title = "수식 플립플롭"
 icon = "🧮"
 description = "식의 꼴을 손으로 바꾸고 같은 꼴을 모으는 작업판"
@@ -841,6 +881,8 @@ storage = true
 
 [[app]]
 id = "wordgen"
+module = "app.js"  # its pages: /apps/wordgen/, drawn in the shell
+build = "apps/WordGenerator/dist"
 title = "글타래"
 icon = "✍️"
 description = "소설을 위한 키워드와 집필 메모"
@@ -862,17 +904,20 @@ code = [
   { label = "Windows — 한 번 연결(명령 프롬프트)", value = "net use \\\\samba.m00nny.kr\\{user} /TCPPORT:38445", tr = { en = "Windows — connect once (Command Prompt)" } },
   { label = "Windows — 탐색기 주소", value = "\\\\samba.m00nny.kr\\{user}", tr = { en = "Windows — Explorer address" } },
   { label = "macOS · Linux · 그 밖", value = "smb://samba.m00nny.kr:38445/{user}", tr = { en = "macOS · Linux · others" } },
+  { label = "macOS · Linux — 저장소 목록 (내 저장소와 내 프로젝트)", value = "smb://samba.m00nny.kr:38445/", tr = { en = "macOS · Linux — the list of storages (yours and your projects')" } },
 ]
 
 [[app]]
 id = "board"
+module = "/apps/site/apps/board.js"
+pages = ["/board"]
 default = true
 title = "공개 보드"
 icon = "📌"
-description = "공지, 함께 쓰는 프리셋과 레이어, 들어갈 수 있는 프로젝트"
-about = "관리자의 공지를 읽고, 사람들이 공유한 에이전트 프리셋과 샌드박스 레이어를 내 것으로 가져옵니다. 내 것도 공유할 수 있습니다 — API 키는 함께 가지 않습니다. 아직 들어가지 않은 프로젝트도 여기서 찾습니다."
+description = "공지, 함께 쓰는 프리셋과 기능 단위, 들어갈 수 있는 프로젝트"
+about = "관리자의 공지를 읽고, 사람들이 공유한 에이전트 프리셋과 샌드박스의 기능 단위를 내 것으로 가져옵니다. 내 것도 공유할 수 있습니다 — API 키는 함께 가지 않습니다. 아직 들어가지 않은 프로젝트도 여기서 찾습니다."
 tags = ["AI", "도구"]
-tr.en = { title = "Public Board", description = "News, shared presets and layers, open projects", about = "Read the administrators' notices and take the agent presets and sandbox layers people share as your own. Share yours too — your API keys never travel with them. Find the projects you have not joined yet." }
+tr.en = { title = "Public Board", description = "News, shared presets and units, open projects", about = "Read the administrators' notices and take the agent presets and sandbox units people share as your own. Share yours too — your API keys never travel with them. Find the projects you have not joined yet." }
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
 menu_href = "/board"
@@ -880,9 +925,9 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
   [[app.widget]]
   id = "news"
   title = "공개 보드"
-  description = "공지 — 고정된 것부터 — 와 새로 공유된 프리셋·레이어"
+  description = "공지 — 고정된 것부터 — 와 새로 공유된 프리셋·기능 단위"
   module = "/apps/site/widgets/board.js"
-  tr.en = { title = "Public board", description = "The notices, pinned first, and the presets and layers shared last" }
+  tr.en = { title = "Public board", description = "The notices, pinned first, and the presets and units shared last" }
   [[app.route]]
   path = "/board/api/"
   limit = "api"
@@ -893,15 +938,17 @@ link = [{ label = "공개 보드", href = "/board", tr = { en = "Public board" }
 
 [[app]]
 id = "refhandbook"
+module = "/apps/site/apps/refhandbook.js"
+pages = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/", "/sandbox", "/sandbox/"]
 # One backend, one app: the connector Claude plugs into, and its pages on this site. "핸드북" is the
 # connector's name and one of its functions (the cards and the graph); the app is wider, so it is named for
 # the whole. It was two apps until 2026-12-11 (핸드북: the graph; 에이전트: runs, presets, files, approvals, keys).
 title = "MCP"
 icon = "📘"
 description = "Claude 에 붙이는 커넥터 — 지식 그래프, 승인, 샌드박스, 에이전트"
-about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 파일과 작업을 보고, 내 API 키로 에이전트 팀을 실행합니다."
+about = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 컨테이너와 파일, 작업을 다루고, 내 API 키로 에이전트 팀을 실행합니다."
 tags = ["AI", "연구", "도구"]
-tr.en = { title = "MCP", menu = "MCP", description = "Graph, approvals, sandbox and agents for Claude", about = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, see sandbox files and run agent teams." }
+tr.en = { title = "MCP", menu = "MCP", description = "Graph, approvals, sandbox and agents for Claude", about = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, set up its sandbox and run agent teams." }
 code = "https://@@domain@@/mcp"
 audience = "refhandbook"
 upstream = "@@upstream:handbook@@"
@@ -909,6 +956,7 @@ menu = "MCP"
 menu_href = "/handbook"
 link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge graph" } },
         { label = "승인", href = "/approvals", tr = { en = "Approvals" } },
+        { label = "샌드박스", href = "/sandbox", tr = { en = "Sandbox" } },
         { label = "샌드박스 파일", href = "/agents/files", tr = { en = "Sandbox files" } },
         { label = "에이전트 실행", href = "/agents/", tr = { en = "Agent runs" } },
         { label = "프리셋", href = "/agents/presets", tr = { en = "Presets" } },
@@ -924,7 +972,8 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   match = "exact"
   limit = "login"
   burst = 5
-  note = "consent after the site sign-in"
+  fresh = true
+  note = "consent after the site sign-in (a remembered device's session gives the password once more first)"
   [[app.route]]
   path = "^/(register|authorize|token|revoke)$"
   match = "regex"
@@ -941,16 +990,21 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   stream = true
   note = "its own OAuth bearer tokens"
   [[app.route]]
-  path = "/approvals"
-  limit = "oauth"
-  burst = 20
-  body = "64k"
-  note = "the approvals: server-rendered, no script (the user's channel: rules, grants, policies, runs)"
+  path = "/approvals/api/"
+  limit = "api"
+  burst = 40
+  body = "1m"
+  signin = false
+  fresh = true
+  note = "the approvals' JSON API (the user's channel: rules, grants, records, runs): a session a remembered device opened gives the password once more first"
   [[app.route]]
-  path = "/agents/"
-  limit = "oauth"
-  burst = 20
-  note = "until the site's pages app is published: the handbook points to the approvals"
+  path = "/sandbox/api/"
+  limit = "api"
+  burst = 40
+  body = "1m"
+  signin = false
+  fresh = true
+  note = "the sandbox's JSON API (refhandbook/agents/containers.py: containers, images, units, jobs), the user's channel as the approvals' is"
   [[app.route]]
   path = "/agents/api/"
   limit = "api"
@@ -958,4 +1012,18 @@ link = [{ label = "지식 그래프", href = "/handbook", tr = { en = "Knowledge
   body = "1m"
   signin = false
   note = "the agents' JSON API: a 401 is answered as JSON, not sent to the sign-in page"
+  [[app.route]]
+  path = "/agents/api/v1/files/upload"
+  limit = "api"
+  burst = 40
+  body = "4m"
+  signin = false
+  note = "a file into /work, sent in pieces (portal/uploads.py CHUNK, 2 MiB): a piece with room, under the site's and the router's own 4m"
+  [[app.route]]
+  path = "/agents/api/v1/places/"
+  limit = "api"
+  burst = 40
+  body = "4m"
+  signin = false
+  note = "the files of the directories the policies mount (refhandbook/agents/places.py): the same API and uploads as /work's"
 

@@ -1,3 +1,4 @@
+import { newId } from './format';
 import { BalanceMode, CategoryType, CombinationStyle, KeywordItem, OutputFormat, SemanticDomain } from '../types';
 import { BALANCE_MODES, CATEGORY_NAMES, DOMAINS, WORD_PARTS, categoryOf, keysOf, verbKindOf } from '../data/labels';
 import { MAX_DRAWS_PER_KEYWORD } from '../config';
@@ -27,7 +28,7 @@ function withPredicate(domain: SemanticDomain, noun: string, random: Random): { 
 }
 
 function keywordId(): string {
-  return `kw-${crypto.randomUUID()}`;
+  return newId('kw');
 }
 
 /** One keyword in `style`, from `domain`. `index` alternates the mixed and discrete styles. */

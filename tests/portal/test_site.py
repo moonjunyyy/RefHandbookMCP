@@ -1,5 +1,6 @@
 """The site's services from the site file (portal/site.py, deploy/site.toml)."""
 import re
+from pathlib import Path
 
 import pytest
 
@@ -7,6 +8,7 @@ from .conftest import SITE
 from portal import site
 from portal.facts import facts
 
+REPO = Path(__file__).resolve().parents[2]
 
 
 def load():
@@ -18,8 +20,7 @@ def test_the_shipped_file_declares_the_site():
     assert s.audiences == ("account", "calendar", "eq-sandbox", "refhandbook", "site", "vault", "wordgen")
     assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
-    assert pages.pages == ("/", "/apps", "/app/", "/settings", "/projects", "/projects/", "/account/", "/agents/",
-                           "/calendar", "/vault", "/vault/", "/board", "/handbook")
+    assert pages.pages == ("/", "/apps", "/app/", "/settings") and s.shell is pages  # the shell's own; the rest are the apps'
     assert pages.public and not pages.card
     # its files are public; each person's settings are in its store, behind the sign-in, for it alone
     assert pages.audience == "site" and pages.storage
@@ -40,8 +41,53 @@ def test_the_connector_and_its_pages_are_one_app():
     assert "agents" not in {a.id for a in s.apps}
     m = next(a for a in s.apps if a.id == "refhandbook")
     assert m.title == "MCP" and m.text("menu", "en") == "MCP"
-    assert [ln.href for ln in m.links] == ["/handbook", "/approvals", "/agents/files", "/agents/", "/agents/presets", "/agents/keys"]
-    assert {"/mcp", "/handbook/api/", "/approvals", "/agents/", "/agents/api/"} <= {r.path for r in m.routes}
+    assert [ln.href for ln in m.links] == ["/handbook", "/approvals", "/sandbox", "/agents/files", "/agents/", "/agents/presets", "/agents/keys"]
+    assert {"/mcp", "/handbook/api/", "/approvals/api/", "/agents/api/"} <= {r.path for r in m.routes}
+
+
+def test_there_is_one_kind_of_app():
+    """docs/frame.md §1.8: every page of the site is answered by the shell and drawn by the module the app names — none by a
+    service on its own (site-frame U38: the approvals were, and kept a look and ways of their own through two fixes), and none
+    by a document of an app's own (site-frame U26: apps were of two kinds, web/'s and the others)."""
+    s = load()
+    assert not [a.id for a in s.apps if a.static and a is not s.shell and not a.module]
+    pages = {r.path: a.id for a in s.apps for r in a.routes if r.page}
+    owner = lambda href: next((pages[p] for p in sorted(pages, key=len, reverse=True)  # noqa: E731
+                               if href == p or (p.endswith("/") and p != "/" and href.startswith(p))), None)
+    stray = [(a.id, ln.href) for a in s.apps if a is not s.shell for ln in a.links if owner(ln.href) != a.id]
+    assert not stray, stray
+    for a in s.apps:  # the module is there to be built: beside the shell, or in the app's own tree (its build gives the name)
+        if a.module.startswith("/apps/site/apps/"):
+            assert (REPO / "web/src/apps" / a.module.removeprefix("/apps/site/apps/").replace(".js", ".ts")).is_file(), a.id
+        elif a.module:
+            assert a.module == f"/apps/{a.id}/app.js" and a.build and a.pages == (f"/apps/{a.id}/",)
+    # what the frame is told: the module and the paths, for whoever may see the app
+    assert {"app": "wordgen", "module": "/apps/wordgen/app.js", "paths": ["/apps/wordgen/"]} in s.pages_for()
+
+
+@pytest.mark.parametrize("text, why", [
+    ('id = "a"\ntitle = "A"\nmodule = "/m.js"', "name their paths"),
+    ('id = "a"\ntitle = "A"\nmodule = "m.js"\npages = ["/a"]', "absolute path"),
+    ('id = "a"\ntitle = "A"\npages = ["/a"]', "need the module"),
+    ('id = "a"\ntitle = "A"\nstatic = true\npages = ["/a"]', "one shell"),
+])
+def test_an_apps_pages_are_declared_whole(tmp_path, text, why):
+    f = tmp_path / "site.toml"
+    f.write_text(f'[[app]]\nid = "s"\ntitle = "S"\nstatic = true\npublic = true\npages = ["/"]\n[[app]]\n{text}\n')
+    with pytest.raises(site.SiteError, match=why):
+        site.load(f, facts(str(SITE)))
+
+
+def test_a_hosted_apps_address_is_the_shells_and_its_files_its_own():
+    out = site.render_locations(load(), "m00nny", live={"site", "wordgen"})
+    block = _blocks(out)
+    assert block("location = /apps/wordgen/").strip().endswith("rewrite ^ /apps/site/index.html last;")
+    files = block("location /apps/wordgen/")
+    assert "auth_request /_auth;" in files and "alias /var/www/m00nny/apps/wordgen/;" in files
+    assert "try_files $uri /apps/site/index.html;" in files  # what is no file of the app is a page of it
+    # a build from before the module (or none yet): the app stays the document it was
+    own = _blocks(site.render_locations(load(), "m00nny", live={"site"}))
+    assert "try_files $uri /apps/wordgen/index.html;" in own("location /apps/wordgen/")
 
 
 def test_the_catalog_speaks_of_each_app_as_a_product():
@@ -79,14 +125,14 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     vault = next(a for a in s.apps if a.id == "vault")
     assert vault.audience == "vault" and vault.upstream.endswith(":8110")
     assert [(w.id, w.size) for w in vault.widgets] == [("recent", "1x1"), ("tags", "1x1"), ("home", "2x2")]
-    assert {r.path for r in vault.routes} == {"/vault/api/"} and vault.routes[0].body == "5m"
+    assert {r.path for r in vault.routes if not r.page} == {"/vault/api/"} and next(r for r in vault.routes if not r.page).body == "5m"
     projects = next(a for a in s.apps if a.id == "projects")
-    assert not projects.audience and not projects.routes and projects.widgets[0].href == "/apps/site/widgets/projects.js"
+    assert not projects.audience and all(r.page for r in projects.routes) and projects.widgets[0].href == "/apps/site/widgets/projects.js"
     assert next(a for a in s.apps if a.id == "account").links[0].href == "/account/"  # the projects link became an app
     board = next(a for a in s.apps if a.id == "board")  # the public board: the handbook's API, the pages app's page
     assert board.audience == "refhandbook" and board.upstream.endswith(":8765") and board.menu_href == "/board" and board.default
     assert [(w.id, w.href) for w in board.widgets] == [("news", "/apps/site/widgets/board.js")]
-    assert [(r.path, r.signin) for r in board.routes] == [("/board/api/", False)]
+    assert [(r.path, r.signin) for r in board.routes if not r.page] == [("/board/api/", False)]
 
 
 def _blocks(out):
@@ -100,7 +146,7 @@ def _blocks(out):
 def test_the_pages_take_their_paths_only_once_published():
     before = _blocks(site.render_locations(load(), "m00nny", live=set()))  # the pages app not published yet
     assert "proxy_pass http://127.0.0.1:8080;" in before("location /account/")  # the portal's own pages still
-    out = site.render_locations(load(), "m00nny", live={"site"})
+    out = site.render_locations(load(), "m00nny", live={"site", "account", "refhandbook"})
     after = _blocks(out)
     for page in ("location = /", "location /account/", "location /agents/"):
         assert after(page).strip().endswith("rewrite ^ /apps/site/index.html last;") and "auth_request" not in after(page)
@@ -114,14 +160,14 @@ def test_only_the_routes_minted_for_receive_a_token():
     block = _blocks(out)
     assert "proxy_set_header X-Auth-Token $auth_token;" in block("location /account/api/")
     assert "proxy_pass http://127.0.0.1:8080;" in block("location /account/api/")  # @@upstream:portal@@
-    for api in ("location /agents/api/", "location /approvals"):
+    for api in ("location /agents/api/", "location /approvals/api/"):
         assert "proxy_set_header X-Auth-Token $auth_token;" in block(api)
     for public in ("location = /account/request", "location /mcp", "location ^~ /.well-known/oauth-",
                    "location ~ ^/(register|authorize|token|revoke)$"):
         assert 'proxy_set_header X-Auth-Token "";' in block(public) and "auth_request" not in block(public)
     assert "proxy_buffering off;" in block("location /mcp")
     m = site.render_map(load(), "m00nny")
-    assert "~^/approvals(/|\\?|$)" in m and "~^/agents/api(/|\\?|$)" in m and "~^/login(\\?|$)" in m
+    assert "~^/approvals/api(/|\\?|$)" in m and "~^/agents/api(/|\\?|$)" in m and "~^/login(\\?|$)" in m
     assert "zone=m00nny_login" in m
 
 
@@ -162,9 +208,11 @@ def test_an_app_gives_its_ways_to_connect(tmp_path):
     """`code`: one line (a string), or one labelled address per client; {user} is the person looking."""
     smb = next(a for a in load().apps if a.id == "smb")
     assert [c.value for c in smb.code] == ["net use \\\\samba.m00nny.kr\\{user} /TCPPORT:38445",
-                                          "\\\\samba.m00nny.kr\\{user}", "smb://samba.m00nny.kr:38445/{user}"]
+                                          "\\\\samba.m00nny.kr\\{user}", "smb://samba.m00nny.kr:38445/{user}",
+                                          "smb://samba.m00nny.kr:38445/"]
     assert [c.label_in("en") for c in smb.code] == ["Windows — connect once (Command Prompt)",
-                                                    "Windows — Explorer address", "macOS · Linux · others"]
+                                                    "Windows — Explorer address", "macOS · Linux · others",
+                                                    "macOS · Linux — the list of storages (yours and your projects')"]
     assert smb.code[0].label_in("ko").startswith("Windows") and smb.text("title", "en") == "SMB Storage"
     f = tmp_path / "site.toml"
     f.write_text('[[app]]\nid = "x"\ntitle = "X"\ncode = "ssh x.example"\n')

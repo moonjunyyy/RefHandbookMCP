@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from pydantic import Field
 
-from . import graphs
+from . import gates, graphs
 from .store import HandbookError
 
 SECONDS = 5.0  # a query that runs longer is stopped
@@ -116,10 +116,31 @@ def tables() -> str:
     return "\n".join(f"{name}({cols})\n    {what}" for name, (cols, what, _select) in TABLES.items())
 
 
+_NID = re.compile(r"n:[0-9a-f]{32}")
+
+
+def _held(g, cols: list[str], rows: list) -> list[str]:
+    """The nodes a result holds, each a read of the session: a cell that is a node id, or a row whose `topic`
+    and `id` columns name a statement."""
+    out: list[str] = []
+    for row in rows:
+        out += [v for v in row if isinstance(v, str) and _NID.fullmatch(v)]
+    if "topic" in cols and "id" in cols:
+        ti, ii = cols.index("topic"), cols.index("id")
+        for row in rows:
+            t, i = row[ti], row[ii]
+            if isinstance(t, str) and isinstance(i, str) and t and i:
+                r = g.db.execute("SELECT id FROM k_nodes WHERE json_extract(attrs, '$.xref') = ?", (f"{t}/{i}",)).fetchone()
+                if r:
+                    out.append(r[0])
+    return list(dict.fromkeys(out))
+
+
 def query(
     q: Annotated[str, Field(description="One SELECT, in SQLite's syntax; 'tables' lists the tables and their columns.")],
     limit: Annotated[int, Field(ge=1, le=1000, description="How many rows to return at most.")] = 100,
     width: Annotated[int, Field(ge=10, le=4000, description="Where a cell is cut, in characters.")] = 120,
+    session: Annotated[str, Field(description="The session start returned: the read is recorded for its gates.")] = "",
 ) -> str:
     """Read the graph with one SELECT (SQLite syntax: JOIN, GROUP BY, WITH RECURSIVE). Reading only. Use it
     for a question about many nodes at once; open_node reads one node whole. Tables:
@@ -165,6 +186,7 @@ def query(
             break
         lines.append(line)
     shown = len(lines) - 1
+    gates.note(session, "query", q, reads=_held(graphs.G(), cols, got[:shown]))
     more = "; there are more: narrow the WHERE, select fewer columns, or page with LIMIT … OFFSET" if shown < len(got) else ""
     return "\n".join(lines + [f"{shown} row{'' if shown == 1 else 's'}{more}"])
 

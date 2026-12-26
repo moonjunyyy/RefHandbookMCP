@@ -46,6 +46,12 @@ def node_id(out: str) -> str:
     return out.split()[1].rstrip(":")
 
 
+def said(out: str) -> str:
+    """A result without its last line, what the session holds (workqueue.have_line)."""
+    head, _, last = out.rpartition("\n")
+    return head if last.startswith("HAVE (") else out
+
+
 class Work:
     """One conversation on a store: its session, and the commands with the session filled in."""
 
@@ -62,13 +68,21 @@ class Work:
         return node_id(work_api.add(self.s, type, text, topic, **kw))
 
     def set(self, node: str, field: str, value: str) -> str:
-        return work_api.set_field(self.s, node, field, value)
+        return said(work_api.set_field(self.s, node, field, value))
 
     def link(self, src: str, type: str, dst: str) -> str:
-        return work_api.link(self.s, src, type, dst)
+        return said(work_api.link(self.s, src, type, dst))
 
     def end(self, **kw) -> str:
         return work_api.end(self.s, **kw)
+
+
+@pytest.fixture(autouse=True)
+def _gates_off(monkeypatch):
+    """The gates (gates.py) are tested in test_gates.py; the tests of everything else run without them."""
+    from refhandbook import gates
+
+    monkeypatch.setattr(gates, "ENABLED", False)
 
 
 @pytest.fixture
@@ -77,6 +91,7 @@ def hb():
     graphs.bind(hb)
     yield hb
     graphs.bind(None)
+    assert not hb.db.in_transaction, "a transaction was left open: what is written after it is seen by no one else"
 
 
 @pytest.fixture
@@ -85,3 +100,12 @@ def w(hb):
     w = Work(hb)
     w.E = w.topic()
     return w
+
+
+@pytest.fixture(autouse=True)
+def _forms_free(monkeypatch):
+    """A script without a form waits for the user (agents/forms.py, tested in test_forms.py); the tests of everything
+    else add such scripts freely."""
+    from refhandbook.agents import forms
+
+    monkeypatch.setattr(forms, "REQUIRED", False)

@@ -17,6 +17,9 @@ ConfigurationDirectory=@@unit:sso@@
 ConfigurationDirectoryMode=0755
 LogsDirectory=@@unit:sso@@
 LogsDirectoryMode=0700
+# the remembered devices (portal/devices.py)
+StateDirectory=@@unit:sso@@
+StateDirectoryMode=0700
 Environment=PORTAL_SITE=@@site_file@@
 EnvironmentFile=-/etc/@@unit:sso@@/sso.env
 WorkingDirectory=@@code@@

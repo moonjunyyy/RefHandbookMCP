@@ -1,0 +1,64 @@
+// An app's store: what the person keeps with it, under their account (portal/apps.py, `storage = true`), read and written
+// by one client — the browser's copy kept per account, so that a save that failed is not lost and nobody sees another's;
+// saves of a key in the order they were made; a pause of quiet for what changes with every keystroke.
+
+import { frame } from './frame';
+
+export interface Store {
+  /** Whose store it is: the account's, or (null) only this browser's — nobody is signed in. */
+  uid: string | null;
+  /** The value, or null when there is none. When the site does not answer, the copy this browser has of it. */
+  get<T>(key: string): Promise<T | null>;
+  /** Keep a value. False: the account did not take it, and it stays in this browser. */
+  put(key: string, value: unknown): Promise<boolean>;
+  /** Keep a value once `ms` pass without another for the same key. */
+  putSoon(key: string, value: unknown, ms: number, done?: (ok: boolean) => void): void;
+  /** Send what waits for its pause of quiet now (a page being left). */
+  flush(): void;
+}
+
+export function store(app: string): Store {
+  const uid = frame.uid;
+  const at = (key: string) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
+  const name = (key: string) => `store:${app}:${uid ?? ''}:${key}`;
+  const last = new Map<string, Promise<boolean>>();
+  const waiting = new Map<string, { timer: number; send: () => void }>();
+
+  function kept<T>(key: string): T | null {
+    try { const raw = localStorage.getItem(name(key)); return raw === null ? null : JSON.parse(raw) as T; } catch { return null; }
+  }
+  function keep(key: string, value: unknown): void {
+    try { localStorage.setItem(name(key), JSON.stringify(value)); } catch { /* full, or refused: the account has it */ }
+  }
+  const put = (key: string, value: unknown): Promise<boolean> => {
+    keep(key, value);
+    if (!uid) return Promise.resolve(true);
+    const sent = (last.get(key) ?? Promise.resolve(true)).then(async () => {
+      try {
+        return (await fetch(at(key), { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                                       body: JSON.stringify(value) })).ok;
+      } catch { return false; }
+    });
+    last.set(key, sent);
+    void sent.finally(() => { if (last.get(key) === sent) last.delete(key); });
+    return sent;
+  };
+  return {
+    uid, put,
+    async get<T>(key: string): Promise<T | null> {
+      if (!uid) return kept<T>(key);
+      try {
+        const r = await fetch(at(key), { credentials: 'same-origin' });
+        if (r.ok) { const value = await r.json() as T; keep(key, value); return value; }
+      } catch { /* no answer: the copy here */ }
+      return kept<T>(key);
+    },
+    putSoon(key, value, ms, done) {
+      keep(key, value);
+      window.clearTimeout(waiting.get(key)?.timer);
+      const send = () => { waiting.delete(key); void put(key, value).then(ok => done?.(ok)); };
+      waiting.set(key, { timer: window.setTimeout(send, ms), send });
+    },
+    flush() { for (const w of [...waiting.values()]) { window.clearTimeout(w.timer); w.send(); } },
+  };
+}

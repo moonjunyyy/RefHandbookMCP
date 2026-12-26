@@ -4,7 +4,7 @@
 // week and the day (hours on a grid), and the list (the days ahead that have events). Moving along time is
 // scrolling the month, a swipe or a sideways wheel on the hours, ‹ › and ← →; the title goes up one level
 // and a day goes down to its day (the picked day's title in the month, a day's head in the week); g goes to a date. The head is one row: what is pressed first (the arrows, today, the views, the scale) and the title after it, so that nothing pressed moves when the title's length changes; then today,
-// the view, a chip per calendar (off: hidden on this browser), and the subscription address. In the month,
+// the view, a box to tick per calendar (off: hidden on this browser), and the subscription address. In the month,
 // a day pressed opens below the grid: its events, and "+ 일정". On the hours, a slot pressed is a small card
 // there: a title and Enter make an hour's event at that time, and 자세히 takes it to the dialog. An event
 // pressed shows its card (what, when, whose; 편집, 지우기, its menu). An event is written, changed or
@@ -13,8 +13,8 @@
 // series is changed in the dialog. Times are kept in UTC by the service (docs/calendar.md) and shown in
 // the browser's own.
 // Every object has its menu where it is (docs/apps-vault-calendar.md §7.4, R10): an event (open, copy,
-// move or copy to another calendar, delete), a day (new event, the week), a calendar's chip (rename and
-// recolour, hide, only this one, its own subscription address, delete), and the chips' ⋯ (new calendar,
+// move or copy to another calendar, delete), a day (new event, the week), a calendar's name (rename and
+// recolour, hide, only this one, its own subscription address, delete), and the ⋯ after them (new calendar,
 // show all, the phone subscription, connecting a device over CalDAV with a device password — §8.3). The day
 // panel also lists the to-dos due that day (§7.3).
 
@@ -23,6 +23,7 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { taskList } from '../lib/tasks';
+import { projectRef, userRef } from '../lib/refs';
 
 const cal = api('/calendar/api/v1');
 const HIDDEN = 'cal.hidden';  // the calendars this browser keeps off the grid
@@ -451,8 +452,9 @@ export async function calendar(): Promise<void> {
     const card = peek(at, [
       h('h2', null, o.summary),
       h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), repeats && h('span', { class: 'muted' }, ' · ', t(repeats))),
-      c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name)),
-      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', h('code', null, o.assignee)),
+      c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name),
+        c.kind === 'group' && [' ', projectRef(c.owner, t('프로젝트 보기'))]),
+      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', userRef(o.assignee)),
       o.location && h('p', { class: 'peek-where' }, o.location),
       o.description && h('p', { class: 'peek-notes' }, o.description),
       h('p', { class: 'actions' },
@@ -471,7 +473,7 @@ export async function calendar(): Promise<void> {
     { label: t('종일 일정'), run: async () => { if (await editEvent(calendars, k, undefined, undefined, true).catch(e => { flash('error', message(e)); return false; })) await refresh(); } },
     view === 'month' ? { label: t('이 주 보기'), run: () => show('week', k) } : { label: t('이 달 보기'), run: () => show('month', k) } ] }];
 
-  /** A calendar's actions, at its chip: what it shows, its settings, its own address, and its end. */
+  /** A calendar's actions, at its name: what it shows, its settings, its own address, and its end. */
   const calMenu = (c: Json): MenuSection[] => [
     { title: c.name, items: [
       { label: off.has(c.id) ? t('보이기') : t('숨기기'), detail: t('이 브라우저에서'), run: () => { if (off.has(c.id)) off.delete(c.id); else off.add(c.id); keepHidden(off); drawHead(); draw(); } },
@@ -479,7 +481,8 @@ export async function calendar(): Promise<void> {
     { items: [
       { label: t('이름·색 바꾸기…'), detail: c.kind === 'group' ? t('프로젝트 {g} 의 — 구성원이 함께 봅니다', { g: c.owner }) : undefined,
         run: async () => { if (await editCalendar(projects, c)) { calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh(); } } },
-      { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) } ] },
+      { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) },
+      ...(c.kind === 'group' ? [{ label: t('프로젝트 보기'), run: () => go(`/projects/${encodeURIComponent(c.owner)}`) }] : []) ] },
     { items: [
       { label: t('지우기'), danger: true, disabled: c.main, detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
         if (await dialog(t('캘린더 지우기'), h('p', null, t('{name} 과 그 일정을 모두 지웁니다.', { name: c.name })), { ok: t('지우기'), danger: true, confirmWith: c.name })) {
@@ -560,7 +563,8 @@ export async function calendar(): Promise<void> {
    * wide times the ratio the style sheet declares (--cal-day-tall). A tall window shows more weeks, not taller days. */
   function dayHeight(weeks: number, height: number): number {
     const tall = Number.parseFloat(getComputedStyle(weeksBox).getPropertyValue('--cal-day-tall'));
-    const widest = tall > 0 && weeksBox.clientWidth > 0 ? Math.round(weeksBox.clientWidth / 7 * tall) : Infinity;
+    const day = weeksBox.querySelector('.cal-day')?.getBoundingClientRect().width || weeksBox.clientWidth / 7;
+    const widest = tall > 0 && day > 0 ? Math.floor(day * tall) : Infinity;
     return Math.max(44, Math.min(Math.floor((height - (wds.offsetHeight || 30)) / weeks) - 1, widest));
   }
   /** The month's weeks take the room there is: as many weeks of it as the scale says, more where its days would be
@@ -581,7 +585,7 @@ export async function calendar(): Promise<void> {
       h('div', { class: 'cal-nav' },
         button('‹', () => move(-1), 'link'), button('›', () => move(1), 'link'),
         link(view !== 'month' ? `/calendar?v=${view}&d=${today}` : `/calendar?d=${today}`, t('오늘')),
-        choice([['year', t('연')], ['month', t('월')], ['week', t('주')], ['day', t('일')], ['list', t('목록')]], view, v => show(v as View), { 'aria-label': t('보기') }),
+        choice([['year', t('연')], ['month', t('월')], ['week', t('주')], ['day', t('일')], ['list', t('목록')]], view, v => show(v as View), { 'aria-label': t('보기'), 'data-row': 'cal-view' }),
         scaleBox(), titleBox),
       h('div', { class: 'cal-sources-row' },
         h('div', { class: 'chips cal-sources', role: 'group', 'aria-label': t('캘린더') }, calendars.map(c =>
@@ -752,7 +756,7 @@ export async function calendar(): Promise<void> {
     const body = h('div', { class: 'wk-body' }, hours, cols);
     replace(week, headRow, allRow, body);
     // the hours take the room there is: at 24 hours shown the whole day fits and nothing scrolls
-    const height = room(body), hour = Math.max(12, (height - 2) / scale.hours);
+    const height = room(body), hour = Math.max(12, Math.floor((height - 2) / scale.hours * 4) / 4);  // quarter pixels: lines and blocks agree
     if (Math.abs(hour - HOUR) > 0.5) { HOUR = hour; drawWeek(); return; }
     body.style.maxHeight = `${height}px`;
     body.scrollTop = scale.hours < 24 ? 7 * HOUR : 0;  // on a larger scale: the morning first

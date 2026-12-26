@@ -122,13 +122,14 @@ card capability record, an import) save without a base and replace what is store
 | Tool | Purpose |
 | :- | :- |
 | `lookup` | Symptom to candidate cards, with condition and objective |
-| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each |
+| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended; under NEXT, the first item of the work queue (the intake of the user's message) |
+| `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused |
 | `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
-| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under` |
+| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
 | `carry` | Keep one open directive open past the session, with the reason |
-| `end` | Close the session; refused while an open directive of a topic it worked in is neither changed nor carried, or such a topic has a check error |
-| `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md) |
+| `end` | Close the session. Nothing holds it open: what it pushed and did not do goes to the shared lane, a check error of a topic it worked in is queued there for that topic's next session, and the open directives of those topics are named |
+| `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md); a new topic whose words overlap an existing topic's is refused without `why_new` |
 | `refs`, `open_node` | List a node's links; open one node (a topic: what is open in it, and its check) |
 | `open_entry` | The card, plus related entries, and the topics that route to it (`TOPIC`); `rev=N` shows a kept earlier revision |
 | `index` | Contents list grouped by tag, kind, or letter |
@@ -138,12 +139,14 @@ card capability record, an import) save without a base and replace what is store
 | `delete_entry` | Remove a card and its relations |
 | `relate`, `unrelate` | Typed edges between cards |
 | `delete_node` | Delete a topic (an entry node) or a tag (docs/entry-graph.md): refused while it still has links, unless forced; only the caller's own nodes |
+| `dispose` | Take cards and statements out of the store (a copy is kept 30 days), keep them with the reason they stay, or restore one ("Upkeep" below). Each target is judged alone: one still in use is refused with what uses it |
 | `define_relation_type`, `relation_types` | The relation vocabulary |
 | `audit` | CAP 676 assessment checks over the whole handbook |
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
-| `run`, `job`, `files` | Run a script in the user's sandbox as a background job, read jobs, and keep files in the workspace. No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only; the server's layers bring Python, Node and Rust (`refhandbook layers build`) |
+| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window, else a promise kept by a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
+| `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
 refused unless a session of the store was used in the last 30 minutes (`server.GATED`, `work_api.in_use`):
@@ -164,8 +167,77 @@ are declared with inverses, and search ranks alerting cues above free text.
 under 900 characters (`server.MAX_INSTRUCTIONS`, tested): `start` is the first tool call of every
 conversation. A client shows only the first few thousand characters of a server's instructions and may
 load tool descriptions late, so nothing a conversation must know before its first call is anywhere else.
-Everything else is the result of `start`: the session, the procedure (five steps), the signal cards as
-`situation → card`, and the topics with what is open in each.
+Everything else is the result of `start`, in this order: the session; `HAVE`, what the conversation holds (the
+item in hand, what is on hold, what comes next, what waits for the reply, plans whose awaited work came back);
+`DO`, a line a situation, what is seen on the left and what is done on the right; the signal cards as
+`situation → card`; `CAN`, the abilities; `KNOW`, the topics with what is open in each; the memos; and the item
+in hand, whole.
+
+**Abilities stand beside knowledge.** The graph is there so that nothing stands between what is known, what can be
+done and what is remembered. `start` used to list topics alone, so a conversation began from the ledger and never
+met a procedure it had not already thought to look up. A card tagged `skill` is the first card of a way of working:
+its condition says when, its steps send (`>>`) to the cards of its parts, and those name the script or the line of
+shell and what it runs in. `start` lists such cards as `situation → card`, a store's own before the server's, with
+what the development container holds and how many scripts are kept. Any conversation adds one: `save_entry` with the
+tag. An ability is taken as work, `push(card=<id>)`: a step that sends on (`>>`) under no condition is a part, and the
+ack of the card queues its parts in order; under an `IF` it is a branch, queued when named. A card that only says
+where things are is knowledge: it is routed from its topic and is not tagged.
+
+**Why that order, and where it is from.** Until 2026-12-26 `start` began with five sentences on how to work and a
+paragraph on how the queue is ordered, and `push` was for "anything you might forget". Models read it and queued
+nothing: a description is not an instrument, and nobody notices that they are about to forget. The shape is now the
+one a flight deck's quick reference handbook has. From CAA CAP 676: a drill opens with what it is for and how to
+know it is the right one, then the actions, the situation on the left and the action on the right. From CAP 708
+(electronic checklists): what is outstanding is in view in one place, with how far along it is; a list put aside for
+a more urgent one keeps its state and comes back; what is unfinished is shown again before the end. From Degani and
+Wiener (NASA CR 177549): a response says the value, never "checked", and what matters most comes first, since
+interruptions come later. Not taken over: conditions as yes/no questions (CAP 708 5.3.1) — the cards say `IF`.
+
+**The work queue** (`workqueue.py`). The model runs a checklist; it does not keep one in mind. `pop` gives
+the next item and the card that says how; the model does it and `ack`s it with what it came to and the work
+it opened (`queue=[…]`, a piece a line), and `ack` hands it the next. Every user message begins with
+`pop(said=…)`, which queues the intake card (`sys-intake`) first; the item then in hand is on hold. Every
+answer to a call that names the session ends with a `HAVE` line: how many of its items are done, what is in
+hand, what is next. An ack with no real response, a message none of whose work was queued, and a write with
+nothing in hand are told so there, and go through. A card's step that begins `IF` is a branch: `ack(branch=…)` names the steps whose
+condition held, and only their cards are queued, after the choice. What turns up on the way (a failure, a
+fix, a job to read back) is `push`ed in the same message; `push` is never refused (without a session it goes to the shared lane). An item lives in
+a lane: `session` (this conversation), `user` (shared by every session of the store; a session takes the
+ones of the topics it worked in, or any with `pop(lane='user')`), `wait` (only the user can settle it:
+never popped, put to the user in the reply), or `upkeep` (disposal candidates, below; taken like the shared
+lane, a week's half-life). Order: mandatory items first, in the order queued; then the
+weight `k = priority · exp(−α · (now − ready))`, α = ln 2 / the lane's half-life (an hour for a session,
+three days for the shared lane). Within a lane the order of two items never changes as time passes (their
+ratio has no t), so the decay orders new items against old ones and marks an item whose weight fell under
+5 % of its priority as faded: listed, never dropped without a word. A popped item is leased for 30
+minutes; one never acked goes back. A card that requires another the session has not read queues that one
+first. At `end`, what the session pushed and did not do moves to the shared lane.
+
+**Upkeep** (`upkeep.py`). A store that only grows outgrows its reader: models add cards and statements and
+never take one away (2026-12-19). Each object's idleness is measured in its own rate of use: a card is used
+when a session opens it, a statement when a session reads it (a query that returned k nodes counts 1/k for
+each); being made is the first use, being kept a use; uses count from the store's first recorded read. With n
+uses, a the span from birth to the last use, t the time since and G the grace (7 days),
+`λ̂ = (n + 1) / (a + G)` and `s = λ̂ · t`; the object is a candidate when `e^(−s) < ε` (ε = 0.05). One never used
+is a candidate after G·ln(1/ε) ≈ 21 days, one used daily never is, s grows with silence alone and a use resets
+it. (The rate over the whole life, n / (a + t), caps s at n: a card used twice could never be a candidate.)
+Never offered: the server's own cards, the user's statements other than a finished directive (answered, done,
+superseded: the user's word, 2026-12-20), a statement a live one rests on, a card another card's step goes to or that
+one requires. At most once a day `start` sweeps (in its own transaction, within
+five seconds, never stopping `start`): one item per topic in the `upkeep` lane, the card `sys-dispose` with the
+topic's twelve idlest, at most twenty items open. `dispose` takes targets out and keeps a copy for 30 days
+(`restore` brings one back with the links whose other end is still there), or keeps them with the reason
+(required). A topic never gives a disposed statement's short name to another (`names_top`).
+
+**What a write needed** (`gates.py`). The steps of the procedure whose occasion the server can see —
+the card a write's occasion needs (intent, types, correction, evidence …), the topic's reading and frame
+before a statement in it, a directive's lookup, settling a lookup, a reading before a verdict on a
+document, an absence's search, a finished directive's check line — are not refusals: the write goes
+through and each is queued, mandatory, so the next pop takes it first. They were refusals until
+2026-12-19; a refusal comes after the work is composed, so the model read to get past it and each refusal
+asked for one more read. The queued item holds the same pair (a write, the read it waits for) placed
+before the next step instead of after the work. A write refused for what it holds (two statements, a long
+text, a missing node, a conflict) is still refused, and queues `sys-refusal`. `RHB_GATES=off` queues none.
 
 **Nodes.** A node holds one statement. Its type says what kind (directive, criterion, reading, symbol,
 assumption, unknown, result, object, claim, approximation, parked, plan, document), its state where it
@@ -178,7 +250,7 @@ locator, at most 400 characters. A statement is never deleted: it is closed by i
 package's rules (`kernel/packages/work.py`, Datalog) say what is wrong in a topic (`check`: a node resting
 on a withdrawn or proposed node, a user's node resting on the model's, an evidence word without what earns
 it …), what is open in it (`obligation`: open directives, live plans, what is to re-judge, a document
-behind its topic, a review due) and what keeps a session from ending (`close`).
+behind its topic, a review due) and what a session leaves (`close`: said at `end`, never holding it open).
 
 **Topics.** A topic is an entry node; what belongs to it is what it routes to. `add` routes the new node
 from its topic under a short name (E3, H2), and a node may be routed from several topics.
@@ -190,10 +262,11 @@ goes through. A session not used for 12 hours is over; what it left open is open
 
 **The cards that come with the server.** `src/refhandbook/cards/*.md` is their only source (`cards.py`):
 one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`KEYS`), what to do at once
-(`* `) and numbered steps. A file over 1,600 characters, with more than 7 steps or a line over 280
+(`* `) and numbered steps; a step `IF <condition>: <text> >> sys-<card>` is a branch (`ack(branch=…)`
+queues that card). A file over 1,600 characters, with more than 7 steps or a line over 280
 characters, or holding more than one topic, is not loaded: it is split. The signal cards (tag `signal`)
 are the ones `start` lists. A card saved through `save_entry` is held to the same idea: one topic, at most
-2,000 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
+3,200 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
 
 **From a store of 0.10.** Opening a store that kept ledgers in tables moves it once (`kernel/graph_only.py`;
 docs/kernel.md "Running on a server"): each ledger's topic takes what the ledger held, the tables are

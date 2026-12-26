@@ -50,12 +50,17 @@ member has an index of their own for it.
 
 Without a stage root (`PORTAL_VAULT_STAGE` unset: a local run, the tests) the real path is used.
 
+**A person's whole storage.** Opening the notes or the files page records the person (the registry's `storage` table);
+the reconciler then also stages each offered root of theirs that is there — their own and each project's — as it stages a
+vault's folder (`mounts.ROOTS`). That is what the files app (docs/files.md §3) and a vault's "만들까요?" write through.
+
 ## The API (`/vault/api/v1`)
 
 | | |
 |---|---|
 | `GET /vaults` | `{vaults: [{id, name, path, status, reason, created}], roots: [...]}` — `status` is `ok`, `pending` or `error`; `reason` says why, in the person's language, with what to do (empty when ok) |
-| `POST /vaults` `{path, name}` | register a directory of their storage (name empty: the directory's) → 201; a path outside the offered roots is refused with where a vault may be (400) |
+| `POST /vaults` `{path, name, create?}` | register a directory of their storage (name empty: the directory's) → 201; a path outside the offered roots is refused with where a vault may be (400); a folder that is not there, under a root the service reaches, is asked about first — `404 {error: {code: "missing", message}}` — and made with `create: true` (docs/files.md §3) |
+| `POST /vaults/<id>/create` | the vault's folder went ('does not exist'): make it, as the person, then root looks again |
 | `PATCH /vaults/<id>` `{name}` | call it something else |
 | `POST /vaults/<id>/retry` | after fixing the folder: root looks again now; the vault as it stands |
 | `DELETE /vaults/<id>` | forget it; the files stay |
@@ -63,7 +68,9 @@ Without a stage root (`PORTAL_VAULT_STAGE` unset: a local run, the tests) the re
 | `GET /vaults/<id>/file?path=` | `{path, text, sha256, mtime, size}` of a text file (`.md .txt .json .canvas .csv`, up to 4 MB) |
 | `PUT /vaults/<id>/file?path=` `{text}` with `If-Match: <sha256>` | the save; `409` when the note exists and no hash was given, `412` when it changed meanwhile |
 | `GET /vaults/<id>/raw?path=` | an attachment a note shows (an image; `svg`, `html`, `xml` are sent as downloads, not rendered) |
-| `POST /vaults/<id>/move` `{from, to}` · `DELETE /vaults/<id>/file?path=` | rename; move to `.trash/` (Obsidian's own trash folder) |
+| `POST /vaults/<id>/move` `{from, to}` · `DELETE /vaults/<id>/file?path=` | rename or move a note or a folder (a folder with what it holds; never into itself, never onto a name taken); move to `.trash/` (Obsidian's own trash folder), a folder whole |
+| `POST /vaults/<id>/mkdir` `{path}` | a new folder (`201`; `409` when a folder or a note has the name); an empty folder stands in the tree |
+| `POST /vaults/<id>/upload` `{path, size, rename?}`, `GET`/`PUT`/`DELETE /vaults/<id>/upload/<up>` | a file of any kind from the person's computer, in pieces (docs/files.md §2): the part gathers hidden beside where it will stand; never over a name (`409`, or `rename` for `name (2).ext`); no execute bit |
 | `GET /vaults/<id>/search?q=` | full text (SQLite FTS5, unicode61) with snippets |
 | `GET /vaults/<id>/links?path=` | `{links: [{path, text}], backlinks: [path]}`; `GET /vaults/<id>/tags` |
 | `GET /vaults/<id>/recent?n=` | the notes last changed |

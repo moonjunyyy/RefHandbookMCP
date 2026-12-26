@@ -4,7 +4,8 @@ Status: built and tested (P0–P4), with the differences listed under "Where the
 end. The sandbox and the workspace it shares with Chat sessions are in `docs/kernel.md`
 ("Capabilities", "The sandbox workspace"). The agents: `team.py` (runs, agents, notes, packets on the
 kernel graph), `crew.py` (the runner's planner and agent loop), `providers.py` (one adapter per wire
-format), `keys.py` (sealed per-user keys), `run_pages.py` and `pages.py` (/agents/keys, /agents/runs),
+format), `keys.py` (sealed per-user keys), `api.py`, `approvals.py` and `containers.py` (the JSON behind the pages /agents/…,
+/approvals/… and /sandbox/…), `fs.py` (a container's files by the paths it sees),
 `agents_api.py` (the `agent_run` and `agent_keys` tools); tests in `tests/refhandbook/test_agents.py`.
 
 A user who has registered their own API keys (Anthropic, OpenAI, Google, or any server that speaks one
@@ -283,7 +284,28 @@ loop:
     onto its API.
   - The provider-native turn is stored verbatim in the transcript, so the reasoning state is passed
     back exactly as the API requires.
+  - The grant's `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
+    medium < high < xhigh < max), put where each wire format takes it: Anthropic
+    `output_config.effort`, OpenAI Responses `reasoning.effort`, Chat Completions
+    `reasoning_effort`, Gemini `generationConfig.thinkingConfig.thinkingLevel`. Which levels a
+    model takes is the model's own and is not listed: a 400 that names the field marks the level
+    refused by that model, and the call goes again with the nearest level not refused (the lower
+    first at the same distance), or without the field once every level is refused. The adapter
+    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent.
+  - Each adapter reads its provider's model list (`catalog`) for what it says of each model, kept
+    with the key: Anthropic lists the effort levels a model takes (they are sent as listed, so no
+    400 is needed to find them), Gemini whether it thinks at all (one that does not gets no level),
+    OpenAI nothing. Where the list says nothing, the 400 above finds the levels, and the runner
+    keeps them with the key (`refused`), so the next agent starts from them.
   - A `fake` adapter replays scripted turns for tests.
+- **Prices and budget** (agents/costs.py): each call's tokens, counted once by kind
+  (`Adapter.billable`), are priced at the model's price: the one its provider's list gives
+  (OpenRouter), else the LiteLLM catalog's (`RHB_AGENT_PRICES`: a URL or a file, fetched by the runner
+  once a day; empty turns it off), with its tiers by prompt size. The run's usage keeps the cost
+  (`usd_micro`) and the calls no price counted (`unpriced`). The grant's `max_cost` (USD; 0 only
+  counts) stops the run once it is spent, as `max_tokens` does with tokens. Gemini's thinking is not
+  set from either limit: the approval form and the run page say that it cannot be limited, and
+  that a route with no price is not counted by a cost limit.
 - **Crash safety:** a step is committed after the model's turn and after each tool result. A
   resumed agent re-sends its compiled context, and tool calls are not replayed.
 
@@ -406,6 +428,69 @@ Launch sequence (the child process, before `execve`):
 On this development machine (WSL 6.18, Python 3.14.7), userns works, the Landlock ABI is 7, and
 cgroup v2 offers `cpuset cpu io memory pids`.
 
+### Images (agents/images.py)
+
+What is above describes a sandbox on the host's userland (`base host`): `/usr` borrowed read-only, a view of the
+commands a policy names, layers over `/usr/local`, `/opt` and `/etc`. A policy that names an `image` gets a container
+instead, from the same launcher and the same kernel primitives:
+
+| | on the host's userland | on an image |
+|---|---|---|
+| the root | the host's `/usr`, overlays at three places | one overlay: the run's upper · the scaffold · the layers · the image |
+| what runs | the commands the policy names (or all) | what the image and its layers hold |
+| writes | `/work`, `/tmp` | those; with `exec_work` the whole root, thrown away with the run |
+| network | none, the egress relay, or the host's (`network`) | its own namespace with loopback; out by the relay only |
+| `/proc`, `/dev` | Landlock gives no write to `/proc` | the parts of `/proc` containers do not write are read-only, those they do not read are hidden; terminals of its own (`/dev/pts`) |
+
+- **The scaffold** is what the launcher adds: the directories it mounts on, the sandbox's name, and the user `agent`. It
+  is a layer of its own between the image's and the run's, so none of it is among what a layer build keeps.
+- **One id.** The sandbox maps one id, the runner's, so every file of an image is its user's: `images import` gives the
+  tree to whoever runs it, whatever the archive says. A package that gives a file to another user than root therefore
+  does not install inside (`dpkg`: "error setting ownership … Invalid argument"); it is put in the image when that is made,
+  or comes from a source that does not chown (conda, pip, npm, a build into `/opt`).
+- **An archive** is a root filesystem's tar, or an OCI or `docker save` image archive (its layers applied in order, its
+  blobs checked against their digests, the manifest for this machine picked from an index). An image never changes
+  under its name: a newer one comes in under another, and the policies move to it as the user decides.
+
+Making one of the host's own release, on the host (debootstrap needs root; the archive goes to the handbook's user):
+
+```
+sudo debootstrap --variant=minbase --include=ca-certificates,python3,git,curl,wget,jq,unzip,file,patch,procps,bc,xz-utils,bzip2 \
+     "$(. /etc/os-release; echo "$VERSION_CODENAME")" /var/tmp/image
+sudo tar -C /var/tmp/image -c . | sudo -u <handbook user> <code>/.venv/bin/refhandbook images import NAME - --data-dir /var/lib/<name>-handbook
+```
+
+Then a container on it (`/sandbox`, or `refhandbook policy NAME --image sys:NAME`) that reaches where the units are fetched
+from, and the units built in it: a layer stands on the base it was built on and on no other. From the first image on,
+nothing new stands on the host's userland; what does keeps the builds it pins until it is moved.
+
+**Units.** What an image lacks is not added to it but kept beside it, one folder a function (`layerstore/layers/<name>.v<N>/tree`):
+a compiler, a Lean toolchain, a Python stack. A container picks them by name and build, in no order. That holds because two
+that would hide something of one another are refused together (`LayerStore.clash`: one path, held differently, neither built
+over the other); when one is meant to change another, it is built over it (`parents`), comes with it, and lies above it. A
+unit that keeps to `/opt/<name>` and puts its commands on the `PATH` through its `env` never clashes. So a chain of commits is a
+special case (each needs the one before), and merging two is not needed: what would have to be merged is built again.
+
+**What everyone gets.** A person who opens the handbook for the first time has two containers that work, with nothing
+to choose (`Workspace.follow`): `dev`, where a line of the shell, a script or a unit that names none runs, and `default`,
+the same without a way out, which a new container starts from and is measured against. Both are the kernel's until
+their owner changes them, and until then they follow the server:
+
+| | what they are given | the administrator's say |
+|---|---|---|
+| image | the server's newest one that units are built on | `refhandbook images import` |
+| units | every unit of the server's | `refhandbook layers share [NAME …] --from USER`, or "모두에게 주기" on a unit's page; back with `layers remove NAME` |
+| ways out (`dev`) | where packages, sources and models come from (`GIVEN_EGRESS`); not `web`, any host at all | `RHB_SANDBOX_EGRESS="pypi npm …"`, `none` for none |
+| limits | an hour, 4 GB, two CPUs, 20 GB of `/work`, two at once (`GIVEN_LIMITS`) | `RHB_SANDBOX_LIMITS="memory_mb=8192 …"` |
+| running what is built | yes | `RHB_SANDBOX_DEV_EXEC=0` |
+| folders of theirs | none: that is theirs to give, on `/sandbox` | `RHB_SANDBOX_MOUNTS` says where they may pick from |
+
+A unit is built once, by whoever needs it first, and given to everyone as it is: `share` links its files into the
+server's store with what it stands on, under the maker's name and build number, so nothing is built or copied again
+and the maker's own may go. One that holds a path of another of the server's differently is refused; should two such meet
+anyway, the older is given and the log names the other. What cannot be read of the settings is said in the log and left as
+it was: a slip there takes nobody's container away.
+
 ### Runner unit (deploy/templates/runner.service)
 
 It differs from the handbook's unit (deploy/templates/handbook.service) in these lines:
@@ -476,14 +561,14 @@ when the run ends done — the person's checkout changes only then, and runs sid
     the model's suggestion (limits, a model per role) and returns the approval URL. Nothing runs
     before approval.
   - `agent_keys()`: the registered keys, without key material.
-- **Pages** (behind the site sign-in, linked from /agents):
+- **Pages** (behind the site sign-in; `web/src/pages/agents.ts`, `approvals.ts`, `sandbox.ts`):
   - `/agents/keys`: register (with the provider's model list as the check) and delete keys;
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
-  - `/agents/runs/<id>`: for a requested run, the grant form (routes, limits, pruning, sandbox
-    policy, effort) prefilled from the suggestion, approve or reject; then the grant, the live tree
-    with usage, the shared notes, the result, the run's branches (§7 "Branches": each repository merged,
-    left on the branch with what git said, or unchanged), and cancel. Every write is `user`, with the form token
-    and same-origin check of the approval page.
+  - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
+    from the suggestion, approve or reject;
+  - `/agents/runs/<id>`: the grant, the live tree with usage, the shared notes, the result, the run's branches
+    (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
+    Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;
     delete) and their schedules (cron, five fields or @daily/@weekly…, the server's time; on, off,
     delete). A schedule is the user's approval given ahead of time: when due, the runner opens the
@@ -495,7 +580,11 @@ when the run ends done — the person's checkout changes only then, and runs sid
     zip, streamed as it is packed), rename or move (to a folder/name path; nothing is overwritten, a folder
     is not moved into itself), delete (a folder with what it holds); and a new folder. Every name is
     resolved on descriptors with no symlink followed (`Workspace.kind/mkdir/move/open_file/zip_dir`): a
-    symlink is moved or deleted as itself, never downloaded through, and left out of a zip.
+    symlink is moved or deleted as itself, never downloaded through, and left out of a zip. Files come in
+    from the person's computer (the head's 올리기, a folder's menu, or dropped from the desktop) in pieces, by the
+    site's one upload protocol (docs/files.md §2): the parts gather in `<store>.sandbox/uploads/`, which the
+    sandbox does not see, and the last piece renames the whole into `/work` (`Workspace.place`), never over a name;
+    an uploaded file has no execute bit. The page is the site's one file view (docs/files.md §1).
     (`agents/api.py` `files*`)
   - The model sees presets with `agent_run(action="presets")` and asks for a run from one with
     `agent_run(action="request", preset=…)`: prefilled for the user's approval, never started.

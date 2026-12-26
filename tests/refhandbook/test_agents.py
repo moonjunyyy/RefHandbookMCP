@@ -20,7 +20,7 @@ from refhandbook.agents.workspace import Workspace
 from refhandbook.kernel.graph import Forbidden
 from refhandbook.store import Handbook
 
-from .test_remote import BASE, _csrf, accounts, built, cfg, client, key, site_token  # noqa: F401 — fixtures
+from .test_remote import BASE, accounts, built, cfg, client, key, site_token  # noqa: F401 — fixtures
 
 NOTE = re.compile(r"\[(run:[0-9a-f]+:n\d+)\]")
 
@@ -127,6 +127,122 @@ def test_the_chat_completions_adapter_round_trips_tool_calls():
     assert res[0] == {"role": "tool", "tool_call_id": "c1", "content": "run:1:n1"} and res[1]["role"] == "user"
 
 
+# ── effort: the grant's level, as each provider takes it ─────────────────
+
+
+def _ok(adapter):
+    """A provider's 200 answer with no tool call, in the adapter's wire format."""
+    return {"anthropic": {"content": [{"type": "text", "text": "ok"}], "usage": {}, "stop_reason": "end_turn"},
+            "openai": {"output": [], "usage": {}, "status": "completed"},
+            "openai-chat": {"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]},
+            "gemini": {"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]},
+                                       "finishReason": "STOP"}]}}[adapter.name]
+
+
+class ScriptedModel:
+    """A model behind one adapter that takes the effort levels `takes` (None: any) and answers a level
+    outside them as its provider does; records every request body."""
+
+    def __init__(self, adapter, takes, refusal, path):
+        self.adapter, self.takes, self.refusal, self.path, self.bodies = adapter, takes, refusal, path, []
+
+    def level(self, body):
+        for k in self.path:
+            if not isinstance(body, dict) or k not in body:
+                return None
+            body = body[k]
+        return body
+
+    async def post(self, url, json, headers):  # noqa: A002 — the request body
+        import copy
+        import json as jsonlib
+
+        from refhandbook.agents.http import Response
+
+        self.bodies.append(copy.deepcopy(json))
+        lv = self.level(json)
+        if lv is not None and self.takes is not None and lv not in self.takes:
+            return Response(400, {}, jsonlib.dumps({"error": {"message": self.refusal(lv)}}).encode())
+        return Response(200, {}, jsonlib.dumps(_ok(self.adapter)).encode())
+
+    def sent(self):
+        return [self.level(b) for b in self.bodies]
+
+
+def _step(adapter, http, model="m", effort="xhigh"):
+    return asyncio.run(adapter.step(http, "", model, "sys", [], adapter.user("hi"), P.Options(effort=effort)))
+
+
+def test_effort_levels_are_one_scale_tried_nearest_first():
+    from refhandbook.agents.team import EFFORTS
+
+    assert set(EFFORTS) - {""} <= set(P.EFFORT_SCALE)
+    assert P.effort_order("xhigh") == ["xhigh", "high", "max", "medium", "low", "minimal", "none"]
+    assert P.effort_order("low")[:3] == ["low", "minimal", "medium"]
+
+
+def test_gemini_gets_the_nearest_thinking_level_its_model_takes_and_keeps_it():
+    # the two refusals seen on the user's runs (gemini-3.1-pro-preview, gemini-pro-latest)
+    for refusal in (lambda lv: f"Thinking level {lv.upper()} is not supported for this model. Please retry with "
+                               "other thinking level.",
+                    lambda lv: "Invalid value at 'generation_config.thinking_config.thinking_level' "
+                               f"(type.googleapis.com/google.ai.generativelanguage.v1beta.ThinkingLevel), \"{lv}\""):
+        a = P.Gemini()
+        http = ScriptedModel(a, {"low", "medium", "high"}, refusal, a.effort_path)
+        step = _step(a, http, "gemini-3.1-pro-preview")
+        assert http.sent() == ["xhigh", "high"] and step.effort == "high" and step.text == "ok"
+        assert all(b["generationConfig"]["maxOutputTokens"] == 16000 for b in http.bodies)
+        _step(a, http, "gemini-3.1-pro-preview")  # the model's refusal is kept: no second 400
+        assert http.sent()[2:] == ["high"]
+
+
+def test_a_model_that_takes_no_level_runs_without_the_field():
+    a = P.Gemini()
+    http = ScriptedModel(a, set(), lambda lv: f"Invalid value at 'generation_config.thinking_config.thinking_level', "
+                                              f"\"{lv}\"", a.effort_path)
+    step = _step(a, http, "gemini-2.5-flash", "max")
+    assert http.sent() == ["max", "xhigh", "high", "medium", "low", "minimal", "none", None]
+    assert step.effort is None and "thinkingConfig" not in http.bodies[-1]["generationConfig"]
+    _step(a, http, "gemini-2.5-flash", "low")
+    assert http.sent()[8:] == [None]
+
+
+def test_openai_steps_reasoning_effort_down_and_keeps_its_other_retries():
+    refusal = lambda lv: f"Unsupported value: 'reasoning.effort' does not support '{lv}' with this model."  # noqa: E731
+    a = P.OpenAI()
+    http = ScriptedModel(a, {"low", "medium", "high"}, refusal, a.effort_path)
+    step = _step(a, http, "gpt-x", "max")
+    assert http.sent() == ["max", "xhigh", "high"] and step.effort == "high"
+    assert all("include" in b for b in http.bodies)  # an effort refusal is not taken for the encrypted one
+    c = P.OpenAIChat("http://gpu.lan/v1")
+    http = ScriptedModel(c, {"low", "medium", "high"}, refusal, c.effort_path)
+    assert _step(c, http, "qwen3").effort == "high" and http.sent() == ["xhigh", "high"]
+
+
+def test_anthropic_sends_the_level_as_is_and_other_400s_are_not_retried():
+    a = P.Anthropic()
+    http = ScriptedModel(a, None, str, a.effort_path)
+    assert _step(a, http, "claude-x").effort == "xhigh" and http.sent() == ["xhigh"]
+
+    class Bad(ScriptedModel):
+        async def post(self, url, json, headers):  # noqa: A002
+            from refhandbook.agents.http import Response
+
+            self.bodies.append(dict(json))
+            return Response(400, {}, b'{"error": {"message": "messages: field required"}}')
+
+    http = Bad(a, None, str, a.effort_path)
+    with pytest.raises(P.ProviderError):
+        _step(a, http, "claude-x")
+    assert http.sent() == ["xhigh"]
+
+
+def test_no_effort_puts_no_field():
+    for a in (P.Anthropic(), P.OpenAI(), P.OpenAIChat(), P.Gemini()):
+        http = ScriptedModel(a, None, str, a.effort_path)
+        assert _step(a, http, effort=None).effort is None and http.sent() == [None]
+
+
 # ── the routing policy ───────────────────────────────────────────────────
 
 
@@ -231,6 +347,32 @@ def test_a_run_splits_waits_and_returns_the_workers_notes(tmp_path, ks):
     lines = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()
     assert [x["kind"] for x in lines] == ["user", "turn", "results", "turn", "results", "turn", "results"]
     assert "You lead the run" in lines[0]["entries"][0]["text"]
+
+
+def test_the_tree_shows_the_effort_level_sent(tmp_path, ks):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+
+    class Stepped(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            s = await super().step(http, key, model, system, tools, history, opts)
+            s.effort = "high" if opts.effort == "xhigh" else opts.effort
+            return s
+
+    fake = Stepped(lambda agent, history, system: {"calls": [("finish", {"outcome": "done", "text": "ok"})]})
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _start(crew, effort="xhigh")
+    asyncio.run(_drive(crew, run))
+    tree = crew.team.tree(run)
+    assert tree[0]["effort"] == "high"
+    from refhandbook.agents_api import _tree
+
+    assert " · effort high · " in _tree(tree)[0]
+    (tmp_path / "b").mkdir()
+    crew2 = _crew(tmp_path / "b", ks, lambda agent, history, system: {"calls": [("finish", {"outcome": "done",
+                                                                                          "text": "ok"})]})
+    run2 = _start(crew2)
+    asyncio.run(_drive(crew2, run2))
+    assert crew2.team.tree(run2)[0]["effort"] is None and "effort" not in _tree(crew2.team.tree(run2))[0]
 
 
 def test_a_refused_key_moves_the_agent_to_the_next_route(tmp_path, ks):
@@ -460,7 +602,7 @@ def keyed(monkeypatch, tmp_path, pair):
         checked.append((provider, fmt, base))
         if secret == "sk-refused-0000":
             raise K.KeyError_("제공자가 키를 거부했습니다 (401)")
-        return ["claude-opus-5-5", "claude-haiku-5-5"], "ok"
+        return {"claude-opus-5-5": {}, "claude-haiku-5-5": {}}, "ok"  # the provider's catalog
 
     monkeypatch.setattr(P, "check_key", fake_check)
     return checked, K.load_private(tmp_path / "k")
@@ -654,79 +796,6 @@ def test_the_runner_fires_a_due_schedule_and_runs_it(tmp_path, ks):
 
 
 
-def test_a_run_the_model_asked_for_is_approved_on_the_approval_page(client, keyed, cfg):
-    """The approvals stay server pages: a run the model asked for gets its grant there (prefilled from
-    a preset when it asked from one); its own page is the pages app's."""
-    from refhandbook import agents_api, server
-    from refhandbook.agents.presets import Presets
-    from refhandbook.agents.team import Team
-
-    c, tok = client, {"X-Auth-Token": site_token(client.key), "Origin": BASE}
-    ws = Workspace(server._user_store("moon"))
-    ks = K.KeyStore.for_web(cfg.data_dir)
-    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop", models=["claude-opus-5-5", "claude-haiku-5-5"])
-    ks.put("moon", "custom", "gpu", "", fmt="openai-chat", base_url="https://models.example.org/v1", models=["qwen3"])
-    routes = [{"key": "anthropic/main", "model": "claude-opus-5-5", "roles": ["lead"]}] + [
-        {"key": "custom/gpu", "model": "qwen3", "roles": ["worker"]}] * 5
-    Presets(ws.g).save("weekly", "summarize the week", {**_grant(), "routes": routes})
-    agents_api.configure(lambda: server._user_store("moon"), server._CALLS)
-    out = agents_api.agent_run("request", preset="weekly")
-    asked = re.search(r"run (run:[0-9a-f]+)", out).group(1)
-    assert f"/approvals/runs/{asked}" in out
-    # from a preset: its flow runs (the preset of before flows: one team block told its goal); the page
-    # shows the blocks, and the user sets the limits only
-    page = c.get(f"/approvals/runs/{asked}", headers=tok).text
-    assert "summarize the week" in page and "name=route" not in page and "순서도" in page
-    limits = {"max_agents": "2", "max_spawns": "4", "max_depth": "1", "max_steps": "10", "max_tokens": "0",
-              "context": "trim", "handoff": "digest", "retention": "verified", "policy": "default", "effort": ""}
-    r = c.post(f"/approvals/runs/{asked}/approve", data={"csrf": _csrf(page), **limits}, headers=tok,
-               follow_redirects=False)
-    assert r.headers["location"].startswith(f"/agents/runs/{asked}")
-    t = Team(ws.g)
-    assert [(x["key"], x["model"]) for x in t.grant(asked)["routes"]] == [("anthropic/main", "claude-opus-5-5")]
-    assert t.g.node(asked)["attrs"]["flow"]["steps"][0]["team"]
-    # asked for with routes of its own: as many rows as it suggests, each key with its own models
-    asked = t.request_run("survey it", actor="model", proposal={"routes": routes})
-    page = c.get(f"/approvals/runs/{asked}", headers=tok).text
-    assert page.count("name=route") >= 6 * 5  # six routes drawn, not four
-    assert "list='models-custom/gpu'" in page and "<datalist id='models-custom/gpu'><option value='qwen3'>" in page
-    f = {"csrf": _csrf(page), "route0_key": "anthropic/main", "route0_model": "claude-opus-5-5", "route0_lead": "on",
-         **{k: v for i in range(1, 6) for k, v in ((f"route{i}_key", "custom/gpu"), (f"route{i}_model", "qwen3"),
-                                                     (f"route{i}_worker", "on"))}, **limits}
-    r = c.post(f"/approvals/runs/{asked}/approve", data={**f, "max_steps": "0", "max_agents": "3.0"}, headers=tok)
-    assert r.status_code == 400 and "max_steps" in r.text  # refused, and the form as it was filled in:
-    assert page.count("name=route") <= r.text.count("name=route") and "value='3.0'" in r.text
-    r = c.post(f"/approvals/runs/{asked}/approve", data=f, headers=tok, follow_redirects=False)
-    assert r.headers["location"].startswith(f"/agents/runs/{asked}")
-    assert len(t.grant(asked)["routes"]) == 6 and t.g.node(asked)["attrs"]["phase"] == "approved"
-    # approved: nothing to approve any more, the page sends to the run's own
-    r = c.get(f"/approvals/runs/{asked}", headers=tok, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/agents/runs/{asked}"
-    # another one, rejected
-    other = t.request_run("no", actor="model")
-    r = c.post(f"/approvals/runs/{other}/reject", data={"csrf": _csrf(page)}, headers=tok, follow_redirects=False)
-    assert "ok=" in r.headers["location"] and t.g.node(other)["attrs"]["phase"] == "cancelled"
-    r = c.post(f"/approvals/runs/{other}/approve", data=f, headers={**tok, "Origin": "https://evil.example"},
-               follow_redirects=False)
-    assert r.status_code == 403
-    # until the pages app is published, /agents/ points to the approvals
-    assert c.get("/agents/", headers=tok, follow_redirects=False).headers["location"] == "/approvals"
-
-
-def test_no_approval_page_tells_how_the_site_is_built(client, keyed):
-    from tests.portal.test_app import BACKEND_WORDS
-
-    from refhandbook import server
-    from refhandbook.agents.team import Team
-
-    c, tok = client, {"X-Auth-Token": site_token(client.key)}
-    asked = Team(Workspace(server._user_store("moon")).g).request_run("look", actor="model")
-    for path in ("/approvals", f"/approvals/runs/{asked}"):
-        page = c.get(path, headers=tok).text
-        found = BACKEND_WORDS.search(page)
-        assert not found, (path, found and page[max(0, found.start() - 80):found.end() + 40])
-
-
 # ── flows ──────────────────────────────────────────────────────────────
 
 from refhandbook.agents import flows  # noqa: E402
@@ -884,3 +953,160 @@ def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_
 
     asyncio.run(go())
     assert Runner.calls[-1][2] == "cancelled"
+
+
+# ── what the providers' lists say, prices, and the cost limit ────────────
+
+
+def _catalog(adapter, payload):
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    class Http:
+        async def get(self, url, headers=None):
+            return Response(200, {}, jsonlib.dumps(payload).encode())
+
+    return asyncio.run(adapter.catalog(Http(), ""))
+
+
+def test_the_model_lists_say_what_each_model_takes():
+    a = _catalog(P.Anthropic(), {"data": [
+        {"id": "claude-x", "max_tokens": 64000, "max_input_tokens": 200000, "capabilities": {"effort": {
+            "supported": True, "low": {"supported": True}, "medium": {"supported": True}, "high": {"supported": True},
+            "xhigh": {"supported": False}, "max": {"supported": True}}}},
+        {"id": "claude-old", "capabilities": None}]})
+    assert a["claude-x"] == {"effort": ["low", "medium", "high", "max"], "max_input": 200000, "max_output": 64000}
+    assert a["claude-old"] == {} and list(a) == ["claude-x", "claude-old"]  # the provider's order
+    g = _catalog(P.Gemini(), {"models": [
+        {"name": "models/gemini-a", "supportedGenerationMethods": ["generateContent"], "thinking": True,
+         "outputTokenLimit": 65536},
+        {"name": "models/gemini-b", "supportedGenerationMethods": ["generateContent"], "thinking": False},
+        {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]}]})
+    assert g == {"gemini-a": {"max_output": 65536}, "gemini-b": {"effort": []}}
+    c = _catalog(P.OpenAIChat("https://openrouter.ai/api/v1"), {"data": [
+        {"id": "x/y", "pricing": {"prompt": "0.000001", "completion": "0.000004", "input_cache_read": "0.0000001",
+                                  "internal_reasoning": "0"}},
+        {"id": "auto", "pricing": {"prompt": "-1", "completion": "-1"}}]})
+    assert c["x/y"]["price"] == {"input": 1e-06, "output": 4e-06, "cache_read": 1e-07} and c["auto"] == {}
+    assert _catalog(P.OpenAI(), {"data": [{"id": "b"}, {"id": "a"}]}) == {"a": {}, "b": {}}
+
+
+def test_a_level_the_model_does_not_list_is_never_sent():
+    a = P.Anthropic()
+    http = ScriptedModel(a, None, str, a.effort_path)
+    step = asyncio.run(a.step(http, "", "claude-x", "sys", [], a.user("hi"),
+                              P.Options(effort="xhigh", takes=["low", "medium", "high", "max"])))
+    assert http.sent() == ["high"] and step.effort == "high"  # no 400 needed to find it
+    g = P.Gemini()
+    http = ScriptedModel(g, None, str, g.effort_path)
+    step = asyncio.run(g.step(http, "", "gemini-b", "sys", [], g.user("hi"), P.Options(effort="high", takes=[])))
+    assert http.sent() == [None] and step.effort is None
+
+
+def test_tokens_are_billed_once_by_kind():
+    u = {"input": 1000, "cache_read": 600, "output": 300, "reasoning": 200}
+    assert P.OpenAI().billable(u) == {"input": 400, "output": 100, "cache_read": 600, "cache_write": 0, "reasoning": 200}
+    assert P.Gemini().billable(u) == {"input": 400, "output": 300, "cache_read": 600, "cache_write": 0, "reasoning": 200}
+    assert P.Anthropic().billable(u) == {"input": 1000, "output": 300, "cache_read": 600, "cache_write": 0,
+                                         "reasoning": 200}
+
+
+def _catalog_file(tmp_path, entries):
+    import json as jsonlib
+
+    f = tmp_path / "catalog.json"
+    f.write_text(jsonlib.dumps(entries))
+    return f
+
+
+CATALOG = {
+    "gemini/gemini-a": {"litellm_provider": "gemini", "input_cost_per_token": 1e-06, "output_cost_per_token": 6e-06,
+                        "input_cost_per_token_above_200k_tokens": 2e-06,
+                        "output_cost_per_token_above_200k_tokens": 9e-06, "cache_read_input_token_cost": 1e-07},
+    "gemini-a": {"litellm_provider": "vertex_ai-language-models", "input_cost_per_token": 5, "output_cost_per_token": 5},
+    "claude-opus-5-5": {"litellm_provider": "anthropic", "input_cost_per_token": 5e-06, "output_cost_per_token": 2.5e-05},
+    "sample_spec": {"litellm_provider": "one of the providers", "input_cost_per_token": 0.0},
+}
+
+
+def test_prices_come_from_the_catalog_by_provider_with_their_tiers(tmp_path):
+    from refhandbook.agents import costs
+
+    pr = costs.Prices(tmp_path, source=str(_catalog_file(tmp_path, CATALOG)))
+    assert pr.stale() and asyncio.run(pr.refresh(None)) and not pr.stale()
+    p = pr.lookup("gemini", "gemini-a")
+    assert p["input"] == 1e-06 and p["tiers"] == [{"above": 200000, "input": 2e-06, "output": 9e-06}]
+    assert pr.lookup("custom", "gemini-a") is None and pr.lookup("openai", "claude-opus-5-5") is None
+    small = {"input": 1000, "output": 100, "cache_read": 0, "cache_write": 0, "reasoning": 50}
+    assert costs.cost(p, small) == pytest.approx(1000 * 1e-06 + 150 * 6e-06)  # thoughts at the output price
+    big = {**small, "input": 250_000}
+    assert costs.cost(p, big) == pytest.approx(250_000 * 2e-06 + 150 * 9e-06)
+    assert costs.Prices(tmp_path / "off", source="").stale() is False
+
+
+def test_a_key_keeps_what_its_models_take_and_refused(ks):
+    ks.put("moon", "anthropic", "main", "test-secret-0001", models=["claude-x"],
+           model_info={"claude-x": {"effort": ["low", "high"]}, "elsewhere": {"effort": []}})
+    assert ks.info("moon", "anthropic", "main").model_info == {"claude-x": {"effort": ["low", "high"]}}
+    ks.learn("moon", "anthropic", "main", "claude-x", ["max"])
+    ks.learn("moon", "anthropic", "main", "claude-x", ["xhigh", "max"])
+    assert ks.get("moon", "anthropic", "main").model_info["claude-x"] == {"effort": ["low", "high"],
+                                                                          "refused": ["max", "xhigh"]}
+
+
+def test_the_crew_keeps_refusals_counts_cost_and_stops_at_the_cost_limit(tmp_path, ks):
+    from refhandbook.agents import costs
+
+    ks.put("moon", "anthropic", "main", "test-secret-0001")
+
+    class Refusing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            self.refused.setdefault(model, set()).add("xhigh")
+            s = await super().step(http, key, model, system, tools, history, opts)
+            s.usage = {"input": 100_000, "output": 1000}
+            return s
+
+    def busy(agent, history, system):  # never finishes: only a limit ends it
+        return {"calls": [("note", {"text": f"step {_turns(history)}"})]}
+
+    fake = Refusing(busy)
+    (tmp_path / "users").mkdir(exist_ok=True)
+    prices = costs.Prices(tmp_path, source=str(_catalog_file(tmp_path, CATALOG)))
+    asyncio.run(prices.refresh(None))
+    crew = C.Crew(Workspace(Handbook(tmp_path / "users" / "moon.db")), threading.RLock(), ks,
+                  adapter_for=lambda k: fake, prices=prices)
+    run = _start(crew, effort="xhigh", max_cost=1.5, max_steps=50)
+    asyncio.run(_drive(crew, run))
+    used = crew.team.run_usage(run)
+    per_call = round((100_000 * 5e-06 + 1000 * 2.5e-05) * 1e6)  # 0.525 USD
+    assert used["usd_micro"] == 3 * per_call  # the third call passed 1.5 USD: no fourth
+    assert "1.5 USD are used up" in (crew.g.node(run)["attrs"].get("cancel") or "")
+    assert ks.info("moon", "anthropic", "main").model_info["claude-opus-5-5"]["refused"] == ["xhigh"]
+
+
+def test_limits_say_what_they_cannot_hold(tmp_path, ks):
+    from refhandbook.agents import costs
+
+    ks.put("moon", "gemini", "g", "test-secret-0002", models=["gemini-a"])
+    ks.put("moon", "custom", "lan", "", fmt="openai-chat", base_url="https://models.example.org/v1", models=["qwen3"])
+    keys = ks.list("moon")
+    prices = costs.Prices(tmp_path, source=str(_catalog_file(tmp_path, CATALOG)))
+    asyncio.run(prices.refresh(None))
+    routes = [{"key": "gemini/g", "model": "gemini-a", "roles": ["lead"]},
+              {"key": "custom/lan", "model": "qwen3", "roles": ["worker"]}]
+    assert costs.limit_warnings({"routes": routes, "max_cost": 0, "max_tokens": 0}, keys, prices) == []
+    w = costs.limit_warnings({"routes": routes, "max_cost": 2, "max_tokens": 0}, keys, prices)
+    assert len(w) == 2 and w[0].startswith("gemini/g · gemini-a: Gemini") and w[1].startswith("custom/lan · qwen3:")
+    assert len(costs.limit_warnings({"routes": routes, "max_tokens": 1000}, keys, prices)) == 1  # no price needed
+
+
+def test_the_grant_takes_a_cost_limit_in_usd():
+    from refhandbook.agents.team import check_grant
+
+    r = [{"key": "anthropic/main", "model": "m", "roles": ["*"]}]
+    assert check_grant({"routes": r, "max_cost": "1.25"})["max_cost"] == 1.25
+    assert check_grant({"routes": r})["max_cost"] == 0
+    for bad in ("-1", "lots", "nan"):
+        with pytest.raises(TeamError):
+            check_grant({"routes": r, "max_cost": bad})

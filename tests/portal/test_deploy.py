@@ -327,12 +327,18 @@ def test_the_pages_take_over_their_paths_once_published_and_not_before(fresh, tm
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("<p>pages</p>")
+    s = site.load(SITE, f)
+    ours = [a for a in s.apps if a.module.startswith("/apps/site/")]
+    (dist / "apps").mkdir()
+    for a in ours[1:]:  # one app's module is not in this build: its paths stay where they were
+        (dist / a.module.removeprefix("/apps/site/")).write_text("")
     assert deploy.install_app(f, SITE, "site", dist, tmp_path) == 0
     after = deploy.rendered(f, SITE, root=tmp_path)
     assert "location = / {" not in after[f"/etc/nginx/sites-available/{f.domain}.conf"][0]
     apps = after[f"/etc/nginx/snippets/{f.name}-apps.conf"][0]
-    n = len(next(a for a in site.load(SITE, f).apps if a.id == "site").pages)
-    assert "location = / {" in apps and apps.count("rewrite ^ /apps/site/index.html last;") == n == 13  # the site file's pages
+    n = sum(len(a.pages) for a in [s.shell, *ours[1:]])
+    assert "location = / {" in apps and apps.count("rewrite ^ /apps/site/index.html last;") == n  # the shell's pages and the apps'
+    assert ours[0].id == "account" and "proxy_pass http://127.0.0.1:8080;" in apps.split("location /account/ {")[1].split("}")[0]
 
 
 def test_the_calendar_and_the_vault_have_their_units():

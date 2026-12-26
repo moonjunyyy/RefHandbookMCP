@@ -119,15 +119,37 @@ function appLink(c: Card): HTMLElement {
     c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title);
 }
 
+/** An app's pages, as the site file declares them (its links: each page once). */
+const pagesOf = (c: Card) => c.links.filter((l, i, all) => l.href && all.findIndex(x => x.href === l.href) === i);
+
+/** Whether an app has pages besides the one its name opens: they open in a list under it, in the bar and under '⋯' alike. */
+const several = (c: Card) => { const p = pagesOf(c); return p.length > 1 && p.some(l => l.href !== c.href); };
+
+/** The page of an app a link of the header is: marked when it is the page shown. */
+const pageLink = (l: { href: string; label: string }, cls?: string) =>
+  h('a', { href: l.href, class: cls ?? null, 'aria-current': current(l.href) && location.pathname.replace(/\/$/, '') === l.href.replace(/\/$/, '') ? 'page' : null }, l.label);
+
+/** The pages of the app the page is one of — the card one of whose pages the page is under (the longest match) — when
+ * it has several: what the page's head shows as its tabs, so every page of an app is reached from each of its pages, not
+ * only from the header's menu (docs/frame.md §1). From the site file, never a list of the page's own. */
+export function appPages(path = location.pathname): { href: string; label: string }[] {
+  const norm = (x: string) => x.replace(/\/$/, '') || '/';
+  const at = norm(path);
+  let best: Card | null = null, len = -1;
+  for (const c of frame.cards) for (const l of pagesOf(c)) {
+    const n = norm(l.href);
+    if (n !== '/' && (at === n || at.startsWith(n + '/')) && n.length > len) { best = c; len = n.length; }
+  }
+  return best && several(best) ? pagesOf(best).map(l => ({ href: l.href, label: l.label })) : [];
+}
+
 function appBar(): HTMLElement {
   const apps = onApps();
   const pinned = prefs.bar ? apps.filter(c => prefs.bar!.includes(c.id)) : apps;
   const items = pinned.map(c => {
     const top = appLink(c);
-    const pages = c.links.filter((l, i, all) => l.href && all.findIndex(x => x.href === l.href) === i);
-    const el = pages.length > 1 && pages.some(l => l.href !== c.href)
-      ? hoverMenu(h('details', { class: 'nav-menu' }, h('summary', null, top),
-          h('div', null, pages.map(l => h('a', { href: l.href, 'aria-current': current(l.href) && location.pathname.replace(/\/$/, '') === l.href.replace(/\/$/, '') ? 'page' : null }, l.label)))))
+    const el = several(c)
+      ? hoverMenu(h('details', { class: 'nav-menu' }, h('summary', null, top), h('div', null, pagesOf(c).map(l => pageLink(l)))))
       : top;
     return { card: c, el };
   });
@@ -137,7 +159,9 @@ function appBar(): HTMLElement {
   const fill = () => {
     const shown = new Set(items.filter(x => !x.el.hidden).map(x => x.card.id));
     const off = apps.filter(c => !shown.has(c.id));
-    replace(rest, off.map(appLink), off.length > 0 && h('hr'),
+    // an app under '⋯' keeps its pages: its name, then the pages besides the one its name opens (the bar's list, here)
+    replace(rest, off.map(c => (several(c) ? [appLink(c), pagesOf(c).filter(l => l.href !== c.href).map(l => pageLink(l, 'sub'))] : appLink(c))),
+      off.length > 0 && h('hr'),
       h('button', { type: 'button', onclick: () => void editBar() }, t('앱 바 편집…')),
       h('a', { href: '/apps' }, t('앱 가게')));
   };
@@ -227,12 +251,64 @@ export function title(text: string): void {
 
 /** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
  * to be understood is a page to rename (docs/frame.md §5 R3). */
-export function pageHead(heading: Child, tabs?: { href: string; label: string }[]): HTMLElement {
+/** The head of a page: its heading, and its tabs — the pages of its app (appPages) unless the page gives its own; `views`,
+ * a second row, are the ways one page shows its thing (the graph and the tree of one graph). */
+export function pageHead(heading: Child, tabs?: { href: string; label: string }[], views?: { href: string; label: string }[]): HTMLElement {
   if (typeof heading === 'string') title(heading);
   return h('div', { class: 'page-head' },
     h('h1', null, heading),
-    tabs && h('nav', { class: 'chips' }, tabs.map(tab =>
-      h('a', { class: `chip${tabCurrent(tab.href, tabs.map(x => x.href)) ? ' warn' : ''}`, href: tab.href }, tab.label))));
+    pagesRow('tabs', tabs ?? appPages()), views && pagesRow('segs', views));
+}
+
+/** A row of pages, the current one marked: an app's (`tabs`: words on a line, the current one underlined) or the views of
+ * one page of it (`segs`: one tray, the current one raised). None when there is one or none. */
+function pagesRow(kind: 'tabs' | 'segs', pages: { href: string; label: string }[]): HTMLElement | null {
+  if (pages.length < 2) return null;
+  const all = pages.map(x => x.href);
+  return settle(h('nav', { class: kind }, pages.map(p =>
+    h('a', { href: p.href, 'aria-current': tabCurrent(p.href, all) ? 'page' : null }, p.label))), all.join(' '));
+}
+
+/** Which ends of a row that is wider than its place are cut (`data-cut`): parts.css fades them, so it reads as going on. */
+function cut(row: HTMLElement): void {
+  const left = row.scrollLeft > 1, right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+  if (left || right) row.dataset.cut = left && right ? 'both' : left ? 'start' : 'end'; else delete row.dataset.cut;
+}
+const WIDTHS = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(all => { for (const e of all) cut(e.target as HTMLElement); });
+
+/** Where a row's mark is: of a row that stays, and of one that is drawn again with its page (by its name) — with where
+ * it was on its way from, and since when, so that a row drawn again in the middle of it goes on from there. */
+const MARKED = new WeakMap<HTMLElement, DOMRect>(), LEFT = new Map<string, { at: DOMRect; from?: DOMRect; since: number }>();
+const SLIDE = 180;  // ms
+
+/** Puts the mark of a row (`.tabs`, `.segs`) on the one that is chosen (aria-current, aria-pressed): one mark, which slides
+ * there from where it was, since that is what changed. `name`: the row's, when a page draws it anew. Call it again
+ * whenever the choice changes; a row that never calls it shows the choice all the same (parts.css). */
+export function settle(row: HTMLElement, name = ''): HTMLElement {
+  const on = row.querySelector<HTMLElement>(':scope > [aria-current], :scope > [aria-pressed="true"]');
+  const mark = row.querySelector<HTMLElement>(':scope > * > .mark') ?? h('span', { class: 'mark', 'aria-hidden': 'true' });
+  if (!on) { mark.remove(); return row; }
+  on.append(mark);
+  const place = () => {
+    if (!row.isConnected || !mark.isConnected) return;
+    for (const a of mark.getAnimations()) a.cancel();  // measured where it stands, not where it was passing
+    const at = row.getBoundingClientRect(), to = mark.getBoundingClientRect();
+    if (!MARKED.has(row)) { row.addEventListener('scroll', () => cut(row), { passive: true }); WIDTHS?.observe(row); }
+    const now = new DOMRect(to.x - at.x + row.scrollLeft, to.y - at.y, to.width, to.height);  // in the row: the page may have moved
+    const left = name ? LEFT.get(name) : undefined, there = !!left && left.at.x === now.x && left.at.y === now.y;
+    const late = left && there ? performance.now() - left.since : 0;  // it is already on its way here
+    const from = MARKED.get(row) ?? (left && there ? (late < SLIDE ? left.from : undefined) : left?.at);
+    const moves = !!from && to.width > 0 && from.width > 0 && (from.x !== now.x || from.y !== now.y);
+    MARKED.set(row, now);
+    if (name) LEFT.set(name, { at: now, from: moves ? from : undefined, since: performance.now() - late });
+    if (moves && from && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+      mark.animate([{ transformOrigin: '0 0', transform: `translate(${from.x - now.x}px, ${from.y - now.y}px) scale(${from.width / now.width}, ${from.height / now.height})` },
+        { transformOrigin: '0 0', transform: 'none' }], { duration: SLIDE, easing: 'cubic-bezier(.3, .7, .3, 1)' }).currentTime = late;
+    if (row.scrollWidth > row.clientWidth) row.scrollLeft = Math.max(0, now.x - (row.clientWidth - now.width) / 2);
+    cut(row);
+  };
+  if (row.isConnected) place(); else requestAnimationFrame(place);
+  return row;
 }
 
 /** Whether a tab is the current page's: its own path, or the longest tab path the page is under. */
@@ -262,7 +338,7 @@ export function meta(...children: Child[]): HTMLElement {
   return h('p', { class: 'meta' }, ...children);
 }
 
-export function tag(text: string, kind = ''): HTMLElement {
+export function tag(text: Child, kind = ''): HTMLElement {
   return h('span', { class: `tag ${kind}`.trim() }, text);
 }
 
@@ -317,6 +393,30 @@ export function button(text: string, fn: (b: HTMLButtonElement) => void | Promis
 }
 
 /** A switch: on or off, kept at once; it springs back when the keeping fails. */
+// A switch (label.switch: toggle() below, and the server pages' own) takes Enter as it takes Space, on every page that
+// loads the frame: inside a form Enter would send the form instead (the sign-in's 'remember this device', 2026-12-14).
+document.addEventListener('keydown', ev => {
+  const el = ev.target;
+  if (ev.key !== 'Enter' || ev.isComposing || ev.repeat || !(el instanceof HTMLInputElement) || el.type !== 'checkbox'
+      || !el.closest('label.switch') || el.disabled) return;
+  ev.preventDefault();
+  el.click();
+});
+
+// A table of records names each cell's column on the cell (data-label), so a phone shows a row as a card of named values
+// (parts.css, ≤560px; docs/frame.md §1.7 R11) — the tables the pages draw and the server's pages' alike, as they appear.
+function labelCells(): void {
+  for (const table of document.querySelectorAll<HTMLTableElement>('.table-wrap > table:not(.files)')) {
+    const names = [...table.querySelectorAll('thead th')].map(th => th.textContent?.trim() ?? '');
+    for (const tr of table.querySelectorAll('tbody tr'))
+      [...tr.children].forEach((td, i) => { const n = names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });
+  }
+}
+let labelling = 0;
+new MutationObserver(() => { labelling ||= requestAnimationFrame(() => { labelling = 0; labelCells(); }); })
+  .observe(document.documentElement, { childList: true, subtree: true });
+labelCells();
+
 export function toggle(label: Child, on: boolean, fn: (on: boolean) => Promise<unknown>, attrs: Record<string, unknown> = {}): HTMLLabelElement {
   const input = h('input', { type: 'checkbox', checked: on, ...attrs });
   input.addEventListener('change', () => {
@@ -339,14 +439,19 @@ export function select(name: string, choices: [string, string][], value: string,
   return el;
 }
 
-/** One of several, as a row of chips (a filter, a view): the chosen one is pressed. */
+/** One of several, in one tray (a filter, a view, a setting): the chosen one is raised. `attrs`: `data-row` names the row
+ * when choosing draws the page again, so that its mark still goes from where it was. */
 export function choice(choices: [string, Child][], value: string, fn: (v: string) => void, attrs: Record<string, unknown> = {}): HTMLElement {
-  const row = h('div', { class: 'chips', role: 'group', ...attrs });
-  const draw = () => replace(row, choices.map(([v, label]) =>
-    h('button', { type: 'button', class: 'chip', 'aria-pressed': v === value ? 'true' : 'false',
-                  onclick: () => { if (v !== value) { value = v; draw(); fn(v); } } }, label)));
-  draw();
-  return row;
+  const name = String(attrs['data-row'] ?? attrs['data-look'] ?? '');
+  const row = h('div', { class: 'segs', role: 'group', ...attrs }, choices.map(([v, label]) =>
+    h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: (ev: Event) => {
+      if (v === value) return;
+      value = v;
+      for (const b of row.children) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
+      settle(row, name);
+      fn(v);
+    } }, label)));
+  return settle(row, name);
 }
 
 /** A form that, when submitted, runs `fn` with its button held. */
@@ -416,7 +521,8 @@ export function keys(list: Key[]): void {
   document.addEventListener('keydown', ev => {
     if (ev.defaultPrevented || ev.isComposing || document.querySelector('dialog[open]') || openMenu || openPeek) return;
     const combo = `${ev.altKey ? 'Alt+' : ''}${ev.ctrlKey || ev.metaKey ? 'Ctrl+' : ''}${ev.key}`;
-    if (ev.key === '?' && !typing(ev.target)) { ev.preventDefault(); void keysDialog(); return; }
+    // a page that declared no keys has none to list (or keeps a list of its own: the equations')
+    if (ev.key === '?' && pageKeys.length && !typing(ev.target)) { ev.preventDefault(); void keysDialog(); return; }
     const hit = pageKeys.find(k => k.key === combo && (!k.when || k.when()));
     if (!hit) return;
     if (typing(ev.target) && !(ev.key === 'Escape' || ev.altKey || ev.ctrlKey || ev.metaKey)) return;
@@ -580,20 +686,16 @@ export function peek(at: MenuAt, body: Child, opts: { label: string; onClose?: (
 
 // ── moving about ──────────────────────────────────────────────────────────
 
-/** Go to a page of the pages app without a reload. */
+/** Go to a page of the site without a reload: the shell draws it (web/src/main.ts). */
 export function go(path: string): void {
   history.pushState(null, '', path);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-/** A move: a link. Inside the pages app it goes without a reload (an app's page reloads: it is another app). */
+/** A move: a link. Every link to a page of the site goes without a reload, the header's and an app's own alike: the
+ * shell takes the press (web/src/main.ts), so a plain `a` is as good. */
 export function link(href: string, ...children: Child[]): HTMLAnchorElement {
-  return h('a', { href, onclick: (ev: MouseEvent) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0 || !href.startsWith('/') || href.startsWith('/apps/') || href.startsWith(frame.signin)) return;
-    if (location.pathname.startsWith('/apps/')) return;  // this page is an app's: the pages are elsewhere
-    ev.preventDefault();
-    go(href);
-  } }, ...children);
+  return h('a', { href }, ...children);
 }
 
 /** The first thing to do on a page that has nothing yet: the one link that looks like a button. */

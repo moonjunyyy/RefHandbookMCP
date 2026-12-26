@@ -1,6 +1,7 @@
 # Choose the field's checks
 WHEN: a question's objects belong to a field with checks of its own
 KEYS: domain; field; which checks; 분야; 영역
+GOAL: only the checks of the fields the question's objects belong to are run, and nothing the user did not give is defaulted
 
 1. Choose by the objects in the user's question, not by topic words: foundations, geometry and algebra, analysis and variational problems, physics, learning systems, signal and inverse problems (lookup "<field> checks").
 2. Read only the cards chosen; combine two only when the question really crosses both.

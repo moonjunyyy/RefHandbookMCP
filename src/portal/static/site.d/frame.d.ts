@@ -99,6 +99,12 @@ export interface LookPrefs {
     imageBlur?: number;
     imageDim?: number;
 }
+/** An app's pages (docs/frame.md §1.8): the module that draws them, and their paths (one ending in "/": and everything below). */
+export interface Page {
+    app: string;
+    module: string;
+    paths: string[];
+}
 export interface Frame {
     uid: string | null;
     title: string;
@@ -108,6 +114,7 @@ export interface Frame {
     theme: string;
     frame: number;
     cards: Card[];
+    pages: Page[];
     menu: {
         label: string;
         href: string;
@@ -130,12 +137,19 @@ export interface Placement {
     params?: Record<string, string>;
     at?: Record<string, [number, number]>;
 }
+/** How the file views show a folder: names with a dot first too, sorted by which column, the other way round. */
+export interface FilesView {
+    hidden?: boolean;
+    sort?: string;
+    desc?: boolean;
+}
 export interface Prefs {
     lang: string;
     theme: Theme;
     start: string;
     apps: string[];
     bar?: string[];
+    files?: FilesView;
     home: Placement[];
     seen: string[];
     guides?: string[];

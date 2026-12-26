@@ -297,7 +297,7 @@ def test_a_card_record_commits_or_rolls_back_with_its_card(ws, monkeypatch):
 
 
 def test_a_layer_link_out_of_its_tree_resolves_to_nothing(tmp_path):
-    from refhandbook.agents.capkinds import resolve_command
+    from refhandbook.agents.capkinds import Stack
 
     tree = tmp_path / "tree"
     (tree / "usr/local/bin").mkdir(parents=True)
@@ -309,13 +309,13 @@ def test_a_layer_link_out_of_its_tree_resolves_to_nothing(tmp_path):
     (tree / "opt").mkdir()
     (tree / "usr/local/sbin").symlink_to(tmp_path)  # a directory link out of the tree
     for name in ("python3", "rel", "secret-tool"):
-        p = resolve_command(name, [str(tree)])
-        assert p is None or not p.startswith(str(tmp_path)), (name, p)
+        p = Stack("host", [str(tree)], {}).command(name)
+        assert p is None or not p[1].startswith(str(tmp_path)), (name, p)
     real = tree / "usr/local/bin/hello"
     real.write_text("#!/bin/sh\n")
     real.chmod(0o755)
     (tree / "usr/local/bin/hi").symlink_to("hello")
-    assert resolve_command("hi", [str(tree)]) == str(real)
+    assert Stack("host", [str(tree)], {}).command("hi") == ("/usr/local/bin/hello", str(real))
 
 
 def test_layer_builds_of_similar_names_are_kept_apart(ws, tmp_path):
@@ -528,6 +528,101 @@ def test_a_tunnel_must_speak_tls_to_the_name_it_asked_for(monkeypatch):
     assert got and got[0] == _client_hello("relay.test")  # the admitted hello reached the upstream whole
     sup.loop.getaddrinfo = orig
     up.close()
+
+
+def _upstream(tmp_path, monkeypatch, egress, hold=0.02):
+    """A supervisor with one job, whose only host is a server here that answers what it is sent after `hold` seconds
+    and counts how many it carried at once."""
+    import socket as so
+    import socketserver
+
+    seen = {"now": 0, "most": 0}
+    lock = threading.Lock()
+
+    class H(socketserver.BaseRequestHandler):
+        def handle(self):
+            with lock:
+                seen["now"] += 1
+                seen["most"] = max(seen["most"], seen["now"])
+            self.request.recv(4096)
+            time.sleep(hold)
+            with lock:
+                seen["now"] -= 1
+            self.request.sendall(b"hello back")
+
+    class S(socketserver.ThreadingTCPServer):
+        daemon_threads, request_queue_size = True, 256
+
+    monkeypatch.setattr(egress, "ALLOW_PRIVATE", True)
+    srv = S(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    sup = egress.Supervisor()
+    d = sup.open("t", egress.Rules(allow=[("relay.test", (port,))], names=["t"]), egress.socket_root())
+
+    async def fake(host, p, **kw):
+        return [(so.AF_INET, so.SOCK_STREAM, 6, "", ("127.0.0.1", p))]
+
+    sup.loop.getaddrinfo = fake
+    return srv, sup, str(d / "sock"), port, seen
+
+
+def _ask(sock, port):
+    """One connection through the way out: what the server said, or how it was refused."""
+    import socket as so
+
+    c = so.socket(so.AF_UNIX)
+    c.settimeout(20)
+    try:
+        c.connect(sock)
+        c.sendall(f"CONNECT relay.test:{port} HTTP/1.1\r\n\r\n".encode())
+        head = c.recv(200)
+        if b" 200 " not in head:
+            return head
+        c.sendall(_client_hello("relay.test"))
+        return c.recv(100)
+    except OSError as e:
+        return repr(e).encode()
+    finally:
+        c.close()
+
+
+def test_connections_past_the_bound_wait_their_turn(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from refhandbook.agents import egress
+
+    srv, sup, sock, port, seen = _upstream(tmp_path, monkeypatch, egress)
+    try:
+        with ThreadPoolExecutor(120) as ex:  # nearly four times what is carried at once
+            got = list(ex.map(lambda _: _ask(sock, port), range(400)))
+    finally:
+        log = sup.close("t")
+        srv.shutdown()
+    assert got == [b"hello back"] * 400
+    assert log["count"] == 400 and log["refused"] == 0
+    assert 1 < seen["most"] <= egress.PER_JOB  # the bound itself holds
+
+
+def test_one_that_waits_too_long_is_told_and_its_reason_is_kept(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from refhandbook.agents import egress
+
+    monkeypatch.setattr(egress, "PER_JOB", 1)
+    monkeypatch.setattr(egress, "WAITING", 2)
+    monkeypatch.setattr(egress, "WAIT", 0.3)
+    srv, sup, sock, port, _ = _upstream(tmp_path, monkeypatch, egress, hold=1.5)
+    try:
+        with ThreadPoolExecutor(5) as ex:
+            got = list(ex.map(lambda _: _ask(sock, port), range(5)))
+    finally:
+        log = sup.close("t")
+        srv.shutdown()
+    assert got.count(b"hello back") == 1 and sum(b" 503 " in g for g in got) == 4, got
+    whys = " · ".join(r.get("why", "") for r in log["requests"])
+    assert "connections wait already" in whys and "no place among the 1 connections" in whys, whys
+    assert log["refused"] == 4
 
 
 def test_a_layer_may_not_set_what_makes_programs_load_something_else(ws):

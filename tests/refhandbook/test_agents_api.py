@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from refhandbook import server
+from refhandbook import Handbook, server
 from refhandbook.agents import keys as K
 from refhandbook.agents.presets import Presets
 from refhandbook.agents.team import Team
@@ -41,7 +41,8 @@ def api(client, keyed):
     from refhandbook.agents import providers
 
     async def models_of(provider, secret, fmt, base):
-        return ({"anthropic": ["claude-opus-5-5", "claude-haiku-5-5"]}.get(provider, ["qwen3-32b", "llama4"]), "ok")
+        listed = {"anthropic": ["claude-opus-5-5", "claude-haiku-5-5"]}.get(provider, ["qwen3-32b", "llama4"])
+        return {m: {} for m in listed}, "ok"  # the provider's catalog: model -> what it says of it
 
     pages_check = providers.check_key
     providers.check_key = models_of
@@ -78,6 +79,19 @@ def test_each_key_lists_its_own_models(api):
     assert call(api, "DELETE", "/keys/custom/gpu").status_code == 404
     opts = call(api, "GET", "/options").json()
     assert opts["max_routes"] == 16 and "default" in opts["policies"] and opts["roles"] == ["lead", "worker", "verifier"]
+
+
+def test_a_run_is_given_a_container_that_is_in_force_or_none(api, cfg):
+    """The form starts on the development one; a grant under one that is out of force is refused, since which one a run
+    may reach is the user's to choose."""
+    ws = Workspace(Handbook(cfg.data_dir / "users" / "moon.db"))
+    call(api, "GET", "/options")
+    assert call(api, "GET", "/options").json()["defaults"]["policy"] == ws.container() == "dev"
+    ws.caps.remove("policy", "default", actor="user")
+    route = ("anthropic/main", "claude-opus-5-5", ["lead"])
+    r = call(api, "POST", "/runs", {"goal": "survey", "grant": {**grant(route), "policy": "default"}})
+    assert r.status_code == 400 and "container 'default' is not in force: choose one of dev" in r.text
+    assert call(api, "POST", "/runs", {"goal": "survey", "grant": {**grant(route), "policy": "dev"}}).status_code == 201
 
 
 def test_a_run_takes_as_many_routes_as_it_needs(api, cfg):
@@ -135,11 +149,66 @@ def test_the_workspace_read_only(api):
     ws = Workspace(server._user_store("moon"))
     ws.write("out/a.txt", "hello")
     d = call(api, "GET", "/files").json()
-    assert d["kind"] == "dir" and {"name": "out", "kind": "dir", "size": 0} in d["entries"]
-    assert call(api, "GET", "/files?path=out/a.txt").json() == {"path": "out/a.txt", "kind": "file", "size": 5,
+    out = next(e for e in d["entries"] if e["name"] == "out")
+    assert d["kind"] == "dir" and d["ro"] is False and (out["kind"], out["size"], out["items"]) == ("dir", 0, 1) and out["mtime"] > 0
+    assert call(api, "GET", "/files?path=out/a.txt").json() == {"path": "out/a.txt", "kind": "file", "ro": False, "size": 5,
                                                                  "text": "hello"}
+    info = call(api, "GET", "/files/info?path=out").json()
+    assert info["where"] == "/work/out" and info["total"] == {"files": 1, "folders": 0, "bytes": 5, "more": False}
+    assert call(api, "GET", "/files/raw?path=out/a.txt").headers["content-disposition"] == "inline"
+    ws.write("out/page.html", "<script>1</script>")
+    assert call(api, "GET", "/files/raw?path=out/page.html").headers["content-disposition"].startswith("attachment")  # never a page here
     assert call(api, "GET", "/files?path=../../etc/passwd").status_code == 404
     assert str(ws.work) not in call(api, "GET", "/files").text  # no server paths
+
+
+def test_the_directories_the_policies_mount_are_places_too(api, tmp_path, monkeypatch):
+    """/places: the workspace, then what the user's policies mount under the path the sandbox sees it at — each with the
+    same files API; one no policy mounts rw is not written, and a deletion goes to the directory's own .trash."""
+    from portal.uploads import CHUNK
+
+    ws = Workspace(server._user_store("moon"))
+    assert [p["id"] for p in call(api, "GET", "/places").json()["places"]] == ["work"]
+    home = tmp_path / "home" / "moon"
+    for d in ("workspace/src", "papers", "elsewhere"):
+        (home / d).mkdir(parents=True)
+    (home / "workspace" / "src" / "a.py").write_text("print(1)\n")
+    (home / "papers" / "p.txt").write_text("p\n")
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "home" / "{user}"))
+    ws.set_policy("dev", actor="user", mounts=[{"source": str(home / "workspace"), "target": "/Workspace", "rw": True},
+                                               {"source": str(home / "papers"), "target": "/Papers"}])
+    ws.set_policy("more", actor="user", mounts=[{"source": str(home / "workspace"), "target": "/ws"}])
+    got = {p["name"]: p for p in call(api, "GET", "/places").json()["places"]}
+    assert list(got) == ["/work", "/Papers", "/Workspace"]
+    w, p = got["/Workspace"], got["/Papers"]
+    assert w["targets"] == ["/Workspace", "/ws"] and w["policies"] == ["dev", "more"] and w["ro"] is False and w["status"] == "ok"
+    assert p["ro"] is True and p["source"] == str(home / "papers")
+    at, ro = f"/places/{w['id']}/files", f"/places/{p['id']}/files"
+    assert [e["name"] for e in call(api, "GET", at).json()["entries"]] == ["src"]
+    assert call(api, "GET", at + "?path=src/a.py").json()["text"] == "print(1)\n"
+    assert call(api, "GET", at + "/info?path=src/a.py").json()["where"] == "/Workspace/src/a.py"
+    assert "Workspace.zip" in call(api, "GET", at + "/download").headers["content-disposition"]
+    assert call(api, "POST", at + "/mkdir", {"path": "out"}).status_code == 201 and (home / "workspace" / "out").is_dir()
+    assert call(api, "POST", at + "/move", {"from": ["src/a.py"], "into": "out"}).json()["moved"] == [{"from": "src/a.py", "path": "out/a.py"}]
+    assert call(api, "DELETE", at + "?path=out/a.py").json() == {"deleted": "out/a.py", "trash": [".trash/out/a.py"]}
+    assert (home / "workspace" / ".trash" / "out" / "a.py").is_file()
+    raw = {"X-Auth-Token": site_token(api.key, "moon"), "X-Requested-With": "fetch", "Origin": BASE, "Content-Type": "application/octet-stream"}
+    up = call(api, "POST", at + "/upload", {"path": "out/new.bin", "size": 3}).json()
+    assert up["chunk"] == CHUNK
+    assert call(api, "GET", f"/files/upload/{up['id']}").status_code == 404  # another place's
+    done = api.put(f"{V1}{at}/upload/{up['id']}?offset=0", headers=raw, content=b"abc")
+    assert done.json() == {"path": "out/new.bin", "size": 3, "done": True} and (home / "workspace" / "out" / "new.bin").read_bytes() == b"abc"
+    # read-only: listed and downloaded, never written
+    assert call(api, "GET", ro).json()["ro"] is True
+    for r in (call(api, "POST", ro + "/mkdir", {"path": "x"}), call(api, "DELETE", ro + "?path=p.txt"),
+              call(api, "POST", ro + "/move", {"from": "p.txt", "to": "q.txt"}), call(api, "POST", ro + "/upload", {"path": "u", "size": 1})):
+        assert r.status_code == 400 and "read-only" in r.text
+    assert (home / "papers" / "p.txt").is_file()
+    # a directory of the user's that no policy mounts is not a place, whatever id is asked for
+    from refhandbook.agents import mounts
+    for pid in (mounts.key(str(home / "elsewhere")), "nope", "..%2f"):
+        assert call(api, "GET", f"/places/{pid}/files").status_code == 404
+    assert call(api, "GET", at + "?path=../papers/p.txt").status_code == 404
 
 
 def test_the_workspace_is_managed_from_the_pages(api):
@@ -276,3 +345,41 @@ def test_download_rejects_duplicate_archive_names_before_streaming(api):
     r = call(api, "GET", "/files/download?path=a/item.txt&path=b/item.txt")
     assert r.status_code == 400
     assert "two of them have one name" in r.json()["error"]["message"]
+
+
+def test_a_file_is_uploaded_into_the_workspace_in_pieces(api):
+    import os
+    import stat
+
+    from portal.uploads import CHUNK
+
+    ws = Workspace(server._user_store("moon"))
+    ws.write("keep/notes.md", "mine")
+    raw = {"X-Auth-Token": site_token(api.key, "moon"), "X-Requested-With": "fetch", "Origin": BASE,
+           "Content-Type": "application/octet-stream"}
+    data = os.urandom(3000)
+    r = call(api, "POST", "/files/upload", {"path": "keep/in/tool.bin", "size": len(data)})
+    assert r.status_code == 201, r.text
+    up = r.json()
+    assert up["chunk"] == CHUNK and up["offset"] == 0
+    assert not ws.taken("keep/in/tool.bin") and ws.taken("keep")  # nothing stands there until the last piece
+    assert api.put(f"{V1}/files/upload/{up['id']}?offset=0", headers=raw, content=data[:1000]).json()["offset"] == 1000
+    assert api.put(f"{V1}/files/upload/{up['id']}?offset=0", headers=raw, content=data[:1000]).status_code == 409
+    assert call(api, "GET", f"/files/upload/{up['id']}").json()["offset"] == 1000
+    done = api.put(f"{V1}/files/upload/{up['id']}?offset=1000", headers=raw, content=data[1000:]).json()
+    assert done == {"path": "keep/in/tool.bin", "size": len(data), "done": True}
+    f, size = ws.open_file("keep/in/tool.bin")
+    with f:
+        assert f.read() == data and size == len(data)
+        assert not stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o111  # never executable (A15)
+    # a name taken: refused, or beside it when asked; nothing of the parts is left in sight
+    assert call(api, "POST", "/files/upload", {"path": "keep/notes.md", "size": 1}).status_code == 409
+    assert call(api, "POST", "/files/upload", {"path": "keep/notes.md", "size": 0, "rename": True}).json() == \
+        {"path": "keep/notes (2).md", "size": 0, "done": True}
+    assert ws.read("keep/notes.md") == "mine"
+    assert call(api, "POST", "/files/upload", {"path": "../out", "size": 1}).status_code == 400
+    assert call(api, "POST", "/files/upload", {"path": "x", "size": 1}, write_header=False).status_code == 403
+    up = call(api, "POST", "/files/upload", {"path": "big.iso", "size": 9}).json()
+    assert call(api, "DELETE", f"/files/upload/{up['id']}").json() == {"cancelled": up["id"]}
+    assert call(api, "GET", f"/files/upload/{up['id']}").status_code == 404
+    assert sorted(n for n, _, _ in ws.ls("keep")) == ["in", "notes (2).md", "notes.md"]

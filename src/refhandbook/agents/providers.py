@@ -30,6 +30,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import re
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -45,6 +46,36 @@ RETRYABLE = {408, 409, 429, 500, 502, 503, 504, 529}
 FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 TRIM_BETA = "context-management-2025-06-27"
+# Effort levels in one order, lowest first. The grant's levels (team.EFFORTS) and every provider's
+# are names on this scale. Which of them a model takes is the model's own: it is learned from the
+# provider's answer, not listed here (Adapter._effort).
+EFFORT_SCALE = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def effort_order(want: str) -> list[str]:
+    """The levels to send for `want`, in the order they are tried: `want` itself, then the nearest on
+    the scale, the lower before the higher at the same distance."""
+    i = EFFORT_SCALE.index(want)
+    return sorted(EFFORT_SCALE, key=lambda x: (abs(EFFORT_SCALE.index(x) - i), EFFORT_SCALE.index(x) > i))
+
+
+def _put(body: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+    *outer, leaf = path
+    for k in outer:
+        body = body.setdefault(k, {})
+    body[leaf] = value
+
+
+def _drop(body: dict[str, Any], path: tuple[str, ...]) -> None:
+    """Remove the field at `path`, and the objects it leaves empty."""
+    if not path or path[0] not in body:
+        return
+    if len(path) == 1:
+        del body[path[0]]
+    elif isinstance(body[path[0]], dict):
+        _drop(body[path[0]], path[1:])
+        if not body[path[0]]:
+            del body[path[0]]
 
 
 @dataclass
@@ -70,12 +101,14 @@ class Step:
     usage: dict[str, int]
     stop: str
     refusal: bool = False
+    effort: str | None = None  # the effort level sent (None: none was); a refusing model gets another
 
 
 @dataclass
 class Options:
     max_output: int = 16000
     effort: str | None = None
+    takes: list[str] | None = None  # the effort levels the model takes, as its provider lists them (None: unknown)
     trim: bool = False  # clear old tool results (Anthropic: server-side context editing)
     keep_results: int = 6  # with trim on the client side: tool results kept whole
     agent: dict[str, Any] = field(default_factory=dict)  # for the fake adapter
@@ -88,14 +121,19 @@ class ProviderError(Exception):
         self.status, self.retryable, self.retry_after, self.auth = status, retryable, retry_after, auth
 
 
+def _said(r: Response) -> str:
+    """What an error response says: the provider's message, else the start of the body."""
+    try:
+        body = r.json()
+        return body.get("error", {}).get("message") if isinstance(body.get("error"), dict) else str(body)[:500]
+    except ValueError:
+        return r.text[:500]
+
+
 def _check(r: Response, who: str) -> dict[str, Any]:
     if r.status_code == 200:
         return r.json()
-    try:
-        body = r.json()
-        msg = body.get("error", {}).get("message") if isinstance(body.get("error"), dict) else str(body)[:500]
-    except ValueError:
-        msg = r.text[:500]
+    msg = _said(r)
     ra = r.headers.get("retry-after")
     try:
         retry_after = float(ra) if ra else None
@@ -151,10 +189,44 @@ async def check_endpoint(url: str) -> None:
 class Adapter:
     name = ""
     default_url = ""
+    effort_path: tuple[str, ...] = ()  # where the effort level goes in the request body
+    effort_names: tuple[str, ...] = ()  # how the provider's errors name that field: letters only, lower case
+    # the usage counts that are part of another (count → the one it is in), for billable()
+    usage_within: dict[str, str] = {}
+    # its thinking is not bounded by the grant's limits: the approval page says so (docs/agents.md §5)
+    thinking_unbounded = False
 
     def __init__(self, base_url: str | None = None):
         self.base = (base_url or self.default_url).rstrip("/")
         self.custom = bool(base_url) and self.base != self.default_url
+        self.refused: dict[str, set[str]] = {}  # model → the effort levels it refused
+
+    def _effort(self, body: dict[str, Any], model: str, opts: Options) -> str | None:
+        """Put into `body` the level to send for opts.effort: the first of effort_order that `model`
+        takes (opts.takes, when its provider lists them) and has not refused. Returns it; None when
+        there is none to send, and the field is left out."""
+        level = None
+        if opts.effort and self.effort_path:
+            refused = self.refused.get(model, set())
+            takes = None if opts.takes is None else set(opts.takes)
+            level = next((x for x in effort_order(opts.effort)
+                          if x not in refused and (takes is None or x in takes)), None)
+        if level is None:
+            _drop(body, self.effort_path)
+        else:
+            _put(body, self.effort_path, level)
+        return level
+
+    def _effort_refused(self, r: Response, model: str, level: str | None) -> bool:
+        """Whether `r` refuses the effort level sent: a 400 that names the field. The level is then
+        noted as refused by `model`; the caller sends again with the next (_effort)."""
+        if level is None or r.status_code != 400:
+            return False
+        said = re.sub(r"[^a-z]", "", r.text.lower())
+        if not any(n in said for n in self.effort_names):
+            return False
+        self.refused.setdefault(model, set()).add(level)
+        return True
 
     def user(self, text: str) -> list[Any]:
         raise NotImplementedError
@@ -166,8 +238,20 @@ class Adapter:
                    history: list[Any], opts: Options) -> Step:
         raise NotImplementedError
 
-    async def models(self, http: Client, key: str) -> list[str]:
+    async def catalog(self, http: Client, key: str) -> dict[str, dict[str, Any]]:
+        """The provider's model list: model → what it says of the model (effort: the levels it takes;
+        max_input, max_output: token limits; price: costs.py's form), as far as it says anything."""
         raise NotImplementedError
+
+    async def models(self, http: Client, key: str) -> list[str]:
+        return list(await self.catalog(http, key))
+
+    def billable(self, usage: dict[str, int]) -> dict[str, int]:
+        """A step's usage with each token counted once, by kind (costs.KINDS)."""
+        b = {k: int(usage.get(k, 0) or 0) for k in ("input", "output", "cache_read", "cache_write", "reasoning")}
+        for part, whole in self.usage_within.items():
+            b[whole] = max(0, b[whole] - b[part])
+        return b
 
 
 # ── Anthropic ────────────────────────────────────────────────────────────
@@ -176,6 +260,8 @@ class Adapter:
 class Anthropic(Adapter):
     name = "anthropic"
     default_url = ANTHROPIC_URL
+    effort_path = ("output_config", "effort")
+    effort_names = ("effort",)
 
     def __init__(self, base_url: str | None = None):
         super().__init__(base_url)
@@ -209,20 +295,25 @@ class Anthropic(Adapter):
             "messages": history, "cache_control": {"type": "ephemeral"},
         }
         betas = []
-        if opts.effort:
-            body["output_config"] = {"effort": opts.effort}
+        level = self._effort(body, model, opts)
         if opts.trim:
             betas.append(TRIM_BETA)
             body["context_management"] = {"edits": [{"type": "clear_tool_uses_20250919"}]}
         if not self.custom and model in FALLBACK_MODELS and model not in self.no_fallback:
             betas.append(FALLBACK_BETA)  # a safety decline is retried on another model in the same call
             body["fallbacks"] = "default"
-        r = await http.post(f"{self.base}/messages", json=body, headers=self._headers(key, betas))
-        if r.status_code == 400 and "fallbacks" in body and "fallback" in r.text:
-            self.no_fallback.add(model)  # not offered to this account or model: go on without it
-            body.pop("fallbacks")
-            betas.remove(FALLBACK_BETA)
-            r = await http.post(f"{self.base}/messages", json=body, headers=self._headers(key, betas))
+        url = f"{self.base}/messages"
+        r = await http.post(url, json=body, headers=self._headers(key, betas))
+        while True:
+            if self._effort_refused(r, model, level):
+                level = self._effort(body, model, opts)
+            elif r.status_code == 400 and "fallbacks" in body and "fallback" in r.text:
+                self.no_fallback.add(model)  # not offered to this account or model: go on without it
+                body.pop("fallbacks")
+                betas.remove(FALLBACK_BETA)
+            else:
+                break
+            r = await http.post(url, json=body, headers=self._headers(key, betas))
         d = _check(r, "anthropic")
         content = d.get("content") or []
         calls = [ToolCall(b["id"], b["name"], b.get("input") or {}) for b in content if b.get("type") == "tool_use"]
@@ -232,11 +323,24 @@ class Anthropic(Adapter):
                  "cache_read": u.get("cache_read_input_tokens") or 0,
                  "cache_write": u.get("cache_creation_input_tokens") or 0}
         stop = d.get("stop_reason") or ""
-        return Step([{"role": "assistant", "content": content}], text, calls, usage, stop, refusal=stop == "refusal")
+        return Step([{"role": "assistant", "content": content}], text, calls, usage, stop, refusal=stop == "refusal",
+                    effort=level)
 
-    async def models(self, http, key):  # noqa: ANN001
+    async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models?limit=100", headers=self._headers(key, [])), "anthropic")
-        return [m["id"] for m in d.get("data", [])]
+        out: dict[str, dict[str, Any]] = {}
+        for m in d.get("data", []):
+            info: dict[str, Any] = {}
+            caps = m.get("capabilities")
+            effort = caps.get("effort") if isinstance(caps, dict) else None
+            if isinstance(effort, dict):
+                info["effort"] = [] if effort.get("supported") is False else [
+                    x for x in EFFORT_SCALE if isinstance(effort.get(x), dict) and effort[x].get("supported")]
+            for field_, name in (("max_input_tokens", "max_input"), ("max_tokens", "max_output")):
+                if isinstance(m.get(field_), int) and m[field_] > 0:
+                    info[name] = m[field_]
+            out[m["id"]] = info
+        return out
 
 
 # ── OpenAI (Responses API, stateless: store off, reasoning carried encrypted) ─────
@@ -249,6 +353,9 @@ def _bearer(key: str) -> dict[str, str]:
 class OpenAI(Adapter):
     name = "openai"
     default_url = OPENAI_URL
+    effort_path = ("reasoning", "effort")
+    effort_names = ("reasoningeffort",)
+    usage_within = {"cache_read": "input", "reasoning": "output"}
 
     def __init__(self, base_url: str | None = None) -> None:
         super().__init__(base_url)
@@ -290,19 +397,21 @@ class OpenAI(Adapter):
                        "strict": False} for t in tools],
             "max_output_tokens": opts.max_output,
         }
-        if opts.effort:
-            body["reasoning"] = {"effort": opts.effort}
+        level = self._effort(body, model, opts)
         if model not in self.no_encrypted:
             body["include"] = ["reasoning.encrypted_content"]
-        try:
-            d = _check(await http.post(f"{self.base}/responses", json=body, headers=self._headers(key)), "openai")
-        except ProviderError as e:
-            if e.status == 400 and "include" in body and ("encrypted" in str(e) or "reasoning" in str(e)):
+        url = f"{self.base}/responses"
+        r = await http.post(url, json=body, headers=self._headers(key))
+        while True:
+            if self._effort_refused(r, model, level):
+                level = self._effort(body, model, opts)
+            elif r.status_code == 400 and "include" in body and ("encrypted" in _said(r) or "reasoning" in _said(r)):
                 self.no_encrypted.add(model)
                 body.pop("include")
-                d = _check(await http.post(f"{self.base}/responses", json=body, headers=self._headers(key)), "openai")
             else:
-                raise
+                break
+            r = await http.post(url, json=body, headers=self._headers(key))
+        d = _check(r, "openai")
         output = d.get("output") or []
         calls, texts, refusal = [], [], False
         for it in output:
@@ -323,11 +432,11 @@ class OpenAI(Adapter):
         stop = d.get("status", "")
         if stop == "incomplete":
             stop = "incomplete:" + str((d.get("incomplete_details") or {}).get("reason", ""))
-        return Step(list(output), "".join(texts), calls, usage, stop, refusal=refusal)
+        return Step(list(output), "".join(texts), calls, usage, stop, refusal=refusal, effort=level)
 
-    async def models(self, http, key):  # noqa: ANN001
+    async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models", headers=self._headers(key)), "openai")
-        return sorted(m["id"] for m in d.get("data", []))
+        return {i: {} for i in sorted(m["id"] for m in d.get("data", []))}
 
 
 # ── OpenAI Chat Completions (most OpenAI-compatible servers: vLLM, Ollama, OpenRouter, …) ─────
@@ -336,6 +445,12 @@ class OpenAI(Adapter):
 class OpenAIChat(Adapter):
     name = "openai-chat"
     default_url = OPENAI_URL
+    effort_path = ("reasoning_effort",)
+    effort_names = ("reasoningeffort",)
+    usage_within = {"cache_read": "input"}
+    # a model list's `pricing` (OpenRouter: USD per token, as strings) by costs.py's kinds
+    PRICING = {"prompt": "input", "completion": "output", "input_cache_read": "cache_read",
+               "input_cache_write": "cache_write", "internal_reasoning": "reasoning"}
 
     def __init__(self, base_url: str | None = None) -> None:
         super().__init__(base_url)
@@ -365,13 +480,17 @@ class OpenAIChat(Adapter):
                                                         "parameters": t.schema}} for t in tools],
         }
         body["max_completion_tokens" if model in self.completion_param else "max_tokens"] = opts.max_output
-        if opts.effort:
-            body["reasoning_effort"] = opts.effort
+        level = self._effort(body, model, opts)
         url = f"{self.base}/chat/completions"
         r = await http.post(url, json=body, headers=_bearer(key))
-        if r.status_code == 400 and "max_tokens" in body and "max_completion_tokens" in r.text:
-            self.completion_param.add(model)
-            body["max_completion_tokens"] = body.pop("max_tokens")
+        while True:
+            if self._effort_refused(r, model, level):
+                level = self._effort(body, model, opts)
+            elif r.status_code == 400 and "max_tokens" in body and "max_completion_tokens" in r.text:
+                self.completion_param.add(model)
+                body["max_completion_tokens"] = body.pop("max_tokens")
+            else:
+                break
             r = await http.post(url, json=body, headers=_bearer(key))
         d = _check(r, "openai-chat")
         choice = (d.get("choices") or [{}])[0]
@@ -395,11 +514,28 @@ class OpenAIChat(Adapter):
         usage = {"input": u.get("prompt_tokens", 0), "output": u.get("completion_tokens", 0),
                  "cache_read": (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0}
         stop = choice.get("finish_reason") or ""
-        return Step([entry], text, calls, usage, stop, refusal=bool(msg.get("refusal")) or stop == "content_filter")
+        return Step([entry], text, calls, usage, stop, refusal=bool(msg.get("refusal")) or stop == "content_filter",
+                    effort=level)
 
-    async def models(self, http, key):  # noqa: ANN001
+    async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models", headers=_bearer(key)), "openai-chat")
-        return sorted(m["id"] for m in d.get("data", []) if isinstance(m, dict) and "id" in m)
+        out: dict[str, dict[str, Any]] = {}
+        for m in sorted((m for m in d.get("data", []) if isinstance(m, dict) and "id" in m), key=lambda m: m["id"]):
+            info: dict[str, Any] = {}
+            pricing = m.get("pricing")
+            if isinstance(pricing, dict):
+                price = {}
+                for field_, kind in self.PRICING.items():
+                    try:
+                        x = float(pricing.get(field_))
+                    except (TypeError, ValueError):
+                        continue
+                    if x > 0 or kind in ("input", "output"):
+                        price[kind] = x
+                if price.get("input", -1) >= 0 and price.get("output", -1) >= 0:  # a negative price: varies by route
+                    info["price"] = price
+            out[m["id"]] = info
+        return out
 
 
 # ── Gemini ───────────────────────────────────────────────────────────────
@@ -429,6 +565,10 @@ def gemini_schema(s: Any) -> Any:
 class Gemini(Adapter):
     name = "gemini"
     default_url = GEMINI_URL
+    effort_path = ("generationConfig", "thinkingConfig", "thinkingLevel")
+    effort_names = ("thinkinglevel",)
+    usage_within = {"cache_read": "input"}  # thoughtsTokenCount is apart from candidatesTokenCount
+    thinking_unbounded = True  # the grant's limits do not set its thinking (the user's choice)
 
     def _headers(self, key: str) -> dict[str, str]:
         return {"content-type": "application/json", **({"x-goog-api-key": key} if key else {})}
@@ -474,17 +614,20 @@ class Gemini(Adapter):
                                                  "parameters": gemini_schema(t.schema)} for t in tools]}],
             "generationConfig": {"maxOutputTokens": opts.max_output},
         }
-        if opts.effort:
-            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": opts.effort}
-        d = _check(await http.post(f"{self.base}/models/{model}:generateContent", json=body,
-                                   headers=self._headers(key)), "gemini")
+        level = self._effort(body, model, opts)
+        url = f"{self.base}/models/{model}:generateContent"
+        r = await http.post(url, json=body, headers=self._headers(key))
+        while self._effort_refused(r, model, level):
+            level = self._effort(body, model, opts)
+            r = await http.post(url, json=body, headers=self._headers(key))
+        d = _check(r, "gemini")
         cands = d.get("candidates") or []
         u = d.get("usageMetadata") or {}
         usage = {"input": u.get("promptTokenCount", 0), "output": u.get("candidatesTokenCount", 0),
                  "cache_read": u.get("cachedContentTokenCount", 0), "reasoning": u.get("thoughtsTokenCount", 0)}
         if not cands:
             reason = (d.get("promptFeedback") or {}).get("blockReason", "no candidates")
-            return Step([], f"(blocked: {reason})", [], usage, str(reason), refusal=True)
+            return Step([], f"(blocked: {reason})", [], usage, str(reason), refusal=True, effort=level)
         content = cands[0].get("content") or {"role": "model", "parts": []}
         content.setdefault("role", "model")
         calls, texts = [], []
@@ -496,12 +639,22 @@ class Gemini(Adapter):
                 texts.append(p["text"])
         stop = cands[0].get("finishReason", "")
         return Step([content], "".join(texts), calls, usage, stop,
-                    refusal=stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"))
+                    refusal=stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"), effort=level)
 
-    async def models(self, http, key):  # noqa: ANN001
+    async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models?pageSize=200", headers=self._headers(key)), "gemini")
-        return sorted(m["name"].removeprefix("models/") for m in d.get("models", [])
-                      if "generateContent" in (m.get("supportedGenerationMethods") or []))
+        out: dict[str, dict[str, Any]] = {}
+        for m in sorted(d.get("models", []), key=lambda m: m.get("name", "")):
+            if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                continue
+            info: dict[str, Any] = {}
+            if m.get("thinking") is False:
+                info["effort"] = []  # it does not think: no level is sent
+            for field_, name in (("inputTokenLimit", "max_input"), ("outputTokenLimit", "max_output")):
+                if isinstance(m.get(field_), int) and m[field_] > 0:
+                    info[name] = m[field_]
+            out[m["name"].removeprefix("models/")] = info
+        return out
 
 
 # ── fake (tests) ─────────────────────────────────────────────────────────
@@ -535,8 +688,8 @@ class Fake(Adapter):
         n_in = sum(len(json.dumps(h)) for h in history) // 4
         return Step([entry], out.get("text", ""), calls, {"input": n_in, "output": 10}, "tool_use" if calls else "end")
 
-    async def models(self, http, key):  # noqa: ANN001
-        return ["fake"]
+    async def catalog(self, http, key):  # noqa: ANN001
+        return {"fake": {}}
 
 
 # by wire format (keys.FORMATS)
@@ -551,9 +704,9 @@ def adapter(fmt: str, base_url: str = "") -> Adapter:
         raise ProviderError(f"no adapter for format {fmt!r}") from e
 
 
-async def check_key(provider: str, secret: str, fmt: str, base: str) -> tuple[list[str], str]:
-    """Check a key once with the provider's model list: (models, "ok"); a refused key raises; a
-    provider that cannot be reached now gives ([], "unchecked") (the runner finds out on use)."""
+async def check_key(provider: str, secret: str, fmt: str, base: str) -> tuple[dict[str, dict[str, Any]], str]:
+    """Check a key once with the provider's model list: (its catalog, "ok"); a refused key raises; a
+    provider that cannot be reached now gives ({}, "unchecked") (the runner finds out on use)."""
     from portal.i18n import t
 
     from . import keys as K
@@ -573,13 +726,13 @@ async def check_key(provider: str, secret: str, fmt: str, base: str) -> tuple[li
         fmt, base = K.NATIVE_FORMAT[provider], ""
     try:
         async with Client(timeout=15.0, workers=2) as http:
-            models = await adapter(fmt, base).models(http, secret)
+            models = await adapter(fmt, base).catalog(http, secret)
         return models, "ok"
     except ProviderError as e:
         if e.auth:
             raise K.KeyError_(t("제공자가 키를 거부했습니다 ({status})", status=e.status)) from e
         if e.status == 404:  # no model list on this server: the key is not refused
-            return [], "unchecked"
+            return {}, "unchecked"
         raise K.KeyError_(K.scrub(t("키를 확인하지 못했습니다: {error}", error=e), [secret])[:300]) from e
     except (HttpError, ValueError):
-        return [], "unchecked"
+        return {}, "unchecked"

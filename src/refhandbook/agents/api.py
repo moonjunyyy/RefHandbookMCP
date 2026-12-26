@@ -23,39 +23,49 @@ approval page (`approve_url`), the user's channel with no script on it.
     PATCH  schedules/{id}             {enabled}
     DELETE schedules/{id}
     POST   cron                       {cron}: the next five times it fires (for a form to show)
-    GET    files?path=                the workspace: a directory's entries or a file's text
-    GET    files/download?path=       a file as it is, or a folder (the workspace itself when path is empty) as a zip;
+    GET    places                     the places the files page shows: the workspace, and every directory a policy
+                                      mounts (agents/places.py): {places: [{id, name, targets, source, ro, …, status}]}
+    …/files                           one place's files: files/… is the workspace's, places/{id}/files/… a place's
+    GET    …/files?path=              a directory's entries (name, kind, size, mtime, mode, items) or a file's text
+    GET    …/files/info?path=         one entry in full; a folder: what is in it all the way down
+    GET    …/files/raw?path=          a file opened in the browser (HTML and SVG are only downloaded)
+    GET    …/files/download?path=     a file as it is, or a folder (the place itself when path is empty) as a zip;
                                       several path= as one zip, each under its own name
-    POST   files/move                 {from, to}: rename or move a file or a folder; nothing is overwritten;
+    POST   …/files/move               {from, to}: rename or move a file or a folder; nothing is overwritten;
                                       {from: [..], into}: several into one folder, all checked before any moves
-    POST   files/mkdir                {path}: a new folder
-    DELETE files?path=                a file, or a folder with what it holds (the workspace itself stays); several path=
+    POST   …/files/mkdir              {path}: a new folder
+    DELETE …/files?path=              a file, or a folder with what it holds (the place itself stays); several path=.
+                                      In the workspace for good; in a mounted directory into its .trash
+    POST   …/files/upload             {path, size, rename?}: a file sent in pieces (portal/uploads.py; docs/files.md §2):
+    GET    …/files/upload/{id}          where it stands · PUT …/files/upload/{id}?offset= the next piece (raw bytes);
+    DELETE …/files/upload/{id}          the last puts it at path · DELETE throws it away
 
-The workspace is the user's only way to their sandbox's files (/work: the scripts' and the runs'), so the
-pages manage it here; every name is resolved by Workspace on descriptors, no symlink followed.
+The files page is the user's way to their sandbox's files: the workspace (/work: the scripts' and the runs') and what is
+mounted beside it. Every name is resolved on descriptors (portal/filecore.py), no symlink followed.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
-import os
-import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
-from urllib.parse import quote
 
 import anyio
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
+from portal import filecore
 from portal.api import ApiError, answer, bad, body, endpoint, missing, unauthorized
+from portal.i18n import t
+from portal.uploads import UploadError, Uploads, free, piece
 
 from ..store import Handbook, HandbookError
-from . import cron, crew, flows
+from . import costs, cron, crew, flows
 from . import providers as P
 from . import keys as K
+from . import places
 from .branches import Branches
 from .presets import Presets
 from .team import (CONTEXT_LEVELS, DEFAULT_GRANT, EFFORTS, HANDOFF_LEVELS, MAX_ROUTES, RETENTION_LEVELS, ROLES,
@@ -63,7 +73,6 @@ from .team import (CONTEXT_LEVELS, DEFAULT_GRANT, EFFORTS, HANDOFF_LEVELS, MAX_R
 from .workspace import Workspace, WorkspaceError
 
 PREFIX = "/agents/api/v1"
-CHUNK = 1 << 16
 log = logging.getLogger("refhandbook.agents.api")
 
 
@@ -103,41 +112,8 @@ def _note(n: dict[str, Any]) -> dict[str, Any]:
             "text": n["content"]}
 
 
-def _attachment(name: str) -> str:
-    """A Content-Disposition that saves the response as `name` (RFC 6266: an ASCII fallback, and the name itself)."""
-    plain = "".join(c if c.isascii() and c.isprintable() and c not in '"\\' else "_" for c in name) or "download"
-    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
-
-
-async def _file_chunks(f: IO[bytes]) -> AsyncIterator[bytes]:
-    """An open file's bytes, read off the event loop."""
-    try:
-        while chunk := await anyio.to_thread.run_sync(f.read, CHUNK):
-            yield chunk
-    finally:
-        f.close()
-
-
-async def _piped(write: Callable[[IO[bytes]], Any]) -> AsyncIterator[bytes]:
-    """What `write` writes to a stream, as it is written: `write` runs in a thread on a pipe's end and the
-    response reads the other. A reader that goes away closes its end, and the writer stops on the broken pipe."""
-    r, w = os.pipe()
-
-    def produce() -> None:
-        try:
-            with os.fdopen(w, "wb") as out:
-                write(out)
-        except BrokenPipeError:
-            pass
-        except Exception:  # noqa: BLE001 — the response is under way: cut it short, and say why in the log
-            log.exception("writing a download")
-
-    threading.Thread(target=produce, name="download", daemon=True).start()
-    try:
-        while chunk := await anyio.to_thread.run_sync(os.read, r, CHUNK):
-            yield chunk
-    finally:
-        os.close(r)
+# a download: a file's bytes, or a zip as it is packed — the site's one file core's (portal/filecore.py), the explorer's too
+_attachment, _file_chunks, _piped = filecore.attachment, filecore.file_chunks, filecore.piped
 
 
 def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request], str | None], data_dir: Path,
@@ -204,10 +180,10 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     @route("/options", ["GET"])
     async def options(request: Request) -> Any:
         uid = user(request)
-        policies = await locked(lambda: Workspace(stores(uid)).policies())
+        policies, usual = await locked(lambda: (lambda ws: (ws.policies(), ws.container()))(Workspace(stores(uid))))
         return {"roles": list(ROLES), "context": list(CONTEXT_LEVELS), "handoff": list(HANDOFF_LEVELS),
                 "retention": list(RETENTION_LEVELS), "efforts": list(EFFORTS), "policies": policies,
-                "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"}, "max_routes": MAX_ROUTES,
+                "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
                 "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
 
     # ── keys ─────────────────────────────────────────────────────────────
@@ -236,9 +212,9 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         ks = keystore()
         if ks.public is None:
             raise ApiError(503, "unavailable", "keys cannot be registered until the administrator finishes the setup")
-        models, status = await P.check_key(provider, secret, fmt, base)
+        catalog, status = await P.check_key(provider, secret, fmt, base)
         info = await anyio.to_thread.run_sync(lambda: ks.put(uid, provider, label, secret, fmt=fmt, base_url=base,
-                                                             models=models))
+                                                             models=list(catalog), model_info=catalog))
         if status != "ok":
             await anyio.to_thread.run_sync(lambda: ks.mark(uid, provider, label, status))
             info.status = status
@@ -314,6 +290,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             recipe.update(title=a.get("title", ""), grant=flows.limits(grant))
             return {**_run_summary(t, r), "goal": r["content"], "input": given, "recipe": recipe,
                     "error": a.get("error"), "grant": grant,
+                    "warnings": costs.limit_warnings(grant, keystore().list(uid), costs.Prices(data_dir)),
                     "flow": a.get("flow"), "flow_path": ra.get("flow_path") or [], "flow_end": ra.get("flow_end"),
                     "proposal": a.get("proposal") if a.get("phase") == "requested" else None,
                     "approve_url": approve_url(run) if a.get("phase") == "requested" else None,
@@ -432,118 +409,214 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             out.append(t.timestamp())
         return {"cron": c.text, "next": out}
 
-    # ── the workspace's files ────────────────────────────────────────────
+    # ── files: the workspace, and the directories the policies mount (agents/places.py) ──
+    # One set of handlers for every place: /files is the workspace's, /places/<id>/files a place's by its id.
 
-    @route("/files", ["GET"])
-    async def files(request: Request) -> Any:
+    def files_route(path: str, methods: list[str]) -> Callable[..., Any]:
+        def deco(fn: Callable[..., Any]) -> Callable[..., Any]:
+            route("/files" + path, methods)(fn)
+            route("/places/{place}/files" + path, methods)(fn)
+            return fn
+        return deco
+
+    def in_place(request: Request, fn: Callable[[Any], Any]) -> Any:
+        """Runs `fn` on the place the request names, under the store's lock; a missing name is a 404."""
         uid = user(request)
-        rel = request.query_params.get("path", "").strip("/")[:1000]
+        pid = request.path_params.get("place", places.WORK)
 
-        def get() -> Any:
-            ws = Workspace(stores(uid))
+        def run() -> Any:
             try:
-                rows = ws.ls(rel or ".")
-                return {"path": rel, "kind": "dir",
-                        "entries": [{"name": n, "kind": k, "size": s} for n, k, s in rows]}
-            except (HandbookError, OSError):
-                pass
-            parent, _, name = rel.rpartition("/")
-            try:
-                size = next((s for n, k, s in ws.ls(parent or ".") if n == name and k == "file"), None)
-            except (HandbookError, OSError):
-                size = None
-            if size is None:
-                raise missing(f"{rel}: no such file or directory")
-            text = ws.read(rel, limit=500_000)
-            return {"path": rel, "kind": "file", "size": size, "text": None if "\x00" in text[:8000] else text}
-        return await locked(get)
+                return fn(places.place(Workspace(stores(uid)), pid))
+            except WorkspaceError as e:
+                if e.kind == filecore.MISSING and request.method == "GET":
+                    raise missing(str(e)) from e
+                raise
+        return locked(run)
 
-    def workspace_path(value: Any) -> str:
+    def rel_of(request: Request) -> str:
+        return request.query_params.get("path", "").strip("/")[:1000]
+
+    def named(value: Any) -> str:
         if not isinstance(value, str) or not value.strip("/ "):
-            raise bad("a path in the workspace")
+            raise bad("a path in the place")
         return value.strip().strip("/")[:1000]
 
-    @route("/files/download", ["GET"])
-    async def files_download(request: Request) -> Any:
-        """A file as it is; a folder (the workspace itself when path is empty) as a zip, streamed as it is packed."""
+    @route("/places", ["GET"])
+    async def places_list(request: Request) -> Any:
         uid = user(request)
-        many = [p.strip("/")[:1000] for p in request.query_params.getlist("path")]
-        if len(many) > 1:
-            return await download_several(uid, many)
-        rel = request.query_params.get("path", "").strip("/")[:1000]
+        return {"places": await locked(lambda: places.listed(Workspace(stores(uid))))}
 
-        def open_() -> tuple[Workspace, str, IO[bytes] | None, int]:
-            ws = Workspace(stores(uid))
+    @files_route("", ["GET"])
+    async def files(request: Request) -> Any:
+        """A folder's entries, or a file's text (None when it is not text)."""
+        rel = rel_of(request)
+
+        def get(at: filecore.Files) -> Any:
+            ro = getattr(at, "ro", False)
             try:
-                kind = ws.kind(rel)
-            except WorkspaceError as e:
-                raise missing(f"{rel}: no such file or directory") from e
+                kind = at.kind(rel)
+                if kind == "dir":
+                    return {"path": rel, "kind": "dir", "ro": ro, "entries": at.listing(rel)}
+                if kind == "file":
+                    f, size = at.open_file(rel)
+                    f.close()
+                    text = at.read(rel, limit=500_000)
+                    return {"path": rel, "kind": "file", "ro": ro, "size": size, "text": None if "\x00" in text[:8000] else text}
+            except (HandbookError, OSError):
+                pass
+            raise missing(f"{rel}: no such file or directory")
+        return await in_place(request, get)
+
+    @files_route("/info", ["GET"])
+    async def files_info(request: Request) -> Any:
+        """One entry in full (a folder: what is in it all the way down), and where it is in the sandbox."""
+        rel = rel_of(request)
+        return await in_place(request, lambda at: {**at.info(rel), "where": "/".join(x for x in (at.ALIAS, rel) if x)})
+
+    @files_route("/raw", ["GET"])
+    async def files_raw(request: Request) -> Any:
+        """A file to open in the browser; one that could run as a page of this site is only ever downloaded."""
+        rel = rel_of(request)
+        f, size = await in_place(request, lambda at: at.open_file(rel))
+        return StreamingResponse(_file_chunks(f), headers={**filecore.shown(rel.rsplit("/", 1)[-1]), "Content-Length": str(size)})
+
+    @files_route("/download", ["GET"])
+    async def files_download(request: Request) -> Any:
+        """A file as it is; a folder (the place itself when path is empty), or several entries, as one zip, streamed as
+        it is packed and named after the folder they are in."""
+        many = [p.strip("/")[:1000] for p in request.query_params.getlist("path")]
+        rel = many[0] if many else ""
+
+        def open_(at: filecore.Files) -> tuple[Any, str, IO[bytes] | None, int]:
+            top = at.ALIAS.strip("/").rsplit("/", 1)[-1]
+            for r in many if len(many) > 1 else [rel]:
+                try:
+                    kind = at.kind(r)
+                except WorkspaceError as e:
+                    raise missing(f"{r}: no such file or directory") from e
+                if kind not in ("dir", "file") or (len(many) > 1 and not r):
+                    raise bad(f"{r or at.ALIAS}: a {kind} is not downloaded (only files and folders)")
+            if len(many) > 1:
+                at.zip_selection(many)
+                parents = {r.rpartition("/")[0] for r in many}
+                return at, ((parents.pop().rsplit("/", 1)[-1] if len(parents) == 1 else "") or top) + ".zip", None, 0
             if kind == "dir":
-                return ws, kind, None, 0
-            if kind != "file":
-                raise bad(f"{rel}: a {kind} is not downloaded (only files and folders)")
-            f, size = ws.open_file(rel)
-            return ws, kind, f, size
-        ws, kind, f, size = await locked(open_)
-        name = rel.rsplit("/", 1)[-1] or "work"
-        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+                return at, (rel.rsplit("/", 1)[-1] or top) + ".zip", None, 0
+            f, size = at.open_file(rel)
+            return at, rel.rsplit("/", 1)[-1], f, size
+        at, name, f, size = await in_place(request, open_)
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": _attachment(name)}
         if f is not None:
             return StreamingResponse(_file_chunks(f), media_type="application/octet-stream",
-                                     headers={**headers, "Content-Disposition": _attachment(name), "Content-Length": str(size)})
-        return StreamingResponse(_piped(lambda out: ws.zip_dir(rel, out)), media_type="application/zip",
-                                 headers={**headers, "Content-Disposition": _attachment(name + ".zip")})
+                                     headers={**headers, "Content-Length": str(size)})
+        pack = (lambda out: at.zip_paths(many, out)) if len(many) > 1 else (lambda out: at.zip_dir(rel, out))
+        return StreamingResponse(_piped(pack), media_type="application/zip", headers=headers)
 
-    async def download_several(uid: str, rels: list[str]) -> Any:
-        """Several entries (the selection of the page) as one zip, each under its own name, named after their folder."""
-        def check() -> Workspace:
-            ws = Workspace(stores(uid))
-            for rel in rels:
-                try:
-                    kind = ws.kind(rel)
-                except WorkspaceError as e:
-                    raise missing(f"{rel}: no such file or directory") from e
-                if kind not in ("dir", "file") or not rel:
-                    raise bad(f"{rel or '/work'}: only files and folders of the workspace are downloaded together")
-            ws.zip_selection(rels)
-            return ws
-        ws = await locked(check)
-        parents = {r.rpartition("/")[0] for r in rels}
-        name = (parents.pop().rsplit("/", 1)[-1] if len(parents) == 1 else "") or "work"
-        return StreamingResponse(_piped(lambda out: ws.zip_paths(rels, out)), media_type="application/zip",
-                                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                                          "Content-Disposition": _attachment(name + ".zip")})
-
-    @route("/files/move", ["POST"])
+    @files_route("/move", ["POST"])
     async def files_move(request: Request) -> Any:
-        uid = user(request)
         d = await body(request)
         if isinstance(d.get("from"), list):
-            srcs = [workspace_path(x) for x in d["from"]]
-            into = d.get("into")
+            srcs, into = [named(x) for x in d["from"]], d.get("into")
             if not isinstance(into, str):
-                raise bad("into: the folder to move them into ('' for the workspace itself)")
+                raise bad("into: the folder to move them into ('' for the place itself)")
             dest = into.strip().strip("/")[:1000]
-            return await locked(lambda: {"moved": [{"from": s, "path": p} for s, p in
-                                                   zip(srcs, Workspace(stores(uid)).move_into(srcs, dest))]})
-        src, dst = workspace_path(d.get("from")), workspace_path(d.get("to"))
-        return await locked(lambda: {"from": src, "path": Workspace(stores(uid)).move(src, dst)})
+            return await in_place(request, lambda at: {"moved": [{"from": s, "path": p}
+                                                                 for s, p in zip(srcs, at.move_into(srcs, dest))]})
+        src, dst = named(d.get("from")), named(d.get("to"))
+        return await in_place(request, lambda at: {"from": src, "path": at.move(src, dst)})
 
-    @route("/files/mkdir", ["POST"])
+    @files_route("/mkdir", ["POST"])
     async def files_mkdir(request: Request) -> Any:
-        uid = user(request)
-        rel = workspace_path((await body(request)).get("path"))
-        return answer(await locked(lambda: {"path": Workspace(stores(uid)).mkdir(rel)}), 201)
+        rel = named((await body(request)).get("path"))
+        return answer(await in_place(request, lambda at: {"path": at.mkdir(rel)}), 201)
 
-    @route("/files", ["DELETE"])
+    @files_route("", ["DELETE"])
     async def files_delete(request: Request) -> Any:
-        uid = user(request)
-        rels = [workspace_path(p) for p in request.query_params.getlist("path")] or [workspace_path("")]
+        """In the workspace, for good; in a mounted directory, into its .trash (`trash`: where each now is)."""
+        rels = [named(p) for p in request.query_params.getlist("path")] or [named("")]
 
-        def act() -> Any:
-            ws = Workspace(stores(uid))
+        def act(at: filecore.Files) -> Any:
             for rel in rels:
-                ws.kind(rel)  # every one there before any goes
+                at.kind(rel)  # every one there before any goes
+            out: dict[str, Any] = {"deleted": rels[0] if len(rels) == 1 else rels}
+            if isinstance(at, filecore.Storage):
+                return {**out, "trash": [at.discard(rel) for rel in rels]}
             for rel in rels:
-                ws.remove(rel)
-            return {"deleted": rels[0] if len(rels) == 1 else rels}
-        return await locked(act)
+                at.remove(rel)
+            return out
+        return await in_place(request, act)
+
+    # an upload, in pieces (portal/uploads.py): the store's lock is held to look at names and to put the whole in
+    # place, never while a piece is written (that is the part's own, under its own lock). The parts of every place
+    # gather in the store's own folder; the last piece moves the whole across
+
+    def refused(e: UploadError) -> ApiError:
+        return ApiError(e.status, "conflict" if e.status == 409 else "upload", e.message)
+
+    def ups_of(uid: str) -> Uploads:
+        return Workspace(stores(uid)).uploads()
+
+    def owner_of(request: Request) -> str:
+        """Whose upload it is: the user's, in that place."""
+        pid = request.path_params.get("place", places.WORK)
+        return user(request) + ("" if pid == places.WORK else f"/{pid}")
+
+    def put_in_place(at: filecore.Files, ups: Uploads, up: Any) -> dict[str, Any]:
+        path = at.place(Path(up.part), free(up.path, at.taken))  # a name taken meanwhile: the file stands beside it
+        ups.done(up)
+        return {"path": path, "size": up.size, "done": True}
+
+    @files_route("/upload", ["POST"])
+    async def upload_begin(request: Request) -> Any:
+        uid, owner = user(request), owner_of(request)
+        d = await body(request)
+        rel = named(d.get("path"))
+
+        def act(at: filecore.Files) -> Any:
+            if isinstance(at, filecore.Storage):
+                at.writable()
+            ups = ups_of(uid)
+            try:
+                target = free(rel, at.taken) if d.get("rename") is True else rel
+                if target == rel and at.taken(rel):
+                    raise UploadError(409, t("이미 있는 이름입니다: {path}", path=rel))
+                up = ups.begin(owner, target, d.get("size"), lambda i: ups.state / f"{i}.part")
+                if up.size == 0:  # nothing to send: the empty file is in place at once
+                    return put_in_place(at, ups, up)
+                return up.answer()
+            except UploadError as e:
+                raise refused(e) from e
+        return answer(await in_place(request, act), 201)
+
+    @files_route("/upload/{up}", ["GET"])
+    async def upload_where(request: Request) -> Any:
+        uid, owner = user(request), owner_of(request)
+        try:
+            return (await locked(lambda: ups_of(uid))).get(owner, request.path_params["up"]).answer()
+        except UploadError as e:
+            raise refused(e) from e
+
+    @files_route("/upload/{up}", ["PUT"])
+    async def upload_piece(request: Request) -> Any:
+        uid, owner = user(request), owner_of(request)
+        at = request.query_params.get("offset", "")
+        if not at.isdigit():
+            raise bad("offset: where the piece goes (the bytes sent so far)")
+        try:
+            data = await piece(request)
+            ups = await locked(lambda: ups_of(uid))
+            up, now = await anyio.to_thread.run_sync(ups.append, owner, request.path_params["up"], int(at), data)
+        except UploadError as e:
+            raise refused(e) from e
+        if now < up.size:
+            return {"id": up.id, "offset": now}
+        return await in_place(request, lambda place: put_in_place(place, ups, up))
+
+    @files_route("/upload/{up}", ["DELETE"])
+    async def upload_cancel(request: Request) -> Any:
+        uid, owner = user(request), owner_of(request)
+        try:
+            await locked(lambda: ups_of(uid).cancel(owner, request.path_params["up"]))
+        except UploadError as e:
+            raise refused(e) from e
+        return {"cancelled": request.path_params["up"]}

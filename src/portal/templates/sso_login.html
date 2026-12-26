@@ -1,17 +1,26 @@
 {% extends "sso_base.html" %}
+{% block title %}{{ t('비밀번호 확인') if reauth else t('로그인') }}{% endblock %}
 {% block content %}
-<section class="card narrow">
-  <h1>{{ t('로그인') }}</h1>
-  {% if current %}<p class="muted">{{ t('지금 {uid}(으)로 로그인되어 있습니다. 다른 계정으로 바꾸려면 아래에서 로그인하세요.', uid=current) }}</p>
+<section class="card narrow"{% if restore %} data-device="restore" data-base="{{ signin }}" data-csrf="{{ csrf }}" data-next="{{ next }}"{% endif %}>
+  <h1>{{ t('비밀번호 확인') if reauth else t('로그인') }}</h1>
+  {% if reauth %}<p class="muted">{{ t('기억된 기기로 열린 로그인입니다. 이 화면은 {uid}의 비밀번호를 한 번 더 확인합니다.', uid=current) }}</p>
+  {% elif current %}<p class="muted">{{ t('지금 {uid}(으)로 로그인되어 있습니다. 다른 계정으로 바꾸려면 아래에서 로그인하세요.', uid=current) }}</p>
   {% else %}<p class="muted">{{ t('사용자명과 비밀번호로 로그인합니다. 이 사이트의 모든 서비스에 쓰입니다.') }}</p>{% endif %}
   {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
   <form method="post" action="{{ signin }}/login">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
+    {% if reauth %}<input type="hidden" name="uid" value="{{ current }}">
+    <label>{{ t('사용자명') }} <input value="{{ current }}" autocomplete="username" readonly></label>
+    <label>{{ t('비밀번호') }} <input name="password" type="password" autocomplete="current-password" required autofocus></label>
+    {% else %}
     <label>{{ t('사용자명') }} <input name="uid" value="{{ uid or '' }}" autocomplete="username" autocapitalize="none" required autofocus></label>
     <label>{{ t('비밀번호') }} <input name="password" type="password" autocomplete="current-password" required></label>
-    <button>{{ t('로그인') }}</button>
+    <label class="switch"><input type="checkbox" name="remember" value="1"{% if remember %} checked{% endif %}> {{ t('이 기기 기억하기 ({n}일)', n=settings.sso_device_days) }}</label>
+    {% endif %}
+    <button>{{ t('확인') if reauth else t('로그인') }}</button>
   </form>
-  <p class="muted small"><a href="{{ signin }}/expired">{{ t('임시·만료 비밀번호 변경') }}</a> · <a href="/account/request">{{ t('계정이 없나요? 사용 신청') }}</a></p>
+  <p class="muted small"><a href="{{ signin }}/expired">{{ t('임시·만료 비밀번호 변경') }}</a>{% if not reauth %} · <a href="/account/request">{{ t('계정이 없나요? 사용 신청') }}</a>{% endif %}</p>
 </section>
+{% if restore %}<script type="module" src="{{ signin }}/static/device.js"></script>{% endif %}
 {% endblock %}

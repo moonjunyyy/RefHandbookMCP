@@ -5,11 +5,12 @@
 // is every member's (shown apart), and of the project unit's own features one owner holds all, the base
 // is every member's, and groups the owner makes from the catalogue are given to members.
 
-import { account, act, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
+import { account, act, api as service, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
 import { taskList } from '../lib/tasks';
+import { userRef } from '../lib/refs';
 
 const api = () => account();
 const P = '/projects';
@@ -121,7 +122,7 @@ export async function project(cn: string): Promise<void> {
       if (give.value && await act(give as unknown as HTMLButtonElement, () => api().put(`${path}/members/${uid}/roles/${give.value}`, {}))) reload();
     });
     return h('li', { 'data-member': uid },
-      h('code', null, uid), uid === p.owner && [' ', tag(t('소유자'), 'ok')],
+      userRef(uid), uid === p.owner && [' ', tag(t('소유자'), 'ok')],
       held.map(rid => h('span', { class: 'tag', 'data-role': rid }, titleOf(rid),
         may.grant && live && h('button', { class: 'link', 'aria-label': t('{g} 거두기', { g: titleOf(rid) }), onclick: async (e: Event) => {
           if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}/roles/${rid}`))) reload();
@@ -182,20 +183,34 @@ export async function project(cn: string): Promise<void> {
   // a member's door to what is the project's: its to-do list here, its calendar and its notes a step away
   const todo = h('div', { class: 'project-todo' });
   if (p.member && !p.archived) void taskList(todo, { list: `@${p.cn}` }).catch(() => replace(todo, h('p', { class: 'flash error' }, t('할 일을 읽지 못했습니다.'))));
+  // the doors to what is the project's in the other apps: its storage among the files, its vault among the notes (the
+  // lists are those apps' own; until they answer, and when they do not, the doors are to the apps)
+  const files = h('span', null, link('/files', t('파일 열기'))), notes = h('span', null, link('/vault', t('노트 열기')));
+  if (p.storage_ready && p.member) {
+    const [storage, vaults] = [service('/vault/api/v1/storage'), service('/vault/api/v1/vaults')];
+    void storage.get('').then((r: Json) => {
+      const at = (r.places as Json[]).find(x => x.group === p.cn && x.ready);
+      if (at) replace(files, link(`/files/${at.id}`, t('파일 열기')));
+    }).catch(() => undefined);
+    void vaults.get('').then((r: Json) => {
+      const at = (r.vaults as Json[]).find(x => x.group === p.cn);
+      if (at) replace(notes, link(`/vault/${at.id}`, t('노트 열기')));
+    }).catch(() => undefined);
+  }
   replace(main(),
     pageHead(p.title), meta(h('code', null, p.cn), ' · gid ', String(p.gid), ' · ', state(p)),
     h('div', { class: 'grid' },
       section(t('프로젝트'), h('dl', null,
         h('dt', null, t('설명')), h('dd', null, p.description || '-'),
         h('dt', null, t('가입')), h('dd', null, t(POLICIES[p.join_policy] ?? p.join_policy)),
-        h('dt', null, t('만든 사람')), h('dd', null, h('code', null, p.created_by), ' · ', when(p.created)),
-        h('dt', null, t('소유자')), h('dd', null, h('code', null, p.owner)),
+        h('dt', null, t('만든 사람')), h('dd', null, userRef(p.created_by), ' · ', when(p.created)),
+        h('dt', null, t('소유자')), h('dd', null, userRef(p.owner)),
         p.storage && [h('dt', null, t('저장소')), h('dd', null, h('code', null, p.storage), ' ',
-          p.storage_ready ? link('/vault', t('노트 열기')) : tag(t('준비 중'), 'warn'))],
+          p.storage_ready ? p.member && files : tag(t('준비 중'), 'warn'))],
         p.archived && [h('dt', null, t('보관')), h('dd', null, when(p.archived))]),
         h('div', { class: 'actions' }, joining)),
       p.member && !p.archived && section(t('할 일'), todo,
-        h('div', { class: 'actions' }, link('/calendar', t('캘린더 열기')), p.storage_ready && link('/vault', t('노트 열기')))),
+        h('div', { class: 'actions' }, link('/calendar', t('캘린더 열기')), p.storage_ready && notes)),
       section(t('구성원 ({n})', { n: p.members.length }), members,
         may.members && !p.archived && form({ class: 'row' }, async (f, b) => {
           const uid = String(values(f).uid).trim();
@@ -205,7 +220,7 @@ export async function project(cn: string): Promise<void> {
       rights,
       may.manage && section(t('가입 신청 ({n})', { n: (p.requests ?? []).length }),
         (p.requests ?? []).length ? (p.requests as Json[]).map(r => h('div', { class: 'item' },
-          h('div', { class: 'item-head' }, h('code', null, r.uid), h('span', { class: 'muted small' }, when(r.created))),
+          h('div', { class: 'item-head' }, userRef(r.uid), h('span', { class: 'muted small' }, when(r.created))),
           r.note && h('p', null, r.note),
           h('div', { class: 'actions' },
             h('button', { onclick: async (e: Event) => {
@@ -226,7 +241,7 @@ export async function project(cn: string): Promise<void> {
         }, h('input', { name: 'note', maxlength: 120, placeholder: t('누구에게 줄 링크인지') }), h('button', { class: 'secondary' }, t('링크 만들기'))),
         (p.invites ?? []).length ? h('div', { class: 'table-wrap' }, h('table', null,
           h('thead', null, h('tr', null, [t('메모'), t('만든 사람'), t('기한'), ''].map(x => h('th', null, x)))),
-          h('tbody', null, (p.invites as Json[]).map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, i.created_by),
+          h('tbody', null, (p.invites as Json[]).map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, userRef(i.created_by)),
             h('td', null, when(i.expires)), h('td', null, h('button', { class: 'secondary', onclick: async (e: Event) => {
               if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/invites/${i.id}/revoke`))) reload();
             } }, t('거두기')))))))) : empty(t('살아 있는 링크가 없습니다.'))),

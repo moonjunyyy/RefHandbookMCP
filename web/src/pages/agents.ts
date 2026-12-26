@@ -1,12 +1,13 @@
 // The agents' pages over /agents/api/v1: runs (start one from a preset, follow one), API keys, the
 // workspace's files (the presets, each a flow, are flows.ts's). Approving a run the model asked for is the approval page's.
 
-import { act, agents, button, dialog, empty, flashNext, form, go, h, help, keys as pageKeys, link, main, menuButton, meta, num, onMenu, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
-import type { Child, Json, MenuSection } from '/auth/static/site.js';
+import { act, agents, empty, flashNext, form, go, h, help, link, main, meta, num, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
+import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { flowProgress, flowView, presetItem } from './flows';
 import { Key, providerName, roleName } from './grant';
-import { agentTabs } from './tabs';
+import { folderPage, pathHere, placeSwitch } from '../lib/folder';
+import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from '../lib/refs';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -23,9 +24,9 @@ export async function runs(): Promise<void> {
   const waiting = list.filter(r => r.phase === 'requested').length;
   const mine = new Set(keys.map(k => k.ref));
   replace(main(),
-    pageHead(t('에이전트'), agentTabs()),
+    pageHead(t('에이전트')),
     !keys.length && h('p', { class: 'flash error' }, t('실행하려면 먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
-    waiting > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 요청이 {n}건 있습니다.', { n: waiting }), ' ', h('a', { href: '/approvals' }, t('승인 화면으로'))),
+    waiting > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 요청이 {n}건 있습니다.', { n: waiting }), ' ', link('/approvals', t('승인 화면으로'))),
     section(t('새 실행'),
       h('div', { class: 'actions' },
         link('/agents/presets/new', t('새로 만들어 실행')),
@@ -39,8 +40,16 @@ export async function runs(): Promise<void> {
           r.preset && [' · ', link(`/agents/presets/${r.preset}`, h('span', { class: 'muted small' }, r.preset))]),
         h('td', null, phase(r.phase)), h('td', { class: 'num' }, String(r.agents)), h('td', { class: 'num' }, num(r.tokens)),
         h('td', null, r.requested_by === 'model' ? 'Claude' : t('나')), h('td', null, when(r.requested)),
-        h('td', null, r.phase === 'requested' ? h('a', { href: `/approvals/runs/${r.id}` }, t('승인하기'))
+        h('td', null, r.phase === 'requested' ? link(`/approvals/runs/${encodeURIComponent(r.id)}`, t('승인하기'))
           : link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('다시')))))))) : empty(t('아직 실행이 없습니다.'))));
+}
+
+/** What a usage cost, and the calls no price counted (each after ' · '); '' when neither. */
+function spent(u: Json): string {
+  const out: string[] = [];
+  if (u.usd_micro) out.push(t('비용 {cost}', { cost: `$${(u.usd_micro / 1e6).toFixed(4)}` }));
+  if (u.unpriced) out.push(t('가격 모름 {n}턴', { n: u.unpriced }));
+  return out.map(x => ` · ${x}`).join('');
 }
 
 function tree(nodes: Json[]): Child {
@@ -49,7 +58,8 @@ function tree(nodes: Json[]): Child {
     const st = n.status || n.state;
     return h('li', null, h('b', null, n.id.split(':').pop()), ' ', tag(roleName(n.role)), ' ',
       tag(st, ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
-      h('span', { class: 'muted small' }, ` ${n.model} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) })),
+      h('span', { class: 'muted small' }, ` ${n.model} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
+        spent(n.usage)),
       h('div', { class: 'small' }, n.goal), tree(n.children));
   }));
 }
@@ -60,8 +70,7 @@ function flowSection(r: Json): HTMLElement {
   return section(t('순서도'),
     h('p', { class: 'small' }, h('b', null, t('지나온 길:')), ' ', path.length ? path.join(' → ') : t('아직 시작하지 않았습니다.')),
     end && h('p', { class: 'flash error' }, t('순서도가 중간에 멈췄습니다: {reason}', { reason: end })),
-    flowView(r.flow, states, taken),
-    r.preset && h('p', { class: 'small' }, link(`/agents/presets/${r.preset}`, t('이 프리셋 열기'))));
+    flowView(r.flow, states, taken));
 }
 
 let poll = 0, runVersion = 0;
@@ -80,13 +89,13 @@ function branchState(state: string): [string, string] {
 }
 
 /** The run's branch over the repositories of its read-write mounts: each one's place, what became of it, what git said. */
-function branches(b: Json | null): Child {
+function branches(b: Json | null, places: Json[]): Child {
   if (!b) return false;
   return section(h('span', null, t('브랜치'), ' ', h('code', null, b.branch)),
     b.why && meta(b.why),
     b.repos.length > 0 && h('ul', { class: 'plain branches' }, b.repos.map((r: Json) => {
       const [label, kind] = branchState(r.state);
-      return h('li', null, h('code', null, r.repo), ' ', tag(label, kind),
+      return h('li', null, sandboxPathRef(places, r.repo), ' ', tag(label, kind),
         r.files > 0 && [' ', h('span', { class: 'small' }, t('파일 {n}개', { n: r.files }))],
         r.why && h('pre', { class: 'wrap small' }, r.why));
     })));
@@ -115,6 +124,8 @@ async function drawRun(id: string, background = false): Promise<void> {
     }
     return;
   }
+  // where the repositories of the run's branch are among the person's files
+  const places: Json[] = r.branches?.repos?.length ? await agents.get('/places').then((x: Json) => x.places, () => []) : [];
   if (version !== runVersion || !here()) return;
   if (r.state === 'open') schedule();
   const data = JSON.stringify(r);
@@ -130,8 +141,8 @@ async function drawRun(id: string, background = false): Promise<void> {
   const root = h('div');
   const g = r.grant;
   replace(root,
-    pageHead(r.title || r.id, agentTabs()), meta(h('code', null, r.id), ' ', phase(r.phase),
-      ' · ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') })),
+    pageHead(r.title || r.id), meta(h('code', null, r.id), ' ', phase(r.phase),
+      ' · ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') }), r.preset && [' · ', t('프리셋'), ' ', presetRef(r.preset)]),
     r.approve_url && h('p', { class: 'flash' }, t('Claude가 요청한 실행입니다. 승인 화면에서 키·모델·한도를 정해 승인하면 시작합니다.'), ' ',
       h('a', { href: r.approve_url }, t('승인 화면으로'))),
     h('div', { role: 'status', class: 'muted small', 'data-run-update': '' }),
@@ -139,15 +150,17 @@ async function drawRun(id: string, background = false): Promise<void> {
     r.flow ? section(t('입력'), r.input ? h('p', null, r.input) : empty(t('없음 (블럭의 명령만으로 실행)')))
       : section(t('목표'), h('p', null, r.goal)),
     g && section(t('허가'),
-      h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, x.key), ` ${x.model} `,
+      h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
         h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '))))),
-      meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention} · 정책 {policy}',
+      meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
         { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
-          context: g.context, retention: g.retention, policy: g.policy }))),
+          context: g.context, retention: g.retention }), ' · ', t('컨테이너'), ' ', policyRef(g.policy),
+        Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
+      (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
     section(t('에이전트'),
       meta(t('입력 {input} · 출력 {output} · 캐시 {cache} 토큰',
-        { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) })),
+        { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) }), spent(r.usage)),
       tree(r.tree) ?? empty(r.phase === 'requested' ? t('승인되면 시작합니다.') : t('아직 시작하지 않았습니다.')),
       r.state === 'open' && h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
         if (await act(e.target as HTMLButtonElement, () => agents.post(`/runs/${r.id}/cancel`))) void run(id);
@@ -171,7 +184,7 @@ async function drawRun(id: string, background = false): Promise<void> {
           h('button', { class: 'secondary' }, t('프리셋으로 저장'))))),
     r.result && section(h('span', null, t('결과'), ' ', tag(r.result.outcome)), h('pre', { class: 'wrap' }, r.result.text),
       r.result.notes.map((n: Json) => h('p', { class: 'small' }, `[${n.id}] ${n.text}`))),
-    branches(r.branches),
+    branches(r.branches, places),
     r.board.length > 0 && section(t('공유된 노트'), r.board.map((n: Json) =>
       h('p', { class: 'small' }, tag(n.state, n.state === 'verified' ? 'ok' : ''), ` ${n.text}`))));
   const field = root.querySelector<HTMLInputElement>('input[name=name]');
@@ -199,8 +212,8 @@ export async function keys(): Promise<void> {
   const provider = h('select', { name: 'provider', onchange: () => custom.classList.toggle('hidden', provider.value !== 'custom') },
     (opts.providers as string[]).map(p => h('option', { value: p }, p === 'custom' ? t('Custom (표준 형식 서버)') : providerName(p))));
   replace(main(),
-    pageHead(t('API 키'), agentTabs()),
-    section(t('등록된 키 ({n})', { n: list.length }), list.length ? list.map(k => h('div', { class: 'item' },
+    pageHead(t('API 키')),
+    section(t('등록된 키 ({n})', { n: list.length }), list.length ? list.map(k => h('div', { class: 'item', id: k.ref },
       h('div', { class: 'item-head' }, h('b', null, k.ref), tag(providerName(k.provider)), h('code', null, k.fingerprint),
         tag(k.status, k.status === 'ok' ? 'ok' : k.status === 'unchecked' ? 'warn' : 'bad'),
         h('span', { class: 'muted small' }, `${FORMAT[k.format] ?? k.format}${k.base_url ? ' · ' + k.base_url : ''} · ${t('마지막 사용 {when}', { when: when(k.last_used) })}`)),
@@ -225,156 +238,49 @@ export async function keys(): Promise<void> {
           h('input', { name: 'secret', type: 'password', autocomplete: 'new-password' })),
         custom,
         h('div', { class: 'actions' }, h('button', null, t('확인하고 등록'))))));
+  intoView();
 }
 
 // ── files ───────────────────────────────────────────────────────────────────
 
-const filesHref = (p: string) => (p ? `/agents/files?path=${encodeURIComponent(p)}` : '/agents/files');
-const downloadHref = (p: string) => `/agents/api/v1/files/download?path=${encodeURIComponent(p)}`;
-const inside = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
-const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
-const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
+const WORK = 'work';  // the workspace's own id among the places (agents/places.py)
+const filesHref = (place: string, p = '') => `/agents/files${place === WORK ? '' : `/${place}`}${p ? `?path=${encodeURIComponent(p)}` : ''}`;
 
-/** The workspace (/work), the user's only way to the sandbox's files: a folder's entries or a file's text, and what
- * the user does with them — download (a folder as a zip), make a folder, rename or move, delete. An entry's actions
- * are its menu (⋯, the right-click, Shift+F10), as the vault's notes have theirs; several entries are picked by
- * their boxes (Shift-click picks a run of them, the head's box all) and handled together from the bar that picking
- * brings up (download as one zip, move into a folder, delete). Esc lets the pick go; Delete deletes it. */
-export async function files(): Promise<void> {
-  const path = trimmed(new URLSearchParams(location.search).get('path') ?? '');
-  const d = await agents.get(`/files?path=${encodeURIComponent(path)}`);
-  const parts = path.split('/').filter(Boolean);
-  const crumbs = [link(filesHref(''), '/work'), ...parts.map((p, i) =>
-    [' / ', link(filesHref(parts.slice(0, i + 1).join('/')), p)])];
-  const redraw = (p: string) => go(filesHref(p));  // the page again, at p (the same page: drawn anew)
-
-  async function makeFolder(dir: string): Promise<void> {
-    const name = h('input', { type: 'text', required: true, autofocus: true });
-    if (!await dialog(t('새 폴더'), h('div', { class: 'fields' }, h('label', null, t('이름 (폴더/이름)'), name)), { ok: t('만들기') })) return;
-    const q = trimmed(name.value);
-    if (!q) return;
-    await agents.post('/files/mkdir', { path: inside(dir, q) });
-    redraw(dir);
-  }
-
-  async function move(p: string): Promise<void> {
-    const to = h('input', { type: 'text', required: true, value: p, autofocus: true });
-    if (!await dialog(t('이름 바꾸기·옮기기'), h('div', { class: 'fields' }, h('label', null, t('새 경로 (폴더/이름)'), to)), { ok: t('옮기기') })) return;
-    const q = trimmed(to.value);
-    if (!q || q === p) return;
-    const r = await agents.post('/files/move', { from: p, to: q });
-    redraw(p === path ? r.path : path);  // the open file follows its new name; a row moved away leaves this folder
-  }
-
-  async function remove(p: string, kind: string): Promise<void> {
-    const what = kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: p })
-      : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: p });
-    if (!await dialog(t('지우기'), h('p', null, what), { ok: t('지우기'), danger: true })) return;
-    await agents.del(`/files?path=${encodeURIComponent(p)}`);
-    redraw(p === path ? parentOf(p) : path);
-  }
-
-  /** An entry's actions, at its row and, for the open file, at its head. */
-  const entryMenu = (p: string, kind: string, opened = false): MenuSection[] => {
-    const whole = kind === 'dir' || kind === 'file';  // a link or a special file is moved or deleted, never followed
-    return [{ title: p, items: [
-      ...(whole && !opened ? [{ label: t('열기'), run: () => go(filesHref(p)) }] : []),
-      ...(whole ? [{ label: t('내려받기'), detail: kind === 'dir' ? 'zip' : '', run: () => location.assign(downloadHref(p)) }] : []),
-      { label: t('이름 바꾸기·옮기기…'), run: () => move(p) },
-      { label: t('지우기'), danger: true, run: () => remove(p, kind) } ] }];
-  };
-
-  // the pick: entries of this folder handled together (their paths, in the folder's order)
-  const entries: Json[] = d.kind === 'dir' ? d.entries : [];
-  const picked = new Set<string>();
-  let anchor = -1;  // the row a Shift-click picks from
-  const boxes: HTMLInputElement[] = [];
-  const all = h('input', { type: 'checkbox', 'aria-label': t('모두 고르기'),
-                           onchange: () => { entries.forEach(e => (all.checked ? picked.add(e.name) : picked.delete(e.name))); shown(); } });
-  const head = h('div', { class: 'actions' });
-  const pickedPaths = () => entries.filter(e => picked.has(e.name)).map(e => inside(path, e.name));
-
-  function pick(i: number, on: boolean, run: boolean): void {
-    const [a, b] = run && anchor >= 0 ? [Math.min(anchor, i), Math.max(anchor, i)] : [i, i];
-    for (let k = a; k <= b; k++) (on ? picked.add(entries[k].name) : picked.delete(entries[k].name));
-    anchor = i;
-    shown();
-  }
-
-  /** The head of the folder: what to do with it, or, while something is picked, with the pick. */
-  function shown(): void {
-    entries.forEach((e, i) => { if (boxes[i]) { boxes[i].checked = picked.has(e.name); boxes[i].closest('tr')?.classList.toggle('picked', boxes[i].checked); } });
-    all.checked = picked.size > 0 && picked.size === entries.length;
-    all.indeterminate = picked.size > 0 && picked.size < entries.length;
-    replace(head, picked.size
-      ? [h('strong', { class: 'picked' }, t('{n}개 고름', { n: picked.size })),
-         button(t('내려받기'), () => location.assign(`/agents/api/v1/files/download?${pickedPaths().map(p => `path=${encodeURIComponent(p)}`).join('&')}`)),
-         button(t('옮기기…'), () => movePicked(), 'secondary'),
-         button(t('지우기'), () => removePicked(), 'danger'),
-         button(t('고르기 해제'), () => { picked.clear(); shown(); }, 'link')]
-      : [button(t('새 폴더'), () => makeFolder(path), 'secondary'),
-         button(t('폴더 내려받기 (zip)'), () => location.assign(downloadHref(path)), 'secondary'),
-         path && menuButton(() => entryMenu(path, 'dir', true))]);
-  }
-
-  /** What the dialogs name: the picked entries, a few of them by name. */
-  const naming = (ps: string[]) => h('ul', { class: 'plain small' }, ps.slice(0, 8).map(p => h('li', null, h('code', null, p))),
-    ps.length > 8 && h('li', { class: 'muted' }, t('외 {n}개', { n: ps.length - 8 })));
-
-  async function movePicked(): Promise<void> {
-    const ps = pickedPaths();
-    const into = h('input', { type: 'text', value: path, autofocus: true });
-    if (!await dialog(t('{n}개 옮기기', { n: ps.length }), h('div', { class: 'fields' }, naming(ps),
-      h('label', null, t('옮길 폴더 (비우면 /work)'), into)), { ok: t('옮기기') })) return;
-    const q = trimmed(into.value);
-    if (q === path) return;
-    await agents.post('/files/move', { from: ps, into: q });
-    redraw(path);
-  }
-
-  async function removePicked(): Promise<void> {
-    const ps = pickedPaths();
-    if (!await dialog(t('{n}개 지우기', { n: ps.length }), h('div', null,
-      h('p', null, t('폴더는 그 안의 것과 함께 지워집니다. 되돌릴 수 없습니다.')), naming(ps)),
-      { ok: t('지우기'), danger: true })) return;
-    await agents.del(`/files?${ps.map(p => `path=${encodeURIComponent(p)}`).join('&')}`);
-    redraw(path);
-  }
-
-  pageKeys([
-    { key: 'Escape', label: t('고르기 해제'), run: () => { picked.clear(); shown(); }, when: () => picked.size > 0 },
-    { key: 'Delete', label: t('고른 것 지우기'), run: () => removePicked(), when: () => picked.size > 0 },
-  ]);
-
-  const entryRow = (e: Json, i: number) => {
-    const p = inside(path, e.name);
-    const whole = e.kind === 'dir' || e.kind === 'file';
-    const box = boxes[i] = h('input', { type: 'checkbox', 'aria-label': t('{name} 고르기', { name: e.name }) });
-    box.addEventListener('click', (ev: MouseEvent) => pick(i, box.checked, ev.shiftKey));
-    return onMenu(h('tr', null,
-      h('td', { class: 'pick' }, box),
-      h('td', { class: 'wrap' }, whole ? link(filesHref(p), e.name + (e.kind === 'dir' ? '/' : ''))
-        : [e.name, ' ', tag(e.kind === 'link' ? t('심볼릭 링크') : t('특수 파일'))]),
-      h('td', { class: 'muted small num' }, e.kind === 'file' ? `${num(e.size)} B` : ''),
-      h('td', { class: 'actions' }, menuButton(() => entryMenu(p, e.kind)))), () => entryMenu(p, e.kind));
-  };
-
+/** The sandbox's files: the workspace (/work) and, beside it, every directory of the person's a policy mounts, under the
+ * path the sandbox sees it at — a tab each, on the site's one folder page (lib/folder.ts). */
+export async function files(pid = WORK): Promise<void> {
+  const places: Json[] = (await agents.get('/places')).places;
+  const p = places.find(x => x.id === pid);
   title(t('파일'));
-  replace(main(),
-    pageHead(t('파일'), agentTabs()), meta(h('code', null, '/work'), help([t('샌드박스에서 스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
-      t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
-      t('줄마다 ⋯(또는 오른쪽 클릭)으로 내려받고, 이름을 바꾸거나 옮기고, 지웁니다.')])),
-    d.kind === 'dir'
-      ? section(crumbs, head,
-          entries.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'files' },
-            h('thead', null, h('tr', null, h('th', { class: 'pick' }, all), h('th', null, t('이름')), h('th', { class: 'num' }, t('크기')), h('th'))),
-            h('tbody', null, entries.map(entryRow))))
-            : empty(t('비어 있습니다.')))
-      : section(crumbs,
-          h('div', { class: 'actions' },
-            button(t('내려받기'), () => location.assign(downloadHref(path))),
-            menuButton(() => entryMenu(path, 'file', true))),
-          d.text === null ? empty(t('텍스트가 아닌 파일입니다 ({size} B).', { size: num(d.size) }))
-            : [meta(`${num(d.size)} B`), h('pre', { class: 'wrap' }, d.text)]));
-  if (d.kind === 'dir') shown();
+  const switcher = placeSwitch(places.map(x => ({ id: x.id, name: x.name, off: x.status !== 'ok' })), pid, id => filesHref(id));
+  if (!p || p.status !== 'ok') {  // no policy mounts it, or root has not staged it (yet): why, and the way back
+    replace(main(), pageHead(t('파일')), switcher,
+      section(p ? p.name : t('없는 폴더'),
+        h('p', { class: 'reason' }, !p ? t('이 주소의 폴더를 붙인 컨테이너가 없습니다.')
+          : p.status === 'pending' ? t('준비 중입니다 — 컨테이너를 저장하면 1분 안에 붙습니다.') : p.reason),
+        p && meta(h('code', null, p.source), ' · ', policiesOf(p)),
+        h('p', { class: 'actions' }, p ? link(filesHref(pid), t('다시 보기')) : link(filesHref(WORK), '/work'))));
+    return;
+  }
+  const mounted = p.id !== WORK;
+  const path = pathHere();
+  const page = await folderPage({
+    id: `sandbox.${pid}`,
+    name: p.name,
+    files: `/agents/api/v1${mounted ? `/places/${encodeURIComponent(pid)}` : ''}/files`,
+    href: x => filesHref(pid, x),
+    trash: mounted ? '.trash' : undefined,
+  }, path);
+  title(`${path ? path.split('/').pop() + ' · ' : ''}${p.name} · ${t('파일')}`);
+  replace(main(), pageHead(t('파일')), switcher,
+    mounted ? meta(h('code', null, p.source), p.targets.length > 1 && [' → ', h('code', null, p.targets.join(' '))], ' · ', policiesOf(p),
+        p.ro && [' ', tag(t('읽기 전용'))], ' ',
+        help(t('컨테이너가 붙인 내 폴더입니다. 컨테이너가 쓸 수 없으면 여기서도 읽기만 합니다. 지운 것은 그 폴더의 .trash 로 갑니다.')))
+      : meta(t('샌드박스의 작업 공간'), ' ', help([t('스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
+        t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
+        t('올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
+    page);
 }
+
+/** The policies that mount a place, each a link to where it is set. */
+const policiesOf = (p: Json): Child => [t('컨테이너'), ' ', p.policies.map((n: string, i: number) => [i > 0 && ', ', policyRef(n)])];

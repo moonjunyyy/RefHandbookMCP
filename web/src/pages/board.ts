@@ -1,7 +1,7 @@
 // The public board (docs/board.md): the administrators' notices, what people share with each other — an agents'
 // preset or a sandbox layer, each a copy that whoever takes it makes their own (a preset's keys never travel: its
 // blocks run on the taker's own keys of the same providers; a layer is built again in the taker's sandbox, under
-// their policy) — and the projects one has not joined yet. The chips narrow it to one kind, the search to some
+// their policy) — and the projects one has not joined yet. The tray of kinds narrows it to one kind, the search to some
 // words. Nothing else is posted: no comment, no post of one's own besides a share (docs/board.md "What is not
 // here"). The kinds and the limits are the board's (GET / says them); the projects are the account service's.
 
@@ -11,6 +11,7 @@ import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { flowView } from './flows';
 import { POLICIES } from './projects';
+import { userRef } from '../lib/refs';
 
 const board = api('/board/api/v1');
 const P = '/board';
@@ -18,8 +19,9 @@ const ALL = '';
 const NOTICES = 'notice';
 const PROJECTS = 'project';
 /** What each kind of share is called; where a taken one lands, when it has a page of its own. */
-const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('레이어') };
-const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}` };
+const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
+const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}`,
+  layer: name => `/approvals/records/layer/${encodeURIComponent(name)}` };
 const kindName = (k: string) => t(KIND[k] ?? k);
 
 type Render = (text: string) => string;
@@ -45,7 +47,7 @@ export async function boardPage(): Promise<void> {
 
   const search = h('input', { type: 'search', value: params.get('q') ?? '', placeholder: t('보드에서 찾기'), 'aria-label': t('보드에서 찾기'),
                               oninput: () => { draw(); remember(); } });
-  const chips = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')]],
+  const kinds = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')]],
                        view, v => { view = v; draw(); remember(); }, { 'aria-label': t('보드의 갈래') });
   const body = h('div');
 
@@ -70,7 +72,7 @@ export async function boardPage(): Promise<void> {
           : empty(narrowed ? t('찾는 공지가 없습니다.') : t('공지가 없습니다.'))),
       (view === ALL || d.kinds.includes(view)) && section(view === ALL ? t('공유') : kindName(view),
         shares.length ? h('div', { class: 'store' }, shares.map(s => shareCard(s, d, reload)))
-          : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 레이어를 공유해 보세요.'))),
+          : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
       showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(t('들어갈 수 있는 프로젝트'),
         !Array.isArray(open) ? empty(message(open))
           : open.length ? h('div', { class: 'store' }, open.map(projectCard))
@@ -82,7 +84,7 @@ export async function boardPage(): Promise<void> {
     h('div', { class: 'board-tools' }, search,
       h('div', { class: 'actions' }, button(t('공유하기'), () => shareDialog(d, reload)),
         d.me.admin && button(t('공지 쓰기'), () => noticeDialog(d, null, reload), 'secondary'))),
-    chips, body);
+    kinds, body);
 }
 
 // ── notices ─────────────────────────────────────────────────────────────
@@ -138,8 +140,8 @@ function shareCard(s: Json, d: Board, reload: () => void): HTMLElement {
     h('div', { class: 'store-text' },
       h('h3', null, h('button', { type: 'button', class: 'link', onclick: () => void act(null, () => openShare(s, reload)) }, s.title)),
       s.about && h('p', { class: 'desc' }, s.about),
-      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(t('내 공유'), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
-      meta([h('code', null, s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
+      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(HOME[s.kind] ? link(HOME[s.kind](s.name), t('내 공유')) : t('내 공유'), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
+      meta([userRef(s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
         .flatMap((x, i) => [i > 0 && ' · ', h('span', null, x)]))),
     h('div', { class: 'app-tools' }, !mine && button(t('가져오기'), () => openShare(s, reload), 'secondary'),
       (mine || d.me.admin) && menuButton(menuOf, t('{title} 메뉴', { title: s.title }))));
@@ -171,7 +173,7 @@ async function openShare(s: Json, reload: () => void): Promise<void> {
   const full = await board.get(`/shares/${s.id}`);
   const take = await dialog(full.title, h('div', { class: 'share-detail' },
     full.about && h('p', null, full.about),
-    meta(kindName(full.kind), ' · ', h('code', null, full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
+    meta(kindName(full.kind), ' · ', userRef(full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
     full.kind === 'preset' ? presetPreview(full.payload) : layerPreview(full.payload)),
     { ok: t('가져오기'), cancel: t('닫기') });
   if (take) await takeDialog(full, reload);
@@ -183,7 +185,7 @@ async function takeDialog(s: Json, reload: () => void): Promise<void> {
   const ok = await dialog(t('{title} 가져오기', { title: s.title }), h('div', null,
     h('label', null, t('내 {kind}의 이름', { kind: kindName(s.kind) }), name),
     help(s.kind === 'preset' ? t('블럭마다 내 {providers} 키로 돌아갑니다 — 키는 공유되지 않습니다.', { providers })
-      : t('내 샌드박스에서, 내 기본 정책으로 다시 빌드합니다.'))), { ok: t('가져오기') });
+      : t('같은 이미지 위의 내 컨테이너에서 다시 짓습니다.'))), { ok: t('가져오기') });
   if (!ok) return;
   const r = await act(null, () => board.post(`/shares/${s.id}/import`, { as: name.value.trim() }));
   if (!r) return;

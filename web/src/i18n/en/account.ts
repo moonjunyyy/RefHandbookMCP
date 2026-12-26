@@ -2,6 +2,9 @@
 
 export const ACCOUNT: Record<string, string> = {
   // pages/account.ts
+  '기억된 기기': 'Remembered devices',
+  '보기 · 해제': 'See · forget',
+  '비밀번호를 바꿨습니다. 기억된 기기 {n}개도 해제했습니다.': 'Changed the password. Forgot {n} remembered device(s) too.',
   '사용자': 'Users',
   '사용 신청': 'Requests',
   '초대 링크': 'Invitations',

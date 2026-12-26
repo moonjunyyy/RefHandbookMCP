@@ -151,7 +151,7 @@ const MEASURE = (scope) => {
   await page.waitForSelector('dialog .device-made input');
   await measure('devices', 'dialog');
   await page.keyboard.press('Escape');
-  await page.click('.cal-nav .chip:text-is("주")');
+  await page.click('.cal-nav .segs button:text-is("주")');
   await page.waitForSelector('.wk-body');
   await page.waitForTimeout(100);
   await measure('week');
@@ -168,7 +168,7 @@ const MEASURE = (scope) => {
   await page.keyboard.press('y');
   await page.waitForSelector('.cal-year .month');
   await measure('year');
-  await page.click('.cal-nav .chip:text-is("월")');
+  await page.click('.cal-nav .segs button:text-is("월")');
   await page.waitForSelector('.day-list .cal-ev');
   await page.click('.day-list .cal-ev');
   await page.waitForSelector('.peek');
@@ -199,9 +199,23 @@ const MEASURE = (scope) => {
   await measure('vault-add', 'dialog');
   await page.fill('dialog input[name=sub]', 'Obsidian/Nowhere');
   await page.click('dialog button:text-is("추가")');
+  await page.waitForSelector('dialog[open] h2:text-is("폴더 만들기")');  // a folder that is not there: asked about first
+  await measure('vault-missing', 'dialog[open]');
+  await page.click('dialog[open] button:text-is("취소")');
+  await page.click('.vault-side .vault-head button.more');
+  await page.waitForSelector('.menu[role=menu]');
+  await page.click('.menu[role=menu] .menu-item:has(strong:text-is("볼트 추가…"))');
+  await page.waitForSelector('dialog[open] input[name=sub]');
+  await page.fill('dialog input[name=sub]', 'Obsidian/Gone');  // registered before its storage was reached: root says it is not there
+  await page.click('dialog button:text-is("추가")');
   await page.waitForTimeout(300);
   await visit('/vault/v2', '.vault-status');
   await measure('vault-status', 'main');
+  // the files app: the list of places, and a place on the folder page
+  await visit('/files', 'main ul.places');
+  await measure('files-places', 'main');
+  await visit('/files/aaaa000011112222', 'main table.files tbody tr');
+  await measure('files-place', 'main');
   // a run's page with its branches (agents/branches.py): the merged, kept and unchanged tags
   await visit('/agents/runs/run:b1', 'ul.branches');
   await measure('run-branches', 'main');

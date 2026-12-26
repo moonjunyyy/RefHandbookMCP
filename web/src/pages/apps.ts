@@ -2,7 +2,7 @@
 // come first, as tiles that open them (each tile's ⋯ and right-click: the app's page, remove); below them the
 // store — every app not added yet as a card (its mark, name, one line, tags) with one action, 추가. Nothing is
 // added until they add it (docs/frame.md §2–§3); an added app is in their header and on their main page. A
-// search and the tag chips narrow both; the store's order is the site file's, the tiles' the order they were
+// search and the tags narrow both; the store's order is the site file's, the tiles' the order they were
 // added. The app's page says more — what it does, the widgets it offers the main page, its links — and its one
 // action is 추가, or 열기 with 빼기 beside it. Seeing the store marks every app seen (its "new" tag goes).
 
@@ -27,9 +27,11 @@ export async function setOn(c: Card, on: boolean): Promise<void> {
 
 const fresh = (c: Card) => prefs.seen.length > 0 && !prefs.seen.includes(c.id);
 const mark = (c: Card, big = true) => h('span', { class: `app-icon${big ? ' big' : ''}`, 'aria-hidden': 'true' }, c.icon || c.title.slice(0, 1));
+/** An app's tag: the apps of the same one. */
+const tagged = (x: string) => tag(link(`/apps?tag=${encodeURIComponent(x)}`, x));
 const added = (c: Card) => prefs.apps.includes(c.id);
 
-/** The store: a search, the chips, the person's apps, the apps to add. */
+/** The store: a search, the tags, the person's apps, the apps to add. */
 export function catalog(query = '', chip = ALL): HTMLElement {
   const all = frame.cards.filter(c => c.optional);
   const tags = [...new Set(all.flatMap(c => c.tags))];
@@ -37,7 +39,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
   const rest = h('div');
   const search = h('input', { type: 'search', value: query, placeholder: t('앱 찾기'), 'aria-label': t('앱 찾기'), autofocus: true,
                               oninput: () => { draw(); remember(); } });
-  const chips = tags.length > 0 && choice([[ALL, t('전체')], ...tags.map(x => [x, x] as [string, string])],
+  const kinds = tags.length > 0 && choice([[ALL, t('전체')], ...tags.map(x => [x, x] as [string, string])],
                                           chip, v => { chip = v; draw(); remember(); }, { 'aria-label': t('앱의 갈래') });
 
   function remember(): void {
@@ -72,7 +74,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
       h('div', { class: 'store-text' },
         h('h3', null, link(`/app/${c.id}`, c.title), fresh(c) && [' ', tag(t('새 앱'), 'ok')]),
         c.description && h('p', { class: 'desc' }, c.description),
-        c.tags.length > 0 && h('p', { class: 'tags' }, c.tags.map(x => tag(x)))),
+        c.tags.length > 0 && h('p', { class: 'tags' }, c.tags.map(tagged))),
       !!frame.uid && h('div', { class: 'app-tools' }, add(c)));
   }
   function add(c: Card): HTMLButtonElement {
@@ -92,7 +94,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
   }
 
   draw();
-  return h('div', { class: 'catalog' }, search, chips, mine, rest);
+  return h('div', { class: 'catalog' }, search, kinds, mine, rest);
 }
 
 export async function apps(): Promise<void> {
@@ -126,7 +128,7 @@ export async function app(id: string): Promise<void> {
   function draw(): void {
     replace(head, mark(c!),
       h('div', { class: 'store-text' }, h('h1', null, c!.title, fresh(c!) && [' ', tag(t('새 앱'), 'ok')]),
-        c!.description && h('p', { class: 'desc' }, c!.description), c!.tags.length > 0 && h('p', { class: 'tags' }, c!.tags.map(x => tag(x)))));
+        c!.description && h('p', { class: 'desc' }, c!.description), c!.tags.length > 0 && h('p', { class: 'tags' }, c!.tags.map(tagged))));
     replace(acts,
       !frame.uid ? primaryLink(`${frame.signin}/login?next=/app/${c!.id}`, t('로그인'))
       : added(c!) ? [c!.href && c!.href.replace(/\/$/, '') !== `/app/${c!.id}` && primaryLink(c!.href, t('열기')), button(t('빼기'), async () => { await setOn(c!, false); draw(); }, 'secondary')]

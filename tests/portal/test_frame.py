@@ -50,7 +50,57 @@ def test_the_tokens_are_the_only_place_a_colour_is_named():
 
 SPACE = re.compile(r"(?:^|[;{])\s*(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)?\s*:\s*([^;}]+)", re.M)
 PX = re.compile(r"\d+(?:\.\d+)?px")
-RATCHET_PX = 32  # px literals left in parts.css spacing declarations (hairlines of 1-3px, the page's width): only down from here
+RATCHET_PX = 32  # px literals left in parts.css spacing declarations (hairlines of 1-3px): only down from here
+
+
+_HAIRLINE = 3
+_LENGTH_PX = re.compile(r"(?<![\w.-])(\d+(?:\.\d+)?)px")
+_NOT_A_SIZE = re.compile(r"^(border(-\w+)*|outline(-\w+)*|box-shadow|text-shadow|filter|backdrop-filter|transition|animation|letter-spacing|"
+                         r"stroke(-\w+)*|text-underline-offset)$")
+# What may still name a length in px past a hairline, and why (docs/frame.md §1.6): everything else is the window's scale.
+_KEPT_PX = {"--shadow-pop": "a shadow's offset and blur", "--radius": "the person's corner (frame.ts writes it in px)",
+            "--radius-s": "the person's corner", "--panel-radius": "the corner's cap", "--control-radius": "the corner's cap",
+            "--grid-radius": "the corner's cap", "--reach": "the scale's own ends (360px, 1240px)",
+            "--control-h": "a fingertip's least height (pointer: coarse)", "initial-value": "a registered property's fallback"}
+
+
+def _declarations(text):
+    """(selector, property, value) of a style sheet, @-rules flattened."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    out, stack, buf = [], [], ""
+    for ch in text:
+        if ch == "{":
+            stack.append(buf.strip()); buf = ""
+        elif ch == "}":
+            if buf.strip() and stack:
+                for decl in buf.split(";"):
+                    if ":" in decl:
+                        prop, value = decl.split(":", 1)
+                        out.append((stack[-1], prop.strip(), value.strip()))
+            if stack:
+                stack.pop()
+            buf = ""
+        else:
+            buf += ch
+    return out
+
+
+def test_every_size_follows_the_window():
+    """docs/frame.md §1.6: every size of the site follows one measure of the window — the space a unit's multiples, the letters
+    and what holds them in rem, a panel bound to the window in vh — so no length past a hairline is named in px, but for
+    what _KEPT_PX names and the flow designer's picture (its blocks are measured in px by flows.ts)."""
+    theme = (STATIC / "theme.css").read_text()
+    assert "--window: min(100vw, 160vh)" in theme and "--reach:" in theme and "--u: calc(" in theme
+    assert all(f"--s{i}: " in theme for i in range(1, 6)) and theme.count("var(--u)") >= 8  # the space: one unit's multiples
+    stray = []
+    for name in ("theme.css", "chrome.css", "parts.css", "widgets.css", "guide.css", "background.css"):
+        for sel, prop, value in _declarations((STATIC / name).read_text()):
+            if _NOT_A_SIZE.match(prop) or not any(float(n) > _HAIRLINE for n in _LENGTH_PX.findall(value)):
+                continue
+            if prop in _KEPT_PX or (".flow-" in sel and prop in ("font", "font-size")):
+                continue
+            stray.append(f"{name}: {sel[:60]} {{ {prop}: {value[:60]} }}")
+    assert not stray, "lengths in px outside the window's scale:\n" + "\n".join(stray)
 
 
 def test_space_is_a_token_scale():
@@ -71,7 +121,7 @@ def test_corners_are_the_tokens_a_look_redeclares():
     """§1.3: the corners a person picks (--radius, --radius-s) reach every part — a corner in parts.css uses a size-limited token, a pill (999px), a circle (50%) or a hairline (≤ 3px), never a number of its own."""
     parts = "".join((STATIC / f).read_text() for f in ("parts.css", "chrome.css", "widgets.css"))
     own = [v.strip() for v in RADIUS.findall(parts)
-           if any(not re.fullmatch(r"0|999px|50%|[0-3]px", w) for w in re.sub(r"var\(--(?:panel|control|grid)-radius\)", "", v).split())]
+           if any(not re.fullmatch(r"0|999px|50%|[0-3]px", w) for w in re.sub(r"var\(--(?:panel|control|grid|piece)-radius\)", "", v).split())]
     assert not own, f"corners of their own in parts.css: {own}"
 
 
@@ -89,12 +139,15 @@ def _hosted_apps() -> list[tuple[Path, str]]:
 
 
 def test_every_hosted_app_takes_the_chrome_from_the_frame():
-    """docs/frame.md §1: the site's header, menus, help and fonts are the frame's on every page — an app calls
-    chrome() and writes no link to the site's pages, no header bar of the site's, no font source."""
+    """docs/frame.md §1, §1.8: the site's header, menus, help and fonts are the frame's on every page — an app exports what
+    draws its page into the element it is given, asks for the chrome only on a page of its own (npm run dev), and writes no
+    link to the site's pages, no header bar, no font source, no message or prompt of its own."""
     apps = _hosted_apps()
     assert apps, "no hosted app with its sources here"
     for d, text in apps:
-        assert "chrome()" in text, f"{d.name} does not take the site's chrome"
+        assert "chrome()" in text and "drawPage(" in text, f"{d.name} does not take the site's chrome"
+        assert re.search(r"export default (?:async )?function \w+\(host: HTMLElement, ctx: AppContext\)", text), f"{d.name} has no page module"
+        assert not re.search(r"<header|window\.(?:confirm|prompt|alert)\(|createElement\('dialog'\)", text), f"{d.name} draws a part the frame has"
         found = SITE_ROUTE.search(text)
         assert not found, f"{d.name} links a page of the site itself: {found and found.group(0)}"
         assert not re.search(r"fonts\.(?:googleapis|gstatic)|@font-face", text), f"{d.name} loads a font of its own"
@@ -218,7 +271,7 @@ def test_the_frame_declares_the_sizes_and_the_default_apps(app):
     from the site file through /me — no list in the code."""
     c, _ = sign_in(app)
     me = c.get("/auth/api/v1/me").json()
-    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "vault", "board"]  # the board: the notices reach everyone
+    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "vault", "files", "board"]  # the board: the notices reach everyone
     assert all(c["optional"] for c in me["cards"] if c["default"])
     assert me["sizes"] == [{"id": k, "cols": c, "rows": r} for k, (c, r) in site.SIZES.items()]
     # the grid's unit: one size is one unit (the icon tile, the first — the default), the others are whole cells
@@ -335,8 +388,8 @@ def test_every_setting_is_said_in_both_languages():
 PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
-RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "tabs.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0}
+RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "tree.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 
@@ -492,7 +545,7 @@ def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
     """docs/frame.md §1: the theme and the layout are the site's, on every page. A page a service renders itself
     comes from one of three shells, and each takes the frame the way the site's pages do (web/index.html):
     theme.js before the stylesheet, the header's skeleton, the frame's script. A new hand-made document
-    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals page lost the theme."""
+    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals, while a service drew them, lost the theme."""
     src = ROOT / "src"
     made = sorted(str(p.relative_to(src)) for p in src.rglob("*")
                   if p.suffix in (".py", ".html") and "<!doctype html" in p.read_text(encoding="utf-8").lower())
@@ -509,3 +562,20 @@ def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
     assert "from './site.js'" in shell and "await load();" in shell and "chrome();" in shell
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert index.index("/auth/static/theme.js") < index.index("/auth/static/style.css") and 'id="nav"' in index
+
+
+def test_the_widths_a_page_is_laid_out_by_are_one_scale():
+    """docs/frame.md §1.5: a page is laid out by ranges of the window's width — phone up to 560px, narrow to 760px,
+    middle to 1100px, wide to 1600px, widest past it — and every @media of the site's sheets that names a width names
+    one of those bounds (max-width: the bound, min-width: one past it). A bound of a page's own is how the site came to
+    fold at 560, 640, 720, 760 and 860 px, each page where its first author stopped."""
+    bounds = {560, 760, 1100, 1600}
+    stray = []
+    for sheet in sorted(STATIC.glob("*.css")):
+        for q in re.findall(r"@media[^{]*", sheet.read_text()):
+            for kind, n in re.findall(r"(max|min)-width:\s*(\d+)px", q):
+                if (int(n) if kind == "max" else int(n) - 1) not in bounds:
+                    stray.append(f"{sheet.name}: {q.strip()}")
+    assert not stray, stray
+    parts = (STATIC / "parts.css").read_text()
+    assert "max-width: var(--page-width)" in parts and "var(--page-width" in (STATIC / "chrome.css").read_text()

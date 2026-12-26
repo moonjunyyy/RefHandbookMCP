@@ -44,6 +44,13 @@ export declare function setHelp(open: (() => void) | null): void;
  * the person's menu with the page's help) at the top of the page, made here when the page has none, then
  * filled. An app adds its content and its own controls under it, never a header, links or help of its own. */
 export declare function chrome(): HTMLElement;
+/** The pages of the app the page is one of — the card one of whose pages the page is under (the longest match) — when
+ * it has several: what the page's head shows as its tabs, so every page of an app is reached from each of its pages, not
+ * only from the header's menu (docs/frame.md §1). From the site file, never a list of the page's own. */
+export declare function appPages(path?: string): {
+    href: string;
+    label: string;
+}[];
 /** The header: the site's name (home), the apps' bar — an app with one page is a link, an app with more opens
  * their list under it, the rest under '⋯' — and their name: a menu with what is theirs (the account and its
  * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
@@ -51,17 +58,26 @@ export declare function header(): void;
 export declare function title(text: string): void;
 /** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
  * to be understood is a page to rename (docs/frame.md §5 R3). */
+/** The head of a page: its heading, and its tabs — the pages of its app (appPages) unless the page gives its own; `views`,
+ * a second row, are the ways one page shows its thing (the graph and the tree of one graph). */
 export declare function pageHead(heading: Child, tabs?: {
     href: string;
     label: string;
+}[], views?: {
+    href: string;
+    label: string;
 }[]): HTMLElement;
+/** Puts the mark of a row (`.tabs`, `.segs`) on the one that is chosen (aria-current, aria-pressed): one mark, which slides
+ * there from where it was, since that is what changed. `name`: the row's, when a page draws it anew. Call it again
+ * whenever the choice changes; a row that never calls it shows the choice all the same (parts.css). */
+export declare function settle(row: HTMLElement, name?: string): HTMLElement;
 export declare function section(heading: Child, ...body: Child[]): HTMLElement;
 export declare function empty(text: string): HTMLElement;
 /** One line of help, shown when asked for: the only place an explanation lives (§5 R3). */
 export declare function help(text: Child): HTMLElement;
 /** What a thing says of itself under its name (its id, its state, its numbers): data, not an explanation. */
 export declare function meta(...children: Child[]): HTMLElement;
-export declare function tag(text: string, kind?: string): HTMLElement;
+export declare function tag(text: Child, kind?: string): HTMLElement;
 /** A result from elsewhere than where it was asked (saved, failed), one at a time, gone on its own; with
  * one action when there is one (undo). The result of an action in place is shown in place, not here. */
 export declare function flash(kind: 'ok' | 'error', text: string, action?: {
@@ -75,11 +91,11 @@ export declare function showPending(): void;
 export declare function act<T>(button: HTMLButtonElement | null, fn: () => Promise<T>): Promise<T | undefined>;
 /** A button: one verb, and the action it runs (held while it runs). kind: '' | 'secondary' | 'danger' | 'link'. */
 export declare function button(text: string, fn: (b: HTMLButtonElement) => void | Promise<unknown>, kind?: string): HTMLButtonElement;
-/** A switch: on or off, kept at once; it springs back when the keeping fails. */
 export declare function toggle(label: Child, on: boolean, fn: (on: boolean) => Promise<unknown>, attrs?: Record<string, unknown>): HTMLLabelElement;
 /** One choice of several, kept at once. */
 export declare function select(name: string, choices: [string, string][], value: string, fn: (v: string) => Promise<unknown>): HTMLSelectElement;
-/** One of several, as a row of chips (a filter, a view): the chosen one is pressed. */
+/** One of several, in one tray (a filter, a view, a setting): the chosen one is raised. `attrs`: `data-row` names the row
+ * when choosing draws the page again, so that its mark still goes from where it was. */
 export declare function choice(choices: [string, Child][], value: string, fn: (v: string) => void, attrs?: Record<string, unknown>): HTMLElement;
 /** A form that, when submitted, runs `fn` with its button held. */
 export declare function form(attrs: Record<string, unknown>, fn: (f: HTMLFormElement, b: HTMLButtonElement | null) => Promise<void>, ...children: Child[]): HTMLFormElement;
@@ -148,9 +164,10 @@ export declare function peek(at: MenuAt, body: Child, opts: {
     el: HTMLElement;
     close: () => void;
 };
-/** Go to a page of the pages app without a reload. */
+/** Go to a page of the site without a reload: the shell draws it (web/src/main.ts). */
 export declare function go(path: string): void;
-/** A move: a link. Inside the pages app it goes without a reload (an app's page reloads: it is another app). */
+/** A move: a link. Every link to a page of the site goes without a reload, the header's and an app's own alike: the
+ * shell takes the press (web/src/main.ts), so a plain `a` is as good. */
 export declare function link(href: string, ...children: Child[]): HTMLAnchorElement;
 /** The first thing to do on a page that has nothing yet: the one link that looks like a button. */
 export declare function primaryLink(href: string, text: string): HTMLAnchorElement;

@@ -1,0 +1,601 @@
+"""The work queue: what the model does next is held by the server, not by the model's memory.
+
+The model drives a procedure the way a pilot runs a checklist: it takes the next item (pop), does what the
+item and its card say, and reports what it came to (ack), which hands it the item after. It never has to
+remember what comes next, only to take it. The work an item opens is queued as it is reported (ack's queue) or
+as it turns up (push): on what is seen, not on a feeling that something might be forgotten, which never comes.
+
+What a flight deck's checklists do and this one does too (CAA CAP 676 and CAP 708; Degani and Wiener, NASA CR
+177549): what is outstanding stays in view, with how far along it is (HAVE, at the end of every answer); an item
+left for a more urgent one is on hold and shown as such, and comes back before the end; a response says the value,
+not "checked"; what waits for a later phase is listed for it (at the reply).
+
+    item     one thing to do: a card to follow (kind card), a task in words (task), or the intake of a
+             user's message (the card sys-intake). It lives in a lane:
+               session  this conversation's own items;
+               user     shared by every session of the store (work handed on to a later one);
+               wait     what only the user can settle: never popped, put to the user in the reply;
+               upkeep   what the store no longer uses, offered for disposal (upkeep.py): a session takes the
+                        ones of the topics it worked in, or any with pop(lane='upkeep').
+    order    a mandatory item comes first, in the order it was queued (what a card requires, a branch's
+             card, what a write needed and its session had not read). The rest go by their weight
+                 k = priority · exp(−α · (now − ready)),   α = ln 2 / the lane's half-life,
+             the largest first. Within a lane the order of two items never changes as time passes (their
+             ratio holds no t); the decay orders a new item against old ones, and marks an item whose weight
+             fell below FADE of its priority as faded: shown, never dropped without a word.
+    pop      lease the next item to the session and return it with its card. A card that requires another
+             the session has not read queues that one first (mandatory) and returns it instead.
+    ack      the item is done (or dropped, or put back for later). For a card, `branch` names the steps
+             whose IF held: the card each sends to (GO TO) is queued next, mandatory: only the branch taken
+             is expanded, after the choice is made. ack returns the next item.
+    lease    an item popped and never acked goes back to the queue when its lease runs out: nothing waits on
+             a session that ended without saying so.
+
+A write is never held up by the queue: what a write needed and its session had not read is queued instead,
+mandatory, ahead of the rest (gates.needs); what the session reads by itself before its turn comes is then done
+(gates.met), and not handed to it a second time."""
+
+from __future__ import annotations
+
+import math
+import re
+import time
+from typing import Annotated, Any
+
+from pydantic import Field
+
+from . import gates, graphs, render
+from .kernel import sessions
+from .kernel.graph import Graph
+from .store import HandbookError
+
+STORE = "store"  # the scope a conversation's session works on (work_api.STORE)
+UPKEEP = "upkeep"
+LANES = ("session", "user", "wait", UPKEEP)
+SHARED = ("user", UPKEEP)  # the lanes every session of the store draws on
+HALF_LIFE = {"session": 3600.0, "user": 3 * 86400.0, "wait": math.inf, UPKEEP: 7 * 86400.0}  # seconds
+FADE = 0.05           # an item whose weight fell below this share of its priority is shown as faded
+LEASE = 30 * 60.0     # how long a popped item stays with its session before it goes back
+INTAKE = "sys-intake"  # the card a user's message is taken in by
+DEPTH = 3             # how deep a popped card's requirements are followed
+SHOWN = 8
+MAX_TEXT = 600        # a task's words: what to do, not the work itself
+SAYS_NOTHING = {"", "ok", "okay", "done", "yes", "checked", "set", "완료", "확인", "네", "예", "함"}  # i18n: data
+
+_TABLE = """CREATE TABLE IF NOT EXISTS k_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lane TEXT NOT NULL,
+    session TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    ref TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    why TEXT NOT NULL DEFAULT '',
+    topic TEXT NOT NULL DEFAULT '',
+    priority REAL NOT NULL DEFAULT 1.0,
+    mandatory INTEGER NOT NULL DEFAULT 0,
+    ready REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'ready',
+    lease_session TEXT,
+    lease_until REAL,
+    parent INTEGER,
+    response TEXT,
+    created REAL NOT NULL,
+    closed REAL)"""
+_INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, session)"
+OPEN = ("ready", "leased")
+
+
+class QueueError(HandbookError):
+    """A call the caller can fix (an item that does not exist). A push is never one of these."""
+
+
+def ensure(g: Graph) -> None:
+    g.db.execute(_TABLE)
+    g.db.execute(_INDEX)
+
+
+def alpha(lane: str) -> float:
+    h = HALF_LIFE.get(lane, HALF_LIFE["session"])
+    return 0.0 if math.isinf(h) else math.log(2) / h
+
+
+def weight(row: dict[str, Any], now: float) -> float:
+    """k = priority · exp(−α · (now − ready)); a mandatory item outweighs every other."""
+    if row["mandatory"]:
+        return math.inf
+    return float(row["priority"]) * math.exp(-alpha(row["lane"]) * max(0.0, now - float(row["ready"])))
+
+
+def faded(row: dict[str, Any], now: float) -> bool:
+    return not row["mandatory"] and weight(row, now) < FADE * float(row["priority"])
+
+
+def _rows(g: Graph, sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    cur = g.db.execute(sql, args)
+    cols = [c[0] for c in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def get(g: Graph, item: int) -> dict[str, Any] | None:
+    rows = _rows(g, "SELECT * FROM k_queue WHERE id = ?", (item,))
+    return rows[0] if rows else None
+
+
+def put(g: Graph, *, lane: str = "session", session: str = "", kind: str = "task", ref: str = "", text: str = "",
+        why: str = "", priority: float = 1.0, mandatory: bool = False, parent: int | None = None, topic: str = "",
+        now: float | None = None) -> tuple[int, bool]:
+    """Queue one item: (its id, whether it is new). The same card or task with the same words, already open in
+    the same place, is that item: queuing it again changes nothing (and a mandatory call makes it mandatory)."""
+    ensure(g)
+    now = time.time() if now is None else now
+    lane = lane if lane in LANES else "session"
+    sid = session if lane == "session" else ""
+    same = _rows(g, "SELECT id, mandatory FROM k_queue WHERE state IN ('ready', 'leased') AND lane = ? AND session = ?"
+                    " AND kind = ? AND ref = ? AND text = ?", (lane, sid, kind, ref, text))
+    if same:
+        if mandatory and not same[0]["mandatory"]:
+            g.db.execute("UPDATE k_queue SET mandatory = 1 WHERE id = ?", (same[0]["id"],))
+        return int(same[0]["id"]), False
+    cur = g.db.execute(
+        "INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, parent, created)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (lane, sid, kind, ref, text, why, topic, max(1e-6, float(priority)), int(bool(mandatory)), now, parent, now))
+    return int(cur.lastrowid), True
+
+
+def _release(g: Graph, now: float) -> None:
+    """Leases that ran out: the item goes back, as it was."""
+    g.db.execute("UPDATE k_queue SET state = 'ready', lease_session = NULL, lease_until = NULL"
+                 " WHERE state = 'leased' AND lease_until < ?", (now,))
+
+
+def _met(g: Graph, sid: str, now: float) -> None:
+    """What a write needed and the session has read since, without being handed it: done, and not handed to it again."""
+    said = "read since: event "
+    used = {int(r[0][len(said):]) for r in g.db.execute("SELECT response FROM k_queue WHERE session = ? AND response LIKE ?",
+                                                        (sid, said + "%"))}
+    for r in _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ? AND mandatory = 1"
+                      " AND parent IS NULL AND ref != ? ORDER BY id", (sid, INTAKE)):
+        if (by := gates.met(g, sid, r, used)) is not None:
+            used.add(by)
+            g.db.execute("UPDATE k_queue SET state = 'done', closed = ?, response = ? WHERE id = ?", (now, f"{said}{by}", r["id"]))
+
+
+def _touched_topics(g: Graph, sid: str) -> set[str]:
+    sn = f"session:{sid}"
+    out = set()
+    for e in g.edges(src=sn, type_="touched"):
+        n = g.get_node(e["dst"])
+        if n is None:
+            continue
+        if n["type"] == "entry":
+            out.add(e["dst"])
+        else:
+            out.update(r[0] for r in g.db.execute(
+                "SELECT x.src FROM k_edges x JOIN k_nodes t ON t.id = x.src AND t.type = 'entry'"
+                " WHERE x.dst = ? AND x.type = 'ref'", (e["dst"],)))
+    return out
+
+
+def visible(g: Graph, sid: str, lane: str = "") -> list[dict[str, Any]]:
+    """The ready items this session may take: its own, the shared ones (user, upkeep) of the topics it worked in,
+    and every mandatory one meant for it. lane='user' or 'upkeep' takes from that whole lane."""
+    own = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ?", (sid,))
+    if lane == "session":
+        return own
+    if lane in SHARED:
+        return _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = ?", (lane,))
+    shared = _rows(g, f"SELECT * FROM k_queue WHERE state = 'ready' AND lane IN ({','.join('?' * len(SHARED))})", SHARED)
+    topics = _touched_topics(g, sid)
+    return own + [r for r in shared if r["mandatory"] or (r["topic"] and r["topic"] in topics)]
+
+
+def choose(rows: list[dict[str, Any]], now: float) -> dict[str, Any] | None:
+    """Mandatory first, in the order queued; then the largest weight (ties: the older first)."""
+    if not rows:
+        return None
+    return max(rows, key=lambda r: (r["mandatory"], -r["id"] if r["mandatory"] else weight(r, now), -r["id"]))
+
+
+def _requires(hb: Any, card: str) -> list[str]:
+    try:
+        return [n["id"] for n in hb.neighbors(card) if n["label"] == "requires" and n["title"]]
+    except Exception:  # noqa: BLE001 — a card the store does not hold requires nothing
+        return []
+
+
+def _expand(g: Graph, hb: Any, sid: str, pick: dict[str, Any], now: float) -> dict[str, Any]:
+    """A card that requires a card this session has not read and has not queued: the required one is queued
+    first (mandatory) and taken instead, as deep as DEPTH."""
+    for _ in range(DEPTH):
+        if pick["kind"] != "card":
+            return pick
+        need = [c for c in _requires(hb, pick["ref"]) if not gates.opened(g, sid, c)
+                and not g.db.execute("SELECT 1 FROM k_queue WHERE state = 'done' AND kind = 'card' AND ref = ?"
+                                     " AND (session = ? OR lane = 'user')", (c, sid)).fetchone()]
+        if not need:
+            return pick
+        first = None
+        for c in need:
+            i, _new = put(g, lane="session", session=sid, kind="card", ref=c, mandatory=True, parent=pick["id"],
+                          why=f"{pick['ref']} requires it", now=now)
+            first = first or i
+        pick = get(g, first) or pick
+    return pick
+
+
+def _lease(g: Graph, row: dict[str, Any], sid: str, now: float) -> None:
+    g.db.execute("UPDATE k_queue SET state = 'leased', lease_session = ?, lease_until = ? WHERE id = ?",
+                 (sid, now + LEASE, row["id"]))
+
+
+def _head(row: dict[str, Any], now: float) -> str:
+    w = weight(row, now)
+    how = "mandatory" if row["mandatory"] else f"k {w:.2f} of {row['priority']:g}" + (" · faded" if faded(row, now) else "")
+    return f"ITEM {row['id']} · {row['kind']}{' ' + row['ref'] if row['ref'] else ''} · {row['lane']} · {how}"
+
+
+def _first(text: str | None) -> str:
+    """The first line of a text ('' when it has none)."""
+    return next(iter((text or "").strip().splitlines()), "")
+
+
+def describe(row: dict[str, Any], now: float) -> str:
+    """One line for a listing."""
+    what = row["ref"] if row["kind"] == "card" else _first(row["text"])[:90]
+    return f"  {row['id']} [{'mandatory' if row['mandatory'] else f'{weight(row, now):.2f}'}] {row['kind']}: {what}" + (
+        f"  — {row['why'][:80]}" if row["why"] else "")
+
+
+def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
+    """What a popped item says: a card is shown whole (and counts as read), a task with the cards that fit it."""
+    out = [_head(row, now)]
+    if row["why"]:
+        out.append(f"WHY        {row['why']}")
+    if row["text"] and row["kind"] != "card":
+        out.append(f"DO         {row['text']}")
+    elif row["text"]:
+        out.append(f"FOR        {row['text']}")
+    if row["kind"] == "card":
+        try:
+            e = hb.get_entry(row["ref"])
+        except Exception:  # noqa: BLE001 — a card gone since it was queued: the item says so and is done with
+            out.append(f"the card {row['ref']} is no longer in the store: ack this item (outcome='dropped').")
+            return "\n".join(out)
+        gates.note(sid, "card", e["id"])
+        sends = [(n, it) for n, it in enumerate((i for i in e["items"] if i["kind"] == "step"), 1) if it.get("goto")]
+        branches = [(n, it) for n, it in sends if it.get("when")]
+        parts = [n for n, it in sends if not it.get("when")]
+        out += ["", render.card(e, hb.neighbors(e["id"]))]
+        if branches:
+            out += ["", f"BRANCHES: steps {', '.join(str(n) for n, _ in branches)} — ack(item, branch='<the steps whose "
+                        "IF held>'): only their cards are queued next."]
+        if parts:
+            out += ["", f"PARTS: steps {', '.join(map(str, parts))} — their cards are queued in this order when you ack this one."]
+    elif row["kind"] == "task":
+        rows = hb.lookup(row["text"], 3) if row["text"] else []
+        if rows:
+            out += ["", "CARDS FOR IT (open the one whose condition fits: open_entry(id, session)):"]
+            out += [f"  [{r['id']}] {r['title']} — {r['condition'][:120]}" for r in rows]
+    out += ["", f"DONE → ack({row['id']}, response=<what it came to>, queue=[<each piece of work it opened>])"]
+    return "\n".join(out)
+
+
+# ── what a session holds ─────────────────────────────────────────────────
+
+def held(g: Graph, sid: str, now: float) -> dict[str, Any]:
+    """What the session has: the item in hand (the one taken last), those on hold, what is queued in the order it
+    will come, what is kept for the reply, and how many of its items are done of how many."""
+    # Reading only: this is the last line of every answer, said after the write's own transaction has ended, and a write
+    # here would open another that nothing closes. An item whose lease ran out is read as waiting (take puts it back).
+    ensure(g)
+    hand = _rows(g, "SELECT * FROM k_queue WHERE state = 'leased' AND lease_session = ? AND lease_until >= ?"
+                    " ORDER BY lease_until DESC, id DESC", (sid, now))
+    ready = _rows(g, "SELECT * FROM k_queue WHERE (state = 'ready' OR (state = 'leased' AND lease_until < ?))"
+                     " AND lane = 'session' AND session = ?", (now, sid))
+    ready.sort(key=lambda r: (not r["mandatory"], r["id"] if r["mandatory"] else -weight(r, now), r["id"]))
+    wait = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'wait' AND session = ? ORDER BY id", (sid,))
+    done = g.db.execute("SELECT COUNT(*) FROM k_queue WHERE state IN ('done', 'dropped') AND session = ? AND lane = 'session'",
+                        (sid,)).fetchone()[0]
+    return {"now": hand[:1], "hold": hand[1:], "next": ready, "reply": wait, "done": done,
+            "all": done + len(ready) + len([r for r in hand if r["lane"] == "session"])}
+
+
+def _name(row: dict[str, Any], width: int = 60) -> str:
+    what = row["ref"] if row["kind"] == "card" else _first(row["text"])
+    if row["kind"] == "card" and _first(row["text"]):
+        what += f" — {_first(row['text'])}"
+    return f"{row['id']} {what[:width].rstrip()}{'…' if len(what) > width else ''}"
+
+
+def have(g: Graph, sid: str, now: float) -> list[str]:
+    """What the session holds, a line each: the head of start's answer, and pop(peek=True)."""
+    h = held(g, sid, now)
+    out = [f"HAVE ({h['done']} of {h['all']} done)"]
+    for label, rows in (("in hand", h["now"]), ("on hold", h["hold"]), ("next", h["next"]), ("at the reply", h["reply"])):
+        for n, r in enumerate(rows[:SHOWN]):
+            out.append(f"  {label if n == 0 else '':<13}{_name(r, 110)}")
+        if len(rows) > SHOWN:
+            out.append(f"  {'':<13}and {len(rows) - SHOWN} more")
+    if not h["next"]:
+        out.append(f"  {'next':<13}nothing is queued")
+    return out
+
+
+def have_line(g: Graph, sid: str, now: float | None = None) -> str:
+    """The same in one line, at the end of every answer that names the session."""
+    h = held(g, sid, time.time() if now is None else now)
+    said = [f"in hand {_name(h['now'][0], 40)}" if h["now"] else
+            "nothing in hand: pop the next; work that is on no list, push" if h["next"] else
+            "nothing in hand: work you still do is on no list, push it; else reply"]
+    if h["hold"]:
+        said.append("on hold " + ", ".join(str(r["id"]) for r in h["hold"][:4]))
+    said.append(f"next {len(h['next'])}: " + " · ".join(_name(r, 40) for r in h["next"][:2]) + (" · …" if len(h["next"]) > 2 else "")
+                if h["next"] else "next nothing")
+    if h["reply"]:
+        said.append(f"at the reply {len(h['reply'])}")
+    return f"HAVE ({h['done']} of {h['all']} done)  " + " | ".join(said)
+
+
+def _queue_work(g: Graph, sid: str, texts: list[str], parent: int | None, why: str, now: float) -> list[str]:
+    """Pieces of work queued together, in the order given: a line each."""
+    out = []
+    for t in texts:
+        if t := str(t or "").strip()[:MAX_TEXT]:
+            i, new = put(g, lane="session", session=sid, text=t, why=why, parent=parent, now=now)
+            out.append(f"  {i} {t.splitlines()[0][:100]}" + ("" if new else " (already queued)"))
+    return out
+
+
+def reply_view(g: Graph, sid: str, now: float) -> str:
+    """The queue is empty for this session: the reply comes next, with what only the user can settle."""
+    wait = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'wait' AND (session = '' OR session = ?)"
+                    " ORDER BY id", (sid,))
+    shared = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'user'")
+    out = ["REPLY: nothing is queued for this session. Write the reply to the user, then end(session).",
+           "  first: is anything you did or started on no list (a job still running, a fix not sent, a thing seen broken)? push it"]
+    if wait:
+        out.append("PUT TO THE USER (only they can settle these; ack each once asked):")
+        out += [describe(r, now) for r in wait[:SHOWN]]
+    if shared:
+        top = sorted(shared, key=lambda r: -weight(r, now))[:3]
+        out.append(f"SHARED: {len(shared)} item(s) wait for any session; pop(lane='user') takes one. Heaviest:")
+        out += [describe(r, now) for r in top]
+    upkeep = g.db.execute("SELECT COUNT(*) FROM k_queue WHERE state = 'ready' AND lane = ?", (UPKEEP,)).fetchone()[0]
+    if upkeep:
+        out.append(f"UPKEEP: {upkeep} item(s) offer idle cards and statements for disposal; pop(lane='{UPKEEP}') takes one.")
+    return "\n".join(out)
+
+
+def _session(g: Graph, sid: str) -> dict[str, Any] | None:
+    try:
+        s = sessions.get(g, (sid or "").strip(), STORE)
+    except sessions.SessionError:
+        return None
+    g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (time.time(), s["id"]))
+    return s
+
+
+def _need_session(g: Graph, sid: str) -> dict[str, Any]:
+    s = _session(g, sid)
+    if s is None:
+        raise QueueError(f"REFUSED: no open session {sid!r}. start opens one: it is the first call of every "
+                         "conversation. Nothing was taken.")
+    return s
+
+
+def take(g: Graph, sid: str, lane: str = "", now: float | None = None) -> str:
+    """Lease the next item to the session and say what it is; the reply view when there is none."""
+    hb = graphs.hb()
+    now = time.time() if now is None else now
+    ensure(g)
+    _release(g, now)
+    _met(g, sid, now)
+    pick = choose(visible(g, sid, lane), now)
+    if pick is None and not lane and (open_ := held(g, sid, now)["now"]):  # before the end, what is not finished is shown again
+        return (f"NOT FINISHED: item {open_[0]['id']} was taken and not reported. Do it and ack it, or ack(outcome='dropped') "
+                f"and say why.\n\n{show(g, hb, open_[0], sid, now)}")
+    if pick is None:
+        return reply_view(g, sid, now)
+    pick = _expand(g, hb, sid, pick, now)
+    _lease(g, pick, sid, now)
+    return show(g, hb, pick, sid, now)
+
+
+def needs_to_items(g: Graph, sid: str, needs: list[tuple[str | None, str]]) -> list[str]:
+    """What a write needed and its session had not read, queued mandatory: one line each for the write's result."""
+    out = []
+    for card, text in needs:
+        if card:
+            i, new = put(g, lane="session", session=sid, kind="card", ref=card, mandatory=True, why=text)
+            what = card
+        else:
+            i, new = put(g, lane="session", session=sid, kind="task", text=text, mandatory=True, why="the write needed it")
+            what = text
+        if new:
+            out.append(f"  {i} {what[:140]}")
+    return out
+
+
+def queued_note(lines: list[str]) -> str:
+    if not lines:
+        return ""
+    return ("\nQUEUED (mandatory: the next pop takes these first; the write above went through):\n" + "\n".join(lines))
+
+
+def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
+    """A session ends: what it pushed and did not do goes to the shared lane (nothing pushed is lost); what was
+    queued for its own writes ends with it. Lines for end's result."""
+    ensure(g)
+    now = time.time() if now is None else now
+    rows = _rows(g, "SELECT * FROM k_queue WHERE state IN ('ready', 'leased') AND lane = 'session' AND session = ?", (sid,))
+    handed = []
+    for r in rows:
+        if r["kind"] == "task" and not r["mandatory"]:
+            g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = 'ready', lease_session = NULL,"
+                         " lease_until = NULL WHERE id = ?", (r["id"],))
+            handed.append(describe(r | {"lane": "user"}, now))
+        else:
+            g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'the session ended'"
+                         " WHERE id = ?", (now, r["id"]))
+    g.db.execute("UPDATE k_queue SET state = 'ready', lease_session = NULL, lease_until = NULL"
+                 " WHERE state = 'leased' AND lease_session = ?", (sid,))
+    return ["HANDED ON (shared lane: a later session takes them):"] + handed[:SHOWN] if handed else []
+
+
+# ── the commands ─────────────────────────────────────────────────────────
+
+def pop(
+    session: Annotated[str, Field(description="The session start returned.")],
+    said: Annotated[str, Field(description="Only on the first pop after the user wrote: what they said, in a few words. Queues the intake of their message first.")] = "",
+    lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates.")] = "",
+    peek: Annotated[bool, Field(description="List what is queued, take nothing.")] = False,
+) -> str:
+    """Take the next item: what to do now, with the card that says how. Every user message starts with
+    pop(said=…). Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
+    g = graphs.G()
+    now = time.time()
+    with g.tx():
+        s = _need_session(g, session)
+        ensure(g)
+        if said.strip():
+            put(g, lane="session", session=s["id"], kind="card", ref=INTAKE, text=said.strip()[:MAX_TEXT],
+                mandatory=True, why="the user wrote", now=now)
+        if peek:
+            _release(g, now)
+            _met(g, s["id"], now)
+            rows = sorted(visible(g, s["id"], lane), key=lambda r: (not r["mandatory"], r["id"] if r["mandatory"]
+                                                                       else -weight(r, now)))
+            out = have(g, s["id"], now)
+            shared = [r for r in rows if r["lane"] != "session"]
+            out += ["SHARED (this session may take them):"] + [describe(r, now) for r in shared[:2 * SHOWN]] if shared else []
+            fade = [r for r in rows if faded(r, now)]
+            if fade:
+                out.append(f"FADED ({len(fade)}): weight under {FADE:g} of priority — do it, push it again, or "
+                           "ack(outcome='dropped') with why")
+            return "\n".join(out)
+        return f"{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
+
+
+def push(
+    session: Annotated[str, Field(description="The session start returned (without one the item goes to the shared lane).")],
+    text: Annotated[str | list[str], Field(description="What to do, in words; several pieces of work: a list, one item each, in the order to do them.")] = "",
+    card: Annotated[str, Field(description="Or a card to follow (its id): the item is that card.")] = "",
+    priority: Annotated[float, Field(description="Its weight before it decays; 1 is ordinary.")] = 1.0,
+    lane: Annotated[str, Field(description="session (this conversation) · user (shared: a later session) · wait (only the user can settle it: put to them in the reply).")] = "session",
+    topic: Annotated[str, Field(description="For a shared item: the topic (id) whose sessions take it.")] = "",
+) -> str:
+    """Queue work as it turns up, in the same message: a failure, a fix, a thing to check, a job to read back, a
+    file to send, the next pieces of what you are on. Never refused: with no open session it goes to the shared lane."""
+    g = graphs.G()
+    now = time.time()
+    with g.tx():
+        ensure(g)
+        s = _session(g, session)
+        sid = s["id"] if s else ""
+        ln = (lane or "session").strip().lower()
+        if ln not in LANES:
+            ln = "session"
+        if ln == "session" and not sid:
+            ln = "user"
+        if isinstance(text, list):
+            if len(text) > 1 and ln == "session":
+                lines = _queue_work(g, sid, text, None, "pushed", now)
+                return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)])
+            text = "; ".join(str(t) for t in text)
+        t = (text or "").strip()
+        c = (card or "").strip()
+        if not t and not c:
+            return "Nothing pushed: give the text of what to do, or a card."
+        if len(t) > MAX_TEXT:
+            t = t[:MAX_TEXT]
+        kind = "card" if c else "task"
+        i, new = put(g, lane=ln, session=sid, kind=kind, ref=c, text=t, why="pushed", priority=priority,
+                     topic=(topic or "").strip(), now=now)
+        if ln == "wait" and sid:
+            g.db.execute("UPDATE k_queue SET session = ? WHERE id = ?", (sid, i))
+        row = get(g, i)
+        line = f"\n{have_line(g, sid, now)}" if sid else ""
+    return f"PUSHED {i}" + ("" if new else " (already queued: the same item)") + f" · {ln} · " + describe(row, now).strip() + line
+
+
+_BRANCH = re.compile(r"\d+")
+
+
+def _unsaid(g: Graph, sid: str, row: dict[str, Any], response: str) -> list[str]:
+    """What an ack left out, said and not refused: a response that says nothing, a message whose work is on no list."""
+    out = []
+    if (response or "").strip().rstrip(".!").lower() in SAYS_NOTHING:
+        out.append("  RESPONSE missing: say what it came to (a value, a node, a file), as whoever takes this up reads only that")
+    if row["ref"] == INTAKE and not g.db.execute(
+            "SELECT 1 FROM k_queue WHERE lane = 'session' AND session = ? AND kind = 'task' AND created >= ?",
+            (sid, row["created"])).fetchone():
+        out.append("  NO WORK QUEUED from this message: push(session, [<each piece, in order>]) — unless answering is all it asks")
+    return out
+
+
+def ack(
+    session: Annotated[str, Field(description="The session start returned.")],
+    item: Annotated[int, Field(description="The item's number (pop shows it).")],
+    response: Annotated[str, Field(description="What doing it came to: a value, a node id, a file, a short answer. Not 'done' or 'checked'.")] = "",
+    queue: Annotated[list[str] | None, Field(description="The work it opened or holds, one line a piece, in the order to do it: queued in this call.")] = None,
+    branch: Annotated[str, Field(description="For a card: the numbers of the steps whose IF held (e.g. '1,3'); their cards are queued next. Empty: none held.")] = "",
+    outcome: Annotated[str, Field(description="done · dropped (not to be done: say why in response) · later (put it back).")] = "done",
+    next: Annotated[bool, Field(description="Take the next item in the same call.")] = True,  # noqa: A002
+) -> str:
+    """Report what the item came to (or that it is dropped, or put back), with the work it opened: `queue` puts
+    each piece in the queue. For a card, name the branches taken: only those are expanded. Returns the next item."""
+    g = graphs.G()
+    hb = graphs.hb()
+    now = time.time()
+    with g.tx():
+        s = _need_session(g, session)
+        ensure(g)
+        row = get(g, int(item))
+        if row is None:
+            raise QueueError(f"REFUSED: no item {item}. pop(peek=True) lists what is queued. Nothing was changed.")
+        oc = (outcome or "done").strip().lower()
+        if oc not in ("done", "dropped", "later"):
+            oc = "done"
+        lines = []
+        if oc == "later":
+            g.db.execute("UPDATE k_queue SET state = 'ready', lease_session = NULL, lease_until = NULL, response = ?"
+                         " WHERE id = ?", ((response or "").strip() or None, row["id"]))
+            lines.append(f"ITEM {row['id']} put back.")
+        else:
+            g.db.execute("UPDATE k_queue SET state = ?, closed = ?, response = ?, lease_session = NULL,"
+                         " lease_until = NULL WHERE id = ?", (oc, now, (response or "").strip() or None, row["id"]))
+            lines.append(f"ITEM {row['id']} {oc}.")
+        if oc == "done" and row["kind"] == "card":
+            try:
+                steps = [i for i in hb.get_entry(row["ref"])["items"] if i["kind"] == "step"]
+            except Exception:  # noqa: BLE001 — the card is gone: nothing to branch to
+                steps = []
+            # the branches named, and the parts: a step that sends on under no condition is work whenever the card is.
+            # A named step at which the card ends leaves out the parts after it.
+            named = list(dict.fromkeys(int(x) for x in _BRANCH.findall(branch)))
+            stop = min((n for n in named if 1 <= n <= len(steps) and steps[n - 1].get("ends")), default=len(steps) + 1)
+            parts = [n for n, st in enumerate(steps, 1) if st.get("goto") and not st.get("when") and n < stop]
+            for n in sorted({*named, *parts}):
+                if not 1 <= n <= len(steps):
+                    lines.append(f"  step {n}: the card has no such step")
+                    continue
+                st = steps[n - 1]
+                if st.get("goto"):
+                    i, new = put(g, lane="session", session=s["id"], kind="card", ref=st["goto"], mandatory=True,
+                                 parent=row["id"], text=row["text"] if row["ref"] == INTAKE else "",
+                                 why=f"step {n} of {row['ref']}: {st.get('when') or st['text']}"[:200], now=now)
+                    lines.append(f"  step {n} → {st['goto']} queued ({i})" + ("" if new else ", already queued"))
+                elif st.get("ends"):
+                    lines.append(f"  step {n}: the card ends here")
+        opened = _queue_work(g, s["id"], queue or [], row["id"], f"opened by {row['id']}", now)
+        lines += ["  queued:", *("  " + x for x in opened)] if opened else []
+        if oc == "done":
+            lines += _unsaid(g, s["id"], row, response)
+        if next:
+            lines += ["", take(g, s["id"], "", now)]
+        lines.append(have_line(g, s["id"], now))
+    return "\n".join(lines)
+
+
+TOOLS = [pop, push, ack]

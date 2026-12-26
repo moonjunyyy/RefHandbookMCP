@@ -16,10 +16,10 @@ BASIS = "basis"  # the source rests on the target: the only link a check follows
 
 # type -> (the letter its short names start with, what one node of it states, its states: the first is the default)
 TYPES: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "directive": ("U", "one thing the user asked, decided or corrected, in their words",
+    "directive": ("U", "one thing the user is after (an ask, a decision, a correction): its intent, inferred, not their wording",
                   ("active", "question", "answered", "done", "blocked", "superseded")),
     "criterion": ("C", "one criterion a judgment is made by", ("mandatory", "free", "superseded")),
-    "reading": ("R", "one reading of a term the user uses", ("proposed", "confirmed", "superseded", "refuted")),
+    "reading": ("R", "one reading of a term the user uses, or one possible intent of what they said", ("proposed", "confirmed", "superseded", "refuted")),
     "symbol": ("S", "one symbol and what it denotes", ("proposed", "confirmed", "superseded")),
     "assumption": ("A", "one premise", ("proposed", "on", "off", "superseded", "stale")),
     "unknown": ("Z", "one unknown, isolated so that nothing rests on its value", ("isolated", "superseded")),
@@ -50,8 +50,12 @@ CLASSES: dict[str, set[str]] = {
     "k_live": {"queued", "running", "blocked"},
     "u_open": {"active", "question"},
 }
+AWAITS = "awaits"  # a plan waits for its target to end (a job): its next action is due when the target is finished
+AWAITING, DUE = "running", "queued"  # a plan's state while what it awaits is in flight, and once that has ended
 EDGES = (
     ("on", "worked_on_by", "A plan or a directive works on the target (where it works, not what it rests on)."),
+    (AWAITS, "awaited_by",
+     "A plan waits for the target to end (a job): its next action is due when the target is finished."),
     ("replaces", "replaced_by", "The source stands in place of the target; it does not rest on it."),
     ("member", "member_of", "A configuration contains this premise."),
     ("of", "has_verdict", "A verdict cell judges this claim."),
@@ -101,7 +105,7 @@ RULES = [
     _r("w_doc_planned", "derive", 'w_doc_planned(Dn) :- attr(Dn, plan, P), P != null, P != "".'),
     # a session and the topics it worked in; a directive another open session has in hand
     _r("w_s_topic", "derive", """
-        w_s_topic(S, E) :- node(S, session, _), edge(S, touched, X), edge(E, ref, X), node(E, entry, _).
+        w_s_topic(S, E) :- node(S, session, _), edge(S, touched, X), not node(X, entry, _), edge(E, ref, X), node(E, entry, _).
         w_s_topic(S, E) :- node(S, session, _), edge(S, touched, E), node(E, entry, _).
     """),
     _r("w_held", "derive", "w_held(S, X) :- node(S, session, _), edge(T, touched, X), node(T, session, open), T != S."),
@@ -199,15 +203,15 @@ RULES = [
        "w_o_review(N) :- node(Self, entry, _), attr(Self, sessions, T), attr(Self, reviewed, R), N = T - R, N >= 7.",
        "REVIEW: {N} sessions since this topic's procedure was last reviewed (lookup('review'))", "entry", "info"),
 
-    # ── close: what keeps a session (Self) from ending ──
+    # ── close: what a session (Self) leaves; said at end, never holding it open (the work queue carries it) ──
     _r("w_b_directive", "close",
        "w_b_directive(R) :- w_s_topic(Self, E), w_row(E, X, R, directive), class(X, u_open),"
        " not edge(Self, touched, X), not edge(Self, carry, X), not w_held(Self, X).",
-       "DIRECTIVE {R} is open: this session neither changed it (set) nor carried it (carry)", "session"),
+       "DIRECTIVE {R} is open: this session neither changed it (set) nor carried it (carry)", "session", "warn"),
     _r("w_b_no_directive", "close",
        "w_b_no_directive(Self) :- w_wrote(Self), not w_touched_u(Self), not w_idle(Self).",
        "NO DIRECTIVE: nodes were written but none says what the user asked: add it as a directive, "
-       'or end(session, idle="<why nothing was asked>")', "session"),
+       'or end(session, idle="<why nothing was asked>")', "session", "warn"),
 ]
 
 

@@ -85,8 +85,10 @@ def test_publishing_replaces_the_apps_files(tmp_path):
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<h1>v1</h1>")
-    (dist / "assets" / "old.js").write_text("1")
     root = tmp_path / "root"
+    assert deploy.install_app(f, SITE, "wordgen", dist, root) == 1  # a build without the module its pages need
+    (dist / "app.js").write_text("export default () => {}")
+    (dist / "assets" / "old.js").write_text("1")
     target = root / "var/www/m00nny/apps/wordgen"
     (target / "assets").mkdir(parents=True)  # the layout before symlinks: a plain directory
     (target / "index.html").write_text("<h1>v0</h1>")

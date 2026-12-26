@@ -2,7 +2,7 @@
 
 A calendar is a thing of a group (docs/projects.md): a person has their own, and every project of
 theirs has one, and the site shows them together — one month grid, the person's events and their
-projects' on it, each calendar a chip above the grid. Phones take it as an iCalendar subscription.
+projects' on it, each calendar a box to tick above the grid. Phones take it as an iCalendar subscription.
 The service is `<name>-calendar` (its own user, its own state; `facts.ROLES` gives it port 8120),
 behind the site sign-in, and the pages app draws it (`/calendar`, `web/src/pages/calendar.ts`) and
 its widgets (`web/widgets/calendar.ts`: today — with the to-dos due by today under the events —, the
@@ -21,8 +21,8 @@ event is moved by dragging it onto another day or hour (`PATCH /events/<id>` wit
 `end`, the length kept) — a repeating one is not dragged, its series is changed in the dialog. Every
 object has its menu where it is (right-click, ⋯, Shift+F10): an event — open, duplicate, move or copy
 to another calendar, delete; a day — a new event (timed or all-day), the week or the month it is in; a
-calendar's chip — hide, only this one, rename and recolour, its own subscription address, delete (the
-name typed; the main one stays); the chips' ⋯ — a new calendar (the person's or a project's), show
+calendar's name above the grid — hide, only this one, rename and recolour, its own subscription address, delete (the
+name typed; the main one stays); the ⋯ after them — a new calendar (the person's or a project's), show
 all, the phone subscription. Sharing is by project: an event moved or copied onto a project's calendar
 is seen by its members; a subscription address carries a calendar to a phone. The day panel also
 lists the to-dos due that day, and a line written there is due that day.

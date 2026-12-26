@@ -1,89 +1,90 @@
-// The site's pages, over the services' APIs (docs/site.md "APIs and pages"), on the frame the sign-in
-// serves (/auth/static/site.js, docs/frame.md). One app for every page path: nginx serves this for /,
-// the portal's pages, the agents' pages and the board; the sign-in, Claude's consent and the approvals are server
-// pages of their own.
+// The site's shell (docs/frame.md §1.8, docs/site.md "APIs and pages"): nginx answers every page of the site with it. It
+// draws the header, its own pages (the main page, the store, the settings) and, at every path an app declared, that app's
+// module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
+// Claude's consent are server pages of their own.
 
-import { chrome, frame, h, header, keys, load, main, message, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, message, mountPage, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import type { Leave } from '/auth/static/site.js';
 import { t } from './lib/i18n';
+import { app } from './lib/app';
 import { canLeave } from './lib/navigation';
-import { closeGuide, pageGuide } from './lib/guides';
-import * as account from './pages/account';
-import * as agents from './pages/agents';
-import { boardPage } from './pages/board';
-import { presets } from './pages/flows';
-import { app, apps } from './pages/apps';
-import { calendar } from './pages/calendar';
-import { graph } from './pages/graph';
-import { vault } from './pages/vault';
+import { app as appPage, apps } from './pages/apps';
 import { home } from './pages/home';
-import * as projects from './pages/projects';
 import { settings } from './pages/settings';
 
-type Page = (...args: string[]) => Promise<void>;
+const own = app(() => [
+  [/^\/$/, home],
+  [/^\/apps\/?$/, apps],
+  [/^\/app\/([a-z0-9-]+)\/?$/, appPage],
+  [/^\/settings\/?$/, settings],
+], () => [{ at: /^\/$/, id: 'home', title: t('홈'), steps: [
+      { title: t('내 작업 공간'), text: t('앱을 추가하면 홈에 실행기가 생깁니다. 위젯 고르기에서 일정·노트 같은 내용을 바로 올릴 수 있습니다.'), target: '.widgets, .empty-home' },
+      { title: t('배치와 크기'), text: t('위젯 제목을 끌어 원하는 자리에 놓습니다 — 놓은 곳에 그대로 서고, 빈 줄도 그대로 남습니다. 크기는 오른쪽 아래 모서리나 ⋯ 메뉴로 바꿉니다. 키보드에서는 위젯에 초점을 두고 Alt+방향키로 한 칸씩 옮깁니다.'), target: '.widget' }] },
+          { at: /^\/apps/, id: 'apps', title: t('앱'), steps: [
+      { title: t('앱 찾기'), text: t('검색과 갈래로 앱을 찾고 이름을 눌러 기능과 연결 주소를 확인합니다.'), target: '.catalog' },
+      { title: t('내 앱에 추가'), text: t('추가한 앱은 상단 메뉴와 홈에 나타납니다. 앱의 ⋯ 메뉴에서 정보를 열거나 뺄 수 있습니다.'), target: '.my-apps, .store' }] },
+          { at: /^\/settings/, id: 'settings', title: t('설정'), steps: [
+      { title: t('나에게 맞게'), text: t('밝음·어두움과 언어, 시작 페이지를 고릅니다. 변경은 계정에 저장됩니다.'), target: '.settings-controls' },
+      { title: t('색과 배경'), text: t('모양에서 팔레트·글꼴·모서리와 배경 효과를 고릅니다. 색상 편집기는 밝음과 어두움의 배경·글자·상태 색을 각각 편집하고 저장 전 미리 보여줍니다.'), target: '#palette-editor' }] }]);
 
-function routes(): [RegExp, Page][] {
-  const p = frame.portal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return [
-    [/^\/$/, home],
-    [/^\/apps\/?$/, apps],
-    [/^\/app\/([a-z0-9-]+)\/?$/, app],
-    [/^\/calendar\/?$/, calendar],
-    [/^\/vault\/?$/, vault],
-    [/^\/vault\/([a-z0-9]+)\/?(.*)$/, vault],
-    [/^\/settings\/?$/, settings],
-    [/^\/board\/?$/, boardPage],
-    [/^\/handbook\/?$/, graph],
-    [/^\/projects\/?$/, projects.projects],
-    [/^\/projects\/join\/([^/]+)\/?$/, projects.join],
-    [/^\/projects\/([^/]+)\/?$/, projects.project],
-    [new RegExp(`^${p}/?$`), account.mine],
-    [new RegExp(`^${p}/admin/users/?$`), account.users],
-    [new RegExp(`^${p}/admin/users/new/?$`), account.newUser],
-    [new RegExp(`^${p}/admin/users/([^/]+)/?$`), account.user],
-    [new RegExp(`^${p}/admin/requests/?$`), account.requests],
-    [new RegExp(`^${p}/admin/invites/?$`), account.invites],
-    [/^\/agents\/?$/, agents.runs],
-    [/^\/agents\/runs\/([^/]+)\/?$/, agents.run],
-    [/^\/agents\/presets(?:\/([^/]+))?\/?$/, presets],
-    // the flows were a page of their own before every preset was one
-    [/^\/agents\/flows(?:\/([^/]+))?\/?$/, async (name?: string) => {
-      history.replaceState(null, '', `/agents/presets${name ? '/' + name : ''}${location.search}`);
-      return presets(name);
-    }],
-    [/^\/agents\/keys\/?$/, agents.keys],
-    [/^\/agents\/files\/?$/, agents.files],
-  ];
+let accepted = location.href;       // where the person is: the address of the page drawn last
+let leave: Leave | null = null;     // how to leave it
+let drawing = false;
+
+/** Whether the shell draws a path: an app's page, or its own. */
+const drawn = (path: string): boolean => pageAt(path) !== null || /^\/(?:apps|settings)?\/?$|^\/app\/[a-z0-9-]+\/?$/.test(path);
+
+async function render(before = ''): Promise<void> {
+  drawing = true;
+  try { leave?.(); } catch (e) { console.warn('leave', before, e); }
+  leave = null;
+  // what the page had put over itself goes with it: a menu, a card, a sheet whose link was followed
+  closeMenu(); closePeek();
+  for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) d.close();
+  keys([]);  // a page declares its own keys as it draws (docs/frame.md §5 R14); none carry over
+  const path = location.pathname;
+  const page = pageAt(path);
+  // signed out, the site says nothing of its apps, and so not whose page this is: the sign-in, and back here
+  if (!page && !frame.uid && !drawn(path)) { location.assign(`${frame.signin}/login?next=${encodeURIComponent(path + location.search)}`); return; }
+  const host = main();
+  try {
+    leave = page ? await mountPage(host, page, path)
+      : await drawPage(own, host, 'site', path);
+    showPending();
+  } catch (e) {
+    // an app whose build is from before it had a module is a document of its own still: the server answers its address
+    if (page && before && e instanceof TypeError && page.paths.some(p => p.startsWith('/apps/'))) { location.assign(location.href); return; }
+    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e))));
+  } finally {
+    drawing = false;
+  }
+  header();  // the page marked in it is another, and the apps the person has on may have changed on this one
 }
 
-async function render(): Promise<void> {
-  closeGuide();
-  const path = location.pathname;
-  keys([]);  // a page declares its own keys as it draws (docs/frame.md §5 R14); none carry over
-  for (const [re, page] of routes()) {
-    const m = path.match(re);
-    if (!m) continue;
-    try {
-      await page(...m.slice(1).filter((x): x is string => x !== undefined).map(decodeURIComponent));
-      showPending();
-      pageGuide(path);
-    } catch (e) {
-      replace(main(), pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e))));
-    }
-    header();  // the apps the person has on may have changed on this page
-    return;
-  }
-  replace(main(), pageHead(t('없는 페이지')), section('', h('p', null, t('이 주소에는 페이지가 없습니다.')),
-    h('a', { href: '/' }, t('홈으로'))));
+/** A press on a link to a page of the site: the shell draws it here, no document is loaded. While a page is still being
+ * drawn the browser goes there as it would — the page that comes late has no document to draw over. */
+function press(ev: MouseEvent): void {
+  if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || drawing) return;
+  const a = (ev.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+  if (!a || a.origin !== location.origin || a.hasAttribute('download') || (a.target && a.target !== '_self') || !drawn(a.pathname)) return;
+  if (a.hash && a.pathname === location.pathname && a.search === location.search) return;  // a place on this page
+  ev.preventDefault();
+  if (!canLeave()) return;
+  const before = accepted;
+  if (a.href !== location.href) history.pushState(null, '', a.href);
+  accepted = location.href;
+  void render(before).then(() => { if (!a.hash) window.scrollTo(0, 0); });
 }
 
 async function start(): Promise<void> {
   await load();
   chrome();
-  let accepted = location.href;
+  document.addEventListener('click', press);
   window.addEventListener('popstate', () => {
     if (!canLeave()) { history.pushState(null, '', accepted); return; }
+    const before = accepted;
     accepted = location.href;
-    void render();
+    void render(before);
   });
   document.addEventListener('vault-note-navigation', () => { accepted = location.href; });
   await render();

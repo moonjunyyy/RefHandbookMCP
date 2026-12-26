@@ -37,10 +37,26 @@ const CARDS = [
     links: [{ label: '열기', href: '/apps/eq-sandbox/' }], widgets: [{ id: 'boards', title: '최근 작업판', description: '최근에 연 작업판으로 바로', href: '/apps/eq-sandbox/widget.js', size: '1x1' }] },
   { id: 'wordgen', title: '글타래', description: '소설을 위한 키워드와 집필 메모', about: '무작위 키워드로 이야기를 틔웁니다.', tags: ['글쓰기'], code: '', icon: '✍️', href: '/apps/wordgen/', optional: true,
     links: [{ label: '열기', href: '/apps/wordgen/' }], widgets: [] },
+  { id: 'smb', title: 'SMB 저장소', description: '내 저장소를 탐색기나 Finder 에 붙이는 주소', tags: ['자료'], icon: '🗄️', href: '', optional: true, links: [], widgets: [],
+    about: "내 저장소는 SMB 로 열립니다. 이 서버의 SMB 포트는 표준(445)이 아닌 38445 라서, Windows 에서는 먼저 아래 명령으로 한 번 연결한 뒤 탐색기 주소를 엽니다(Windows 11 24H2 이상). macOS·Linux 는 smb:// 주소를 Finder 의 '서버에 연결'이나 파일 관리자에 그대로 넣습니다.",
+    code: [{ label: 'Windows — 한 번 연결(명령 프롬프트)', value: 'net use \\\\samba.example.org\\{user} /TCPPORT:38445' },
+           { label: 'Windows — 탐색기 주소', value: '\\\\samba.example.org\\{user}' },
+           { label: 'macOS · Linux · 그 밖', value: 'smb://samba.example.org:38445/{user}' }] },
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
-    links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
+    links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '샌드박스', href: '/sandbox' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
-const PAGES = ['/', '/apps', '/settings', '/account', '/account/', '/agents', '/agents/', '/calendar', '/vault', '/projects', '/board', '/handbook'];
+// the apps' pages as /me carries them, and the paths nginx answers with the shell: read from the site file (portal/site.py
+// checks it; here each [[app]]'s own lines are enough), so the mock never says of an app what the site does not
+const DECLARED = require('fs').readFileSync(require('path').join(__dirname, '../../deploy/site.toml'), 'utf8').split(/^\[\[app\]\]$/m).slice(1).map((x) => {
+  const own = (k) => (new RegExp(`^${k} = (.*?)(?:  #.*)?$`, 'm').exec(x) || [])[1];
+  const app = JSON.parse(own('id')), module = JSON.parse(own('module') || '""');
+  const paths = JSON.parse((own('pages') || (module ? `["/apps/${app}/"]` : '[]')).replace(/@@portal_root@@/g, '/account'));
+  return { app, module: module && !module.startsWith('/') ? `/apps/${app}/${module}` : module, paths };
+});
+// the equations' build is in a repository of its own (EQ_ROOT): without its module the app's page here is a bare document
+const EQ_MODULE = require('fs').existsSync(require('path').join(EQ, 'app.js'));
+const PAGES = DECLARED.filter((x) => x.module && (x.app !== 'eq-sandbox' || EQ_MODULE));
+const shell = (p) => DECLARED.some((x) => (x.app === 'site' || PAGES.includes(x)) && x.paths.some((d) => (d !== '/' && d.endsWith('/') ? p.startsWith(d) && !p.startsWith('/apps/') || p === d : p === d)));
 // the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
 // tag of both), a card, and what one topic opens into
 const GRAPH = {
@@ -58,13 +74,27 @@ const GRAPH = {
             { id: 'tag:charts', type: 'tag', title: 'charts' }],
     links: [{ s: 'n:e2', t: 'n:e1', kind: 'basis' }, { s: 'n:h1', t: 'n:e2', kind: 'basis' }, { s: 'n:e2', t: 'tag:charts', kind: 'tag' }],
   } },
+  // the same topic read as a tree (refhandbook/entry_api.tree_rows): down from the topic, and up from its claim
+  trees: {
+    'n:geo|down': { root: { id: 'n:geo', title: '로그 차트', type: 'entry' }, context: 'n:geo', direction: 'down', total: 3, cut: 0, rows: [
+      { id: 'n:e1', depth: 0, name: 'E1', type: 'object', state: 'established', head: 'the object', also: [], outside: [], below: 0, seen: false, finished: false },
+      { id: 'n:e2', depth: 1, name: 'E2', type: 'object', state: 'established', head: 'its chart', also: [], outside: ['num/A1'], below: 0, seen: false, finished: false },
+      { id: 'n:h1', depth: 2, name: 'H1', type: 'claim', state: 'open', head: 'the chart is smooth', also: ['E1'], outside: [], below: 0, seen: false, finished: false }] },
+    'n:h1|up': { root: { id: 'n:h1', title: 'geo/H1 · the chart is smooth', type: 'claim' }, context: '', direction: 'up', total: 2, cut: 0, rows: [
+      { id: 'n:e2', depth: 0, name: 'geo/E2', type: 'object', state: 'established', head: 'its chart', also: [], outside: [], below: 0, seen: false, finished: false },
+      { id: 'n:e1', depth: 1, name: 'geo/E1', type: 'object', state: 'established', head: 'the object', also: [], outside: [], below: 0, seen: false, finished: false }] },
+  },
 };
+// what the person wrote on the site over the graph (refhandbook/graph_api.py edit): a topic's title (its content) and
+// question, a statement's text — by node id; reset() forgets it
+let said = new Map();
+const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config'];  // read on the graph pages, changed elsewhere
 // the sizes a cell may have, in the grid's units — GRID of them make a cell's side (portal/site.py SIZES and GRID, as /me carries them)
 const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, { id: '1x1', cols: 2, rows: 2 }, { id: '2x1', cols: 4, rows: 2 }, { id: '1x2', cols: 2, rows: 4 }, { id: '2x2', cols: 4, rows: 4 },
                { id: '3x1', cols: 6, rows: 2 }, { id: '3x2', cols: 6, rows: 4 }, { id: '4x2', cols: 8, rows: 4 }];
 // the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
-const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'settings', 'account', 'wordgen'].map(id => id + ':1');
+const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen'].map(id => id + ':1');
 const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
@@ -79,7 +109,7 @@ function resetBoard() {
     shares: [{ id: 's1', kind: 'preset', name: 'daily', author: 'bob', title: '아침 보고', about: '매일 아침 보고서', version: 1, imports: 0, created: 1, updated: 1,
                hidden: false, hidden_why: null, payload: { title: '아침 보고', goal: '오늘의 보고', limits: { policy: 'default', max_turns: 20 }, flow } }],
     mine: { preset: [{ name: 'daily', title: '아침 보고', why: '' }],
-            layer: [{ name: 'greeter', title: 'a hello tool', why: '' }, { name: 'child', title: 'child', why: '이 레이어는 내 레이어 위에 쌓여 있어 공유할 수 없습니다: base@1' }] } };
+            layer: [{ name: 'greeter', title: 'a hello tool', why: '' }, { name: 'child', title: 'child', why: '이 기능 단위는 내 기능 단위 위에 쌓여 있어 공유할 수 없습니다: base@1' }] } };
 }
 
 // ── the calendar, in memory ───────────────────────────────────────────────
@@ -98,6 +128,13 @@ const CATALOGUE = [
   { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },
   { app: 'tasks', name: '할 일', keys: [{ key: 'task.assign', name: '할 일의 담당 정하기' }] }];
 const ALL = CATALOGUE.flatMap((a) => a.keys.map((k) => k.key));
+const ME = { uid: 'tester', display_name: '테스터', mail: 'tester@example.org', uid_number: 10001, gid_number: 10001, home: '/home/tester',
+             groups: ['admin', 'tester', 'user'], login_shell: '/bin/zsh' };
+const USERS = [{ uid: 'tester', display_name: '테스터', name: '테스터', mail: 'tester@example.org', groups: ['admin', 'tester', 'user'], disabled: false, complete: true },
+               { uid: 'bob', display_name: '밥', name: '밥', mail: 'bob@example.org', groups: ['bob', 'user', 'lab'], disabled: false, complete: true },
+               { uid: 'alice', display_name: '앨리스', name: '앨리스', mail: 'alice.long-address@example.org', groups: ['alice', 'user'], disabled: false, complete: false },
+               { uid: 'dave', display_name: '', name: '데이브', mail: 'dave@example.org', groups: ['dave'], disabled: true, complete: true },
+               { uid: 'erin', display_name: '에린', name: '에린', mail: '', groups: ['erin', 'user'], disabled: false, complete: true }];
 let lab, labRights;  // lab's base, groups and grants; what the tester may do in lab (the calendar service's answer)
 function labView() {
   return { cn: 'lab', gid: 30001, title: '실험실', description: '', join_policy: 'request', listed: true, created: 1, created_by: 'tester', archived: null,
@@ -125,7 +162,7 @@ function expand(e, lo, hi) {
 }
 
 // ── the vault, in memory ──────────────────────────────────────────────────
-let vaults, files;
+let vaults, files, folders;  // folders: the ones made empty (a folder with a file in it is in the files' paths)
 const sha = (text) => require('crypto').createHash('sha256').update(text).digest('hex');
 function tree() {
   const top = { name: '', path: '', type: 'dir', children: [] };
@@ -140,33 +177,257 @@ function tree() {
     const parent = folder(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
     parent.children.push({ name: rel.split('/').pop(), path: rel, type: rel.endsWith('.md') ? 'note' : 'file', mtime: files.get(rel).mtime, size: files.get(rel).text.length });
   }
+  for (const rel of [...folders].sort()) folder(rel);
   return top;
 }
 const links = (text) => [...text.matchAll(/\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]/g)].map((m) => m[1].trim());
 const resolve = (target) => { const t = target.replace(/^\/+|\/+$/g, ''); for (const c of [t, `${t}.md`]) if (files.has(c)) return c; const tail = `${t.split('/').pop().toLowerCase()}.md`; return [...files.keys()].find((p) => p.split('/').pop().toLowerCase() === tail) || null; };
 
-// ── the agents' workspace (/work), in memory: path → text for a file, null for a folder ────────────
-let work;
+// ── a place of files, in memory: path → text for a file, null for a folder — the agents' workspace (/work) and the
+// storage places of the files app (/files: the tester's own, a project's), each over the same API (lib/folder.ts)
+let work, stores, mounted;  // mounted: the directories the policies mount, by their place's id (agents/places.py)
 const under = (rel, top) => rel === top || rel.startsWith(`${top}/`);
-function workEntries(dir) {
+function entriesOf(map, dir) {
   const out = new Map();
-  for (const [rel, text] of work) {
+  for (const [rel, text] of map) {
     if (dir && !rel.startsWith(`${dir}/`)) continue;
     const rest = dir ? rel.slice(dir.length + 1) : rel;
     if (!rest) continue;
     const name = rest.split('/')[0], deeper = rest.includes('/');
-    if (!out.has(name)) out.set(name, deeper || text === null ? { name, kind: 'dir', size: 0 } : { name, kind: 'file', size: Buffer.byteLength(text) });
+    if (!out.has(name)) out.set(name, { ...rowOf(map, dir ? `${dir}/${name}` : name, deeper || text === null), name });
   }
   return [...out.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
-const workDir = (rel) => !rel || work.get(rel) === null || [...work.keys()].some((k) => k.startsWith(`${rel}/`));
+// what a listing says of an entry besides its name (portal/filecore.py listing); the time goes by the name, so a sort by it shows
+function rowOf(map, rel, dir) {
+  const inside = [...map.keys()].filter((k) => k.startsWith(`${rel}/`)).map((k) => k.slice(rel.length + 1).split('/')[0]);
+  const mtime = Date.UTC(2026, 11, 1 + (rel.length * 7) % 20, 3, 10) / 1000;
+  return dir ? { kind: 'dir', size: 0, mtime, mode: 0o755, items: new Set(inside).size }
+    : { kind: 'file', size: Buffer.byteLength(map.get(rel)), mtime, mode: /\.sh$|^tool$/.test(rel) ? 0o755 : 0o644 };
+}
+const isDir = (map, rel) => !rel || map.get(rel) === null || [...map.keys()].some((k) => k.startsWith(`${rel}/`));
 
 function resetWork() {
   work = new Map([['notes.txt', 'remember the milk\n'], ['runs/r1/report.md', '# done\n'], ['runs/r1/data/x.csv', '1,2\n']]);
+  mounted = new Map([['cccc000011112222', new Map([['src/main.py', 'print(1)\n'], ['RefHandbookMCP/README.md', '# R\n'], ['NNG-lean/README.md', '# N\n'], ['OnlineViL/README.md', '# O\n'], ['README.md', '# Workspace\n'], ['.git/HEAD', 'ref: refs/heads/dev\n']])],
+                     ['dddd000011112222', new Map([['Papers/a.pdf', '%PDF'], ['index.md', '# Vault\n']])]]);
+}
+const SANDBOX = [{ id: 'work', name: '/work', targets: ['/work'], source: '', ro: false, shared: false, policies: ['default', 'dev'], status: 'ok', reason: '' },
+                { id: 'dddd000011112222', name: '/Vault', targets: ['/Vault'], source: '/data/tester/Vault', ro: true, shared: false, policies: ['dev'], status: 'ok', reason: '' },
+                { id: 'cccc000011112222', name: '/Workspace', targets: ['/Workspace'], source: '/data/tester/workspace', ro: false, shared: false, policies: ['dev'], status: 'ok', reason: '' }];
+
+// the storage places (portal/vault.py storage()): the tester's, a project's, and a project with no storage yet
+const STORAGE = [{ id: 'aaaa000011112222', path: '/data/tester', group: null, ready: true, why: '', ro: false, status: 'ok', reason: '' },
+                 { id: 'bbbb000011112222', path: '/project/chain', group: 'chain', ready: true, why: '', ro: false, status: 'ok', reason: '' },
+                 { id: '', path: '/project/lab', group: 'lab', ready: false, why: 'no-storage', ro: false, status: '', reason: '' }];
+function resetStores() {
+  stores = new Map([['aaaa000011112222', new Map([['Papers/draft.md', '# Draft\n'], ['photo.png', 'PNG'], ['.bashrc', 'hidden\n']])],
+                    ['bbbb000011112222', new Map([['plan.txt', 'the plan\n']])]]);
+}
+
+// ── the approvals (refhandbook/agents/approvals.py), in memory: what waits, the policies, the records, the jobs
+let appr;
+const AT = Date.UTC(2026, 11, 20, 3, 10) / 1000;
+const recordOf = (kind, name, more = {}) => ({ kind, name, state: 'active', version: 2, pending: null, author: 'model', changed_by: 'user', changed: AT, review_after: AT + 30 * 86400,
+  retire_at: null, replaced_by: null, reason: null, description: '', spec: {}, body: '', has_body: kind === 'script' || kind === 'layer', used_by: [], history: [{ version: 2, author: 'user', created: AT, note: 'typed' }, { version: 1, author: 'model', created: AT - 86400, note: '' }], ...more });
+const IMAGE = 'sys:ubuntu-26.04';
+const containerOf = (name, more = {}) => ({ name, description: '', image: IMAGE, egress: [], exec_work: false, units: [], mounts: [], timeout: 120, memory_mb: 1024, cpus: 1, disk_mb: 2048, tmp_mb: 512, concurrent: 2, ...more });
+const unitOf = (name, more = {}) => ({ name, image: IMAGE, to: IMAGE, build: 1, state: 'built', job: null, error: '', description: '', needs: [], env: {}, server: false, container: 'build', script: `mkdir -p /opt/${name}\n`, holds: [{ path: `/opt/${name}`, how: 'new' }], ...more });
+function resetApprovals() {
+  appr = {
+    grants: [{ kind: 'policy', name: 'dev', version: 3, current: 2, author: 'model', asked: AT, note: '외부 접속 하나 더', widens: ['the egress npm'], now: { image: IMAGE, egress: ['pypi'] }, spec: { image: IMAGE, egress: ['pypi', 'npm'] }, body: '' }],
+    rules: [{ id: 'rv_basis', record: true, phase: 'check', severity: 'refuse', message: '근거 없는 주장', why: '같은 지적이 두 번 있었다', body: 'rv_basis(R) :- w_row(Self, X, R, claim).', approval: 'abcdef123456', replaces: [] }],
+    runs: [{ id: 'run:ask1', title: '주간 정리', goal: '지난주 노트를 정리한다', preset: null, requested: AT, by: 'model' }],
+    containers: [containerOf('build', { description: '기능 단위를 짓는 곳', egress: ['github', 'pypi'], exec_work: true }),
+      containerOf('dev', { description: '개발', egress: ['pypi'], exec_work: true, units: ['tool-text@1', 'node@2'],
+        mounts: [{ source: '/data/tester/workspace', target: '/Workspace', rw: true, place: 'cccc000011112222', status: 'ok', reason: '' }, { source: '/data/tester/Vault', target: '/Vault', rw: false, place: 'dddd000011112222', status: 'ok', reason: '' }] }),
+      // from before there was an image: it borrows the host's commands
+      containerOf('sci', { description: '과학 계산', image: 'host', units: ['sci-python@7', 'tool-text@1'], host: { commands: ['sh', 'cat', 'python3'], network: false, ports: 'any' } })],
+    units: [unitOf('tool-text', { description: '글과 찾기 도구: jq, ripgrep, fd', build: 2, env: { PATH: '/opt/tool-text/bin:$PATH' } }),
+      unitOf('node', { description: 'Node LTS 와 npm', build: 2 }),
+      unitOf('ml-python', { description: 'torch(CPU)와 timm', needs: ['node@2'], holds: [{ path: '/usr/local/lib/python3.14/dist-packages/torch', how: 'new' }, { path: '/etc/ld.so.cache', how: 'changed' }] }),
+      unitOf('lean-438', { description: 'Lean 4.38.0-rc2', build: null, state: 'building', job: 'job:cc33', holds: [] }),
+      unitOf('sys:fonts', { description: '한글 글꼴', server: true, container: null, script: '' }),
+      unitOf('sci-python', { description: 'numpy, scipy, sympy', image: 'host', to: 'host', build: 7, container: 'sci', script: 'pip install numpy\n' })],
+    records: [recordOf('policy', 'dev', { pending: 3, spec: { image: IMAGE, layers: ['tool-text@1', 'node@2'] } }), recordOf('policy', 'build', {}), recordOf('policy', 'sci', { spec: { image: 'host' } }),
+      recordOf('script', 'fsx', { description: '이름 붙은 뿌리 위의 파일 동작을 한 모듈로 모은 것', spec: { policy: 'dev', interpreter: 'python3', requires: ['grep', 'find'] }, body: 'print("hi")\n' }),
+      recordOf('script', 'old-probe', { state: 'retired', reason: 'unused for 60 days', retire_at: AT, replaced_by: 'fsx', spec: { policy: 'dev' }, body: 'true\n' }),
+      recordOf('rule', 'rv_basis', { state: 'proposed', version: 1, spec: { phase: 'check', severity: 'refuse', message: '근거 없는 주장' }, body: 'rv_basis(R) :- w_row(Self, X, R, claim).\n' }),
+      recordOf('egress', 'pypi', { description: 'Python 패키지', spec: { hosts: ['pypi.org', 'files.pythonhosted.org'], ports: [443] } }),
+      recordOf('egress', 'npm', { description: 'npm 패키지', spec: { hosts: ['registry.npmjs.org'], ports: [443] } }),
+      recordOf('egress', 'arxiv', { description: 'arXiv', spec: { hosts: ['arxiv.org', 'export.arxiv.org'], ports: [443] } }),
+      recordOf('egress', 'github', { description: 'GitHub', spec: { hosts: ['github.com'], ports: [443] } }),
+      recordOf('egress', 'web', { description: '공개 호스트 전부', spec: { hosts: ['*'], ports: [443] } }),
+      recordOf('layer', 'tool-text', { description: '글과 찾기 도구', used_by: [{ kind: 'policy', name: 'dev' }], spec: { policy: 'build' }, body: 'mkdir -p /opt/tool-text\n' }),
+      recordOf('layer', 'node', { spec: { policy: 'build' } }), recordOf('layer', 'ml-python', { spec: { policy: 'build' } }), recordOf('layer', 'lean-438', { spec: { policy: 'build' } }), recordOf('layer', 'sci-python', { spec: { policy: 'sci' } })],
+    jobs: [{ id: 'job:aa11', state: 'done', script: 'fsx', args: ['ws', 'sh', '--cd=RefHandbookMCP', 'git log -3'], exit: 0, command: null, unit: null, container: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 9.1, verdict: null },
+      { id: 'job:bb22', state: 'failed', script: 'fsx', args: [], exit: 1, command: null, unit: null, container: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 75, verdict: { passed: false, condition: 'failed == 0' } },
+      { id: 'job:cc33', state: 'running', script: 'layer:lean-438', command: null, unit: 'lean-438', args: [], exit: null, container: 'build', author: 'kernel', submitted: AT, started: AT, ended: null, verdict: null },
+      { id: 'job:dd44', state: 'done', script: 'shell', command: 'cd RefHandbookMCP && git log -3\ngit status --short', unit: null, args: [], exit: 0, container: 'dev', author: 'model', submitted: AT, started: AT, ended: AT + 0.4, verdict: null }],
+    decided: [],
+  };
+}
+const actionsOf = (r) => (r.state === 'retired' ? ['restore'] : ['rename', 'deprecate', 'review', 'remove', ...(r.kind === 'policy' || r.kind === 'rule' ? [] : ['edit'])]);
+function approvals(route, req, rest) {
+  const no = (status, message) => json(route, status, { error: { code: status === 404 ? 'not_found' : 'invalid', message } });
+  const m = rest.split('/').map(decodeURIComponent), get = req.method() === 'GET';
+  if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
+  if (rest === 'overview') return json(route, 200, { uid, grants: appr.grants, rules: appr.rules, runs: appr.runs, containers: appr.containers.length, records: appr.records.filter((r) => r.state !== 'retired').length });
+  if (m[0] === 'grants' || m[0] === 'rules' || (m[0] === 'runs' && !get)) {
+    const d = body(req);
+    appr.decided.push([m.join('/'), d]);
+    if (m[0] === 'grants') appr.grants = appr.grants.filter((g) => g.name !== m[2]);
+    if (m[0] === 'rules') appr.rules = appr.rules.filter((r) => r.id !== m[1]);
+    if (m[0] === 'runs') appr.runs = appr.runs.filter((r) => r.id !== m[1]);
+    return json(route, 200, { said: '했습니다' });
+  }
+  if (m[0] === 'runs') { const r = appr.runs.find((x) => x.id === m[1]); return json(route, 200, { id: m[1], title: r?.title ?? '', goal: r?.goal ?? '', input: r?.goal ?? '', waits: !!r, by: 'model', requested: AT, preset: null, error: null, flow: null, proposal: { max_agents: 2 }, unbounded: [] }); }
+  if (rest === 'records') return json(route, 200, { records: appr.records });
+  if (m[0] === 'records') {
+    const r = appr.records.find((x) => x.kind === m[1] && x.name === m[2]);
+    if (!r) return no(404, `그런 기록이 없습니다: ${m[2]}`);
+    if (!get) {
+      const d = body(req);
+      appr.decided.push([m.join('/'), d]);
+      if (d.action === 'rename') r.name = d.new;
+      if (d.action === 'deprecate') { r.state = 'deprecated'; r.reason = d.why; }
+      if (d.action === 'remove') r.state = 'retired';
+      if (d.action === 'restore') { r.state = 'active'; r.reason = null; }
+      if (d.action === 'edit') { r.version += 1; r.spec = d.spec; r.body = d.body; r.history.unshift({ version: r.version, author: 'user', created: AT, note: d.note }); }
+      return json(route, 200, { said: `${m[2]}: 했습니다` });
+    }
+    return json(route, 200, { ...r, actions: actionsOf(r) });
+  }
+  return no(404, 'no such api');
+}
+
+// ── the sandbox (refhandbook/agents/containers.py), over the same store: the containers, the images, the units, the jobs
+function sandbox(route, req, rest) {
+  const no = (status, message) => json(route, status, { error: { code: status === 404 ? 'not_found' : 'invalid', message } });
+  const m = rest.split('?')[0].split('/').map(decodeURIComponent), get = req.method() === 'GET';
+  const recordFor = (kind, name) => appr.records.find((r) => r.kind === kind && r.name === name) ?? null;
+  const onImage = (u) => u.image !== 'host' || u.to !== 'host';
+  const stacked = (name) => appr.containers.flatMap((c) => c.units.filter((x) => x.split('@')[0] === name).map((x) => ({ container: c.name, build: Number(x.split('@')[1]) })));
+  const unitLine = (u) => ({ name: u.name, image: u.image, to: u.to, build: u.build, state: u.state, job: u.job, error: u.error, description: u.description, needs: u.needs, env: u.env, server: u.server, record: recordFor('layer', u.name) });
+  const offered = { images: [IMAGE], image: IMAGE, roots: [{ path: '/data/tester', ro: false, name: '' }], error: '', egress: ['arxiv', 'github', 'npm', 'pypi', 'web'].map((name) => ({ name, description: name })),
+    units: appr.units.filter((u) => u.build && u.image !== 'host').map((u) => ({ name: u.name, image: u.image, build: u.build, description: u.description, needs: u.needs })) };
+  if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
+  if (rest === 'containers') {
+    const lines = appr.containers.map((c) => ({ ...c, record: recordFor('policy', c.name) }));
+    return json(route, 200, { containers: lines.filter((c) => c.image !== 'host'), moving: { containers: lines.filter((c) => c.image === 'host'), units: appr.units.filter((u) => !onImage(u)).map(unitLine) },
+      waiting: appr.records.filter((r) => r.pending).map((r) => ({ kind: r.kind, name: r.name })), base: { timeout: 120, memory_mb: 2048, cpus: 2, disk_mb: 2048, tmp_mb: 512, concurrent: 2 }, offered });
+  }
+  if (m[0] === 'containers') {
+    let c = appr.containers.find((x) => x.name === m[1]);
+    if (!get) {
+      const d = body(req);
+      if (/[^0-9.,]/.test(String(d.timeout ?? ''))) return no(400, `timeout: 숫자로 적어 주세요 ('${d.timeout}')`);
+      if (!c) { c = containerOf(m[1]); appr.containers.push(c); appr.records.push(recordOf('policy', m[1], { version: 1 })); }
+      const pin = (x) => (x.includes('@') ? x : `${x}@${appr.units.find((u) => u.name === x).build}`);
+      Object.assign(c, { ...d, units: d.units ? d.units.map(pin) : c.units, mounts: d.mounts.filter((x) => x.source).map((x) => c.mounts.find((o) => o.source === x.source && o.target === x.target && o.rw === x.rw) ?? { ...x, place: '', status: 'pending', reason: '' }) });
+      if (c.image !== 'host') delete c.host;
+    }
+    if (!c) return no(404, `그런 컨테이너가 없습니다: ${m[1]}`);
+    const r = recordFor('policy', m[1]);
+    return json(route, 200, { ...c, record: r, actions: actionsOf(r), offered, used_by: appr.records.filter((x) => x.kind !== 'policy' && x.state !== 'retired' && x.spec.policy === m[1]).map((x) => ({ kind: x.kind, name: x.name })) });
+  }
+  if (rest === 'images') return json(route, 200, { images: [{ name: IMAGE, description: '우분투 26.04 와 파이썬 3.14', created: '2026-12-25T16:26:00+0900', sha256: 'ab'.repeat(32), current: true,
+    containers: appr.containers.filter((c) => c.image === IMAGE).map((c) => c.name), units: appr.units.filter((u) => u.image === IMAGE).map((u) => u.name) }] });
+  if (rest === 'sizes') return json(route, 200, { images: { [IMAGE]: 3.1e9 }, units: Object.fromEntries(appr.units.flatMap((u) => [1, 2, 7].map((b) => [`${u.name}@${b}`, 1.2e8 * b]))) });
+  if (rest === 'units') return json(route, 200, { units: appr.units.filter(onImage).map((u) => ({ ...unitLine(u), containers: stacked(u.name) })), images: [IMAGE], moving: appr.units.filter((u) => !onImage(u)).length });
+  if (m[0] === 'units') {
+    let u = appr.units.find((x) => x.name === m[1]);
+    if (!get) {
+      const d = body(req);
+      if (!d.script.trim()) return no(400, 'a layer needs a body');
+      if (!u) { u = unitOf(m[1], { build: null, holds: [] }); appr.units.push(u); appr.records.push(recordOf('layer', m[1], { version: 1, spec: { policy: d.container } })); }
+      Object.assign(u, { container: d.container, needs: d.needs, description: d.description, env: Object.fromEntries(d.env.split('\n').filter(Boolean).map((x) => x.split(/=(.*)/s).slice(0, 2))), script: d.script, to: IMAGE, state: 'building', job: 'job:cc33' });
+      return json(route, 200, { said: `${m[1]}: 짓기 시작했습니다.` });
+    }
+    if (!u) return no(404, `그런 기능 단위가 없습니다: ${m[1]}`);
+    const by = stacked(u.name), r = recordFor('layer', u.name);
+    return json(route, 200, { ...unitLine(u), container: u.container, script: u.script, holds: u.holds, more: false, containers: by, used_by: r?.used_by ?? [], actions: r ? actionsOf(r) : [],
+      builds: u.build ? [...new Set([u.build, ...by.map((x) => x.build)])].sort((a, b) => b - a).map((b) => ({ build: b, image: u.image, created: '2026-12-26T13:00:00+0900', needs: u.needs, containers: by.filter((x) => x.build === b).map((x) => x.container) })) : [],
+      offered: { ...offered, containers: appr.containers.filter((c) => c.image !== 'host').map((c) => c.name) } });
+  }
+  if (m[0] === 'jobs' && m.length === 1) return json(route, 200, { jobs: appr.jobs });
+  if (m[0] === 'jobs') {
+    const j = appr.jobs.find((x) => x.id === m[1]);
+    return j ? json(route, 200, { ...j, interpreter: 'python3', timeout: 120, form: null, values: null, why: '', cwd: null, record: j.script === 'fsx' ? { kind: 'script', name: 'fsx' } : null, awaited_by: [{ id: 'n:1', text: '끝나면 결과를 읽는다', state: 'done' }], stdout: 'db494a2 a job\n', stderr: j.state === 'failed' ? 'boom\n' : '', cut: { stdout: 0, stderr: 0 }, now: AT })
+      : no(404, '그런 작업이 없습니다');
+  }
+  return no(404, 'no such api');
+}
+
+/** One place's files API (the agents' /files, a storage place's …/files): `sub` is what follows the files prefix. */
+function placeFiles(route, req, sub, q, map, opts) {
+  const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
+  const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
+  if (sub === '' && req.method() === 'GET') {
+    if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ro: !!opts.ro });
+    return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', ro: !!opts.ro, size: Buffer.byteLength(map.get(rel)), text: map.get(rel) })
+      : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
+  }
+  if (sub === '/download' && q.getAll('path').length > 1) {
+    const ps = q.getAll('path'), parents = [...new Set(ps.map((x) => x.slice(0, Math.max(0, x.lastIndexOf('/')))))];
+    const name = (parents.length === 1 && parents[0].split('/').pop()) || opts.name;
+    if (ps.some((x) => !map.has(x) && !isDir(map, x))) return json(route, 404, { error: { code: 'not_found', message: 'no such file' } });
+    return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
+  }
+  if (sub === '/download') {
+    const name = rel.split('/').pop() || opts.name;
+    if (isDir(map, rel)) return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
+    return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Content-Disposition': `attachment; filename="${name}"` }, body: map.get(rel) });
+  }
+  if (sub === '/info') {
+    const held = [...map].filter(([k]) => !rel || k.startsWith(`${rel}/`));
+    if (rel && !map.has(rel) && !held.length) return json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
+    const row = rowOf(map, rel, isDir(map, rel));
+    return json(route, 200, { path: rel, name: rel.split('/').pop(), ...row, where: [opts.where, rel].filter(Boolean).join('/'),
+      ...(row.kind === 'dir' ? { total: { files: held.filter(([, x]) => x !== null).length, folders: 0, bytes: held.reduce((n, [, x]) => n + (x ? Buffer.byteLength(x) : 0), 0), more: false } } : {}) });
+  }
+  if (opts.ro && req.method() !== 'GET') return no(`${opts.where} is read-only`);
+  if (sub === '/raw') return route.fulfill({ status: 200, contentType: 'text/plain', body: map.get(rel) || '' });
+  const up = /^\/upload(?:\/(\w+))?$/.exec(sub);
+  if (up) return uploaded(route, req, up[1], (x) => map.has(x) || isDir(map, x), (x, data) => map.set(x, data.toString()));
+  if (sub === '/mkdir' && req.method() === 'POST') {
+    const d = body(req).path;
+    if (map.has(d) || isDir(map, d)) return no(`'${d}' already exists`);
+    map.set(d, null); return json(route, 201, { path: d });
+  }
+  const move = (f, t) => { for (const k of [...map.keys()].filter((k) => under(k, f))) { map.set(t + k.slice(f.length), map.get(k)); map.delete(k); } };
+  if (sub === '/move' && req.method() === 'POST' && Array.isArray(body(req).from)) {
+    const { from, into } = body(req);
+    const pairs = from.map((f) => [f, (into ? `${into}/` : '') + f.split('/').pop()]);
+    for (const [f, t] of pairs) {
+      if (map.has(t) || isDir(map, t)) return no(`'${t}' already exists`);
+      if (under(into, f)) return no(`'${into}' is '${f}' itself or inside it`);
+    }
+    for (const [f, t] of pairs) move(f, t);
+    return json(route, 200, { moved: pairs.map(([f, t]) => ({ from: f, path: t })) });
+  }
+  if (sub === '/move' && req.method() === 'POST') {
+    const { from, to } = body(req);
+    if (map.has(to) || isDir(map, to)) return no(`'${to}' already exists`);
+    if (under(to, from)) return no(`'${to}' is '${from}' itself or inside it`);
+    if (![...map.keys()].some((k) => under(k, from))) return no(`no '${from}' in ${opts.name}`);
+    move(from, to);
+    return json(route, 200, { from, path: to });
+  }
+  if (sub === '' && req.method() === 'DELETE') {
+    const rels = q.getAll('path').map((x) => x.replace(/^\/+|\/+$/g, ''));
+    if (!rels.length || rels.some((x) => !x)) return no(`${opts.name} itself cannot be removed`);
+    if (rels.some((x) => ![...map.keys()].some((k) => under(k, x)))) return no(`no such entry in ${opts.name}`);
+    if (opts.trash && !rels.every((x) => under(x, '.trash'))) { for (const x of rels) move(x, `.trash/${x}`); return json(route, 200, { deleted: rels, trash: rels.map((x) => `.trash/${x}`) }); }
+    for (const x of rels) for (const k of [...map.keys()].filter((k) => under(k, x))) map.delete(k);
+    return json(route, 200, { deleted: rels.length === 1 ? rels[0] : rels });
+  }
+  return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
 }
 
 function reset() {
   for (const s of Object.values(store)) s.clear();
+  said = new Map();
   extraCards = [];
   uid = 'tester';
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
@@ -175,8 +436,11 @@ function reset() {
   lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
   labRights = ALL.slice();
   resetWork();
+  resetStores();
+  resetApprovals();
   resetBoard();
   vaults = [{ id: 'v1', name: 'Research', path: '/data/tester/Research', status: 'ok', reason: '', created: 1 }];
+  folders = new Set();
   files = new Map([
     ['Home.md', { text: '# Home\n\nStart at [[Ideas/Operators]] and [[Lie algebras|the algebras]]. An operator $T$ acts. #math\n\n$$\\int_0^1 x\\,dx = \\tfrac12$$\n', mtime: 3 }],
     ['Ideas/Operators.md', { text: '# Operators\n\nSee [[Home]] and [[Missing note]]. #draft\n', mtime: 2 }],
@@ -195,6 +459,42 @@ const file = (route, root, rel) => {
 const cookie = (req, name) => (new RegExp(`(?:^|; )${name}=([^;]*)`).exec(req.headers().cookie || '') || [])[1];
 const body = (req) => JSON.parse(req.postData() || '{}');
 
+// uploads in pieces (portal/uploads.py): one protocol for every place. The mock's piece is 8 bytes, so a file takes several;
+// `taken` says whether a name stands in the place, `put` puts the whole there
+const sending = new Map();
+let sendingN = 0;
+function uploaded(route, req, id, taken, put) {
+  const CHUNK = 8;
+  const free = (p) => {
+    if (!taken(p)) return p;
+    const i = p.lastIndexOf('/'), head = p.slice(0, i + 1), name = p.slice(i + 1), dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    for (let n = 2; ; n++) { const c = `${head}${stem} (${n})${ext}`; if (!taken(c)) return c; }
+  };
+  if (!id && req.method() === 'POST') {
+    const d = body(req);
+    if (taken(d.path) && d.rename !== true) return json(route, 409, { error: { code: 'conflict', message: `이미 있는 이름입니다: ${d.path}` } });
+    const u = { id: `u${++sendingN}`, path: free(d.path), size: d.size, parts: [], at: 0 };
+    if (!u.size) { put(u.path, Buffer.alloc(0)); return json(route, 201, { path: u.path, size: 0, done: true }); }
+    sending.set(u.id, u);
+    return json(route, 201, { id: u.id, path: u.path, size: u.size, offset: 0, chunk: CHUNK });
+  }
+  const u = sending.get(id);
+  if (!u) return json(route, 404, { error: { code: 'not_found', message: '그런 올리기가 없습니다.' } });
+  if (req.method() === 'GET') return json(route, 200, { id, path: u.path, size: u.size, offset: u.at, chunk: CHUNK });
+  if (req.method() === 'DELETE') { sending.delete(id); return json(route, 200, { cancelled: id }); }
+  const at = Number(new URL(req.url()).searchParams.get('offset'));
+  const data = req.postDataBuffer() || Buffer.alloc(0);
+  if (at !== u.at) return json(route, 409, { error: { code: 'conflict', message: `the upload stands at ${u.at}` } });
+  u.parts.push(data);
+  u.at += data.length;
+  if (u.at < u.size) return json(route, 200, { id, offset: u.at });
+  const path = free(u.path);
+  put(path, Buffer.concat(u.parts));
+  sending.delete(id);
+  return json(route, 200, { path, size: u.size, done: true });
+}
+
 async function handle(route) {
   const req = route.request();
   const url = new URL(req.url());
@@ -205,9 +505,9 @@ async function handle(route) {
   }
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
-    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
+    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], pages: uid ? PAGES : [], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
   }
-  if (p === '/apps/wordgen/api/me') return json(route, 200, { uid });
+  if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
   if ((m = /^\/apps\/(site|eq-sandbox|wordgen)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
@@ -217,8 +517,27 @@ async function handle(route) {
     if (req.method() === 'PUT') { s.set(m[2], req.postData() || 'null'); return route.fulfill({ status: 204, body: '' }); }
     return json(route, 404, { error: 'no such api' });
   }
+  if (p.startsWith('/account/api/v1/') && !p.startsWith('/account/api/v1/projects')) {
+    const rest = p.slice('/account/api/v1'.length);
+    if (rest === '/me' && req.method() === 'GET') return json(route, 200, { user: ME, roles: ['admin'], shells: ['/bin/bash', '/bin/zsh'], requests: true, invites: true,
+      may: { view_users: true, create_user: true, review_requests: true, manage_invites: true } });
+    if (rest === '/me' || rest === '/me/password') return json(route, 200, {});
+    if (rest === '/users') return json(route, 200, USERS.filter((u) => !q.get('q') || JSON.stringify(u).includes(q.get('q'))));
+    const one = /^\/users\/([a-z0-9_-]+)$/.exec(rest);
+    if (one) {
+      const u = USERS.find((x) => x.uid === one[1]);
+      if (!u) return json(route, 404, { error: { code: 'not_found', message: 'no such user' } });
+      return json(route, 200, { user: { ...u, uid_number: 10002, gid_number: 10002, home: `/home/${u.uid}`, login_shell: '/bin/bash', failed_logins: 0 },
+        may: { reset_password: true, unlock: true, set_enabled: true, delete_user: true, manage_groups: true }, addable_groups: ['admin', 'lab'] });
+    }
+    if (rest === '/requests') return json(route, 200, [{ id: 'r1', uid: 'carol', name: '캐롤', mail: 'carol@example.org', created: 1765000000,
+      purpose: '실험실의 공유 노트와 캘린더를 쓰려고 신청합니다. 다음 학기 세미나 준비에 씁니다.' }]);
+    if (rest === '/invites') return json(route, 200, [{ id: 'i1', note: '새로 온 학생에게', created_by: 'tester', created: 1765000000, expires: 1765600000 }]);
+    return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
+  }
   if (p === '/account/api/v1/projects') return json(route, 200, { projects: [{ cn: 'lab', title: '실험실', member: true, role: 'owner', members: ['tester', 'bob'] }], may_create: true });
   if (p === '/account/api/v1/projects/lab' && req.method() === 'GET') return json(route, 200, labView());
+  if (p === '/account/api/v1/projects/chain' && req.method() === 'GET') return json(route, 200, { ...labView(), cn: 'chain', gid: 30002, title: '사슬', storage: '/project/chain', storage_ready: true });
   if (p === '/account/api/v1/projects/lab/base' && req.method() === 'PUT') { lab.base = ALL.filter((k) => (body(req).keys || []).includes(k)); return json(route, 200, labView()); }
   if ((m = /^\/account\/api\/v1\/projects\/lab\/roles\/([\w-]+)$/.exec(p))) {
     if (req.method() === 'DELETE') { lab.groups = lab.groups.filter((g) => g.id !== m[1]); return json(route, 200, labView()); }
@@ -308,14 +627,22 @@ async function handle(route) {
   if (p.startsWith('/vault/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
     const rest = p.slice('/vault/api/v1/'.length);
+    if (rest === 'storage' && req.method() === 'GET') return json(route, 200, { places: STORAGE });
+    if ((m = /^storage\/(\w+)\/files(\/.*)?$/.exec(rest))) {
+      const map = stores.get(m[1]);
+      if (!map) return json(route, 404, { error: '그런 저장소가 없습니다.' });
+      return placeFiles(route, req, m[2] || '', q, map, { name: 'storage', trash: true, where: STORAGE.find((x) => x.id === m[1]).path });
+    }
     if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: places.filter((p) => p.ready).map((p) => p.path), places });  // my storage, and a project's
     if (rest === 'vaults' && req.method() === 'POST') {
       const d = body(req), where = '/data/tester';
       if (d.path && d.path.split('/').includes('..')) return json(route, 400, { error: "경로에 '..' 은 쓰지 않습니다." });
       if (!d.path || !(d.path === where || d.path.startsWith(`${where}/`))) return json(route, 400, { error: `${d.path} 은(는) 볼트로 등록할 수 있는 곳이 아닙니다. 등록할 수 있는 곳: ${where} 안의 폴더` });
-      const missing = /Nowhere/.test(d.path);
-      const v = { id: `v${vaults.length + 1}`, name: d.name || d.path.split('/').pop(), path: d.path, status: missing ? 'error' : 'ok',
-                  reason: missing ? '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.' : '', created: 2 };
+      // a folder that is not there: asked about first ({error: {code: 'missing'}}), made when the person says so
+      if (/Nowhere/.test(d.path) && d.create !== true) return json(route, 404, { error: { code: 'missing', message: `${d.path} 폴더가 없습니다. 만들까요?` } });
+      const gone = /Gone/.test(d.path);  // registered while its storage was not reached: root says later that it is not there
+      const v = { id: `v${vaults.length + 1}`, name: d.name || d.path.split('/').pop(), path: d.path, status: gone ? 'error' : 'ok', missing: gone,
+                  reason: gone ? '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.' : '', created: 2 };
       vaults.push(v); return json(route, 201, v);
     }
     if ((m = /^vaults\/(\w+)$/.exec(rest))) {
@@ -324,14 +651,36 @@ async function handle(route) {
       if (req.method() === 'PATCH') { const name = (body(req).name || '').trim(); if (!name) return json(route, 400, { error: '이름을 적으세요.' }); v.name = name; return json(route, 200, v); }
       if (req.method() === 'DELETE') { vaults = vaults.filter((x) => x !== v); return route.fulfill({ status: 204, body: '' }); }
     }
+    if ((m = /^vaults\/(\w+)\/create$/.exec(rest)) && req.method() === 'POST') {
+      const v = vaults.find((x) => x.id === m[1]);
+      if (!v) return json(route, 404, { error: '그런 볼트가 없습니다.' });
+      v.status = 'ok'; v.reason = ''; v.missing = false;  // the folder made, as the person
+      return json(route, 200, v);
+    }
     if ((m = /^vaults\/(\w+)\/retry$/.exec(rest)) && req.method() === 'POST') {
       const v = vaults.find((x) => x.id === m[1]);
       if (!v) return json(route, 404, { error: '그런 볼트가 없습니다.' });
       v.status = 'ok'; v.reason = '';  // the folder was made meanwhile
       return json(route, 200, v);
     }
+    if ((m = /^vaults\/(\w+)\/upload(?:\/(\w+))?$/.exec(rest))) {
+      return uploaded(route, req, m[2], (x) => files.has(x) || folders.has(x), (x, data) => files.set(x, data.toString()));
+    }
+    if ((m = /^vaults\/(\w+)\/mkdir$/.exec(rest)) && req.method() === 'POST') {
+      const d = body(req).path;
+      if (files.has(d) || folders.has(d) || [...files.keys()].some((k) => k.startsWith(`${d}/`))) return json(route, 409, { error: `이미 있는 이름입니다: ${d}` });
+      folders.add(d); return json(route, 201, { path: d });
+    }
     if ((m = /^vaults\/(\w+)\/move$/.exec(rest)) && req.method() === 'POST') {
       const d = body(req);
+      const held = [...files.keys()].filter((k) => k.startsWith(`${d.from}/`));
+      if (folders.has(d.from) || held.length) {  // a folder moves with what it holds
+        if (d.to === d.from || d.to.startsWith(`${d.from}/`)) return json(route, 400, { error: `폴더를 제 안으로 옮길 수 없습니다: ${d.to}` });
+        for (const k of held) { files.set(d.to + k.slice(d.from.length), files.get(k)); files.delete(k); }
+        for (const f of [...folders]) if (f === d.from || f.startsWith(`${d.from}/`)) { folders.delete(f); folders.add(d.to + f.slice(d.from.length)); }
+        if (!held.length) folders.add(d.to);
+        return json(route, 200, { path: d.to });
+      }
       if (!files.has(d.from)) return json(route, 404, { error: `그런 노트가 없습니다: ${d.from}` });
       if (files.has(d.to)) return json(route, 409, { error: `이미 있는 이름입니다: ${d.to}` });
       files.set(d.to, files.get(d.from)); files.delete(d.from); return json(route, 200, { from: d.from, to: d.to });
@@ -348,7 +697,11 @@ async function handle(route) {
         const text = body(req).text; files.set(rel, { text, mtime: Date.now() / 1000 });
         return json(route, 200, { path: rel, sha256: sha(text), mtime: Date.now() / 1000, size: text.length });
       }
-      if (what === 'file' && req.method() === 'DELETE') { if (!files.delete(rel)) return json(route, 404, { error: 'no such note' }); return json(route, 200, { path: rel, trash: `.trash/${rel}` }); }
+      if (what === 'file' && req.method() === 'DELETE') {
+        const held = [...files.keys()].filter((k) => k.startsWith(`${rel}/`)), dir = folders.has(rel) || held.length > 0;  // a folder goes whole
+        for (const k of held) files.delete(k);
+        for (const f of [...folders]) if (f === rel || f.startsWith(`${rel}/`)) folders.delete(f);
+        if (!dir && !files.delete(rel)) return json(route, 404, { error: 'no such note' }); return json(route, 200, { path: rel, trash: `.trash/${rel}` }); }
       if (what === 'search') { const s = (q.get('q') || '').toLowerCase(); const hits = s ? [...files].filter(([, f]) => f.text.toLowerCase().includes(s)).map(([path_, f]) => ({ path: path_, title: path_.split('/').pop().replace(/\.md$/, ''), snippet: f.text.slice(0, 60) })) : []; return json(route, 200, { q: s, hits }); }
       if (what === 'links' && slowLinks) { await new Promise((r) => setTimeout(r, slowLinks)); }
       if (what === 'links') { const own = links((files.get(rel) || { text: '' }).text).map((x) => ({ path: resolve(x), text: x })); const back = [...files].filter(([src, f]) => src !== rel && links(f.text).some((x) => resolve(x) === rel)).map(([src]) => src).sort(); return json(route, 200, { path: rel, links: own, backlinks: back }); }
@@ -362,77 +715,76 @@ async function handle(route) {
     }
     return json(route, 404, { error: 'no such api' });
   }
+  if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',
+    status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'] }]);
+  if (req.method() === 'GET' && p === '/agents/api/v1/options') return json(route, 200, { providers: ['anthropic', 'openai', 'custom'], formats: ['anthropic', 'openai-chat'], roles: ['lead', 'worker', 'verifier'], context: ['full', 'trim'], handoff: ['digest', 'all'],
+    retention: ['all', 'verified'], efforts: ['', 'high'], policies: ['default', 'dev'], defaults: { max_agents: 3, max_spawns: 12, max_depth: 2, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', handoff: 'digest', retention: 'verified', policy: 'default', effort: '' }, max_routes: 8 });
+  if (req.method() === 'GET' && p === '/agents/api/v1/presets') return json(route, 200, [{ name: 'daily', title: '아침 보고', goal: '오늘의 보고를 쓴다', schedules: [],
+    flow: { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', key: 'anthropic/main', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] } }]);
+  if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
+    { id: 'run:a1', title: '아침 보고', preset: 'daily', phase: 'done', agents: 1, tokens: 12000, requested_by: 'me', requested: 1765000000 },
+    { id: 'run:a2', title: '긴 조사 — 여러 블럭을 거치는 실행', preset: '', phase: 'requested', agents: 3, tokens: 0, requested_by: 'model', requested: 1765003600 }]);
+  if (/\/agents\/api\/v1\/runs\/run:a[12]$/.test(decodeURIComponent(p)) && req.method() === 'GET') {  // the list's runs, bare
+    const id = decodeURIComponent(p).split('/').pop(), asked = id === 'run:a2';
+    return json(route, 200, { id, title: asked ? '긴 조사' : '아침 보고', phase: asked ? 'requested' : 'done', state: 'closed', requested_by: asked ? 'model' : 'user', goal: '오늘의 보고', input: '', preset: asked ? null : 'daily',
+      recipe: { input: '', title: '', grant: {}, flow: null }, error: null, grant: null, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: asked ? '/approvals/runs/run:a2' : null,
+      usage: { input: 0, output: 0, cache_read: 0 }, tree: [], result: null, board: [], branches: null });
+  }
   if (decodeURIComponent(p) === '/agents/api/v1/runs/run:b1' && req.method() === 'GET') {  // a run that ended, with its branches (agents/branches.py)
-    return json(route, 200, { id: 'run:b1', title: '노트 정리', phase: 'done', state: 'closed', requested_by: 'user', goal: '노트 정리', input: '노트 정리',
-      recipe: { input: '노트 정리', title: '', grant: {}, flow: null }, error: null, grant: null, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,
+    return json(route, 200, { id: 'run:b1', title: '노트 정리', phase: 'done', state: 'closed', requested_by: 'user', goal: '노트 정리', input: '노트 정리', preset: 'daily',
+      recipe: { input: '노트 정리', title: '', grant: {}, flow: null }, error: null, warnings: [],
+      grant: { routes: [{ key: 'anthropic/main', model: 'claude-x', roles: ['lead', 'worker'] }], max_agents: 2, max_spawns: 6, max_depth: 1, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'verified', policy: 'dev' }, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,
       usage: { input: 10, output: 20, cache_read: 0 }, tree: [], result: { outcome: 'done', text: '정리했습니다', notes: [] }, board: [],
       branches: { branch: 'run/b1', why: '', repos: [
         { repo: '/Workspace/RefHandbookMCP', state: 'merged', files: 3, why: '' },
         { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md' },
         { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '' }] } });
   }
+  if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
+  if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
+  if (p === '/agents/api/v1/places') return json(route, 200, { places: SANDBOX });
+  const at = /^\/agents\/api\/v1\/places\/(\w+)\/files(\/.*)?$/.exec(p);
+  if (at) {
+    const place = SANDBOX.find((x) => x.id === at[1]);
+    return place ? placeFiles(route, req, at[2] || '', q, mounted.get(at[1]) || work, { name: place.name.slice(1), trash: true, ro: place.ro, where: place.name })
+      : json(route, 404, { error: { code: 'not_found', message: `no place ${at[1]}` } });
+  }
   if (p.startsWith('/agents/api/v1/files')) {
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
-    const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
-    const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
-    if (p === '/agents/api/v1/files' && req.method() === 'GET') {
-      if (workDir(rel)) return json(route, 200, { path: rel, kind: 'dir', entries: workEntries(rel) });
-      return work.has(rel) ? json(route, 200, { path: rel, kind: 'file', size: Buffer.byteLength(work.get(rel)), text: work.get(rel) })
-        : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
-    }
-    if (p === '/agents/api/v1/files/download' && q.getAll('path').length > 1) {
-      const ps = q.getAll('path'), parents = [...new Set(ps.map((x) => x.slice(0, Math.max(0, x.lastIndexOf('/')))))];
-      const name = (parents.length === 1 && parents[0].split('/').pop()) || 'work';
-      if (ps.some((x) => !work.has(x) && !workDir(x))) return json(route, 404, { error: { code: 'not_found', message: 'no such file' } });
-      return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
-    }
-    if (p === '/agents/api/v1/files/download') {
-      const name = rel.split('/').pop() || 'work';
-      if (workDir(rel)) return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'Content-Disposition': `attachment; filename="${name}.zip"` }, body: 'PK\u0005\u0006' + '\u0000'.repeat(18) });
-      return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Content-Disposition': `attachment; filename="${name}"` }, body: work.get(rel) });
-    }
-    if (p === '/agents/api/v1/files/mkdir' && req.method() === 'POST') {
-      const d = body(req).path;
-      if (work.has(d) || workDir(d)) return no(`'${d}' already exists`);
-      work.set(d, null); return json(route, 201, { path: d });
-    }
-    if (p === '/agents/api/v1/files/move' && req.method() === 'POST' && Array.isArray(body(req).from)) {
-      const { from, into } = body(req);
-      const pairs = from.map((f) => [f, (into ? `${into}/` : '') + f.split('/').pop()]);
-      for (const [f, t] of pairs) {
-        if (work.has(t) || workDir(t)) return no(`'${t}' already exists`);
-        if (under(into, f)) return no(`'${into}' is '${f}' itself or inside it`);
-      }
-      for (const [f, t] of pairs) for (const k of [...work.keys()].filter((k) => under(k, f))) { work.set(t + k.slice(f.length), work.get(k)); work.delete(k); }
-      return json(route, 200, { moved: pairs.map(([f, t]) => ({ from: f, path: t })) });
-    }
-    if (p === '/agents/api/v1/files/move' && req.method() === 'POST') {
-      const { from, to } = body(req);
-      if (work.has(to) || workDir(to)) return no(`'${to}' already exists`);
-      if (under(to, from)) return no(`'${to}' is '${from}' itself or inside it`);
-      const moving = [...work.keys()].filter((k) => under(k, from));
-      if (!moving.length) return no(`no '${from}' in the workspace`);
-      for (const k of moving) { work.set(to + k.slice(from.length), work.get(k)); work.delete(k); }
-      return json(route, 200, { from, path: to });
-    }
-    if (p === '/agents/api/v1/files' && req.method() === 'DELETE') {
-      const rels = q.getAll('path').map((x) => x.replace(/^\/+|\/+$/g, ''));
-      if (!rels.length || rels.some((x) => !x)) return no('the workspace itself cannot be removed');
-      if (rels.some((x) => ![...work.keys()].some((k) => under(k, x)))) return no('no such entry in the workspace');
-      for (const x of rels) for (const k of [...work.keys()].filter((k) => under(k, x))) work.delete(k);
-      return json(route, 200, { deleted: rels.length === 1 ? rels[0] : rels });
-    }
-    return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
+    return placeFiles(route, req, p.slice('/agents/api/v1/files'.length), q, work, { name: 'work', where: '/work' });
   }
-  if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read-only, {error: {code, message}} as the handbook says it
+  if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read, and the person's edit of a node; {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
     const id = new URL(req.url()).searchParams.get('id') || '';
     const none = () => json(route, 404, { error: { code: 'not_found', message: `no node '${id}'` } });
     if (p.endsWith('/graph')) return json(route, 200, GRAPH.overview);
     if (p.endsWith('/graph/entry')) return GRAPH.entries[id] ? json(route, 200, { id, ...GRAPH.entries[id] }) : none();
-    const n = [...GRAPH.overview.nodes, ...Object.values(GRAPH.entries).flatMap(e => e.nodes)].find(x => x.id === id);
-    return n ? json(route, 200, { id, type: n.kind || n.type, state: n.state || '', author: 'model', title: n.title, name: '', content: `${n.title}\n본문`, cut: false,
-                                  out: { ref: 2 }, in: { ref: 1 } }) : none();
+    if (p.endsWith('/tree')) {
+      const dir = new URL(req.url()).searchParams.get('dir') || 'down', tree = GRAPH.trees[`${id}|${dir}`];
+      return tree ? json(route, 200, tree) : json(route, 200, { root: { id, title: id, type: 'row' }, context: '', direction: dir, total: 0, cut: 0, rows: [] });
+    }
+    const find = (i) => [...GRAPH.overview.nodes, ...Object.values(GRAPH.entries).flatMap(e => e.nodes)].find(x => x.id === i);
+    const shown = (n) => {  // /node: a topic's content is its title; a statement's title is its name and its first line
+      const w = said.get(n.id) || {}, type = n.kind || n.type, entry = type === 'entry';
+      const content = w.content ?? (entry ? n.title : `${n.title}\n본문`);
+      const title = entry ? content : w.content === undefined ? n.title : `${n.title.split(' · ')[0]} · ${content.split('\n')[0]}`;
+      return { id: n.id, type, state: n.state || '', author: w.content === undefined ? 'model' : 'user', title, name: '', content, cut: false,
+               evidence: entry ? '' : 'measured (job:aa11bb22cc)', out: { ref: 2 }, in: { ref: 1 },
+               leaves: entry ? [{ link: 'ref', id: 'n:e1', type: 'object', state: 'established', title: 'E1 · the object', reads: true }, { link: 'ref', id: 'card:geo-where', type: 'card', state: '', title: 'Geo: where things are', reads: false }] : [],
+               reaches: [{ link: 'ref', id: 'n:geo', type: 'entry', state: '', title: '로그 차트', reads: true }], ...(entry ? { question: w.question ?? '' } : {}) };
+    };
+    if (p.endsWith('/node/edit') && req.method() === 'POST') {  // the person's edit: a topic's title or question, a statement's text
+      const { id: at, field, value } = body(req), n = find(at);
+      if (!n) return json(route, 404, { error: { code: 'not_found', message: `no node '${at}'` } });
+      const type = n.kind || n.type, fields = type === 'entry' ? ['title', 'question'] : FIXED_KINDS.includes(type) ? [] : ['text'];
+      if (!fields.includes(field)) return json(route, 400, { error: { code: 'invalid', message: `a ${type} takes ${fields.join(', ') || 'nothing'} here` } });
+      const text = field === 'title' ? String(value).split(/\s+/).filter(Boolean).join(' ') : String(value).trim();
+      said.set(at, { ...(said.get(at) || {}), [field === 'question' ? 'question' : 'content']: text });
+      const rests = (GRAPH.entries['n:geo'].links || []).filter((l) => l.t === at && l.kind === 'basis').map((l) => find(l.s).title);
+      return json(route, 200, { ...shown(n), rests_on_it: type === 'entry' ? [] : rests });
+    }
+    const n = find(id);
+    return n ? json(route, 200, shown(n)) : none();
   }
   if (p.startsWith('/board/api/v1/')) {  // the handbook's board: {error: {code, message}} as the handbook says it
     if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
@@ -506,14 +858,16 @@ async function handle(route) {
   }
   if (p === '/apps/eq-sandbox/widget.js') return file(route, EQ, 'widget.js');
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
-  if (p.startsWith('/apps/wordgen/') && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
-  if (p.startsWith('/apps/eq-sandbox/')) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
-  if (PAGES.includes(p) || p.startsWith('/account/') || p.startsWith('/app/') || p.startsWith('/vault/') || p.startsWith('/projects/') || p.startsWith('/agents/')) return file(route, DIST, 'index.html');
+  if (p.startsWith('/apps/wordgen/') && !shell(p) && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
+  if (p.startsWith('/apps/eq-sandbox/') && EQ_MODULE && !shell(p)) return file(route, EQ, p.slice('/apps/eq-sandbox/'.length));
+  if (p.startsWith('/apps/eq-sandbox/') && !EQ_MODULE) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
+  if (shell(p)) return file(route, DIST, 'index.html');
   return route.fulfill({ status: 404, body: 'not found' });
 }
 
 module.exports = {
   ORIGIN,
+  equations: EQ_MODULE,
   addCard: card => extraCards.push(card),
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,
@@ -531,8 +885,12 @@ module.exports = {
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,
+  folders: () => folders,
   work: () => work,
+  approvals: () => appr,
+  resetApprovals,
   resetWork,
+  stores: () => stores,
   setFile: (rel, text) => { files.set(rel, { text, mtime: Date.now() / 1000 }); },
   devices: () => devices.slice(),
   slowLinks: (ms) => { slowLinks = ms; },

@@ -14,7 +14,9 @@ private, link-local, reserved, through NAT64 or 6to4 or a mapped form: the host'
 stay out of reach); requires the tunnel to open with a TLS ClientHello whose server name is that
 same host (on a shared CDN address another name would reach another site; an encrypted
 ClientHello is refused); bounds every job (connections at once, bytes, idle time, lookups, its
-log) so none can starve another; and records the job's requests, admitted or refused.
+log) so none can starve another; and records the job's requests, admitted or refused. A connection
+past the bound waits its turn: tools open many at once (Mathlib's cache fetches thousands of files),
+and what they ask for is allowed, only not all at the same moment.
 """
 
 from __future__ import annotations
@@ -36,18 +38,25 @@ PORT = 3128  # the relay's port inside the sandbox
 HOST_RE = re.compile(r"^(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
 MAX_HEAD = 8192
 MAX_LOG = 200  # the latest requests kept per job (with counts of all of them)
-PER_JOB = 32  # connections at once, per job
-TOTAL = 512  # connections at once, every job together
+PER_JOB = 32  # connections carried at once, per job; the next ones wait
+TOTAL = 512  # connections carried at once, every job together; the next ones wait
+WAITING = 256  # connections that may wait, per job
+WAIT = 120.0  # seconds one waits for its turn
 IDLE = 300.0  # seconds a tunnel may sit with nothing moving
 ALLOW_PRIVATE = False  # tests only: admit loopback upstreams
 ALLOW_PLAIN = False  # tests only: tunnels that do not start with a TLS ClientHello naming the host
 
 
+ANY = "*"  # a pattern: every host by name, at a public address (the rest of what is asked of a tunnel stands)
+
+
 def host_ok(pattern: str) -> bool:
-    return bool(HOST_RE.match(pattern)) and "." in pattern.lstrip("*.")
+    return pattern == ANY or bool(HOST_RE.match(pattern)) and "." in pattern.lstrip("*.")
 
 
 def matches(host: str, pattern: str) -> bool:
+    if pattern == ANY:
+        return True
     host = host.lower().rstrip(".")
     if pattern.startswith("*."):
         return host.endswith(pattern[1:]) and host != pattern[2:]
@@ -133,7 +142,8 @@ class _Job:
     moved: int = 0
     refused: int = 0
     requests: int = 0
-    live: int = 0
+    waiting: int = 0
+    slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(PER_JOB))
     resolver: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(4))
 
 
@@ -145,7 +155,7 @@ class Supervisor:
     def __init__(self) -> None:
         self.loop = asyncio.new_event_loop()
         self.jobs: dict[str, _Job] = {}
-        self.live = 0
+        self.slots = asyncio.Semaphore(TOTAL)
         self._t = threading.Thread(target=self.loop.run_forever, name="rhb-egress", daemon=True)
         self._t.start()
 
@@ -165,7 +175,7 @@ class Supervisor:
             async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
                 await self._serve(box["j"], r, w)
 
-            server = await asyncio.start_unix_server(handle, path=str(path), limit=MAX_HEAD)
+            server = await asyncio.start_unix_server(handle, path=str(path), limit=MAX_HEAD, backlog=1024)
             os.chmod(path, 0o600)
             box["j"] = _Job(rules, server, d)
             self.jobs[key] = box["j"]
@@ -191,26 +201,46 @@ class Supervisor:
         return {"requests": list(j.log), "count": j.requests, "bytes": j.moved, "refused": j.refused}
 
     async def _serve(self, j: _Job, r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        if j.live >= PER_JOB or self.live >= TOTAL:
-            j.refused += 1
-            w.close()
-            return
-        j.live += 1
-        self.live += 1
         upstream: asyncio.StreamWriter | None = None
+        held: list[asyncio.Semaphore] = []
         try:
-            upstream = await self._tunnel(j, r, w)
+            if await self._turn(j, held):
+                upstream = await self._tunnel(j, r, w)
+            else:
+                w.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                await asyncio.wait_for(w.drain(), 10)
         except Exception:  # noqa: BLE001 — a connection's trouble ends that connection, nothing else
             pass
         finally:
-            j.live -= 1
-            self.live -= 1
+            for s in held:
+                s.release()
             for x in (w, upstream):
                 if x is not None:
                     try:
                         x.close()
                     except Exception:  # noqa: BLE001
                         pass
+
+    async def _turn(self, j: _Job, held: list[asyncio.Semaphore]) -> bool:
+        """Wait for a place among the connections carried at once: the job's own, then everybody's. False, and why in
+        the job's log, when too many wait already or none came free in time."""
+        why = f"{j.waiting} connections wait already"
+        if j.waiting < WAITING:
+            j.waiting += 1
+            try:
+                async with asyncio.timeout(WAIT):
+                    for s in (j.slots, self.slots):
+                        await s.acquire()
+                        held.append(s)
+                return True
+            except TimeoutError:
+                why = f"no place among the {PER_JOB} connections at once in {WAIT:.0f} s"
+            finally:
+                j.waiting -= 1
+        j.requests += 1
+        j.refused += 1
+        j.log.append({"at": round(time.time(), 3), "status": "refused", "why": why})
+        return False
 
     async def _tunnel(self, j: _Job, r: asyncio.StreamReader, w: asyncio.StreamWriter) -> asyncio.StreamWriter | None:
         j.requests += 1

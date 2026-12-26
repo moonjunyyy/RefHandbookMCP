@@ -18,3 +18,8 @@ export const LIST_SEPARATORS = /[,，、;\n\r]+/;
 export function splitList(text: string): string[] {
   return text.split(LIST_SEPARATORS).map(s => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()).filter(Boolean);
 }
+
+/** A new id. (crypto.randomUUID is only on https and localhost; the random bytes are everywhere.) */
+export function newId(kind: string): string {
+  return `${kind}-${Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')}`;
+}

@@ -1,15 +1,21 @@
 """The sandbox's capability kinds: policy, script, layer (kernel/capabilities.py has the life cycle).
 
-    policy  what a sandbox is: the commands it shows (or "*": every command of the host and its
-            layers), the network and its ports, the limits, the layers stacked on the base, and
-            mounts of the user's own data. A grant: a version the model writes that widens one waits
-            for the user's approval; narrowing takes effect at once.
+    policy  what a sandbox is: a container on an image (the whole root is the image's and what it holds
+            can run), the units stacked on it, what it may reach through egress, the limits, and mounts
+            of the user's own data. A grant: a version the model writes that widens one waits for the
+            user's approval; narrowing takes effect at once. Before there were images a policy borrowed
+            the host's userland and named the commands and the network it shows of it: once the server
+            has an image no new policy or layer stands on the host, and what does keeps working until
+            it is moved.
     script  an interpreter of its policy, a body, the commands it requires (checked against the
             policy at every write and every review) and an optional self-test (args, expected output)
             that its review runs as a job.
-    layer   a build script run as root inside a sandbox over the base (and parent layers); what it
-            installs under /usr/local, /opt and /etc becomes a read-only layer a policy can stack.
-            Built as a job; a build with the network is a grant.
+    layer   a build script run as root inside a sandbox over its policy's base (and parent layers);
+            what it changes (on an image anywhere, on the host's userland under /usr/local, /opt and
+            /etc) becomes a read-only layer a policy on the same base can stack: a unit of function
+            (기능 단위 on the site's pages), kept as a folder and chosen by name. Units have no order: two
+            that hold one path differently are stacked together only when one was built over the other
+            (its parents, which come along with it). Built as a job; a build with the network is a grant.
 
 What a version in force is, the runner reads from plain nodes the kinds write when a version comes
 into force: policy:<name> and script:<name> (as before the registry), and the layer's built tree.
@@ -21,20 +27,28 @@ import logging
 import os
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..kernel.capabilities import DAY, CapError, Kind, Registry, register
-from . import sandbox
+from . import forms, images, sandbox
+from .layers import ENV_HOOKS
+from .sandbox import HOST
 
 log = logging.getLogger("refhandbook.agents.capkinds")
 
 NUMBERS = {"timeout": float, "memory_mb": int, "cpus": float, "tmp_mb": int, "disk_mb": int, "concurrent": int}
-POLICY_FIELDS = {"commands", "network", "ports", "mounts", "layers", "exec_work", "egress", "description", *NUMBERS}
+POLICY_FIELDS = {"image", "commands", "network", "ports", "mounts", "layers", "exec_work", "egress", "description", *NUMBERS}
 RESERVED = ("/", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc", "/dev",
             "/work", "/tmp", "/run", "/job", "/root", "/sys", "/var")
 CMD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+# What only a policy on the host's userland says: which of the host's commands it shows, and the host's network. A
+# container's version holds none of them; where a sandbox is made they read as what a container is.
+HOST_FIELDS = ("commands", "network", "ports")
+CONTAINER = {"commands": ["*"], "network": False, "ports": "any"}
+FORMED = forms.FILLED  # what a script of a form declares
 
 
 def _ws(reg: Registry) -> Any:
@@ -120,6 +134,16 @@ def mount_resolve(ws: Any, source: str) -> tuple[str, bool]:
                    "not ready yet: the server mounts what a policy picks within a minute of its saving"))
 
 
+def mount_shared(ws: Any, host: str) -> bool:
+    """Whether a mountable directory is a project's: one of a group of the user's, not the user's own."""
+    from . import mounts
+
+    offered = _offers()
+    groups = mounts.group_names(ws.owner, offered)
+    return any(mounts.is_group(o) and any(mounts._under(host, r) for r in mounts.roots_of(o, ws.owner, ws.owner_uid, groups))
+               for o in offered)
+
+
 def mount_source(ws: Any, source: str) -> str:
     return mount_resolve(ws, source)[0]
 
@@ -150,12 +174,6 @@ def _mounts(ws: Any, mounts: Any) -> list[dict[str, Any]]:
 # build. A new version of the layer does not reach the policy until a new version of the policy
 # moves the pin, which is a widening like any other. Pinned trees are kept.
 
-# Variables that make a program load or run something besides itself, or trust or route elsewhere.
-# A layer, which every script under a policy stacking it runs with, may not set them.
-ENV_HOOKS = re.compile(r"^(LD_\w+|GCONV_PATH|BASH_ENV|ENV|SHELLOPTS|PS4|PROMPT_COMMAND|PYTHON(STARTUP|PATH|HOME|INSPECT|"
-                       r"USERBASE|EXECUTABLE|WARNINGS)|PERL5(LIB|OPT)|PERLLIB|RUBY(OPT|LIB)|NODE_(OPTIONS|PATH)|"
-                       r"SSL_CERT_\w+|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|\w*_PROXY|\w*_proxy|"
-                       r"GIT_(SSH\w*|EXEC_PATH|CONFIG\w*|ASKPASS)|MALLOC_\w+)$")
 PIN_RE = re.compile(r"^((?:sys:)?[a-z0-9][a-z0-9._-]{0,63})(?:@(\d+))?$")
 SYS = "sys:"
 
@@ -201,35 +219,79 @@ def pin(reg: Registry, entry: str, keep: dict[str, int] | None = None) -> str:
     return f"{name}@{n}"
 
 
-def layer_trees(reg: Registry, pins: list[str]) -> list[str]:
-    """The trees for pinned layers and their pinned parents, top first."""
-    store = _store(reg)
+@dataclass(frozen=True)
+class Stack:
+    """What a policy's sandbox stands on: its base (sandbox.Spec.base), the trees of its layers and their
+    parents (top first), and the environment they ask for."""
+    base: str
+    trees: list[str]
+    env: dict[str, str]
+
+    def command(self, name: str) -> tuple[str, str] | None:
+        """(where a command is inside the sandbox, the file that runs); None: there is no such command.
+        On an image it is found as a shell there would find it; on the host's userland it is a file a
+        layer holds (top first), else the host's own command of that name."""
+        if not CMD_RE.match(name):
+            raise CapError(f"command {name!r}: a bare name (letters, digits, . _ + -)")
+        if self.base != HOST:
+            for d in self.env["PATH"].split(":"):
+                p = _file([*self.trees, self.base], f"{d}/{name}")
+                if p:
+                    return f"{d}/{name}", p
+            return None
+        for tree in self.trees:
+            for d in sandbox.COMMAND_DIRS:
+                p = _file([tree], f"{d}/{name}")  # a link out of the layer resolves to nothing
+                if p:
+                    return p[len(tree.rstrip("/")):], p
+        host = shutil.which(name, path=sandbox.HOST_PATH)
+        return (os.path.realpath(host),) * 2 if host else None
+
+    def missing(self, names: list[str]) -> list[str]:
+        return [n for n in names if self.command(n) is None]
+
+
+def _file(trees: list[str], rel: str) -> str | None:
+    """The executable file `rel` names where the trees (top first) are the root."""
     try:
-        dirs = []
-        for p in pins:
-            m = PIN_RE.match(p)
-            dirs.append(layer_dir(m.group(1), int(m.group(2))))
-        return [str(store.tree(d)) for d in store.resolve(dirs)[1]]
-    except (ValueError, TypeError, AttributeError) as e:  # LayerError is a ValueError
-        raise CapError(f"layers {' '.join(pins)}: {e}") from e
+        p = images.resolve(trees, rel)[1]
+    except OSError:
+        return None
+    return p if p and os.path.isfile(p) and os.access(p, os.X_OK) else None
 
 
-def layer_env(reg: Registry, pins: list[str]) -> dict[str, str]:
-    """The environment the stacked layers ask for, bottom layer first; "$PATH" (any $VAR) in a value
-    is what the layers below, or the sandbox's default, made of it."""
-    from string import Template
-
-    store = _store(reg)
+def stack(reg: Registry, spec: dict[str, Any]) -> Stack:
+    """The stack a policy's spec names: its image (the host's userland when it names none), its pinned
+    layers and their pinned parents, and the environment they make (LayerStore.environment)."""
+    store, image, pins = _store(reg), spec.get("image") or HOST, spec.get("layers") or []
     try:
         dirs = [layer_dir(m.group(1), int(m.group(2))) for p in pins for m in [PIN_RE.match(p)]]
-        stack = store.resolve(dirs)[1]
-        env = {"PATH": sandbox.HOST_PATH}
-        for d in reversed(stack):
-            for k, v in store.get(d).env.items():
-                env[k] = Template(v).safe_substitute(env)
-        return env
-    except (ValueError, TypeError, AttributeError) as e:
-        raise CapError(f"layers {' '.join(pins)}: {e}") from e
+        on, names = store.resolve(dirs)
+        if names and on != image:
+            raise CapError(f"layers {' '.join(pins)} are built on {_base_name(on)}, not on {_base_name(image)}: "
+                           "build them again under a policy on it")
+        return Stack(store.base_path(image), [os.path.realpath(store.tree(d)) for d in names],
+                     store.environment(image, names))
+    except (ValueError, TypeError, AttributeError) as e:  # LayerError is a ValueError
+        raise CapError(f"image {image}: {e}" if not pins else f"layers {' '.join(pins)}: {e}") from e
+
+
+def agree(reg: Registry, pins: list[str]) -> None:
+    """Refuse layers that would make the order they are named in matter (LayerStore.clash)."""
+    dirs = [layer_dir(m.group(1), int(m.group(2))) for p in pins for m in [PIN_RE.match(p)]]
+    if found := _store(reg).clash(dirs):
+        a, b = (f"{x.rpartition('.v')[0]}@{x.rpartition('.v')[2]}" for x in found[:2])
+        raise CapError(f"layers {a} and {b} both hold /{found[2]}, and differently: choose one of them, or build "
+                       "one over the other (its parents)")
+
+
+def host_closed(reg: Registry) -> str | None:
+    """The image to stand on instead, once the server has one: nothing new stands on the host's userland."""
+    return _store(reg).newest_image()
+
+
+def _base_name(base: str) -> str:
+    return "the host's userland" if base == HOST else f"image {base}"
 
 
 def pinned_dirs(reg: Registry) -> set[str]:
@@ -264,6 +326,31 @@ def in_use(reg: Registry) -> set[str]:
     return out
 
 
+def share_unit(ws: Any, entry: str) -> Callable[[], str]:
+    """Give everyone a unit of this store (LayerStore.share): it becomes the server's, which the development container
+    of every user stacks while the kernel owns it. The administrator's act. Refused when it holds a path of another
+    of the server's differently, since then one of the two would be given to nobody. What is left to do is returned,
+    to be called without the store's lock (it touches files only, and there may be many); it gives the server's name."""
+    from .layers import LayerStore
+    from .workspace import system_root
+
+    name, _, n = pin(ws.caps, entry).partition("@")
+    if name.startswith(SYS):
+        raise CapError(f"{name} is the server's already")
+    d, store = layer_dir(name, int(n)), ws.layer_store()
+    base = store.get(d).base
+    given = [layer_dir(p, int(v)) for x in ws.dev_policy_spec()["layers"] for p, _, v in [x.partition("@")] if p != SYS + name]
+    if found := store.clash([d, *(x for x in given if store.get(x).base == base)]):
+        raise CapError(f"{name}@{n}: {found[0]} and {found[1]} both hold /{found[2]}, and differently: build one over the "
+                       "other, or take the server's away first (layers remove)")
+    shared, owner = LayerStore(system_root(ws.hb)), ws.owner
+
+    def bring() -> str:
+        at = shared.share(store, d, owner)
+        return f"{SYS}{at.rpartition('.v')[0]}@{at.rpartition('.v')[2]}"
+    return bring
+
+
 def prune_layers(reg: Registry, name: str | None = None) -> list[str]:
     """Remove builds nothing pins (of one layer, or all)."""
     store, keep, gone = _store(reg), in_use(reg), []
@@ -278,60 +365,17 @@ def prune_layers(reg: Registry, name: str | None = None) -> list[str]:
     return gone
 
 
-def _follow(tree: str, rel: str) -> str | None:
-    """The file `rel` names inside the layer `tree`, every component resolved with the tree as the
-    root (a symlink, absolute or relative, at any depth, never leaves it). None: the layer does not
-    hold such a file."""
-    parts = [p for p in rel.split("/") if p not in ("", ".")]
-    done: list[str] = []
-    hops = 0
-    while parts:
-        part = parts.pop(0)
-        if part == "..":
-            if done:
-                done.pop()
-            continue
-        p = os.path.join(tree, *done, part)
-        if os.path.islink(p):
-            hops += 1
-            if hops > 40:
-                return None
-            t = os.readlink(p)
-            parts = [x for x in t.split("/") if x not in ("", ".")] + parts
-            if t.startswith("/"):
-                done = []
-            continue
-        if not os.path.lexists(p):
-            return None
-        done.append(part)
-    p = os.path.join(tree, *done)
-    return p if done else None
-
-
-def resolve_command(name: str, trees: list[str]) -> str | None:
-    """The host file a command name runs: a file a layer holds (top first), else the host's own
-    command of that name. A layer's link to anything outside itself resolves to nothing."""
-    if not CMD_RE.match(name):
-        raise CapError(f"command {name!r}: a bare name (letters, digits, . _ + -)")
-    for tree in trees:
-        for d in sandbox.COMMAND_DIRS:
-            if not os.path.lexists(os.path.join(tree, d, name)):
-                continue
-            p = _follow(tree, f"{d}/{name}")
-            if p and os.path.isfile(p) and not os.path.islink(p) and os.access(p, os.X_OK):
-                return p
-    host = shutil.which(name, path=sandbox.HOST_PATH)
-    return os.path.realpath(host) if host else None
-
-
 # ── policy ───────────────────────────────────────────────────────────────
 
 class PolicyKind(Kind):
     name = "policy"
-    description = ("what a sandbox is: commands (a list, or ['*'] for all), egress (profiles it may reach through "
-                   "the supervisor: pypi, npm, github, …), network (the host's, whole) and ports, limits (timeout, "
-                   "memory_mb, cpus, tmp_mb, disk_mb, concurrent), layers (name@build; sys:name for the server's), "
-                   "mounts [{source, target, rw}], exec_work (what is built in /work and /tmp may run)")
+    description = ("what a sandbox is, a container: image (sys:<name>: its whole root, every command it holds, a "
+                   "network of its own that reaches out by egress only), egress (profiles it may reach through the "
+                   "supervisor: pypi, npm, github, …), layers (name@build; sys:name for the server's; their order "
+                   "says nothing), limits (timeout, memory_mb, cpus, tmp_mb, disk_mb, concurrent), mounts [{source, "
+                   "target, rw}], exec_work (what is built in it may run, and its root is writable until the run "
+                   "ends). On a server without an image, and in the policies from before it had one, image 'host' is "
+                   "the host's userland, with commands (a list, or ['*']), network (the host's) and ports")
     ttl = 30 * DAY
 
     def in_force_default(self, reg: Registry) -> dict[str, Any] | None:
@@ -340,8 +384,20 @@ class PolicyKind(Kind):
         return reg.version(rec)["spec"] if rec is not None and rec["attrs"].get("version") else None
 
     def defaults(self, reg: Registry) -> dict[str, Any]:
-        """What a new policy starts from: the user's default as it is in force."""
-        return {**_ws(reg).default_policy_spec(), **(self.in_force_default(reg) or {})}
+        """What a new policy starts from: the user's default as it is in force, on the server's image when
+        that one still stands on the host."""
+        spec = {**_ws(reg).default_policy_spec(), **(self.in_force_default(reg) or {})}
+        if (spec.get("image") or HOST) == HOST and (image := host_closed(reg)):
+            spec |= {"image": image, "layers": []}
+        return spec
+
+    def _was_on_host(self, reg: Registry, name: str) -> bool:
+        """Whether a policy of this name stands on the host as it is (or as it last was)."""
+        rec = reg.find("policy", name)
+        if rec is None:
+            return False
+        last = reg.version(rec) if rec["attrs"].get("version") else reg.history("policy", name)[-1]
+        return (last["spec"].get("image") or HOST) == HOST
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
         ws = _ws(reg)
@@ -362,19 +418,30 @@ class PolicyKind(Kind):
                 m = PIN_RE.match(p)
                 if m and m.group(2):
                     keep[m.group(1)] = int(m.group(2))
-        layers = [pin(reg, x, keep) for x in layers]
-        trees = layer_trees(reg, layers) if layers else []
-        cmds = list(dict.fromkeys(spec.get("commands") or []))
-        if cmds == ["*"]:
-            pass
-        elif "*" in cmds:
-            raise CapError("commands is ['*'] (every command) or a list of names, not both")
+        spec["image"] = str(spec.get("image") or HOST)
+        if spec["image"] == HOST and (image := host_closed(reg)) and not self._was_on_host(reg, name):
+            raise CapError(f"this server has an image: a new policy is a container on it (image {image}); only the "
+                           "policies from before stand on the host's userland, until they are moved")
+        # their order says nothing (agree), so it is written one way
+        spec["layers"] = sorted({pin(reg, x, keep) for x in layers})
+        on = stack(reg, spec)
+        agree(reg, spec["layers"])
+        if spec["image"] != HOST:
+            if spec.get("network"):
+                raise CapError("a policy on an image has a network of its own, not the host's: set network false and "
+                               "name egress profiles for what it may reach (web: any public host over https)")
+            for k in HOST_FIELDS:
+                spec.pop(k, None)
         else:
-            missing = [c for c in cmds if resolve_command(c, trees) is None]
-            if missing:
+            spec["network"] = bool(spec.get("network"))
+            cmds = list(dict.fromkeys(spec.get("commands") or []))
+            if cmds == ["*"]:
+                pass
+            elif "*" in cmds:
+                raise CapError("commands is ['*'] (every command) or a list of names, not both")
+            elif missing := on.missing(cmds):
                 raise CapError(f"not installed on the host{' or its layers' if layers else ''}: {', '.join(missing)}")
-        spec["commands"] = cmds
-        spec["network"] = bool(spec.get("network"))
+            spec["commands"], spec["ports"] = cmds, self._ports(spec.get("ports"))
         spec["exec_work"] = bool(spec.get("exec_work"))
         eg = spec.get("egress") or []
         if not isinstance(eg, list) or not all(isinstance(x, str) for x in eg):
@@ -382,17 +449,6 @@ class PolicyKind(Kind):
         for x in eg:
             reg.in_force("egress", x)
         spec["egress"] = sorted(set(eg))
-        ports = spec.get("ports")
-        if ports in (None, "any", ["any"]):
-            ports = "any"
-        else:
-            try:
-                ports = sorted({int(p) for p in ports})
-            except (TypeError, ValueError) as e:
-                raise CapError("ports are TCP port numbers") from e
-            if not all(0 < p < 65536 for p in ports):
-                raise CapError("ports are TCP port numbers (1-65535)")
-        spec["ports"] = ports
         for k, cast in NUMBERS.items():
             try:
                 spec[k] = cast(spec[k])
@@ -401,9 +457,20 @@ class PolicyKind(Kind):
             if spec[k] <= 0:
                 raise CapError(f"{k} must be positive")
         spec["mounts"] = _mounts(ws, spec.get("mounts") or [])
-        spec["layers"] = layers
         spec["description"] = str(spec.get("description") or name)
         return spec
+
+    @staticmethod
+    def _ports(ports: Any) -> str | list[int]:
+        if ports in (None, "any", ["any"]):
+            return "any"
+        try:
+            out = sorted({int(p) for p in ports})
+        except (TypeError, ValueError) as e:
+            raise CapError("ports are TCP port numbers") from e
+        if not all(0 < p < 65536 for p in out):
+            raise CapError("ports are TCP port numbers (1-65535)")
+        return out
 
     def widens(self, reg: Registry, old: dict[str, Any] | None, new: dict[str, Any]) -> list[str]:
         """Against what is in force: the policy's own version, or for a new policy the user's default
@@ -412,19 +479,23 @@ class PolicyKind(Kind):
             old = self.in_force_default(reg) or {"commands": [], "network": False, "mounts": [], "layers": [],
                                                  **{k: 0 for k in NUMBERS}}
         why = []
-        oc, nc = set(old.get("commands") or []), set(new["commands"])
-        if "*" in nc and "*" not in oc:
+        oc, nc = set(old.get("commands") or []), set(new.get("commands") or [])
+        if new["image"] != (old.get("image") or HOST):
+            why.append(f"a container on image {new['image']}" if new["image"] != HOST else "the host's userland")
+        elif new["image"] != HOST:
+            pass  # the same image: its commands are what it holds
+        elif "*" in nc and "*" not in oc:
             why.append("every command")
         elif "*" not in nc and "*" not in oc and nc - oc:
             why.append("commands " + " ".join(sorted(nc - oc)))
-        if new["network"] and not old.get("network"):
+        if new.get("network") and not old.get("network"):
             why.append("the network")
         if new.get("exec_work") and not old.get("exec_work"):
             why.append("running what is built in /work and /tmp")
         reach = set(new.get("egress") or []) - set(old.get("egress") or [])
         if reach:
             why.append("egress " + " ".join(sorted(reach)))
-        if new["network"] and old.get("network"):
+        if new.get("network") and old.get("network"):
             op, np_ = old.get("ports"), new.get("ports")
             if op != "any" and (np_ == "any" or set(np_) - set(op or [])):
                 why.append(f"ports {'any' if np_ == 'any' else ' '.join(map(str, sorted(set(np_) - set(op or []))))}")
@@ -441,7 +512,10 @@ class PolicyKind(Kind):
         return why
 
     def apply(self, reg: Registry, rec: dict[str, Any], ver: dict[str, Any]) -> None:
-        _ws(reg).materialize("policy", rec["attrs"]["name"], ver["spec"], ver["spec"]["description"])
+        spec = ver["spec"]
+        if (spec.get("image") or HOST) != HOST:
+            spec = {**spec, **CONTAINER}
+        _ws(reg).materialize("policy", rec["attrs"]["name"], spec, spec["description"])
 
     def unapply(self, reg: Registry, rec: dict[str, Any]) -> None:
         _ws(reg).dematerialize("policy", rec["attrs"]["name"])
@@ -455,13 +529,14 @@ class PolicyKind(Kind):
 
     def repair(self, reg: Registry, rec: dict[str, Any], ver: dict[str, Any], detail: str) -> dict[str, Any] | None:
         spec = dict(ver["spec"])
-        if spec.get("commands") == ["*"]:
+        if spec.get("commands", ["*"]) == ["*"]:
             return None
         try:
-            trees = layer_trees(reg, spec.get("layers") or [])
+            on = stack(reg, spec)
         except CapError:
             return None  # a layer the user approved is gone: that is for the user to answer
-        spec["commands"] = [c for c in spec["commands"] if resolve_command(c, trees) is not None]
+        gone = on.missing(spec["commands"])
+        spec["commands"] = [c for c in spec["commands"] if c not in gone]
         try:
             return self.validate(reg, rec["attrs"]["name"], spec, None)
         except CapError:
@@ -475,18 +550,19 @@ class PolicyKind(Kind):
 
 class ScriptKind(Kind):
     name = "script"
-    description = ("a body run by an interpreter of its policy: spec {interpreter, policy, requires [commands], "
-                   "description, test {args, expect}}")
+    description = ("a body that fills a form (agents/forms.py): spec {form, inputs {name: file|dir|text}, outputs "
+                   "{name: number|integer|bool|text|file}, condition (when the form asks), interpreter, policy, "
+                   "requires [commands], description}. One without a form waits for the user's approval")
     ttl = 30 * DAY
     has_body = True
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
-        bad = set(spec) - {"interpreter", "policy", "requires", "description", "test"}
+        bad = set(spec) - {"interpreter", "policy", "requires", "description", "test", *FORMED}
         if bad:
             raise CapError(f"unknown script fields {sorted(bad)}")
         ws = _ws(reg)
         spec.setdefault("interpreter", "sh")
-        spec.setdefault("policy", ws.DEFAULT)
+        spec["policy"] = ws.container(spec.get("policy") or "")  # none named: where a line of the shell runs
         reqs = spec.get("requires") or []
         if isinstance(reqs, str):
             reqs = reqs.split()
@@ -494,11 +570,7 @@ class ScriptKind(Kind):
         pol = ws.policy(spec["policy"])["attrs"]
         cmds = pol["commands"]
         need = [spec["interpreter"], *spec["requires"]]
-        if cmds == ["*"]:
-            trees = layer_trees(reg, pol.get("layers") or [])
-            missing = [c for c in need if resolve_command(c, trees) is None]
-        else:
-            missing = [c for c in need if c not in cmds]
+        missing = stack(reg, pol).missing(need) if cmds == ["*"] else [c for c in need if c not in cmds]
         if missing:
             raise CapError(f"not a command of policy {spec['policy']!r}: {', '.join(missing)} (its commands: "
                            f"{' '.join(cmds)}); ask the user to grant them, or propose a policy with them")
@@ -507,14 +579,27 @@ class ScriptKind(Kind):
             if not isinstance(t, dict) or set(t) - {"args", "expect"} or not all(isinstance(a, str) for a in t.get("args", [])):
                 raise CapError("test is {args: [strings], expect: text the output must contain}")
         spec["description"] = str(spec.get("description", ""))
+        if spec.get("form"):
+            spec = forms.fill(reg, spec)
+        elif set(spec) & set(FORMED):
+            raise CapError(f"{', '.join(sorted(set(spec) & set(FORMED)))} belong to a form: name the form (spec.form)")
         return spec
+
+    def widens(self, reg: Registry, old: dict[str, Any] | None, new: dict[str, Any]) -> list[str]:
+        """A script without a form runs whatever its policy allows: that is the user's to grant."""
+        if forms.REQUIRED and not new.get("form"):
+            return ["a script without a form runs whatever its policy allows: only the user grants that "
+                    "(fill a form instead: cap(kind='form', action='list') lists them, and a filled one is in force "
+                    "at once)"]
+        return []
 
     def apply(self, reg: Registry, rec: dict[str, Any], ver: dict[str, Any]) -> None:
         ws = _ws(reg)
         s = ver["spec"]
         ws.materialize("script", rec["attrs"]["name"], {
             "interpreter": s["interpreter"], "blob": ws.g.put_blob(ver["body"]), "policy": s["policy"],
-            "size": len(ver["body"].encode()), "requires": s["requires"], "version": ver["version"]},
+            "size": len(ver["body"].encode()), "requires": s["requires"], "version": ver["version"],
+            **{k: s[k] for k in FORMED if k in s}},
             s["description"], state="active")
 
     def unapply(self, reg: Registry, rec: dict[str, Any]) -> None:
@@ -554,24 +639,33 @@ class ScriptKind(Kind):
 
 class LayerKind(Kind):
     name = "layer"
-    description = ("binaries and data for the sandbox: a build script (body) run as root inside a sandbox of a "
-                   "policy you already hold (its commands, network, limits and timeout), over its parents; spec "
-                   "{policy, parents, description}. A policy stacks a layer at a build it pins (name@version).")
+    description = ("a unit of function for the sandbox (tools, libraries, data): a build script (body) run as root "
+                   "inside a sandbox of a policy you already hold (its image, egress, limits and timeout), over its "
+                   "parents; spec {policy, parents, env, description}. What it changes is kept as a folder; a policy on "
+                   "the same image picks the ones it wants (name@version), in no order: two that hold one path "
+                   "differently go together only when one has the other among its parents. Best under a directory of "
+                   "its own (/opt/<name>).")
     ttl = 90 * DAY
     has_body = True
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
-        bad = set(spec) - {"policy", "parents", "description", "env"}
+        bad = set(spec) - {"policy", "image", "parents", "description", "env"}
         if bad:
             raise CapError(f"unknown layer fields {sorted(bad)} (a build runs under its policy: its network, "
                            "limits and timeout)")
         ws = _ws(reg)
-        spec.setdefault("policy", ws.DEFAULT)
-        ws.policy(spec["policy"])  # in force: the build is a sandbox of that grant, never a wider one
+        spec["policy"] = ws.container(spec.get("policy") or "")  # none named: where a line of the shell runs
+        pol = ws.policy(spec["policy"])["attrs"]  # in force: the build is a sandbox of that grant, never a wider one
         parents = spec.get("parents") or []
         if any(PIN_RE.match(p) and PIN_RE.match(p).group(1) == name for p in parents):
             raise CapError("a layer is not its own parent")
         spec["parents"] = [pin(reg, p) for p in parents]
+        spec["image"] = pol.get("image") or HOST  # what this version is built on, whatever the policy does later
+        if spec["image"] == HOST and (image := host_closed(reg)):
+            raise CapError(f"this server has an image: a layer is built under a policy on it ({image}), not on the "
+                           f"host's userland, which policy {spec['policy']!r} still stands on")
+        stack(reg, {"image": spec["image"], "layers": spec["parents"]})
+        agree(reg, spec["parents"])
         spec["description"] = str(spec.get("description", ""))
         env = spec.get("env") or {}
         if not isinstance(env, dict) or not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) and isinstance(v, str)
@@ -624,13 +718,18 @@ EGRESS_PROFILES = {
                       "release-assets.githubusercontent.com"], "uv and its managed Pythons"),
     "nodejs": (["nodejs.org"], "Node.js releases"),
     "rustup": (["static.rust-lang.org", "sh.rustup.rs"], "the Rust toolchain (rustup)"),
+    "conda-forge": (["conda.anaconda.org", "repo.anaconda.com", "binstar-cio-packages-prod.s3.amazonaws.com"],
+                    "conda-forge packages (micromamba, conda)"),
+    "mathlib-cache": (["mathlib4.lean-cache.cloud", "lakecache.blob.core.windows.net"], "Mathlib's built files (lake exe cache get)"),
+    "web": (["*"], "any public host over https: reading pages, downloading sources"),
 }
 
 
 class EgressKind(Kind):
     name = "egress"
     description = ("a protocol the sandbox may use to reach out, through the egress supervisor: hosts (exact, or "
-                   "*.domain) and ports (default 443), https only (CONNECT); a policy lists the profiles it may use")
+                   "*.domain, or * for any public host) and ports (default 443), https only (CONNECT); a policy lists "
+                   "the profiles it may use")
     ttl = 90 * DAY
 
     def validate(self, reg: Registry, name: str, spec: dict[str, Any], body: str | None) -> dict[str, Any]:
@@ -641,7 +740,7 @@ class EgressKind(Kind):
             raise CapError(f"unknown egress fields {sorted(bad)}")
         hosts = [str(h).lower() for h in spec.get("hosts") or []]
         if not hosts or not all(host_ok(h) for h in hosts):
-            raise CapError("hosts: one or more host names (a.b.c, or *.b.c)")
+            raise CapError("hosts: one or more host names (a.b.c, or *.b.c, or * for any public host)")
         try:
             ports = sorted({int(p) for p in spec.get("ports") or [443]})
         except (TypeError, ValueError) as e:

@@ -2,7 +2,7 @@
 route, labelled with the name the node has there and bookmarked when the topic puts it first. A tag is a node
 of its own, attached by a `tagged` edge, so a tag's reverse refs are everything that carries it. Reading is
 the same two calls for every node: refs lists a node's links, open_node shows one node (a topic: what is
-open in it).
+open in it); tree reads a topic or a node as a tree, the graph keeping its shape.
 
 Every write is recorded as its writer's: a tool call is the model's. No MCP import here, so the server and
 its CLI run the same code."""
@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from . import graphs
+from . import gates, graphs
 from .kernel.graph import ID_RE, Graph
 from .store import HandbookError
 
@@ -63,8 +63,10 @@ def entry_node(
     id: Annotated[str, Field(description="An entry node to retitle; empty makes a new one.")] = "",
     question: Annotated[str, Field(description="The question the topic answers; optional.")] = "",
     name: Annotated[str, Field(description="A short handle no other topic has (geo, handbook-graph): add(topic=…) and <name>/<short name> take it; optional.")] = "",
+    why_new: Annotated[str, Field(description="When existing topics share the new one's words: why this work is not theirs (one statement). Refused without it then.")] = "",
 ) -> str:
-    """Make a topic (an entry node: nodes are added to it and routed from it), or retitle one. Returns its id."""
+    """Make a topic (an entry node: nodes are added to it and routed from it), or retitle one. Returns its id.
+    A new topic whose words overlap an existing topic's is refused unless why_new says why it is not that topic's."""
     g = _g()
     name = name.strip()
     if name and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,60}", name):
@@ -78,6 +80,17 @@ def entry_node(
             _entry(g, id)
             g.update_node(id, actor=ACTOR, content=title, attrs=more or None)
             return f"entry {id}: {title}"
+        why = why_new.strip()
+        if len(why) > 400:
+            raise EntryError(f"REFUSED: why_new is {len(why)} characters (at most 400): one statement. Nothing was written.")
+        close = gates.similar_topics(g, title, question, name) if gates.ENABLED else []
+        if close and not why:
+            listed = "; ".join(f"{i} ({t}) shares {', '.join(w[:4])}" for i, t, w in close)
+            raise EntryError(f"REFUSED (gate): topics with the same words exist: {listed}. Work that is their line is added "
+                             "there (add(topic=…); a node may be routed from both with ref). If it is not their line, "
+                             "say why: entry_node(…, why_new='<one statement>'). Nothing was written.")
+        if why:
+            more["why_new"] = why
         nid = "n:" + secrets.token_hex(16)
         g.tick()  # each write is an event of its own: "latest" orders links by when they were made
         g.put_node(nid, "entry", actor=ACTOR, content=title, attrs=more)
@@ -251,6 +264,7 @@ def refs(
     types: Annotated[list[str] | None, Field(description="Only these link types (ref, tagged, basis, on, replaces, a card relation …); inverse names work too.")] = None,
     entry: Annotated[str, Field(description="The topic whose bookmarks and labels apply (default: the node itself when it is a topic).")] = "",
     seed: Annotated[int, Field(description="For order=random: 0 draws one; the same seed lists the same order.")] = 0,
+    session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
 ) -> str:
     """List a node's refs (or reverse refs) as (id, title) pairs, grouped by link type, k at a time. Reading
     only: nothing in the graph changes. Open one with open_node, or list its refs in turn."""
@@ -284,6 +298,7 @@ def refs(
     out = [head] + [line for typ, items in groups.items() for line in (f"{typ} ({len(items)})", *items)]
     if start + k < len(latest):
         out.append(f"next: cursor o:{start + k}" + (f" with seed {seed}" if order == "random" else ""))
+    gates.note(session, "read", node)
     return "\n".join(out)
 
 
@@ -294,6 +309,7 @@ def _names(g: Graph, sql: str, node: str, type_: str) -> str:
 
 def open_node(
     node: Annotated[str, Field(description="Any node id; a topic also by its name.")],
+    session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
 ) -> str:
     """Open one node: what it is, who wrote it, what it says, what it rests on, and how many links of each type
     leave and reach it (list them with refs). A topic shows what is open in it: its open directives, its
@@ -331,9 +347,194 @@ def open_node(
         if shown:
             lines += ["", "attrs: " + json.dumps(shown, ensure_ascii=False)[:600]]
     lines += ["", f"refs out: {count('src')}", f"refs in: {count('dst')}"]
+    gates.note(session, "read", node)
     return "\n".join(lines)
 
 
-READ_TOOLS = [refs, open_node]
+# ── the tree: a way of reading the graph, not its shape ──────────────────
+# A topic is a list (its refs), and what a node rests on (basis) joins the list into a DAG. The tree picks one
+# parent per node and shows the rest as marks on the line: the store stays the graph, only the reading is a tree.
+
+TREE_ORDER = ("directive", "criterion", "reading", "symbol", "assumption", "unknown", "result", "object", "claim",
+              "approximation", "parked", "plan", "document")
+
+
+def _entry_of(g: Graph, ref: str) -> str:
+    """A topic's id from its id or its name; '' when there is none."""
+    n = g.get_node(ref) if ref else None
+    if n is not None and n["type"] == "entry":
+        return ref
+    row = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?",
+                       (ref,)).fetchone() if ref else None
+    return row[0] if row else ""
+
+
+def _rows_of(g: Graph) -> set[str]:
+    return {r[0] for r in g.db.execute("SELECT type FROM k_type_class WHERE class = 'row'")}
+
+
+def _xref(g: Graph, node_id: str) -> str:
+    n = g.get_node(node_id)
+    return ((n["attrs"] or {}).get("xref") or node_id) if n else node_id
+
+
+def _topic_tree(g: Graph, E: str) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
+    """A topic as a tree: each node's parent is the first node of the same topic it rests on (by when the link
+    was made), else the topic. What else it rests on, inside the topic or outside it, rides on its line."""
+    rowtypes = _rows_of(g)
+    members: dict[str, dict[str, Any]] = {}
+    for dst, attrs, clock, type_ in g.db.execute(
+            "SELECT e.dst, e.attrs, e.clock, n.type FROM k_edges e JOIN k_nodes n ON n.id = e.dst"
+            " WHERE e.src = ? AND e.type = 'ref' ORDER BY e.clock, e.rowid", (E,)):
+        if type_ in rowtypes:
+            members[dst] = {"label": json.loads(attrs or "{}").get("label", ""), "clock": clock, "type": type_}
+    parent: dict[str, str] = {}
+    for m, info in members.items():
+        basis = [r[0] for r in g.db.execute(
+            "SELECT dst FROM k_edges WHERE src = ? AND type = 'basis' ORDER BY clock, rowid", (m,))]
+        inside = [b for b in basis if b in members and b != m]
+        parent[m] = inside[0] if inside else E
+        info["also"] = inside[1:]
+        info["outside"] = [b for b in basis if b not in members]
+    kids: dict[str, list[str]] = {}
+    for m in members:
+        kids.setdefault(parent[m], []).append(m)
+    reached, todo = set(), [E]  # a loop of basis links would hide its nodes: what the topic does not reach hangs on it
+    while todo:
+        for c in kids.get(todo.pop(), []):
+            if c not in reached:
+                reached.add(c)
+                todo.append(c)
+    for m in members:
+        if m not in reached:
+            kids[parent[m]].remove(m)
+            kids.setdefault(E, []).append(m)
+    rank = {t: i for i, t in enumerate(TREE_ORDER)}
+    kids[E] = sorted(kids.get(E, []), key=lambda m: (rank.get(members[m]["type"], len(rank)), members[m]["clock"]))
+    return kids, members
+
+
+def tree_rows(g: Graph, root: str, direction: str = "down", depth: int = 3, limit: int = 150, live: bool = False,
+              entry: str = "") -> dict[str, Any]:
+    """The rows of a tree read from `root` (a topic, by id or name, or a node), `depth` levels below it, at most
+    `limit` rows: {"root", "context", "rows": [{id, depth, name, type, state, head, also, outside, below, seen}],
+    "total", "cut"}. down: what rests on it (a topic: its nodes, each under the first node it rests on); up:
+    what it rests on, in every topic. `live` leaves out a finished node unless something open is below it."""
+    from .kernel.packages import work
+
+    finished = work.CLASSES["finished"]
+    E = _entry_of(g, root)
+    root_id = E or root
+    n = _node(g, root_id)
+    if direction == "up" and E:
+        raise EntryError("a topic rests on nothing: read a topic down, or one of its nodes up")
+    if direction not in ("down", "up"):
+        raise EntryError("direction is down or up")
+    rows: list[dict[str, Any]] = []
+    context = ""
+    if direction == "down":
+        context = E or _entry_of(g, entry)
+        if not context:
+            first = g.db.execute("SELECT e.src FROM k_edges e JOIN k_nodes t ON t.id = e.src AND t.type = 'entry'"
+                                 " WHERE e.dst = ? AND e.type = 'ref' ORDER BY e.clock LIMIT 1", (root_id,)).fetchone()
+            context = first[0] if first else ""
+        if not context:
+            raise EntryError(f"{root_id} is in no topic: read it up, or name the topic (entry)")
+        kids, members = _topic_tree(g, context)
+        if root_id != context and root_id not in members:
+            raise EntryError(f"{root_id} is not a node of the topic {_xref(g, context)}")
+        info = lambda m: members[m]  # noqa: E731
+        children = lambda m: kids.get(m, [])  # noqa: E731
+        name = lambda m: members[m]["label"] or _xref(g, m)  # noqa: E731
+    else:
+        cache: dict[str, list[str]] = {}
+
+        def children(m: str) -> list[str]:  # what it rests on, in the order the links were made
+            if m not in cache:
+                cache[m] = [r[0] for r in g.db.execute(
+                    "SELECT dst FROM k_edges WHERE src = ? AND type = 'basis' ORDER BY clock, rowid", (m,))]
+            return cache[m]
+        info = lambda m: {"also": [], "outside": []}  # noqa: E731
+        name = lambda m: _xref(g, m)  # noqa: E731
+
+    open_below: dict[str, bool] = {}
+
+    def has_open(m: str, path: frozenset[str] = frozenset()) -> bool:
+        if m in open_below:
+            return open_below[m]
+        node = g.get_node(m)
+        here = node is not None and node["state"] not in finished
+        open_below[m] = here or any(has_open(c, path | {m}) for c in children(m) if c not in path)
+        return open_below[m]
+
+    seen: set[str] = set()
+    total = 0
+
+    def walk(m: str, level: int) -> None:
+        nonlocal total
+        for c in children(m):
+            if live and not has_open(c):
+                continue
+            total += 1
+            node = g.get_node(c)
+            if node is None:
+                continue
+            a = node["attrs"] or {}
+            repeat = c in seen
+            seen.add(c)
+            more = [x for x in children(c) if not live or has_open(x)]
+            text = (node["content"] or "").strip()
+            row = {"id": c, "depth": level, "name": name(c), "type": node["type"],
+                   "state": a.get("status") or node["state"], "head": text.splitlines()[0][:HEAD * 2] if text else "",
+                   "also": [name(x) for x in info(c)["also"]], "outside": [_xref(g, x) for x in info(c)["outside"]],
+                   "below": len(more) if (level + 1 >= depth or repeat) else 0, "seen": repeat,
+                   "finished": node["state"] in finished}
+            if len(rows) < limit:
+                rows.append(row)
+            if not repeat and level + 1 < depth:
+                walk(c, level + 1)
+
+    walk(root_id, 0)
+    return {"root": {"id": root_id, "title": title(g, root_id), "type": n["type"]}, "context": context,
+            "direction": direction, "rows": rows, "total": total, "cut": max(0, total - len(rows))}
+
+
+def tree(
+    node: Annotated[str, Field(description="The root: a topic (its id or name) or a node id.")],
+    direction: Annotated[Literal["down", "up"], Field(
+        description="down: what rests on it — a topic: its nodes, each under the first node it rests on; up: "
+                    "what it rests on, across topics.")] = "down",
+    depth: Annotated[int, Field(ge=1, le=12, description="How many levels below the root.")] = 3,
+    k: Annotated[int, Field(ge=1, le=1000, description="How many lines at most.")] = 150,
+    live: Annotated[bool, Field(description="Leave out what is finished (done, dropped, superseded, refuted, "
+                                            "history) unless something open is below it.")] = False,
+    entry: Annotated[str, Field(description="For a node read down: the topic whose nodes are walked (default: the "
+                                            "first topic that routes to it).")] = "",
+    session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
+) -> str:
+    """Read the graph as a tree: one line a node, indented under its parent, with its name, state, type and first
+    words, and its id to open. A node has one parent here; what else it rests on is marked on its line (+on:
+    in the topic, ↗: in another), a node met again is marked (above), and '… n below' says what the depth cut.
+    Reading only: the graph keeps its shape."""
+    g = _g()
+    got = tree_rows(g, node, direction, depth, k, live, entry)
+    head = f"tree {got['root']['title']} · {direction}" + (" · live" if live else "") + f" · depth {depth}"
+    if got["context"] and got["context"] != got["root"]["id"]:
+        head += f" · in {_xref(g, got['context'])}"
+    out = [head + f" · {len(got['rows'])} of {got['total']} lines"]
+    for r in got["rows"]:
+        marks = "".join([f" +on {', '.join(r['also'])}" if r["also"] else "",
+                         f" ↗ {', '.join(r['outside'])}" if r["outside"] else "",
+                         " (above)" if r["seen"] else "", f" … {r['below']} below" if r["below"] else ""])
+        out.append(f"{'  ' * r['depth']}{r['name']} [{r['state']}] {r['type']}: {r['head']}{marks}  {r['id']}")
+    if got["cut"]:
+        out.append(f"… {got['cut']} more lines: raise k, lower depth, or read a branch from its node")
+    if not got["rows"]:
+        out.append("(nothing below)")
+    gates.note(session, "read", got["root"]["id"])
+    return "\n".join(out)
+
+
+READ_TOOLS = [refs, open_node, tree]
 WRITE_TOOLS = [entry_node, ref, unref, tag, bookmark]
 DELETE_TOOLS = [delete_node]

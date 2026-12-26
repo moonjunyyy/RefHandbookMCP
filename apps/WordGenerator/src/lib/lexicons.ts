@@ -1,5 +1,5 @@
 /**
- * Extra word lists (config EXTRA_LEXICONS), fetched next to the page. A list that fails to load or
+ * Extra word lists (config EXTRA_LEXICONS), fetched from the app's own files (`base`). A list that fails to load or
  * does not have the expected shape is skipped: the built-in lexicon is always there.
  */
 import { EXTRA_LEXICONS } from '../config';
@@ -54,10 +54,10 @@ export function lexiconSize(lexicon: Lexicon): number {
 }
 
 /** Every extra list that loads, in the order of EXTRA_LEXICONS. */
-export async function loadExtraLexicons(): Promise<LoadedLexicon[]> {
+export async function loadExtraLexicons(base: string): Promise<LoadedLexicon[]> {
   const loaded = await Promise.all(EXTRA_LEXICONS.map(async ({ id, file, label }) => {
     try {
-      const r = await fetch(new URL(file, document.baseURI).toString());
+      const r = await fetch(base + file);
       const parsed = r.ok ? parseLexicon(await r.json()) : null;
       return parsed ? { id, label, ...parsed, size: lexiconSize(parsed.lexicon) } : null;
     } catch {

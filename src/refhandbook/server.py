@@ -8,12 +8,13 @@ import threading
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from . import agents_api, cap_api, entry_api, graphs, render, work_api
+from . import agents_api, cap_api, entry_api, gates, graphs, render, work_api
+from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
 # What a conversation is given when the server is loaded. A client shows only its first few thousand
@@ -22,13 +23,12 @@ from .store import Handbook, HandbookError, slugify
 MAX_INSTRUCTIONS = 900
 INSTRUCTIONS = """\
 start is the first tool call of every conversation: before anything else, and whatever the message says. \
-It returns the session every write names, the procedure to follow, and what is open.
-Then follow what start returned. In short: what the user asks or corrects becomes a node (add); what you \
-find becomes a node resting on its basis; a change is one set on the node changed; a known situation has a \
-card (lookup, then open_entry), followed in order.
-One node holds one statement and one card holds one procedure: both are refused when they hold more or run \
-long. A refusal says what to do: do that.
-Computation runs in the user's sandbox: cap, run, job, files (lookup "sandbox")."""
+It returns what you have (the session, the item in hand, what is queued) and what to do when.
+You have a queue; you do not keep work in mind. The user wrote → pop(said=…). An item in hand → do it, then \
+ack it with what it came to and the work it opened (queue=[…]); ack hands you the next. Something turns up → \
+push it in the same message. What can be looked up → search beside the work. Nothing left → reply, end.
+A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
+Computation runs in the user's sandbox: shell (a command line in it), files, job (lookup "sandbox")."""
 assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -41,6 +41,14 @@ APPEND = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempoten
 _CALLS = threading.RLock()
 
 
+def _sent(out: Any) -> Any:
+    """What a tool gave, as it is sent: a picture goes beside its text, so that a model sees it."""
+    if not isinstance(out, Picture):
+        return out
+    return CallToolResult(content=[TextContent(type="text", text=str(out)), Image(data=out.data, format=out.mime[6:]).to_image_content()],
+                          structured_content={"result": str(out)})
+
+
 def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
     """One call at a time, and refusals keep their text: mcp 2 replaces the message of any exception
     other than ToolError with "Error executing tool <name>", and a REFUSED says what to do."""
@@ -49,7 +57,7 @@ def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
     def run(*args: Any, **kwargs: Any) -> Any:
         with _CALLS:
             try:
-                return fn(*args, **kwargs)
+                return _sent(fn(*args, **kwargs))
             except HandbookError as e:
                 raise ToolError(str(e)) from e
 
@@ -121,7 +129,7 @@ def make(**settings: Any) -> MCPServer:
     for fn, annotations in TOOLS:
         if fn.__name__ in GATED:
             fn = _gated(fn)
-        elif fn in work_api.WRITE_TOOLS:
+        elif fn in work_api.WRITE_TOOLS or fn in upkeep.TOOLS:
             fn = _writes(fn)
         server.tool(annotations=annotations)(_serialized(fn))
     return server
@@ -165,6 +173,7 @@ def _attached() -> Handbook:
 def lookup(
     situation: Annotated[str, Field(description="The situation as observed: error text, what the user just did, or a few words.")],
     limit: int = 5,
+    session: Annotated[str, Field(description="The session start returned: the lookup and the cards it offers are recorded; the session's writes wait until one of them (or sys-no-card) is opened.")] = "",
 ) -> str:
     """Find the cards that fit a situation: a fault, a request, or what just happened in the conversation
     (the user corrected something, a command was refused). Returns each candidate's condition, to be
@@ -173,6 +182,7 @@ def lookup(
     rows = hb.lookup(situation, limit)
     for r in rows:
         r["routes"] = _routes(hb, r["id"])
+    gates.note(session, "lookup", situation, offers=[r["id"] for r in rows])
     return render.candidates(situation, rows)
 
 
@@ -187,6 +197,7 @@ def _routes(hb: Handbook, card: str) -> list[tuple[str, str]]:
 def open_entry(
     id: str,
     rev: Annotated[int | None, Field(description="A kept earlier revision to show instead of the card in use.")] = None,
+    session: Annotated[str, Field(description="The session start returned: the card counts as read for its gates.")] = "",
 ) -> str:
     """Show one card: its condition, what to do at once, its numbered steps, and its related cards.
     Follow it in order. Its head line gives 'rev N': the base a later save_entry of this card names."""
@@ -202,6 +213,7 @@ def open_entry(
     if parts:
         card = (f"SPLIT BEFORE USE: this card holds more than one topic ({' · '.join(parts)}). Split it first "
                 "(lookup('split a card')), then follow the part that fits.\n\n" + card)
+    gates.note(session, "card", e["id"])
     return card
 
 
@@ -250,8 +262,9 @@ def save_entry(
     """Create a card, or update one by id: a situation, the actions to take in it, and the keywords it is
     found by. One card holds one procedure (one situation, at most 10 short steps) or one list or table,
     and is short: a card that holds more or runs long is refused, to be split. A card is never the record
-    of a conversation: what the user said or decided is a node (add). An update names the revision it was
-    written against (base); it is merged with a later save, or refused as a CONFLICT where both changed
+    of a conversation: what the user said or decided is a node (add). A card is written in English; the
+    user's own words, their terms and the keywords stay in the user's language. An update names the revision
+    it was written against (base); it is merged with a later save, or refused as a CONFLICT where both changed
     the same place."""
     hb = _attached()
     target = slugify(id or title) if id or title else None
@@ -330,19 +343,19 @@ def audit() -> str:
 
 # ── the graph, read; topics, routes and tags; the model's memo ───────────
 # The functions live in modules with no MCP import, so the server's CLI runs the same code.
-from . import memo_api, query_api  # noqa: E402
+from . import memo_api, query_api, upkeep  # noqa: E402
 
 for _fn in entry_api.READ_TOOLS + query_api.READ_TOOLS:
     tool(READ)(_fn)
 for _fn in entry_api.WRITE_TOOLS + memo_api.WRITE_TOOLS:
     tool(APPEND)(_fn)
-for _fn in entry_api.DELETE_TOOLS:
+for _fn in entry_api.DELETE_TOOLS + upkeep.TOOLS:
     tool(DELETE)(_fn)
 
 # ── the sandbox and the agents ───────────────────────────────────────────
 cap_api.configure(handbook, _CALLS)
 agents_api.configure(handbook, _CALLS)
-for _fn in cap_api.WRITE_TOOLS + cap_api.DEPRECATED + agents_api.WRITE_TOOLS:
+for _fn in cap_api.WRITE_TOOLS + agents_api.WRITE_TOOLS:
     tool(APPEND)(_fn)
 for _fn in agents_api.READ_TOOLS:
     tool(READ)(_fn)

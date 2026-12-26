@@ -1,15 +1,19 @@
 // The knowledge graph, drawn (/handbook; refhandbook/graph_api.py; docs/entry-graph.md). The overview is the topics
 // (the entries) and what joins them: a route from one topic to another, a row two topics both reach, a tag of both,
 // the cards. A topic pressed opens into its rows (and closes again); a node pressed says what it is beside the
-// drawing. Nodes are laid out by forces (they push each other apart, a link pulls its two ends together), dragged by
+// drawing, where what it says is edited (lib/kg-edit.ts). Nodes are laid out by forces (they push each other apart, a link pulls its two ends together), dragged by
 // hand, and the whole is moved by dragging the ground and scaled by the wheel, − + and 0. A scale moves the nodes apart
 // and leaves what is drawn its size: a mark grows a little and stops, the letters keep their size on the screen, and
 // with more room more of the names are written — none over another.
-// One file, importing no other page: it can become an app of its own without being written again.
+// One file, importing no other page: it can become an app of its own without being written again. Its tab beside the
+// tree (pages/tree.ts) reads the same graph as a tree.
 
-import { api, button, empty, h, keys, main, message, pageHead, replace, title } from '/auth/static/site.js';
+import { api, button, empty, h, keys, link, main, message, pageHead, replace, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
+import { editButton } from '../lib/kg-edit';
+import { handbookTabs } from '../lib/navigation';
+import { nodeSays } from '../lib/kg-node';
 
 const hb = api('/handbook/api/v1');
 
@@ -41,7 +45,7 @@ export async function graph(): Promise<void> {
     .map(([k, label]) => h('span', { class: 'kg-key' }, h('span', { class: 'dot', style: `--ev: var(${COLOUR[k]})`, 'aria-hidden': 'true' }), label)));
   const tools = h('div', { class: 'kg-tools', role: 'group', 'aria-label': t('보기 크기') });
   const stage = h('div', { class: 'kg-stage' }, canvas, tools);
-  replace(main(), pageHead(t('지식 그래프')), legend, h('div', { class: 'kg' }, stage, side));
+  replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), legend, h('div', { class: 'kg' }, stage, side));
 
   let nodes: GNode[] = [], links: GLink[] = [];
   const byId = new Map<string, GNode>();
@@ -230,18 +234,25 @@ export async function graph(): Promise<void> {
         }
         warm();
       }
-      const one = await hb.get(`/node?id=${encodeURIComponent(n.id)}`);
-      if (selected !== n) return;
-      const count = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(' · ') || '—';
-      replace(side,
-        h('h2', null, one.title),
-        h('p', { class: 'kg-meta' }, [one.type, one.state, one.name, n.type === 'entry' ? t('행 {n}개', { n: String(n.n ?? 0) }) : '']
-          .filter(Boolean).join(' · ')),
-        one.content && one.content !== one.title ? h('pre', { class: 'kg-text' }, one.content + (one.cut ? ' …' : '')) : false,
-        h('dl', { class: 'kg-links' }, h('dt', null, t('나가는 연결')), h('dd', null, count(one.out)), h('dt', null, t('들어오는 연결')), h('dd', null, count(one.in))));
+      await say(n);
     } catch (e) {
       replace(side, h('p', null, message(e)));
     }
+  }
+
+  /** What a node says, beside the drawing, with its edit (a topic's title and question, a statement's text). */
+  async function say(n: GNode): Promise<void> {
+    const one = await hb.get(`/node?id=${encodeURIComponent(n.id)}`);
+    if (selected !== n) return;
+    replace(side,
+      nodeSays(one, n.type === 'entry' && [' · ', link(`/handbook/tree?id=${encodeURIComponent(n.id)}`, t('행 {n}개', { n: String(n.n ?? 0) }))]),
+      h('div', { class: 'actions' }, editButton(one, async now => {
+        // a topic is drawn by its title; a statement keeps the name it is drawn with here, and takes its new first words
+        const was = n.title.indexOf(' · '), named = String(now.title ?? n.title), is = named.indexOf(' · ');
+        n.title = n.type === 'entry' || was < 0 || is < 0 ? named : `${n.title.slice(0, was)} · ${named.slice(is + 3)}`;
+        draw();
+        try { await say(n); } catch (e) { replace(side, h('p', null, message(e))); }
+      })));
   }
 
   const tool = (label: string, name: string, fn: () => void) => { const b = button(label, fn, 'link'); b.title = name; b.setAttribute('aria-label', name); return b; };
@@ -254,7 +265,7 @@ export async function graph(): Promise<void> {
   ]);
 
   const seen = await hb.get('/graph');
-  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프')), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
+  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
   for (const raw of seen.nodes) add(raw);
   for (const l of seen.links) join(l);
   canvas.dataset.nodes = String(nodes.length);
@@ -266,7 +277,7 @@ export async function graph(): Promise<void> {
   void pick(null);
   run();
   // what a test (and a reader of the page's state) can ask without reading pixels
-  (canvas as unknown as { graph: unknown }).graph = { nodes: () => nodes.map(n => ({ id: n.id, type: n.type, x: n.x, y: n.y })), links: () => links.length,
+  (canvas as unknown as { graph: unknown }).graph = { nodes: () => nodes.map(n => ({ id: n.id, type: n.type, title: n.title, x: n.x, y: n.y })), links: () => links.length,
     scale: () => scale, letters, written: () => written, mark: (id: string) => { const n = byId.get(id); return n ? mark(n) : 0; },
     point: (id: string) => { const n = byId.get(id), b = canvas.getBoundingClientRect(); return n ? [b.left + b.width / 2 + tx + n.x * scale, b.top + b.height / 2 + ty + n.y * scale] : null; } };
 }

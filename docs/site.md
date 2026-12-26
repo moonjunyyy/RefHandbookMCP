@@ -253,13 +253,19 @@ routes with nowhere to go; a `site` route goes through the sign-in and carries a
 own app, and a `public` route clears any token header. Adding a service: one `[[app]]` in
 `deploy/site.toml`, then `sudo deploy/install.sh`.
 
+**One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
+app's `[[app]]` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
+at `/apps/site/apps/<id>.js`), 글타래's by the app itself (`module = "app.js"`, under `/apps/wordgen/`), and nothing else
+differs. nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
+
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
-own: an `[[app]]` with `static = true` is served at `/apps/<id>/` behind the sign-in, and with
+own: an `[[app]]` with `static = true` has its files served at `/apps/<id>/` behind the sign-in, and with
 `storage = true` each user gets a JSON store next to it, `/apps/<id>/api/store/<key>`
 (`portal/apps.py`, the `<site>-apps` unit), so what they save follows their account. Tokens for it
 are minted for the app's id alone, and the store checks the app in the path against them: one app's
-token does not open another's data. Publish a build with `sudo deploy/install.sh --app <id> <dist>`.
-An app built with relative paths (Vite `base: './'`) finds its store at `api/` next to its page.
+token does not open another's data. The installer publishes the build `build` names in the code tree
+(`apps/WordGenerator/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the module
+the site file names. Until a build with its module is published, the app's address stays the document of the build it has.
 
 How it fits together:
 - nginx asks the SSO (`/auth/check`) before every protected request. A browser is known by the
@@ -274,6 +280,21 @@ How it fits together:
   its sign-in step is replaced: signed in to the site, `/login` just asks "allow Claude as <uid>?".
 - The SSO runs as its own user with only the `HTTP/<domain>` keytab and the signing key; the
   portal's kadmin keytab never meets the most exposed process.
+- **Remembered devices** (`portal/devices.py`, `static/device.js`). "이 기기 기억하기" on the sign-in page
+  makes, right after the password, a key pair in that browser (WebCrypto ECDSA P-256, the private key not
+  extractable, kept in IndexedDB) and a token for it (`<site>_sso_device`, `Path=/auth`, `HttpOnly`,
+  `SameSite=Strict`, 30 days: `PORTAL_SSO_DEVICE_DAYS`). The store (`PORTAL_SSO_DEVICES_DB`, the SSO's
+  StateDirectory) keeps the public key and HMAC(token | key thumbprint), not the token. Back on the sign-in
+  page the browser signs a one-time challenge and shows its token: neither alone signs in. Every return
+  gives a new token, and a replaced token shown again ends the device. A device ends at its time, on
+  `/auth/devices` (one or all), when its person signs out on it, and with a new password (at `/auth/expired`,
+  or on the account page, which asks `/auth/api/v1/devices/end`).
+- **`fresh` routes.** A session a device opened has no password time. A route of the site file with
+  `fresh = true` (the account administration's API, Claude's consent `/login`, the approvals' and the sandbox's APIs) is named in
+  `map $request_uri $auth_fresh`, nginx says `X-Auth-Fresh: 1`, and `/auth/check` answers 401 to such a
+  session; the sign-in page then asks that person for their password once more, and the password keeps
+  those routes open for the rest of the session (`PORTAL_SSO_FRESH_AGE`, 0 = as long as the session).
+  A password sign-in is fresh from the start: nothing changes for a browser that is not remembered.
 
 It is all installed by `sudo deploy/install.sh` (Setup, above).
 
@@ -288,16 +309,27 @@ pages, as long as the API keeps its version.
 
 | path | who answers |
 |---|---|
-| `/`, `/apps`, `/app/<id>`, `/settings`, `/account/…`, `/agents/…`, `/projects/…`, `/calendar`, `/vault/…`, `/board`, `/handbook` | the pages app (`[[app]] id = "site"`, `pages = [...]`): nginx answers each with its `index.html` |
+| `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`[[app]] id = "site"`: static, `pages`, no module): nginx answers each with its `index.html` |
+| `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
+| `/apps/site/apps/<id>.js` | the modules of the apps built with the shell (`web/src/apps/`) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
+| `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
+| `/sandbox/api/v1/…` | the sandbox: containers, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
 | `/handbook/api/v1/…` | the knowledge graph of the person signed in, read-only: the topics and what joins them, one topic opened into its rows, one node (`refhandbook/graph_api.py`); `/handbook` draws it |
-| `/auth/login`, `/auth/expired`, `/login` (Claude's consent), `/approvals/…` | server pages with no script: who someone is, and what a model may do, are decided there |
+| `/auth/login`, `/auth/expired`, `/login` (Claude's consent) | server pages: who someone is, and whether Claude may act for them, are decided there |
 | `/account/request`, `/account/join/…` | the portal's public pages (no account yet) |
+
+The approvals were server pages with no script until 2026-12-25. The script was never what guarded them: a script of this
+origin could read the form's token from the page and send it back, so the token held off other sites only, as the header
+`X-Requested-With` with the origin check does now. What holds is unchanged — the sign-in's token for this backend, the
+password asked again on a remembered device (`fresh`), and `user` written by this API alone, which no tool of the model
+reaches. A page of an app's own (`/apps/<id>/`) is of this origin too: an app is installed by the administrator, as trusted
+as the pages.
 
 The portal's operations live once, in `portal/accounts.py` (permission, validation, audit); its pages
 and its API both call them.
@@ -353,7 +385,7 @@ Every app of the site file (`[[app]]`) is off until a person turns it on — exc
 calendar, the notes; `/me` says which, the code names none); a kept choice, an empty one too, stays as
 it is. The catalog (`/apps`)
 is a store: a card for each app they may see (`groups`) — its `icon`, its `title` (a link to the
-app's page), its one line (`description`), its `tags` — with a switch; a search and a row of chips
+app's page), its one line (`description`), its `tags` — with a switch; a search and a tray of kinds
 (전체 · 내 앱 · each tag) narrow the cards, and the order is the site file's. The app's page
 (`/app/<id>`) says more: `about` (what it does, one to three sentences), the widgets it offers the
 main page, its links, its address (`code`), and the same switch — on, and 열기 is its first action.

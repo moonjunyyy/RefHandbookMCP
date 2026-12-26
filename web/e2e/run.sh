@@ -1,7 +1,8 @@
 #!/bin/sh
 # docs/frame.md §7 C7: the mock site as a Playwright route (no socket) around the built pages (web/dist),
 # the real frame files (src/portal/static) and eq-sandbox's widget, in Chromium (headless shell); then the
-# legibility measure in both colour schemes and the layout measure (layout.js). Needs node, playwright and its chromium; the roots below are
+# legibility measure in both colour schemes, the layout measure (layout.js), every width (fluid.js) and the rules of
+# arrangement (rhythm.js). Needs node, playwright and its chromium; the roots below are
 # taken from this tree and may be overridden (NODE_BIN, PLAYWRIGHT_BROWSERS_PATH, EQ_ROOT).
 cd "$(dirname "$0")"
 export PATH=${NODE_BIN:-/work/node/bin}:$PATH
@@ -11,7 +12,7 @@ export NODE_PATH=${NODE_PATH:-/work/e2e/node_modules}   # where playwright is in
 export STATIC_ROOT=${STATIC_ROOT:-$(cd ../../src/portal/static && pwd)}
 export DIST_ROOT=${DIST_ROOT:-$(cd ../dist && pwd)}
 export WORDGEN_ROOT=${WORDGEN_ROOT:-$(cd ../../apps/WordGenerator/dist && pwd)}
-export EQ_ROOT=${EQ_ROOT:-/work/frame-e2e/eq}
+export EQ_ROOT=${EQ_ROOT:-$(cd ../../apps/equation-sandbox/dist 2>/dev/null && pwd || echo /work/frame-e2e/eq)}   # the equations' build (their own repository)
 # the look's choices as /me carries them (portal/site.py reads [look] of the site file — the mock takes the same declaration)
 export LOOK_JSON=${LOOK_JSON:-$(cd ../.. && PYTHONPATH=src python3 -c 'import json, tomllib; from portal.site import Site, _look; print(json.dumps(Site((), _look(tomllib.load(open("deploy/site.toml", "rb")))).look_in("ko"), ensure_ascii=False))')}
 rm -rf out
@@ -32,6 +33,10 @@ case "$line" in *"violations: 0"*) ok=$((ok + 1));; *) bad=$((bad + 1));; esac
 if node graph-view.js > graph.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 graph.log
 grep '^FAIL' graph.log
+# the same graph read as a tree (tree-view.js)
+if node tree-view.js > tree.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 tree.log
+grep '^FAIL' tree.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 # the calendar's head, scale and room (calendar-scale.js)
@@ -44,5 +49,15 @@ if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node responsive.js > responsive.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 responsive.log
 grep '^BAD' responsive.log | head -20
+# every page at every width from 320px to 1920px (fluid.js, docs/frame.md §1.6), and the rules of arrangement on every
+# page (rhythm.js, §1.7); the sign-in's pages are the server's, rendered first (fluid-pages.py)
+python3 fluid-pages.py > /dev/null
+for s in fluid rhythm links; do
+  node $s.js > $s.log 2>&1
+  line=$(head -1 $s.log)
+  echo "$line"
+  grep '^BAD' $s.log | head -20
+  case "$line" in *"violations: 0"*) ok=$((ok + 1));; *) bad=$((bad + 1));; esac
+done
 echo "steps: $ok ok, $bad failed"
 test "$bad" -eq 0

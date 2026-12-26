@@ -2,36 +2,33 @@
    the person's menu with the page's help (parts.ts chrome(), header()). The site's pages get it through
    parts.css; an app with parts of its own imports it with theme.css. Scoped to the page's own header
    (body > header), so an app's headers inside its content are its own. Tokens only. */
-body > header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center;
-         justify-content: space-between; padding: var(--s2) max(var(--s4), calc((100% - 1100px) / 2));
+body > header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: nowrap; gap: var(--s3); align-items: center;
+         justify-content: space-between; padding: var(--s2) max(var(--s4), calc((100% - var(--page-width, 68.75rem)) / 2 + var(--s4)));
          background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
          border-bottom: 1px solid var(--line); }
 @media (max-width: 560px) { body > header { position: relative; } }
-/* the apps' bar: one line that never wraps — what does not fit is under its '⋯' (parts.ts appBar); on a narrow
-   screen the header is two rows: the site's name and the person's menu, then the bar across the width */
-body > header { flex-wrap: nowrap; }
-body > header nav { flex: 1 1 auto; min-width: 0; justify-content: flex-end; flex-wrap: nowrap; }
+/* one row at every width (docs/frame.md §1.6): the site's name keeps its one line and never shrinks; the apps' bar takes
+   what is left and puts what does not fit under its '⋯' (parts.ts appBar), so a narrower window moves apps under it one
+   by one; the person's menu keeps its place, their name cut with an ellipsis when the row is short */
+body > header .brand { flex: none; white-space: nowrap; font: 700 1.15rem/1.2 var(--serif);
+                       color: var(--text); text-decoration: none; letter-spacing: var(--heading-tracking); }
+body > header .brand:hover { color: var(--accent); }
+body > header .brand span { font: var(--label-font); font-weight: 400; letter-spacing: calc(1.5 * var(--label-tracking)); text-transform: var(--label-case); color: var(--muted);
+              margin-left: var(--s2); }
+body > header nav { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: nowrap; justify-content: flex-end;
+                    gap: var(--s1) var(--s3); align-items: center; font-size: .9rem; }
 body > header nav .app-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s1) var(--s3); min-width: 0; flex: 0 1 auto; }
 body > header nav .app-bar > * { flex: none; white-space: nowrap; }
 body > header nav [hidden] { display: none !important; }
 body > header nav details.nav-more > summary::after { content: none; }
 body > header nav details.nav-more > summary { font-weight: 700; padding-inline: var(--s2); }
-body > header nav details.me { flex: none; }
-@media (max-width: 560px) {
-  body > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--s1); }
-  body > header nav { display: contents; }
-  body > header nav details.me { grid-row: 1; grid-column: 2; }
-  body > header nav .app-bar { grid-row: 2; grid-column: 1 / -1; justify-content: flex-start; }
-  body > header nav details.nav-more > div { right: 0; left: auto; }
-}
-.bar-edit { display: grid; gap: var(--s1); margin: 0; padding: 0; min-width: min(320px, 80vw); }
+body > header nav details.me { flex: none; min-width: 0; }
+body > header nav details.me > summary code { display: inline-block; max-width: clamp(6ch, 3ch + 7vw, 18ch); overflow: hidden;
+                                              text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+@media (max-width: 560px) { body > header nav details.nav-more > div { right: 0; left: auto; } }
+.bar-edit { display: grid; gap: var(--s1); margin: 0; padding: 0; min-width: min(20rem, 80vw); }
 .bar-edit li { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
 .bar-edit-move { display: inline-flex; gap: var(--s1); }
-body > header .brand { font: 700 1.2rem/1.2 var(--serif); color: var(--text); text-decoration: none; letter-spacing: -.01em; }
-body > header .brand:hover { color: var(--accent); }
-body > header .brand span { font: 400 .7rem var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
-              margin-left: var(--s2); }
-body > header nav { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; font-size: .9rem; }
 body > header nav a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted); text-decoration: none; padding-block: var(--s1); }
 body > header nav a:hover { color: var(--text); }
 body > header nav code { color: var(--text); font-weight: 600; }
@@ -43,13 +40,16 @@ body > header nav details > summary { list-style: none; cursor: pointer; padding
 body > header nav details > summary::-webkit-details-marker { display: none; }
 body > header nav details.me > summary code { font-weight: 600; }
 body > header nav details > summary::after { content: "▾"; color: var(--muted); font-size: .8em; }
-body > header nav details > div { position: absolute; right: 0; top: calc(100% + 6px); min-width: 180px; display: grid;
+body > header nav details > div { position: absolute; right: 0; top: calc(100% + var(--s2)); min-width: 11.25rem; display: grid;
                            padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--panel-radius);
                            box-shadow: var(--shadow-pop); z-index: 20; }
 body > header nav details.nav-menu > div { right: auto; left: 0; }
-body > header nav details > div::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }  /* the pointer crosses the gap */
+body > header nav details > div::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--s2) - 2px); height: calc(var(--s2) + 2px); }  /* the pointer crosses the gap */
 body > header nav details > div a { display: block; padding: var(--s2) var(--s2); border-radius: var(--control-radius); color: var(--text); white-space: nowrap; }
 body > header nav details > div a:hover, body > header nav details > div a:focus-visible { background: var(--soft); }
+/* under '⋯', an app's pages besides the one its name opens: beneath its name, set in (parts.ts appBar) */
+body > header nav details > div a.sub { padding-inline-start: calc(var(--s2) + var(--s4)); color: var(--muted); }
+body > header nav details > div a.sub:hover, body > header nav details > div a.sub:focus-visible, body > header nav details > div a.sub[aria-current="page"] { color: var(--text); }
 body > header nav details > div hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
 body > header nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 /* the page's help, an item of the person's menu (guide.ts) */
@@ -57,3 +57,8 @@ body > header nav details > div button { display: block; width: 100%; text-align
                                          border-radius: var(--control-radius); background: none; color: var(--text);
                                          font: inherit; cursor: pointer; }
 body > header nav details > div button:hover, body > header nav details > div button:focus-visible { background: var(--soft); }
+/* with a finger: the header's links and menus are a fingertip tall (--control-h), the items of an open menu too */
+@media (pointer: coarse) {
+  body > header nav > a, body > header nav .app-bar > a, body > header nav details > summary { min-height: var(--control-h); }
+  body > header nav details > div :is(a, button) { min-height: var(--control-h); display: flex; align-items: center; }
+}

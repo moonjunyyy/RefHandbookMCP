@@ -1,6 +1,7 @@
 # Physics checks
 WHEN: the objects carry physical meaning: observables, regimes, identifications with known theory
 KEYS: physics checks; units; observable; regime; correspondence; identification; 물리; 단위; 대응
+GOAL: each claim stands at its own level, and a physical identification rests on an explicit map or limit, never on analogy
 
 1. Levels: assumption → mathematical consequence → geometric structure → physical identification → prediction → observation. A derivation at one level never validates the next.
 2. From the user's givens only: idealizations, degrees of freedom and constraints, symmetries, observables, regime of validity.
