@@ -262,8 +262,9 @@ def save_entry(
     """Create a card, or update one by id: a situation, the actions to take in it, and the keywords it is
     found by. One card holds one procedure (one situation, at most 10 short steps) or one list or table,
     and is short: a card that holds more or runs long is refused, to be split. A card is never the record
-    of a conversation: what the user said or decided is a node (add). An update names the revision it was
-    written against (base); it is merged with a later save, or refused as a CONFLICT where both changed
+    of a conversation: what the user said or decided is a node (add). A card is written in English; the
+    user's own words, their terms and the keywords stay in the user's language. An update names the revision
+    it was written against (base); it is merged with a later save, or refused as a CONFLICT where both changed
     the same place."""
     hb = _attached()
     target = slugify(id or title) if id or title else None

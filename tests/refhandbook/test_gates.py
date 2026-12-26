@@ -118,6 +118,15 @@ def test_a_new_topic_that_shares_an_existing_topics_words_needs_why_new(w):
     assert out.startswith("entry ")
 
 
+def test_a_premise_added_brings_the_check_of_the_whole_set_with_no_branch_named(w):
+    w.topic()
+    w.add("assumption", "The measure is bounded")
+    assert "sys-premises" in queued(w) and "sys-consistency" not in queued(w)
+    i = graphs.G().db.execute("SELECT id FROM k_queue WHERE session = ? AND ref = 'sys-premises'", (w.s,)).fetchone()[0]
+    out = workqueue.ack(w.s, i, response="one premise, by the user", next=False)  # no branch is named
+    assert "sys-consistency queued" in out and "sys-consistency" in queued(w)
+
+
 def test_with_the_gates_off_nothing_is_queued_for_a_write(w, monkeypatch):
     monkeypatch.setattr(gates, "ENABLED", False)
     w.topic()
