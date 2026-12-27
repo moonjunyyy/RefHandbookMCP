@@ -96,7 +96,8 @@ the code and builds its virtualenv with `uv sync --frozen` from `uv.lock`; insta
 as `/etc/<name>/site.toml`; renders a unit per role, the nginx site and snippets, and the directory's
 side (below) from `deploy/templates/`; makes once what must be made once (each role's env file in
 `/etc/<unit>/`, secrets and local overrides only; the SSO's token key pair; the handbook's agent key
-pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. A host on
+pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. Before any of
+them is touched it tries the new version on a copy of every store ("The stores", below). A host on
 an older layout is moved to the derived names (`ldap-portal`, and the handbook's own `refhandbook`
 and `refhandbook-runner` with `/var/lib/refhandbook`): the old units are removed and their `/etc`,
 `/var/lib`, `/var/log` carried over, and what is left behind (old code copies, the old handbook user)
@@ -205,7 +206,8 @@ Name and email are personal data. What the portal does about it:
 - Collects only username and purpose as required; name and email are optional and say what they are for.
 - Shows a consent notice (items, purpose, retention, the right to refuse) and requires agreement
   before a request is accepted. Set `PORTAL_PRIVACY_CONTACT` to name who answers questions about it.
-- Deletes request data as soon as it is decided, or after the TTL.
+- Deletes request data as soon as it is decided, or after the TTL. A copy of the store made for an update
+  ("The stores") may hold it at most 30 days more.
 - Keeps names out of `gecos`, and rule `{4}` in `deploy/slapd-acl.ldif` makes `cn`, `sn`,
   `givenName`, `displayName`, `mail`, `gecos` (and the other contact attributes) readable only by
   the user and the portal. Before that rule, every signed-in account could read every user's name
@@ -371,9 +373,45 @@ What people meet changed → the version goes up, in the same change:
 2. `src/refhandbook/releases/<version>.md`: what changed, written for the people who use the site — a title (at
    most 80 characters, with the version in it), then at most 4000 of Markdown, in the order they will meet it, saying
    what to do where a thing they did works differently. No names of files, branches or modules.
+3. `tests/stores/<the version before>/`: its stores as its own code makes them (`tests/stores/make.py`), for this and
+   every later version to be tried on ("The stores", below).
 
 After the deploy the board offers it to an administrator as a draft notice (docs/board.md); posting it is theirs.
 `tests/refhandbook/test_reports.py` holds the three together.
+
+## The stores: copied, then moved
+
+What the services keep is in SQLite files, each in its service's state directory (`stores.STORES` in
+`src/portal/stores.py`; `refhandbook stores list` says where each is, its form and its copies). When a version
+keeps something new, the file goes from one form to the next by code, never by hand:
+
+1. **The deploy asks first.** `refhandbook stores check` (the installer runs it) takes a copy of each store, moves it
+   and takes it back, and compares; the stores are only read. One that would not move stops the deploy before a unit
+   is touched.
+2. **The service moves its own store when it opens it**: it holds every other writer off, copies the file to
+   `copies/` beside it, opens the copy and counts its rows, then runs the steps in one transaction and looks at what
+   they left (the rows of each table, the references). Whatever fails, the file is as it was, and the service says why.
+3. **The way back is a command.** An earlier version does not know the later form, so before installing one:
+
+   ```sh
+   cd /opt/<name>-site
+   sudo .venv/bin/refhandbook stores --site /etc/<name>/site.toml back --before 0.15.0         # what it would do, and what only the copy would keep
+   sudo .venv/bin/refhandbook stores --site /etc/<name>/site.toml back --before 0.15.0 --yes   # stops those services, copies, takes back
+   ```
+
+   then the earlier version's `deploy/install.sh`. `restore <store> <copy> --yes` puts a whole copy back instead
+   (what was written after it is in the copy it makes first).
+
+The newest five copies of a store stay, none longer than 30 days; older ones go when the store is next opened. `stores
+copy` makes one whenever it is wanted. A person's handbook has its own (docs/kernel.md), and a vault's index is made
+again from its notes.
+
+**To change what a store holds**, add a `Step` at the end of its `FORM`, with the release that brings it: `Objects`
+(tables, indexes, triggers) and `Columns` go up and back by themselves; `Rows` moves what the rows hold by a function,
+and has no way back but the copy. `tests/portal/test_stores.py` holds the rule: it takes the stores of every release
+that is out up to this version and back (`tests/stores/<release>/`, made by `make.py` with that release's code when the
+version is next raised), and fails on a table changed anywhere else, a file opened past `stores.connect`, and a step
+rewritten after it went out.
 
 ## The frame: what every page and app shares
 

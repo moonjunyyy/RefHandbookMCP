@@ -18,7 +18,6 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -26,9 +25,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from portal import stores
 from portal.i18n import t
 
-from .board import BoardError
+from .board import FORM, BoardError
 from .store import HandbookError
 
 log = logging.getLogger("refhandbook.reports")
@@ -42,16 +42,6 @@ AT_MAX = 200
 KEPT = 180 * 86400.0      # an answered report is kept this long after its answer
 PER_DAY = 60              # one person's reports a day (their models' with them): more than a use of the site makes
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS reports (
-  id TEXT PRIMARY KEY, source TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL DEFAULT '',
-  state TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT, answered REAL,
-  version TEXT NOT NULL DEFAULT '', n INTEGER NOT NULL DEFAULT 1, first REAL NOT NULL, last REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS report_by (
-  report TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE, uid TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1,
-  last REAL NOT NULL, PRIMARY KEY (report, uid));
-CREATE INDEX IF NOT EXISTS reports_key ON reports (key, state);
-"""
 _COLS = "id, source, text, at, state, answer, answered_by, answered, version, n, first, last"
 
 
@@ -64,9 +54,8 @@ class Reports:
     """The list. Every method takes the store's own lock: callers need none."""
 
     def __init__(self, path: Path | str, version: Callable[[], str] = lambda: ""):
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self._db = stores.connect(path, FORM, timeout=10)
         self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(SCHEMA)
         self._lock = threading.Lock()
         self._version = version
 

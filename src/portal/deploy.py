@@ -509,6 +509,11 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     venv = code / ".venv"
     if _sync_venv(code, venv, sh) != 0:
         return 1
+    if sh([str(venv / "bin/refhandbook"), "stores", "--site", str(site_file), "check"]) != 0:
+        print("a store cannot be brought to this version's form (NO, above): the units were not touched and the stores "
+              f"are as they were. What runs is still the version before; {f.code} holds this one: mend what it says and run "
+              "this again, or install the version before again.", file=sys.stderr)
+        return 1
     (root / f.apps_root.lstrip("/")).mkdir(parents=True, exist_ok=True)
     # an app whose build is in the code tree (the site's pages: web/dist) is published first, so the
     # nginx files below already send its paths to it (and, without a build, leave them where they were)

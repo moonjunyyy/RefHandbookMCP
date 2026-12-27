@@ -69,7 +69,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import filecore, membership, tokens, uploads
+from . import filecore, membership, stores, tokens, uploads
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS storage (
     since   REAL NOT NULL
 );
 """
+FORM = stores.Form("vault", (stores.Step("0.11.0", "the folders registered, whose storage is known", (stores.Objects(SCHEMA),)),))
+# made again from the notes whenever it is not there: no form, no copy
 INDEX = """
 CREATE TABLE IF NOT EXISTS notes (path TEXT PRIMARY KEY, title TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path UNINDEXED, title, body, tokenize = 'unicode61');
@@ -134,13 +136,8 @@ class Registry:
     """Who registered which directory as a vault (PORTAL_VAULT_DB)."""
 
     def __init__(self, path: str):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
-        if path != ":memory:":
-            os.chmod(path, 0o600)
+        self.db = stores.connect(path, FORM, isolation_level=None)
 
     def _rec(self, row: tuple) -> VaultRecord:
         return VaultRecord(*row)

@@ -100,6 +100,18 @@ def test_moving_onto_the_sockets_stops_each_service_once(fresh, tmp_path):
         assert stop < start < sh.calls.index(["systemctl", "restart", f"m00nny-{role}.service"])
 
 
+def test_a_store_that_cannot_be_moved_stops_the_deploy_before_any_unit(fresh, tmp_path, capsys):
+    which = shutil.which
+    fresh.setattr(deploy.shutil, "which", lambda cmd: "/usr/bin/uv" if cmd == "uv" else which(cmd))
+    calls = []
+    assert deploy.install(SITE, root=tmp_path, sh=lambda c: calls.append(c) or int("stores" in c)) == 1
+    check = calls[-1]
+    assert check == [str(tmp_path / "opt/m00nny-site/.venv/bin/refhandbook"), "stores", "--site", str(SITE), "check"]
+    assert not any(c[0] == "systemctl" for c in calls) and not (tmp_path / "etc/systemd/system/m00nny-portal.service").exists()
+    said = capsys.readouterr().err
+    assert "the units were not touched and the stores are as they were" in said
+
+
 def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, capsys):
     root = tmp_path / "root"
     old_unit = root / "etc/systemd/system/ldap-portal.service"

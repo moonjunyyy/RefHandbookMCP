@@ -36,6 +36,8 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from portal import stores
+
 from .providers import EFFORT_SCALE
 
 PROVIDERS = ("anthropic", "openai", "gemini", "custom")
@@ -59,17 +61,16 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created     REAL NOT NULL,
     last_used   REAL,
     status      TEXT NOT NULL DEFAULT 'ok',
-    format      TEXT NOT NULL DEFAULT '',
-    base_url    TEXT NOT NULL DEFAULT '',
-    models      TEXT NOT NULL DEFAULT '[]',
-    model_info  TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (uid, provider, label)
 );
 """
-# columns added after the first schema: (name, declaration)
-LATER = (("format", "TEXT NOT NULL DEFAULT ''"), ("base_url", "TEXT NOT NULL DEFAULT ''"),
-         ("models", "TEXT NOT NULL DEFAULT '[]'"), ("model_info", "TEXT NOT NULL DEFAULT '{}'"),
-         ("listed", "REAL NOT NULL DEFAULT 0"))  # when the provider's model list was read
+FORM = stores.Form("agent-keys", (
+    stores.Step("0.11.0", "each person's keys, sealed", (
+        stores.Objects(SCHEMA),
+        stores.Columns("api_keys", (("format", "TEXT NOT NULL DEFAULT ''"), ("base_url", "TEXT NOT NULL DEFAULT ''"),
+                                    ("models", "TEXT NOT NULL DEFAULT '[]'"), ("model_info", "TEXT NOT NULL DEFAULT '{}'"))))),
+    stores.Step("0.14.0", "when a provider's model list was read", (
+        stores.Columns("api_keys", (("listed", "REAL NOT NULL DEFAULT 0"),)),))))
 MODELS_KEPT = 500
 RELIST = 24 * 3600.0  # seconds a model list is taken as current: the runner reads an older one again (crew._relist)
 
@@ -244,17 +245,12 @@ class KeyStore:
         self.path = str(path)
         self.public = public
         self.private = private
-        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        with self._db() as db:
-            db.executescript(SCHEMA)
-            have = {r[1] for r in db.execute("PRAGMA table_info(api_keys)")}
-            for name, decl in LATER:
-                if name not in have:
-                    db.execute(f"ALTER TABLE api_keys ADD COLUMN {name} {decl}")
+        with self._db():  # made, or brought to its form, now: not at the first use
+            pass
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=10)
+        db = stores.connect(self.path, FORM, timeout=10)
         try:
             with db:
                 yield db
