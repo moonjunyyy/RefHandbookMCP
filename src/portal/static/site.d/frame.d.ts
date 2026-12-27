@@ -31,6 +31,7 @@ export interface Widget {
     href: string;
     size: string;
     params?: Param[];
+    was?: string;
 }
 /** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
 export interface Address {
