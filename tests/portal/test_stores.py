@@ -119,11 +119,19 @@ def test_a_step_that_fails_leaves_the_store_as_it_was(tmp_path, step, why):
     was, form = path.read_bytes(), Form("words", (BASE, MARK, Step("1.2", "a bad one", (step,))))
     with pytest.raises(StoreError, match=why):
         stores.check(path, form)
-    with pytest.raises(StoreError, match=f"is as it was: .*{why}"):
-        stores.connect(path, form)
-    assert path.read_bytes() == was
-    assert [held(c) for c in stores.copies(path)] == [held(path)]
+    for _ in range(3):  # a service that is started again and again does not heap copies up
+        with pytest.raises(StoreError, match=f"is as it was: .*{why}"):
+            stores.connect(path, form)
+    assert path.read_bytes() == was and not stores.copies(path)
     stores.connect(path, ONE).close()  # the version before opens it as ever
+
+
+def test_the_copy_stays_when_the_store_is_not_what_it_was(tmp_path, monkeypatch):
+    path = words(tmp_path / "words.db")
+    monkeypatch.setattr(stores, "_same", lambda a, b: False)
+    with pytest.raises(StoreError, match="its copy: .*words.form1"):
+        stores.connect(path, Form("words", (BASE, Step("1.1", "a bad one", (Rows(broken, due=lambda db: True, tables=("words",)),)))))
+    assert held(stores.copies(path)[0]) == held(path)
 
 
 def test_a_reference_a_step_breaks_is_found(tmp_path):
@@ -136,7 +144,7 @@ def test_a_reference_a_step_breaks_is_found(tmp_path):
     bad = Step("1.1", "renumbered", (Rows(lambda db: db.execute("UPDATE a SET id = 7"), due=lambda db: True),))
     with pytest.raises(StoreError, match="name rows that are not there"):
         stores.connect(path, Form("two", (first, bad)))
-    assert held(path) == held(stores.copies(path)[0])
+    assert sqlite3.connect(path).execute("SELECT id FROM a").fetchall() == [(1,)] and not stores.copies(path)
 
 
 def test_without_a_whole_copy_nothing_is_moved(tmp_path, monkeypatch):
@@ -217,6 +225,12 @@ def test_the_newest_copies_are_kept(tmp_path):
         os.utime(c, times=(0, time.time() - (0 if i < 2 else stores.DAYS + 1) * 86400))
     stores.connect(path, TWO).close()  # what was deleted since is not kept in them for good
     assert len(stores.copies(path)) == 2
+    left = tmp_path / "copies" / "words.form1.20261227T000000.db.part"  # a copy that was not finished is no copy
+    left.write_bytes(b"half")
+    os.utime(left, times=(0, time.time() - 2 * 86400))
+    assert left not in stores.copies(path)
+    stores.connect(path, TWO).close()
+    assert not left.exists()
 
 
 def test_a_step_with_no_way_back_names_the_copies(tmp_path):
@@ -267,7 +281,7 @@ def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, c
     assert "form 2 -> 1" in said and "Nothing was changed" in said and "board" not in said
     assert run(host, "back", "--before", "0.15.0", "--yes") == (
         0, [["systemctl", "stop", f"{f.unit('calendar')}.socket", f"{f.unit('calendar')}.service"]])
-    assert held(path) == before["calendar"] and f"Install a version before 0.15.0 now" in capsys.readouterr().out
+    assert held(path) == before["calendar"] and "Install a version before 0.15.0 now" in capsys.readouterr().out
     assert run(host, "back", "--before", "0.15.0", "--yes") == (0, [])
     assert run(host, "back", "--before", "0.14.0", "--yes")[1][0][2:] == [
         f"{f.unit('handbook')}.socket", f"{f.unit('handbook')}.service", f"{f.unit('runner')}.service"]
