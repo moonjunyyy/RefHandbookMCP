@@ -1271,8 +1271,17 @@ function store(app) {
   return {
     uid,
     put,
-    async get(key) {
-      if (!uid) return kept(key);
+    async keys() {
+      if (!uid) return null;
+      try {
+        const r = await fetch(`/apps/${app}/api/store`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+        if (r.ok) return new Set((await r.json()).keys.map((k) => k.key));
+      } catch {
+      }
+      return null;
+    },
+    async get(key, held) {
+      if (!uid || held && !held.has(key)) return kept(key);
       try {
         const r = await fetch(at(key), { credentials: "same-origin" });
         if (r.ok) {

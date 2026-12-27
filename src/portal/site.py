@@ -15,6 +15,9 @@ Rules the renderer enforces, so a new entry cannot weaken the site by omission:
     copied verbatim: review them like the config they are
   - an app the site hosts (`static`, `storage`) gets its routes generated, and its tokens are minted
     for its id alone, which the storage service checks against the app in the path
+  - an app that `requires` keys of [site] (what only this host knows: another host's address, the
+    certificate to reach it) is in the site only where all are given — elsewhere it has no card, page,
+    route or audience, and its placeholders are never filled
 """
 
 from __future__ import annotations
@@ -288,6 +291,9 @@ class App:
     # frame offers it in the name's menu of every page while some app declares it
     reports: tuple[str, str] = ("", "")
     widgets: tuple[Widget, ...] = ()  # what it offers the main page ([[app.widget]], docs/frame.md §4)
+    # keys of [site] that only this host gives (site.local.toml: the address of a service on another host, the
+    # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
+    requires: tuple[str, ...] = ()
     routes: tuple[Route, ...] = ()
 
     def text(self, name: str, lang: str) -> str:
@@ -446,12 +452,26 @@ def _filled(value, f):  # noqa: ANN001, ANN202 — every string of the file thro
     return value
 
 
+REQUIRED = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _given(d: dict, f) -> bool:  # noqa: ANN001 — f: portal.facts.Facts
+    """Whether an app is in the site on this host: one that `requires` keys of [site] is only where every one of
+    them is set (and not empty). Asked before any string of the file is filled, so that an app absent here never asks
+    for its placeholders."""
+    need = d.get("requires", [])
+    if not isinstance(need, list) or not all(isinstance(k, str) and REQUIRED.match(k) for k in need):
+        raise SiteError(f"app {d.get('id')!r}: requires is a list of [site] keys (lowercase letters, digits and _)")
+    return all(f.extra.get(k) for k in need)
+
+
 def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.Facts (default: the site's own)
     from .facts import FactError, facts
 
     data = tomllib.loads(Path(path).read_text())
     try:
         f = f or facts(str(path))
+        data = {**data, "app": [d for d in data.get("app", []) if _given(d, f)]}
         data = _filled(data, f)
     except FactError as e:
         raise SiteError(str(e)) from e
@@ -469,6 +489,7 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
                 raise SiteError(f"app {d.get('id')}: tr.{lang} names title, description, about or menu")
         d["groups"] = tuple(d.get("groups", ()))
         d["pages"] = tuple(d.get("pages", ()))
+        d["requires"] = tuple(d.get("requires", ()))
         d["tags"] = tuple(d.get("tags", ()))
         if set(d["tags"]) - set(TAGS):
             raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")

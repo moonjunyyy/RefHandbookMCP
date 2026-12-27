@@ -2157,6 +2157,130 @@ async function run() {
   step('닿지 않으면 그렇게 말하고, 다시 시도가 그 쪽을 다시 연다', said7.includes('서버에 닿지 않습니다'), said7);
   await ctx7.close();
 
+  // (p) the chat (docs/inference.md §5): a conversation with the inference server behind /chat/api/ — sent with Enter,
+  // answered as it streams, kept in the person's store with its history and its session; a new one, and back by its
+  // name; the settings in the next request; a stop; a server that cannot be reached, said under the turn with a retry;
+  // rename and delete from the list's menu; an Enter that ends a composition; the phone's list
+  const ctx8 = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' });
+  await mock.install(ctx8);
+  mock.reset();
+  mock.put('site', 'prefs', {});  // the account of the scenarios: it has seen the pages' guides (mock.js GUIDES)
+  const cp = await ctx8.newPage();
+  watch(cp);
+  const shown8 = async (sel) => cp.$eval(sel, (b) => getComputedStyle(b).display !== 'none');
+  const settled = (n) => cp.waitForFunction((k) => document.querySelectorAll('.chat-turn').length === k && !document.querySelector('.chat-turn[aria-busy]')
+    && !!document.querySelector('.chat-compose button[type=submit]:not([hidden])'), n);
+  await open(cp, `${BASE}/chat`, '.chat .chat-compose textarea');
+  await cp.waitForFunction(() => document.querySelector('.chat-head .tag')?.textContent === 'gemma-test');
+  step('빈 계정의 대화: 목록이 비었다고 말하고, 머리에 추론서버의 모델이 선다',
+    (await texts(cp, '.chat-list li')).join() === '아직 대화가 없습니다.' && (await texts(cp, '.chat-head h1')).join() === '새 대화'
+      && (await texts(cp, '.chat-log li')).join().includes('gemma-test'), JSON.stringify(await texts(cp, '.chat-log li')));
+  await cp.fill('.chat-compose textarea', '안녕');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await settled(2);
+  await sleep(300);
+  const chats1 = mock.get('inference', 'chats');
+  const id1 = chats1 && chats1.list[0] && chats1.list[0].id;
+  const c1 = id1 && mock.get('inference', `c.${id1}`);
+  const asked1 = mock.chat().asked[0] || {};
+  step('Enter 로 보낸 말에 답이 오는 대로 그려지고(마크다운, 수식), 대화가 저장소에 남고 주소가 그 대화다; 답이 끝나면 보내기만 보인다',
+    !!c1 && c1.messages.length === 2 && c1.messages[1].content.startsWith('**받은 말**: 안녕') && new URL(cp.url()).pathname === `/chat/${id1}`
+      && (await texts(cp, '.chat-list li a')).join() === '안녕' && (await texts(cp, '.chat-head h1')).join() === '안녕'
+      && !!(await cp.$('.chat-turn[data-role=assistant] .note-body strong')) && !!(await cp.$('.chat-turn[data-role=assistant] .note-body li'))
+      && !!(await cp.$('.chat-turn[data-role=assistant] .note-body .katex'))
+      && await shown8('.chat-compose button[type=submit]') && !(await shown8('.chat-compose button:text-is("멈추기")')), JSON.stringify({ c1, url: cp.url() }));
+  step('요청은 스트리밍이고, 대화 id 를 session 으로, 처음의 말을 messages 로, 서버의 모델을 model 로 싣는다',
+    asked1.stream === true && asked1.session === id1 && JSON.stringify(asked1.messages) === '[{"role":"user","content":"안녕"}]' && asked1.model === 'gemma-test', JSON.stringify(asked1));
+  await shot(cp, 'p-chat');
+  await cp.fill('.chat-compose textarea', '둘째 말');
+  await cp.click('.chat-compose button[type=submit]');
+  await settled(4);
+  const asked2 = mock.chat().asked[1] || { messages: [] };
+  step('다음 요청은 앞의 차례(내 말 · 답)를 그대로 싣는다',
+    asked2.messages.length === 3 && asked2.messages[1].role === 'assistant' && asked2.messages[2].content === '둘째 말' && asked2.session === id1,
+    JSON.stringify(asked2.messages.map((x) => x.role)));
+  await cp.click('.chat-side button:text-is("새 대화")');
+  await cp.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
+  const emptyLog = (await texts(cp, '.chat-log li')).join();
+  await cp.click(`.chat-list li a[href="/chat/${id1}"]`);
+  await cp.waitForFunction((id) => location.pathname === `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 4, id1);
+  step('새 대화는 빈 대화이고, 목록의 이름이 앞의 대화를 그 차례들과 함께 연다',
+    emptyLog.includes('말을 걸어 보세요') && (await texts(cp, '.chat-list li.current a')).join() === '안녕', emptyLog);
+  await cp.click('.chat-head button:text-is("설정")');
+  await cp.waitForSelector('dialog[open] textarea[name=system]');
+  await cp.fill('dialog[open] textarea[name=system]', '짧게 답하세요.');
+  await cp.fill('dialog[open] input[name=temperature]', '0.3');
+  await cp.click('dialog[open] button[type=submit]');
+  await cp.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await cp.fill('.chat-compose textarea', '셋째');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await settled(6);
+  const asked3 = mock.chat().asked[2] || { messages: [] };
+  step('설정의 시스템 지시와 온도가 다음 요청에 실리고, 비운 칸은 보내지 않는다; 설정은 대화와 새 대화의 기본으로 남는다',
+    asked3.messages[0] && asked3.messages[0].role === 'system' && asked3.messages[0].content === '짧게 답하세요.' && asked3.temperature === 0.3
+      && !('top_p' in asked3) && !('max_tokens' in asked3) && mock.get('inference', 'settings').temperature === 0.3
+      && mock.get('inference', `c.${id1}`).settings.system === '짧게 답하세요.', JSON.stringify(asked3));
+  mock.chat().mode = 'slow';
+  await cp.fill('.chat-compose textarea', '천천히');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await cp.waitForSelector('.chat-compose button:text-is("멈추기"):not([hidden])');
+  const busyShown = !!(await cp.$('.chat-turn[aria-busy=true]')) && !(await shown8('.chat-compose button[type=submit]'));
+  await cp.click('.chat-compose button:text-is("멈추기")');
+  await settled(7);
+  const c4 = mock.get('inference', `c.${id1}`);
+  step('답을 받는 동안은 멈추기만 보이고, 멈추기는 요청을 끊고 쓰는 칸을 돌려주며, 보낸 말은 남는다',
+    busyShown && c4.messages[c4.messages.length - 1].content === '천천히' && c4.messages[c4.messages.length - 1].role === 'user', JSON.stringify(c4.messages.slice(-2)));
+  mock.chat().mode = 'down';
+  allowed = 502;
+  await cp.fill('.chat-compose textarea', '닿지 않는 때');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await cp.waitForSelector('.chat-turn[data-role=user] .reason');
+  const said8 = (await texts(cp, '.chat-turn[data-role=user] .reason')).pop() || '';
+  mock.chat().mode = 'ok';
+  await cp.click('.chat-turn[data-role=user] button:text-is("다시 시도")');
+  await settled(9);
+  allowed = 0;
+  const c5 = mock.get('inference', `c.${id1}`);
+  step('추론서버에 닿지 않으면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
+    said8.includes('추론서버에 닿지 않습니다') && c5.messages[c5.messages.length - 1].role === 'assistant'
+      && c5.messages[c5.messages.length - 2].content === '닿지 않는 때' && !c5.messages.some((x) => x.error) && !(await cp.$('.chat-turn .reason')), said8);
+  await cp.click(`.chat-list li[data-chat="${id1}"]`, { button: 'right' });
+  await cp.waitForSelector('.menu[role=menu]');
+  await pickItem(cp, '이름 바꾸기…');
+  await cp.waitForSelector('dialog[open] input[name=title]');
+  await cp.fill('dialog[open] input[name=title]', '첫 대화');
+  await cp.click('dialog[open] button[type=submit]');
+  await cp.waitForFunction(() => document.querySelector('.chat-head h1')?.textContent === '첫 대화');
+  step('목록의 메뉴로 바꾼 이름이 목록 · 머리 · 저장소에 선다',
+    (await texts(cp, '.chat-list li a')).includes('첫 대화') && mock.get('inference', `c.${id1}`).title === '첫 대화'
+      && mock.get('inference', 'chats').list.find((x) => x.id === id1).title === '첫 대화');
+  await cp.fill('.chat-compose textarea', '조합');
+  const n8 = mock.chat().asked.length;
+  await cp.$eval('.chat-compose textarea', (el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+  await sleep(300);
+  step('한글을 조합하는 중의 Enter 는 보내지 않는다',
+    mock.chat().asked.length === n8 && (await cp.$eval('.chat-compose textarea', (el) => el.value)) === '조합');
+  await cp.fill('.chat-compose textarea', '');
+  await cp.setViewportSize({ width: 390, height: 844 });
+  await sleep(300);
+  const shut8 = await cp.$eval('.chat-side', (s) => getComputedStyle(s).display === 'none');
+  await cp.click('.chat-side-toggle');
+  const open8 = await cp.$eval('.chat-side', (s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().top < document.querySelector('.chat-talk').getBoundingClientRect().top);
+  step('폰 폭에서는 대화가 먼저이고, 목록을 누르면 대화 목록이 그 위에 열린다', shut8 && open8, JSON.stringify({ shut8, open8 }));
+  await shot(cp, 'p-chat-phone');
+  await cp.setViewportSize({ width: 1280, height: 860 });
+  await cp.click(`.chat-list li[data-chat="${id1}"]`, { button: 'right' });
+  await cp.waitForSelector('.menu[role=menu]');
+  await pickItem(cp, '지우기…');
+  await cp.waitForSelector('dialog[open] button[type=submit].danger');
+  await cp.click('dialog[open] button[type=submit].danger');
+  await cp.waitForFunction(() => location.pathname === '/chat');
+  await sleep(300);
+  step('지운 대화는 목록과 저장소에서 빠지고 새 대화로 간다',
+    !mock.get('inference', 'chats').list.some((x) => x.id === id1) && mock.get('inference', `c.${id1}`) === undefined
+      && (await texts(cp, '.chat-list li')).join() === '아직 대화가 없습니다.', JSON.stringify(mock.get('inference', 'chats')));
+  await ctx8.close();
+
   step('페이지 오류 0', report.pageErrors.length === 0, report.pageErrors.join(' | '));
   step('콘솔 오류 0', report.consoleErrors.length === 0, report.consoleErrors.join(' | '));
   fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 1));

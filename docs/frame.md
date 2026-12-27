@@ -151,7 +151,7 @@ Enter 가 양식을 보내지 않는다(프레임의 keydown 이 모든 페이�
 |---|---|
 | `app` · `card` | 앱의 id, 카탈로그의 말(카드가 없으면 `null`) |
 | `path` · `base` | 열린 주소, 앱의 파일과 저장소가 있는 곳(`/apps/<id>/`) |
-| `store` | 그 사람의 저장소 하나: `get` · `put`(키마다 만든 순서로) · `putSoon`(멈춘 뒤에) · `flush`. 브라우저의 사본은 계정마다 따로이고, 계정이 받지 않으면 `false` 다 |
+| `store` | 그 사람의 저장소 하나: `keys`(계정이 가진 키) · `get`(`keys`의 답을 주면 계정에 없는 키는 묻지 않는다: 없는 키는 404) · `put`(키마다 만든 순서로) · `putSoon`(멈춘 뒤에) · `flush`. 브라우저의 사본은 계정마다 따로이고, 계정이 받지 않으면 `false` 다 |
 | `style(파일)` | 앱의 스타일시트. 페이지가 보이는 동안만 문서에 있다 |
 
 부품(`pageHead` · `section` · `flash` · `dialog` · `keys` · `guide` …)은 `/auth/static/site.js` 에서 가져온다. 앱은 머리글 · 사이트로 가는 링크 줄 · 글꼴 · 알림 · 확인 창을 만들지 않는다(`tests/portal/test_frame.py`). 앱의 셸 밖 문서(`apps/WordGenerator/index.html`)는 `npm run dev` 와 셸이 아직 게시되지 않은 때의 것이고, 같은 모듈을 `drawPage()` 로 그린다. 게시된 빌드에 모듈이 없으면(옛 빌드) 그 앱의 주소는 예전처럼 그 빌드의 문서로 간다(`portal/deploy.py` `live_pages`).

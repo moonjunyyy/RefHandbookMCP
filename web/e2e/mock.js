@@ -15,7 +15,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];  // agents/providers.EFFORT_SCALE; the order each is tried in is effort_order's
 let kept = {};  // the presets saved here, as they were sent
-const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map() };
+const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map(), inference: new Map() };
 const W = (app) => `/apps/site/widgets/${app}.js`;
 // a widget's settings as /me carries them (deploy/site.toml's [[app.widget.param]])
 const P_CAL = { id: 'calendar', label: '캘린더', default: '', from: { path: '/calendar/api/v1/calendars', list: 'calendars', value: 'id', label: 'name' }, all: '모든 캘린더' };
@@ -97,7 +97,7 @@ const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config']; 
 const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, ...[1, 2, 3, 4].flatMap((r) => [1, 2, 3, 4].map((c) => ({ id: `${c}x${r}`, cols: c * GRID, rows: r * GRID })))];
 // the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
-const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen'].map(id => id + ':1');
+const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen', 'chat'].map(id => id + ':1');
 const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
@@ -439,9 +439,16 @@ function placeFiles(route, req, sub, q, map, opts) {
   return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
 }
 
+// the inference server behind /chat/api/ (m00nny_utils torch/inference/server.py, OpenAI's shapes): one model, and
+// an answer as server-sent events — `mode` ok, down (nginx's 502, the server unreachable) or slow (the answer after
+// `slowMs`, for stopping one); `asked` keeps every request's body
+let chatState;
+const resetChat = () => { chatState = { mode: 'ok', slowMs: 4000, asked: [], answer: (q) => `**받은 말**: ${q}\n\n- 하나\n- 둘\n\n$x^2$` }; };
+
 function reset() {
   kept = {};
   for (const s of Object.values(store)) s.clear();
+  resetChat();
   said = new Map();
   extraCards = [];
   uid = 'tester';
@@ -525,11 +532,12 @@ async function handle(route) {
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
-  if ((m = /^\/apps\/(site|eq-sandbox|wordgen)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
+  if ((m = /^\/apps\/(site|eq-sandbox|wordgen|inference)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
     const s = store[m[1]];
     if (!m[2]) return json(route, 200, { keys: [...s.keys()].map((key) => ({ key })) });
     if (req.method() === 'GET') { const v = s.get(m[2]); return v === undefined ? json(route, 404, { error: 'no such key' }) : route.fulfill({ status: 200, contentType: 'application/json', body: v }); }
     if (req.method() === 'PUT') { s.set(m[2], req.postData() || 'null'); return route.fulfill({ status: 204, body: '' }); }
+    if (req.method() === 'DELETE') { s.delete(m[2]); return route.fulfill({ status: 204, body: '' }); }
     return json(route, 404, { error: 'no such api' });
   }
   if (p.startsWith('/account/api/v1/') && !p.startsWith('/account/api/v1/projects')) {
@@ -566,6 +574,25 @@ async function handle(route) {
     lab.grants[m[1]] = req.method() === 'PUT' ? [...held.filter((r) => r !== m[2]), m[2]] : held.filter((r) => r !== m[2]);
     if (!lab.grants[m[1]].length) delete lab.grants[m[1]];
     return json(route, 200, labView());
+  }
+  // the inference server
+  if (p.startsWith('/chat/api/v1/')) {
+    if (!uid) return json(route, 401, { error: { message: 'sign in first' } });
+    if (chatState.mode === 'down') return route.fulfill({ status: 502, contentType: 'text/html', body: '<html><body><h1>502 Bad Gateway</h1></body></html>' });
+    if (p === '/chat/api/v1/models') return json(route, 200, { object: 'list', data: [{ id: 'gemma-test', object: 'model', owned_by: 'm00nny_utils' }] });
+    if (p === '/chat/api/v1/chat/completions' && req.method() === 'POST') {
+      const asked = body(req);
+      chatState.asked.push(asked);
+      if (chatState.mode === 'slow') await new Promise((r) => setTimeout(r, chatState.slowMs));
+      const last = [...asked.messages].reverse().find((x) => x.role === 'user');
+      const id = `chatcmpl-${chatState.asked.length}`;
+      const ev = (o) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1767000000, model: 'gemma-test', ...o })}\n\n`;
+      const parts = [ev({ choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] }),
+        ...chatState.answer(last ? last.content : '').match(/[\s\S]{1,6}/g).map((c) => ev({ choices: [{ index: 0, delta: { content: c }, finish_reason: null }] })),
+        ev({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }), 'data: [DONE]\n\n'];
+      try { return await route.fulfill({ status: 200, contentType: 'text/event-stream', body: parts.join('') }); } catch { return undefined; }  // one the page stopped
+    }
+    return json(route, 404, { error: { message: 'no such api' } });
   }
   // the calendar
   if (p.startsWith('/calendar/api/v1/')) {
@@ -942,6 +969,7 @@ module.exports = {
   preset: (name) => kept[name],
   equations: EQ_MODULE,
   addCard: card => extraCards.push(card),
+  chat: () => chatState,
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,
   signOut: () => { uid = null; },
