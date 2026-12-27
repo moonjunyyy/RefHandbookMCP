@@ -10,7 +10,7 @@ symlink followed, the same operations and the same downloads.
 ## 1. The file view (`web/src/lib/explorer.ts`) and the folder page (`web/src/lib/folder.ts`)
 
 A page gives a `Source`; the part gives a row's menu under its ⋯ and its right-click, the dialogs, dragging, and what
-follows a change. The notes draw its tree beside the note (folders first, opened where they stand, the open folders kept
+follows a change. The notes draw its tree beside the note (folders first, opened where they stand, a closed one's rows drawn when it is opened, the open folders kept
 for the tab). A place whose files are pages of their own is drawn by the folder page: one list.
 
 **One list, no tree beside it** (portal-projects U59, 2026-12-25). The tree repeated the names of the list and took a

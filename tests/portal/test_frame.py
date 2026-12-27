@@ -239,6 +239,10 @@ def test_the_sign_in_serves_the_frame(app):
                        ("site.js", "export")):
         r = c.get(f"/auth/static/{name}")
         assert r.status_code == 200 and must in r.text, name
+        # kept by the browser, which asks whether it changed: a page is fetched whole every time, its frame is not
+        assert r.headers["cache-control"] == "no-cache", name
+        assert c.get(f"/auth/static/{name}", headers={"If-None-Match": r.headers["etag"]}).status_code == 304, name
+    assert c.get("/auth/login").headers["cache-control"] == "no-store"
     for page in ("/auth/login", "/"):
         assert 'src="/auth/static/theme.js"' in c.get(page).text  # before the stylesheet: no flash of the wrong theme
 
