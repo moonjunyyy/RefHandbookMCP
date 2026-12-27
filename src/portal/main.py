@@ -6,7 +6,6 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -20,7 +19,7 @@ from .kerberos import KAdmin, Kerberos, KerberosError, LoginResult
 from .projects import Projects, ProjectStore
 from .rbac import Actor, can, roles_for
 from .requests import RequestError, RequestStore
-from .security import SecurityHeadersMiddleware, Throttle, csrf_ok, csrf_token, user_key
+from .security import SecurityHeadersMiddleware, Static, Throttle, csrf_ok, csrf_token, user_key
 from .i18n import t
 from .validators import ValidationError
 
@@ -83,7 +82,7 @@ def create_app(settings: Settings | None = None, directory=None, kerberos=None, 
                        path=s.root_path or "/")
     app.add_middleware(i18n.Language)  # the request's language, for every message and page under it
     app.add_middleware(RootPath, prefix=s.root_path)  # added last, so it runs first
-    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    app.mount("/static", Static(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals.update(t=i18n.t, lang=i18n.current)
 

@@ -48,7 +48,8 @@ Other protections:
   `kadm5.acl` gives `*/admin` every privilege.
 - LDAPS with certificate validation; HTTPS-only `SameSite=Strict` session cookies; CSRF tokens on
   every form; strict input validation before anything reaches a DN or a kadmin query; login
-  throttling (plus Kerberos lockout policy); CSP and other security headers; `Cache-Control: no-store`.
+  throttling (plus Kerberos lockout policy); CSP and other security headers; `Cache-Control: no-store`
+  on every page and answer (the frame's own files apart, which hold nothing of anyone's: "What a browser keeps", below).
 - Roles and the disabled flag are re-read from LDAP on every request: disabling a user or removing
   them from `admin` takes effect immediately, not when their session expires.
 - Every login and change goes to a JSON-lines audit log (who, what, target, IP).
@@ -359,6 +360,23 @@ Updates do not refuse anyone:
   build is kept.
 - nginx is reloaded, not restarted. The runner resumes its agents after a restart (their leases
   expire and the next runner takes them).
+
+### What a browser keeps, and what goes packed
+
+| what | `Cache-Control` | why |
+|---|---|---|
+| a file a build names by its content (`/apps/<id>/assets/name-<hash>.js`), a font with its version (`….woff2?v=`) | `max-age=31536000, immutable` | another content has another address: it is not asked for again (`portal/site.py` `KEPT`) |
+| the other files of an app, its `index.html` first; the frame (`/auth/static/`, `security.Static`) | `no-cache` | kept, and asked for each time by its ETag: a new build or a new frame is met at once |
+| pages of the services, every API | `no-store` | they hold what is someone's |
+
+Scripts, styles and JSON go gzipped (`deploy/templates/site.conf`); CalDAV's XML and calendars do not (a packed answer's
+ETag is weak, and a phone's `If-Match` needs the strong one).
+
+**A route inside another service's route.** nginx answers `/x` by itself with a redirect to `/x/` whenever a proxied `/x/`
+is declared. Where `/x` is a path of the service around it, that service sends the browser back to `/x`, and round it goes
+until the browser gives up (some twenty times; the sandbox's files page never opened so, and a run's page took three
+seconds). The renderer therefore gives such a path to the service around it, exactly (`portal/site.py` `_bare`);
+`tests/portal/test_nginx.py` asks a real nginx for each of them.
 
 ## A version
 

@@ -96,13 +96,17 @@ function branchState(state: string): [string, string] {
 }
 
 /** The run's branch over the repositories of its read-write mounts: each one's place, what became of it, what git said. */
-function branches(b: Json | null, places: Json[]): Child {
+function branches(b: Json | null): Child {
   if (!b) return false;
+  // where each repository is among the person's files: a link on its path once that is known — the page never waits for it
+  const paths = b.repos.map((r: Json) => sandboxPathRef([], r.repo));
+  if (paths.length) agents.get('/places').then((x: Json) => paths.forEach((at: HTMLElement, i: number) => at.replaceWith(sandboxPathRef(x.places, b.repos[i].repo))),
+    () => { /* the paths stand as words */ });
   return section(h('span', null, t('브랜치'), ' ', h('code', null, b.branch)),
     b.why && meta(b.why),
-    b.repos.length > 0 && h('ul', { class: 'plain branches' }, b.repos.map((r: Json) => {
+    b.repos.length > 0 && h('ul', { class: 'plain branches' }, b.repos.map((r: Json, i: number) => {
       const [label, kind] = branchState(r.state);
-      return h('li', null, sandboxPathRef(places, r.repo), ' ', tag(label, kind),
+      return h('li', null, paths[i], ' ', tag(label, kind),
         r.files > 0 && [' ', h('span', { class: 'small' }, t('파일 {n}개', { n: r.files }))],
         r.why && h('pre', { class: 'wrap small' }, r.why));
     })));
@@ -131,8 +135,6 @@ async function drawRun(id: string, background = false): Promise<void> {
     }
     return;
   }
-  // where the repositories of the run's branch are among the person's files
-  const places: Json[] = r.branches?.repos?.length ? await agents.get('/places').then((x: Json) => x.places, () => []) : [];
   if (version !== runVersion || !here()) return;
   if (r.state === 'open') schedule();
   const data = JSON.stringify(r);
@@ -191,7 +193,7 @@ async function drawRun(id: string, background = false): Promise<void> {
           h('button', { class: 'secondary' }, t('프리셋으로 저장'))))),
     r.result && section(h('span', null, t('결과'), ' ', tag(r.result.outcome)), h('pre', { class: 'wrap' }, r.result.text),
       r.result.notes.map((n: Json) => h('p', { class: 'small' }, `[${n.id}] ${n.text}`))),
-    branches(r.branches, places),
+    branches(r.branches),
     r.board.length > 0 && section(t('공유된 노트'), r.board.map((n: Json) =>
       h('p', { class: 'small' }, tag(n.state, n.state === 'verified' ? 'ok' : ''), ` ${n.text}`))));
   const field = root.querySelector<HTMLInputElement>('input[name=name]');

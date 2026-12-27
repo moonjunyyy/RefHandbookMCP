@@ -149,7 +149,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     at?.classList.add('current');
   }
 
-  function row(e: Entry, eager: boolean): HTMLElement {
+  function row(e: Entry): HTMLElement {
     const more = menuButton(() => menu(e), t('{name} 의 메뉴', { name: e.name }));
     if (e.kind === 'dir') {
       const sub = h('ul', { class: 'tree' });
@@ -161,7 +161,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
         keep();
         if (d.open && !sub.dataset.filled) void fill(sub, e.path);
       });
-      if (eager || d.open) void fill(sub, e.path);
+      if (d.open) void fill(sub, e.path);  // a closed one when it is opened: a vault's thousands of rows are not drawn to be hidden
       return h('li', { class: 'dir' }, d, more);
     }
     const href = e.kind === 'file' ? src.href(e) : null;
@@ -173,20 +173,20 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
   /** Draw a folder's entries into its list: at once where they are at hand or were listed before, then as the place says. */
   function fill(ul: HTMLElement, dir: string): Promise<void> {
     ul.dataset.filled = '1';
-    const draw = (all: Entry[], eager: boolean) => {
+    const draw = (all: Entry[]) => {
       const es = all.filter(e => prefs.files?.hidden || !isHidden(e.name));
-      replace(ul, order(es).map(e => row(e, eager)));
+      replace(ul, order(es).map(row));
       if (!es.length && dir === '') replace(ul, h('li', { class: 'muted small' }, t('비어 있습니다.')));
       mark();
     };
     const got = src.list(dir);
-    if (Array.isArray(got)) { draw(got, true); return Promise.resolve(); }
+    if (Array.isArray(got)) { draw(got); return Promise.resolve(); }
     const had = cache.get(dir);
-    if (had) draw(had, false);
+    if (had) draw(had);
     return got.then(es => {
       const same = had && JSON.stringify(had) === JSON.stringify(es);
       cache.set(dir, es);
-      if (!same) draw(es, false);
+      if (!same) draw(es);
     }, e => {
       cache.delete(dir);
       open.delete(dir); keep();
