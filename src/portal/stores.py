@@ -236,6 +236,14 @@ def content(db: sqlite3.Connection) -> dict[str, tuple[tuple[str, ...], str]]:
     return out
 
 
+def _same(a: Path, b: Path) -> bool:
+    try:
+        with closing(_reading(a)) as x, closing(_reading(b)) as y:
+            return not _whole(x) and content(x) == content(y)
+    except sqlite3.Error:
+        return False
+
+
 def _whole(db: sqlite3.Connection) -> str:
     """'' for a file whose pages and indexes agree, else what SQLite finds wrong."""
     said = db.execute("PRAGMA integrity_check(1)").fetchone()[0]
@@ -287,7 +295,8 @@ def copy(path: Path, to: Path | None = None) -> Path:
                 os.fsync(f.fileno())
             os.replace(part, to)
         except BaseException:
-            part.unlink(missing_ok=True)
+            for x in to.parent.glob(f"{to.name}.part*"):  # with SQLite's own file beside it
+                x.unlink(missing_ok=True)
             raise
     return to
 
@@ -296,6 +305,9 @@ def _thin(path: Path) -> None:
     for i, old in enumerate(copies(path)):
         if i >= KEEP or old.stat().st_mtime < time.time() - DAYS * 86400:
             old.unlink(missing_ok=True)
+    for left in (path.parent / COPIES).glob(f"{path.stem}.form*.part*"):  # by a process that was ended while it copied
+        if left.stat().st_mtime < time.time() - 86400:
+            left.unlink(missing_ok=True)
 
 
 # ── moving ────────────────────────────────────────────────────────────────
@@ -356,6 +368,9 @@ def ready(db: sqlite3.Connection, form: Form, path: Path | None) -> Path | None:
                 kept = copy(path)
             _run(db, [lambda c=c: c.up(db) for s in steps for c in s.changes], {t for s in steps for c in s.changes for t in c.tables}, form.number)
     except (sqlite3.Error, OSError, StoreError) as e:
+        if kept and _same(path, kept):  # it says nothing the store does not: a service that is started again and again would heap them up
+            kept.unlink(missing_ok=True)
+            kept = None
         raise StoreError(f"{where} was not moved to form {form.number} and is as it was: {e}" + (f" (its copy: {kept})" if kept else "")) from e
     if kept:
         log.warning("%s: form %s -> %s (%s); as it was: %s", path, had, form.number, "; ".join(s.what for s in steps), kept)

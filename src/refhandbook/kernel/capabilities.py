@@ -436,7 +436,8 @@ class Registry:
         if self.g.db.execute("SELECT 1 FROM k_meta WHERE key = ?", (mark,)).fetchone():
             return False
         with self.g.tx():
-            self.g.db.execute("INSERT INTO k_meta VALUES (?, ?)", (mark, repr(time.time())))
+            if not self.g.once(mark):
+                return False
             if self.find(kind, name) is None:
                 self.add(kind, name, spec=spec, body=body, actor=actor, note=note)
         return True
