@@ -23,7 +23,6 @@ from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
@@ -37,7 +36,7 @@ from .devices import DeviceError, LazyStore, label_of
 from .directory import Directory, DirectoryError
 from .facts import SIGNIN, facts
 from .kerberos import Kerberos, KerberosError, LoginResult
-from .security import SecurityHeadersMiddleware, Throttle, csrf_ok, csrf_token, user_key
+from .security import SecurityHeadersMiddleware, Static, Throttle, csrf_ok, csrf_token, user_key
 from .i18n import t
 from .validators import ValidationError
 
@@ -90,7 +89,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
     # and the sign-in should carry over. Lax still keeps the cookie off cross-site POSTs.
     app.add_middleware(SessionMiddleware, secret_key=s.sso_secret, session_cookie=s.sso_cookie,
                        max_age=s.sso_max_age, same_site="lax", https_only=s.cookie_secure, path="/")
-    app.mount(f"{SIGNIN}/static", StaticFiles(directory=HERE / "static"), name="static")
+    app.mount(f"{SIGNIN}/static", Static(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals.update(t=i18n.t, lang=i18n.current)
     app.add_middleware(i18n.Language)  # the request's language, for every message and page under it

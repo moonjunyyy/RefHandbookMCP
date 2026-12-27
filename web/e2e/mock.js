@@ -101,6 +101,7 @@ const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents
 const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
+let slowPlaces = 0;  // ms the sandbox's places are (a run's page must not wait for them)
 let uid = 'tester';
 
 // ── the public board, in memory (refhandbook/board.py, board_api.py) ─────────
@@ -454,7 +455,7 @@ function reset() {
   uid = 'tester';
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
-  events = []; feeds = []; seq = 0; tasks = []; ties = []; devices = []; slowLinks = 0;
+  events = []; feeds = []; seq = 0; tasks = []; ties = []; devices = []; slowLinks = 0; slowPlaces = 0;
   lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
   labRights = ALL.slice();
   resetWork();
@@ -821,7 +822,7 @@ async function handle(route) {
   }
   if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
   if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
-  if (p === '/agents/api/v1/places') return json(route, 200, { places: SANDBOX });
+  if (p === '/agents/api/v1/places') { if (slowPlaces) await new Promise((r) => setTimeout(r, slowPlaces)); return json(route, 200, { places: SANDBOX }); }
   const at = /^\/agents\/api\/v1\/places\/(\w+)\/files(\/.*)?$/.exec(p);
   if (at) {
     const place = SANDBOX.find((x) => x.id === at[1]);
@@ -999,6 +1000,7 @@ module.exports = {
   setFile: (rel, text) => { files.set(rel, { text, mtime: Date.now() / 1000 }); },
   devices: () => devices.slice(),
   slowLinks: (ms) => { slowLinks = ms; },
+  slowPlaces: (ms) => { slowPlaces = ms; },
   board: () => board,
   boardAdmin: (on) => { board.admin = on; },
 };

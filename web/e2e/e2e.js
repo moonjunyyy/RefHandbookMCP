@@ -850,6 +850,10 @@ async function run() {
   step('넓은 표는 노트 안에서 스크롤되고 페이지는 넓어지지 않는다 (C31)', widths.article[0] <= widths.article[1] + 1 && widths.table[0] > widths.table[1] && widths.doc[0] <= widths.doc[1], JSON.stringify(widths));
   // the tree stays as drawn when another note opens; the keys: / finds, e edits, Esc leaves (asking when dirty)
   await page5.$eval('.vault-side ul.tree', (u) => { u.dataset.mark = 'kept'; });
+  const closed = '.vault-side details[data-dir="Ideas"]';
+  step('닫힌 폴더의 줄은 열 때 그린다', !(await page5.$(`${closed} li`)));
+  await page5.click(`${closed} > summary`, { position: { x: 4, y: 8 } });
+  step('열면 그 자리에 선다', !!(await page5.waitForSelector(`${closed} li[data-path="Ideas/Operators.md"]`, { timeout: 2000 })));
   await page5.click('.vault-side ul.tree li[data-path="Lie algebras.md"] a');
   await page5.waitForSelector('.note-head h1:text-is("Lie algebras")');
   step('노트를 바꿔도 트리는 다시 만들어지지 않는다 (C31)', (await page5.$eval('.vault-side ul.tree', (u) => u.dataset.mark)) === 'kept' && (await texts(page5, '.vault-side li.current a'))[0] === 'Lie algebras');
@@ -1855,7 +1859,15 @@ async function run() {
   await open(page, `${BASE}/approvals#policy-dev`, 'main .mount-row');
   step('예전의 정책 자리(#policy-…)도 그 컨테이너로 간다', page.url().endsWith('/sandbox/containers/dev'), page.url());
   // a run's branches (agents/branches.py): what became of each repository of its read-write mounts
-  await open(page, `${BASE}/agents/runs/run:b1`, 'ul.branches');
+  mock.slowPlaces(1500);
+  const r0 = Date.now();
+  await page.goto(`${BASE}/agents/runs/run:b1`);
+  await page.waitForSelector('ul.branches', { timeout: 4000 });
+  const runAt = Date.now() - r0;
+  step('실행 화면이 저장소의 자리(1.5s 지연)를 기다리지 않는다', runAt < 1200 && !(await page.$('ul.branches a')), `${runAt}ms`);
+  await page.waitForSelector('ul.branches a', { timeout: 4000 });
+  step('자리가 오면 저장소의 경로가 그 폴더로 가는 링크가 된다', (await page.$$eval('ul.branches a', (as) => as.map((x) => x.getAttribute('href'))))[0].startsWith('/agents/files/'));
+  mock.slowPlaces(0);
   const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
   step('실행 페이지가 브랜치와 저장소마다 그 결과를 보인다(병합됨·브랜치에 남음+충돌 파일·바뀐 것 없음)', (await texts(page, 'main section h2 code')).includes('run/b1')
     && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', '병합됨', ''], ['/Workspace/NNG-lean', '브랜치에 남음', 'conflicts:\nREADME.md'], ['/Workspace/OnlineViL', '바뀐 것 없음', '']]), JSON.stringify(brs));
