@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import audit, permissions, provision, validators
+from . import audit, permissions, provision, stores, validators
 from .accounts import Forbidden
 from .config import Settings
 from .directory import DirectoryError, Project
@@ -97,6 +97,26 @@ CREATE TABLE IF NOT EXISTS deleted (
     members TEXT NOT NULL DEFAULT ''
 );
 """
+SEVERAL = "SELECT cn FROM owners GROUP BY cn HAVING count(*) > 1"
+
+
+def _one_owner(db: sqlite3.Connection) -> None:
+    """A project has one owner. Of several (the record before permissions), the one kept is its maker
+    when still an owner, else the first by name; the others are given 'admin' (관리자)."""
+    for (cn,) in db.execute(SEVERAL).fetchall():
+        owners = [r[0] for r in db.execute("SELECT uid FROM owners WHERE cn=? ORDER BY uid", (cn,))]
+        row = db.execute("SELECT created_by FROM projects WHERE cn=?", (cn,)).fetchone()
+        keep = row[0] if row and row[0] in owners else owners[0]
+        for uid in owners:
+            if uid != keep:
+                db.execute("DELETE FROM owners WHERE cn=? AND uid=?", (cn, uid))
+                db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,?)", (cn, uid, permissions.ADMIN))
+
+
+FORM = stores.Form("projects", (
+    stores.Step("0.11.0", "the projects, one owner each", (
+        stores.Objects(SCHEMA),
+        stores.Rows(_one_owner, due=lambda db: db.execute(SEVERAL).fetchone() is not None, tables=("owners", "grants")))),))
 
 MANAGERS = ("owner", "admin")
 TABLES = ("owners", "requests", "invites", "roles", "grants", "bases", "projects")  # a project's rows
@@ -178,29 +198,10 @@ class View:
 
 class ProjectStore:
     def __init__(self, path: str, invite_ttl_hours: int = 168, max_invites: int = 100):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.invite_ttl = invite_ttl_hours * 3600
         self.max_invites = max_invites
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
-        self._one_owner()
-        if path != ":memory:":
-            os.chmod(path, 0o600)
-
-    def _one_owner(self) -> None:
-        """A project has one owner. Of several (the record before permissions), the one kept is its maker
-        when still an owner, else the first by name; the others are given 'admin' (관리자)."""
-        with self._lock:
-            for (cn,) in self.db.execute("SELECT cn FROM owners GROUP BY cn HAVING count(*) > 1").fetchall():
-                owners = [r[0] for r in self.db.execute("SELECT uid FROM owners WHERE cn=? ORDER BY uid", (cn,))]
-                row = self.db.execute("SELECT created_by FROM projects WHERE cn=?", (cn,)).fetchone()
-                keep = row[0] if row and row[0] in owners else owners[0]
-                for uid in owners:
-                    if uid != keep:
-                        self.db.execute("DELETE FROM owners WHERE cn=? AND uid=?", (cn, uid))
-                        self.db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,?)", (cn, uid, permissions.ADMIN))
+        self.db = stores.connect(path, FORM, isolation_level=None)
 
     # ── projects and owners ───────────────────────────────────────────────
 

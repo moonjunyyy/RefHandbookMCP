@@ -22,13 +22,13 @@ from __future__ import annotations
 import json
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from portal import stores
 from portal.i18n import t
 
 KINDS = ("preset", "layer")  # what may be shared: the agents' presets, the sandbox's layers
@@ -38,7 +38,9 @@ NOTICE_MAX = 4000  # a notice's text (markdown, rendered without HTML)
 PAYLOAD_MAX = 256 * 1024  # the copy a share carries
 SHARES_PER_AUTHOR = 100
 
-SCHEMA = """
+# the file's form: the board's tables, and its reports' (reports.py)
+FORM = stores.Form("board", (
+    stores.Step("0.11.0", "shares and notices", (stores.Objects("""
 CREATE TABLE IF NOT EXISTS shares (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, author TEXT NOT NULL,
   title TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL,
@@ -47,9 +49,22 @@ CREATE TABLE IF NOT EXISTS shares (
   UNIQUE (kind, author, name));
 CREATE TABLE IF NOT EXISTS notices (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL,
-  pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL, release TEXT NOT NULL DEFAULT '');
+  pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
+"""),)),
+    stores.Step("0.12.0", "the notice of a release; reports of what stood in someone's way", (
+        stores.Columns("notices", (("release", "TEXT NOT NULL DEFAULT ''"),)),
+        stores.Objects("""
 CREATE TABLE IF NOT EXISTS releases_passed (version TEXT PRIMARY KEY, by TEXT NOT NULL, at REAL NOT NULL);
-"""
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT, answered REAL,
+  version TEXT NOT NULL DEFAULT '', n INTEGER NOT NULL DEFAULT 1, first REAL NOT NULL, last REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS report_by (
+  report TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE, uid TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1,
+  last REAL NOT NULL, PRIMARY KEY (report, uid));
+CREATE INDEX IF NOT EXISTS reports_key ON reports (key, state);
+"""))),
+))
 RELEASES = Path(__file__).parent / "releases"  # <version>.md: what a version changed, for the people who use the site
 
 
@@ -124,11 +139,7 @@ class Board:
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.path, check_same_thread=False)
-        self._db.executescript(SCHEMA)
-        if "release" not in {r[1] for r in self._db.execute("PRAGMA table_info(notices)")}:  # a board made before 0.12
-            self._db.execute("ALTER TABLE notices ADD COLUMN release TEXT NOT NULL DEFAULT ''")
+        self._db = stores.connect(self.path, FORM)
         self._lock = threading.Lock()
 
     # ── shares ───────────────────────────────────────────────────────────

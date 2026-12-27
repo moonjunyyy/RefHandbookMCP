@@ -16,16 +16,14 @@ application/json`, which a cross-site form cannot send and a cross-site script c
 CORS preflight this service never answers.
 """
 import json
-import os
 import re
-import sqlite3
 import threading
 import time
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import tokens
+from . import stores, tokens
 from .config import Settings
 from .security import SecurityHeadersMiddleware
 
@@ -41,18 +39,14 @@ CREATE TABLE IF NOT EXISTS store (
     PRIMARY KEY (app, uid, key)
 );
 """
+FORM = stores.Form("apps", (stores.Step("0.11.0", "what each app keeps for each person", (stores.Objects(SCHEMA),)),))
 
 
 class Store:
     def __init__(self, path: str, max_keys: int = 200):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.max_keys = max_keys
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
-        if path != ":memory:":
-            os.chmod(path, 0o600)
+        self.db = stores.connect(path, FORM, isolation_level=None)
 
     def keys(self, app: str, uid: str) -> list[dict]:
         with self._lock:

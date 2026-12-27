@@ -4,13 +4,12 @@ A request holds personal data (name, email), so it lives only as long as it must
 when an admin approves or rejects it, and unanswered requests are swept after `ttl_days`.
 Nothing here touches LDAP or Kerberos; approval goes through the normal create-user path.
 """
-import os
 import secrets
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 
+from . import stores
 from .i18n import t
 
 SCHEMA = """
@@ -23,6 +22,7 @@ CREATE TABLE IF NOT EXISTS requests (
     created REAL NOT NULL
 );
 """
+FORM = stores.Form("requests", (stores.Step("0.11.0", "who asks for an account", (stores.Objects(SCHEMA),)),))
 
 
 class RequestError(Exception):
@@ -45,15 +45,10 @@ class AccountRequest:
 
 class RequestStore:
     def __init__(self, path: str, ttl_days: int = 30, max_pending: int = 100):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.ttl = ttl_days * 86400
         self.max_pending = max_pending
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
-        if path != ":memory:":
-            os.chmod(path, 0o600)
+        self.db = stores.connect(path, FORM, isolation_level=None)
 
     def _sweep(self) -> None:
         self.db.execute("DELETE FROM requests WHERE created < ?", (time.time() - self.ttl,))

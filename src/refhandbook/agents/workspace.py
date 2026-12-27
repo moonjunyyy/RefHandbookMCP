@@ -446,8 +446,7 @@ class Workspace(Files):
             return
         rec = self.caps.find("form", forms.ONCE)
         with self.g.tx():
-            self.g.db.execute("INSERT INTO k_meta VALUES (?, ?)", (mark, repr(time.time())))
-            if rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
+            if self.g.once(mark) and rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
                 self.caps.remove("form", forms.ONCE, actor="kernel", why="what is run once is a line of the container's shell (shell)")
 
     def _refresh(self, kind: str, name: str, spec: dict[str, Any], body: str | None = None) -> str | None:
@@ -475,7 +474,8 @@ class Workspace(Files):
         legacy = {r[0]: self.g.node(r[0]) for r in self.g.db.execute(
             "SELECT id FROM k_nodes WHERE type IN ('policy', 'script') ORDER BY type DESC, id")}  # scripts after policies
         with self.g.tx():
-            self.g.db.execute("INSERT INTO k_meta VALUES ('cap:adopted:sandbox', ?)", (repr(time.time()),))
+            if not self.g.once("cap:adopted:sandbox"):
+                return
             old = legacy.pop(f"policy:{DEFAULT_POLICY}", None)
             spec = self.fresh_policy_spec() if old is None else self.default_policy_spec()
             if old is not None:

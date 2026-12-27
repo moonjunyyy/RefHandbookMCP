@@ -19,7 +19,6 @@ import hmac
 import json
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
@@ -30,6 +29,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
+from . import stores
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, uid TEXT NOT NULL, label TEXT NOT NULL, jwk TEXT NOT NULL,
                                     thumb TEXT NOT NULL, mac TEXT NOT NULL, prev TEXT NOT NULL DEFAULT '',
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, uid TEXT NOT NULL, labe
 CREATE INDEX IF NOT EXISTS devices_uid ON devices (uid);
 CREATE TABLE IF NOT EXISTS challenges (nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires REAL NOT NULL);
 """
+FORM = stores.Form("devices", (stores.Step("0.11.0", "the browsers that sign in by their key", (stores.Objects(SCHEMA),)),))
 CHALLENGE_TTL = 60  # seconds a challenge may be answered in
 B64U = re.compile(r"^[A-Za-z0-9_-]{43}$")  # one P-256 coordinate, base64url without padding
 
@@ -83,10 +85,7 @@ def label_of(user_agent: str) -> str:
 
 class DeviceStore:
     def __init__(self, path: str, secret: str, days: int = 30):
-        if path != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
+        self.db = stores.connect(path, FORM, isolation_level=None)
         self.key = hmac.new(secret.encode(), b"site sign-in: device binding", hashlib.sha256).digest()
         self.ttl = days * 86400
         self.lock = threading.RLock()  # end() runs inside _live()
