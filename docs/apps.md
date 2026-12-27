@@ -7,7 +7,7 @@
 | `deploy/site.toml` | 어떤 앱이 있고(순서가 곧 메뉴의 순서), 어디서 오는가 |
 | `<앱의 폴더>/app.toml` | 앱 하나: 화면, 서버, 위젯, 경로, 그리고 언어마다의 말 |
 | `deploy/look.toml` | 설정의 '모양'에서 고를 수 있는 색, 글꼴, 모서리, 크기 |
-| `deploy/site.local.toml` | 이 호스트만의 값. 저장소에 없고, `[site]` 와 `[source]` 를 덮어쓴다 |
+| `deploy/site.local.toml` | 이 호스트만의 값. 저장소에 없고, `[site]`, `[source]`, `[storage]` 를 덮어쓴다 |
 
 읽는 코드는 `src/portal/declared.py`, 값을 검사하는 코드는 `src/portal/site.py` 다. 모르는 칸이나 선언하지 않은 것에 붙은 말은 거절하므로, 오타는 설치 전에 드러난다. `sudo deploy/install.sh --check` 는 아무것도 바꾸지 않고 읽은 결과를 보여 준다.
 
@@ -63,7 +63,7 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 | `module` | 화면을 그리는 ES 모듈. 제 빌드 안의 경로이거나 `/` 로 시작하는 주소 |
 | `pages` | 그 모듈이 그리는 주소. `/` 로 끝나면 그 아래 전부. 빌드가 있는 앱은 적지 않으면 `/apps/<id>/` |
 | `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다 |
-| `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다 |
+| `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다. 둘 수 있는 양은 아래 "저장소의 양" |
 | `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `handbook`). 토큰은 앱의 `id` 앞으로 나온다 |
 | `upstream`, `audience` | 서비스가 사이트의 것이 아니거나, 토큰의 주인이 `id` 와 다를 때 |
 | `default` | `true` 면 새 계정에서 켜진 채로 시작한다 |
@@ -73,6 +73,24 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 | `requires` | 이 호스트가 주어야 하는 `[site]` 의 값. 하나라도 없으면 앱이 없는 것과 같다 |
 | `public` | `true` 면 파일을 로그인 없이 낸다 |
 | `reports` | 불편을 알리는 곳 `{ post, page }` |
+
+### 저장소의 양: `[storage]`
+
+한 사람이 앱마다 둘 수 있는 항목의 수(`items`)와 항목 하나의 크기(`size`)다. 사이트의 값은 `deploy/site.toml` 에 한 번 적고, 다르게 할 앱만 제 파일에 적는다. 적은 칸만 바뀐다.
+
+```toml
+# deploy/site.toml
+[storage]
+items = 10000
+size  = "1m"
+```
+
+```toml
+# 앱의 app.toml
+storage = { items = 50000 }
+```
+
+코드에는 대신할 값이 없다. 어디에도 적지 않으면 설치 전에 멈춘다. `size` 는 앱 저장소의 nginx 경로에 그대로 들어가고, 사이트와 앞단 라우터의 한도는 모든 경로 가운데 가장 큰 것을 따른다. 라우터의 설정은 설치기가 만들어 주지만 옮기는 것은 관리자다.
 
 ### 말: `[ko]`, `[en]`
 

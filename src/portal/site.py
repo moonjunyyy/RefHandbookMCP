@@ -227,6 +227,25 @@ class Widget:
         return (self.tr.get(lang) or {}).get(name) or getattr(self, name)
 
 
+SIZE = re.compile(r"^(\d+)([kmg]?)$")  # as nginx writes one: 16k, 4m, 0 (no limit)
+
+
+def octets(size: str) -> int:
+    n, unit = SIZE.match(size).groups()  # type: ignore[union-attr] — checked where it is declared
+    return int(n) << {"": 0, "k": 10, "m": 20, "g": 30}[unit]
+
+
+@dataclass(frozen=True)
+class Storage:
+    """How much each person may keep in an app (`storage` of its app.toml, else [storage] of the site file)."""
+    items: int
+    size: str  # of one item: nginx refuses a larger body, and the service one it was sent some other way
+
+    @property
+    def octets(self) -> int:
+        return octets(self.size)
+
+
 @dataclass(frozen=True)
 class Route:
     path: str
@@ -266,7 +285,7 @@ class App:
     # (true: from <apps_root>/<id>, or a directory), `storage` gives each user a JSON store at
     # /apps/<id>/api/. Their routes are generated; the app's audience is its id.
     static: bool | str = False
-    storage: bool = False
+    storage: Storage | None = None
     # The app's pages (docs/frame.md §1.8): `module` is the ES module that draws them — a path under the app's own
     # files (a static app) or an absolute one — and `pages` the paths it draws (a path ending in "/": it and
     # everything below; any other, "/" too: that path exactly; none given, a static app's own /apps/<id>/). The
@@ -354,7 +373,7 @@ def _route(app_id: str, d: dict) -> Route:
         raise SiteError(f"app {app_id}: route {r.path}: limit is one of {sorted(ZONES)}")
     if r.fresh and r.auth != "site":
         raise SiteError(f"app {app_id}: route {r.path}: fresh asks the site sign-in, so its auth is site")
-    if r.body and not re.fullmatch(r"\d+[kmg]?", r.body):
+    if r.body and not SIZE.match(r.body):
         raise SiteError(f"app {app_id}: route {r.path}: body is an nginx size (16k, 4m, 0)")
     if any(c in r.path for c in "{};\n"):
         raise SiteError(f"app {app_id}: route {r.path!r}: no braces, semicolons or newlines")
@@ -504,6 +523,8 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             if shell:
                 raise SiteError(f"app {a.id}: the site has one shell, and it is {shell}")
             shell = a.id
+        if a.storage:
+            a = replace(a, storage=_storage(a.id, a.storage))
         if a.static or a.storage:
             a = _hosted(a, f)
         if a.module:
@@ -559,6 +580,15 @@ def _paged(a: App, shell: str) -> App:
     return replace(a, routes=(*routes, *a.routes))
 
 
+def _storage(app_id: str, d: dict) -> Storage:
+    items, size = d["items"], d["size"]
+    if not isinstance(items, int) or isinstance(items, bool) or items < 1:
+        raise SiteError(f"app {app_id}: storage: items is a number of them, one or more")
+    if not isinstance(size, str) or not SIZE.match(size) or not octets(size):
+        raise SiteError(f"app {app_id}: storage: size is of one item, as nginx writes it (64k, 1m)")
+    return Storage(items, size)
+
+
 def _hosted(a: App, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
     """The routes of an app the site hosts, before any of its own."""
     from dataclasses import replace
@@ -570,7 +600,7 @@ def _hosted(a: App, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
     base = f"/apps/{a.id}"
     routes = []
     if a.storage:
-        routes.append(Route(path=f"{base}/api/", upstream=f.upstream("apps"), body="1m",
+        routes.append(Route(path=f"{base}/api/", upstream=f.upstream("apps"), body=a.storage.size,
                             signin=False, note="each user's storage (portal/apps.py)"))
     if a.static:
         root = a.static if isinstance(a.static, str) else f"{f.apps_root}/{a.id}"
@@ -684,6 +714,13 @@ def _location(a: App, r: Route, name: str) -> list[str]:
     body += [ln.strip() for ln in r.nginx.strip().splitlines() if ln.strip()]
     note = f"   # {r.note}" if r.note else ""
     return [f"{head} {{{note}", *[f"    {b}" for b in body], "}"]
+
+
+def body_limit(site: Site) -> str:
+    """The largest body a route of the site takes: the limit of the server, and of the router in front of it, so that
+    what an app declares is not refused on the way to it. "" where no route says: nginx's own."""
+    said = [r.body for a in site.apps for r in a.routes if r.body]
+    return max(said, key=lambda b: octets(b) or float("inf"), default="")
 
 
 def page_paths(site: Site, live: set[str] | None = None) -> set[str]:

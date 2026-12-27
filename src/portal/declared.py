@@ -1,7 +1,7 @@
 """What the site's files say, read into the one form portal/site.py checks (docs/apps.md is their guide).
 
     deploy/site.toml        `apps` (which, in the menu's order), [site] (the host's facts), [source] (where an app
-                            comes from, when that is not apps/<id>)
+                            comes from, when that is not apps/<id>), [storage] (how much a person may keep in an app)
     deploy/look.toml        what the settings page offers over the theme: palettes, corners, fonts, sizes
     <the app>/app.toml      one app, in its own folder: how it is drawn and served, then its words by language
 
@@ -38,6 +38,7 @@ ROUTES = {
 }
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
         "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask")
+STORAGE = ("items", "size")  # how much a person may keep in an app: how many items, and how large one may be
 FALLBACK = {"serif": "serif-fallback", "mono": "mono-fallback"}  # the fonts after a chosen one, by its group; any other: sans-fallback
 
 
@@ -120,7 +121,9 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
     """({site, look, app: [...]}, {an app that is not where its source says: that place}). An `[[app]]` written in the
     site file itself is one more app, in the same words as an app.toml."""
     data, apps, absent = _toml(site_file), [], {}
-    _only(str(site_file), data, ("apps", "site", "source", "app"), "tables")
+    _only(str(site_file), data, ("apps", "site", "source", "storage", "app"), "tables")
+    storage = data.get("storage", {}) | (_toml(local).get("storage", {}) if local and local.exists() else {})
+    _only(f"{site_file}: [storage]", storage, STORAGE)
     for app, source in sources(site_file, local).items():
         p = app_file(site_file, app, source, fetched)
         if p is None:
@@ -129,8 +132,8 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
         d = _toml(p)
         if d.get("id") != app:
             raise SiteError(f"{p}: its id is {d.get('id')!r}, and the site's list calls it {app!r}")
-        apps.append(app_of(d, source.folder(app, fetched)))
-    apps += [app_of(d) for d in data.get("app", [])]
+        apps.append(app_of(d, source.folder(app, fetched), storage))
+    apps += [app_of(d, storage=storage) for d in data.get("app", [])]
     look = look_file(site_file)
     return {"site": data.get("site", {}), "look": look_of(_toml(look)) if look.exists() else {}, "app": apps}, absent
 
@@ -170,8 +173,9 @@ def _tables(app: str, d: dict, key: str) -> dict:
     return got
 
 
-def app_of(declared: dict, folder: Path | None = None) -> dict:
-    """An app.toml in the form site.py checks. `folder`: where the app is, for its build."""
+def app_of(declared: dict, folder: Path | None = None, storage: dict | None = None) -> dict:
+    """An app.toml in the form site.py checks. `folder`: where the app is, for its build; `storage`: how much a person
+    may keep in an app that does not say otherwise."""
     d = dict(declared)
     app = str(d.get("id", "?"))
     words = _Words(app, d)
@@ -183,11 +187,21 @@ def app_of(declared: dict, folder: Path | None = None) -> dict:
         d = {"upstream": f"@@upstream:{service}@@", "audience": app} | d
     if "build" in d:  # a build is files the site serves
         d = {"static": True} | d | {"build": str((folder or Path()) / d["build"])}
+    if d.get("storage"):
+        d["storage"] = _storage(app, d["storage"], storage or {})
     d["link"] = _links(app, d, words)
     d["code"] = _connect(app, d, words)
     d["widget"] = _widgets(app, d, words)
     d["route"] = [_route(app, path, r) for path, r in _tables(app, d, "route").items()]
     return {k: v for k, v in d.items() if v not in ([], "")}
+
+
+def _storage(app: str, own: bool | dict, site: dict) -> dict:
+    """`storage = true`: as much as the site says; a table says otherwise for this app. No number is this code's."""
+    limits = site | (_only(f"app {app}: storage", own, STORAGE) if own is not True else {})
+    if missing := [k for k in STORAGE if k not in limits]:
+        raise SiteError(f"app {app}: storage has no {' and no '.join(missing)}: say it in [storage] of the site file, or for this app")
+    return limits
 
 
 def _links(app: str, d: dict, words: _Words) -> list[dict]:

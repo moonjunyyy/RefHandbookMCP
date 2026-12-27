@@ -38,7 +38,8 @@ place's id): the folder's rows, the path's links, the open folder as a whole.
 
 ## 2. Uploads in pieces (`src/portal/uploads.py`, `web/src/lib/upload.ts`)
 
-The site's body limit is 4m (`client_max_body_size` of the site and of the router in front of it), and a request that
+A body has a limit (`client_max_body_size` of the site and of the router in front of it: the largest a route declares, the
+notes' 5m), and a request that
 breaks off should not cost the whole file. So a file is sent as pieces of at most `CHUNK` bytes (2 MiB), each one
 request:
 

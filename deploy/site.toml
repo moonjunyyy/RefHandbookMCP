@@ -1,7 +1,7 @@
 # 사이트의 선언: 어떤 앱이 있고, 어디서 오는가. 쓰는 법은 docs/apps.md, 고친 뒤에는 sudo deploy/install.sh.
 #   앱 하나하나    그 앱의 폴더에 있는 app.toml
 #   모양           옆의 look.toml (색, 글꼴, 모서리)
-#   이 호스트만의 값  옆의 site.local.toml (저장소에 없다. [site] 와 [source] 를 덮어쓴다)
+#   이 호스트만의 값  옆의 site.local.toml (저장소에 없다. [site], [source], [storage] 를 덮어쓴다)
 
 # 앱 목록. 이 순서로 메뉴와 앱 가게에 선다.
 apps = [
@@ -20,6 +20,12 @@ apps = [
 site       = { path = "web" }
 wordgen    = { path = "apps/WordGenerator" }
 eq-sandbox = { path = "../equation-sandbox" }
+
+# 앱 저장소: 한 사람이 앱마다 둘 수 있는 항목의 수와 항목 하나의 크기.
+# 다르게 할 앱은 제 app.toml 에 storage = { items = … } 처럼 적는다.
+[storage]
+items = 10000
+size  = "1m"
 
 # 호스트의 값은 Kerberos realm 에서 나온다(src/portal/facts.py). 다르게 할 것만 적는다.
 [site]

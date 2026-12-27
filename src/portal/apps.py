@@ -1,7 +1,8 @@
 """Each signed-in user's own storage for the site's apps: /apps/<app>/api/, behind the site sign-in.
 
-An app of the site file with `storage = true` (portal/site.py) keeps JSON values here under names
-of its choosing, per user, so what someone saves follows their account rather than a browser. The
+An app that declares `storage` (its app.toml, docs/apps.md) keeps JSON values here under names
+of its choosing, per user, so what someone saves follows their account rather than a browser. How many
+and how large they may be is declared too: [storage] of the site file, or the app's own word. The
 app's static files are nginx's; only this API is served from here.
 
     GET    /apps/<app>/api/me            {"uid": ...}
@@ -43,14 +44,14 @@ FORM = stores.Form("apps", (stores.Step("0.11.0", "what each app keeps for each 
 
 
 class Store:
-    def __init__(self, path: str, max_keys: int = 200):
-        self.max_keys = max_keys
+    def __init__(self, path: str):
         self._lock = threading.Lock()
         self.db = stores.connect(path, FORM, isolation_level=None)
 
     def keys(self, app: str, uid: str) -> list[dict]:
         with self._lock:
-            rows = self.db.execute("SELECT key, updated, length(value) FROM store WHERE app=? AND uid=? ORDER BY key",
+            # octet_length: the bytes, read from the row's header; length() would read every value whole to count its letters
+            rows = self.db.execute("SELECT key, updated, octet_length(value) FROM store WHERE app=? AND uid=? ORDER BY key",
                                    (app, uid)).fetchall()
         return [{"key": k, "updated": u, "size": n} for k, u, n in rows]
 
@@ -59,13 +60,13 @@ class Store:
             row = self.db.execute("SELECT value FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone()
         return row[0] if row else None
 
-    def put(self, app: str, uid: str, key: str, value: str) -> bool:
-        """False when the user already has max_keys other keys in this app."""
+    def put(self, app: str, uid: str, key: str, value: str, items: int) -> bool:
+        """False when the user already has `items` other keys in this app."""
         with self._lock:
             exists = self.db.execute("SELECT 1 FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone()
             if not exists:
                 n = self.db.execute("SELECT count(*) FROM store WHERE app=? AND uid=?", (app, uid)).fetchone()[0]
-                if n >= self.max_keys:
+                if n >= items:
                     return False
             self.db.execute("INSERT OR REPLACE INTO store VALUES (?,?,?,?,?)", (app, uid, key, value, time.time()))
         return True
@@ -77,9 +78,9 @@ class Store:
 
 def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None) -> FastAPI:
     s = settings or Settings()
-    apps = {a.id for a in s.site().apps if a.storage}  # read at start: a bad site file stops the service
+    apps = {a.id: a.storage for a in s.site().apps if a.storage}  # read at start: a bad site file stops the service
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
-    store = store or Store(s.apps_db, s.apps_max_keys)
+    store = store or Store(s.apps_db)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -132,15 +133,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             return bad
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             return err(415, "send application/json")
+        may = apps[name]
         body = await request.body()
-        if len(body) > s.apps_max_value:
-            return err(413, f"a value is at most {s.apps_max_value} bytes")
+        if len(body) > may.octets:
+            return err(413, f"a value is at most {may.octets} bytes")
         try:
             value = json.dumps(json.loads(body), ensure_ascii=False, separators=(",", ":"))
         except (ValueError, UnicodeDecodeError):
             return err(400, "the body is not JSON")
-        if not store.put(name, uid, key, value):
-            return err(409, f"at most {s.apps_max_keys} keys per app")
+        if not store.put(name, uid, key, value, may.items):
+            return err(409, f"at most {may.items} keys per app")
         return Response(status_code=204)
 
     @app.delete("/apps/{name}/api/store/{key}")

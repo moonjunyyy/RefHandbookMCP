@@ -121,6 +121,7 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
     extra = {"generated": f"Generated from {f.site_file} by portal/deploy.py: edit that and rerun the installer.",
              "aliases_sp": "".join(f" {a}" for a in f.aliases), "port": str(f.listen), "signin": SIGNIN,
              "sso_public_key": f"{f.conf_dir('sso')}/sso-public.pem",
+             "body_limit": f"client_max_body_size {body};" if (body := site_mod.body_limit(site)) else "",
              "handbook_audience": _audience(site, f, "handbook")} | _front(f)
     admin_group = f.admin_group
     admins = _admins(admin_group)

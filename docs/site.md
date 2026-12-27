@@ -119,7 +119,7 @@ on `listen` (80) and:
 
 The apps need nothing else: cookies stay `Secure` (the browser sees https) and the backends are
 told `X-Forwarded-Proto: https`. The installer renders the router's side into
-`/etc/<name>/router/<domain>.conf`: `Host` and `X-Forwarded-For` passed on, the site's 4m body
+`/etc/<name>/router/<domain>.conf`: `Host` and `X-Forwarded-For` passed on, the site's body
 limit, and no buffering with long timeouts for `/mcp`'s streamed answers.
 
 It ends with what only an admin can do, as exact commands for this site: the keytabs it could not

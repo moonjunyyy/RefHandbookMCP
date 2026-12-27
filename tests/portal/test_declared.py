@@ -116,6 +116,41 @@ def test_the_installed_files_stand_beside_the_site_file_and_read_the_same(tmp_pa
     assert {k.removeprefix("/etc/m00nny/") for k in files} == set(declared.files(there))
 
 
+STORE = '[[app]]\nid = "x"\ntitle = "X"\nstatic = true\n'
+
+
+def test_how_much_a_person_may_keep_is_declared_and_reaches_every_hand(tmp_path):
+    """[storage] of the site file, the host's own word over it, an app's over both; nginx's limit for the app's address,
+    the server's and the router's in front of it are the same declaration, not numbers of their own."""
+    f = tmp_path / "site.toml"
+    f.write_text('[storage]\nitems = 10\nsize = "1m"\n' + STORE + 'storage = true\n' + STORE.replace('"x"', '"y"') + 'storage = { size = "9m" }\n')
+    x, y = site.load(f, facts(str(SITE))).apps
+    assert (x.storage.items, x.storage.octets) == (10, 1 << 20) and (y.storage.items, y.storage.octets) == (10, 9 << 20)
+    assert [r.body for a in (x, y) for r in a.routes if r.path.endswith("/api/")] == ["1m", "9m"]
+    local_file(f).write_text('[storage]\nitems = 99\n[site]\nrouter = "192.0.2.1"\n')
+    facts.cache_clear()
+    x, y = site.load(f, facts(str(f))).apps
+    assert x.storage == site.Storage(99, "1m") and y.storage == site.Storage(99, "9m")
+    files = deploy.rendered(facts(str(f)), f)
+    for name in ("nginx/sites-available/www.m00nny.kr.conf", "m00nny/router/www.m00nny.kr.conf"):
+        assert files[f"/etc/{name}"][0].count("client_max_body_size 9m;") == 1, name
+
+
+def test_no_number_stands_in_for_one_that_is_not_declared(tmp_path):
+    f = tmp_path / "site.toml"
+    for text, why in [(STORE + "storage = true\n", "no items and no size"),
+                      ('[storage]\nitems = 10\n' + STORE + "storage = true\n", "no size"),
+                      ('[storage]\nitems = 10\nsize = "1m"\nkeys = 3\n', "unknown fields"),
+                      (STORE + 'storage = { items = 0, size = "1m" }\n', "one or more"),
+                      (STORE + 'storage = { items = 1, size = "0" }\n', "of one item"),
+                      (STORE + 'storage = { items = 1, size = "1 MB" }\n', "of one item")]:
+        f.write_text(text)
+        with pytest.raises(site.SiteError, match=why):
+            site.load(f, facts(str(SITE)))
+    f.write_text("[site]\n")
+    assert site.body_limit(site.load(f, facts(str(SITE)))) == ""  # no route says one: nginx's own
+
+
 class Shell:
     def __init__(self):
         self.calls = []
