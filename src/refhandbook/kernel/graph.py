@@ -311,6 +311,10 @@ class Graph:
             self._undo("ROLLBACK")
             raise
 
+    def once(self, mark: str) -> bool:
+        """Claim, inside a transaction, what is done once per store. False: another process that opened it did it."""
+        return self.db.execute("INSERT OR IGNORE INTO k_meta VALUES (?, ?)", (mark, repr(time.time()))).rowcount == 1
+
     @contextmanager
     def budget(self, seconds: float) -> Iterator[None]:
         """Bound the SQL run inside: past `seconds`, the running statement is interrupted
