@@ -40,10 +40,12 @@ export type FontKind = (typeof FONT_KINDS)[number];
 export interface LookPrefs { palette?: string; corner?: string; type?: string; heading?: string; mono?: string; size?: string; columns?: number; image?: string;
   accent?: string; colors?: Partial<Record<ColorScheme, ThemeColors>>; radius?: number; imageBlur?: number; imageDim?: number;
 }
-/** An app's pages (docs/frame.md §1.8): the module that draws them, and their paths (one ending in "/": and everything below). */
+/** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
 export interface Page { app: string; module: string; paths: string[] }
 export interface Frame { uid: string | null; title: string; signin: string; portal: string; lang: string;
-                         theme: string; frame: number; version?: string; cards: Card[]; pages: Page[]; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
+                         theme: string; frame: number; version?: string; cards: Card[]; pages: Page[];
+                         kinds: Record<string, string>; parts: Record<string, string>; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -76,7 +78,7 @@ export interface Prefs {
  * R13) — filled from the frame once it is loaded; a kept `apps`, an empty one too, is the person's own choice. */
 export const DEFAULTS: Prefs = { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: [], look: {} };
 export const frame: Frame = { uid: null, title: '', signin: '/auth', portal: '/account', lang: 'ko', theme: 'auto', frame: 0,
-                              cards: [], pages: [], menu: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
+                              cards: [], pages: [], kinds: {}, parts: {}, menu: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
 
 /** An image under the page: an address of this site or an https one, nothing that could leave the url("…"). */
 export const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
@@ -252,7 +254,7 @@ export async function load(): Promise<Frame> {
   // an answer from an older sign-in (or a test's) may lack the newer fields: every card is whole here
   frame.cards = (frame.cards ?? []).map(c => ({ description: '', about: '', tags: [], code: [], icon: '', href: '', optional: true, default: false, links: [], widgets: [], ...(c as Partial<Card>) } as Card))
     .map(c => typeof (c.code as unknown) === 'string' ? { ...c, code: (c.code as unknown as string) ? [{ label: '', value: c.code as unknown as string }] : [] } : c);
-  frame.menu ??= [];
+  frame.menu ??= []; frame.kinds ??= {}; frame.parts ??= {};
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: '1x1', cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given: Partial<Look> = frame.look ?? {};  // an older sign-in's answer has no look: theme.css as it is

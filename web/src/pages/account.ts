@@ -1,11 +1,10 @@
 // The account portal's pages: one's own account, and (for helpdesk and admins) the users, the
 // account requests and the invitations. The operations are the portal API's (/account/api/v1).
 
-import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, replace, section, site, tag, values, when } from '/auth/static/site.js';
+import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, person, ref, replace, section, site, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
-import { projectRef, userRef } from '../lib/refs';
 
 interface Me { user: Json; roles: string[]; may: Record<string, boolean>; shells: string[]; requests: boolean; invites: boolean }
 
@@ -44,7 +43,7 @@ function oneTime(uid: string, password: string, what: string): HTMLElement {
 
 /** The groups that are projects, by name: each a page of its own (the rest are the system's, with nothing more to say). */
 const projectGroups = (): Promise<Set<string>> => account().get('/projects').then((r: Json) => new Set((r.projects as Json[]).map(p => String(p.cn))), () => new Set<string>());
-const groupTag = (g: string, projects: Set<string>): HTMLElement => tag(projects.has(g) ? projectRef(g) : g);
+const groupTag = (g: string, projects: Set<string>): HTMLElement => tag(projects.has(g) ? ref('project', g) : g);
 
 // ── one's own account ───────────────────────────────────────────────────
 
@@ -106,7 +105,7 @@ export async function users(): Promise<void> {
         h('tbody', null, list.map(u => h('tr', null,
           h('td', null, link(`${p}/admin/users/${u.uid}`, h('code', null, u.uid))),
           h('td', null, u.display_name || u.name), h('td', null, u.mail),
-          h('td', { class: 'wrap' }, u.groups.map((g: string, i: number) => [i > 0 && ', ', projects.has(g) ? projectRef(g) : g])),
+          h('td', { class: 'wrap' }, u.groups.map((g: string, i: number) => [i > 0 && ', ', projects.has(g) ? ref('project', g) : g])),
           h('td', null, u.disabled ? tag(t('비활성'), 'bad') : !u.complete ? tag(t('불완전'), 'warn') : tag(t('활성'), 'ok')))))))
         : empty(t('맞는 사용자가 없습니다.'))));
 }
@@ -227,7 +226,7 @@ export async function invites(): Promise<void> {
       h('div', { class: 'actions' }, h('button', null, t('링크 만들기'))))),
     section(t('살아 있는 링크 ({n})', { n: list.length }), list.length ? h('div', { class: 'table-wrap' }, h('table', null,
       h('thead', null, h('tr', null, [t('메모'), t('만든 사람'), t('만든 때'), t('기한'), ''].map(x => h('th', null, x)))),
-      h('tbody', null, list.map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, userRef(i.created_by)),
+      h('tbody', null, list.map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, person(i.created_by)),
         h('td', null, when(i.created)), h('td', null, when(i.expires)),
         h('td', null, h('button', { class: 'secondary', onclick: async (e: Event) => {
           if (await act(e.target as HTMLButtonElement, () => account().post(`/invites/${i.id}/revoke`))) void invites();

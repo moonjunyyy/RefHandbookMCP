@@ -8,13 +8,12 @@
 // and the list, or one of them (upcoming). A form that shades days carries its legend.
 // Built by web/ into dist/widgets/calendar.js and declared in the site file as an absolute module path.
 
-import { api, ago, dayKey, dayStrip, failed, fit, guard, h, items, legend, monthGrid, replace, stats } from '/auth/static/site.js';
-import type { Item, ItemGroup, WidgetContext } from '/auth/static/site.js';
+import { ago, api, dayKey, dayStrip, failed, fit, guard, h, items, legend, monthGrid, parts, replace, stats } from '/auth/static/site.js';
+import type { Item, ItemGroup, Parts, WidgetContext } from '/auth/static/site.js';
 import { t } from '../src/lib/i18n';
-import { dueWord } from '../src/lib/tasks';
-import type { Task } from '../src/lib/todo';
 
 const cal = api('/calendar/api/v1');
+type Task = Parameters<Parts['todo']['askTime']>[0];
 interface Calendar { id: string; name: string; color: string }
 interface Occurrence { id: string; cal: string; summary: string; location: string; start: string; end: string; allday: boolean }
 
@@ -72,7 +71,8 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   const now = new Date();
   const start = midnight(now);
   const days = ctx.size.rows > 1 ? 2 : 1;
-  const [{ list, colour }, r] = await Promise.all([occurrences(start, addDays(start, days), ctx.params?.calendar), cal.get('/tasks?list=all')]);
+  const todo = await parts('todo');  // how a to-do's day is said; where the to-do app is not, the day is its events alone
+  const [{ list, colour }, r] = await Promise.all([occurrences(start, addDays(start, days), ctx.params?.calendar), todo ? cal.get('/tasks?list=all') : { tasks: [] }]);
   const key = dayKey(now);
   const todays = onDay(list, key);
   const next = todays.find(o => !o.allday && fromServer(o.start) > now);
@@ -92,16 +92,16 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
       box.disabled = true;
       void cal.patch(`/tasks/${x.id}`, { done: true }).then(() => draw(open.filter(y => y.id !== x.id))).catch(() => { box.checked = false; box.disabled = false; });
     });
-    const when = dueWord(x.due);
-    return { text: x.text, lead: box, aside: h('span', { class: `tag small ${when.kind}`.trim() }, when.text) };
+    const when = todo!.said({ ...x, day: '' });  // by when it is due, whatever day it is meant for
+    return { text: x.text, lead: box, aside: h('span', { class: `tag small ${when.tone}`.trim() }, when.text) };
   }) }] : [], t('오늘까지 할 일이 없습니다.'), open.length > room ? { href: dayHref(key), n: open.length - room } : undefined));
-  draw(tasks);
+  if (todo) draw(tasks);
   replace(host,
     h('div', { class: 'widget-top' }, h('a', { class: 'widget-date', href: dayHref(key) }, now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' })),
-      stats([{ n: todays.length, label: t('일정') }, { n: tasks.length - late, label: t('오늘 마감'), tone: tasks.length - late ? 'warn' : '' },
+      stats([{ n: todays.length, label: t('일정') }, ...(todo ? [{ n: tasks.length - late, label: t('오늘 마감'), tone: tasks.length - late ? 'warn' as const : '' as const }] : []),
              ...(late ? [{ n: late, label: t('지남'), tone: 'bad' as const }] : [])])),
     h('div', { class: 'today-cols' },
-      items(events, t('오늘은 일정이 없습니다.'), todays.length > room ? { href: dayHref(key), n: todays.length - room } : undefined), due));
+      items(events, t('오늘은 일정이 없습니다.'), todays.length > room ? { href: dayHref(key), n: todays.length - room } : undefined), todo && due));
 }
 
 async function upcoming(host: HTMLElement, ctx: WidgetContext): Promise<void> {

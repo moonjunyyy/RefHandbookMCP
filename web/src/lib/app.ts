@@ -13,11 +13,12 @@ export function notFound(host: HTMLElement): void {
   replace(host, pageHead(t('없는 페이지'), []), section('', h('p', null, t('이 주소에는 페이지가 없습니다.')), link('/', t('홈으로'))));
 }
 
-/** An app of these pages: the first pattern the path fits draws it, with what the pattern caught. `help` is asked as a
- * page is drawn (its words are in the person's language by then). */
-export function app(routes: () => [RegExp, Draw][], help: () => Help[] = () => []): AppModule['default'] {
+/** An app of these pages: the first pattern the path fits draws it, with what the pattern caught; a page that needs what
+ * only its own context has (ctx.guard, ctx.store) takes it from `routes`. `help` is asked as a page is drawn (its words
+ * are in the person's language by then). */
+export function app(routes: (ctx: AppContext) => [RegExp, Draw][], help: () => Help[] = () => []): AppModule['default'] {
   return async (host: HTMLElement, ctx: AppContext) => {
-    for (const [re, draw] of routes()) {
+    for (const [re, draw] of routes(ctx)) {
       const m = ctx.path.match(re);
       if (!m) continue;
       await draw(...m.slice(1).filter((x): x is string => x !== undefined).map(decodeURIComponent));

@@ -5,13 +5,9 @@
 // words. Nothing else is posted: no comment, no post of one's own besides a share (docs/board.md "What is not
 // here"). The kinds and the limits are the board's (GET / says them); the projects are the account service's.
 
-import { account, act, api, button, choice, dialog, empty, flash, go, h, help, link, main, menuButton, message, meta, pageHead, replace, report,
-         section, tag, title, when } from '/auth/static/site.js';
+import { account, act, api, button, choice, dialog, empty, flash, go, h, help, href, main, menuButton, message, meta, pageHead, parts, person, ref, replace, report, section, tag, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
-import { flowView } from './flows';
-import { POLICIES } from './projects';
-import { userRef } from '../lib/refs';
 import { reports } from './reports';
 import { writing } from '../lib/writing';
 
@@ -21,10 +17,8 @@ const ALL = '';
 const NOTICES = 'notice';
 const PROJECTS = 'project';
 const REPORTS = 'report';
-/** What each kind of share is called; where a taken one lands, when it has a page of its own. */
+/** What each kind of share is called. Where one opens is its app's to say (href), as is what a copy holds and a project's card (parts). */
 const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
-const HOME: Record<string, (name: string) => string> = { preset: name => `/agents/presets/${encodeURIComponent(name)}`,
-  layer: name => `/approvals/records/layer/${encodeURIComponent(name)}` };
 const kindName = (k: string) => t(KIND[k] ?? k);
 
 type Render = (text: string) => string;
@@ -38,8 +32,9 @@ const words = (...parts: unknown[]) => parts.filter(Boolean).join(' ').toLowerCa
 export async function boardPage(): Promise<void> {
   title(t('공개 보드'));
   const params = new URLSearchParams(location.search);
-  const [d, projects] = await Promise.all([
+  const [d, lent, projects] = await Promise.all([
     board.get('/') as Promise<Board>,
+    parts('projects'),
     account().get('/projects').then((r: Json) => (r.projects as Json[]).filter(p => !p.member && !p.archived), (e: unknown) => e as Error),
   ]);
   // a notice is markdown, rendered without HTML (the notes' renderer: loaded only when there is a notice to show)
@@ -50,7 +45,7 @@ export async function boardPage(): Promise<void> {
 
   const search = h('input', { type: 'search', value: params.get('q') ?? '', placeholder: t('보드에서 찾기'), 'aria-label': t('보드에서 찾기'),
                               oninput: () => { draw(); remember(); } });
-  const kinds = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), [PROJECTS, t('프로젝트')], [REPORTS, t('제보')]],
+  const kinds = choice([[ALL, t('전체')], [NOTICES, t('공지')], ...d.kinds.map(k => [k, kindName(k)] as [string, string]), ...(lent ? [[PROJECTS, t('프로젝트')] as [string, string]] : []), [REPORTS, t('제보')]],
                        view, v => { view = v; draw(); remember(); }, { 'aria-label': t('보드의 갈래') });
   const body = h('div');
 
@@ -77,9 +72,9 @@ export async function boardPage(): Promise<void> {
       (view === ALL || d.kinds.includes(view)) && section(view === ALL ? t('공유') : kindName(view),
         shares.length ? h('div', { class: 'store' }, shares.map(s => shareCard(s, d, reload)))
           : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
-      showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(t('들어갈 수 있는 프로젝트'),
+      lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(t('들어갈 수 있는 프로젝트'),
         !Array.isArray(open) ? empty(message(open))
-          : open.length ? h('div', { class: 'store' }, open.map(projectCard))
+          : open.length ? h('div', { class: 'store' }, open.map(lent.card))
             : empty(narrowed ? t('찾는 프로젝트가 없습니다.') : t('들어갈 수 있는 다른 프로젝트가 없습니다.'))));
   }
 
@@ -155,41 +150,19 @@ function shareCard(s: Json, d: Board, reload: () => void): HTMLElement {
     h('div', { class: 'store-text' },
       h('h3', null, h('button', { type: 'button', class: 'link', onclick: () => void act(null, () => openShare(s, reload)) }, s.title)),
       s.about && h('p', { class: 'desc' }, s.about),
-      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(HOME[s.kind] ? link(HOME[s.kind](s.name), t('내 공유')) : t('내 공유'), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
-      meta([userRef(s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
+      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(ref(s.kind, s.name, t('내 공유')), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
+      meta([person(s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
         .flatMap((x, i) => [i > 0 && ' · ', h('span', null, x)]))),
     h('div', { class: 'app-tools' }, !mine && button(t('가져오기'), () => openShare(s, reload), 'secondary'),
       (mine || d.me.admin) && menuButton(menuOf, t('{title} 메뉴', { title: s.title }))));
-}
-
-/** What a preset copy runs: its blocks drawn as the presets page draws them, then each block's command; the run's limits. */
-function presetPreview(copy: Json): HTMLElement {
-  const steps = (copy.flow?.steps ?? []) as Json[];
-  return h('div', { class: 'share-preview' },
-    copy.goal && h('p', null, h('span', { class: 'muted' }, t('입력')), ' ', copy.goal),
-    h('div', { class: 'flow-preview' }, flowView({ ...copy.flow, steps: steps.map(s => ({ ...s, key: s.provider })) }, {}, new Map())),
-    h('ol', { class: 'share-steps' }, steps.map(s => h('li', null, h('b', null, s.title || s.id), ' ',
-      h('span', { class: 'muted small' }, [s.provider, s.model, s.team && t('팀')].filter(Boolean).join(' · ')), h('pre', null, s.command)))),
-    Object.keys(copy.limits ?? {}).length > 0 && h('dl', null, Object.entries(copy.limits as Record<string, unknown>).map(([k, v]) =>
-      [h('dt', null, h('code', null, k)), h('dd', null, typeof v === 'object' ? JSON.stringify(v) : String(v))])));
-}
-
-/** What a layer copy builds: the shared layers it stands on, its env, its script. */
-function layerPreview(copy: Json): HTMLElement {
-  const env = Object.entries((copy.env ?? {}) as Record<string, string>);
-  return h('div', { class: 'share-preview' },
-    h('dl', null,
-      h('dt', null, t('바탕')), h('dd', null, (copy.parents ?? []).length ? (copy.parents as string[]).map(p => tag(p)) : '-'),
-      env.length > 0 && [h('dt', null, t('환경')), h('dd', null, env.map(([k, v]) => h('div', null, h('code', null, `${k}=${v}`))))]),
-    h('pre', { class: 'share-script' }, copy.script || ''));
 }
 
 async function openShare(s: Json, reload: () => void): Promise<void> {
   const full = await board.get(`/shares/${s.id}`);
   const take = await dialog(full.title, h('div', { class: 'share-detail' },
     full.about && h('p', null, full.about),
-    meta(kindName(full.kind), ' · ', userRef(full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
-    full.kind === 'preset' ? presetPreview(full.payload) : layerPreview(full.payload)),
+    meta(kindName(full.kind), ' · ', person(full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
+    (await parts('refhandbook'))?.shared(full.kind, full.payload)),
     { ok: t('가져오기'), cancel: t('닫기') });
   if (take) await takeDialog(full, reload);
 }
@@ -204,8 +177,8 @@ async function takeDialog(s: Json, reload: () => void): Promise<void> {
   if (!ok) return;
   const r = await act(null, () => board.post(`/shares/${s.id}/import`, { as: name.value.trim() }));
   if (!r) return;
-  const home = HOME[r.kind];
-  flash('ok', t('내 {kind} {name}(으)로 가져왔습니다.', { kind: kindName(r.kind), name: r.name }), home && { label: t('열기'), run: () => go(home(r.name)) });
+  const home = href(r.kind, r.name);
+  flash('ok', t('내 {kind} {name}(으)로 가져왔습니다.', { kind: kindName(r.kind), name: r.name }), home ? { label: t('열기'), run: () => go(home) } : undefined);
   reload();
 }
 
@@ -249,15 +222,4 @@ async function hideDialog(s: Json, d: Board, reload: () => void): Promise<void> 
     h('label', null, t('까닭'), help(t('올린 사람에게 이 까닭이 보입니다. 다른 사람에게는 공유가 보이지 않습니다.')), why)),
     { ok: t('숨기기'), danger: true });
   if (ok && await act(null, () => board.post(`/shares/${s.id}/hide`, { why: why.value }))) reload();
-}
-
-// ── projects ────────────────────────────────────────────────────────────
-
-function projectCard(p: Json): HTMLElement {
-  return h('article', { class: 'store-card', 'data-project': p.cn },
-    h('div', { class: 'store-text' },
-      h('h3', null, link(`/projects/${p.cn}`, p.title)),
-      p.description && h('p', { class: 'desc' }, p.description),
-      meta(t(POLICIES[p.join_policy] ?? p.join_policy), ' · ', t('구성원 {n}명', { n: p.members.length }),
-        p.requested && [' ', tag(t('신청 중'), 'warn')])));
 }

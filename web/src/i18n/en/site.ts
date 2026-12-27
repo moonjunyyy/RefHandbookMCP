@@ -92,7 +92,6 @@ export const SITE: Record<string, string> = {
   '일정을 불러오는 중…': 'Loading events…',
   '직접 복사': 'Copy manually',
   '자동 복사가 차단됐습니다. 선택된 텍스트를 복사하세요.': 'Automatic copying was blocked. Copy the selected text.',
-  '저장하지 않은 변경을 버리고 이동할까요?': 'Discard unsaved changes and leave?',
   '아직 저장하지 않은 변경이 있습니다.': 'You still have unsaved changes.',
   '복사했습니다.': 'Copied.',
   '거두기': 'Revoke',

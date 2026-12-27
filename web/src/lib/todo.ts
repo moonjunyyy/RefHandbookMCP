@@ -1,8 +1,8 @@
 // What every place that shows a to-do shares (docs/todo.md): the to-do as the calendar service gives it, the words for its
-// days and its time, and taking time for one on the calendar. The page is pages/todo.ts, the calendar's tray
-// pages/calendar.ts, the lists of the main page and the day lib/tasks.ts, and what is linked to a thing lib/linked.ts.
+// days and its time, and taking time for one on the calendar. The page is pages/todo.ts, the lists of the main page and the
+// day lib/tasks.ts, and what is linked to a thing lib/linked.ts; what other apps use of all this is parts/todo.ts.
 
-import { api, dialog, frame, h } from '/auth/static/site.js';
+import { api, dialog, h } from '/auth/static/site.js';
 import { t } from './i18n';
 
 export const cal = api('/calendar/api/v1');
@@ -27,6 +27,12 @@ export const hourOf = (instant: string) => { const d = new Date(instant); return
 export const comes = (x: Pick<Task, 'day' | 'due'>) => [x.day, x.due].filter(Boolean).sort()[0] ?? '';
 /** How many days it is past due (0: it is not). */
 export const lateBy = (x: Pick<Task, 'due' | 'done'>, today = todayKey()) => (x.due && !x.done ? Math.max(0, daysBetween(x.due, today)) : 0);
+
+/** When a to-do comes up (`on`), and how it is said beside it: how late it is, else its day. */
+export function said(x: Pick<Task, 'day' | 'due' | 'done'>, today = todayKey()): { on: string; text: string; tone: '' | 'warn' | 'bad' } {
+  const on = comes(x), late = lateBy(x, today);
+  return late ? { on, text: t('{n}일 지남', { n: late }), tone: 'bad' } : { on, text: on && dayWord(on, today), tone: on === today ? 'warn' : '' };
+}
 
 /** A day, as it is said from today. */
 export function dayWord(day: string, today = todayKey()): string {
@@ -71,6 +77,3 @@ export async function askTime(x: Task): Promise<boolean> {
   return true;
 }
 export const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480];
-
-/** Whether the person has the calendar on: without it a to-do has no hour to take. */
-export const hasCalendar = () => frame.cards.some(c => c.id === 'calendar');

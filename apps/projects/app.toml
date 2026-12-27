@@ -7,6 +7,10 @@ default = true
 module  = "/apps/site/apps/projects.js"
 pages   = ["/projects", "/projects/"]
 widgets = "/apps/site/widgets/projects.js"
+provides = "/apps/site/parts/projects.js"   # 다른 앱이 빌려 쓰는 부품
+
+[kind]
+project = "/projects/{id}"
 
 [widget]
 mine = { size = "1x2" }

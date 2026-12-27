@@ -7,6 +7,9 @@ default = true
 module  = "/apps/site/apps/files.js"
 pages   = ["/files", "/files/"]
 
+[kind]
+storage = "/files/{id}"
+
 [ko]
 title       = "파일"
 description = "내 저장소와 프로젝트 저장소를 브라우저에서"

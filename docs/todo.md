@@ -57,7 +57,8 @@ A link says that two things belong together, and has no direction. Each end is a
 - `task:<id>` · `event:<id>` · `note:<vault>/<path>`
 
 One end at least is a to-do or an event; notes link to notes by their own wikilinks, which stay in the
-files. What is linked to a thing is drawn the same wherever it is (`web/src/lib/linked.ts`): beside the
+files. What is linked to a thing is drawn the same wherever it is (`web/src/lib/linked.ts`, which the calendar and the notes
+borrow from this app: `web/parts/todo.ts`, `docs/frame.md` §1.9): beside the
 to-do, on the event's card, under the note's head. Taken out on one side it is gone on the other.
 
 - **Who sees one**: whoever may see both ends. A note is the vault service's, so a link to one shows to

@@ -9,11 +9,10 @@
 //
 // Everything is read once (`list=every`) and looked at from there: changing the view asks the server nothing.
 
-import { button, choice, dialog, empty, flash, frame, go, groupHead, h, keys, main, menuButton, message, onMenu, pageHead, primaryLink, replace, title } from '/auth/static/site.js';
+import { button, choice, dialog, empty, flash, frame, go, groupHead, h, href, keys, main, menuButton, message, onMenu, pageHead, primaryLink, ref, replace, title } from '/auth/static/site.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 import { linked } from '../lib/linked';
-import { projectRef } from '../lib/refs';
 import { LENGTHS, askTime, cal, comes, dayKey, dayWord, daysBetween, fromDay, hm, hourOf, lateBy, lengthOf, plus, timeWord, toUtc, todayKey } from '../lib/todo';
 import type { Task } from '../lib/todo';
 
@@ -122,7 +121,7 @@ export async function todo(): Promise<void> {
       x.due && h('span', { class: `tag small${late ? ' bad' : x.due === today ? ' warn' : ''}` },
         late ? t('{n}일 지남', { n: late }) : t('{day}까지', { day: dayWord(x.due) + (x.due_at ? ` ${hourOf(x.due_at)}` : '') })),
       x.assignee && x.assignee !== frame.uid && h('span', { class: 'tag small' }, `@${x.assignee}`),
-      x.group && view !== `@${x.group}` && h('span', { class: 'tag small' }, projectRef(x.group))];
+      x.group && view !== `@${x.group}` && h('span', { class: 'tag small' }, ref('project', x.group))];
   }
   function row(x: Task, nested = false): HTMLElement {
     const box = h('input', { type: 'checkbox', checked: x.done, 'aria-label': t('끝냄: {text}', { text: x.text }) });
@@ -289,7 +288,7 @@ export async function todo(): Promise<void> {
           h('button', { type: 'button', class: 'link todo-star', 'aria-pressed': String(x.star), title: t('중요'), 'aria-label': t('중요'), onclick: () => void set({ star: !x.star }) }, x.star ? '★' : '☆'),
           menuButton(() => menuOf(x)), button(t('닫기'), () => choose(''), 'link'))),
       text,
-      x.group && h('p', { class: 'small' }, t('프로젝트'), ' ', projectRef(x.group)),
+      x.group && h('p', { class: 'small' }, t('프로젝트'), ' ', ref('project', x.group)),
       h('div', { class: 'todo-fields' },
         h('label', null, t('할 날'), date('day')), h('label', null, t('예상 시간'), est),
         h('div', { class: 'todo-due' }, h('label', null, t('기한'), date('due')), h('label', null, t('시각'), at)),
@@ -303,7 +302,7 @@ export async function todo(): Promise<void> {
       x.parent && h('p', { class: 'small' }, t('위에 있는 것'), ' ', button(byId().get(x.parent)?.text ?? '', () => choose(x.parent), 'link')),
       h('h3', null, t('잡은 시간'), taken > 0 && h('span', { class: 'muted small' }, ' ', x.est ? t('{taken} / 예상 {est}', { taken: timeWord(taken), est: timeWord(x.est) }) : timeWord(taken))),
       x.blocks.length > 0 && h('ul', { class: 'linked' }, x.blocks.map(b => { const s = new Date(b.start), e = new Date(b.end); return h('li', { 'data-linked': `event:${b.id}` },
-        h('a', { href: `/calendar?v=day&d=${dayKey(s)}` }, b.allday ? dayWord(b.start) : `${dayWord(dayKey(s))} ${hm(s)} – ${hm(e)}`), b.summary !== x.text && h('span', { class: 'muted small' }, b.summary)); })),
+        ref('day', dayKey(s), b.allday ? dayWord(b.start) : `${dayWord(dayKey(s))} ${hm(s)} – ${hm(e)}`), b.summary !== x.text && h('span', { class: 'muted small' }, b.summary)); })),
       !x.done && h('p', { class: 'linked-add' }, button(t('시간 잡기…'), async () => { if (await askTime(x)) await load(); }, 'link')),
       h('h3', null, t('이어진 것')), notes,
       h('p', { class: 'actions todo-side-foot' }, button(t('지우기'), () => remove(x), 'danger')));
@@ -353,7 +352,7 @@ export async function todo(): Promise<void> {
     { key: 'n', label: t('새 할 일'), run: () => add.querySelector('input')?.focus() },
     ...views.map((v, i) => ({ key: String(i + 1), label: VIEWS[v].name(), run: () => { view = v; chosen = ''; draw(); } })),
     { key: 'b', label: t('목록과 판 바꾸기'), run: () => { look = look === 'list' ? 'board' : 'list'; try { localStorage.setItem(LOOK, look); } catch { /* off */ } draw(); } },
-    { key: 'c', label: t('캘린더로'), run: () => go('/calendar?v=week') },
+    { key: 'c', label: t('캘린더로'), when: () => !!href('week', today), run: () => go(href('week', today)!) },
     { key: 'Escape', label: t('닫기'), when: () => !!chosen, run: () => choose('') },
   ]);
   await load();

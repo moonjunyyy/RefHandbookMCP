@@ -25,6 +25,7 @@ export const EN: Record<string, string> = {
   '화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.': 'The page’s address {at} goes with it. Only you and the administrators see it.',
   '알렸습니다. 답은 보드의 제보에 남습니다.': 'Reported. The answer will be under Reports on the board.',
   '알리기': 'Report',
+  '저장하지 않은 변경을 버리고 이동할까요?': 'Discard unsaved changes and leave?',
   '쓰던 글을 버릴까요?': 'Throw away what you were writing?',
   '확인': 'OK',
   '취소': 'Cancel',

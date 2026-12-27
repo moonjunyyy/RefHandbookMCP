@@ -1,0 +1,121 @@
+// What the apps are to each other (docs/frame.md §1.8 guard · §1.9), in Chromium against the mock site (run.sh sets the
+// roots). Half of it is asked of an app built by itself — a module at an address of its own, with nothing of the site's
+// bundle in it — because that is where a variable the apps shared would have been two (site-frame T24): something not yet
+// saved is asked about before the page is left, whoever takes the person from it; a thing of another app is a link by its
+// kind and a name where no app has it; another app's part is drawn by it. Then the site without one of its apps: the ones
+// that name it go on without it. First line of the output: "between: N steps, failed: M".
+const { chromium } = require('playwright');
+const mock = require('./mock');
+
+const BASE = mock.ORIGIN;
+const lines = [], failed = [], errors = [];
+const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); if (!ok) failed.push(name); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const LONE = `import { h, replace, section, pageHead } from '/auth/static/site.js';
+export default async (host, ctx) => {
+  const text = h('textarea', { name: 'text' }, '');
+  const list = h('div', { class: 'lent' });
+  const second = ctx.path.endsWith('/two');
+  replace(host, pageHead(second ? 'Two' : 'Lone', []), section('', text,
+    h('p', { class: 'known' }, ctx.ref('project', 'lab')), h('p', { class: 'unknown' }, ctx.ref('no-such-kind', 'x/y', 'a thing')),
+    h('p', { class: 'addresses' }, JSON.stringify([ctx.href('note', 'v1/Ideas/A b.md'), ctx.href('app', 'calendar'), ctx.href('app', 'nowhere'), ctx.href('nothing')])),
+    h('button', { type: 'button', class: 'inside', onclick: () => { if (ctx.move('/apps/lone/two')) { text.value = ''; host.querySelector('h1').textContent = 'Moved'; } } }, 'inside'), list));
+  ctx.guard(text, () => text.value !== '');
+  const todo = await ctx.parts('todo');
+  host.dataset.nobody = String(await ctx.parts('nobody'));
+  await todo?.list(list, { list: 'mine' });
+};`;
+
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 860 }, locale: 'ko-KR' });
+  await mock.install(ctx);
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(String(e)));
+  let asked = [], stay = true;
+  page.on('dialog', (d) => { asked.push(d.type()); return stay ? d.dismiss() : d.accept(); });
+  const open = async (url, sel) => { stay = false; await page.goto(`${BASE}${url}`, { waitUntil: 'networkidle' }); await page.waitForSelector(sel); await sleep(150); asked = []; stay = true; };
+  const at = () => new URL(page.url()).pathname;
+  const fresh = (...apps) => { mock.reset(); mock.put('site', 'prefs', { apps }); };
+
+  // ── something not yet saved, in an app of the site's own bundle and in one built by itself
+  const ways = [
+    ['머리글의 링크', () => page.click('header nav a[href="/calendar"]')],
+    ['뒤로 가기', () => page.evaluate(() => history.back())],
+    ['앱이 부르는 이동(go)', () => page.evaluate(async () => (await import('/auth/static/site.js')).go('/calendar'))],
+  ];
+  const lone = () => mock.addApp({ app: 'lone', module: '/apps/lone/app.js', paths: ['/apps/lone/', '/apps/lone/two'], files: { '/apps/lone/app.js': LONE } });
+  const places = [
+    ['노트', '/vault', async () => { await page.click('.note-head label.switch input'); await page.waitForSelector('textarea.editor'); return 'textarea.editor'; }, '.note-body'],
+    ['샌드박스의 컨테이너', '/sandbox/new-container', async () => 'input[name=description]', '.policy-form'],
+    ['따로 지은 앱', '/apps/lone/', async () => 'textarea[name=text]', '.known'],
+  ];
+  for (const [name, url, write, ready] of places) {
+    fresh('calendar', 'vault', 'todo', 'refhandbook'); lone();
+    for (const [way, leave] of ways) {
+      await open('/todo', '.todo-nav');
+      await page.evaluate(async (to) => (await import('/auth/static/site.js')).go(to), url);
+      await page.waitForSelector(ready); await sleep(150);
+      const field = await write();
+      await page.fill(field, 'half written');
+      await leave(); await sleep(500);
+      step(`${name}: 쓰던 것이 있으면 ${way}에 한 번 묻고, 머물면 그대로다`, asked.join() === 'confirm' && at() === new URL(BASE + url).pathname && (await page.inputValue(field).catch(() => null)) === 'half written', `${asked.join()} ${at()}`);
+    }
+    asked = []; stay = false;
+    await page.click('header nav a[href="/calendar"]'); await page.waitForSelector('.cal-head');
+    step(`${name}: 버리고 가겠다고 하면 간다`, asked.join() === 'confirm' && at() === '/calendar', `${asked.join()} ${at()}`);
+    asked = []; stay = true;
+    await page.click('header nav a[href="/todo"]'); await page.waitForSelector('.todo-nav');
+    step(`${name}: 떠난 뒤에는 그 페이지의 것을 다시 묻지 않는다`, asked.length === 0 && at() === '/todo', asked.join());
+  }
+
+  // ── an address of its own an app moves to in place
+  await open('/apps/lone/', '.known');
+  await page.fill('textarea[name=text]', 'half'); await page.click('button.inside'); await sleep(200);
+  step('앱이 제 안에서 옮길 때(move)도 묻고, 머물면 주소가 그대로다', asked.join() === 'confirm' && at() === '/apps/lone/');
+  asked = []; stay = false; await page.click('button.inside'); await sleep(200);
+  step('버리면 주소가 바뀌고 페이지는 다시 그려지지 않는다', at() === '/apps/lone/two' && (await page.textContent('h1')) === 'Moved');
+  await page.fill('textarea[name=text]', 'again'); asked = []; stay = true;
+  await page.evaluate(() => history.back()); await sleep(400);
+  step('그 뒤 뒤로 가기에 머물면 옮긴 주소에 있다', asked.join() === 'confirm' && at() === '/apps/lone/two', `${asked.join()} ${at()}`);
+  asked = []; stay = false; await page.reload({ waitUntil: 'networkidle' });
+  step('문서를 떠날 때(새로 고침)는 브라우저가 묻는다', asked.join() === 'beforeunload', asked.join());
+
+  // ── the others' things, by their kind; their parts, drawn by them
+  mock.addTask({ text: '빌려 그린 할 일' });
+  await open('/apps/lone/', '.lent .tasks');
+  step('다른 앱의 것은 종류로 부르면 그 자리로 가는 링크다', (await page.getAttribute('.known a', 'href')) === '/projects/lab');
+  step('아무 앱도 갖지 않은 종류는 이름만 선다', !(await page.$('.unknown a')) && (await page.textContent('.unknown')) === 'a thing');
+  step('주소: 길의 조각마다 부호화하고, 앱의 자리도 같은 물음이며, 없으면 null', (await page.textContent('.addresses')) === JSON.stringify(['/vault/v1/Ideas/A%20b.md', '/calendar', null, null]), await page.textContent('.addresses'));
+  step('할 일 앱의 목록을 빌려 그린다: 거기서 적으면 할 일이 된다', (await page.$$eval('.lent .tasks .text', (els) => els.map((e) => e.textContent))).includes('빌려 그린 할 일'));
+  await page.fill('.lent input[name=task]', '여기서 적음'); await page.keyboard.press('Enter'); await sleep(400);
+  step('빌린 목록도 제 일을 한다', mock.tasks().some((x) => x.text === '여기서 적음'));
+  step('없는 앱의 부품은 null 이다', (await page.getAttribute('#main', 'data-nobody')) === 'null', await page.getAttribute('#main', 'data-nobody'));
+
+  // ── a site without an app others name
+  fresh('calendar', 'vault', 'projects', 'board');
+  mock.without('todo');
+  mock.addTask({ text: '보이지 않을 것', due: mock.today() });
+  mock.addEvent({ summary: '회의', start: `${mock.today()}T03:00:00Z`, end: `${mock.today()}T04:00:00Z` });
+  await open(`/calendar?d=${mock.today()}`, '.day-list');
+  step('할 일 앱이 없는 캘린더: 일정은 그대로이고 할 일의 자리는 없다', !!(await page.$('.day-list')) && !(await page.$('.cal-tray-toggle')) && !(await page.$('.day-tasks')) && !(await page.textContent('#main')).includes('보이지 않을 것'));
+  await open('/vault', '.note-body');
+  step('할 일 앱이 없는 노트: 백링크는 있고 이어진 것은 없다', !!(await page.waitForSelector('.backlinks')) && !(await page.$('.joined')));
+  await open('/projects/lab', '.project-todo, .grid');
+  step('할 일 앱이 없는 프로젝트: 할 일은 없고 캘린더로 가는 문은 있다', !(await page.$('.project-todo')) && !!(await page.$('main a[href="/calendar"]')));
+  fresh('calendar', 'todo', 'projects');
+  mock.without('calendar', 'vault', 'files');
+  await open('/projects/lab', '.project-todo');
+  step('캘린더 · 노트 · 파일이 없는 프로젝트: 그리로 가는 문이 없다', !(await page.$('main a[href^="/calendar"], main a[href^="/vault"], main a[href^="/files"]')), await page.$$eval('main a', (els) => els.map((a) => a.getAttribute('href')).join(' ')));
+  fresh('board');
+  mock.without('projects');
+  await open('/board', '.board-tools');
+  step('프로젝트 앱이 없는 공개 보드: 프로젝트의 갈래가 없다', !(await page.$$eval('.segs button', (els) => els.map((b) => b.textContent))).includes('프로젝트'));
+
+  step('페이지 오류가 없다', errors.length === 0, errors.join(' | ').slice(0, 300));
+  await browser.close();
+  console.log(`between: ${lines.length} steps, failed: ${failed.length}`);
+  console.log(lines.join('\n'));
+  process.exit(failed.length ? 1 : 0);
+})().catch((e) => { console.log(`between: ${lines.length} steps, failed: ${failed.length + 1}`); console.log(lines.join('\n')); console.log('FAIL exception — ' + String(e.stack || e).slice(0, 700)); process.exit(1); });
