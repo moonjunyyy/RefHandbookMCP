@@ -49,6 +49,7 @@
     "@types/katex": "^0.16.7",
     "@types/markdown-it": "^14.1.2",
     "d2coding": "1.3.2",
+    "playwright": "^1.66.1",
     "pretendard": "1.3.9",
     "spoqa-han-sans": "3.3.0",
     "typescript": "^5.9.0",
