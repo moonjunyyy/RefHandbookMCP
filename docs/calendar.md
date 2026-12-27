@@ -134,6 +134,7 @@ SQLite under the service's state directory, `PORTAL_CALENDAR_DB` (`/var/lib/<nam
 `calendars` (id, owner, kind, name, color, main), `events` (id, cal, summary, description, location,
 start, end, allday, rrule, exdates, status, created/updated and by whom, seq), `feeds` (token, uid,
 cals, name), `tasks`, `lists` and `links` (docs/todo.md). Deleting a calendar deletes its events (`ON DELETE CASCADE`).
+How the file goes from one version's form to the next, and back: docs/site.md, "The stores".
 
 `deploy/templates/calendar.service` (with the socket every listening role gets, `listen.socket`):
 `uvicorn portal.calendar:create_app --factory --fd 3`, as every service (docs/site.md, "updates without downtime"); the unit has no keytab and no secret —

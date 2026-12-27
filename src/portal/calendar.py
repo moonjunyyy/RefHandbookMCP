@@ -34,10 +34,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
-import sqlite3
 import threading
 import time
 import uuid
@@ -48,7 +46,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import caldav, membership, permissions, todo, tokens
+from . import caldav, membership, permissions, stores, todo, tokens
 from .caltime import (DATE, MAX_OCCURRENCES, CalendarError, Rule, fmt, ics_time, occurrences, parse_bound, parse_rule,  # noqa: F401 — read from here too
                       parse_when)
 from .config import Settings
@@ -115,13 +113,16 @@ CREATE TABLE IF NOT EXISTS devices (
     last_used REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS devices_uid ON devices(uid);
-""" + todo.SCHEMA
-# columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them): table → (column, DDL)
-MIGRATIONS = (("calendars", "version", "INTEGER NOT NULL DEFAULT 0"),   # grows with every change under it: the ctag / sync-token
-              ("events", "ver", "INTEGER NOT NULL DEFAULT 0"),            # the calendar's version at the last write
-              ("events", "ical_uid", "TEXT NOT NULL DEFAULT ''"),         # the UID a CalDAV client gave, kept as it came
-              ("events", "assignee", "TEXT NOT NULL DEFAULT ''"),         # the 담당: one member of the calendar's project, or none
-              *todo.MIGRATIONS)
+"""
+FORM = stores.Form("calendar", (
+    stores.Step("0.11.0", "calendars, events, to-dos, a phone's passwords", (
+        stores.Objects(SCHEMA + todo.SCHEMA),
+        stores.Columns("calendars", (("version", "INTEGER NOT NULL DEFAULT 0"),)),  # grows with every change under it: the ctag / sync-token
+        stores.Columns("events", (("ver", "INTEGER NOT NULL DEFAULT 0"),            # the calendar's version at the last write
+                                  ("ical_uid", "TEXT NOT NULL DEFAULT ''"),         # the UID a CalDAV client gave, kept as it came
+                                  ("assignee", "TEXT NOT NULL DEFAULT ''"))),       # the 담당: one member of the calendar's project, or none
+        todo.SHARED)),
+    stores.Step("0.15.0", "a to-do's day, time, note and repeat; lists over CalDAV; what goes with what", todo.APP)))
 MAX_DEVICES = 20  # of one person
 
 
@@ -176,18 +177,9 @@ class Event:
 
 class Store(todo.TaskStore):
     def __init__(self, path: str):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db = stores.connect(path, FORM, isolation_level=None)
         self.db.execute("PRAGMA foreign_keys = ON")
-        self.db.executescript(SCHEMA)
-        for table, column, ddl in MIGRATIONS:
-            if column not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
-                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-        self.db.executescript(todo.TRIGGERS)
-        if path != ":memory:":
-            os.chmod(path, 0o600)
 
     # calendars
     def _cal(self, row: tuple) -> Calendar:

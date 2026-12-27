@@ -22,7 +22,6 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +45,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
+from portal import stores
 from portal.facts import SIGNIN
 from portal.i18n import N_, t
 
@@ -266,6 +266,7 @@ CREATE TABLE IF NOT EXISTS tokens  (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, c
 CREATE INDEX IF NOT EXISTS tokens_family ON tokens(family);
 CREATE INDEX IF NOT EXISTS tokens_pair ON tokens(pair);
 """
+AUTH_FORM = stores.Form("auth", (stores.Step("0.11.0", "the clients, and their codes and tokens hashed", (stores.Objects(AUTH_SCHEMA),)),))
 
 MAX_PENDING = 5000
 
@@ -287,10 +288,8 @@ class SQLiteOAuthProvider:
         # RFC 9207: the `iss` of every authorization response; the metadata route sets it to the
         # metadata's own `issuer` string (_authorization_server_routes), so the two cannot differ.
         self.issuer = cfg.public_url
-        cfg.data_dir.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(cfg.data_dir / "auth.db"), check_same_thread=False, isolation_level=None)
+        self.db = stores.connect(cfg.data_dir / "auth.db", AUTH_FORM, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(AUTH_SCHEMA)
 
     def _sweep(self) -> None:
         now = time.time()

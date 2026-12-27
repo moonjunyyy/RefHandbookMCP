@@ -35,6 +35,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
+from . import stores
 from .caltime import DATE, CalendarError, fmt, occurrences, parse_rule, parse_when
 from .i18n import t
 
@@ -57,6 +58,24 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tasks_uid ON tasks(uid, done, rank);
+"""
+SHARED = stores.Columns("tasks", (("grp", "TEXT NOT NULL DEFAULT ''"),          # the project whose list it is on; '': the person's own (uid)
+                                  ("assignee", "TEXT NOT NULL DEFAULT ''"),     # the 담당 of a project's to-do: one member, or none
+                                  ("updated_by", "TEXT NOT NULL DEFAULT ''")))  # who changed it last
+APP = (stores.Columns("tasks", (("state", "TEXT NOT NULL DEFAULT ''"),          # STATES
+                                ("day", "TEXT NOT NULL DEFAULT ''"),            # the day it is meant for
+                                ("due_at", "TEXT NOT NULL DEFAULT ''"),         # the instant on the due day, when an hour matters
+                                ("note", "TEXT NOT NULL DEFAULT ''"),
+                                ("est", "INTEGER NOT NULL DEFAULT 0"),          # minutes it is thought to take; 0: not said
+                                ("star", "INTEGER NOT NULL DEFAULT 0"),
+                                ("rrule", "TEXT NOT NULL DEFAULT ''"),
+                                ("parent", "TEXT NOT NULL DEFAULT ''"),
+                                ("done_at", "REAL NOT NULL DEFAULT 0"),
+                                ("seq", "INTEGER NOT NULL DEFAULT 0"),          # grows with each change of it: its ETag
+                                ("ver", "INTEGER NOT NULL DEFAULT 0"),          # its list's version at the last change
+                                ("ical_uid", "TEXT NOT NULL DEFAULT ''"),       # the UID a CalDAV client gave
+                                ("extra", "TEXT NOT NULL DEFAULT ''"))),        # what a client wrote that is not held here, as it came (alarms)
+       stores.Objects("""
 CREATE TABLE IF NOT EXISTS lists (
     key     TEXT PRIMARY KEY,           -- list_key(): tasks/<uid> or tasks/@<project>
     version INTEGER NOT NULL            -- grows with every change under it: the ctag / sync-token of the list over CalDAV
@@ -70,29 +89,11 @@ CREATE TABLE IF NOT EXISTS links (
     PRIMARY KEY (a, b)
 );
 CREATE INDEX IF NOT EXISTS links_b ON links(b);
-"""
-TRIGGERS = """
 CREATE TRIGGER IF NOT EXISTS task_gone AFTER DELETE ON tasks BEGIN
     DELETE FROM links WHERE a = 'task:' || OLD.id OR b = 'task:' || OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS event_gone AFTER DELETE ON events BEGIN
     DELETE FROM links WHERE a = 'event:' || OLD.id OR b = 'event:' || OLD.id; END;
-"""
-MIGRATIONS = (("tasks", "grp", "TEXT NOT NULL DEFAULT ''"),               # the project whose list it is on; '': the person's own (uid)
-              ("tasks", "assignee", "TEXT NOT NULL DEFAULT ''"),          # the 담당 of a project's to-do: one member, or none
-              ("tasks", "updated_by", "TEXT NOT NULL DEFAULT ''"),        # who changed it last
-              ("tasks", "state", "TEXT NOT NULL DEFAULT ''"),             # STATES
-              ("tasks", "day", "TEXT NOT NULL DEFAULT ''"),               # the day it is meant for
-              ("tasks", "due_at", "TEXT NOT NULL DEFAULT ''"),            # the instant on the due day, when an hour matters
-              ("tasks", "note", "TEXT NOT NULL DEFAULT ''"),
-              ("tasks", "est", "INTEGER NOT NULL DEFAULT 0"),             # minutes it is thought to take; 0: not said
-              ("tasks", "star", "INTEGER NOT NULL DEFAULT 0"),
-              ("tasks", "rrule", "TEXT NOT NULL DEFAULT ''"),
-              ("tasks", "parent", "TEXT NOT NULL DEFAULT ''"),
-              ("tasks", "done_at", "REAL NOT NULL DEFAULT 0"),
-              ("tasks", "seq", "INTEGER NOT NULL DEFAULT 0"),             # grows with each change of it: its ETag
-              ("tasks", "ver", "INTEGER NOT NULL DEFAULT 0"),             # its list's version at the last change
-              ("tasks", "ical_uid", "TEXT NOT NULL DEFAULT ''"),          # the UID a CalDAV client gave
-              ("tasks", "extra", "TEXT NOT NULL DEFAULT ''"))             # what a client wrote that is not held here, as it came (alarms)
+"""))
 
 ADDRESS = re.compile(r"^(?:(task|event):([A-Za-z0-9][A-Za-z0-9._@-]{0,127})|(note):([a-z0-9-]{1,40})/([^\x00-\x1f]{1,400}))$")
 

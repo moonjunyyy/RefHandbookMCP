@@ -182,11 +182,13 @@ def test_several_owners_become_one(tmp_path):
     st.add("old", "Old", "", "request", True, "helen")
     st.db.execute("INSERT INTO owners VALUES ('old', 'alice')")
     st.db.execute("INSERT INTO owners VALUES ('old', 'bob')")
-    st = ProjectStore(db)  # opened again: the record before permissions
+    st.db.execute("PRAGMA user_version = 0")  # the record before permissions: it had no number (portal/stores.py)
+    st = ProjectStore(db)
     assert st.get("old").owners == ["helen"] and st.grants("old") == {"alice": ["admin"], "bob": ["admin"]}
     st.db.execute("DELETE FROM owners")
     st.db.execute("INSERT INTO owners VALUES ('old', 'zed')")
     st.db.execute("INSERT INTO owners VALUES ('old', 'carl')")
+    st.db.execute("PRAGMA user_version = 0")
     st = ProjectStore(db)  # its maker no longer an owner: the first by name
     assert st.get("old").owners == ["carl"] and "admin" in st.grants("old")["zed"]
 

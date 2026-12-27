@@ -122,6 +122,12 @@ def main(argv: list[str] | None = None) -> int:
     mo.add_argument("--roots-env", default="RHB_SANDBOX_MOUNTS", help="the variable naming the offered roots (PORTAL_VAULT_ROOTS for the vault)")
     sub.add_parser("reject", help="the user's channel: reject a proposed rule (the model cannot revive it)"
                    ).add_argument("name")
+    sub.add_parser("stores", help="the files the site's services keep: list, check, copy, back, restore (portal/stores.py)")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["stores"]:
+        from portal import stores
+
+        return stores.main(argv[1:])
     args = parser.parse_args(argv)
     if args.env_file:
         load_env_file(args.env_file)
