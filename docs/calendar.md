@@ -122,7 +122,7 @@ refused with a reason — a repeat outside the RRULE subset, a change to one ins
 ## The feed
 
 A feed is a random token in the person's record (`feeds`), listing which calendars it covers; the
-address `/calendar/feed/<token>.ics` is public in nginx (`[[app.route]] auth = "public"`), because a
+address `/calendar/feed/<token>.ics` is public in nginx (`as = "open"`, `apps/calendar/app.toml`), because a
 phone's calendar app cannot sign in to the site. The response is one `VCALENDAR` with the covered
 calendars' events as `VEVENT`s, repeats as the `RRULE`/`EXDATE` they were written as (a phone expands
 them itself), lines folded at 75 octets. The page makes one on the first "폰에 구독" and shows it
@@ -139,7 +139,7 @@ How the file goes from one version's form to the next, and back: docs/site.md, "
 `deploy/templates/calendar.service` (with the socket every listening role gets, `listen.socket`):
 `uvicorn portal.calendar:create_app --factory --fd 3`, as every service (docs/site.md, "updates without downtime"); the unit has no keytab and no secret —
 it checks the SSO's token for the audience `calendar` with the public key. The site file declares the
-app (`[[app]] id = "calendar"`, `audience = "calendar"`, routes `/calendar/api/` with `signin = false`
+app (`apps/calendar/app.toml`: `service = "calendar"`, routes `/calendar/api/` with `signin = false`
 and `/calendar/feed/` public, pages `/calendar`, widgets `today`, `upcoming` and `month`), and
 `tests/portal/test_calendar.py` covers the rules, the span, the feed and who sees what.
 

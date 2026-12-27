@@ -48,17 +48,17 @@ def test_nothing_rendered_names_a_site_by_hand(fresh, tmp_path):
     """Another realm, the same templates: not one m00nny anywhere."""
     fresh.setenv("PORTAL_REALM", "EXAMPLE.ORG")
     s = tmp_path / "site.toml"
-    s.write_text(SITE.read_text().replace('aliases = ["m00nny.kr"]', "aliases = []"))
+    s.write_text(re.sub(r'(?m)^(aliases\s*=) .*', r"\1 []", SITE.read_text()))
     files = deploy.rendered(facts(str(s)), s)
     assert set(files) >= {"/etc/systemd/system/example-portal.service", "/etc/systemd/system/example-sso.service",
                           "/etc/nginx/sites-available/www.example.org.conf",
                           "/etc/nginx/snippets/example-apps.conf",
                           "/etc/example/site.toml"}
     for path, (content, _) in files.items():
-        if path.endswith("site.toml"):
-            continue  # the input itself, copied (its comments show the m00nny derivations)
+        if path == "/etc/example/site.toml":
+            continue  # the input itself, copied: this site's own values are written there
         assert "m00nny" not in content.lower(), path
-        assert "@@" not in content, path
+        assert "@@" not in content or path.startswith("/etc/example/apps/"), path  # an app's file is another copy: filled when it is read
     unit = files["/etc/systemd/system/example-portal.service"][0]
     assert "User=example-portal" in unit and "ConfigurationDirectory=example-portal" in unit
     assert "EnvironmentFile=-/etc/example-portal/portal.env" in unit and "Environment=PORTAL_SITE=/etc/example/site.toml" in unit

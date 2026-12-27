@@ -2,7 +2,7 @@
 
 The board is the one place where the site's people meet what others made: the administrators'
 notices, the agents' presets and the sandbox layers people share, and the projects one has not
-joined yet. It is an app of the catalog (`[[app]] id = "board"`, on by default so the notices reach
+joined yet. It is an app of the catalog (`apps/board/app.toml`, on by default so the notices reach
 everyone), a page of the pages app (`/board`, `web/src/pages/board.ts`), a widget for the main page
 (`news`, `web/widgets/board.ts`), and an API of the handbook's (`/board/api/v1`,
 `src/refhandbook/board_api.py`) over one file of the server's (`<data>/board.db`,

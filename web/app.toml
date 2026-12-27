@@ -1,0 +1,13 @@
+# 셸 — 머리글, 홈, 앱 목록, 설정. 다른 앱의 페이지는 그 앱의 module 을 불러 이 안에 그린다(docs/frame.md §1.8).
+id      = "site"
+card    = false
+public  = true
+storage = true
+pages   = ["/", "/apps", "/app/", "/settings"]
+build   = "dist"
+
+[route]
+"/agents" = { to = "/agents/" }
+
+[ko]
+title = "사이트 화면"

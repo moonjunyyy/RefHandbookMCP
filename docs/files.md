@@ -60,7 +60,7 @@ request:
   Leaving the bit off only for "binaries" would let a script with a `#!` line through; a program uploaded to run is made
   runnable in the sandbox by a `chmod +x` said in so many words. (`/Workspace` and `/Vault` are mounted `noexec` in the
   sandbox anyway; the decision matters for `/work`.) A folder made on the way is an ordinary folder.
-- **Routes.** `deploy/site.toml` lets a piece through on each place's route: `/agents/api/v1/files/upload` (4m), the
+- **Routes.** each app's `app.toml` lets a piece through on its place's route: `/agents/api/v1/files/upload` (4m), the
   vaults' API (5m). `tests/portal/test_uploads.py` checks that each is at least `CHUNK`.
 
 The pages show what is being sent in a panel at the window's lower right: a row per file, how far it is, and a stop.

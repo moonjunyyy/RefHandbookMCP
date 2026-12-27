@@ -8,8 +8,10 @@ rendered from deploy/templates: nothing on the host is named by hand. Run it aga
                -sso, -apps, -handbook (the runner runs as the handbook's)
     code       the repository copied to <code> (default /opt/<name>-site); its virtualenv in .venv,
                made by `uv sync --frozen` from uv.lock with the system's Python
-    site file  /etc/<name>/site.toml (the one the services read: PORTAL_SITE), and site.local.toml
-               beside it when the site file has one (the host's own keys, kept out of the repository)
+    apps       those that come from a repository ([source] git) fetched at their rev into <code>-apps/<id>
+    site file  /etc/<name>/site.toml (the one the services read: PORTAL_SITE), with look.toml and each app's
+               apps/<id>.toml beside it, and site.local.toml when the site file has one (the host's own keys,
+               kept out of the repository)
     units      <name>-<role>.service for every role, from deploy/templates/<role>.service
     nginx      sites-available/<domain>.conf (enabled), snippets/<name>-{proxy,apps,apps-map}.conf;
                with a `router` in [site], plain HTTP for it, and /etc/<name>/router/<domain>.conf:
@@ -45,6 +47,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from . import declared
 from . import site as site_mod
 from .config import vault_roots_of
 from .facts import ROLES, RUNS_AS, SIGNIN, Facts, facts, local_file
@@ -152,9 +155,8 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
         f"/etc/nginx/snippets/{f.name}-proxy.conf": (t("proxy.conf"), 0o644),
         f"/etc/nginx/snippets/{f.name}-apps-map.conf": (site_mod.render_map(site, f.name), 0o644),
         f"/etc/nginx/snippets/{f.name}-apps.conf": (site_mod.render_locations(site, f.name, live), 0o644),
-        f.site_file: (site_file.read_text(), 0o644),
-        **({str(local_file(f.site_file)): (local_file(site_file).read_text(), 0o644)}
-           if local_file(site_file).exists() else {}),
+        **{str(Path(f.site_file).parent / name): (p.read_text(), 0o644)
+           for name, p in declared.files(site_file, local_file(site_file), f.fetched).items()},
         # the directory's side, applied by its admin on the KDC and the LDAP server (printed at the end)
         f"/etc/{f.name}/directory/kadm5.acl": (t("kadm5.acl"), 0o644),
         f"/etc/{f.name}/directory/slapd-acl.ldif": (t("slapd-acl.ldif"), 0o644),
@@ -489,6 +491,36 @@ def _sync_venv(code: Path, venv: Path, sh: Run) -> int:
     return 1
 
 
+def _fetch(app: str, source: declared.Source, at: Path, sh: Run) -> int:
+    """An app that comes from a repository: its files at `rev`, under `at`. What was built from another rev goes, so a
+    build that is published is one of the rev the site file names; its packages (node_modules) stay for the next build."""
+    taken, want = at / ".git" / "taken", f"{source.git} {source.rev}\n"
+    if taken.is_file() and taken.read_text() == want:
+        return 0
+    at.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-C", str(at)]
+    for step in (["init", "-q"], ["fetch", "-q", "--depth", "1", source.git, source.rev],
+                 ["checkout", "-q", "--force", "--detach", "FETCH_HEAD"], ["clean", "-qxfd", "-e", "node_modules"]):
+        if sh([*git, *step]) != 0:
+            print(f"{app}: {source.git} at {source.rev} could not be fetched (above): nothing was touched", file=sys.stderr)
+            return 1
+    taken.write_text(want)
+    return 0
+
+
+def _gather(f: Facts, site_file: Path, sh: Run) -> int:
+    """Every app of the list is where its source says, before anything is touched: an app that is not would leave the
+    site without a word, and with it the page people have."""
+    for app, source in declared.sources(site_file, local_file(site_file)).items():
+        if source.git and _fetch(app, source, Path(f.fetched) / app, sh) != 0:
+            return 1
+    absent = site_mod.load(site_file, f).absent
+    for app, where in absent.items():
+        print(f"{app}: no {declared.APP_FILE} at {where} (from {REPO}): put the app there, say where it is in [source] of "
+              f"{local_file(site_file)}, or take it off `apps`; nothing was touched", file=sys.stderr)
+    return int(bool(absent))
+
+
 def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path = REPO) -> int:
     real = root == Path("/")
     if real and os.geteuid() != 0:
@@ -497,6 +529,8 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     f = facts(str(site_file))
     notes: list[str] = []
     print(f"site {f.name}: realm {f.realm}, domain {f.domain}, code {f.code}")
+    if _gather(f, site_file, sh) != 0:
+        return 1
     _migrate(f, root, sh, notes)
     for role in USERS:
         if _ids(f.user(role))[0] < 0:
@@ -523,9 +557,12 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
         elif a.build:
             notes.append(f"{a.id}: no build at {a.build} (cd {Path(a.build).parent} && npm ci && npm run build); "
                          "its paths stay with the services until it is published")
-    write_rendered(rendered(f, site_file, root), root)
-    if not local_file(site_file).exists():  # dropped from the source: the installed copy goes too
-        (root / str(local_file(f.site_file)).lstrip("/")).unlink(missing_ok=True)
+    files = rendered(f, site_file, root)
+    write_rendered(files, root)
+    beside = root / Path(f.site_file).parent.relative_to("/")
+    for p in [local_file(beside / "site.toml"), declared.look_file(beside / "site.toml"), *(beside / "apps").glob("*.toml")]:
+        if f"/{p.relative_to(root)}" not in files:  # dropped from the source: the installed copy goes too
+            p.unlink(missing_ok=True)
     enabled = root / "etc/nginx/sites-enabled" / f"{f.domain}.conf"
     enabled.parent.mkdir(parents=True, exist_ok=True)
     if not enabled.is_symlink():
@@ -640,8 +677,11 @@ def main(argv: list[str] | None = None) -> int:
                                  else f"nginx (/etc/letsencrypt/live/{f.domain})"))
         for role in ROLES:
             print(f"{'unit':13} {f.unit(role)}")
-        for app in site_mod.load(site_file, f).apps:
+        site = site_mod.load(site_file, f)
+        for app in site.apps:
             print(f"{'app':13} {app.id} ({app.audience or '-'}, {len(app.routes)} routes)")
+        for app, where in site.absent.items():
+            print(f"{'app':13} {app}: not there (no {declared.APP_FILE} at {where})")
         return 0
     if a.app:
         if os.geteuid() != 0:

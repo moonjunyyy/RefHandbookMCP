@@ -1,0 +1,34 @@
+# 공개 보드 — 공지, 함께 쓰는 프리셋과 기능 단위, 들어갈 수 있는 프로젝트.
+# 화면 web/src/apps/board.ts · 서버는 MCP 서비스의 것(src/refhandbook/board_api.py)
+id       = "board"
+icon     = "📌"
+tags     = ["AI", "도구"]
+default  = true
+service  = "handbook"
+audience = "refhandbook"
+module   = "/apps/site/apps/board.js"
+pages    = ["/board"]
+reports  = { post = "/board/api/v1/reports", page = "/board?view=report" }
+widgets  = "/apps/site/widgets/board.js"
+
+[widget]
+news = { size = "1x2" }
+
+[route]
+"/board/api/" = { as = "api" }
+
+[ko]
+title       = "공개 보드"
+description = "공지, 함께 쓰는 프리셋과 기능 단위, 들어갈 수 있는 프로젝트"
+about       = "관리자의 공지를 읽고, 사람들이 공유한 에이전트 프리셋과 샌드박스의 기능 단위를 내 것으로 가져옵니다. 내 것도 공유할 수 있습니다 — API 키는 함께 가지 않습니다. 아직 들어가지 않은 프로젝트도 여기서 찾습니다."
+
+[ko.widget]
+news = { title = "공개 보드", description = "공지 — 고정된 것부터 — 와 새로 공유된 프리셋·기능 단위" }
+
+[en]
+title       = "Public Board"
+description = "News, shared presets and units, open projects"
+about       = "Read the administrators' notices and take the agent presets and sandbox units people share as your own. Share yours too — your API keys never travel with them. Find the projects you have not joined yet."
+
+[en.widget]
+news = { title = "Public board", description = "The notices, pinned first, and the presets and units shared last" }

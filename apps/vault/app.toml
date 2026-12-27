@@ -1,0 +1,51 @@
+# 노트 — Obsidian 볼트를 브라우저에서.
+# 화면 web/src/apps/vault.ts · 서버 src/portal/vault.py
+id      = "vault"
+icon    = "📝"
+tags    = ["글쓰기", "연구"]
+default = true
+service = "vault"
+module  = "/apps/site/apps/vault.js"
+pages   = ["/vault", "/vault/"]
+widgets = "/apps/site/widgets/vault.js"
+
+[widget]
+recent = { size = "1x2", ask = ["vault", "form"] }
+tags   = { size = "1x2", ask = ["vault"] }
+home   = { size = "2x2", ask = ["vault"] }
+
+[ask]
+vault = { from = { path = "/vault/api/v1/vaults", list = "vaults", value = "id", label = "name" } }
+form  = { choices = ["both", "list"], default = "both" }
+
+[route]
+# 노트는 4 MB 까지, 파일은 2 MiB 조각으로 온다(src/portal/uploads.py)
+"/vault/api/" = { as = "api", burst = 60, body = "5m" }
+
+[ko]
+title       = "노트"
+description = "Obsidian 볼트를 브라우저에서"
+about       = "내 저장소의 마크다운 볼트를 읽고 고칩니다 — Obsidian 이 여는 그 파일 그대로. 검색, 백링크, 최근 노트."
+
+[ko.widget]
+recent = { title = "최근 노트", description = "7일 동안 고친 노트 수와 2주의 흐름, 최근에 고친 노트" }
+tags   = { title = "태그", description = "볼트의 태그를 노트 수만큼의 막대로 — 누르면 그 태그로 찾기" }
+home   = { title = "Home", description = "볼트의 Home 노트를 그대로 — 큰 칸" }
+
+[ko.ask]
+vault = { label = "볼트", all = "첫 볼트" }
+form  = { label = "모양", choices = { both = "흐름과 목록", list = "목록만" } }
+
+[en]
+title       = "Notes"
+description = "Your Obsidian vault, in the browser"
+about       = "Read and change the markdown vaults of your storage — the very files Obsidian opens. Search, backlinks, recent notes."
+
+[en.widget]
+recent = { title = "Recent notes", description = "How many notes changed in 7 days, two weeks of it, the notes changed last" }
+tags   = { title = "Tags", description = "The vault's tags as bars by their notes — open one to search for it" }
+home   = { description = "The vault's Home note as it is — a big cell" }
+
+[en.ask]
+vault = { label = "Vault", all = "The first vault" }
+form  = { label = "Form", choices = { both = "Activity and list", list = "List only" } }

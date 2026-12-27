@@ -93,8 +93,8 @@ sudo deploy/install.sh             # install or update
 | portal path | `/account` | `portal_root` |
 
 What the installer does: creates a system user per role (the runner runs as the handbook's); copies
-the code and builds its virtualenv with `uv sync --frozen` from `uv.lock`; installs `deploy/site.toml`
-as `/etc/<name>/site.toml`; renders a unit per role, the nginx site and snippets, and the directory's
+the code and builds its virtualenv with `uv sync --frozen` from `uv.lock`; installs `deploy/site.toml`,
+`look.toml` and every app's `app.toml` under `/etc/<name>/` (`site.toml`, `look.toml`, `apps/<id>.toml`); renders a unit per role, the nginx site and snippets, and the directory's
 side (below) from `deploy/templates/`; makes once what must be made once (each role's env file in
 `/etc/<unit>/`, secrets and local overrides only; the SSO's token key pair; the handbook's agent key
 pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. Before any of
@@ -109,7 +109,7 @@ is listed for removal.
 With a TLS-terminating proxy in front (a router holding a DNS-challenged certificate, say), name it
 in `[site]`: `router = "192.168.0.1"` (an address or CIDR, or a list: the router's address as
 this host sees it, so its inside interface). Keep it out of the repository by putting it in
-`deploy/site.local.toml` (git-ignored; its `[site]` keys win over `site.toml`'s, and it is installed
+`deploy/site.local.toml` (git-ignored; its `[site]` and `[source]` keys win over `site.toml`'s, and it is installed
 beside it). nginx then serves plain HTTP
 on `listen` (80) and:
 - answers only the router (and localhost); anyone else reaching the port directly gets 403;
@@ -246,29 +246,30 @@ The site runs behind one nginx server with one Kerberos sign-in:
 | `/agents` | refhandbook's approval page | `auth_request` + token |
 | `/mcp`, `/authorize`, `/token`, `/register`, `/revoke`, `/login`, `/.well-known/oauth-*` | the handbook (docs/handbook.md) | its own OAuth; `/login` via `auth_request` + token |
 
-**Services are declared, not hand-wired.** `deploy/site.toml` lists every service once: its
+**Services are declared, not hand-wired.** `deploy/site.toml` lists the apps and where each comes from, and an
+app's own `app.toml` (docs/apps.md) says the rest once: its
 routes, the audience its tokens are minted for, its card on the main page and its menu entry
 (`portal/site.py`). The installer renders from it the nginx snippets (the audience map and the
 locations, included by the site's nginx config, which keeps only TLS, the main page and the
-sign-in); the SSO shows its cards on the main page and mints tokens for the audiences the file
-declares, and the portal's menu shows its apps. The renderer refuses duplicate routes, unknown fields and limits, and
+sign-in); the SSO shows its cards on the main page and mints tokens for the audiences the files
+declare, and the portal's menu shows its apps. The renderer refuses duplicate routes, unknown fields and limits, and
 routes with nowhere to go; a `site` route goes through the sign-in and carries a token only for its
-own app, and a `public` route clears any token header. Adding a service: one `[[app]]` in
-`deploy/site.toml`, then `sudo deploy/install.sh`.
+own app, and a `public` route clears any token header. Adding a service: an `app.toml`, its
+name in `apps` of `deploy/site.toml`, then `sudo deploy/install.sh`.
 
 **One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
-app's `[[app]]` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
+app's `app.toml` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
 at `/apps/site/apps/<id>.js`), 글타래's by the app itself (`module = "app.js"`, under `/apps/wordgen/`), and nothing else
 differs. nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
 
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
-own: an `[[app]]` with `static = true` has its files served at `/apps/<id>/` behind the sign-in, and with
+own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in, and with
 `storage = true` each user gets a JSON store next to it, `/apps/<id>/api/store/<key>`
 (`portal/apps.py`, the `<site>-apps` unit), so what they save follows their account. Tokens for it
 are minted for the app's id alone, and the store checks the app in the path against them: one app's
-token does not open another's data. The installer publishes the build `build` names in the code tree
+token does not open another's data. The installer publishes the build `build` names in the app's folder
 (`apps/WordGenerator/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the module
-the site file names. Until a build with its module is published, the app's address stays the document of the build it has.
+its `app.toml` names. Until a build with its module is published, the app's address stays the document of the build it has.
 
 How it fits together:
 - nginx asks the SSO (`/auth/check`) before every protected request. A browser is known by the
@@ -312,7 +313,7 @@ pages, as long as the API keeps its version.
 
 | path | who answers |
 |---|---|
-| `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`[[app]] id = "site"`: static, `pages`, no module): nginx answers each with its `index.html` |
+| `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`web/app.toml`: a build, `pages`, no module): nginx answers each with its `index.html` |
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
 | `/apps/site/apps/<id>.js` | the modules of the apps built with the shell (`web/src/apps/`) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
@@ -453,7 +454,7 @@ in `/auth/api/v1/me`; a change that breaks them ships beside this one as `/auth/
 
 ## Each person's site: apps, widgets, theme, language, start page
 
-Every app of the site file (`[[app]]`) is off until a person turns it on — except that a new account
+Every app of the site file is off until a person turns it on — except that a new account
 (no settings kept yet) starts with the apps the site file marks `default = true` (the projects, the
 calendar, the notes; `/me` says which, the code names none); a kept choice, an empty one too, stays as
 it is. The catalog (`/apps`)
@@ -468,20 +469,19 @@ own menu, under their name, with the catalog, the settings and the way out. The 
 (`tests/portal/test_site.py`): a title of at most 24 characters with no parenthesis, a line of at
 most 48 with no trailing period, an about of at most 240, tags from the site's vocabulary
 (`portal/site.py` `TAGS`: 연구 · 글쓰기 · AI · 도구 · 일정 · 자료), and every optional app tagged.
-An app's words come in other languages too (`tr.en = { title, description, about, menu }`, a link's
-`tr = { en = … }`); the frame (`/auth/api/v1/me`) gives them in the person's language, the tags
+An app's words stand by language in its file (`[ko]`, `[en]`: docs/apps.md); the frame (`/auth/api/v1/me`) gives them in the person's language, the tags
 included, with each card's `href` (where it opens).
 
 The main page is a grid of **widgets**: the pieces the apps that are on offer. An app declares them:
 
 ```toml
-[[app.widget]]
-id = "boards"            # unique within the app
-title = "최근 작업판"
-description = "최근에 연 작업판으로 바로"   # one line (80 characters): what the person choosing it reads
-module = "widget.js"     # a static app: a path under its own files; a service: an absolute path
-size = "1x1"             # 1x1 | 2x1 | 2x2 cells
-tr.en = { title = "Recent boards", description = "Straight to the boards you opened last" }
+widgets = "widget.js"     # what draws them. An app with a build: a path under its files; any other: an absolute path
+
+[widget]
+boards = { size = "1x1" }
+
+[ko.widget]
+boards = { title = "최근 작업판", description = "최근에 연 작업판으로 바로" }   # one line (80 characters): what the person choosing it reads
 ```
 
 A widget that moves to another app says where it was: `was = "<app>/<widget>"` (the to-dos', once

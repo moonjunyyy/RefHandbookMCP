@@ -1,0 +1,33 @@
+# SMB 저장소 — 화면이 없는 앱: 저장소를 탐색기에 붙이는 주소만 보여 준다(docs/smb.md).
+id       = "smb"
+icon     = "🗄️"
+tags     = ["자료"]
+requires = ["smb_host", "smb_port"]   # 이 사이트의 Samba 서버. deploy/site.toml 의 [site] 에 있다
+
+[connect]
+windows-first = 'net use \\@@smb_host@@\{user} /TCPPORT:@@smb_port@@'
+windows       = '\\@@smb_host@@\{user}'
+macos-linux   = "smb://@@smb_host@@:@@smb_port@@/{user}"
+list          = "smb://@@smb_host@@:@@smb_port@@/"
+
+[ko]
+title       = "SMB 저장소"
+description = "내 저장소를 탐색기나 Finder 에 붙이는 주소"
+about       = "저장소를 탐색기, Finder, 파일 관리자에 붙입니다. 포트는 표준(445)이 아닌 @@smb_port@@ 입니다."
+
+[ko.connect]
+windows-first = "Windows — 처음 한 번, 명령 프롬프트에 (Windows 11 24H2 이상)"
+windows       = "Windows — 그다음부터, 탐색기 주소창에"
+macos-linux   = "macOS — Finder 의 '서버에 연결'에 · Linux — 파일 관리자 주소창에"
+list          = "macOS · Linux — 내 저장소와 내 프로젝트의 목록"
+
+[en]
+title       = "SMB Storage"
+description = "Attach your storage in Explorer or Finder"
+about       = "Attach your storage and your projects' in Explorer, Finder or your file manager. The port is @@smb_port@@, not the usual 445."
+
+[en.connect]
+windows-first = "Windows — once, in the Command Prompt (Windows 11 24H2 or later)"
+windows       = "Windows — from then on, in Explorer's address bar"
+macos-linux   = "macOS — in Finder's Connect to Server · Linux — in the file manager's address bar"
+list          = "macOS · Linux — the list of storages (yours and your projects')"

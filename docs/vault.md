@@ -109,7 +109,7 @@ anywhere in the vault; tags are `#word`. The index is a cache: deleting it costs
 `deploy/templates/vault.service` (`uvicorn portal.vault:create_app --factory --fd 3`, no keytab, no
 secret: the SSO's token for the audience `vault`), `vault.env` (made once, never overwritten),
 `vault-mounts.service/.path/.timer`; `portal/deploy.py` installs and enables them with the rest.
-The site file declares the app (`[[app]] id = "vault"`, title `노트`, `audience = "vault"`, route
+The site file declares the app (`apps/vault/app.toml`: title `노트`, `service = "vault"`, route
 `/vault/api/` with a 5 MB body, pages `/vault` and `/vault/`, widgets `recent` and `home` 2x2).
 `tests/portal/test_vault.py` covers the paths, the tree, If-Match, trash, search, links and
 backlinks, and the staged-path rule.

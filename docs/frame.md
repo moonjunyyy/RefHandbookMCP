@@ -5,7 +5,7 @@
 ## 0. 상속과 기여
 <!-- sec:s0 basis: U1 U2 A1 U9 E15 E20 -->
 
-테마 토큰·공통 부품·프레임 코드의 주인은 로그인 서비스다. 사이트 화면과 호스팅 앱은 같은 계정 설정을 읽고, 앱은 기능과 자체 부품만 더한다. 모양 선택은 `deploy/site.toml [look]`, 사용자 설정은 `/apps/site/api/store/prefs`에 둔다.
+테마 토큰·공통 부품·프레임 코드의 주인은 로그인 서비스다. 사이트 화면과 호스팅 앱은 같은 계정 설정을 읽고, 앱은 기능과 자체 부품만 더한다. 모양 선택은 `deploy/look.toml`, 사용자 설정은 `/apps/site/api/store/prefs`에 둔다.
 
 앱은 선언에 위젯을 기여하고, 홈은 사람이 켠 앱의 위젯을 배치한다. 위젯 모듈이 제 서비스의 API를 부르므로 프레임에는 앱별 데이터 처리가 없다. 새로운 테마나 안내를 위해 프레임에 앱 이름을 하드코딩하지 않는다.
 
@@ -37,7 +37,7 @@
 
 ### 글꼴 (§1.3)
 
-본문·제목·코드의 글꼴은 각각 `--sans/--serif/--mono` 이고, 사람은 셋을 따로 고른다(사이트 파일 `[[look.type]]`·`[[look.heading]]`·`[[look.mono]]`). 각 토큰은 theme.css 에서 첫 글꼴과 대체 목록으로 나뉜다(`--sans: var(--sans-default)`, `--sans-default: "Plus Jakarta Sans", var(--sans-fallback)`). 선택지는 자기 글꼴을 앞에 두고 같은 대체 목록을 잇는다(`sans = '"Pretendard Variable", var(--sans-fallback)'`). 각 종류의 첫 선택지는 theme.css 그대로이고, theme.css 가 앞에 둔 글꼴이 열린 글꼴이면 그것을 불러온다(Plus Jakarta Sans·고운바탕·JetBrains Mono) — 고르지 않은 종류는 첫 선택지다. 토큰은 몸 글꼴 → 제목 → 코드 순으로 얹혀, 고른 제목 글꼴이 본문 선택지가 말한 `--serif` 를 이긴다.
+본문·제목·코드의 글꼴은 각각 `--sans/--serif/--mono` 이고, 사람은 셋을 따로 고른다(`deploy/look.toml` 의 `type`·`heading`·`mono`). 각 토큰은 theme.css 에서 첫 글꼴과 대체 목록으로 나뉜다(`--sans: var(--sans-default)`, `--sans-default: "Plus Jakarta Sans", var(--sans-fallback)`). 선택지는 자기 글꼴을 앞에 두고 같은 대체 목록을 잇는다(`sans = '"Pretendard Variable", var(--sans-fallback)'`). 각 종류의 첫 선택지는 theme.css 그대로이고, theme.css 가 앞에 둔 글꼴이 열린 글꼴이면 그것을 불러온다(Plus Jakarta Sans·고운바탕·JetBrains Mono) — 고르지 않은 종류는 첫 선택지다. 토큰은 몸 글꼴 → 제목 → 코드 순으로 얹혀, 고른 제목 글꼴이 본문 선택지가 말한 `--serif` 를 이긴다.
 
 글꼴 파일은 사이트가 직접 싣는다. `web/fonts.json` 이 열린 글꼴(OFL)마다 id·글꼴 이름·npm 패키지·가져올 CSS·라이선스를 선언하고, `npm run build`(`build:fonts`, `web/scripts/fonts.mjs`)가 패키지의 `@font-face` 를 읽어 woff2 만 남기고(unicode-range 조각은 그대로) 이름을 선언대로 붙여 `dist/fonts/<id>.css` 와 `dist/fonts/<id>/`(파일과 라이선스)를 만든다. 페이지 앱이 dist 를 `/apps/site/` 에 내므로 같은 출처이고 CSP(`default-src 'self'`) 안이다. 선택지는 `fonts = [id…]` 로 필요한 글꼴을 이름으로 부르고, 사이트 파일 `[look] fonts` 가 그 주소의 뿌리다. 프레임은 고른 선택지의 스타일시트만 `<head>` 에 `link[data-look-font]` 로 붙이고(theme.js 가 첫 칠 전에, site.js 가 바뀔 때), 브라우저는 그 글꼴 중에서도 글이 쓰는 조각만 받는다. 설정의 글꼴 목록은 갈래(고딕·명조·손글씨·제목용·고정폭 — `portal/site.py` FONT_GROUPS)로 묶고 줄마다 그 글꼴로 쓴 견본을 보이며, 견본의 글꼴은 줄이 보일 때 불러온다. 앱은 글꼴 출처를 쓰지 않는다 — 글꼴은 프레임이 붙인다.
 
@@ -141,7 +141,7 @@ Enter 가 양식을 보내지 않는다(프레임의 keydown 이 모든 페이�
 
 | 부분 | 하는 일 |
 |---|---|
-| 선언 (`deploy/site.toml`) | `[[app]]` 이 `module`(페이지를 그리는 ES 모듈)과 `pages`(그 모듈이 그리는 주소; `/` 로 끝나면 그 아래 전부)를 적는다. 정적 앱의 `module` 은 제 파일 아래의 경로이고, `pages` 를 적지 않으면 `/apps/<id>/` 다. `portal/site.py` 가 검사하고, `/auth/api/v1/me` 의 `pages` 로 그 사람이 볼 수 있는 앱의 것만 내려간다 |
+| 선언 (앱의 `app.toml`, `docs/apps.md`) | `module`(페이지를 그리는 ES 모듈)과 `pages`(그 모듈이 그리는 주소; `/` 로 끝나면 그 아래 전부)를 적는다. 정적 앱의 `module` 은 제 파일 아래의 경로이고, `pages` 를 적지 않으면 `/apps/<id>/` 다. `portal/site.py` 가 검사하고, `/auth/api/v1/me` 의 `pages` 로 그 사람이 볼 수 있는 앱의 것만 내려간다 |
 | 셸 (`web/src/main.ts`) | nginx 는 모든 페이지 주소에 셸의 `index.html` 을 답한다. 셸은 머리글과 제 페이지(홈 · 앱 · 설정)를 그리고, 나머지 주소는 선언한 앱의 모듈을 불러 그린다. 사이트 안의 링크는 문서를 다시 받지 않는다 — 머리글의 링크도, 앱 안의 링크도 같다 |
 | 모듈 | `export default (host, ctx) => 떠나는 일`. `host` 안에만 그리고, 밖에 둔 것(문서의 듣는 이, 대화상자, 타이머)은 돌려준 함수가 거둔다 |
 
@@ -156,7 +156,7 @@ Enter 가 양식을 보내지 않는다(프레임의 keydown 이 모든 페이�
 
 부품(`pageHead` · `section` · `flash` · `dialog` · `keys` · `guide` …)은 `/auth/static/site.js` 에서 가져온다. 앱은 머리글 · 사이트로 가는 링크 줄 · 글꼴 · 알림 · 확인 창을 만들지 않는다(`tests/portal/test_frame.py`). 앱의 셸 밖 문서(`apps/WordGenerator/index.html`)는 `npm run dev` 와 셸이 아직 게시되지 않은 때의 것이고, 같은 모듈을 `drawPage()` 로 그린다. 게시된 빌드에 모듈이 없으면(옛 빌드) 그 앱의 주소는 예전처럼 그 빌드의 문서로 간다(`portal/deploy.py` `live_pages`).
 
-앱을 더하는 일: 모듈을 쓰고, `[[app]]` 에 `module` 과 `pages` 를 적는다. 셸과 다른 앱의 코드는 바뀌지 않는다.
+앱을 더하는 일: 모듈을 쓰고, `app.toml` 에 `module` 과 `pages` 를 적고, `deploy/site.toml` 의 목록에 이름을 올린다. 셸과 다른 앱의 코드는 바뀌지 않는다.
 
 아직 하나가 아닌 것: 서버 쪽 — 앱이 청하는 계산이나 바깥 호출은 여전히 서비스마다 제 API 다. 수식 플립플롭의 저장소 클라이언트도 제 것이다(판본 충돌을 묻는 기능이 프레임의 것에 없다).
 

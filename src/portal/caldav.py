@@ -9,7 +9,7 @@ and write a person's calendars — mounted on the calendar service (portal/calen
     /calendar/dav/<uid>/tasks/          the person's to-dos as a collection of VTODOs, and tasks.<cn>/ each project's
     /calendar/dav/<uid>/<cid>/<id>.ics  one of them: GET · PUT (If-None-Match: * | If-Match) · DELETE
     REPORT on a collection: calendar-query (component, time-range) · calendar-multiget · sync-collection
-    /.well-known/caldav                 nginx: 301 → /calendar/dav/ (deploy/site.toml)
+    /.well-known/caldav                 nginx: 301 → /calendar/dav/ (apps/calendar/app.toml)
 
 A plain GET of the root or of the caller's home answers as a collection does (200, where the calendars are):
 a client may look with GET before it asks with PROPFIND — the macOS account setup does, and gives up on a

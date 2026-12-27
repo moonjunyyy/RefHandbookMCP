@@ -11,7 +11,7 @@ import type { MenuSection } from '/auth/static/site.js';
 import { t } from '../lib/i18n';
 
 const APP = 'inference';
-const API = '/chat/api/v1';  // the inference server's /v1/, through the site (deploy/site.toml)
+const API = '/chat/api/v1';  // the inference server's /v1/, through the site (apps/inference/app.toml)
 const LIST = 'chats';
 const DEFAULTS = 'settings';
 const TITLE_CHARS = 40;

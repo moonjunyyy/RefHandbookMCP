@@ -6,6 +6,33 @@ from pathlib import Path
 
 os.environ.setdefault("PORTAL_REALM", "M00NNY.KR")
 
-# The repository's site file, copied alone: a host's deploy/site.local.toml must not change the tests.
+# The repository's site file and look, copied apart: a host's deploy/site.local.toml must not change the tests. An app that
+# lives in a repository of its own has a stand-in for its declaration here, so the tests ask for no other repository.
+REPO = Path(__file__).resolve().parents[2]
 SITE = Path(tempfile.mkdtemp(prefix="site-")) / "site.toml"
-shutil.copy(Path(__file__).resolve().parents[2] / "deploy" / "site.toml", SITE)
+for name in ("site.toml", "look.toml"):
+    shutil.copy(REPO / "deploy" / name, SITE.with_name(name))
+SITE.with_name("apps").mkdir()
+SITE.with_name("apps").joinpath("eq-sandbox.toml").write_text("""
+id = "eq-sandbox"
+icon = "🧮"
+tags = ["연구", "도구"]
+storage = true
+module = "app.js"
+build = "dist"
+widgets = "widget.js"
+[widget]
+boards = { size = "1x1" }
+[ko]
+title = "수식 플립플롭"
+description = "식의 꼴을 손으로 바꾸는 작업판"
+about = "식의 부분을 끌어 옮깁니다. 작업판은 계정에 남습니다."
+[ko.widget]
+boards = { title = "최근 작업판", description = "최근에 연 작업판으로 바로" }
+[en]
+title = "Equation Flip-Flop"
+description = "Reshape equations by hand"
+about = "Drag parts of an expression. Boards stay with your account."
+[en.widget]
+boards = { title = "Recent boards", description = "Straight to the boards you opened last" }
+""")

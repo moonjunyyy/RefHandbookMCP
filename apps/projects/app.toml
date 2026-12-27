@@ -1,0 +1,28 @@
+# 프로젝트 — 사람들이 직접 만드는 그룹. 저장소와 캘린더와 볼트의 주인이 된다.
+# 화면 web/src/apps/projects.ts · 서버는 계정 서비스의 것(src/portal/projects.py)
+id      = "projects"
+icon    = "🧩"
+tags    = ["자료"]
+default = true
+module  = "/apps/site/apps/projects.js"
+pages   = ["/projects", "/projects/"]
+widgets = "/apps/site/widgets/projects.js"
+
+[widget]
+mine = { size = "1x2" }
+
+[ko]
+title       = "프로젝트"
+description = "함께 쓰는 그룹 — 저장소·캘린더·볼트의 주인"
+about       = "프로젝트는 사람들이 직접 만드는 그룹입니다. 구성원은 그 저장소를 함께 쓰고, 프로젝트의 캘린더와 볼트가 거기에 붙습니다. 페이지와 API 는 계정 서비스의 것입니다."
+
+[ko.widget]
+mine = { title = "내 프로젝트", description = "내가 속한 프로젝트 — 몇 개인지, 구성원과 내 역할" }
+
+[en]
+title       = "Projects"
+description = "Groups you make together, with their own storage"
+about       = "A project is a group people make themselves. Its members share its storage, and the project's calendar and vault belong to it. The pages and the API are the account service's."
+
+[en.widget]
+mine = { title = "My projects", description = "The projects you belong to — how many, their members and your role" }

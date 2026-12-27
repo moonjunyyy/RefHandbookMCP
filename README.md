@@ -11,12 +11,13 @@ src/portal/               the site: facts (what derives from the realm), the sit
 src/refhandbook/          the handbook: MCP server (OAuth, consent after the site sign-in),
                           cards, the knowledge graph and its work commands, kernel, agents and their sandbox runner
 web/                      the site's pages (TypeScript, vite): /, /account/…, /agents/… over the APIs
-apps/                     hosted apps (static builds published at /apps/<id>/)
-deploy/site.toml          the site file
+apps/                     the apps: each folder's app.toml says what one is; those built here have their code beside it
+deploy/site.toml          the site file: which apps, and where each comes from (docs/apps.md)
+deploy/look.toml          the palettes, fonts and corners a person may choose
 deploy/templates/         every file the installer renders (units, nginx, env, directory ACLs)
 deploy/install.sh         the installer
 tests/portal, tests/refhandbook
-docs/                     site.md (the site and portal), handbook.md, kernel.md, agents.md
+docs/                     site.md (the site and portal), apps.md (declaring an app), handbook.md, kernel.md, agents.md
 ```
 
 ```sh

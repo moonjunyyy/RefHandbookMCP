@@ -109,13 +109,13 @@ def test_the_catalog_speaks_of_each_app_as_a_product():
 def test_a_service_app_declares_its_widgets_pages_and_routes():
     s = load()
     cal = next(a for a in s.apps if a.id == "calendar")
-    assert cal.audience == "calendar" and cal.upstream.endswith(":8120") and cal.menu_href == "/calendar"
+    assert cal.audience == "calendar" and cal.upstream.endswith(":8120") and cal.links[0].href == "/calendar"
     assert [(w.id, w.href, w.size) for w in cal.widgets] == [("today", "/apps/site/widgets/calendar.js", "2x1"),
                                                             ("upcoming", "/apps/site/widgets/calendar.js", "1x2"),
                                                             ("month", "/apps/site/widgets/calendar.js", "2x2")]
     # the to-dos: an app of their own over the calendar service (the pages app's page, no route besides it)
     todo = next(a for a in s.apps if a.id == "todo")
-    assert todo.default and todo.menu_href == "/todo" and all(r.page for r in todo.routes)
+    assert todo.default and todo.links[0].href == "/todo" and all(r.page for r in todo.routes)
     assert [(w.id, w.href, w.size, w.was) for w in todo.widgets] == [("tasks", "/apps/site/widgets/todo.js", "1x2", "calendar/tasks"),
                                                                      ("late", "/apps/site/widgets/todo.js", "1x1", "")]
     routes = {r.path: r for r in cal.routes}
@@ -134,7 +134,7 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     assert not projects.audience and all(r.page for r in projects.routes) and projects.widgets[0].href == "/apps/site/widgets/projects.js"
     assert next(a for a in s.apps if a.id == "account").links[0].href == "/account/"  # the projects link became an app
     board = next(a for a in s.apps if a.id == "board")  # the public board: the handbook's API, the pages app's page
-    assert board.audience == "refhandbook" and board.upstream.endswith(":8765") and board.menu_href == "/board" and board.default
+    assert board.audience == "refhandbook" and board.upstream.endswith(":8765") and board.links[0].href == "/board" and board.default
     assert [(w.id, w.href) for w in board.widgets] == [("news", "/apps/site/widgets/board.js")]
     assert [(r.path, r.signin) for r in board.routes if not r.page] == [("/board/api/", False)]
 
@@ -182,24 +182,25 @@ def test_the_invitation_sign_up_is_public_and_throttled():
 
 
 @pytest.mark.parametrize("bad, message", [
-    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[[app.route]]\npath = "/a"\n[[app.route]]\npath = "/a"\n',
+    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[app.route]\n"/a" = {}\n[[app]]\nid = "y"\ntitle = "Y"\nupstream = "http://a"\n[app.route]\n"/a" = {}\n',
      "declared twice"),
     ('[[app]]\nid = "x"\ntitle = "X"\ncolour = "red"\n', "unknown fields"),
-    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[[app.route]]\npath = "/a"\nlimit = "huge"\n', "limit"),
-    ('[[app]]\nid = "x"\ntitle = "X"\n[[app.route]]\npath = "/a"\n', "no upstream"),
+    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[app.route]\n"/a" = { limit = "huge" }\n', "limit"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.route]\n"/a" = {}\n', "no upstream"),
     ('[[app]]\nid = "x"\ntitle = "X"\naudience = "Bad Name"\n', "audience"),
-    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[[app.route]]\npath = "/a;}"\n', "no braces"),
+    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[app.route]\n"/a;}" = {}\n', "no braces"),
     ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "@@upstream:nope@@"\n', "no role"),
     ('[[app]]\nid = "x"\ntitle = "@@nothing@@"\n', "unknown placeholder"),
     ('[[app]]\nid = "x"\ntitle = "X"\ntags = ["연구", "nope"]\n', "tags are among"),
-    ('[[app]]\nid = "x"\ntitle = "X"\ntr.en = { tags = ["x"] }\n', "names title, description, about or menu"),
-    ('[look]\nshadow = []\n', "unknown kinds"),
-    ('[[look.corner]]\nid = "x"\nlabel = "X"\ntokens = { radius = "1px; } body { color: red" }\n', "without"),
-    ('[[look.palette]]\nid = "x"\nlabel = "X"\nlight = { accent = "#000" }\ndark = {}\n', "the same tokens"),
-    ('[look]\ncolumns = [3, 40]\n', "columns"),
-    ('[[app]]\nid = "x"\ntitle = "X"\ncode = 3\n', "a string or a list"),
-    ('[[app]]\nid = "x"\ntitle = "X"\ncode = [{ label = "a" }]\n', "with a value"),
-    ('[[app]]\nid = "x"\ntitle = "X"\ncode = [{ value = "v", href = "h" }]\n', "with a value"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.en]\ntags = ["x"]\n', "unknown words"),
+    ('[[app]]\nid = "x"\ntitle = "X"\nconnect = 3\n', "one address, or a table"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.connect]\na = 3\n', "an address"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[[app.route]]\npath = "/a"\n', "route is a table by name"),  # the form before app.toml
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.route]\n"/a" = { as = "page" }\n', "as is one of"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.route]\n"/a" = { to = "/b", body = "1m" }\n', "no more than `to`"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.link]\nhelp = "/help"\n', "no word in"),
+    ('[[app]]\nid = "x"\ntitle = "X"\n[app.ko.widget]\ntoday = { title = "오늘" }\n', "unknown names"),  # a word for what the app does not declare
+    ('[look]\ncolumns = [3]\n', "unknown tables"),  # the look has a file of its own
 ])
 def test_a_bad_entry_is_refused_before_anything_is_written(tmp_path, bad, message):
     f = tmp_path / "site.toml"
@@ -208,8 +209,24 @@ def test_a_bad_entry_is_refused_before_anything_is_written(tmp_path, bad, messag
         site.load(f, facts(str(SITE)))
 
 
+@pytest.mark.parametrize("bad, message", [
+    ('shadow = []\n', "unknown fields"),
+    ('corner = [{ id = "x", name = "X", tokens = { radius = "1px; } body { color: red" } }]\n', "without"),
+    ('[palette.x]\nname = "X"\nlight = { accent = "#000" }\ndark = {}\n', "the same tokens"),
+    ('columns = [3, 40]\n', "columns"),
+    ('type = ["nowhere"]\n', "no such font"),
+    ('[font]\nx = { name = "X", group = "sans", css = "X" }\n', "no list names"),
+])
+def test_a_bad_look_is_refused(tmp_path, bad, message):
+    f = tmp_path / "site.toml"
+    f.write_text("")
+    f.with_name("look.toml").write_text(bad)
+    with pytest.raises(site.SiteError, match=message):
+        site.load(f, facts(str(SITE)))
+
+
 def test_an_app_gives_its_ways_to_connect(tmp_path):
-    """`code`: one line (a string), or one labelled address per client; {user} is the person looking."""
+    """`connect`: one line (a string), or one labelled address per client; {user} is the person looking."""
     smb = next(a for a in load().apps if a.id == "smb")
     assert [c.value for c in smb.code] == ["net use \\\\samba.m00nny.kr\\{user} /TCPPORT:38445",
                                           "\\\\samba.m00nny.kr\\{user}", "smb://samba.m00nny.kr:38445/{user}",
@@ -220,7 +237,7 @@ def test_an_app_gives_its_ways_to_connect(tmp_path):
                                                     "macOS · Linux — the list of storages (yours and your projects')"]
     assert smb.code[0].label_in("ko").startswith("Windows") and smb.text("title", "en") == "SMB Storage"
     f = tmp_path / "site.toml"
-    f.write_text('[[app]]\nid = "x"\ntitle = "X"\ncode = "ssh x.example"\n')
+    f.write_text('[[app]]\nid = "x"\ntitle = "X"\nconnect = "ssh x.example"\n')
     (x,) = site.load(f, facts(str(SITE))).apps
     assert [(c.label, c.value) for c in x.code] == [("", "ssh x.example")]
 
@@ -241,7 +258,7 @@ def test_the_site_file_offers_the_admin_pages_to_admins_only():
 
 
 def test_the_menu_follows_groups():
-    s = site.Site((site.App("a", "A", menu="A", menu_href="/a"), site.App("b", "B", menu="B", groups=("admin",))))
+    s = site.Site((site.App("a", "A", menu="A", links=(site.Link("A", "/a"),)), site.App("b", "B", menu="B", groups=("admin",))))
     assert [ln.label for ln in s.menu({"user"})] == ["A"]
     assert [ln.label for ln in s.menu({"admin"})] == ["A", "B"]
 
@@ -262,7 +279,6 @@ def test_every_palette_of_the_look_reads_in_both_themes():
     every pairing the parts make of them (a button's text on it and on its hover, a link or a secondary button on the
     page and on a card, a hover on the soft accent) is at least 4.5:1, as theme.css's own palette is."""
     import re as _re
-    import tomllib
     from pathlib import Path
 
     theme = (Path(__file__).resolve().parents[2] / "src/portal/static/theme.css").read_text()
@@ -272,7 +288,7 @@ def test_every_palette_of_the_look_reads_in_both_themes():
         tokens = dict(_re.findall(r"--([a-z-]+):\s*(#[0-9a-f]{3,6}\b|var\(--[a-z-]+\))", blocks["light"] + block))
         base[scheme] = {name: tokens.get(value[6:-1], value) if value.startswith("var(") else value
                         for name, value in tokens.items()}
-    look = site._look(tomllib.loads(SITE.read_text()))
+    look = load().look
     pairs = [("accent-text", "accent"), ("accent-text", "accent-hover"), ("accent", "bg"), ("accent", "card"), ("accent-hover", "accent-soft"), ("accent", "accent-soft")]
     low = []
     for p in [{"id": "theme.css", "light": {}, "dark": {}}, *look["palette"]]:
@@ -300,7 +316,7 @@ def test_an_app_of_another_host_is_in_the_site_only_where_this_host_gives_its_ke
     them the app is not in the site — no card, route or audience — and its placeholders are never asked for; with them
     it is there, filled, and its token goes only to it."""
     entry = ('[[app]]\nid = "x"\ntitle = "X"\naudience = "x"\nrequires = ["x_upstream", "x_cert"]\n'
-             'upstream = "@@x_upstream@@/"\n[[app.route]]\npath = "/x/api/"\nstream = true\n'
+             'upstream = "@@x_upstream@@/"\n[app.route."/x/api/"]\nstream = true\n'
              'nginx = "proxy_ssl_certificate @@x_cert@@;"\n')
     for name, local in [("none", ""), ("one", '[site]\nx_upstream = "https://gpu.example:8443"\n'),
                         ("empty", '[site]\nx_upstream = "https://gpu.example:8443"\nx_cert = ""\n')]:

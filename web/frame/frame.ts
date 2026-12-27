@@ -11,14 +11,14 @@ import type { ColorRole, ColorScheme, ThemeColors } from './colors';
 /** A widget's room on the grid, in the grid's units: one of the sizes the site declares (`frame.sizes`, from
  * portal/site.py SIZES); `frame.grid` units make a cell's side. */
 export interface Size { id: string; cols: number; rows: number }
-/** A setting a widget declares ([[app.widget.param]]): one of `choices`, or one of the person's own objects read
+/** A setting a widget declares ([ask] of its app's app.toml): one of `choices`, or one of the person's own objects read
  * `from` a path of the site (`list` in its answer; an item's `value` and `label`) with `all`, the word for no filter. */
 export interface Param { id: string; label: string; default: string; choices?: { value: string; label: string }[];
                          from?: { path: string; list: string; value: string; label: string }; all?: string }
 export interface Widget { id: string; title: string; description: string; href: string; size: string; params?: Param[];
                          was?: string }  // "<app>/<widget>": what it was, under another app
 
-/** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
+/** One way to connect to an app (its app.toml's `connect`): its value may name the person looking as {user}. */
 export interface Address { label: string; value: string }
 export interface Card { reports?: { post: string; page: string };
                         id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;

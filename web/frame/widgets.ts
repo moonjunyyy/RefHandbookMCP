@@ -1,5 +1,5 @@
 // The main page's widgets (docs/frame.md §4): an app's piece, drawn into a cell by the module the app
-// declared ([[app.widget]] → me.cards[].widgets[].href). The frame imports the module and hands it the
+// declared ([widget] of the app's app.toml → me.cards[].widgets[].href). The frame imports the module and hands it the
 // cell and a context — with the size the person gave the cell; the module calls its own app's API. An app
 // with no module, and a module that fails, gets the launcher: the app's mark, name and links.
 //

@@ -1,7 +1,7 @@
 # The to-dos, and what is linked to what (src/portal/todo.py)
 
 What a person has to do: on their own list, assigned to them, and on their projects' lists. The page
-is `/todo` (`web/src/pages/todo.ts`), an app of its own (`[[app]] id = "todo"`); its API and its rows
+is `/todo` (`web/src/pages/todo.ts`), an app of its own (`apps/todo/app.toml`); its API and its rows
 are the calendar service's (`/calendar/api/v1`, the same database), because a to-do and the time taken
 for it are looked at together and travel to a phone over the same CalDAV (docs/calendar.md). Two
 widgets for the main page: `tasks` (the list, written and checked in place) and `late` (what is past

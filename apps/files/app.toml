@@ -1,0 +1,18 @@
+# 파일 — 내 저장소와 프로젝트의 저장소를 브라우저에서.
+# 화면 web/src/apps/files.ts · 서버는 노트 서비스의 것(src/portal/vault.py, /vault/api/v1/storage)
+id      = "files"
+icon    = "🗂️"
+tags    = ["자료"]
+default = true
+module  = "/apps/site/apps/files.js"
+pages   = ["/files", "/files/"]
+
+[ko]
+title       = "파일"
+description = "내 저장소와 프로젝트 저장소를 브라우저에서"
+about       = "SMB 로 붙이는 그 저장소를 웹에서 엽니다. 처음 화면은 SMB 의 저장소 목록처럼 내 저장소와 내가 속한 프로젝트의 저장소입니다. 그 안에서 폴더를 만들고, 올리고, 내려받고, 옮기고, 지웁니다."
+
+[en]
+title       = "Files"
+description = "Your storage and your projects', in the browser"
+about       = "Open in the browser the storage you attach over SMB. The first screen lists your storage and each of your projects', as SMB lists its shares. Inside, make folders, upload, download, move and delete."

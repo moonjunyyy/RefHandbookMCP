@@ -1,6 +1,6 @@
 # 대화 — 사이트에서 쓰는 추론서버 (2026-12-27)
 
-사이트의 앱 하나(`[[app]] id = "inference"`, 이름 '대화', `/chat`)가 사이트가 쓰는 언어 모델과 대화하는 화면이다. 모델은
+사이트의 앱 하나(`apps/inference/app.toml`, 이름 '대화', `/chat`)가 사이트가 쓰는 언어 모델과 대화하는 화면이다. 모델은
 다른 호스트의 추론서버(m00nny_utils `torch/inference/server.py`, OpenAI 호환 API)에서 돈다. 화면은 셸 안의 페이지라
 머리글 · 테마 · 부품 · 키가 사이트의 것이다(docs/frame.md §1.8).
 

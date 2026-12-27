@@ -17,7 +17,7 @@ const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];  /
 let kept = {};  // the presets saved here, as they were sent
 const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map(), inference: new Map() };
 const W = (app) => `/apps/site/widgets/${app}.js`;
-// a widget's settings as /me carries them (deploy/site.toml's [[app.widget.param]])
+// a widget's settings as /me carries them ([ask] of its app's app.toml)
 const P_CAL = { id: 'calendar', label: '캘린더', default: '', from: { path: '/calendar/api/v1/calendars', list: 'calendars', value: 'id', label: 'name' }, all: '모든 캘린더' };
 const P_DAYS = { id: 'days', label: '기간', default: '7', choices: [{ value: '3', label: '3일' }, { value: '7', label: '7일' }, { value: '14', label: '14일' }] };
 const P_FORM_UP = { id: 'form', label: '모양', default: 'both', choices: [{ value: 'both', label: '띠와 목록' }, { value: 'list', label: '목록만' }, { value: 'strip', label: '띠만' }] };
@@ -49,14 +49,10 @@ const CARDS = [
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '샌드박스', href: '/sandbox' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
-// the apps' pages as /me carries them, and the paths nginx answers with the shell: read from the site file (portal/site.py
-// checks it; here each [[app]]'s own lines are enough), so the mock never says of an app what the site does not
-const DECLARED = require('fs').readFileSync(require('path').join(__dirname, '../../deploy/site.toml'), 'utf8').split(/^\[\[app\]\]$/m).slice(1).map((x) => {
-  const own = (k) => (new RegExp(`^${k} = (.*?)(?:  #.*)?$`, 'm').exec(x) || [])[1];
-  const app = JSON.parse(own('id')), module = JSON.parse(own('module') || '""');
-  const paths = JSON.parse((own('pages') || (module ? `["/apps/${app}/"]` : '[]')).replace(/@@portal_root@@/g, '/account'));
-  return { app, module: module && !module.startsWith('/') ? `/apps/${app}/${module}` : module, paths };
-});
+// what the site's files declare (run.sh: site-json.py reads them with portal/declared.py), so the mock never says of an app what the
+// site does not: the apps' pages as /me carries them, which are the paths nginx answers with the shell
+const SITE = JSON.parse(process.env.SITE_JSON);
+const DECLARED = SITE.apps;
 // the equations' build is in a repository of its own (EQ_ROOT): without its module the app's page here is a bare document
 const EQ_MODULE = require('fs').existsSync(require('path').join(EQ, 'app.js'));
 const PAGES = DECLARED.filter((x) => x.module && (x.app !== 'eq-sandbox' || EQ_MODULE));
@@ -96,9 +92,9 @@ const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config']; 
 // the sizes a cell may have, in the grid's units — GRID of them make a cell's side (portal/site.py SIZES and GRID, as /me carries them)
 const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, ...[1, 2, 3, 4].flatMap((r) => [1, 2, 3, 4].map((c) => ({ id: `${c}x${r}`, cols: c * GRID, rows: r * GRID })))];
-// the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
+// the look's choices (deploy/look.toml, as /me carries them)
 const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen', 'chat'].map(id => id + ':1');
-const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
+const LOOK = SITE.look;
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
 let slowPlaces = 0;  // ms the sandbox's places are (a run's page must not wait for them)

@@ -6,7 +6,7 @@ export interface Size {
     cols: number;
     rows: number;
 }
-/** A setting a widget declares ([[app.widget.param]]): one of `choices`, or one of the person's own objects read
+/** A setting a widget declares ([ask] of its app's app.toml): one of `choices`, or one of the person's own objects read
  * `from` a path of the site (`list` in its answer; an item's `value` and `label`) with `all`, the word for no filter. */
 export interface Param {
     id: string;
@@ -33,7 +33,7 @@ export interface Widget {
     params?: Param[];
     was?: string;
 }
-/** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
+/** One way to connect to an app (its app.toml's `connect`): its value may name the person looking as {user}. */
 export interface Address {
     label: string;
     value: string;

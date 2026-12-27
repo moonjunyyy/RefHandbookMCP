@@ -1286,7 +1286,7 @@ async function run() {
 
   // (h2) the look (round 7, docs/frame.md §1.3): the colour, the corners, the type, the text size, the main page's columns, an image
   // under the page — the site file's choices as /me carries them, each kept with the account and put on at once as tokens on <html>
-  const LOOK = JSON.parse(process.env.LOOK_JSON);
+  const LOOK = JSON.parse(process.env.SITE_JSON).look;
   const prop = (name) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
   const chipsOf = (kind) => texts(page, `[data-look=${kind}] button`);
   const pickLook = async (kind, label) => { await page.click(`[data-look=${kind}] button:text-is("${label}")`); await sleep(300); await page.waitForSelector(`[data-look=${kind}]`); };

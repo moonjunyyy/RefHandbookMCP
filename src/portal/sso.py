@@ -423,7 +423,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
 
         def card(a):  # noqa: ANN001, ANN202 — `href`: where the app opens (its first link, or its menu's)
             return {"id": a.id, "title": a.text("title", lang), "description": a.text("description", lang),
-                    "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code], "icon": a.icon, "href": a.menu_href or (a.links[0].href if a.links else f"/app/{a.id}"),
+                    "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code], "icon": a.icon, "href": a.links[0].href if a.links else f"/app/{a.id}",
                     "optional": a.optional, "default": a.default,
                     **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
                     "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],

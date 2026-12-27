@@ -1,7 +1,8 @@
-"""The site's services: the [[app]] entries of the site file (deploy/site.toml), and what they render.
+"""The site's services: the apps its files declare (deploy/site.toml and each app's app.toml, read by
+portal/declared.py), checked, and what they render.
 
 A service ("app") is a backend the site sign-in fronts: the account portal, refhandbook, and whatever
-comes next. Its entry says where it lives (routes), whom tokens are minted for (audience),
+comes next. Its declaration says where it lives (routes), whom tokens are minted for (audience),
 and how it is shown (title, description, links, menu). portal/deploy.py renders the nginx snippets
 from it; the SSO shows its cards on the main page and mints tokens for its audiences; the portal's
 menu shows its apps.
@@ -23,13 +24,13 @@ Rules the renderer enforces, so a new entry cannot weaken the site by omission:
 from __future__ import annotations
 
 import re
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import declared
+from .declared import NAME, SiteError
 from .i18n import N_, catalog, t
 
-NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 # A widget's room on the main page's grid (docs/frame.md §4): the one declaration — the frame receives it
 # (/auth/api/v1/me `sizes`, `grid`) and draws, snaps and names sizes from it, nowhere else. The grid's unit is a
 # GRID-th of a cell's side: the room of an app's mark with its name under it. A size counts units (columns, rows):
@@ -60,17 +61,13 @@ AUTH = ("site", "public")
 ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s"}
 
 
-class SiteError(ValueError):
-    pass
-
-
-# The person's look (docs/frame.md §1.3): what the settings page offers over theme.css's tokens, declared in the
-# site file ([look]) and carried to the frame (/auth/api/v1/me `look`). A choice redeclares tokens — a palette
+# The person's look (docs/frame.md §1.3): what the settings page offers over theme.css's tokens, declared beside the
+# site file (look.toml) and carried to the frame (/auth/api/v1/me `look`). A choice redeclares tokens — a palette
 # for the light and the dark theme, the others once — and the first choice of a kind is theme.css's own. The
 # frame writes nothing but these tokens; the parts take them (parts.css), as they take every token.
 LOOK_KINDS = ("palette", "corner", "type", "heading", "mono", "size")
 # the look's fonts (docs/frame.md §1.3): the body's (--sans), the headings' (--serif) and the code's (--mono). A choice
-# of these may name the open fonts it needs (ids of web/fonts.json, served at [look] fonts) and the group it is listed under.
+# of these may name the open fonts it needs (ids of web/fonts.json, served at look.toml's `fonts`) and the group it is listed under.
 FONT_KINDS = ("type", "heading", "mono")
 FONT_GROUPS = {"sans": N_("고딕"), "serif": N_("명조"), "hand": N_("손글씨"), "display": N_("제목용"), "mono": N_("고정폭")}
 FONTS_AT = re.compile(r"^/(?!/)[A-Za-z0-9._~/-]*/$")  # where the fonts are served: an address of this site, a folder
@@ -88,7 +85,7 @@ def _tokens(where: str, d: object) -> dict[str, str]:
 
 
 def _look(data: dict) -> dict:
-    """[look] of the site file, checked: {kind: [{id, label, tr, tokens | light+dark, fonts+group}], columns: [..],
+    """The look (portal/declared.py look_of), checked: {kind: [{id, label, tr, tokens | light+dark, fonts+group}], columns: [..],
     fonts: the address the open fonts are served at}."""
     look = data.get("look") or {}
     bad = set(look) - set(LOOK_KINDS) - {"columns", "fonts"}
@@ -162,16 +159,16 @@ class Address:
 
 
 def _addresses(app_id: str, code) -> tuple[Address, ...]:  # noqa: ANN001 — a string, or a list of tables
-    """An app's `code`: one line (a string), or a list of {value, label, tr} — one address per client."""
+    """An app's ways to connect: one line (a string), or a list of {value, label, tr} — one address per client."""
     if isinstance(code, str):
         return (Address(code),) if code else ()
     if not isinstance(code, list):
-        raise SiteError(f"app {app_id}: code is a string or a list of {{value, label, tr}}")
+        raise SiteError(f"app {app_id}: connect is one address, or a table of them by client")
     out = []
     for c in code:
-        if not isinstance(c, dict) or "value" not in c or set(c) - {"value", "label", "tr"}:
-            raise SiteError(f"app {app_id}: each code is {{value, label, tr}} with a value")
-        out.append(Address(str(c["value"]), str(c.get("label", "")), dict(c.get("tr") or {})))
+        if not isinstance(c["value"], str) or not c["value"]:
+            raise SiteError(f"app {app_id}: each way to connect is an address (a text)")
+        out.append(Address(c["value"], c.get("label", ""), c["tr"]))
     return tuple(out)
 
 
@@ -186,7 +183,7 @@ class Source:
 
 @dataclass(frozen=True)
 class Param:
-    """A setting of a widget, kept by a person with each place they give it ([[app.widget.param]],
+    """A setting of a widget, kept by a person with each place they give it ([ask] of the app's file,
     docs/frame.md §4): one of `choices` (value, label), or one of the person's own objects read from
     `source` (the file's `from`) with `all`, the word for no filter."""
     id: str
@@ -223,7 +220,7 @@ class Widget:
     description: str = ""  # one line: what the piece shows or does, for the person choosing it (docs/frame.md §4)
     was: str = ""  # "<app>/<widget>": the widget this one was, under another app — a place a person gave that is this one's (web/frame)
     href: str = ""  # filled by load(): the module's absolute path
-    params: tuple[Param, ...] = ()  # its settings, kept with each place a person gives it ([[app.widget.param]])
+    params: tuple[Param, ...] = ()  # its settings, kept with each place a person gives it ([ask])
     tr: dict[str, dict[str, str]] = field(default_factory=dict, compare=False, hash=False)
 
     def text(self, name: str, lang: str) -> str:
@@ -259,7 +256,6 @@ class App:
     upstream: str = ""
     groups: tuple[str, ...] = ()
     menu: str = ""  # the menu label; "" = not in the portal's menu
-    menu_href: str = ""
     links: tuple[Link, ...] = ()
     code: tuple[Address, ...] = ()  # the ways to connect to it (Address), on its page in the catalog
     card: bool = True
@@ -290,7 +286,7 @@ class App:
     # where a person's word of what stood in the way goes, and the page it is read on (docs/board.md, "Reports"): the
     # frame offers it in the name's menu of every page while some app declares it
     reports: tuple[str, str] = ("", "")
-    widgets: tuple[Widget, ...] = ()  # what it offers the main page ([[app.widget]], docs/frame.md §4)
+    widgets: tuple[Widget, ...] = ()  # what it offers the main page ([widget], docs/frame.md §4)
     # keys of [site] that only this host gives (site.local.toml: the address of a service on another host, the
     # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
     requires: tuple[str, ...] = ()
@@ -304,7 +300,8 @@ class App:
 @dataclass(frozen=True)
 class Site:
     apps: tuple[App, ...] = field(default_factory=tuple)
-    look: dict = field(default_factory=dict, compare=False, hash=False)  # [look], checked (_look)
+    look: dict = field(default_factory=dict, compare=False, hash=False)  # look.toml, checked (_look)
+    absent: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # an app of the list whose declaration is not where its source says: that place
 
     def look_in(self, lang: str) -> dict:
         """The look's choices for the frame, their labels in `lang`; where the fonts are; the fonts' group words."""
@@ -329,7 +326,7 @@ class Site:
         return tuple(sorted({a.audience for a in self.apps if a.audience}))
 
     def menu(self, groups: set[str] | frozenset[str] = frozenset(), lang: str = "ko") -> list[Link]:
-        return [Link(a.text("menu", lang), a.menu_href or (a.links[0].href if a.links else "/")) for a in self.apps
+        return [Link(a.text("menu", lang), a.links[0].href if a.links else "/") for a in self.apps
                 if a.menu and (not a.groups or set(a.groups) & set(groups))]
 
     def cards(self, groups: set[str] | frozenset[str] = frozenset()) -> list[App]:
@@ -381,9 +378,6 @@ def _param(app_id: str, widget_id: str, d: dict) -> Param:
     if not isinstance(default, str):
         raise SiteError(f"{where}: default is text")
     tr = d.get("tr") or {}
-    for lang, words in tr.items():
-        if not isinstance(words, dict) or set(words) - {"label", "all", "choices"} or not isinstance(words.get("choices", {}), dict):
-            raise SiteError(f"{where}: tr.{lang} names label, all or choices")
     if choices is not None:
         if (not isinstance(choices, list) or not choices
                 or any(not isinstance(c, dict) or set(c) != {"value", "label"} or not all(isinstance(v, str) for v in c.values()) for c in choices)):
@@ -417,9 +411,6 @@ def _widget(app_id: str, d: dict) -> Widget:
     bad = set(d) - known
     if bad:
         raise SiteError(f"app {app_id}: unknown widget fields {sorted(bad)}")
-    for lang, words in (d.get("tr") or {}).items():
-        if not isinstance(words, dict) or set(words) - {"title", "description"}:
-            raise SiteError(f"app {app_id}: widget tr.{lang} names title or description")
     try:
         w = Widget(**d)
     except TypeError as e:
@@ -466,12 +457,13 @@ def _given(d: dict, f) -> bool:  # noqa: ANN001 — f: portal.facts.Facts
 
 
 def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.Facts (default: the site's own)
-    from .facts import FactError, facts
+    from .facts import FactError, facts, local_file
 
-    data = tomllib.loads(Path(path).read_text())
+    path = Path(path)
     try:
         f = f or facts(str(path))
-        data = {**data, "app": [d for d in data.get("app", []) if _given(d, f)]}
+        data, absent = declared.read(path, local_file(path), f.fetched)
+        data["app"] = [d for d in data["app"] if _given(d, f)]
         data = _filled(data, f)
     except FactError as e:
         raise SiteError(str(e)) from e
@@ -484,9 +476,6 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         links = tuple(Link(**{**ln, "groups": tuple(ln.get("groups", ()))}) for ln in d.pop("link", []))
         code = _addresses(d.get("id", "?"), d.pop("code", ""))
         widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
-        for lang, words in (d.get("tr") or {}).items():
-            if not isinstance(words, dict) or set(words) - {"title", "description", "about", "menu"}:
-                raise SiteError(f"app {d.get('id')}: tr.{lang} names title, description, about or menu")
         d["groups"] = tuple(d.get("groups", ()))
         d["pages"] = tuple(d.get("pages", ()))
         d["requires"] = tuple(d.get("requires", ()))
@@ -540,7 +529,7 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             seen_paths.add(key)
             if not (r.upstream or a.upstream) and not any(d in r.nginx for d in ("alias", "return", "rewrite")):
                 raise SiteError(f"app {a.id}: route {r.path} has no upstream (and no alias/return/rewrite of its own)")
-    return Site(tuple(apps), _look(data))
+    return Site(tuple(apps), _look(data), absent)
 
 
 def _module(a: App, path: str, what: str) -> str:

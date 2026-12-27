@@ -39,7 +39,7 @@ from pathlib import Path
 
 from .i18n import t
 
-CHUNK = 2 << 20  # bytes of one piece: the site's routes for uploads let 4m through (deploy/site.toml), the router too
+CHUNK = 2 << 20  # bytes of one piece: the site's routes for uploads let 4m through (their app.toml), the router too
 STALE = 24 * 3600  # seconds after its last piece that a part is thrown away
 FILE_MODE = 0o666  # an uploaded file's mode before the umask: read and write, never execute
 ID = re.compile(r"^[0-9a-f]{24}$")

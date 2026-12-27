@@ -1,0 +1,48 @@
+# 계정 — 내 프로필과 비밀번호, 관리자에게는 사용자와 신청과 초대.
+# 화면 web/src/apps/account.ts · 서버 src/portal/app.py
+id       = "account"
+icon     = "👤"
+optional = false                  # 켜고 끄는 앱이 아니다: 이름 메뉴 안에 늘 있다
+service  = "portal"
+module   = "/apps/site/apps/account.js"
+pages    = ["@@portal_root@@/"]
+
+[link]
+mine     = "@@portal_root@@/"
+users    = { href = "@@portal_root@@/admin/users", groups = ["@@admin_group@@", "@@helpdesk_group@@"] }
+requests = { href = "@@portal_root@@/admin/requests", groups = ["@@admin_group@@"] }
+invites  = { href = "@@portal_root@@/admin/invites", groups = ["@@admin_group@@"] }
+
+[route]
+"@@portal_root@@"                                              = { to = "@@portal_root@@/" }
+# 셸이 아직 게시되지 않은 때의, 서버가 직접 그리는 페이지
+"@@portal_root@@/"                                             = { body = "16k" }
+"@@portal_root@@/api/"                                         = { as = "api" }
+# 관리 기능: 기억된 기기로 들어온 세션이면 비밀번호를 한 번 더 묻는다
+"^@@portal_root@@/api/v1/(users|groups|requests|invites)(/|$)" = { as = "api", fresh = true }
+# 아직 계정이 없는 사람의 양식 둘: 사용 신청, 초대 링크로 가입
+"@@portal_root@@/request"                                      = { as = "form", match = "exact" }
+"@@portal_root@@/join/"                                        = { as = "form" }
+"@@portal_root@@/static/"                                      = { as = "open" }
+
+[ko]
+title       = "계정"
+description = "내 프로필과 비밀번호"
+about       = "프로필과 비밀번호를 고칩니다. 관리자는 사용자, 사용 신청, 초대 링크를 여기서 봅니다."
+
+[ko.link]
+mine     = "내 계정"
+users    = "사용자 관리"
+requests = "사용 신청"
+invites  = "초대 링크"
+
+[en]
+title       = "Account"
+description = "My profile and password"
+about       = "Change your profile and password. Admins see users, account requests and invitation links here."
+
+[en.link]
+mine     = "My account"
+users    = "Users"
+requests = "Account requests"
+invites  = "Invitation links"

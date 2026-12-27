@@ -1,0 +1,35 @@
+# 대화 — 사이트가 띄운 언어 모델과의 대화.
+# 화면 web/src/apps/inference.ts · 서버는 다른 호스트의 추론 서버(docs/inference.md)
+id       = "inference"
+icon     = "💬"
+tags     = ["AI"]
+storage  = true                    # 사람마다의 대화와 그 설정
+upstream = "@@inference_upstream@@/"
+requires = ["inference_upstream", "inference_ca", "inference_cert", "inference_key"]
+module   = "/apps/site/apps/inference.js"
+pages    = ["/chat", "/chat/"]
+
+# OpenAI 와 같은 꼴의 API(/v1/). 이 호스트의 인증서로 TLS 를 맺고, 답은 쓰이는 대로 흘려보낸다
+[route."/chat/api/"]
+as = "api"
+body = "1m"
+stream = true
+nginx = """
+proxy_ssl_certificate @@inference_cert@@;
+proxy_ssl_certificate_key @@inference_key@@;
+proxy_ssl_trusted_certificate @@inference_ca@@;
+proxy_ssl_verify on;
+proxy_ssl_verify_depth 2;
+proxy_ssl_server_name on;
+proxy_ssl_protocols TLSv1.2 TLSv1.3;
+"""
+
+[ko]
+title       = "대화"
+description = "이 사이트의 언어 모델과 나누는 대화"
+about       = "사이트가 띄운 언어 모델과 이야기합니다. 답은 쓰이는 대로 보이고 언제든 멈출 수 있습니다. 대화와 그 설정은 계정에 남아 다른 기기에서도 이어 씁니다."
+
+[en]
+title       = "Chat"
+description = "Talk with this site's language model"
+about       = "Talk with the language model this site runs. Answers appear as they are written, and you can stop one at any time. Conversations and their settings stay with your account, to go on with on another device."

@@ -154,9 +154,9 @@ title = "Agents"
 audience = "refhandbook"
 upstream = "http://127.0.0.1:8765"
 menu = "Agents"
-menu_href = "/agents"
-  [[app.route]]
-  path = "/agents"
+link.runs = "/agents"
+ko.link.runs = "Agents"
+route."/agents" = {}
 [[app]]
 id = "lab"
 title = "Lab"
@@ -164,9 +164,9 @@ audience = "lab"
 upstream = "http://127.0.0.1:9000"
 groups = ["admin"]
 menu = "Lab"
-menu_href = "/lab/"
-  [[app.route]]
-  path = "/lab/"
+link.lab = "/lab/"
+ko.link.lab = "Lab"
+route."/lab/" = {}
 """
 
 
