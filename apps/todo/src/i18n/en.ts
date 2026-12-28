@@ -8,11 +8,6 @@ export default {
   '할 날과 기한': 'The day to do it, the day it is due',
   '할 일을 누르면 옆에서 할 날, 기한, 메모, 하위 항목을 적고 캘린더에 시간을 잡습니다.': 'Press a to-do to set its day, its due day, a note and steps beside it, and to take time for it on the calendar.',
   // pages/todo.ts
-  '반복 없음': 'No repeat',
-  '매일': 'every day',
-  '매주': 'Every week',
-  '매달': 'Every month',
-  '매년': 'Every year',
   '로그인': 'Sign in',
   '볼 것': 'What to look at',
   '고른 할 일': 'The chosen to-do',

@@ -82,6 +82,9 @@ to-do, on the event's card, under the note's head. Taken out on one side it is g
 | `POST /links` `{a, b, group?}` · `DELETE /links?a=&b=` | at most 100 of one thing |
 | `POST /links/moved` `{from, to}` | → `{moved}` |
 
+To-dos are within a model's reach, as events are (docs/calendar.md, "The API"; `portal/things.py`): what is on a project's list takes `share`, and
+what a deletion takes along is said before it is one. `/block`, `/clear-done` and the links answer the person alone.
+
 `GET /events` gives each event the to-dos linked to it (`tasks: [{id, text, done}]`).
 
 ## On a phone

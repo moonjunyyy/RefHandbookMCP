@@ -141,6 +141,18 @@ export default {
   '크게': 'Larger',
   // show/sheet.ts
   '시트': 'Sheets',
+  // repeats.ts
+  '반복 없음': 'No repeat',
+  '매일': 'Every day',
+  '매주': 'Every week',
+  '매달': 'Every month',
+  '매년': 'Every year',
+  '{n}일마다': 'Every {n} days',
+  '{n}주마다': 'Every {n} weeks',
+  '{n}달마다': 'Every {n} months',
+  '{n}년마다': 'Every {n} years',
+  '모두 {n}번': '{n} times',
+  '{day}까지': 'until {day}',
   // room.ts
   '디스크': 'Disk',
   '크기를 재는 중입니다…': 'Measuring…',

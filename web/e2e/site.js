@@ -50,7 +50,8 @@ module.exports = {
         kinds: {}, parts: {}, waits: admin ? Object.values(apps).filter((a) => a.versions[0].state === 'offered').length : 0 });
     }
     if (rest === '/apps') return json(route, 200, { me: uid, offers: Object.keys(apps).filter(mine).map(brief),
-      apps: [{ id: 'wordgen', title: '글타래', icon: '🔤', description: '', keeps: true }, { id: 'eq-sandbox', title: '수식 샌드박스', icon: '∑', description: '', keeps: true }, { id: 'calendar', title: '캘린더', icon: '📅', description: '', keeps: false }] });
+      apps: [{ id: 'wordgen', title: '글타래', icon: '🔤', description: '', keeps: true }, { id: 'eq-sandbox', title: '수식 샌드박스', icon: '∑', description: '', keeps: true }, { id: 'calendar', title: '캘린더', icon: '📅', description: '', keeps: false, things: { event: '일정' } },
+        { id: 'todo', title: '할 일', icon: '☑️', description: '오늘 할 것과 앞으로 할 것', keeps: false, things: { task: '할 일' } }, { id: 'vault', title: '노트', icon: '📝', description: '', keeps: false, things: {} }] });
     if (rest === '/offers' && method === 'GET') return json(route, 200, { offers: Object.keys(apps).filter(mine).map(brief), me: uid, admin });
     if (rest === '/offers') {
       const d = body(req), id = /id = "([^"]*)"/.exec(d.declaration)[1];

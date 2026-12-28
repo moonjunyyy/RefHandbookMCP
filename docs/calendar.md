@@ -72,6 +72,11 @@ and spans at most 400 days (`MAX_OCCURRENCES`, `MAX_SPAN_DAYS`): bounds, not fea
 | `/tasks`, `/tasklists`, `/members`, `/links` | the to-dos and what is linked to what: docs/todo.md |
 | `GET` · `POST /devices` `{name}` · `DELETE /devices/<id>` | device passwords for CalDAV: `POST` answers the password once (`password`, `username`, `url`); the list never does |
 
+Events are within a model's reach, as far as their person lets it (docs/apps.md, "모델이 앱을 다루는 길"; `portal/things.py`): `OPTIONS /events` says
+what one is, `?try=1` looks a write over and does nothing, and the ETag is `seq`, which a model has to name in `If-Match` and a page may. What is
+on a project's calendar, or goes onto one, takes `share` beside `write` or `remove`. The rest of this API answers the person alone. A new event
+that names no calendar goes on the person's own. `/calendar?e=<id>` opens one: its day, its card.
+
 A write must say `Content-Type: application/json` (as the apps' store: a cross-site form cannot).
 Errors are `{error}` with the status (`400` a bad value, `404` not theirs, `415` not JSON).
 

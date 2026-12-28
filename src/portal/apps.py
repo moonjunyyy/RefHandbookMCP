@@ -32,9 +32,9 @@ from . import site as site_mod
 from .config import Settings
 from .facts import SIGNIN, facts
 from .security import SecurityHeadersMiddleware
+from .things import DEED
 
 SITE = "site"  # the shell's app: whom the tokens of what is under /apps/ and was not installed are for (web/app.toml)
-DEED = {"GET": "read", "HEAD": "read", "PUT": "write", "POST": "write", "DELETE": "remove"}  # what a request does, in the words of portal/acting.py
 NEW = "new"  # the rev of a value that is not there yet
 KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 
@@ -129,7 +129,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
 
     def acts(request: Request, name: str) -> bool:
         """Whether it is a model that acts for the person who asks, by a token `who` took."""
-        return tokens.acting(public_key, request.headers.get("x-auth-token", ""), s.sso_issuer, name)
+        return tokens.deeds(public_key, request.headers.get("x-auth-token", ""), s.sso_issuer, name) is not None
 
     def room(request: Request, name: str) -> site_mod.Storage | None:
         """How much a person may keep in an app: an installed one, one of the shelf, one its author or an administrator tries."""

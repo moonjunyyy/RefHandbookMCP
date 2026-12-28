@@ -90,7 +90,16 @@ function resetApprovals() {
     acts: [
       { id: 'act:app1', kind: 'app', app: 'site', deed: 'write', what: 'app:lablog', title: '실험 일지', why: '어제 말한 기록 앱입니다', asked: AT, folder: '/work/lablog', files: 3, size: 20480, sha: 'ab', declaration: 'id = "lablog"\ntitle = "실험 일지"\n' },
       { id: 'act:st1', kind: 'store', app: 'wordgen', deed: 'write', what: 'store:wordgen/words', why: '', asked: AT, value: '["하나", "둘"]', before: '["하나"]' },
-      { id: 'act:st2', kind: 'store', app: 'wordgen', deed: 'remove', what: 'store:wordgen/old', why: '', asked: AT, before: '{"a": 1}' }],
+      { id: 'act:st2', kind: 'store', app: 'wordgen', deed: 'remove', what: 'store:wordgen/old', why: '', asked: AT, before: '{"a": 1}' },
+      // on an app's own things (src/portal/things.py), in the words of its app.toml: a new one, a change of a shared one, several, one that goes
+      { id: 'act:t1', kind: 'task', app: 'todo', deed: 'write', what: 'task', why: '회의에서 정한 것', asked: AT, thing: '할 일', new: true,
+        changes: [{ title: '보고서 쓰기', lines: [{ label: '할 일', before: null, after: '보고서 쓰기' }, { label: '기한', before: null, after: '2026-12-31' }, { label: '반복', before: null, after: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5' }] }] },
+      { id: 'act:t2', kind: 'event', app: 'calendar', deed: 'write share', what: 'event:e7', why: '', asked: AT, thing: '일정', new: false,
+        changes: [{ title: '랩 미팅', lines: [{ label: '시작', before: '2026-12-30T01:00:00Z', after: '2026-12-30T05:00:00Z' }, { label: '장소', before: null, after: '세미나실' }] }] },
+      { id: 'act:t3', kind: 'task', app: 'todo', deed: 'write', what: 'task', why: '', asked: AT, thing: '할 일', new: true,
+        changes: ['하나', '둘', '셋'].map((x) => ({ title: x, lines: [{ label: '할 일', before: null, after: x }, { label: '할 날', before: null, after: '2026-12-30' }] })) },
+      { id: 'act:t4', kind: 'task', app: 'todo', deed: 'remove', what: 'task:7be2', why: '', asked: AT, thing: '할 일', new: false,
+        changes: [{ title: '이사', lines: [{ label: '할 일', before: '이사', after: null }, { label: '중요', before: true, after: null }, { label: '함께 지워지는 것', before: ['상자', '열쇠'], after: null }] }] }],
     lets: { wordgen: { read: 'no' } },
     use: { asked: 0, held: 39 },
   };
@@ -269,7 +278,7 @@ module.exports = {
     const lets = /^\/auth\/api\/v1\/acting(?:\/([a-z0-9-]+))?$/.exec(p);
     if (lets && uid) {  // how far a model may go, kept by the sign-in (portal/acting.py)
       if (req.method() === 'PUT') { if (body(req).write === 'no' && lets[1] === 'eq-sandbox') return json(route, 503, { error: { code: 'busy', message: '지금은 저장할 수 없습니다.' } }); Object.assign(appr.lets[lets[1]] ??= {}, body(req)); appr.decided.push([`acting/${lets[1]}`, body(req)]); return json(route, 200, appr.lets[lets[1]]); }
-      return json(route, 200, { deeds: { read: ['no', 'yes'], write: ['no', 'ask', 'yes'], remove: ['no', 'ask', 'yes'] }, usual: { read: 'yes', write: 'ask', remove: 'ask' }, apps: appr.lets });
+      return json(route, 200, { deeds: { read: ['no', 'yes'], write: ['no', 'ask', 'yes'], remove: ['no', 'ask', 'yes'], share: ['no', 'ask', 'yes'] }, usual: { read: 'yes', write: 'ask', remove: 'ask', share: 'ask' }, apps: appr.lets });
     }
     if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length), uid) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
     if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });

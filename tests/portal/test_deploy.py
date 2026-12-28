@@ -360,7 +360,7 @@ def test_the_handbook_takes_its_settings_from_the_sites_facts(fresh, tmp_path):
                    "RHB_ADMIN_GROUP": f.admin_group,
                    # the hand a model has in the site's apps (refhandbook/acts.py): its key, and whom it asks
                    "RHB_ACT_KEY_FILE": f"{f.conf_dir('handbook')}/handbook-signing.pem", "RHB_EXCHANGE_URL": f"{f.upstream('sso')}/auth/exchange",
-                   "RHB_APPS_URL": f.upstream("apps")}
+                   "RHB_APPS_URL": f.upstream("apps"), "RHB_SITE": f.site_file}
     files = deploy.rendered(f, SITE)
     runner = files[f"/etc/systemd/system/{f.unit('runner')}@.service"][0]
     assert f"User={f.user('handbook')}" in runner and f"StateDirectory={f.unit('handbook')}" in runner

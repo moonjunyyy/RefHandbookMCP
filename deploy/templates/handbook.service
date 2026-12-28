@@ -30,6 +30,7 @@ Environment=RHB_ADMIN_GROUP=@@admin_group@@
 Environment=RHB_ACT_KEY_FILE=/etc/@@unit:handbook@@/handbook-signing.pem
 Environment=RHB_EXCHANGE_URL=@@upstream:sso@@@@signin@@/exchange
 Environment=RHB_APPS_URL=@@upstream:apps@@
+Environment=RHB_SITE=@@site_file@@
 Environment=RHB_SANDBOX_MOUNT_STAGE=/run/@@name@@-mounts
 EnvironmentFile=-/etc/@@unit:handbook@@/handbook.env
 WorkingDirectory=/var/lib/@@unit:handbook@@

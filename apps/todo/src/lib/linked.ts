@@ -24,7 +24,7 @@ function shown(x: Linked, again: () => Promise<void>): Child {
     !x.done && x.due && h('span', { class: 'muted small' }, t('{day}까지', { day: dayWord(x.due) }))];
   const at = new Date(x.allday ? `${x.start}T00:00` : x.start ?? '');
   return [h('span', { class: 'linked-kind', 'aria-hidden': 'true' }, '🗓️'),
-    ref('day', dayKey(at), x.title), h('span', { class: 'muted small' }, dayWord(dayKey(at)), !x.allday && ` ${hm(at)}`)];
+    ref('event', x.id ?? '', x.title), h('span', { class: 'muted small' }, dayWord(dayKey(at)), !x.allday && ` ${hm(at)}`)];
 }
 
 /** Draw into `host` what is linked to `one`. `add`: the kinds that may be linked from here; `skip`: those shown elsewhere

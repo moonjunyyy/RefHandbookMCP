@@ -55,14 +55,15 @@ def verify(public_key, token: str, issuer: str, audience: str, deed: str = "", a
     """The uid in a valid token for `audience`; TokenError otherwise. One of somebody who acts for the person is refused,
     unless it is for this very `deed` in this very `app`: a service that names neither answers the person alone."""
     c = claims(public_key, token, issuer, audience)
-    if "act" in c and not (deed and c.get("scope") == deed and c.get("app") == app):
+    if "act" in c and not (deed and deed in str(c.get("scope", "")).split() and c.get("app") == app):
         raise TokenError("the token of who acts for a person, where it does not reach")
     return str(c["sub"])
 
 
-def acting(public_key, token: str, issuer: str, audience: str) -> bool:
-    """Whether a token `verify` took is one of somebody who acts for the person."""
-    return "act" in claims(public_key, token, issuer, audience)
+def deeds(public_key, token: str, issuer: str, audience: str) -> frozenset[str] | None:
+    """What a token `verify` took lets who acts for the person do; None: it is the person's own."""
+    c = claims(public_key, token, issuer, audience)
+    return frozenset(str(c.get("scope", "")).split()) if "act" in c else None
 
 
 def genkey(directory: str, name: str = "sso") -> None:

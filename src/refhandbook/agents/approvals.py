@@ -30,6 +30,7 @@ from typing import Any
 import anyio
 from starlette.requests import Request
 
+from portal import i18n
 from portal.api import bad, body, endpoint, missing, unauthorized
 from portal.i18n import N_, t
 
@@ -218,6 +219,8 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     def shown(a: dict[str, Any]) -> dict[str, Any]:
         """An act as the page shows it: what it would do, and what is there now."""
         act = a["act"]
+        if of := apps_api.shown(act, i18n.current()):  # a thing of an app's: the fields that change, in its words
+            return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what")}, **of}
         text = lambda v: json.dumps(v, ensure_ascii=False, indent=1)[:SHOWN]  # noqa: E731
         return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what", "title", "folder", "files", "size", "declaration") if k in act},
                 **({"value": text(act["value"])} if "value" in act else {}), **({"before": text(act["before"])} if act.get("rev") else {})}

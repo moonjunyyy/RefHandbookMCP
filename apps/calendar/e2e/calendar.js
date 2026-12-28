@@ -3,7 +3,7 @@
 // hour, the scales, the quick card and an event's own.
 const { run } = require('../../../web/e2e/kit');
 
-run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sleep, mock, on }) => {
+run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sleep, mock, on, provoke }) => {
   const calendarMock = mock.of('calendar');
   const weeksOk = () => page.$$eval('.cal-weeks .cal-week', (rows) => rows.length > 6 && rows.every((r) => r.querySelectorAll('.cal-day').length === 7));  // the month: a column of weeks of seven days
   // (e) the calendar: the grid, a day, an event written, shown, hidden with its calendar, removed; the subscription
@@ -475,4 +475,22 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await page.keyboard.press('m');
   await page.waitForSelector('.cal-weeks .cal-week');
   step('시간 축의 단계들이 일정을 남기지 않았다', calendarMock.events().length === evBefore, `${evBefore} → ${calendarMock.events().length}`);
+
+  // one event by the address that is its own (?e=<id>): what its name leads to on the approvals, on a to-do, in a note's head
+  const monday = new Date(); monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7)); monday.setHours(10, 0, 0, 0);
+  const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const kept = calendarMock.addEvent({ summary: '격주 모임', start: iso(monday), end: iso(new Date(monday.getTime() + 3600e3)), rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE' });
+  await open(`/calendar?e=${kept.id}`, '.peek');
+  step('일정 하나의 주소는 그 날에 그 일정의 카드를 연다', (await texts('.peek h2')).join() === '격주 모임' && page.url().includes('v=day') === false && (await page.$$('.wk-col')).length === 1, `${await texts('.peek h2')} ${page.url()}`);
+  step('반복은 규칙이 말하는 그대로를 사람의 말로 적는다', (await texts('.peek .peek-when')).join().includes('2주마다 월·수'), JSON.stringify(await texts('.peek .peek-when')));
+  await page.click('.peek button:text-is("편집")');
+  await page.waitForSelector('dialog[open] select[name=rrule]');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForSelector('dialog[open]', { state: 'detached' });
+  await sleep(150);
+  step('고르는 넷에 없는 반복도 고침창이 바꾸지 않는다', calendarMock.events().find((e) => e.id === kept.id).rrule === 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE', calendarMock.events().find((e) => e.id === kept.id).rrule);
+  provoke(404);
+  await open('/calendar?e=nowhere', '.cal-weeks .cal-week');
+  step('없는 일정의 주소는 달력을 열고 없다고 말한다', (await texts('.flash')).join().includes('그런 일정이 없습니다'), JSON.stringify(await texts('.flash')));
+  provoke(0);
 }, { width: 1100, height: 820, apps: ['calendar', 'todo', 'vault', 'projects'] });

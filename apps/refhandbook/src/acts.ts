@@ -2,9 +2,13 @@
 // the approvals' first page shows them, and the page where they say how far it may go in each app. What is said there is kept by
 // the sign-in (/auth/api/v1/acting), which gives a model its tokens by it, under a password of this session; an act is carried out
 // by the handbook with the token this very click brings.
+//
+// An act on an app's own things (an event, a to-do; src/portal/things.py) comes in the words that app gives its fields: which of
+// them change, before and after. This page knows none of the kinds: one more needs nothing here.
 
-import { api, empty, frame, h, help, main, meta, num, pageHead, replace, section, select, title, when } from '/auth/static/site.js';
+import { api, empty, frame, h, help, locale, main, meta, num, pageHead, ref, replace, section, select, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
+import { repeats } from '/apps/site/shared/1/repeats.js';
 import { t } from './i18n';
 import { VIEWS, waits } from './lib/waits';
 
@@ -12,7 +16,7 @@ const channel = api('/approvals/api/v1'), signin = api('/auth/api/v1'), shelf = 
 const seg = encodeURIComponent;
 const LIST = 'site';  // the list of apps itself, among the apps: whether a model may hand one in
 
-type Deed = 'read' | 'write' | 'remove';
+type Deed = 'read' | 'write' | 'remove' | 'share';
 type Say = 'no' | 'ask' | 'yes';
 interface Said { deeds: Record<Deed, Say[]>; usual: Record<Deed, Say>; apps: Record<string, Partial<Record<Deed, Say>>> }
 
@@ -23,10 +27,46 @@ const bytes = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${num
 const named = (id: string): string => frame.cards.find(c => c.id === id)?.title ?? id;
 const folded = (label: string, text: string): Child => !!text && h('details', null, h('summary', null, label), h('pre', null, text));
 
-/** Lets the model do this from now on, in this app: the same as choosing it on the page below. */
-const always = (app: string, deed: Deed) => signin.put(`/acting/${seg(app)}`, { [deed]: 'yes' });
+/** Lets the model do this from now on, in this app: the same as choosing it on the page below. `deeds`: `write`, or `write share`. */
+const always = (app: string, deeds: string) => signin.put(`/acting/${seg(app)}`, Object.fromEntries(deeds.split(' ').map(d => [d, 'yes'])));
+
+interface Line { label: string; before: unknown; after: unknown }
+interface Change { title: string; lines: Line[] }
+
+/** A value as a person reads it: an instant in their own zone, a day, a rule in words. */
+function read(v: unknown): Child {
+  if (v === null || v === undefined) return h('span', { class: 'muted' }, t('없음'));
+  if (v === true) return t('예');
+  if (Array.isArray(v)) return v.map((x, i) => [i > 0 && ', ', read(x)]);
+  const s = String(v), day = { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' } as const;
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)) return new Date(s).toLocaleString(locale(), { ...day, hour: '2-digit', minute: '2-digit' });
+  if (/^\d{4}-\d\d-\d\d$/.test(s)) return new Date(`${s}T00:00:00`).toLocaleDateString(locale(), day);
+  return s.startsWith('FREQ=') ? repeats(s) : s;
+}
+
+/** What would be of one thing: its fields, and for one that is there what each was. Of several new ones, a line each. */
+function changed(all: Change[], fresh: boolean, gone: boolean): Child {
+  if (all.length > 1) return h('ul', { class: 'act-many' }, all.map(c => h('li', null, h('b', null, c.title),
+    c.lines.slice(1).map(l => [' · ', h('span', { class: 'muted' }, l.label), ' ', read(l.after)]))));
+  return h('dl', { class: 'kv said' }, all[0].lines.map(l => [h('dt', null, l.label),
+    h('dd', null, fresh ? read(l.after) : gone ? read(l.before) : [h('s', { class: 'muted' }, read(l.before)), ' → ', read(l.after)])]));
+}
+
+/** An act on what an app has: said by the app's own words for it. */
+function thingWaits(a: Json): HTMLElement {
+  const id = String(a.what).slice(String(a.what).indexOf(':') + 1), [deed] = String(a.deed).split(' ');
+  const gone = deed === 'remove', shared = String(a.deed).includes('share'), all = a.changes as Change[], thing = a.thing;
+  return waits(
+    [h('b', null, gone ? t('{thing} 지우기', { thing }) : !a.new ? t('{thing} 고치기', { thing }) : all.length > 1 ? t('{thing} {n}개 더하기', { thing, n: all.length }) : t('{thing} 더하기', { thing })),
+     a.new ? named(a.app) !== thing && ref('app', a.app, named(a.app)) : ref(a.kind, id, all[0].title), shared && tag(t('함께 쓰는 것'), 'warn'), h('span', { class: 'muted small' }, when(a.asked))],
+    [a.why && h('p', { class: 'small' }, a.why), changed(all, !!a.new, gone), shared && h('p', { class: 'small muted' }, t('프로젝트의 것이라 구성원에게도 보입니다.'))],
+    t('이번만'),
+    async yes => { await channel.post(`/acts/${seg(a.id)}`, { decision: yes ? 'approve' : 'reject' }); return {}; },
+    { label: shared ? t('이 앱은 함께 쓰는 것도 앞으로 바로') : t('이 앱은 앞으로 바로'), first: () => always(a.app, a.deed) });
+}
 
 export function actWaits(a: Json): HTMLElement {
+  if (a.changes) return thingWaits(a);
   const own = String(a.what).slice(String(a.what).indexOf(':') + 1);
   const isApp = a.kind === 'app', gone = a.deed === 'remove';
   const head = isApp ? (gone ? t('낸 앱 {name} 지우기', { name: own }) : t('앱 내기: {title}', { title: a.title }))
@@ -46,22 +86,25 @@ export async function entrusted(): Promise<void> {
   title(t('앱 맡기기'));
   const [said, there] = await Promise.all([signin.get('/acting') as Promise<Said>, shelf.get('/apps')]);
   const deeds = Object.keys(said.deeds) as Deed[];
-  const DEED: Record<Deed, string> = { read: t('읽기'), write: t('쓰기'), remove: t('지우기') };
+  const DEED: Record<Deed, string> = { read: t('읽기'), write: t('쓰기'), remove: t('지우기'), share: t('함께 쓰는 것') };
   const cell = (app: string, name: string, deed: Deed): HTMLElement => {
     const el = select(`${app}.${deed}`, said.deeds[deed].map((s): [string, string] => [s, say(deed, s)]), said.apps[app]?.[deed] ?? said.usual[deed],
       v => signin.put(`/acting/${seg(app)}`, { [deed]: v }));
     el.setAttribute('aria-label', `${name} · ${DEED[deed]}`);
     return h('td', null, el);
   };
-  const row = (app: string, mark: Child, name: string, about: string) => h('tr', { 'data-app': app },
-    h('td', { class: 'wrap' }, h('b', null, mark, ' ', name), h('div', { class: 'small muted' }, about)), deeds.map(d => cell(app, name, d)));
-  const all: Json[] = there.apps, keeps = all.filter(a => a.keeps), shut = all.filter(a => !a.keeps).map(a => a.title);
+  // what others see is a question only where an app has things of its projects'; a store is the person's alone
+  const row = (app: string, mark: Child, name: string, about: string, shares = false) => h('tr', { 'data-app': app },
+    h('td', { class: 'wrap' }, h('b', null, mark, ' ', name), h('div', { class: 'small muted' }, about)),
+    deeds.map(d => (d === 'share' && !shares ? h('td', { class: 'muted' }, '–') : cell(app, name, d))));
+  const things = (a: Json): string[] => Object.values(a.things ?? {});
+  const all: Json[] = there.apps, opened = all.filter(a => a.keeps || things(a).length), shut = all.filter(a => !opened.includes(a)).map(a => a.title);
   replace(main(), pageHead(t('앱 맡기기'), undefined, VIEWS()),
-    meta(t('모델이 내 이름으로 어디까지 할 수 있는지 앱마다 고릅니다'), ' ', help(t('MCP 로 이어진 모델(Claude 등)에게만 적용됩니다. 물어보고: 모델이 하려는 일이 승인 화면에 서고, 누르기 전에는 아무 일도 없습니다. 바로: 묻지 않고 합니다. 끔: 할 수 없습니다. 이 화면에서만 바뀌고, 모델은 바꿀 수 없습니다.'))),
+    meta(t('모델이 내 이름으로 어디까지 할 수 있는지 앱마다 고릅니다'), ' ', help(t('MCP 로 이어진 모델(Claude 등)에게만 적용됩니다. 물어보고: 모델이 하려는 일이 승인 화면에 서고, 누르기 전에는 아무 일도 없습니다. 바로: 묻지 않고 합니다. 끔: 할 수 없습니다. 함께 쓰는 것: 프로젝트의 일정이나 할 일처럼 남에게도 보이는 것을 쓰거나 지울 때는 이것까지 허락되어야 합니다. 이 화면에서만 바뀌고, 모델은 바꿀 수 없습니다.'))),
     section('', h('div', { class: 'table-wrap' }, h('table', { class: 'entrusted' },
       h('thead', null, h('tr', null, h('th', null, t('앱')), deeds.map(d => h('th', null, DEED[d])))),
       h('tbody', null, row(LIST, '🧩', t('앱 목록'), t('어떤 앱이 있는지 보고, 지은 앱을 내 이름으로 냅니다. 모두에게 서는 것은 관리자의 승인 뒤입니다.')),
-        keeps.map(a => row(a.id, a.icon || a.title.slice(0, 1), a.title, t('이 앱이 나를 위해 둔 것')))))),
-      !keeps.length && empty(t('사람마다의 저장소를 두는 앱이 없습니다.'))),
+        opened.map(a => row(a.id, a.icon || a.title.slice(0, 1), a.title, things(a).length ? a.description || things(a).join(', ') : t('이 앱이 나를 위해 둔 것'), things(a).length > 0))))),
+      !opened.length && empty(t('모델에게 맡길 것이 있는 앱이 없습니다.'))),
     shut.length > 0 && h('p', { class: 'small muted' }, t('아직 이 길로 열리지 않은 앱: {names}', { names: shut.join(', ') })));
 }

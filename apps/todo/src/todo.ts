@@ -11,6 +11,7 @@
 
 import { button, choice, dialog, empty, flash, frame, go, groupHead, h, href, keys, main, menuButton, message, onMenu, pageHead, primaryLink, ref, replace, title } from '/auth/static/site.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
+import { repeatChoices } from '/apps/site/shared/1/repeats.js';
 import { t } from './i18n';
 import { linked } from './lib/linked';
 import { LENGTHS, askTime, cal, comes, dayKey, dayWord, daysBetween, fromDay, hm, hourOf, lateBy, lengthOf, plus, timeWord, toUtc, todayKey } from './lib/todo';
@@ -21,8 +22,6 @@ const LOOK = 'todo.look';          // how this browser shows them
 const DONE_SHOWN = 100;            // the done ones a view draws
 const DONE_BOARD = 7;              // days a done one stays on the board
 const WEEK = 7;
-const REPEATS: [string, () => string][] = [['', () => t('반복 없음')], ['FREQ=DAILY', () => t('매일')], ['FREQ=WEEKLY', () => t('매주')],
-                                           ['FREQ=MONTHLY', () => t('매달')], ['FREQ=YEARLY', () => t('매년')]];
 
 export async function todo(): Promise<void> {
   title(t('할 일'));
@@ -262,9 +261,8 @@ export async function todo(): Promise<void> {
       onchange: (ev: Event) => { const v = (ev.target as HTMLInputElement).value; void set({ due_at: v ? toUtc(new Date(`${x.due}T${v}`)) : '' }); } });
     const est = h('select', { name: 'est', onchange: (ev: Event) => void set({ est: Number((ev.target as HTMLSelectElement).value) }) },
       h('option', { value: 0, selected: !x.est }, t('적지 않음')), [...new Set([...LENGTHS, ...(x.est ? [x.est] : [])])].sort((a, b) => a - b).map(n => h('option', { value: n, selected: n === x.est }, timeWord(n))));
-    const known = REPEATS.some(([v]) => v === x.rrule);
     const repeat = h('select', { name: 'rrule', disabled: !comes(x), onchange: (ev: Event) => void set({ rrule: (ev.target as HTMLSelectElement).value }) },
-      REPEATS.map(([v, name]) => h('option', { value: v, selected: v === x.rrule }, name())), !known && h('option', { value: x.rrule, selected: true }, x.rrule));
+      repeatChoices(x.rrule).map(([v, name]) => h('option', { value: v, selected: v === x.rrule }, name)));
     const note = h('textarea', { name: 'note', rows: 4, maxlength: 4000, placeholder: t('메모') }, x.note);
     note.addEventListener('change', () => { if (note.value.trim() !== x.note) void set({ note: note.value }); });
     const kids = under(x).sort((a, b) => Number(a.done) - Number(b.done) || a.rank - b.rank);
@@ -302,7 +300,7 @@ export async function todo(): Promise<void> {
       x.parent && h('p', { class: 'small' }, t('위에 있는 것'), ' ', button(byId().get(x.parent)?.text ?? '', () => choose(x.parent), 'link')),
       h('h3', null, t('잡은 시간'), taken > 0 && h('span', { class: 'muted small' }, ' ', x.est ? t('{taken} / 예상 {est}', { taken: timeWord(taken), est: timeWord(x.est) }) : timeWord(taken))),
       x.blocks.length > 0 && h('ul', { class: 'linked' }, x.blocks.map(b => { const s = new Date(b.start), e = new Date(b.end); return h('li', { 'data-linked': `event:${b.id}` },
-        ref('day', dayKey(s), b.allday ? dayWord(b.start) : `${dayWord(dayKey(s))} ${hm(s)} – ${hm(e)}`), b.summary !== x.text && h('span', { class: 'muted small' }, b.summary)); })),
+        ref('event', b.id, b.allday ? dayWord(b.start) : `${dayWord(dayKey(s))} ${hm(s)} – ${hm(e)}`), b.summary !== x.text && h('span', { class: 'muted small' }, b.summary)); })),
       !x.done && h('p', { class: 'linked-add' }, button(t('시간 잡기…'), async () => { if (await askTime(x)) await load(); }, 'link')),
       h('h3', null, t('이어진 것')), notes,
       h('p', { class: 'actions todo-side-foot' }, button(t('지우기'), () => remove(x), 'danger')));

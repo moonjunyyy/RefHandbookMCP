@@ -92,7 +92,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         return kept.get("actor")
 
     def audience_of(app_id: str) -> str:
-        return next((a.audience for a in s.site().apps if a.id == app_id and a.audience), acting.ANYTHING_ELSE)
+        return s.site().audience_of(app_id) or acting.ANYTHING_ELSE
 
     kept: dict[str, object] = {}
     exchange = acting.Exchange(choices, issuer=s.sso_issuer, address=f"{s.sso_issuer}{SIGNIN}/exchange", signing_key=signing_key,

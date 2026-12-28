@@ -153,6 +153,29 @@ class Kind:
     name: str
     href: str
     groups: tuple[str, ...] = ()  # who can open one (the backend still checks); to anyone else it is its name alone
+    # Where its things are answered, for one that a model may reach (portal/things.py): a path of the site. What one is called
+    # and what its fields are, in the site's own language and in the others, for the person who is shown what is done to it.
+    api: str = ""
+    title: str = ""
+    fields: dict = field(default_factory=dict, compare=False, hash=False)
+    tr: dict = field(default_factory=dict, compare=False, hash=False)
+
+    def text(self, lang: str) -> str:
+        return (self.tr.get(lang) or {}).get("title") or self.title
+
+    def field_words(self, lang: str) -> dict[str, dict[str, str]]:
+        """Its fields in their order: {field: {"label": …, <a value>: its word}}."""
+        said = (self.tr.get(lang) or {}).get("fields", {})
+        return {k: ({"label": w} if isinstance(w, str) else dict(w)) for k, v in self.fields.items() for w in (said.get(k, v),)}
+
+
+@dataclass(frozen=True)
+class Thing:
+    """A kind a model may reach, and the service that answers it: whose route takes its address (load())."""
+    kind: Kind
+    app: str
+    audience: str  # whom a token for it is for
+    upstream: str
 
 
 @dataclass(frozen=True)
@@ -342,6 +365,7 @@ class Site:
     apps: tuple[App, ...] = field(default_factory=tuple)
     look: dict = field(default_factory=dict, compare=False, hash=False)  # look.toml, checked (_look)
     acting: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # [acting]: what a model may do in an app, until its person says (acting.py)
+    things: tuple[Thing, ...] = ()  # the kinds a model may reach, and where each is answered
     absent: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # an app of the list whose declaration is not where its source says: that place
 
     def look_in(self, lang: str) -> dict:
@@ -390,6 +414,11 @@ class Site:
         return [{"id": a.id, "title": a.text("title", lang), "icon": a.icon, "href": f"{at}/" if a.host else f"{at}/apps/{a.id}/",
                  **({"opens": {end: f"/apps/{a.id}/{to}" for end, to in a.opens.items()}} if a.opens else {})}
                 for a in sorted(self.apps, key=lambda a: not a.host) if a.host or a.open]
+
+    def audience_of(self, app: str) -> str:
+        """Whom a token for what is in this app is for: its own service, or the one that answers its things (the to-dos are
+        the calendar's). "" where no service is."""
+        return next((a.audience for a in self.apps if a.id == app and a.audience), "") or next((x.audience for x in self.things if x.app == app), "")
 
     @property
     def audiences(self) -> tuple[str, ...]:
@@ -446,11 +475,13 @@ def _route(app_id: str, d: dict) -> Route:
 
 
 def _kind(app_id: str, d: dict) -> Kind:
-    k = Kind(d["name"], d.get("href", ""), tuple(d.get("groups", ())))
+    k = Kind(**{**d, "href": d.get("href", ""), "groups": tuple(d.get("groups", ()))})
     if not all(NAME.match(x) for x in k.name.split(".")) or k.name == "app":  # an app is a kind of the frame's own
         raise SiteError(f"app {app_id}: kind {k.name!r}: lowercase letters, digits and -, and not app")
     if not isinstance(k.href, str) or not k.href.startswith("/") or k.href.count("{id}") > 1 or any(c in k.href.replace("{id}", "") for c in "{}; \n\\"):
         raise SiteError(f"app {app_id}: kind {k.name}: a path of the site, with {{id}} where the id goes")
+    if k.api and (not isinstance(k.api, str) or not k.api.startswith("/") or k.api.endswith("/") or any(c in k.api for c in "{}; \n\\?#")):
+        raise SiteError(f"app {app_id}: kind {k.name}: api is the path its things are answered at, with no / at its end")
     return k
 
 
@@ -649,7 +680,24 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             seen_paths.add(key)
             if not (r.upstream or a.upstream) and not any(d in r.nginx for d in ("alias", "return", "rewrite")):
                 raise SiteError(f"app {a.id}: route {r.path} has no upstream (and no alias/return/rewrite of its own)")
-    return Site(tuple(apps), _look(data), _acting(data.get("acting", {})), absent)
+    return Site(tuple(apps), _look(data), _acting(data.get("acting", {})), _things(apps), absent)
+
+
+def _things(apps: list[App]) -> tuple[Thing, ...]:
+    """Every kind with an api, and the service behind its address: said once, by the route that takes it."""
+    out: list[Thing] = []
+    for a in apps:
+        for k in a.kinds:
+            if not k.api:
+                continue
+            fits = [(b, r) for b in apps for r in b.routes if r.match in ("prefix", "priority") and k.api.startswith(r.path)]
+            b, r = max(fits, key=lambda x: len(x[1].path), default=(None, None))
+            if b is None or not b.audience or r.auth != "site" or not _proxied(b, r):
+                raise SiteError(f"app {a.id}: kind {k.name}: no service with the site's sign-in answers {k.api}")
+            if (own := a.audience or next((x.audience for x in out if x.app == a.id), "")) and own != b.audience:
+                raise SiteError(f"app {a.id}: kind {k.name} is answered by {b.audience}, and the app's tokens are for {own}")
+            out.append(Thing(k, a.id, b.audience, r.upstream or b.upstream))
+    return tuple(out)
 
 
 def _acting(said: dict) -> dict[str, str]:

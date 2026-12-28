@@ -12,9 +12,16 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   // (m3a) what a model wants to do in the site's apps (src/acts.ts): what it is, before and after, and the three answers
   await open('/approvals', 'main .item');
   const act = (n) => `main section:nth-of-type(1) > .item:nth-of-type(${n})`;
-  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (3)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
+  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (7)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기|할 일 더하기|일정 고치기|할 일 3개 더하기|할 일 지우기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
   step('바뀌기 전과 뒤를 함께 보인다', (await texts(`${act(2)} summary`)).join() === '지금 있는 것,바꿀 것' && (await texts(`${act(2)} details[open] pre`)).join() === '["하나", "둘"]' && (await texts(`${act(3)} summary`)).join() === '지울 것', JSON.stringify([await texts(`${act(2)} summary`), await texts(`${act(3)} summary`)]));
   step('답은 셋이다: 이번만, 앞으로 바로, 거절', (await texts(`${act(2)} > .actions button`)).join() === '이번만,이 앱은 앞으로 바로,거절', JSON.stringify(await texts(`${act(2)} > .actions button`)));
+  const rows = (n) => page.$$eval(`${act(n)} dl.kv.said dt`, (xs) => xs.map((x) => `${x.textContent}: ${x.nextElementSibling.textContent}`));
+  const day = (s, hour) => (hour ? new Date(s).toLocaleString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) : new Date(`${s}T00:00:00`).toLocaleDateString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }));
+  step('새 할 일은 적히는 것 전부를 사람의 말로 — 날짜와 반복도', (await rows(4)).join('|') === `할 일: 보고서 쓰기|기한: ${day('2026-12-31')}|반복: 2주마다 월·수, 모두 5번`, JSON.stringify(await rows(4)));
+  step('고치는 일은 바뀌는 칸만 전과 뒤로, 때는 보는 사람의 시간대로', (await rows(5)).join('|') === `시작: ${day('2026-12-30T01:00:00Z', true)} → ${day('2026-12-30T05:00:00Z', true)}|장소: 없음 → 세미나실`, JSON.stringify(await rows(5)));
+  step('함께 쓰는 것이면 그렇다고 말하고, 그 일정으로 가는 길이 있다', (await texts(`${act(5)} .tag`)).join() === '함께 쓰는 것' && (await texts(`${act(5)} p.muted`)).join().includes('구성원에게도') && (await page.getAttribute(`${act(5)} .item-head a`, 'href')) === '/calendar?e=e7' && !(await texts(`${act(4)} .tag`)).length, JSON.stringify([await texts(`${act(5)} .tag`), await page.$$eval(`${act(5)} .item-head a`, (xs) => xs.map((x) => x.getAttribute('href')))]));
+  step('여럿이면 한 줄에 하나씩 모두 보인다', (await texts(`${act(6)} .act-many li`)).join('|') === ['하나', '둘', '셋'].map((x) => `${x} · 할 날 ${day('2026-12-30')}`).join('|'), JSON.stringify(await texts(`${act(6)} .act-many li`)));
+  step('지우는 일은 함께 없어지는 것까지 말한다', (await rows(7)).join('|') === '할 일: 이사|중요: 예|함께 지워지는 것: 상자, 열쇠', JSON.stringify(await rows(7)));
   await shot('acts');
   await page.click(`${act(1)} button:text-is("이번만")`);
   await page.waitForSelector(`${act(1)}.decided`);
@@ -22,13 +29,18 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.waitForSelector(`${act(2)}.decided`);
   await page.click(`${act(3)} button:text-is("거절")`);
   await page.waitForSelector(`${act(3)}.decided`);
-  step('이번만은 그 일만, 앞으로 바로는 그 앱의 그 일을 정한 뒤 승인한다', JSON.stringify(appr().decided) === '[["acts/act:app1",{"decision":"approve"}],["acting/wordgen",{"write":"yes"}],["acts/act:st1",{"decision":"approve"}],["acts/act:st2",{"decision":"reject"}]]', JSON.stringify(appr().decided));
+  for (const [n, word] of [[4, '이번만'], [5, '이 앱은 함께 쓰는 것도 앞으로 바로'], [6, '거절'], [7, '이 앱은 앞으로 바로']]) {
+    await page.click(`${act(n)} button:text-is("${word}")`);
+    await page.waitForSelector(`${act(n)}.decided`);
+  }
+  step('이번만은 그 일만, 앞으로 바로는 그 앱의 그 일을 정한 뒤 승인한다', JSON.stringify(appr().decided) === '[["acts/act:app1",{"decision":"approve"}],["acting/wordgen",{"write":"yes"}],["acts/act:st1",{"decision":"approve"}],["acts/act:st2",{"decision":"reject"}],["acts/act:t1",{"decision":"approve"}],["acting/calendar",{"write":"yes","share":"yes"}],["acts/act:t2",{"decision":"approve"}],["acts/act:t3",{"decision":"reject"}],["acting/todo",{"remove":"yes"}],["acts/act:t4",{"decision":"approve"}]]', JSON.stringify(appr().decided));
   step('낸 앱은 관리자의 승인이 남았음을 그 자리에서 말한다', (await texts(`${act(1)} > .actions`)).join().includes('관리자가 승인하면'), JSON.stringify(await texts(`${act(1)} > .actions`)));
   await page.click('main .page-head nav.segs a:text-is("앱 맡기기")');
   await page.waitForSelector('main table.entrusted');
   const cell = (app, deed) => page.$eval(`main select[name="${app}.${deed}"]`, (el) => [el.value, [...el.options].map((o) => o.text).join('/')].join(' '));
   step('앱마다 읽기 · 쓰기 · 지우기를 고르고, 고르지 않은 것은 사이트의 처음 값이다', [await cell('site', 'write'), await cell('wordgen', 'read'), await cell('wordgen', 'write'), await cell('eq-sandbox', 'remove')].join('|') === 'ask 끔/물어보고/바로|no 끔/켬|yes 끔/물어보고/바로|ask 끔/물어보고/바로', JSON.stringify([await cell('site', 'write'), await cell('wordgen', 'read'), await cell('wordgen', 'write'), await cell('eq-sandbox', 'remove')]));
-  step('사람마다의 저장소가 없는 앱은 표에 없다', (await page.$$eval('main tr[data-app]', (xs) => xs.map((x) => x.dataset.app))).join() === 'site,wordgen,eq-sandbox');
+  step('모델이 손댈 것이 있는 앱만 표에 서고, 나머지는 아직이라고 말한다', (await page.$$eval('main tr[data-app]', (xs) => xs.map((x) => x.dataset.app))).join() === 'site,wordgen,eq-sandbox,calendar,todo' && (await texts('main p.small.muted')).join().includes('노트') && !(await texts('main p.small.muted')).join().includes('캘린더'), JSON.stringify(await texts('main p.small.muted')));
+  step('함께 쓰는 것은 프로젝트의 것이 있는 앱에만 묻는다', (await cell('calendar', 'share')) === 'yes 끔/물어보고/바로' && (await cell('todo', 'share')) === 'ask 끔/물어보고/바로' && !(await page.$('main select[name="wordgen.share"]')) && !(await page.$('main select[name="site.share"]')));
   await page.selectOption('main select[name="wordgen.write"]', 'no');
   await sleep(200);
   step('고르면 곧바로 저장된다', appr().lets.wordgen.write === 'no', JSON.stringify(appr().lets));

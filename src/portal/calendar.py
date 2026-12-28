@@ -7,7 +7,7 @@ the site sign-in (docs/calendar.md).
     DELETE /calendar/api/v1/calendars/<id>           not the main one of a person or a project
     GET    /calendar/api/v1/events?from&to[&cal=a,b] the occurrences in [from, to): repeats expanded
     POST   /calendar/api/v1/events                   {cal, summary, start, end, allday, rrule, ...}
-    GET/PATCH/DELETE /calendar/api/v1/events/<id>
+    GET/PATCH/DELETE /calendar/api/v1/events/<id>    events are within a model's reach too (portal/things.py): OPTIONS, ?try=1, revs
     GET    /calendar/api/v1/freebusy?group=cn&from&to  the members' busy spans, without their titles
     GET/POST/DELETE /calendar/api/v1/feeds[/<token>]   subscription addresses, read-only
     GET    /calendar/feed/<token>.ics                 the feed itself (a public route: the token is the key)
@@ -46,7 +46,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import caldav, membership, permissions, stores, todo, tokens
+from . import caldav, membership, permissions, stores, things, todo, tokens
 from .caltime import (DATE, MAX_OCCURRENCES, CalendarError, Rule, fmt, ics_time, occurrences, parse_bound, parse_rule,  # noqa: F401 — read from here too
                       parse_when)
 from .config import Settings
@@ -500,8 +500,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         return v
 
     def event_values(uid: str, data: dict, current: Event | None = None) -> dict:
-        """A new or changed event's fields, checked; the calendar must be one the person may see."""
-        base = current.json() if current else {}
+        """A new or changed event's fields, checked; the calendar must be one the person may see. A new one that names none
+        goes on their own."""
+        base = current.json() if current else {"cal": store.main_calendar(uid, "user", t(MAIN_NAME)).id}
         merged = {**base, **data}
         cal = mine(uid, str(merged.get("cal", "")))
         allday = bool(merged.get("allday", False))
@@ -600,9 +601,45 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         return Response(status_code=204)
 
     # ── events
+    kept = things.Things(AUDIENCE, public_key, s.sso_issuer, AUDIENCE, CalendarError)
+
+    def about_events(uid: str) -> dict:
+        """What an event is, to a model (portal/things.py)."""
+        cals = {c.id: c.name + (f" (project {c.owner}: its members see it)" if c.kind == "group" else "") for c in visible(uid)}
+        member_of: dict[str, list[str]] = {}
+        for g in sorted(projects_of(uid)):
+            for m in members_of(g):
+                member_of.setdefault(m, []).append(g)
+        return {"about": "An event on a calendar of the person's or of a project of theirs. A time is a UTC instant, 2026-11-02T09:00:00Z: "
+                         "turn it from the person's own zone, and ask which that is if you do not know. An all-day one has days, 2026-11-02, "
+                         "and its end is the day after its last. A repeating one is one thing: to change or remove it is all its times; one "
+                         "time is taken out by adding its start to exdates.",
+                "list": "events",
+                "asks": {"from": {"about": "a day or an instant", "required": True}, "to": {"about": f"the same, itself not in; at most {MAX_SPAN_DAYS} days on", "required": True},
+                         "cal": {"about": "these calendars only, by id, with commas", "choices": cals}},
+                "fields": {"summary": {"about": "its title", "required": True}, "start": {"about": "when", "required": True},
+                           "end": {"about": "an hour after the start, or the one day, when not said"}, "allday": {"about": "true or false"},
+                           "cal": {"about": "on which calendar; the person's own when not said", "choices": cals},
+                           "location": {"about": "where"}, "description": {"about": "a note, to 4000 characters"},
+                           "rrule": {"about": "FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT or UNTIL, and for a weekly one BYDAY=MO,WE; empty: once"},
+                           "exdates": {"about": "the starts of a repeating one's times that do not take place, the whole list"},
+                           "assignee": {"about": "on a project's calendar, the one member it is given to; empty: nobody",
+                                        "choices": {m: ", ".join(gs) for m, gs in sorted(member_of.items())}}},
+                "shows": {"first": "the start of a repeating one, where `start` is this time's", "tasks": "the to-dos it is time for"}}
+
+    def event_words(x: dict) -> dict[str, str]:
+        """What a person reads for a calendar's id, and for the end of an all-day event: the last day of it."""
+        c = store.calendar(x["cal"])
+        last = {"end": fmt(parse_when(x["end"], True) - timedelta(days=1), True)} if x["allday"] else {}
+        return {"cal": c.name if c else x["cal"], **last}
+
+    @app.options(f"{PREFIX}/events")
+    async def what_an_event_is(request: Request):
+        return about_events(kept.gate(request).uid)
+
     @app.get(f"{PREFIX}/events")
     async def list_events(request: Request):
-        uid = gate(request)
+        uid = kept.gate(request).uid
         lo, hi = span(request)
         cals = visible(uid)
         want = [x for x in request.query_params.get("cal", "").split(",") if x]
@@ -620,11 +657,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
 
     @app.post(f"{PREFIX}/events")
     async def add_event(request: Request):
-        uid = gate(request)
-        data = await body_of(request)
+        me = kept.gate(request)
+        uid, data = me.uid, await body_of(request)
+        kept.known(me, data, about_events, new=True)
         v = event_values(uid, data)
-        refuse(event_refusal(uid, store.calendar(v["cal"]), "", v["assignee"]))
-        return JSONResponse(store.add_event(uid, **v).json(), status_code=201)
+        on = store.calendar(v["cal"])
+        refuse(event_refusal(uid, on, "", v["assignee"]))
+        if (held := kept.settle(request, me, after=v, shared=on.kind == "group", words=event_words)) is not None:
+            return held
+        e = store.add_event(uid, **v)
+        return things.tagged(e.json(), str(e.seq), 201)
 
     def owned_event(uid: str, eid: str) -> Event:
         e = store.event(eid)
@@ -634,23 +676,30 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
 
     @app.get(f"{PREFIX}/events/{{eid}}")
     async def get_event(request: Request, eid: str):
-        return owned_event(gate(request), eid).json()
+        e = owned_event(kept.gate(request).uid, eid)
+        return things.tagged(e.json(), str(e.seq))
 
     @app.patch(f"{PREFIX}/events/{{eid}}")
     async def update_event(request: Request, eid: str):
-        uid = gate(request)
+        me = kept.gate(request)
+        uid, data = me.uid, await body_of(request)
         e = owned_event(uid, eid)
-        data = await body_of(request)
+        kept.known(me, data, about_events, new=False)
         v = event_values(uid, data, e)
         src, dst = store.calendar(e.cal), store.calendar(v["cal"])
         before = e.assignee if (src.kind, src.owner) == (dst.kind, dst.owner) else ""  # moved to another owner: its 담당 there is set anew
         refuse(event_refusal(uid, dst, before, v["assignee"]))
-        return store.update_event(eid, uid, **v).json()
+        if (held := kept.settle(request, me, before=e.json(), after=v, rev=str(e.seq), shared="group" in (src.kind, dst.kind), words=event_words)) is not None:
+            return held
+        e = store.update_event(eid, uid, **v)
+        return things.tagged(e.json(), str(e.seq))
 
     @app.delete(f"{PREFIX}/events/{{eid}}")
     async def delete_event(request: Request, eid: str):
-        uid = gate(request)
-        owned_event(uid, eid)
+        me = kept.gate(request)
+        e = owned_event(me.uid, eid)
+        if (held := kept.settle(request, me, before=e.json(), rev=str(e.seq), shared=store.calendar(e.cal).kind == "group", words=event_words)) is not None:
+            return held
         store.delete_event(eid)
         return Response(status_code=204)
 
@@ -742,7 +791,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             raise CalendarError(404, t("그런 기기가 없습니다."))
         return Response(status_code=204)
 
-    todo.mount(app, store, PREFIX, gate=gate, body_of=body_of, text_field=text_field, visible=visible, owned_event=owned_event,
+    todo.mount(app, store, PREFIX, kept=things.Things(todo.HOME, public_key, s.sso_issuer, AUDIENCE, CalendarError), gate=gate, body_of=body_of, text_field=text_field, visible=visible, owned_event=owned_event,
                projects_of=projects_of, members_of=members_of, rights_of=rights_of)
     caldav.mount(app, store, visible, projects_of)
 

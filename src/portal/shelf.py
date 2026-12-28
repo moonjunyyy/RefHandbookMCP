@@ -150,8 +150,8 @@ class Shelf:
             raise ShelfError(str(e)) from e
         if self.storage and a.storage and (a.storage.items > self.storage.items or a.storage.octets > self.storage.octets):
             raise ShelfError(t("저장소는 사이트가 주는 만큼까지입니다: {items}개, 하나에 {size}.", items=self.storage.items, size=self.storage.size))
-        if a.kinds and any(k.groups for k in a.kinds):
-            raise ShelfError(t("kind 에 그룹을 적을 수 없습니다."))
+        if any(k.groups or k.api for k in a.kinds):
+            raise ShelfError(t("kind 에 groups 나 api 를 적을 수 없습니다."))
         return a
 
     def on(self) -> dict[str, App]:
@@ -382,7 +382,7 @@ def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request],
     @route("GET", f"{API}/apps")
     async def everything(request: Request) -> Any:
         """Every app there is for this person, installed or of the shelf, and what they handed in: `keeps`, whether it has a
-        store of theirs."""
+        store of theirs; `things`, the kinds in it a model may reach (portal/things.py), by their names and as they are called."""
         uid, _ = user(request)
         lang = i18n.current()
 
@@ -390,7 +390,7 @@ def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request],
             mine = groups_of(uid)
             there = [a for a in shelf.site.apps if a.card and (not a.groups or set(a.groups) & mine)] + list(shelf.on().values())
             return [{"id": a.id, "title": a.text("title", lang) or a.id, "icon": a.icon, "description": a.text("description", lang),
-                     "keeps": a.storage is not None, **({"by": by} if (by := shelf.author(a.id)) and a.id in shelf.on() else {})} for a in there]
+                     "keeps": a.storage is not None, "things": {k.name: k.text(lang) for k in a.kinds if k.api}, **({"by": by} if (by := shelf.author(a.id)) and a.id in shelf.on() else {})} for a in there]
         return {"apps": await run_in_threadpool(get), "offers": await run_in_threadpool(shelf.list, uid, False, lang), "me": uid}
 
     @route("GET", f"{API}/offers")
