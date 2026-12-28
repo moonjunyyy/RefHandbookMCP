@@ -139,7 +139,7 @@ card capability record, an import) save without a base and replace what is store
 | `delete_entry` | Remove a card and its relations |
 | `relate`, `unrelate` | Typed edges between cards |
 | `delete_node` | Delete a topic (an entry node) or a tag (docs/entry-graph.md): refused while it still has links, unless forced; only the caller's own nodes |
-| `dispose` | Take cards and statements out of the store (a copy is kept 30 days), keep them with the reason they stay, or restore one ("Upkeep" below). Each target is judged alone: one still in use is refused with what uses it |
+| `dispose` | Take cards and statements out of the store (a copy is kept 30 days), keep them with the reason they stay, or restore one ("Upkeep" below). Each target is judged alone: one still in use is refused with what uses it. Of what the kernel wrote, only a finished plan (done or dropped) may go |
 | `define_relation_type`, `relation_types` | The relation vocabulary |
 | `audit` | CAP 676 assessment checks over the whole handbook |
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |

@@ -18,7 +18,8 @@ model has to think of it.
              with n ≤ 3: a card used twice would never be one, and one never used would need a rule of its own.)
     not      the server's own cards (every deploy brings them back), the user's statements other than a finished
              directive (USER_DONE: what the user asked and has been answered or done, or replaced; 2026-12-20), a
-             statement a live one rests on, a card another card's step goes to or that one requires.
+             statement a live one rests on, a card another card's step goes to or that one requires, what the kernel
+             wrote other than a plan that has finished (a job's or the queue's plan, done or dropped; 2026-12-29).
     sweep    at most once per SWEEP, from start: one item per topic in the upkeep lane — the card sys-dispose with
              that topic's idlest candidates (what no topic routes to goes under none). A topic whose item is still
              open is passed by; at most MAX_ITEMS are open at once. The sweep never stops start: past BUDGET, or
@@ -65,6 +66,8 @@ SWEPT = "upkeep:swept"   # k_meta: when the sweep last ran
 ACTIONS = ("dispose", "keep", "restore")
 RESTS = "live statement(s) rest on it"  # a refusal that a disposal later in the same call may lift
 USER_DONE = ("answered", "done", "superseded")  # the states in which the user's directive may go (2026-12-20)
+KERNEL_PLAN = "plan"  # the one kind of the kernel's own writing that may go, once finished (2026-12-29)
+_FINISHED = "EXISTS (SELECT 1 FROM k_state_class f WHERE f.type = {t} AND f.state = {s} AND f.class = 'finished')"
 
 _TABLES = (
     "CREATE TABLE IF NOT EXISTS k_upkeep (target TEXT PRIMARY KEY, born REAL NOT NULL, kept REAL, why TEXT)",
@@ -157,7 +160,8 @@ def measures(g: Graph, now: float) -> list[dict[str, Any]]:
         nu = _node_uses(g)
         marks = ",".join("?" * len(types))
         rows = g.db.execute(
-            f"SELECT n.id FROM k_nodes n WHERE n.type IN ({marks}) AND n.author = 'model'"
+            f"SELECT n.id FROM k_nodes n WHERE n.type IN ({marks}) AND (n.author = 'model' OR (n.author = 'kernel'"
+            f" AND n.type = '{KERNEL_PLAN}' AND " + _FINISHED.format(t="n.type", s="n.state") + "))"
             " AND (lower(n.origin) NOT LIKE 'user%' OR (n.type = 'directive' AND n.state IN ("
             + ",".join("?" * len(USER_DONE)) + "))) AND NOT EXISTS (" + _LIVE_DEPENDENT.format(x="n.id") + ")",
             (*types, *USER_DONE)).fetchall()
@@ -274,10 +278,18 @@ def _target(g: Graph, hb: Any, ref: str) -> tuple[str, str]:
         return "", f"no node or card {ref!r} (a statement by n:… or <topic>/<short name>, a card by card:<id>)"
 
 
+def _finished_kernel_plan(g: Graph, n: dict[str, Any]) -> bool:
+    """A plan the kernel wrote (one that awaited a job, one the queue made) and that has finished: nothing waits on it
+    any more, so the model may take it out like its own (2026-12-29). One still queued, running or blocked stays."""
+    return n["author"] == "kernel" and n["type"] == KERNEL_PLAN and g.db.execute(
+        "SELECT " + _FINISHED.format(t="?", s="?"), (n["type"], n["state"])).fetchone()[0] == 1
+
+
 def _dispose_node(g: Graph, s: dict[str, Any], nid: str, why: str, now: float) -> str:
     n = g.node(nid)
-    if n["author"] != "model":
-        return f"{nid}: refused — written by {n['author']}: the model disposes only of what it wrote"
+    if n["author"] != "model" and not _finished_kernel_plan(g, n):
+        return (f"{nid}: refused — written by {n['author']}: the model disposes only of what it wrote, "
+                "and of the kernel's plans once they have finished")
     if n["type"] not in _row_types(g):
         return f"{nid}: refused — a {n['type']} is not a statement (a topic or a tag: delete_node; a memo: memo drop)"
     if (n["origin"] or "").lower().startswith("user") and not (n["type"] == "directive" and n["state"] in USER_DONE):
@@ -306,7 +318,9 @@ def _dispose_node(g: Graph, s: dict[str, Any], nid: str, why: str, now: float) -
     g.db.execute("INSERT OR REPLACE INTO k_disposed (target, kind, data, why, session, at) VALUES (?, 'node', ?, ?, ?, ?)",
                  (nid, json.dumps({"node": row, "edges": edges}, ensure_ascii=False), why, s["id"], now))
     g.tick()
-    g.delete_node(nid, actor=ACTOR)  # its edges go with it
+    # its edges go with it; a finished plan of the kernel's (checked above) is deleted as its writer's, and the log
+    # below says the model took it out
+    g.delete_node(nid, actor="kernel" if n["author"] == "kernel" else ACTOR)
     g.db.execute("DELETE FROM k_upkeep WHERE target = ?", (nid,))
     g.log(ACTOR, "node.dispose", nid, why=why, name=name)
     for E in topics:
