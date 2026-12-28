@@ -70,7 +70,7 @@ DIGEST_EVERY = 12  # steps per segment under the digest context level
 MAX_CLONES = 4
 WAIT_MAX = 7200.0
 POLL = 1.0  # seconds between checks while an agent waits for children (no tokens spent)
-JOB_POLL = 0.3  # … and while its sandbox command runs
+JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
 CONCURRENT_CALLS = 4  # model calls in flight per key
 
@@ -1001,19 +1001,20 @@ class Crew:
             jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d, timeout=timeout and max(1.0, float(timeout)),
                                          script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid)
             t = self.ws.job(jid)["attrs"]["timeout"]
-        if self.runner is not None:
-            await asyncio.to_thread(self.runner.poll)
         end = time.time() + t + 120
-        while True:
-            await asyncio.sleep(JOB_POLL)
-            with self.lock:
-                j = self.ws.job(jid)
-                if j["state"] not in ("queued", "running"):
-                    break
-                if time.time() > end:
-                    self.ws.cancel(jid, actor="kernel")
-                    end += 30
-                self.team.lease(ctx.aid, self.rid, LEASE)
+        with self.ws.bell(jid) as bell:
+            if self.runner is not None:
+                await asyncio.to_thread(self.runner.poll)
+            while True:
+                await bell.heard(JOB_POLL)
+                with self.lock:
+                    j = self.ws.job(jid)
+                    if j["state"] not in ("queued", "running"):
+                        break
+                    if time.time() > end:
+                        self.ws.cancel(jid, actor="kernel")
+                        end += 30
+                    self.team.lease(ctx.aid, self.rid, LEASE)
         from ..cap_api import _hints
 
         with self.lock:

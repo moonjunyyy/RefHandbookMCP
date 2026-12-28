@@ -5,6 +5,8 @@ One command runs per launch:
 
     python -I -m refhandbook.agents.sandbox SPEC.json
 
+(the runner has one process kept loaded, whose forks do the same: agents/launcher.py)
+
 The launcher (this module's `launch`) does, in order:
 
   1. join the cgroup leaf the runner made for this call (if any), and set rlimits;

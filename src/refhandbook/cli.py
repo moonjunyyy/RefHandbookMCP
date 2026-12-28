@@ -688,6 +688,7 @@ def _runner(args: argparse.Namespace) -> int:
     import signal
     import time
 
+    from .agents import bell, launcher
     from .agents.crew import CrewService
     from .agents.workspace import WORKERS, Runner, Workspace
 
@@ -702,6 +703,7 @@ def _runner(args: argparse.Namespace) -> int:
         r = runners.get(db)
         if r is None:
             r = runners[db] = Runner(Workspace(Handbook(db)), workers=args.workers or WORKERS)
+            launcher.warm()  # after the runner has taken its place among the cgroups: it is started into the same one
         return r
 
     def stores() -> list[str]:
@@ -731,7 +733,7 @@ def _runner(args: argparse.Namespace) -> int:
                 log.exception("runner: %s", db)
         if args.once:
             break
-        time.sleep(0.5)
+        bell.wait_any([r.bell for r in runners.values()], 0.5)  # a store with nothing queued yet has no runner: it is looked for
     crews.close()
     for r in runners.values():
         r.close()

@@ -23,6 +23,7 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
     <db>.sandbox/jobs/<id>/       one job's root mount point, script and captured output
     <db>.sandbox/hostetc/         the host base's /etc (sandbox.prepare_hostetc)
     <db>.sandbox/layerstore/      the user's built layers (agents/layers.py)
+    <db>.sandbox/bells/           what the runner and a waiting call are told by (agents/bell.py)
     <db>.sandbox/queue/<id>       a marker per queued job, so a runner finds work without opening
                                   every store
 """
@@ -59,7 +60,7 @@ from ..kernel.graph import Conflict, Graph, KernelError
 from ..kernel.packages import work
 from ..store import Handbook, HandbookError
 from . import capkinds as _sandbox_kinds  # noqa: F401 — registers policy, script, layer
-from . import forms, sandbox
+from . import bell, forms, launcher, sandbox
 from .layers import LayerStore
 
 log = logging.getLogger("refhandbook.workspace")
@@ -232,16 +233,22 @@ class Workspace(Files):
         self.base = Path(base)
         for d in ("work", "jobs", "queue"):
             (self.base / d).mkdir(parents=True, exist_ok=True)
-        self.work = self.base / "work"
+        self.work, self.bells = self.base / "work", self.base / "bells"
         self.size = Size(self.work)
         self.owner, self.owner_uid = _owner(hb)
-        self.on_queue = lambda: None  # the in-process runner's wake-up (cap_api)
+        self.on_queue = lambda: None  # sees to it that a runner is there, for a store whose runner is this process (cap_api)
         self.caps = capabilities.Registry(self.g, {"ws": self, "hb": hb})
         self._adopt()
         self._seed()
 
     def kick(self) -> None:
+        """Something is queued: the runner looks now, not when it next would."""
         self.on_queue()
+        bell.ring(self.bells / bell.RUNNER)
+
+    def bell(self, jid: str) -> bell.Bell:
+        """A bell that rings when the job ends. Hang it before the first look at the job."""
+        return bell.Bell(self.bells / bell.name_for(jid))
 
     def layer_store(self) -> LayerStore:
         return LayerStore(self.base / "layerstore", system=system_layers(self.hb), owner=self.owner)
@@ -804,8 +811,10 @@ class Workspace(Files):
         return [self.g.node(e["src"]) for e in self.g.edges(type_=work.AWAITS, dst=jid)]
 
     def ended(self, jid: str) -> list[str]:
-        """What follows a job's end: each plan still awaiting it becomes due, its status saying how the job
-        ended. Returns those plans. Never fails its caller: the job's own record stands whatever the plans do."""
+        """What follows a job's end: whoever waits for it hears it, and each plan still awaiting it becomes due, its
+        status saying how the job ended. Returns those plans. Never fails its caller: the job's own record stands
+        whatever the plans do."""
+        bell.ring_for(self.bells, jid)
         try:
             j = self.job(jid)
             state, v = j["state"], j["attrs"].get("verdict")
@@ -869,6 +878,7 @@ class Runner:
         self.workers = workers
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rhb-job")
         self.held: set[str] = set()  # the jobs it runs: none is claimed that no thread is free for
+        self.bell = bell.Bell(ws.bells / bell.RUNNER)  # rung when something is queued, and when a place comes free
         self.hostetc = ws.base / "hostetc"
         if not self.hostetc.exists():
             sandbox.prepare_hostetc(self.hostetc)
@@ -920,6 +930,7 @@ class Runner:
             self._execute(j)
         finally:
             self.held.discard(j["id"])
+            bell.ring(self.bell.path)
 
     def reap_lost(self) -> int:
         """Running jobs whose lease ran out belong to a runner that died. A queued job whose marker is gone gets
@@ -1228,8 +1239,7 @@ class Runner:
                 disk_mb = int(self.ws.policy(j["attrs"]["policy"])["attrs"]["disk_mb"])
             began, room, own = time.monotonic(), None, Size(jobdir / "upper")
             with open(jobdir / "stdout", "wb") as out, open(jobdir / "stderr", "wb") as err:
-                p = subprocess.Popen(sandbox.command(str(jobdir / "spec.json")), stdout=out, stderr=err,
-                                     stdin=subprocess.DEVNULL, start_new_session=True)
+                p = launcher.start(str(jobdir / "spec.json"), out.fileno(), err.fileno())
                 while True:
                     try:
                         code = p.wait(timeout=0.5)
@@ -1295,3 +1305,4 @@ class Runner:
 
     def close(self) -> None:
         self.pool.shutdown(wait=True)
+        self.bell.close()

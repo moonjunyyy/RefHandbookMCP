@@ -54,10 +54,12 @@ The philosophy is the one the handbook already follows:
   (`RestrictNamespaces=yes`, `@system-service`), which a sandbox launcher cannot run under. The
   runner unit is the only one that may create namespaces, the only one that holds decrypted API
   keys, and the only one that speaks to the providers. Its configuration is in §7.
-- **The two processes share only the store.** A run request is a node. The runner finds open
+- **The two processes share the store, and a bell.** A run request is a node. The runner finds open
   runs that have a grant and takes a lease on each agent (`attrs.lease = runner id + expiry`,
   written by compare-and-swap). If the runner dies, the lease expires and the next runner resumes
-  the agent at its last completed step.
+  the agent at its last completed step. What one waits for of the other it is told by a bell (`bell.py`: a datagram
+  socket in `<store>.sandbox/bells/`): the runner that something is queued, a call that its job has ended. A bell carries
+  nothing and is no promise: whoever hears it reads the store, and both look there every half second or less all the same.
 - **Prerequisite: the store becomes multi-process.** `Handbook` opens SQLite in the default rollback
   journal (`store.py:132`). It needs to move to `journal_mode=WAL` and `busy_timeout`, and the
   runner keeps its write transactions short: it never holds one across an LLM call or a sandbox
@@ -419,9 +421,18 @@ shows the blocks and sets only the limits. `{date}`/`{time}` fill in the input a
 ## 7. The sandbox: Linux primitives only
 
 The sandbox needs no Docker, bubblewrap or gVisor: only the kernel, libc (through `ctypes`) and
-the Python stdlib. The launcher is `refhandbook sandbox-exec`, started by the runner for each tool
+the Python stdlib. The launcher is `python -I -m refhandbook.agents.sandbox SPEC.json`, one process for each tool
 call. It is stateless. Files persist in the agent's workspace, and processes do not outlive the
 call.
+
+**It is kept loaded** (`launcher.py`). An interpreter that starts and reads the code anew costs some 70 ms a command, more
+than all of the sandbox. So the runner starts one process that has read it, and that forks for each command; the fork is
+the command's launcher, and does all of the sequence below as a fresh one would. A command cannot tell which started it
+(`tests/refhandbook/test_launcher.py` compares what it sees). It is not the runner that forks: that one has threads, and
+the keys in its memory. The kept process has one thread, is started by exec, reads the path of a spec and three
+descriptors (stdout, stderr, and one to say the exit code on, which no command inherits), and ends with the runner. No
+command begins before the runner has answered its launcher, so one that was given up is not run twice. Where it cannot be
+had, each command is started by a fresh interpreter, and the runner's log says so.
 
 ```
 runs/<uid>/<run>/
@@ -668,8 +679,7 @@ when the run ends done — the person's checkout changes only then, and runs sid
   (`apart` on a job, `Runner._spec`). The report says which file was checked (its sha256) and how Lean ended, then
   every line that refuses: an error, or a proof left open (`sorry`). A run that Lean did not finish is an error of the
   request, never a report; after 150 s it is cancelled (504).
-- **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`, `refhandbook
-  sandbox-exec` (internal); `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
+- **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`; `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
   (the installer, once).
 
 ## 10. Build order

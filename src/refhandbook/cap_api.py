@@ -54,6 +54,7 @@ _spaces: dict[int, Workspace] = {}
 _runners: dict[int, tuple[Runner, threading.Thread]] = {}
 SHOW = 20_000  # characters of output a tool result shows
 MAX_WAIT = 50.0  # seconds a call may wait for its job; nothing else waits for one
+LOOK = 0.3  # seconds between two looks at what a bell should have told (agents/bell.py)
 LIVE = tuple(s for s, classes in JOB_STATES.items() if "live" in classes)  # a job not yet ended
 CALL_SHOWN = 160  # characters of a run's call that its plan quotes
 BESIDE = "It goes on beside the work: do the next piece meanwhile"  # how the answer of a job not yet ended ends
@@ -107,7 +108,8 @@ def _ensure_runner(ws: Workspace) -> None:
     stop = threading.Event()
 
     def loop() -> None:
-        while not stop.wait(0.3):
+        while not stop.is_set():
+            runner.bell.wait(LOOK)
             try:
                 runner.reap_lost()
                 runner.poll()
@@ -327,13 +329,17 @@ def _hints(ws: Workspace, j: dict[str, Any]) -> list[str]:
 
 
 def _wait(ws: Workspace, jid: str, wait: float) -> dict[str, Any]:
-    deadline = time.monotonic() + min(max(wait, 0.0), MAX_WAIT)
-    while True:
-        j = ws.job(jid)
-        if j["state"] not in LIVE or time.monotonic() >= deadline:
-            return j
-        with _waiting():
-            time.sleep(0.2)
+    if wait <= 0:
+        return ws.job(jid)
+    deadline = time.monotonic() + min(wait, MAX_WAIT)
+    with ws.bell(jid) as bell:
+        while True:
+            j = ws.job(jid)
+            left = deadline - time.monotonic()
+            if j["state"] not in LIVE or left <= 0:
+                return j
+            with _waiting():
+                bell.wait(min(left, LOOK))
 
 
 def _sweep(ws: Workspace) -> list[str]:
@@ -495,7 +501,7 @@ _SLEEPS = re.compile(r"\s*sleep\s+(\d+(?:\.\d+)?)s?\b")
 
 def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,
              session: str = "") -> str:
-    _ensure_runner(ws)
+    ws.kick()
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
     if j["state"] in LIVE and session.strip():

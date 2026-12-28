@@ -9,6 +9,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 
 import pytest
 
@@ -693,13 +694,15 @@ def test_an_agents_sh_runs_in_the_sandbox_in_its_runs_directory(tmp_path, ks, mo
         out.append(_results(history)[-1]["text"])
         return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
 
+    monkeypatch.setattr(C, "JOB_POLL", 30.0)  # the end of a command is heard, not looked for
     crew = _crew(tmp_path, ks, shell)
     crew.runner = Runner(crew.ws, lock=crew.lock)
-    run = _start(crew)
+    run, began = _start(crew), time.monotonic()
     try:
         asyncio.run(_drive(crew, run))
     finally:
         crew.runner.close()
+    assert time.monotonic() - began < 15
     hexid = run.split(":")[1]
     assert out[0].startswith("done, exit 0") and f"/work/runs/{hexid}\nhi\n{hexid}" in out[0], out
     assert out[1] == "hi"
