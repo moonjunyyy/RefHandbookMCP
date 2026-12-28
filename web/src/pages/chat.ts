@@ -172,6 +172,12 @@ export async function chat(id = ''): Promise<void> {
     if (current) { current.settings = { ...next }; await save(current); }
   }
 
+  // a conversation goes on at its end: what is sent is seen there, and its answer as it comes, until the reader goes back up
+  let follow = false;
+  const root = document.documentElement;
+  const toEnd = (): void => window.scrollTo(0, root.scrollHeight);
+  new ResizeObserver(() => { if (follow) toEnd(); }).observe(log);
+
   // ── turns ──
   async function drawText(el: HTMLElement, turn: Turn): Promise<void> {
     if (turn.role === 'user') { el.textContent = turn.content; return; }
@@ -289,6 +295,7 @@ export async function chat(id = ''): Promise<void> {
     const turn: Turn = { role: 'user', content: words, at: Date.now() / 1000 };
     current.messages.push(turn);
     field.value = '';
+    follow = true;
     await save(current);
     await ask(turn);
     field.focus();
@@ -330,6 +337,11 @@ export async function chat(id = ''): Promise<void> {
   const rail = beside(page, aside, list, t('목록'));
   page.append(rail.el, h('section', { class: 'chat-talk' }, head, status, log, compose));
   replace(main(), page);
+  const left = new AbortController();
+  window.addEventListener('scroll', () => {
+    if (!log.isConnected) left.abort();
+    else follow = root.scrollHeight - window.innerHeight - window.scrollY < compose.offsetHeight / 2;
+  }, { passive: true, signal: left.signal });
   rail.show();
   void look();
   if (!coarse()) field.focus();
