@@ -1,6 +1,6 @@
 // The public board's widget on the main page (docs/board.md), drawn with the frame's parts (docs/frame.md §4.2):
 // how many notices there are and how many shares, then the notices — the pinned ones first — and what was shared
-// last, each opening the board where it is. The board is the handbook's (/board/api/v1).
+// last, each opening on the board (?open=). The board is the handbook's (/board/api/v1).
 
 import { ago, api, fit, guard, h, items, replace, stats, tag } from '/auth/static/site.js';
 import type { Item, Json, WidgetContext } from '/auth/static/site.js';
@@ -19,9 +19,9 @@ export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<(
     // the room, split: the notices first; the shares keep half of it when there are both
     const nNotices = Math.min(notices.length, room - Math.min(shares.length, Math.floor(room / 2)));
     const nShares = Math.min(shares.length, room - nNotices);
-    const notice = (n: Json): Item => ({ href: NOTICES, text: n.title, title: n.title, sub: ago(n.updated * 1000),
+    const notice = (n: Json): Item => ({ href: `${NOTICES}&open=${n.id}`, text: n.title, title: n.title, sub: ago(n.updated * 1000),
                                          aside: n.pinned ? tag(t('고정'), 'ok') : undefined });
-    const share = (s: Json): Item => ({ href: `${P}?view=${s.kind}`, text: s.title, title: s.about || s.title,
+    const share = (s: Json): Item => ({ href: `${P}?view=${s.kind}&open=${s.id}`, text: s.title, title: s.about || s.title,
                                         sub: [t(KIND[s.kind] ?? s.kind), s.author].join(' · '), aside: ago(s.updated * 1000) });
     const more = notices.length + shares.length - nNotices - nShares;
     replace(host,

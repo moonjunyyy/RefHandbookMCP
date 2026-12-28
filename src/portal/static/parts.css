@@ -301,6 +301,35 @@ dl.kv dt { font-family: var(--mono); font-size: .9em; }
 details > summary { cursor: pointer; }
 details:not(.panel) { margin: var(--s2) 0; }
 details:not(.panel) > summary { font-size: .88rem; color: var(--accent); }
+/* a list to look through (the frame's fold, R15): a line is a title and, at its end, what tells it from the others; what it holds opens under it */
+.folds { margin-top: var(--s2); }
+.fold { --line-h: calc(var(--control-h) + var(--s1)); position: relative; border-top: 1px solid var(--line); scroll-margin-top: var(--s4); }
+.fold:first-child { border-top: 0; }
+.fold > details { margin: 0; }
+.fold > details > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s3); min-height: var(--line-h); padding: var(--s1) var(--s2) var(--s1) 1.6em;
+                            font-size: inherit; color: var(--text); list-style: none; border-radius: var(--control-radius); }
+.fold > details > summary::-webkit-details-marker { display: none; }
+.fold > details > summary::before { content: ''; position: absolute; left: .45em; width: .42em; height: .42em; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+                                    transform: rotate(-45deg); transition: transform .15s; }
+.fold > details[open] > summary::before { transform: rotate(45deg); }
+.fold > details > summary:hover { background: var(--soft); }
+.fold > details > summary:hover :is(.fold-aside, .fold-hint) { color: var(--text); }
+.fold > button.more { position: absolute; top: 0; right: 0; height: var(--line-h); }
+.fold:has(> button.more) > details > summary { padding-right: 2.6em; }
+.fold-head { flex: 1 1 12rem; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
+:is(.fold-title, .fold-hint) { min-width: 0; max-height: 1lh; overflow: hidden; }  /* cut between words, as .rec-desc */
+.fold-title { font-weight: 500; }
+.fold > details[open] > summary .fold-title { max-height: none; font-weight: 600; }
+.fold-head .tag { flex: none; margin: 0; }
+.fold-aside { flex: none; color: var(--muted); font-size: .88rem; }
+.fold-hint { flex: 1 0 100%; color: var(--muted); font-size: .88rem; }
+.fold-hint b { color: var(--text); font-weight: 600; }
+.fold-body { padding: var(--s1) var(--s2) var(--s4) 1.6em; }
+.fold-body > :first-child { margin-top: 0; }
+.fold-body > :last-child { margin-bottom: 0; }
+.folds-more { margin: var(--s2) 0 0; padding-left: 1.6em; }
+@media (max-width: 560px) { .fold-head, .fold-aside { flex-basis: 100%; }  /* the title takes the line, what tells it apart the one under it */
+  .fold > details > summary .fold-title { max-height: none; } }
 .cols { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: start; margin-bottom: var(--s3); }
 .cols > label { margin: 0; }
 .fields { display: grid; gap: 0 var(--s3); grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr)); }
@@ -619,36 +648,17 @@ ul.addresses li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap
 ul.addresses li > .muted { grid-column: 1 / -1; }
 ul.addresses li > :is(code, a) { min-width: 0; }
 
-/* ── the public board (docs/board.md): its search and actions on one row, the notices, a share's card (the store's), what a share carries */
+/* ── the public board (docs/board.md): its search and actions on one row, its lines (.folds), what a share carries, a report's words */
 .board-tools { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
 .board-tools input[type="search"] { flex: 1; min-width: min(100%, 16rem); margin: 0; }
 .board-tools .actions { margin: 0; }
-.notices { display: flex; flex-direction: column; gap: var(--s3); }
-.notice { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
-.notice.pinned { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
-.notice .item-head button.more { margin-left: auto; }
-.notice .note-body { margin-top: var(--s2); font-size: .95rem; }
-.notice .note-body > :last-child { margin-bottom: 0; }
 .board-tools ~ .segs + div { margin-top: var(--s4); }
 .release { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); margin: var(--s4) 0; }
 .release .actions { margin: 0; }
-.reports { display: flex; flex-direction: column; }
-.report { padding: var(--s3) 0; border-top: 1px solid var(--line); }
-.report:first-child { border-top: 0; }
-.report .item-head button.more { margin-left: auto; }
 .report-text { margin: var(--s1) 0 0; white-space: pre-line; }
 .report-answer { margin: var(--s2) 0 0; padding-left: var(--s3); border-left: 2px solid var(--ok); white-space: pre-line; }
-.store-card.share { align-items: flex-start; }
-.store-card.share[data-hidden] { border-style: dashed; }
-.store-card.share h3 button.link { font: inherit; color: var(--text); text-align: left; }
-.store-card.share h3 button.link:hover { color: var(--accent); text-decoration: none; }
-.store-card .meta { margin: var(--s1) 0 0; }
-.store-card.share .meta > span { white-space: nowrap; }
-.board-tools + .segs { margin: var(--s3) 0 var(--s4); }
-.store-card.share .app-tools { display: flex; gap: var(--s1); align-items: center; }
-.share-detail { width: min(40rem, 86vw); }
-.share-detail .meta { margin: 0 0 var(--s3); }
-.share-detail .flow-canvas.view { max-height: 40vh; }
+.share-preview { max-width: 60rem; }
+.share-preview .flow-canvas.view { max-height: 40vh; }
 .share-steps { padding-left: var(--s4); }
 .share-steps li { margin: var(--s2) 0; }
 .share-script { max-height: 40vh; overflow: auto; }

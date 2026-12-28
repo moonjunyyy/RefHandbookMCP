@@ -244,7 +244,7 @@ export function ago(when: Date | number, now: number = Date.now()): string {
   const units: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31536e6], ['month', 2592e6], ['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
   for (const [unit, size] of units) if (Math.abs(ms) >= size) return rtf.format(Math.round(ms / size), unit);
-  return rtf.format(0, 'minute');
+  return t('방금');  // the language's own word for it is 'this minute' (현재 분)
 }
 
 /** A colour the data gives (a calendar's), onto an element as --mark — only a colour CSS reads as one. */

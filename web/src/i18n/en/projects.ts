@@ -10,6 +10,7 @@ export const PROJECTS: Record<string, string> = {
   '구성원': 'Member',
   '신청 중': 'Requested',
   '숨김': 'Unlisted',
+  '프로젝트 열기': 'Open the project',
   '프로젝트': 'Projects',
   '설명': 'Description',
   '가입': 'Joining',

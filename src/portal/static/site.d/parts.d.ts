@@ -155,6 +155,24 @@ export declare function onMenu(el: HTMLElement, build: () => MenuSection[] | nul
 }): HTMLElement;
 /** The ⋯ button of a row or a head: the same menu, under it. */
 export declare function menuButton(build: () => MenuSection[], label?: string): HTMLButtonElement;
+/** A thing in a list to be looked through (docs/frame.md §5 R15): its title, and at the end of the line what tells it from
+ * the others (whose, when). What it holds is drawn under it when it is asked for, the first time, and not before.
+ * `marks`: tags after the title; `hint`: words under it, when the title alone does not say why it is in the list;
+ * `menu`: its ⋯, by the right-click too; `toggled` is told when it opens and closes. */
+export interface Fold {
+    title: string;
+    marks?: Child;
+    aside?: Child;
+    hint?: Child;
+    body: () => Child | Promise<Child>;
+    menu?: () => MenuSection[];
+    open?: boolean;
+    toggled?: (open: boolean) => void;
+}
+export declare function fold(one: Fold, attrs?: Record<string, unknown>): HTMLElement;
+/** The lines of a list: the first `few`, and the rest at a press (never one alone: it takes no more room than the word for
+ * it). One that is open is never among the rest. */
+export declare function folds(lines: HTMLElement[], few?: number): HTMLElement;
 export declare function closePeek(): void;
 /** A small card where a thing is: the thing at a glance, or the one line that makes a new one — between its
  * line in a list and its dialog or page. Not modal, one at a time: Esc closes it and gives the focus back; a

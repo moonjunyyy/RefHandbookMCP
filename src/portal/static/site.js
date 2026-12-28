@@ -83,7 +83,9 @@ const EN = {
   "이 목록": "this list",
   // the widgets' parts (frame/widgets.ts)
   "{n}개 더": "{n} more",
+  "{title} 메뉴": "{title} menu",
   "{n}개": "{n}",
+  "방금": "just now",
   "이전 달": "Previous month",
   "다음 달": "Next month",
   "적음": "Few",
@@ -1162,6 +1164,43 @@ function menuButton(build, label = t("더 보기")) {
   }, "⋯");
   return b;
 }
+function fold(one, attrs = {}) {
+  const body = h("div", { class: "fold-body" });
+  let drawn = false;
+  const draw = async () => {
+    if (drawn) return;
+    drawn = true;
+    try {
+      replace(body, await one.body());
+    } catch (e) {
+      drawn = false;
+      replace(body, h("p", { class: "flash error" }, message(e)));
+    }
+  };
+  const lid = h("details", { open: !!one.open }, h(
+    "summary",
+    null,
+    h("span", { class: "fold-head" }, h("span", { class: "fold-title", title: one.title }, one.title), one.marks),
+    one.aside && h("span", { class: "fold-aside" }, one.aside),
+    one.hint && h("span", { class: "fold-hint" }, one.hint)
+  ), body);
+  lid.addEventListener("toggle", () => {
+    if (lid.open) void draw();
+    one.toggled?.(lid.open);
+  });
+  if (one.open) void draw();
+  if (one.menu) onMenu(lid.querySelector("summary"), one.menu, { label: one.title });
+  return h("article", { ...attrs, class: `fold ${attrs.class ?? ""}`.trim() }, lid, one.menu && menuButton(one.menu, t("{title} 메뉴", { title: one.title })));
+}
+function folds(lines, few = lines.length) {
+  const shown = Math.max(few, lines.map((x) => x.querySelector("details")?.open).lastIndexOf(true) + 1), rest = lines.length - shown;
+  const list = h("div", { class: "folds" }, rest > 1 ? lines.slice(0, shown) : lines);
+  if (rest > 1) list.append(h("p", { class: "folds-more" }, button(t("{n}개 더", { n: rest }), () => {
+    replace(list, lines);
+    lines[shown].querySelector("summary")?.focus();
+  }, "link")));
+  return list;
+}
 let openPeek = null;
 function closePeek() {
   openPeek?.close();
@@ -1659,7 +1698,7 @@ function ago(when2, now = Date.now()) {
   const units = [["year", 31536e6], ["month", 2592e6], ["week", 6048e5], ["day", 864e5], ["hour", 36e5], ["minute", 6e4]];
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
   for (const [unit, size] of units) if (Math.abs(ms) >= size) return rtf.format(Math.round(ms / size), unit);
-  return rtf.format(0, "minute");
+  return t("방금");
 }
 function mark(el, colour) {
   if (colour && CSS.supports("color", colour)) el.style.setProperty("--mark", colour);
@@ -1972,6 +2011,8 @@ export {
   fit,
   flash,
   flashNext,
+  fold,
+  folds,
   fontSheet,
   form,
   frame,

@@ -220,15 +220,15 @@ const MEASURE = (scope) => {
   await visit('/agents/runs/run:b1', 'ul.branches');
   await measure('run-branches', 'main');
 
-  // the public board: the notices, a hidden share's card as an administrator sees it, a share's copy
+  // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
   mock.boardAdmin(true);
   Object.assign(mock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
   await visit('/board', '.notice');
   await measure('board', 'main');
-  await page.click('[data-share=s1] h3 button');
-  await page.waitForSelector('dialog[open] .flow-canvas');
-  await measure('share', 'dialog');
-  await page.keyboard.press('Escape');
+  await page.click('.notice summary');
+  await page.click('[data-share=s1] summary');
+  await page.waitForSelector('[data-share=s1] .flow-canvas');
+  await measure('board-open', 'main');
   mock.boardAdmin(false);
 
   // disabled controls are allowed to be dim (WCAG exempts them); everything else must reach 4.5:1

@@ -672,6 +672,42 @@ export function menuButton(build: () => MenuSection[], label: string = t('더 �
   return b;
 }
 
+// ── a line that opens ──────────────────────────────────────────────────────
+
+/** A thing in a list to be looked through (docs/frame.md §5 R15): its title, and at the end of the line what tells it from
+ * the others (whose, when). What it holds is drawn under it when it is asked for, the first time, and not before.
+ * `marks`: tags after the title; `hint`: words under it, when the title alone does not say why it is in the list;
+ * `menu`: its ⋯, by the right-click too; `toggled` is told when it opens and closes. */
+export interface Fold { title: string; marks?: Child; aside?: Child; hint?: Child; body: () => Child | Promise<Child>;
+                        menu?: () => MenuSection[]; open?: boolean; toggled?: (open: boolean) => void }
+
+export function fold(one: Fold, attrs: Record<string, unknown> = {}): HTMLElement {
+  const body = h('div', { class: 'fold-body' });
+  let drawn = false;
+  const draw = async (): Promise<void> => {
+    if (drawn) return;
+    drawn = true;
+    try { replace(body, await one.body()); }
+    catch (e) { drawn = false; replace(body, h('p', { class: 'flash error' }, message(e))); }  // closed and opened again, it is asked again
+  };
+  const lid = h('details', { open: !!one.open }, h('summary', null,
+    h('span', { class: 'fold-head' }, h('span', { class: 'fold-title', title: one.title }, one.title), one.marks),
+    one.aside && h('span', { class: 'fold-aside' }, one.aside), one.hint && h('span', { class: 'fold-hint' }, one.hint)), body);
+  lid.addEventListener('toggle', () => { if (lid.open) void draw(); one.toggled?.(lid.open); });
+  if (one.open) void draw();
+  if (one.menu) onMenu(lid.querySelector('summary')!, one.menu, { label: one.title });
+  return h('article', { ...attrs, class: `fold ${attrs.class ?? ''}`.trim() }, lid, one.menu && menuButton(one.menu, t('{title} 메뉴', { title: one.title })));
+}
+
+/** The lines of a list: the first `few`, and the rest at a press (never one alone: it takes no more room than the word for
+ * it). One that is open is never among the rest. */
+export function folds(lines: HTMLElement[], few = lines.length): HTMLElement {
+  const shown = Math.max(few, lines.map(x => x.querySelector('details')?.open).lastIndexOf(true) + 1), rest = lines.length - shown;
+  const list = h('div', { class: 'folds' }, rest > 1 ? lines.slice(0, shown) : lines);
+  if (rest > 1) list.append(h('p', { class: 'folds-more' }, button(t('{n}개 더', { n: rest }), () => { replace(list, lines); lines[shown].querySelector('summary')?.focus(); }, 'link')));
+  return list;
+}
+
 // ── the peek: a thing's card, at its place ────────────────────────────────
 
 let openPeek: { el: HTMLElement; close: () => void } | null = null;

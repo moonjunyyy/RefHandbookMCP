@@ -121,16 +121,25 @@ the site's origin. Errors are `{error: {code, message}}`, the message in the req
 
 `/board`: a search and the actions (share; write a notice, for an administrator) on one row, then
 a tray of kinds — all, notices, each kind the board names, projects, reports — that narrows the page to one view; the
-view and the search stay in the address (`?view=preset&q=…`). A share's card says its kind, author,
-version, how often it was taken and when; its title opens what it carries (a preset's blocks drawn
-as the presets page draws them, each block's command, the limits; a layer's base, env and script),
-and *take* asks for the name. What a copy carries is drawn by the app it belongs to, and a project's card by the
+view and the search stay in the address (`?view=preset&q=…`).
+
+**It is a list of titles.** A line is a title and, at its end, what tells it from the others (a share's kind, author and
+age; a notice's age; a report's times met and where it came from); pressed, it opens under its own line and what it holds
+is read then, not before. Every kind of thing on the board is that one line (the frame's `fold`, `docs/frame.md` §5 R15).
+The one opened last is in the address (`?open=<id>`), so a link leads to it open. The view of them all shows five of each
+kind and the rest at a press; a view of one kind shows them all. A search that finds a word in what a line holds and not in its title shows
+the words around it under the title.
+
+A notice opens to its text; a share to what it carries (a preset's blocks drawn as the presets page draws them, each
+block's command, the limits; a layer's base, env and script), its version and how often it was taken, and *take*, which
+asks for the name (one's own: the way to it instead); a report to its words, its answer and who left it. What a copy
+carries is drawn by the app it belongs to, and what a project is by the
 projects app (`web/parts/`, `docs/frame.md` §1.9): without one of them the board goes on without that part. The author's menu shares again or takes down; an administrator's
 hides (with the reason), shows, takes down; a notice's menu, for an administrator, edits, pins and
 deletes.
 
 The widget (`news`) shows how many notices and shares there are, the notices (pinned first) and the
-shares made last, each opening the board in its view.
+shares made last, each opening on the board.
 
 ## Tests
 

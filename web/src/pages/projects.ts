@@ -38,15 +38,12 @@ function row(p: Json): HTMLElement {
     h('td', null, state(p)));
 }
 
-/** A project as a card: what it is, how one gets in, how many are in it (the board offers those one may join). */
-export function card(p: Json): HTMLElement {
-  return h('article', { class: 'store-card', 'data-project': p.cn },
-    h('div', { class: 'store-text' },
-      h('h3', null, link(`${P}/${p.cn}`, p.title)),
-      p.description && h('p', { class: 'desc' }, p.description),
-      meta(t(POLICIES[p.join_policy] ?? p.join_policy), ' · ', t('구성원 {n}명', { n: p.members.length }),
-        p.requested && [' ', tag(t('신청 중'), 'warn')])));
-}
+/** What a project says to someone who may join it: what it is, how one gets in, how many are in it, and the way there
+ * (the board offers the ones one is not in). */
+export const about = (p: Json): Child[] => [
+  p.description && h('p', { class: 'desc' }, p.description),
+  meta(t(POLICIES[p.join_policy] ?? p.join_policy), ' · ', t('구성원 {n}명', { n: p.members.length }), p.requested && [' ', tag(t('신청 중'), 'warn')]),
+  h('p', { class: 'actions' }, link(`${P}/${p.cn}`, t('프로젝트 열기')))];
 
 function table(list: Json[]): HTMLElement {
   return h('div', { class: 'table-wrap' }, h('table', null,

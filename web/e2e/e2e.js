@@ -1963,23 +1963,34 @@ async function run() {
   await mock.install(ctx5);
   const bp = await ctx5.newPage();
   watch(bp);
-  const shareCard = (sel) => texts(bp, `.store-card.share${sel}`);
+  const shareLine = (sel) => texts(bp, `.share${sel}`);
+  const unfold = async (sel, holds) => { await bp.click(`${sel} summary`); await bp.waitForSelector(`${sel} .fold-body ${holds}`); };
   await open(bp, `${BASE}/board`, '.notice');
-  step('보드: 고정 공지가 그려지고, 공유 카드는 종류·올린 이·판·가져간 수를 말한다', !!(await bp.$('.notice.pinned .note-body strong'))
-    && (await shareCard('[data-share=s1]')).join().includes('bob') && (await shareCard('[data-share=s1]')).join().includes('판 1'), (await shareCard('')).join(' | '));
+  const shut = await bp.$$eval('.fold', (els) => els.map((e) => [Math.round(e.getBoundingClientRect().height), e.querySelector('details').open, e.querySelector('.fold-body').childElementCount]));
+  step('보드는 제목의 목록이다: 닫힌 줄은 한 줄 높이이고, 펴기 전에는 그 안을 그리지 않는다', shut.length >= 2 && shut.every(([h, on, n]) => h <= 56 && !on && n === 0), JSON.stringify(shut));
+  step('보드: 고정 공지는 그렇다고 하고, 공유의 줄은 종류와 올린 이를 말한다', (await texts(bp, '.notice[data-notice=n1] .tag')).join() === '고정'
+    && /프리셋 · bob/.test((await shareLine('[data-share=s1]')).join()) && !(await bp.$('.notice .note-body')), (await shareLine('')).join(' | '));
   step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.segs button')) === '["전체","공지","프리셋","기능 단위","프로젝트","제보"]', JSON.stringify(await texts(bp, '.segs button')));
+  await unfold('.notice[data-notice=n1]', '.note-body strong');
+  step('제목을 누르면 그 자리에서 본문이 펴지고, 주소가 그것을 가리킨다', bp.url().endsWith('?open=n1'), bp.url());
+  await bp.reload({ waitUntil: 'networkidle' });
+  step('그 주소로 오면 그것이 펴져 있다', !!(await bp.$('.notice[data-notice=n1] details[open] .note-body strong')) && (await bp.$$('.fold details[open]')).length === 1);
+  await bp.click('.notice[data-notice=n1] summary');
+  await sleep(80);
+  step('다시 누르면 접히고 주소에서도 빠진다', !(await bp.$('.fold details[open]')) && bp.url().endsWith('/board'), bp.url());
   await bp.click('.segs button:text-is("기능 단위")');
   step('기능 단위 칩: 프리셋 공유는 빠지고 공지도 빠지며 주소에 남는다', !(await bp.$('[data-share=s1]')) && !(await bp.$('.notice')) && bp.url().includes('view=layer'), bp.url());
   await bp.click('.segs button:text-is("전체")');
+  await bp.fill('.board-tools input[type=search]', '두 시간');
+  step('제목에 없고 본문에 있는 말로 찾으면, 그 말이 든 데가 줄에 보인다', (await texts(bp, '.notice .fold-hint b')).join() === '두 시간' && !(await bp.$('[data-share]')), (await texts(bp, '.fold-hint')).join(' | '));
   await bp.fill('.board-tools input[type=search]', '없는말');
   step('검색이 공지와 공유를 함께 거른다', !(await bp.$('.notice')) && !(await bp.$('[data-share]')) && bp.url().includes('q='));
   await bp.fill('.board-tools input[type=search]', '');
-  await bp.click('[data-share=s1] h3 button');
-  await bp.waitForSelector('dialog[open] .flow-canvas');
+  await unfold('[data-share=s1]', '.flow-canvas');
   await shot(bp, 'm-share');
-  step('공유를 열면 블럭 그림·명령·한도가 보이고 키는 없다', (await texts(bp, 'dialog[open] .share-steps pre')).join() === '오늘의 보고를 쓴다'
-    && (await texts(bp, 'dialog[open] .share-preview dt code')).includes('max_turns') && !(await texts(bp, 'dialog[open]')).join().includes('anthropic/'));
-  await bp.click('dialog[open] button[type=submit]');
+  step('공유를 펴면 블럭 그림·명령·한도와 판이 보이고 키는 없다', (await texts(bp, '[data-share=s1] .share-steps pre')).join() === '오늘의 보고를 쓴다'
+    && (await texts(bp, '[data-share=s1] .share-preview dt code')).includes('max_turns') && (await shareLine('[data-share=s1]')).join().includes('판 1') && !(await shareLine('[data-share=s1]')).join().includes('anthropic/'));
+  await bp.click('[data-share=s1] .fold-body button:text-is("가져오기")');
   await bp.waitForSelector('dialog[open] input[name=as]');
   step('가져올 이름은 공유의 이름이 기본이고, 내 키로 돈다고 말한다', (await bp.inputValue('dialog[open] input[name=as]')) === 'daily'
     && (await texts(bp, 'dialog[open]')).join().includes('anthropic'));
@@ -1988,16 +1999,14 @@ async function run() {
   await bp.waitForSelector('.toast.error');
   step('이미 있는 이름이면 까닭을 말한다', (await texts(bp, '.toast.error')).join().includes('이미 있는'), (await texts(bp, '.toast.error')).join());
   allowed = 0;
-  await bp.click('[data-share=s1] .app-tools button:text-is("가져오기")');
-  await bp.waitForSelector('dialog[open] .share-detail');
-  await bp.click('dialog[open] button[type=submit]');
+  await bp.click('[data-share=s1] .fold-body button:text-is("가져오기")');
   await bp.waitForSelector('dialog[open] input[name=as]');
   await bp.fill('dialog[open] input[name=as]', 'morning');
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForSelector('.toast.ok');
-  await sleep(300);
-  step('다른 이름이면 내 프리셋이 되고, 알림에 열기가 있으며 가져간 수가 오른다', mock.board().mine.preset.some((x) => x.name === 'morning')
-    && (await texts(bp, '.toast.ok button')).join() === '열기' && (await shareCard('[data-share=s1]')).join().includes('1번 가져감'), (await shareCard('[data-share=s1]')).join());
+  await bp.waitForFunction(() => document.querySelector('[data-share=s1] .fold-body')?.textContent.includes('1번 가져감'), null, { timeout: 5000 }).catch(() => {});
+  step('다른 이름이면 내 프리셋이 되고, 알림에 열기가 있으며 펴 둔 그 자리에서 가져간 수가 오른다', mock.board().mine.preset.some((x) => x.name === 'morning')
+    && (await texts(bp, '.toast.ok button')).join() === '열기' && (await shareLine('[data-share=s1]')).join().includes('1번 가져감'), (await shareLine('[data-share=s1]')).join());
   await bp.click('.board-tools button:text-is("공유하기")');
   await bp.waitForSelector('dialog[open] select[name=kind]');
   await bp.selectOption('dialog[open] select[name=kind]', 'layer');
@@ -2006,10 +2015,11 @@ async function run() {
   await bp.selectOption('dialog[open] select[name=kind]', 'preset');
   await bp.fill('dialog[open] textarea[name=about]', '내 아침 보고');
   await bp.click('dialog[open] button[type=submit]');
-  const mineSel = '.store-card.share:has(.tag.ok)';  // mine: the one share that carries the ok tag (내 공유)
+  const mineSel = '.share:has(.tag.ok)';  // mine: the one share that carries the ok tag (내 공유)
   await bp.waitForSelector(mineSel);
-  step('내 프리셋을 공유하면 내 공유 카드가 맨 앞에 서고, 내 것에는 가져오기가 없다', (await texts(bp, `${mineSel} .desc`)).join() === '내 아침 보고' && (await bp.$eval('.store-card.share', (e) => !!e.querySelector('.tag.ok')))
-    && !(await bp.$(`${mineSel} .app-tools button:text-is("가져오기")`)));
+  await unfold(mineSel, '.flow-canvas');
+  step('내 프리셋을 공유하면 내 공유가 맨 앞에 서고, 내 것에는 가져오기 대신 그것으로 가는 길이 있다', (await texts(bp, `${mineSel} .desc`)).join() === '내 아침 보고' && (await bp.$eval('.share', (e) => !!e.querySelector('.tag.ok')))
+    && !(await bp.$(`${mineSel} button:text-is("가져오기")`)) && (await texts(bp, `${mineSel} .fold-body .actions a`)).join() === '내 프리셋 열기');
   await bp.click(`${mineSel} button.more`);
   await bp.waitForSelector('.menu[role=menu]');
   step('내 공유의 메뉴: 다시 공유·내리기 (관리자가 아니면 숨기기는 없다)', JSON.stringify(await menuItems(bp)) === '["다시 공유","내리기"]', JSON.stringify(await menuItems(bp)));
@@ -2017,7 +2027,7 @@ async function run() {
   await bp.waitForSelector('dialog[open] select[name=kind][disabled]');
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes('판 2'), mineSel);
-  step('다시 공유하면 같은 카드의 판이 오른다', (await bp.$$(mineSel)).length === 1 && (await shareCard(':has(.tag.ok)')).join().includes('판 2') && (await texts(bp, `${mineSel} .tag.ok`)).join() === '내 공유');
+  step('다시 공유하면 같은 줄의 판이 오른다', (await bp.$$(mineSel)).length === 1 && (await shareLine(':has(.tag.ok)')).join().includes('판 2') && (await texts(bp, `${mineSel} .tag.ok`)).join() === '내 공유');
   step('관리자가 아니면 공지 쓰기가 없다', !(await bp.$('.board-tools button:text-is("공지 쓰기")')) && !(await bp.$('.notice button.more')));
   mock.boardAdmin(true);
   await open(bp, `${BASE}/board`, '.notice');
@@ -2034,9 +2044,10 @@ async function run() {
   await sleep(80);
   step('도움말 풍선은 읽히는 폭으로 열리고, Esc 는 풍선만 닫는다', hp[0] > 200 && hp[1] < 100 && hp[2] && !(await bp.$('details.help[open]')) && !!(await bp.$('dialog[open]')), JSON.stringify(hp));
   await bp.click('dialog[open] button[type=submit]');
-  await bp.waitForSelector('.notice:has(b:text-is("새 기능"))');
-  step('관리자가 쓴 공지가 고정 공지 다음에 서고, 마크다운으로 그려진다', JSON.stringify(await texts(bp, '.notice .item-head b')) === '["점검 안내","새 기능"]'
-    && !!(await bp.$('.notice:has(b:text-is("새 기능")) .note-body li')), JSON.stringify(await texts(bp, '.notice .item-head b')));
+  const fresh = '.notice:has(.fold-title:text-is("새 기능"))';
+  await bp.waitForSelector(fresh);
+  await unfold(fresh, '.note-body li');
+  step('관리자가 쓴 공지가 고정 공지 다음에 서고, 펴면 마크다운으로 그려진다', JSON.stringify(await texts(bp, '.notice .fold-title')) === '["점검 안내","새 기능"]', JSON.stringify(await texts(bp, '.notice .fold-title')));
 // a version's notice waits for the administrator, and what stands in people's way is one list
   step('새 버전의 공지가 관리자를 기다린다', (await texts(bp, '.release b')).join() === '0.12.0 공지가 준비되어 있습니다');
   await bp.click('.release button:text-is("읽고 올리기")');
@@ -2054,7 +2065,7 @@ async function run() {
   await bp.waitForSelector('.flash.ok');
   await bp.click('.flash.ok button:text-is("보기")');
   await bp.waitForSelector('.report');
-  const reps = () => bp.$$eval('.report', (rs) => rs.map((r) => [r.dataset.state, r.querySelector('.report-text').textContent, r.querySelector('.item-head').innerText.replace(/\s+/g, ' ')]));
+  const reps = () => bp.$$eval('.report', (rs) => rs.map((r) => [r.dataset.state, r.querySelector('.fold-title').textContent, r.querySelector('summary').innerText.replace(/\s+/g, ' ')]));
   const r1 = await reps();
   step('제보는 사람 · 모델 · 자동 집계가 한 목록이고, 관리자는 모두 본다', r1.length === 3 && r1[0][1] === '공유 카드의 메뉴가 안 열린다' && r1.some((r) => r[1] === '컨테이너에 없는 명령: /usr/bin/time' && r[2].includes('2명이 12번') && r[2].includes('자동 집계'))
     && r1.some((r) => r[2].includes('모델')) && bp.url().includes('view=report'), JSON.stringify(r1));
@@ -2065,6 +2076,8 @@ async function run() {
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForFunction(() => document.querySelectorAll('.report').length === 2);
   await bp.click('.segs button:text-is("답한 것")');
+  for (const s of await bp.$$('.report summary')) await s.click();
+  await sleep(80);
   step('관리자의 답은 답한 것에 남는다', (await texts(bp, '.report-answer')).join('|') === 'tool-sys 단위에 있습니다.|0.12.0 에서 고쳤습니다.', JSON.stringify(await texts(bp, '.report-answer')));
   mock.boardAdmin(false);
   await open(bp, `${BASE}/board?view=report`, '.report');
@@ -2079,15 +2092,27 @@ async function run() {
   await bp.fill('dialog[open] input[name=why]', '확인 중');
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForSelector('[data-share=s1][data-hidden]');
-  step('숨기면 관리자에게는 까닭과 함께 숨김으로 보인다', (await shareCard('[data-share=s1]')).join().includes('숨김: 확인 중'));
+  await unfold('[data-share=s1]', '.flow-canvas');
+  step('숨기면 관리자에게는 그렇다고 보이고, 펴면 까닭을 말한다', (await texts(bp, '[data-share=s1] .tag.bad')).join() === '숨겨 둠' && (await shareLine('[data-share=s1]')).join().includes('숨김: 확인 중'));
   await shot(bp, 'm-board');
   mock.boardAdmin(false);
   await open(bp, `${BASE}/board`, '.notice');
-  step('숨긴 공유는 다른 사람에게 보이지 않는다', !(await bp.$('[data-share=s1]')) && (await bp.$$('.store-card.share')).length === 1);
+  step('숨긴 공유는 다른 사람에게 보이지 않는다', !(await bp.$('[data-share=s1]')) && (await bp.$$('.share')).length === 1);
   mock.put('site', 'prefs', { apps: ['board'], home: [{ app: 'board', widget: 'news' }] });
   await open(bp, `${BASE}/`, '.widget[data-widget=news] .items');
   const news = await texts(bp, '.widget[data-widget=news] .item-text');
   step('보드 위젯: 공지(고정 먼저)와 새 공유를 보인다', news[0] === '점검 안내' && news.includes('아침 보고') && (await texts(bp, '.widget[data-widget=news] .stat-n')).join() === '2,1', JSON.stringify(news));
+  for (let i = 1; i <= 7; i++) mock.board().notices.push({ id: `m${i}`, title: `지난 공지 ${i}`, body: '본문\n'.repeat(60), author: 'root', pinned: false, created: 0, updated: 0 });
+  await bp.click('.widget[data-widget=news] a:has-text("새 기능")');
+  await bp.waitForSelector('.notice details[open] .note-body li');
+  step('위젯의 줄은 보드에서 그것을 편 채로 연다', (await texts(bp, '.fold:has(details[open]) .fold-title')).join() === '새 기능', bp.url());
+  await open(bp, `${BASE}/board`, '.notice');
+  const lines = async () => [(await bp.$$('.notice')).length, (await texts(bp, '.folds-more button')).join()];
+  const some = await lines();
+  await bp.click('.folds-more button');
+  step('전체에서는 다섯 줄까지이고, 나머지는 누르면 이어진다', some.join() === '5,4개 더' && (await lines()).join() === '9,', `${some} → ${await lines()}`);
+  await open(bp, `${BASE}/board?open=m7`, '.notice .note-body');
+  step('나머지에 든 것을 주소가 가리키면 거기까지 보인다', (await bp.$$('.notice')).length === 9 && await bp.$eval('.notice[data-notice=m7]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }));
   await ctx5.close();
 
   // (n) a phone: the apps' bar is one line, the rest under '⋯' with the bar's editor; the notes page shows the note first

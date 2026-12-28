@@ -37,7 +37,9 @@ export const EN: Record<string, string> = {
   '이 목록': 'this list',
   // the widgets' parts (frame/widgets.ts)
   '{n}개 더': '{n} more',
+  '{title} 메뉴': '{title} menu',
   '{n}개': '{n}',
+  '방금': 'just now',
   '이전 달': 'Previous month',
   '다음 달': 'Next month',
   '적음': 'Few',

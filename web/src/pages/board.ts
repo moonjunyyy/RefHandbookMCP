@@ -1,14 +1,18 @@
 // The public board (docs/board.md): the administrators' notices, what people share with each other — an agents'
 // preset or a sandbox layer, each a copy that whoever takes it makes their own (a preset's keys never travel: its
 // blocks run on the taker's own keys of the same providers; a layer is built again in the taker's sandbox, under
-// their policy) — and the projects one has not joined yet, and what stands in the way of using the site (reports.ts). The tray of kinds narrows it to one kind, the search to some
-// words. Nothing else is posted: no comment, no post of one's own besides a share (docs/board.md "What is not
+// their policy) — the projects one has not joined yet, and what stands in the way of using the site (reports.ts). The
+// tray of kinds narrows it to one kind, the search to some words. Nothing else is posted: no comment, no post of one's own besides a share (docs/board.md "What is not
 // here"). The kinds and the limits are the board's (GET / says them); the projects are the account service's.
+//
+// It is a list to look through: a line a thing, its title and whose and when; what it holds opens under it (the frame's
+// fold). The one opened last stays in the address (?open=<id>), so that a link leads to it open: the main page's widget's do.
 
-import { account, act, api, button, choice, dialog, empty, flash, go, h, help, href, main, menuButton, message, meta, pageHead, parts, person, ref, replace, report, section, tag, title, when } from '/auth/static/site.js';
-import type { Json, MenuSection } from '/auth/static/site.js';
+import { account, act, ago, api, button, choice, dialog, empty, flash, fold, folds, go, h, help, href, link, main, message, meta, pageHead, parts, person, replace, report, section, tag, title, when } from '/auth/static/site.js';
+import type { Child, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { reports } from './reports';
+import type { Line } from './reports';
 import { writing } from '../lib/writing';
 
 const board = api('/board/api/v1');
@@ -17,17 +21,24 @@ const ALL = '';
 const NOTICES = 'notice';
 const PROJECTS = 'project';
 const REPORTS = 'report';
-/** What each kind of share is called. Where one opens is its app's to say (href), as is what a copy holds and a project's card (parts). */
+const FEW = 5;  // of each, on the page of them all; the rest are on its own
+/** What each kind of share is called. Where one opens is its app's to say (href), as is what a copy holds and what a project is (parts). */
 const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
 const kindName = (k: string) => t(KIND[k] ?? k);
-
-type Render = (text: string) => string;
 
 interface Board { me: { uid: string; admin: boolean }; kinds: string[]; limits: { title: number; about: number; notice: number };
                   shares: Json[]; notices: Json[]; release?: { version: string; title: string; body: string } | null }
 
 /** The words a search looks in. */
 const words = (...parts: unknown[]) => parts.filter(Boolean).join(' ').toLowerCase();
+
+/** Why a line is among the found when its title does not say: the words around the first match. */
+function hit(q: string, title: string, within: string): Child {
+  const plain = within.replace(/[#*`>|_\s]+/g, ' ').trim(), at = q && !title.toLowerCase().includes(q) ? plain.toLowerCase().indexOf(q) : -1;
+  if (at < 0) return null;
+  const from = Math.max(0, at - 24), to = Math.min(plain.length, at + q.length + 60);
+  return [from > 0 && '…', plain.slice(from, at), h('b', null, plain.slice(at, at + q.length)), plain.slice(at + q.length, to), to < plain.length && '…'];
+}
 
 export async function boardPage(): Promise<void> {
   title(t('공개 보드'));
@@ -37,10 +48,8 @@ export async function boardPage(): Promise<void> {
     parts('projects'),
     account().get('/projects').then((r: Json) => (r.projects as Json[]).filter(p => !p.member && !p.archived), (e: unknown) => e as Error),
   ]);
-  // a notice is markdown, rendered without HTML (the notes' renderer: loaded only when there is a notice to show)
-  const render: Render = d.notices.length ? (await import('../lib/markdown')).renderer({ note: () => null, raw: p => p }) : s => s;
   const reload = () => boardPage();
-  let view = params.get('view') ?? ALL;
+  let view = params.get('view') ?? ALL, opened = params.get('open') ?? '';
   if (![ALL, NOTICES, PROJECTS, REPORTS, ...d.kinds].includes(view)) view = ALL;
 
   const search = h('input', { type: 'search', value: params.get('q') ?? '', placeholder: t('보드에서 찾기'), 'aria-label': t('보드에서 찾기'),
@@ -53,28 +62,35 @@ export async function boardPage(): Promise<void> {
     const q = new URLSearchParams();
     if (search.value) q.set('q', search.value);
     if (view) q.set('view', view);
+    if (opened) q.set('open', opened);
     history.replaceState(null, '', q.toString() ? `${P}?${q}` : P);
   }
 
-  const found = (text: string) => { const q = search.value.trim().toLowerCase(); return !q || text.includes(q); };
+  const sought = () => search.value.trim().toLowerCase();
+  const found = (text: string) => !sought() || text.includes(sought());
   const showing = (which: string) => view === ALL || view === which;
+  /** A line of the board: the frame's; which one is open is in the address. */
+  const line: Line = ({ id, within, ...one }, attrs) => fold({ ...one, hint: hit(sought(), one.title, within), open: opened === id,
+    toggled: on => { if (on) opened = id; else if (opened === id) opened = ''; remember(); } }, attrs);
+  const list = (lines: HTMLElement[]): HTMLElement => folds(lines, view === ALL ? FEW : undefined);
 
   function draw(): void {
-    if (view === REPORTS) { reports(body, found).catch(e => replace(body, empty(message(e)))); return; }
+    if (view === REPORTS) { reports(body, found, line).catch(e => replace(body, empty(message(e)))); return; }
     const notices = d.notices.filter(n => found(words(n.title, n.body)));
     const shares = d.shares.filter(s => showing(s.kind) && found(words(s.title, s.about, s.name, s.author, kindName(s.kind))));
     const open = Array.isArray(projects) ? projects.filter(p => found(words(p.title, p.description, p.cn))) : projects;
     const narrowed = !!search.value.trim();
     replace(body,
-      showing(NOTICES) && (notices.length || view === NOTICES) && section(t('공지'),
-        notices.length ? h('div', { class: 'notices' }, notices.map(n => noticeItem(n, d, render, reload)))
+      showing(NOTICES) && (notices.length || view === NOTICES) && section(t('공지 ({n})', { n: notices.length }),
+        notices.length ? list(notices.map(n => noticeLine(n, d, line, reload)))
           : empty(narrowed ? t('찾는 공지가 없습니다.') : t('공지가 없습니다.'))),
-      (view === ALL || d.kinds.includes(view)) && section(view === ALL ? t('공유') : kindName(view),
-        shares.length ? h('div', { class: 'store' }, shares.map(s => shareCard(s, d, reload)))
+      (view === ALL || d.kinds.includes(view)) && section(`${view === ALL ? t('공유') : kindName(view)} (${shares.length})`,
+        shares.length ? list(shares.map(s => shareLine(s, d, line, reload)))
           : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
-      lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(t('들어갈 수 있는 프로젝트'),
+      lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(Array.isArray(open) ? t('들어갈 수 있는 프로젝트 ({n})', { n: open.length }) : t('들어갈 수 있는 프로젝트'),
         !Array.isArray(open) ? empty(message(open))
-          : open.length ? h('div', { class: 'store' }, open.map(lent.card))
+          : open.length ? list(open.map(p => line({ id: `p:${p.cn}`, title: p.title, within: p.description ?? '', aside: t('구성원 {n}명', { n: p.members.length }),
+                                                     marks: p.requested && tag(t('신청 중'), 'warn'), body: () => lent.about(p) }, { 'data-project': p.cn })))
             : empty(narrowed ? t('찾는 프로젝트가 없습니다.') : t('들어갈 수 있는 다른 프로젝트가 없습니다.'))));
   }
 
@@ -84,6 +100,7 @@ export async function boardPage(): Promise<void> {
       h('div', { class: 'actions' }, button(t('공유하기'), () => shareDialog(d, reload)), button(t('불편 알리기'), async () => { await report(); if (view === REPORTS) draw(); }, 'secondary'),
         d.me.admin && button(t('공지 쓰기'), () => noticeDialog(d, null, reload), 'secondary'))),
     d.release && releaseRow(d, reload), kinds, body);
+  if (opened) body.querySelector('details[open]')?.closest('.fold')?.scrollIntoView({ block: 'nearest' });
 }
 
 /** A version just deployed brings its notice (refhandbook/releases/<version>.md): the administrator's draft, until it
@@ -97,10 +114,16 @@ function releaseRow(d: Board, reload: () => void): HTMLElement {
 
 // ── notices ─────────────────────────────────────────────────────────────
 
-function noticeItem(n: Json, d: Board, render: Render, reload: () => void): HTMLElement {
+/** A notice is markdown, rendered without HTML (the notes' renderer, which comes when the first one is opened). */
+async function noticeText(n: Json): Promise<Child[]> {
+  const { renderer } = await import('../lib/markdown');
   const text = h('div', { class: 'note-body' });
-  text.innerHTML = render(n.body);  // markdown without HTML (markdown-it, html: false)
-  const menuOf = (): MenuSection[] => [{ title: n.title, items: [
+  text.innerHTML = renderer({ note: () => null, raw: p => p })(n.body);  // markdown-it, html: false
+  return [text, meta(when(n.updated))];
+}
+
+function noticeLine(n: Json, d: Board, line: Line, reload: () => void): HTMLElement {
+  const menu = (): MenuSection[] => [{ title: n.title, items: [
     { label: t('고치기'), run: () => noticeDialog(d, n, reload) },
     { label: n.pinned ? t('고정 풀기') : t('맨 위에 고정'), run: async () => { await board.patch(`/notices/${n.id}`, { pinned: !n.pinned }); reload(); } },
     { label: t('지우기'), danger: true, run: async () => {
@@ -109,11 +132,8 @@ function noticeItem(n: Json, d: Board, render: Render, reload: () => void): HTML
         reload();
       }
     } }] }];
-  return h('article', { class: `notice${n.pinned ? ' pinned' : ''}`, 'data-notice': n.id },
-    h('div', { class: 'item-head' }, n.pinned && tag(t('고정'), 'ok'), h('b', null, n.title),
-      h('span', { class: 'muted small' }, when(n.updated)),
-      d.me.admin && menuButton(menuOf, t('{title} 메뉴', { title: n.title }))),
-    text);
+  return line({ id: n.id, title: n.title, within: n.body, marks: n.pinned && tag(t('고정'), 'ok'), aside: ago(n.updated * 1000),
+                body: () => noticeText(n), menu: d.me.admin ? menu : undefined }, { class: 'notice', 'data-notice': n.id });
 }
 
 async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promise<void> {
@@ -133,9 +153,9 @@ async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promi
 
 // ── shares ──────────────────────────────────────────────────────────────
 
-function shareCard(s: Json, d: Board, reload: () => void): HTMLElement {
+function shareLine(s: Json, d: Board, line: Line, reload: () => void): HTMLElement {
   const mine = s.author === d.me.uid;
-  const menuOf = (): MenuSection[] => [{ title: s.title, items: [
+  const menu = (): MenuSection[] => [{ title: s.title, items: [
     ...(mine ? [{ label: t('다시 공유'), detail: t('지금의 내 {kind}로 새 판을 올립니다', { kind: kindName(s.kind) }), run: () => shareDialog(d, reload, s) }] : []),
     ...(d.me.admin ? [s.hidden ? { label: t('다시 보이기'), run: async () => { await board.post(`/shares/${s.id}/show`); reload(); } }
                                : { label: t('숨기기'), run: () => hideDialog(s, d, reload) }] : []),
@@ -146,25 +166,21 @@ function shareCard(s: Json, d: Board, reload: () => void): HTMLElement {
         reload();
       }
     } }] }];
-  return h('article', { class: 'store-card share', 'data-share': s.id, 'data-hidden': s.hidden ? 'true' : null },  // not .hidden: that class hides
-    h('div', { class: 'store-text' },
-      h('h3', null, h('button', { type: 'button', class: 'link', onclick: () => void act(null, () => openShare(s, reload)) }, s.title)),
-      s.about && h('p', { class: 'desc' }, s.about),
-      h('p', { class: 'tags' }, tag(kindName(s.kind)), mine && tag(ref(s.kind, s.name, t('내 공유')), 'ok'), s.hidden && tag(t('숨김: {why}', { why: s.hidden_why }), 'bad')),
-      meta([person(s.author), t('판 {n}', { n: s.version }), t('{n}번 가져감', { n: s.imports }), when(s.updated)]
-        .flatMap((x, i) => [i > 0 && ' · ', h('span', null, x)]))),
-    h('div', { class: 'app-tools' }, !mine && button(t('가져오기'), () => openShare(s, reload), 'secondary'),
-      (mine || d.me.admin) && menuButton(menuOf, t('{title} 메뉴', { title: s.title }))));
-}
-
-async function openShare(s: Json, reload: () => void): Promise<void> {
-  const full = await board.get(`/shares/${s.id}`);
-  const take = await dialog(full.title, h('div', { class: 'share-detail' },
-    full.about && h('p', null, full.about),
-    meta(kindName(full.kind), ' · ', person(full.author), ' · ', t('판 {n}', { n: full.version }), ' · ', when(full.updated)),
-    (await parts('refhandbook'))?.shared(full.kind, full.payload)),
-    { ok: t('가져오기'), cancel: t('닫기') });
-  if (take) await takeDialog(full, reload);
+  /** What it carries, drawn by the app it belongs to; then taking it, or, one's own, the way to it. */
+  const body = async (): Promise<Child[]> => {
+    const [full, lent] = await Promise.all([board.get(`/shares/${s.id}`), parts('refhandbook')]);
+    const own = mine && href(s.kind, s.name);
+    return [
+      full.about && h('p', { class: 'desc' }, full.about),
+      s.hidden && h('p', { class: 'reason' }, t('숨김: {why}', { why: s.hidden_why })),
+      lent?.shared(full.kind, full.payload),
+      meta(person(s.author), ' · ', t('판 {n}', { n: s.version }), ' · ', t('{n}번 가져감', { n: s.imports }), ' · ', when(s.updated)),
+      h('p', { class: 'actions' }, mine ? own && link(own, t('내 {kind} 열기', { kind: kindName(s.kind) })) : button(t('가져오기'), () => takeDialog(full, reload)))];
+  };
+  return line({ id: s.id, title: s.title, within: s.about ?? '', body, menu: mine || d.me.admin ? menu : undefined,
+                marks: [mine && tag(t('내 공유'), 'ok'), s.hidden && tag(t('숨겨 둠'), 'bad')],
+                aside: [kindName(s.kind), s.author, ago(s.updated * 1000)].join(' · ') },
+              { class: 'share', 'data-share': s.id, 'data-hidden': s.hidden ? 'true' : null });  // not .hidden: that class hides
 }
 
 async function takeDialog(s: Json, reload: () => void): Promise<void> {
