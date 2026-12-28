@@ -12,6 +12,7 @@ const waiting = new Map();
 function ask(host, method, at, headers = {}, body = null, uid = 'alice') {
   if (!child) {
     child = spawn('python3', [path.join(__dirname, 'blog-host.py')], { stdio: ['pipe', 'pipe', 'inherit'] });
+    for (const x of [child, child.stdin, child.stdout]) x.unref();  // a sweep that does not know of it ends when its browser does
     readline.createInterface({ input: child.stdout }).on('line', (l) => { const d = JSON.parse(l); waiting.get(d.n)(d); waiting.delete(d.n); });
   }
   return new Promise((done) => {
