@@ -131,6 +131,7 @@ card capability record, an import) save without a base and replace what is store
 | `end` | Close the session. Nothing holds it open: what it pushed and did not do goes to the shared lane, a check error of a topic it worked in is queued there for that topic's next session, and the open directives of those topics are named |
 | `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md); a new topic whose words overlap an existing topic's is refused without `why_new` |
 | `refs`, `open_node` | List a node's links; open one node (a topic: what is open in it, and its check) |
+| `tree` | The graph read as a tree, reading only: one line a node, under the first node it rests on (a topic: its statements; `direction='up'`: what a node rests on, across topics); what else it rests on is marked on its line, a node met again is marked, and `live=true` leaves out what is finished |
 | `open_entry` | The card, plus related entries, and the topics that route to it (`TOPIC`); `rev=N` shows a kept earlier revision |
 | `index` | Contents list grouped by tag, kind, or letter |
 | `query` | One read-only SELECT (SQLite syntax) over the graph laid out as tables: `rows` (the statements by topic, short name, type and state), `nodes`, `links`, `verdicts`, `cards`, `uses` (how often each card was opened, and when). For a question about many nodes at once; it changes nothing and reads no other table of the store |
