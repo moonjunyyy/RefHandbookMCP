@@ -16,13 +16,15 @@ import pytest
 from portal import i18n
 from portal.locale.en import LANG as EN
 
-ROOT = Path(__file__).resolve().parents[2]
+from . import front
+from .front import ROOT
+from .front import ours as _ours
+
 HANGUL = re.compile(r"[가-힣ㄱ-ㆎ]")
 EXEMPT = "i18n: data"
 
 # ── the front (TypeScript) ───────────────────────────────────────────────
 
-WEB = ROOT / "web"
 T_CALL = re.compile(r"\b(?:t|n_)\(\s*'((?:[^'\\]|\\.)*)'")
 ENTRY = re.compile(r"^\s*'((?:[^'\\]|\\.)*)'\s*:\s*'(?:[^'\\]|\\.)*',?\s*$", re.M)
 WORDS = re.compile(r"""^import \{[^}]*\bt\b[^}]*\} from '(\.[^']*i18n[^']*)';$""", re.M)
@@ -34,13 +36,8 @@ def _ts_code(text: str) -> str:
     return "\n".join(re.sub(r"(^|\s)//.*$", "", ln) for ln in text.splitlines())
 
 
-def _ours(p: Path) -> bool:
-    """Not a macOS AppleDouble file (._name), which a synced share writes beside each file it touches."""
-    return not p.name.startswith("._")
-
-
 def _web_sources() -> list[Path]:
-    return [p for top in ("src", "shared", "widgets", "parts", "frame") for p in sorted((WEB / top).rglob("*.ts")) if "i18n" not in p.parts and p.name != "i18n.ts" and _ours(p)]
+    return [p for p in front.sources() if "i18n" not in p.parts and p.name != "i18n.ts"]
 
 
 def _said() -> dict[Path, dict[str, set[str]]]:

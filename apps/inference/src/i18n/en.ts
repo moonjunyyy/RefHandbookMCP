@@ -1,14 +1,15 @@
 // The chat's words in English, each under the first file that says it.
 
 export default {
-  // apps/inference.ts
+  // app.ts
   '대화': 'Chat',
   '대화 목록': 'Conversations',
   '대화는 계정에 남습니다. 이름을 누르면 그 대화로 가고, 오른쪽 단추로 이름을 바꾸거나 지웁니다.': 'Conversations stay with your account. Open one by its name; rename or delete it with the right button.',
   '보내기와 멈추기': 'Send and stop',
   '답은 쓰이는 대로 보입니다. 멈추기(또는 Esc)로 끊으면 받은 데까지 남습니다. 설정에서 시스템 지시와 온도를 정합니다.': 'An answer appears as it is written. Stop it (or press Esc) and what came stays. The settings hold the system instruction and the temperature.',
-  // pages/chat.ts
+  // chat.ts
   '새 대화': 'New chat',
+  '이 대화를 계정에서 지우지 못했습니다. 잠시 뒤 다시 지우세요.': 'This conversation could not be deleted from your account. Try again in a moment.',
   '로그인이 끝났습니다 — 다시 로그인하세요.': 'You are signed out — sign in again.',
   '추론서버에 닿지 않습니다 ({status}).': 'The inference server cannot be reached ({status}).',
   '추론서버가 거절했습니다: {why}': 'The inference server refused: {why}',

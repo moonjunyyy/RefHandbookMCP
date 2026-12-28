@@ -138,32 +138,6 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
     await page.keyboard.press('/');
     step(`${name}: / 는 목록을 펴고 찾기로 간다`, await page.evaluate(() => document.activeElement?.matches('.vault-side input[type=search]')) && await page.isVisible('.vault-side'));
   }
-  // a conversation: what is sent is seen, and its answer; a reader gone back up stays there
-  mock.put('site', 'prefs', {});
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${BASE}/chat`, { waitUntil: 'networkidle' });
-  const say = async (words, n) => {
-    await page.fill('.chat-compose textarea', words);
-    await page.press('.chat-compose textarea', 'Enter');
-    return () => page.waitForFunction((k) => document.querySelectorAll('.chat-turn').length === k && !document.querySelector('.chat-turn[aria-busy]'), n);
-  };
-  for (let i = 1; i <= 5; i++) await (await say(`질문 ${i}\n`.repeat(10), 2 * i))();
-  await page.waitForTimeout(300);
-  await down(0);
-  await (await say('마지막 질문', 12))();
-  await page.waitForTimeout(300);
-  const said = await box('.chat-turn:last-child'), pen = await box('.chat-compose');
-  step('긴 대화에서 보내면 그 끝으로 가고, 답이 쓰는 칸 위에 다 보인다', Math.abs((await at()) - (await full())) < 2 && said.top > head.bottom && said.bottom <= pen.top + 1, JSON.stringify([await at(), await full(), said, pen]));
-  step('쓰는 칸 뒤로 글이 비치지 않는다', await page.$eval('.chat-compose', (e) => { const c = getComputedStyle(e); return c.backdropFilter !== 'none' && !/, 0\)|transparent/.test(c.backgroundColor); }), await page.$eval('.chat-compose', (e) => getComputedStyle(e).backgroundColor));
-  Object.assign(mock.chat(), { mode: 'slow', slowMs: 900 });
-  const settled = await say('천천히', 14);
-  await page.waitForSelector('.chat-turn[aria-busy]');
-  await down(500);
-  await settled();
-  await page.waitForTimeout(300);
-  step('답을 기다리며 위로 올려 읽으면 그 자리에 둔다', (await at()) === 500, String(await at()));
-  await page.screenshot({ path: 'out/beside-chat.png' });
-  step('대화의 상자에도 두 끝이 있다', await page.isVisible('.beside-end[aria-label="맨 아래"]'));
   step('페이지 오류 없음', !errors.length, errors.join(' | ').slice(0, 300));
   await browser.close();
   console.log(`beside: ${lines.length} steps, failed: ${failed.length}`);

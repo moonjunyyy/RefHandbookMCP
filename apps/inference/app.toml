@@ -1,13 +1,14 @@
 # 대화 — 사이트가 띄운 언어 모델과의 대화.
-# 화면 web/src/apps/inference.ts · 서버는 다른 호스트의 추론 서버(docs/inference.md)
+# 화면은 이 폴더(src/), 서버는 다른 호스트의 추론 서버(docs/inference.md)
 id       = "inference"
 icon     = "💬"
 tags     = ["AI"]
 storage  = true                    # 사람마다의 대화와 그 설정
 upstream = "@@inference_upstream@@/"
 requires = ["inference_upstream", "inference_ca", "inference_cert", "inference_key"]
-module   = "/apps/site/apps/inference.js"
+module   = "app.js"
 pages    = ["/chat", "/chat/"]
+build    = "dist"
 
 # OpenAI 와 같은 꼴의 API(/v1/). 이 호스트의 인증서로 TLS 를 맺고, 답은 쓰이는 대로 흘려보낸다
 [route."/chat/api/"]

@@ -1,7 +1,7 @@
 // The mock site as a Playwright route (no socket: the sandbox forbids listening): the sign-in's frame
 // (/auth/api/v1/me, with the theme from the cookie as sso.py does), its static files (the real ones from
 // src/portal/static), the pages app (web/dist) at every page path and its widgets, the pages' store
-// (/apps/site/api/store/prefs, the real service's shapes), eq-sandbox's widget with its store, and the
+// (/apps/site/api/store/prefs, the real service's shapes), the builds of the apps that have their own, eq-sandbox's widget, and the
 // calendar's and the vault's APIs in memory (the real services' shapes: portal/calendar.py, portal/vault.py).
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +15,6 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];  // agents/providers.EFFORT_SCALE; the order each is tried in is effort_order's
 let kept = {};  // the presets saved here, as they were sent
-const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map(), inference: new Map() };
 const W = (app) => `/apps/site/widgets/${app}.js`;
 // a widget's settings as /me carries them ([ask] of its app's app.toml)
 const P_CAL = { id: 'calendar', label: '캘린더', default: '', from: { path: '/calendar/api/v1/calendars', list: 'calendars', value: 'id', label: 'name' }, all: '모든 캘린더' };
@@ -53,6 +52,12 @@ const CARDS = [
 // site does not: the apps' pages as /me carries them, which are the paths nginx answers with the shell
 const SITE = JSON.parse(process.env.SITE_JSON);
 const DECLARED = SITE.apps;
+const store = Object.fromEntries(DECLARED.filter((x) => x.storage).map((x) => [x.app, new Map()]));  // each app's own, for the person
+// an app of a folder of its own says there what the site answers for it (apps/<id>/e2e/site.js): its service, its pages, its guides
+const APPS = Object.fromEntries(DECLARED.map((x) => [x.app, path.join(x.folder, 'e2e', 'site.js')]).filter(([, at]) => fs.existsSync(at)).map(([app, at]) => [app, require(at)]));
+// where each build is that is not the site's own: what the app's file says, but for the two that are built elsewhere
+const BUILT = { ...Object.fromEntries(DECLARED.filter((x) => x.build && x.app !== 'site').map((x) => [x.app, x.build])),
+                'eq-sandbox': EQ, ...(process.env.WORDGEN_ROOT ? { wordgen: process.env.WORDGEN_ROOT } : {}) };
 // the equations' build is in a repository of its own (EQ_ROOT): without its module the app's page here is a bare document
 const EQ_MODULE = require('fs').existsSync(require('path').join(EQ, 'app.js'));
 const PAGES = DECLARED.filter((x) => x.module && (x.app !== 'eq-sandbox' || EQ_MODULE));
@@ -96,7 +101,7 @@ const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config']; 
 const GRID = 2;
 const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, ...[1, 2, 3, 4].flatMap((r) => [1, 2, 3, 4].map((c) => ({ id: `${c}x${r}`, cols: c * GRID, rows: r * GRID })))];
 // the look's choices (deploy/look.toml, as /me carries them)
-const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen', 'chat'].map(id => id + ':1');
+const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen', ...Object.values(APPS).flatMap((x) => x.guides ?? [])].map(id => id + ':1');
 const LOOK = SITE.look;
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
@@ -439,16 +444,10 @@ function placeFiles(route, req, sub, q, map, opts) {
   return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
 }
 
-// the inference server behind /chat/api/ (m00nny_utils torch/inference/server.py, OpenAI's shapes): one model, and
-// an answer as server-sent events — `mode` ok, down (nginx's 502, the server unreachable) or slow (the answer after
-// `slowMs`, for stopping one); `asked` keeps every request's body
-let chatState;
-const resetChat = () => { chatState = { mode: 'ok', slowMs: 4000, asked: [], answer: (q) => `**받은 말**: ${q}\n\n- 하나\n- 둘\n\n$x^2$` }; };
-
 function reset() {
   kept = {};
   for (const s of Object.values(store)) s.clear();
-  resetChat();
+  for (const x of Object.values(APPS)) x.reset?.();
   said = new Map();
   extraCards = [];
   gone = new Set();
@@ -536,7 +535,7 @@ async function handle(route) {
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
-  if ((m = /^\/apps\/(site|eq-sandbox|wordgen|inference)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
+  if ((m = /^\/apps\/([a-z0-9-]+)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p)) && store[m[1]]) {
     const s = store[m[1]];
     if (!m[2]) return json(route, 200, { keys: [...s.keys()].map((key) => ({ key })) });
     if (req.method() === 'GET') { const v = s.get(m[2]); return v === undefined ? json(route, 404, { error: 'no such key' }) : route.fulfill({ status: 200, contentType: 'application/json', body: v }); }
@@ -579,24 +578,8 @@ async function handle(route) {
     if (!lab.grants[m[1]].length) delete lab.grants[m[1]];
     return json(route, 200, labView());
   }
-  // the inference server
-  if (p.startsWith('/chat/api/v1/')) {
-    if (!uid) return json(route, 401, { error: { message: 'sign in first' } });
-    if (chatState.mode === 'down') return route.fulfill({ status: 502, contentType: 'text/html', body: '<html><body><h1>502 Bad Gateway</h1></body></html>' });
-    if (p === '/chat/api/v1/models') return json(route, 200, { object: 'list', data: [{ id: 'gemma-test', object: 'model', owned_by: 'm00nny_utils' }] });
-    if (p === '/chat/api/v1/chat/completions' && req.method() === 'POST') {
-      const asked = body(req);
-      chatState.asked.push(asked);
-      if (chatState.mode === 'slow') await new Promise((r) => setTimeout(r, chatState.slowMs));
-      const last = [...asked.messages].reverse().find((x) => x.role === 'user');
-      const id = `chatcmpl-${chatState.asked.length}`;
-      const ev = (o) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1767000000, model: 'gemma-test', ...o })}\n\n`;
-      const parts = [ev({ choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] }),
-        ...chatState.answer(last ? last.content : '').match(/[\s\S]{1,6}/g).map((c) => ev({ choices: [{ index: 0, delta: { content: c }, finish_reason: null }] })),
-        ev({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }), 'data: [DONE]\n\n'];
-      try { return await route.fulfill({ status: 200, contentType: 'text/event-stream', body: parts.join('') }); } catch { return undefined; }  // one the page stopped
-    }
-    return json(route, 404, { error: { message: 'no such api' } });
+  for (const x of Object.values(APPS)) {
+    if (x.answer && (await x.answer(route, { path: p, query: q, method: req.method(), uid, body: () => body(req), json: (status, value) => json(route, status, value) })) !== null) return undefined;
   }
   // the calendar
   if (p.startsWith('/calendar/api/v1/')) {
@@ -962,8 +945,10 @@ async function handle(route) {
   for (const x of added.values()) if (x.files[p]) return route.fulfill({ status: 200, contentType: TYPES['.js'], body: x.files[p] });
   if (p === '/apps/eq-sandbox/widget.js') return file(route, EQ, 'widget.js');
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
-  if (p.startsWith('/apps/wordgen/') && !shell(p) && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
-  if (p.startsWith('/apps/eq-sandbox/') && EQ_MODULE && !shell(p)) return file(route, EQ, p.slice('/apps/eq-sandbox/'.length));
+  if ((m = /^\/apps\/([a-z0-9-]+)\/(.*)$/.exec(p)) && BUILT[m[1]] && !shell(p) && (m[1] !== 'eq-sandbox' || EQ_MODULE)) {  // what is no file of the build is a page: the shell's (portal/site.py render_locations)
+    const there = !m[2].includes('..') && fs.existsSync(path.join(BUILT[m[1]], m[2])) && fs.statSync(path.join(BUILT[m[1]], m[2])).isFile();
+    return there ? file(route, BUILT[m[1]], m[2]) : file(route, DIST, 'index.html');
+  }
   if (p.startsWith('/apps/eq-sandbox/') && !EQ_MODULE) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
   if (shell(p)) return file(route, DIST, 'index.html');
   return route.fulfill({ status: 404, body: 'not found' });
@@ -977,7 +962,7 @@ module.exports = {
   // an app built by itself: its module and whatever else it has are `files`, by their addresses (nothing of the site's bundle)
   addApp: (x) => added.set(x.app, { kinds: {}, provides: '', ...x }),
   without: (...apps) => { gone = new Set(apps); },
-  chat: () => chatState,
+  pages: () => Object.values(APPS).flatMap((x) => x.pages ?? []),  // of the apps in their own folders
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,
   signOut: () => { uid = null; },

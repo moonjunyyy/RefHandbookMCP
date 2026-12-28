@@ -3,4 +3,4 @@
 
 import { words } from '/auth/static/site.js';
 
-export const { t, n_ } = words({ en: () => import('./en/inference') });
+export const { t, n_ } = words({ en: () => import('./en') });

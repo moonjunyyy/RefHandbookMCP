@@ -18,30 +18,23 @@ from portal import site
 from portal.config import Settings
 from portal.facts import facts
 from portal.sso import create_app
+from . import front
 from .conftest import SITE
+from .front import ROOT, STATIC, WEB
+from .front import ours as _ours
 from .test_app import FakeKerberos
 from .test_sso import ISS, sign_in
 
-ROOT = Path(__file__).resolve().parents[2]
-STATIC = ROOT / "src" / "portal" / "static"
-WEB = ROOT / "web"
 COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(")
-
-
-def _ours(p: Path) -> bool:
-    return not p.name.startswith("._")
 
 
 # ── C1: colour lives in the tokens only ───────────────────────────────────
 
 def test_the_tokens_are_the_only_place_a_colour_is_named():
-    """theme.css declares the colours; parts.css, the frame and the pages refer to them by name."""
+    """theme.css declares the colours; the other sheets — an app's own too —, the frame and the pages refer to them by name."""
     assert COLOUR.search((STATIC / "theme.css").read_text()), "theme.css holds the colours"
     offenders = []
-    for p in [STATIC / "parts.css", STATIC / "chrome.css", STATIC / "widgets.css", STATIC / "guide.css", STATIC / "background.css", STATIC / "style.css",
-              *sorted((WEB / "src").rglob("*.ts")), *sorted((WEB / "frame").rglob("*.ts")), *sorted((WEB / "widgets").glob("*.ts"))]:
-        if not _ours(p):
-            continue
+    for p in [*(p for p in front.sheets() if p.name != "theme.css"), *front.sources()]:
         for n, line in enumerate(p.read_text().splitlines(), 1):
             if COLOUR.search(line) and "i18n: data" not in line and "colour: ok" not in line:
                 offenders.append(f"{p.relative_to(ROOT)}:{n}: {line.strip()[:90]}")
@@ -50,7 +43,8 @@ def test_the_tokens_are_the_only_place_a_colour_is_named():
 
 SPACE = re.compile(r"(?:^|[;{])\s*(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)?\s*:\s*([^;}]+)", re.M)
 PX = re.compile(r"\d+(?:\.\d+)?px")
-RATCHET_PX = 32  # px literals left in parts.css spacing declarations (hairlines of 1-3px): only down from here
+RATCHET_PX = 32  # px literals left in the parts' spacing declarations (hairlines of 1-3px): only down from here
+PART_SHEETS = [p for p in front.sheets() if p.name in ("parts.css", "chrome.css", "widgets.css") or STATIC not in p.parents]
 
 
 _HAIRLINE = 3
@@ -93,8 +87,9 @@ def test_every_size_follows_the_window():
     assert "--window: min(100vw, 160vh)" in theme and "--reach:" in theme and "--u: calc(" in theme
     assert all(f"--s{i}: " in theme for i in range(1, 6)) and theme.count("var(--u)") >= 8  # the space: one unit's multiples
     stray = []
-    for name in ("theme.css", "chrome.css", "parts.css", "widgets.css", "guide.css", "background.css"):
-        for sel, prop, value in _declarations((STATIC / name).read_text()):
+    for sheet in front.sheets():
+        name = sheet.relative_to(ROOT)
+        for sel, prop, value in _declarations(sheet.read_text()):
             if _NOT_A_SIZE.match(prop) or not any(float(n) > _HAIRLINE for n in _LENGTH_PX.findall(value)):
                 continue
             if prop in _KEPT_PX or (".flow-" in sel and prop in ("font", "font-size")):
@@ -108,7 +103,7 @@ def test_space_is_a_token_scale():
     not numbers; what is left is a ratchet."""
     theme = (STATIC / "theme.css").read_text()
     assert all(f"--{k}:" in theme for k in ("s1", "s2", "s3", "s4", "s5", "pad", "gap", "icon", "icon-big", "cell"))
-    parts = "".join((STATIC / f).read_text() for f in ("parts.css", "chrome.css", "widgets.css"))  # the header and the widgets' parts moved, the count did not
+    parts = "".join(p.read_text() for p in PART_SHEETS)  # the header, the widgets' parts and the apps' own moved, the count did not
     n = sum(len(PX.findall(m.group(1))) for m in SPACE.finditer(parts))
     assert n <= RATCHET_PX, f"px literals in spacing declarations grew: {n} > {RATCHET_PX}"
     assert parts.count("var(--s") > 200  # the scale is what the parts use
@@ -119,7 +114,7 @@ RADIUS = re.compile(r"border-radius\s*:\s*([^;}]+)")
 
 def test_corners_are_the_tokens_a_look_redeclares():
     """§1.3: the corners a person picks (--radius, --radius-s) reach every part — a corner in parts.css uses a size-limited token, a pill (999px), a circle (50%) or a hairline (≤ 3px), never a number of its own."""
-    parts = "".join((STATIC / f).read_text() for f in ("parts.css", "chrome.css", "widgets.css"))
+    parts = "".join(p.read_text() for p in PART_SHEETS)
     own = [v.strip() for v in RADIUS.findall(parts)
            if any(not re.fullmatch(r"0|999px|50%|[0-3]px", w) for w in re.sub(r"var\(--(?:panel|control|grid|piece)-radius\)", "", v).split())]
     assert not own, f"corners of their own in parts.css: {own}"
@@ -134,19 +129,21 @@ def _hosted_apps() -> list[tuple[Path, str]]:
     out = []
     for d in sorted(p for p in APPS.iterdir() if not p.is_symlink() and (p / "src").is_dir()):
         files = [f for f in sorted((d / "src").rglob("*")) if f.suffix in (".ts", ".tsx", ".css") and ".test." not in f.name and _ours(f)]
-        out.append((d, "\n".join(f.read_text() for f in files) + (d / "index.html").read_text()))
+        page = d / "index.html"
+        out.append((d, "\n".join(f.read_text() for f in files) + (page.read_text() if page.is_file() else "")))
     return out
 
 
 def test_every_hosted_app_takes_the_chrome_from_the_frame():
     """docs/frame.md §1, §1.8: the site's header, menus, help and fonts are the frame's on every page — an app exports what
-    draws its page into the element it is given, asks for the chrome only on a page of its own (npm run dev), and writes no
+    draws its page into the element it is given, asks for the chrome only on a page of its own if it has one (npm run dev), and writes no
     link to the site's pages, no header bar, no font source, no message or prompt of its own."""
     apps = _hosted_apps()
     assert apps, "no hosted app with its sources here"
     for d, text in apps:
-        assert "chrome()" in text and "drawPage(" in text, f"{d.name} does not take the site's chrome"
-        assert re.search(r"export default (?:async )?function \w+\(host: HTMLElement, ctx: AppContext\)", text), f"{d.name} has no page module"
+        if (d / "index.html").is_file():
+            assert "chrome()" in text and "drawPage(" in text, f"{d.name} does not take the site's chrome"
+        assert re.search(r"export default (?:(?:async )?function \w+\(host: HTMLElement, ctx: AppContext\)|app\(ctx =>)", text), f"{d.name} has no page module"
         assert not re.search(r"<header|window\.(?:confirm|prompt|alert)\(|createElement\('dialog'\)", text), f"{d.name} draws a part the frame has"
         found = SITE_ROUTE.search(text)
         assert not found, f"{d.name} links a page of the site itself: {found and found.group(0)}"
@@ -171,7 +168,7 @@ def test_nothing_the_site_file_declares_is_repeated_in_the_code():
     ids = [a.id for a in s.apps if a.optional]
     frame_code = "\n".join(p.read_text() for p in (WEB / "frame").rglob("*.ts") if _ours(p))
     assert not [i for i in ids if f"'{i}'" in frame_code], "an app id is named in the frame code"
-    pages = "\n".join(p.read_text() for p in (WEB / "src" / "pages").glob("*.ts") if _ours(p)) + frame_code
+    pages = "\n".join(p.read_text() for p in front.pages()) + frame_code
     assert not [k for k in site.SIZES if f"'{k}'" in pages.replace("'1x1', cols: 1, rows: 1", "")], "a size id is named in the code"
 
 
@@ -414,14 +411,14 @@ EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 def test_a_page_head_carries_no_explanation():
     """pageHead(heading, tabs?) — the signature has no place for one; this is the grep behind it."""
-    for p in filter(_ours, PAGES.glob("*.ts")):
+    for p in front.pages():
         for m in re.finditer(r"pageHead\(([^;]*?)\)\s*[,;)]", p.read_text(), re.S):
             args = m.group(1)
             assert not re.search(r"\bt\('[^']{40,}'", args), f"{p.name}: pageHead carries a sentence: {args[:80]}"
 
 
 def test_explanations_only_go_down():
-    counts = {p.name: len(EXPLANATION.findall(p.read_text())) for p in filter(_ours, PAGES.glob("*.ts"))}
+    counts = {p.name: len(EXPLANATION.findall(p.read_text())) for p in front.pages()}
     assert set(counts) == set(RATCHET), f"a page is missing from the ratchet: {sorted(set(counts) ^ set(RATCHET))}"
     over = {k: (v, RATCHET[k]) for k, v in counts.items() if v > RATCHET[k]}
     assert not over, f"explanatory paragraphs grew (page: now, allowed): {over}"
@@ -549,7 +546,7 @@ def test_where_a_line_may_end_is_one_inherited_rule():
     anywhere = {"dd", ".secret", "code.address", "pre", "ol.history li", ".branches code", "dialog code.root", ".kg-meta",
                 ".kg-text", ".kg-links dd"}
     offenders = []
-    for sheet in sorted(STATIC.glob("*.css")):
+    for sheet in front.sheets():
         for rule in re.finditer(r"([^{}]+)\{([^{}]*)\}", sheet.read_text()):
             selector, body = " ".join(rule.group(1).split("*/")[-1].split()), rule.group(2)
             if "word-break: keep-all" in body and sheet.name != "theme.css":
@@ -590,7 +587,7 @@ def test_the_widths_a_page_is_laid_out_by_are_one_scale():
     fold at 560, 640, 720, 760 and 860 px, each page where its first author stopped."""
     bounds = {560, 760, 1100, 1600}
     stray = []
-    for sheet in sorted(STATIC.glob("*.css")):
+    for sheet in front.sheets():
         for q in re.findall(r"@media[^{]*", sheet.read_text()):
             for kind, n in re.findall(r"(max|min)-width:\s*(\d+)px", q):
                 if (int(n) if kind == "max" else int(n) - 1) not in bounds:

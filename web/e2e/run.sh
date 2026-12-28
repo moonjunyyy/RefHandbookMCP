@@ -11,7 +11,7 @@ export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-ub
 export NODE_PATH=${NODE_PATH:-/work/e2e/node_modules}   # where playwright is installed
 export STATIC_ROOT=${STATIC_ROOT:-$(cd ../../src/portal/static && pwd)}
 export DIST_ROOT=${DIST_ROOT:-$(cd ../dist && pwd)}
-export WORDGEN_ROOT=${WORDGEN_ROOT:-$(cd ../../apps/WordGenerator/dist && pwd)}
+export WORDGEN_ROOT=${WORDGEN_ROOT:-$(cd ../../apps/WordGenerator/dist && pwd)}   # the other apps' builds are where their app.toml says
 export EQ_ROOT=${EQ_ROOT:-$(cd ../../../equation-sandbox/dist 2>/dev/null && pwd || echo /work/frame-e2e/eq)}   # the equations' build (their own repository)
 # what the site's files declare, as /me carries it (portal/declared.py reads them — the mock takes the same declaration)
 export SITE_JSON=${SITE_JSON:-$(PYTHONPATH=../../src python3 site-json.py)}
@@ -44,7 +44,7 @@ head -1 tree.log
 grep '^FAIL' tree.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-# the list beside a long note or conversation (beside.js)
+# the list beside a long note (beside.js)
 if node beside.js > beside.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 beside.log
 grep '^FAIL' beside.log
@@ -72,6 +72,13 @@ grep '^FAIL' between.log
 if node alone.mjs > alone.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 alone.log
 grep '^FAIL' alone.log
+# the apps of a folder of their own, each by what it brings to be tried by (apps/<id>/e2e; site.js is what it says to the mock)
+for t in ../../apps/*/e2e/*.js; do
+  case "$t" in */site.js|*'*'*) continue;; esac
+  if node "$t" > app.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+  head -1 app.log
+  grep '^FAIL' app.log
+done
 # the rules of the main page's arrangement, as they are (arrange.mjs: node reads web/src/lib/arrange.ts)
 if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node home-pick.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # empty home, first-visit guide, widget picker + settings dialog

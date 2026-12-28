@@ -259,8 +259,9 @@ name in `apps` of `deploy/site.toml`, then `sudo deploy/install.sh`.
 
 **One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
 app's `app.toml` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
-at `/apps/site/apps/<id>.js`), 글타래's by the app itself (`module = "app.js"`, under `/apps/wordgen/`), and nothing else
-differs. nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
+at `/apps/site/apps/<id>.js`), the chat's and 글타래's in a folder of their own (`module = "app.js"`, under `/apps/inference/`
+and `/apps/wordgen/`), and nothing else differs. The apps move out of `web/` one by one (site-frame U26; docs/apps.md
+"앱의 폴더"). nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
 
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
 own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in, and with
@@ -268,8 +269,9 @@ own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in
 (`portal/apps.py`, the `<site>-apps` unit), so what they save follows their account. Tokens for it
 are minted for the app's id alone, and the store checks the app in the path against them: one app's
 token does not open another's data. The installer publishes the build `build` names in the app's folder
-(`apps/WordGenerator/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the module
-its `app.toml` names. Until a build with its module is published, the app's address stays the document of the build it has.
+(`apps/inference/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the modules
+its `app.toml` names, and when it asks the site for what the site does not have (a name of the frame, a shared module): it was
+built with a newer one. Until a build with its module is published, the app's address stays what it was.
 
 How it fits together:
 - nginx asks the SSO (`/auth/check`) before every protected request. A browser is known by the
@@ -315,7 +317,8 @@ pages, as long as the API keeps its version.
 |---|---|
 | `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`web/app.toml`: a build, `pages`, no module): nginx answers each with its `index.html` |
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
-| `/apps/site/apps/<id>.js`, `/apps/site/parts/<id>.js` | the modules of the apps whose code is in `web/`, each built by itself (`web/src/apps/`), and what they lend each other |
+| `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | the modules of an app of a folder of its own (`apps/<id>/src/`, built by `web/app.mjs`), with its words and its style beside them |
+| `/apps/site/apps/<id>.js`, `/apps/site/parts/<id>.js` | the same of the apps whose code is still in `web/`, each built by itself (`web/src/apps/`) |
 | `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
@@ -345,6 +348,7 @@ Building and publishing the pages:
 npm ci && npm run build                  # web/dist, and the apps built here (apps/*/dist): one npm workspace
 sudo deploy/install.sh                   # publishes web/dist with everything else, or alone:
 sudo deploy/install.sh --app site web/dist
+sudo deploy/install.sh --back inference  # an app as it was before its last change
 ```
 
 Until the pages app is published, its paths stay with the services that answered them before (the
@@ -358,8 +362,10 @@ Updates do not refuse anyone:
   services one at a time. (Moving onto the sockets the first time stops each service once: it holds
   the port the socket needs.)
 - A published app is a directory per build, and `/apps/<id>` a symlink swapped onto the new one in a
-  single rename: nginx serves the old build or the new one, never a half-copied one. The previous
-  build is kept.
+  single rename: nginx serves the old build or the new one, never a half-copied one. A build that is
+  served already is not published again, so the one kept beside it is the one from before a change, however often the
+  site was installed since; `--back <id>` serves it, and again brings back the other. The service an app calls, and the
+  site's frame, are not put back with it.
 - nginx is reloaded, not restarted. The runner resumes its agents after a restart (their leases
   expire and the next runner takes them).
 

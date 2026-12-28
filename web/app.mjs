@@ -1,0 +1,19 @@
+// An app of a folder of its own (apps/<id>), built: `npm run build` in it, or `node web/app.mjs apps/<id>` (docs/apps.md
+// "앱의 폴더", docs/frame.md §1.10). What the app may be is by the name of its sources, and each becomes the module of that
+// name, which its app.toml names:
+//
+//   src/app.ts      dist/app.js       its pages (`module`)
+//   src/widgets.ts  dist/widgets.js   its widgets (`widgets`)
+//   src/parts.ts    dist/parts.js     what it lends the other apps (`provides`)
+//
+// The app is not told its address, nor the site's: its own files are found beside the module, wherever it is published.
+
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { modules, tsc } from './modules.mjs';
+
+const app = resolve(process.argv[2] ?? '.');
+const input = Object.fromEntries(['app', 'widgets', 'parts'].map(x => [x, join(app, 'src', `${x}.ts`)]).filter(([, from]) => existsSync(from)));
+if (!Object.keys(input).length) { console.error(`${app}: no src/app.ts, src/widgets.ts or src/parts.ts`); process.exit(2); }
+tsc(join(app, 'tsconfig.json'), '--noEmit');
+await modules({ root: app, base: './', input, empty: true });

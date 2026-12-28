@@ -60,7 +60,7 @@ def test_there_is_one_kind_of_app():
         if a.module.startswith("/apps/site/apps/"):
             assert (REPO / "web/src/apps" / a.module.removeprefix("/apps/site/apps/").replace(".js", ".ts")).is_file(), a.id
         elif a.module:
-            assert a.module == f"/apps/{a.id}/app.js" and a.build and a.pages == (f"/apps/{a.id}/",)
+            assert a.module == f"/apps/{a.id}/app.js" and a.build and a.pages
     # what the frame is told: the module and the paths, for whoever may see the app
     assert {"app": "wordgen", "module": "/apps/wordgen/app.js", "paths": ["/apps/wordgen/"]} in s.pages_for()
 
@@ -350,7 +350,7 @@ def test_the_chat_is_an_app_where_the_host_reaches_an_inference_server(tmp_path)
     f = _host(tmp_path, "gpu", SITE.read_text(), local)
     s = site.load(f, facts(str(f)))
     chat = next(a for a in s.apps if a.id == "inference")
-    assert chat.module == "/apps/site/apps/inference.js" and chat.pages == ("/chat", "/chat/") and chat.storage
+    assert chat.module == "/apps/inference/app.js" and chat.pages == ("/chat", "/chat/") and chat.links[0].href == "/chat" and chat.storage
     assert chat.audience == "inference" and "inference" in s.audiences and chat.icon and chat.text("title", "en") == "Chat"
     out = site.render_locations(s, "m00nny")
     api = _blocks(out)("location /chat/api/")

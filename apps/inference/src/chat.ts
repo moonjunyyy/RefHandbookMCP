@@ -6,13 +6,13 @@
 // could not be answered says why beside a way to send it again: what was written is never lost. The conversations,
 // their settings and the settings a new one starts with are the person's own, in the app's store.
 
-import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, meta, onMenu, pageHead, primaryLink, replace, store, tag, title } from '/auth/static/site.js';
-import type { MenuSection } from '/auth/static/site.js';
-import { t } from '../i18n/inference';
+import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
+import type { AppContext, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
+import { t } from './i18n';
 
-const APP = 'inference';
-const API = '/chat/api/v1';  // the inference server's /v1/, through the site (apps/inference/app.toml)
+const STYLE = new URL('./app.css', import.meta.url).href;
+const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
 const LIST = 'chats';
 const DEFAULTS = 'settings';
 const TITLE_CHARS = 40;
@@ -61,11 +61,11 @@ function signIn(next: string): void {
 }
 
 /** A conversation's page: the list beside it, the one open (none: a new one, saved at its first message). */
-export async function chat(id = ''): Promise<void> {
+export async function chat(ctx: AppContext, id = ''): Promise<void> {
   title(t('대화'));
   keys([]);
   if (!frame.uid) { signIn(id ? hrefOf(id) : '/chat'); return; }
-  const kept = store(APP);
+  const kept = ctx.store, dressed = ctx.style(STYLE);
   const held = await kept.keys();  // a first visit holds none: nothing is asked for that is not there
   const listed: Listed[] = (await kept.get<{ list: Listed[] }>(LIST, held))?.list ?? [];
   const defaults: Settings = { ...NONE, ...(await kept.get<Settings>(DEFAULTS, held) ?? {}) };
@@ -113,8 +113,7 @@ export async function chat(id = ''): Promise<void> {
   };
   const remove = async (x: Listed): Promise<void> => {
     if (!await dialog(t('대화 지우기'), h('p', null, t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: x.title })), { ok: t('지우기'), danger: true })) return;
-    await kept.put(keyOf(x.id), null);  // this browser's copy too: it is not read back as the conversation
-    try { await fetch(`/apps/${APP}/api/store/${encodeURIComponent(keyOf(x.id))}`, { method: 'DELETE', credentials: 'same-origin' }); } catch { /* the null stands */ }
+    if (!await kept.drop(keyOf(x.id))) { flash('error', t('이 대화를 계정에서 지우지 못했습니다. 잠시 뒤 다시 지우세요.')); return; }
     const at = listed.findIndex(y => y.id === x.id);
     if (at >= 0) listed.splice(at, 1);
     await saveList();
@@ -336,6 +335,7 @@ export async function chat(id = ''): Promise<void> {
   const page = h('div', { class: 'chat' });
   const rail = beside(page, aside, list, t('목록'));
   page.append(rail.el, h('section', { class: 'chat-talk' }, head, status, log, compose));
+  await dressed;
   replace(main(), page);
   const left = new AbortController();
   window.addEventListener('scroll', () => {

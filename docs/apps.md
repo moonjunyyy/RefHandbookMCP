@@ -33,7 +33,7 @@ description = "Today's experiments, a line each"
 about       = "Write down experiments by day. What you write stays with your account."
 ```
 
-이 앱은 `/apps/lablog/` 에서 열린다. 화면의 규약(모듈이 받는 것)은 `docs/frame.md` §1.8 에, 사이트에서 가져다 쓰는 것(프레임, 파일 보기 같은 공유 모듈)은 §1.10 에 있다.
+이 앱은 `/apps/lablog/` 에서 열린다. 짓고 게시하는 법은 아래 "앱의 폴더"에, 화면의 규약(모듈이 받는 것)은 `docs/frame.md` §1.8 에, 사이트에서 가져다 쓰는 것(프레임, 파일 보기 같은 공유 모듈)은 §1.10 에 있다.
 
 ## 앱이 어디서 오는가
 
@@ -52,6 +52,34 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 - **이 호스트에서만 다른 곳**이면 `site.local.toml` 의 `[source]` 에 적는다.
 - 목록에 있는 앱이 그 자리에 없으면 설치기는 아무것도 건드리지 않고 멈춘다. 그대로 가면 앱이 말없이 사라지기 때문이다.
 
+## 앱의 폴더
+
+이 저장소의 앱은 `apps/<id>/` 한 곳에 다 있다. 대화(`apps/inference/`)가 본보기다.
+
+| 자리 | 무엇 |
+|---|---|
+| `app.toml` | 선언. `module = "app.js"`, `build = "dist"` |
+| `package.json` | 이름과 `"build": "node ../../web/app.mjs"` 한 줄. 의존하는 패키지가 있으면 여기에 적는다 |
+| `tsconfig.json` | `{ "extends": "../../web/tsconfig.json", "include": ["src"] }` — 프레임과 공유 모듈의 타입이 따라온다 |
+| `src/app.ts` | 화면. 짓고 나면 `dist/app.js` |
+| `src/widgets.ts`, `src/parts.ts` | 있으면 홈의 위젯(`widgets = "widgets.js"`)과 다른 앱에게 주는 부품(`provides = "parts.js"`) |
+| `src/i18n/index.ts`, `src/i18n/en.ts` | 앱의 말. 한국어가 원문이고 영어는 읽는 사람만 받는다 |
+| `src/*.css` | 앱만의 스타일. `ctx.style(new URL('./app.css', import.meta.url).href)` 로 입는다. 색과 길이는 사이트의 토큰으로만 적는다 |
+| `e2e/*.js` | 화면 시험. `web/e2e/kit.js` 의 `run` 위에 쓰고, `web/e2e/run.sh` 가 찾아 돌린다 |
+| `e2e/site.js` | 시험의 모의 사이트가 이 앱의 서버 대신 할 답과, 폭 · 배치를 재는 시험이 열어 볼 페이지 |
+
+```sh
+npm run build -w apps/inference                              # 이 앱만 짓는다. 뿌리의 npm run build 는 모두
+sudo deploy/install.sh --app inference apps/inference/dist   # 이 앱만 게시한다. 서비스는 그대로 돈다
+sudo deploy/install.sh --back inference                      # 직전 게시로 되돌린다. 한 번 더 치면 다시 앞으로
+```
+
+- 앱은 제 주소를 모른다. 제 파일은 `import.meta.url` 로, 저장소는 `ctx.store` 로 찾는다. 폴더 밖의 파일은 부르지 않는다: 프레임과 공유 모듈은 주소로, 다른 앱의 것은 이름으로 청한다.
+- 설치기는 지금 게시된 것과 같은 빌드를 다시 게시하지 않는다. 그래서 "직전 게시"는 늘 마지막으로 바뀌기 전의 것이다.
+- 사이트에 없는 이름이나 모듈을 부르는 빌드는 게시하지 않고 무엇이 없는지 말한다. 새 프레임에 기대는 앱이면 사이트를 먼저 설치한다.
+- 되돌린 뒤 설치를 다시 돌리면 `dist` 에 있는 것이 게시된다. 되돌린 채로 두려면 고친 것을 지은 뒤에 설치한다.
+- 빌드 도구가 따로 필요하면(글타래는 React 를 쓴다) `package.json` 의 `build` 가 제 것을 부르면 된다. 지켜야 하는 것은 `app.toml` 이 적은 모듈이 나오는 것뿐이다.
+
 ## 칸
 
 ### 앱
@@ -62,7 +90,7 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 | `icon`, `tags` | 이모지나 한두 글자, 태그는 연구 · 글쓰기 · AI · 도구 · 일정 · 자료 가운데서 |
 | `module` | 화면을 그리는 ES 모듈. 제 빌드 안의 경로이거나 `/` 로 시작하는 주소 |
 | `pages` | 그 모듈이 그리는 주소. `/` 로 끝나면 그 아래 전부. 빌드가 있는 앱은 적지 않으면 `/apps/<id>/` |
-| `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다 |
+| `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다. `module` 이 적은 파일이 그 안에 있어야 게시된다 |
 | `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다. 둘 수 있는 양은 아래 "저장소의 양" |
 | `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `handbook`). 토큰은 앱의 `id` 앞으로 나온다 |
 | `upstream`, `audience` | 서비스가 사이트의 것이 아니거나, 토큰의 주인이 `id` 와 다를 때 |
