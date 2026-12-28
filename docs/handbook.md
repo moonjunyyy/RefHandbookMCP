@@ -126,7 +126,7 @@ card capability record, an import) save without a base and replace what is store
 | `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused; `push(lane='feedback')` leaves word of what of the service itself stood in the way, and an administrator's `pop(lane='feedback')` takes it up (docs/board.md, "Reports") |
 | `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
-| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
+| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `same`, `contradicts`, `narrows`, `apart` (what two statements held side by side are to each other: "Near statements" below), `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
 | `carry` | Keep one open directive open past the session, with the reason |
 | `end` | Close the session. Nothing holds it open: what it pushed and did not do goes to the shared lane, a check error of a topic it worked in is queued there for that topic's next session, and the open directives of those topics are named |
 | `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md); a new topic whose words overlap an existing topic's is refused without `why_new` |
@@ -254,6 +254,18 @@ through and each is queued, mandatory, so the next pop takes it first. They were
 asked for one more read. The queued item holds the same pair (a write, the read it waits for) placed
 before the next step instead of after the work. A write refused for what it holds (two statements, a long
 text, a missing node, a conflict) is still refused, and queues `sys-refusal`. `RHB_GATES=off` queues none.
+
+**Near statements** (`near.py`). A statement that is added or reworded comes back with the ones to hold it
+against, and one mandatory item (kind `near`) that is done only when each of them has its word in the `ack`:
+`same`, `contradicts`, `narrows`, `replaces` or `apart`. The word is the link that is made, so a judged pair is
+not asked about again until one of the two is reworded. Two that contradict each other (or say the same) and
+are both in use are an error of their topics, queued at every `end` until one gives way; so is a statement that
+says again what was withdrawn. Near is by shared letters, three at a time (SQLite's trigram index, bm25): the
+whole text against every statement of the store, the withdrawn ones too, at most five; and, inside the topic,
+each short denial ("…은 없다", "not …") against the statements that speak of what it denies, both ways, at most
+three each. Measured on the ledger of 2026-12-28 (5,000 statements): of 45 pairs where one statement had
+replaced another, the old one is shown for 32; a write shows 2.4 on average, none for one in five, and takes
+80 ms. A contradiction that shares no words is not found, and the judgment itself is the model's.
 
 **Nodes.** A node holds one statement. Its type says what kind (directive, criterion, reading, symbol,
 assumption, unknown, result, object, claim, approximation, parked, plan, document), its state where it

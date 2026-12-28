@@ -23,11 +23,11 @@ def read(w, *cards):
 
 
 def queued(w) -> list[str]:
-    """What is queued, mandatory, for the session: card ids and task texts."""
+    """What is queued, mandatory, for the session: card ids and task texts (the near statements: test_near.py)."""
     g = graphs.G()
     return [r[0] or r[1] for r in g.db.execute(
         "SELECT ref, text FROM k_queue WHERE state = 'ready' AND mandatory = 1 AND lane = 'session' AND session = ?"
-        " ORDER BY id", (w.s,))]
+        " AND kind != 'near' ORDER BY id", (w.s,))]
 
 
 def test_the_server_holds_the_cards_the_gates_name(w, hb):
