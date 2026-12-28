@@ -49,7 +49,7 @@ const MEASURE = (scope) => {
     const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     const key = `${el.tagName}.${el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className}`;
     const where = r.bottom > innerHeight - 10 || r.top < 0 ? 'off' : 'on';
-    out.push({ key, text: text.slice(0, 18), ratio: +ratio.toFixed(2), fg: fg.slice(0, 3).join(','), bg: bg.slice(0, 3).join(','), size: cs.fontSize, where, op: cs.opacity, disabled: !!el.disabled });
+    out.push({ key, text: text.slice(0, 18), ratio: +ratio.toFixed(2), fg: fg.slice(0, 3).join(','), bg: bg.slice(0, 3).join(','), size: cs.fontSize, where, op: cs.opacity, disabled: !!el.disabled || !!el.closest('[aria-disabled="true"]') });
   }
   return out;
 };

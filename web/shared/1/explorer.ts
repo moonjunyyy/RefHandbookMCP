@@ -87,6 +87,8 @@ export interface Explorer {
   head(dir: () => string): HTMLElement;
   /** Open the folders above `path` (and it, when it is a folder) and mark it. */
   reveal(path: string): Promise<void>;
+  /** Open the folders down to `path`; its row, when it has one. What is marked stays marked. */
+  unfold(path: string): Promise<HTMLElement | null>;
   /** List the tree again as it stands (the open folders stay open). */
   refresh(): Promise<void>;
   /** An entry's actions: at its row, and at the head of the page that shows it (`here`: no "open"). */
@@ -143,11 +145,11 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   function mark(): void {
     for (const li of tree.querySelectorAll<HTMLElement>('li.current')) li.classList.remove('current');
-    if (!current) return;
-    const at = tree.querySelector<HTMLElement>(`li[data-path="${CSS.escape(current)}"]`)
-      ?? tree.querySelector<HTMLElement>(`details[data-dir="${CSS.escape(current)}"]`)?.parentElement;
-    at?.classList.add('current');
+    if (current) rowOf(current)?.classList.add('current');
   }
+
+  const rowOf = (path: string): HTMLElement | null => tree.querySelector<HTMLElement>(`li[data-path="${CSS.escape(path)}"]`)
+    ?? tree.querySelector<HTMLElement>(`details[data-dir="${CSS.escape(path)}"]`)?.parentElement ?? null;
 
   function row(e: Entry): HTMLElement {
     const more = menuButton(() => menu(e), t('{name} 의 메뉴', { name: e.name }));
@@ -195,8 +197,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     });
   }
 
-  async function reveal(path: string): Promise<void> {
-    current = path;
+  async function unfold(path: string): Promise<HTMLElement | null> {
     let dir = '';
     for (const part of path.split('/').filter(Boolean)) {
       dir = inside(dir, part);
@@ -206,6 +207,12 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       if (!d.open) { open.add(dir); keep(); d.open = true; }
       if (!sub.dataset.filled) await fill(sub, dir);
     }
+    return rowOf(path);
+  }
+
+  async function reveal(path: string): Promise<void> {
+    current = path;
+    await unfold(path);
     mark();
   }
 
@@ -500,5 +507,5 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   takeDrops(tree);
   void fill(tree, '');
-  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, moveTo, remove, drag, send, takeDrops };
+  return { tree, head, reveal, unfold, refresh, menu, makeFolder, newFile, move, moveTo, remove, drag, send, takeDrops };
 }

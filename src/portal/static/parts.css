@@ -893,20 +893,37 @@ ul.todo-rows { list-style: none; margin: 0; padding: 0; }
 
 /* ── a list beside what is read from it (web/shared/1/beside.ts; docs/frame.md R16): the notes, the conversations. The rail
    stays under the site's header (--head-h: its height where it stays, 0 where it goes with the page); in it the list
-   alone scrolls. On a narrow window the rail is a button over the text, and the list a panel under it */
+   alone scrolls, and at its foot are the text's two ends. On a narrow window the rail is a bar over the text — the list's
+   button, the two ends — and the list a panel under it */
 .beside { display: grid; grid-template-columns: var(--beside-w) minmax(0, 1fr); gap: var(--s5); align-items: start; }
-.beside-rail { position: sticky; top: calc(var(--head-h, 0px) + var(--s3)); z-index: 5; min-width: 0; }
+.beside-rail { position: sticky; top: calc(var(--head-h, 0px) + var(--s3)); z-index: 5; min-width: 0; display: flex; flex-direction: column;
+               /* what main's own margins leave of the window: beside a short text a long list makes no page that scrolls */
+               max-height: calc(100vh - var(--head-h, 0px) - var(--s4) - var(--s5)); max-height: calc(100dvh - var(--head-h, 0px) - var(--s4) - var(--s5)); }
+.beside > :focus { outline: none; }  /* the text, once something is picked: the keys that scroll are its */
 .beside-toggle { display: none; }
-.beside-side { display: flex; flex-direction: column; max-height: calc(100vh - var(--head-h, 0px) - 2 * var(--s3)); max-height: calc(100dvh - var(--head-h, 0px) - 2 * var(--s3)); }
+.beside-bar { order: 1; flex: none; margin-top: var(--s2); padding-top: var(--s1); border-top: 1px solid var(--line); }
+.beside-bar:has(> .beside-ends[hidden]) { display: none; }
+.beside-ends { display: flex; gap: var(--s1); }
+.beside-ends[hidden] { display: none; }
+.beside-end { gap: var(--s1); }
+button.secondary.beside-end { padding: 0 var(--s2); border-color: transparent; font-weight: 500; }
+.beside-end[aria-disabled=true] { opacity: .5; cursor: default; }
+.beside-side { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .beside-side > * { flex: none; }
 .beside-side > .beside-list { flex: 0 1 auto; min-height: 0; margin-top: var(--s2); overflow-y: auto; overscroll-behavior: contain; }
 @media (max-width: 760px) {
   .beside { display: block; }
-  .beside-rail { top: calc(var(--head-h, 0px) + var(--s2)); margin-bottom: var(--s3); pointer-events: none; }  /* the text beside the button is the reader's */
-  .beside-rail > * { pointer-events: auto; }
-  .beside-toggle { display: inline-flex; align-items: center; gap: var(--s1); max-width: 100%; }
-  /* it stands over the text: its ground is whole, pressed or pointed at too */
-  button.secondary.beside-toggle, button.secondary.beside-toggle:is(:hover, :active, :focus-visible) { background-color: var(--card); box-shadow: var(--shadow-pop); }
+  .beside-rail { display: block; max-height: none; top: calc(var(--head-h, 0px) + var(--s2)); margin-bottom: var(--s3); pointer-events: none; }  /* the text beside the buttons is the reader's */
+  .beside-rail :is(button, .beside-side) { pointer-events: auto; }
+  .beside-bar, .beside-bar:has(> .beside-ends[hidden]) { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin: 0; padding: 0; border: 0; }
+  .beside-toggle { display: inline-flex; align-items: center; gap: var(--s1); min-width: 0; }
+  .beside-ends { flex: none; gap: var(--s2); }
+  .beside-word { display: none; }
+  .beside-end[aria-disabled=true] { visibility: hidden; }  /* where the reader is: the other keeps its place */
+  /* they stand over the text: their ground is whole, pressed or pointed at too */
+  button.secondary.beside-end { width: var(--control-h); padding: 0; border-color: var(--accent); }
+  .beside-bar > button.secondary, .beside-ends > button.secondary,
+  :is(.beside-bar, .beside-ends) > button.secondary:is(:hover, :active, :focus-visible) { background-color: var(--card); box-shadow: var(--shadow-pop); }
   .beside-name { min-width: 0; max-height: 1lh; overflow: hidden; white-space: normal; text-align: left; }  /* cut between words, as .fold-title */
   .beside-side { display: none; }
   .beside.side-open .beside-side { display: flex; position: absolute; left: 0; right: 0; top: calc(100% + var(--s1)); padding: var(--s2) var(--s3);
@@ -959,6 +976,17 @@ ul.todo-rows { list-style: none; margin: 0; padding: 0; }
 .vault-side ul.tree.hits li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .vault-side .snippet { margin: 2px 0 0; }
 .vault-side .tree-head { margin: 0 0 var(--s1); }
+/* where the open note is, a line a level, each set in from the one before: the vault's Home, the folders, the note. A name
+   is cut between words (.rec-desc), the note's own at its second line; very deep, the way scrolls in its third of the window */
+.way { max-height: 33vh; overflow-y: auto; margin-top: var(--s1); padding: var(--s1) 0; border-block: 1px solid var(--line); font-size: .92rem; line-height: 1.35; }
+.way ol { list-style: none; margin: 0; padding: 0; }
+.way ol ol { padding-left: var(--s3); }
+.way :is(a, button.link) { display: flex; align-items: flex-start; justify-content: flex-start; gap: var(--s1); width: 100%; min-width: 0; padding: var(--s1); font: inherit; color: var(--text); text-align: left;
+                           text-decoration: none; border-radius: var(--control-radius); }
+.way :is(a, button.link):hover { background: var(--soft); text-decoration: none; }
+.way span { min-width: 0; max-height: 1lh; overflow: hidden; }
+.way :is(a, button.link)[aria-current] { font-weight: 600; color: var(--accent); }
+.way [aria-current] span { max-height: 2lh; }
 .vault-side .tree-head button { padding: var(--s1) var(--s3); }
 /* the one file view (web/shared/1/explorer.ts) in that side: a row's ⋯ shows with the pointer or the focus on the row (always where
    there is no pointer to hover with); the folder or the file that is open is marked */
@@ -1010,7 +1038,7 @@ form .fields-if > :is(label, .cols, fieldset) { margin: 0; }
               white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; color: var(--text); background: var(--card); border: 1px solid var(--accent);
               border-radius: var(--control-radius); box-shadow: var(--shadow); }
 body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
-ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td, .crumbs a.drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
+ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td, .crumbs a.drop, .way .drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 ul.tree.explorer li, ul.tree.explorer summary, table.files tbody tr { -webkit-touch-callout: none; }
 ul.tree.explorer summary a:hover { text-decoration: underline; }
 .vault-side .tree-head { display: flex; flex-wrap: wrap; gap: var(--s1); }
@@ -1038,7 +1066,7 @@ ul.tree.explorer summary a:hover { text-decoration: underline; }
 .vault-status .vault-path { margin: var(--s1) 0 0; }
 dialog code.root { display: block; padding: var(--s1) var(--s2); background: var(--soft); border-radius: var(--control-radius); overflow-wrap: anywhere; }
 .note { min-width: 0; }
-.note-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-bottom: var(--s2); }
+.note-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
 .note-head h1 { margin: 0; font-size: 1.5rem; }
 .note-head .actions { display: flex; gap: var(--s3); align-items: center; margin: 0; }
 /* the backlinks: a pill that says how many; pressed, the list opens under it */

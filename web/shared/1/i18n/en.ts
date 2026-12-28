@@ -21,6 +21,7 @@ export default {
   '{n}개': '{n}',
   '{name} 을(를) 옮길 폴더': 'The folder to move {name} into',
   '맨 위': 'Top',
+  '맨 아래': 'Bottom',
   '외 {n}개': 'and {n} more',
   '지우기': 'Delete',
   '{n}개 지우기': 'Delete {n}',

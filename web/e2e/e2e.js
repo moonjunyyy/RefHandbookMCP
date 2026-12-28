@@ -795,7 +795,7 @@ async function run() {
   step('백링크는 그 뒤에 채워진다', (await texts(page, 'details.backlinks:not(.joined) summary'))[0] === '백링크 1');
   mock.slowLinks(0);
   step('수식이 있는 노트가 KaTeX 청크를 가져왔다', fetched.some((u) => /katex/i.test(u)), fetched.filter((u) => /assets/.test(u)).join(' '));
-  step('노트의 첫 요소는 Home 노트다', (await texts(page, '.note-head h1'))[0] === 'Home' && (await texts(page, '.note-body h1'))[0] === 'Home');
+  step('노트의 첫 요소는 Home 노트다', (await texts(page, '.note h1')).join() === 'Home');
   step('위키링크가 노트로 가고 없는 노트는 표시된다', (await page.$eval('.note-body a.wikilink', (a) => a.getAttribute('href'))) === '/vault/v1/Ideas/Operators.md'
     && (await texts(page, '.note-body a.wikilink'))[1] === 'the algebras'
     && !(await page.$('.note-body a.wikilink.missing')));
@@ -835,7 +835,7 @@ async function run() {
     (await page.isChecked('.note-head label.switch input')) && (await page.inputValue('textarea.editor')) === attemptedDraft);
   page.once('dialog', dialog => dialog.accept());
   await open(page, `${BASE}/vault/v1/Ideas/Operators.md`, '.note-body');
-  step('주소로 노트를 연다', (await texts(page, '.note-head h1'))[0] === 'Ideas/Operators' && (await texts(page, '.vault-side li.current a'))[0] === 'Operators');
+  step('주소로 노트를 연다', (await texts(page, '.note-head h1'))[0] === 'Operators' && (await texts(page, '.vault-side li.current a'))[0] === 'Operators');
   step('없는 위키링크는 이동 링크가 아니라 표시 텍스트다',
     (await texts(page, '.note-body span.wikilink.missing'))[0] === 'Missing note'
     && !(await page.$('.note-body a.wikilink.missing')));
@@ -895,7 +895,9 @@ async function run() {
   await page.waitForSelector('dialog[open] input[type=text]');
   await page.fill('dialog input[type=text]', 'Ideas/Ops');
   await page.click('dialog button:text-is("옮기기")');
-  await page.waitForSelector('.note-head h1:text-is("Ideas/Ops")');
+  // where the open note is: the path in the side (over the note its title alone)
+  const way = (p) => page.waitForFunction((want) => [...document.querySelectorAll('.way li > :is(a, button)')].map((x) => x.textContent.trim()).join('/') === want, `Home/${p}`);
+  await way('Ideas/Ops');
   step('노트를 옮기면 새 주소로 열린다', page.url().endsWith('/vault/v1/Ideas/Ops.md') && mock.files().has('Ideas/Ops.md') && !mock.files().has('Ideas/Operators.md'));
   await menuOf(page, '.vault-side ul.tree li[data-path="Lie algebras.md"]');
   await pickItem(page, '열기');
@@ -949,10 +951,10 @@ async function run() {
     return seen;
   };
   const dragged1 = await dragRow('.vault-side ul.tree li[data-path="Lie algebras.md"] > a', '.vault-side ul.tree details[data-dir="Ideas"] > summary');
-  await page.waitForSelector('.note-head h1:text-is("Ideas/Lie algebras")');
+  await way('Ideas/Lie algebras');
   step('트리의 줄을 폴더로 끌면 이름이 포인터를 따라오고 그 폴더로 옮겨진다', dragged1.join() === 'Lie algebras,SUMMARY' && mock.files().has('Ideas/Lie algebras.md') && !(await page.$('.drag-ghost')), dragged1.join());
   await dragRow('.vault-side ul.tree li[data-path="Ideas/Lie algebras.md"] > a', '.vault-side ul.tree li[data-path="Home.md"] > a');
-  await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
+  await way('Lie algebras');
   step('폴더 밖의 줄에 놓으면 맨 위로 옮겨진다', mock.files().has('Lie algebras.md') && !mock.files().has('Ideas/Lie algebras.md'));
   const pressed = await page.evaluate(async () => {
     const row = document.querySelector('.vault-side ul.tree li[data-path="Lie algebras.md"]'), to = document.querySelector('.vault-side ul.tree details[data-dir="Ideas"] > summary');
@@ -966,10 +968,11 @@ async function run() {
     document.dispatchEvent(ev('pointerup', at(to)));
     return [early, late];
   });
-  await page.waitForSelector('.note-head h1:text-is("Ideas/Lie algebras")');
+  await way('Ideas/Lie algebras');
   step('손가락: 길게 눌러야 ghost 가 뜨고, 폴더에 놓으면 옮겨진다', pressed.join() === 'false,true' && mock.files().has('Ideas/Lie algebras.md'), pressed.join());
-  await dragRow('.vault-side ul.tree li[data-path="Ideas/Lie algebras.md"] > a', '.vault-side ul.tree li[data-path="Home.md"] > a');
-  await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
+  const onWay = await dragRow('.vault-side ul.tree li[data-path="Ideas/Lie algebras.md"] > a', '.way a');
+  await way('Lie algebras');
+  step('경로의 한 단에 놓아도 그 폴더로 옮겨진다', onWay[1] === 'A' && mock.files().has('Lie algebras.md') && !mock.files().has('Ideas/Lie algebras.md'), onWay.join());
   // (f3) adding a vault: inside the offered root; refused with a reason; a missing folder is a status card with a retry; taken off
   // with one place the dialog is still a list — the case in which it used to be the same fixed text as before
   mock.places([{ path: '/data/tester', group: null, ready: true, why: '' }]);

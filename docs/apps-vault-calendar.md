@@ -86,7 +86,7 @@
 `GET vaults` → `{vaults:[{id,name,path,status}], roots:[…]}` · `POST vaults {path, name}` · `DELETE vaults/{id}`(등록만 지움) · `GET vaults/{id}/tree` · `GET vaults/{id}/file?path=` → `{path, text, sha256, mtime}` · `PUT vaults/{id}/file?path=` (`If-Match`) · `GET vaults/{id}/raw?path=` (첨부) · `POST vaults/{id}/move {from, to}` · `DELETE vaults/{id}/file?path=` → `.trash` · `GET vaults/{id}/search?q=` · `GET vaults/{id}/links?path=` → `{links, backlinks}` · `GET vaults/{id}/recent?n=`.
 
 ### 4.3 페이지 `/vault`
-첫 요소는 **노트**(Home.md 가 있으면 그것, 없으면 첫 노트). 왼쪽 **트리**(접히는 폴더, 끝 행 '새 노트'), 위 **검색 하나**(결과가 트리 자리에). 노트 머리: 경로 · 보기↔편집 **스위치** · 백링크 ⓘ. 편집은 같은 자리의 `textarea`(저장 = 버튼 하나, 충돌이면 flash 한 줄; CodeMirror 는 이 묶음 밖). 렌더는 브라우저에서 `markdown-it` + wikilink + KaTeX(페이지 묶음에만 든다 — 동적 import). 볼트가 여럿이면 머리의 칩, 없으면 빈 상태 = '볼트 추가' 대화상자(경로·이름; 뿌리 목록을 보여 준다). 주소: `/vault`, `/vault/<id>/<path>`.
+첫 요소는 **노트**(Home.md 가 있으면 그것, 없으면 첫 노트). 왼쪽 **트리**(접히는 폴더, 끝 행 '새 노트'), 위 **검색 하나**(결과가 트리 자리에). 노트 머리: 제목(2026-12-28 부터; 경로는 왼쪽 상자에 한 단에 한 줄로 — U80) · 보기↔편집 **스위치** · 백링크 ⓘ. 편집은 같은 자리의 `textarea`(저장 = 버튼 하나, 충돌이면 flash 한 줄; CodeMirror 는 이 묶음 밖). 렌더는 브라우저에서 `markdown-it` + wikilink + KaTeX(페이지 묶음에만 든다 — 동적 import). 볼트가 여럿이면 머리의 칩, 없으면 빈 상태 = '볼트 추가' 대화상자(경로·이름; 뿌리 목록을 보여 준다). 주소: `/vault`, `/vault/<id>/<path>`.
 
 ### 4.4 위젯
 `recent`(최근 노트, 1x1): 7일 동안 고친 수와 14일의 활동, 최근 고친 노트(폴더, 얼마 전) — 칸이 담는 만큼. `tags`(태그, 1x1): 태그별 노트 수 막대, 누르면 볼트 검색(`/vault/<id>?q=<tag>`). `home`(Home, 2x2): Home.md 를 그려 보인다(이 모듈만 markdown-it 을 품는다). 모듈 `/apps/site/widgets/vault.js`, 부품은 프레임의 것(`docs/frame.md` §4.2).

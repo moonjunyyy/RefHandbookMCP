@@ -1,9 +1,10 @@
 // The notes (/vault, /vault/<vault>/<path>): a person's markdown vaults — the directories Obsidian opens —
 // read and written here (docs/apps-vault-calendar.md §4.3, §7.5). The first thing on the page is the
-// note (Home when there is one); beside it the tree — the site's one file view (lib/explorer.ts): new note and
+// note (Home when there is one); beside it the tree — the site's one file view (shared/1/explorer.ts): new note and
 // new folder at its head, every row's menu (open, rename or move, delete; a folder: a new note or folder in it) — and
-// the vault's menu (⋯: rename, its path, retry, take it off, add another). The note's head holds its
-// path, the view/edit switch, its backlinks and its menu (rename or move, the file itself, delete); every
+// the vault's menu (⋯: rename, its path, retry, take it off, add another). Between them where the open note is: Home,
+// then a line a folder, each deeper than the one before. The note's head holds its
+// title, the view/edit switch, its backlinks and its menu (rename or move, the file itself, delete); every
 // row of the tree has one too (R10). Editing is in place: a text area and one button; the service refuses
 // a save over a change made elsewhere (docs/vault.md), which shows as one line. With no vault yet, the
 // page is the thing to do: add one — a folder inside the storage the site offers, chosen from its roots.
@@ -17,6 +18,7 @@ import type { Beside } from '/apps/site/shared/1/beside.js';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
 import { explorer, followed, within as under } from '/apps/site/shared/1/explorer.js';
 import type { Entry } from '/apps/site/shared/1/explorer.js';
+import { mark as fileMark } from '/apps/site/shared/1/filekind.js';
 
 const vaults = api('/vault/api/v1');
 const LAST = 'vault.last';  // the vault this browser opened last
@@ -233,8 +235,31 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   const noteMenu = (p: string, here = false): MenuSection[] => files.menu(noteEntry(p), here);
 
   /** The tree stays as drawn; opening another note only moves the mark (and opens its folder). */
-  const markCurrent = (): void => { void files.reveal(opened?.path ?? '').then(() => rail?.show()); };
+  const markCurrent = (): void => { drawWay(); void files.reveal(opened?.path ?? '').then(() => rail?.show()); };
   let rail: Beside | undefined;
+
+  // where the open note is, by depth: the vault's Home, each folder it is in, itself. It stays while the note is read;
+  // a folder of it brings the list to that folder, and takes what is dropped on it as a folder of the tree does
+  const way = files.takeDrops(h('nav', { class: 'way', 'aria-label': t('경로') }));
+  function drawWay(): void {
+    const p = opened?.path ?? '', parts = p.split('/').filter(Boolean), self = parts.pop();
+    const listed = async (to: string): Promise<void> => {
+      if (search.value) { search.value = ''; window.clearTimeout(timer); ++queryVersion; }
+      if (!files.tree.isConnected) drawTree();
+      const row = await files.unfold(to);
+      if (row) rail?.show(row); else found.scrollTop = 0;
+    };
+    const line = (name: string, to: string, kind: 'dir' | 'file') => h('button', { type: 'button', class: 'link', title: name, 'aria-current': kind === 'file' ? 'page' : null,
+      'data-dir': kind === 'dir' ? to : null, 'data-explorer': kind === 'dir' ? `vault.${current.id}` : null, onclick: () => void listed(to) },
+      fileMark({ name, kind }), h('span', null, name.replace(/\.md$/, '')));
+    const top = paths.has(HOME)
+      ? h('a', { href: noteHref(current.id, HOME), 'aria-current': p === HOME ? 'page' : null, 'data-dir': '', 'data-explorer': `vault.${current.id}` }, fileMark({ name: HOME, kind: 'file' }), h('span', null, 'Home'))
+      : line(nameOf(current), '', 'dir');
+    const lines = [top, ...parts.map((name: string, i: number) => line(name, parts.slice(0, i + 1).join('/'), 'dir'))];
+    if (self && p !== HOME) lines.push(line(self, p, 'file'));
+    replace(way, lines.reduceRight<HTMLElement | null>((under, x) => h('ol', null, h('li', null, x, under)), null));
+    rail?.name(parts.at(-1) ?? nameOf(current));
+  }
 
   const search = h('input', { type: 'search', placeholder: t('노트 찾기'), 'aria-label': t('노트 찾기') });
   const found = h('div');
@@ -257,7 +282,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   function drawTree(): void {
     replace(found, files.tree);
   }
-  replace(aside, vaultHead(), search, files.head(() => folder), found);
+  replace(aside, vaultHead(), search, files.head(() => folder), way, found);
   drawTree();
   // ?q=… opens the page on a search (the main page's tags widget leads here with a tag)
   const asked = new URLSearchParams(location.search).get('q');
@@ -307,8 +332,10 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       if (on) { editing = true; await drawNote(); }
       else if (!await leaveEditor()) editorToggle.querySelector('input')!.checked = true;
     });
+    // its title alone: where it is, the path beside it says
+    const heading = h('h1', null, o.path.split('/').pop()!.replace(/\.md$/, ''));
     const head = onMenu(h('div', { class: 'note-head' },
-      h('h1', null, o.path.replace(/\.md$/, '')),
+      heading,
       h('span', { class: 'actions' },
         editorToggle,
         links, linkedTo,
@@ -322,6 +349,9 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       if (opened !== o || editing) return;
       body.innerHTML = o.path.endsWith('.md') ? render(o.text) : `<pre class="wrap"></pre>`;
       if (!o.path.endsWith('.md')) body.querySelector('pre')!.textContent = o.text;
+      // a note that opens with its own title has that for its head, once; another is called by its file
+      const own = body.firstElementChild;
+      if (own?.tagName === 'H1' && own.textContent!.trim()) { replace(heading, ...own.childNodes); own.remove(); }
       replace(article, head, body);
       return;
     }
@@ -354,7 +384,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
     const version = ++noteVersion;
     editing = false;
     if (!p) p = paths.has(HOME) ? HOME : (notes[0]?.[0] ?? '');
-    if (!p) { opened = null; folder = ''; drawTree(); await drawNote(); return; }
+    if (!p) { opened = null; folder = ''; drawTree(); drawWay(); await drawNote(); return; }
     try {
       const next = await v.get(`/file?path=${encodeURIComponent(p)}`);
       if (version !== noteVersion || !article.isConnected) return;
@@ -365,7 +395,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       opened = null;
     }
     folder = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
-    title(`${p.replace(/\.md$/, '')} · ${t('노트')}`);
+    title(`${p.split('/').pop()!.replace(/\.md$/, '')} · ${t('노트')}`);
     markCurrent();
     await drawNote();
   }

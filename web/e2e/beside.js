@@ -20,6 +20,9 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
   const put = (p, text) => mock.files().set(p, { text, mtime: 1765000000 });
   put('Home.md', long('Home'));
   for (let i = 1; i <= 70; i++) put(`Note ${String(i).padStart(2, '0')}.md`, long(`Note ${i}`));
+  const deep = '100. Research/110. Gauge Observer Theory/113. Two Chains';
+  for (let i = 1; i <= 40; i++) put(`${deep}/Chain Eq D${i} Round-trip Holonomy.md`, long(`사슬 방정식 D${i}`));
+  put(`${deep}/untitled.md`, '제목 없이 시작하는 글.\n\n# 뒤에 오는 제목\n');
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(String(e)));
   const box = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), h: Math.round(r.height) }; });
@@ -47,7 +50,54 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
   const row2 = await box('.vault-side li.current > a'), list2 = await box('.beside-list');
   step('주소로 연 노트도 목록에서 그 줄까지 내려가 있다', row2.top >= list2.top && row2.bottom <= list2.bottom, JSON.stringify([row2, list2]));
 
-  // a phone: one button over the text; the list opens over it and closes where the reader was
+  // the way to the open note, by depth, in the side; over the text its title alone
+  const toDeep = (name) => page.goto(`${BASE}/vault/v1/${encodeURI(`${deep}/${name}.md`)}`, { waitUntil: 'networkidle' });
+  const way = () => page.$$eval('.way li > :is(a, button)', (xs) => xs.map((x) => ({ text: x.textContent.trim(), left: Math.round(x.querySelector('span').getBoundingClientRect().left), top: Math.round(x.getBoundingClientRect().top), here: x.hasAttribute('aria-current') })));
+  await toDeep('Chain Eq D28 Round-trip Holonomy');
+  const h1 = await page.$$eval('.note h1', (xs) => xs.map((x) => x.textContent));
+  step('글 위에는 노트의 제목만, 한 번 선다', h1.length === 1 && h1[0] === '사슬 방정식 D28' && await page.title().then((x) => x.startsWith('Chain Eq D28')), JSON.stringify(h1));
+  await down(3000);
+  const steps = await way();
+  step('경로는 왼쪽 상자에 한 단에 한 줄씩, 깊을수록 들어가 서고, 글을 내려도 보인다', steps.map((x) => x.text).join('|') === `Home|${deep.split('/').join('|')}|Chain Eq D28 Round-trip Holonomy`
+    && steps.every((x, i) => !i || (x.left > steps[i - 1].left && x.top > steps[i - 1].top)) && steps[0].top > head.bottom && steps.at(-1).top < 420 && steps.map((x) => x.here).join() === 'false,false,false,false,true', JSON.stringify(steps));
+  await page.screenshot({ path: 'out/beside-way.png' });
+  await page.click('.way button:has(span:text-is("110. Gauge Observer Theory"))');
+  await page.waitForTimeout(150);
+  const dir = await box(`.vault-side details[data-dir="100. Research/110. Gauge Observer Theory"] > summary`), list3 = await box('.beside-list');
+  step('경로의 폴더를 누르면 목록이 그 폴더로 가고, 글과 열린 노트의 표시는 그대로다', Math.abs(dir.top - list3.top) < 6 && (await at()) === 3000 && (await page.$eval('.vault-side li.current', (e) => e.dataset.path)).endsWith('D28 Round-trip Holonomy.md'), JSON.stringify([dir, list3, await at()]));
+  await page.fill('.vault-side input[type=search]', 'Note 7');
+  await page.waitForSelector('.vault-side ul.hits');
+  step('글을 내린 채로 바로 찾는다', (await at()) === 3000);
+  await page.click('.way button[aria-current]');
+  await page.waitForTimeout(150);
+  const row3 = await box('.vault-side li.current > a');
+  step('찾던 중에 경로를 누르면 찾기를 비우고 목록의 그 줄로 간다', (await page.inputValue('.vault-side input[type=search]')) === '' && Math.abs(row3.top - list3.top) < 8, JSON.stringify([row3, list3]));
+
+  // the two ends of the text, by the buttons and by the keys
+  const ends = () => page.$$eval('.beside-end', (xs) => xs.map((x) => x.getAttribute('aria-disabled')).join());
+  const full = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  await page.click('.beside-end[aria-label="맨 아래"]'); await page.waitForTimeout(120);
+  step('맨 아래로 간다', Math.abs((await at()) - (await full())) < 2 && (await ends()) === 'false,true', JSON.stringify([await at(), await full(), await ends()]));
+  await page.click('.beside-end[aria-label="맨 위"]'); await page.waitForTimeout(120);
+  step('맨 위로 간다', (await at()) === 0 && (await ends()) === 'true,false');
+  await page.click(`.vault-side li[data-path="${deep}/Chain Eq D29 Round-trip Holonomy.md"] > a`);
+  await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === '사슬 방정식 D29');
+  await page.waitForTimeout(150);
+  const kept = await page.$eval('.beside-list', (e) => e.scrollTop);
+  await page.keyboard.press('End'); await page.waitForTimeout(300);
+  const low = await at();
+  await page.keyboard.press('Home'); await page.waitForTimeout(300);
+  step('목록에서 고른 뒤의 Home · End 키는 목록이 아니라 글을 움직인다', Math.abs(low - (await full())) < 2 && (await at()) === 0 && (await page.$eval('.beside-list', (e) => e.scrollTop)) === kept, JSON.stringify([low, await full(), await at(), kept]));
+  await down(3000);
+  await page.click('.way a:has-text("Home")');
+  await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === 'Home');
+  await page.waitForTimeout(150);
+  step('글을 내린 채로 Home 으로 가고, 그 처음부터 보인다', (await at()) === 0 && (await way()).map((x) => x.text).join() === 'Home' && new URL(page.url()).pathname === '/vault/v1/Home.md');
+  await toDeep('untitled');
+  step('제목으로 시작하지 않는 노트는 파일 이름으로 부르고, 뒤의 제목은 글에 남는다', (await page.$eval('.note-head h1', (e) => e.textContent)) === 'untitled' && (await page.$eval('.note-body h1', (e) => e.textContent)) === '뒤에 오는 제목');
+  step('굴릴 것이 없는 글에는 두 끝이 없다', !(await page.isVisible('.beside-ends')));
+
+  // a phone: a bar of buttons over the text; the list opens over it and closes where the reader was
   for (const [w, h, name] of [[390, 844, 'phone'], [700, 900, 'narrow']]) {
     await page.setViewportSize({ width: w, height: h });
     await page.goto(`${BASE}/vault/v1/Home.md`, { waitUntil: 'networkidle' });
@@ -70,10 +120,21 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
     await page.screenshot({ path: `out/beside-${name}-shut.png` });
     await page.click('.beside-toggle');
     await page.click('.vault-side li[data-path="Note 03.md"] > a');
-    await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === 'Note 03');
+    await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === 'Note 3');
     await page.waitForTimeout(150);
     step(`${name}: 고르면 닫히고 그 노트의 처음이 보인다`, !(await page.isVisible('.vault-side')) && (await at()) === 0);
+    await page.click('.beside-end[aria-label="맨 아래"]'); await page.waitForTimeout(120);
+    const low2 = await at(), end2 = await full();
+    await page.click('.beside-end[aria-label="맨 위"]'); await page.waitForTimeout(120);
+    step(`${name}: 떠 있는 두 단추로 글의 양 끝을 오간다`, Math.abs(low2 - end2) < 2 && (await at()) === 0, JSON.stringify([low2, end2, await at()]));
+    await toDeep('Chain Eq D28 Round-trip Holonomy');
     await down(2000);
+    const says = await page.$eval('.beside-toggle', (e) => e.textContent.replace(/\s+/g, ' ').trim()), tg = await box('.beside-toggle'), en = await box('.beside-ends');
+    step(`${name}: 단추가 노트가 있는 폴더를 말하고, 두 단추와 겹치지 않는다`, says === '☰ 목록 · 113. Two Chains' && tg.right <= en.left && en.right <= w, JSON.stringify([says, tg, en]));
+    await page.click('.beside-toggle');
+    step(`${name}: 편 목록에 경로가 있다`, (await way()).length === 5 && await page.isVisible('.way'));
+    await page.screenshot({ path: `out/beside-${name}-way.png` });
+    await page.keyboard.press('Escape');
     await page.keyboard.press('/');
     step(`${name}: / 는 목록을 펴고 찾기로 간다`, await page.evaluate(() => document.activeElement?.matches('.vault-side input[type=search]')) && await page.isVisible('.vault-side'));
   }

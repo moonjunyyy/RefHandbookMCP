@@ -2,7 +2,10 @@
 
 A vault is a directory of markdown notes — the thing Obsidian opens — in a person's storage. The
 notes app reads and writes it from the browser: the first thing on the page is the note (Home when
-there is one), beside it the tree with a search above and "새 노트" as its last row; the view/edit
+there is one), under its title alone: the heading the note opens with, else its file's name. Beside it a
+side that stays by the reader (docs/frame.md R16): a search, the way to the open note (Home, a line a folder,
+the note; a folder pressed brings the tree to it, and takes what is dropped on it), the tree, and at its foot
+the text's top and bottom. The view/edit
 switch edits in place; wikilinks go to notes, `$…$` is set as mathematics, backlinks are one line
 under the head. The files stay what they are — the same directory, the same `.md`, Obsidian over
 SMB and the browser on one vault at once — so nothing is imported and nothing is exported. The
