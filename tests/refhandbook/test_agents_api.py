@@ -298,7 +298,7 @@ def test_a_flow_preset_and_a_flow_run(api):
     assert p["flow"]["start"] == "plan" and p["flow"]["max_visits"] == 3
     assert [(x["key"], x["model"]) for x in p["grant"]["routes"]] == [("anthropic/main", "claude-opus-5-5"),
                                                                        ("custom/gpu", "qwen3-32b")]
-    assert p["grant"]["max_agents"] == 2 and p["grant"]["max_spawns"] >= 7  # raised to what the flow needs
+    assert p["grant"]["max_agents"] == 1  # as set: the conductor's place and the blocks' tickets come on top
     bad = {**flow, "steps": [*flow["steps"][:1], {**flow["steps"][1], "key": "openai/none"}]}
     r = call(api, "PUT", "/presets/pipeline", {"grant": {}, "flow": bad})
     assert r.status_code == 400 and "not a key you registered" in r.json()["error"]["message"]

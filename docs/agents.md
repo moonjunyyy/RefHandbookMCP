@@ -152,6 +152,11 @@ ag_pre_too_deep(D, M) :- attr(Self, depth, D), attr(Self, run, R), edge(R, gover
 - **Tickets** bound the total number of spawns, because `ag_pre_ticket_used` reads holders in any
   state.
 - **Forgery is impossible**, because `author(S, user)` must hold.
+- **A flow's own** (§6, "Flows"): what a flow opens by itself is sealed beside the user's numbers, marked `of: flow`:
+  one slot for its conductor, and a ticket for the conductor and for each time each block may run
+  (`flows.own_tickets`). Nothing an agent spawns can take one (`Team.free_slot`, `free_tickets`), so
+  `max_spawns` is the helpers' number and a loop never runs out of blocks because of them. The grant keeps
+  the numbers as the user set them, so a run started again gets the same.
 
 **Budgets are the exception.** Summing tokens and cost needs aggregation, so v1 enforces them in
 the runner against the grant's numbers, which are still data. The usage counters are written
@@ -272,11 +277,16 @@ loop:
   - per-provider concurrency limits, with backoff on 429 and 529 responses;
   - agents waiting on `wait` cost nothing;
   - a spawn while no slot is free does not fail. It records a `queued` spawn request, which
-    still consumes a ticket, and the scheduler opens it when a slot frees.
+    still consumes a ticket, and the scheduler opens it when a slot frees;
+  - when every agent at work is in `wait` and none of what they wait for can start (it is queued, and they hold
+    all the slots), the last request is dropped, and its asker's `wait` returns saying to do that part itself
+    (`Crew._unjam`);
+  - a run whose planning fails holds no other run up: the reason stands on the run (`stuck`, on its page and in
+    `agent_run status`) until it plans again.
 - **Efficiency guidance** in the `ag-lead` card:
   - spawn for independent, context-heavy subtasks;
   - give children `refs`, not transcripts;
-  - prefer cheaper models for workers;
+  - prefer cheaper models for workers where the choice is the agent's (the brief lists each model with its price);
   - use `race` only while slots are idle.
 - **Provider adapters** are plain `httpx` against the three REST APIs (Anthropic Messages, OpenAI
   Responses, Gemini `generateContent`), with no SDKs; `httpx` is already present through `mcp`.
@@ -323,7 +333,8 @@ The grant's `routes` are the routing policy: an ordered list of `{key: "provider
 roles}`, roles among `lead`, `worker`, `verifier` (at least one route serves the lead, which starts
 the run). An agent starts on the first route for its role; `spawn(model=…)` picks the first route
 for the child's role that runs that model, so a lead can put workers on a cheaper model the grant
-offers.
+offers. In a flow the routes only list what may be used: which agent runs on which is each block's to
+say ("Flows"), never the order of the list.
 
 A call is retried with backoff on 408/409/429/5xx/529 and network errors (honouring `retry-after`).
 When it keeps failing, or the provider refuses the key (401/403: the key is marked `rejected`), or
@@ -342,26 +353,65 @@ Every preset, and every run started from the pages, is a flow drawn on the pages
 `agents/flows.py`); one block is the simple case.
 A block is one agent: a title, one of the user's keys, a model on it, and a command (what it is
 told to do). An arrow is a next action with a name ("고쳐", "통과"; unnamed, it is named for the
-block it leads to). One block is the start (the first, unless another is marked). A team block's agent
-leads (it may split its command among helpers it spawns); a plain one works alone.
+block it leads to); it leads to another block, or to the end of the run (`to`: ""). One block is the
+start (the first, unless another is marked). A plain block's agent works alone: it has no `spawn`.
+
+**Who starts whom.** Blocks do not call each other: the conductor opens them one after another, along the
+arrows. Only a team block's agent spawns, and what it spawns are its helpers (role worker or verifier), on
+the block's own key and model, or on the ones the block names for them (`helper_key`, `helper_model`), or,
+with `helper_model` "*", on any model of the flow its agent names (its own when it names none). A helper
+that spawns gives its own the same. A `spawn` naming another model than the block allows is refused with
+the reason.
+
+```
+conductor (calls no model)
+├─ Leader            block, alone         the block's model
+├─ Worker            block, team          the block's model
+│   ├─ worker        helper               the block's helper model (nothing said: the block's)
+│   └─ verifier      helper               the same
+├─ Reviewer          block, alone         the block's model
+└─ Leader #2         the same block, come round again
+```
 
 The run's root agent is then the crew's conductor, which calls no model. It opens the start block;
 when a block's agent finishes, it follows the arrow the agent chose, `finish(next=<name>)`. With one
 arrow out there is nothing to choose; with several, finish is refused until the agent names one of
-them (its brief lists them; a plain-text answer that names exactly one counts); with none, the flow
-ends there. The next block's goal is its command, then the previous block's result text, and it
+them (its brief lists them; a plain-text answer that names exactly one counts); with none, or along an
+arrow to the end, the flow ends there. The next block's goal is its command, then the previous block's result text, and it
 holds the notes that result carried. Arrows may lead back (a review that sends a draft back): a
 block runs at most `max_visits` times (default 3), and the flow stops when one would run once more.
 A failed block stops the flow unless its agent chose an arrow (a "실패" arrow is a choice too).
 
+A flow may be drawn with no end: every block that can be reached has an arrow out, and none leads to the
+end (`flows.endless`; the editor says so). It would go round to `max_visits` whatever its agents found, so
+a block it has come round to again is offered the end beside its arrows (`flows.ways`: `finish(next="끝")`),
+and told to choose it when the goal is met and another round would find nothing to do. Never on the first
+round, and never in a flow that draws its own end.
+
+**How a run ends.** Every way it stops leaves a result and, where it was not the drawn end, the reason
+(`flow_end`, `error`):
+
+| what happens | the run | its branches |
+|---|---|---|
+| a block with no arrow finishes, or an arrow to the end is taken | done | merged |
+| a block would run more than `max_visits` times, or names no arrow it has | done, result `partial`, the reason | merged |
+| a block cannot be opened (a refusal other than "no slot just now") | the same | merged |
+| a block's agent fails, or its model turns are used up | failed, the reason | left on `run/<hex>` |
+| the run's tokens or cost are used up; the user cancels | cancelled | left on `run/<hex>` |
+
+"No slot just now" is the one refusal the conductor waits on: the block before is still giving its place
+back.
+
 The result is the last block's text after the path taken; the conductor keeps the path
 (`flow_path`: step, agent, the arrow taken) and why it stopped (`flow_end`). The run's routing is
 the blocks' keys and models, so a flow needs no route table; the grant is raised to what it needs
-(the conductor and one block at once, a ticket per block run, depth 1). A flow is kept in a preset
+(a block at once, and a helper beside it where one is a team; as many levels), and the conductor's place and
+the blocks' tickets come on top of it (§3, "Limits as rows"). A flow is kept in a preset
 (`flow`), with an optional input (the goal), so it runs now or on a schedule as any preset does.
 
 A goal with a routing table (a preset or a run from before flows, or a run Claude asked for with
-routes) reads as a flow of one team block on the route that leads (`flows.from_grant`): presets are
+routes) reads as a flow of one team block on the route that leads, its helpers on the workers' route
+(`flows.from_grant`): presets are
 migrated so when the store is opened, and a run's `recipe` (to start it again) is always a flow.
 Claude asking for a run from a preset (`agent_run(preset=...)`) gets the preset's flow; its approval
 shows the blocks and sets only the limits. `{date}`/`{time}` fill in the input and the commands.
@@ -578,7 +628,8 @@ when the run ends done — the person's checkout changes only then, and runs sid
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
     from the suggestion, approve or reject;
-  - `/agents/runs/<id>`: the grant, the live tree with usage, the shared notes, the result, the run's branches
+  - `/agents/runs/<id>`: the grant, the live tree with usage (in a flow: the blocks in the order they ran, by title
+    and which time round, and under a team block its helpers by role; the conductor is not shown), the shared notes, the result, the run's branches
     (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
     Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;

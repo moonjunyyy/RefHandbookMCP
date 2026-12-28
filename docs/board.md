@@ -13,8 +13,8 @@ everyone), a page of the pages app (`/board`, `web/src/pages/board.ts`), a widge
 **A share** is a copy of something of one person's that others may take:
 
 - *a preset* — the agents' flow: its blocks with their commands and models, its arrows, the run's
-  limits and its input. Each block's key is reduced to its provider (`anthropic/main` travels as
-  `anthropic`): a person's keys never leave their store.
+  limits and its input. Each block's key (its own, and its helpers') is reduced to its provider
+  (`anthropic/main` travels as `anthropic`): a person's keys never leave their store.
 - *a layer* — the sandbox's: its build script, the shared layers it stands on, its env and what it
   is for. Only a layer that stands on the server's shared layers (`sys:`) travels; one built on a
   person's own layers names them and stays home (the share dialog shows why).

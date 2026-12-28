@@ -47,12 +47,17 @@ PREFIX = "/board/api/v1"
 
 # ── what a share copies: out of the author's store, into the taker's ─────────
 
+KEYS = {"key": "provider", "helper_key": "helper_provider"}  # a block's keys → what a copy says in their place
+
+
 def preset_copy(ps: Presets, name: str) -> tuple[str, dict[str, Any]]:
-    """A preset as it travels: its flow with each block's key reduced to its provider (keys are the person's
-    own and never leave their store), the run's limits without the sandbox policy's grant, the input."""
+    """A preset as it travels: its flow with each block's keys (its own, its helpers') reduced to their provider
+    (keys are the person's own and never leave their store), the run's limits without the sandbox policy's grant,
+    the input."""
     p = ps.get(name)
     a = p["attrs"]
-    flow = {**a["flow"], "steps": [{**{k: v for k, v in s.items() if k != "key"}, "provider": s["key"].split("/", 1)[0]}
+    flow = {**a["flow"], "steps": [{**{k: v for k, v in s.items() if k not in KEYS},
+                                    **{to: s[k].split("/", 1)[0] for k, to in KEYS.items() if s.get(k)}}
                                    for s in a["flow"]["steps"]]}
     return a["title"], {"goal": p["content"], "flow": flow, "limits": flows.limits(a["grant"])}
 
@@ -64,11 +69,12 @@ def preset_take(ps: Presets, keys: list[K.KeyInfo], name: str, copy: dict[str, A
     for k in keys:
         mine.setdefault(k.provider, f"{k.provider}/{k.label}")
     steps = copy["flow"]["steps"]
-    need = sorted({s["provider"] for s in steps} - set(mine))
+    need = sorted({s[to] for s in steps for to in KEYS.values() if s.get(to)} - set(mine))
     if need:
         raise BoardError(t("이 프리셋을 쓰려면 {providers} 의 API 키가 필요합니다 — 에이전트의 API 키에서 먼저 등록하세요.",
                            providers=", ".join(need)), 409)
-    flow = {**copy["flow"], "steps": [{**{k: v for k, v in s.items() if k != "provider"}, "key": mine[s["provider"]]} for s in steps]}
+    flow = {**copy["flow"], "steps": [{**{k: v for k, v in s.items() if k not in KEYS.values()},
+                                       **{k: mine[s[to]] for k, to in KEYS.items() if s.get(to)}} for s in steps]}
     limits = dict(copy.get("limits") or {})
     if limits.get("policy") not in policies:
         limits["policy"] = default

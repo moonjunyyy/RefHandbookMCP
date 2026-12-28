@@ -350,6 +350,7 @@ LANG: dict[str, str] = {
     '전달': 'Handoff',
     '보관': 'Retention',
     '팀': 'team',
+    '끝': 'End',
     '경로 {n}: 등록된 키를 고르세요': 'Route {n}: choose a registered key',
     '경로 {n}: 모델을 적으세요': 'Route {n}: enter a model',
     '경로 {n}: 역할을 하나 이상 고르세요': 'Route {n}: choose at least one role',

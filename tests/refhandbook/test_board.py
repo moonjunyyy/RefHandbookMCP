@@ -67,6 +67,18 @@ def test_a_preset_travels_without_its_keys_and_lands_on_the_takers_own(api):
     assert board(api, "POST", "/shares", {"kind": "preset", "name": "daily"}, uid="kim").status_code == 404
 
 
+def test_the_key_of_a_blocks_helpers_stays_home_too(api):
+    flow = {"steps": [{"id": "a", "title": "A", "key": "anthropic/main", "model": "claude-opus-5-5", "command": "lead it", "team": True,
+                       "helper_key": "custom/gpu", "helper_model": "qwen3-32b"}], "edges": []}
+    assert call(api, "PUT", "/presets/team", {"goal": "", "grant": {}, "flow": flow}).status_code == 200
+    s = board(api, "POST", "/shares", {"kind": "preset", "name": "team"}).json()
+    step = board(api, "GET", f"/shares/{s['id']}", uid="kim").json()["payload"]["flow"]["steps"][0]
+    assert (step["provider"], step["helper_provider"], step["helper_model"]) == ("anthropic", "custom", "qwen3-32b") and "gpu" not in str(step)
+    call(api, "POST", "/keys", {"provider": "anthropic", "label": "kims", "secret": "sk-ant-api03-zyxwvutsrqponmlk"}, uid="kim")
+    r = board(api, "POST", f"/shares/{s['id']}/import", {"as": "team"}, uid="kim")
+    assert r.status_code == 409 and "custom" in r.json()["error"]["message"]  # what its helpers need is asked for as well
+
+
 def test_a_layer_travels_as_its_script_and_is_built_by_its_taker(api):
     ws = Workspace(server._user_store("moon"))
     ws.caps.add("layer", "greeter", spec={"description": "a hello tool"}, body="mkdir -p /usr/local/bin\n", actor="user")

@@ -141,8 +141,10 @@ def test_a_run_the_model_asked_for_is_approved_or_refused(client, keyed, cfg):
     assert d["waits"] is True and d["input"] == "" and "summarize the week" in d["flow"]["steps"][0]["command"] and d["preset"] == "weekly"
     assert call(client, "POST", f"/runs/{asked}", {"decision": "approve", "grant": LIMITS}).status_code == 200
     t = Team(ws.g)
-    assert [(x["key"], x["model"]) for x in t.grant(asked)["routes"]] == [("anthropic/main", "claude-opus-5-5")]
-    assert t.g.node(asked)["attrs"]["flow"]["steps"][0]["team"]
+    # the preset's lead and workers, as the one team block it reads as: its helpers stay on the workers' route
+    assert [(x["key"], x["model"]) for x in t.grant(asked)["routes"]] == [("anthropic/main", "claude-opus-5-5"), ("custom/gpu", "qwen3")]
+    step = t.g.node(asked)["attrs"]["flow"]["steps"][0]
+    assert step["team"] and (step["helper_key"], step["helper_model"]) == ("custom/gpu", "qwen3")
     # asked for with routes of its own
     asked = t.request_run("survey it", actor="model", proposal={"routes": routes})
     d = call(client, "GET", f"/runs/{asked}").json()

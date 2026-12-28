@@ -104,7 +104,7 @@ def _run_summary(t: Team, r: dict[str, Any]) -> dict[str, Any]:
     u = t.run_usage(r["id"])
     return {"id": r["id"], "title": a.get("title", ""), "phase": a.get("phase"), "state": r["state"],
             "requested_by": r.get("origin") or r["author"], "preset": a.get("preset"), "schedule": a.get("schedule"),
-            "agents": len(t.agents(r["id"])), "tokens": u.get("input", 0) + u.get("output", 0),
+            "agents": len(t.crewed(r["id"])), "tokens": u.get("input", 0) + u.get("output", 0),
             "requested": a.get("requested"), "ended": a.get("ended")}
 
 
@@ -220,9 +220,10 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             used: dict[str, list[str]] = {}
             for p in ps.list():
                 for st in (p["attrs"].get("flow") or {}).get("steps", []):
-                    names = used.setdefault(st.get("key", ""), [])
-                    if p["attrs"]["name"] not in names:
-                        names.append(p["attrs"]["name"])
+                    for ref in {st.get("key", ""), st.get("helper_key", "")} - {""}:
+                        names = used.setdefault(ref, [])
+                        if p["attrs"]["name"] not in names:
+                            names.append(p["attrs"]["name"])
             return [{**_key(k), "used_by": used.get(k.ref, [])} for k in keystore().list(uid)]
         return await locked(get)
 
@@ -312,7 +313,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                       else {"input": "", "flow": flows.from_grant(r["content"], grant or a.get("proposal"))})
             recipe.update(title=a.get("title", ""), grant=flows.limits(grant))
             return {**_run_summary(t, r), "goal": r["content"], "input": given, "recipe": recipe,
-                    "error": a.get("error"), "grant": grant,
+                    "error": a.get("error"), "stuck": a.get("stuck"), "grant": grant,
                     "warnings": costs.limit_warnings(grant, keystore().list(uid), costs.Prices(data_dir)),
                     "flow": a.get("flow"), "flow_path": ra.get("flow_path") or [], "flow_end": ra.get("flow_end"),
                     "proposal": a.get("proposal") if a.get("phase") == "requested" else None,

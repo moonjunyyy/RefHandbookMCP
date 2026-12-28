@@ -35,7 +35,7 @@ EFFORTS = ("", *EFFORT_SCALE)  # "": not set here (each provider's default, or w
 
 DEFAULT_GRANT: dict[str, Any] = {
     "max_agents": 4,  # slots: agents open at once
-    "max_spawns": 16,  # tickets: agents over the whole run
+    "max_spawns": 16,  # tickets: agents over the whole run (a flow's: over its blocks', which have their own)
     "max_depth": 3,
     "max_steps": 60,  # model turns per agent
     "max_tokens": 0,  # input + output tokens over the run; 0: only counted
@@ -133,10 +133,11 @@ class Team:
             raise TeamError(f"{run} is not an open run")
         if _attr(r, "phase") != "requested":
             raise TeamError(f"{run} is {_attr(r, 'phase')}, not awaiting approval")
-        if _attr(r, "flow"):  # asked for from a preset: its blocks' keys and models are the routing
+        own = 0
+        if _attr(r, "flow"):  # its blocks' keys and models are the routing
             from . import flows
 
-            cfg = flows.fit(flows.limits(grant), _attr(r, "flow"))
+            cfg, own = flows.fit(flows.limits(grant), _attr(r, "flow")), flows.own_tickets(_attr(r, "flow"))
         else:
             cfg = check_grant(grant)
         self._container(cfg["policy"])
@@ -148,6 +149,10 @@ class Team:
                 self.g.put_node(f"{run}:slot:{i}", "slot", actor="user", attrs={"run": run})
             for i in range(cfg["max_spawns"]):
                 self.g.put_node(f"{run}:ticket:{i}", "ticket", actor="user", attrs={"run": run})
+            if own:  # what the flow opens by itself: no helper can take a place or a ticket of these
+                self.g.put_node(f"{run}:slot:own", "slot", actor="user", attrs={"run": run, "of": "flow"})
+                for i in range(own):
+                    self.g.put_node(f"{run}:ticket:own{i}", "ticket", actor="user", attrs={"run": run, "of": "flow"})
             self.g.update_node(run, actor=K, attrs={"phase": "approved", "approved": _now()})
             self.g.log(actor, "run approved", run)
         return cfg
@@ -178,13 +183,13 @@ class Team:
         else:
             cfg = check_grant(grant)
         run = self.request_run(goal, actor=actor, title=title)
+        if flow is not None or attrs:  # before the approval, which gives the flow's blocks their tickets
+            self.g.update_node(run, actor=K, attrs={**({"flow": flow} if flow is not None else {}), **attrs})
         try:
             self.approve(run, cfg, actor=actor)
         except TeamError:
             self.cancel_run(run, "the grant was refused", actor=actor)
             raise
-        if flow is not None or attrs:
-            self.g.update_node(run, actor=K, attrs={**({"flow": flow} if flow is not None else {}), **attrs})
         return run
 
     def grant(self, run: str) -> dict[str, Any]:
@@ -260,30 +265,59 @@ class Team:
     def agents(self, run: str, state: str | None = None) -> list[dict[str, Any]]:
         return self._nodes("agent", run, state)
 
-    def free_slot(self, run: str) -> str | None:
+    def crewed(self, run: str) -> list[dict[str, Any]]:
+        """The run's agents that call a model: all but a flow's conductor."""
+        flow = _attr(self.g.node(run), "flow")
+        return [a for a in self.agents(run) if not (flow and _attr(a, "parent") is None)]
+
+    def free_slot(self, run: str, of: str = "") -> str | None:
+        """A place no open agent holds; `of` "flow": the one kept for a flow's conductor."""
         r = self.g.db.execute(
             "SELECT s.id FROM k_nodes s WHERE s.type = 'slot' AND s.author = 'user'"
-            " AND json_extract(s.attrs, '$.run') = ? AND NOT EXISTS (SELECT 1 FROM k_edges e JOIN k_nodes a"
+            " AND json_extract(s.attrs, '$.run') = ? AND coalesce(json_extract(s.attrs, '$.of'), '') = ?"
+            " AND NOT EXISTS (SELECT 1 FROM k_edges e JOIN k_nodes a"
             " ON a.id = e.src WHERE e.type = 'occupies' AND e.dst = s.id AND a.state = 'open') ORDER BY s.id",
-            (run,)).fetchone()
+            (run, of)).fetchone()
         return r[0] if r else None
 
-    def free_tickets(self, run: str) -> list[str]:
+    def free_tickets(self, run: str, of: str = "") -> list[str]:
+        """The tickets not used yet; `of` "flow": those kept for what a flow opens by itself."""
         return [r[0] for r in self.g.db.execute(
             "SELECT t.id FROM k_nodes t WHERE t.type = 'ticket' AND t.author = 'user'"
-            " AND json_extract(t.attrs, '$.run') = ? AND NOT EXISTS (SELECT 1 FROM k_edges e"
-            " WHERE e.type = 'consumes' AND e.dst = t.id) ORDER BY t.id", (run,))]
+            " AND json_extract(t.attrs, '$.run') = ? AND coalesce(json_extract(t.attrs, '$.of'), '') = ?"
+            " AND NOT EXISTS (SELECT 1 FROM k_edges e"
+            " WHERE e.type = 'consumes' AND e.dst = t.id) ORDER BY t.id", (run, of))]
+
+    @staticmethod
+    def helper_on(up: dict[str, Any], model: str | None) -> tuple[str | None, str | None]:
+        """The model and key of an agent that `up` spawns, naming `model` or none: what its block says
+        (flows.helpers), or, outside a flow, the model named, on whichever route serves it."""
+        on = _attr(up, "helpers")
+        if not on:
+            return model, None
+        if not model or model == on["model"]:
+            return on["model"], on["key"]
+        if on.get("any"):
+            return model, None
+        raise TeamError(f"the agents you spawn run on {on['model']}: the user set that, so leave model out")
 
     def open_agent(self, run: str, *, role: str, goal: str, parent: str | None = None, model: str | None = None,
                    mode: str = "fresh", give: list[str] | None = None, context: str | None = None,
                    handoff: str | None = None, actor: str = "model", variant: str = "", key: str | None = None,
-                   effort: str = "", helper_effort: str = "") -> str:
+                   effort: str = "", helper_effort: str = "", helpers: dict[str, Any] | None = None,
+                   own: bool = False) -> str:
         """Open an agent scope, claiming a free slot and an unused ticket. The kernel's gates decide:
         no slot, no ticket, too deep, or no grant raise ScopeRefused with the reasons. The agent
         starts on the first of the grant's routes for its role (with `model`, the first that runs it; with
         `key` too, on that key only). `effort` is its own level and `helper_effort` that of the agents it
-        spawns (a flow's block sets both); a spawned agent's come from its parent, never from the model."""
+        spawns, `helpers` what those run on (flows.helpers; a flow's block sets them); a spawned agent's
+        come from its parent, never from the model. `own`: the flow opens it, on a ticket kept for that."""
         grant = self.grant(run)
+        up = None if parent is None else self.g.node(parent)
+        if up is not None and _attr(up, "helpers"):
+            helpers = helpers or _attr(up, "helpers")
+            if key is None:
+                model, key = self.helper_on(up, model)
         if mode not in ("fresh", "split", "clone", "root"):
             raise TeamError("mode: fresh, split or clone")
         if role not in ROLES:
@@ -298,12 +332,12 @@ class Team:
         ho = handoff or grant["handoff"]
         if ctx not in CONTEXT_LEVELS or ho not in HANDOFF_LEVELS:
             raise TeamError(f"context: {'|'.join(CONTEXT_LEVELS)}; handoff: {'|'.join(HANDOFF_LEVELS)}")
-        up = None if parent is None else self.g.node(parent)
         depth = 0 if up is None else int(_attr(up, "depth", 0)) + 1
         if up is not None and _attr(up, "helper_effort"):  # its helpers', and theirs
             effort, helper_effort = effort or _attr(up, "helper_effort"), helper_effort or _attr(up, "helper_effort")
-        slot = self.free_slot(run)
-        tickets = self.free_tickets(run)
+        # (a run approved before flows had their own places and tickets takes the ordinary ones)
+        slot = (self.free_slot(run, "flow") if own and up is None else None) or self.free_slot(run)
+        tickets = (self.free_tickets(run, "flow") if own else []) or self.free_tickets(run)
         aid = f"{run}:a{self._seq(run, 'a')}"
         links = ([("occupies", slot)] if slot else []) + ([("consumes", tickets[0])] if tickets else [])
         provider, label = route["key"].split("/", 1)
@@ -313,7 +347,8 @@ class Team:
                                   "run": run, "role": role, "depth": depth, "parent": parent, "mode": mode,
                                   "variant": variant, "route": i, "routes": routes, "provider": provider,
                                   "key": label, "model": route["model"], "context": ctx, "handoff": ho,
-                                  **{k: v for k, v in (("effort_own", effort), ("helper_effort", helper_effort)) if v},
+                                  **{k: v for k, v in (("effort_own", effort), ("helper_effort", helper_effort),
+                                                       ("helpers", helpers)) if v},
                                   "status": "ready", "steps": 0, "usage": {}, "created_at": _now(), "segment": 0,
                                   "transcript": f"transcripts/{aid.rsplit(':', 1)[1]}.jsonl"})
             if parent:
@@ -422,21 +457,31 @@ class Team:
         return [self.g.node(e["dst"]) for e in self.g.edges(src=aid, type_="spawned")]
 
     def tree(self, run: str) -> list[dict[str, Any]]:
-        """The agents as a nested list: {id, role, status, provider, model, effort, asked, steps, usage,
-        children}; effort is the level sent to the provider (None: none was set, "": the model took none) and
-        asked the one set for the agent (effort_of): the two differ where its model has no such level."""
+        """The agents as a nested list, each beside its siblings in the order they were opened: {id, role, status,
+        provider, model, effort, asked, steps, usage, children}; effort is the level sent to the provider (None:
+        none was set, "": the model took none) and asked the one set for the agent (effort_of): the two differ
+        where its model has no such level. In a flow the top one is the conductor (`conductor`: it calls no
+        model), and those under it the blocks as they ran: `block` its title, `visit` the how-manieth time,
+        `team` whether it leads helpers, which are the agents under it."""
         try:
             grant = self.grant(run)
         except TeamError:
             grant = {}
+        flow = _attr(self.g.node(run), "flow")
+        titles = {s["id"]: s for s in (flow or {}).get("steps", [])}
+        visits: dict[str, int] = {}
 
         def walk(scope: str) -> list[dict[str, Any]]:
             out = []
-            for c in scopes.children(self.g, scope):
-                if c["type"] != "agent":
-                    continue
-                n = self.g.node(c["id"])
+            kids = [self.g.node(c["id"]) for c in scopes.children(self.g, scope) if c["type"] == "agent"]
+            for n in sorted(kids, key=lambda n: (len(n["id"]), n["id"])):  # a2 before a10
+                step = titles.get(_attr(n, "step")) if flow else None
+                if step:
+                    visits[step["id"]] = visits.get(step["id"], 0) + 1
                 out.append({"id": n["id"], "role": _attr(n, "role"), "state": n["state"],
+                            "conductor": bool(flow and _attr(n, "parent") is None),
+                            "block": step["title"] if step else None, "visit": visits[step["id"]] if step else None,
+                            "team": bool(step and step.get("team")),
                             "status": _attr(n, "status"), "provider": _attr(n, "provider"),
                             "model": _attr(n, "model"), "effort": _attr(n, "effort"),
                             "asked": effort_of(grant, n), "steps": _attr(n, "steps", 0),
