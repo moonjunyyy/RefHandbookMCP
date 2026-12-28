@@ -18,7 +18,7 @@ export interface HostContext {
 }
 /** What a page is drawn with. `app`: the app's id; `card`: its words, when it has a card; `path`: the address asked for
  * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: a stylesheet of the app's own
- * (a file under `base`, or a path), there before the page is drawn and gone when it is left; `guard`: while `at` is on the
+ * (a file under `base`, a path, or an address), there before the page is drawn and gone once a page without it is; `guard`: while `at` is on the
  * page and `dirty()`, the person is asked before anything takes them from it; `move`: another address of the app's own,
  * drawn by the app in the same page — false when they were asked and stay. */
 export interface AppContext extends HostContext {
@@ -41,8 +41,8 @@ export declare const hostContext: () => HostContext;
 export declare function mayLeave(): boolean;
 /** What the document is told when a page moved to another address by itself (ctx.move): the shell keeps where the person is. */
 export declare const MOVED = "page-moved";
-/** The context of a page, and how what it put in the document's head goes away with it. */
-export declare function pageContext(app: string, path: string): {
+/** The context of a page drawn into `host`, and how what it put in the document goes away with it. */
+export declare function pageContext(app: string, path: string, host: HTMLElement): {
     ctx: AppContext;
     clear: Leave;
 };

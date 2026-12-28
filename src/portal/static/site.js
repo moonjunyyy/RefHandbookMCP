@@ -1354,17 +1354,11 @@ function store(app) {
     } catch {
     }
   }
-  const put = (key, value) => {
-    keep(key, value);
+  const change = (key, how) => {
     if (!uid) return Promise.resolve(true);
     const sent = (last.get(key) ?? Promise.resolve(true)).then(async () => {
       try {
-        return (await fetch(at(key), {
-          method: "PUT",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(value)
-        })).ok;
+        return (await fetch(at(key), { credentials: "same-origin", ...how })).ok;
       } catch {
         return false;
       }
@@ -1374,6 +1368,10 @@ function store(app) {
       if (last.get(key) === sent) last.delete(key);
     });
     return sent;
+  };
+  const put = (key, value) => {
+    keep(key, value);
+    return change(key, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
   };
   return {
     uid,
@@ -1399,6 +1397,16 @@ function store(app) {
       } catch {
       }
       return kept(key);
+    },
+    async drop(key) {
+      window.clearTimeout(waiting.get(key)?.timer);
+      waiting.delete(key);
+      const gone = await change(key, { method: "DELETE" });
+      if (gone) try {
+        localStorage.removeItem(name(key));
+      } catch {
+      }
+      return gone;
     },
     putSoon(key, value, ms, done) {
       keep(key, value);
@@ -1430,17 +1438,45 @@ function mayLeave() {
   return !unsaved() || window.confirm(t("저장하지 않은 변경을 버리고 이동할까요?"));
 }
 const MOVED = "page-moved";
-function pageContext(app, path) {
-  const base = `/apps/${app}/`;
-  const sheets = [];
-  const style = (file) => new Promise((done) => {
-    const el = document.createElement("link");
-    el.rel = "stylesheet";
-    el.href = file.startsWith("/") ? file : base + file;
-    el.onload = el.onerror = () => done();
-    sheets.push(el);
-    document.head.append(el);
+const sheets = /* @__PURE__ */ new Map();
+const undress = () => {
+  for (const [href2, s] of sheets) if (!s.on.size) {
+    s.el.remove();
+    sheets.delete(href2);
+  }
+};
+function dress(page, href2) {
+  const had = sheets.get(href2);
+  if (had) {
+    had.on.add(page);
+    return had.there;
+  }
+  const el = document.createElement("link");
+  const there = new Promise((done) => {
+    el.onload = () => done();
+    el.onerror = () => {
+      el.remove();
+      sheets.delete(href2);
+      done();
+    };
   });
+  el.rel = "stylesheet";
+  el.href = href2;
+  sheets.set(href2, { el, there, on: /* @__PURE__ */ new Set([page]) });
+  document.head.append(el);
+  return there;
+}
+function leaveSheets(page, host) {
+  for (const s of sheets.values()) s.on.delete(page);
+  const next = new MutationObserver(() => {
+    next.disconnect();
+    undress();
+  });
+  next.observe(host, { childList: true });
+}
+function pageContext(app, path, host) {
+  const base = `/apps/${app}/`, page = {};
+  const style = (file) => dress(page, new URL(file, location.origin + base).href);
   const guard2 = (at, dirty) => {
     drafts.push({ at, dirty });
     window.addEventListener("beforeunload", closing);
@@ -1454,7 +1490,7 @@ function pageContext(app, path) {
   return {
     ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style, guard: guard2, move },
     clear: () => {
-      for (const el of sheets.splice(0)) el.remove();
+      leaveSheets(page, host);
       drafts = [];
       window.removeEventListener("beforeunload", closing);
     }
@@ -1471,7 +1507,7 @@ function pageAt(path) {
   return best;
 }
 async function drawPage(draw, host, app, path) {
-  const { ctx, clear } = pageContext(app, path);
+  const { ctx, clear } = pageContext(app, path, host);
   try {
     const leave = await draw(host, ctx) ?? null;
     return () => {

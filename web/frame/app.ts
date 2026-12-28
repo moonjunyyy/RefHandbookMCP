@@ -16,7 +16,7 @@ export interface HostContext { frame: typeof frame; prefs: typeof prefs; t: type
 
 /** What a page is drawn with. `app`: the app's id; `card`: its words, when it has a card; `path`: the address asked for
  * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: a stylesheet of the app's own
- * (a file under `base`, or a path), there before the page is drawn and gone when it is left; `guard`: while `at` is on the
+ * (a file under `base`, a path, or an address), there before the page is drawn and gone once a page without it is; `guard`: while `at` is on the
  * page and `dirty()`, the person is asked before anything takes them from it; `move`: another address of the app's own,
  * drawn by the app in the same page — false when they were asked and stay. */
 export interface AppContext extends HostContext { app: string; card: Card | null; path: string; base: string; store: Store;
@@ -44,18 +44,40 @@ export function mayLeave(): boolean {
 /** What the document is told when a page moved to another address by itself (ctx.move): the shell keeps where the person is. */
 export const MOVED = 'page-moved';
 
-/** The context of a page, and how what it put in the document's head goes away with it. */
-export function pageContext(app: string, path: string): { ctx: AppContext; clear: Leave } {
-  const base = `/apps/${app}/`;
-  const sheets: HTMLLinkElement[] = [];
-  const style = (file: string): Promise<void> => new Promise(done => {
-    const el = document.createElement('link');
-    el.rel = 'stylesheet';
-    el.href = file.startsWith('/') ? file : base + file;
-    el.onload = el.onerror = () => done();  // a sheet that does not come leaves the page in the site's own look
-    sheets.push(el);
-    document.head.append(el);
+// ── an app's own stylesheets ─────────────────────────────────────────────
+// Each is in the document once, for the pages that asked for it. A page is left before the next is drawn, and stands there
+// until that one takes its place: what it had on stays on until then, and stays altogether when the next asks for it too —
+// from one conversation to another nothing is fetched again and nothing is seen undressed.
+
+const sheets = new Map<string, { el: HTMLLinkElement; there: Promise<void>; on: Set<object> }>();
+const undress = (): void => { for (const [href, s] of sheets) if (!s.on.size) { s.el.remove(); sheets.delete(href); } };
+
+function dress(page: object, href: string): Promise<void> {
+  const had = sheets.get(href);
+  if (had) { had.on.add(page); return had.there; }
+  const el = document.createElement('link');
+  const there = new Promise<void>(done => {
+    el.onload = () => done();
+    el.onerror = () => { el.remove(); sheets.delete(href); done(); };  // a sheet that does not come leaves the page in the site's own look, and is asked for again by the next
   });
+  el.rel = 'stylesheet';
+  el.href = href;
+  sheets.set(href, { el, there, on: new Set([page]) });
+  document.head.append(el);
+  return there;
+}
+
+/** The page has been left: its sheets go when `host` holds something else, but those the next page has asked for by then. */
+function leaveSheets(page: object, host: HTMLElement): void {
+  for (const s of sheets.values()) s.on.delete(page);
+  const next = new MutationObserver(() => { next.disconnect(); undress(); });
+  next.observe(host, { childList: true });
+}
+
+/** The context of a page drawn into `host`, and how what it put in the document goes away with it. */
+export function pageContext(app: string, path: string, host: HTMLElement): { ctx: AppContext; clear: Leave } {
+  const base = `/apps/${app}/`, page = {};
+  const style = (file: string): Promise<void> => dress(page, new URL(file, location.origin + base).href);
   const guard = (at: HTMLElement, dirty: () => boolean): void => { drafts.push({ at, dirty }); window.addEventListener('beforeunload', closing); };
   const move = (to: string): boolean => {
     if (!mayLeave()) return false;
@@ -64,7 +86,7 @@ export function pageContext(app: string, path: string): { ctx: AppContext; clear
     return true;
   };
   return { ctx: { ...hostContext(), app, card: frame.cards.find(c => c.id === app) ?? null, path, base, store: store(app), style, guard, move },
-           clear: () => { for (const el of sheets.splice(0)) el.remove(); drafts = []; window.removeEventListener('beforeunload', closing); } };
+           clear: () => { leaveSheets(page, host); drafts = []; window.removeEventListener('beforeunload', closing); } };
 }
 
 const norm = (x: string) => x.replace(/\/$/, '') || '/';
@@ -81,7 +103,7 @@ export function pageAt(path: string): Page | null {
 
 /** Draw a page with an app's own function, and say how to leave it: what the app does, then what the site put there for it. */
 export async function drawPage(draw: AppModule['default'], host: HTMLElement, app: string, path: string): Promise<Leave> {
-  const { ctx, clear } = pageContext(app, path);
+  const { ctx, clear } = pageContext(app, path, host);
   try {
     const leave = (await draw(host, ctx)) ?? null;
     return () => { try { leave?.(); } finally { clear(); } };
