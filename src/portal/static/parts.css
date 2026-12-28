@@ -139,9 +139,11 @@ td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
   .table-wrap > table:not(.files) thead { display: none; }
   .table-wrap > table:not(.files) tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); padding: var(--s3); border-bottom: 1px solid var(--line); }
   .table-wrap > table:not(.files) tbody tr:last-child { border-bottom: 0; }
-  .table-wrap > table:not(.files) td { display: block; position: relative; padding: 0 0 0 calc(min(32%, 8em) + var(--s2)); border: 0;
+  /* the name floats in the cell's own padding, so that a name of two lines makes its row as high (R18) */
+  .table-wrap > table:not(.files) { --name: min(26vw, 8rem); }
+  .table-wrap > table:not(.files) td { display: flow-root; padding: 0 0 0 calc(var(--name) + var(--s2)); border: 0;
                                                 white-space: normal; text-align: left; width: auto; min-width: 0; max-width: none; }
-  .table-wrap > table:not(.files) td::before { content: attr(data-label); position: absolute; left: 0; width: min(32%, 8em);
+  .table-wrap > table:not(.files) td::before { content: attr(data-label); float: left; width: var(--name); margin-left: calc(-1 * (var(--name) + var(--s2)));
                                                         color: var(--muted); font-size: .85em; line-height: inherit; }
   .table-wrap > table:not(.files) td[data-label=""] { padding-left: 0; }
   .table-wrap > table:not(.files) td:empty { display: none; }

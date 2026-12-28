@@ -135,10 +135,11 @@ function approvals(route, req, rest, uid) {
   return no(404, 'no such api');
 }
 
-// ── how much of it is used (refhandbook/agents/usage.py): /work of two folders, whose first measure is on its way when asked for
+// ── how much of it is used (refhandbook/agents/usage.py): /work (resetWork's files), whose first measure is on its way when asked for
 const GB = 1 << 30, NOW = Date.now() / 1000;
-const HELD = { '': [['forks', true, 30 * GB, 81234, NOW - 3600], ['old-toolchain', true, 9 * GB, 40210, NOW - 30 * 86400], ['notes.txt', false, 2048, 1, NOW - 60]],
-  forks: [['a-clone-of-a-repository-with-a-rather-long-name', true, 29 * GB, 81000, NOW - 3600], ['b.bin', false, GB, 1, NOW - 3600]] };
+const HELD = { '': [['runs', true, 39 * GB, 81234, NOW - 3600], ['notes.txt', false, 2048, 1, NOW - 30 * 86400]],
+  runs: [['r1', true, 38 * GB, 81233, NOW - 3600], ['a-file-with-a-rather-long-name-that-a-tool-gave-it.bin', false, GB, 1, NOW - 3600]],
+  'runs/r1': [['data', true, 38 * GB, 81232, NOW - 3600], ['report.md', false, 7, 1, NOW - 3600]], 'runs/r1/data': [['x.csv', false, 38 * GB, 1, NOW - 3600]] };
 function use(of, at) {
   if (of === 'now') return { runs: [{ ...appr.jobs[2], started: NOW - 75, limits: { memory_mb: 4096, cpus: 4 }, takes: { cpus: 2.6, cpu_s: 190, memory: 1.5 * GB } }], at: NOW };
   const names = (HELD[at] ?? []).map(([name, dir, size, files, last]) => ({ name, dir, size, files, last }));
@@ -218,7 +219,7 @@ function reset() {
 module.exports = {
   reset,
   guides: ['agents', 'sandbox'],
-  pages: [['/approvals/apps', 'main table.entrusted'], ['/sandbox/use', 'main table.use'], ['/sandbox/use?path=forks', 'main table.use'], ['/handbook', '.kg-canvas[data-nodes]'], ['/handbook/tree', '.kg-rows[data-rows]'], ['/agents/', 'main h1'],
+  pages: [['/approvals/apps', 'main table.entrusted'], ['/sandbox/use', 'main table.use'], ['/sandbox/use?path=runs', 'main table.use'], ['/handbook', '.kg-canvas[data-nodes]'], ['/handbook/tree', '.kg-rows[data-rows]'], ['/agents/', 'main h1'],
           ['/agents/presets', 'main h1'], ['/agents/keys', 'main h1'], ['/agents/files', 'main table.files tbody tr'],
           ['/approvals', 'main .item'], ['/approvals/records', 'main table.records'], ['/approvals/records/script/fsx', 'main dl.kv'],
           ['/sandbox', 'main .item'], ['/sandbox/containers/dev', 'main .mount-row'], ['/sandbox/containers/sci', 'main .policy-form'],
