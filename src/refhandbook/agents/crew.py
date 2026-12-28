@@ -36,6 +36,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -56,7 +57,7 @@ from .keys import RELIST, Key, KeyError_, KeyStore, scrub
 from . import flows
 from .presets import Presets
 from .team import NOTE_KINDS, ROLES, Team, TeamError, effort_of, render_note
-from .branches import Branches, branch_name
+from .branches import Branches, branch_name, offers_git
 from .workspace import Workspace
 
 log = logging.getLogger("refhandbook.crew")
@@ -167,6 +168,10 @@ TOOLS = [
     _tool("sh", "Run a shell command in the sandbox, in your run's directory under /work. Returns the exit "
           "code, stdout and stderr (long output is cut in the middle).",
           {"cmd": S, "timeout": {"type": "number", "description": "seconds; at most the policy's"}}, ["cmd"]),
+    _tool("branch", "Take git repositories of the user's folders onto this run's branch, so that the run can change them. "
+          "Name the ones you are about to change, by path, and no others: until then they are read-only, and reading "
+          "needs no branch. A folder that is no repository needs none: it is written in place.",
+          {"repos": {**IDS, "description": "paths, e.g. [\"/Workspace/project\"]"}}, ["repos"]),
     _tool("read", "Read a text file of the workspace (a path relative to your run's directory, or /work/…).",
           {"path": S, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"]),
     _tool("write", "Write a text file of the workspace (replacing it).", {"path": S, "text": S}, ["path", "text"]),
@@ -257,6 +262,7 @@ class Ctx:
     transcript: Transcript
     history: list[Any] = field(default_factory=list)
     alone: bool = False  # a flow's plain block: it spawns nobody
+    branches: bool = False  # its policy mounts folders to write, and offers git: there may be repositories to take
     finished: bool = False
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
@@ -644,13 +650,23 @@ class Crew:
             rw = [m["target"] for m in self.ws.policy(grant["policy"])["attrs"].get("mounts") or [] if m.get("rw")]
         except HandbookError:
             rw = []
-        if rw:
-            parts.append(f"In the read-write mounts ({', '.join(rw)}) each git repository is a worktree on this run's "
-                         f"branch {branch_name(run)} (its git directory under /git): what you change in one is committed "
-                         "and merged into the branch the repository has checked out when the run ends done, and left on "
-                         "the branch if the merge conflicts. Files outside the repositories change in place. A worktree "
-                         "holds what git tracks: install or build what is untracked (node_modules, .venv) there if you "
-                         "need it. Commit on that branch and switch to no other: what is on another is not merged.")
+        if rw and not self._branches(grant["policy"]):
+            parts.append(f"The user's folders you may write are {', '.join(rw)}. There is no git in your sandbox, so what "
+                         "you change in them changes in place, at once.")
+        elif rw:
+            parts.append(f"The user's folders you may write are {', '.join(rw)}. Some of what is in them are git "
+                         "repositories, some are not.\n"
+                         "- A repository is read-only until you take it: branch(repos=[...]) puts it on this run's branch "
+                         f"{branch_name(run)}, for every agent of the run. Take only those you are about to change; to "
+                         "read, build or test elsewhere, none. When the run ends done, what was changed on the branch is "
+                         "committed and merged into the branch the repository has checked out, or left on the run's "
+                         "branch if the merge conflicts. Commit on that branch and switch to no other: what is on "
+                         "another is not merged. It holds what git tracks; branch says where the rest can be read.\n"
+                         "- A folder that is no repository has no branch and no history: what you write there is changed "
+                         "in place, at once, where the user and other runs see it. Change only what the task asks for, "
+                         "and keep a copy of what you overwrite.")
+            if on := Branches(run_dir(self.ws, run), run).of("open"):
+                parts.append("On the run's branch so far: " + ", ".join(r.inside for r in on) + ".")
             if shut := self._shut(run):
                 parts.append(shut)
         on = a.get("helpers")
@@ -674,9 +690,27 @@ class Crew:
 
     def _shut(self, run: str) -> str:
         """The repositories the run may only read, because no branch could be made in them, and why; '' when none."""
-        shut = Branches(run_dir(self.ws, run), run).closed()
+        shut = Branches(run_dir(self.ws, run), run).of("closed")
         return "Read-only in this run, since no branch of its own could be made there: " + "; ".join(
             f"{r.inside} ({' '.join(r.why.split())[:200]})" for r in shut) if shut else ""
+
+    def _branches(self, policy: str) -> bool:
+        """Whether a run of this policy may take repositories: it mounts folders to write, and offers git."""
+        try:
+            pol = self.ws.policy(policy)["attrs"]
+        except HandbookError:
+            return False
+        return any(m.get("rw") for m in pol.get("mounts") or []) and offers_git(pol)
+
+    def _untaken(self, run: str, text: str) -> str:
+        """After a command that found something read-only: how to take the repositories it speaks of."""
+        seen = Branches(run_dir(self.ws, run), run).of("seen")
+        named = [r.inside for r in seen if re.search(re.escape(r.inside) + r"(?![\w.-])", text)]
+        if not seen:
+            return ""
+        return ("Read-only until this run takes it: branch(repos=[" + ", ".join(json.dumps(x, ensure_ascii=False) for x in named)
+                + "])." if named else "A git repository of the user's folders is read-only until this run takes it: "
+                "branch(repos=[<its path>]).")
 
     def _priced(self, route: dict[str, Any], head: str = ": ") -> str:
         """What a route's model costs, for whoever may choose it; '' when no list says."""
@@ -717,7 +751,7 @@ class Crew:
                       Transcript(run_root / a["transcript"]))
             await self._relist(ctx)
             self._load(ctx)
-        ctx.alone = bool(a.get("alone"))
+        ctx.alone, ctx.branches = bool(a.get("alone")), self._branches(grant["policy"])
         nudges = 0
         while True:
             await asyncio.sleep(0)  # one step at a time per agent: no agent holds the loop
@@ -911,7 +945,7 @@ class Crew:
 
     async def _call(self, ctx: Ctx, model: str, opts: P.Options) -> P.Step:
         system = system_prompt(ctx.role, ctx.alone)
-        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE)]
+        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")]
         assert self.http is not None
         while True:
             err = ""
@@ -1021,12 +1055,25 @@ class Crew:
             j = self.ws.job(jid)
             out, err = self.ws.output(j, "stdout"), self.ws.output(j, "stderr")
             hints = _hints(self.ws, j)
-        if "Read-only file system" in out + err and (shut := self._shut(ctx.run)):
-            hints = [*hints, shut]
+        if "Read-only file system" in out + err:
+            hints = [*hints, *filter(None, (self._untaken(ctx.run, f"{cmd}\n{out}\n{err}"), self._shut(ctx.run)))]
         a = j["attrs"]
         head = f"{j['state']}" + (f", exit {a['exit']}" if "exit" in a else "") + (f": {a['error']}" if a.get("error") else "")
         return (f"{head}\n--- stdout ---\n{_cut(out, SHOW // 2)}" + (f"\n--- stderr ---\n{_cut(err, SHOW // 3)}" if err else "")
                 + "".join("\n" + h for h in hints))
+
+    async def _t_branch(self, ctx: Ctx, call: P.ToolCall, repos: list[str]) -> str:
+        if not isinstance(repos, list) or not repos or not all(isinstance(x, str) and x.startswith("/") for x in repos):
+            raise TeamError("repos: the paths of the repositories you will change, as the sandbox shows them")
+        if self.runner is None or not ctx.branches:
+            raise TeamError("there is no folder of the user's that this run may write by branches")
+        with self.lock:
+            policy = self.team.grant(ctx.run)["policy"]
+        taking = asyncio.create_task(asyncio.to_thread(self.runner.branch, ctx.run, policy, repos))
+        while not (await asyncio.wait({taking}, timeout=LEASE / 4))[0]:  # a big repository from a cold disk takes a while
+            with self.lock:
+                self.team.lease(ctx.aid, self.rid, LEASE)
+        return "\n".join(taking.result())
 
     def _t_read(self, ctx: Ctx, call: P.ToolCall, path: str, offset: int = 0, limit: int = 0) -> str:
         with self.lock:

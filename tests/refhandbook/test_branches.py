@@ -1,12 +1,14 @@
-"""A run's branches (agents/branches.py, docs/agents.md "Branches"): the repositories of a read-write mount are found,
-each gets a worktree on the run's branch before the run's first command, the agents' commands see the worktree over the
-repository and its git directory at /git/<slug>, and at the run's end the work is committed on the branch and merged
-when the run ended done — undone and kept on the branch when it conflicts or would overwrite uncommitted changes.
+"""A run's branches (agents/branches.py, docs/agents.md "Branches"): the repositories of a read-write mount are found and
+shown read-only; one that an agent names gets a worktree on the run's branch, the agents' commands see the worktree over
+the repository and its git directory at /git/<slug>, and at the run's end the work is committed on the branch and merged
+when the run ended done — undone and kept on the branch when it conflicts or would overwrite uncommitted changes. The
+others, and the folders that are no repository, are not touched by any of it.
 
 Git runs here for real; the sandbox is stood in for (this host gives no user namespaces): the same scripts run by sh with
 each path inside replaced by its bind's source, and a bind whose source no longer is what was looked at is refused, as
 sandbox.Spec.bind_ids makes the launcher do."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -64,9 +66,20 @@ def mount(tmp_path):
     return m
 
 
+def never(*_):
+    raise AssertionError("no git is run for this")
+
+
+def taken(b, mount, *paths, launch=launch):
+    """A run's branches once its agents have named these."""
+    said = b.take(list(paths) or ["/Workspace/a"], [(str(mount), "/Workspace")], launch)
+    return said
+
+
 def made(tmp_path, mount):
     b = B.Branches(tmp_path / "run", RUN)
-    binds, ids = b.views([(str(mount), "/Workspace")], launch)
+    taken(b, mount)
+    binds, ids, _ = b.views([(str(mount), "/Workspace")])
     return b, binds, ids
 
 
@@ -92,6 +105,81 @@ def test_a_mount_gives_its_repositories_down_to_the_depth(tmp_path):
     assert [(r.rel, r.inside, r.root) for r in one] == [("", "/W", str(m / "a"))]
 
 
+def test_a_run_takes_the_repositories_it_names_and_no_others(tmp_path, mount):
+    """/Workspace holds some thirty repositories and as many folders that are none: a run that changes one of them left a
+    branch and made a worktree in every one."""
+    for name in ("b", "deep/c", "d"):
+        repo(mount / name)
+    everything = [(str(mount), "/Workspace")]
+    b = B.Branches(tmp_path / "run", RUN)
+    binds, ids, over = b.views(everything)
+    assert binds == everything and [i for _, i in over] == ["/Workspace/a", "/Workspace/b", "/Workspace/d", "/Workspace/deep/c"]
+    assert set(ids) == {i for _, i in over} and all(ids[i] == [os.stat(h).st_dev, os.stat(h).st_ino] for h, i in over)
+    assert b.listing()["repos"] == [] and not (tmp_path / "run" / "branches").exists()  # seen, and nothing made
+    (said,) = taken(b, mount, "/Workspace/b/src/new.py")  # by any path in it, there or not
+    (r,) = b.of("open")
+    assert said.startswith("/Workspace/b: on this run's branch run/0123abcd now (from ") and f"/git/{r.slug}.tree" in said
+    binds, ids, over = b.views(everything)
+    assert binds == [*everything, (r.worktree, "/Workspace/b"), (str(mount / "b" / ".git"), f"/git/{r.slug}")]
+    assert over == [(str(mount / x), f"/Workspace/{x}") for x in ("a", "d", "deep/c")] + [(str(mount / "b"), f"/git/{r.slug}.tree")]
+    assert set(ids) == {i for _, i in binds[1:] + over}
+    assert taken(b, mount, "/Workspace/b", launch=never) == ["/Workspace/b: on this run's branch run/0123abcd already"]
+    assert [x["repo"] for x in b.listing()["repos"]] == ["/Workspace/b"]
+    Path(r.worktree, "new.txt").write_text("n\n")
+    got = b.finish("done", "x", launch)["repos"]
+    assert [(x["repo"], x["state"]) for x in got] == [("/Workspace/b", "merged")] and (mount / "b" / "new.txt").exists()
+    for name in ("a", "deep/c", "d"):
+        assert git(mount / name, "branch", "--format=%(refname:short)") == "main"
+        assert not (mount / name / ".git" / "worktrees").exists()
+
+
+def test_what_is_no_repository_is_said_and_no_git_is_run_for_it(tmp_path, mount):
+    for name in ("tools/x", "tools/y", "far/a/b/c"):
+        repo(mount / name)
+    (mount / "link").symlink_to(mount / "a")
+    b = B.Branches(tmp_path / "run", RUN)
+    say = lambda p: taken(b, mount, p, launch=never)  # noqa: E731
+    assert say("/Workspace/notes/x.md") == ["/Workspace/notes/x.md: in no repository, so there is no branch to take: it is written in place"]
+    assert say("/Workspace/tools") == ["/Workspace/tools: holds 2 repositories; name the ones you will change: "
+                                       "/Workspace/tools/x, /Workspace/tools/y"]
+    assert "holds 3 repositories" in say("/Workspace/")[0]
+    assert "in no folder of the user's that this run may write (/Workspace)" in say("/etc")[0]
+    assert "in no folder" in say("/Workspace/../etc")[0] and "in no folder" in say("/Workspaces/a")[0]
+    assert "in no repository" in say("/Workspace/link/a.txt")[0]  # no link is followed
+    assert say("/Workspace/ab") == ["/Workspace/ab: in no repository, so there is no branch to take: it is written in place"]
+    assert [i for _, i in b.views([(str(mount), "/Workspace")])[2]] == ["/Workspace/a", "/Workspace/tools/x", "/Workspace/tools/y"]
+    # one that lies deeper than was looked: found when it is named, several at once
+    got = taken(b, mount, "/Workspace/far/a/b/c/z", "/Workspace/a", "/Workspace/a/a.txt", "/Workspace/notes")
+    assert [x.split(":")[0] for x in got] == ["/Workspace/far/a/b/c", "/Workspace/a", "/Workspace/notes"]
+    assert [r.inside for r in b.of("open")] == ["/Workspace/a", "/Workspace/far/a/b/c"]
+    assert len({r.worktree for r in b.of("open")}) == 2
+
+
+def test_agents_of_one_run_take_repositories_at_once(tmp_path, mount):
+    names = [f"r{i}" for i in range(6)]
+    for name in names:
+        repo(mount / name)
+    said = []
+    ts = [threading.Thread(target=lambda n=n: said.extend(taken(B.Branches(tmp_path / "run", RUN), mount, f"/Workspace/{n}"))) for n in names * 2]
+    [t.start() for t in ts], [t.join() for t in ts]
+    b = B.Branches(tmp_path / "run", RUN)
+    assert sorted(r.inside for r in b.of("open")) == [f"/Workspace/{n}" for n in names]
+    assert sum("now (from" in s for s in said) == 6 and sum("already" in s for s in said) == 6
+
+
+def test_a_run_begun_before_repositories_were_taken_by_name_goes_on(tmp_path, mount):
+    """A manifest of the version before: every repository open from the start."""
+    b, binds, _ = made(tmp_path, mount)
+    d = json.loads(b.path.read_text())
+    assert {r["state"] for r in d["repos"]} == {"open"}
+    repo(mount / "later")
+    assert b.views([(str(mount), "/Workspace")])[0] == binds
+    assert "now (from" in taken(b, mount, "/Workspace/later")[0]  # made since: taken when it is named
+    assert taken(b, mount, launch=never) == ["/Workspace/a: on this run's branch run/0123abcd already"]
+    b.finish("done", "x", launch)
+    assert taken(b, mount, launch=never) == ["the run has ended: nothing more is changed"]
+
+
 # ── the run's branch ─────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -101,12 +189,12 @@ def test_the_run_works_on_its_branch_and_it_is_merged_when_the_run_ends_done(tmp
     (r,) = b.load().repos
     wt = Path(r.worktree)
     assert binds == [(str(mount), "/Workspace"), (str(wt), "/Workspace/a"), (str(a / ".git"), f"/git/{r.slug}")]
-    assert set(ids) == {"/Workspace/a", f"/git/{r.slug}"}
+    assert set(ids) == {"/Workspace/a", f"/git/{r.slug}", f"/git/{r.slug}.tree"}
     assert (wt / "a.txt").read_text() == "one\ntwo\n" and r.base == git(a, "rev-parse", "HEAD")
     assert git(a, "rev-parse", "run/0123abcd") == r.base  # the branch, from HEAD
     assert (wt / ".git").read_text().startswith("gitdir: ") and r.name and (a / ".git" / "worktrees" / r.name).is_dir()
     assert git(a, "branch", "--show-current") == "main" and (a / "a.txt").read_text() == "one\ntwo\n"
-    assert b.views([(str(mount), "/Workspace")], launch)[0] == binds  # made once: the next command sees the same
+    assert b.views([(str(mount), "/Workspace")])[0] == binds  # made once: the next command sees the same
     # the agents' work, and the person's own meanwhile (another file, committed)
     (wt / "a.txt").write_text("one\nTWO\n")
     (wt / "b.txt").write_text("new\n")
@@ -164,7 +252,7 @@ def test_a_branch_that_gained_nothing_is_deleted_and_an_agents_own_commit_counts
     assert b.finish("done", "nothing", launch)["repos"][0]["state"] == "unchanged"
     assert git(a, "branch", "--list", "run/*") == ""
     b2 = B.Branches(tmp_path / "run2", "run:89abcdef")
-    b2.views([(str(mount), "/Workspace")], launch)
+    taken(b2, mount)
     (r,) = b2.load().repos
     Path(r.worktree, "z.txt").write_text("z\n")
     git(r.worktree, "add", "z.txt")
@@ -175,7 +263,7 @@ def test_a_branch_that_gained_nothing_is_deleted_and_an_agents_own_commit_counts
 def test_runs_side_by_side_work_on_branches_side_by_side(tmp_path, mount):
     one, _, _ = made(tmp_path, mount)
     two = B.Branches(tmp_path / "run2", "run:89abcdef")
-    two.views([(str(mount), "/Workspace")], launch)
+    taken(two, mount)
     a = mount / "a"
     Path(one.load().repos[0].worktree, "one.txt").write_text("1\n")
     Path(two.load().repos[0].worktree, "two.txt").write_text("2\n")
@@ -212,7 +300,7 @@ def test_a_run_beside_another_gets_a_worktree_of_its_own(tmp_path, mount):
     a = mount / "a"
     runs = [B.Branches(tmp_path / f"r{i}", f"run:0000000{i}") for i in range(2)]
     for b in runs:
-        b.views([(str(mount), "/Workspace")], in_place(tmp_path))
+        taken(b, mount, launch=in_place(tmp_path))
     repos = [b.load().repos[0] for b in runs]
     assert [r.state for r in repos] == ["open", "open"], [r.why for r in repos]
     assert len({r.name for r in repos}) == 2 and len({r.worktree for r in repos}) == 2
@@ -226,13 +314,24 @@ def test_a_repository_that_gets_no_branch_is_not_the_runs_to_write(tmp_path, mou
     git(a, "branch", "run/0123abcd")  # the name is taken: git makes no worktree
     bare.mkdir()
     git(bare, "init", "-q", "-b", "main")  # no commit yet: nothing to branch from
-    b, binds, ids = made(tmp_path, mount)
+    b = B.Branches(tmp_path / "run", RUN)
+    said = taken(b, mount, "/Workspace/a", "/Workspace/bare")
+    assert "no branch could be made, so it stays read-only: " in said[0] and "it is written in place" in said[1]
     assert {r.inside: r.state for r in b.load().repos} == {"/Workspace/a": "closed", "/Workspace/bare": "empty"}
-    assert binds == [(str(mount), "/Workspace")] and [(r.root, r.inside) for r in b.closed()] == [(str(a), "/Workspace/a")]
-    assert "already exists" in b.closed()[0].why
+    binds, ids, over = b.views([(str(mount), "/Workspace")])
+    assert binds == [(str(mount), "/Workspace")] and over == [(str(a), "/Workspace/a")] and set(ids) == {"/Workspace/a"}
+    assert "already exists" in b.of("closed")[0].why
     got = b.finish("done", "x", launch)["repos"]
     assert [(r["state"], r["made"]) for r in got] == [("closed", False), ("empty", False)]
     assert git(a, "branch", "--list", "run/*") == "run/0123abcd"  # the person's own branch of that name stays
+
+
+def test_one_that_got_no_branch_is_tried_again_when_it_is_named_again(tmp_path, mount):
+    git(mount / "a", "branch", "run/0123abcd")
+    b = B.Branches(tmp_path / "run", RUN)
+    assert "stays read-only" in taken(b, mount)[0]
+    git(mount / "a", "branch", "-D", "run/0123abcd")
+    assert "now (from" in taken(b, mount)[0] and b.of("open")[0].why == ""
 
 
 def test_a_worktree_that_is_refused_leaves_no_branch(tmp_path, mount):
@@ -245,14 +344,15 @@ def test_a_worktree_that_is_refused_leaves_no_branch(tmp_path, mount):
         return launch(binds, ids, script, env)
 
     b = B.Branches(tmp_path / "run", RUN)
-    b.views([(str(mount), "/Workspace")], full)
-    assert b.closed()[0].why and git(a, "branch", "--list", "run/*") == ""
+    taken(b, mount, launch=full)
+    assert b.of("closed")[0].why and git(a, "branch", "--list", "run/*") == ""
 
 
 def test_without_git_in_the_policy_the_run_works_in_place(tmp_path, mount):
     b = B.Branches(tmp_path / "run", RUN)
     mounts = [(str(mount), "/Workspace")]
-    assert b.views(mounts, launch, "the policy offers no git") == (mounts, {})
+    assert b.views(mounts, "the policy offers no git") == (mounts, {}, [])
+    assert b.take(["/Workspace/a"], mounts, never, "the policy offers no git") == ["the policy offers no git"]
     assert b.listing() == {"branch": "run/0123abcd", "why": "the policy offers no git", "repos": []}
     assert git(mount / "a", "branch", "--list", "run/*") == ""
 
@@ -264,7 +364,7 @@ def test_a_git_directory_swapped_for_a_link_is_not_bound(tmp_path, mount):
     os.rename(a / ".git", tmp_path / "real-git")
     (a / ".git").symlink_to(tmp_path / "elsewhere")
     mounts = [(str(mount), "/Workspace")]
-    assert b.views(mounts, launch) == (mounts, {})  # no worktree or git directory is bound
+    assert b.views(mounts) == (mounts, {}, [])  # no worktree or git directory is bound
     got = b.finish("done", "x", launch)["repos"][0]
     assert got["state"] == "lost" and not (tmp_path / "elsewhere" / "worktrees").exists()
 
@@ -304,6 +404,10 @@ def test_an_agents_command_sees_the_worktree_and_the_run_end_merges_it(ws, tmp_p
     plain = runner._spec(job, tmp_path / "j1")
     assert plain.binds_rw == [(os.path.realpath(m), target)]  # the person's own command: the mount as it is
     agent_job = {**job, "attrs": {**job["attrs"], "agent": "agent:1"}}
+    before = runner._spec(agent_job, tmp_path / "j2-before")  # the run's own, until it takes one: the repository read-only over it
+    assert before.binds_rw == plain.binds_rw and before.binds_over == [(os.path.realpath(checkout), inside)]
+    assert git(checkout, "branch", "--list", "run/*") == ""
+    assert "now (from" in runner.branch(RUN, "dev", [inside])[0]
     spec = runner._spec(agent_job, tmp_path / "j2")
     code, output = launch(spec.binds_rw, spec.bind_ids, f"cd {inside} && cat a.txt", {})
     assert (code, output) == (0, "one\ntwo\n")
@@ -312,7 +416,9 @@ def test_an_agents_command_sees_the_worktree_and_the_run_end_merges_it(ws, tmp_p
     wt = by_target[inside]
     assert wt != os.path.realpath(checkout)
     assert os.path.realpath(checkout / ".git") in by_target.values()
-    assert set(by_target) == set(spec.bind_ids)
+    ((tree, at),) = spec.binds_over  # the user's own checkout, to read what git does not track
+    assert tree == os.path.realpath(checkout) and at.startswith("/git/") and at.endswith(".tree")
+    assert set(by_target) | {at} == set(spec.bind_ids)
     if rel:
         assert by_target[target] == os.path.realpath(m)
     again = runner._spec(agent_job, tmp_path / "j-retry")
@@ -326,14 +432,16 @@ def test_an_agents_command_sees_the_worktree_and_the_run_end_merges_it(ws, tmp_p
     monkeypatch.setattr(ws.g, "get_node", lambda nid: {"attrs": {"run": "run:eeeeeeee"}} if nid == "agent:2" else real(nid))
     bare = runner._spec({**job, "attrs": {**job["attrs"], "policy": "bare", "agent": "agent:2"}}, tmp_path / "j3")
     assert bare.binds_rw == [(os.path.realpath(m), target)]
+    assert bare.binds_over == [] and "offers no git" in runner.branch("run:eeeeeeee", "bare", [inside])[0]
     assert "offers no git" in runner.end_branches("run:eeeeeeee", "bare", "done", "x")["why"]
     # one that can be given no branch: shown read-only over its mount to the run's agents, and to nobody else
     git(checkout, "branch", "run/dddddddd")
+    runner.branch("run:dddddddd", "dev", [inside])
     monkeypatch.setattr(ws.g, "get_node", lambda nid: {"attrs": {"run": "run:dddddddd"}} if nid == "agent:3" else real(nid))
     shut = runner._spec({**job, "attrs": {**job["attrs"], "agent": "agent:3"}}, tmp_path / "j4")
     assert shut.binds_over == [(os.path.realpath(checkout), inside)] and shut.binds_rw == [(os.path.realpath(m), target)]
     st = os.stat(checkout)
-    assert shut.bind_ids[inside] == [st.st_dev, st.st_ino] and plain.binds_over == [] == spec.binds_over
+    assert shut.bind_ids[inside] == [st.st_dev, st.st_ino] and plain.binds_over == []
 
 
 @pytest.mark.parametrize("failure", ["stage", "launch", "detached"])

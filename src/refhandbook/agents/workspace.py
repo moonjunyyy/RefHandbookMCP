@@ -988,19 +988,26 @@ class Runner:
 
         return egress.supervisor().close(key) if egress._sup is not None else {}
 
+    def _mounts(self, pol: dict[str, Any]) -> list[tuple[str, str, bool]]:
+        """A policy's mounts as they are now: (source on the host, target inside, may be written)."""
+        from .capkinds import mount_resolve
+
+        out = []
+        for m in pol.get("mounts") or []:
+            src, ro = mount_resolve(self.ws, m["source"])
+            if m["rw"] and ro:  # offered read-only since the policy was granted
+                raise WorkspaceError(f"mount {m['source']}: now offered read-only; "
+                                     "grant the policy again without rw")
+            out.append((src, m["target"], m["rw"]))
+        return out
+
     def _spec(self, j: dict[str, Any], jobdir: Path) -> sandbox.Spec:
-        from .capkinds import mount_resolve, stack
+        from .capkinds import stack
 
         with self.lock:
             pol = self.ws.policy(j["attrs"]["policy"])["attrs"]
             on = stack(self.ws.caps, pol)
-            mounts = []
-            for m in pol.get("mounts") or []:
-                src, ro = mount_resolve(self.ws, m["source"])
-                if m["rw"] and ro:  # offered read-only since the policy was granted
-                    raise WorkspaceError(f"mount {m['source']}: now offered read-only; "
-                                         "grant the policy again without rw")
-                mounts.append((src, m["target"], m["rw"]))
+            mounts = self._mounts(pol)
         formed = bool(j["attrs"].get("form"))
         apart = formed or bool(j["attrs"].get("apart"))
         if apart:
@@ -1086,10 +1093,10 @@ class Runner:
 
     def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]
                       ) -> tuple[list[tuple[str, str]], dict[str, list[int]], list[tuple[str, str]]]:
-        """The command's read-write mounts with the run's worktrees substituted for their repositories; the run's
-        first command makes them. Then what is shown read-only over them: a repository that could be given no branch.
-        A run whose policy offers no git works in place; why is kept."""
-        from .branches import Branches
+        """The command's read-write mounts with the run's worktrees in place of the repositories it took. Then what is
+        shown read-only over them: the repositories it did not take. A run whose policy offers no git works in place;
+        why is kept."""
+        from .branches import Branches, offers_git
         from .crew import run_dir
 
         if not rw:
@@ -1099,13 +1106,21 @@ class Runner:
         run = a["attrs"].get("run") if a else None
         if not run:
             return rw, {}, []
-        offers = pol["commands"] == ["*"] or {"sh", "git"} <= set(pol["commands"])
-        b = Branches(run_dir(self.ws, run), run)
-        got, ids = b.views(
-            rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),
-            "" if offers else "the policy offers no git (sh and git): the repositories are written in place")
-        over = [(r.root, r.inside) for r in b.closed() if os.path.isdir(r.root)]
-        return got, {**ids, **{dst: [(st := os.stat(src)).st_dev, st.st_ino] for src, dst in over}}, over
+        return Branches(run_dir(self.ws, run), run).views(rw, "" if offers_git(pol) else self.NO_GIT)
+
+    NO_GIT = "the policy offers no git (sh and git): the repositories are written in place"
+
+    def branch(self, run: str, policy: str, paths: list[str]) -> list[str]:
+        """Put the repositories that hold these paths on the run's branch (agents/branches.py): what came of each."""
+        from .branches import Branches, offers_git
+        from .crew import run_dir
+
+        with self.lock:
+            pol = self.ws.policy(policy)["attrs"]
+            rw = [(src, dst) for src, dst, rw in self._mounts(pol) if rw]
+        return Branches(run_dir(self.ws, run), run).take(
+            paths, rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),
+            "" if offers_git(pol) else self.NO_GIT)
 
     def end_branches(self, run: str, policy: str, outcome: str, goal: str) -> dict[str, Any] | None:
         """At a run's end: its branches committed, merged when it ended done (agents/branches.py). None when the
