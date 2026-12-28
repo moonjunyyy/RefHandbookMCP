@@ -385,6 +385,24 @@ function remember() {
   document.cookie = `lang=${prefs.lang}; path=/; max-age=31536000; samesite=lax`;
   applyTheme(prefs.theme);
 }
+let installed = null;
+async function stand() {
+  const own = installed ??= { cards: frame.cards, pages: frame.pages ?? [], kinds: frame.kinds, parts: frame.parts };
+  try {
+    const r = await fetch("/apps/site/api/v1/shelf", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!r.ok) return;
+    const on = await r.json();
+    const taken = new Set(own.cards.map((c) => c.id));
+    Object.assign(frame, {
+      cards: [...own.cards, ...on.cards.filter((c) => !taken.has(c.id))],
+      pages: [...own.pages, ...on.pages.filter((p) => !taken.has(p.app))],
+      kinds: { ...on.kinds, ...own.kinds },
+      parts: { ...on.parts, ...own.parts },
+      waits: on.waits
+    });
+  } catch {
+  }
+}
 async function load() {
   try {
     const r = await fetch("/auth/api/v1/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
@@ -410,6 +428,7 @@ async function load() {
     fonts: given.fonts ?? "",
     groups: given.groups ?? {}
   };
+  const shelf = frame.uid ? stand() : null;
   DEFAULTS.apps = frame.cards.filter((c) => c.default && c.optional).map((c) => c.id);
   let raw = {};
   try {
@@ -435,6 +454,7 @@ async function load() {
     } catch {
     }
   }
+  await shelf;
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
   await speak();
@@ -2211,6 +2231,7 @@ export {
   site,
   sizeOf,
   spanStyle,
+  stand,
   stats,
   store,
   svg,

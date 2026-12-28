@@ -61,7 +61,7 @@ from ..kernel.graph import Conflict, Graph, KernelError
 from ..kernel.packages import work
 from ..store import Handbook, HandbookError
 from . import capkinds as _sandbox_kinds  # noqa: F401 — registers policy, script, layer
-from . import bell, forms, launcher, sandbox
+from . import bell, cores, forms, launcher, sandbox
 from .layers import LayerStore
 
 log = logging.getLogger("refhandbook.workspace")
@@ -632,7 +632,7 @@ class Workspace(Files):
     # ── jobs ─────────────────────────────────────────────────────────────
 
     def submit(self, name: str, args: list[str] | None = None, *, actor: str, timeout: float | None = None,
-               inputs: dict[str, str] | None = None) -> str:
+               inputs: dict[str, str] | None = None, **attrs: Any) -> str:
         self.caps.in_force("script", _name(name, "script"))
         s = self.script(name)
         pol = self.policy(s["attrs"]["policy"])
@@ -643,7 +643,7 @@ class Workspace(Files):
         t = self._bound(pol, timeout)
         return self._enqueue(name, actor, {
             "script": name, "blob": s["attrs"]["blob"], "interpreter": s["attrs"]["interpreter"],
-            "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t, "version": s["attrs"].get("version"), **formed})
+            "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t, "version": s["attrs"].get("version"), **formed, **attrs})
 
     @staticmethod
     def _bound(pol: dict[str, Any], timeout: float | None) -> float:
@@ -877,6 +877,14 @@ def _cap(data: bytes) -> bytes:
     return data[:half] + f"\n… ({len(data) - OUTPUT_CAP} bytes cut) …\n".encode() + data[-half:]
 
 
+OTHERS = 600.0  # seconds after it last asked that a conversation is still counted among those a place is kept for
+
+
+def asker_of(attrs: dict[str, Any]) -> str:
+    """Who asked for a job: a conversation (cap_api.asker), or a run of agents. '' when it was not said."""
+    return attrs.get("asker") or ""
+
+
 class Runner:
     """Executes a store's queued jobs. Claiming is a compare-and-swap on the job's state, so two
     runners (or a runner and a restarted one) never run a job twice; a job a dead runner held is
@@ -894,6 +902,7 @@ class Runner:
         self.rid = rid or f"runner:{os.getpid()}:{secrets.token_hex(3)}"
         self.workers = workers
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rhb-job")
+        self.askers: dict[str, float] = {}  # who asked for something, and when last (kept())
         self.held: set[str] = set()  # the jobs it runs: none is claimed that no thread is free for
         self.bell = bell.Bell(ws.bells / bell.RUNNER)  # rung when something is queued, and when a place comes free
         self.hostetc = ws.base / "hostetc"
@@ -904,24 +913,26 @@ class Runner:
         if len(self.held) >= self.workers:
             return None
         with self.lock:
-            for marker in sorted((self.ws.base / "queue").iterdir(), key=lambda p: p.stat().st_mtime):
-                jid = f"job:{marker.name}"
-                j = self.ws.g.get_node(jid)
+            best: tuple[int, dict[str, Any], Path] | None = None
+            now, on = time.time(), self._running()
+            waits = [(self.ws.g.get_node(f"job:{m.name}"), m) for m in (self.ws.base / "queue").iterdir()]
+            # as they came, by what each says itself: the files of one message's calls are of one tick of the clock
+            for j, marker in sorted(waits, key=lambda w: (w[0]["attrs"].get("submitted") or 0) if w[0] else 0):
                 if j is None:  # its writer has not committed it yet (a build is queued inside its record's change)
                     if time.time() - marker.stat().st_mtime > UNSEEN:
                         marker.unlink(missing_ok=True)
                     continue
+                jid = j["id"]
                 if j["state"] != "queued":
                     marker.unlink(missing_ok=True)
                     continue
+                asker, own = asker_of(j["attrs"]), 0
                 if j["attrs"].get("build"):  # one layer build at a time per store
-                    running = self.ws.g.db.execute("SELECT count(*) FROM k_nodes WHERE type = 'job' AND state = "
-                                                   "'running' AND json_extract(attrs, '$.build') IS NOT NULL").fetchone()[0]
-                    limit = 1
+                    if any(build for _, _, build in on):
+                        continue
                 else:
-                    running = self.ws.g.db.execute("SELECT count(*) FROM k_nodes WHERE type = 'job' AND state = "
-                                                   "'running' AND json_extract(attrs, '$.policy') = ?",
-                                                   (j["attrs"]["policy"],)).fetchone()[0]
+                    if asker:
+                        self.askers = {who: at for who, at in self.askers.items() if now - at < OTHERS} | {asker: now}
                     try:
                         limit = int(self.ws.policy(j["attrs"]["policy"])["attrs"].get("concurrent", 2))
                     except WorkspaceError as e:  # its policy went out of force while it waited
@@ -929,18 +940,38 @@ class Runner:
                                               attrs={"error": str(e), "finished": time.time()})
                         marker.unlink(missing_ok=True)
                         continue
-                if running >= limit:
-                    continue
+                    there = [who for policy, who, build in on if policy == j["attrs"]["policy"] and not build]
+                    own = there.count(asker)
+                    if len(there) >= limit or (own and asker and limit - len(there) <= self.kept(limit, asker, now)):
+                        continue
+                if best is None or own < best[0]:  # who has the fewest there goes first; of those, who came first
+                    best = (own, j, marker)
+                    if not own:
+                        break
+            if best is not None:
+                _, j, marker = best
+                jid = j["id"]
                 try:
                     self.ws.g.update_node(jid, actor="kernel", state="running", expect=j["version"],
                                           attrs={"runner": self.rid, "started": time.time(),
                                                  "lease": time.time() + j["attrs"]["timeout"] + 60})
-                except Conflict:
-                    continue
+                except Conflict:  # another runner of the store has it
+                    return self._claim()
                 marker.unlink(missing_ok=True)
                 self.held.add(jid)
                 return self.ws.g.node(jid)
         return None
+
+    def _running(self) -> list[tuple[str, str, bool]]:
+        """What runs now, of the whole store: (container, who asked, is it a layer build)."""
+        return [(a.get("policy") or "", asker_of(a), bool(a.get("build"))) for (raw,) in self.ws.g.db.execute(
+            "SELECT attrs FROM k_nodes WHERE type = 'job' AND state = 'running'") for a in [json.loads(raw)]]
+
+    def kept(self, limit: int, asker: str, now: float) -> int:
+        """How many of a container's places are not for one who has some already: a quarter, while others ask too. So one
+        conversation that sends thirty commands at once leaves the next one's `ls` a place, and one that is alone has
+        them all."""
+        return limit // 4 if any(who != asker and now - at < OTHERS for who, at in self.askers.items()) else 0
 
     def _run(self, j: dict[str, Any]) -> None:
         try:
@@ -1069,9 +1100,6 @@ class Runner:
         with self.lock:
             script.write_bytes(self.ws.g.get_blob(j["attrs"]["blob"]))
         interp = j["attrs"]["interpreter"]
-        limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
-                                address_space=self.cg is None)
-        leaf = str(self.cg.leaf(j["id"][4:], limits)) if self.cg is not None else None
         out = self._egress(j["id"][4:], pol)
         env = {**on.env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
         return sandbox.Spec(
@@ -1084,9 +1112,22 @@ class Runner:
             binds_rw=rw_mounts, binds_over=over,
             network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
-            timeout=float(j["attrs"]["timeout"]), bind_ids=ids, limits=limits, cgroup=leaf, env=env,
+            timeout=float(j["attrs"]["timeout"]), bind_ids=ids, env=env, **self._room(j["id"][4:], pol),
             cwd=j["attrs"].get("cwd") or "/work",
             work_exec=bool(pol.get("exec_work")))
+
+    def _room(self, key: str, pol: dict[str, Any]) -> dict[str, Any]:
+        """Spec fields for how much a run may use, and where it does: its limits, its cgroup, its processors. Until
+        _leave(key)."""
+        limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
+                                address_space=self.cg is None)
+        leaf = str(self.cg.leaf(key, limits)) if self.cg is not None else None
+        return {"limits": limits, "cgroup": leaf, "cpus": cores.machine().take(key, limits.cpus, lambda: cores.usage(leaf))}
+
+    def _leave(self, key: str) -> None:
+        cores.machine().give(key)
+        if self.cg is not None:
+            sandbox.Cgroups.remove(self.cg.base / key)
 
     def _stands(self, on: Any, commands: list[str]) -> dict[str, Any]:
         """Spec fields for what a sandbox stands on (capkinds.Stack) and the commands it shows of it."""
@@ -1176,16 +1217,13 @@ class Runner:
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
         (jobdir / "work").mkdir(exist_ok=True)
         (jobdir / "script").write_text(script)
-        limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
-                                address_space=self.cg is None)
-        leaf = str(self.cg.leaf(key, limits)) if self.cg is not None else None
         who = f"agents run {run.split(':', 1)[1]}"
         mail = f"{self.ws.owner}@{socket.getfqdn()}"
         spec = sandbox.Spec(
             argv=[self._program(on, pol, "sh"), "/job/script"], root=str(jobdir / "root"), work=str(jobdir / "work"),
             **self._stands(on, pol["commands"] if pol["commands"] == ["*"] else ["sh", "git"]),
             binds_ro=[(str(jobdir / "script"), "/job/script")], binds_rw=list(binds), network=False,
-            timeout=float(pol["timeout"]), bind_ids=dict(ids), limits=limits, cgroup=leaf,
+            timeout=float(pol["timeout"]), bind_ids=dict(ids), **self._room(key, pol),
             env={**on.env, "GIT_AUTHOR_NAME": who, "GIT_COMMITTER_NAME": who, "GIT_AUTHOR_EMAIL": mail,
                  "GIT_COMMITTER_EMAIL": mail, **env})
         try:
@@ -1195,8 +1233,7 @@ class Runner:
         except subprocess.TimeoutExpired as e:
             raise BranchError(f"git did not finish within the policy's {pol['timeout']} s") from e
         finally:
-            if self.cg is not None:
-                sandbox.Cgroups.remove(self.cg.base / key)
+            self._leave(key)
             shutil.rmtree(jobdir, ignore_errors=True)
         out = p.stdout.decode(errors="replace")
         if p.returncode != 0 and MARK not in out:  # the sandbox did not start, or the script did not get far
@@ -1225,21 +1262,21 @@ class Runner:
             d = layer_dir(name, v)
             if (store.root / "layers" / d).exists():
                 store.remove(d)
-            limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
-                                    address_space=self.cg is None)
+            room = self._room(j["id"][4:], pol)
             eg = self._egress(j["id"][4:], pol)
             _, code, out = store.build(
                 d, body, base=image, parents=parents, network=bool(pol["network"]) and image == sandbox.HOST,
                 ports=None if pol.get("ports") in ("any", None) else list(pol["ports"]),
-                description=ver["spec"]["description"], timeout=float(pol["timeout"]), limits=limits,
+                description=ver["spec"]["description"], timeout=float(pol["timeout"]), limits=room.pop("limits"),
                 commands=None if image != sandbox.HOST or pol["commands"] == ["*"] else {
                     c: p[1] for c in pol["commands"] if (p := Stack(sandbox.HOST, [], {}).command(c))},
                 build_env=eg.get("env"), env=ver["spec"].get("env") or {},
-                extra={k: v for k, v in eg.items() if k in ("binds_ro", "egress_port")})
+                extra={**room, **{k: v for k, v in eg.items() if k in ("binds_ro", "egress_port")}})
             result["exit"] = code
             state = "done" if code == 0 else "failed"
         except Exception as e:  # noqa: BLE001 — a runner never dies of one job
             state, result["error"] = "failed", f"{type(e).__name__}: {e}"
+        self._leave(j["id"][4:])
         if (log := self._egress_done(j["id"][4:])):
             result["egress"] = log
         with self.lock:
@@ -1306,8 +1343,7 @@ class Runner:
             result["dropped"] = left["dropped"][:20]
             if left["errors"] and state == "done":
                 state, result["error"] = "failed", "the form was not filled: " + "; ".join(left["errors"][:5])
-        if self.cg is not None:
-            sandbox.Cgroups.remove(self.cg.base / j["id"][4:])
+        self._leave(j["id"][4:])
         for attempt in range(5):  # the result must land: a busy store is waited out, not dropped
             try:
                 with self.lock:

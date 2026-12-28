@@ -48,7 +48,7 @@ function unlinked(names) {
   }
   let opened = 0;
   for (const [href, from] of links) {
-    if (href === '/' || /^\/(auth|vault\/api|agents\/api)\//.test(href)) continue;  // the sign-in's pages and downloads: other documents
+    if (href === '/' || /^\/auth\/|\/api\//.test(href)) continue;  // the sign-in's pages, downloads and files shown as text: other documents
     await page.goto(BASE + href);
     const said = await page.waitForFunction(() => { const h = document.querySelector('main h1'); return h && h.textContent; }, null, { timeout: 8000 }).then((x) => x.jsonValue(), () => 'nothing drawn');
     opened++;

@@ -82,6 +82,41 @@ sudo deploy/install.sh --back inference                      # 직전 게시로 
 - 되돌린 뒤 설치를 다시 돌리면 `dist` 에 있는 것이 게시된다. 되돌린 채로 두려면 고친 것을 지은 뒤에 설치한다.
 - 빌드 도구가 따로 필요하면(글타래는 React 를 쓴다) `package.json` 의 `build` 가 제 것을 부르면 된다. 지켜야 하는 것은 `app.toml` 이 적은 모듈이 나오는 것뿐이다.
 
+## 설치 없이 내는 앱
+
+화면과 위젯, 사람마다의 저장소만으로 되는 앱은 설치하지 않아도 선다. 누구나 **앱 › 낸 앱**(`/apps/offers`)에서 앱의 폴더를 내고, 관리자가 승인하면 모두의 앱 목록에 선다. 담는 곳은 `src/portal/shelf.py`(앱 저장소의 서비스), 화면은 `web/src/pages/offers.ts` 다.
+
+```
+draft ── 내기 ──► offered ── 관리자 ──► on   (쓰던 판은 kept: 한 번에 되돌린다)
+                                  └──► refused (까닭과 함께)
+```
+
+**내는 것**은 위의 `app.toml` 과 `build` 가 가리키는 폴더의 파일이다. 도구로 짓지 않아도 된다: `build` 를 적지 않으면 `app.toml` 옆의 파일이 그대로 앱이다.
+
+```js
+// app.js — 실험 일지의 전부
+import { h, pageHead, replace, section } from '/auth/static/site.js';
+export default async (host, ctx) => {
+  const days = (await ctx.store.get('days')) ?? [];
+  const text = h('input', { type: 'text', 'aria-label': '오늘 한 실험' });
+  replace(host, pageHead('실험 일지'), section('', text, h('ul', null, days.map(d => h('li', null, d)))));
+  text.addEventListener('change', async () => { await ctx.store.put('days', [text.value, ...days]); ctx.go(ctx.path); });
+};
+```
+
+폴더는 컴퓨터에서 고르거나 끌어다 놓고, 모델이 샌드박스에서 지은 것이면 그 경로를 적는다. `/apps/offers?from=/work/lablog` 는 그 폴더를 읽어 둔 화면을 연다.
+
+**적을 수 있는 칸**은 `id` `icon` `tags` `module` `build` `widgets` `[widget]` `[ask]` `[kind]` `provides` `storage` 와 언어마다의 말이다. `[route]`, `groups`, `pages`, 서비스처럼 nginx 나 로그인이 알아야 하는 것은 설치하는 앱의 것이라 거절한다. 저장소는 사이트가 주는 만큼까지이고, 파일은 하나에 4 MB, 한 판에 32 MB와 400개, 한 사람이 앱 30개까지다. 사이트에 없는 모듈이나 이름을 부르는 판은 내는 자리에서 무엇이 없는지 말한다.
+
+**승인이 하는 일.** 앱의 코드는 여는 사람의 권한으로 돈다. 브라우저 안에는 그것을 막을 자리가 없으므로 승인이 유일한 문이고, 화면은 그 판단에 쓰도록 되어 있다.
+
+- 코드에 적힌 사이트의 API(어느 앱의 것인지), 사이트 밖의 주소, 글자를 코드로 실행하는 파일. 적힌 글자에서 읽은 것이라, 조각을 이어 만든 주소는 보이지 않는다.
+- 쓰는 중인 판과 견주어 바뀐 파일, 새 파일, 없어진 파일, `app.toml` 의 앞뒤.
+- 써 보기: `/apps/<id>/~<n>/`. 낸 사람과 관리자만 열린다. 낸 사람이 아니면 코드가 돌기 전에 한 번 묻는다. 주소를 받아 누르는 것만으로 남의 코드가 관리자의 권한으로 돌지 않게 하려는 것이다.
+- 승인과 돌려보내기는 `/apps/site/api/v1/decisions/` 로 가고, 기억된 기기에서는 비밀번호를 다시 묻는다(`fresh`). 본 뒤에 새 판이 들어왔으면 승인되지 않는다.
+
+**설치한 앱과의 관계.** nginx 에는 `/apps/` 하나만 더해지고, 설치한 앱의 주소는 그보다 길어서 늘 이긴다. 낸 앱의 이름으로 앱을 설치하면 설치한 것이 서고 낸 것은 비켜선다. 프레임은 `/auth/api/v1/me` 의 카드와 `/apps/site/api/v1/shelf` 의 카드를 합쳐 읽고, 그다음부터는 둘을 가리지 않는다. 내린 앱에 사람들이 남긴 것은 지우지 않으므로 같은 이름으로 다시 서면 이어진다.
+
 ## 칸
 
 ### 앱
@@ -201,7 +236,7 @@ person  = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@
 
 | 칸 | 뜻 |
 |---|---|
-| `limit`, `burst` | 요청 수의 한도(`login`, `oauth`, `api`)와 한꺼번에 받는 수 |
+| `limit`, `burst` | 요청 수의 한도(`login`, `oauth`, `api`, 파일 여럿을 하나씩 보내는 `send`)와 한꺼번에 받는 수 |
 | `body` | 받는 크기(`64k`, `5m`) |
 | `stream` | 답을 모으지 않고 흘려보낸다 |
 | `signin` | `false` 면 401 을 로그인 페이지로 보내지 않고 그대로 답한다 |

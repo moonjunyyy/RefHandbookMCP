@@ -492,6 +492,10 @@ Launch sequence (the child process, before `execve`):
 - the Landlock ABI;
 - seccomp;
 - cgroup delegation and its controllers;
+- whether the file cache is kept: where the kernel has counted `drop_caches` time and again, what a command reads comes from the
+  disk after every pause (WSL does so by default when idle). On this site's disks the same 250 files took 6.1 s, and 0.01 s
+  when they were still in memory. Limits of input and output are not among what a policy has: the cgroup's `io` does not
+  reach a ZFS dataset, whose reads and writes are made by ZFS's own threads;
 - reflink.
 
 On this development machine (WSL 6.18, Python 3.14.7), userns works, the Landlock ABI is 7, and

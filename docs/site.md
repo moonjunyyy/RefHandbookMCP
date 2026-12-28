@@ -318,6 +318,7 @@ pages, as long as the API keeps its version.
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
 | `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | an app's modules — its pages, its widgets on the main page, what it lends the others — with its words and its style beside them (`apps/<id>/src/`, built by `web/app.mjs`) |
 | `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
+| `/apps/<id>/…` of an app nobody installed, `/apps/site/api/v1/{shelf,offers,decisions}` | the apps people hand in, once an administrator took them (`portal/shelf.py`, the `<site>-apps` unit; docs/apps.md "설치 없이 내는 앱"); what is no file of theirs is answered with the shell; `decisions` is a `fresh` route |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
 | `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |

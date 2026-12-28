@@ -8,6 +8,10 @@ build   = "dist"
 
 [route]
 "/agents" = { to = "/agents/" }
+# 설치 없이 낸 앱(docs/apps.md): 앱 저장소의 서비스가 답한다. 설치한 앱의 주소가 더 길어서 늘 이긴다.
+"/apps/"                         = { upstream = "@@upstream:apps@@", body = "1m" }
+"/apps/site/api/v1/offers/"      = { as = "api", upstream = "@@upstream:apps@@", body = "5m", limit = "send", burst = 400 }
+"/apps/site/api/v1/decisions/"   = { as = "api", upstream = "@@upstream:apps@@", fresh = true }
 
 [ko]
 title = "사이트 화면"

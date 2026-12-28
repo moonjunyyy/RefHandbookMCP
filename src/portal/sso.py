@@ -421,22 +421,12 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         theme = request.cookies.get("theme", "")  # the person's setting, which the pages write (docs/frame.md §2)
         theme = theme if theme in site_mod.THEMES else "auto"
 
-        def card(a):  # noqa: ANN001, ANN202 — `href`: where the app opens (its first link, or its menu's)
-            return {"id": a.id, "title": a.text("title", lang), "description": a.text("description", lang),
-                    "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code], "icon": a.icon, "href": a.links[0].href if a.links else f"/app/{a.id}",
-                    "optional": a.optional, "default": a.default,
-                    **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
-                    "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],
-                    "widgets": [{"id": w.id, "title": w.text("title", lang), "description": w.text("description", lang),
-                                 "href": w.href, "size": w.size, **({"was": w.was} if w.was else {}),
-                                 **({"params": [p.json(lang) for p in w.params]} if w.params else {})}
-                                for w in a.widgets]}
         return JSONResponse({"uid": uid, "title": s.site_title, "signin": SIGNIN, "portal": facts().portal_root,
                              "lang": lang, "theme": theme, "frame": site_mod.FRAME, "version": site_mod.version() if uid else "",
                              "sizes": [{"id": k, "cols": c, "rows": r} for k, (c, r) in site_mod.SIZES.items()], "grid": site_mod.GRID,
                              "look": site.look_in(lang),
                              # signed out: nothing of the site's apps (their names, abouts, addresses) — the sign-in only
-                             "cards": [card(a) for a in site.cards(groups)] if uid else [],
+                             "cards": [site_mod.card(a, lang) for a in site.cards(groups)] if uid else [],
                              # …and what anyone may open: the public host and what stands there (docs/blog.md)
                              "open": [] if uid else site.for_anyone(lang),
                              # what the site's shell mounts: each app's module and its paths (docs/frame.md §1.8)

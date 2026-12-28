@@ -58,6 +58,7 @@ export interface Card {
         href: string;
     }[];
     widgets: Widget[];
+    by?: string;
 }
 /** One choice of the person's look (docs/frame.md §1.3), as the site file declares it: the tokens it redeclares —
  * a palette for each theme, the others once. The first choice of a kind is theme.css's own (nothing redeclared).
@@ -140,6 +141,7 @@ export interface Frame {
     sizes: Size[];
     grid: number;
     look: Look;
+    waits?: number;
     open: Open[];
     home?: string;
 }
@@ -214,6 +216,9 @@ export declare function sizeOf(id: string | undefined): Size;
 export declare const prefs: Prefs;
 /** The person's theme onto the document, and into the site cookie theme.js reads before the first paint. */
 export declare function applyTheme(theme: string): void;
+/** The apps that stand without an install (portal/shelf.py), put among the site's own: from here on nothing tells them apart. A
+ * name the site has already is the site's. Asked again when what stands has changed. */
+export declare function stand(): Promise<void>;
 /** The frame and the person's settings, applied: call once, before drawing anything. Never throws for a
  * signed-out person or an unreachable store (what this browser last had, else the defaults). */
 export declare function load(): Promise<Frame>;

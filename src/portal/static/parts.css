@@ -732,7 +732,7 @@ ul.tree.explorer summary a:hover { text-decoration: underline; }
 
 /* files dropped from the desktop (lib/explorer.ts takeDrops): a folder of the tree or a row lights as above; a page's
    folder as a whole (the open folder) is outlined */
-.folder[data-explorer].drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
+.folder[data-explorer].drop, .card.drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
 /* files being sent (lib/upload.ts): a panel at the window's lower right, a row per file — its name, how far, a stop */
 .uploads { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 65; width: min(22.5rem, calc(100vw - 2 * var(--s4)));
            max-height: 50vh; overflow: auto; padding: var(--s3); background: var(--card); color: var(--text);

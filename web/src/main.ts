@@ -9,18 +9,21 @@ import { t } from './i18n/site';
 import { app } from '/apps/site/shared/1/app.js';
 import { app as appPage, apps } from './pages/apps';
 import { home } from './pages/home';
+import { offer, offers, tryOut } from './pages/offers';
 import { settings } from './pages/settings';
 
 const own = app(() => [
   [/^\/$/, home],
   [/^\/apps\/?$/, apps],
   [/^\/app\/([a-z0-9-]+)\/?$/, appPage],
+  [/^\/apps\/offers\/?$/, offers],
+  [/^\/apps\/offers\/([a-z0-9-]+)\/?$/, offer],
   [/^\/settings\/?$/, settings],
 ], () => [{ at: /^\/$/, id: 'home', title: t('홈'), steps: [
       { title: t('내 작업 공간'), text: t('앱을 추가하면 홈에 실행기가 생깁니다. 위젯 고르기에서 일정·노트 같은 내용을 바로 올릴 수 있습니다.'), target: '.widgets, .empty-home' },
       { title: t('배치와 크기'), text: t('위젯 제목을 끌어 원하는 자리에 놓습니다 — 놓은 곳에 그대로 서고, 빈 줄도 그대로 남습니다. 크기는 오른쪽 아래 모서리나 ⋯ 메뉴로 바꿉니다. 키보드에서는 위젯에 초점을 두고 Alt+방향키로 한 칸씩 옮깁니다.'), target: '.widget' },
       { title: t('위젯 고르기'), text: t('w 키나 아래 + 위젯 고르기로 위젯을 올립니다. 빈 곳을 오른쪽 클릭하면 위젯 고르기와 빈자리 채우기를 고를 수 있습니다.'), target: '.add-widget, .empty-home' }] },
-          { at: /^\/apps/, id: 'apps', title: t('앱'), steps: [
+          { at: /^\/apps\/?$/, id: 'apps', title: t('앱'), steps: [
       { title: t('앱 찾기'), text: t('검색과 갈래로 앱을 찾고 이름을 눌러 기능과 연결 주소를 확인합니다.'), target: '.catalog' },
       { title: t('내 앱에 추가'), text: t('추가한 앱은 상단 메뉴와 홈에 나타납니다. 앱의 ⋯ 메뉴에서 정보를 열거나 뺄 수 있습니다.'), target: '.my-apps, .store' }] },
           { at: /^\/settings/, id: 'settings', title: t('설정'), steps: [
@@ -31,8 +34,9 @@ let accepted = location.href;       // where the person is: the address of the p
 let leave: Leave | null = null;     // how to leave it
 let drawing = false;
 
+const TRIED = /^\/apps\/([a-z0-9-]+)\/~(\d+)\//;  // a version of an app nobody has taken yet (docs/apps.md)
 /** Whether the shell draws a path: an app's page, or its own. */
-const drawn = (path: string): boolean => pageAt(path) !== null || /^\/(?:apps|settings)?\/?$|^\/app\/[a-z0-9-]+\/?$/.test(path);
+const drawn = (path: string): boolean => pageAt(path) !== null || /^\/(?:apps|settings)?\/?$|^\/app\/[a-z0-9-]+\/?$|^\/apps\/offers(?:\/[a-z0-9-]+)?\/?$/.test(path) || TRIED.test(path);
 
 async function render(before = ''): Promise<void> {
   drawing = true;
@@ -47,8 +51,9 @@ async function render(before = ''): Promise<void> {
   // signed out, the site says nothing of its apps, and so not whose page this is: the sign-in, and back here
   if (!page && !frame.uid && !drawn(path)) { location.assign(`${frame.signin}/login?next=${encodeURIComponent(path + location.search)}`); return; }
   const host = main();
+  const tried = !page || page.app === TRIED.exec(path)?.[1] ? TRIED.exec(path) : null;
   try {
-    leave = page ? await mountPage(host, page, path)
+    leave = tried ? await tryOut(tried[1], tried[2], path) : page ? await mountPage(host, page, path)
       : await drawPage(own, host, 'site', path);
     showPending();
   } catch (e) {

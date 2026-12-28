@@ -39,6 +39,10 @@ if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node between.js > between.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 between.log
 grep '^FAIL' between.log
+# apps that stand without an install: handed in, tried, taken (offers.js)
+if node offers.js > offers.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 offers.log
+grep '^FAIL' offers.log
 # each part of the front built by itself, and what it all weighs (alone.mjs)
 if node alone.mjs > alone.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 alone.log

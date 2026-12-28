@@ -1033,7 +1033,7 @@ class Crew:
             if not self.ws.taken(d):
                 self.ws.mkdir(d)
             jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d, timeout=timeout and max(1.0, float(timeout)),
-                                         script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid)
+                                         script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid, asker=ctx.run)
             t = self.ws.job(jid)["attrs"]["timeout"]
         end = time.time() + t + 120
         with self.ws.bell(jid) as bell:
