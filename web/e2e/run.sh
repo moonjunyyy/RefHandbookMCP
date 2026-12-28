@@ -5,14 +5,14 @@
 # arrangement (rhythm.js). Needs node, playwright and its chromium; the roots below are
 # taken from this tree and may be overridden (NODE_BIN, PLAYWRIGHT_BROWSERS_PATH, EQ_ROOT).
 cd "$(dirname "$0")"
-export PATH=${NODE_BIN:-/work/node/bin}:$PATH
-export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-/work/pw-browsers}
+[ -z "$NODE_BIN" ] || export PATH=$NODE_BIN:$PATH
+export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-/opt/browser/browsers}
 export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-ubuntu24.04-x64}
-export NODE_PATH=${NODE_PATH:-/work/e2e/node_modules}   # where playwright is installed
+export NODE_PATH=${NODE_PATH:-/opt/browser/node_modules}   # where playwright is installed
 export STATIC_ROOT=${STATIC_ROOT:-$(cd ../../src/portal/static && pwd)}
 export DIST_ROOT=${DIST_ROOT:-$(cd ../dist && pwd)}
 export WORDGEN_ROOT=${WORDGEN_ROOT:-$(cd ../../apps/WordGenerator/dist && pwd)}   # the other apps' builds are where their app.toml says
-export EQ_ROOT=${EQ_ROOT:-$(cd ../../../equation-sandbox/dist 2>/dev/null && pwd || echo /work/frame-e2e/eq)}   # the equations' build (their own repository)
+export EQ_ROOT=${EQ_ROOT:-$(cd ../../../equation-sandbox/dist 2>/dev/null && pwd)}   # the equations' build (their own repository)
 # what the site's files declare, as /me carries it (portal/declared.py reads them — the mock takes the same declaration)
 export SITE_JSON=${SITE_JSON:-$(PYTHONPATH=../../src python3 site-json.py)}
 rm -rf out

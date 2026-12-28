@@ -245,6 +245,14 @@ topic's twelve idlest, at most twenty items open. `dispose` takes targets out an
 (`restore` brings one back with the links whose other end is still there), or keeps them with the reason
 (required). A topic never gives a disposed statement's short name to another (`names_top`).
 
+**Leavings** (`leavings.py`). The same for the files: what a work makes in the sandbox's `/work` (a clone, a
+build, a script run once) outlives the conversation, and nobody after it can tell whose it was; by 2026-12-29 it
+held 65 GB, 10 of them anything's only copy. `end` names what stands at the top of `/work` that did not when the conversation began
+(over all the sessions it went on in), and the model removes what is done with before it replies. At most once a day
+`start` puts what nothing has written in for 7 days into that conversation's queue, behind its own work, with the card
+`sys-leavings`: doubled, or made again at will, or a step that is over, goes unasked; the only copy of something is
+moved where it belongs. The server itself removes nothing.
+
 **What a write needed** (`gates.py`). The steps of the procedure whose occasion the server can see —
 the card a write's occasion needs (intent, types, correction, evidence …), the topic's reading and frame
 before a statement in it, a directive's lookup, settling a lookup, a reading before a verdict on a

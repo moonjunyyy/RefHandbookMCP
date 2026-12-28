@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, naming, near, reports, workqueue
+from . import gates, graphs, leavings, naming, near, reports, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -132,6 +132,7 @@ def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[
     if old is not None and old["closed"] is None:
         _end(g, old, "ran out")
     s, _ = sessions.open(g, STORE, "chat", now=now)
+    leavings.begin(g, leavings.folder(graphs.hb().path), s["id"], old["id"] if old else "")
     scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
     return s, "" if not before.strip() else (f" ({before.strip()} is over: this conversation goes on in {s['id']})" if old
                                              else f" ({before.strip()!r} is no session of this store: this is a new one)")
@@ -347,6 +348,7 @@ def start(
     from . import upkeep  # upkeep reads this module's names
 
     upkept = upkeep.run_sweep(g, now)  # at most once a day; it never stops a conversation from starting
+    there = leavings.folder(graphs.hb().path)
     with g.tx():
         for old in sessions.open_sessions(g, STORE):
             if now - old["active"] > IDLE:
@@ -357,6 +359,7 @@ def start(
         else:
             s, said_so = open_session(g, session, now)
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
+        leavings.ask(g, there, s["id"], now)
         if said.strip() or not goes_on:
             workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
@@ -762,6 +765,8 @@ def end(
         out += "\nQUEUED FOR A LATER SESSION (shared lane):\n" + "\n".join(handed[:SHOWN])
     if lines:
         out += "\n" + "\n".join(lines)
+    if left_there := leavings.end(g, leavings.folder(graphs.hb().path), s["id"]):
+        out += "\n" + "\n".join(left_there)
     if notes:
         out += "\nNOTED (nothing is held open by these):\n  " + "\n  ".join(list(dict.fromkeys(notes))[:SHOWN])
     return out

@@ -1324,7 +1324,7 @@ class Runner:
                                 room = max(disk_mb << 20, size)
                         elif (self.ws.size.last() or 0) + (own.last() or 0) > room and not result.get("error"):
                             p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
-                            result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB"
+                            result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB: remove what is done with (card sys-leavings), then run it again"
             result["exit"] = code
             state = ("cancelled" if result.get("cancelled") else "failed" if result.get("error")
                      else "done" if code == 0 else "failed")
