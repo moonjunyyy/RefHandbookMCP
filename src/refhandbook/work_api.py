@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, naming, reports, workqueue
+from . import gates, graphs, naming, near, reports, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -45,7 +45,7 @@ MAX_SYNCED = 80        # what a document was last brought to: a commit, a hash, 
 ONE = "two sentences at most, two clauses about a semicolon at most, no list and no second paragraph"  # what `statements` takes for one
 SHOWN = 12             # how many lines of one kind a view lists
 DUE_HEADING = "DUE"    # start's list of the plans whose awaited work has ended
-LINKS = (work.BASIS, "on", "replaces", "member", "of", "under", work.AWAITS)
+LINKS = (work.BASIS, "on", "replaces", "same", "contradicts", "narrows", "apart", "member", "of", "under", work.AWAITS)
 G = graphs.G
 
 
@@ -536,8 +536,9 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
             needs.append((None, f"{gates.LOOK_UP}{rid} asks: lookup(<its situation>, session), then open the "
                                 "one whose condition fits"))
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
+        beside = workqueue.hold(g, s["id"], nid, E["id"]) if gated else ""
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
-    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + workqueue.queued_note(queued)
+    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + beside + workqueue.queued_note(queued)
 
 
 def _dependents(g: Graph, node: str) -> list[str]:
@@ -601,6 +602,7 @@ def set_field(
         stamp = {"clock": g.clock()}
         if field == "text":
             text = atom(value)
+            before = near.taken_back(g, nid) if text != n["content"] else []
             g.update_node(nid, actor=ACTOR, content=text, attrs=stamp | ({"label": text} if n["type"] == work.DOCUMENT else {}))
             if deps := _dependents(g, nid):  # what rested on the old text is re-judged against the new one
                 said = (" set\nRESTS ON IT: " + "; ".join(deps[:SHOWN]) + (f"; and {len(deps) - SHOWN} more" if len(deps) > SHOWN else "")
@@ -634,7 +636,8 @@ def set_field(
             gates.wrote(g, s["id"], "finished", nid)  # end asks for its check line where the topic's frame has one
         _touch(g, s, nid)
         queued = workqueue.needs_to_items(g, s["id"], needs)
-    return f"{_name(g, nid)} {field}{said or ' set'}" + workqueue.queued_note(queued)
+        beside = workqueue.hold(g, s["id"], nid, next(iter(_topics_of(g, nid)), ""), before) if field == "text" and text != n["content"] else ""
+    return f"{_name(g, nid)} {field}{said or ' set'}" + beside + workqueue.queued_note(queued)
 
 
 set_field = _rereads(set_field)
@@ -656,7 +659,8 @@ def link(
     session: Annotated[str, Field(description="The session start returned.")],
     src: Annotated[str, Field(description="The node the link leaves: its id, or <topic>/<short name>.")],
     type: Annotated[str, Field(description="basis (src rests on dst) · on (a plan or directive works on dst) · "
-                                           "replaces (src stands in place of dst) · member · of · under · "
+                                           "replaces (src stands in place of dst) · same · contradicts · narrows · apart (what the two are to "
+                                           "each other, held side by side) · member · of · under · "
                                            "awaits (a plan waits for dst, a job, to end)")],
     dst: Annotated[str, Field(description="The node the link reaches.")],
 ) -> str:
@@ -680,7 +684,7 @@ def link(
 def unlink(
     session: Annotated[str, Field(description="The session start returned.")],
     src: Annotated[str, Field(description="The node the link leaves.")],
-    type: Annotated[str, Field(description="basis · on · replaces · member · of · under · awaits")],
+    type: Annotated[str, Field(description="basis · on · replaces · same · contradicts · narrows · apart · member · of · under · awaits")],
     dst: Annotated[str, Field(description="The node the link reaches.")],
 ) -> str:
     """Take one link away. Both nodes stay."""
