@@ -241,12 +241,22 @@ rule below.
   it over the policy's `disk_mb` is stopped (one that is over it already may not grow it: it is in the
   shell that files are removed). It is measured beside the jobs, by one `du` at a time however many run,
   and no job waits for it: a workspace of a million files takes seconds to walk, minutes on a slow disk.
+- **Processors** (`agents/cores.py`): a run stands on as many processors as its policy's `cpus`, those the other runs use
+  least, and what asks how many there are (`nproc`, `os.cpu_count()`, `make -j$(nproc)`, a test runner's `auto`) is told that
+  number. A share of time alone is not something a program can read: told the machine's 32 while it may use 8, it starts 32
+  workers, which use the share up in the first quarter of every tenth of a second and stand still for the rest (a matrix
+  product took 2.2 s instead of 0.36, everything beside it was up to 70 ms late). All the runs together leave the machine a
+  fifth of its memory.
 - **Side by side**: a job is a process of its own, and a thread of the runner that waits for it. How many
   of one container run at once is its policy's `concurrent`, over all of the user's conversations; the
-  next ones are `queued`, and their promise says what they wait for (`WAITS`). A store runs at most 32
+  next ones are `queued`, and their promise says what they wait for (`WAITS`). A place that comes free goes to the
+  conversation (or run of agents) that has the fewest, and while more than one asks, a quarter of the places (of four or
+  more) is not for one that has some: thirty commands sent at once leave another's `ls` a place. One alone has them all.
+  A store runs at most 32
   (`refhandbook runner --workers`). A tool call holds the server's lock while it reads or writes the
   store and lets go of it while it waits for a job. A client may still send the calls of one message one
-  after the other: those that need not wait for each other are given `wait=0`.
+  after the other: those that need not wait for each other are given `wait=0`. A call that waits has a thread of the server,
+  of which there are 512 (`remote.Calls`; the library's own 40 were for all users together, and one client could take them).
 - **The host never follows a name the sandbox can write**: `files` walks paths on directory
   descriptors with O_NOFOLLOW and opens only regular files (O_NONBLOCK, then fstat).
 
