@@ -168,7 +168,6 @@ export default {
   '한마디': 'A note',
   '한마디 (바뀐 것, 봐 줄 것)': 'A note (what changed, what to look at)',
   '샌드박스의 폴더': 'Folder in the sandbox',
-  '읽는 중…': 'Reading…',
   '파일 {n}개, {size}': '{n} files, {size}',
   '내기': 'Hand in',
   '{path} 을(를) 올리지 못했습니다.': '{path} could not be uploaded.',

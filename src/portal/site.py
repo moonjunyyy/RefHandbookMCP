@@ -57,8 +57,9 @@ FRAME = 1  # the version of the frame the sign-in serves (/auth/static/site.js, 
 TAGS = (N_("연구"), N_("글쓰기"), N_("AI"), N_("도구"), N_("일정"), N_("자료"))
 MATCHES = ("prefix", "exact", "regex", "priority")  # priority = `^~` (a prefix that wins over regexes)
 AUTH = ("site", "public")
-# limit name → rate; the zone is <site name>_<limit>. api: the pages' own calls (they poll a run, say)
-ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s"}
+# limit name → rate; the zone is <site name>_<limit>. api: the pages' own calls (they poll a run, say); send: a
+# folder sent file by file, counted apart — in the zone of the calls it would leave the person's every page turned away after it
+ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s", "send": "50r/s"}
 
 
 # The person's look (docs/frame.md §1.3): what the settings page offers over theme.css's tokens, declared beside the

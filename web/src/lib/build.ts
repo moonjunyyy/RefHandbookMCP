@@ -34,17 +34,20 @@ export async function fromSandbox(where: string): Promise<Item[]> {
   const places: Json[] = (await agents.get('/places')).places;
   const at = places.filter(p => path === p.where || path.startsWith(`${p.where}/`)).sort((a, b) => b.where.length - a.where.length)[0];
   if (!at) throw new Error(t('샌드박스에 그런 폴더가 없습니다: {path}', { path }));
-  const base = at.id === 'work' ? '/files' : `/places/${encodeURIComponent(at.id)}/files`;
+  const base = `/agents/api/v1/${at.id === 'work' ? '' : `places/${encodeURIComponent(at.id)}/`}files`;
   const top = path.slice(at.where.length + 1);
   const out: Item[] = [];
-  const q = (x: string) => `?path=${encodeURIComponent(x)}`;
-  const take = async (rel: string, as: string): Promise<void> => {
-    const r = await fetch(`/agents/api/v1${base}/download${q(rel)}`, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error(t('{path} 을(를) 읽지 못했습니다.', { path: as }));
-    out.push({ file: await r.blob(), path: as });
+  const ask = async (what: string, rel: string, as: string): Promise<Response> => {
+    for (let tries = 0; ; tries++) {
+      const r = await fetch(`${base}${what}?path=${encodeURIComponent(rel)}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      if (r.ok) return r;
+      if (r.status !== 503 || tries > 20) throw new Error(t('{path} 을(를) 읽지 못했습니다.', { path: as || path }));
+      await new Promise(done => setTimeout(done, 500));  // a build of many files asks faster than the site lets one person (nginx, limit)
+    }
   };
+  const take = async (rel: string, as: string): Promise<void> => { out.push({ file: await (await ask('/download', rel, as)).blob(), path: as }); };
   const walk = async (rel: string, as: string): Promise<void> => {
-    for (const e of (await agents.get(base + q(rel))).entries as Json[]) {
+    for (const e of (await (await ask('', rel, as)).json()).entries as Json[]) {
       const [to, name] = [[rel, e.name].filter(Boolean).join('/'), [as, e.name].filter(Boolean).join('/')];
       if (e.kind === 'dir') { if (!PASSED.test(`${name}/`)) await walk(to, name); } else if (e.kind === 'file') await take(to, name);
     }

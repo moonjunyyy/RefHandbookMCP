@@ -2,7 +2,7 @@
 // administrator — looking one over and taking it. What is decided here is what everyone may add, so the page shows what an app
 // asks for before how it looks: the site's APIs its code names, the places outside, what changed since the one people have.
 
-import { api, button, dialog, empty, flashNext, frame, go, h, help, link, main, message, meta, mountPage, num, pageHead, person, replace, section, stand, tag, title, when } from '/auth/static/site.js';
+import { api, button, dialog, empty, flashNext, frame, go, h, help, link, loading, main, message, meta, mountPage, num, pageHead, person, replace, section, stand, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json, Leave } from '/auth/static/site.js';
 import { dropped, pick } from '/apps/site/shared/1/upload.js';
 import { t } from '../i18n/site';
@@ -38,7 +38,7 @@ function handIn(from: string): HTMLElement {
   const found = h('div'), note = h('input', { type: 'text', maxlength: 500, 'aria-label': t('한마디'), placeholder: t('한마디 (바뀐 것, 봐 줄 것)') }) as HTMLInputElement;
   const path = h('input', { type: 'text', value: from, placeholder: '/work/lablog', 'aria-label': t('샌드박스의 폴더') }) as HTMLInputElement;
   async function show(items: Promise<Item[]>): Promise<void> {
-    replace(found, h('p', { class: 'muted' }, t('읽는 중…')));
+    loading(found);
     try {
       const all = await items;
       if (!all.length) { replace(found); return; }

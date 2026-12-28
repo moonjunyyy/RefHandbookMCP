@@ -142,7 +142,8 @@ const TOML = 'id = "plot"\nmodule = "app.js"\nbuild = "dist"\n';
   const sent = { '/work/plot': [['app.toml', 'file'], ['dist', 'dir'], ['src', 'dir']], '/work/plot/dist': [['app.js', 'file']] };
   await ctx.route(`${BASE}/agents/api/v1/places`, (r) => r.fulfill({ json: { places: [{ id: 'work', where: '/work' }] } }));
   await ctx.route(`${BASE}/agents/api/v1/files?**`, (r) => r.fulfill({ json: { entries: sent[`/work/${new URL(r.request().url()).searchParams.get('path')}`].map(([name, kind]) => ({ name, kind })) } }));
-  await ctx.route(`${BASE}/agents/api/v1/files/download?**`, (r) => r.fulfill({ body: r.request().url().includes('toml') ? TOML : 'export default () => {}' }));
+  let turned = 0;  // the site turns one away that asks too fast: it is asked again
+  await ctx.route(`${BASE}/agents/api/v1/files/download?**`, (r) => turned++ === 1 ? r.fulfill({ status: 503, body: '' }) : r.fulfill({ body: r.request().url().includes('toml') ? TOML : 'export default () => {}' }));
   await open('/apps/offers?from=/work/plot', 'main button:text-is("내기")');
   await press('내기');
   await page.waitForSelector('main table');

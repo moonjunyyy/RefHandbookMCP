@@ -257,3 +257,5 @@ def test_nginx_leads_to_the_shelf_only_what_is_nobody_elses(fresh=None):
     assert ("", "/apps/") in paths and all(m.strip() in ("", "=") for m, _ in paths)  # the longest path wins: none is a pattern
     fresh = site.render_map(s, "m").split("$auth_fresh {")[1].split("}")[0]
     assert "/apps/site/api/v1/decisions" in fresh and "offers" not in fresh
+    sending = text.split("location /apps/site/api/v1/offers/ {")[1].split("}")[0]
+    assert "zone=m_send" in sending and "zone=m_api" not in sending  # a build of many files uses up none of what the pages ask with

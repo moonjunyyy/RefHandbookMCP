@@ -236,7 +236,7 @@ person  = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@
 
 | 칸 | 뜻 |
 |---|---|
-| `limit`, `burst` | 요청 수의 한도(`login`, `oauth`, `api`)와 한꺼번에 받는 수 |
+| `limit`, `burst` | 요청 수의 한도(`login`, `oauth`, `api`, 파일 여럿을 하나씩 보내는 `send`)와 한꺼번에 받는 수 |
 | `body` | 받는 크기(`64k`, `5m`) |
 | `stream` | 답을 모으지 않고 흘려보낸다 |
 | `signin` | `false` 면 401 을 로그인 페이지로 보내지 않고 그대로 답한다 |
