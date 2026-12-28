@@ -2,7 +2,7 @@
 // the files beside them. What is saved is seen by its writer; what is published is a copy of that, and stays as it is
 // until it is published again.
 
-import { LANGS, act, ago, api, button, dialog, empty, flash, go, h, help, link, main, menuButton, meta, pageHead, replace, tag } from '/auth/static/site.js';
+import { LANGS, act, ago, api, button, dialog, empty, flash, go, h, help, link, main, menuButton, meta, pageHead, replace, section, tag } from '/auth/static/site.js';
 import type { AppContext, Json, MenuItem } from '/auth/static/site.js';
 import { size } from '/apps/site/shared/1/filekind.js';
 import { dropped, pick } from '/apps/site/shared/1/upload.js';
@@ -40,7 +40,7 @@ export async function postsPage(): Promise<void> {
     menuButton(() => [{ title: p.title, items: [{ label: t('고치기'), run: () => go(`/blog/${p.id}`) }, ...deeds(p, d.address, () => void postsPage())] }]));
   replace(main(), pageHead(t('블로그')),
     h('div', { class: 'blog-tools' }, h('p', { class: 'actions' }, button(t('새 글'), create)), outside(`${d.address}/`, new URL(d.address).host)),
-    d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(row)) : empty(t('아직 글이 없습니다.')));
+    section('', d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(row)) : empty(t('아직 글이 없습니다.'))));
 }
 
 async function create(): Promise<void> {

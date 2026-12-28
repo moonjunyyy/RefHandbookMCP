@@ -47,7 +47,7 @@ input.cron { width: 14em; font-family: var(--mono, monospace); }
 /* the approvals and the sandbox (approvals.ts, sandbox.ts): what a person decides, what is in force, what ran */
 .item.decided { opacity: .6; }
 /* a mount, a route: its parts in a line while the window has the room, under one another on a narrow one */
-.mount-rows, .route-rows { display: grid; gap: var(--s2); margin: var(--s2) 0; }
+.mount-rows, .route-rows { max-width: var(--form); display: grid; gap: var(--s2); margin: var(--s2) 0; }
 .route-row { display: grid; grid-template-columns: auto minmax(0, 4fr) minmax(0, 4fr) minmax(0, 3fr) auto auto; gap: var(--s2); align-items: center; }
 :is(.mount-row, .route-row) :is(input:not([type=checkbox]), select) { width: 100%; margin: 0; }
 :is(.mount-row, .route-row) label { margin: 0; }

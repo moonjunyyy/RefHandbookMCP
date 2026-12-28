@@ -1,9 +1,9 @@
 /* The to-dos' page (docs/todo.md): what to look at, the lines, and the chosen one beside them.
    In the site's tokens only (theme.css; docs/frame.md §1). */
 .todo-row.dragging { opacity: .4; }
-.todo { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); gap: var(--s5); align-items: start; }
-.todo.open { grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr) minmax(16rem, 22rem); }
-.todo-main { min-width: 0; max-width: 56rem; }
+.todo { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.todo.open { grid-template-columns: var(--side) minmax(0, 1fr) var(--side); }
+.todo-main { min-width: 0; }
 .todo-nav { display: block; font-size: inherit; }
 .todo-views { display: grid; gap: 0; }
 .todo-views + .todo-views { margin-top: var(--s4); }
@@ -53,9 +53,9 @@ ul.todo-rows { list-style: none; margin: 0; padding: 0; }
 .todo-side-head .actions { display: inline-flex; align-items: center; margin: 0; }
 .todo-side textarea.todo-title { width: calc(100% + var(--s4)); min-height: 0; margin: var(--s2) calc(-1 * var(--s2)); padding: var(--s1) var(--s2); border-color: transparent; background: none; font-size: 1.1rem; font-weight: 600; line-height: 1.4; resize: none; overflow: hidden; }
 .todo-side textarea.todo-title:is(:hover, :focus) { border-color: var(--line); }
-.todo-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s3); }
+.todo-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0 var(--s3); }
 .todo-fields label { font-size: .85rem; }
-.todo-fields .todo-due { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 var(--s3); }
+.todo-fields .todo-due { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0 var(--s3); }
 .todo-side h3 { margin: var(--s4) 0 var(--s1); font-size: .95rem; }
 .todo-side-foot { margin-top: var(--s5); }
 /* narrower: what to look at is a row over the lines, and the chosen one a sheet over the page's lower edge */

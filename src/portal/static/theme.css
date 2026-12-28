@@ -34,6 +34,11 @@
   --s1: var(--u); --s2: calc(2 * var(--u)); --s3: calc(3 * var(--u)); --s4: calc(4 * var(--u)); --s5: calc(6 * var(--u));
   --pad: calc(4.5 * var(--u)); --pad-s: calc(3 * var(--u)); --gap: calc(2.75 * var(--u));
   /* a cell of the main page's grid (registered below: home.ts reads it in px) */
+  /* the widths of the pages' parts (parts.css; docs/frame.md §1.5, R17), one of each for the whole site. The page: the window less
+     the scale's largest step on either side, up to 97.5rem (1560px at the 16px root), in a straight line, no width where it
+     jumps. In it: a line of text, a form's fields, a column beside the page's own */
+  --page-width: max(68.75rem, min(97.5rem, 100vw - 2 * var(--s5)));
+  --measure: 72ch; --form: 60rem; --side: minmax(12.5rem, clamp(13.75rem, 22vw, 20rem));
   --cell: 9.75rem;
   /* the body's letters, and every control's (docs/frame.md §1.7 R7): one size, so a button is never smaller than the words
      beside it; with a finger 16px, under which a phone zooms into the field it types in */

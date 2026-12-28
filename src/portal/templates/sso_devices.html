@@ -1,8 +1,8 @@
 {% extends "sso_base.html" %}
 {% block title %}{{ t('기억된 기기') }}{% endblock %}
 {% block content %}
-<section class="card">
-  <h1>{{ t('기억된 기기') }}</h1>
+<div class="page-head"><h1>{{ t('기억된 기기') }}</h1></div>
+<section class="card section">
   {% if rows %}
   <div class="table-wrap">
   <table>
