@@ -27,16 +27,9 @@ nav a:hover { color: var(--text); }
 /* the widths a page is laid out by (docs/frame.md §1.5) — every @media of the site's sheets names one of these bounds, and
    web/e2e/responsive.js measures every page at both ends of each range:
      phone ≤ 560px · narrow 561–760px · middle 761–1100px · wide 1101–1600px · widest from 1601px
-   A page is one column of --page-width (the header's edges follow it). A page that is a workspace — a grid of widgets or
-   apps, a calendar, the graph's canvas, a tree beside what is open — takes more of a wide window; a page to read keeps
-   its column, and its text its measure (.note-body, .about). */
-body { --page-width: 68.75rem; }  /* 1100px at the 16px root */
-
-/* a workspace widens with the window past the reading column in a straight line, its margins the scale's largest step,
-   up to 97.5rem (1560px at the 16px root)
-   (docs/frame.md §1.6): no width where it jumps. An app says it of what it draws: the class `workspace` */
-body:has(main :is(.workspace, .folder, .beside, .flow-editor, .widgets, .catalog)) {
-  --page-width: max(68.75rem, min(97.5rem, calc(100vw - 2 * var(--s5)))); }
+   Every page is one column of --page-width, whatever is drawn in it, and the header's edges follow it: from one app to the
+   next nothing of the frame moves (docs/frame.md §1.7 R17). What must not be as wide as the page keeps a measure of its own,
+   from its left edge: text --measure, a form's fields --form, a column beside another --side (theme.css). */
 main { background: var(--page-surface); max-width: var(--page-width); margin: 0 auto; padding: var(--s4) var(--s4) var(--s5); }
 a { color: var(--accent); text-underline-offset: 3px; }
 a:hover { color: var(--accent-hover); }
@@ -55,12 +48,14 @@ code { font-family: var(--mono); font-size: .88em; }
 /* a form is a column of its fields at one gap (docs/frame.md §1.7 R4): the gap spaces them, not each field's margin, so a
    pair of fields (.cols), a check, a note and the buttons stand as far apart as two fields do. A form that is a row
    (inline, row, search) is not one of these */
-:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) { display: grid; gap: var(--s3); }
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); max-width: var(--form); }
 :is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) > :is(label, .cols, .actions, p, details) { margin: 0; }
 :is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) > button { justify-self: start; }
 /* a narrow card's form (the sign-in, a password, a confirmation): its button the form's width */
 .narrow > form:not(.inline, .row, .search) > button { justify-self: stretch; width: 100%; }
-.grid { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.75rem), 1fr)); }
+/* cards beside each other, three at most; a row of fewer is as wide as the page all the same */
+.grid { display: flex; flex-wrap: wrap; gap: var(--s4); }
+.grid > * { flex: 1 1 min(100%, max(18.75rem, (100% - 2 * var(--s4)) / 3)); min-width: 0; }
 .card form + form { margin-top: var(--s3); }
 
 /* ── forms ─────────────────────────────────────────────────────────── */
@@ -134,7 +129,7 @@ th { font: var(--label-font); font-weight: 500; letter-spacing: var(--label-trac
 td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
 /* who may do what: a row a feature under what it is of, a column a holder, and a box where they meet — the features on the
    left as wide as they need, the columns alike */
-.grid > .whole { grid-column: 1 / -1; }
+.grid > .whole { flex-basis: 100%; }
 
 @media (max-width: 1100px) { th, td:not(.num, .actions) { white-space: normal; } td.wrap { min-width: 10em; } }
 /* a phone: a table of records shows each row as a card of named values — each cell carries its column's name (data-label,
@@ -258,6 +253,7 @@ table.cells thead td { z-index: 2; }
 .picture-bar button { display: inline-flex; align-items: center; gap: var(--s2); margin: 0; }
 dialog.whole { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; overflow: hidden; color: var(--room-ink); background: var(--room); border: 0; border-radius: 0; box-shadow: none; }
 dialog.whole:focus { outline: none; }
+html:has(dialog.whole[open]) { overflow: hidden; }  /* the window's whole width is the picture's: no bar beside it */
 .whole-stage { position: absolute; inset: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); touch-action: none; user-select: none; -webkit-user-select: none; }
 .whole-stage img { max-width: 100%; max-height: 100%; }
 .whole-stage.closer { cursor: grab; }
@@ -336,6 +332,7 @@ input.short { display: inline-block; width: 6rem; }
 @media (pointer: coarse) { .chip { min-height: var(--control-h); align-items: center; } }
 .chip.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); color: var(--warn); }
 .card.section { margin-bottom: var(--s4); }
+.card.section > .table-wrap:first-child { margin-top: 0; }  /* a card with no heading: its table stands at the card's own margin */
 .card.section > h2:has(+ p.muted) { margin-bottom: 2px; }  /* a heading over its line, not over a form (R4) */
 .card.section > p.muted { margin: 0 0 var(--s3); }
 .empty { margin: var(--s1) 0; padding: var(--s3) var(--s3); border: 1px dashed var(--line); border-radius: var(--panel-radius); font-size: .9rem; }
@@ -379,9 +376,10 @@ details:not(.panel) > summary { font-size: .88rem; color: var(--accent); }
 .folds-more { margin: var(--s2) 0 0; padding-left: 1.6em; }
 @media (max-width: 560px) { .fold-head, .fold-aside { flex-basis: 100%; }  /* the title takes the line, what tells it apart the one under it */
   .fold > details > summary .fold-title { max-height: none; } }
-.cols { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: start; margin-bottom: var(--s3); }
+/* min(100%, …): a bare length is taken as the room there is, and auto-fit then asks for its columns on a phone too */
+.cols { display: grid; gap: var(--s3); max-width: min(100%, var(--form)); grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: start; margin-bottom: var(--s3); }
 .cols > label { margin: 0; }
-.fields { display: grid; gap: 0 var(--s3); grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr)); }
+.fields { display: grid; gap: 0 var(--s3); max-width: min(100%, var(--form)); grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr)); }
 .fields label { font-size: .85rem; }
 label .muted.small { font-weight: 400; margin-left: var(--s1); }
 label.check { margin-bottom: var(--s3); padding: var(--s2) 0; }
@@ -418,7 +416,7 @@ input.short { width: 5em; }
 
 ol.history { list-style: none; margin: 0; padding: 0; font-size: .86rem; }
 ol.history li { margin: 2px 0; overflow-wrap: anywhere; }
-details.edit > form { margin-top: var(--s2); }
+details.edit > form { margin-top: var(--s2); max-width: var(--form); }
 details.edit textarea, textarea[name=mounts] { font: .85em/1.45 var(--mono); }
 
 /* ── the frame's own parts (docs/frame.md §1.2, §4) ─────────────────── */
@@ -434,7 +432,7 @@ label.switch input:checked::after { left: 1.125rem; }
 label.switch input:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; box-shadow: none; }
 label.switch input:disabled { opacity: .5; cursor: default; }
 /* a value with its choices and its default beside it */
-.value { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--s3); align-items: center; padding: var(--s2) 0;
+.value { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--s3); max-width: var(--form); align-items: center; padding: var(--s2) 0;
          border-top: 1px solid var(--line); }
 .value:first-of-type { border-top: 0; }
 .value > label { margin: 0; }
@@ -619,14 +617,14 @@ section .meta, .item .meta { margin: 0 0 var(--s2); }
 .store-head h1 { margin: 0; }
 .store-head .app-tools { align-self: center; }
 /* what an app says of itself, at length: its own words, under its head */
-.about { line-height: 1.7; margin: var(--s1) 0 var(--s4); max-width: 64ch; }
+.about { line-height: 1.7; margin: var(--s1) 0 var(--s4); max-width: var(--measure); }
 ul.plain { list-style: none; padding: 0; margin: 0; }
 ul.plain li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
 
 ul.tree li[id] { scroll-margin-top: calc(var(--head-h, 4rem) + var(--s3)); }
 
 ul.plain li:first-child { border-top: 0; padding-top: 0; }
-ul.addresses li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s2) 0; }
+ul.addresses li { max-width: var(--form); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s2) 0; }
 ul.addresses li > .muted { grid-column: 1 / -1; }
 ul.addresses li > :is(code, a) { min-width: 0; }
 
@@ -645,7 +643,7 @@ ul.addresses li > :is(code, a) { min-width: 0; }
 
 /* an editor: what is worked on, and beside it what is said of what is picked there (the presets' flow; the equations' board, an
    app of a repository of its own, stands on these too) */
-.flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) 18.75rem; gap: var(--s4); align-items: start; }
+.flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--s4); align-items: start; }
 @media (max-width: 760px) { .flow-editor { grid-template-columns: 1fr; } }
 .flow-canvas { width: 100%; height: clamp(18rem, 60vh, 40rem); display: block; background: var(--soft); border: 1px solid var(--line);
                border-radius: var(--panel-radius); touch-action: none; cursor: grab; user-select: none; outline: none; }
@@ -659,7 +657,7 @@ ul.addresses li > :is(code, a) { min-width: 0; }
    stays under the site's header (--head-h: its height where it stays, 0 where it goes with the page); in it the list
    alone scrolls, and at its foot are the text's two ends. On a narrow window the rail is a bar over the text — the list's
    button, the two ends — and the list a panel under it */
-.beside { display: grid; grid-template-columns: var(--beside-w) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.beside { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); gap: var(--s5); align-items: start; }
 .beside-rail { position: sticky; top: calc(var(--head-h, 0px) + var(--s3)); z-index: 5; min-width: 0; display: flex; flex-direction: column;
                /* what main's own margins leave of the window: beside a short text a long list makes no page that scrolls */
                max-height: calc(100vh - var(--head-h, 0px) - var(--s4) - var(--s5)); max-height: calc(100dvh - var(--head-h, 0px) - var(--s4) - var(--s5)); }
@@ -743,7 +741,7 @@ ul.tree.explorer summary a:hover { text-decoration: underline; }
 .uploads li progress { width: 100%; height: .375rem; }
 .uploads li button { grid-column: 2; grid-row: 1 / span 2; padding: 0 var(--s2); }
 
-.note-body { line-height: 1.7; font-size: 1.02rem; max-width: 72ch; }
+.note-body { line-height: 1.7; font-size: 1.02rem; max-width: var(--measure); }
 .note-body.small { font-size: .9rem; line-height: 1.55; }
 .note-body h1 { font-size: 1.5rem; } .note-body h2 { font-size: 1.25rem; } .note-body h3 { font-size: 1.1rem; }
 .note-body h1, .note-body h2, .note-body h3 { margin: 1.2em 0 .4em; }
@@ -819,6 +817,8 @@ dialog h3.small { margin: var(--s3) 0 var(--s1); font-weight: 600; }
 .settings-footer { display: flex; justify-content: flex-end; margin-top: var(--s2); }
 .settings-controls .swatch { background: linear-gradient(135deg, var(--swatch-light, var(--light-accent)) 50%, var(--swatch-dark, var(--dark-accent)) 50%); }
 .settings-controls .inline-field input { min-width: 0; }
+.settings-controls > .card > * { max-width: var(--form); }
+.settings-controls .value { grid-template-columns: 9.5rem minmax(0, 1fr) auto; }  /* every row is a grid of its own: the values begin at one place */
 @media (max-width: 560px) {
   .settings-controls .value { grid-template-columns: minmax(0, 1fr) auto; }
   .settings-controls .value > :first-child { grid-column: 1 / -1; }

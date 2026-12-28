@@ -616,3 +616,13 @@ def test_the_widths_a_page_is_laid_out_by_are_one_scale():
     assert not stray, stray
     parts = (STATIC / "parts.css").read_text()
     assert "max-width: var(--page-width)" in parts and "var(--page-width" in (STATIC / "chrome.css").read_text()
+
+
+def test_the_widths_of_the_pages_are_said_once():
+    """One width of a page, of a line, of a form, of a column beside a page: for every app, and not by what a page has drawn
+    (site-frame U41, 2026-12-28: two widths of a page, chosen by a :has(), moved the header from one app to the next)."""
+    said = {}
+    for sheet in front.sheets():
+        for name in re.findall(r"(--page-width|--measure|--form|--side)\s*:", re.sub(r"/\*.*?\*/", "", sheet.read_text(), flags=re.S)):
+            said.setdefault(name, []).append(sheet.name)
+    assert said == {n: ["theme.css"] for n in ("--page-width", "--measure", "--form", "--side")}

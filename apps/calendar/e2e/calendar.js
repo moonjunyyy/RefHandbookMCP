@@ -397,7 +397,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   const pkWide = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 780 });
   await sleep(200);
-  const pkSheet = await page.$eval('.peek', (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(r.bottom), innerWidth, innerHeight]; }).catch(() => null);
+  const pkSheet = await page.$eval('.peek', (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(r.bottom), Math.round(document.body.getBoundingClientRect().right), innerHeight]; }).catch(() => null);   // the page's edge: a scroll bar's room is not the page's
   await page.setViewportSize(pkWide);
   await sleep(200);
   const pkExported = await page.evaluate(async () => { const m = await import('/auth/static/site.js'); return typeof m.peek === 'function' && typeof m.closePeek === 'function'; });

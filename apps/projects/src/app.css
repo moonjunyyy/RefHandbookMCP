@@ -1,5 +1,10 @@
 /* A project's page (docs/projects.md): who may do what — a row a feature, a column a holder, a box where they meet.
    In the site's tokens only (theme.css; docs/frame.md §1). */
+/* a member a line: who, what they were given, and what may be done about them at its end */
+.members { margin-bottom: var(--s3); }
+.members > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-height: var(--control-h); }
+.members select { width: auto; margin: 0 0 0 auto; }
+.members .tag { margin: 0; }
 .perm { margin-bottom: var(--s4); }
 .perm > .table-wrap { width: fit-content; max-width: 100%; margin-top: 0; box-shadow: none; }
 table.rights :is(th, td) { padding-block: var(--s2); }

@@ -62,10 +62,11 @@ if node home-keys.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # the mai
 if node responsive.js > responsive.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 responsive.log
 grep '^BAD' responsive.log | head -20
-# every page at every width from 320px to 1920px (fluid.js, docs/frame.md §1.6), and the rules of arrangement on every
+# every page at every width from 320px to 1920px (fluid.js, docs/frame.md §1.6), all the pages at one window against each
+# other (edges.js, §1.7 R17), and the rules of arrangement on every
 # page (rhythm.js, §1.7); the sign-in's pages are the server's, rendered first (fluid-pages.py)
 python3 fluid-pages.py > /dev/null
-for s in fluid rhythm links; do
+for s in fluid rhythm edges links; do
   node $s.js > $s.log 2>&1
   line=$(head -1 $s.log)
   echo "$line"

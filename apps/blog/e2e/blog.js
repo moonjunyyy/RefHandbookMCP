@@ -106,7 +106,7 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await page.click('.blog-make button[type=submit]');
   await page.waitForSelector('.blog-tools');
   await page.click('button:has-text("모두 내 블로그로 가져오기")');
-  await page.waitForFunction(() => document.querySelectorAll('main > .blog-mine li').length === 3 && !document.querySelector('main section'));
+  await page.waitForFunction(() => document.querySelectorAll('.blog-mine li').length === 3 && document.querySelectorAll('main section').length === 1);
   step('만들면 그 이름의 목록이 되고, 함께 온 글이 한 번에 들어온다', (await page.textContent('.page-head h1')) === '펜과 종이' && (await page.getAttribute('.blog-tools > a', 'href')) === `${host.ORIGIN}/@pen` && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
   await at(r, '/conjugate-planes');
   step('밖의 전 주소는 새 자리로 이어진다', new URL(r.url()).pathname === '/@pen/conjugate-planes' && (await r.textContent('.blog-post .whose')) === '펜과 종이', r.url());

@@ -1,7 +1,5 @@
 /* The notes' page (docs/vault.md): the tree beside the note; the note's head, its editor, what leads to it.
    In the site's tokens only (theme.css; docs/frame.md §1). */
-/* the side's width goes with the window's: a quarter of it, never under 12.5rem, 21.25rem at most */
-.vault { --beside-w: minmax(12.5rem, clamp(13.75rem, 24vw, 21.25rem)); }
 .vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
 .vault-side .segs { margin: 0; }
 .vault-side ul.tree { margin: 0; padding: 0; font-size: .92rem; }

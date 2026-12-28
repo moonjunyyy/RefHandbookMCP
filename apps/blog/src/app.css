@@ -23,7 +23,7 @@
 .blog-files > li:first-child { border-top: 0; }
 .blog-files .name { flex: 1; min-width: 10rem; }
 /* what a blog is called, and what stands at its head */
-.blog-make { display: grid; gap: var(--s3); max-width: 40rem; }
+.blog-make { display: grid; gap: var(--s3); max-width: var(--form); }
 .blog-make > * { margin: 0; }
 .blog-at { display: flex; align-items: baseline; gap: 2px; }
 .blog-at > input { flex: 1; min-width: 0; margin: 0; }

@@ -98,7 +98,7 @@
 .cal-tray:empty { display: none; }
 .cal-tray { min-width: 0; }
 .cal-tray h2 { margin: 0; font-size: 1.05rem; }
-.cal-place.with-tray { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 17rem); gap: var(--s4); align-items: start; }
+.cal-place.with-tray { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--s4); align-items: start; }
 @media (max-width: 1100px) { .cal-place.with-tray { grid-template-columns: minmax(0, 1fr); } }
 .cal-tray-toggle { display: inline-flex; align-items: center; gap: var(--s1); }
 .cal-tray-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }

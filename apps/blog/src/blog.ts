@@ -70,7 +70,7 @@ export async function postsPage(): Promise<void> {
   replace(main(), pageHead(mine?.title ?? t('블로그')),
     mine ? h('div', { class: 'blog-tools' }, h('p', { class: 'actions' }, button(t('새 글'), create), link('/blog/look', t('블로그 꾸미기'))), outside(at(d.address, mine.href), name(d.address, mine.href)))
       : makeBlog(d),
-    d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : mine && empty(t('아직 글이 없습니다.')), loose, others);
+    (mine || d.posts.length > 0) && section('', d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.'))), loose, others);
 }
 
 /** What a blog is called and where it is: asked once, before the first post, and changed on the page of its look. */

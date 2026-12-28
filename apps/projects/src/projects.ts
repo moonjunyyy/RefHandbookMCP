@@ -131,7 +131,7 @@ export async function project(cn: string): Promise<void> {
   const grants = (policy?.grants ?? {}) as Record<string, string[]>;
   const titleOf = (rid: string) => groups.find(g => g.id === rid)?.title ?? rid;
   const live = !p.archived;
-  const members = h('ul', { class: 'groups' }, p.members.map((uid: string) => {
+  const members = h('ul', { class: 'plain members' }, p.members.map((uid: string) => {
     const held = grants[uid] ?? [];
     const give = h('select', { 'aria-label': t('{uid}에게 권한 그룹 주기', { uid }), class: 'small' },
       h('option', { value: '' }, t('권한 그룹 주기…')), groups.filter(g => !held.includes(g.id)).map(g => h('option', { value: g.id }, g.title))) as HTMLSelectElement;
