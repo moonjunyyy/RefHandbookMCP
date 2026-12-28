@@ -38,11 +38,12 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from . import reports, work_api, workqueue
 from .agents.fs import FileSystem, shown
-from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
+from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError, asker_of
 from .kernel import sessions
 from .kernel.capabilities import DAY, KINDS, CapError
 from .kernel.packages import work
@@ -262,7 +263,11 @@ def _behind(ws: Workspace, j: dict[str, Any]) -> list[str]:
         "json_extract(attrs, '$.policy') = ? AND json_extract(attrs, '$.build') IS NULL AND id != ?", (a["policy"], j["id"]))]
     on = [o for o in others if o["state"] == "running"]
     before = sum(o["state"] == "queued" and (o["attrs"].get("submitted") or 0) < (a.get("submitted") or 0) for o in others)
+    asks = asker_of(a)
     if len(on) < limit:
+        if asks and any(asker_of(o["attrs"]) == asks for o in on) and limit - len(on) <= limit // 4:
+            return [f"WAITS: {len(on)} of the {limit} places of container {a['policy']!r} are taken, and the last {limit // 4} are "
+                    "kept for the user's other conversations: this one has some already."]
         return []
     runs = "; ".join(f"{o['id']} {_short(_call(o['attrs']))} {_flight(o)}" for o in on[:4])
     return [f"WAITS: container {a['policy']!r} runs {limit} at once, over all of the user's conversations: {runs}."
@@ -518,7 +523,7 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     ws = W()
     _sweep(ws)
     plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
-    jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
+    jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout, asker=asker(session))
     slept = _SLEEPS.match(command)
     warn = ([f"HINT: a line that begins by sleeping holds one of the places its container runs at once. {BESIDE}; what a job "
              "came to comes up in the queue (pop, ack) once it has ended, or by job(action='check') between two pieces."]
@@ -527,6 +532,16 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
 
 
 _SLEEPS = re.compile(r"\s*sleep\s+(\d+(?:\.\d+)?)s?\b")
+
+
+# The connection a call came by, as the client was given it when it opened one (remote.Calls); '' where there is none.
+connection: ContextVar[str] = ContextVar("connection", default="")
+
+
+def asker(session: str = "") -> str:
+    """Whose job this is among the user's own: the conversation's, as far as the call lets it be known. Places are shared
+    out by it (Runner.kept), and nothing is granted or refused by it."""
+    return session.strip() or connection.get()
 
 
 def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,
@@ -572,7 +587,7 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
     plan = _binding(ws, session, topic, basis, why, " ".join([name, *(args or [f"{k}={v}" for k, v in (inputs or {}).items()])]))
-    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn, session)
+    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs, asker=asker(session)), wait, plan, warn, session)
 
 
 def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str = "",

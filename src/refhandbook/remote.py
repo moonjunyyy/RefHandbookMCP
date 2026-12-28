@@ -49,12 +49,38 @@ from portal import stores
 from portal.facts import SIGNIN
 from portal.i18n import N_, t
 
+from . import cap_api
 from .page import page
 from .store import Handbook
 
 log = logging.getLogger("refhandbook.remote")
 
 SCOPE = "refhandbook"
+CALLS = 512  # tool calls at once, over all users: each has a thread, and most of them sleep until a job ends
+
+
+class Calls:
+    """ASGI middleware: what a tool call finds of the request it came by, and a thread for each. A call that waits for a
+    job keeps its thread (up to cap_api.MAX_WAIT), and the library's 40 for the whole server were gone when one client
+    sent as many at once: then nobody's `pop` was answered until one of them ended."""
+
+    def __init__(self, app):  # noqa: ANN001
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limiter = anyio.to_thread.current_default_thread_limiter()  # the event loop's own, so it is set from within
+        if limiter.total_tokens < CALLS:
+            limiter.total_tokens = CALLS
+        name = next((v for k, v in scope["headers"] if k.lower() == b"mcp-session-id"), b"")
+        mark = cap_api.connection.set(name.decode("latin-1")[:64])
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            cap_api.connection.reset(mark)
+
+
 UID_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,63}$")
 DEFAULT_REDIRECTS = (
     "https://claude.ai/api/mcp/auth_callback",
@@ -553,7 +579,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         _authorization_server_routes(app, m.settings.auth, provider)  # type: ignore[arg-type]
         from portal.i18n import Language
 
-        return Language(app)  # the request's language (portal/i18n.py), for the pages and their messages
+        return Calls(Language(app))  # the request's language (portal/i18n.py), for the pages and their messages
 
     def serve() -> None:
         import uvicorn
