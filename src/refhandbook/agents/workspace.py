@@ -888,12 +888,6 @@ class Workspace(Files):
 
         return usage.disk(self, time.time())
 
-    def remove(self, rel: str) -> None:
-        from . import usage
-
-        super().remove(rel)
-        usage.changed(self)
-
     def uploads(self) -> Uploads:
         """The uploads into the workspace (portal/uploads.py): their parts gather beside it, in the store's own
         folder the sandbox does not see, and the last piece moves the whole in."""
@@ -907,8 +901,11 @@ class Workspace(Files):
         return super().write(rel, text)
 
     def remove(self, rel: str) -> None:
+        from . import usage
+
         self.forks.preserve(rel)
-        return super().remove(rel)
+        super().remove(rel)
+        usage.changed(self)  # what is removed counts at once (topic/disk-in-sight)
 
     def mkdir(self, rel: str) -> str:
         self.forks.preserve(rel)

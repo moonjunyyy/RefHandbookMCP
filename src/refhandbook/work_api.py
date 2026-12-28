@@ -132,8 +132,9 @@ def _close_fork(g: Graph, sid: str, how: str = "merge") -> list[str]:
 
     try:
         F = forks.at_store(graphs.hb().path)
-        if F is None or forks.name_of(sid) not in F.names():
+        if F is None or F.name(sid) not in F.names():
             return []
+        name = F.name(sid)
         alive = {r[0] for r in g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running'")}
         said = forks.report(F.close(sid, how, alive=alive))
     except Exception as e:  # noqa: BLE001
@@ -141,8 +142,21 @@ def _close_fork(g: Graph, sid: str, how: str = "merge") -> list[str]:
     for text in said["tasks"]:
         workqueue.put(g, lane="user", kind="task", text=text, why=f"{sid}'s fork merged", priority=2.0)
     if not said["lines"]:  # its commands still run: it closes when they end
-        return [f"FORK {forks.name_of(sid)}: {how} once its running commands end"]
+        return [f"FORK {name}: {how} once its running commands end"]
     return said["lines"]
+
+
+def _carry_fork(old: str, new: str) -> None:
+    """The conversation goes on in `new`: what its fork has not merged yet (its commands still run) goes along, so the next
+    turn sees what they write (site-frame E110). Never stops the session."""
+    from .agents import forks
+
+    try:
+        F = forks.at_store(graphs.hb().path)
+        if F is not None:
+            F.carry(old, new)
+    except Exception:  # noqa: BLE001,S110 — the fork then merges when its commands end, and the new session begins its own
+        pass
 
 
 def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[dict[str, Any], str]:
@@ -154,6 +168,8 @@ def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[
         _end(g, old, "ran out")
     s, _ = sessions.open(g, STORE, "chat", now=now)
     leavings.begin(g, leavings.folder(graphs.hb().path), s["id"], old["id"] if old else "")
+    if old is not None:
+        _carry_fork(old["id"], s["id"])
     scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
     return s, "" if not before.strip() else (f" ({before.strip()} is over: this conversation goes on in {s['id']})" if old
                                              else f" ({before.strip()!r} is no session of this store: this is a new one)")

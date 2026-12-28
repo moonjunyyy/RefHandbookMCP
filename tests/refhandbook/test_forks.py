@@ -265,3 +265,35 @@ def test_a_fork_kept_at_the_end_is_listed_and_merged_by_the_fork_tool(store):
         cap_api.fork("merge", "nothing-like-it")
     cap_api.fork("merge", kept)
     assert (store.work / "k.txt").read_text() == "k\n" and cap_api.fork("list") == "no forks of /work"
+
+
+def test_a_fork_whose_command_still_runs_goes_on_with_the_conversation_and_its_next_end_merges_it(F):
+    a = F.begin("S1", "job:l1", F.sandbox / "jobs" / "l1")  # a long command of the first turn
+    assert F.close("S1", alive={"job:l1"}) == {} and F.meta("S1")["state"] == "closing"  # the turn ends; it still runs
+    assert F.carry("S1", "S2") == "S1" and F.name("S2") == "S1" and F.meta("S1")["state"] == "open"
+    put(Path(a["upper"]) / "built.txt", "b\n")
+    F.end("S1", "job:l1", F.sandbox / "jobs" / "l1", alive=set())  # it ends: a layer of the fork, which stays open
+    assert trunk(F, "built.txt") is None and View(F, F.name("S2")).taken("built.txt")
+    command(F, "S2", "s2", {"next.txt": "n\n"})
+    assert F.names() == ["S1"]  # the second turn's commands write the same fork
+    F.close("S2")
+    assert trunk(F, "built.txt") == "b\n" and trunk(F, "next.txt") == "n\n" and not F.names() and F.name("S2") == "S2"
+
+
+def test_a_fork_with_nothing_running_merges_at_the_turns_end_and_nothing_is_carried(F):
+    command(F, "S1", "a1", {"x.txt": "x\n"})
+    F.close("S1")
+    assert trunk(F, "x.txt") == "x\n" and F.carry("S1", "S2") is None and F.name("S2") == "S2"
+
+
+def test_the_conversation_going_on_in_a_new_session_carries_its_fork(store, monkeypatch):
+    from refhandbook import work_api, workqueue
+
+    from .conftest import token
+
+    carried = []
+    monkeypatch.setattr(forks.Forks, "carry", lambda self, old, new: carried.append((old, new)))
+    s = token(work_api.start())
+    work_api.end(s)
+    went_on = token(workqueue.pop(s, said="and now?"))
+    assert went_on != s and carried == [(s, went_on)]

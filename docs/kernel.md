@@ -279,7 +279,9 @@ named, else the connection: `cap_api.asker`), opened by its first command.
   link, or a copy for a write in place), or a whiteout where the path is new.
 - **Close** — `end(fork=…)`: merge (the default) into the trunk, keep (renamed `<name>.kept-<stamp>`, settled later
   with `fork(action='merge' | 'discard', name=…)`) or discard. A fork whose commands still run closes when they end;
-  one idle for two hours closes as merged (`Runner.poll`).
+  one idle for two hours closes as merged (`Runner.poll`). A conversation ends its session each turn: what its fork
+  has not merged by then (its commands still run) goes on with it into the next session (`Forks.carry`, site-frame
+  E110), whose commands write the same fork and whose end closes it.
 - **Merge** — only while no other fork has a command running (the trunk is a lower of each). Path by path against
   the fork's base: what only the fork changed is taken; a text both changed is merged three ways
   (`git merge-file`); otherwise the side merged first stays at the path and this fork's goes beside it as

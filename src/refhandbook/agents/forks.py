@@ -280,8 +280,51 @@ class Forks:
 
     # opening, and the commands
 
+    # a conversation goes on in a new session each turn (work_api.open_session): what its fork has not merged yet goes along
+
+    def _aliases(self) -> dict[str, str]:
+        try:
+            return json.loads((self.root / "aliases.json").read_text())
+        except (FileNotFoundError, ValueError):
+            return {}
+
+    def _set_aliases(self, a: dict[str, str]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.root / "aliases.json.tmp"
+        tmp.write_text(json.dumps(a))
+        os.replace(tmp, self.root / "aliases.json")
+
+    def _unalias(self, name: str) -> None:
+        a = self._aliases()
+        left = {k: v for k, v in a.items() if v != name}
+        if left != a:
+            self._set_aliases(left)
+
+    def name(self, asker: str) -> str:
+        """The fork whose /work `asker`'s commands see: its own, or the one its conversation carried from an earlier session."""
+        n = name_of(asker)
+        to = self._aliases().get(n)
+        return to if to and (self._dir(to) / "meta.json").exists() else n
+
+    def carry(self, old: str, new: str) -> str | None:
+        """The conversation of session `old` goes on in `new`: old's fork, if it is not merged yet (its commands still run),
+        is new's too, and open again — new's end closes it. Returns its name; None where there is nothing to carry."""
+        with self.lock():
+            name, own = self.name(old), name_of(new)
+            m = self.meta(name)
+            if m is None or m["state"] == "kept" or self.meta(own) is not None or name == own:
+                return None
+            if m["state"] == "closing":
+                m["state"], m["action"] = "open", "merge"
+            m["last"] = time.time()
+            self._save(m)
+            a = self._aliases()
+            a[own] = name
+            self._set_aliases(a)
+            return name
+
     def _open(self, asker: str, now: float) -> dict[str, Any]:
-        name = name_of(asker)
+        name = self.name(asker)
         m = self.meta(name)
         if m is not None and m["state"] == "kept":  # the asker's name is free again: a kept fork is renamed when kept
             m = None
@@ -320,7 +363,7 @@ class Forks:
         """A command of `asker` has ended: what it wrote becomes the fork's newest layer. Returns what settling did."""
         jobdir = Path(jobdir)
         with self.lock():
-            m = self.meta(name_of(asker))
+            m = self.meta(self.name(asker))
             if m is None:
                 return {}
             if jid in m["running"]:
@@ -342,7 +385,7 @@ class Forks:
         if action not in ACTIONS:
             raise ForkError(f"a fork is closed by {' · '.join(ACTIONS)}, not {action!r}")
         with self.lock():
-            m = self.meta(name_of(asker))
+            m = self.meta(self.name(asker))
             if m is None or m["state"] == "kept":
                 return {}
             m["state"], m["action"] = "closing", action
@@ -392,6 +435,9 @@ class Forks:
                 busy.discard(m["name"])
             else:
                 done[m["name"]] = {"waits": sorted(busy - {m["name"]})}
+        for name, d in done.items():  # a fork that is gone, or kept under another name, is no conversation's any more
+            if "waits" not in d:
+                self._unalias(name)
         return done
 
     def _keep(self, m: dict[str, Any]) -> str:
