@@ -170,6 +170,14 @@ td.actions, th.actions { display: table-cell; width: 1%; margin: 0; text-align: 
 .crumbs a:hover { background: var(--soft); }
 .crumbs a[aria-current] { font-weight: 600; }
 .folder .table-wrap { margin-top: var(--s3); }
+/* a place against its limit, over its folder and the sandbox's pages (shared/room.ts): in the color of a warning from where it is near */
+.room { margin: var(--s3) 0 var(--s4); padding-block: var(--s3); }
+.room > p { margin: 0; }
+.room > .meter { margin: var(--s2) 0; }
+.room-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); }
+.room-left { margin-left: auto; }
+.room[data-full="near"] { border-color: var(--warn); } .room[data-full="near"] .room-left { color: var(--warn); }
+.room[data-full="over"] { border-color: var(--bad); } .room[data-full="over"] .room-left { color: var(--bad); }
 table.files td.wrap { width: 100%; max-width: 0; min-width: 0; }
 table.files :is(th, td) { padding-block: var(--s2); }
 table.files :is(td.kind, td.num, td.time) { white-space: nowrap; }

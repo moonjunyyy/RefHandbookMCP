@@ -117,6 +117,48 @@ def test_a_store_that_cannot_be_moved_stops_the_deploy_before_any_unit(fresh, tm
     assert "the units were not touched and the stores are as they were" in said
 
 
+def test_what_may_say_no_is_asked_before_anything_is_changed(fresh, tmp_path, capsys):
+    """A host that runs already: the packages come and the stores are tried while the version before goes on, whole."""
+    which = shutil.which
+    fresh.setattr(deploy.shutil, "which", lambda cmd: "/usr/bin/uv" if cmd == "uv" else which(cmd))
+    venv = tmp_path / "opt/m00nny-site/.venv/bin"
+    venv.mkdir(parents=True)
+    (venv / "refhandbook").write_text("")
+    was, calls = sorted(tmp_path.rglob("*")), []
+    assert deploy.install(SITE, root=tmp_path, sh=lambda c: calls.append(c) or int("stores" in c)) == 1
+    fetch, check = calls[-2:]
+    assert "--no-install-project" in fetch and "--inexact" in fetch and fetch[fetch.index("--project") + 1] == str(deploy.REPO)
+    assert check[:2] == ["env", f"PYTHONPATH={deploy.REPO / 'src'}"] and check[-4:] == ["stores", "--site", str(SITE), "check"]  # this version's code
+    assert sorted(tmp_path.rglob("*")) == was and not any(c[0] == "systemctl" for c in calls)
+    assert "nothing was touched" in capsys.readouterr().err
+
+
+def test_the_next_runner_starts_beside_the_one_there_is_which_ends_what_it_has_begun(tmp_path):
+    f, units = facts(str(SITE)), tmp_path / "etc/systemd/system"
+    wants = units / "multi-user.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "m00nny-runner@20261201-090000.service").symlink_to("../m00nny-runner@.service")
+
+    def go(fails=False):
+        calls, notes = [], []
+        deploy._hand_over(f, "runner", tmp_path, lambda c: calls.append(c[1:]) or int(fails and c[1] == "start"), notes)
+        return calls, notes
+    calls, notes = go()
+    now = calls[0][1]
+    assert re.fullmatch(r"m00nny-runner@\d{8}-\d{6}\.service", now) and now != "m00nny-runner@20261201-090000.service" and not notes
+    assert calls == [["start", now], ["enable", now], ["disable", "m00nny-runner@20261201-090000.service"],
+                     ["kill", "--kill-whom=main", "--signal=SIGUSR1", "m00nny-runner@20261201-090000.service"]]
+    # one that does not come up takes nothing away
+    calls, notes = go(fails=True)
+    assert [c[0] for c in calls] == ["start", "stop"] and "m00nny-runner@20261201-090000.service goes on" in notes[0]
+    # the runner of the versions before had no instances, and knows no such signal
+    (wants / "m00nny-runner@20261201-090000.service").unlink()
+    (units / "m00nny-runner.service").write_text("[Service]\n")
+    calls, _ = go()
+    assert [c[0] for c in calls] == ["start", "enable", "disable", "kill"] and calls[-1] == ["kill", "--kill-whom=main", "--signal=SIGTERM", "m00nny-runner.service"]
+    assert not (units / "m00nny-runner.service").exists()
+
+
 def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, capsys):
     root = tmp_path / "root"
     old_unit = root / "etc/systemd/system/ldap-portal.service"
@@ -163,8 +205,9 @@ def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, cap
     helpers = {f"m00nny-{h}" for h in deploy.HELPERS}  # root's reconcilers: restarted first, not among the services
     restarts = [c[2] for c in sh.calls if c[:2] == ["systemctl", "restart"] and c[2].endswith(".service")
                 and c[2] not in helpers]
-    assert restarts == [f"m00nny-{r}.service" for r in ("portal", "sso", "apps", "vault", "calendar", "handbook", "runner")]  # one by one
+    assert restarts == [f"m00nny-{r}.service" for r in ("portal", "sso", "apps", "vault", "calendar", "handbook")]  # one by one
     assert not any(c[:2] == ["systemctl", "stop"] for c in sh.calls)  # the sockets are up: nothing stops
+    assert [c[1] for c in sh.calls if c[0] == "systemctl" and c[-1].startswith("m00nny-runner@")] == ["start", "enable"]  # an instance of its own
     # one virtualenv for both packages, from the lock
     assert any(c[:1] == ["env"] and "sync" in c and "--frozen" in c and "--project" in c for c in sh.calls)
     # the handbook moved to the derived names, with its users' data
@@ -317,9 +360,9 @@ def test_the_handbook_takes_its_settings_from_the_sites_facts(fresh, tmp_path):
                    "RHB_ADMIN_GROUP": f.admin_group,
                    # the hand a model has in the site's apps (refhandbook/acts.py): its key, and whom it asks
                    "RHB_ACT_KEY_FILE": f"{f.conf_dir('handbook')}/handbook-signing.pem", "RHB_EXCHANGE_URL": f"{f.upstream('sso')}/auth/exchange",
-                   "RHB_APPS_URL": f.upstream("apps")}
+                   "RHB_APPS_URL": f.upstream("apps"), "RHB_SITE": f.site_file}
     files = deploy.rendered(f, SITE)
-    runner = files[f"/etc/systemd/system/{f.unit('runner')}.service"][0]
+    runner = files[f"/etc/systemd/system/{f.unit('runner')}@.service"][0]
     assert f"User={f.user('handbook')}" in runner and f"StateDirectory={f.unit('handbook')}" in runner
     assert f"ReadWritePaths=-/run/{f.name}-mounts" in runner  # written through, though /run is read-only
     # the root helper stages the offered directories where the handbook's units read them
@@ -327,7 +370,7 @@ def test_the_handbook_takes_its_settings_from_the_sites_facts(fresh, tmp_path):
     assert (f"refhandbook mounts --data-dir /var/lib/{f.unit('handbook')} --service-user {f.user('handbook')} "
             f"--stage /run/{f.name}-mounts") in mounts
     assert "User=" not in mounts and "Protect" not in mounts  # root, in the host's mount namespace
-    assert f"Before={f.unit('handbook')}.service {f.unit('runner')}.service" in mounts
+    assert f"Before={f.unit('handbook')}.service\n" in mounts and f"{f.unit('handbook')}.service {f.name}-mounts.service\n" in runner  # staged first
     assert "OnUnitActiveSec=1min" in files[f"/etc/systemd/system/{f.name}-mounts.timer"][0]
     path = files[f"/etc/systemd/system/{f.name}-mounts.path"][0]  # a saved policy's mounts, staged at once
     assert f"PathChanged=/var/lib/{f.unit('handbook')}/mount-requests" in path and f"Unit={f.name}-mounts.service" in path

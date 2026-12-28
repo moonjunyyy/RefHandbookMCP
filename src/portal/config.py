@@ -205,6 +205,10 @@ class Settings:
     # reconciler (<name>-vault-mounts) puts each registered directory, idmapped, under PORTAL_VAULT_STAGE
     vault_roots: str = field(default_factory=lambda: _env("VAULT_ROOTS", vault_roots_of()))
     vault_stage: str = field(default_factory=lambda: _env("VAULT_STAGE", ""))
+    # the photo folders (portal/photos.py): the model that says what is in a picture, as the photos app's build published it,
+    # and how many of the host's cores look at pictures (0: only the people's own devices do; docs/photos.md §2)
+    photo_model: str = field(default_factory=lambda: _env("PHOTO_MODEL", f"{_f().apps_root}/photos/model"))
+    photo_threads: int = field(default_factory=lambda: int(_env("PHOTO_THREADS", str(max(1, (os.cpu_count() or 4) // 4)))))
     # Who applicants contact about their personal data (shown in the consent notice).
     privacy_contact: str = field(default_factory=lambda: _env("PRIVACY_CONTACT", ""))
     # gecos is world-readable through NSS (getent passwd), so names are not copied into it by default.

@@ -1,0 +1,27 @@
+# 사진 — 내 저장소의 사진 폴더를 사진으로 보고, 내가 짠 규칙으로 정리한다.
+# 화면은 이 폴더(src/) · 서버는 노트 서비스의 것(src/portal/photos.py) · docs/photos.md
+id       = "photos"
+icon     = "🖼️"
+tags     = ["자료"]
+service  = "vault"
+audience = "vault"                             # 저장소에 닿는 서비스가 그것이라, 그 서비스의 토큰으로 묻는다
+module   = "app.js"
+pages    = ["/photos", "/photos/"]
+build    = "dist"
+
+[kind]
+photos = "/photos/{id}"
+
+[route]
+# 작은 사진은 여럿이 한 답으로 오간다(src/portal/photoindex.py pack)
+"/photos/api/" = { as = "api", burst = 60, body = "1m" }
+
+[ko]
+title       = "사진"
+description = "사진 폴더를 보고, 찾고, 내 규칙으로 정리하기"
+about       = "저장소의 폴더 하나를 사진 폴더로 정하면 그 안의 사진을 한눈에 봅니다. 사진으로 비슷한 사진을 찾고, 새로 들어온 사진은 내가 짠 규칙이 어느 폴더에 넣을지 제안합니다. 옮기는 것은 내가 누를 때뿐이고, 되돌릴 수 있습니다."
+
+[en]
+title       = "Photos"
+description = "See, find and sort photos by your own rules"
+about       = "Name a folder of your storage a photo folder and see what is in it at a glance. Find photos by a photo, and let rules you put together suggest where new ones go. Photos move only when you say so, and can be taken back."

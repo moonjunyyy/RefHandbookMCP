@@ -90,9 +90,18 @@ function resetApprovals() {
     acts: [
       { id: 'act:app1', kind: 'app', app: 'site', deed: 'write', what: 'app:lablog', title: '실험 일지', why: '어제 말한 기록 앱입니다', asked: AT, folder: '/work/lablog', files: 3, size: 20480, sha: 'ab', declaration: 'id = "lablog"\ntitle = "실험 일지"\n' },
       { id: 'act:st1', kind: 'store', app: 'wordgen', deed: 'write', what: 'store:wordgen/words', why: '', asked: AT, value: '["하나", "둘"]', before: '["하나"]' },
-      { id: 'act:st2', kind: 'store', app: 'wordgen', deed: 'remove', what: 'store:wordgen/old', why: '', asked: AT, before: '{"a": 1}' }],
+      { id: 'act:st2', kind: 'store', app: 'wordgen', deed: 'remove', what: 'store:wordgen/old', why: '', asked: AT, before: '{"a": 1}' },
+      // on an app's own things (src/portal/things.py), in the words of its app.toml: a new one, a change of a shared one, several, one that goes
+      { id: 'act:t1', kind: 'task', app: 'todo', deed: 'write', what: 'task', why: '회의에서 정한 것', asked: AT, thing: '할 일', new: true,
+        changes: [{ title: '보고서 쓰기', lines: [{ label: '할 일', before: null, after: '보고서 쓰기' }, { label: '기한', before: null, after: '2026-12-31' }, { label: '반복', before: null, after: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5' }] }] },
+      { id: 'act:t2', kind: 'event', app: 'calendar', deed: 'write share', what: 'event:e7', why: '', asked: AT, thing: '일정', new: false,
+        changes: [{ title: '랩 미팅', lines: [{ label: '시작', before: '2026-12-30T01:00:00Z', after: '2026-12-30T05:00:00Z' }, { label: '장소', before: null, after: '세미나실' }] }] },
+      { id: 'act:t3', kind: 'task', app: 'todo', deed: 'write', what: 'task', why: '', asked: AT, thing: '할 일', new: true,
+        changes: ['하나', '둘', '셋'].map((x) => ({ title: x, lines: [{ label: '할 일', before: null, after: x }, { label: '할 날', before: null, after: '2026-12-30' }] })) },
+      { id: 'act:t4', kind: 'task', app: 'todo', deed: 'remove', what: 'task:7be2', why: '', asked: AT, thing: '할 일', new: false,
+        changes: [{ title: '이사', lines: [{ label: '할 일', before: '이사', after: null }, { label: '중요', before: true, after: null }, { label: '함께 지워지는 것', before: ['상자', '열쇠'], after: null }] }] }],
     lets: { wordgen: { read: 'no' } },
-    use: { asked: 0 },
+    use: { asked: 0, held: 39 },
   };
 }
 const actionsOf = (r) => (r.state === 'retired' ? ['restore'] : ['rename', 'deprecate', 'review', 'remove', ...(r.kind === 'policy' || r.kind === 'rule' ? [] : ['edit'])]);
@@ -136,16 +145,19 @@ function approvals(route, req, rest, uid) {
 }
 
 // ── how much of it is used (refhandbook/agents/usage.py): /work (resetWork's files), whose first measure is on its way when asked for
-const GB = 1 << 30, NOW = Date.now() / 1000;
+const MB = 1 << 20, GB = 1 << 30, NOW = Date.now() / 1000;
 const HELD = { '': [['runs', true, 39 * GB, 81234, NOW - 3600], ['notes.txt', false, 2048, 1, NOW - 30 * 86400]],
   runs: [['r1', true, 38 * GB, 81233, NOW - 3600], ['a-file-with-a-rather-long-name-that-a-tool-gave-it.bin', false, GB, 1, NOW - 3600]],
   'runs/r1': [['data', true, 38 * GB, 81232, NOW - 3600], ['report.md', false, 7, 1, NOW - 3600]], 'runs/r1/data': [['x.csv', false, 38 * GB, 1, NOW - 3600]] };
 function use(of, at) {
   if (of === 'now') return { runs: [{ ...appr.jobs[2], started: NOW - 75, limits: { memory_mb: 4096, cpus: 4 }, takes: { cpus: 2.6, cpu_s: 190, memory: 1.5 * GB } }], at: NOW };
   const names = (HELD[at] ?? []).map(([name, dir, size, files, last]) => ({ name, dir, size, files, last }));
-  const work = appr.use.asked++ < 1 ? { path: at, busy: true } : { path: at, busy: false, at: NOW, size: names.reduce((a, x) => a + x.size, 0), files: names.reduce((a, x) => a + x.files, 0), names, more: { n: 0, size: 0 } };
+  const work = of !== 'disk' && appr.use.asked++ < 2 ? { path: at, busy: true } : { path: at, busy: false, at: NOW, size: names.reduce((a, x) => a + x.size, 0), files: names.reduce((a, x) => a + x.files, 0), names, more: { n: 0, size: 0 } };
+  const held = appr.use.held * GB, full = (mb) => (held < 0.8 * mb * MB ? '' : held <= mb * MB ? 'near' : 'over');
+  const disk = { size: held || null, at: NOW, busy: false, container: 'dev', limit: 65536 * MB, full: held ? full(65536) : '', by: { dev: held ? full(65536) : '', build: held ? full(20480) : '' } };
+  if (of === 'disk') return disk;
   if (of === 'folder') return work;
-  return { work, disk: { total: 900 * GB, free: 412 * GB }, days: 7, containers: [{ name: 'dev', disk_mb: 65536, memory_mb: 8192, cpus: 4, runs: 312, wall_s: 15200, cpu_s: 22000, memory: 3 * GB },
+  return { work, disk, filesystem: { total: 900 * GB, free: 412 * GB }, days: 7, containers: [{ name: 'dev', disk_mb: 65536, memory_mb: 8192, cpus: 4, runs: 312, wall_s: 15200, cpu_s: 22000, memory: 3 * GB },
     { name: 'build', disk_mb: 20480, memory_mb: 2048, cpus: 2, runs: 0, wall_s: null, cpu_s: null, memory: null }] };
 }
 
@@ -162,7 +174,7 @@ function sandbox(route, req, rest) {
   if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
   if (rest === 'containers') {
     const lines = appr.containers.map((c) => ({ ...c, record: recordFor('policy', c.name) }));
-    return json(route, 200, { containers: lines.filter((c) => c.image !== 'host'), moving: { containers: lines.filter((c) => c.image === 'host'), units: appr.units.filter((u) => !onImage(u)).map(unitLine) },
+    return json(route, 200, { disk: use('disk', ''), containers: lines.filter((c) => c.image !== 'host'), moving: { containers: lines.filter((c) => c.image === 'host'), units: appr.units.filter((u) => !onImage(u)).map(unitLine) },
       waiting: appr.records.filter((r) => r.pending).map((r) => ({ kind: r.kind, name: r.name })), base: { timeout: 120, memory_mb: 2048, cpus: 2, disk_mb: 2048, tmp_mb: 512, concurrent: 2 }, offered });
   }
   if (m[0] === 'containers') {
@@ -266,7 +278,7 @@ module.exports = {
     const lets = /^\/auth\/api\/v1\/acting(?:\/([a-z0-9-]+))?$/.exec(p);
     if (lets && uid) {  // how far a model may go, kept by the sign-in (portal/acting.py)
       if (req.method() === 'PUT') { if (body(req).write === 'no' && lets[1] === 'eq-sandbox') return json(route, 503, { error: { code: 'busy', message: '지금은 저장할 수 없습니다.' } }); Object.assign(appr.lets[lets[1]] ??= {}, body(req)); appr.decided.push([`acting/${lets[1]}`, body(req)]); return json(route, 200, appr.lets[lets[1]]); }
-      return json(route, 200, { deeds: { read: ['no', 'yes'], write: ['no', 'ask', 'yes'], remove: ['no', 'ask', 'yes'] }, usual: { read: 'yes', write: 'ask', remove: 'ask' }, apps: appr.lets });
+      return json(route, 200, { deeds: { read: ['no', 'yes'], write: ['no', 'ask', 'yes'], remove: ['no', 'ask', 'yes'], share: ['no', 'ask', 'yes'] }, usual: { read: 'yes', write: 'ask', remove: 'ask', share: 'ask' }, apps: appr.lets });
     }
     if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length), uid) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
     if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
@@ -279,7 +291,7 @@ module.exports = {
     }
     if (p.startsWith('/agents/api/v1/files')) {
       if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
-      return placeFiles(route, req, p.slice('/agents/api/v1/files'.length), q, work, { name: 'work', where: '/work' });
+      return placeFiles(route, req, p.slice('/agents/api/v1/files'.length), q, work, { name: 'work', where: '/work', room: use('disk', '') });
     }
     if (p.startsWith('/handbook/api/v1/')) {  // the handbook's graph: read, and the person's edit of a node; {error: {code, message}} as the handbook says it
       if (!uid) return json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });

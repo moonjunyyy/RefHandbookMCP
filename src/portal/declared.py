@@ -38,7 +38,7 @@ ROUTES = {
 }
 # [acting]: what a model may do in an app until its person says (portal/acting.py): for each deed, the words there are
 NO, ASK, YES = "no", "ask", "yes"
-DEEDS: dict[str, tuple[str, ...]] = {"read": (NO, YES), "write": (NO, ASK, YES), "remove": (NO, ASK, YES)}
+DEEDS: dict[str, tuple[str, ...]] = {"read": (NO, YES), "write": (NO, ASK, YES), "remove": (NO, ASK, YES), "share": (NO, ASK, YES)}
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
         "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask",
         "kind", "provides", "host", "open", "opens")
@@ -152,7 +152,7 @@ class _Words:
 
     def __init__(self, app: str, d: dict):
         self.app = app
-        self.by = {lang: _only(f"app {app}: [{lang}]", d.pop(lang), (*WORDS, "widget", "ask", "link", "connect"), "words")
+        self.by = {lang: _only(f"app {app}: [{lang}]", d.pop(lang), (*WORDS, "widget", "ask", "link", "connect", "kind"), "words")
                    for lang in LANGS if lang in d}
 
     def of(self, kind: str, names) -> None:  # noqa: ANN001 — names: a container of what is declared
@@ -198,7 +198,7 @@ def app_of(declared: dict, folder: Path | None = None, storage: dict | None = No
     d["link"] = _links(app, d, words)
     d["code"] = _connect(app, d, words)
     d["widget"] = _widgets(app, d, words)
-    d["kind"] = _kinds(app, d, f"{app}." if guest else "")
+    d["kind"] = _kinds(app, d, f"{app}." if guest else "", words)
     d["route"] = [_route(app, path, r) for path, r in _tables(app, d, "route").items()]
     return {k: v for k, v in d.items() if v not in ([], "")}
 
@@ -227,11 +227,21 @@ def _links(app: str, d: dict, words: _Words) -> list[dict]:
     return out
 
 
-def _kinds(app: str, d: dict, whose: str) -> list[dict]:
+def _kinds(app: str, d: dict, whose: str, words: _Words) -> list[dict]:
     """What of the app's has an address the other apps may ask for by its name: `project = "/projects/{id}"`. The short
-    names are the site's own apps'; `entry` of one that comes from elsewhere is `lablog.entry`, so none takes another's."""
-    return [{"name": whose + name} | ({"href": k} if isinstance(k, str) else _only(f"app {app}: kind {name}", k, ("href", "groups")))
-            for name, k in _tables(app, d, "kind").items()]
+    names are the site's own apps'; `entry` of one that comes from elsewhere is `lablog.entry`, so none takes another's.
+    One with an `api` is within a model's reach too (portal/things.py), and is called something: what is done to it is
+    shown to the person in these words."""
+    kinds = _tables(app, d, "kind")
+    words.of("kind", kinds)
+    out = []
+    for name, k in kinds.items():
+        k = {"href": k} if isinstance(k, str) else dict(_only(f"app {app}: kind {name}", k, ("href", "groups", "api")))
+        said, other = words.both("kind", name, ("title", "fields"))
+        if k.get("api") and not (said.get("title") and said.get("fields")):
+            raise SiteError(f"app {app}: kind {name} has an api, and no title and fields in [{DEFAULT}.kind.{name}]")
+        out.append({"name": whose + name} | k | said | ({"tr": other} if other else {}))
+    return out
 
 
 def _connect(app: str, d: dict, words: _Words) -> str | list[dict]:

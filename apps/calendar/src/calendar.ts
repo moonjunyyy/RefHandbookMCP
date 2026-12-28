@@ -24,15 +24,14 @@
 
 import { act, api, button, choice, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection, Parts } from '/auth/static/site.js';
-import { n_, t } from './i18n';
+import { t } from './i18n';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
+import { repeatChoices, repeats } from '/apps/site/shared/1/repeats.js';
 
 const cal = api('/calendar/api/v1');
 type Task = Parameters<Parts['todo']['askTime']>[0];   // a to-do, as the app that lends its list says it
 const TRAY = 'cal.tray';      // whether this browser shows the to-dos beside the grid
 const HIDDEN = 'cal.hidden';  // the calendars this browser keeps off the grid
-const REPEATS: [string, string][] = [['', n_('반복 없음')], ['FREQ=DAILY', n_('매일')], ['FREQ=WEEKLY', n_('매주')],
-                                     ['FREQ=MONTHLY', n_('매달')], ['FREQ=YEARLY', n_('매년')]];
 let HOUR = 44;        // px per hour on the hours: the room there is over the hours shown (drawWeek)
 const HOURS_SHOWN = [24, 16, 12, 8, 6];  // the hours' scale: how many hours the room shows; 24 is the whole day, with nothing to scroll
 const WEEKS_SHOWN = [8, 6, 5, 4];        // the month's scale: how many weeks the room shows
@@ -136,8 +135,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   };
   which.addEventListener('change', () => void fillWho());
   await fillWho();
-  const repeat = h('select', { name: 'rrule' }, REPEATS.map(([v, label]) =>
-    h('option', { value: v, selected: v === (ev?.rrule ?? '').split(';').filter((x: string) => x.startsWith('FREQ='))[0] }, t(label))));
+  const repeat = h('select', { name: 'rrule' }, repeatChoices(ev?.rrule).map(([v, label]) => h('option', { value: v, selected: v === (ev?.rrule ?? '') }, label)));
   const where = h('input', { type: 'text', name: 'location', maxlength: 200, value: ev?.location ?? '' });
   const note = h('textarea', { name: 'description', rows: 3 }, ev?.description ?? '');
   const timed = h('div', { class: 'cols' }, h('label', null, t('시작'), startAt), h('label', null, t('끝'), endAt));
@@ -282,14 +280,17 @@ export async function calendar(): Promise<void> {
   const todo = await parts('todo');      // its list, its links, its time; where the to-do app is not, the calendar has no to-dos
   const params = new URLSearchParams(location.search);
   const today = dayKey(new Date());
-  let view: View = (VIEWS as string[]).includes(params.get('v') ?? '') ? params.get('v') as View : 'month';
-  let selected = params.get('d') || '';
+  // one event, by the address that is its own (?e=<id>, [kind] event of app.toml): its day, and its card on it
+  const asked: Json | null = params.get('e') ? await cal.get(`/events/${encodeURIComponent(params.get('e')!)}`).catch(e => { flash('error', message(e)); return null; }) : null;
+  let view: View = asked ? 'day' : (VIEWS as string[]).includes(params.get('v') ?? '') ? params.get('v') as View : 'month';
+  let selected = asked ? dayKey(fromServer(asked.start)) : params.get('d') || '';
   let shown = (params.get('m') || (selected || today).slice(0, 7)).split('-').map(Number);  // [year, month]
   let anchor = fromServer(selected || today);  // the week shown holds this day
   let first = new Date();                // Monday of the first week the month's scroller holds (windowFor, below)
   let pendingTop: string | null = null;  // the week (its Monday) to bring under the weekday names at the next draw
   let listDays = LIST_DAYS;
   const off = hidden();
+  if (asked) off.delete(asked.cal);      // it is asked for: its calendar stands on the page, whatever this browser keeps off it
   let calendars: Json[] = [];
   let projects: string[] = [];
   let events: Json[] = [];
@@ -467,15 +468,13 @@ export async function calendar(): Promise<void> {
     const oneDay = dayKey(start) === dayKey(last);
     const span = o.allday ? (oneDay ? dayLabel(start) : `${dayLabel(start)} – ${dayLabel(last)}`)
       : oneDay ? `${dayLabel(start)} ${hm(start)} – ${hm(end)}` : `${dayLabel(start)} ${hm(start)} – ${dayLabel(end)} ${hm(end)}`;
-    const freq = (o.rrule ?? '').split(';').find((x: string) => x.startsWith('FREQ='));
-    const repeats = o.recurring || freq ? REPEATS.find(([v]) => v && v === freq)?.[1] ?? n_('반복') : null;
     const closing = (sections: MenuSection[]): MenuSection[] => sections.map(s => ({ ...s, items: s.items.map(it => ({ ...it, run: () => { card.close(); return it.run(); } })) }));
     const joined = h('div', { class: 'peek-links' });
     void todo?.linked(joined, `event:${o.id}`, { add: ['note', 'task'], name: o.summary, group: c?.kind === 'group' ? c.owner : '', changed: () => void refresh() })
       .catch(() => { /* the card stands without them */ });
     const card = peek(at, [
       h('h2', null, o.summary),
-      h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), repeats && h('span', { class: 'muted' }, ' · ', t(repeats))),
+      h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), o.rrule && h('span', { class: 'muted' }, ' · ', repeats(o.rrule))),
       c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name),
         c.kind === 'group' && [' ', ref('project', c.owner, t('프로젝트 보기'))]),
       o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', person(o.assignee)),
@@ -929,4 +928,6 @@ export async function calendar(): Promise<void> {
   window.addEventListener('resize', refit);
   drawHead();
   await refresh();
+  const at = asked && place.querySelector<HTMLElement>(`[data-event="${CSS.escape(asked.id)}"]`);
+  if (at) { at.scrollIntoView({ block: 'nearest' }); peekEvent(asked, at); }
 }

@@ -194,6 +194,11 @@ class Spec:
     # /work and the job's /tmp without noexec: what the command builds there runs (a compiler's output,
     # a build's helper in $TMPDIR). A grant.
     work_exec: bool = False
+    # A fork of /work (agents/forks.py): /work is an overlay of `work_upper` over `work_lowers` (top first, the trunk
+    # last) instead of a bind of `work`. None: /work is `work`, bound read-write.
+    work_lowers: list[str] = field(default_factory=list)
+    work_upper: str | None = None
+    work_workdir: str | None = None
     # Egress through the supervisor (agents/egress.py): with a port, loopback comes up and a relay
     # listens on 127.0.0.1:<port>, passing each connection to the unix socket /run/egress/sock (the
     # caller binds the socket's directory there). The command may connect to that port only.
@@ -820,7 +825,10 @@ def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
 
     for d in ("work", "tmp", "run", "proc", "dev", "root"):
         _mkdir(f"{root}/{d}")
-    mount(_check_path(spec.work), f"{root}/work", None, MS_BIND)
+    if spec.work_upper:  # a conversation's fork: its own upper over its layers, its base and the trunk
+        _overlay(f"{root}/work", spec.work_lowers, spec.work_upper, spec.work_workdir)
+    else:
+        mount(_check_path(spec.work), f"{root}/work", None, MS_BIND)
     mount_setattr(f"{root}/work", MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | (0 if spec.work_exec else MOUNT_ATTR_NOEXEC),
                   recursive=False)
     mount("tmpfs", f"{root}/tmp", "tmpfs", MS_NOSUID | MS_NODEV | (0 if spec.work_exec else MS_NOEXEC),

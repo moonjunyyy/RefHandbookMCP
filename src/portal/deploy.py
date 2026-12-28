@@ -51,7 +51,7 @@ from pathlib import Path
 from . import declared
 from . import site as site_mod
 from .config import vault_roots_of
-from .facts import ROLES, RUNS_AS, SIGNIN, Facts, facts, local_file
+from .facts import INSTANCES, ROLES, RUNS_AS, SIGNIN, Facts, facts, local_file
 
 REPO = Path(__file__).resolve().parents[2]  # src/portal/deploy.py
 TEMPLATES = REPO / "deploy" / "templates"
@@ -69,7 +69,7 @@ UNREAD = {"handbook": ("env", "ldap-bindpw")}
 ENV_FILES = {"portal": "PORTAL_SESSION_SECRET", "sso": "PORTAL_SSO_SECRET", "handbook": None, "vault": None}
 # Units of services the site no longer runs ({unit} = a derived name): stopped and removed.
 RETIRED = ("dav-homes.service", "dav-homes.timer", "{name}-dav-homes.service", "{name}-dav-homes.timer")
-SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", "ldap_portal.egg-info", "node_modules", "dist"}  # (apps publish their builds with --app)
+SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", "ldap_portal.egg-info", "node_modules", "dist", ".model"}  # (apps publish their builds with --app)
 
 Run = Callable[[list[str]], int]
 
@@ -149,7 +149,7 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
         return f.substitute((TEMPLATES / name).read_text(), extra)
 
     out = {
-        **{f"/etc/systemd/system/{f.unit(role)}.service": (t(f"{role}.service"), 0o644) for role in ROLES},
+        **{f"/etc/systemd/system/{f.service(role)}": (t(f"{role}.service"), 0o644) for role in ROLES},
         # a role with a port listens through systemd's socket, held while the service restarts
         **{f"/etc/systemd/system/{f.unit(role)}.socket": (f.substitute((TEMPLATES / "listen.socket").read_text(), {
             **extra, "socket_unit": f.unit(role), "socket_role": role, "socket_port": str(f.ports[role])}), 0o644)
@@ -321,6 +321,28 @@ def _said_version(was: str, now: str, changed: bool) -> list[str]:
     return [f"version {now}"]
 
 
+def _hand_over(f: Facts, role: str, root: Path, sh: Run, notes: list[str]) -> None:
+    """The next instance of a role whose work outlasts an update beside the one there is: it starts, says that it is at work
+    (Type=notify), and only then the one before is told to take nothing more. That one ends what it has begun, a run of an
+    hour too, and goes by itself; the one started here is what a boot starts. Nobody waits for either."""
+    units, unit = root / "etc/systemd/system", f.unit(role)
+    before = sorted(x.name for x in (units / "multi-user.target.wants").glob(f"{unit}@*.service"))
+    now = f"{unit}@{time.strftime('%Y%m%d-%H%M%S')}.service"
+    if sh(["systemctl", "start", now]) != 0:
+        sh(["systemctl", "stop", "--no-block", now])
+        notes.append(f"{now} did not start (journalctl -u {now}): " + (f"{', '.join(before)} goes on" if before else "nothing runs what is asked for"))
+        return
+    sh(["systemctl", "enable", now])
+    for x in before:
+        sh(["systemctl", "disable", x])
+        sh(["systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR1", x])
+    alone = units / f"{unit}.service"  # as it was before it had instances: told to end, its process alone takes nothing more
+    if alone.exists():  # and waits for what it runs. (`stop` tells the runs too: each update ended them all)
+        sh(["systemctl", "disable", alone.name])
+        sh(["systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", alone.name])
+        alone.unlink()
+
+
 def _sync_code(src: Path, dst: Path) -> None:
     """Copy the code tree to where the services run it. Every file is made readable by all (0644, 0755
     if it was executable) and every directory 0755, whatever the working tree had: an editor that saves
@@ -338,9 +360,10 @@ def _sync_code(src: Path, dst: Path) -> None:
         (dst / rel).chmod(0o755)
         keep.add(rel)
         for name in filenames:
-            to = dst / rel / name
-            shutil.copy2(Path(dirpath) / name, to)
-            to.chmod(0o755 if to.stat().st_mode & 0o111 else 0o644)
+            to, new = dst / rel / name, dst / rel / f".{name}.new"
+            shutil.copy2(Path(dirpath) / name, new)
+            new.chmod(0o755 if new.stat().st_mode & 0o111 else 0o644)
+            os.replace(new, to)  # what runs reads its files while they change (the site's frame, a template): the one or the other
             keep.add(rel / name)
     for dirpath, dirnames, filenames in os.walk(dst, topdown=False):  # files the repository no longer has
         rel = Path(dirpath).relative_to(dst)
@@ -484,6 +507,14 @@ def _keytabs(f: Facts, root: Path) -> list[str]:
     return todo
 
 
+def _fetch_packages(src: Path, venv: Path, sh: Run) -> None:
+    """What this version needs that the virtualenv has not is brought while the version before runs: a large one takes a
+    while. Nothing is taken out, and the site's own code is not in it. If it fails, _sync_venv does it all, and says so."""
+    if uv := shutil.which("uv"):
+        sh(["env", f"UV_PROJECT_ENVIRONMENT={venv}", "UV_PYTHON_DOWNLOADS=never", uv, "sync", "--frozen", "--no-dev", "--extra", "kerberos",
+            "--inexact", "--no-install-project", "--project", str(src), "--python", sys.executable])
+
+
 def _sync_venv(code: Path, venv: Path, sh: Run) -> int:
     """The virtualenv from uv.lock (`uv sync --frozen`), with the Python this installer runs on (the
     system's: the service users can reach it). python-gssapi builds against the Kerberos headers; they
@@ -555,16 +586,23 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
             sh(["useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin",
                 f.user(role)])
     code = root / f.code.lstrip("/")
+    venv = code / ".venv"
+    # What takes time, or may say no, comes before anything is changed: from here to the restarts the site is of two versions
+    ahead = (venv / "bin/refhandbook").is_file()
+    if ahead:
+        _fetch_packages(src, venv, sh)
+        if sh(["env", f"PYTHONPATH={src / 'src'}", "PYTHONDONTWRITEBYTECODE=1", str(venv / "bin/python"), "-m", "refhandbook.cli", "stores", "--site", str(site_file), "check"]) != 0:
+            print("a store cannot be brought to this version's form (NO, above): nothing was touched, and the version before "
+                  "goes on. Mend what it says and run this again.", file=sys.stderr)
+            return 1
     was, before = _version(code), _digest(code)
     _sync_code(src, code)
     notes += _said_version(was, _version(code), before != _digest(code))
-    venv = code / ".venv"
     if _sync_venv(code, venv, sh) != 0:
         return 1
-    if sh([str(venv / "bin/refhandbook"), "stores", "--site", str(site_file), "check"]) != 0:
+    if not ahead and sh([str(venv / "bin/refhandbook"), "stores", "--site", str(site_file), "check"]) != 0:
         print("a store cannot be brought to this version's form (NO, above): the units were not touched and the stores "
-              f"are as they were. What runs is still the version before; {f.code} holds this one: mend what it says and run "
-              "this again, or install the version before again.", file=sys.stderr)
+              f"are as they were. {f.code} holds this version: mend what it says and run this again.", file=sys.stderr)
         return 1
     (root / f.apps_root.lstrip("/")).mkdir(parents=True, exist_ok=True)
     # an app whose build is in the code tree is published first, so the nginx files below already send its paths to it
@@ -591,7 +629,7 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     if shutil.which("nginx") and sh(["nginx", "-t"]) != 0:
         print("nginx -t failed: nothing restarted", file=sys.stderr)
         return 1
-    units = [f"{f.unit(role)}.service" for role in ROLES]
+    units = [f.service(role) for role in ROLES if role not in INSTANCES]
     sh(["systemctl", "daemon-reload"])
     # the storage roots, then the mounts into them: the handbook's and the vault's units see the staged
     # directories from their start
@@ -611,6 +649,8 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     sh(["systemctl", "enable", *units])
     for u in units:  # one at a time: the rest of the site keeps serving meanwhile
         sh(["systemctl", "restart", u])
+    for role in INSTANCES:
+        _hand_over(f, role, root, sh, notes)
     sh(["systemctl", "reload", "nginx"])
     if sh([str(venv / "bin/refhandbook"), "sandbox-check"]) != 0:
         notes.append(f"the handbook's sandbox is not fully available here (above): {f.unit('runner')} needs user "

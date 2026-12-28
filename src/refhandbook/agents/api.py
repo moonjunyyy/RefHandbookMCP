@@ -504,7 +504,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             try:
                 kind = at.kind(rel)
                 if kind == "dir":
-                    return {"path": rel, "kind": "dir", "ro": ro, "entries": at.listing(rel)}
+                    return {"path": rel, "kind": "dir", "ro": ro, "entries": at.listing(rel), "room": at.room()}
                 if kind == "file":
                     f, size = at.open_file(rel)
                     f.close()

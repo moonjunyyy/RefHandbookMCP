@@ -798,7 +798,7 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
         return list_(request, tag)
 
     def feed_of(posts: list[dict[str, Any]], title: str, at: str = "") -> Response:
-        return Response(atom(posts[:30], address, title, at), media_type="application/atom+xml",
+        return Response(atom(posts[:30], address, title, at), media_type="application/atom+xml; charset=utf-8",
                         headers={"Cache-Control": "max-age=600", "Content-Security-Policy": "default-src 'none'"})
 
     @app.get(f"{PUBLIC}/feed.xml", include_in_schema=False)

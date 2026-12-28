@@ -20,6 +20,7 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 
 | what | how |
 |---|---|
+| room | over the folder, how near the place is to where it holds no more: what is left, a bar, `size / limit · %`, in the color of a warning from 80% (`web/shared/1/room.ts`). The service says it with the folder (`room`: `Files.room`, `src/portal/filecore.py`): a place on a filesystem or a dataset of its own by that one's size and quota; the sandbox's `/work` by the disk limit of the container that runs most, where its runs are stopped (`agents/usage.py`) |
 | read | each entry has its mark (a folder a filled shape in the accent, a file a sheet with the sign of its kind), its kind in words, its size (a folder: how many entries) and its time; the kinds are one table (`web/shared/1/filekind.ts`). A phone shows the three in a line under the name |
 | order | a press on a column, a press again the other way round (보기 holds the same); folders always first |
 | hidden names | a name with a dot first is left out, and the line under the list says how many; 보기 there, in the 보기 menu, or `.` shows them, dimmed. The order and this are the person's, kept with their account (`prefs.files`) |
@@ -52,7 +53,7 @@ shown here. Downloading and opening in the browser stand at the head for every f
 | md | `note.ts`, `markdown.ts` | as the notes read, with the pictures and files beside it |
 | mp4 webm mov · mp3 wav … | `media.ts` | the browser's own player |
 
-- **The whole window** (pictures) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
+- **The whole window** (`whole.ts`; the photo folders' too, docs/photos.md) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
   next; two presses, two fingers or + − look closer, and then a drag moves the picture and the wheel changes its size; one press
   (or I) hides the words; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
 - **Documents** (`reel.ts`) scroll with the page under a bar that stays: the page read (write a number to go there), smaller, the

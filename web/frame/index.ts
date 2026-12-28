@@ -13,7 +13,7 @@ export { frame, prefs, DEFAULTS, THEMES, LOOK_KINDS, FONT_KINDS, IMAGE, load, sa
 export type { Address, Card, Page, FilesView, Widget, Param, Frame, Open, Reader, Prefs, Placement, Theme, Size, Look, LookChoice, LookKind, LookPrefs, LookTokens, FontKind } from './frame';
 export { LANGS, setLang, resolveLang, lang, locale, t, n_, words } from './i18n';
 export type { Catalogs } from './i18n';
-export { NotBrought } from './bring';
+export { NotBrought, anew, had } from './bring';
 export { wears } from './wear';
 export { main, api, site, agents, account, ApiError, message, chrome, header, title, pageHead, section, empty, help, tag,
          flash, flashNext, showPending, act, report, button, toggle, select, choice, settle, form, dialog, go, link, primaryLink, when, num, meta,

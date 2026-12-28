@@ -26,7 +26,8 @@ Environment=PORTAL_VAULT_ROOTS=@@vault_roots@@
 EnvironmentFile=-/etc/@@unit:vault@@/vault.env
 WorkingDirectory=@@code@@
 ExecStart=@@code@@/.venv/bin/uvicorn portal.vault:create_app --factory \
-          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+          --timeout-graceful-shutdown 10
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict

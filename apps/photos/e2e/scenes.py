@@ -1,0 +1,138 @@
+"""Photos for the screen tests, made up: a few places and days, each drawn a little differently every time, with what a
+camera writes beside them. Nobody's photos are in the repository."""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+from PIL.ExifTags import GPS, IFD, Base
+
+W, H = 960, 720
+
+
+def sky(rng, top, low, w=W, h=H) -> Image.Image:
+    y = np.linspace(0, 1, h)[:, None, None] ** (0.7 + 0.5 * rng.random())
+    a = np.array(top) * (1 - y) + np.array(low) * y
+    return Image.fromarray(np.clip(np.broadcast_to(a, (h, w, 3)) + rng.normal(0, 2, (h, w, 1)), 0, 255).astype(np.uint8))
+
+
+def ridge(rng, d, base, height, colour, rough=5) -> None:
+    x, y = np.arange(0, W + 8, 8), 0.0
+    for k in range(1, rough + 1):
+        y = y + math.sin(rng.random() * 9) * 0 + np.sin(x / W * k * 6.3 + rng.random() * 6.3) * height / k
+    d.polygon([(0, H), *zip(x.tolist(), (base - np.abs(y)).tolist()), (W, H)], fill=colour)
+
+
+def sea(rng):
+    im = sky(rng, (92, 160, 214), (214, 232, 240))
+    d, at = ImageDraw.Draw(im), int(H * rng.uniform(.42, .56))
+    for y in range(at, H):
+        k = (y - at) / (H - at)
+        d.line([(0, y), (W, y)], fill=tuple(int(a + (b - a) * k) for a, b in zip((38, 110, 160), (98, 196, 196))))
+    for _ in range(90):
+        x, y = rng.integers(0, W), at + int((H - at) * rng.random() ** 1.6)
+        d.line([(x, y), (x + int(20 + 60 * (y - at) / H), y)], fill=(226, 244, 246), width=1 + (y - at) // 160)
+    if rng.random() < .7:
+        d.polygon([(0, H), (0, int(H * .9)), (int(W * rng.uniform(.5, 1)), H)], fill=(232, 214, 176))
+    return im
+
+
+def hill(rng):
+    im = sky(rng, (120, 170, 214), (240, 236, 220))
+    d = ImageDraw.Draw(im)
+    for i, c in enumerate([(150, 176, 190), (104, 142, 134), (62, 110, 84), (36, 78, 52)]):
+        ridge(rng, d, H * (.5 + .16 * i), H * (.2 - .03 * i), c)
+    return im
+
+
+def blossom(rng):
+    im = sky(rng, (176, 208, 236), (236, 240, 244))
+    d = ImageDraw.Draw(im)
+    for _ in range(3):
+        x = int(rng.integers(0, W))
+        d.line([(x, H), (x + int(rng.integers(-80, 80)), int(H * .35))], fill=(74, 54, 48), width=int(rng.integers(12, 26)))
+    for _ in range(1500):
+        x, y, r = rng.integers(0, W), int(H * abs(rng.normal(.32, .2))), rng.integers(4, 15)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(250 - int(rng.integers(0, 18)), 200 + int(rng.integers(-14, 34)), 216 + int(rng.integers(-10, 24))))
+    return im
+
+
+def night(rng):
+    im = sky(rng, (10, 14, 34), (52, 44, 84))
+    d, x = ImageDraw.Draw(im), 0
+    while x < W:
+        w, top = int(rng.integers(50, 130)), int(H * rng.uniform(.25, .7))
+        d.rectangle([x, top, x + w, H], fill=(18, 20, 36))
+        for wy in range(top + 12, H - 10, 22):
+            for wx in range(x + 8, x + w - 10, 18):
+                if rng.random() < .45:
+                    d.rectangle([wx, wy, wx + 8, wy + 11], fill=(250, 214 - int(rng.integers(0, 40)), 130))
+        x += w + int(rng.integers(0, 14))
+    return im
+
+
+def table(rng):
+    im = Image.fromarray(np.clip(np.array([150, 104, 70]) + rng.normal(0, 7, (H, 1, 1)) + rng.normal(0, 2, (H, W, 1)), 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(im)
+    for _ in range(int(rng.integers(2, 5))):
+        x, y, r = int(rng.uniform(.2, .8) * W), int(rng.uniform(.25, .75) * H), int(rng.integers(110, 190))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(246, 244, 238))
+        d.ellipse([x - r * .72, y - r * .72, x + r * .72, y + r * .72], fill=[(204, 62, 38), (236, 176, 60), (96, 142, 62), (242, 226, 198)][int(rng.integers(0, 4))])
+        for _ in range(26):
+            a, b = rng.uniform(0, 6.3), rng.uniform(0, r * .62)
+            q, z = x + b * math.cos(a), y + b * math.sin(a)
+            d.ellipse([q - 9, z - 7, q + 9, z + 7], fill=[(120, 168, 70), (250, 236, 200), (180, 44, 30)][int(rng.integers(0, 3))])
+    return im
+
+
+def screen(rng):
+    im = Image.new("RGB", (540, 1170), (250, 250, 252))
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, 540, 120], fill=(52, 92, 200))
+    y = 160
+    while y < 1080:
+        h, mine = int(rng.integers(44, 120)), rng.random() < .4
+        x = 190 if mine else 30
+        d.rounded_rectangle([x, y, x + 320, y + h], 22, fill=(206, 224, 255) if mine else (232, 233, 238))
+        for k in range(y + 18, y + h - 12, 22):
+            d.line([(x + 22, k), (x + int(rng.integers(120, 290)), k)], fill=(120, 124, 136), width=5)
+        y += h + 22
+    return im
+
+
+PLACES = {  # folder -> (scene, the first day, where, how many, waiting)
+    "20240406_벚꽃": (blossom, "2024-04-06T14:10", (37.52, 126.93), 9, 2),
+    "20240501_제주": (sea, "2024-05-01T10:20", (33.45, 126.56), 14, 5),
+    "20240712_지리산": (hill, "2024-07-12T08:40", (35.33, 127.73), 11, 3),
+    "20241019_야경": (night, "2024-10-19T20:05", (37.55, 126.99), 8, 0),
+    "음식": (table, "2024-02-11T12:30", None, 10, 2),
+    "화면": (screen, "2024-03-02T09:00", None, 9, 2),
+}
+
+
+def save(at: Path, im: Image.Image, when: datetime, where, camera: str) -> None:
+    exif = Image.Exif()
+    if camera:
+        exif[Base.Make], exif[Base.Model] = "Google", camera
+        exif.get_ifd(IFD.Exif)[Base.DateTimeOriginal] = f"{when:%Y:%m:%d %H:%M:%S}"
+    if where:
+        g = exif.get_ifd(IFD.GPSInfo)
+        for ref, key, v, side in ((GPS.GPSLatitudeRef, GPS.GPSLatitude, where[0], "N"), (GPS.GPSLongitudeRef, GPS.GPSLongitude, where[1], "E")):
+            g[ref], g[key] = side, (int(v), (v % 1) * 60 // 1, ((v % 1) * 60 % 1) * 60)
+    at.parent.mkdir(parents=True, exist_ok=True)
+    im.filter(ImageFilter.GaussianBlur(.6)).save(at, quality=88, exif=exif)
+
+
+def make(top: Path) -> None:
+    n = 1000
+    for k, (folder, (scene, first, where, many, waiting)) in enumerate(PLACES.items()):
+        rng = np.random.default_rng(100 + k)
+        for i in range(many + waiting):
+            spread = timedelta(minutes=int(rng.integers(2, 40)) * i) if where else timedelta(days=17 * i, minutes=i * 7)
+            when = datetime.fromisoformat(first) + spread
+            shot = scene is screen
+            name = f"Screenshot_{when:%Y%m%d-%H%M%S}.jpg" if shot else f"PXL_{(n := n + 1)}.jpg"
+            save(top / ("" if i >= many else folder) / name, scene(rng), when, where, "" if shot else "Pixel 9")

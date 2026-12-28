@@ -5,7 +5,8 @@ The apps' services answer a one-minute token of the sign-in's, and until now onl
 one, so what the person's model could do over MCP ended at the handbook. Here the handbook is given one too, in the
 person's name, and never more than that person says:
 
-    deed      what it is for: read, write, remove. A token is for one deed in one app
+    deed      what it is for: read, write, remove; and share, beside write or remove, where others see what is done (a
+              project's calendar, somebody's name on a to-do). A token is for one deed in one app
     say       what the person chose for it, app by app: no · ask · yes; what they never touched is the site's own word
               ([acting] of the site file; a site that says nothing there lets no model in)
 
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from . import stores, tokens
-from .declared import ASK, DEEDS, NO
+from .declared import ASK, DEEDS, NO, YES
 
 ACTOR = "handbook"  # the role whose key signs the actor's tokens (portal/facts.py ROLES)
 GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -96,21 +97,22 @@ class Exchange:
 
     def give(self, form: dict[str, str]) -> tuple[str, dict[str, Any]]:
         """(whose, the answer), or Refused."""
-        deed, app = form.get("scope", ""), form.get("resource", "")
-        if form.get("grant_type") != GRANT or deed not in DEEDS or not app:
-            raise Refused("invalid_request", f"grant_type {GRANT}, scope one of {', '.join(DEEDS)}, resource an app")
+        deeds, app = form.get("scope", "").split(), form.get("resource", "")
+        if form.get("grant_type") != GRANT or not deeds or set(deeds) - set(DEEDS) or not app:
+            raise Refused("invalid_request", f"grant_type {GRANT}, scope of {', '.join(DEEDS)}, resource an app")
         if (actor := self.actor_key()) is None:
             raise Refused("temporarily_unavailable", "this site has made no key for who acts: run its installer")
         try:
             uid = str(tokens.claims(actor, form.get("actor_token", ""), ACTOR, self.address)["sub"])
         except tokens.TokenError as e:
             raise Refused("invalid_client", f"actor_token: {e}") from e
-        say = self.choices.say(uid, app, deed)
+        says = {d: self.choices.say(uid, app, d) for d in deeds}
+        say = next((s for s in (NO, ASK) if s in says.values()), YES)  # of several, the strictest
         if say == NO or (say == ASK and not self._there(uid, form.get("subject_token", ""))):
             raise Refused(*(("interaction_required", "the person asked to be asked first") if say == ASK
-                            else ("access_denied", "the person does not let a model do this in this app")))
-        token = tokens.issue(self.key, self.issuer, self.audience_of(app), uid, self.ttl, act={"sub": ACTOR}, scope=deed, app=app)
-        return uid, {"access_token": token, "issued_token_type": JWT, "token_type": "N_A", "expires_in": self.ttl, "scope": deed}
+                            else ("access_denied", " ".join(d for d, s in says.items() if s == NO))))  # which of them
+        token = tokens.issue(self.key, self.issuer, self.audience_of(app), uid, self.ttl, act={"sub": ACTOR}, scope=" ".join(deeds), app=app)
+        return uid, {"access_token": token, "issued_token_type": JWT, "token_type": "N_A", "expires_in": self.ttl, "scope": " ".join(deeds)}
 
     def _there(self, uid: str, token: str) -> bool:
         """The person's own browser stands behind this, with a password given in its session."""

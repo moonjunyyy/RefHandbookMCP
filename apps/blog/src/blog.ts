@@ -56,8 +56,8 @@ export async function postsPage(): Promise<void> {
     for (const p of [...all].sort((x, y) => (x.at ?? 0) - (y.at ?? 0))) await blog.post(`/posts/${p.id}/take`);
     again();
   };
-  // for an administrator: what came with the site and is in nobody's hands, and what others have for anyone to read
-  const loose = d.loose?.length ? section(t('사이트와 함께 온 글'),
+  // for an administrator: what is read on the blogs' host and is in nobody's blog, and what others have for anyone to read
+  const loose = d.loose?.length ? section([t('아직 누구의 블로그에도 없는 글'), ' ', help(t('사이트와 함께 온 글과, 블로그를 만들지 않은 사람이 전에 쓴 글입니다. 읽는 사람에게는 지금도 보입니다.'))],
     mine && h('p', { class: 'actions' }, button(t('모두 내 블로그로 가져오기'), () => take(d.loose!), 'secondary')),
     h('ul', { class: 'blog-mine' }, d.loose.map(p => written(p, mine ? [{ label: t('내 블로그로 가져오기'), run: () => take([p]) }] : [])))) : null;
   const others = d.others?.length ? section(t('다른 사람의 공개된 글'),
@@ -67,10 +67,12 @@ export async function postsPage(): Promise<void> {
         if (!await dialog(t('{title} 공개 거두기', { title: p.title }), h('p', null, t('밖에서 볼 수 없게 됩니다. 글은 쓴 사람에게 남고, 쓴 사람이 다시 공개할 수 있습니다.')), { ok: t('공개 거두기'), danger: true })) return;
         await blog.post(`/posts/${p.id}/withdraw`); again();
       } }], p.author, p.blog && [' · ', p.blog.title], [' · ', ago(p.at * 1000)])))) : null;
+  const own = (mine || d.posts.length > 0) && section('', d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.')));
   replace(main(), pageHead(mine?.title ?? t('블로그')),
     mine ? h('div', { class: 'blog-tools' }, h('p', { class: 'actions' }, button(t('새 글'), create), link('/blog/look', t('블로그 꾸미기'))), outside(at(d.address, mine.href), name(d.address, mine.href)))
-      : makeBlog(d),
-    (mine || d.posts.length > 0) && section('', d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.'))), loose, others);
+      : null,
+    !d.posts.length && loose, own, d.posts.length > 0 && loose,  // the posts there are stand first, whoever's they are
+    !mine && makeBlog(d, take), others);
 }
 
 /** What a blog is called and where it is: asked once, before the first post, and changed on the page of its look. */
@@ -85,10 +87,10 @@ export function called(address: string, limits: Limits, b?: BlogOf | null): { fi
     h('label', null, t('소개'), help(t('블로그의 머리에 보입니다. 비워도 됩니다.')), about)] };
 }
 
-function makeBlog(d: Mine): HTMLElement {
-  const c = called(d.address, d.limits);
-  return section(t('내 블로그 만들기'), form({ class: 'blog-make' }, async (_, b) => { await act(b, async () => { await blog.put('/blog', c.said()); again(); }); },
-    ...c.fields, h('p', { class: 'actions' }, h('button', { type: 'submit' }, t('만들기')))));
+function makeBlog(d: Mine, take: (all: Json[]) => Promise<void>): HTMLElement {
+  const c = called(d.address, d.limits), too = h('input', { type: 'checkbox', checked: true });
+  return section(t('내 블로그 만들기'), form({ class: 'blog-make' }, async (_, b) => { await act(b, async () => { await blog.put('/blog', c.said()); if (d.loose?.length && too.checked) await take(d.loose); else again(); }); },
+    ...c.fields, d.loose?.length ? h('label', { class: 'check' }, too, ' ', t('위의 글 {n}편도 내 블로그로 가져오기', { n: d.loose.length })) : null, h('p', { class: 'actions' }, h('button', { type: 'submit' }, t('만들기')))));
 }
 
 async function create(): Promise<void> {

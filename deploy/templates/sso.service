@@ -27,7 +27,8 @@ EnvironmentFile=-/etc/@@unit:sso@@/sso.env
 WorkingDirectory=@@code@@
 # one worker: the sign-in throttle is in memory
 ExecStart=@@code@@/.venv/bin/uvicorn portal.sso:create_app --factory \
-          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+          --timeout-graceful-shutdown 10
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -12,9 +12,16 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   // (m3a) what a model wants to do in the site's apps (src/acts.ts): what it is, before and after, and the three answers
   await open('/approvals', 'main .item');
   const act = (n) => `main section:nth-of-type(1) > .item:nth-of-type(${n})`;
-  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (3)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
+  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (7)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기|할 일 더하기|일정 고치기|할 일 3개 더하기|할 일 지우기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
   step('바뀌기 전과 뒤를 함께 보인다', (await texts(`${act(2)} summary`)).join() === '지금 있는 것,바꿀 것' && (await texts(`${act(2)} details[open] pre`)).join() === '["하나", "둘"]' && (await texts(`${act(3)} summary`)).join() === '지울 것', JSON.stringify([await texts(`${act(2)} summary`), await texts(`${act(3)} summary`)]));
   step('답은 셋이다: 이번만, 앞으로 바로, 거절', (await texts(`${act(2)} > .actions button`)).join() === '이번만,이 앱은 앞으로 바로,거절', JSON.stringify(await texts(`${act(2)} > .actions button`)));
+  const rows = (n) => page.$$eval(`${act(n)} dl.kv.said dt`, (xs) => xs.map((x) => `${x.textContent}: ${x.nextElementSibling.textContent}`));
+  const day = (s, hour) => (hour ? new Date(s).toLocaleString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) : new Date(`${s}T00:00:00`).toLocaleDateString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }));
+  step('새 할 일은 적히는 것 전부를 사람의 말로 — 날짜와 반복도', (await rows(4)).join('|') === `할 일: 보고서 쓰기|기한: ${day('2026-12-31')}|반복: 2주마다 월·수, 모두 5번`, JSON.stringify(await rows(4)));
+  step('고치는 일은 바뀌는 칸만 전과 뒤로, 때는 보는 사람의 시간대로', (await rows(5)).join('|') === `시작: ${day('2026-12-30T01:00:00Z', true)} → ${day('2026-12-30T05:00:00Z', true)}|장소: 없음 → 세미나실`, JSON.stringify(await rows(5)));
+  step('함께 쓰는 것이면 그렇다고 말하고, 그 일정으로 가는 길이 있다', (await texts(`${act(5)} .tag`)).join() === '함께 쓰는 것' && (await texts(`${act(5)} p.muted`)).join().includes('구성원에게도') && (await page.getAttribute(`${act(5)} .item-head a`, 'href')) === '/calendar?e=e7' && !(await texts(`${act(4)} .tag`)).length, JSON.stringify([await texts(`${act(5)} .tag`), await page.$$eval(`${act(5)} .item-head a`, (xs) => xs.map((x) => x.getAttribute('href')))]));
+  step('여럿이면 한 줄에 하나씩 모두 보인다', (await texts(`${act(6)} .act-many li`)).join('|') === ['하나', '둘', '셋'].map((x) => `${x} · 할 날 ${day('2026-12-30')}`).join('|'), JSON.stringify(await texts(`${act(6)} .act-many li`)));
+  step('지우는 일은 함께 없어지는 것까지 말한다', (await rows(7)).join('|') === '할 일: 이사|중요: 예|함께 지워지는 것: 상자, 열쇠', JSON.stringify(await rows(7)));
   await shot('acts');
   await page.click(`${act(1)} button:text-is("이번만")`);
   await page.waitForSelector(`${act(1)}.decided`);
@@ -22,13 +29,18 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.waitForSelector(`${act(2)}.decided`);
   await page.click(`${act(3)} button:text-is("거절")`);
   await page.waitForSelector(`${act(3)}.decided`);
-  step('이번만은 그 일만, 앞으로 바로는 그 앱의 그 일을 정한 뒤 승인한다', JSON.stringify(appr().decided) === '[["acts/act:app1",{"decision":"approve"}],["acting/wordgen",{"write":"yes"}],["acts/act:st1",{"decision":"approve"}],["acts/act:st2",{"decision":"reject"}]]', JSON.stringify(appr().decided));
+  for (const [n, word] of [[4, '이번만'], [5, '이 앱은 함께 쓰는 것도 앞으로 바로'], [6, '거절'], [7, '이 앱은 앞으로 바로']]) {
+    await page.click(`${act(n)} button:text-is("${word}")`);
+    await page.waitForSelector(`${act(n)}.decided`);
+  }
+  step('이번만은 그 일만, 앞으로 바로는 그 앱의 그 일을 정한 뒤 승인한다', JSON.stringify(appr().decided) === '[["acts/act:app1",{"decision":"approve"}],["acting/wordgen",{"write":"yes"}],["acts/act:st1",{"decision":"approve"}],["acts/act:st2",{"decision":"reject"}],["acts/act:t1",{"decision":"approve"}],["acting/calendar",{"write":"yes","share":"yes"}],["acts/act:t2",{"decision":"approve"}],["acts/act:t3",{"decision":"reject"}],["acting/todo",{"remove":"yes"}],["acts/act:t4",{"decision":"approve"}]]', JSON.stringify(appr().decided));
   step('낸 앱은 관리자의 승인이 남았음을 그 자리에서 말한다', (await texts(`${act(1)} > .actions`)).join().includes('관리자가 승인하면'), JSON.stringify(await texts(`${act(1)} > .actions`)));
   await page.click('main .page-head nav.segs a:text-is("앱 맡기기")');
   await page.waitForSelector('main table.entrusted');
   const cell = (app, deed) => page.$eval(`main select[name="${app}.${deed}"]`, (el) => [el.value, [...el.options].map((o) => o.text).join('/')].join(' '));
   step('앱마다 읽기 · 쓰기 · 지우기를 고르고, 고르지 않은 것은 사이트의 처음 값이다', [await cell('site', 'write'), await cell('wordgen', 'read'), await cell('wordgen', 'write'), await cell('eq-sandbox', 'remove')].join('|') === 'ask 끔/물어보고/바로|no 끔/켬|yes 끔/물어보고/바로|ask 끔/물어보고/바로', JSON.stringify([await cell('site', 'write'), await cell('wordgen', 'read'), await cell('wordgen', 'write'), await cell('eq-sandbox', 'remove')]));
-  step('사람마다의 저장소가 없는 앱은 표에 없다', (await page.$$eval('main tr[data-app]', (xs) => xs.map((x) => x.dataset.app))).join() === 'site,wordgen,eq-sandbox');
+  step('모델이 손댈 것이 있는 앱만 표에 서고, 나머지는 아직이라고 말한다', (await page.$$eval('main tr[data-app]', (xs) => xs.map((x) => x.dataset.app))).join() === 'site,wordgen,eq-sandbox,calendar,todo' && (await texts('main p.small.muted')).join().includes('노트') && !(await texts('main p.small.muted')).join().includes('캘린더'), JSON.stringify(await texts('main p.small.muted')));
+  step('함께 쓰는 것은 프로젝트의 것이 있는 앱에만 묻는다', (await cell('calendar', 'share')) === 'yes 끔/물어보고/바로' && (await cell('todo', 'share')) === 'ask 끔/물어보고/바로' && !(await page.$('main select[name="wordgen.share"]')) && !(await page.$('main select[name="site.share"]')));
   await page.selectOption('main select[name="wordgen.write"]', 'no');
   await sleep(200);
   step('고르면 곧바로 저장된다', appr().lets.wordgen.write === 'no', JSON.stringify(appr().lets));
@@ -66,14 +78,29 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   step('호스트 위에 남은 것은 컨테이너와 섞이지 않고 옮길 것에 모인다', (await texts('main section:nth-of-type(1) .item-head > a')).join() === 'build,dev' && (await texts('main section:nth-of-type(2) .item-head > a')).join() === 'sci,sci-python' && (await heads())[1].startsWith('옮길 것 (2)'), JSON.stringify(await texts('main .item-head > a')));
   step('승인을 기다리는 것이 있으면 그 화면으로 이어진다', (await texts('main p.flash')).join().includes('dev'), JSON.stringify(await texts('main p.flash')));
   await shot('sandbox-containers');
-  // (m3c) how much of it is used (src/use.ts)
+  // (m3c) the disk against its limit, on top of the sandbox's first page (shared/room.ts), and how much is used (src/use.ts)
+  const disk = async () => [await page.$eval('main .room', (e) => e.dataset.full ?? ''), ...(await texts('main .room .room-left')), ...(await texts('main .room .meter-label'))].join('|');
+  step('샌드박스의 첫 화면 맨 위에 디스크가 한도까지 얼마나 남았는지 선다', (await disk()) === '|25 GB 남음|39 GB / 64 GB · 61%' && (await page.$eval('main', (m) => [...m.children].findIndex((x) => x.classList.contains('room')) < [...m.children].findIndex((x) => x.classList.contains('section')))), await disk());
+  for (const [held, want] of [[58, 'near|6 GB 남음|58 GB / 64 GB · 91%'], [70, 'over|6 GB 넘음|70 GB / 64 GB · 109%']]) {
+    appr().use.held = held;
+    await open('/sandbox', 'main .room .meter');
+    step(`한도에 가까우면 경고가 되고, 넘으면 멈춘다고 말한다 (${held} GB)`, (await disk()) === want && (await texts('main .room')).join().includes(held > 64 ? '멈춥니다. 다 쓴 것' : '한도에 가깝습니다'), await disk());
+    await shot(`sandbox-disk-${held}`);
+  }
+  await open('/agents/files', 'main table.files');
+  step('파일 보기에도 같은 자리에 선다 — 작업 공간은 컨테이너의 한도로', (await disk()) === 'over|6 GB 넘음|70 GB / 64 GB · 109%' && (await page.$$eval('main .room a', (xs) => xs.map((x) => x.getAttribute('href')))).join() === '/sandbox/containers/dev,/sandbox/use', await disk());
+  await shot('files-disk');
+  await open('/agents/files/cccc000011112222', 'main table.files');
+  step('컨테이너에 붙은 내 폴더는 그 폴더가 있는 디스크로', (await disk()) === '|380 GB 남음|120 GB / 500 GB · 24%', await disk());
+  appr().use.held = 39;
+  await open('/sandbox', 'main .room .meter');
   await page.click('main .page-head nav.segs a:text-is("사용량")');
   await page.waitForFunction(() => /재는 중/.test(document.querySelector('main section')?.textContent ?? ''));
   await page.waitForSelector('main table.use');
-  step('사용량: 처음 잴 때는 재는 중이라 하고, 재고 나면 그 자리에 선다 — 한도 가운데 얼마, 큰 것부터', (await texts('main section:nth-of-type(1) .meter-label'))[0] === '39 GB / 64 GB' && (await texts('main table.use tbody td:first-child')).map((x) => x.trim()).join('|') === 'runs|notes.txt 7일 넘게 그대로', JSON.stringify([await texts('main section:nth-of-type(1) .meter-label'), await texts('main table.use tbody td:first-child')]));
+  step('사용량: 처음 잴 때는 재는 중이라 하고, 재고 나면 그 자리에 선다 — 큰 것부터, 오래 그대로인 것은 표시가 붙는다', (await texts('main table.use tbody td:first-child')).map((x) => x.trim()).join('|') === 'runs|notes.txt 7일 넘게 그대로', JSON.stringify(await texts('main table.use tbody td:first-child')));
   await page.waitForSelector('main table.running');
   step('지금 도는 작업은 쓰는 CPU 와 메모리가 한도와 함께 보인다', (await texts('main table.running .meter-label')).join('|') === '2.6 / 4|1.5 GB / 4 GB', JSON.stringify(await texts('main table.running .meter-label')));
-  step('지난 7일은 컨테이너마다 센다. 한도를 넘은 것은 표시가 붙는다', (await texts('main table.use-days tbody tr:nth-child(1) td')).map((x) => x.trim()).join('|') === 'dev|312|4h 13m|6h 7m|3 GB / 8 GB|64 GB' && (await texts('main table.use-days tbody tr:nth-child(2) .tag')).join() === '넘음', JSON.stringify(await texts('main table.use-days tbody td')));
+  step('지난 7일은 컨테이너마다 센다. 한도를 넘은 것은 표시가 붙는다', (await texts('main table.use-days tbody tr:nth-child(1) td')).map((x) => x.trim()).join('|') === 'dev|312|4h 13m|6h 7m|3 GB / 8 GB|39 GB / 64 GB' && (await page.$$eval('main table.use-days td:last-child .meter', (ms) => ms.map((m) => m.dataset.tone ?? ''))).join() === ',bad', JSON.stringify(await texts('main table.use-days tbody td')));
   await shot('sandbox-use');
   await page.click('main table.use a:text-is("runs")');
   await page.waitForSelector('main .crumbs');

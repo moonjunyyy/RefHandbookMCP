@@ -70,16 +70,23 @@ def shown(name: str, data: bytes) -> str:
 class FileSystem:
     """The files of one container of a store (`container`: a policy's name; empty: the development one)."""
 
-    def __init__(self, ws: Workspace, container: str = ""):
+    def __init__(self, ws: Workspace, container: str = "", asker: str = ""):
         self.ws = ws
         self.container = ws.container(container)
         self.mounts = ws.policy(self.container)["attrs"].get("mounts") or []
+        self.asker = asker  # whose fork of /work this sees (agents/forks.py); '' the trunk itself
+
+    def _work(self) -> Any:
+        """/work as this caller sees it: its fork, or the trunk."""
+        from . import forks
+
+        return self.ws.forks.view(self.asker) if self.asker and forks.ON else self.ws
 
     def at(self, path: str) -> tuple[filecore.Files, str]:
         """(the place a path is in, the path inside it): a mount hides what is above it, as in the container."""
         p = (path or ".").strip()
         if not p.startswith("/"):
-            return self.ws, p
+            return self._work(), p
         parts = [x for x in p.split("/") if x not in ("", ".")]
         if ".." in parts:
             raise WorkspaceError(f"{path!r}: write the path without '..'")
@@ -91,7 +98,7 @@ class FileSystem:
             return (Mounted(Path(root), m["target"], ro or not m.get("rw"), mount_shared(self.ws, m["source"])),
                     p[len(m["target"].rstrip("/")):].lstrip("/"))
         if p == self.ws.ALIAS or p.startswith(self.ws.ALIAS + "/"):
-            return self.ws, p[len(self.ws.ALIAS):].lstrip("/")
+            return self._work(), p[len(self.ws.ALIAS):].lstrip("/")
         raise WorkspaceError(f"{path!r} is not among the files of container {self.container!r}: {self.places()}. "
                              "What is in its image or a unit is read in its shell")
 

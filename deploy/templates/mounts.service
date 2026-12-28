@@ -7,7 +7,7 @@
 [Unit]
 Description=@@name@@ sandbox mounts, idmapped for the handbook's user
 After=local-fs.target nss-user-lookup.target remote-fs.target
-Before=@@unit:handbook@@.service @@unit:runner@@.service
+Before=@@unit:handbook@@.service
 
 [Service]
 Type=oneshot

@@ -17,7 +17,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from portal.filecore import Storage
+from portal.filecore import Storage, fullness
 
 from . import cores, walk
 from .workspace import Size, Workspace
@@ -60,6 +60,35 @@ def folder(ws: Workspace, rel: str = "") -> dict[str, Any]:
             _held.popitem(last=False)
     found = f.last()
     return {**(found or {}), "path": rel, "busy": f.busy, **({"at": f.at} if found else {})}
+
+
+def held(ws: Workspace) -> dict[str, Any]:
+    """How much /work holds, known at once: {size, at, busy}, by the last measure of the page's or the one the last run
+    that ended left (workspace.Runner), whichever is newer. `size` is None before there is either."""
+    f = folder(ws)
+    size, at = f.get("size"), f.get("at", 0.0)
+    r = ws.g.db.execute("SELECT json_extract(attrs, '$.disk[0]'), json_extract(attrs, '$.finished') - json_extract(attrs, '$.disk[2]') FROM k_nodes WHERE type = 'job'"
+                        " AND json_extract(attrs, '$.disk[0]') IS NOT NULL ORDER BY json_extract(attrs, '$.finished') DESC LIMIT 1").fetchone()
+    if r and (r[1] or 0.0) > at:
+        size, at = r[0], r[1]
+    return {"size": size, "at": at or None, "busy": f["busy"]}
+
+
+def disk(ws: Workspace, now: float) -> dict[str, Any]:
+    """How near /work is to where runs are stopped: against the limit of the container that ran most these DAYS, `full` as
+    filecore.fullness says it, and by container for those whose own limit it is near."""
+    h, cs = held(ws), containers(ws, now)
+    main = cs[0] if cs else None
+    return {**h, "container": main["name"] if main else "", "limit": int(main["disk_mb"]) << 20 if main else None,
+            "full": fullness(h["size"], int(main["disk_mb"]) << 20) if main else "", "by": {c["name"]: fullness(h["size"], int(c["disk_mb"]) << 20) for c in cs}}
+
+
+def changed(ws: Workspace) -> None:
+    """The person removed something of /work: what was measured before is not to stand its time out."""
+    with _lock:
+        for (work, _), f in _held.items():
+            if work == str(ws.work):
+                f.due()
 
 
 def containers(ws: Workspace, now: float) -> list[dict[str, Any]]:
@@ -106,11 +135,11 @@ def taken(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def disk(ws: Workspace) -> dict[str, int]:
+def filesystem(ws: Workspace) -> dict[str, int]:
     """The filesystem /work is on: {total, free}."""
     d = shutil.disk_usage(ws.work)
     return {"total": d.total, "free": d.free}
 
 
 def whole(ws: Workspace, now: float) -> dict[str, Any]:
-    return {"work": folder(ws), "disk": disk(ws), "containers": containers(ws, now), "days": DAYS}
+    return {"work": folder(ws), "disk": disk(ws, now), "filesystem": filesystem(ws), "containers": containers(ws, now), "days": DAYS}

@@ -263,6 +263,33 @@ rule below.
 Open: every user's jobs run as the runner's uid outside the namespaces. `Spec.outside_uid` maps a
 per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the workspaces.
 
+## Forks of /work
+
+Each conversation's commands see `/work` through a fork of their own (`agents/forks.py`; site-frame U94 · U95), so
+two conversations on one sandbox do not write over each other while they work. The fork is the asker's (the session
+named, else the connection: `cap_api.asker`), opened by its first command.
+
+- **Mount** — a command of a fork mounts `/work` as an overlay: its own upper (`<job>/fork-upper`) over the fork's
+  layers (newest first), the fork's base and the trunk (`<db>.sandbox/work`) last. When the command ends its upper
+  becomes the fork's newest layer; the layers fold into one while none of the fork's commands runs. An agent's
+  commands (it has its branches), a layer build's and a form's bind the trunk as before. `RHB_FORKS=0` turns forks off.
+- **Fork point** — what a fork sees of the trunk stays as it was when the fork opened. Before a merge changes the
+  trunk, and before the trunk's own writers do (the site's file view, `files` with no session, uploads: the
+  `Workspace` overrides of the file core), every other open fork keeps the path's old version in its base (a hard
+  link, or a copy for a write in place), or a whiteout where the path is new.
+- **Close** — `end(fork=…)`: merge (the default) into the trunk, keep (renamed `<name>.kept-<stamp>`, settled later
+  with `fork(action='merge' | 'discard', name=…)`) or discard. A fork whose commands still run closes when they end;
+  one idle for two hours closes as merged (`Runner.poll`). A conversation ends its session each turn: what its fork
+  has not merged by then (its commands still run) goes on with it into the next session (`Forks.carry`, site-frame
+  E110), whose commands write the same fork and whose end closes it.
+- **Merge** — only while no other fork has a command running (the trunk is a lower of each). Path by path against
+  the fork's base: what only the fork changed is taken; a text both changed is merged three ways
+  (`git merge-file`); otherwise the side merged first stays at the path and this fork's goes beside it as
+  `<path>.conflict-<fork>`, and a task to reconcile it goes to the shared lane. Nothing is asked of the user: a
+  conflict between conversations is the model's to resolve (site-frame U72).
+- **Files** — `files(session=…)` reads and writes the session's fork (its writes are a layer of it), as its commands
+  see it; without a session, the trunk.
+
 ## The approval page
 
 `/approvals`, pages of the site's own (`apps/refhandbook/src/approvals.ts`) over the API `/approvals/api/v1`

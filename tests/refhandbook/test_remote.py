@@ -268,6 +268,13 @@ def test_consent_page_and_deny(client):
     assert client.get("/login", params={"req": req}, headers=as_user(client.key)).status_code == 400  # consumed
 
 
+def test_the_consent_says_that_the_apps_are_reached_too_where_they_are(cfg):
+    """Who allows a connection is told all it gives, and where they say how far."""
+    from dataclasses import replace
+    said = lambda c: remote._consent("r", "Claude", "https://claude.ai", "mina", c).body.decode()  # noqa: E731
+    assert 'href="/approvals/apps"' in said(replace(cfg, act_key_file="/etc/x/handbook-signing.pem")) and "/approvals/apps" not in said(cfg)
+
+
 def test_consent_refuses_bad_tokens_foreign_posts_and_accounts(client):
     cid = register(client).json()["client_id"]
     req = start(client, cid, pkce()[1])

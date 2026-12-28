@@ -1,12 +1,14 @@
 # @@generated@@
 # The handbook's sandbox runner: the only unit that creates namespaces (docs/agents.md §7). It works on
 # the handbook's data as the handbook's user, and alone receives the agent keys' private half.
+# An instance an update (@@unit:runner@@@<when>): the installer starts the next one, which takes what is asked for from
+# then on, and tells the one before (SIGUSR1) to end what it has begun and go. One is enabled; the others are on their way out.
 [Unit]
-Description=@@name@@ handbook sandbox runner
-After=network-online.target @@unit:handbook@@.service
+Description=@@name@@ handbook sandbox runner (%i)
+After=network-online.target @@unit:handbook@@.service @@name@@-mounts.service
 
 [Service]
-Type=simple
+Type=notify
 User=@@user:runner@@
 Group=@@user:runner@@
 StateDirectory=@@unit:handbook@@

@@ -19,15 +19,17 @@ export async function lookPage(): Promise<void> {
   if (!d.blog) { history.replaceState(null, '', '/blog'); return postsPage(); }
   let b = d.blog;
   const body = h('div', { class: 'settings-controls' });
-  /** Keeps a change, and draws what it changed; what it was stays when the site says no. */
-  const keep = async (change: Record<string, unknown>, focus?: string): Promise<void> => {
-    b = await blog.put('/blog', change) as BlogOf;
-    draw(focus);
+  let last: Promise<void> = Promise.resolve();
+  /** Keeps a change, once the ones before it are kept, and draws what they changed; what it was stays when the site says no.
+   * `change` is asked then: of two made one right after the other, the second is a change of what the first left. */
+  const keep = (change: () => Record<string, unknown>, focus?: string): Promise<void> => {
+    const mine: Promise<void> = last.catch(() => undefined).then(async () => { b = await blog.put('/blog', change()) as BlogOf; if (last === mine) draw(focus); });
+    return last = mine;
   };
-  const keepLook = (change: Partial<LookPrefs>, focus?: string): void => {
+  const keepLook = (change: Partial<LookPrefs>, focus?: string): void => void act(null, () => keep(() => {
     const look = Object.fromEntries(Object.entries({ ...b.look, ...change }).filter(([, v]) => v)) as LookPrefs;
-    void act(null, () => keep({ look, tones: look.accent ? tones(look) : undefined }, focus));
-  };
+    return { look, tones: look.accent ? tones(look) : undefined };
+  }, focus));
 
   function words(): HTMLElement {
     const c = called(d.address, d.limits, b);
@@ -42,7 +44,7 @@ export async function lookPage(): Promise<void> {
     links.append(...b.links.map(line));
     more();
     const said = (): Record<string, unknown> => ({ ...c.said(), links: [...links.children].map(x => Object.fromEntries([...x.querySelectorAll('input')].map(i => [i.name, i.value]))) });
-    return section(t('이름과 소개'), form({ class: 'blog-make' }, async (_, sent) => { await act(sent, async () => { await keep(said()); flash('ok', t('저장했습니다.')); }); },
+    return section(t('이름과 소개'), form({ class: 'blog-make' }, async (_, sent) => { await act(sent, async () => { const now = said(); await keep(() => now); flash('ok', t('저장했습니다.')); }); },
       ...c.fields, h('div', { class: 'label' }, h('span', null, t('링크')), links, add), h('p', { class: 'actions' }, h('button', { type: 'submit' }, t('저장')))));
   }
 
@@ -96,14 +98,14 @@ export async function lookPage(): Promise<void> {
     return section(t('모양'), preview,
       h('p', { class: 'actions' },
         has && button(t('내 사이트 모양 가져오기'), () => act(null, () => { const own = Object.fromEntries(OWN.filter(k => theirs[k]).map(k => [k, theirs[k]])) as LookPrefs, made = tones(theirs);
-          return keep(theirs.colors ? { look: { ...own, accent: own.accent ?? made.light.accent }, tones: made } : { look: own, tones: own.accent ? made : undefined }); }), 'secondary'),
-        Object.keys(b.look).length > 0 && button(t('모양 비우기'), () => act(null, () => keep({ look: {} })), 'link'),
+          return keep(() => (theirs.colors ? { look: { ...own, accent: own.accent ?? made.light.accent }, tones: made } : { look: own, tones: own.accent ? made : undefined })); }), 'secondary'),
+        Object.keys(b.look).length > 0 && button(t('모양 비우기'), () => act(null, () => keep(() => ({ look: {} }))), 'link'),
         help(t('비워 두면 읽는 사람이 쓰는 사이트의 모양 그대로 보입니다. 밝고 어두움과 글자 크기는 언제나 읽는 사람의 것입니다.'))),
       tray('palette', t('색')),
       h('div', { class: 'value' }, h('label', { for: 'accent' }, t('강조 색')), h('div', { class: 'inline-field look-color' }, colour), back(!!b.look.accent, { accent: undefined })),
       tray('corner', t('모서리')), font('type', t('본문 글꼴')), font('heading', t('제목 글꼴')), font('mono', t('코드 글꼴')),
       h('div', { class: 'value' }, h('span', { class: 'label' }, t('글 목록')),
-        choice([['lines', t('줄')], ['cards', t('그림 카드')]], b.list, v => void act(null, () => keep({ list: v }, '[data-row=list] [aria-pressed=true]')), { 'aria-label': t('글 목록'), 'data-row': 'list' }), h('span')));
+        choice([['lines', t('줄')], ['cards', t('그림 카드')]], b.list, v => void act(null, () => keep(() => ({ list: v }), '[data-row=list] [aria-pressed=true]')), { 'aria-label': t('글 목록'), 'data-row': 'list' }), h('span')));
   }
 
   function draw(focus?: string): void {

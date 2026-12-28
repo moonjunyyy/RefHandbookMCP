@@ -69,7 +69,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import filecore, membership, stores, tokens, uploads
+from . import filecore, membership, photos, stores, tokens, uploads
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS storage (
     since   REAL NOT NULL
 );
 """
-FORM = stores.Form("vault", (stores.Step("0.11.0", "the folders registered, whose storage is known", (stores.Objects(SCHEMA),)),))
+FORM = stores.Form("vault", (stores.Step("0.11.0", "the folders registered, whose storage is known", (stores.Objects(SCHEMA),)),
+                             stores.Step("0.22.0", "the photo folders, what was moved from their pages", (stores.Objects(photos.SCHEMA),))))
 # made again from the notes whenever it is not there: no form, no copy
 INDEX = """
 CREATE TABLE IF NOT EXISTS notes (path TEXT PRIMARY KEY, title TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL);
@@ -554,9 +555,10 @@ class Vault:
 def create_app(settings: Settings | None = None, registry: Registry | None = None, public_key=None,  # noqa: ANN001
                roots: str | None = None, stage: str | None = None, data_dir: str | None = None,
                groups_of: Callable[[str], list[str]] | None = None,
-               projects_of: Callable[[str], set[str]] | None = None) -> FastAPI:
+               projects_of: Callable[[str], set[str]] | None = None,
+               photo_work: Callable[[dict], None] | None = None) -> FastAPI:
     """`groups_of`: the names of the groups a person is in; `projects_of`: those of them that are projects
-    (NSS unless given — the tests give them)."""
+    (NSS unless given — the tests give them); `photo_work`: what reads new photos (a process of its own unless given)."""
     s = settings or Settings()
     projects_of = projects_of or (lambda uid: membership.project_groups_of(uid, s.project_gid_min, s.project_gid_max))
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
@@ -1015,7 +1017,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         rel = path_of(request, place)
         kind = place.kind(rel)
         if kind == "dir":
-            return {"path": rel, "kind": "dir", "ro": place.ro, "entries": place.listing(rel)}
+            return {"path": rel, "kind": "dir", "ro": place.ro, "entries": place.listing(rel), "room": place.room()}
         if kind != "file":
             raise VaultError(400, t("링크나 특수 파일은 열지 않습니다: {path}", path=rel))
         f, size = place.open_file(rel)
@@ -1161,6 +1163,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         except uploads.UploadError as e:
             raise refused(e) from e
         return {"cancelled": up}
+
+    # ── the photo folders, on the same places (portal/photos.py, docs/photos.md)
+    app.state.photos = photos.mount(app, photos.Reach(gate, owners, storage, place_of, body_of, mounts.key), registry.db, registry._lock, data,
+                                    s.photo_model, s.photo_threads, **({"run": photo_work} if photo_work else {}))
 
     @app.get("/vault/healthz")
     async def healthz():

@@ -5,4 +5,12 @@ export declare class NotBrought extends Error {
     readonly cause: unknown;
     constructor(module: string, cause: unknown);
 }
+/** Remembers a file of the site as this window has it — an app's module, the shell's document (`/`) — for `anew`. What the
+ * window was given is in the browser's cache: nothing is asked for it. */
+export declare function had(address: string): void;
+/** Whether the site was published anew since: that file is another now. A window holds its code for as long as it is open, and
+ * would draw the next page by the code of before over the answers of now — a list that looked empty (portal-projects U64).
+ * The shell asks as it goes from one page to the next (web/src/main.ts); as a rule the answer is "the same" (its ETag). The
+ * file of a build names what it is made of by their content, so any change in the build is a change in it. */
+export declare function anew(address: string): Promise<boolean>;
 export declare function bring<T>(module: string): Promise<T>;

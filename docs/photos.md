@@ -1,0 +1,128 @@
+# The photo folders (src/portal/photos.py, apps/photos)
+
+A person says of one folder of their storage, or of a project's, that it is a photo folder. The page `/photos` then shows
+what is in it as photos, finds photos by a photo, and says which folder each new one would go to, by rules the person puts
+together. The photos stay the files they were, in the folders they were in: nothing is copied, nothing is renamed, and
+nothing moves until the person says so.
+
+| Where | What |
+|---|---|
+| `apps/photos/` | the app: its pages, its words, its sheet, its tour (`e2e/`) and the model it brings (`model.json`, `model.mjs`) |
+| `src/portal/photos.py` | the API (`/photos/api/v1`), which folders are looked after, what was moved. Part of the vault service: that one reaches people's storage |
+| `src/portal/photoindex.py` | what is known of a library's photos: a row each, a small picture, a vector. Made from the photos and made again when it is gone |
+| `src/portal/photowork.py` | the process that reads and looks |
+| `src/portal/photorules.py` | the policy: rules in, folders out. Touches no file |
+| `web/shared/1/whole.ts` | a picture in the whole window, one after another (the files app's too) |
+
+The app is off until a person adds it (`/apps`), and has no page, process or file for one who has no photo folder.
+
+## 1. A library
+
+A library is a folder of a place the files app shows, with three things said of it:
+
+- **inbox**: the folders whose photos wait to be put away. At first the folder's own photos, the ones in none of its folders.
+  A folder outside the library may be one too (a phone's uploads).
+- **leave**: folders that are shown but never suggested.
+- **policy**: §3.
+
+It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is two tables of
+the vault service's file: `libraries`, and `photo_moves` (what was moved from the pages, for 90 days, so that it can be
+taken back). Removing a library forgets the index and leaves the photos.
+
+A move goes through the one file core (`filecore.py`): never over a name that is taken, never through a link, and only
+where the person may write. What could not be moved stays, and the page says which and why.
+
+## 2. Reading and looking
+
+A **worker**, a process of its own, walks the folders when a library is opened (once a minute at most) and once an hour, and
+ends when nothing is left. For each new photo it
+
+1. reads the file once: when, where and by what it was taken (EXIF; else the date in its name; else the file's own), how large;
+2. makes a small picture (jpeg, the short side 256 px, upright, sRGB) in `<data>/photos/<library>/small/`;
+3. looks at it: a vector of 384 numbers of 8 bits, for which pictures alike point the same way.
+
+It takes the photos waiting to be put away first, then the newest. It runs behind everything else (nice 19), one library at
+a time. A file that ends the process is written down as the one and not opened again until it changes; the page lists the
+files that could not be read. A photo that only moved keeps its row and what was made of it. An index that cannot be read
+(the machine went off) is begun again.
+
+The **model** is DINOv2-small with 8-bit weights (24 MB, Apache 2.0), a file of the app's build: `model.mjs` fetches it once,
+holds it to the digest in `model.json`, and keeps it in `apps/photos/.model/`. Without it — a build with no way out — the
+rest works: only the rule by look, the search by a photo and the condition by look are missing, and the pages say so.
+
+| `vault.env` | |
+|---|---|
+| `PORTAL_PHOTO_THREADS` | how many cores look at pictures: a quarter of the host's when unset; 0: the site looks at none, only people's devices do (§4) |
+| `PORTAL_PHOTO_MODEL` | where the model is; unset: in the app's build |
+
+## 3. The policy: rules a person composes
+
+Which folder a photo goes to is not one method with settings but a **list of rules**, each of which looks at one thing and
+gives every folder a number from 0 to 1, or says nothing. None is above the others: the likeness of two pictures is one
+rule, a date another.
+
+| Kind (`KINDS`) | What it says |
+|---|---|
+| `near` | the folders the nearest of the photos already put away are in, near **by** (`SIGNALS`): look, time taken, place taken, or the number in the file's name (`IMG_0412` beside `IMG_0410`) |
+| `dated` | the folders whose name holds the day, the month or the year of the photo, with some days to spare. `2024-05-01`, `20240501`, `2024년 5월` and `2024/05` are read |
+| `used` | the folders the person put photos into lately |
+| `put` | this folder, for every photo that holds to the rule's conditions. `{yyyy}/{mm}`, `{camera}` and `{kind}` are filled by the photo; a folder that is not there is made with the move |
+
+Any rule may ask first **for which photos** it is (`FIELDS`): the name, the look, when, where, which camera, which kind of
+file, which shape, how large, which folder it is in; all of them or any of them. The same conditions narrow the search.
+
+How a rule counts is the person's: **must** (weight 2, and the folders it gives 0 are out), **much** 3, **some** 2, **little** 1.
+
+    a folder's score = the sum of weight × what the rule says, over the rules that say something, by their weights
+
+A rule that says nothing (a photo without a place, for a rule by place) is not counted against the folder. When a `must`
+puts folders out, the rules by nearness ask again among what is left, so the first and the 2,000th nearest are heard alike.
+
+The page draws the editor from the three tables (`tables()`), so a new signal, field or kind is a line in `photorules.py`,
+with its words in the locale, and nothing in the page.
+
+**How good a policy is** is measured on the person's own folders, as they change it: `trial` takes 400 photos already put
+away, hides each one, asks the policy, and says how often the folder it is in came first and how often among the five shown.
+A second number hides with it every photo of the same day, which is what a new day's photos are like. The score from which
+the first folder was right 95 times in 100 is what the page calls **sure**: those are marked before the person looks.
+
+**Made for my folders** (`fit`) puts a policy together: from none, the rule that makes it right most often is added, while
+one still does; then how much each counts is settled; then rules of the kind "a name like this → that folder" are taken
+from the folders themselves. It is offered in the editor, not put in place of the person's.
+
+What came of it on one library (42,288 photos in 544 folders, most named by a day or a span of days; 2026-12-29):
+
+| Policy | Its folder first | Among five | First photos of a day: first | among five |
+|---|---|---|---|---|
+| look alone | 52 % | 70 % | | |
+| what a library begins with (look, time) | 80 % | 88 % | 31 % | 50 % |
+| what `fit` made (look, the day a little, the month or the next must hold) | 83–86 % | 97 % | 75 % | 94 % |
+| look much, month or the next must hold, time a little, day a little | 88 % | 96 % | 74 % | 94 % |
+
+A library of other habits gives other numbers; that is what the trial on the page is for.
+
+## 4. A device's part
+
+A person may let the device they are on do some of the looking (**⋯ › 이 기기에서 살펴보기**; kept by the device). Then
+
+- a photo they search by is looked at there, and only its 384 numbers are sent;
+- while a photo page is open and photos are left to look at, the device takes them sixteen at a time, from the other end of
+  the line than the worker's.
+
+`look-worker.ts` runs the same model file (ONNX Runtime Web, WebAssembly) in Web Workers: half of the device's cores and three at
+most, one on a phone.
+Both sides give it the same: the whole small picture squeezed to 224 × 224 (its middle alone put 41 % of the photos
+in their folder first by look, all of it 52 %), one picture at a time, with the same arithmetic for the squeezing.
+
+The numbers are not equal to the last bit: over 300 pictures the likeness of the two vectors was 0.992 in the middle and
+0.984 at the least, and mixing them moved the results above by less than one in a hundred. So that a device whose
+arithmetic is off spoils nothing, every sixteen come with one the site has seen, and a device whose vector of it is less like
+than 0.9 is sent away. A person's device sees only photos of libraries they may open, and only the small pictures.
+
+How fast, measured: the server 11 photos a second with one core, 20 with two, 40 with four; a browser about 4–5 a second a thread.
+
+## 5. Tried by
+
+`tests/portal/test_photos.py` (the rules, the index, the worker, the API; a model of a few bytes stands for the real one),
+`apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+folder>` runs it with the real model).

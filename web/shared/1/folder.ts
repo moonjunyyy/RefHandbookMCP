@@ -21,6 +21,8 @@ import { copyText } from './clipboard';
 import { explorer, followed, inside, isHidden, parentOf, quietClick, within as under } from './explorer';
 import type { Entry } from './explorer';
 import { kindWord, mark, modeWord, size, stamp } from './filekind';
+import { gauge } from './room';
+import type { Room } from './room';
 import { shown as fileShown } from './viewer';
 
 export interface Place {
@@ -29,6 +31,7 @@ export interface Place {
   files: string;                  // the files API: GET ?path= · /info · /raw · /download · /mkdir · /move · DELETE ?path= · /upload
   href(path: string): string;     // the page of a path in the place: its address with ?path=
   trash?: string;                 // where deleted things go; absent: a deletion is for good
+  notes?: Room['notes'];          // what is said of the place's room (room.ts), in the app's words
 }
 
 const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
@@ -409,7 +412,8 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
 
   drawRows();
   // files dropped from the desktop onto the folder go into it (onto a folder's row: into that folder)
-  const page = h('div', { class: 'folder', 'data-dir': path, 'data-explorer': place.id }, pane);
+  const room = d.room && gauge(d.room, { name: place.name, notes: place.notes, again: async () => (await files.get(`?path=${encodeURIComponent(path)}`)).room });
+  const page = h('div', { class: 'folder', 'data-dir': path, 'data-explorer': place.id }, room, pane);
   return ro ? page : view.takeDrops(page);
 
   // ── a file ──

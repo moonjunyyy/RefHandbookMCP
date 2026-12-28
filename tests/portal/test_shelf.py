@@ -145,6 +145,14 @@ def test_what_an_install_is_for_is_refused(asks, line, said):
     assert r.status_code in (400, 409) and said in r.json()["error"]["message"], r.text
 
 
+def test_a_kind_of_an_app_with_no_install_is_answered_by_no_service(asks):
+    """Or its author would have a model write by another app's address, under this one's name and its person's word for it."""
+    kind = LABLOG.replace('entry = "/apps/lablog/?e={id}"', 'entry = { href = "/apps/lablog/?e={id}", api = "/calendar/api/v1/events" }')
+    assert kind != LABLOG
+    r = asks("POST", f"{API}/offers", json={"declaration": kind + '\n[ko.kind.entry]\ntitle = "일지"\nfields = { text = "글" }\n'})
+    assert r.status_code == 400 and "api" in r.json()["error"]["message"], r.text
+
+
 def test_a_route_or_an_nginx_line_is_refused(asks):
     r = asks("POST", f"{API}/offers", json={"declaration": LABLOG + '\n[route]\n"/x/" = { nginx = "return 200;" }\n'})
     assert r.status_code == 400 and "route" in r.json()["error"]["message"]

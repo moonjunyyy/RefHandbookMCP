@@ -681,6 +681,16 @@ def _agent_keys(data_dir: Path):  # noqa: ANN202 — the runner's KeyStore, or N
         return None
 
 
+def _ready() -> None:
+    """Tells the service manager, once, that this one is at work (Type=notify: sd_notify(3) in the standard library)."""
+    import socket
+
+    at = os.environ.pop("NOTIFY_SOCKET", "")
+    if at:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(b"READY=1", "\0" + at[1:] if at.startswith("@") else at)
+
+
 def _runner(args: argparse.Namespace) -> int:
     """Run sandbox jobs and agent runs. With --data-dir, every user's store (users/<uid>.db) that has a
     queued job (a marker in users/<uid>.db.sandbox/queue/) or an approved run (…sandbox/runs/) is
@@ -715,10 +725,23 @@ def _runner(args: argparse.Namespace) -> int:
             return sorted(out | set(runners))
         return [args.db or str(default_db_path())]
 
-    stop = {"now": False}
+    # SIGTERM: stop; what runs has as long as the service manager gives it. SIGUSR1: another runner has started (an update of
+    # the site: portal/deploy.py), so take nothing more, end what is begun however long it takes, and go. Two runners at one
+    # store never do a thing twice: a job is claimed and an agent leased by compare-and-swap
+    stop = {"now": False, "leave": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
+    signal.signal(signal.SIGUSR1, lambda *_: stop.update(leave=True))
     log = logging.getLogger("refhandbook.runner")
+    said = False
     while not stop["now"]:
+        if stop["leave"]:
+            if not said:
+                log.info("another runner takes over: %d jobs go on here to their end", sum(len(r.held) for r in runners.values()))
+                said = True
+            if crews.leave() and not any(r.held for r in runners.values()):
+                break
+            time.sleep(0.5)
+            continue
         for db in stores():
             try:  # one store's trouble (a busy file, a bad row) never stops the others
                 r = runner_for(db)
@@ -733,6 +756,7 @@ def _runner(args: argparse.Namespace) -> int:
                 log.exception("runner: %s", db)
         if args.once:
             break
+        _ready()
         bell.wait_any([r.bell for r in runners.values()], 0.5)  # a store with nothing queued yet has no runner: it is looked for
     crews.close()
     for r in runners.values():

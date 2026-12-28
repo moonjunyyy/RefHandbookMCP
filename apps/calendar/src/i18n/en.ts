@@ -8,11 +8,6 @@ export default {
   '일정과 할 일': 'Events and tasks',
   '날짜를 누르면 일정을 추가할 수 있습니다. 일정과 할 일은 해당 캘린더에 저장됩니다.': 'Select a date to add an event. Events and tasks are stored in their calendars.',
   // pages/calendar.ts
-  '반복 없음': 'No repeat',
-  '매일': 'Every day',
-  '매주': 'Every week',
-  '매달': 'Every month',
-  '매년': 'Every year',
   '담당': 'Assignee',
   '없음': 'None',
   '시작': 'Start',

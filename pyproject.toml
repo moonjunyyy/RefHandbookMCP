@@ -1,6 +1,6 @@
 [project]
 name = "refhandbookmcp"
-version = "0.19.0"
+version = "0.22.0"
 description = "A quick reference handbook for agents, served over MCP (refhandbook), and the site around it: a self-service and admin portal for OpenLDAP + MIT Kerberos (kldap backend), one sign-in, and hosted apps (portal)."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -16,6 +16,11 @@ dependencies = [
     "python-multipart>=0.0.9",
     "itsdangerous>=2.2",
     "pexpect>=4.9",  # kadmin and kpasswd through a pty
+    # the photo folders (portal/photos.py): the rules' numbers, the pictures read, the model that looks at them
+    "numpy>=2.5",
+    "pillow>=13.0",
+    "pillow-heif>=1.9",
+    "onnxruntime>=1.32",
 ]
 
 [project.optional-dependencies]

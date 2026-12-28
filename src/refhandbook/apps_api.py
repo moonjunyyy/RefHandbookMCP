@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from . import cap_api
-from .acts import DONE, FAILED, REFUSED, WAITS, ActError, Acts, Ask, Hand, kind_of
+from .acts import DONE, FAILED, REFUSED, WAITS, ActError, Acts, Ask, Hand
 
 NOT_HERE = "this server stands beside no site: its apps are reached where the site is installed"
 
@@ -45,17 +45,18 @@ def _here() -> tuple[Hand, Acts, str]:
 
 
 def app_read(
-    what: Annotated[str, Field(description="app: every app of the site, and what this person handed in · app:<id>: one · store:<app>: the names of what an app keeps for the person · store:<app>/<key>: a value, with its rev · act:<id>: what came of an act that waited")] = "app",
+    what: Annotated[str, Field(description="app: every app of the site, and what this person handed in · app:<id>: one · <kind>, as event or task: what one is, its fields, how a list is asked for · <kind>?<asked>: a list (task?list=every, event?from=2026-11-02&to=2026-11-09) · <kind>:<id>: one, with its rev · store:<app>: the names of what an app keeps for the person · store:<app>/<key>: a value, with its rev · act:<id>: what came of an act that waited")] = "app",
 ) -> str:
-    """Read in the apps of the user's site: which there are, what one keeps for them (as JSON), what became of an act
-    that waited for them. How far a model may go in each app is the user's choice, on the site's approvals page."""
+    """Read in the apps of the user's site: their events and to-dos and their projects', which apps there are, what one
+    keeps for them, what became of an act that waited for them. How far a model may go in each app is the user's choice,
+    on the site's approvals page."""
     hand, acts, uid = _here()
     if what.strip().startswith("act:"):
         a = acts.get(uid, what.strip())
         if a is None:
             raise ActError(f"no act {what.strip()!r} of this person's")
         return f"{a['id']} [{a['state']}] {a['act']['deed']} {a['act']['what']}" + (f": {a['said']}" if a["said"] else "")
-    kind, rest = kind_of(what)
+    kind, rest = hand.kind_of(what)
     with _waiting():
         try:
             return kind.read(hand, uid, rest)
@@ -64,19 +65,19 @@ def app_read(
 
 
 def app_write(
-    what: Annotated[str, Field(description="app (with folder): hand in an app · app:<id> with remove: take back one the person handed in · store:<app>/<key>: a value an app keeps for them")],
-    value: Annotated[Any, Field(description="store: the whole new value, as JSON.")] = None,
+    what: Annotated[str, Field(description="<kind>, as event or task: a new one · <kind>:<id>: change it, or remove it · app (with folder): hand in an app · app:<id> with remove: take back one the person handed in · store:<app>/<key>: a value an app keeps for them")],
+    value: Annotated[Any, Field(description="<kind>: {field: value}, of a new one all it says, of one that is there what changes; several new ones: a list. app_read('<kind>') says the fields. store: the whole new value, as JSON.")] = None,
     folder: Annotated[str, Field(description="app: the folder of the sandbox the app was built in, where its app.toml is (/work/lablog).")] = "",
-    rev: Annotated[str, Field(description="store: the rev app_read showed, which this replaces; empty for a name that is new.")] = "",
+    rev: Annotated[str, Field(description="The rev app_read showed, which this replaces; empty for a new one.")] = "",
     remove: Annotated[bool, Field(description="Remove it instead.")] = False,
     why: Annotated[str, Field(description="In a line, for the user who may be asked: what this is for.")] = "",
 ) -> str:
-    """Write in the apps of the user's site: hand in an app you built (it stands for everyone once an administrator
-    takes it), or change what an app keeps for the user. The user chose app by app whether a model may, may once they
+    """Write in the apps of the user's site: put an event on their calendar or a to-do on their list, change or remove one,
+    hand in an app you built (it stands for everyone once an administrator takes it), change what an app keeps. The user chose app by app whether a model may, may once they
     are asked, or may not. Where they are asked, this returns at once with act:<id>: the act stands on their approvals
     page. Never ask them to approve in chat, never wait: give the address and go on."""
     hand, acts, uid = _here()
-    kind, rest = kind_of(what)
+    kind, rest = hand.kind_of(what)
     why = " ".join(why.split())[:300]
     look: dict[str, Any] = {}
 
@@ -111,7 +112,7 @@ def decide(uid: str, aid: str, yes: bool, there: str, files: Callable[[], Any]) 
             raise ActError("it is being done already")
         _busy.add(aid)
     try:
-        said = kind_of(a["act"]["what"])[0].do(_hand, uid, a["act"], there, files)
+        said = _hand.kind_of(a["act"]["what"])[0].do(_hand, uid, a["act"], there, files)
     except Ask:
         raise ActError("the sign-in did not take this as the person's own word: sign in again with your password") from None
     except ActError as e:
@@ -125,6 +126,12 @@ def decide(uid: str, aid: str, yes: bool, there: str, files: Callable[[], Any]) 
 
 def waiting(uid: str) -> list[dict[str, Any]]:
     return _acts.waiting(uid) if _acts is not None else []
+
+
+def shown(act: dict[str, Any], lang: str) -> dict[str, Any]:
+    """An act on a thing of an app's, in the words the app gives its fields; {} for any other, or of an app that is gone."""
+    kind = _hand.kinds.get(act["kind"]) if _hand is not None and "changes" in act else None
+    return kind.shown(act, lang) if kind is not None else {}
 
 
 READ_TOOLS = [app_read]

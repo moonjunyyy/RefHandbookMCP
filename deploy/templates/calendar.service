@@ -20,7 +20,8 @@ Environment=PORTAL_SITE=@@site_file@@
 Environment=PORTAL_PROJECTS_POLICY=/run/@@name@@-projects/policy.json
 WorkingDirectory=@@code@@
 ExecStart=@@code@@/.venv/bin/uvicorn portal.calendar:create_app --factory \
-          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+          --timeout-graceful-shutdown 10
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote
 
-from .facts import Facts, facts
+from .facts import INSTANCES, Facts, facts
 
 log = logging.getLogger(__name__)
 
@@ -517,10 +517,15 @@ def _as_owner(path: Path) -> Iterator[None]:
         os.setegid(0)
 
 
-def _units(f: Facts, kept: list[Kept]) -> list[str]:
-    """The units that open these stores, the sockets that would start them first."""
+def _units(f: Facts, kept: list[Kept], root: Path) -> tuple[list[str], list[str]]:
+    """The units that open these stores, the sockets that would start them first: to stop them, and to start them again. Of a
+    role with instances every one there is stops, and the one that is enabled starts."""
     roles = dict.fromkeys(r for k in kept for r in (k.role, *k.also))
-    return [f"{f.unit(r)}.socket" for r in roles if f.ports.get(r)] + [f"{f.unit(r)}.service" for r in roles]
+    sockets, wants = [f"{f.unit(r)}.socket" for r in roles if f.ports.get(r)], root / "etc/systemd/system/multi-user.target.wants"
+    many = [r for r in roles if r in INSTANCES]
+    one = [f.service(r) for r in roles if r not in INSTANCES]
+    return (sockets + one + [f"{f.unit(r)}@*.service" for r in many],
+            sockets + one + sorted(x.name for r in many for x in wants.glob(f"{f.unit(r)}@*.service")))
 
 
 def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[list[str]], int] = lambda c: subprocess.run(c).returncode) -> int:
@@ -561,7 +566,7 @@ def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[li
     if changes and not chosen:
         print(f"No store is in a later form than the releases before {to} know." if to else f"no {a.store} here", file=sys.stderr if a.action == "restore" else sys.stdout)
         return int(a.action == "restore")
-    units = _units(f, [k for k, _, _ in chosen])
+    units, again = _units(f, [k for k, _, _ in chosen], root)
     if changes and a.yes:  # nothing may write on, or bring them forward again, meanwhile
         sh(["systemctl", "stop", *units])
     failed = 0
@@ -578,7 +583,7 @@ def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[li
     elif a.action == "back" and not failed:
         print(f"Stopped: {' '.join(units)}. Install a version before {to} now: its deploy/install.sh starts them.")
     elif changes:  # this version goes on: what did go back it brings forward again
-        sh(["systemctl", "start", *units])
+        sh(["systemctl", "start", *again])
     return failed
 
 

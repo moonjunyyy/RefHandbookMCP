@@ -4,6 +4,7 @@
 // saved is asked about before the page is left, whoever takes the person from it; a thing of another app is a link by its
 // kind and a name where no app has it; another app's part is drawn by it. Then the site without one of its apps: the ones
 // that name it go on without it. Then an app published while a window is open (§1.10), and whose words a person fetches. First line of the output: "between: N steps, failed: M".
+const fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
 const mock = require('./mock');
 const calendarMock = mock.of('calendar');
@@ -133,6 +134,27 @@ export default async (host, ctx) => {
   await sleep(400);
   step('새로 연 문서에서도 맞지 않으면 그렇다고 말하고, 되풀이해 열지 않는다', times === 1 && (await page.textContent('main')).includes('이 화면의 파일이 오지 않았습니다'), `${times}번`);
   await ctx.unroute(late, never);
+  // what the window has had already: its own copy would draw, over the answers of the new site (portal-projects U64)
+  const goes = async (to, sel) => { await page.evaluate(async (x) => (await import('/auth/static/site.js')).go(x), to); await page.waitForSelector(sel); await sleep(500); };
+  const visits = async (published, file, type) => {  // there, away, `published` anew meanwhile, and there again: whether the window is the one that was open
+    fresh('calendar', 'board');
+    await open('/board', '.board-tools');
+    await page.evaluate(() => { window.opened = 'before'; });
+    await goes('/calendar', '.cal-nav'); await goes('/board', '.board-tools');
+    const was = await page.evaluate(() => window.opened);
+    const now = (r) => r.fulfill({ status: 200, contentType: type, body: `${fs.readFileSync(file, 'utf8')}\n` });
+    if (published) await ctx.route(published, now);
+    await goes('/calendar', '.cal-nav');
+    const is = await page.evaluate(() => window.opened ?? 'anew');
+    if (published) await ctx.unroute(published, now);
+    return `${was} ${is}`;
+  };
+  const same = await visits();
+  step('같은 판이면 다시 가도 문서를 새로 열지 않는다', same === 'before before', same);
+  const app = await visits(late, path.join(__dirname, '../../apps/calendar/dist/app.js'), 'text/javascript');
+  step('그 창이 이미 연 앱이 새로 나왔으면, 다시 갈 때 문서로 연다', app === 'before anew', app);
+  const shell = await visits(`${BASE}/`, path.join(process.env.DIST_ROOT || path.join(__dirname, '../dist'), 'index.html'), 'text/html');
+  step('사이트의 틀이 새로 나와도 그렇다', shell === 'before anew', shell);
   const read = async (lang) => {  // what of the site's scripts a visit to the board fetches, as text
     fresh('board'); mock.put('site', 'prefs', { apps: ['board', 'calendar'], lang });
     const got = [], hear = (r) => { if (/\/apps\/[\w-]+\/.*\.js$/.test(r.url())) got.push(r.text().catch(() => '')); };

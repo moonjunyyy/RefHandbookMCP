@@ -8,7 +8,7 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/apps/wordgen/', '.wordgen .wg-card'], ['/apps/wordgen/?tab=draft', '.wordgen textarea:enabled'], ['/apps/wordgen/?tab=dictionary', '.wordgen .wg-words-list li'],
                ['/auth/login', 'section.card form'], ['/auth/device', 'section.card'], ['/auth/devices', 'section.card'], ['/auth/logout', 'section.card']];
 const SERVER = { '/auth/login': 'login', '/auth/device': 'device', '/auth/devices': 'devices', '/auth/logout': 'logout' };
-const APPS = ['refhandbook', 'calendar', 'todo', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb'];
+const APPS = ['refhandbook', 'calendar', 'todo', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb', 'photos'];
 
 /** A context with the mock site: a mouse, or a finger (touch, a phone's agent). */
 async function context(browser, finger, width) {

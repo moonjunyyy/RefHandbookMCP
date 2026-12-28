@@ -25,6 +25,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import anyio
@@ -56,6 +57,7 @@ from .store import Handbook
 log = logging.getLogger("refhandbook.remote")
 
 SCOPE = "refhandbook"
+GRACE = 10  # seconds an answer that is under way has when the server is replaced (a large download, say): the next one waits for it
 CALLS = 512  # tool calls at once, over all users: each has a thread, and most of them sleep until a job ends
 
 
@@ -132,6 +134,7 @@ class Config:
     act_key_file: str = ""  # RHB_ACT_KEY_FILE: signs who a model acts for (refhandbook/acts.py); without it, its apps are out of reach
     exchange_url: str = ""  # RHB_EXCHANGE_URL: the sign-in's token exchange, on this host
     apps_url: str = ""      # RHB_APPS_URL: the apps' service (portal/apps.py)
+    site_file: str = ""     # RHB_SITE: the site file, for the things its apps let a model reach (portal/things.py)
     extra_hosts: tuple[str, ...] = ()  # Host headers accepted besides the public host and loopback
 
     @property
@@ -178,6 +181,7 @@ class Config:
             act_key_file=_url_env("RHB_ACT_KEY_FILE", ""),  # type: ignore[arg-type]
             exchange_url=_url_env("RHB_EXCHANGE_URL", ""),  # type: ignore[arg-type]
             apps_url=_url_env("RHB_APPS_URL", ""),  # type: ignore[arg-type]
+            site_file=_env("RHB_SITE", ""),  # type: ignore[arg-type]
             extra_hosts=_list("RHB_ALLOWED_HOSTS", ()),
         )
 
@@ -520,6 +524,9 @@ def _consent(req: str, client: str, dest: str, uid: str, cfg: Config, error: str
     body = (f'<section class="card narrow"><h1>{e(t("Claude 연결"))}</h1>'
             f'<p class="muted">{e(t("{client}이(가) 핸드북 접근을 요청합니다.")).format(client=f"<b>{e(client)}</b>")}<br>'
             f'{e(t("돌아갈 곳:"))} <code>{e(dest)}</code></p>'
+            # what else this gives, and where it is theirs to say how far (portal/acting.py)
+            + (f'<p>{e(t("사이트의 앱에서도 일하게 됩니다. 어디까지 할지는 {page}에서 앱마다 고릅니다.")).format(page=f"""<a href="/approvals/apps" target="_blank" rel="noopener">{e(t("앱 맡기기"))}</a>""")}</p>'
+               if cfg.act_key_file else "")
             + (f'<div class="flash error">{e(error)}</div>' if error else "")
             + f'<form method="post" action="login"><input type="hidden" name="req" value="{e(req)}">'
             f'<p>{e(t("{uid}(으)로 연결합니다.")).format(uid=f"<b>{e(uid)}</b>")} <a href="{e(switch)}">{e(t("다른 계정으로 연결"))}</a></p>'
@@ -590,11 +597,22 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     def serve() -> None:
         import uvicorn
 
-        if os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid()):
-            # systemd's socket (<name>-handbook.socket) as fd 3: it stays open while this restarts
-            uvicorn.run(http_app(), fd=3, log_level="info")
-        else:
-            uvicorn.run(http_app(), host=cfg.host, port=cfg.port, log_level="info")
+        from . import cap_api
+
+        class Server(uvicorn.Server):
+            def handle_exit(self, sig: int, frame: Any) -> None:
+                # who asks meanwhile waits at the door for the next process: a call that waits for a job (50 s at most) must not
+                # keep them there. It gets the job's promise, as when its time is up, and the job goes on in the runner
+                cap_api.LEAVING.set()
+                super().handle_exit(sig, frame)
+
+        # systemd's socket (<name>-handbook.socket) as fd 3: it stays open while this restarts
+        given = os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid())
+        at: dict[str, Any] = {"fd": 3} if given else {"host": cfg.host, "port": cfg.port}
+        server = Server(uvicorn.Config(http_app(), log_level="info", timeout_graceful_shutdown=GRACE, **at))
+        server.run()
+        if not server.started:
+            raise SystemExit(3)  # as uvicorn.run says it
 
     m.http_app = http_app  # type: ignore[attr-defined]
     m.serve = serve  # type: ignore[attr-defined]
@@ -704,7 +722,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
 def _acting(cfg: Config) -> tuple[acts.Hand | None, acts.Acts | None]:
     """The hand a model has in the site's apps. A key that is not there yet (the installer makes it) leaves it without one, and
     nothing else is held up."""
-    from portal import tokens
+    from portal import site, tokens
 
     if not (cfg.act_key_file and cfg.exchange_url and cfg.apps_url):
         return None, None
@@ -714,7 +732,13 @@ def _acting(cfg: Config) -> tuple[acts.Hand | None, acts.Acts | None]:
         log.warning("the site's apps are out of the models' reach: %s", e)
         return None, None
     issuer = cfg.sso_issuer or cfg.public_url
-    place = acts.Place(key, cfg.exchange_url, f"{issuer}{SIGNIN}/exchange", cfg.apps_url.rstrip("/"), cfg.public_url)
+    things: tuple[site.Thing, ...] = ()
+    if cfg.site_file:
+        try:
+            things = site.load(cfg.site_file).things
+        except (site.SiteError, OSError) as e:
+            log.warning("what the site's apps have is out of the models' reach: %s", e)
+    place = acts.Place(key, cfg.exchange_url, f"{issuer}{SIGNIN}/exchange", cfg.apps_url.rstrip("/"), cfg.public_url, things)
     return acts.Hand(place), acts.Acts(str(Path(cfg.data_dir) / "acts.db"))
 
 

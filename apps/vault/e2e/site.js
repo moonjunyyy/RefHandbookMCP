@@ -76,7 +76,7 @@ module.exports = {
       if (rest === 'storage' && req.method() === 'GET') return json(route, 200, { places: STORAGE });
       if ((m = /^storage\/(\w+)\/files(\/.*)?$/.exec(rest))) {
         const map = stores.get(m[1]);
-        if (!map) return json(route, 404, { error: '그런 저장소가 없습니다.' });
+        if (!map) return null;  // another service's own (the photo folders' place, apps/photos/e2e/site.js), or nobody's
         return placeFiles(route, req, m[2] || '', q, map, { name: 'storage', trash: true, where: STORAGE.find((x) => x.id === m[1]).path });
       }
       if (rest === 'vaults' && req.method() === 'GET') return json(route, 200, { vaults, roots: places.filter((p) => p.ready).map((p) => p.path), places });  // my storage, and a project's

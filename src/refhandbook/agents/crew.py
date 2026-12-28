@@ -290,6 +290,8 @@ class Crew:
         self.ending: list[tuple[str, str]] = []  # runs that just ended, and how: their branches are finished next
         self.waits: dict[str, tuple[list[str], str]] = {}  # an agent in `wait` → what for, and its mode (all, any)
         self.stopped = False
+        self.leaving = False  # another runner takes over: each agent here goes to it after the step it is in
+        self.planning = False  # in the middle of a tick: a run's branches may be being finished
 
     # ── the planner ──────────────────────────────────────────────────────
 
@@ -299,10 +301,12 @@ class Crew:
 
     async def serve(self) -> None:
         while not self.stopped:
+            self.planning = True
             try:
                 await self.tick()
             except Exception:  # noqa: BLE001 — one bad tick never stops the crew
                 log.exception("crew %s: tick", self.uid)
+            self.planning = False
             await asyncio.sleep(TICK)
 
     async def tick(self) -> int:
@@ -314,6 +318,10 @@ class Crew:
         for aid, t in list(self.tasks.items()):
             if t.done():
                 del self.tasks[aid]
+            elif self.leaving and aid in self.waits:  # it does nothing but wait for others: the next runner's can as well
+                t.cancel()
+        if self.leaving:
+            return 0
         with self.lock:  # the user's schedules that are due open their runs (as the page would)
             for run in self.presets.due():
                 mark(self.ws, run)
@@ -474,7 +482,7 @@ class Crew:
     # ── a flow's conductor (agents/flows.py): the root of a run with a flow, which calls no model ──
 
     async def _conduct(self, aid: str, flow: dict[str, Any]) -> None:
-        while True:
+        while not self.leaving:
             with self.lock:
                 if not self.team.lease(aid, self.rid, LEASE) or self.g.node(aid)["state"] != "open":
                     return
@@ -750,10 +758,10 @@ class Crew:
             ctx = Ctx(aid, a["run"], a["role"], int(a.get("segment", 0)), i, self.adapter_for(key), key,
                       Transcript(run_root / a["transcript"]))
             await self._relist(ctx)
-            self._load(ctx)
+            await self._load(ctx)
         ctx.alone, ctx.branches = bool(a.get("alone")), self._branches(grant["policy"])
         nudges = 0
-        while True:
+        while not self.leaving:  # between two steps: all of the last one is written down
             await asyncio.sleep(0)  # one step at a time per agent: no agent holds the loop
             with self.lock:
                 if not self.team.lease(aid, self.rid, LEASE):
@@ -819,8 +827,9 @@ class Crew:
             elif level == "minimal":
                 self._segment(ctx, "Your last step:\n" + _render_step(step, results))
 
-    def _load(self, ctx: Ctx) -> None:
-        """The current segment's history, with interrupted tool calls answered; or a fresh brief."""
+    async def _load(self, ctx: Ctx) -> None:
+        """The current segment's history, with interrupted tool calls answered (a `wait` does nothing but wait: it goes on);
+        or a fresh brief."""
         lines = ctx.transcript.lines(ctx.seg)
         if not lines:
             with self.lock:
@@ -832,8 +841,9 @@ class Crew:
         last = lines[-1]
         if last["kind"] == "turn" and last.get("calls"):
             calls = [P.ToolCall(c["id"], c["name"], c["args"]) for c in last["calls"]]
-            entries = ctx.adapter.results([(c, "interrupted: the runner restarted before this call finished; it "
-                                                  "was not re-run. Check its effects before repeating it.", True)
+            entries = ctx.adapter.results([(c, *(await self._dispatch(ctx, c))) if c.name == "wait" else
+                                           (c, "interrupted: the runner restarted before this call finished; it "
+                                               "was not re-run. Check its effects before repeating it.", True)
                                            for c in calls])
             ctx.transcript.append(ctx.seg, "results", entries)
             ctx.history += entries
@@ -1340,6 +1350,13 @@ class CrewService:
                                          adapter_for=self.adapter_for, prices=self.prices)
             asyncio.run_coroutine_threadsafe(crew.serve(), self.loop)
         return crew
+
+    def leave(self) -> bool:
+        """Another runner has the store now: no agent begins here, and each that is at work ends the step it is in and lets
+        go of its lease, which the other takes. True once none is left."""
+        for c in list(self.crews.values()):
+            c.leaving = True
+        return not any(c.tasks or c.planning for c in list(self.crews.values()))
 
     def close(self) -> None:
         async def stop() -> None:

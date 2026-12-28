@@ -13,7 +13,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
-from portal import acting, apps, shelf, site, sso, tokens
+from portal import acting, apps, calendar, declared, shelf, site, sso, tokens
+from portal import permissions as pm
 from portal.config import Settings
 from portal.facts import facts
 from refhandbook import apps_api
@@ -25,7 +26,9 @@ from .test_shelf import FILES, LABLOG
 
 ISS = "https://www.m00nny.kr"
 EXCHANGE = f"{ISS}/auth/exchange"
-USUAL = {"read": "yes", "write": "ask", "remove": "ask"}
+USUAL = {"read": "yes", "write": "ask", "remove": "ask", "share": "ask"}
+PROJECTS = {"mina": {"lab"}, "joon": {"lab"}}
+MEMBERS = {"lab": ["joon", "mina"]}
 
 
 class Wire:
@@ -72,14 +75,18 @@ def world(tmp_path, monkeypatch):
     held = shelf.Shelf(s.shelf_db, s.site(), facts(str(SITE)))
     store = apps.Store(str(tmp_path / "store.db"))
     service = TestClient(apps.create_app(s, store, signing.public_key(), offered=held, groups_of=lambda uid: {"admin"} if uid == "anna" else {"users"}))
-    wire = Wire(sso=signin, apps=service)
-    hand = Hand(Place(book, "http://sso/auth/exchange", EXCHANGE, "http://apps", ISS), wire)
+    days = calendar.Store(":memory:")
+    cal = TestClient(calendar.create_app(s, days, signing.public_key(), projects_of=lambda uid: PROJECTS.get(uid, set()), members_of=lambda g: MEMBERS.get(g, []),
+                                         rights_of=lambda uid, g: set(pm.KEYS) if g in PROJECTS.get(uid, set()) else set()))
+    wire = Wire(**{"sso": signin, "apps": service, facts(str(SITE)).upstream("calendar").removeprefix("http://"): cal})
+    hand = Hand(Place(book, "http://sso/auth/exchange", EXCHANGE, "http://apps", ISS, s.site().things), wire)
 
     class W:
         pass
 
     w = W()
     w.choices, w.held, w.store, w.wire, w.hand, w.signing, w.book, w.service, w.signin = choices, held, store, wire, hand, signing, book, service, signin
+    w.days, w.cal = days, cal
     w.acts, w.me, w.folder = Acts(str(tmp_path / "acts.db")), "mina", {f"lablog/{k}": v for k, v in FILES.items()} | {"lablog/app.toml": LABLOG.encode()}
     apps_api.configure(hand, w.acts, lambda: w.me, waiting=nullcontext)
     monkeypatch.setattr(apps_api, "_files", lambda: Folder(w.folder))
@@ -108,7 +115,7 @@ def test_a_token_of_who_acts_is_refused_wherever_the_service_does_not_name_the_d
     with pytest.raises(tokens.TokenError, match="acts for a person"):
         tokens.verify(key.public_key(), t, ISS, "calendar")  # as the calendar, the vault and the account ask today
     assert tokens.verify(key.public_key(), t, ISS, "calendar", "read", "calendar") == "mina"
-    for deed, app in (("write", "calendar"), ("read", "todo"), ("read", "")):
+    for deed, app in (("write", "calendar"), ("read", "todo"), ("read", ""), ("", "calendar")):
         with pytest.raises(tokens.TokenError):
             tokens.verify(key.public_key(), t, ISS, "calendar", deed, app)
 
@@ -116,7 +123,7 @@ def test_a_token_of_who_acts_is_refused_wherever_the_service_does_not_name_the_d
 def test_what_a_person_never_touched_is_the_sites_word_and_a_site_that_says_none_lets_no_model_in(tmp_path):
     assert acting.Choices(str(tmp_path / "x.db"), USUAL).say("mina", "todo", "write") == "ask"
     none = acting.Choices(str(tmp_path / "y.db"), {})
-    assert [none.say("mina", "todo", d) for d in acting.DEEDS] == ["no", "no", "no"] and not (tmp_path / "y.db").exists()
+    assert {none.say("mina", "todo", d) for d in acting.DEEDS} == {"no"} and not (tmp_path / "y.db").exists()
     assert site.load(SITE).acting == USUAL
     with pytest.raises(site.SiteError, match="acting"):
         site._acting({"read": "ask"})
@@ -317,3 +324,196 @@ def test_beside_no_site_the_tools_say_so():
     apps_api.configure(None, None, None)
     with pytest.raises(ActError, match="stands beside no site"):
         apps_api.app_read()
+
+
+# ── the things of the apps: events and to-dos, by the calendar's own service ──
+
+def let(world, app, **says):
+    world.choices.choose("mina", app, says)
+
+
+def one(out: str) -> str:
+    """The address of the one thing an answer says was made."""
+    assert out.startswith("made: "), out
+    return out.removeprefix("made: ")
+
+
+def test_a_kind_says_what_it_is_and_what_may_be_asked_of_it(world):
+    out = apps_api.app_read("task")
+    assert "text*: what to do" in out and "@lab = the list of project lab" in out and "joon = lab" in out and out.count("0 task(s)") == 1
+    out = apps_api.app_read("event")
+    assert "from*" in out and "event(s)" not in out  # a list of events needs a span: none is made up
+    mine = world.days.main_calendar("mina", "user").id
+    assert f"{mine} = My calendar" in out and "project lab: its members see it" in out
+    assert "[task]" in apps_api.app_read("app") and "[event]" in apps_api.app_read("app")
+    with pytest.raises(ActError, match="not asked by when, only by list"):
+        apps_api.app_read("task?when=today")
+    with pytest.raises(ActError, match="the kinds here: app, store, event, task"):
+        apps_api.app_read("note:x")
+
+
+def test_a_to_do_is_shown_before_it_is_made_and_made_by_the_persons_click(world):
+    aid = waits(apps_api.app_write("task", value={"text": "보고서 쓰기", "due": "2026-12-31"}, why="you said so"))
+    assert world.days.tasks_of("mina") == []
+    [a] = apps_api.waiting("mina")
+    assert (a["act"]["app"], a["act"]["deed"], a["act"]["what"]) == ("todo", "write", "task")
+    assert apps_api.shown(a["act"], "ko") == {"thing": "할 일", "new": True, "changes": [{"title": "보고서 쓰기", "lines": [
+        {"label": "할 일", "before": None, "after": "보고서 쓰기"}, {"label": "기한", "before": None, "after": "2026-12-31"}]}]}
+    assert apps_api.shown(a["act"], "en")["changes"][0]["lines"][1]["label"] == "Due"
+    assert world.yes(aid)["said"].startswith("made: task:")
+    [x] = world.days.tasks_of("mina")
+    assert (x.text, x.due) == ("보고서 쓰기", "2026-12-31") and "보고서 쓰기" in apps_api.app_read("task")
+
+
+def test_a_mistake_is_found_before_the_person_is_asked(world):
+    for value, said in (({"text": "x", "due": "tomorrow"}, "due"), ({"text": "x", "when": "2026-12-31"}, "No such field: when"), ({"due": "2026-12-31"}, "Give text"),
+                        ({"text": "x", "group": "elsewhere"}, "No such project"), ({}, "app_write\\('task'"), (["x"], "app_write\\('task'"), ("x", "app_write\\('task'")):
+        with pytest.raises(ActError, match=said):
+            apps_api.app_write("task", value=value)
+    assert apps_api.waiting("mina") == []
+
+
+def test_several_go_in_one_act_and_two_that_differ_are_two(world):
+    aid = waits(apps_api.app_write("task", value=[{"text": "하나"}, {"text": "둘"}]))
+    other = waits(apps_api.app_write("task", value={"text": "셋"}))
+    again = waits(apps_api.app_write("task", value={"text": "셋"}))  # the same one asked for again is one
+    assert {a["id"] for a in apps_api.waiting("mina")} == {aid, again} and other != again
+    assert world.yes(aid)["said"].count("task:") == 2 and [x.text for x in world.days.tasks_of("mina")] == ["하나", "둘"]
+
+
+def test_one_is_changed_by_the_rev_it_was_read_with(world):
+    let(world, "todo", write="yes", remove="yes")
+    x = one(apps_api.app_write("task", value={"text": "원고"}))
+    with pytest.raises(ActError, match="say the rev"):
+        apps_api.app_write(x, value={"day": "2026-12-30"})
+    rev = apps_api.app_read(x).split("\n")[0].split("rev ")[1]
+    out = apps_api.app_write(x, value={"day": "2026-12-30"}, rev=rev)
+    assert out == f"{x} is changed: rev {int(rev) + 1}" and world.days.task(x[5:]).day == "2026-12-30"
+    with pytest.raises(ActError, match="changed since"):
+        apps_api.app_write(x, value={"done": True}, rev=rev)
+    with pytest.raises(ActError, match="No such field: group"):  # it does not move to another list by being told to
+        apps_api.app_write(x, value={"group": "lab"}, rev=str(int(rev) + 1))
+    assert "checked" not in out and apps_api.app_write(x, remove=True, rev=str(int(rev) + 1)) == f"{x} is removed" and world.days.task(x[5:]) is None
+
+
+def test_what_changed_while_it_waited_is_not_gone_over(world):
+    let(world, "todo", write="yes")
+    x = one(apps_api.app_write("task", value={"text": "원고"}))
+    let(world, "todo", write="ask")
+    aid = waits(apps_api.app_write(x, value={"text": "원고 고치기"}, rev="0"))
+    [a] = apps_api.waiting("mina")
+    assert apps_api.shown(a["act"], "ko")["changes"] == [{"title": "원고", "lines": [{"label": "할 일", "before": "원고", "after": "원고 고치기"}]}]  # only what changes
+    world.days.update_task(x[5:], "mina", text="사람이 고친 원고")
+    with pytest.raises(ActError, match="has changed since this was asked"):
+        world.yes(aid)
+    assert world.days.task(x[5:]).text == "사람이 고친 원고"
+
+
+def test_what_others_see_takes_their_word_for_that_too(world):
+    let(world, "todo", write="yes", remove="yes")
+    one(apps_api.app_write("task", value={"text": "내 것"}))
+    aid = waits(apps_api.app_write("task", value={"text": "함께", "group": "lab", "assignee": "joon"}))  # her own go at once, the project's do not
+    [a] = apps_api.waiting("mina")
+    assert a["act"]["deed"] == "write share" and world.days.tasks_in("lab") == []
+    world.yes(aid)
+    [x] = world.days.tasks_in("lab")
+    assert (x.assignee, x.uid) == ("joon", "mina")
+    assert waits(apps_api.app_write(f"task:{x.id}", remove=True, rev="0")) and world.days.task(x.id) is not None
+    let(world, "todo", share="no")
+    with pytest.raises(ActError, match="does not let a model share in todo"):
+        apps_api.app_write(f"task:{x.id}", value={"done": True}, rev="0")
+    let(world, "todo", share="yes", write="no")
+    with pytest.raises(ActError, match="does not let a model write in todo"):  # leave to share is no leave to write
+        apps_api.app_write(f"task:{x.id}", value={"done": True}, rev="0")
+    let(world, "todo", write="yes")
+    assert "changed" in apps_api.app_write(f"task:{x.id}", value={"done": True}, rev="0") and world.days.task(x.id).done
+
+
+def test_the_service_itself_holds_to_the_deeds_of_the_token(world):
+    """Whatever the handbook asks for: the token decides, by what the service knows of the thing."""
+    let(world, "todo", read="yes", write="yes", remove="yes", share="yes")
+    let(world, "calendar", read="yes", write="yes", remove="yes", share="yes")
+    at, js = "/calendar/api/v1", {"Content-Type": "application/json"}
+
+    def ask(method, path, app="todo", deed="write", rev="", **body):
+        return world.cal.request(method, at + path, headers={**js, "X-Auth-Token": world.hand.token("mina", app, deed), **({"If-Match": f'"{rev}"'} if rev else {})}, json=body or None).status_code
+    lab = world.days.main_calendar("lab", "group").id
+    own, shared = world.days.add_task("mina", "내 것").id, world.days.add_task("mina", "함께", group="lab").id
+    when = {"summary": "회의", "start": "2026-12-30T01:00:00Z"}
+    assert ask("POST", "/tasks", text="x", group="lab") == 403 and ask("POST", "/tasks", deed="write share", text="x", group="lab") == 201
+    assert ask("PATCH", f"/tasks/{shared}", rev="0", text="y") == 403 and ask("DELETE", f"/tasks/{shared}", deed="remove", rev="0") == 403
+    assert ask("PATCH", f"/tasks/{own}", text="y") == 428 and ask("PATCH", f"/tasks/{own}", rev="7", text="y") == 412 and ask("DELETE", f"/tasks/{own}", deed="remove") == 428
+    assert ask("DELETE", f"/tasks/{own}", rev="0") == 401  # a token to write removes nothing
+    assert ask("PATCH", f"/tasks/{own}", deed="read", rev="0", text="y") == 401 and ask("POST", "/tasks", deed="read", text="y") == 401
+    assert ask("GET", "/tasks", deed="write") == 401
+    assert ask("POST", "/events", **when) == 401 and ask("POST", "/events", app="calendar", **when, cal=lab) == 403  # the to-dos' token is not the calendar's
+    assert ask("GET", "/tasks", app="calendar", deed="read") == 401 and ask("POST", "/events", app="calendar", **when) == 201
+    met = world.days.add_event("joon", cal=lab, summary="랩 미팅", description="", location="", start="2026-12-30T01:00:00Z", end="2026-12-30T02:00:00Z", allday=False, rrule="", exdates=[]).id
+    assert ask("DELETE", f"/events/{met}", app="calendar", deed="remove", rev="0") == 403 and ask("PATCH", f"/events/{met}", app="calendar", rev="0", location="x") == 403
+    assert ask("DELETE", f"/events/{met}", app="calendar", deed="remove share", rev="0") == 204 and world.days.event(met) is None
+    # a try writes nothing, whoever asks, and takes a token to read
+    assert ask("POST", "/tasks?try=1", deed="read", text="x") == 200 and ask("DELETE", f"/tasks/{own}?try=1", deed="read", rev="0") == 200
+    assert ask("DELETE", f"/tasks/{own}?try=1", deed="remove", rev="0") == 401 and world.days.task(own).text == "내 것" and len(world.days.tasks_of("mina")) == 1
+    # and all else the service has is the person's alone
+    for method, path in (("GET", "/calendars"), ("POST", "/calendars"), ("PATCH", f"/calendars/{lab}"), ("DELETE", f"/calendars/{lab}"), ("GET", "/feeds"), ("POST", "/feeds"),
+                         ("GET", "/devices"), ("POST", "/devices"), ("GET", "/freebusy?group=lab"), ("GET", "/links?of=task:x"), ("POST", "/links"), ("DELETE", "/links"),
+                         ("POST", f"/tasks/{own}/block"), ("POST", "/tasks/clear-done"), ("GET", "/members?group=lab"), ("GET", "/tasklists")):
+        for app in ("calendar", "todo"):
+            for deed in ("read", "write", "remove", "write share"):
+                assert ask(method, path, app=app, deed=deed) == 401, (method, path, app, deed)
+
+
+def test_an_event_is_put_on_the_calendar_as_the_person_will_read_it(world):
+    lab = world.days.main_calendar("lab", "group").id
+    let(world, "calendar", write="yes")
+    mine = one(apps_api.app_write("event", value={"summary": "휴가", "allday": True, "start": "2026-12-30", "end": "2027-01-01"}))
+    assert world.days.event(mine[6:]).cal == world.days.main_calendar("mina", "user").id  # none was named: her own
+    waits(apps_api.app_write(mine, value={"cal": lab}, rev="0"))
+    [a] = apps_api.waiting("mina")
+    assert a["act"]["deed"] == "write share"  # onto the project's: its members will see it
+    [c] = apps_api.shown(a["act"], "ko")["changes"]
+    assert c == {"title": "휴가", "lines": [{"label": "캘린더", "before": "My calendar", "after": "lab"}]}
+    waits(apps_api.app_write(mine, remove=True, rev="0"))
+    [c] = apps_api.shown(apps_api.waiting("mina")[-1]["act"], "ko")["changes"]
+    assert {x["label"]: x["before"] for x in c["lines"]} == {"제목": "휴가", "캘린더": "My calendar", "종일": True, "시작": "2026-12-30", "끝": "2026-12-31"}  # its last day, not the one after
+    out = apps_api.app_read("event?from=2026-12-29&to=2027-01-05")
+    assert out.startswith("1 event(s):") and "휴가" in out and mine in out
+    world.me = "joon"
+    with pytest.raises(ActError, match="No such event"):
+        apps_api.app_read(mine)
+
+
+def test_a_to_do_that_goes_takes_what_lies_under_it_and_the_person_is_told(world):
+    top = world.days.add_task("mina", "이사")
+    world.days.add_task("mina", "상자", parent=top.id)
+    waits(apps_api.app_write(f"task:{top.id}", remove=True, rev="0"))
+    [c] = apps_api.shown(apps_api.waiting("mina")[0]["act"], "ko")["changes"]
+    assert {"label": "함께 지워지는 것", "before": ["상자"], "after": None} in c["lines"]
+
+
+def test_every_field_a_model_may_write_has_a_word_in_every_language(world):
+    for x in world.hand.kinds.values():
+        if hasattr(x, "thing"):
+            r = world.cal.options(x.thing.kind.api, headers={"X-Auth-Token": world.hand.token("mina", x.app, "read")}).json()
+            for lang in declared.LANGS:
+                assert set(r["fields"]) - {"today"} <= set(x.thing.kind.field_words(lang)), (x.name, lang)
+                assert lang == declared.DEFAULT or set(x.thing.kind.tr[lang]["fields"]) == set(x.thing.kind.fields), (x.name, lang)
+                assert x.thing.kind.text(lang)
+
+
+def test_a_kind_is_answered_by_a_service_with_the_sites_sign_in_or_the_site_does_not_stand():
+    s = site.load(SITE)
+    assert {(x.kind.name, x.app, x.audience) for x in s.things} == {("event", "calendar", "calendar"), ("task", "todo", "calendar")}
+    assert (s.audience_of("todo"), s.audience_of("calendar"), s.audience_of("nowhere")) == ("calendar", "calendar", "")
+    a = next(a for a in s.apps if a.id == "todo")
+    from dataclasses import replace
+    for api, said in (("/calendar/feed/x", "no service"), ("/nowhere/api", "no service"), ("/vault/api/v1/notes", None)):
+        apps_ = [replace(b, kinds=(replace(b.kinds[0], api=api),)) if b is a else b for b in s.apps]
+        if said:
+            with pytest.raises(site.SiteError, match=said):
+                site._things(apps_)
+        else:
+            assert [x.audience for x in site._things(apps_) if x.app == "todo"] == ["vault"]
+    two = [replace(b, kinds=(*b.kinds, replace(b.kinds[0], name="other", api="/vault/api/v1/x"))) if b is a else b for b in s.apps]
+    with pytest.raises(site.SiteError, match="tokens are for calendar"):
+        site._things(two)

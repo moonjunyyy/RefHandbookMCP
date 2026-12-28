@@ -212,7 +212,11 @@ async function editBar(): Promise<void> {
  * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
 export function header(): void {
   const brand = document.getElementById('brand');
-  if (brand) brand.textContent = frame.title;
+  if (brand) {
+    brand.textContent = frame.title;
+    // on the public host the name is that host's front, and for someone of the site the way back to it
+    if (frame.home && brand instanceof HTMLAnchorElement) brand.href = frame.reader ? frame.home : '/';
+  }
   const nav = document.getElementById('nav') as HTMLElement | null;
   if (!nav) return;
   const own = frame.cards.filter(c => !c.optional);  // the account: not an app to turn on
@@ -231,7 +235,7 @@ export function header(): void {
           h('hr'),
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
     ],
-    !frame.uid && frame.reader && [openBar(), readerMenu(frame.reader)],
+    !frame.uid && frame.reader && [h('a', { href: frame.home, class: 'back-home' }, h('span', { 'aria-hidden': 'true' }, '← '), t('사이트로')), openBar(), readerMenu(frame.reader)],
     !frame.uid && !frame.reader && [openBar(), frame.home && schemeButton(),
       // from the public host the sign-in is another host's, and no address here is one it could lead back to
       h('a', { href: frame.home ? `${frame.signin}/login` : `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t('로그인'))]);
@@ -278,10 +282,12 @@ function readerMenu(r: Reader): HTMLElement {
 /** What anyone may open, in the header of a page nobody is signed in on: a bar as the apps' is. */
 function openBar(): HTMLElement | null {
   if (!frame.open.length) return null;
-  const all = frame.open.map(openLink), rest = h('div', null);
+  // an app that stands here for anyone is, for someone of the site, the one they have there: with what they keep in it
+  const open = frame.open.map(o => (frame.reader && o.href.startsWith('/apps/') ? { ...o, href: new URL(o.href, frame.home).href } : o));
+  const all = open.map(openLink), rest = h('div', null);
   const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더보기'), 'aria-label': t('더보기') }, '⋯'), rest));
   const bar = h('div', { class: 'app-bar' }, all, more);
-  const fill = (): void => { const off = frame.open.filter((_, i) => all[i].hidden); more.hidden = !off.length; replace(rest, off.map(openLink)); };
+  const fill = (): void => { const off = open.filter((_, i) => all[i].hidden); more.hidden = !off.length; replace(rest, off.map(openLink)); };
   const lay = fits(bar, all, fill);
   refit = () => { more.hidden = true; lay(); if (!more.hidden) { lay(); } };  // the '⋯' takes room of its own
   fill();
