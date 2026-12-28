@@ -7,6 +7,10 @@ default = true
 module  = "/apps/site/apps/todo.js"
 pages   = ["/todo"]
 widgets = "/apps/site/widgets/todo.js"
+provides = "/apps/site/parts/todo.js"   # 다른 앱이 빌려 쓰는 부품
+
+[kind]
+task = "/todo?t={id}"
 
 [widget]
 tasks = { size = "1x2", was = "calendar/tasks", ask = ["list"] }

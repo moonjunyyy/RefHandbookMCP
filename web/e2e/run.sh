@@ -56,6 +56,10 @@ grep '^FAIL' scale.log
 if node todo.js > todo.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 todo.log
 grep '^FAIL' todo.log
+# what the apps are to each other: leaving, addresses, parts, a site without one of them (between.js)
+if node between.js > between.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 between.log
+grep '^FAIL' between.log
 # the rules of the main page's arrangement, as they are (arrange.mjs: node reads web/src/lib/arrange.ts)
 if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node home-pick.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # empty home, first-visit guide, widget picker + settings dialog

@@ -9,10 +9,9 @@
 // every member writes, checks off and takes out any to-do; giving one a 담당 is the project's permission
 // task.assign (portal/permissions.py, as the calendar service says it).
 
-import { button, dialog, go, groupHead, h, menuButton, meter, onMenu, replace, stats } from '/auth/static/site.js';
+import { button, dialog, go, groupHead, h, href, menuButton, meter, onMenu, ref, replace, stats } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
-import { projectRef } from './refs';
 import { askTime, cal, comes, dayKey, fromDay } from './todo';
 import type { Task } from './todo';
 
@@ -98,7 +97,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       { label: t('담당 없음'), run: () => change(x, { assignee: '' }), disabled: !x.assignee },
       ...(members.get(x.group) ?? []).map(m => ({ label: m, run: () => change(x, { assignee: m }), disabled: x.assignee === m })) ] }] : []),
     { items: [
-      { label: t('열기'), detail: t('할 일에서'), run: () => go(`/todo?t=${encodeURIComponent(x.id)}`) },
+      { label: t('열기'), detail: t('할 일에서'), run: () => go(href('task', x.id)!) },
       ...(x.done ? [] : [{ label: t('시간 잡기…'), detail: t('캘린더에'), run: async () => { if (await askTime(x)) await load(); } }]),
       { label: t('고치기…'), run: () => textOf(x) },
       { label: x.done ? t('다시 할 일로') : t('끝남'), run: () => change(x, { done: !x.done }) },
@@ -111,7 +110,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       h('label', { class: 'check inline' }, box, h('span', { class: 'text' }, x.text)),
       due.text && h('span', { class: `tag small ${due.kind}`.trim() }, due.text),
       x.assignee && h('span', { class: 'tag small' }, `@${x.assignee}`),
-      !group && x.group && h('span', { class: 'tag small' }, projectRef(x.group)),
+      !group && x.group && h('span', { class: 'tag small' }, ref('project', x.group)),
       menuButton(() => sections(x)));
     onMenu(li, () => sections(x));
     return li;

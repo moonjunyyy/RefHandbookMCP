@@ -2,10 +2,9 @@
 // (불편 알리기, on any page), a model in its work, the service that counts what it sees fail — the open ones first, the ones
 // met most before the rest. Who left one reads it and its answer; an administrator reads all, and answers.
 
-import { act, api, choice, dialog, empty, h, menuButton, num, replace, section, tag, when } from '/auth/static/site.js';
+import { act, api, choice, dialog, empty, h, menuButton, num, person, replace, section, tag, when } from '/auth/static/site.js';
 import type { Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
-import { userRef } from '../lib/refs';
 
 const board = api('/board/api/v1');
 /** The states, each its word and its mark; the first two are open. */
@@ -46,7 +45,7 @@ function row(r: Json, d: Json, again: () => Promise<void>): HTMLElement {
     h('div', { class: 'item-head' }, tag(t(label), kind), h('span', { class: 'muted small' }, t(SOURCE[r.source] ?? r.source)),
       r.n > 1 && h('span', { class: 'small' }, d.me.admin && r.people > 1 ? t('{people}명이 {n}번', { people: num(r.people), n: num(r.n) }) : t('{n}번', { n: num(r.n) })),
       r.at && h('code', { class: 'small' }, r.at), h('span', { class: 'muted small' }, when(r.last)),
-      d.me.admin && r.by.length > 0 && h('span', { class: 'small' }, r.by.map((u: string, i: number) => [i ? ', ' : '', userRef(u)])),
+      d.me.admin && r.by.length > 0 && h('span', { class: 'small' }, r.by.map((u: string, i: number) => [i ? ', ' : '', person(u)])),
       menuButton(menu, t('제보 메뉴'))),
     h('p', { class: 'report-text' }, words(r)),
     r.answer && h('p', { class: 'report-answer' }, r.answer));

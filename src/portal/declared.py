@@ -37,7 +37,8 @@ ROUTES = {
     "open": {"auth": "public"},  # no sign-in: public files, or a service that asks for its own key
 }
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
-        "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask")
+        "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask",
+        "kind", "provides")
 STORAGE = ("items", "size")  # how much a person may keep in an app: how many items, and how large one may be
 FALLBACK = {"serif": "serif-fallback", "mono": "mono-fallback"}  # the fonts after a chosen one, by its group; any other: sans-fallback
 
@@ -132,7 +133,7 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
         d = _toml(p)
         if d.get("id") != app:
             raise SiteError(f"{p}: its id is {d.get('id')!r}, and the site's list calls it {app!r}")
-        apps.append(app_of(d, source.folder(app, fetched), storage))
+        apps.append(app_of(d, source.folder(app, fetched), storage, guest=source != Source()))
     apps += [app_of(d, storage=storage) for d in data.get("app", [])]
     look = look_file(site_file)
     return {"site": data.get("site", {}), "look": look_of(_toml(look)) if look.exists() else {}, "app": apps}, absent
@@ -173,9 +174,10 @@ def _tables(app: str, d: dict, key: str) -> dict:
     return got
 
 
-def app_of(declared: dict, folder: Path | None = None, storage: dict | None = None) -> dict:
+def app_of(declared: dict, folder: Path | None = None, storage: dict | None = None, guest: bool = False) -> dict:
     """An app.toml in the form site.py checks. `folder`: where the app is, for its build; `storage`: how much a person
-    may keep in an app that does not say otherwise."""
+    may keep in an app that does not say otherwise; `guest`: it comes from elsewhere ([source]), and its kinds are called
+    by its own name first."""
     d = dict(declared)
     app = str(d.get("id", "?"))
     words = _Words(app, d)
@@ -192,6 +194,7 @@ def app_of(declared: dict, folder: Path | None = None, storage: dict | None = No
     d["link"] = _links(app, d, words)
     d["code"] = _connect(app, d, words)
     d["widget"] = _widgets(app, d, words)
+    d["kind"] = _kinds(app, d, f"{app}." if guest else "")
     d["route"] = [_route(app, path, r) for path, r in _tables(app, d, "route").items()]
     return {k: v for k, v in d.items() if v not in ([], "")}
 
@@ -218,6 +221,13 @@ def _links(app: str, d: dict, words: _Words) -> list[dict]:
             raise SiteError(f"app {app}: link {name} has no word in [{DEFAULT}.link]")
         out.append(said | link | {"tr": {lang: x["label"] for lang, x in other.items()}})
     return out
+
+
+def _kinds(app: str, d: dict, whose: str) -> list[dict]:
+    """What of the app's has an address the other apps may ask for by its name: `project = "/projects/{id}"`. The short
+    names are the site's own apps'; `entry` of one that comes from elsewhere is `lablog.entry`, so none takes another's."""
+    return [{"name": whose + name} | ({"href": k} if isinstance(k, str) else _only(f"app {app}: kind {name}", k, ("href", "groups")))
+            for name, k in _tables(app, d, "kind").items()]
 
 
 def _connect(app: str, d: dict, words: _Words) -> str | list[dict]:

@@ -13,6 +13,9 @@ users    = { href = "@@portal_root@@/admin/users", groups = ["@@admin_group@@", 
 requests = { href = "@@portal_root@@/admin/requests", groups = ["@@admin_group@@"] }
 invites  = { href = "@@portal_root@@/admin/invites", groups = ["@@admin_group@@"] }
 
+[kind]
+person = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@@", "@@helpdesk_group@@"] }
+
 [route]
 "@@portal_root@@"                                              = { to = "@@portal_root@@/" }
 # 셸이 아직 게시되지 않은 때의, 서버가 직접 그리는 페이지

@@ -270,6 +270,16 @@ def test_the_frame_lists_each_apps_widgets(app):
     assert next(x for x in en["cards"] if x["id"] == "eq-sandbox")["tags"] == ["Research", "Tools"]
 
 
+def test_the_frame_says_what_the_apps_are_to_each_other(app):
+    """Where a thing of each kind opens, for whoever may open it, and what each app lends (docs/frame.md §1.9)."""
+    out = TestClient(app).get("/auth/api/v1/me").json()
+    assert out["kinds"] == {} == out["parts"]  # signed out: nothing of the apps
+    c, _ = sign_in(app)
+    me = c.get("/auth/api/v1/me").json()
+    assert me["kinds"]["project"] == "/projects/{id}" and me["parts"]["todo"] == "/apps/site/parts/todo.js"
+    assert "person" not in me["kinds"] and "person" in site.load(SITE, facts(str(SITE))).kinds_for({"admin"})  # an account's page is the administrators'
+
+
 def test_the_frame_declares_the_sizes_and_the_default_apps(app):
     """R13 and §4: the frame reads which apps a new account starts with, and which sizes a cell may have,
     from the site file through /me — no list in the code."""
@@ -398,7 +408,7 @@ PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0}
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 

@@ -56,7 +56,10 @@ const DECLARED = SITE.apps;
 // the equations' build is in a repository of its own (EQ_ROOT): without its module the app's page here is a bare document
 const EQ_MODULE = require('fs').existsSync(require('path').join(EQ, 'app.js'));
 const PAGES = DECLARED.filter((x) => x.module && (x.app !== 'eq-sandbox' || EQ_MODULE));
-const shell = (p) => DECLARED.some((x) => (x.app === 'site' || PAGES.includes(x)) && x.paths.some((d) => (d !== '/' && d.endsWith('/') ? p.startsWith(d) && !p.startsWith('/apps/') || p === d : p === d)));
+let gone = new Set();   // apps this site is without (mock.without)
+let added = new Map();  // apps of a build of their own (mock.addApp): id -> {app, module, paths, kinds, provides, card, files}
+const here = () => [...PAGES.filter((x) => !gone.has(x.app)), ...added.values()];
+const shell = (p) => [...DECLARED.filter((x) => x.app === 'site'), ...here()].some((x) => x.paths.some((d) => (d !== '/' && d.endsWith('/') ? p.startsWith(d) && !p.startsWith('/apps/') || p === d : p === d)));
 // the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
 // tag of both), a card, and what one topic opens into
 const GRAPH = {
@@ -448,6 +451,8 @@ function reset() {
   resetChat();
   said = new Map();
   extraCards = [];
+  gone = new Set();
+  added = new Map();
   uid = 'tester';
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
@@ -524,7 +529,9 @@ async function handle(route) {
   }
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
-    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, version: '0.12.0', cards: [...CARDS, ...extraCards], pages: uid ? PAGES : [], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
+    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, version: '0.12.0', cards: [...CARDS.filter((c) => !gone.has(c.id)), ...extraCards],
+      pages: uid ? here().map(({ app, module, paths }) => ({ app, module, paths })) : [], kinds: uid ? Object.assign({}, ...here().map((x) => x.kinds)) : {},
+      parts: uid ? Object.fromEntries(here().filter((x) => x.provides).map((x) => [x.app, x.provides])) : {}, menu: [], sizes: SIZES, grid: GRID, look: LOOK });
   }
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
@@ -952,6 +959,7 @@ async function handle(route) {
     }
     return no(404, 'no such api');
   }
+  for (const x of added.values()) if (x.files[p]) return route.fulfill({ status: 200, contentType: TYPES['.js'], body: x.files[p] });
   if (p === '/apps/eq-sandbox/widget.js') return file(route, EQ, 'widget.js');
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
   if (p.startsWith('/apps/wordgen/') && !shell(p) && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
@@ -966,6 +974,9 @@ module.exports = {
   preset: (name) => kept[name],
   equations: EQ_MODULE,
   addCard: card => extraCards.push(card),
+  // an app built by itself: its module and whatever else it has are `files`, by their addresses (nothing of the site's bundle)
+  addApp: (x) => added.set(x.app, { kinds: {}, provides: '', ...x }),
+  without: (...apps) => { gone = new Set(apps); },
   chat: () => chatState,
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,

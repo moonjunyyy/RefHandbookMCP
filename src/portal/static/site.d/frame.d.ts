@@ -104,7 +104,8 @@ export interface LookPrefs {
     imageBlur?: number;
     imageDim?: number;
 }
-/** An app's pages (docs/frame.md §1.8): the module that draws them, and their paths (one ending in "/": and everything below). */
+/** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
 export interface Page {
     app: string;
     module: string;
@@ -121,6 +122,8 @@ export interface Frame {
     version?: string;
     cards: Card[];
     pages: Page[];
+    kinds: Record<string, string>;
+    parts: Record<string, string>;
     menu: {
         label: string;
         href: string;

@@ -2,7 +2,7 @@
 // the same wherever it is — the to-do's side, the event's card, the note's head. A link has no direction, so taking it out
 // here takes it out there. A thing has an address: task:<id> · event:<id> · note:<vault>/<path>.
 
-import { api, button, choice, dialog, flash, h, link, menuButton, message, replace } from '/auth/static/site.js';
+import { api, button, choice, dialog, flash, h, menuButton, message, ref, replace } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { cal, dayKey, dayWord, hm, todayKey } from './todo';
@@ -13,19 +13,18 @@ type Kind = 'task' | 'event' | 'note';
 export interface Linked { address: string; kind: Kind; id?: string; title?: string; done?: boolean; due?: string; day?: string; group?: string;
                           start?: string; end?: string; allday?: boolean; vault?: string; path?: string }
 
-const noteHref = (x: Linked) => `/vault/${x.vault}/${(x.path ?? '').split('/').map(encodeURIComponent).join('/')}`;
 const noteName = (path: string) => path.split('/').pop()!.replace(/\.md$/, '');
 
 /** One linked thing: what it is, where it opens; a to-do is checked off here. */
 function shown(x: Linked, again: () => Promise<void>): Child {
-  if (x.kind === 'note') return [h('span', { class: 'linked-kind', 'aria-hidden': 'true' }, '📝'), link(noteHref(x), noteName(x.path ?? ''))];
+  if (x.kind === 'note') return [h('span', { class: 'linked-kind', 'aria-hidden': 'true' }, '📝'), ref('note', `${x.vault}/${x.path}`, noteName(x.path ?? ''))];
   if (x.kind === 'task') return [h('span', { class: 'linked-kind' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': t('끝냄: {text}', { text: x.title ?? '' }),
       onchange: (ev: Event) => void cal.patch(`/tasks/${x.id}`, { done: (ev.target as HTMLInputElement).checked, today: todayKey() }).catch(e => flash('error', message(e))).then(again) })),
-    link(`/todo?t=${encodeURIComponent(x.id ?? '')}`, h('span', { class: x.done ? 'over' : null }, x.title)),
+    ref('task', x.id ?? '', h('span', { class: x.done ? 'over' : null }, x.title)),
     !x.done && x.due && h('span', { class: 'muted small' }, t('{day}까지', { day: dayWord(x.due) }))];
   const at = new Date(x.allday ? `${x.start}T00:00` : x.start ?? '');
   return [h('span', { class: 'linked-kind', 'aria-hidden': 'true' }, '🗓️'),
-    link(`/calendar?v=day&d=${dayKey(at)}`, x.title), h('span', { class: 'muted small' }, dayWord(dayKey(at)), !x.allday && ` ${hm(at)}`)];
+    ref('day', dayKey(at), x.title), h('span', { class: 'muted small' }, dayWord(dayKey(at)), !x.allday && ` ${hm(at)}`)];
 }
 
 /** Draw into `host` what is linked to `one`. `add`: the kinds that may be linked from here; `skip`: those shown elsewhere

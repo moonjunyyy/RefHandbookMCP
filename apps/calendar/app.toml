@@ -9,6 +9,10 @@ module  = "/apps/site/apps/calendar.js"
 pages   = ["/calendar"]
 widgets = "/apps/site/widgets/calendar.js"
 
+[kind]                                         # {id} 는 날짜(2026-12-27)
+day  = "/calendar?v=day&d={id}"
+week = "/calendar?v=week&d={id}"
+
 [widget]
 today    = { size = "2x1", ask = ["calendar"] }
 upcoming = { size = "1x2", ask = ["days", "calendar", "form"] }

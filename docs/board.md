@@ -124,7 +124,8 @@ a tray of kinds — all, notices, each kind the board names, projects, reports �
 view and the search stay in the address (`?view=preset&q=…`). A share's card says its kind, author,
 version, how often it was taken and when; its title opens what it carries (a preset's blocks drawn
 as the presets page draws them, each block's command, the limits; a layer's base, env and script),
-and *take* asks for the name. The author's menu shares again or takes down; an administrator's
+and *take* asks for the name. What a copy carries is drawn by the app it belongs to, and a project's card by the
+projects app (`web/parts/`, `docs/frame.md` §1.9): without one of them the board goes on without that part. The author's menu shares again or takes down; an administrator's
 hides (with the reason), shows, takes down; a notice's menu, for an administrator, edits, pins and
 deletes.
 

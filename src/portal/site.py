@@ -146,6 +146,15 @@ class Link:
 
 
 @dataclass(frozen=True)
+class Kind:
+    """What an app has that the others name (a project, a to-do, a note), and where one opens: `href`, with {id} where its
+    id goes ([kind] of the app's file, docs/frame.md §1.9). No other app writes that address."""
+    name: str
+    href: str
+    groups: tuple[str, ...] = ()  # who can open one (the backend still checks); to anyone else it is its name alone
+
+
+@dataclass(frozen=True)
 class Address:
     """One way to connect to an app, shown on its page with a copy button: `value` is what the person
     types or pastes (an address, a URI, a command), and may name the person looking as {user};
@@ -306,6 +315,10 @@ class App:
     # frame offers it in the name's menu of every page while some app declares it
     reports: tuple[str, str] = ("", "")
     widgets: tuple[Widget, ...] = ()  # what it offers the main page ([widget], docs/frame.md §4)
+    # What the app is to the others (docs/frame.md §1.9): where its things open, by their kind, and the ES module of the
+    # parts it lends them (a list, a card, a question), which they reach through the frame and never by its path.
+    kinds: tuple[Kind, ...] = ()
+    provides: str = ""
     # keys of [site] that only this host gives (site.local.toml: the address of a service on another host, the
     # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
     requires: tuple[str, ...] = ()
@@ -339,6 +352,15 @@ class Site:
         """What the shell mounts, for someone in `groups`: each app's module and the paths it draws."""
         return [{"app": a.id, "module": a.module, "paths": list(a.pages)} for a in self.apps
                 if a.module and (not a.groups or set(a.groups) & set(groups))]
+
+    def kinds_for(self, groups: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
+        """Where a thing of each kind opens, for someone in `groups`."""
+        return {k.name: k.href for a in self.apps if not a.groups or set(a.groups) & set(groups)
+                for k in a.kinds if not k.groups or set(k.groups) & set(groups)}
+
+    def parts_for(self, groups: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
+        """The module of the parts each app lends the others."""
+        return {a.id: a.provides for a in self.apps if a.provides and (not a.groups or set(a.groups) & set(groups))}
 
     @property
     def audiences(self) -> tuple[str, ...]:
@@ -378,6 +400,20 @@ def _route(app_id: str, d: dict) -> Route:
     if any(c in r.path for c in "{};\n"):
         raise SiteError(f"app {app_id}: route {r.path!r}: no braces, semicolons or newlines")
     return r
+
+
+def _kind(app_id: str, d: dict) -> Kind:
+    k = Kind(d["name"], d.get("href", ""), tuple(d.get("groups", ())))
+    if not all(NAME.match(x) for x in k.name.split(".")) or k.name == "app":  # an app is a kind of the frame's own
+        raise SiteError(f"app {app_id}: kind {k.name!r}: lowercase letters, digits and -, and not app")
+    if not isinstance(k.href, str) or not k.href.startswith("/") or k.href.count("{id}") > 1 or any(c in k.href.replace("{id}", "") for c in "{}; \n\\"):
+        raise SiteError(f"app {app_id}: kind {k.name}: a path of the site, with {{id}} where the id goes")
+    return k
+
+
+def _takes(page: str, path: str) -> bool:
+    """Whether a path is one an app's page declares: one ending in "/" takes everything below it, any other itself."""
+    return path.rstrip("/") == page.rstrip("/") or (page.endswith("/") and page != "/" and path.startswith(page))
 
 
 def _param(app_id: str, widget_id: str, d: dict) -> Param:
@@ -488,27 +524,28 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         raise SiteError(str(e)) from e
     from dataclasses import replace
 
-    apps, seen_ids, seen_paths, shell = [], set(), set(), ""
+    apps, seen_ids, seen_paths, seen_kinds, shell = [], set(), set(), {}, ""
     for d in data.get("app", []):
         d = dict(d)
         routes = tuple(_route(d.get("id", "?"), r) for r in d.pop("route", []))
         links = tuple(Link(**{**ln, "groups": tuple(ln.get("groups", ()))}) for ln in d.pop("link", []))
         code = _addresses(d.get("id", "?"), d.pop("code", ""))
         widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
+        kinds = tuple(_kind(d.get("id", "?"), k) for k in d.pop("kind", []))
         d["groups"] = tuple(d.get("groups", ()))
         d["pages"] = tuple(d.get("pages", ()))
         d["requires"] = tuple(d.get("requires", ()))
         d["tags"] = tuple(d.get("tags", ()))
         if set(d["tags"]) - set(TAGS):
             raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")
-        known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code"}
+        known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds"}
         bad = set(d) - known
         if bad:
             raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
         said = d.pop("reports", {})
         if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
             raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
-        a = App(**d, routes=routes, links=links, widgets=widgets, code=code, reports=(said.get("post", ""), said.get("page", "")))
+        a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, reports=(said.get("post", ""), said.get("page", "")))
         if not NAME.match(a.id):
             raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
         if a.default and not a.optional:
@@ -533,6 +570,14 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             if len({w.id for w in a.widgets}) < len(a.widgets):
                 raise SiteError(f"app {a.id}: a widget id is declared twice")
             a = replace(a, widgets=tuple(replace(w, href=_module(a, w.module, f"widget {w.id}: module")) for w in a.widgets))
+        for k in a.kinds:
+            if not any(_takes(p, re.split(r"[?#]", k.href)[0]) for p in a.pages):
+                raise SiteError(f"app {a.id}: kind {k.name} opens at {k.href}, and the app draws no such page")
+            if k.name in seen_kinds:
+                raise SiteError(f"app {a.id}: kind {k.name} is {seen_kinds[k.name]}'s already")
+            seen_kinds[k.name] = a.id
+        if a.provides:
+            a = replace(a, provides=_module(a, a.provides, "provides"))
         if a.audience and not NAME.match(a.audience):
             raise SiteError(f"app {a.id}: audience {a.audience!r}: lowercase letters, digits and -")
         apps.append(a)

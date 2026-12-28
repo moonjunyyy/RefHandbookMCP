@@ -3,11 +3,10 @@
 // module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
 // Claude's consent are server pages of their own.
 
-import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, message, mountPage, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, mayLeave, message, mountPage, MOVED, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
 import type { Leave } from '/auth/static/site.js';
 import { t } from './lib/i18n';
 import { app } from './lib/app';
-import { canLeave } from './lib/navigation';
 import { app as appPage, apps } from './pages/apps';
 import { home } from './pages/home';
 import { settings } from './pages/settings';
@@ -70,7 +69,7 @@ function press(ev: MouseEvent): void {
   if (!a || a.origin !== location.origin || a.hasAttribute('download') || (a.target && a.target !== '_self') || !drawn(a.pathname)) return;
   if (a.hash && a.pathname === location.pathname && a.search === location.search) return;  // a place on this page
   ev.preventDefault();
-  if (!canLeave()) return;
+  if (!mayLeave()) return;
   const before = accepted;
   if (a.href !== location.href) history.pushState(null, '', a.href);
   accepted = location.href;
@@ -82,12 +81,12 @@ async function start(): Promise<void> {
   chrome();
   document.addEventListener('click', press);
   window.addEventListener('popstate', () => {
-    if (!canLeave()) { history.pushState(null, '', accepted); return; }
+    if (!mayLeave()) { history.pushState(null, '', accepted); return; }
     const before = accepted;
     accepted = location.href;
     void render(before);
   });
-  document.addEventListener('vault-note-navigation', () => { accepted = location.href; });
+  document.addEventListener(MOVED, () => { accepted = location.href; });
   await render();
 }
 

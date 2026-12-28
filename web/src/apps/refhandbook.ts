@@ -11,7 +11,7 @@ import { graph } from '../pages/graph';
 import * as sandbox from '../pages/sandbox';
 import { tree } from '../pages/tree';
 
-export default app(() => [
+export default app(ctx => [
   [/^\/handbook\/?$/, graph],
   [/^\/handbook\/tree\/?$/, tree],
   [/^\/agents\/?$/, agents.runs],
@@ -34,12 +34,12 @@ export default app(() => [
     go(to.replace(/^\/sandbox\/containers\/?$/, '/sandbox') + location.search);
   }],
   [/^\/sandbox\/?$/, sandbox.containers],
-  [/^\/sandbox\/containers\/([^/]+)\/?$/, sandbox.container],
-  [/^\/sandbox\/new-container\/?$/, () => sandbox.container()],
+  [/^\/sandbox\/containers\/([^/]+)\/?$/, name => sandbox.container(ctx, name)],
+  [/^\/sandbox\/new-container\/?$/, () => sandbox.container(ctx)],
   [/^\/sandbox\/images\/?$/, sandbox.images],
   [/^\/sandbox\/units\/?$/, sandbox.units],
-  [/^\/sandbox\/units\/([^/]+)\/?$/, sandbox.unit],
-  [/^\/sandbox\/new-unit\/?$/, () => sandbox.unit()],
+  [/^\/sandbox\/units\/([^/]+)\/?$/, name => sandbox.unit(ctx, name)],
+  [/^\/sandbox\/new-unit\/?$/, () => sandbox.unit(ctx)],
   [/^\/sandbox\/jobs\/?$/, sandbox.jobs],
   [/^\/sandbox\/jobs\/([^/]+)\/?$/, sandbox.job],
 ], () => [{ at: /^\/sandbox(?:\/|$)/, id: 'sandbox', title: t('샌드박스'), steps: [

@@ -11,6 +11,9 @@ pages    = ["/board"]
 reports  = { post = "/board/api/v1/reports", page = "/board?view=report" }
 widgets  = "/apps/site/widgets/board.js"
 
+[kind]
+notices = "/board?view=notice"
+
 [widget]
 news = { size = "1x2" }
 

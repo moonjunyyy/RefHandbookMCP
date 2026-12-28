@@ -72,6 +72,7 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 | `groups` | 볼 수 있는 그룹. 서버는 서버대로 확인한다 |
 | `requires` | 이 호스트가 주어야 하는 `[site]` 의 값. 하나라도 없으면 앱이 없는 것과 같다 |
 | `public` | `true` 면 파일을 로그인 없이 낸다 |
+| `provides` | 다른 앱이 빌려 쓰는 부품의 모듈. 아래 "다른 앱에게 주는 것" |
 | `reports` | 불편을 알리는 곳 `{ post, page }` |
 
 ### 저장소의 양: `[storage]`
@@ -133,6 +134,20 @@ calendar = { label = "캘린더", all = "모든 캘린더" }
 ```
 
 `size` 는 `icon` 이거나 `1x1` 에서 `4x4` 까지의 칸(가로 x 세로)이고, 적지 않으면 `1x1` 이다. `from` 은 그 사람의 것 가운데서 고르게 하고, `all` 은 거르지 않을 때의 말이다. 다른 앱에서 옮겨 온 위젯은 `was = "calendar/tasks"` 로 전의 자리를 잇는다.
+
+### 다른 앱에게 주는 것: `[kind]`, `provides`
+
+```toml
+provides = "/apps/site/parts/projects.js"   # 다른 앱이 빌려 쓰는 부품
+
+[kind]
+project = "/projects/{id}"
+person  = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@@"] }   # 이 그룹에만 링크다
+```
+
+다른 앱은 이 앱의 주소를 적지 않고 `ref('project', 'lab')` 처럼 종류로 묻는다(`docs/frame.md` §1.9). `{id}` 는 그것의 이름이 들어갈 자리이고, 없어도 된다. 주소는 이 앱의 `pages` 안이어야 하고, 한 종류는 한 앱의 것이다. 둘 다 설치 전에 확인한다. 짧은 이름은 이 저장소의 앱의 것이고, `[source]` 에서 온 앱의 종류에는 앱의 이름이 앞에 붙는다: `lablog` 가 적은 `entry` 는 밖에서 `lablog.entry` 다. 그래서 나중에 온 앱이 남의 이름을 차지하지 못한다.
+
+`provides` 는 부품을 내는 모듈이다. 그 모듈이 내보내는 것이 다른 앱에게 약속한 것 전부이므로, 더할 수는 있어도 있는 것의 뜻은 바꾸지 않는다.
 
 ### 경로: `[route]`
 

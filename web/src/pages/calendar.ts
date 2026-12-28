@@ -22,17 +22,13 @@
 // mouse its menu asks when (docs/todo.md). A day's own to-dos show in its all-day row and its count in the month's cell. What
 // an event is linked to is on its card.
 
-import { act, api, button, choice, dialog, empty, flash, form, frame, go, groupHead, h, help, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, peek, primaryLink, replace, title, when } from '/auth/static/site.js';
-import type { Json, MenuSection } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, title, when } from '/auth/static/site.js';
+import type { Json, MenuSection, Parts } from '/auth/static/site.js';
 import { n_, t } from '../lib/i18n';
 import { copyText } from '../lib/clipboard';
-import { linked } from '../lib/linked';
-import { taskList } from '../lib/tasks';
-import { askTime, comes, dayWord, lateBy, takeTime } from '../lib/todo';
-import type { Task } from '../lib/todo';
-import { projectRef, userRef } from '../lib/refs';
 
 const cal = api('/calendar/api/v1');
+type Task = Parameters<Parts['todo']['askTime']>[0];   // a to-do, as the app that lends its list says it
 const TRAY = 'cal.tray';      // whether this browser shows the to-dos beside the grid
 const HIDDEN = 'cal.hidden';  // the calendars this browser keeps off the grid
 const REPEATS: [string, string][] = [['', n_('반복 없음')], ['FREQ=DAILY', n_('매일')], ['FREQ=WEEKLY', n_('매주')],
@@ -283,6 +279,7 @@ export async function calendar(): Promise<void> {
     replace(main(), pageHead(t('캘린더')), h('p', { class: 'actions' }, primaryLink(`${frame.signin}/login?next=/calendar`, t('로그인'))));
     return;
   }
+  const todo = await parts('todo');      // its list, its links, its time; where the to-do app is not, the calendar has no to-dos
   const params = new URLSearchParams(location.search);
   const today = dayKey(new Date());
   let view: View = (VIEWS as string[]).includes(params.get('v') ?? '') ? params.get('v') as View : 'month';
@@ -296,9 +293,9 @@ export async function calendar(): Promise<void> {
   let calendars: Json[] = [];
   let projects: string[] = [];
   let events: Json[] = [];
-  let todos: Task[] = [];                // the open ones of mine and those I am assigned
+  let todos: Task[] = [];                // the open ones of mine and those I am assigned; none where the to-do app is not
   let trayOn = false;
-  try { trayOn = localStorage.getItem(TRAY) === '1'; } catch { /* off */ }
+  try { trayOn = !!todo && localStorage.getItem(TRAY) === '1'; } catch { /* off */ }
   const tray = h('aside', { class: 'cal-tray', 'aria-label': t('할 일') });
   const head = h('div', { class: 'cal-head' });
   const scale = scaleKept();
@@ -474,14 +471,14 @@ export async function calendar(): Promise<void> {
     const repeats = o.recurring || freq ? REPEATS.find(([v]) => v && v === freq)?.[1] ?? n_('반복') : null;
     const closing = (sections: MenuSection[]): MenuSection[] => sections.map(s => ({ ...s, items: s.items.map(it => ({ ...it, run: () => { card.close(); return it.run(); } })) }));
     const joined = h('div', { class: 'peek-links' });
-    void linked(joined, `event:${o.id}`, { add: ['note', 'task'], name: o.summary, group: c?.kind === 'group' ? c.owner : '', changed: () => void refresh() })
+    void todo?.linked(joined, `event:${o.id}`, { add: ['note', 'task'], name: o.summary, group: c?.kind === 'group' ? c.owner : '', changed: () => void refresh() })
       .catch(() => { /* the card stands without them */ });
     const card = peek(at, [
       h('h2', null, o.summary),
       h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), repeats && h('span', { class: 'muted' }, ' · ', t(repeats))),
       c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name),
-        c.kind === 'group' && [' ', projectRef(c.owner, t('프로젝트 보기'))]),
-      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', userRef(o.assignee)),
+        c.kind === 'group' && [' ', ref('project', c.owner, t('프로젝트 보기'))]),
+      o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', person(o.assignee)),
       o.location && h('p', { class: 'peek-where' }, o.location),
       o.description && h('p', { class: 'peek-notes' }, o.description),
       joined,
@@ -510,7 +507,7 @@ export async function calendar(): Promise<void> {
       { label: t('이름·색 바꾸기…'), detail: c.kind === 'group' ? t('프로젝트 {g} 의 — 구성원이 함께 봅니다', { g: c.owner }) : undefined,
         run: async () => { if (await editCalendar(projects, c)) { calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh(); } } },
       { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) },
-      ...(c.kind === 'group' ? [{ label: t('프로젝트 보기'), run: () => go(`/projects/${encodeURIComponent(c.owner)}`) }] : []) ] },
+      ...(c.kind === 'group' && href('project', c.owner) ? [{ label: t('프로젝트 보기'), run: () => go(href('project', c.owner)!) }] : []) ] },
     { items: [
       { label: t('지우기'), danger: true, disabled: c.main, detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
         if (await dialog(t('캘린더 지우기'), h('p', null, t('{name} 과 그 일정을 모두 지웁니다.', { name: c.name })), { ok: t('지우기'), danger: true, confirmWith: c.name })) {
@@ -621,7 +618,7 @@ export async function calendar(): Promise<void> {
                         'data-cal': c.id, title: c.kind === 'group' ? t('프로젝트 {g}', { g: c.owner }) : undefined,
                         onclick: () => { if (off.has(c.id)) off.delete(c.id); else off.add(c.id); keepHidden(off); draw(); } },
             h('span', { class: 'dot', 'aria-hidden': 'true' }), c.name), () => calMenu(c), { label: c.name }))),
-        h('button', { type: 'button', class: 'secondary cal-tray-toggle', 'aria-pressed': String(trayOn), onclick: () => {
+        todo && h('button', { type: 'button', class: 'secondary cal-tray-toggle', 'aria-pressed': String(trayOn), onclick: () => {
           trayOn = !trayOn;
           try { localStorage.setItem(TRAY, trayOn ? '1' : ''); } catch { /* off */ }
           drawHead(); draw();
@@ -724,13 +721,13 @@ export async function calendar(): Promise<void> {
           if (await editEvent(calendars, selected).catch(e => { flash('error', message(e)); return false; })) await refresh();
         }, 'secondary'), menuButton(() => dayMenu(day)))),
       list.length ? h('div', { class: 'day-list' }, list.map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))) : empty(t('일정 없음')),
-      h('h3', { class: 'small muted' }, t('이 날의 할 일')), due);
-    void taskList(due, { filter: x => x.due === day || x.day === day, due: day, compact: true, list: 'all' }).catch(e => replace(due, h('p', { class: 'flash error' }, message(e))));
+      todo && [h('h3', { class: 'small muted' }, t('이 날의 할 일')), due]);
+    void todo?.list(due, { filter: x => x.due === day || x.day === day, due: day, compact: true, list: 'all' }).catch(e => replace(due, h('p', { class: 'flash error' }, message(e))));
   }
 
   const todoMenu = (x: Task): MenuSection[] => [{ title: x.text, items: [
-    { label: t('열기'), detail: t('할 일에서'), run: () => go(`/todo?t=${encodeURIComponent(x.id)}`) },
-    { label: t('시간 잡기…'), run: async () => { if (await askTime(x)) await refresh(); } },
+    { label: t('열기'), detail: t('할 일에서'), run: () => go(href('task', x.id)!) },
+    { label: t('시간 잡기…'), run: async () => { if (await todo!.askTime(x)) await refresh(); } },
     { label: t('오늘 할 것으로'), disabled: x.day === today, run: () => after(meantFor(today)(x)) },
     { label: t('끝남'), run: () => finish(x.id, true) } ] }];
   function carry<E extends HTMLElement>(el: E, x: Task): E {
@@ -750,14 +747,14 @@ export async function calendar(): Promise<void> {
     if (!trayOn) { replace(tray); return; }
     const now = new Date();
     const placed = (x: Task) => x.blocks.some(b => new Date(b.end) > now);
-    const list = todos.filter(x => !x.parent).sort((a, b) => (comes(a) || '9').localeCompare(comes(b) || '9') || a.rank - b.rank);
-    const rows = (xs: Task[]) => h('ul', { class: 'cal-tray-rows' }, xs.map(x => carry(h('li', { 'data-task': x.id },
+    const list = todos.filter(x => !x.parent).map(x => ({ x, said: todo!.said(x) })).sort((a, b) => (a.said.on || '9').localeCompare(b.said.on || '9') || a.x.rank - b.x.rank);
+    const rows = (xs: typeof list) => h('ul', { class: 'cal-tray-rows' }, xs.map(({ x, said }) => carry(h('li', { 'data-task': x.id },
       h('input', { type: 'checkbox', 'aria-label': t('끝냄: {text}', { text: x.text }), onchange: () => void finish(x.id, true) }),
       h('span', { class: 'text' }, x.text),
-      comes(x) && h('span', { class: `small ${lateBy(x) ? 'late' : 'muted'}` }, lateBy(x) ? t('{n}일 지남', { n: lateBy(x) }) : dayWord(comes(x))),
+      said.text && h('span', { class: `small ${said.tone === 'bad' ? 'late' : 'muted'}` }, said.text),
       menuButton(() => todoMenu(x))), x)));
-    const free = list.filter(x => !placed(x)), taken = list.filter(placed);
-    replace(tray, h('h2', null, link('/todo', t('할 일')), ' ', help(t('시간이나 날에 끌어 놓으세요. 시간에 놓으면 그 시간이 일정으로 잡히고, 날에 놓으면 그 날 할 것이 됩니다.'))),
+    const free = list.filter(y => !placed(y.x)), taken = list.filter(y => placed(y.x));
+    replace(tray, h('h2', null, ref('app', 'todo', t('할 일')), ' ', help(t('시간이나 날에 끌어 놓으세요. 시간에 놓으면 그 시간이 일정으로 잡히고, 날에 놓으면 그 날 할 것이 됩니다.'))),
       free.length > 0 ? rows(free) : empty(t('자리를 정할 할 일이 없습니다.')),
       taken.length > 0 && [groupHead(t('시간을 잡은 것'), String(taken.length)), rows(taken)]);
   }
@@ -819,7 +816,7 @@ export async function calendar(): Promise<void> {
         ev.preventDefault(); menu({ x: ev.clientX, y: ev.clientY }, dayMenu(k, minutesAt(ev)));
       });
       dropTarget(col, ev => { const o = dragging!; void drop(o, dayDelta(o, k), o.allday ? undefined : minutesAt(ev)); },
-        (x, ev) => { const at = fromServer(k); at.setMinutes(minutesAt(ev)); return takeTime(x, at); });
+        (x, ev) => { const at = fromServer(k); at.setMinutes(minutesAt(ev)); return todo!.takeTime(x, at); });
       return col;
     });
     const body = h('div', { class: 'wk-body' }, hours, cols);
@@ -874,7 +871,7 @@ export async function calendar(): Promise<void> {
     if (!same) draw();  // what is at hand stays while the new range is read: a day's events are that day's in any range
     replace(status, t('일정을 불러오는 중…'));
     try {
-      const [r, own] = await Promise.all([cal.get(range), cal.get('/tasks?list=all')]);
+      const [r, own] = await Promise.all([cal.get(range), todo ? cal.get('/tasks?list=all') : { tasks: [] }]);
       if (version !== rangeVersion || !head.isConnected) return;
       const scroll = week.querySelector('.wk-body')?.scrollTop;
       events = r.events;

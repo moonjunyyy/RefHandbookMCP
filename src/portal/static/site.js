@@ -71,6 +71,7 @@ const EN = {
   "화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.": "The page’s address {at} goes with it. Only you and the administrators see it.",
   "알렸습니다. 답은 보드의 제보에 남습니다.": "Reported. The answer will be under Reports on the board.",
   "알리기": "Report",
+  "저장하지 않은 변경을 버리고 이동할까요?": "Discard unsaved changes and leave?",
   "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
   "취소": "Cancel",
@@ -201,6 +202,8 @@ const frame = {
   frame: 0,
   cards: [],
   pages: [],
+  kinds: {},
+  parts: {},
   menu: [],
   sizes: [],
   grid: 1,
@@ -227,11 +230,11 @@ const inRange = (value, max) => typeof value === "number" && Number.isInteger(va
 const fontSheet = (id, look = frame.look) => `${look.fonts}${id}.css`;
 function previewFonts(ids = []) {
   for (const id of ids) {
-    const href = fontSheet(id);
+    const href2 = fontSheet(id);
     if (!frame.look.fonts || document.head.querySelector(`link[data-font-preview="${CSS.escape(id)}"]`)) continue;
     const l = document.createElement("link");
     l.rel = "stylesheet";
-    l.href = href;
+    l.href = href2;
     l.dataset.fontPreview = id;
     document.head.append(l);
   }
@@ -284,11 +287,11 @@ function putLook(t2) {
   for (const [k, v] of Object.entries({ ...dark ? t2.dark : t2.light, ...t2.both })) el.style.setProperty(`--${k}`, v);
   const kept = Array.from(document.head.querySelectorAll("link[data-look-font]"));
   for (const l of kept) if (!t2.fonts.includes(l.getAttribute("href") ?? "")) l.remove();
-  for (const href of t2.fonts) {
-    if (kept.some((l2) => l2.getAttribute("href") === href && l2.isConnected)) continue;
+  for (const href2 of t2.fonts) {
+    if (kept.some((l2) => l2.getAttribute("href") === href2 && l2.isConnected)) continue;
     const l = document.createElement("link");
     l.rel = "stylesheet";
-    l.href = href;
+    l.href = href2;
     l.setAttribute("data-look-font", "");
     document.head.append(l);
   }
@@ -364,6 +367,8 @@ async function load() {
   }
   frame.cards = (frame.cards ?? []).map((c) => ({ description: "", about: "", tags: [], code: [], icon: "", href: "", optional: true, default: false, links: [], widgets: [], ...c })).map((c) => typeof c.code === "string" ? { ...c, code: c.code ? [{ label: "", value: c.code }] : [] } : c);
   frame.menu ??= [];
+  frame.kinds ??= {};
+  frame.parts ??= {};
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: "1x1", cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given = frame.look ?? {};
@@ -496,9 +501,9 @@ const account = () => api(`${frame.portal}/api/v1`);
 function message(e) {
   return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
 }
-function current(href) {
+function current(href2) {
   const path = location.pathname.replace(/\/$/, "") || "/";
-  const h2 = href.replace(/\/$/, "") || "/";
+  const h2 = href2.replace(/\/$/, "") || "/";
   return h2 === "/" ? path === "/" : path === h2 || path.startsWith(h2 + "/");
 }
 function hoverMenu(d) {
@@ -688,8 +693,8 @@ function header() {
     });
     barWatch.observe(top);
   }
-  if (!closing) {
-    closing = true;
+  if (!closing$1) {
+    closing$1 = true;
     document.addEventListener("click", (ev) => {
       for (const d of nav.querySelectorAll("details[open]")) if (!d.contains(ev.target)) d.removeAttribute("open");
     });
@@ -698,7 +703,7 @@ function header() {
     });
   }
 }
-let closing = false;
+let closing$1 = false;
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
@@ -762,12 +767,12 @@ function settle(row, name = "") {
   else requestAnimationFrame(place);
   return row;
 }
-function tabCurrent(href, all) {
+function tabCurrent(href2, all) {
   const path = location.pathname.replace(/\/$/, "");
   const norm2 = (x) => x.replace(/\/$/, "");
   const under = all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/"));
   const best = under.sort((a, b) => norm2(b).length - norm2(a).length)[0];
-  return best !== void 0 && norm2(best) === norm2(href);
+  return best !== void 0 && norm2(best) === norm2(href2);
 }
 function section(heading, ...body) {
   return h("section", { class: "card section" }, heading && h("h2", null, heading), ...body);
@@ -1217,16 +1222,37 @@ function go(path) {
   history.pushState(null, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
-function link(href, ...children) {
-  return h("a", { href }, ...children);
+function link(href2, ...children) {
+  return h("a", { href: href2 }, ...children);
 }
-function primaryLink(href, text) {
-  const a = link(href, text);
+function primaryLink(href2, text) {
+  const a = link(href2, text);
   a.className = "primary";
   return a;
 }
 const when = (ts) => ts ? new Date(ts * 1e3).toLocaleString(locale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-";
 const num = (n) => n ? n.toLocaleString(locale()) : "-";
+function href(kind, id = "") {
+  if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
+  return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
+}
+function ref(kind, id, words = id) {
+  const to = href(kind, id);
+  return to ? link(to, words) : words instanceof HTMLElement ? words : h("span", null, words);
+}
+const person = (uid) => ref("person", uid, h("code", null, uid));
+async function parts(app) {
+  const module = frame.parts[app];
+  try {
+    return module ? await import(
+      /* @vite-ignore */
+      module
+    ) : null;
+  } catch (e) {
+    console.warn("parts", app, e);
+    return null;
+  }
+}
 function store(app) {
   const uid = frame.uid;
   const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
@@ -1310,7 +1336,19 @@ function store(app) {
     }
   };
 }
-const hostContext = () => ({ frame, prefs, t, lang: lang(), theme: frame.theme, go, api });
+const hostContext = () => ({ frame, prefs, t, lang: lang(), theme: frame.theme, go, api, href, ref, parts });
+let drafts = [];
+const unsaved = () => drafts.some((d) => d.at.isConnected && d.dirty());
+const closing = (ev) => {
+  if (unsaved()) {
+    ev.preventDefault();
+    ev.returnValue = "";
+  }
+};
+function mayLeave() {
+  return !unsaved() || window.confirm(t("저장하지 않은 변경을 버리고 이동할까요?"));
+}
+const MOVED = "page-moved";
 function pageContext(app, path) {
   const base = `/apps/${app}/`;
   const sheets = [];
@@ -1322,10 +1360,22 @@ function pageContext(app, path) {
     sheets.push(el);
     document.head.append(el);
   });
+  const guard2 = (at, dirty) => {
+    drafts.push({ at, dirty });
+    window.addEventListener("beforeunload", closing);
+  };
+  const move = (to) => {
+    if (!mayLeave()) return false;
+    history.pushState(null, "", to);
+    document.dispatchEvent(new Event(MOVED));
+    return true;
+  };
   return {
-    ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style },
+    ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style, guard: guard2, move },
     clear: () => {
       for (const el of sheets.splice(0)) el.remove();
+      drafts = [];
+      window.removeEventListener("beforeunload", closing);
     }
   };
 }
@@ -1893,6 +1943,7 @@ export {
   LANGS,
   LAUNCHER,
   LOOK_KINDS,
+  MOVED,
   THEMES,
   account,
   act,
@@ -1931,6 +1982,7 @@ export {
   h,
   header,
   help,
+  href,
   isUnit,
   items,
   keys,
@@ -1945,6 +1997,7 @@ export {
   lookColors,
   lookTokens,
   main,
+  mayLeave,
   menu,
   menuButton,
   message,
@@ -1963,10 +2016,13 @@ export {
   pageAt,
   pageHead,
   paramsOf,
+  parts,
   peek,
+  person,
   prefs,
   previewFonts,
   primaryLink,
+  ref,
   refresh,
   replace,
   report,

@@ -9,6 +9,10 @@ module  = "/apps/site/apps/vault.js"
 pages   = ["/vault", "/vault/"]
 widgets = "/apps/site/widgets/vault.js"
 
+[kind]                                         # 노트의 {id} 는 <볼트>/<길>
+note  = "/vault/{id}"
+vault = "/vault/{id}"
+
 [widget]
 recent = { size = "1x2", ask = ["vault", "form"] }
 tags   = { size = "1x2", ask = ["vault"] }

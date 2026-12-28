@@ -9,6 +9,7 @@ service = "handbook"
 module  = "/apps/site/apps/refhandbook.js"
 pages   = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/", "/sandbox", "/sandbox/"]
 connect = "https://@@domain@@/mcp"
+provides = "/apps/site/parts/refhandbook.js"   # 다른 앱이 빌려 쓰는 부품
 
 [link]
 graph     = "/handbook"
@@ -18,6 +19,10 @@ files     = "/agents/files"
 runs      = "/agents/"
 presets   = "/agents/presets"
 keys      = "/agents/keys"
+
+[kind]
+preset = "/agents/presets/{id}"
+layer  = "/sandbox/units/{id}"                 # 기능 단위
 
 [route]
 "/handbook/api/"                       = { as = "api", body = "" }
