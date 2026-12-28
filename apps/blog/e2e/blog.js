@@ -1,0 +1,152 @@
+// The blog (docs/blog.md) in Chromium, both sides of it over its own service: what anyone reads on the public host — the
+// list and its tags, a post with its formulas, a figure one works with (its size, its look, what it may not reach), the
+// other addresses of the host, the header of someone who is not signed in at a phone's width — and what is written on the
+// site: a new post, its reading beside it, files dropped on it, saving, publishing, changing, an address that moved,
+// withdrawing, deleting, and one who may not write.
+const { run } = require('../../../web/e2e/kit');
+const host = require('../../../web/e2e/blog-host');
+
+run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock, shot }) => {
+  // ── read, by someone who is not signed in ──
+  const asked = [], wrong = [];
+  const sought = (url) => /^\/(no-such-post|시험-글-하나|옮긴-글)$/.test(decodeURIComponent(new URL(url || host.ORIGIN).pathname));  // asked for to find nothing there
+  const reader = async (options = {}) => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ko-KR', ...options });
+    await host.install(c, asked);
+    const p = await c.newPage();
+    p.on('pageerror', (e) => wrong.push(String(e)));
+    p.on('console', (m) => { if (m.type() === 'error' && !sought(m.location().url)) wrong.push(`${m.text().slice(0, 160)} ${m.location().url}`); });
+    return p;
+  };
+  const at = async (p, to) => { await p.goto(host.ORIGIN + to, { waitUntil: 'networkidle' }); await sleep(200); };
+  const r = await reader();
+  await at(r, '/');
+  const titles = () => r.$$eval('.blog-list h2', (all) => all.map((x) => x.textContent));
+  step('공개 호스트의 첫 화면은 글의 목록이다: 새 글부터, 머리에는 열린 것과 로그인', (await titles())[0] === '공액 복소평면으로 읽는 회로' && (await titles()).length === 3
+    && (await r.$eval('header nav a[aria-current=page]', (a) => a.textContent)).includes('블로그') && (await r.$eval('header nav > a:last-child', (a) => a.href)) === 'https://www.m00nny.kr/auth/login', (await titles()).join(' | '));
+  await r.click('main .segs a:has-text("푸리에")');
+  await r.waitForLoadState('networkidle');
+  step('태그를 고르면 그 글만 남고, 고른 것이 표시된다', (await titles()).join() === '맞바꾸어 읽기: 회로의 쌍대성과 푸리에 변환' && !!(await r.$('main .segs a[aria-current] .mark')), (await titles()).join(' | '));
+
+  await at(r, '/conjugate-planes');
+  const fig = await (await r.waitForSelector('.post figure.wide > iframe[data-fits]')).contentFrame();
+  await fig.waitForSelector('#right text');
+  const seen = await r.evaluate(() => { const f = document.querySelector('.post iframe'), d = f.getBoundingClientRect(), t = document.querySelector('.post > p').getBoundingClientRect();
+    return { math: document.querySelectorAll('.post .katex').length, wide: Math.round(d.width), text: Math.round(t.width), high: Math.round(d.height), box: f.getAttribute('sandbox') }; });
+  const inside = await fig.evaluate(() => ({ high: document.body.getBoundingClientRect().height, scroll: document.documentElement.scrollHeight > innerHeight + 1,
+    origin: self.origin, card: getComputedStyle(document.querySelector('.board')).backgroundColor }));
+  step('글에는 수식이 그려지고, 만져 보는 자료는 글줄보다 넓게 제 키만큼 선다', seen.math > 10 && seen.wide > seen.text + 200 && Math.abs(seen.high - inside.high) <= 1 && !inside.scroll, JSON.stringify([seen, inside]));
+  const circle = () => fig.evaluate(() => [...document.querySelectorAll('#left polyline')].map((x) => x.getBBox().width).filter((w) => w > 60));
+  const range = (id, v) => fig.evaluate(([k, x]) => { const el = document.getElementById(k); el.value = x; el.dispatchEvent(new Event('input')); }, [id, v]);
+  const two = await circle(); await range('amp', 4); const four = await circle(); await range('amp', 1); const one = await fig.evaluate(() => [...document.querySelectorAll('#left polyline')].map((x) => x.getBBox().width));
+  step('전류 크기를 바꾸면 전류의 원만 그 비로 커지고 작아진다: 4 A 는 2 A 의 두 배, 전압의 원은 그대로',
+    Math.abs(four[1] / two[1] - 2) < .02 && Math.abs(four[0] - two[0]) < .5 && one.some((w) => Math.abs(w - two[1] / 2) < 1), JSON.stringify([two, four, one]));
+  await range('amp', 2);
+  const said = [];
+  for (let i = 0; i < 7; i += 1) { await fig.click(`#nav button:nth-child(${i + 1})`); said.push(await fig.evaluate(() => [document.querySelector('#nav [aria-pressed=true]').textContent, document.getElementById('formula').textContent.length > 5, document.querySelectorAll('#right *').length > 8, /NaN|undefined|Infinity/.test(document.body.innerHTML)])); }
+  step('일곱 장이 모두 그려진다', said.length === 7 && said.every(([, a, b, bad]) => a && b && !bad), said.map((x) => x[0]).join(' · '));
+  await fig.click('#nav button:nth-child(1)');
+  const before = wrong.length;
+  const out = await fig.evaluate(async () => { const tried = []; for (const f of [() => document.cookie, () => localStorage.length, () => fetch('/feed.xml').then((x) => x.text()), () => parent.document.title])
+    { try { tried.push(typeof await f()); } catch (e) { tried.push(e.name); } } return tried; });
+  step('자료는 제 상자 밖에 닿지 못한다: 쿠키, 저장소, 호스트의 다른 주소, 글의 문서', out.every((x) => /Error/.test(x)), out.join());
+  await sleep(100);
+  wrong.length = before;  // what it was refused is said in the console
+  await r.click('header .scheme');
+  await sleep(250);
+  const dark = await fig.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.querySelector('.board')).backgroundColor]);
+  step('어둡게 바꾸면 글도 자료도 바뀌고, 다른 글에서도 그대로다', dark[0] === 'dark' && dark[1] !== inside.card, dark.join());
+  // the other app that stands there, holding a board of the post (the equations' build, their own repository's: EQ_ROOT)
+  if (mock.equations) {
+    const held = await r.waitForSelector('.post iframe[src^="/apps/eq-sandbox/?from="]');
+    await held.scrollIntoViewIfNeeded();
+    const b = await held.contentFrame();
+    await b.waitForSelector('li.expr');
+    step('글에 붙인 작업판은 수학 샌드박스가 그 자리에 연다: 머리 없이, 글과 같은 밝기로', (await b.$$('li.expr')).length === 4 && !(await b.$('body > header')) && (await b.evaluate(() => document.documentElement.dataset.theme)) === 'dark');
+    await at(r, '/apps/eq-sandbox/');
+    step('수학 샌드박스는 공개 호스트에서 로그인 없이 열린다', !!(await r.waitForSelector('input.formula')) && (await r.$eval('header nav a[aria-current=page]', (a) => a.textContent)).includes('수학 샌드박스'));
+  }
+  await at(r, '/field-equations');
+  const pictures = await r.$$eval('.post figure > img', (all) => all.map((x) => [x.complete && x.naturalWidth, x.alt.length > 10]));
+  step('…그림은 제자리에 서고 설명이 아래에 있다', (await r.evaluate(() => document.documentElement.dataset.theme)) === 'dark' && pictures.length === 2 && (await r.$$('.post figcaption')).length === 2, JSON.stringify(pictures));
+  step('사이트의 API 도 쿠키도 부르지 않는다', asked.every((x) => x.startsWith(host.ORIGIN)) && !asked.some((x) => /\/api\/(?!v1\/me$)/.test(x.replace(host.ORIGIN, ''))), [...new Set(asked.filter((x) => x.includes('/api/')))].join());
+  const gone = await r.goto(`${host.ORIGIN}/no-such-post`);
+  step('없는 주소는 404 이고 목록으로 가는 길이 있다', gone.status() === 404 && !!(await r.$('main a.button[href="/"]')));
+  const phone = await reader({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  await at(phone, '/conjugate-planes');
+  const small = await phone.evaluate(() => ({ wide: document.documentElement.scrollWidth, head: document.querySelector('header').getBoundingClientRect().height, bar: [...document.querySelectorAll('header nav a')].filter((a) => a.offsetWidth).map((a) => a.textContent) }));
+  const tray = await (await (await phone.waitForSelector('.post iframe[data-fits]')).contentFrame()).evaluate(() => { const n = document.getElementById('nav'); return [n.getBoundingClientRect().height, n.scrollWidth > n.clientWidth, document.documentElement.scrollWidth <= innerWidth]; });
+  step('폰: 넘치지 않고, 장을 고르는 줄은 한 줄로 밀린다', small.wide === 360 && small.head < 75 && small.bar[0].includes('블로그') && tray[0] < 60 && tray[1] && tray[2], JSON.stringify([small, tray]));
+  const words = await reader({ javaScriptEnabled: false });
+  await at(words, '/duality-fourier');
+  step('스크립트가 없어도 제목과 글은 읽힌다', (await words.textContent('main h1')).startsWith('맞바꾸어') && (await words.textContent('.written')).includes('## 샘플링하면'));
+
+  // ── written, by someone who may ──
+  // the card is theirs alone who may write (app.toml `groups`): the mock's person has it here and in no other test
+  mock.addCard({ id: 'blog', title: '블로그', description: '누구나 읽는 글을 쓰는 곳', about: '', tags: ['글쓰기', '자료'], code: '', icon: '🖋️', href: '/blog', optional: true, default: true, links: [{ label: '블로그', href: '/blog' }], widgets: [] });
+  await open('/blog', '.blog-mine li');
+  step('쓰는 곳: 글마다 제목 · 상태 · 태그', (await page.$$('.blog-mine li')).length === 3 && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
+  await page.click('.blog-tools button');
+  await page.fill('dialog input[name=title]', '시험 글 하나');
+  await page.click('dialog button:has-text("쓰기")');
+  await page.waitForSelector('.blog-write textarea');
+  const id = new URL(page.url()).pathname.split('/').pop();
+  step('제목을 적으면 초안이 생기고 쓰는 화면이 열린다: 주소는 제목에서', (await page.inputValue('input[name=slug]')) === '시험-글-하나' && (await page.textContent('.blog-tools .tag')) === '초안');
+  await page.fill('.blog-write textarea', '첫 줄 $x^2$가 있다.\n\n## 둘째\n\n끝.');
+  await page.waitForSelector('.writing-read .katex');
+  // a page to work with and a picture, dropped on the writing
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['<!doctype html><link rel="stylesheet" href="/auth/static/style.css"><link rel="stylesheet" href="/auth/static/figure.css"><p id="n">0</p><button type="button" onclick="n.textContent=+n.textContent+1">+</button><script src="/auth/static/figure.js"></script>'], 'count.html', { type: 'text/html' }));
+    dt.items.add(new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="5"/></svg>'], 'dot.svg', { type: 'image/svg+xml' }));
+    const el = document.querySelector('.blog-write'), t = document.querySelector('.blog-write textarea');
+    t.setSelectionRange(t.value.length, t.value.length);
+    el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForSelector('.writing-read iframe[data-fits]');
+  await page.waitForFunction(() => document.querySelectorAll('.blog-files li').length === 2);
+  step('끌어다 놓은 파일이 붙고 본문에 자리가 생긴다', (await page.inputValue('.blog-write textarea')).endsWith('끝.\n\n![](count.html)\n\n![](dot.svg)\n\n'), JSON.stringify(await page.inputValue('.blog-write textarea')));
+  const f = await (await page.$('.writing-read iframe')).contentFrame();
+  await f.click('button'); await f.click('button');
+  await page.fill('.blog-write textarea', (await page.inputValue('.blog-write textarea')).replace('첫 줄', '고친 첫 줄'));
+  await page.waitForFunction(() => document.querySelector('.writing-read p').textContent.startsWith('고친'));
+  step('글을 고쳐도 만지던 자료는 그대로다', (await f.textContent('#n')) === '2', await f.textContent('#n').catch(String));
+  step('저장하기 전에는 그렇게 말한다', (await page.textContent('.blog-tools [role=status]')).includes('저장하지 않은'));
+  await page.focus('.blog-write textarea');
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => !document.querySelector('.blog-tools [role=status]').textContent);
+  const drafted = await r.goto(`${host.ORIGIN}/시험-글-하나`);
+  step('저장한 초안은 밖에서 보이지 않는다', drafted.status() === 404);
+  await page.click('.blog-tools button:has-text("공개하기")');
+  await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '공개');
+  await at(r, '/시험-글-하나');
+  step('공개하면 읽힌다: 첫째로, 파일과 함께', (await r.textContent('.post > p')).startsWith('고친 첫 줄') && !!(await r.waitForSelector('.post iframe[data-fits]')) && (await r.$eval('.post figure > img', (x) => x.naturalWidth > 0)));
+  await page.fill('.blog-write textarea', '아주 다른 글');
+  await page.fill('input[name=slug]', '옮긴-글');
+  await page.click('.blog-tools button:has-text("저장")');
+  await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent !== '공개');
+  await r.goto(`${host.ORIGIN}/시험-글-하나`);
+  await r.waitForSelector('.post > p');
+  step('고쳐 저장한 것은 다시 공개할 때까지 밖에 없고, 옮긴 주소로는 전의 주소가 이어진다', new URL(r.url()).pathname === `/${encodeURIComponent('옮긴-글')}` && (await r.textContent('.post')).startsWith('고친 첫 줄') && (await page.textContent('.blog-tools .tag')) === '고친 뒤 공개하지 않음', `${decodeURIComponent(r.url())} · ${await page.textContent('.blog-tools .tag')}`);
+  await shot('write');
+  let asks = 0;
+  page.once('dialog', (d) => { asks += 1; void d.dismiss(); });
+  await page.fill('.blog-write textarea', '저장하지 않은 글');
+  await page.click('header a[href="/calendar"]');
+  await sleep(200);
+  step('저장하지 않고 떠나려 하면 묻는다', asks === 1 && new URL(page.url()).pathname === `/blog/${id}`);
+  await page.click('.blog-tools button:has-text("고친 것 공개하기")');
+  await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '공개');
+  await page.click('.blog-tools button[aria-haspopup], .blog-tools button.more');
+  await pick('공개 거두기');
+  await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '초안');
+  step('공개를 거두면 밖에서 사라지고 글은 남는다', (await r.goto(`${host.ORIGIN}/옮긴-글`)).status() === 404 && (await page.inputValue('.blog-write textarea')) === '저장하지 않은 글');
+  await page.click('.blog-tools button[aria-haspopup], .blog-tools button.more');
+  await pick('지우기');
+  await page.click('dialog button:has-text("지우기")');
+  await page.waitForSelector('.blog-mine');
+  step('지우면 목록으로 돌아온다', (await page.$$('.blog-mine li')).length === 3 && new URL(page.url()).pathname === '/blog');
+  step('밖의 페이지에 오류가 없다', wrong.length === 0, wrong.join(' | ').slice(0, 400));
+  host.stop();
+});

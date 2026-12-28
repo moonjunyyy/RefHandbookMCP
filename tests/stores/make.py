@@ -17,7 +17,7 @@ from types import SimpleNamespace
 OPENS = {  # the store -> what opens it: a class of the services, and what it is given besides the path
     "requests": ("portal.requests:RequestStore",), "invites": ("portal.invites:InviteStore",),
     "projects": ("portal.projects:ProjectStore",), "devices": ("portal.devices:DeviceStore", "a secret"),
-    "apps": ("portal.apps:Store",), "vault": ("portal.vault:Registry",), "calendar": ("portal.calendar:Store",),
+    "apps": ("portal.apps:Store",), "blog": ("portal.blog:Blog", None), "vault": ("portal.vault:Registry",), "calendar": ("portal.calendar:Store",),
     "auth": ("refhandbook.remote:SQLiteOAuthProvider",), "agent-keys": ("refhandbook.agents.keys:KeyStore",),
     "board": ("refhandbook.board:Board",), "reports": ("refhandbook.reports:Reports",)}
 SAME_FILE = {"reports": "board"}

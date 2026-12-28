@@ -1,0 +1,19 @@
+/* blog.css — the pages of the public host (portal/blog.py, docs/blog.md): the list, a post's head, the way to the next. A post
+   itself is post.css. Tokens only. */
+@import url("post.css");
+.blog-column { max-width: 44rem; margin-inline: auto; }
+.blog-post > header { max-width: 44rem; margin: var(--s4) auto var(--s5); }
+.blog-post > header h1 { margin: 0 0 var(--s2); font-size: clamp(1.6rem, 1.2rem + 1.8vw, 2.3rem); line-height: 1.25; text-wrap: balance; }
+.blog-post > header .lead { margin: 0 0 var(--s3); color: var(--muted); font-size: 1.08rem; line-height: 1.6; }
+.blog-post > header p:last-child { margin: 0; }
+.blog-list { list-style: none; margin: var(--s4) 0 0; padding: 0; }
+.blog-list > li { border-top: 1px solid var(--line); }
+.blog-list article { position: relative; padding: var(--s4) 0; }
+.blog-list h2 { margin: 0 0 var(--s1); font-size: 1.25rem; line-height: 1.35; }
+.blog-list h2 a { color: var(--text); text-decoration: none; }
+.blog-list h2 a::after { content: ""; position: absolute; inset: 0; }  /* the whole line leads there */
+.blog-list article:hover h2 a { color: var(--accent); }
+.blog-list p { margin: 0 0 var(--s1); }
+.blog-more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s3); max-width: 44rem; margin: var(--s5) auto 0; padding-top: var(--s4); border-top: 1px solid var(--line); }
+.blog-more a { display: grid; gap: var(--s1); flex: 1 1 14rem; text-decoration: none; }
+.blog-more .next { text-align: end; }

@@ -43,6 +43,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -139,6 +140,8 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
                                        '        proxy_set_header X-Auth-Token "";\n'
                                        f"        proxy_pass {f.upstream('sso')};\n    }}\n")}
     extra |= {k: f.extra.get(k, default) for k, default in ROUTER_KEYS.items()}
+    hosts = f" {site.public.host}" if site.public else ""
+    extra |= {"hosts_sp": hosts, "public_locations": textwrap.indent(site_mod.render_public(site, f.name, f), "    ")}
     extra |= _samba(f)
     extra["vault_roots"] = vault_roots_of(f)  # where a vault may be: the vault's service and root's reconciler read one value
 
@@ -152,7 +155,7 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
             **extra, "socket_unit": f.unit(role), "socket_role": role, "socket_port": str(f.ports[role])}), 0o644)
            for role in LISTENING if f.ports.get(role)},
         **{f"/etc/systemd/system/{f.name}-{h}": (t(h), 0o644) for h in HELPERS},
-        f"/etc/nginx/sites-available/{f.domain}.conf": (t("site.conf"), 0o644),
+        f"/etc/nginx/sites-available/{f.domain}.conf": (t("site.conf") + (_public(f, site.public.host, extra) if site.public else ""), 0o644),
         f"/etc/nginx/snippets/{f.name}-proxy.conf": (t("proxy.conf"), 0o644),
         f"/etc/nginx/snippets/{f.name}-apps-map.conf": (site_mod.render_map(site, f.name), 0o644),
         f"/etc/nginx/snippets/{f.name}-apps.conf": (site_mod.render_locations(site, f.name, live), 0o644),
@@ -168,6 +171,12 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
     if f.router:
         out[f"/etc/{f.name}/router/{f.domain}.conf"] = (t("router.conf"), 0o644)
     return out
+
+
+def _public(f: Facts, host: str, extra: dict[str, str]) -> str:
+    """The server of what anyone reads: a host of its own beside the site's, reached the same way."""
+    plain = "" if f.router else f"server {{\n    listen 80;\n    server_name {host};\n    return 301 https://{host}$request_uri;\n}}\n"  # the router sends http on
+    return "\n" + f.substitute((TEMPLATES / "public.conf").read_text(), {**extra, "public_server": host}) + plain
 
 
 def _audience(site, f: Facts, role: str) -> str:  # noqa: ANN001 — site: portal.site.Site

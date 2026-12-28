@@ -92,7 +92,7 @@ sudo deploy/install.sh --back inference                      # 직전 게시로 
 | `pages` | 그 모듈이 그리는 주소. `/` 로 끝나면 그 아래 전부. 빌드가 있는 앱은 적지 않으면 `/apps/<id>/` |
 | `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다. `module` 이 적은 파일이 그 안에 있어야 게시된다 |
 | `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다. 둘 수 있는 양은 아래 "저장소의 양" |
-| `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `handbook`). 토큰은 앱의 `id` 앞으로 나온다 |
+| `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `handbook`, `apps`). 토큰은 앱의 `id` 앞으로 나온다 |
 | `upstream`, `audience` | 서비스가 사이트의 것이 아니거나, 토큰의 주인이 `id` 와 다를 때 |
 | `default` | `true` 면 새 계정에서 켜진 채로 시작한다 |
 | `optional` | `false` 면 끌 수 없고 앱 가게에 서지 않는다 |
@@ -102,6 +102,9 @@ sudo deploy/install.sh --back inference                      # 직전 게시로 
 | `public` | `true` 면 파일을 로그인 없이 낸다 |
 | `provides` | 다른 앱이 빌려 쓰는 부품의 모듈. 아래 "다른 앱에게 주는 것" |
 | `reports` | 불편을 알리는 곳 `{ post, page }` |
+| `open` | `true` 면 같은 빌드를 공개 호스트에도 내어 로그인하지 않은 사람이 쓴다(`docs/blog.md`) |
+| `opens` | 글에 붙은 파일 가운데 이 앱이 여는 것: 파일 이름의 끝 → 여는 주소. `{file}` 에 파일의 주소가 들어간다 |
+| `host` | 공개 호스트의 이름. 그 호스트의 모든 주소를 이 앱의 서비스가 답한다. 사이트에 하나이고, 블로그의 것이다 |
 
 ### 저장소의 양: `[storage]`
 

@@ -437,6 +437,8 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
                              "look": site.look_in(lang),
                              # signed out: nothing of the site's apps (their names, abouts, addresses) — the sign-in only
                              "cards": [card(a) for a in site.cards(groups)] if uid else [],
+                             # …and what anyone may open: the public host and what stands there (docs/blog.md)
+                             "open": [] if uid else site.for_anyone(lang),
                              # what the site's shell mounts: each app's module and its paths (docs/frame.md §1.8)
                              "pages": site.pages_for(groups) if uid else [],
                              # what the apps are to each other: where a thing of each kind opens, the parts they lend (§1.9)

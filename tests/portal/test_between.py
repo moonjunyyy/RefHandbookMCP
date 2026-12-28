@@ -92,7 +92,8 @@ def test_what_the_apps_share_is_asked_for_at_its_address():
     import from there, as they do the frame, so that it is one instance and they do not change when it does."""
     at = {f"/apps/site/{p.relative_to(WEB).with_suffix('.js')}": p for p in (WEB / "shared").glob("*/*.ts") if front.ours(p)}
     used: dict[str, set[str]] = {}
-    for app, files in _owned().items():
+    public = ["src/portal/static/blog.js"]  # the public host's pages stand on them too, and are no app's (docs/blog.md)
+    for app, files in [*_owned().items(), ("the public host", public)]:
         for to in {x for f in files for x in IMPORT.findall((ROOT / f).read_text()) if x.startswith("/apps/")}:
             assert to in at, f"{app}: no such shared module: {to}"
             for f in _reached([at[to]]):  # with what it stands on

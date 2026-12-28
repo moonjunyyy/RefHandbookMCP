@@ -36,7 +36,7 @@ const CARDS = [
   { id: 'vault', title: '노트', description: 'Obsidian 볼트를 브라우저에서', about: '내 저장소의 마크다운 볼트를 읽고 고칩니다. 검색, 백링크, 최근 노트.', tags: ['글쓰기', '연구'], code: '', icon: '📝', href: '/vault', optional: true, default: true,
     links: [{ label: '노트', href: '/vault' }], widgets: [{ id: 'recent', params: [P_VAULT, P_FORM_RECENT], title: '최근 노트', description: '마지막으로 고친 노트 다섯', href: W('vault'), size: '1x2' },
                                                           { id: 'tags', params: [P_VAULT], title: '태그', description: '볼트의 태그', href: W('vault'), size: '1x2' }, { id: 'home', title: 'Home', description: '볼트의 Home 노트를 그대로 — 큰 칸', href: W('vault'), size: '2x2' }] },
-  { id: 'eq-sandbox', title: '수식 플립플롭', description: '수식을 블록처럼 뒤집고 옮기는 작업판', about: '방정식의 항을 끌어 옮기고 뒤집어 정리합니다.', tags: ['연구', '도구'], code: '', icon: '🧮', href: '/apps/eq-sandbox/', optional: true,
+  { id: 'eq-sandbox', title: '수학 샌드박스', description: '수식을 블록처럼 뒤집고 옮기는 작업판', about: '방정식의 항을 끌어 옮기고 뒤집어 정리합니다.', tags: ['연구', '도구'], code: '', icon: '🧮', href: '/apps/eq-sandbox/', optional: true,
     links: [{ label: '열기', href: '/apps/eq-sandbox/' }], widgets: [{ id: 'boards', title: '최근 작업판', description: '최근에 연 작업판으로 바로', href: '/apps/eq-sandbox/widget.js', size: '1x1' }] },
   { id: 'wordgen', title: '글타래', description: '소설을 위한 키워드와 집필 메모', about: '무작위 키워드로 이야기를 틔웁니다.', tags: ['글쓰기'], code: '', icon: '✍️', href: '/apps/wordgen/', optional: true,
     links: [{ label: '열기', href: '/apps/wordgen/' }], widgets: [] },
@@ -518,6 +518,9 @@ function uploaded(route, req, id, taken, put) {
   return json(route, 200, { path, size: u.size, done: true });
 }
 
+// what a page says of the public side to someone who is not signed in (portal/site.py for_anyone)
+const OPEN = [{ id: 'blog', title: '블로그', icon: '🖋️', href: 'https://blog.m00nny.kr/' }, { id: 'eq-sandbox', title: '수학 샌드박스', icon: '🧮', href: 'https://blog.m00nny.kr/apps/eq-sandbox/' }];
+
 async function handle(route) {
   const req = route.request();
   const url = new URL(req.url());
@@ -530,7 +533,7 @@ async function handle(route) {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
     return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, version: '0.12.0', cards: [...CARDS.filter((c) => !gone.has(c.id)), ...extraCards],
       pages: uid ? here().map(({ app, module, paths }) => ({ app, module, paths })) : [], kinds: uid ? Object.assign({}, ...here().map((x) => x.kinds)) : {},
-      parts: uid ? Object.fromEntries(here().filter((x) => x.provides).map((x) => [x.app, x.provides])) : {}, menu: [], sizes: SIZES, grid: GRID, look: LOOK });
+      parts: uid ? Object.fromEntries(here().filter((x) => x.provides).map((x) => [x.app, x.provides])) : {}, menu: [], sizes: SIZES, grid: GRID, look: LOOK, open: uid ? [] : OPEN });
   }
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));

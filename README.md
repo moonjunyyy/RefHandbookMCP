@@ -18,7 +18,7 @@ deploy/look.toml          the palettes, fonts and corners a person may choose
 deploy/templates/         every file the installer renders (units, nginx, env, directory ACLs)
 deploy/install.sh         the installer
 tests/portal, tests/refhandbook
-docs/                     site.md (the site and portal), apps.md (declaring an app), handbook.md, kernel.md, agents.md
+docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), handbook.md, kernel.md, agents.md
 ```
 
 ```sh

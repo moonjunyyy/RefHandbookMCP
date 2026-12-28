@@ -1,0 +1,23 @@
+{% extends "blog_base.html" %}
+{% block title %}{% if tag %}#{{ tag }} · {% endif %}{{ t('블로그') }} · {{ name }}{% endblock %}
+{% block head %}<meta property="og:title" content="{{ t('블로그') }} · {{ name }}">
+  <meta property="og:url" content="{{ address }}/">{% endblock %}
+{% block content %}
+<div class="blog-column">
+<div class="page-head"><h1>{{ t('블로그') }}</h1></div>
+{% if tags %}<nav class="segs" aria-label="{{ t('태그') }}">
+  <a href="/"{% if not tag %} aria-current="page"{% endif %}>{{ t('전체') }}</a>
+  {% for x in tags %}<a href="/?tag={{ enc(x) }}"{% if x == tag %} aria-current="page"{% endif %}>{{ x }}</a>
+  {% endfor %}</nav>{% endif %}
+{% if posts %}<ol class="blog-list">
+  {% for p in posts %}<li>
+    <article>
+      <h2><a href="/{{ enc(p.slug) }}">{{ p.title }}</a></h2>
+      {% if p.summary %}<p>{{ p.summary }}</p>{% endif %}
+      <p class="muted small"><time datetime="{{ iso(p.at) }}">{{ day(p.at, lang) }}</time>{% for x in p.tags %} · {{ x }}{% endfor %}</p>
+    </article>
+  </li>
+  {% endfor %}
+</ol>{% else %}<p class="muted">{{ t('아직 공개된 글이 없습니다.') }}</p>{% endif %}
+</div>
+{% endblock %}

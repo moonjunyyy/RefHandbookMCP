@@ -16,6 +16,8 @@ export const EN: Record<string, string> = {
   '설정': 'Settings',
   '로그아웃': 'Sign out',
   '로그인': 'Sign in',
+  '밝게 보기': 'Light',
+  '어둡게 보기': 'Dark',
   '도움말': 'Help',
   '보기': 'See it',
   '보내기': 'Send',

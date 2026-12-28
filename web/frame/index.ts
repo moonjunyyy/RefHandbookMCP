@@ -10,7 +10,7 @@ export { h, append, replace, svg, values } from './dom';
 export type { Child } from './dom';
 export { frame, prefs, DEFAULTS, THEMES, LOOK_KINDS, FONT_KINDS, IMAGE, load, savePrefs, applyTheme, applyLook, lookTokens, lookColors, editedColors, onApps, ownCard, sizeOf,
          fontSheet, previewFonts } from './frame';
-export type { Address, Card, Page, FilesView, Widget, Param, Frame, Prefs, Placement, Theme, Size, Look, LookChoice, LookKind, LookPrefs, LookTokens, FontKind } from './frame';
+export type { Address, Card, Page, FilesView, Widget, Param, Frame, Open, Prefs, Placement, Theme, Size, Look, LookChoice, LookKind, LookPrefs, LookTokens, FontKind } from './frame';
 export { LANGS, setLang, resolveLang, lang, locale, t, n_, words } from './i18n';
 export type { Catalogs } from './i18n';
 export { NotBrought } from './bring';

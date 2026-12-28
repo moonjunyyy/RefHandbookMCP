@@ -111,6 +111,15 @@ export interface Page {
     module: string;
     paths: string[];
 }
+/** What anyone may open, whoever they are (docs/blog.md): the public host, and the apps that stand there. `opens`: the
+ * files such an app shows, by the end of their name, and the address that shows one ({file}: where the file is). */
+export interface Open {
+    id: string;
+    title: string;
+    icon: string;
+    href: string;
+    opens?: Record<string, string>;
+}
 export interface Frame {
     uid: string | null;
     title: string;
@@ -131,6 +140,8 @@ export interface Frame {
     sizes: Size[];
     grid: number;
     look: Look;
+    open: Open[];
+    home?: string;
 }
 export declare const THEMES: readonly ["auto", "light", "dark"];
 export type Theme = (typeof THEMES)[number];

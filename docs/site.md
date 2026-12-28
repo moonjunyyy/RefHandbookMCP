@@ -550,6 +550,13 @@ from their settings; `auto` follows the browser), else the browser's Accept-Lang
 once per request for everything under it. `tests/portal/test_i18n.py` fails on Korean left outside
 t() and on a text with no English; adding a language is a catalog per side and its code in `LANGS`.
 
+## What anyone reads
+
+The blog is read on a host of its own (`blog.<realm in lowercase>`, or `[site] public_host`), without a sign-in, and
+written on the site at `/blog`. Neither the site's cookie nor any of its APIs is on that host; an app that declares
+`open = true` stands there too. How it is turned on, what a router in front needs, and how a page to work with is put in a
+post: [docs/blog.md](blog.md).
+
 ## Not included (on purpose)
 
 - **Deleting users.** Disable instead. Deleting frees the uidNumber, which could later be reused

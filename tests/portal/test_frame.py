@@ -405,7 +405,7 @@ PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0}
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0, "blog.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 
@@ -559,20 +559,27 @@ def test_where_a_line_may_end_is_one_inherited_rule():
 
 def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
     """docs/frame.md §1: the theme and the layout are the site's, on every page. A page a service renders itself
-    comes from one of three shells, and each takes the frame the way the site's pages do (web/index.html):
-    theme.js before the stylesheet, the header's skeleton, the frame's script. A new hand-made document
-    (a fourth `<!doctype html>` in the code) fails here: that is how the approvals, while a service drew them, lost the theme."""
+    comes from one of four shells, and each takes the frame the way the site's pages do (web/index.html):
+    theme.js before the stylesheet, the header's skeleton, the frame's script. The fourth is the public host's
+    (docs/blog.md), which no page of the site's own can be: another host, and nobody signed in on it. A new hand-made
+    document (a fifth `<!doctype html>` in the code) fails here: that is how the approvals, while a service drew them, lost
+    the theme. A page beside a post that comes with the site is a figure, and takes the look its own way (below)."""
     src = ROOT / "src"
     made = sorted(str(p.relative_to(src)) for p in src.rglob("*")
                   if p.suffix in (".py", ".html") and "<!doctype html" in p.read_text(encoding="utf-8").lower())
-    assert made == ["portal/templates/base.html", "portal/templates/sso_base.html", "refhandbook/page.py"], made
-    for name in ("base.html", "sso_base.html"):
+    figures = [x for x in made if x.startswith("portal/given/")]
+    assert [x for x in made if x not in figures] == ["portal/templates/base.html", "portal/templates/blog_base.html", "portal/templates/sso_base.html", "refhandbook/page.py"], made
+    for x in figures:
+        text = (src / x).read_text(encoding="utf-8")
+        assert text.index("/auth/static/style.css") < text.index("/auth/static/figure.css") < text.index("/auth/static/figure.js"), x
+        assert "http://" not in text and "https://" not in text, f"{x} asks another place"
+    for name, script in (("base.html", "shell.js"), ("sso_base.html", "shell.js"), ("blog_base.html", "blog.js")):
         text = (src / "portal" / "templates" / name).read_text(encoding="utf-8")
-        assert text.index("/static/theme.js") < text.index("/static/style.css") < text.index("/static/shell.js"), name
+        assert text.index("/static/theme.js") < text.index("/static/style.css") < text.index(f"/static/{script}"), name
         assert 'id="brand"' in text and '<nav id="nav">' in text and '<main id="main">' in text, name
         assert "<style" not in text and " style=" not in text, name
     for name in sorted(p.name for p in (src / "portal" / "templates").glob("*.html")):
-        if name not in ("base.html", "sso_base.html"):  # every other template is a body in one of the two
+        if name not in ("base.html", "sso_base.html", "blog_base.html"):  # every other template is a body in one of the three
             assert '{% extends "' in (src / "portal" / "templates" / name).read_text(encoding="utf-8"), name
     shell = (src / "portal" / "static" / "shell.js").read_text(encoding="utf-8")
     assert "from './site.js'" in shell and "await load();" in shell and "chrome();" in shell

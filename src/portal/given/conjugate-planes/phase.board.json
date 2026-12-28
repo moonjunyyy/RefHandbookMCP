@@ -1,0 +1,3079 @@
+{
+ "id": "my6w8j3mtm1j",
+ "title": "공통 위상이 사라진다",
+ "sorts": [
+  {
+   "name": "ℝ",
+   "numerals": true,
+   "lean": "ℝ"
+  }
+ ],
+ "symbols": [
+  {
+   "name": "rneg",
+   "glyph": "−",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "prefix",
+    "glyph": "−",
+    "prec": 30,
+    "input": {
+     "aliases": [
+      "-"
+     ]
+    }
+   },
+   "from": "calculus",
+   "lean": "(-$0)"
+  },
+  {
+   "name": "rinv",
+   "glyph": "−1",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "template",
+    "parts": [
+     {
+      "arg": 0,
+      "min": null
+     },
+     {
+      "text": "−1",
+      "at": "sup"
+     }
+    ]
+   },
+   "from": "calculus",
+   "lean": "($0⁻¹)"
+  },
+  {
+   "name": "rsub",
+   "glyph": "−",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "infix",
+    "glyph": "−",
+    "prec": 10,
+    "assoc": "left",
+    "input": {
+     "aliases": [
+      "-"
+     ]
+    }
+   },
+   "from": "calculus",
+   "lean": "($0 - $1)"
+  },
+  {
+   "name": "rdiv",
+   "glyph": "rdiv",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "fraction"
+   },
+   "from": "calculus",
+   "lean": "($0 / $1)"
+  },
+  {
+   "name": "radd",
+   "glyph": "+",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "infix",
+    "glyph": "+",
+    "prec": 10,
+    "assoc": "both"
+   },
+   "from": "calculus",
+   "structural": {
+    "assoc": true,
+    "comm": true,
+    "identity": "0:ℝ"
+   },
+   "operational": {
+    "inverse": "rneg",
+    "difference": "rsub"
+   },
+   "lean": "($0 + $1)"
+  },
+  {
+   "name": "rmul",
+   "glyph": "·",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "infix",
+    "glyph": "·",
+    "prec": 20,
+    "assoc": "both",
+    "space": 0.4,
+    "input": {
+     "aliases": [
+      "*"
+     ],
+     "juxtapose": true
+    }
+   },
+   "from": "calculus",
+   "structural": {
+    "assoc": true,
+    "comm": true,
+    "identity": "1:ℝ"
+   },
+   "operational": {
+    "inverse": "rinv",
+    "inverseExcept": "0:ℝ",
+    "difference": "rdiv"
+   },
+   "lean": "($0 * $1)"
+  },
+  {
+   "name": "rpow",
+   "glyph": "rpow",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "script",
+    "position": "sup"
+   },
+   "from": "calculus",
+   "lean": "($0 ^ $1)"
+  },
+  {
+   "name": "sin",
+   "glyph": "sin",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "sin"
+   },
+   "from": "calculus",
+   "lean": "(Real.sin $0)"
+  },
+  {
+   "name": "cos",
+   "glyph": "cos",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "cos"
+   },
+   "from": "calculus",
+   "lean": "(Real.cos $0)"
+  },
+  {
+   "name": "tan",
+   "glyph": "tan",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "tan"
+   },
+   "from": "calculus",
+   "lean": "(Real.tan $0)"
+  },
+  {
+   "name": "exp",
+   "glyph": "exp",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "exp"
+   },
+   "from": "calculus",
+   "lean": "(Real.exp $0)"
+  },
+  {
+   "name": "ln",
+   "glyph": "ln",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "ln"
+   },
+   "from": "calculus",
+   "lean": "(Real.log $0)"
+  },
+  {
+   "name": "sqrt",
+   "glyph": "√",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "√"
+   },
+   "from": "calculus",
+   "lean": "(Real.sqrt $0)"
+  },
+  {
+   "name": "arctan",
+   "glyph": "arctan",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "arctan",
+    "input": {
+     "aliases": [
+      "atan"
+     ]
+    }
+   },
+   "from": "calculus",
+   "lean": "(Real.arctan $0)"
+  },
+  {
+   "name": "arcsin",
+   "glyph": "arcsin",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "arcsin",
+    "input": {
+     "aliases": [
+      "asin"
+     ]
+    }
+   },
+   "from": "calculus",
+   "lean": "(Real.arcsin $0)"
+  },
+  {
+   "name": "arccos",
+   "glyph": "arccos",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "arccos",
+    "input": {
+     "aliases": [
+      "acos"
+     ]
+    }
+   },
+   "from": "calculus",
+   "lean": "(Real.arccos $0)"
+  },
+  {
+   "name": "sec",
+   "glyph": "sec",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "sec"
+   },
+   "from": "calculus",
+   "lean": "(Real.cos $0)⁻¹"
+  },
+  {
+   "name": "csc",
+   "glyph": "csc",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "csc"
+   },
+   "from": "calculus",
+   "lean": "(Real.sin $0)⁻¹"
+  },
+  {
+   "name": "cot",
+   "glyph": "cot",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "cot"
+   },
+   "from": "calculus",
+   "lean": "(Real.cot $0)"
+  },
+  {
+   "name": "abs",
+   "glyph": "||",
+   "args": [
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "template",
+    "parts": [
+     {
+      "text": "|",
+      "stretch": true
+     },
+     {
+      "arg": 0
+     },
+     {
+      "text": "|",
+      "stretch": true
+     }
+    ]
+   },
+   "from": "calculus",
+   "lean": "|$0|"
+  },
+  {
+   "name": "euler",
+   "glyph": "e",
+   "args": [],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "e"
+   },
+   "from": "calculus",
+   "lean": "(Real.exp 1)"
+  },
+  {
+   "name": "pi",
+   "glyph": "π",
+   "args": [],
+   "result": "ℝ",
+   "notation": {
+    "kind": "atom",
+    "glyph": "π"
+   },
+   "from": "calculus",
+   "lean": "Real.pi"
+  },
+  {
+   "name": "rlt",
+   "glyph": "<",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "Prop",
+   "notation": {
+    "kind": "infix",
+    "glyph": "<",
+    "prec": 0,
+    "space": 1.5
+   },
+   "from": "calculus",
+   "lean": "($0 < $1)"
+  },
+  {
+   "name": "rle",
+   "glyph": "≤",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "Prop",
+   "notation": {
+    "kind": "infix",
+    "glyph": "≤",
+    "prec": 0,
+    "space": 1.5,
+    "input": {
+     "aliases": [
+      "<="
+     ]
+    }
+   },
+   "from": "calculus",
+   "lean": "($0 ≤ $1)"
+  },
+  {
+   "name": "deriv",
+   "glyph": "∂",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "template",
+    "parts": [
+     {
+      "text": "∂"
+     },
+     {
+      "arg": 0,
+      "at": "sub"
+     },
+     {
+      "arg": 1,
+      "min": 30
+     }
+    ],
+    "prec": 30
+   },
+   "from": "calculus",
+   "lean": "(deriv (fun $0 => $1) $0)"
+  },
+  {
+   "name": "integral",
+   "glyph": "∫d",
+   "args": [
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "template",
+    "parts": [
+     {
+      "text": "∫",
+      "stretch": true
+     },
+     {
+      "arg": 1,
+      "min": 20
+     },
+     {
+      "text": "d",
+      "space": 0.4
+     },
+     {
+      "arg": 0
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "area",
+   "glyph": "∫d",
+   "args": [
+    "ℝ",
+    "ℝ",
+    "ℝ"
+   ],
+   "result": "ℝ",
+   "notation": {
+    "kind": "template",
+    "parts": [
+     {
+      "text": "∫",
+      "stretch": true
+     },
+     {
+      "arg": 0,
+      "at": "sub"
+     },
+     {
+      "arg": 1,
+      "at": "sup",
+      "stack": true
+     },
+     {
+      "arg": 2,
+      "min": 20
+     },
+     {
+      "text": "d",
+      "space": 0.4
+     },
+     {
+      "bound": true
+     }
+    ],
+    "names": [
+     "x",
+     "t",
+     "s",
+     "u"
+    ],
+    "style": "italic"
+   },
+   "from": "calculus",
+   "binds": {
+    "sort": "ℝ",
+    "over": [
+     2
+    ]
+   },
+   "lean": "(∫ ($v : $T) in $0..$1, $2)"
+  }
+ ],
+ "laws": [
+  {
+   "name": "calculus/mul-zero",
+   "lhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "0:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "0:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/neg-neg",
+   "lhs": {
+    "op": "rneg",
+    "args": [
+     {
+      "op": "rneg",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "hole": "a",
+    "sort": "ℝ"
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/add-neg",
+   "lhs": {
+    "op": "radd",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rneg",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "0:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/neg-mul",
+   "lhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "op": "rneg",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rneg",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/sub-def",
+   "lhs": {
+    "op": "rsub",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "radd",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rneg",
+      "args": [
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/div-def",
+   "lhs": {
+    "op": "rdiv",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       },
+       {
+        "op": "rneg",
+        "args": [
+         {
+          "op": "1:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/distrib",
+   "lhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "radd",
+      "args": [
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "c",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "radd",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "c",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/pow-zero",
+   "lhs": {
+    "op": "rpow",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "0:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "1:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/pow-one",
+   "lhs": {
+    "op": "rpow",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "1:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "hole": "a",
+    "sort": "ℝ"
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/pow-two",
+   "lhs": {
+    "op": "rpow",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "2:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/pow-add",
+   "lhs": {
+    "op": "rpow",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "radd",
+      "args": [
+       {
+        "hole": "m",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "n",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "m",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "n",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true,
+   "proposed": true,
+   "note": "0 < a"
+  },
+  {
+   "name": "calculus/exp-ln",
+   "lhs": {
+    "op": "exp",
+    "args": [
+     {
+      "op": "ln",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "hole": "a",
+    "sort": "ℝ"
+   },
+   "from": "calculus",
+   "proposed": true,
+   "note": "0 < a"
+  },
+  {
+   "name": "calculus/ln-exp",
+   "lhs": {
+    "op": "ln",
+    "args": [
+     {
+      "op": "exp",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "hole": "a",
+    "sort": "ℝ"
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/exp-zero",
+   "lhs": {
+    "op": "exp",
+    "args": [
+     {
+      "op": "0:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "1:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/ln-one",
+   "lhs": {
+    "op": "ln",
+    "args": [
+     {
+      "op": "1:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "0:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/tan-def",
+   "lhs": {
+    "op": "tan",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rdiv",
+    "args": [
+     {
+      "op": "sin",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "cos",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/sin-pi",
+   "lhs": {
+    "op": "sin",
+    "args": [
+     {
+      "op": "pi",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "0:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/cos-pi",
+   "lhs": {
+    "op": "cos",
+    "args": [
+     {
+      "op": "pi",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rneg",
+    "args": [
+     {
+      "op": "1:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/mul-eq-zero",
+   "lhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "0:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "rhs": {
+    "op": "logic.or",
+    "args": [
+     {
+      "op": "eq.ℝ",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "op": "0:ℝ",
+        "args": []
+       }
+      ]
+     },
+     {
+      "op": "eq.ℝ",
+      "args": [
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       },
+       {
+        "op": "0:ℝ",
+        "args": []
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/div-eq",
+   "lhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "rdiv",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "hole": "c",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "c",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "proposed": true,
+   "note": "b ≠ 0"
+  },
+  {
+   "name": "calculus/square-eq",
+   "lhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "op": "2:ℝ",
+        "args": []
+       }
+      ]
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "logic.and",
+    "args": [
+     {
+      "op": "logic.or",
+      "args": [
+       {
+        "op": "eq.ℝ",
+        "args": [
+         {
+          "hole": "a",
+          "sort": "ℝ"
+         },
+         {
+          "op": "sqrt",
+          "args": [
+           {
+            "hole": "b",
+            "sort": "ℝ"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "eq.ℝ",
+        "args": [
+         {
+          "hole": "a",
+          "sort": "ℝ"
+         },
+         {
+          "op": "rneg",
+          "args": [
+           {
+            "op": "sqrt",
+            "args": [
+             {
+              "hole": "b",
+              "sort": "ℝ"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rle",
+      "args": [
+       {
+        "op": "0:ℝ",
+        "args": []
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/exp-eq",
+   "lhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "exp",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "logic.and",
+    "args": [
+     {
+      "op": "eq.ℝ",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "op": "ln",
+        "args": [
+         {
+          "hole": "b",
+          "sort": "ℝ"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rlt",
+      "args": [
+       {
+        "op": "0:ℝ",
+        "args": []
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/ln-eq",
+   "lhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "ln",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "hole": "a",
+      "sort": "ℝ"
+     },
+     {
+      "op": "exp",
+      "args": [
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "proposed": true,
+   "note": "0 < a"
+  },
+  {
+   "name": "calculus/sqrt-eq",
+   "lhs": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "sqrt",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "hole": "b",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "logic.and",
+    "args": [
+     {
+      "op": "eq.ℝ",
+      "args": [
+       {
+        "hole": "a",
+        "sort": "ℝ"
+       },
+       {
+        "op": "rpow",
+        "args": [
+         {
+          "hole": "b",
+          "sort": "ℝ"
+         },
+         {
+          "op": "2:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rle",
+      "args": [
+       {
+        "op": "0:ℝ",
+        "args": []
+       },
+       {
+        "hole": "b",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "proposed": true,
+   "note": "0 ≤ a"
+  },
+  {
+   "name": "calculus/d-self",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "1:ℝ",
+    "args": []
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/d-const",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "c",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "0:ℝ",
+    "args": []
+   },
+   "from": "calculus",
+   "independent": [
+    [
+     "c",
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "calculus/d-add",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "radd",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "radd",
+    "args": [
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/d-sub",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rsub",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rsub",
+    "args": [
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/d-neg",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rneg",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rneg",
+    "args": [
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/d-const-mul",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "c",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "c",
+      "sort": "ℝ"
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "independent": [
+    [
+     "c",
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "calculus/d-mul",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "radd",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "deriv",
+        "args": [
+         {
+          "hole": "x",
+          "sort": "ℝ"
+         },
+         {
+          "hole": "f",
+          "sort": "ℝ"
+         }
+        ]
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       },
+       {
+        "op": "deriv",
+        "args": [
+         {
+          "hole": "x",
+          "sort": "ℝ"
+         },
+         {
+          "hole": "g",
+          "sort": "ℝ"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/d-div",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rdiv",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rdiv",
+    "args": [
+     {
+      "op": "rsub",
+      "args": [
+       {
+        "op": "rmul",
+        "args": [
+         {
+          "op": "deriv",
+          "args": [
+           {
+            "hole": "x",
+            "sort": "ℝ"
+           },
+           {
+            "hole": "f",
+            "sort": "ℝ"
+           }
+          ]
+         },
+         {
+          "hole": "g",
+          "sort": "ℝ"
+         }
+        ]
+       },
+       {
+        "op": "rmul",
+        "args": [
+         {
+          "hole": "f",
+          "sort": "ℝ"
+         },
+         {
+          "op": "deriv",
+          "args": [
+           {
+            "hole": "x",
+            "sort": "ℝ"
+           },
+           {
+            "hole": "g",
+            "sort": "ℝ"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       },
+       {
+        "op": "2:ℝ",
+        "args": []
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "proposed": true,
+   "note": "g ≠ 0"
+  },
+  {
+   "name": "calculus/d-pow",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "n",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "n",
+        "sort": "ℝ"
+       },
+       {
+        "op": "rpow",
+        "args": [
+         {
+          "hole": "u",
+          "sort": "ℝ"
+         },
+         {
+          "op": "rsub",
+          "args": [
+           {
+            "hole": "n",
+            "sort": "ℝ"
+           },
+           {
+            "op": "1:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "independent": [
+    [
+     "n",
+     "x"
+    ]
+   ],
+   "proposed": true,
+   "note": "0 < u"
+  },
+  {
+   "name": "calculus/d-sin",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "sin",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "op": "cos",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/d-cos",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "cos",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "op": "rneg",
+      "args": [
+       {
+        "op": "sin",
+        "args": [
+         {
+          "hole": "u",
+          "sort": "ℝ"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/d-exp",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "exp",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "op": "exp",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/d-ln",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "ln",
+      "args": [
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rdiv",
+    "args": [
+     {
+      "op": "deriv",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "u",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "hole": "u",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "from": "calculus",
+   "proposed": true,
+   "note": "0 < u"
+  },
+  {
+   "name": "calculus/int-add",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "radd",
+      "args": [
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "radd",
+    "args": [
+     {
+      "op": "integral",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     },
+     {
+      "op": "integral",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "g",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "reversible": true
+  },
+  {
+   "name": "calculus/int-const-mul",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "hole": "c",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "c",
+      "sort": "ℝ"
+     },
+     {
+      "op": "integral",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "independent": [
+    [
+     "c",
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "calculus/int-const",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "c",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rmul",
+    "args": [
+     {
+      "hole": "c",
+      "sort": "ℝ"
+     },
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "from": "calculus",
+   "independent": [
+    [
+     "c",
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "calculus/int-pow",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "n",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rdiv",
+    "args": [
+     {
+      "op": "rpow",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "op": "radd",
+        "args": [
+         {
+          "hole": "n",
+          "sort": "ℝ"
+         },
+         {
+          "op": "1:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "radd",
+      "args": [
+       {
+        "hole": "n",
+        "sort": "ℝ"
+       },
+       {
+        "op": "1:ℝ",
+        "args": []
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus",
+   "independent": [
+    [
+     "n",
+     "x"
+    ]
+   ],
+   "proposed": true,
+   "note": "n ≠ −1"
+  },
+  {
+   "name": "calculus/int-cos",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "cos",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "sin",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/int-sin",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "sin",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "rneg",
+    "args": [
+     {
+      "op": "cos",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/int-exp",
+   "lhs": {
+    "op": "integral",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "exp",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "exp",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     }
+    ]
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "calculus/d-int",
+   "lhs": {
+    "op": "deriv",
+    "args": [
+     {
+      "hole": "x",
+      "sort": "ℝ"
+     },
+     {
+      "op": "integral",
+      "args": [
+       {
+        "hole": "x",
+        "sort": "ℝ"
+       },
+       {
+        "hole": "f",
+        "sort": "ℝ"
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "hole": "f",
+    "sort": "ℝ"
+   },
+   "from": "calculus"
+  },
+  {
+   "name": "claim-1",
+   "lhs": {
+    "op": "radd",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "cos",
+    "args": [
+     {
+      "op": "@φ:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "reversible": true,
+   "proposed": true
+  },
+  {
+   "name": "claim-2",
+   "lhs": {
+    "op": "rsub",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "rhs": {
+    "op": "sin",
+    "args": [
+     {
+      "op": "@φ:ℝ",
+      "args": []
+     }
+    ]
+   },
+   "reversible": true,
+   "proposed": true
+  }
+ ],
+ "exprs": [
+  {
+   "id": "my6w8kkywk3y",
+   "start": {
+    "op": "radd",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "steps": [],
+   "current": 0
+  },
+  {
+   "id": "my6w8lm442jk",
+   "start": {
+    "op": "rsub",
+    "args": [
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "rmul",
+      "args": [
+       {
+        "op": "cos",
+        "args": [
+         {
+          "op": "radd",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           },
+           {
+            "op": "@φ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "sin",
+        "args": [
+         {
+          "op": "@θ:ℝ",
+          "args": []
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "steps": [],
+   "current": 0
+  },
+  {
+   "id": "my6w8modmw7i",
+   "start": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "radd",
+      "args": [
+       {
+        "op": "rmul",
+        "args": [
+         {
+          "op": "cos",
+          "args": [
+           {
+            "op": "radd",
+            "args": [
+             {
+              "op": "@θ:ℝ",
+              "args": []
+             },
+             {
+              "op": "@φ:ℝ",
+              "args": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "op": "cos",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "rmul",
+        "args": [
+         {
+          "op": "sin",
+          "args": [
+           {
+            "op": "radd",
+            "args": [
+             {
+              "op": "@θ:ℝ",
+              "args": []
+             },
+             {
+              "op": "@φ:ℝ",
+              "args": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "op": "sin",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "cos",
+      "args": [
+       {
+        "op": "@φ:ℝ",
+        "args": []
+       }
+      ]
+     }
+    ]
+   },
+   "steps": [],
+   "current": 0
+  },
+  {
+   "id": "my6w8nqw2hmp",
+   "start": {
+    "op": "eq.ℝ",
+    "args": [
+     {
+      "op": "rsub",
+      "args": [
+       {
+        "op": "rmul",
+        "args": [
+         {
+          "op": "sin",
+          "args": [
+           {
+            "op": "radd",
+            "args": [
+             {
+              "op": "@θ:ℝ",
+              "args": []
+             },
+             {
+              "op": "@φ:ℝ",
+              "args": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "op": "cos",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "op": "rmul",
+        "args": [
+         {
+          "op": "cos",
+          "args": [
+           {
+            "op": "radd",
+            "args": [
+             {
+              "op": "@θ:ℝ",
+              "args": []
+             },
+             {
+              "op": "@φ:ℝ",
+              "args": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "op": "sin",
+          "args": [
+           {
+            "op": "@θ:ℝ",
+            "args": []
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "sin",
+      "args": [
+       {
+        "op": "@φ:ℝ",
+        "args": []
+       }
+      ]
+     }
+    ]
+   },
+   "steps": [],
+   "current": 0
+  }
+ ],
+ "premises": [],
+ "certified": [],
+ "lean": {
+  "header": "import Mathlib",
+  "tactics": [
+   "rfl",
+   "ring",
+   "simp",
+   "norm_num",
+   "field_simp",
+   "(field_simp; ring)",
+   "(simp only [Real.rpow_ofNat]; ring)",
+   "(constructor <;> intro h <;> linarith)",
+   "(field_simp; constructor <;> intro h <;> linarith)",
+   "((try simp only [Real.rpow_ofNat]); (repeat' first | apply or_congr | apply and_congr) <;> first | rfl | (constructor <;> intro h <;> first | linarith | nlinarith))",
+   "(simp only [Real.rpow_ofNat]; constructor <;> intro h <;> nlinarith)",
+   "(simp only [Real.rpow_ofNat, mul_eq_zero]; done)",
+   "(simp only [Real.rpow_ofNat]; rw [← sq_eq_sq_iff_eq_or_eq_neg]; norm_num)",
+   "(simp only [Real.rpow_ofNat]; rw [← sq_eq_sq_iff_eq_or_eq_neg, Real.sq_sqrt (by norm_num)])",
+   "(refine iff_false_intro fun h => ?_; simp only [Real.rpow_ofNat] at h; nlinarith)",
+   "(refine iff_false_intro fun h => ?_; have p := h ▸ Real.exp_pos _; norm_num at p)",
+   "(simp only [Real.rpow_ofNat, or_iff_left_iff_imp]; intro h; nlinarith)",
+   "exact Iff.intro (fun h => by rw [← h, Real.log_exp]) (fun h => by rw [h, Real.exp_log (by norm_num)])",
+   "(simp [Real.rpow_neg_one, div_eq_mul_inv]; done)",
+   "exact Iff.intro (fun h => h ▸ ⟨(Real.log_exp _).symm, Real.exp_pos _⟩) (fun h => h.1 ▸ Real.exp_log h.2)",
+   "(simp only [Real.rpow_ofNat]; exact Iff.intro (fun h => ⟨by rw [← h, Real.sqrt_sq_eq_abs]; exact eq_or_eq_neg_of_abs_eq rfl, h ▸ sq_nonneg _⟩) (fun ⟨h, hb⟩ => by rcases h with h | h <;> rw [h] <;> simp [Real.sq_sqrt hb]))",
+   "exact?",
+   "(simp only [Real.rpow_ofNat]; exact?)"
+  ]
+ },
+ "logic": true,
+ "presets": [
+  "calculus"
+ ],
+ "created": 1798439152306,
+ "updated": 1798439159873,
+ "compute": {
+  "radd": "+",
+  "rsub": "-",
+  "rmul": "*",
+  "rneg": "neg",
+  "rdiv": "/",
+  "rinv": "inv",
+  "rpow": "^",
+  "sqrt": "sqrt",
+  "sin": "sin",
+  "cos": "cos",
+  "tan": "tan",
+  "exp": "exp",
+  "ln": "ln",
+  "deriv": "∂",
+  "integral": "∫",
+  "area": "∫ab",
+  "pi": "π",
+  "arctan": "atan",
+  "arccos": "acos",
+  "sec": "sec",
+  "csc": "csc",
+  "cot": "cot",
+  "arcsin": "asin",
+  "abs": "abs",
+  "euler": "e",
+  "eq.ℝ": "=",
+  "ne.ℝ": "≠",
+  "rlt": "<",
+  "rle": "≤"
+ },
+ "order": [
+  "my6w8kkywk3y",
+  "my6w8lm442jk",
+  "my6w8modmw7i",
+  "my6w8nqw2hmp"
+ ]
+}

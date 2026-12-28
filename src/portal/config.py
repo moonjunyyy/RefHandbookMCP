@@ -189,6 +189,9 @@ class Settings:
     # The apps' storage (portal/apps.py): each user's JSON values, per app. How much they may keep is the site file's to say.
     apps_db: str = field(default_factory=lambda: _env(
         "APPS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/store.db"))
+    # what people write for anyone to read (portal/blog.py), kept by the same service
+    blog_db: str = field(default_factory=lambda: _env(
+        "BLOG_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/blog.db"))
     # the calendar service (portal/calendar.py) and the vault service (portal/vault.py): each its own state
     calendar_db: str = field(default_factory=lambda: _env(
         "CALENDAR_DB", running_dir("STATE_DIRECTORY", _f().state_dir("calendar")) + "/calendar.db"))

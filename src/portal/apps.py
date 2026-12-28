@@ -12,7 +12,8 @@ app's static files are nginx's; only this API is served from here.
     DELETE /apps/<app>/api/store/<key>   204
 
 nginx mints the token for the app's own audience (its id), and the token must name the app in the
-path: a token for one app does not open another app's data. A write must say `Content-Type:
+path: a token for one app does not open another app's data. What people write for anyone to read is served from here too, on a
+host of its own (portal/blog.py). A write must say `Content-Type:
 application/json`, which a cross-site form cannot send and a cross-site script cannot send without a
 CORS preflight this service never answers.
 """
@@ -24,8 +25,9 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import stores, tokens
+from . import blog, i18n, membership, stores, tokens
 from .config import Settings
+from .facts import SIGNIN
 from .security import SecurityHeadersMiddleware
 
 KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
@@ -76,9 +78,11 @@ class Store:
             self.db.execute("DELETE FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key))
 
 
-def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None) -> FastAPI:
+def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None, posts: blog.Blog | None = None,
+               groups_of=membership.groups_of) -> FastAPI:
     s = settings or Settings()
-    apps = {a.id: a.storage for a in s.site().apps if a.storage}  # read at start: a bad site file stops the service
+    site = s.site()  # read at start: a bad site file stops the service
+    apps = {a.id: a.storage for a in site.apps if a.storage}
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.apps_db)
 
@@ -157,4 +161,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     async def healthz():
         return Response("ok", media_type="text/plain")
 
+    if site.public:  # what people write for anyone to read (portal/blog.py)
+        may = set(site.public.groups)
+
+        def stranger(lang: str) -> dict:
+            return {"lang": lang, "theme": "auto", "look": site.look_in(lang), "open": site.for_anyone(lang, site.public.host)}
+
+        blog.install(app, posts or blog.Blog(s.blog_db), origin=s.sso_issuer, address=site.address, name=s.site_title, home=f"{s.public_url}/",
+                     signin=f"{s.public_url}{SIGNIN}", stranger=stranger, who=lambda r: who(r, site.public.id),
+                     writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid))
+        app.add_middleware(i18n.Language)
     return app

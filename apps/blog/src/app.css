@@ -1,0 +1,18 @@
+/* app.css — writing a post: the list of one's posts, the field with the reading beside it, the files. */
+.blog-mine { list-style: none; margin: 0; padding: 0; }
+.blog-mine > li { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.blog-mine > li:first-child { border-top: 0; }
+.blog-mine .what { flex: 1; min-width: 0; }
+.blog-mine .what > a { font-weight: 600; text-decoration: none; margin-inline-end: var(--s2); }
+.blog-mine .what > p { margin: var(--s1) 0 0; color: var(--muted); }
+.blog-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
+.blog-tools > * { margin: 0; }
+.blog-write { display: grid; gap: var(--s4); }
+.blog-write > *, .blog-write .cols { margin: 0; }
+.blog-write .writing { height: max(24rem, 68vh); }
+.blog-write .writing-read .post { --column: 100%; }
+.blog-write.drop .writing { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--control-radius); }
+.blog-files { list-style: none; margin: 0; padding: 0; }
+.blog-files > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.blog-files > li:first-child { border-top: 0; }
+.blog-files .name { flex: 1; min-width: 10rem; }

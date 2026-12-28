@@ -93,7 +93,7 @@ async function run() {
     && JSON.stringify(await tiles(page)) === '["eq-sandbox"]' && !(await cards(page)).includes('eq-sandbox'), `${JSON.stringify(mock.get('site', 'prefs'))} ${JSON.stringify(await tiles(page))}`);
   await open(page, `${BASE}/`, '.widgets');
   step('추가한 앱의 위젯이 홈에 보인다(기본 = 실행기)', JSON.stringify(await cells(page)) === '["eq-sandbox/launcher"]', JSON.stringify(await cells(page)));
-  step('헤더에 추가한 앱이 나타난다', JSON.stringify(await navApps(page)) === '["🧮수식 플립플롭"]', JSON.stringify(await navApps(page)));
+  step('헤더에 추가한 앱이 나타난다', JSON.stringify(await navApps(page)) === '["🧮수학 샌드박스"]', JSON.stringify(await navApps(page)));
   await open(page, `${BASE}/apps`, '.catalog');
   await page.click('.catalog .store-card[data-app=wordgen] .app-tools button');
   await sleep(200);
@@ -181,7 +181,7 @@ async function run() {
   await page.waitForSelector('.widget[data-widget=boards] .widget-list');
   const items = await texts(page, '.widget[data-widget=boards] .widget-list li a');
   step('위젯 모듈이 돌아 앱의 저장소를 보인다', JSON.stringify(items) === '["작업판 2","작업판 1"]', JSON.stringify(items));
-  step('위젯 머리는 앱 이름 링크와 위젯 이름이다', (await texts(page, '.widget[data-widget=boards] .widget-head'))[0].includes('수식 플립플롭') && (await texts(page, '.widget[data-widget=boards] .widget-head'))[0].includes('최근 작업판'));
+  step('위젯 머리는 앱 이름 링크와 위젯 이름이다', (await texts(page, '.widget[data-widget=boards] .widget-head'))[0].includes('수학 샌드박스') && (await texts(page, '.widget[data-widget=boards] .widget-head'))[0].includes('최근 작업판'));
   step('배치가 저장되었다', JSON.stringify(mock.get('site', 'prefs').home) === '[{"app":"eq-sandbox","widget":"launcher"},{"app":"wordgen","widget":"launcher"},{"app":"agents","widget":"launcher"},{"app":"calendar","widget":"launcher"},{"app":"eq-sandbox","widget":"boards"}]', JSON.stringify(mock.get('site', 'prefs').home));
   await shot(page, 'c-widgets');
 

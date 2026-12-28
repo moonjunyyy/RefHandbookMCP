@@ -62,6 +62,8 @@ const EN = {
   "설정": "Settings",
   "로그아웃": "Sign out",
   "로그인": "Sign in",
+  "밝게 보기": "Light",
+  "어둡게 보기": "Dark",
   "도움말": "Help",
   "보기": "See it",
   "보내기": "Send",
@@ -159,16 +161,16 @@ const gray = (n) => [n, n, n];
 const mix = (a, b, t2) => a.map((n, i) => Math.round(n + (b[i] - n) * t2));
 function readable(value, surfaces, ratio = 4.5) {
   const source = parseRgb(value);
-  const fits = (color) => surfaces.every((surface) => contrast(luma(color), surface) >= ratio);
-  if (fits(source)) return value;
+  const fits2 = (color) => surfaces.every((surface) => contrast(luma(color), surface) >= ratio);
+  if (fits2(source)) return value;
   for (let step = 1; step <= 255; step++) {
     for (const end of [0, 255]) {
       const candidate = mix(source, gray(end), step / 255);
-      if (fits(candidate)) return hex(candidate);
+      if (fits2(candidate)) return hex(candidate);
     }
   }
   for (let n = 0; n <= 255; n++) {
-    if (fits(gray(n))) return hex(gray(n));
+    if (fits2(gray(n))) return hex(gray(n));
   }
   return void 0;
 }
@@ -228,6 +230,7 @@ const frame = {
   kinds: {},
   parts: {},
   menu: [],
+  open: [],
   sizes: [],
   grid: 1,
   look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: "", groups: {} }
@@ -392,6 +395,7 @@ async function load() {
   frame.menu ??= [];
   frame.kinds ??= {};
   frame.parts ??= {};
+  frame.open ??= [];
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: "1x1", cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given = frame.look ?? {};
@@ -651,14 +655,15 @@ function appBar() {
       h("a", { href: "/apps" }, t("앱 가게"))
     );
   };
-  refit = () => {
-    for (const x of items2) x.el.hidden = false;
-    for (let i = items2.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) items2[i].el.hidden = true;
-    fill();
-  };
+  refit = fits(bar, items2.map((x) => x.el), fill);
   fill();
   return bar;
 }
+const fits = (bar, all, fill) => () => {
+  for (const x of all) x.hidden = false;
+  for (let i = all.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) all[i].hidden = true;
+  fill();
+};
 async function editBar() {
   const apps = onApps();
   const order = apps.map((c) => c.id);
@@ -723,7 +728,12 @@ function header() {
         )
       ))
     ],
-    !frame.uid && h("a", { href: `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t("로그인"))
+    !frame.uid && [
+      openBar(),
+      frame.home && schemeButton(),
+      // from the public host the sign-in is another host's, and no address here is one it could lead back to
+      h("a", { href: frame.home ? `${frame.signin}/login` : `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t("로그인"))
+    ]
   );
   barWidth = -1;
   refit();
@@ -751,6 +761,45 @@ function header() {
   }
 }
 let closing$1 = false;
+function openBar() {
+  if (!frame.open.length) return null;
+  const all = frame.open.map(openLink), rest = h("div", null);
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const bar = h("div", { class: "app-bar" }, all, more);
+  const fill = () => {
+    const off = frame.open.filter((_, i) => all[i].hidden);
+    more.hidden = !off.length;
+    replace(rest, off.map(openLink));
+  };
+  const lay = fits(bar, all, fill);
+  refit = () => {
+    more.hidden = true;
+    lay();
+    if (!more.hidden) {
+      lay();
+    }
+  };
+  fill();
+  return bar;
+}
+const openLink = (o) => h(
+  "a",
+  { href: o.href, "aria-current": new URL(o.href, location.href).origin === location.origin && onIt(o.href) ? "page" : null },
+  o.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, o.icon),
+  o.title
+);
+const onIt = (href2) => href2 === "/" ? !location.pathname.startsWith("/apps/") : current(href2);
+function schemeButton() {
+  const dark = () => (document.documentElement.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+  const el = h("button", { type: "button", class: "link scheme", onclick: () => void savePrefs({ theme: dark() ? "light" : "dark" }).then(say) });
+  const say = () => {
+    el.textContent = dark() ? "☀" : "☾";
+    el.title = dark() ? t("밝게 보기") : t("어둡게 보기");
+    el.setAttribute("aria-label", el.title);
+  };
+  say();
+  return el;
+}
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }

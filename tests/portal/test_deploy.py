@@ -205,7 +205,7 @@ def test_behind_a_router_nginx_serves_plain_http_to_it_alone(fresh, tmp_path):
     router = files["/etc/m00nny/router/www.m00nny.kr.conf"][0]
     assert "proxy_pass http://<this host's address as the router reaches it>:80;" in router  # unset: a placeholder
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in router
-    assert "proxy_buffering off;" in router and "server_name www.m00nny.kr m00nny.kr;" in router
+    assert "proxy_buffering off;" in router and "server_name www.m00nny.kr m00nny.kr blog.m00nny.kr;" in router
     assert not any("/router/" in p for p in deploy.rendered(facts(str(SITE)), SITE))  # TLS here: no router side
     assert "/etc/m00nny/site.local.toml" not in files
     s.write_text(SITE.read_text().replace("[site]\n", '[site]\nrouter = "gateway"\n', 1))

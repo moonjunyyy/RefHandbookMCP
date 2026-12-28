@@ -12,6 +12,7 @@ apps = [
   "eq-sandbox", "wordgen",
   "smb",
   "inference", "board", "refhandbook",
+  "blog",
 ]
 
 # apps/<이름> 이 아닌 곳에 있는 앱. 경로는 이 저장소에서 시작한다.

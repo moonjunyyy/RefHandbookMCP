@@ -1,0 +1,10 @@
+{% extends "blog_base.html" %}
+{% block title %}{{ t('없는 글') }} · {{ name }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="blog-column">
+<div class="page-head"><h1>{{ t('여기에는 글이 없습니다') }}</h1></div>
+<p>{{ t('주소가 바뀌었거나, 공개를 거둔 글입니다.') }}</p>
+<p class="actions"><a class="button" href="/">{{ t('글 목록 보기') }}</a></p>
+</div>
+{% endblock %}

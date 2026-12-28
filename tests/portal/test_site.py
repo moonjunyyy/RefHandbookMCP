@@ -17,7 +17,7 @@ def load():
 
 def test_the_shipped_file_declares_the_site():
     s = load()
-    assert s.audiences == ("account", "calendar", "eq-sandbox", "refhandbook", "site", "vault", "wordgen")
+    assert s.audiences == ("account", "blog", "calendar", "eq-sandbox", "refhandbook", "site", "vault", "wordgen")
     assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
     assert pages.pages == ("/", "/apps", "/app/", "/settings") and s.shell is pages  # the shell's own; the rest are the apps'

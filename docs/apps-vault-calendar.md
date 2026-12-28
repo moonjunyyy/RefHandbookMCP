@@ -30,7 +30,7 @@
 ### 1.3 문안 (제안; 한 자리 `site.toml` 에서 바꾼다)
 | id | 이름 | 태그라인 | 태그 |
 |---|---|---|---|
-| eq-sandbox | 수식 플립플롭 / Equation Flip-Flop | 수식을 블록처럼 뒤집고 옮기는 작업판 | 연구 · 도구 |
+| eq-sandbox | 수학 샌드박스 / Math Sandbox | 수식을 블록처럼 뒤집고 옮기는 작업판 | 연구 · 도구 |
 | wordgen | 글타래 / Geultarae | 소설을 위한 키워드와 집필 메모 | 글쓰기 |
 | agents | 에이전트 / Agents | 내 API 키로 돌리는 에이전트 팀과 샌드박스 | AI · 도구 |
 | refhandbook | 핸드북 / Handbook | Claude 에 붙이는 연구 카드와 원장 | AI · 연구 |

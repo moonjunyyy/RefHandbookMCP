@@ -51,6 +51,9 @@ body > header nav details > div a:hover, body > header nav details > div a:focus
 body > header nav details > div a.sub { padding-inline-start: calc(var(--s2) + var(--s4)); color: var(--muted); }
 body > header nav details > div a.sub:hover, body > header nav details > div a.sub:focus-visible, body > header nav details > div a.sub[aria-current="page"] { color: var(--text); }
 body > header nav details > div hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
+body > header nav > a { white-space: nowrap; flex: none; }
+body > header nav .scheme { flex: none; color: var(--muted); text-decoration: none; font-size: 1.1em; line-height: 1; padding: var(--s1); }
+body > header nav .scheme:hover { color: var(--text); }
 body > header nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 /* the page's help, an item of the person's menu (guide.ts) */
 body > header nav details > div button { display: block; width: 100%; text-align: start; padding: var(--s2); border: 0;

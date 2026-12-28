@@ -107,7 +107,8 @@ const groups = (page) => page.$$eval('.todo-group', (els) => els.map((g) => [g.q
   const e = mock.events()[0], s = new Date(e.start);
   step('시간에 놓으면 그 시간에 예상한 만큼의 일정이 선다', mock.events().length === 1 && s.getHours() === 14 && s.getMinutes() === 0 && (new Date(e.end) - s) / 60000 === 90 && e.summary === '초록 마무리', JSON.stringify([e.start, e.end]));
   step('일정에 할 일의 상태가 선다', (await texts(page, '.wk-ev .cal-title')).join() === '☐ 초록 마무리', JSON.stringify(await texts(page, '.wk-ev .cal-title')));
-  step('시간을 잡은 것은 따로 묶인다', (await texts(page, '.cal-tray .items-group')).join().startsWith('시간을 잡은 것'));
+  // a time that is over by now (the test run after 15:30) is no longer one that waits
+  step('시간을 잡은 것은 따로 묶인다', (await texts(page, '.cal-tray .items-group')).join().startsWith('시간을 잡은 것') === new Date(e.end) > new Date());
   await page.click('.wk-ev');
   await page.waitForSelector('.peek ul.linked li');
   step('일정의 카드에 그 할 일이 선다', (await page.$eval('.peek ul.linked a', (a) => a.getAttribute('href'))) === `/todo?t=${x.id}` && (await texts(page, '.peek ul.linked a')).join() === '초록 마무리');

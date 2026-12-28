@@ -20,7 +20,7 @@ from portal.stores import Columns, Form, Objects, Rows, Step, StoreError
 
 REPO = Path(__file__).resolve().parents[2]
 MADE = REPO / "tests/stores"  # <release>/<store>.sql: as that release's own code made it (make.py)
-NAMES = {Path(k.file).stem if k.role != "apps" else "apps": k for k in stores.STORES}
+NAMES = {Path(k.file).stem if k.file != "store.db" else k.role: k for k in stores.STORES}
 OLD = [(r.name, s.stem) for r in sorted(MADE.iterdir()) if r.is_dir() for s in sorted(r.glob("*.sql"))]
 
 BASE = Step("1.0", "words", (Objects("CREATE TABLE IF NOT EXISTS words (id INTEGER PRIMARY KEY, text TEXT NOT NULL);"),))
@@ -250,10 +250,12 @@ def test_a_step_with_no_way_back_names_the_copies(tmp_path):
 
 @pytest.fixture
 def host(tmp_path, monkeypatch):
-    """A host of 0.13.0: every store where its service keeps it."""
+    """A host of 0.13.0: every store it had, where its service keeps it."""
     f = facts()
     monkeypatch.setattr(stores, "facts", lambda site=None: f)
     for name, k in NAMES.items():
+        if not (MADE / "0.13.0" / f"{name}.sql").exists():
+            continue
         path = k.place(f, tmp_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path)) as db:
@@ -269,8 +271,9 @@ def run(host, *args):
 def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, capsys):
     f, k = facts(), NAMES["calendar"]
     path = k.place(f, host)
-    before = {name: held(x.place(f, host)) for name, x in NAMES.items()}
-    assert run(host, "check") == (0, []) and {name: held(x.place(f, host)) for name, x in NAMES.items()} == before
+    here = {name: x for name, x in NAMES.items() if x.place(f, host).exists()}
+    before = {name: held(x.place(f, host)) for name, x in here.items()}
+    assert run(host, "check") == (0, []) and {name: held(x.place(f, host)) for name, x in here.items()} == before
     said = capsys.readouterr().out
     assert re.search(r"calendar +form 1 \(no number\) -> 2: .*\(0\.15\.0\); its \d+ rows kept\ncalendar +and back to form 1: the same as before", said)
     assert re.search(r"requests +form 1, nothing to move", said)
@@ -345,6 +348,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],
     "agent-keys": ["add8080c6eaa", "01f05b84ac18"],
+    "blog": ["f1c3a2b9aac2"],
 }
 
 

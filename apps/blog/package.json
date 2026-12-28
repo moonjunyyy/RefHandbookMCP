@@ -1,0 +1,9 @@
+{
+  "name": "site-blog",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Where the blog is written (docs/blog.md), an app of the site built with the site's own builder (docs/frame.md §1.10).",
+  "scripts": {
+    "build": "node ../../web/app.mjs"
+  }
+}

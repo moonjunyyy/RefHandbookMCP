@@ -106,6 +106,7 @@ export default {
   '서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.': 'The server is not reachable. Try again in a moment.',
   '요청이 실패했습니다 ({status})': 'The request failed ({status})',
   '올리는 중': 'Uploading',
+  '따로 열기': 'Open by itself',
   '{name} 올리기 멈추기': 'Stop uploading {name}',
   '이미 있는 이름': 'Name taken',
   '{path} 이(가) 이미 있습니다. 덮어쓰지 않습니다.': '{path} already exists. It is not overwritten.',

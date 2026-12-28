@@ -319,6 +319,13 @@ class App:
     # parts it lends them (a list, a card, a question), which they reach through the frame and never by its path.
     kinds: tuple[Kind, ...] = ()
     provides: str = ""
+    # What anyone reads, on a host of its own (docs/blog.md): `host` is that host, and the app that has it answers every
+    # address there (one app of the site does); `open`: a hosted app that stands there too, at /apps/<id>/, for whoever
+    # comes, keeping what they make in their browser (in a site with no such host it is as any other app); `opens`: the files it shows, by the end of their name, and the
+    # address that shows one ({file}: where the file is) — a post that holds such a file has it opened by the app.
+    host: str = ""
+    open: bool = False
+    opens: dict[str, str] = field(default_factory=dict, compare=False, hash=False)
     # keys of [site] that only this host gives (site.local.toml: the address of a service on another host, the
     # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
     requires: tuple[str, ...] = ()
@@ -361,6 +368,26 @@ class Site:
     def parts_for(self, groups: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
         """The module of the parts each app lends the others."""
         return {a.id: a.provides for a in self.apps if a.provides and (not a.groups or set(a.groups) & set(groups))}
+
+    @property
+    def public(self) -> App | None:
+        """The app whose public side has a host of its own."""
+        return next((a for a in self.apps if a.host), None)
+
+    @property
+    def address(self) -> str:
+        """Where what anyone reads is; "" where the site has no such side."""
+        return f"https://{self.public.host}" if self.public else ""
+
+    def for_anyone(self, lang: str, here: str = "") -> list[dict]:
+        """What someone who is not signed in may open: the public side, and the apps that stand there. `here`: the host
+        the addresses are for — on the public one they are its own paths, elsewhere they name it."""
+        if not self.public:
+            return []
+        at = "" if here == self.public.host else self.address
+        return [{"id": a.id, "title": a.text("title", lang), "icon": a.icon, "href": f"{at}/" if a.host else f"{at}/apps/{a.id}/",
+                 **({"opens": {end: f"/apps/{a.id}/{to}" for end, to in a.opens.items()}} if a.opens else {})}
+                for a in sorted(self.apps, key=lambda a: not a.host) if a.host or a.open]
 
     @property
     def audiences(self) -> tuple[str, ...]:
@@ -562,6 +589,7 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             shell = a.id
         if a.storage:
             a = replace(a, storage=_storage(a.id, a.storage))
+        _anyones(a)
         if a.static or a.storage:
             a = _hosted(a, f)
         if a.module:
@@ -584,6 +612,8 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         if a.id in seen_ids:
             raise SiteError(f"app {a.id} is declared twice")
         seen_ids.add(a.id)
+    if len(sides := [a.id for a in apps if a.host]) > 1:
+        raise SiteError(f"one app has the public host, and {' and '.join(sides)} say so")
     if any(a.module for a in apps) and not shell:
         raise SiteError("apps draw pages, and no static app of the file is the shell that mounts them")
     apps = [_paged(a, shell) for a in apps]
@@ -623,6 +653,25 @@ def _paged(a: App, shell: str) -> App:
         routes.append(Route(path=page, match="exact" if exact else "prefix", auth="public", page=True,
                             nginx=f"rewrite ^ /apps/{shell}/index.html last;", note=f"a page: the shell answers, {a.id} draws it"))
     return replace(a, routes=(*routes, *a.routes))
+
+
+HOST = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+END = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)*")
+
+
+def _anyones(a: App) -> None:
+    """What an app says of the public side, checked."""
+    if a.host and not HOST.fullmatch(a.host):
+        raise SiteError(f"app {a.id}: host {a.host!r}: the name of a host (blog.example.org)")
+    if a.host and not a.upstream:
+        raise SiteError(f"app {a.id}: a host of its own needs the service that answers there")
+    if a.open is not False and (a.open is not True or not a.static or a.host):
+        raise SiteError(f"app {a.id}: open is true, for an app of built files")
+    if a.opens and not (a.open and isinstance(a.opens, dict) and all(
+            END.fullmatch(k) and isinstance(v, str) and v.count("{file}") == 1 and not any(c in v for c in " \n\\;<>\"'") and not v.startswith("/")
+            for k, v in a.opens.items())):
+        raise SiteError(f"app {a.id}: opens names a file by its end and the address under the app that shows it "
+                        "(\"board.json\" = \"?from={file}\"), for an app that is open")
 
 
 def _storage(app_id: str, d: dict) -> Storage:
@@ -771,6 +820,33 @@ def body_limit(site: Site) -> str:
 def page_paths(site: Site, live: set[str] | None = None) -> set[str]:
     """The paths the site's shell answers (of the apps `live`: published; None: every one)."""
     return {r.path for a in site.apps if live is None or a.id in live for r in a.routes if r.page}
+
+
+def render_public(site: Site, name: str, f) -> str:  # noqa: ANN001 — f: portal.facts.Facts
+    """The locations of the public host: its app's service for every address, the built files of the pages' parts and of
+    the apps that stand there. No location asks the sign-in, and a token is cleared from all: what is not here is not there."""
+    if not site.public:
+        return ""
+    files = "add_header Cache-Control $asset_cache always;\nadd_header X-Content-Type-Options nosniff always;"
+    out = [Route("/", auth="public", upstream=f"{site.public.upstream}/{site.public.id}/public/", limit="api", burst=80, note="what anyone reads")]
+    if site.shell:
+        base = f"/apps/{site.shell.id}/"
+        # the fonts are asked for by a page that has no origin too (a figure of a post, in its sandbox)
+        out += [Route(f"{base}{part}/", auth="public", note=f"the pages' {part}",
+                      nginx=f"alias {f.apps_root}/{site.shell.id}/{part}/;\n{files}\nadd_header Access-Control-Allow-Origin * always;")
+                for part in ("shared", "fonts")]
+    for a in site.apps:
+        if a.open:
+            root = a.static if isinstance(a.static, str) else f"{f.apps_root}/{a.id}"
+            out += [Route(f"/apps/{a.id}", match="exact", auth="public", nginx=f"return 301 /apps/{a.id}/$is_args$args;"),
+                    Route(f"/apps/{a.id}/api/", auth="public", nginx="return 404;", note="nobody has an account here: what is made stays in the browser"),
+                    Route(f"/apps/{a.id}/", auth="public", note=f"{a.id}, for whoever comes",
+                          nginx=f"alias {root.rstrip('/')}/;\nindex index.html;\n{files}\nadd_header Content-Security-Policy \"{OPEN_CSP}\" always;")]
+    return "\n".join(line for r in out for line in _location(site.public, r, name)) + "\n"
+
+
+# An app that stands on the public host runs its own files and reaches no other place; a post may hold it in a frame.
+OPEN_CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 
 
 def render_locations(site: Site, name: str, live: set[str] | None = None) -> str:
