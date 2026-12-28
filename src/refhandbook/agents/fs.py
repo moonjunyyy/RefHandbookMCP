@@ -7,8 +7,8 @@
 
 Everything else that is done with files (finding, moving, deleting, unpacking) is a line of the container's
 shell. The model's `files` tool (cap_api) is this, so a path means one thing wherever it is written:
-/work/notes.md, /Workspace/project/README.md. (A run's agents reach /work alone this way: over a mounted
-repository they work in a branch of their own, which only their shell shows: agents/branches.py.)
+/work/notes.md, /Workspace/project/README.md. (A run's agents reach /work alone this way: what they do in the
+folders of the user's, on a branch where it is a repository, only their shell shows: agents/branches.py.)
 
 What is fixed and what is not. Fixed: a path reaches the workspace (/work) and what the container mounts, and
 nothing else; it is written only where the container may write; no link is followed on the way (portal/filecore);

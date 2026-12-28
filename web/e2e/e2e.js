@@ -1874,7 +1874,7 @@ async function run() {
   const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
   step('실행 페이지가 고친 저장소마다 어디에 합쳐졌는지, 남았으면 까닭과 합치는 법을 말한다; 고치지 않은 것은 수만', (await texts(page, 'main section h2')).some((x) => x.startsWith('고친 저장소'))
     && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', 'dev에 합쳐짐', ''], ['/Workspace/NNG-lean', '합치지 않고 남김', 'README.md']])
-    && (await page.textContent('ul.branches')).includes('git merge run/b1') && (await page.textContent('main')).includes('고치지 않은 저장소 1개'), JSON.stringify(brs));
+    && (await page.textContent('ul.branches')).includes('git merge run/b1') && (await page.textContent('main')).includes('열었지만 고치지 않은 저장소 1개'), JSON.stringify(brs));
   await shot(page, 'agents-run-branches');
   const live = await ctx.newPage();
   let checks = 0;

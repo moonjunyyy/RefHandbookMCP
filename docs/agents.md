@@ -584,24 +584,37 @@ distributions without AppArmor.
 
 ### Branches (agents/branches.py)
 
-A run works on a branch of its own in every git repository of its policy's read-write mounts, and the branch is merged
-when the run ends done — the person's checkout changes only then, and runs side by side work on branches side by side.
+A person's folder holds many git repositories and folders that are none, and a run changes few of them. So a run takes
+only the repositories it changes: an agent names them (its tool `branch`), each goes on a branch of the run's own, and
+the branch is merged when the run ends done — the person's checkout changes only then, and runs side by side work on
+branches side by side. The rest is read where it stands.
+
+| what an agent sees in a read-write mount | before it is named to `branch` | after |
+|---|---|---|
+| a git repository | the person's checkout, read-only | a worktree on `run/<hex>`, to write, for every agent of the run; the person's checkout beside it at `/git/<slug>.tree`, read-only |
+| a repository with no commit yet | the same, read-only | written in place: there is nothing to branch from |
+| one in which git makes no worktree | the same, read-only | read-only still, and told why |
+| a folder that is no repository | written in place | the same: there is no branch to take, and the answer says so |
 
 - **Which repositories.** The mount itself when it holds a `.git` directory; otherwise the directories under it, down to
   `RHB_RUN_BRANCH_DEPTH` levels (2), that hold one — not descending into a repository, a hidden directory or a symbolic
-  link. A mount that is part of a repository (its `.git` above the mount) is not branched, nor a repository whose `.git`
-  is a file (a submodule, another worktree). Files of a mount outside every repository are written in place, as before.
-- **Before the run's first command** each repository gets a worktree on `run/<hex>` (`RHB_RUN_BRANCH`), made from its
-  HEAD. Every run's worktree stands at the same path for its agents, and git refuses a second one at a path that is
+  link. They are looked for before the run's first command, by reading directories: no git runs and nothing is made. One
+  that lies deeper is found when it is named (until then it is written in place). A mount that is part of a repository
+  (its `.git` above the mount) is not branched, nor a repository whose `.git` is a file (a submodule, another worktree).
+- **Taking one.** `branch(repos=[...])` takes any path in a repository. It gets a worktree on `run/<hex>`
+  (`RHB_RUN_BRANCH`), made from its HEAD at that moment.
+  Every run's worktree stands at the same path for its agents, and git refuses a second one at a path that is
   registered, so it is made at a place of the run's own (`/git/<slug>@<hex>`) and registered at the path the agents see:
-  a run begun beside another, or after one that was never finished, gets its own. The worktree is the runner's (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the
-  repository's place in the mount, and the repository's git directory at `/git/<slug>` (where the worktree's `.git`
-  points), so git works as in any worktree. A worktree holds what git tracks: untracked and ignored files (node_modules,
-  .venv, data) are not in it. The agents are told so in their brief. The person's own commands see the mount as it is.
-- **No branch, no writing.** A repository in which git makes no worktree (`closed`) is shown to the run's agents read-only
-  over its mount (`Spec.binds_over`); their brief, and a command that meets it, say which and why, and nothing is left
-  behind in it. So the person's checkout is changed by a merge and by nothing else. A repository with no commit yet
-  (`empty`) is written in place, as files outside every repository are.
+  a run begun beside another, or after one that was never finished, gets its own. The worktree is the runner's
+  (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the repository's place in the mount, and the
+  repository's git directory at `/git/<slug>` (where the worktree's `.git` points), so git works as in any worktree. It
+  holds what git tracks: untracked and ignored files (node_modules, .venv, data) are read from `/git/<slug>.tree`.
+- **How an agent knows.** Its brief says which folders it may write and what `branch` is for, and lists what the run has
+  taken. A command that finds a repository read-only is answered with the call that takes it. The tool is offered only
+  where the policy mounts a folder to write and offers `sh` and `git`. The person's own commands see the mount as it is.
+- **No branch, no writing.** What a run has not taken, or cannot (`closed`), is bound read-only over the mount
+  (`Spec.binds_over`), so the person's checkout is changed by a merge and by nothing else, and nothing is left behind in a
+  repository the run did not name.
 - **At the run's end** the crew hands the run to the runner, outside the store's lock: each worktree's changes are
   committed on the branch (an agent may also commit there itself); a run that ended done has its branch merged into the
   branch the repository has checked out (fast-forward when it can be). A merge that conflicts, or that would overwrite
@@ -651,7 +664,7 @@ when the run ends done — the person's checkout changes only then, and runs sid
     and which time round, and under a team block its helpers by role; the conductor is not shown), each with when it worked
     and what it handed in (its first line; `GET runs/<id>/handed/<p>` the whole), the shared notes in the order they were
     written (the latest fifty), the result, the run's branches
-    (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
+    (§7 "Branches": each repository it took merged, left on the branch with what git said, or unchanged), and cancel.
     Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;
     delete) and their schedules (cron, five fields or @daily/@weekly…, the server's time; on, off,

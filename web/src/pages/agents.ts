@@ -164,7 +164,8 @@ function unmerged(why: string): Child {
 }
 
 /** What the run changed in the person's repositories, and where it is now (agents/branches.py): merged, or on the run's
- * branch with the way to merge it, or — where no branch could be made — read only. Those it left alone are a count. */
+ * branch with the way to merge it, or — where no branch could be made — read only. Of those it took and did not change, the
+ * count; those it did not take are not spoken of. */
 function repositories(r: Json): Child {
   const b = r.branches as Json | null;
   if (!b) return false;
@@ -187,13 +188,13 @@ function repositories(r: Json): Child {
     return [];
   });
   const open = all.filter(x => x.state === 'open'), same = all.filter(x => x.state === 'unchanged').length;
-  return section([t('고친 저장소'), help(t('에이전트는 저장소를 바로 고치지 않고, 이 실행의 브랜치에서 고칩니다. 실행이 완료로 끝나면 저장소가 열어 둔 브랜치에 합쳐지고, 취소되거나 실패하면 합치지 않고 남습니다.'))],
+  return section([t('고친 저장소'), help(t('에이전트는 고칠 저장소만 이 실행의 브랜치로 열어 거기서 고칩니다. 나머지 저장소는 읽기만 합니다. 실행이 완료로 끝나면 저장소가 열어 둔 브랜치에 합쳐지고, 취소되거나 실패하면 합치지 않고 남습니다. 깃 저장소가 아닌 폴더는 그 자리에서 바로 고칩니다.'))],
     b.why && meta(b.why.startsWith('the policy offers no git') ? t('이 컨테이너에는 git이 없어, 저장소를 바로 고칩니다.') : b.why),
     live && open.length > 0 && h('p', null, t('고친 것은 브랜치'), ' ', h('code', null, b.branch), t('에 따로 쌓이고 있습니다. 완료로 끝나면 합쳐집니다.')),
     rows.length > 0 && h('ul', { class: 'plain branches' }, rows),
     live && open.length > 0 && fold(`${r.id}/open`, t('이 브랜치로 연 저장소 {n}개', { n: open.length }), () => h('ul', { class: 'plain branches' }, open.map(x => h('li', null, h('code', null, x.repo))))),
     !live && !rows.length && all.length > 0 && empty(t('고친 저장소가 없습니다.')),
-    !live && rows.length > 0 && same > 0 && meta(t('고치지 않은 저장소 {n}개', { n: same })));
+    !live && rows.length > 0 && same > 0 && meta(t('열었지만 고치지 않은 저장소 {n}개', { n: same })));
 }
 let placed: Promise<Json[]> | undefined;
 const places = (): Promise<Json[]> => placed ??= agents.get('/places').then((x: Json) => x.places, e => { placed = undefined; throw e; });
