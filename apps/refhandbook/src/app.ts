@@ -7,14 +7,13 @@ import { t } from './i18n';
 import * as agents from './agents';
 import * as approvals from './approvals';
 import { presets } from './flows';
-import { graph } from './graph';
 import * as sandbox from './sandbox';
 import { tree } from './tree';
 
 export const styles = wears(new URL('./parts.css', import.meta.url), new URL('./app.css', import.meta.url));
 
 export default app(ctx => [
-  [/^\/handbook\/?$/, graph],
+  [/^\/handbook\/?$/, async () => (await import('./graph')).graph()],  // the drawing is fetched when it is opened: the largest of the pages
   [/^\/handbook\/tree\/?$/, tree],
   [/^\/agents\/?$/, agents.runs],
   [/^\/agents\/runs\/([^/]+)\/?$/, agents.run],
