@@ -59,15 +59,21 @@ function thinks(n: Json): string {
   return ` · ${t('사고 수준')} ${n.asked && n.asked !== n.effort ? `${n.asked} → ${got}` : got}`;
 }
 
-function tree(nodes: Json[]): Child {
+/** The agents, each under the one that called it. A flow's blocks stand on the first level, in the order they ran
+ * (the conductor that opens them calls no model: it is the flow itself, and is not shown); under a team block, those
+ * its agent called. */
+function tree(all: Json[]): Child {
+  const nodes = all.flatMap(n => n.conductor ? n.children as Json[] : [n]);
   if (!nodes.length) return null;
   return h('ul', { class: 'tree' }, nodes.map(n => {
-    const st = n.status || n.state;
-    return h('li', null, h('b', null, n.id.split(':').pop()), ' ', tag(roleName(n.role)), ' ',
+    const st = n.status || n.state, id = n.id.split(':').pop();
+    return h('li', null, n.block
+      ? [h('b', null, n.block), ' ', h('code', null, id), n.visit > 1 && [' ', tag(t('{k}번째', { k: n.visit }))], n.team && [' ', tag(t('팀'))]]
+      : [h('b', null, id), ' ', tag(roleName(n.role))], ' ',
       tag(st, ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
       h('span', { class: 'muted small' }, ` ${n.model}${thinks(n)} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
         spent(n.usage)),
-      h('div', { class: 'small' }, n.goal), tree(n.children));
+      !n.block && h('div', { class: 'small' }, n.goal), tree(n.children));  // a block's is its command, in the flow
   }));
 }
 
@@ -155,19 +161,21 @@ async function drawRun(id: string, background = false): Promise<void> {
     r.approve_url && h('p', { class: 'flash' }, t('Claude가 요청한 실행입니다. 승인 화면에서 키·모델·한도를 정해 승인하면 시작합니다.'), ' ',
       h('a', { href: r.approve_url }, t('승인 화면으로'))),
     h('div', { role: 'status', class: 'muted small', 'data-run-update': '' }),
-    r.error && h('p', { class: 'flash error' }, r.error),
+    r.error && r.error !== r.flow_end && h('p', { class: 'flash error' }, r.error),  // where a flow stopped is said at the flow
+    r.stuck && h('p', { class: 'flash error' }, t('이 실행을 진행하지 못하고 있습니다: {reason}', { reason: r.stuck })),
     r.flow ? section(t('입력'), r.input ? h('p', null, r.input) : empty(t('없음 (블럭의 명령만으로 실행)')))
       : section(t('목표'), h('p', null, r.goal)),
     g && section(t('허가'),
-      h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
+      !r.flow && h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
         h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '), x.effort && ` · ${t('사고 수준')} ${x.effort}`)))),
-      meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
-        { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
+      meta((r.flow ? t('동시 {agents} · 하위 에이전트 {spawns}', { agents: g.max_agents, spawns: g.max_spawns })
+        : t('동시 {agents} · 총 {spawns}', { agents: g.max_agents, spawns: g.max_spawns })), ' · ', t('깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
+        { depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
           context: g.context, retention: g.retention }), ' · ', g.effort && `${t('사고 수준')} ${g.effort} · `, t('컨테이너'), ' ', policyRef(g.policy),
         Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
       (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
-    section(t('에이전트'),
+    section([t('에이전트'), r.flow && [' ', help(t('순서도가 연 블럭들이 돈 차례대로 서고, 팀 블럭 아래에는 그 블럭이 부른 하위 에이전트가 섭니다.'))]],
       meta(t('입력 {input} · 출력 {output} · 캐시 {cache} 토큰',
         { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) }), spent(r.usage)),
       tree(r.tree) ?? empty(r.phase === 'requested' ? t('승인되면 시작합니다.') : t('아직 시작하지 않았습니다.')),

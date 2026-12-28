@@ -44,13 +44,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await page.click('.flow-panel label.check input');
   await page.selectOption('.flow-panel .effort-pick >> nth=1 >> select', 'low');
   await page.selectOption(own + ' >> select', 'high');
-  step('팀 블럭은 워커의 수준을 따로 갖는다', (await page.$eval('.flow-level', (e) => e.textContent)) === 'high / low');
+  step('팀 블럭은 하위 에이전트의 수준을 따로 갖는다', (await page.$$eval('.flow-level', (e) => e.map((x) => x.textContent))).join() === 'high,low');
   await page.screenshot({ path: 'out/effort-team.png' });
   await page.click('button[value=stay]');
   await page.waitForFunction(() => true);
   await page.waitForTimeout(200);
   const kept = mock.preset('daily');
-  step('저장한 것: 블럭의 수준 · 워커의 수준 · 실행의 수준', !!kept && kept.flow.steps[0].effort === 'high' && kept.flow.steps[0].helper_effort === 'low' && kept.grant.effort === 'max', JSON.stringify(kept && [kept.flow.steps[0].effort, kept.flow.steps[0].helper_effort, kept.grant.effort]));
+  step('저장한 것: 블럭의 수준 · 하위 에이전트의 수준 · 실행의 수준', !!kept && kept.flow.steps[0].effort === 'high' && kept.flow.steps[0].helper_effort === 'low' && kept.grant.effort === 'max', JSON.stringify(kept && [kept.flow.steps[0].effort, kept.flow.steps[0].helper_effort, kept.grant.effort]));
 
   // a run the model asked for: a level a route
   await page.goto(`${BASE}/approvals/runs/run:ask1`, { waitUntil: 'networkidle' });

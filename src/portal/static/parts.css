@@ -397,6 +397,8 @@ ul.groups li select { width: auto; margin: 0; }
 .flow-edge-g.selected .flow-label rect, .flow-edge-g.taken .flow-label rect { stroke: var(--accent); }
 .flow-edge-g.taken .flow-edge { stroke: var(--ok); stroke-width: 3; }
 .flow-label { cursor: pointer; }
+.flow-edge-g.to-end .flow-label rect { stroke: var(--text); }
+.flow-edge-g.to-end .flow-label text { font-weight: 700; }
 .inline-field { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; }
 input.short { width: 5em; }
 /* a preset run from a list: its input, then its buttons, on one row (wrapping on a narrow screen) */

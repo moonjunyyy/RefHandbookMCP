@@ -20,9 +20,12 @@ const LIMITS: [string, string][] = [['max_agents', n_('동시 에이전트')], [
   ['max_depth', n_('최대 깊이')], ['max_steps', n_('에이전트당 턴')], ['max_tokens', n_('토큰 한도 (0: 없음)')],
   ['max_cost', n_('비용 한도 USD (0: 없음)')]];
 const OTHER = '__other__';
+export const ANY = '*';  // a team block's helper_model: whichever of the flow's models its agent names
 
 export const roleName = (r: string) => (ROLE[r] ? t(ROLE[r]) : r);
 export const providerName = (p: string) => PROVIDER[p] ?? p;
+/** What the agents a team block spawns run on, in a word (agents/flows.py `helpers`). */
+export const helpersOn = (s: Json): string => !s.helper_model ? t('같은 모델') : s.helper_model === ANY ? t('에이전트가 고름') : s.helper_model;
 
 /** A model of a key: the key's own list, or typed (when it lists none, or "직접 입력"). `set` hears each
  * change; a key that lists models starts on its first when nothing is chosen yet. */
@@ -68,8 +71,8 @@ export function effortPicker(opts: Options, value: string, set: (level: string) 
 export const keyLabel = (k: Key) => `${k.ref} (${providerName(k.provider)}${k.status !== 'ok' ? ', ' + k.status : ''})`;
 
 /** The limits and levels a run is given (its blocks' keys and models are its routing), and a way to read
- * them back out of the form. */
-export function grantForm(opts: Options, initial?: Json):
+ * them back out of the form. `flow`: it has blocks, which are not counted among the agents it may spawn. */
+export function grantForm(opts: Options, initial?: Json, flow = false):
     { el: HTMLElement; grant: () => Json; effort: () => string } {
   const g = { ...opts.defaults, ...(initial ?? {}) };
   const limitInputs = LIMITS.map(([k]) => h('input', { type: 'number', min: 0, step: 'any', name: k, value: g[k] ?? '' }));
@@ -86,7 +89,9 @@ export function grantForm(opts: Options, initial?: Json):
   let effort: string = g.effort ?? '';
   const el = h('div', { class: 'grant' },
     h('h3', null, t('한도')),
-    h('div', { class: 'fields' }, LIMITS.map(([, label], i) => h('label', null, t(label), limitInputs[i]))),
+    h('div', { class: 'fields' }, LIMITS.map(([k, label], i) => h('label', null, flow && k === 'max_spawns'
+      ? [t('하위 에이전트 총 수'), ' ', help(t('팀 블럭이 실행하는 동안 부를 수 있는 에이전트를 모두 센 수입니다. 블럭의 에이전트는 여기 들지 않습니다. 블럭마다 최대 반복만큼은 언제나 열립니다.'))]
+      : t(label), limitInputs[i]))),
     h('h3', null, t('정리 · 실행 환경')),
     h('div', { class: 'fields' },
       h('label', null, t('문맥'), selects.context), h('label', null, t('전달'), selects.handoff),

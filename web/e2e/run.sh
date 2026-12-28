@@ -44,6 +44,10 @@ head -1 tree.log
 grep '^FAIL' tree.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+# a flow's end, whom a team block hands parts to, and a run's agents under the blocks that called them (flow.js)
+if node flow.js > flow.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 flow.log
+grep '^FAIL' flow.log
 # how hard an agent thinks, set on a block, its helpers and a route (effort.js)
 if node effort.js > effort.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 effort.log
