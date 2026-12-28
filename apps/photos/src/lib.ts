@@ -1,0 +1,135 @@
+// What the pages of the photo folders share: the library as the service says it, the small pictures (several in one answer), a
+// grid of photos, a photo as large as the window, and the picking of a folder.
+
+import { api, dialog, h, locale, num, pageHead, replace, tag } from '/auth/static/site.js';
+import type { Child, Json } from '/auth/static/site.js';
+import { mark } from '/apps/site/shared/1/filekind.js';
+import { whole } from '/apps/site/shared/1/whole.js';
+import type { Act } from '/apps/site/shared/1/whole.js';
+import { t } from './i18n';
+
+export const API = '/photos/api/v1/libraries';
+export const photos = api(API);
+
+export interface Photo { id: number; name: string; folder: string; width: number; height: number; taken: number | null; own: boolean; camera: string; at: [number, number] | null; near?: number;
+                         to?: To[]; sure?: boolean }
+export interface To { folder: string; score: number; why: [number, number][]; new: boolean }
+export interface Folder { path: string; n: number; cover: number; waiting: boolean; target: boolean }
+export interface Library { id: string; name: string; group: string | null; place: string; path: string; inbox: string[]; leave: string[]; ro: boolean;
+                           photos: number; read: number; looked: number; wrong: number; waiting: number; walked: number; working: boolean; looks: { ready: boolean; here: boolean }; folders: Folder[] }
+
+export const pageOf = (id: string, page = ''): string => `/photos/${id}${page && `/${page}`}`;
+
+/** The head of a library's pages: its name, and its pages. */
+export const head = (lib: Library): HTMLElement => pageHead(lib.name, [{ href: pageOf(lib.id), label: t('사진') }, { href: pageOf(lib.id, 'sort'), label: lib.waiting ? t('정리 {n}', { n: num(lib.waiting) }) : t('정리') },
+  { href: pageOf(lib.id, 'policy'), label: t('정책') }]);
+
+/** A folder as a person reads it: the top by its own words, one outside the library with the way to it. */
+export const folderName = (path: string): string => path || t('맨 위');
+
+/** The time a photo was taken, on the camera's own clock. */
+export const when = (p: { taken: number | null }, hours = true): string => (p.taken === null ? '' : new Date(p.taken * 1000).toLocaleString(locale(), { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', ...(hours ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}) }));
+
+export const percent = (x: number): string => `${Math.round(x * 100)}%`;
+
+// ── the small pictures ────────────────────────────────────────────────────
+
+/** Several files in one answer (portal/photoindex.py pack): the length of a head, the head, the files one after another. */
+export function unpack(bytes: ArrayBuffer): { head: Json; files: Uint8Array<ArrayBuffer>[] } {
+  const n = new DataView(bytes).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n)));
+  let at = 4 + n;
+  return { head, files: head.items.map((x: { size: number }) => { const f = new Uint8Array(bytes, at, x.size); at += x.size; return f; }) };
+}
+
+const PACK = 60, HELD = 3000;
+const held = new Map<string, string>();       // the pictures at hand, by library and photo: their addresses in this window, the oldest first
+const wanted = new Map<string, Map<number, HTMLImageElement[]>>();
+let asking = 0;
+
+async function ask(lib: string): Promise<void> {
+  const all = wanted.get(lib);
+  if (!all?.size) return;
+  const some = [...all.entries()].slice(0, PACK);
+  for (const [id] of some) all.delete(id);
+  if (all.size) void ask(lib);
+  try {
+    const r = await fetch(`${API}/${lib}/thumbs?ids=${some.map(([id]) => id).join()}`, { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const { head, files } = unpack(await r.arrayBuffer());
+    files.forEach((f, i) => held.set(`${lib}/${head.items[i].id}`, URL.createObjectURL(new Blob([f], { type: 'image/jpeg' }))));
+    for (const [id, imgs] of some) for (const img of imgs) { const src = held.get(`${lib}/${id}`); if (src) img.src = src; }
+    for (const [k, src] of held) { if (held.size <= HELD) break; held.delete(k); URL.revokeObjectURL(src); }
+  } catch { /* the window was left, or the way is broken: the place of the picture stays empty */ }
+}
+
+const seen = new IntersectionObserver(all => {
+  for (const e of all) if (e.isIntersecting) {
+    const img = e.target as HTMLImageElement, lib = img.dataset.lib!, id = Number(img.dataset.id);
+    seen.unobserve(img);
+    const at = held.get(`${lib}/${id}`);
+    if (at) { img.src = at; continue; }
+    const of = wanted.get(lib) ?? new Map<number, HTMLImageElement[]>();
+    wanted.set(lib, of.set(id, [...(of.get(id) ?? []), img]));
+    window.clearTimeout(asking);
+    asking = window.setTimeout(() => { for (const k of wanted.keys()) void ask(k); }, 30);
+  }
+}, { rootMargin: '800px' });
+
+/** A photo's small picture, asked for as it nears the window. */
+export function thumb(lib: string, id: number, alt = ''): HTMLImageElement {
+  const img = h('img', { alt, draggable: 'false', 'data-lib': lib, 'data-id': id });
+  seen.observe(img);
+  return img;
+}
+
+// ── the grid ──────────────────────────────────────────────────────────────
+
+export interface Cell { el: HTMLElement; box: HTMLButtonElement }
+
+/** A photo's cell: its picture (pressed, `open`), and at its corner whether it is picked (`pick`). */
+export function cell(lib: string, p: Photo, { open, pick, picked = false, marks }: { open: (p: Photo) => void; pick?: (p: Photo, on: boolean, through: boolean) => void; picked?: boolean; marks?: Child }): HTMLElement {
+  const words = [p.name, when(p)].filter(Boolean).join(' · ');
+  const el = h('li', { class: 'shot', 'data-photo': p.id }, h('button', { type: 'button', class: 'shot-open', title: words, 'aria-label': words, onclick: () => open(p) }, thumb(lib, p.id)), marks);
+  if (pick) {
+    const box = h('button', { type: 'button', class: 'shot-pick', role: 'checkbox', 'aria-checked': String(picked), 'aria-label': t('{name} 고르기', { name: p.name }) });
+    box.addEventListener('click', ev => pick(p, box.getAttribute('aria-checked') !== 'true', ev.shiftKey));
+    el.append(box);
+  }
+  return el;
+}
+export const setPicked = (el: Element, on: boolean): void => { el.querySelector('.shot-pick')?.setAttribute('aria-checked', String(on)); };
+
+/** The photos as large as the window, from one of them. */
+export function openPhoto(lib: Library, all: Photo[], p: Photo, acts: Act[] = []): void {
+  const raw = (path: string): string => `/vault/api/v1/storage/${lib.place}/files/raw?path=${encodeURIComponent(path)}`;
+  whole(all.map(x => ({ name: x.name, path: pathOf(lib, x), said: [when(x), x.folder].filter(Boolean).join(' · ') })), Math.max(0, all.indexOf(p)), { raw, acts });
+}
+/** Where a photo is in its storage place, as the files app names it. */
+export const pathOf = (lib: Library, p: { folder: string; name: string }): string =>
+  [...(p.folder.startsWith('/') ? [p.folder.slice(1)] : [lib.path, p.folder]), p.name].filter(Boolean).join('/');
+
+// ── picking a folder ──────────────────────────────────────────────────────
+
+/** A folder of the library picked by its name, or a new one written (`make`); `places`: the words that may stand for a photo's own year, month … */
+export async function pickFolder(lib: Library, title: string, { now = '', make = false, any = false, ok, places }: { now?: string; make?: boolean; any?: boolean; ok?: string; places?: [string, string][] } = {}): Promise<string | null> {
+  const field = h('input', { type: 'text', autocomplete: 'off', value: now, placeholder: make ? t('폴더 이름으로 찾거나 새 이름 쓰기') : t('폴더 이름으로 찾기'), 'aria-label': t('폴더') });
+  const list = h('ul', { class: 'folder-pick', role: 'listbox', 'aria-label': t('폴더') });
+  const said = h('p', { role: 'status', class: 'muted small' });
+  const clean = (): string => field.value.split('/').map(x => x.trim()).filter(Boolean).join('/');
+  let chosen: string | null = now || null;
+  const draw = (): void => {
+    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), may = lib.folders.filter(f => any || f.target), fit = may.filter(f => words.every(w => f.path.toLowerCase().includes(w)));
+    const exact = may.some(f => f.path === clean());
+    chosen = exact ? clean() : make && clean() ? clean() : null;
+    replace(list, (exact ? may : fit).slice(0, 200).map(f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },
+      h('button', { type: 'button', onclick: () => { field.value = f.path; draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))))));
+    list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+    replace(said, chosen === null ? (clean() && t('그런 폴더가 없습니다.')) : !exact && [tag(t('새 폴더')), ' ', chosen]);
+  };
+  field.addEventListener('input', draw);
+  draw();
+  const fill = (word: string): void => { field.setRangeText(`{${word}}`, field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length, 'end'); field.focus(); draw(); };
+  const body = h('div', { class: 'folder-picker' }, field, places && h('div', { class: 'chips' }, h('span', { class: 'muted small' }, t('사진마다 다른 자리')), places.map(([id, label]) => h('button', { type: 'button', class: 'chip', onclick: () => fill(id) }, label))), said, list);
+  if (!await dialog(title, body, { ok: ok ?? t('고르기') })) return null;
+  return chosen;
+}

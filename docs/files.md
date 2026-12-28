@@ -53,7 +53,7 @@ shown here. Downloading and opening in the browser stand at the head for every f
 | md | `note.ts`, `markdown.ts` | as the notes read, with the pictures and files beside it |
 | mp4 webm mov · mp3 wav … | `media.ts` | the browser's own player |
 
-- **The whole window** (pictures) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
+- **The whole window** (`whole.ts`; the photo folders' too, docs/photos.md) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
   next; two presses, two fingers or + − look closer, and then a drag moves the picture and the wheel changes its size; one press
   (or I) hides the words; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
 - **Documents** (`reel.ts`) scroll with the page under a bar that stays: the page read (write a number to go there), smaller, the

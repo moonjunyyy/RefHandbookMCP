@@ -1,0 +1,429 @@
+"""The photo folders (portal/photos.py, docs/photos.md): a folder of a storage place looked after as photos — read, looked
+at, put away by a policy of the person's own rules, found by a picture — over real files, with the tests' small model."""
+import base64
+import io
+import json
+import struct
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from PIL.ExifTags import GPS, IFD, Base
+
+from portal import photoindex, photorules, photowork
+from portal.config import Settings
+from portal.vault import Registry, create_app
+
+from .conftest import SITE
+from .test_vault import ISS, as_user
+from .test_vault import key as _signing_key
+
+API = "/photos/api/v1/libraries"
+MODEL = Path(__file__).parent.parent / "photo-model"
+key = _signing_key
+RED, GREEN, BLUE = (200, 40, 40), (40, 180, 60), (40, 60, 200)
+
+
+def shot(path: Path, colour, taken: str | None = None, camera: str = "", at=None, size=(640, 480), seed=0) -> Path:
+    """A photo: a colour with a little of its own on it, and what a camera writes beside it."""
+    rng = np.random.default_rng(seed)
+    a = np.clip(np.array(colour)[None, None] + rng.normal(0, 6, (size[1] // 16, size[0] // 16, 3)), 0, 255).astype(np.uint8)
+    im = Image.fromarray(a).resize(size, Image.Resampling.BICUBIC)
+    exif = Image.Exif()
+    if camera:
+        exif[Base.Model] = camera
+    if taken:
+        exif.get_ifd(IFD.Exif)[Base.DateTimeOriginal] = taken
+    if at:
+        g = exif.get_ifd(IFD.GPSInfo)
+        g[GPS.GPSLatitudeRef], g[GPS.GPSLatitude] = "N", (at[0], 0.0, 0.0)
+        g[GPS.GPSLongitudeRef], g[GPS.GPSLongitude] = "E", (at[1], 0.0, 0.0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im.save(path, **({"exif": exif} if path.suffix != ".png" else {}))
+    return path
+
+
+@pytest.fixture
+def site(tmp_path):
+    """alice's photos: two days put away, screenshots, two new ones at the top; a project's folder beside."""
+    me = tmp_path / "data" / "alice" / "사진"
+    for i in range(6):
+        shot(me / "20240501_제주" / f"IMG_{100 + i}.jpg", RED, f"2024:05:01 10:{i:02d}:00", "Pixel 9", (33.4, 126.5), seed=i)
+        shot(me / "20240712_산" / f"IMG_{300 + i}.jpg", GREEN, f"2024:07:12 09:{i:02d}:00", "Pixel 9", (35.3, 127.7), seed=10 + i)
+        shot(me / "화면" / f"Screenshot_{i}.png", BLUE, size=(400, 800), seed=20 + i)
+    shot(me / "IMG_106.jpg", RED, "2024:05:01 10:30:00", "Pixel 9", seed=40)
+    shot(me / "IMG_900.jpg", GREEN, "2024:07:13 08:00:00", "Pixel 9", seed=41)
+    (me / "notes.txt").write_text("not a photo")
+    (me / "broken.jpg").write_bytes(b"\xff\xd8\xff nothing")
+    (me / ".thumb.jpg").write_bytes(b"hidden")
+    shot(tmp_path / "project" / "lab" / "shots" / "a.jpg", BLUE)
+    (tmp_path / "data" / "bob").mkdir(parents=True)
+    return tmp_path
+
+
+def app_for(tmp_path, key, site, model=str(MODEL), threads=2, **kw):
+    s = Settings(audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE), photo_model=model, photo_threads=threads)
+    app = create_app(s, Registry(":memory:"), key.public_key(), roots=f"{site}/data/{{user}}=storage,{site}/project/{{group}}=project",
+                     data_dir=str(tmp_path / "state"), groups_of=lambda uid: ["lab"] if uid in ("alice", "carol") else [],
+                     projects_of=lambda uid: {"lab"} if uid in ("alice", "carol") else set(), photo_work=lambda d: photowork.index(d, threading.Event()), **kw)
+    return TestClient(app)
+
+
+@pytest.fixture
+def client(tmp_path, key, site):
+    return app_for(tmp_path, key, site)
+
+
+def settled(client, h, lid):
+    """The library once the reading is done."""
+    hands = client.app.state.photos
+    for _ in range(600):
+        d = client.get(f"{API}/{lid}", headers=h).json()
+        if not hands.busy(lid):
+            return client.get(f"{API}/{lid}", headers=h).json()
+        threading.Event().wait(0.02)
+    raise AssertionError(d)
+
+
+def made(client, h, path="사진", group=None):
+    places = client.get(API, headers=h).json()["places"]
+    pid = next(p["id"] for p in places if p["group"] == group)
+    r = client.post(API, headers=h, json={"place": pid, "path": path})
+    assert r.status_code == 201, r.text
+    return settled(client, h, r.json()["id"])
+
+
+def unpack(data: bytes) -> tuple[dict, list[bytes]]:
+    n = struct.unpack("<I", data[:4])[0]
+    head, at, out = json.loads(data[4:4 + n]), 4 + n, []
+    for x in head["items"]:
+        out.append(data[at:at + x["size"]])
+        at += x["size"]
+    return head, out
+
+
+def photos(client, h, lid, **asked):
+    return client.post(f"{API}/{lid}/find", headers=h, json=asked).json()
+
+
+def test_a_folder_is_read_as_photos_and_says_what_stands_in_it(client, key, site):
+    alice = as_user(key)
+    assert client.get(API).status_code == 401
+    lib = made(client, alice)
+    assert (lib["name"], lib["path"], lib["group"], lib["ro"]) == ("사진", "사진", None, False)
+    assert (lib["photos"], lib["read"], lib["looked"], lib["wrong"]) == (21, 20, 20, 1)
+    assert {f["path"]: (f["n"], f["waiting"], f["target"]) for f in lib["folders"]} == {
+        "": (3, True, False), "20240501_제주": (6, False, True), "20240712_산": (6, False, True), "화면": (6, False, True)}
+    assert lib["waiting"] == 3
+    one = next(p for p in photos(client, alice, lib["id"])["photos"] if p["name"] == "IMG_100.jpg")
+    assert (one["width"], one["height"], one["camera"], one["own"], one["at"]) == (640, 480, "Pixel 9", True, [33.4, 126.5])
+    assert datetime.fromtimestamp(one["taken"], timezone.utc).isoformat() == "2024-05-01T10:00:00+00:00"
+    # its face: the newest of each folder, then the newest
+    faces = client.get(API, headers=alice).json()["libraries"][0]["faces"]
+    named = {p["id"]: p["name"] for p in photos(client, alice, lib["id"], n=60)["photos"]}
+    assert len(set(faces)) == 4 and [named[i] for i in faces[1:3]] == ["IMG_900.jpg", "IMG_305.jpg"]
+    # a file that is no picture is named with why, and is not opened again
+    assert [f["path"] for f in client.get(f"{API}/{lib['id']}/faults", headers=alice).json()["faults"]] == ["사진/broken.jpg"]
+    # the photos are as they were, and nothing was made beside them
+    assert sorted(p.name for p in (site / "data" / "alice" / "사진").iterdir()) == sorted([".thumb.jpg", "20240501_제주", "20240712_산", "IMG_106.jpg", "IMG_900.jpg", "broken.jpg", "notes.txt", "화면"])
+
+
+def test_the_small_pictures_come_several_at_once_upright_and_small(client, key, site):
+    alice = as_user(key)
+    exif = Image.Exif()
+    exif[0x0112] = 6  # lies on its side
+    at = site / "data" / "alice" / "사진" / "화면" / "turned.jpg"
+    Image.new("RGB", (800, 600), RED).save(at, exif=exif)
+    lib = made(client, alice)
+    got = photos(client, alice, lib["id"], where={"of": [{"field": "name", "op": "has", "value": "turned"}]})["photos"]
+    assert [(p["width"], p["height"]) for p in got] == [(600, 800)]
+    r = client.get(f"{API}/{lib['id']}/thumbs?ids={got[0]['id']},999999,x", headers=alice)
+    head, bodies = unpack(r.content)
+    assert [x["id"] for x in head["items"]] == [got[0]["id"]]
+    assert Image.open(io.BytesIO(bodies[0])).size == (256, 341)
+
+
+def test_a_photo_that_moved_keeps_what_is_known_of_it_and_one_that_changed_is_read_again(client, key, site):
+    alice = as_user(key)
+    lib = made(client, alice)
+    top = site / "data" / "alice" / "사진"
+    before = {p["name"]: p["id"] for p in photos(client, alice, lib["id"])["photos"]}
+    (top / "20240501_제주" / "IMG_100.jpg").rename(top / "화면" / "IMG_100.jpg")  # over SMB, say
+    (top / "20240501_제주" / "IMG_101.jpg").unlink()
+    shot(top / "20240501_제주" / "IMG_102.jpg", BLUE, "2024:05:01 10:02:00", seed=99, size=(320, 320))
+    client.post(f"{API}/{lib['id']}/look-again", headers=alice)
+    lib = settled(client, alice, lib["id"])
+    now = {p["name"]: p for p in photos(client, alice, lib["id"])["photos"]}
+    assert now["IMG_100.jpg"]["id"] == before["IMG_100.jpg"] and now["IMG_100.jpg"]["folder"] == "화면"
+    assert "IMG_101.jpg" not in now and now["IMG_102.jpg"]["width"] == 320
+    assert (lib["photos"], lib["looked"]) == (20, 19)
+    assert not (tmp := photoindex.owner_dir(Path(str(site)) / "state", lib["id"]) / "small" / f"{before['IMG_101.jpg'] % 256:02x}" / str(before["IMG_101.jpg"])).exists(), tmp
+
+
+def test_a_policy_suggests_a_folder_and_says_which_rule_did(client, key):
+    alice = as_user(key)
+    lib = made(client, alice)
+    s = client.get(f"{API}/{lib['id']}/suggest", headers=alice).json()
+    by = {p["name"]: (g["folder"], p) for g in s["groups"] for p in g["photos"]}
+    assert s["total"] == 3 and by["IMG_106.jpg"][0] == "20240501_제주" and by["IMG_900.jpg"][0] == "20240712_산"
+    first = by["IMG_106.jpg"][1]["to"][0]
+    assert first["score"] > 0.5 and {i for i, _ in first["why"]} == {0, 1} and not first["new"]  # the look and the time
+    # rules of the person's own: only by the date in the name; then screenshots, and a folder that is not there yet
+    p = {"rules": [{"kind": "dated", "same": "day", "slack": "0:1", "how": "must"}]}
+    assert client.patch(f"{API}/{lib['id']}", headers=alice, json={"policy": p}).status_code == 200
+    by = {p["name"]: g["folder"] for g in client.get(f"{API}/{lib['id']}/suggest", headers=alice).json()["groups"] for p in g["photos"]}
+    assert by["IMG_106.jpg"] == "20240501_제주" and by["IMG_900.jpg"] == "20240712_산"  # the day after, within a day
+    p = {"rules": [{"kind": "put", "to": "모음/{yyyy}/{mm}", "if": {"of": [{"field": "camera", "op": "is", "value": "Pixel 9"}]}}]}
+    client.patch(f"{API}/{lib['id']}", headers=alice, json={"policy": p})
+    g = {x["photos"][0]["name"]: x for x in client.get(f"{API}/{lib['id']}/suggest", headers=alice).json()["groups"]}
+    assert (g["IMG_106.jpg"]["folder"], g["IMG_106.jpg"]["new"]) == ("모음/2024/05", True) and g["broken.jpg"]["folder"] is None
+
+
+def test_what_a_policy_can_be_made_of_is_told_and_what_it_cannot_is_refused(client, key):
+    alice = as_user(key)
+    lib = made(client, alice)
+    d = client.get(f"{API}/{lib['id']}/policy", headers=alice).json()
+    assert [k["id"] for k in d["tables"]["kinds"]] == ["near", "dated", "used", "put"]
+    assert [v for v, _ in next(k for k in d["tables"]["kinds"] if k["id"] == "near")["options"]["by"]["choices"]] == ["look", "time", "place", "number"]
+    fields = {f["id"]: f for f in d["tables"]["fields"]}
+    assert fields["camera"]["ops"][0]["choices"] == [["Pixel 9", "Pixel 9"]] and {v for v, _ in fields["kind"]["ops"][0]["choices"]} == {"jpg", "png"}
+    en = client.get(f"{API}/{lib['id']}/policy", headers={**alice, "Accept-Language": "en"}).json()
+    assert not any("가" <= c <= "힣" for c in json.dumps(en["tables"], ensure_ascii=False))
+    for bad in ({"rules": [{"kind": "guess"}]}, {"rules": "x"}, {}, {"rules": [{"kind": "put", "to": "a"}]},
+                {"rules": [{"kind": "put", "to": "../a", "if": {"of": [{"field": "name", "op": "has", "value": "x"}]}}]},
+                {"rules": [{"kind": "put", "to": "a/{who}", "if": {"of": [{"field": "name", "op": "has", "value": "x"}]}}]},
+                {"rules": [{"kind": "near", "if": {"of": [{"field": "taken", "op": "from", "value": "soon"}]}}]},
+                {"rules": [{"kind": "near"}] * 30}):
+        assert client.patch(f"{API}/{lib['id']}", headers=alice, json={"policy": bad}).status_code == 400, bad
+
+
+def test_a_policy_is_tried_on_what_is_put_away_and_one_is_made_from_the_folders(client, key):
+    alice = as_user(key)
+    lib = made(client, alice)
+    tried = client.post(f"{API}/{lib['id']}/try", headers=alice, json={"policy": {"rules": [{"kind": "near", "by": "look"}]}}).json()["trial"]
+    assert (tried["n"], tried["first"], tried["shown"]) == (18, 1.0, 1.0)
+    fitted = client.post(f"{API}/{lib['id']}/fit", headers=alice).json()  # too few to choose by: the one it began with
+    assert [r["kind"] for r in fitted["policy"]["rules"]] == ["near", "near"]
+    client.patch(f"{API}/{lib['id']}", headers=alice, json={"policy": fitted["policy"]})
+    assert client.post(f"{API}/{lib['id']}/try", headers=alice, json=fitted).json()["trial"] == client.get(f"{API}/{lib['id']}/policy", headers=alice).json()["trial"]
+
+
+def test_photos_are_moved_when_the_person_says_so_never_over_another_and_taken_back(client, key, site):
+    alice = as_user(key)
+    lib = made(client, alice)
+    top = site / "data" / "alice" / "사진"
+    ids = {p["name"]: p["id"] for p in photos(client, alice, lib["id"])["photos"]}
+    r = client.post(f"{API}/{lib['id']}/move", headers=alice, json={"moves": [{"id": ids["IMG_106.jpg"], "to": "20240501_제주"}, {"id": ids["IMG_900.jpg"], "to": "새 폴더/2024"}]}).json()
+    assert r["moved"] == 2 and r["left"] == [] and (top / "20240501_제주" / "IMG_106.jpg").is_file() and (top / "새 폴더" / "2024" / "IMG_900.jpg").is_file()
+    d = client.get(f"{API}/{lib['id']}", headers=alice).json()
+    assert d["waiting"] == 1 and {f["path"]: f["n"] for f in d["folders"]}["20240501_제주"] == 7
+    # a name that is there stays there
+    shot(top / "화면" / "IMG_106.jpg", BLUE)
+    r2 = client.post(f"{API}/{lib['id']}/move", headers=alice, json={"moves": [{"id": ids["IMG_106.jpg"], "to": "화면"}]}).json()
+    assert r2["moved"] == 0 and "이미 있는" in r2["left"][0]["why"] and r2["batch"] is None and (top / "20240501_제주" / "IMG_106.jpg").is_file()
+    # the folder used last is known to the rule that asks for it
+    client.patch(f"{API}/{lib['id']}", headers=alice, json={"policy": {"rules": [{"kind": "used", "lately": 7}]}})
+    moves = client.get(f"{API}/{lib['id']}/moves", headers=alice).json()["moves"]
+    assert [(m["n"], m["undone"], m["folders"]) for m in moves] == [(2, False, 2)]
+    back = client.post(f"{API}/{lib['id']}/undo", headers=alice, json={"batch": r["batch"]}).json()
+    assert back["moved"] == 2 and (top / "IMG_106.jpg").is_file() and (top / "IMG_900.jpg").is_file()
+    assert client.post(f"{API}/{lib['id']}/undo", headers=alice, json={"batch": r["batch"]}).status_code == 404
+    for bad in ([], "x", [{"id": 1}] * 1001):
+        assert client.post(f"{API}/{lib['id']}/move", headers=alice, json={"moves": bad}).status_code == 400
+
+
+def test_a_photo_is_found_by_another_by_a_picture_and_by_conditions(client, key, site):
+    alice = as_user(key)
+    lib = made(client, alice)
+    ids = {p["name"]: p["id"] for p in photos(client, alice, lib["id"])["photos"]}
+    near = photos(client, alice, lib["id"], like=ids["IMG_900.jpg"], n=6)
+    assert {p["folder"] for p in near["photos"]} == {"20240712_산"} and near["photos"][0]["near"] > 0.95 and ids["IMG_900.jpg"] not in [p["id"] for p in near["photos"]]
+    # a picture of their own, small, looked at by the worker's eye; or its vector, when the device looked itself
+    small = io.BytesIO()
+    Image.open(site / "data" / "alice" / "사진" / "화면" / "Screenshot_2.png").resize((256, 512)).save(small, "JPEG")
+    by_picture = photos(client, alice, lib["id"], picture=base64.b64encode(small.getvalue()).decode(), n=6)["photos"]
+    look = photowork.Eye(MODEL, 1).look(small.getvalue())
+    by_look = photos(client, alice, lib["id"], look=base64.b64encode(look).decode(), n=6)["photos"]
+    assert by_picture == by_look and {p["folder"] for p in by_look} == {"화면"}
+    where = {"of": [{"field": "folder", "op": "in", "value": "화면"}, {"field": "taken", "op": "own", "value": ""}], "any": True}
+    assert {p["folder"] for p in photos(client, alice, lib["id"], where=where)["photos"]} == {"화면", "20240501_제주", "20240712_산", ""}
+    for where, n in (([{"field": "shape", "op": "is", "value": "tall"}], 6), ([{"field": "taken", "op": "until", "value": "2024-05-31"}, {"field": "place", "op": "own"}], 6),
+                     ([{"field": "look", "op": "0.8", "value": "20240501_제주"}], 7), ([{"field": "name", "op": "like", "value": "IMG_10?"}], 7), ([{"field": "size", "op": "least", "value": 700}], 6)):
+        assert photos(client, alice, lib["id"], where={"of": where})["total"] == n, where
+    for bad in ({"look": "AAAA"}, {"picture": base64.b64encode(b"no picture").decode()}, {"where": {"of": [{"field": "x", "op": "y"}]}}):
+        assert client.post(f"{API}/{lib['id']}/find", headers=alice, json=bad).status_code == 400, bad
+
+
+def test_a_device_takes_a_part_of_the_looking_and_one_that_sees_otherwise_is_sent_home(tmp_path, key, site):
+    alice = as_user(key)
+    client = app_for(tmp_path, key, site, threads=0)  # the site looks at none itself
+    lib = made(client, alice)
+    assert (lib["read"], lib["looked"], lib["looks"]) == (20, 0, {"ready": True, "here": False})
+    assert client.post(f"{API}/{lib['id']}/find", headers=alice, json={"like": photos(client, alice, lib["id"])["photos"][0]["id"]}).status_code == 409
+    eye = photowork.Eye(MODEL, 1)
+
+    def round_(see=eye.look):
+        head, bodies = unpack(client.get(f"{API}/{lib['id']}/work?n=8", headers=alice).content)
+        looks = [{"id": x["id"], "look": base64.b64encode(see(b)).decode()} for x, b in zip(head["items"], bodies)]
+        return head, client.post(f"{API}/{lib['id']}/work", headers=alice, json={"model": head["model"], "known": head["known"], "looks": looks})
+    head, r = round_()
+    assert len(head["items"]) == 8 and head["known"] is None and r.json() == {"kept": 8}
+    # the next has one that was seen already among them; a device whose numbers are another's is told so, and nothing of it is kept
+    head, r = round_(lambda b: bytes(np.roll(np.frombuffer(eye.look(b), np.int8), 100)))
+    assert len(head["items"]) == 9 and head["known"] and r.status_code == 409 and r.json()["error"]["code"] == "differs"
+    assert client.get(f"{API}/{lib['id']}", headers=alice).json()["looked"] == 8
+    head, r = round_()  # what it had is free again at once
+    assert r.json() == {"kept": 8}
+    round_()
+    assert client.get(f"{API}/{lib['id']}", headers=alice).json()["looked"] == 20
+    assert unpack(client.get(f"{API}/{lib['id']}/work", headers=alice).content)[0]["items"] == []
+    assert client.post(f"{API}/{lib['id']}/work", headers=alice, json={"model": "other", "looks": []}).status_code == 409
+    assert client.post(f"{API}/{lib['id']}/work", headers=alice, json={"model": head["model"], "looks": [{"id": 1, "look": "AAAA"}]}).status_code == 400
+
+
+def test_without_the_model_the_other_rules_go_on(tmp_path, key, site):
+    alice = as_user(key)
+    client = app_for(tmp_path, key, site, model=str(tmp_path / "none"))
+    lib = made(client, alice)
+    assert (lib["read"], lib["looked"], lib["looks"]["ready"]) == (20, 0, False)
+    by = {p["name"]: g["folder"] for g in client.get(f"{API}/{lib['id']}/suggest", headers=alice).json()["groups"] for p in g["photos"]}
+    assert by["IMG_106.jpg"] == "20240501_제주"  # by its time
+    assert client.get(f"{API}/{lib['id']}/work", headers=alice).status_code == 409
+
+
+def test_a_projects_photos_are_its_members_and_nobody_elses(client, key, site):
+    alice, bob, carol = as_user(key), as_user(key, "bob"), as_user(key, "carol")
+    mine, shared = made(client, alice), made(client, alice, "shots", "lab")
+    assert shared["group"] == "lab" and [x["id"] for x in client.get(API, headers=carol).json()["libraries"]] == [shared["id"]]
+    assert client.get(f"{API}/{shared['id']}", headers=carol).status_code == 200
+    for who in (bob, carol):
+        assert client.get(f"{API}/{mine['id']}", headers=who).status_code == 404
+        assert client.post(f"{API}/{mine['id']}/find", headers=who, json={}).status_code == 404
+        assert client.get(f"{API}/{mine['id']}/thumbs?ids=1", headers=who).status_code == 404
+    assert client.get(f"{API}/{shared['id']}", headers=bob).status_code == 404
+    places = {p["group"]: p["id"] for p in client.get(API, headers=alice).json()["places"]}
+    for body, status in (({"place": places[None], "path": "사진"}, 409), ({"place": places[None], "path": "../bob"}, 400), ({"place": places[None], "path": "사진/notes.txt"}, 400),
+                         ({"place": places[None], "path": "없음"}, 404), ({"place": "nothing", "path": ""}, 404)):
+        assert client.post(API, headers=alice, json=body).status_code == status, body
+    assert client.post(API, headers=bob, json={"place": places[None], "path": "사진"}).status_code == 404
+
+
+def test_the_folders_new_photos_come_from_and_the_ones_left_alone(client, key, site):
+    alice = as_user(key)
+    shot(site / "data" / "alice" / "폰" / "Camera" / "IMG_107.jpg", RED, "2024:05:01 10:40:00", seed=50)
+    lib = made(client, alice)
+    client.patch(f"{API}/{lib['id']}", headers=alice, json={"inbox": ["/폰"], "leave": ["화면"], "name": "우리 사진"})
+    lib = settled(client, alice, lib["id"])
+    assert lib["name"] == "우리 사진" and {f["path"]: (f["waiting"], f["target"]) for f in lib["folders"]} == {
+        "": (False, True), "/폰/Camera": (True, False), "20240501_제주": (False, True), "20240712_산": (False, True), "화면": (False, False)}
+    g = client.get(f"{API}/{lib['id']}/suggest", headers=alice).json()["groups"]
+    assert [(x["folder"], [p["name"] for p in x["photos"]]) for x in g] == [("20240501_제주", ["IMG_107.jpg"])]
+    r = client.post(f"{API}/{lib['id']}/move", headers=alice, json={"moves": [{"id": g[0]["photos"][0]["id"], "to": "20240501_제주"}]}).json()
+    assert r["moved"] == 1 and (site / "data" / "alice" / "사진" / "20240501_제주" / "IMG_107.jpg").is_file()
+    assert client.delete(f"{API}/{lib['id']}", headers=alice).status_code == 204 and client.get(API, headers=alice).json()["libraries"] == []
+    assert (site / "data" / "alice" / "사진" / "20240501_제주" / "IMG_107.jpg").is_file()
+
+
+def test_an_index_that_broke_is_made_again_from_the_photos(tmp_path):
+    index = photoindex.Index(tmp_path / "x", mend=True)
+    index.db.executemany("INSERT INTO photos (path, folder, name, size, mtime) VALUES (?, '산', ?, 1, 1)", [(f"산/{i}", str(i)) for i in range(4000)])
+    index.close()
+    file, kept = tmp_path / "x" / "index.db", tmp_path / "x" / "small" / "01"
+    kept.mkdir()
+    assert not photoindex.broken(file)
+    whole = photoindex.Index(tmp_path / "x", mend=True)
+    assert whole.db.execute("SELECT COUNT(*) FROM photos").fetchone() == (4000,)
+    whole.close()
+    data = bytearray(file.read_bytes())
+    data[4096:20 * 4096] = b"\xff" * (19 * 4096)  # the machine went off in the middle of a write
+    file.write_bytes(data)
+    assert photoindex.broken(file)
+    again = photoindex.Index(tmp_path / "x", mend=True)
+    assert again.db.execute("SELECT COUNT(*) FROM photos").fetchone() == (0,) and not kept.exists()
+    again.close()
+
+
+def test_a_link_is_not_followed_out_of_the_place(client, key, site):
+    secret = shot(site / "secret" / "s.jpg", RED)
+    top = site / "data" / "alice" / "사진"
+    (top / "s.jpg").symlink_to(secret)
+    (top / "all").symlink_to(site / "secret")
+    lib = made(client, as_user(key))
+    assert lib["photos"] == 21 and all(f["path"] != "all" for f in lib["folders"])
+
+
+# ── the rules by themselves ───────────────────────────────────────────────
+
+
+def shelf(folders, rows, dims=8, **kw):
+    """rows: (folder, taken day, vector's direction, name)."""
+    n = len(rows)
+    look = np.zeros((n, dims), np.int8)
+    for i, r in enumerate(rows):
+        look[i, r[2]] = 127
+        look[i, (r[2] + 1) % dims] = i % 5
+    return photorules.Shelf(ids=np.arange(1, n + 1), names=[r[3] for r in rows], folder=np.array([folders.index(r[0]) for r in rows]), folders=folders,
+                            waiting=np.array([r[0] == "" for r in rows]), target=np.array([f != "" for f in folders]), taken=np.array([r[1] * photorules.DAY + 100.0 * i for i, r in enumerate(rows)]),
+                            own=np.ones(n, bool), lat=np.full(n, np.nan), lon=np.full(n, np.nan), camera=[""] * n, width=np.full(n, 4), height=np.full(n, 3), look=look, now=0.0, **kw)
+
+
+@pytest.mark.parametrize("name, days", [
+    ("20240501_제주", ("2024-05-01", "2024-05-01")), ("2024-05-01 제주", ("2024-05-01", "2024-05-01")), ("여행/2024.5.1", ("2024-05-01", "2024-05-01")), ("2024년 5월", ("2024-05-01", "2024-05-31")),
+    ("2024/05", ("2024-05-01", "2024-05-31")), ("2024/05-12 산", ("2024-05-12", "2024-05-12")), ("2024", ("2024-01-01", "2024-12-31")), ("20240500_기타", ("2024-05-01", "2024-05-31")),
+    ("2024/가족", ("2024-01-01", "2024-12-31")), ("가족", None), ("12345678", None), ("99991331", None)])
+def test_the_date_a_folder_is_named_by(name, days):
+    got = photorules.dated(name)
+    assert (got and tuple(d.isoformat() for d in got)) == days
+
+
+@pytest.mark.parametrize("name, said", [("20240501_123000.jpg", "2024-05-01T12:30:00"), ("IMG-20240501-WA0001.jpg", "2024-05-01T00:00:00"), ("Screenshot 2024-05-01 at 12.30.05.png", "2024-05-01T12:30:05"),
+                                        ("KakaoTalk_20240501_123000123.jpg", "2024-05-01T12:30:00"), ("IMG_1234.jpg", None), ("20241301.jpg", None)])
+def test_the_time_a_file_is_named_by(name, said):
+    got = photowork.when_named(name)
+    assert (got and datetime.fromtimestamp(got, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")) == said
+
+
+def test_a_rule_that_must_hold_puts_the_others_out_and_one_with_nothing_to_say_does_not():
+    s = shelf(["", "20240101_a", "20240201_b", "가족"], [("20240101_a", 19723, 0, "a1.jpg"), ("20240101_a", 19723, 0, "a2.jpg"), ("20240201_b", 19754, 1, "b1.jpg"), ("20240201_b", 19754, 1, "b2.jpg"),
+                                                       ("가족", 19000, 1, "c1.jpg"), ("", 19754, 0, "new.jpg")])
+    row = np.array([5])  # looks like a, taken on b's day
+    by_look = photorules.policy({"rules": [{"kind": "near", "by": "look"}]})
+    assert photorules.suggest(by_look, s, row)[0][0]["folder"] == "20240101_a"
+    both = photorules.policy({"rules": [{"kind": "near", "by": "look"}, {"kind": "dated", "same": "day", "how": "must"}]})
+    got = photorules.suggest(both, s, row)[0]
+    assert got[0]["folder"] == "20240201_b" and "20240101_a" not in [x["folder"] for x in got]
+    off = photorules.policy({"rules": [{**both["rules"][0]}, {**both["rules"][1], "on": False}]})
+    assert photorules.suggest(off, s, row)[0][0]["folder"] == "20240101_a"
+    # asked only of some photos: this one is not one of them
+    some = photorules.policy({"rules": [both["rules"][0], {**both["rules"][1], "if": {"of": [{"field": "name", "op": "starts", "value": "scan"}]}}]})
+    assert photorules.suggest(some, s, row)[0][0]["folder"] == "20240101_a"
+
+
+def test_the_policy_made_from_the_folders_is_the_one_they_are_kept_by():
+    """Folders by month, whatever is in the pictures: the date is found out, and the look is not kept for its own sake."""
+    rng = np.random.default_rng(4)
+    months = [f"2024-{m:02d}" for m in range(1, 13)]
+    rows = [(months[m], 19723 + 31 * m + int(rng.integers(0, 28)), int(rng.integers(0, 8)), f"x{i}.jpg") for i, m in enumerate(rng.integers(0, 11, 400))]
+    rows = [r for r in rows if r[0] == str(photorules.EPOCH + photorules.timedelta(days=int(r[1])))[:7]]
+    s = shelf(["", *months], rows)
+    p = photorules.policy(photorules.fit(s))
+    assert [r["kind"] for r in p["rules"]] == ["dated"]
+    t = photorules.trial(p, s)
+    assert t["first"] == 1.0 and t["fresh"]["first"] == 1.0 and t["sure"]["share"] == 1.0
+    # and by what is in them, whenever they were taken: the look is
+    looks = [(f"무리 {k}", 19000 + int(rng.integers(0, 900)), int(k), f"y{i}.jpg") for i, k in enumerate(rng.integers(0, 8, 400))]
+    p = photorules.policy(photorules.fit(shelf(["", *sorted({r[0] for r in looks})], looks)))
+    assert [(r["kind"], r.get("by")) for r in p["rules"]][0] == ("near", "look")
+
+
+def test_a_condition_that_already_says_the_folder_becomes_a_rule():
+    rng = np.random.default_rng(5)
+    rows = [("화면", 19000 + int(rng.integers(0, 900)), int(rng.integers(0, 8)), f"Screenshot {chr(97 + i % 26)}{chr(97 + i // 26)}.jpg") for i in range(60)]  # no number to go by
+    rows += [(f"무리 {k}", 19000 + int(rng.integers(0, 900)), int(k), f"IMG_{i}.jpg") for i, k in enumerate(rng.integers(0, 8, 200))]
+    p = photorules.fit(shelf(["", "화면", *(f"무리 {k}" for k in range(8))], rows))
+    put = [r for r in p["rules"] if r["kind"] == "put"]
+    assert [(r["to"], r["if"]["of"]) for r in put] == [("화면", [{"field": "name", "op": "starts", "value": "screenshot "}])]

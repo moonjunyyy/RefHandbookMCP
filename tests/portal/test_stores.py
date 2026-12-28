@@ -283,7 +283,7 @@ def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, c
     said = capsys.readouterr().out
     assert "form 2 -> 1" in said and "Nothing was changed" in said and "board" not in said
     assert run(host, "back", "--before", "0.15.0", "--yes") == (
-        0, [["systemctl", "stop", *(f"{f.unit(x)}.{kind}" for kind in ("socket", "service") for x in ("apps", "calendar"))]])
+        0, [["systemctl", "stop", *(f"{f.unit(x)}.{kind}" for kind in ("socket", "service") for x in ("apps", "vault", "calendar"))]])
     assert held(path) == before["calendar"] and "Install a version before 0.15.0 now" in capsys.readouterr().out
     assert run(host, "back", "--before", "0.15.0", "--yes") == (0, [])
     assert run(host, "back", "--before", "0.14.0", "--yes")[1][0][2:] == [
@@ -334,6 +334,7 @@ def test_the_list_of_stores_is_where_the_services_keep_them(monkeypatch):
 
 ELSEWHERE = {  # what else opens an SQLite file to write, and why it is not one of these stores
     "portal/vault.py": "a vault's index: made again from the notes",
+    "portal/photoindex.py": "a photo folder's index: made again from the photos",
     "refhandbook/store.py": "a person's handbook: its own copy and migration (kernel/runtime.py)",
     "refhandbook/cli.py": "the copy migrate-check tries that migration on",
 }
@@ -343,7 +344,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "projects": ["9710672e8b3e"],
     "devices": ["7bee3fcac59e"],
     "apps": ["ac92e0111664"],
-    "vault": ["536f41e394ea"],
+    "vault": ["536f41e394ea", "d3caff231f94"],
     "calendar": ["6066b58fb524", "a4c1798be0c3"],
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],

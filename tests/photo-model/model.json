@@ -1,0 +1,16 @@
+{
+ "file": "colours.onnx",
+ "sha256": "ae7abc3185c95cb6b5f79223bfb4e8242da37d1cfafa128042d57ca550f74f8a",
+ "side": 224,
+ "numbers": 384,
+ "mean": [
+  0.485,
+  0.456,
+  0.406
+ ],
+ "std": [
+  0.229,
+  0.224,
+  0.225
+ ]
+}

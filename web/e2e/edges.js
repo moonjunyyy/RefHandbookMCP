@@ -26,11 +26,11 @@ const EDGES = () => {
   const [L, R] = inside(main), wide = R - L;
   const seen = (e) => e.getClientRects().length > 0 && css(e).visibility !== 'hidden' && !e.closest('.menu, .peek, .toast, dialog, .beside:not(.side-open) .beside-side[hidden]');
   const said = (e) => `${e.tagName.toLowerCase()}${typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.') : ''} "${(e.textContent || e.placeholder || '').trim().replace(/\s+/g, ' ').slice(0, 18)}"`;
-  const SIDES = '.beside-rail, .todo-nav, .todo-side, .kg-side, .cal-tray, .flow-panel';
+  const SIDES = '.beside-rail, .todo-nav, .todo-side, .kg-side, .cal-tray, .flow-panel, .policy-page > :last-child';
   const sides = [...main.querySelectorAll(SIDES)].filter((e) => seen(e) && css(e).position !== 'fixed' && box(e).width < .5 * wide);
   if (!alone && innerWidth > 560) {
     // a page of columns: the columns together are the page's column; a box in one of them is held to that one
-    const LAYOUTS = '.beside, .todo, .kg, .flow-editor, .cal-place, .grid';
+    const LAYOUTS = '.beside, .todo, .kg, .flow-editor, .cal-place, .policy-page, .grid';
     const area = (e) => { const lay = e.parentElement.closest(LAYOUTS); if (!lay || !main.contains(lay)) return [L, R]; let c = e; while (c.parentElement !== lay) c = c.parentElement; return lay.matches('.grid') || c === e ? null : [box(c).left, box(c).right]; };
     for (const lay of main.querySelectorAll(LAYOUTS)) {
       const cols = [...lay.children].filter((c) => seen(c) && css(c).position !== 'fixed');

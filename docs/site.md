@@ -326,6 +326,7 @@ pages, as long as the API keeps its version.
 | `/sandbox/api/v1/…` | the sandbox: containers, how much is used, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
+| `/photos/api/v1/…` | the photo folders, of the same service (`portal/photos.py`, docs/photos.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
 | `/handbook/api/v1/…` | the knowledge graph of the person signed in, read-only: the topics and what joins them, one topic opened into its rows, one node (`refhandbook/graph_api.py`); `/handbook` draws it |
 | `/auth/login`, `/auth/expired`, `/login` (Claude's consent) | server pages: who someone is, and whether Claude may act for them, are decided there |

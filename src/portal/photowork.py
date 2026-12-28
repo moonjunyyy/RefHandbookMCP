@@ -1,0 +1,283 @@
+"""The work behind a person's photo folders, in a process of its own (docs/photos.md §2): it walks the folders, reads each
+new photo — when and where it was taken, by what, how large — makes its small picture, and looks at what is in it.
+
+    python -m portal.photowork index '{"index": …, "root": …, "top": …, "inbox": [...], "model": …, "threads": 2}'
+    python -m portal.photowork look  '{"model": …}'  < a small picture (jpeg)  > its vector, as kept
+
+The vault service starts it when a library has something new and it ends by itself when nothing is left, so nothing of it — the
+model, the readers of pictures — stays in the service, and a file that breaks a reader ends this process and not the
+service. It runs behind everything else on the host (nice 19). The files are reached as the service reaches them (the one
+file core, portal/filecore.py: no link followed) and are only ever read.
+
+The model says what is in a picture as a vector: two pictures alike have vectors that point the same way. It is a file of
+the photos app's build (apps/photos/model.json), the same one a person's device is given (apps/photos/src/look-worker.ts),
+and both give it the same: all of the small picture, squeezed to a square — its middle alone told a person's folders apart
+less well (docs/photos.md §4) — and one picture at a time: its numbers are 8 bits, scaled by all it is given at once, so a
+picture looked at among others would come out a little otherwise each time."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import signal
+import stat
+import sys
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import filecore
+from .photoindex import SHORT, Index, full, is_picture, small
+
+BATCH = 32  # photos read, then looked at, before the next: what is new shows as it goes
+LARGEST = 300_000_000  # pixels of a picture that is opened
+QUALITY = 82
+NAMED = re.compile(r"(?<!\d)((?:19|20)\d\d)[-._]?(0[1-9]|1[0-2])[-._]?(0[1-9]|[12]\d|3[01])(?:(?:[-._ T]*|\s+at\s+)([01]\d|2[0-3])[-._:]?([0-5]\d)(?:[-._:]?([0-5]\d))?)?")
+
+
+# ── the folders ───────────────────────────────────────────────────────────
+
+
+def walk(place: filecore.Storage, tops: list[str]) -> dict[str, tuple[int, float]]:
+    """Every photo under these folders of a place: {path: (size, mtime)}. A name with a dot first, a link and what is no
+    regular file are left out; a folder that is not there holds nothing."""
+    found: dict[str, tuple[int, float]] = {}
+
+    def down(fd: int, at: str) -> None:
+        inner = []
+        with os.scandir(fd) as it:
+            for e in it:
+                if e.name.startswith("."):
+                    continue
+                st = e.stat(follow_symlinks=False)
+                if stat.S_ISDIR(st.st_mode):
+                    inner.append(e.name)
+                elif stat.S_ISREG(st.st_mode) and is_picture(e.name):
+                    found[f"{at}{e.name}"] = (st.st_size, st.st_mtime)
+        for name in inner:
+            try:
+                sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            except OSError:
+                continue
+            try:
+                down(sub, f"{at}{name}/")
+            finally:
+                os.close(sub)
+
+    for top in sorted(set(tops)):
+        if any(top != x and (not x or top.startswith(x + "/")) for x in tops):
+            continue  # inside another
+        try:
+            fd = place._dir_fd(place._parts(top))
+        except (OSError, ValueError):
+            continue
+        try:
+            down(fd, f"{top}/" if top else "")
+        finally:
+            os.close(fd)
+    return found
+
+
+# ── one photo ─────────────────────────────────────────────────────────────
+
+
+def _seconds(text: Any) -> float | None:
+    """EXIF's '2024:05:01 12:30:00' as seconds on that clock."""
+    m = re.match(r"(\d{4})[:\-](\d\d)[:\-](\d\d)[ T](\d\d):(\d\d):(\d\d)", str(text or ""))
+    try:
+        return datetime(*map(int, m.groups()), tzinfo=timezone.utc).timestamp() if m else None  # type: ignore[arg-type]
+    except ValueError:
+        return None
+
+
+def when_named(name: str) -> float | None:
+    """The time a file's name says: 20240501_123000, IMG-20240501-WA0001, Screenshot 2024-05-01 at 12.30.00."""
+    m = NAMED.search(name)
+    if not m:
+        return None
+    y, mo, d, h, mi, s = (int(x) if x else 0 for x in m.groups())
+    try:
+        return datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _degrees(value: Any, side: Any) -> float | None:
+    try:
+        d, m, s = (float(x) for x in value)
+        out = d + m / 60 + s / 3600
+        return -out if str(side).strip("\0 ").upper() in ("S", "W") else out
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def facts(im: Any, name: str, mtime: float) -> dict[str, Any]:
+    """What a photo's file says of it: when and where, by which camera; the time by its name, else by its file, when it says none."""
+    from PIL.ExifTags import GPS, IFD, Base
+
+    exif = im.getexif()
+    more = exif.get_ifd(IFD.Exif)
+    taken = _seconds(more.get(Base.DateTimeOriginal)) or _seconds(more.get(Base.DateTimeDigitized))
+    own = taken is not None
+    if taken is None:
+        taken = when_named(name)
+    if taken is None:
+        taken = mtime + datetime.fromtimestamp(mtime).astimezone().utcoffset().total_seconds()  # type: ignore[union-attr]  # the host's own clock
+    where = exif.get_ifd(IFD.GPSInfo)
+    lat, lon = _degrees(where.get(GPS.GPSLatitude), where.get(GPS.GPSLatitudeRef)), _degrees(where.get(GPS.GPSLongitude), where.get(GPS.GPSLongitudeRef))
+    if lat is None or lon is None or (lat == 0 and lon == 0) or abs(lat) > 90 or abs(lon) > 180:
+        lat = lon = None
+    make, model = (re.sub(r"[\0\s]+", " ", str(exif.get(k) or "")).strip() for k in (Base.Make, Base.Model))
+    camera = model if not make or model.lower().startswith(make.lower().split(" ")[0]) else f"{make} {model}".strip()
+    return {"taken": taken, "own": own, "lat": lat, "lon": lon, "camera": camera}
+
+
+def read(f: Any, name: str, mtime: float) -> tuple[dict[str, Any], bytes]:
+    """A photo's facts and its small picture: upright, sRGB, the short side SHORT."""
+    from PIL import Image, ImageCms, ImageOps
+
+    Image.MAX_IMAGE_PIXELS = LARGEST
+    if name.lower().endswith((".heic", ".heif")):
+        import pillow_heif
+
+        pillow_heif.register_heif_opener(thumbnails=False)
+    with Image.open(f) as im:
+        said = facts(im, name, mtime)
+        width, height = im.size
+        if im.getexif().get(0x0112, 1) >= 5:
+            width, height = height, width
+        icc = im.info.get("icc_profile")
+        im.draft("RGB", (2 * SHORT, 2 * SHORT))  # a jpeg is opened at an eighth, a quarter or a half where that is enough
+        out = ImageOps.exif_transpose(im)
+        if out.mode in ("RGBA", "LA", "PA") or "transparency" in out.info:
+            out = out.convert("RGBA")
+            under = Image.new("RGBA", out.size, "white")
+            under.alpha_composite(out)
+            out = under
+        scale = SHORT / min(out.size)
+        size = (max(SHORT, round(out.width * scale)), max(SHORT, round(out.height * scale)))
+        size = (min(size[0], 8 * SHORT), min(size[1], 8 * SHORT))  # a panorama, a page scrolled through
+        if icc and out.mode in ("RGB", "RGBA"):
+            out = out.convert("RGB").resize(size, Image.Resampling.BICUBIC, reducing_gap=3)
+            try:
+                out = ImageCms.profileToProfile(out, ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"), outputMode="RGB") or out
+            except (ImageCms.PyCMSError, OSError, ValueError):
+                pass
+        else:
+            out = out.convert("RGB").resize(size, Image.Resampling.BICUBIC, reducing_gap=3)
+        kept = io.BytesIO()
+        out.save(kept, "JPEG", quality=QUALITY)
+    return said | {"width": width, "height": height}, kept.getvalue()
+
+
+# ── the looking ───────────────────────────────────────────────────────────
+
+
+class Eye:
+    """The model, given one small picture at a time; several at once are several threads, each its own picture."""
+
+    def __init__(self, folder: Path, threads: int):
+        import onnxruntime as ort
+
+        self.said = json.loads((Path(folder) / "model.json").read_text())
+        o = ort.SessionOptions()
+        o.intra_op_num_threads = o.inter_op_num_threads = 1
+        o.log_severity_level = 3
+        self.run = ort.InferenceSession(str(Path(folder) / self.said["file"]), o, providers=["CPUExecutionProvider"])
+        self.entry = self.run.get_inputs()[0].name
+        self.pool = ThreadPoolExecutor(max(1, threads))
+
+    def pixels(self, picture: bytes) -> Any:
+        import numpy as np
+        from PIL import Image
+
+        n = self.said["side"]
+        with Image.open(io.BytesIO(picture)) as im:
+            a = np.asarray(im.convert("RGB").resize((n, n), Image.Resampling.BILINEAR), np.float32) / 255
+        return ((a - np.array(self.said["mean"], np.float32)) / np.array(self.said["std"], np.float32)).transpose(2, 0, 1)[None]
+
+    def look(self, picture: bytes) -> bytes:
+        out = self.run.run(None, {self.entry: self.pixels(picture)})[0]
+        return small(out.reshape(-1, out.shape[-1])[0])  # the first token stands for the whole picture
+
+
+# ── the process ───────────────────────────────────────────────────────────
+
+
+def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
+    at = Index(Path(d["index"]))
+    place = filecore.Storage(Path(d["root"]), ro=True)
+    n = {"new": 0, "gone": 0, "read": 0, "looked": 0}
+    at.stopped()
+    top, inbox = d["top"], d.get("inbox") or []
+    n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)]))
+    at.say("walked", str(int(datetime.now().timestamp())))
+    threads = max(1, int(d.get("threads") or 1))
+    eye: Eye | None = None
+
+    def one(todo: tuple[int, str, float]) -> tuple[int, dict[str, Any], bytes]:
+        pid, path, mtime = todo
+        try:
+            f, _ = place.open_file(path)
+            with f:
+                said, picture = read(f, path.rpartition("/")[2], mtime)
+            return pid, said, picture
+        except Exception as e:  # noqa: BLE001 — whatever a file is, the next is read
+            return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?"}, b""
+
+    with ThreadPoolExecutor(threads) as pool:
+        more = True
+        while more and not ended.is_set():
+            todo = at.unread(BATCH, top, inbox)
+            at.reading([i for i, _, _ in todo])
+            for pid, said, picture in pool.map(one, todo):
+                if picture:
+                    p = at.small_of(pid)
+                    p.parent.mkdir(exist_ok=True, mode=0o700)
+                    p.write_bytes(picture)
+                at.learned(pid, said)
+            n["read"] += len(todo)
+            lent = at.lend(BATCH) if d.get("model") else []
+            if lent:
+                if eye is None:
+                    eye = Eye(Path(d["model"]), threads)
+                    at.wears(eye.said["sha256"])
+                looks: list[tuple[int, bytes]] = []
+                for pid, future in deque((i, eye.pool.submit(lambda i=i: eye.look(at.small_of(i).read_bytes()))) for i in lent):
+                    try:
+                        looks.append((pid, future.result()))
+                    except Exception as e:  # noqa: BLE001
+                        at.learned(pid, {"wrong": f"look: {type(e).__name__}: {e}"})
+                n["looked"] += at.take(looks)
+            if todo or lent:
+                at.changed()
+            more = bool(todo or lent)
+        if ended.is_set():  # what was lent to this process is free again at once
+            at.db.execute("UPDATE photos SET wrong = '' WHERE wrong = 'reading'")
+            at.give_back([r[0] for r in at.db.execute("SELECT id FROM photos WHERE look IS NULL AND lent > 0")])
+    at.close()
+    return n
+
+
+def main(argv: list[str]) -> int:
+    what, d = argv[0], json.loads(argv[1])
+    try:
+        os.nice(19 if what == "index" else 5)
+    except OSError:
+        pass
+    if what == "look":
+        sys.stdout.buffer.write(Eye(Path(d["model"]), 1).look(sys.stdin.buffer.read()))
+        return 0
+    ended = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: ended.set())
+    print(json.dumps(index(d, ended)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
