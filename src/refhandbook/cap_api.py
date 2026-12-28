@@ -57,6 +57,7 @@ _spaces: dict[int, Workspace] = {}
 _runners: dict[int, tuple[Runner, threading.Thread]] = {}
 SHOW = 20_000  # characters of output a tool result shows
 MAX_WAIT = 50.0  # seconds a call may wait for its job; nothing else waits for one
+LEAVING = threading.Event()  # the server is about to be replaced (remote.py): a call that waits for a job answers with its promise at once
 LOOK = 0.3  # seconds between two looks at what a bell should have told (agents/bell.py)
 LIVE = tuple(s for s, classes in JOB_STATES.items() if "live" in classes)  # a job not yet ended
 CALL_SHOWN = 160  # characters of a run's call that its plan quotes
@@ -384,7 +385,7 @@ def _wait(ws: Workspace, jid: str, wait: float) -> dict[str, Any]:
         while True:
             j = ws.job(jid)
             left = deadline - time.monotonic()
-            if j["state"] not in LIVE or left <= 0:
+            if j["state"] not in LIVE or left <= 0 or LEAVING.is_set():
                 return j
             with _waiting():
                 bell.wait(min(left, LOOK))

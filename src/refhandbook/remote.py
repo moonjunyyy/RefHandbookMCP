@@ -25,6 +25,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import anyio
@@ -56,6 +57,7 @@ from .store import Handbook
 log = logging.getLogger("refhandbook.remote")
 
 SCOPE = "refhandbook"
+GRACE = 10  # seconds an answer that is under way has when the server is replaced (a large download, say): the next one waits for it
 CALLS = 512  # tool calls at once, over all users: each has a thread, and most of them sleep until a job ends
 
 
@@ -590,11 +592,22 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     def serve() -> None:
         import uvicorn
 
-        if os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid()):
-            # systemd's socket (<name>-handbook.socket) as fd 3: it stays open while this restarts
-            uvicorn.run(http_app(), fd=3, log_level="info")
-        else:
-            uvicorn.run(http_app(), host=cfg.host, port=cfg.port, log_level="info")
+        from . import cap_api
+
+        class Server(uvicorn.Server):
+            def handle_exit(self, sig: int, frame: Any) -> None:
+                # who asks meanwhile waits at the door for the next process: a call that waits for a job (50 s at most) must not
+                # keep them there. It gets the job's promise, as when its time is up, and the job goes on in the runner
+                cap_api.LEAVING.set()
+                super().handle_exit(sig, frame)
+
+        # systemd's socket (<name>-handbook.socket) as fd 3: it stays open while this restarts
+        given = os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid())
+        at: dict[str, Any] = {"fd": 3} if given else {"host": cfg.host, "port": cfg.port}
+        server = Server(uvicorn.Config(http_app(), log_level="info", timeout_graceful_shutdown=GRACE, **at))
+        server.run()
+        if not server.started:
+            raise SystemExit(3)  # as uvicorn.run says it
 
     m.http_app = http_app  # type: ignore[attr-defined]
     m.serve = serve  # type: ignore[attr-defined]

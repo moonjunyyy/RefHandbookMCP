@@ -560,6 +560,46 @@ def test_the_web_process_can_write_while_a_run_is_going(tmp_path, ks):
     t.request_run("from the page", actor="user")  # fails "database is locked" if the runner held it
 
 
+def test_agents_go_over_to_the_next_runner_between_two_steps(tmp_path, ks):
+    """An update of the site (portal/deploy.py): the crew that leaves ends the step each agent is in, the next one goes on
+    from there, and no step is taken twice."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    def slow(who):
+        class Slow(P.Fake):
+            async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+                asked.append((who, opts.agent["id"], _turns(history)))
+                await asyncio.sleep(0.05)
+                return await super().step(http, key, model, system, tools, history, opts)
+        return Slow(team_policy)
+    here, there = slow("first"), slow("second")
+    first = _crew(tmp_path, ks, None, adapter_for=lambda k: here)
+    run = _start(first)
+
+    async def go():
+        for _ in range(400):  # until its workers are at work and the lead waits for them
+            await first.tick()
+            if first.waits and len(first.tasks) == 3:
+                break
+            await asyncio.sleep(0.01)
+        second = _crew(tmp_path, ks, None, adapter_for=lambda k: there)
+        first.leaving = True
+        for _ in range(400):
+            await asyncio.gather(first.tick(), second.tick())
+            if not first.tasks and second.g.node(run)["state"] == "closed" and not second.tasks:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*first.tasks.values(), *second.tasks.values(), return_exceptions=True)
+        await first.http.aclose()
+        await second.http.aclose()
+        return second
+    second = asyncio.run(go())
+    assert second.team.result(run)["content"] == "counted: 2 notes"
+    steps = [x[1:] for x in asked]
+    assert {who for who, *_ in asked} == {"first", "second"} and len(steps) == len(set(steps)) == 7  # each agent's each step, once
+
+
 def test_a_killed_runner_resumes_without_replaying_tool_calls(tmp_path, ks):
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = []

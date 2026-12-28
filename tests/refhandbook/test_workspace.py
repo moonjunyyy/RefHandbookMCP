@@ -603,6 +603,64 @@ def test_the_runner_unit_runs_jobs_queued_by_the_server(tmp_path, monkeypatch):
     assert w.job(jid)["state"] == "done" and w.output(w.job(jid)) == "hi from the runner\n"
 
 
+@needs_sandbox
+def test_an_update_starts_the_next_runner_beside_the_one_whose_job_goes_on_to_its_end(tmp_path):
+    """What portal/deploy.py does with the runner's unit: the next one says it is at work, the one before is told to take
+    nothing more (SIGUSR1). A job of its own runs on; what is asked for meanwhile the next one does at once."""
+    import signal
+    import socket
+    import subprocess
+    import sys
+
+    users = tmp_path / "users"
+    users.mkdir()
+    w = Workspace(Handbook(users / "moonny.db"))
+    ran = []
+
+    def runner():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.bind(str(tmp_path / f"ready{len(ran)}"))
+            s.settimeout(30)
+            ran.append(subprocess.Popen([sys.executable, "-m", "refhandbook.cli", "runner", "--data-dir", str(tmp_path)],
+                                        env={**os.environ, "NOTIFY_SOCKET": s.getsockname()}, stderr=subprocess.DEVNULL))
+            assert s.recv(100) == b"READY=1"
+        return ran[-1]
+
+    def state(jid, was, seconds=20):
+        end = time.time() + seconds
+        while time.time() < end and w.job(jid)["state"] in was:
+            time.sleep(0.05)
+        return w.job(jid)
+    try:
+        first = runner()
+        long = w.submit_command("sleep 4; echo to the end", actor="model")
+        assert state(long, ["queued"])["state"] == "running"
+        second = runner()
+        first.send_signal(signal.SIGUSR1)
+        time.sleep(0.6)
+        short = w.submit_command("echo at once", actor="model")
+        done = state(short, ["queued", "running"])
+        assert done["state"] == "done" and w.output(done) == "at once\n"
+        assert w.job(long)["state"] == "running" and first.poll() is None  # neither waited for the other
+        done = state(long, ["running"])
+        assert done["state"] == "done" and w.output(done) == "to the end\n" and w.job(short)["attrs"]["runner"] != done["attrs"]["runner"]
+        assert first.wait(10) == 0 and second.poll() is None  # it went by itself: nothing failed, so nothing starts it again
+    finally:
+        for p in ran:
+            p.terminate()
+            p.wait(20)
+
+
+def test_a_call_that_waits_for_a_job_answers_at_once_when_the_server_is_replaced(ws, monkeypatch):
+    jid = ws.submit_command("sleep 60", actor="model")
+    monkeypatch.setattr(cap_api, "LEAVING", threading.Event())
+    threading.Timer(0.3, cap_api.LEAVING.set).start()
+    began = time.monotonic()
+    with cap_api._lock:  # as a call holds it
+        assert cap_api._wait(ws, jid, 50)["state"] == "queued"
+    assert time.monotonic() - began < 2
+
+
 def test_a_job_whose_runner_died_is_lost(ws):
     cap_api.cap("add", kind="script", name="s", body="true\n")
     jid = ws.submit("s", [], actor="model")

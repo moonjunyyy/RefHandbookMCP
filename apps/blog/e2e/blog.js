@@ -100,22 +100,27 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   // ── a blog of one's own ──
   mock.addCard({ id: 'blog', title: '블로그', description: '누구나 읽는 내 블로그', about: '', tags: ['글쓰기', '자료'], code: '', icon: '🖋️', href: '/blog', optional: true, default: true, links: [{ label: '블로그', href: '/blog' }], widgets: [] });
   await open('/blog', '.blog-make');
-  step('블로그가 없으면 만드는 자리가 먼저다: 관리자에게는 사이트와 함께 온 글도', !(await page.$('.blog-tools')) && (await page.$$('.blog-mine li')).length === 3 && (await page.textContent('.blog-at')).includes('blog.m00nny.kr/@'));
+  step('블로그가 없어도 올라가 있는 글이 맨 위에 보이고, 만드는 자리는 그 아래다', !(await page.$('.blog-tools')) && (await page.$$('main > section:first-of-type .blog-mine li')).length === 3
+    && (await page.textContent('.blog-at')).includes('blog.m00nny.kr/@') && await page.evaluate(() => document.querySelector('.blog-mine').getBoundingClientRect().bottom < document.querySelector('.blog-make').getBoundingClientRect().top));
   await shot('make');
   await page.fill('.blog-make input[name=title]', '펜과 종이'); await page.fill('.blog-make input[name=name]', 'pen'); await page.fill('.blog-make textarea', '적어 두는 곳');
   await page.click('.blog-make button[type=submit]');
   await page.waitForSelector('.blog-tools');
-  await page.click('button:has-text("모두 내 블로그로 가져오기")');
   await page.waitForFunction(() => document.querySelectorAll('.blog-mine li').length === 3 && document.querySelectorAll('main section').length === 1);
-  step('만들면 그 이름의 목록이 되고, 함께 온 글이 한 번에 들어온다', (await page.textContent('.page-head h1')) === '펜과 종이' && (await page.getAttribute('.blog-tools > a', 'href')) === `${host.ORIGIN}/@pen` && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
+  step('만들면 그 이름의 목록이 되고, 위의 글이 함께 들어온다', (await page.textContent('.page-head h1')) === '펜과 종이' && (await page.getAttribute('.blog-tools > a', 'href')) === `${host.ORIGIN}/@pen` && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
   await at(r, '/conjugate-planes');
   step('밖의 전 주소는 새 자리로 이어진다', new URL(r.url()).pathname === '/@pen/conjugate-planes' && (await r.textContent('.blog-post .whose')) === '펜과 종이', r.url());
 
   // ── how it looks ──
   await host.beside(page.context());
   await open('/blog/look', '.settings-controls .look-preview');
-  await page.click('[data-look=palette] button:has-text("바다")'); await page.waitForSelector('[data-look=palette] [aria-pressed=true]:has-text("바다")');
-  await page.selectOption('#heading', 'maruburi'); await page.waitForFunction(() => document.querySelector('#heading').value === 'maruburi' && !document.querySelector('#heading').disabled);
+  const slow = async (route) => { await sleep(300); await route.fallback(); };  // a site that takes its time: the second choice is made before the first is kept
+  await page.route('**/blog/api/v1/blog', slow);
+  await page.click('[data-look=palette] button:has-text("바다")');
+  await page.selectOption('#heading', 'maruburi');
+  for (let i = 0; i < 2; i += 1) await page.waitForResponse((x) => x.url().endsWith('/blog/api/v1/blog') && x.request().method() === 'PUT');
+  await page.unroute('**/blog/api/v1/blog', slow); await sleep(100);
+  step('잇달아 고른 색과 글꼴이 둘 다 남는다', (await page.$('[data-look=palette] [aria-pressed=true]:has-text("바다")')) !== null && (await page.inputValue('#heading')) === 'maruburi');
   await page.click('[data-row=list] button:has-text("그림 카드")'); await sleep(300);
   for (const [which, w, hh, c] of [['cover', 1600, 500, '#7aa5c9'], ['face', 300, 300, '#c97a5a']]) {
     const data = await page.evaluate(([x, y, f]) => { const k = document.createElement('canvas'); k.width = x; k.height = y; const g = k.getContext('2d'); g.fillStyle = f; g.fillRect(0, 0, x, y); return k.toDataURL('image/png').split(',')[1]; }, [w, hh, c]);
@@ -143,6 +148,19 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await light.waitForSelector('header nav details.me');
   const mine = await seenAs(light);
   step('사이트에 로그인했으면 공개 쪽도 안다: 이름의 메뉴가 서고, 제 테마를 입는다', (await light.textContent('header nav details.me summary')) === 'tester' && mine.accent === '#4ade80' && mine.dark === 'dark' && !(await light.$('header nav a:text-is("로그인")')), JSON.stringify(mine));
+  const SITE = 'https://www.m00nny.kr/';
+  step('사이트로 돌아가는 길이 보인다: 이름을 눌러도, 그 옆의 링크로도', (await light.getAttribute('#brand', 'href')) === SITE && (await light.getAttribute('header nav > a.back-home', 'href')) === SITE && await light.isVisible('header nav > a.back-home'));
+  step('누구에게나 열린 앱은 사이트에 있는 제 것으로 간다', (await light.$eval('header nav a:has-text("수학 샌드박스")', (x) => x.href)) === `${SITE}apps/eq-sandbox/`);
+  await light.goto(`${host.ORIGIN}/apps/eq-sandbox/`, { waitUntil: 'networkidle' });
+  await light.waitForURL(`${SITE}apps/eq-sandbox/`);
+  step('주소로 바로 와도 사이트의 제 것이 열린다', light.url() === `${SITE}apps/eq-sandbox/`, light.url());
+  await light.goto(`${host.ORIGIN}/apps/eq-sandbox/?from=%2F%40pen%2Fconjugate-planes%2Fphase.board.json`, { waitUntil: 'networkidle' });
+  await light.waitForSelector('header nav details.me');
+  step('글이 여기 있는 것을 가리켜 연 주소는 여기서 열린다', new URL(light.url()).origin === host.ORIGIN, light.url());
+  const narrow = await reader({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  await at(narrow, '/@pen'); await narrow.waitForSelector('header nav a.back-home');
+  step('폰에서도 보이고, 머리글이 넘치지 않는다', await narrow.isVisible('header nav a.back-home') && await narrow.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('header nav').getBoundingClientRect().right <= innerWidth));
+  await narrow.screenshot({ path: `${process.env.SHOTS || '/tmp'}/blog-narrow.png` });
   await at(light, '/@pen/conjugate-planes');
   await light.waitForSelector('.blog-own:not([hidden]) a');
   step('제 글에는 고치기가 서고, 블로그의 모양은 그대로이되 밝기와 글자 크기는 읽는 사람의 것이다', (await light.$eval('.blog-own a', (x) => /^https:\/\/www\.m00nny\.kr\/blog\/[0-9a-f]+$/.test(x.href))) && (await seenAs(light)).accent === '#60a5fa'

@@ -367,8 +367,20 @@ Updates do not refuse anyone:
   served already is not published again, so the one kept beside it is the one from before a change, however often the
   site was installed since; `--back <id>` serves it, and again brings back the other. The service an app calls, and the
   site's frame, are not put back with it.
-- nginx is reloaded, not restarted. The runner resumes its agents after a restart (their leases
-  expire and the next runner takes them).
+- nginx is reloaded, not restarted.
+- **What runs, runs on.** The runner's unit has instances, `<name>-runner@<when>`. The installer starts the next one, which
+  says when it is at work (`Type=notify`); from then on it takes what is asked for. Only then is the one before told
+  (SIGUSR1) to take nothing more: a command it has begun it ends, one of an hour too; an agent goes over between two of its
+  steps; then it leaves by itself. While it does there are two (`systemctl list-units '<name>-runner@*'`), which is
+  safe at one store: a job is claimed, and an agent leased, by compare-and-swap. The one that was started last is the one a
+  boot starts. If it does not come up, the one before goes on and the installer says so. (A `systemctl stop` ends what runs.)
+- **An answer under way** has 10 s when its service is replaced (`--timeout-graceful-shutdown`); a call that waits for a job
+  gets the job's promise at once, so that nobody waits at the door for it.
+- **An open window** holds the code it was opened with. As it goes from one page to the next the shell asks for its own
+  document and the app's module by their ETags, and when either is another now, the address is loaded as a document
+  (`web/src/main.ts`, `web/frame/bring.ts` `anew`). A page with something unsaved asks before it is left, as always.
+- **The time of two versions is kept short.** The packages are fetched and the stores tried on this version while the one
+  before runs: what takes long, or says no, comes before the first file is changed. A file of the code is replaced whole.
 
 ### What a browser keeps, and what goes packed
 

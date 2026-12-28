@@ -34,7 +34,7 @@ The philosophy is the one the handbook already follows:
                         │  TLS (the site's nginx, or a router in front)
                         ▼
  ┌──────────────────────────────────────────┐      ┌─────────────────────────────────────────────┐
- │ <name>-handbook.service                   │      │ <name>-runner.service                        │
+ │ <name>-handbook.service                   │      │ <name>-runner@<when>.service                 │
  │  MCP tools, OAuth, /login                 │      │  scheduler (asyncio), one task per agent     │
  │  + agent_run tool (request/status/cancel) │      │  provider adapters: anthropic|openai|gemini  │
  │  + /agents pages: keys, approve, runs     │      │  context compiler (pruning)                  │

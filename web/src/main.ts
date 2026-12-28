@@ -3,7 +3,7 @@
 // module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
 // Claude's consent are server pages of their own.
 
-import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, mayLeave, message, mountPage, MOVED, NotBrought, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { anew, button, chrome, closeMenu, closePeek, drawPage, frame, h, had, header, keys, load, main, mayLeave, message, mountPage, MOVED, NotBrought, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
 import type { Leave } from '/auth/static/site.js';
 import { t } from './i18n/site';
 import { app } from '/apps/site/shared/1/app.js';
@@ -53,13 +53,18 @@ async function render(before = ''): Promise<void> {
   const host = main();
   const tried = !page || page.app === TRIED.exec(path)?.[1] ? TRIED.exec(path) : null;
   try {
+    // the site was published anew since this window was opened: the address is loaded as a document, which brings all of one
+    // publication. Nobody loses what they wrote: a page is asked whether it may be left before it is (`mayLeave`)
+    if (before && (await Promise.all([anew('/'), page && !tried && anew(page.module)])).some(Boolean)) { location.reload(); return; }
     leave = tried ? await tryOut(tried[1], tried[2], path) : page ? await mountPage(host, page, path)
       : await drawPage(own, host, 'site', path);
     showPending();
+    had('/');
+    if (page && !tried) had(page.module);
   } catch (e) {
-    // the site was published anew since this window was opened: what it has and what it asks for no longer fit. The address
-    // is loaded as a document, which brings all of one publication; there `before` is empty, so it is done once
-    if (before && e instanceof NotBrought) { location.assign(location.href); return; }
+    // published in that very moment, or the answer came too late: what the window has and what the page asks for do not fit.
+    // The same way out; there `before` is empty, so it is done once
+    if (before && e instanceof NotBrought) { location.reload(); return; }  // (not `assign`: to an address with a # it only scrolls)
     replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e)), h('p', { class: 'actions' }, button(t('다시 시도'), () => render(path)))));
   } finally {
     drawing = false;

@@ -373,7 +373,7 @@ deleted after a day; a pending request lasts 10 minutes. Calls to `/mcp` whose `
 public host are refused. Rate limits on the sign-in and the OAuth endpoints are the site's (nginx).
 
 **Running it.** The handbook is two roles of the site, installed with everything else by
-`deploy/install.sh` (docs/site.md): `<name>-handbook` (this server) and `<name>-runner` (the sandbox
+`deploy/install.sh` (docs/site.md): `<name>-handbook` (this server) and `<name>-runner@<when>` (the sandbox
 runner, the only unit that creates namespaces; docs/agents.md). Both run as `<name>-handbook` on
 `/var/lib/<name>-handbook`. Every setting comes from the site's facts, rendered into the unit: the
 site's URL and issuer, the sign-in's key and path, the port, and the audience of the site file's apps

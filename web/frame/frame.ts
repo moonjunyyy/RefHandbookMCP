@@ -319,15 +319,17 @@ export async function load(): Promise<Frame> {
   setLang(prefs.lang);
   await speak();
   remember();
-  if (frame.home) void askReader();  // the page does not wait for it
+  if (frame.home) void askReader(location.pathname.startsWith('/apps/') && !location.search && window.top === window);  // the page does not wait for it
   return frame;
 }
 
 const READER = 'reader';  // this browser has had somebody's settings from the site
 /** Who reads a page of the public host. That host has no cookie of the site's, so the page asks the site, which answers it
  * alone and with this alone (docs/blog.md): who is signed in, whose blog is theirs, and how they have the site look — put
- * on here, and taken off again once they have signed out. 'reader' on the document when there is something to show. */
-async function askReader(): Promise<void> {
+ * on here, and taken off again once they have signed out. 'reader' on the document when there is something to show.
+ * `app`: the page is an app that stands here for anyone, opened by its bare address — someone of the site is taken to the
+ * app they have there, with what they keep in it. (An address that says more, or one inside a post, means what is here.) */
+async function askReader(app: boolean): Promise<void> {
   const ask = async (path: string): Promise<Record<string, unknown> | null> => {
     const r = await fetch(new URL(path, frame.home), { credentials: 'include', headers: { Accept: 'application/json' } });
     return r.ok ? await r.json() : null;
@@ -339,6 +341,7 @@ async function askReader(): Promise<void> {
     if (there.uid && !who) return;
     if (!who && localStorage.getItem(READER) === null) return;  // nobody, and nobody before: what the browser keeps is the reader's own
     if (who) localStorage.setItem(READER, '1'); else localStorage.removeItem(READER);
+    if (who && app) { location.replace(new URL(location.pathname + location.hash, frame.home)); return; }
     frame.reader = who ? { uid: who.uid, admin: who.admin, blog: who.blog } : undefined;
     Object.assign(prefs, fromStored({ ...(who?.prefs ?? {}) }, frame.cards));
     remember();

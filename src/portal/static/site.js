@@ -470,11 +470,11 @@ async function load() {
   setLang(prefs.lang);
   await speak();
   remember();
-  if (frame.home) void askReader();
+  if (frame.home) void askReader(location.pathname.startsWith("/apps/") && !location.search && window.top === window);
   return frame;
 }
 const READER = "reader";
-async function askReader() {
+async function askReader(app) {
   const ask = async (path) => {
     const r = await fetch(new URL(path, frame.home), { credentials: "include", headers: { Accept: "application/json" } });
     return r.ok ? await r.json() : null;
@@ -487,6 +487,10 @@ async function askReader() {
     if (!who && localStorage.getItem(READER) === null) return;
     if (who) localStorage.setItem(READER, "1");
     else localStorage.removeItem(READER);
+    if (who && app) {
+      location.replace(new URL(location.pathname + location.hash, frame.home));
+      return;
+    }
     frame.reader = who ? { uid: who.uid, admin: who.admin, blog: who.blog } : void 0;
     Object.assign(prefs, fromStored({ ...who?.prefs ?? {} }, frame.cards));
     remember();
@@ -538,10 +542,10 @@ function arrive() {
   return here;
 }
 function dress(href2, page = here) {
-  const had = sheets.get(href2);
-  if (had) {
-    had.on.add(page);
-    return had.there;
+  const had2 = sheets.get(href2);
+  if (had2) {
+    had2.on.add(page);
+    return had2.there;
   }
   const el = document.createElement("link");
   const there = new Promise((done) => {
@@ -574,6 +578,22 @@ class NotBrought extends Error {
   }
   module;
   cause;
+}
+const CAME = /* @__PURE__ */ new Map();
+const WAIT = 600;
+const file = (address, cache) => fetch(address, { cache, credentials: "same-origin" }).then((r) => r.ok ? r.text() : "", () => "");
+function had(address) {
+  if (!CAME.has(address)) void file(address, "force-cache").then((x) => {
+    if (x) CAME.set(address, x);
+  });
+}
+async function anew(address) {
+  const was = CAME.get(address);
+  if (was === void 0) return false;
+  const now = await Promise.race([file(address, "no-cache"), new Promise((r) => {
+    window.setTimeout(r, WAIT, "");
+  })]);
+  return !!now && now !== was;
 }
 async function bring(module) {
   let mod;
@@ -798,7 +818,10 @@ async function editBar() {
 }
 function header() {
   const brand = document.getElementById("brand");
-  if (brand) brand.textContent = frame.title;
+  if (brand) {
+    brand.textContent = frame.title;
+    if (frame.home && brand instanceof HTMLAnchorElement) brand.href = frame.reader ? frame.home : "/";
+  }
   const nav = document.getElementById("nav");
   if (!nav) return;
   const own = frame.cards.filter((c) => !c.optional);
@@ -824,7 +847,7 @@ function header() {
         )
       ))
     ],
-    !frame.uid && frame.reader && [openBar(), readerMenu(frame.reader)],
+    !frame.uid && frame.reader && [h("a", { href: frame.home, class: "back-home" }, h("span", { "aria-hidden": "true" }, "← "), t("사이트로")), openBar(), readerMenu(frame.reader)],
     !frame.uid && !frame.reader && [
       openBar(),
       frame.home && schemeButton(),
@@ -879,11 +902,12 @@ function readerMenu(r) {
 }
 function openBar() {
   if (!frame.open.length) return null;
-  const all = frame.open.map(openLink), rest = h("div", null);
+  const open = frame.open.map((o) => frame.reader && o.href.startsWith("/apps/") ? { ...o, href: new URL(o.href, frame.home).href } : o);
+  const all = open.map(openLink), rest = h("div", null);
   const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
   const bar = h("div", { class: "app-bar" }, all, more);
   const fill = () => {
-    const off = frame.open.filter((_, i) => all[i].hidden);
+    const off = open.filter((_, i) => all[i].hidden);
     more.hidden = !off.length;
     replace(rest, off.map(openLink));
   };
@@ -1605,7 +1629,7 @@ function mayLeave() {
 const MOVED = "page-moved";
 function pageContext(app, path, host, page = arrive()) {
   const base = `/apps/${app}/`;
-  const style = (file) => dress(new URL(file, location.origin + base).href, page);
+  const style = (file2) => dress(new URL(file2, location.origin + base).href, page);
   const guard2 = (at, dirty) => {
     drafts.push({ at, dirty });
     window.addEventListener("beforeunload", closing);
@@ -2197,6 +2221,7 @@ export {
   activity,
   agents,
   ago,
+  anew,
   api,
   append,
   applyLook,
@@ -2229,6 +2254,7 @@ export {
   guard,
   guide,
   h,
+  had,
   header,
   help,
   href,

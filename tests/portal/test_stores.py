@@ -287,7 +287,7 @@ def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, c
     assert held(path) == before["calendar"] and "Install a version before 0.15.0 now" in capsys.readouterr().out
     assert run(host, "back", "--before", "0.15.0", "--yes") == (0, [])
     assert run(host, "back", "--before", "0.14.0", "--yes")[1][0][2:] == [
-        f"{f.unit('handbook')}.socket", f"{f.unit('handbook')}.service", f"{f.unit('runner')}.service"]
+        f"{f.unit('handbook')}.socket", f"{f.unit('handbook')}.service", f"{f.unit('runner')}@*.service"]  # every one there is
     copy = stores.copies(path)[0]
     code, calls = run(host, "restore", "calendar", copy.name, "--yes")
     assert code == 0 and [c[1] for c in calls] == ["stop", "start"] and held(path) == held(copy)

@@ -53,6 +53,9 @@ KRB5_CONF = os.environ.get("KRB5_CONFIG", "/etc/krb5.conf").split(":")[0]
 ROLES = {"portal": 8080, "sso": 8090, "apps": 8100, "vault": 8110, "calendar": 8120, "handbook": 8765, "runner": 0}
 # A role that runs as another role's user, in its directories (the runner works on the handbook's data).
 RUNS_AS = {"runner": "handbook"}
+# A role whose work outlasts an update (a run of an hour): the next one starts beside it, as another instance of its unit,
+# and it goes when it is through (portal/deploy.py _hand_over).
+INSTANCES = ("runner",)
 # Where the site sign-in lives (portal/sso.py): its pages, its check for nginx, its stylesheet.
 SIGNIN = "/auth"
 USED = {"realm", "name", "base_dn", "domain", "users_ou", "groups_ou", "projects_ou", "ldap_uri", "sso_issuer", "http_service",
@@ -115,6 +118,10 @@ class Facts:
 
     def conf_dir(self, role: str) -> str:
         return f"/etc/{self.unit(role)}"
+
+    def service(self, role: str) -> str:
+        """The unit file of a role. The runner's is one of instances (INSTANCES): while an update hands over there are two."""
+        return f"{self.unit(role)}{'@' if role in INSTANCES else ''}.service"
 
     def state_dir(self, role: str) -> str:
         return f"/var/lib/{self.unit(role)}"

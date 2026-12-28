@@ -34,7 +34,8 @@ EnvironmentFile=-/etc/@@unit:portal@@/portal.env
 WorkingDirectory=@@code@@
 # one worker: login throttling is kept in memory
 ExecStart=@@code@@/.venv/bin/uvicorn portal.main:create_app --factory \
-          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+          --timeout-graceful-shutdown 10
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict
