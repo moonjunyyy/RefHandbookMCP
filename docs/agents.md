@@ -581,10 +581,16 @@ when the run ends done — the person's checkout changes only then, and runs sid
   link. A mount that is part of a repository (its `.git` above the mount) is not branched, nor a repository whose `.git`
   is a file (a submodule, another worktree). Files of a mount outside every repository are written in place, as before.
 - **Before the run's first command** each repository gets a worktree on `run/<hex>` (`RHB_RUN_BRANCH`), made from its
-  HEAD. The worktree is the runner's (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the
+  HEAD. Every run's worktree stands at the same path for its agents, and git refuses a second one at a path that is
+  registered, so it is made at a place of the run's own (`/git/<slug>@<hex>`) and registered at the path the agents see:
+  a run begun beside another, or after one that was never finished, gets its own. The worktree is the runner's (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the
   repository's place in the mount, and the repository's git directory at `/git/<slug>` (where the worktree's `.git`
   points), so git works as in any worktree. A worktree holds what git tracks: untracked and ignored files (node_modules,
   .venv, data) are not in it. The agents are told so in their brief. The person's own commands see the mount as it is.
+- **No branch, no writing.** A repository in which git makes no worktree (`closed`) is shown to the run's agents read-only
+  over its mount (`Spec.binds_over`); their brief, and a command that meets it, say which and why, and nothing is left
+  behind in it. So the person's checkout is changed by a merge and by nothing else. A repository with no commit yet
+  (`empty`) is written in place, as files outside every repository are.
 - **At the run's end** the crew hands the run to the runner, outside the store's lock: each worktree's changes are
   committed on the branch (an agent may also commit there itself); a run that ended done has its branch merged into the
   branch the repository has checked out (fast-forward when it can be). A merge that conflicts, or that would overwrite
@@ -593,7 +599,9 @@ when the run ends done — the person's checkout changes only then, and runs sid
   worktrees and their registrations are removed after successful finalization. If finalization fails before Git
   confirms the work is on the run branch, the worktree and its registration are preserved and the run reports
   its location for recovery. The run keeps what became of each repository (`branches` on the run:
-  merged · kept · unchanged · failed · lost, the number of files, what git said), and its page shows it.
+  merged · kept · unchanged · closed · empty · failed · lost, the number of files, the branch it was merged into, what
+  git said). Its page ("고친 저장소") says it in words, for the repositories the run changed or could not: where it was
+  merged, or why it was not and how to merge it; the rest are a count.
 - **Every git command on a repository runs in the sandbox**, under the run's policy (its `sh` and `git`, its layers and
   limits, no network, only the binds it needs): an agent can write a repository's config, attributes and hooks, and none
   of that may run outside the sandbox (hooks are also turned off, `core.hooksPath=/dev/null`). The runner itself only
@@ -629,7 +637,9 @@ when the run ends done — the person's checkout changes only then, and runs sid
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
     from the suggestion, approve or reject;
   - `/agents/runs/<id>`: the grant, the live tree with usage (in a flow: the blocks in the order they ran, by title
-    and which time round, and under a team block its helpers by role; the conductor is not shown), the shared notes, the result, the run's branches
+    and which time round, and under a team block its helpers by role; the conductor is not shown), each with when it worked
+    and what it handed in (its first line; `GET runs/<id>/handed/<p>` the whole), the shared notes in the order they were
+    written (the latest fifty), the result, the run's branches
     (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
     Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;

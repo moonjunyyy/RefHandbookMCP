@@ -115,6 +115,7 @@ def test_a_run_takes_as_many_routes_as_it_needs(api, cfg):
     keys = {k["ref"]: k["used_by"] for k in call(api, "GET", "/keys").json()}
     assert keys == {"anthropic/main": ["survey"], "custom/gpu": []}  # which presets a key would take with it
     assert call(api, "GET", f"/runs/{run}", uid="kim").status_code == 404  # another's store
+    assert call(api, "GET", f"/runs/{run}/handed/p1").status_code == 404  # nothing handed in yet
     assert call(api, "POST", f"/runs/{run}/cancel").json()["id"] == run
     t = Team(Workspace(server._user_store("moon")).g)
     assert t.g.node(run)["attrs"]["cancel"] == "cancelled by the user"

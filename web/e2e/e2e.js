@@ -1869,8 +1869,9 @@ async function run() {
   step('자리가 오면 저장소의 경로가 그 폴더로 가는 링크가 된다', (await page.$$eval('ul.branches a', (as) => as.map((x) => x.getAttribute('href'))))[0].startsWith('/agents/files/'));
   mock.slowPlaces(0);
   const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
-  step('실행 페이지가 브랜치와 저장소마다 그 결과를 보인다(병합됨·브랜치에 남음+충돌 파일·바뀐 것 없음)', (await texts(page, 'main section h2 code')).includes('run/b1')
-    && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', '병합됨', ''], ['/Workspace/NNG-lean', '브랜치에 남음', 'conflicts:\nREADME.md'], ['/Workspace/OnlineViL', '바뀐 것 없음', '']]), JSON.stringify(brs));
+  step('실행 페이지가 고친 저장소마다 어디에 합쳐졌는지, 남았으면 까닭과 합치는 법을 말한다; 고치지 않은 것은 수만', (await texts(page, 'main section h2')).some((x) => x.startsWith('고친 저장소'))
+    && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', 'dev에 합쳐짐', ''], ['/Workspace/NNG-lean', '합치지 않고 남김', 'README.md']])
+    && (await page.textContent('ul.branches')).includes('git merge run/b1') && (await page.textContent('main')).includes('고치지 않은 저장소 1개'), JSON.stringify(brs));
   await shot(page, 'agents-run-branches');
   const live = await ctx.newPage();
   let checks = 0;

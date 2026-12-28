@@ -70,6 +70,12 @@ def _sha(text: str) -> str:
     return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:20]
 
 
+def _written(n: dict[str, Any]) -> tuple[Any, ...]:
+    """When a note, a packet or a file of a run came to be: its number in the run (ids as text put n10 before n2)."""
+    head, num = re.match(r"(.*?)(\d*)$", n["id"]).groups()
+    return (_attr(n, "at") or 0, head, int(num or 0))
+
+
 def _attr(n: dict[str, Any], key: str, default: Any = None) -> Any:
     return n["attrs"].get(key, default)
 
@@ -462,11 +468,13 @@ class Team:
         none was set, "": the model took none) and asked the one set for the agent (effort_of): the two differ
         where its model has no such level. In a flow the top one is the conductor (`conductor`: it calls no
         model), and those under it the blocks as they ran: `block` its title, `visit` the how-manieth time,
-        `team` whether it leads helpers, which are the agents under it."""
+        `team` whether it leads helpers, which are the agents under it. `began` and `ended` are when; `handed` what
+        it handed in when it ended: {id, outcome, text (its first line), more}, the whole of it by `handin`."""
         try:
             grant = self.grant(run)
         except TeamError:
             grant = {}
+        handed = {_attr(p, "from"): p for p in self._nodes("packet", run) if _attr(p, "kind") == "exit"}
         flow = _attr(self.g.node(run), "flow")
         titles = {s["id"]: s for s in (flow or {}).get("steps", [])}
         visits: dict[str, int] = {}
@@ -486,10 +494,26 @@ class Team:
                             "model": _attr(n, "model"), "effort": _attr(n, "effort"),
                             "asked": effort_of(grant, n), "steps": _attr(n, "steps", 0),
                             "usage": _attr(n, "usage", {}),
-                            "goal": n["content"][:200], "children": walk(n["id"])})
+                            "goal": n["content"][:200], "began": _attr(n, "created_at"), "ended": _attr(n, "ended"),
+                            "handed": first(handed.get(n["id"])), "children": walk(n["id"])})
             return out
 
+        def first(p: dict[str, Any] | None) -> dict[str, Any] | None:
+            if p is None:
+                return None
+            text = p["content"].strip()
+            line = next((x.strip(" #*") for x in text.splitlines() if x.strip(" #*")), "")
+            return {"id": p["id"].rsplit(":", 1)[1], "outcome": _attr(p, "outcome"), "text": line[:200], "more": line[:200] != text}
+
         return walk(run)
+
+    def handin(self, run: str, pid: str) -> dict[str, Any]:
+        """What one agent of the run handed in, whole: {id, from, at, outcome, text, notes}."""
+        p = self.g.get_node(f"{run}:{pid}")
+        if p is None or p["type"] != "packet" or _attr(p, "run") != run:
+            raise TeamError(f"{pid} is not something handed in in this run")
+        return {"id": pid, "from": _attr(p, "from"), "at": _attr(p, "at"), "outcome": _attr(p, "outcome"), "text": p["content"],
+                "notes": self.carried(p["id"])}
 
     # ── knowledge ────────────────────────────────────────────────────────
 
@@ -545,15 +569,16 @@ class Team:
             n = self.g.get_node(e["dst"])
             if n is not None and n["state"] not in ("retired", "superseded"):
                 out.append((n, bool(e["attrs"].get("pin"))))
-        out.sort(key=lambda x: x[0]["id"])
+        out.sort(key=lambda x: _written(x[0]))
         return out
 
     def post(self, nid: str, *, actor: str = "model") -> None:
         self.g.link(nid, "posted", self._run_of(nid), actor=actor)
 
     def board(self, run: str) -> list[dict[str, Any]]:
-        return [self.g.node(e["src"]) for e in self.g.edges(dst=run, type_="posted")
-                if self.g.node(e["src"])["state"] not in ("retired", "superseded")]
+        """The notes shared with the run, in the order they were written."""
+        notes = [self.g.node(e["src"]) for e in self.g.edges(dst=run, type_="posted")]
+        return sorted((n for n in notes if n["state"] not in ("retired", "superseded")), key=_written)
 
     def verify(self, nid: str, by: str, verdict: str, evidence: str, *, actor: str = "model") -> dict[str, Any]:
         if verdict not in ("verified", "disputed"):
@@ -636,7 +661,7 @@ class Team:
         return p
 
     def carried(self, pid: str) -> list[dict[str, Any]]:
-        return [self.g.node(e["dst"]) for e in self.g.edges(src=pid, type_="carries")]
+        return sorted((self.g.node(e["dst"]) for e in self.g.edges(src=pid, type_="carries")), key=_written)
 
     # ── artifacts ────────────────────────────────────────────────────────
 

@@ -56,7 +56,7 @@ from .keys import RELIST, Key, KeyError_, KeyStore, scrub
 from . import flows
 from .presets import Presets
 from .team import NOTE_KINDS, ROLES, Team, TeamError, effort_of, render_note
-from .branches import branch_name
+from .branches import Branches, branch_name
 from .workspace import Workspace
 
 log = logging.getLogger("refhandbook.crew")
@@ -650,7 +650,9 @@ class Crew:
                          "and merged into the branch the repository has checked out when the run ends done, and left on "
                          "the branch if the merge conflicts. Files outside the repositories change in place. A worktree "
                          "holds what git tracks: install or build what is untracked (node_modules, .venv) there if you "
-                         "need it.")
+                         "need it. Commit on that branch and switch to no other: what is on another is not merged.")
+            if shut := self._shut(run):
+                parts.append(shut)
         on = a.get("helpers")
         if on and not on.get("any"):
             parts.append(f"The agents you spawn run on {on['model']} (the user's choice: leave spawn's model out).")
@@ -669,6 +671,12 @@ class Crew:
         if note:
             parts.append(note)
         return "\n\n".join(parts)
+
+    def _shut(self, run: str) -> str:
+        """The repositories the run may only read, because no branch could be made in them, and why; '' when none."""
+        shut = Branches(run_dir(self.ws, run), run).closed()
+        return "Read-only in this run, since no branch of its own could be made there: " + "; ".join(
+            f"{r.inside} ({' '.join(r.why.split())[:200]})" for r in shut) if shut else ""
 
     def _priced(self, route: dict[str, Any], head: str = ": ") -> str:
         """What a route's model costs, for whoever may choose it; '' when no list says."""
@@ -1012,6 +1020,8 @@ class Crew:
             j = self.ws.job(jid)
             out, err = self.ws.output(j, "stdout"), self.ws.output(j, "stderr")
             hints = _hints(self.ws, j)
+        if "Read-only file system" in out + err and (shut := self._shut(ctx.run)):
+            hints = [*hints, shut]
         a = j["attrs"]
         head = f"{j['state']}" + (f", exit {a['exit']}" if "exit" in a else "") + (f": {a['error']}" if a.get("error") else "")
         return (f"{head}\n--- stdout ---\n{_cut(out, SHOW // 2)}" + (f"\n--- stderr ---\n{_cut(err, SHOW // 3)}" if err else "")

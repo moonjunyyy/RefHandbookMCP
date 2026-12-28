@@ -1002,8 +1002,9 @@ class Runner:
             ids[dst] = [st.st_dev, st.st_ino]
         # an agent's command: the run's worktrees over the repositories of its read-write mounts (agents/branches.py)
         rw_mounts = [(src, dst) for src, dst, rw in mounts if rw]
+        over: list[tuple[str, str]] = []
         if agent := j["attrs"].get("agent"):
-            rw_mounts, branch_ids = self._branch_views(agent, pol, rw_mounts)
+            rw_mounts, branch_ids, over = self._branch_views(agent, pol, rw_mounts)
             ids.update(branch_ids)
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
         work_dir, ins, argv_more = str(self.ws.work), [], []
@@ -1045,7 +1046,7 @@ class Runner:
             upper=str(jobdir / "upper") if on.base != sandbox.HOST and pol.get("exec_work") else None,
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
             + ins + out.get("binds_ro", []), egress_port=out.get("egress_port"),
-            binds_rw=rw_mounts,
+            binds_rw=rw_mounts, binds_over=over,
             network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
             timeout=float(j["attrs"]["timeout"]), bind_ids=ids, limits=limits, cgroup=leaf, env=env,
@@ -1072,23 +1073,28 @@ class Runner:
 
     # ── a run's branches (agents/branches.py) ──────────────────────────────────────────────────────────
 
-    def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], dict[str, list[int]]]:
+    def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]
+                      ) -> tuple[list[tuple[str, str]], dict[str, list[int]], list[tuple[str, str]]]:
         """The command's read-write mounts with the run's worktrees substituted for their repositories; the run's
-        first command makes them. A run whose branches cannot be made works in place, as before; why is kept."""
+        first command makes them. Then what is shown read-only over them: a repository that could be given no branch.
+        A run whose policy offers no git works in place; why is kept."""
         from .branches import Branches
         from .crew import run_dir
 
         if not rw:
-            return rw, {}
+            return rw, {}, []
         with self.lock:
             a = self.ws.g.get_node(agent)
         run = a["attrs"].get("run") if a else None
         if not run:
-            return rw, {}
+            return rw, {}, []
         offers = pol["commands"] == ["*"] or {"sh", "git"} <= set(pol["commands"])
-        return Branches(run_dir(self.ws, run), run).views(
+        b = Branches(run_dir(self.ws, run), run)
+        got, ids = b.views(
             rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),
             "" if offers else "the policy offers no git (sh and git): the repositories are written in place")
+        over = [(r.root, r.inside) for r in b.closed() if os.path.isdir(r.root)]
+        return got, {**ids, **{dst: [(st := os.stat(src)).st_dev, st.st_ino] for src, dst in over}}, over
 
     def end_branches(self, run: str, policy: str, outcome: str, goal: str) -> dict[str, Any] | None:
         """At a run's end: its branches committed, merged when it ended done (agents/branches.py). None when the

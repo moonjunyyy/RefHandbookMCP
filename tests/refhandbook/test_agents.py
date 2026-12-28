@@ -1209,6 +1209,49 @@ def test_the_tree_says_which_block_an_agent_is_and_whose_helper(tmp_path, ks):
     assert api._run_summary(crew.team, crew.g.node(run))["agents"] == 4  # the conductor is no agent of the user's
 
 
+def test_what_a_run_shared_and_handed_in_stands_in_the_order_it_was_written(tmp_path, ks):
+    """Ids as text put n10 before n2: the page's list was out of order, and its last fifty were not the latest."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+
+    def policy(agent, history, system):
+        if _turns(history) == 0:
+            return {"calls": [("note", {"text": f"step {i}", "post": True}) for i in range(1, 13)]}
+        return {"calls": [("finish", {"outcome": "done", "text": "# All done\n\nin twelve steps",
+                                      "refs": [r["text"] for r in reversed(_results(history))]})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, {"steps": [block("a", "do it")]})
+    asyncio.run(_drive(crew, run))
+    t, steps = crew.team, [f"step {i}" for i in range(1, 13)]
+    assert [n["content"] for n in t.board(run)] == steps
+    top, = t.tree(run)
+    one, = top["children"]
+    assert one["began"] <= one["ended"] and one["handed"]["outcome"] == "done"
+    assert one["handed"]["text"] == "All done" and one["handed"]["more"]  # its first line; the rest is asked for
+    got = t.handin(run, one["handed"]["id"])
+    assert got["text"].endswith("in twelve steps") and [n["content"] for n in got["notes"]] == steps
+    with pytest.raises(TeamError, match="not something handed in"):
+        t.handin(run, "n1")
+
+
+def test_an_agent_is_told_which_repositories_it_may_only_read(tmp_path, ks, monkeypatch):
+    from refhandbook.agents import branches as B
+
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, lambda a, h, s: {"calls": [("finish", {"outcome": "done", "text": "ok"})]})
+    root = tmp_path / "data" / crew.ws.owner
+    root.mkdir(parents=True)
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    with crew.lock:
+        crew.ws.set_policy("dev", actor="user", mounts=[{"source": str(root), "target": "/W", "rw": True}])
+    run = _start(crew, policy="dev")
+    with B.Branches(C.run_dir(crew.ws, run), run)._locked() as m:
+        m.made, m.repos = True, [B.Repo("/x", "a", "/W/a", "a-1", state="closed", why="git said no")]
+    asyncio.run(_drive(crew, run))
+    brief = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
+    assert "Read-only in this run" in brief and "/W/a (git said no)" in brief and "switch to no other" in brief
+
+
 def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_of_them(tmp_path, ks, monkeypatch):
     """agents/branches.py: the crew tells the runner how each run ended (done, cancelled), outside the store's lock,
     and the run keeps the answer; a policy with a read-write mount tells the agents about their branch."""

@@ -819,9 +819,9 @@ async function handle(route) {
       grant: { routes: [{ key: 'anthropic/main', model: 'claude-x', roles: ['lead', 'worker'] }], max_agents: 2, max_spawns: 6, max_depth: 1, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'verified', policy: 'dev' }, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,
       usage: { input: 10, output: 20, cache_read: 0 }, tree: [], result: { outcome: 'done', text: '정리했습니다', notes: [] }, board: [],
       branches: { branch: 'run/b1', why: '', repos: [
-        { repo: '/Workspace/RefHandbookMCP', state: 'merged', files: 3, why: '' },
-        { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md' },
-        { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '' }] } });
+        { repo: '/Workspace/RefHandbookMCP', state: 'merged', files: 3, why: '', into: 'dev', made: true },
+        { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md', into: 'master', made: true },
+        { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '', into: 'master', made: true }] } });
   }
   if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
   if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });

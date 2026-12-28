@@ -15,7 +15,14 @@ symbolic link. A mount that is a part of a repository (its `.git` above the moun
 repository whose `.git` is a file (a submodule, another worktree). A branch holds what git tracks: untracked and
 ignored files (node_modules, .venv, data) are not in the worktree.
 
+A repository that cannot be given a branch is not the run's to write: its agents see it read-only (state `closed`),
+and are told why, so the person's checkout is changed by a merge and by nothing else. One with no commit yet (state
+`empty`) has nothing to branch from and no branch to disturb: it is written in place, as the files outside every
+repository are.
+
 Where things are. The worktree is the runner's (`<run dir>/branches/<n>-<slug>`, removed when the run ends).
+It is made at a place of the run's own (`/git/<slug>@<hex>`), since git refuses a second worktree at a path that
+one is registered at, and every run's stands at the same path for its agents; then registered at that path.
 Inside the sandbox it is bound over the repository's place in the mount, and the repository's git directory at
 `/git/<slug>`, which is where the worktree's `.git` points — so git works for the agents as in any worktree.
 Every git command on a repository runs in the sandbox, under the run's policy (its commands and layers, without
@@ -68,9 +75,10 @@ class Repo:
     worktree: str = ""  # the run's checkout (the runner's directory)
     name: str = ""  # the worktree's registration: <git dir>/worktrees/<name>
     base: str = ""  # the commit the branch started from
-    state: str = "open"  # open | failed | merged | kept | unchanged | lost
+    state: str = "open"  # open | closed | empty | merged | kept | unchanged | failed (not finished: base set) | lost
     why: str = ""
     files: int = 0
+    into: str = ""  # the branch the repository had checked out at the run's end: what it was merged into, or would be
 
     @property
     def root(self) -> str:
@@ -144,15 +152,29 @@ g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgSign=
 """
 
 
+def _place(r: Repo, branch: str) -> str:
+    """Where a run makes its worktree of a repository: a path no other run's is registered at."""
+    return f"{GIT}/{r.slug}@{re.sub(r'[^A-Za-z0-9._-]+', '-', branch.rsplit('/', 1)[-1])}"
+
+
 def create_script(repos: list[Repo], branch: str) -> str:
-    """Each repository's worktree at its place inside, on the run's branch from HEAD; prints each one's base."""
+    """Each repository's worktree, on the run's branch from HEAD, made at a place of its own and registered where the
+    agents will see it; prints each one's base. One that git refuses leaves no branch behind."""
     lines = [PRELUDE]
     for i, r in enumerate(repos):
-        gd = f"{GIT}/{r.slug}"
-        lines.append(
-            f"if out=$(g --git-dir={_q(gd)} worktree add --quiet -b {_q(branch)} {_q(r.inside)} HEAD 2>&1); then\n"
-            f"  printf '%s {i} open %s\\n' {MARK} \"$(g --git-dir={_q(gd)} rev-parse HEAD)\"\n"
-            f"else\n  printf '%s {i} failed\\n%s\\n' {MARK} \"$out\"\nfi")
+        gd, at, ref = _q(f"{GIT}/{r.slug}"), _q(_place(r, branch)), _q(f"refs/heads/{branch}")
+        lines.append(f"""if ! g --git-dir={gd} rev-parse --quiet --verify 'HEAD^{{commit}}' >/dev/null 2>&1; then
+  printf '%s {i} empty\\n' {MARK}
+else
+  had=; g --git-dir={gd} show-ref --quiet --verify {ref} && had=1
+  if out=$(g --git-dir={gd} worktree add --quiet -b {_q(branch)} {at} HEAD 2>&1) \\
+     && reg=$(g -C {at} rev-parse --git-dir 2>&1) && printf '%s\\n' {_q(r.inside + "/.git")} > "$reg/gitdir"; then
+    printf '%s {i} open %s\\n' {MARK} "$(g -C {at} rev-parse HEAD)"
+  else
+    [ -n "$had" ] || g --git-dir={gd} branch -q -D {_q(branch)} >/dev/null 2>&1
+    printf '%s {i} closed\\n%s\\n' {MARK} "$out"
+  fi
+fi""")
     return "\n".join(lines) + "\n"
 
 
@@ -167,20 +189,21 @@ def finish_script(repos: list[Repo], branch: str, outcome: str) -> str:
   cd {wt} && [ "$(g symbolic-ref --quiet HEAD)" = refs/heads/{b} ] || {{
     printf '%s {i} failed 0\\n%s\\n' {MARK} 'the worktree is not on the run branch'; exit 0;
   }}
+  h=$(g --git-dir={gd} symbolic-ref --quiet --short HEAD)
   g add -A && {{ g diff --cached --quiet || g commit -q -m "$MSG"; }} && g checkout -q --detach || {{
     printf '%s {i} failed 0\\n%s\\n' {MARK} 'the worktree could not be finalized'; exit 0;
   }}
   n=$(g --git-dir={gd} diff --name-only {base} {b} | {{ c=0; while IFS= read -r _; do c=$((c+1)); done; echo $c; }})
   if [ "$(g --git-dir={gd} rev-list --count {base}..{b})" = 0 ]; then
-    g --git-dir={gd} branch -q -D {b}; printf '%s {i} unchanged 0\\n' {MARK}
+    g --git-dir={gd} branch -q -D {b}; printf '%s {i} unchanged 0 %s\\n' {MARK} "$h"
   elif [ {_q(outcome)} != done ]; then
-    printf '%s {i} kept %s\\n' {MARK} "$n"; printf 'the run ended %s\\n' {_q(outcome)}
+    printf '%s {i} kept %s %s\\n' {MARK} "$n" "$h"; printf 'the run ended %s\\n' {_q(outcome)}
   else
-    cd {tree} || {{ printf '%s {i} kept %s\\n' {MARK} "$n"; exit 0; }}
+    cd {tree} || {{ printf '%s {i} kept %s %s\\n' {MARK} "$n" "$h"; exit 0; }}
     if out=$(g merge --no-edit -q {b} 2>&1); then
-      g branch -q -d {b}; printf '%s {i} merged %s\\n' {MARK} "$n"
+      g branch -q -d {b}; printf '%s {i} merged %s %s\\n' {MARK} "$n" "$h"
     else
-      printf '%s {i} kept %s\\n' {MARK} "$n"
+      printf '%s {i} kept %s %s\\n' {MARK} "$n" "$h"
       u=$(g diff --name-only --diff-filter=U)
       if [ -n "$u" ]; then printf 'conflicts:\\n%s\\n' "$u"; else printf '%s\\n' "$out"; fi
       [ -f {gd}/MERGE_HEAD ] && g merge --abort
@@ -247,7 +270,12 @@ class Branches:
     @staticmethod
     def _listing(m: Manifest) -> dict:
         return {"branch": m.branch, "why": m.why, "repos": [
-            {"repo": r.inside, "state": r.state, "files": r.files, "why": r.why} for r in m.repos]}
+            {"repo": r.inside, "state": r.state, "files": r.files, "why": r.why, "into": r.into, "made": bool(r.base)}
+            for r in m.repos]}
+
+    def closed(self) -> list[Repo]:
+        """The repositories the run could give no branch: its agents see them read-only."""
+        return [r for r in self.load().repos if r.state == "closed"]
 
     @staticmethod
     def _agent_binds(repos: list[Repo]) -> tuple[Binds, Ids]:
@@ -286,15 +314,15 @@ class Branches:
         for i, r in enumerate(found):
             r.worktree = str(d / f"{i}-{r.slug}")
             os.makedirs(r.worktree, exist_ok=True)
-            binds += [(r.worktree, r.inside), (os.path.join(r.root, ".git"), f"{GIT}/{r.slug}")]
-            ids[r.inside] = _ids(r.worktree)
+            binds += [(r.worktree, _place(r, m.branch)), (os.path.join(r.root, ".git"), f"{GIT}/{r.slug}")]
+            ids[_place(r, m.branch)] = _ids(r.worktree)
             ids[f"{GIT}/{r.slug}"] = _ids(os.path.join(r.root, ".git"))
         try:
             code, out = launch(binds, ids, create_script(found, m.branch), {})
         except BranchError as e:
             code, out = 1, ""
             for r in found:
-                r.state, r.why = "failed", str(e)
+                r.why = str(e)
         got = said(out)
         for i, r in enumerate(found):
             words, text = got.get(i, ([], ""))
@@ -302,11 +330,13 @@ class Branches:
                 r.base = words[1]
                 r.name = self._name_of(r.worktree)
                 if not r.name:
-                    r.state, r.why = "failed", "the worktree's .git is not what git writes"
+                    r.state, r.base, r.why = "closed", "", "the worktree's .git is not what git writes"
+            elif words[:1] == ["empty"]:
+                r.state = "empty"
             else:
-                r.state = "failed"
+                r.state = "closed"
                 r.why = r.why or text or (f"git exited {code}" if code else "git said nothing")
-            if r.state == "failed":
+            if r.state != "open":
                 shutil.rmtree(r.worktree, ignore_errors=True)
         m.repos = found
 
@@ -348,6 +378,7 @@ class Branches:
                     if words[:1] and words[0] in ("merged", "kept", "unchanged"):
                         r.state = words[0]
                         r.files = int(words[1]) if len(words) > 1 and words[1].isdigit() else 0
+                        r.into = words[2] if len(words) > 2 else ""
                         r.why = text
                     else:
                         r.state = "failed"

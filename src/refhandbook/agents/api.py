@@ -108,10 +108,13 @@ def _run_summary(t: Team, r: dict[str, Any]) -> dict[str, Any]:
             "requested": a.get("requested"), "ended": a.get("ended")}
 
 
+BOARD = 50  # the shared notes a run's page shows: the latest
+
+
 def _note(n: dict[str, Any]) -> dict[str, Any]:
     a = n["attrs"]
     return {"id": n["id"], "kind": a.get("kind"), "state": n["state"], "by": a.get("by"), "title": a.get("title"),
-            "text": n["content"]}
+            "at": a.get("at"), "text": n["content"]}
 
 
 # a download: a file's bytes, or a zip as it is packed — the site's one file core's (portal/filecore.py), the explorer's too
@@ -321,7 +324,22 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                     "usage": t.run_usage(run), "tree": t.tree(run),
                     "result": ({"outcome": res["attrs"].get("outcome"), "text": res["content"],
                                 "notes": [_note(n) for n in t.carried(res["id"])]} if res else None),
-                    "board": [_note(n) for n in t.board(run)[-50:]], "branches": branches_of(ws, run, a)}
+                    "board": [_note(n) for n in t.board(run)[-BOARD:]], "board_all": len(t.board(run)), "branches": branches_of(ws, run, a)}
+        return await locked(get)
+
+    @route("/runs/{run}/handed/{pid}", ["GET"])
+    async def run_handed(request: Request) -> Any:
+        uid = user(request)
+        run, pid = request.path_params["run"], request.path_params["pid"]
+
+        def get() -> Any:
+            _, t, _ = space(uid)
+            the_run(t, run)
+            try:
+                got = t.handin(run, pid)
+            except TeamError as e:
+                raise missing(str(e)) from e
+            return {**got, "notes": [_note(n) for n in got["notes"]]}
         return await locked(get)
 
     @route("/runs/{run}/cancel", ["POST"])

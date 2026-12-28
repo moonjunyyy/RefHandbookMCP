@@ -14,9 +14,12 @@ const at = (id, title, x, y, more) => ({ id, title, key: 'anthropic/main', model
 // a lead that plans, a team that does it, a reviewer that sends it on or back: round and round, no end drawn
 const ROUND = { start: 's1', max_visits: 15, steps: [at('s1', 'Leader', 40, 100), at('s2', 'Worker', 380, 100, { model: 'claude-y', team: true }), at('s4', 'Reviewer', 720, 100)],
   edges: [{ from: 's1', to: 's2', label: 'Execute' }, { from: 's2', to: 's4', label: 'Submit' }, { from: 's4', to: 's1', label: 'Accept' }, { from: 's4', to: 's2', label: 'Reject' }] };
-const agent = (n, more) => ({ id: `run:f1:a${n}`, state: 'closed', status: 'done', role: 'worker', model: 'claude-x', effort: null, asked: '', steps: 3, usage: {}, goal: `일 ${n}`, conductor: false, block: null, visit: null, team: false, children: [], ...more });
+const agent = (n, more) => ({ id: `run:f1:a${n}`, state: 'closed', status: 'done', role: 'worker', model: 'claude-x', effort: null, asked: '', steps: 3, usage: {}, goal: `일 ${n}`, conductor: false, block: null, visit: null, team: false,
+  began: 1798416870 + n * 600, ended: 1798416870 + n * 600 + 540, handed: { id: `p${n}`, outcome: 'done', text: `결과 ${n}`, more: true }, children: [], ...more });
 const RUN = { id: 'run:f1', title: '연구', phase: 'done', state: 'closed', requested_by: 'user', goal: 'x', input: 'x', preset: null, error: null, stuck: null, warnings: [],
-  recipe: { input: '', title: '', grant: {}, flow: ROUND }, flow: ROUND, flow_end: 'end', proposal: null, approve_url: null, usage: { input: 1, output: 1, cache_read: 0 }, result: null, board: [], branches: null,
+  recipe: { input: '', title: '', grant: {}, flow: ROUND }, flow: ROUND, flow_end: 'end', proposal: null, approve_url: null, usage: { input: 1, output: 1, cache_read: 0 }, result: null, board_all: 61, branches: { branch: 'run/f1', why: '', repos: [{ repo: '/Workspace/rhz', state: 'kept', files: 4, why: 'the run ended cancelled', into: 'master', made: true },
+    { repo: '/Vault', state: 'failed', files: 0, why: "fatal: '/Vault' is already registered", into: '', made: false }, { repo: '/Workspace/x', state: 'closed', files: 0, why: 'git said no', into: '', made: false }] },
+  board: [{ id: 'run:f1:n2', kind: 'finding', state: 'verified', by: 'run:f1:a4', title: 'W1 끝', text: 'W1 끝\n\n커밋 95c7355', at: 1798418000 }, { id: 'run:f1:n10', kind: 'decision', state: 'proposed', by: 'run:f1:a7', title: '', text: '승인', at: 1798420000 }],
   grant: { routes: [{ key: 'anthropic/main', model: 'claude-x', roles: ['lead', 'worker', 'verifier'] }], max_agents: 4, max_spawns: 16, max_depth: 3, max_steps: 60, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'all', policy: 'dev', effort: '' },
   flow_path: [{ step: 's1', agent: 'run:f1:a2', next: 'Execute' }, { step: 's2', agent: 'run:f1:a3', next: 'Submit' }, { step: 's4', agent: 'run:f1:a6', next: 'Accept' }, { step: 's1', agent: 'run:f1:a7', next: '끝' }],
   tree: [agent(1, { role: 'lead', conductor: true, steps: 0, children: [agent(2, { block: 'Leader', visit: 1 }),
@@ -80,6 +83,28 @@ const RUN = { id: 'run:f1', title: '연구', phase: 'done', state: 'closed', req
   step('실행의 에이전트: 블럭들이 돈 차례대로, 순서도 자신은 보이지 않는다', same(top, ['Leader', 'Worker', 'Reviewer', 'Leader 2']), JSON.stringify(top));
   const kids = await page.$$eval('ul.tree ul.tree > li', (e) => e.map((x) => `${x.querySelector('b').textContent} ${x.querySelector('.tag').textContent}`));
   step('팀 블럭이 부른 에이전트는 그 아래에 역할과 함께 선다', same(kids, ['a4 워커', 'a5 검증']), JSON.stringify(kids));
+  // what each handed in: on its row, the whole of it when opened — and still open once the page is drawn again
+  let asked = 0;
+  await page.route(api('runs/run:f1/handed/p3'), (r) => { asked++; return r.fulfill({ json: { id: 'p3', from: 'run:f1:a3', at: 1, outcome: 'done', text: '# 결과 3\n\n커밋 4건, 빌드 녹색', notes: [{ id: 'run:f1:n2', title: 'W1 끝', text: 'W1 끝' }] } }); });
+  const lineOf = '.tree > li:nth-child(2) > details.told-of';
+  step('에이전트마다 일한 때와 제출한 것이 그 줄에 있다', /\d\d:\d\d–.*\d\d:\d\d/.test(await page.$eval('ul.tree > li .muted', (e) => e.textContent)) && (await page.textContent(`${lineOf} > summary`)) === '제출 결과 3', await page.$eval('ul.tree > li .muted', (e) => e.textContent));
+  await page.click(`${lineOf} > summary`);
+  await page.waitForSelector(`${lineOf} pre`);
+  RUN.state = 'open'; RUN.title = '연구 2';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.goto(`${BASE}/agents/runs/run:f1`, { waitUntil: 'networkidle' });
+  await page.click(`${lineOf} > summary`);
+  await page.waitForSelector(`${lineOf} pre`);
+  RUN.title = '연구 3';
+  await page.waitForFunction(() => document.querySelector('main h1').textContent === '연구 3', null, { timeout: 9000 });
+  step('펼친 제출은 화면이 새로 그려져도 펼친 채다', (await page.textContent(`${lineOf} pre`)).includes('빌드 녹색') && asked === 2, String(asked));
+  RUN.state = 'closed';
+  await page.goto(`${BASE}/agents/runs/run:f1`, { waitUntil: 'networkidle' });
+  const shared = await page.$$eval('main section', (e) => { const s = e.find((x) => x.querySelector('h2')?.textContent.startsWith('공유된 노트')); return [s.textContent.includes('모두 61개 가운데 최근 2개'), ...[...s.querySelectorAll('details.told-of > summary, :scope > p.small')].map((x) => x.textContent.replace(/^\D*\d\d:\d\d /, '')).filter((x) => /W1|승인/.test(x))]; });
+  step('공유된 노트: 쓴 차례대로, 누가 썼는지와 함께, 몇 개 가운데인지', same(shared, [true, 'a4 검증됨 W1 끝', 'Leader 2번째 승인']), JSON.stringify(shared));
+  const repos = await page.$$eval('ul.branches > li', (e) => e.map((x) => [x.querySelector('code').textContent, x.querySelector('.tag').textContent, x.querySelector('p.small').textContent]));
+  step('고친 저장소: 남은 까닭과 합치는 법, 브랜치를 만들지 못한 데', same(repos, [['/Workspace/rhz', '합치지 않고 남김', '실행이 취소되어 합치지 않았습니다.'],
+    ['/Vault', '저장소를 바로 고침', '브랜치를 만들지 못해 저장소를 바로 고쳤습니다. 실행이 끝나도 따로 합쳐지지 않습니다.'], ['/Workspace/x', '읽기만', '브랜치를 만들지 못해, 이 실행은 이 저장소를 읽기만 합니다.']]), JSON.stringify(repos));
   step('지나온 길에 끝을 고른 것이 보인다', /→ Leader \(끝\)$/.test((await texts('main p.small'))[0]), (await texts('main p.small'))[0]);
   step('허가에는 순서도의 키·모델을 되풀이하지 않는다', !(await page.$('main section ol')) && (await page.textContent('main')).includes('하위 에이전트 16'));
   await page.screenshot({ path: 'out/flow-run.png', fullPage: true });

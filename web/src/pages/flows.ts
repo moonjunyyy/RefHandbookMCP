@@ -172,6 +172,8 @@ export function flowView(raw: Json, states: Record<string, StepState>, taken: Ma
 const STATE: Record<string, string> = { done: n_('완료'), running: n_('실행 중'), waiting: n_('기다리는 중'), ready: n_('시작'),
                                         cancelled: n_('취소됨'), failed: n_('실패') };
 
+export const stateWord = (st: string): string => (STATE[st] ? t(STATE[st]) : st);
+
 /** A run's flow: each block's state (its last visit's, with the number of visits), the arrows taken,
  * and the path in words. */
 export function flowProgress(run: Json): { states: Record<string, StepState>; taken: Map<string, number>; path: string[] } {
@@ -186,7 +188,7 @@ export function flowProgress(run: Json): { states: Record<string, StepState>; ta
     const n = x.agent ? byAgent.get(x.agent) : null;
     const st = n ? (n.status || n.state || 'running') : 'waiting';
     const k = visits.get(x.step)!;
-    states[x.step] = { state: st, label: (STATE[st] ? t(STATE[st]) : st) + (k > 1 ? ' · ' + t('{k}번째', { k }) : '') };
+    states[x.step] = { state: st, label: stateWord(st) + (k > 1 ? ' · ' + t('{k}번째', { k }) : '') };
     if (x.next) {
       const key = `${x.step}>${x.next}`;
       taken.set(key, (taken.get(key) ?? 0) + 1);
