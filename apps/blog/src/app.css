@@ -22,3 +22,16 @@
 .blog-files > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .blog-files > li:first-child { border-top: 0; }
 .blog-files .name { flex: 1; min-width: 10rem; }
+/* what a blog is called, and what stands at its head */
+.blog-make { display: grid; gap: var(--s3); max-width: 40rem; }
+.blog-make > * { margin: 0; }
+.blog-at { display: flex; align-items: baseline; gap: 2px; }
+.blog-at > input { flex: 1; min-width: 0; margin: 0; }
+.blog-links { display: grid; gap: var(--s2); }
+.blog-links .inline-field { display: flex; gap: var(--s2); }
+.blog-links input { margin: 0; min-width: 0; }
+.blog-links input[name=url] { flex: 2; }
+.blog-links input[name=label] { flex: 1; }
+.blog-cover { width: 9rem; height: 3.4rem; object-fit: cover; border-radius: var(--control-radius); }
+.blog-face { width: 3.4rem; height: 3.4rem; object-fit: cover; border-radius: 50%; }
+.blog-sample { font-family: var(--serif); font-size: 1.2rem; }

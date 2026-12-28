@@ -6,7 +6,7 @@
 // A page in a figure has no origin of its own, so it asks its host for nothing; it is told the look of the page it stands
 // in, and says how high it is (src/portal/static/figure.js, the other half of this).
 
-import { frame, h, lookTokens, prefs } from '/auth/static/site.js';
+import { h, lookNow } from '/auth/static/site.js';
 import { t } from './i18n';
 import { hasMath, loadMath, renderer } from './markdown';
 
@@ -23,7 +23,7 @@ const own = (src: string): boolean => !!src && !/^(?:[a-z][a-z0-9+.-]*:|\/)/i.te
 /** What a page in a figure is told: the scheme in force and the look's own tokens. */
 function look(): { scheme: string; tokens: Record<string, string>; fonts: string[] } {
   const set = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  const of = lookTokens(frame.look, prefs.look ?? {});
+  const of = lookNow();
   return { scheme: set, tokens: { ...(set === 'dark' ? of.dark : of.light), ...of.both }, fonts: of.fonts.map(x => new URL(x, location.href).href) };
 }
 

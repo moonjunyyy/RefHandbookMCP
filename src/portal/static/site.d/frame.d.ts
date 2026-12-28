@@ -144,6 +144,13 @@ export interface Frame {
     waits?: number;
     open: Open[];
     home?: string;
+    reader?: Reader;
+}
+/** Someone signed in on the site who reads a page of the public host: `blog` is the name of their own blog, if they have one. */
+export interface Reader {
+    uid: string;
+    admin: boolean;
+    blog: string | null;
 }
 export declare const THEMES: readonly ["auto", "light", "dark"];
 export type Theme = (typeof THEMES)[number];
@@ -204,6 +211,8 @@ export interface LookTokens {
  * wins over what a body font says of --serif); and the stylesheets of the open fonts its choices need — a kind
  * not chosen is its first choice, theme.css's own, which names the open font theme.css puts first. */
 export declare function lookTokens(look: Look, p: LookPrefs): LookTokens;
+/** The tokens in force on this page: the person's, or the page's own — with the person's text size, which is about their eyes. */
+export declare function lookNow(): LookTokens;
 /** The look onto <html> as custom properties (the CSSOM, which the pages' CSP allows; an inline style outranks the
  * theme's selectors), the palette of the theme in force; and into this browser for the next first paint. */
 export declare function applyLook(): void;

@@ -17,3 +17,25 @@
 .blog-more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s3); max-width: 44rem; margin: var(--s5) auto 0; padding-top: var(--s4); border-top: 1px solid var(--line); }
 .blog-more a { display: grid; gap: var(--s1); flex: 1 1 14rem; text-decoration: none; }
 .blog-more .next { text-align: end; }
+/* a blog's own head: its picture across the page, its face, what it says of itself */
+.blog-head { margin-bottom: var(--s4); }
+.blog-head .cover { display: block; width: 100%; height: clamp(7rem, 20vw, 14rem); margin-bottom: var(--s4); object-fit: cover; border-radius: var(--panel-radius); }
+.blog-head .face { float: inline-start; width: 4.5rem; height: 4.5rem; margin-inline-end: var(--s3); object-fit: cover; border-radius: 50%; }
+.blog-head .page-head { margin-bottom: var(--s1); }
+.blog-head .about { margin: 0 0 var(--s2); color: var(--muted); line-height: 1.6; white-space: pre-line; }
+.blog-head .links { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin: 0; }
+.blog-head > .blog-column::after { content: ""; display: block; clear: both; }
+.blog-own[hidden] { display: none; }
+.blog-head .blog-own { clear: both; margin: var(--s3) 0 0; }
+.blog-post > header .blog-own { margin: var(--s3) 0 0; }
+.blog-post > header .whose { margin: 0 0 var(--s2); font-weight: 600; }
+.blog-post > header .whose a { text-decoration: none; }
+.blog-list .whose { position: relative; z-index: 1; }  /* over the line's own link */
+.blog-list h2 .tag { vertical-align: middle; }
+.blog-column.wide { max-width: 62rem; }
+.blog-list.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: var(--s4); }
+.blog-list.cards > li { border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); overflow: hidden; }
+.blog-list.cards article { padding: 0 var(--s4) var(--s3); }
+.blog-list.cards .shot { height: 9rem; margin: 0 calc(-1 * var(--s4)) var(--s3); background: var(--accent-soft); }
+.blog-list.cards .shot span { display: grid; height: 100%; place-items: center; color: var(--accent); font: 400 3.2rem/1 var(--serif); }
+.blog-list.cards .shot img { display: block; width: 100%; height: 100%; object-fit: cover; }

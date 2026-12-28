@@ -220,6 +220,19 @@ def test_signed_out_the_frame_shows_nothing_of_the_apps(app):
     assert "widgetsOf(c)[0]))));" not in home.split("if (!frame.uid) {")[1].split("return;")[0]
 
 
+def test_a_page_of_the_public_host_is_told_who_is_signed_in_and_no_other_page_is(app):
+    """docs/blog.md: that host has no cookie of the site's, so its pages ask; nobody is an answer, not a refusal."""
+    blog = "https://blog.m00nny.kr"
+    signed, _ = sign_in(app)
+    for c, uid in ((TestClient(app), None), (signed, "alice")):
+        r = c.get("/auth/api/v1/reader", headers={"Origin": blog})
+        assert r.status_code == 200 and r.json() == {"uid": uid} and r.headers["cache-control"] == "no-store"
+        assert r.headers["access-control-allow-origin"] == blog and r.headers["access-control-allow-credentials"] == "true"
+        for origin in ("null", "https://evil.example", ISS):
+            assert "access-control-allow-origin" not in c.get("/auth/api/v1/reader", headers={"Origin": origin}).headers
+    assert "access-control-allow-origin" not in signed.get("/auth/api/v1/me", headers={"Origin": blog}).headers  # that and nothing else
+
+
 def test_connection_only_apps_open_their_information_page(app):
     c, _ = sign_in(app)
     cards = c.get('/auth/api/v1/me').json()['cards']
@@ -282,7 +295,7 @@ def test_the_frame_declares_the_sizes_and_the_default_apps(app):
     from the site file through /me — no list in the code."""
     c, _ = sign_in(app)
     me = c.get("/auth/api/v1/me").json()
-    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "todo", "vault", "files", "board"]  # the board: the notices reach everyone
+    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "todo", "vault", "files", "board", "blog"]  # the board: the notices reach everyone
     assert all(c["optional"] for c in me["cards"] if c["default"])
     assert me["sizes"] == [{"id": k, "cols": c, "rows": r} for k, (c, r) in site.SIZES.items()]
     # the grid's unit: one size is one unit (the icon tile, the first — the default), the others are whole cells
@@ -405,7 +418,7 @@ PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0, "blog.ts": 0, "offers.ts": 0}
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0, "blog.ts": 0, "look.ts": 0, "offers.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 

@@ -6,6 +6,12 @@ import { chrome, frame, load, settle } from './site.js';
 await load();
 chrome();
 for (const row of document.querySelectorAll('main .segs')) settle(row, 'tags');
+// whose page it is may change it: the ways to do that are in the page, and are shown once the site has said who reads
+const own = document.querySelector('.blog-own');
+if (own) document.addEventListener('reader', () => {
+  const { blog } = own.dataset, r = frame.reader;
+  own.hidden = !r || (blog ? r.blog !== blog : !r.admin);
+});
 const at = document.querySelector('[data-post]');
 if (at) {
   const { drawPost } = await import('/apps/site/shared/1/post.js');

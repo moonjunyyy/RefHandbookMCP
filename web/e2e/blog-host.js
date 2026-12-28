@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), readline = require('readline')
 
 const ORIGIN = 'https://blog.m00nny.kr';
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
-const OPEN_CSP = /^OPEN_CSP = "(.*)"$/m.exec(fs.readFileSync(path.join(__dirname, '../../src/portal/site.py'), 'utf8'))[1];
+const OPEN_CSP = /^OPEN_CSP = "(.*)"$/m.exec(fs.readFileSync(path.join(__dirname, '../../src/portal/site.py'), 'utf8'))[1].replace('SITE', 'https://www.m00nny.kr');
 
 let child = null, n = 0;
 const waiting = new Map();
@@ -39,10 +39,26 @@ async function handle(route, asked = []) {
   return route.fulfill(a);
 }
 
+/** The one thing the public host asks of the site: who reads. `reader.uid`: who is signed in there (null: nobody). */
+const SITE = 'https://www.m00nny.kr', reader = { uid: null };
+async function told(route, asked) {
+  const req = route.request(), url = new URL(req.url());
+  asked?.push(req.url());
+  const headers = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Credentials': 'true' };
+  if (url.pathname === '/auth/api/v1/reader') return route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify({ uid: reader.uid }) });
+  if (url.pathname === '/blog/api/v1/reader') {
+    const a = await ask('site', 'GET', url.pathname, { ...req.headers(), origin: ORIGIN }, null, reader.uid);
+    return route.fulfill({ ...a, body: JSON.stringify({ ...JSON.parse(a.body), prefs: reader.prefs ?? {} }) });
+  }
+  return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>the site</title>' });
+}
+
 module.exports = {
-  ORIGIN, ask,
-  install: (context, asked) => context.route(`${ORIGIN}/**`, (r) => handle(r, asked)),
+  ORIGIN, ask, reader,
+  install: async (context, asked) => { await context.route(`${SITE}/**`, (r) => told(r, asked)); await context.route(`${ORIGIN}/**`, (r) => handle(r, asked)); },
+  /** Its addresses alone, for a page of the mock site that shows something of it. */
+  beside: (context) => context.route(`${ORIGIN}/**`, (r) => handle(r)),
   /** The site's writing API, for a page of the mock site. */
-  api: async (route, uid) => { const req = route.request(), url = new URL(req.url()); return route.fulfill(await ask('site', req.method(), url.pathname + url.search, req.headers(), req.postDataBuffer(), uid)); },
+  api: async (route, uid) => { const req = route.request(), url = new URL(req.url()); return route.fulfill(await ask('site', req.method(), url.pathname + url.search, { ...req.headers(), origin: undefined }, req.postDataBuffer(), uid)); },  // the mock's own origin is not the site's
   stop: () => { child?.stdin.end(); child = null; },
 };

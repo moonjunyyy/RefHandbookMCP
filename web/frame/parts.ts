@@ -6,7 +6,7 @@
 
 import { Child, h, replace } from './dom';
 import { frame, onApps, prefs, savePrefs } from './frame';
-import type { Card, Open } from './frame';
+import type { Card, Open, Reader } from './frame';
 import { lang, locale, t } from './i18n';
 
 export const main = () => document.getElementById('main') as HTMLElement;
@@ -109,6 +109,7 @@ export function chrome(): HTMLElement {
     document.body.prepend(top);
   }
   header();
+  if (frame.home) document.addEventListener('reader', header);  // the site has said who reads (frame.ts askReader)
   return top;
 }
 
@@ -230,7 +231,8 @@ export function header(): void {
           h('hr'),
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
     ],
-    !frame.uid && [openBar(), frame.home && schemeButton(),
+    !frame.uid && frame.reader && [openBar(), readerMenu(frame.reader)],
+    !frame.uid && !frame.reader && [openBar(), frame.home && schemeButton(),
       // from the public host the sign-in is another host's, and no address here is one it could lead back to
       h('a', { href: frame.home ? `${frame.signin}/login` : `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t('로그인'))]);
   barWidth = -1;
@@ -257,6 +259,21 @@ export function header(): void {
   }
 }
 let closing = false;
+
+/** The person's menu on the public host: their own blog there, and the ways back to the site, where everything else of theirs is. */
+function readerMenu(r: Reader): HTMLElement {
+  const on = (path: string): string => new URL(path, frame.home).href;
+  return hoverMenu(h('details', { class: 'me' },
+    h('summary', { title: t('내 메뉴') }, h('code', null, r.uid)),
+    h('div', null,
+      r.blog && h('a', { href: `/@${encodeURIComponent(r.blog)}` }, t('내 블로그')),
+      h('a', { href: on('/blog') }, r.blog ? t('글 쓰고 고치기') : t('내 블로그 만들기')),
+      h('hr'),
+      h('a', { href: on('/') }, t('사이트로')),
+      h('a', { href: on('/settings') }, t('설정')),
+      h('hr'),
+      h('a', { href: `${frame.signin}/logout` }, t('로그아웃')))));
+}
 
 /** What anyone may open, in the header of a page nobody is signed in on: a bar as the apps' is. */
 function openBar(): HTMLElement | null {

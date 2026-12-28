@@ -28,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import audit, i18n, tokens, validators
+from .api import to_reader
 from . import membership
 from . import site as site_mod
 from .accounts import SMB_WARNINGS
@@ -435,6 +436,13 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
                              "kinds": site.kinds_for(groups) if uid else {}, "parts": site.parts_for(groups) if uid else {},
                              "menu": [{"label": ln.label, "href": ln.href} for ln in site.menu(groups, lang)] if uid else []},
                             headers={"Cache-Control": "no-store", "Vary": "Cookie, Accept-Language"})
+
+    @app.get(f"{SIGNIN}/api/v1/reader")
+    async def api_reader(request: Request):
+        """For a page of the public host (docs/blog.md), which has no cookie of the site's: whether whoever reads it is
+        signed in here, and as whom. Answered to that host's pages alone; a page beside a post has no origin, and is not
+        one of them. Like `me`, never refused: nobody is an answer."""
+        return JSONResponse({"uid": session_user(request)}, headers=to_reader(request, s.site().address))
 
     @app.get(f"{SIGNIN}/healthz")
     async def healthz():

@@ -52,7 +52,10 @@ export interface Frame { uid: string | null; title: string; signin: string; port
                          kinds: Record<string, string>; parts: Record<string, string>; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look;
                          waits?: number;     // for an administrator: apps handed in that wait for them
                          open: Open[];       // for someone who is not signed in: all there is for them
-                         home?: string }     // on the public host: where the site itself is
+                         home?: string;      // on the public host: where the site itself is
+                         reader?: Reader }   // …and who reads there, when the site knows them (askReader)
+/** Someone signed in on the site who reads a page of the public host: `blog` is the name of their own blog, if they have one. */
+export interface Reader { uid: string; admin: boolean; blog: string | null }
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -163,12 +166,19 @@ export function lookTokens(look: Look, p: LookPrefs): LookTokens {
   return { light: { ...pal?.light, ...custom('light') }, dark: { ...pal?.dark, ...custom('dark') }, both, fonts };
 }
 
+/** The look a page wears whoever reads it: a blog's own (docs/blog.md), its tokens said by the page itself. */
+const worn = (): LookTokens | null => { const said = document.documentElement.dataset.look; return said ? JSON.parse(said) as LookTokens : null; };
+/** The tokens in force on this page: the person's, or the page's own — with the person's text size, which is about their eyes. */
+export function lookNow(): LookTokens {
+  const own = lookTokens(frame.look, prefs.look ?? {}), page = worn();
+  return page ? { ...page, both: { ...page.both, ...(own.both['root-size'] ? { 'root-size': own.both['root-size'] } : {}) } } : own;
+}
+
 /** The look onto <html> as custom properties (the CSSOM, which the pages' CSP allows; an inline style outranks the
  * theme's selectors), the palette of the theme in force; and into this browser for the next first paint. */
 export function applyLook(): void {
-  const t = lookTokens(frame.look, prefs.look ?? {});
-  try { localStorage.setItem(LOOK, JSON.stringify(t)); } catch { /* storage may be off */ }
-  putLook(t);
+  try { localStorage.setItem(LOOK, JSON.stringify(lookTokens(frame.look, prefs.look ?? {}))); } catch { /* storage may be off */ }
+  putLook(lookNow());
 }
 function putLook(t: LookTokens): void {
   const el = document.documentElement;
@@ -309,7 +319,31 @@ export async function load(): Promise<Frame> {
   setLang(prefs.lang);
   await speak();
   remember();
+  if (frame.home) void askReader();  // the page does not wait for it
   return frame;
+}
+
+const READER = 'reader';  // this browser has had somebody's settings from the site
+/** Who reads a page of the public host. That host has no cookie of the site's, so the page asks the site, which answers it
+ * alone and with this alone (docs/blog.md): who is signed in, whose blog is theirs, and how they have the site look — put
+ * on here, and taken off again once they have signed out. 'reader' on the document when there is something to show. */
+async function askReader(): Promise<void> {
+  const ask = async (path: string): Promise<Record<string, unknown> | null> => {
+    const r = await fetch(new URL(path, frame.home), { credentials: 'include', headers: { Accept: 'application/json' } });
+    return r.ok ? await r.json() : null;
+  };
+  try {
+    const there = await ask('/auth/api/v1/reader');
+    if (!there) return;
+    const who = there.uid ? await ask('/blog/api/v1/reader') as unknown as Reader & { prefs: Partial<Prefs> } | null : null;
+    if (there.uid && !who) return;
+    if (!who && localStorage.getItem(READER) === null) return;  // nobody, and nobody before: what the browser keeps is the reader's own
+    if (who) localStorage.setItem(READER, '1'); else localStorage.removeItem(READER);
+    frame.reader = who ? { uid: who.uid, admin: who.admin, blog: who.blog } : undefined;
+    Object.assign(prefs, fromStored({ ...(who?.prefs ?? {}) }, frame.cards));
+    remember();
+    document.dispatchEvent(new Event('reader'));
+  } catch { /* the site is not reachable, or the browser keeps nothing: the page stays as it is */ }
 }
 
 let preferenceWrite: Promise<void> = Promise.resolve();

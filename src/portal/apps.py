@@ -173,12 +173,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     if site.public:  # what people write for anyone to read (portal/blog.py)
         may = set(site.public.groups)
 
+        def prefs(uid: str) -> dict:
+            """A person's settings of the site, as the frame keeps them (web/frame/frame.ts)."""
+            kept = json.loads(store.get(SITE, uid, "prefs") or "{}")
+            return kept if isinstance(kept, dict) else {}
+
         def stranger(lang: str) -> dict:
             return {"lang": lang, "theme": "auto", "look": site.look_in(lang), "open": site.for_anyone(lang, site.public.host)}
 
         blog.install(app, posts or blog.Blog(s.blog_db), origin=s.sso_issuer, address=site.address, name=s.site_title, home=f"{s.public_url}/",
                      signin=f"{s.public_url}{SIGNIN}", stranger=stranger, who=lambda r: who(r, site.public.id),
-                     writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid))
+                     writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid), prefs=prefs)
     # the last of all: what no address above is, under /apps/, is an app of the shelf's
     shelf.install(app, offered, origin=s.sso_issuer, who=lambda r: who(r, SITE), is_admin=lambda uid: s.admin_group in groups_of(uid))
     app.add_middleware(i18n.Language)

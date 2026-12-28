@@ -1,23 +1,26 @@
 {% extends "blog_base.html" %}
-{% block title %}{{ post.title }} · {{ name }}{% endblock %}
+{% block title %}{{ post.title }} · {{ post.blog.title if post.blog else name }}{% endblock %}
 {% block head %}<meta name="description" content="{{ post.summary }}">
   <meta property="og:type" content="article">
   <meta property="og:title" content="{{ post.title }}">
   <meta property="og:description" content="{{ post.summary }}">
-  <meta property="og:url" content="{{ address }}/{{ enc(post.slug) }}">
-  <link rel="canonical" href="{{ address }}/{{ enc(post.slug) }}">{% endblock %}
+  <meta property="og:url" content="{{ address }}{{ at(post.href) }}">
+  {% if post.picture %}<meta property="og:image" content="{{ address }}{{ at(post.href) }}/{{ enc(post.picture) }}">
+  {% endif %}<link rel="canonical" href="{{ address }}{{ at(post.href) }}">{% endblock %}
 {% block content %}
 <article class="blog-post">
   <header>
+    {% if post.blog %}<p class="whose"><a href="{{ at(post.blog.href) }}">{{ post.blog.title }}</a></p>{% endif %}
     <h1>{{ post.title }}</h1>
     {% if post.summary %}<p class="lead">{{ post.summary }}</p>{% endif %}
-    <p class="muted small"><time datetime="{{ iso(post.at) }}">{{ day(post.at, lang) }}</time>{% if post.edited - post.at > 86400 %} · {{ t('{day} 고침', day=day(post.edited, lang)) }}{% endif %}{% for x in post.tags %} · <a href="/?tag={{ enc(x) }}">{{ x }}</a>{% endfor %}</p>
+    <p class="muted small"><time datetime="{{ iso(post.at) }}">{{ day(post.at, lang) }}</time>{% if post.edited - post.at > 86400 %} · {{ t('{day} 고침', day=day(post.edited, lang)) }}{% endif %}{% for x in post.tags %} · <a href="{{ at(post.blog.href) if post.blog else '/' }}?tag={{ enc(x) }}">{{ x }}</a>{% endfor %}</p>
+    <p class="actions blog-own" data-blog="{{ post.blog.name if post.blog }}" hidden><a class="button secondary" href="{{ home }}blog/{{ post.id }}">{{ t('고치기') }}</a></p>
   </header>
   {# the words as they were written: blog.js draws them, and without a script they are read as they stand #}
-  <div class="note-body post" data-post="/{{ enc(post.slug) }}/"><pre class="written">{{ post.body }}</pre></div>
+  <div class="note-body post" data-post="{{ at(post.href) }}/"><pre class="written">{{ post.body }}</pre></div>
 </article>
 {% if newer or older %}<nav class="blog-more" aria-label="{{ t('다른 글') }}">
-  {% if older %}<a href="/{{ enc(older.slug) }}"><span class="muted small">{{ t('앞의 글') }}</span>{{ older.title }}</a>{% endif %}
-  {% if newer %}<a href="/{{ enc(newer.slug) }}" class="next"><span class="muted small">{{ t('다음 글') }}</span>{{ newer.title }}</a>{% endif %}
+  {% if older %}<a href="{{ at(older.href) }}"><span class="muted small">{{ t('앞의 글') }}</span>{{ older.title }}</a>{% endif %}
+  {% if newer %}<a href="{{ at(newer.href) }}" class="next"><span class="muted small">{{ t('다음 글') }}</span>{{ newer.title }}</a>{% endif %}
 </nav>{% endif %}
 {% endblock %}

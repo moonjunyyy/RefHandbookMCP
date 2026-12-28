@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="{{ post.lang if post else lang }}">
+<html lang="{{ post.lang if post else lang }}"{% if worn %} data-look="{{ worn }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ name }}{% endblock %}</title>
   <meta property="og:site_name" content="{{ name }}">
   {% block head %}{% endblock %}
-  <link rel="alternate" type="application/atom+xml" title="{{ name }}" href="/feed.xml">
+  {% with of = blog or (post.blog if post else None) %}<link rel="alternate" type="application/atom+xml" title="{{ of.title if of else name }}" href="{{ at(of.href) if of else '' }}/feed.xml">{% endwith %}
   <script src="/auth/static/theme.js"></script>
   <link rel="stylesheet" href="/auth/static/style.css">
   <link rel="stylesheet" href="/auth/static/blog.css">

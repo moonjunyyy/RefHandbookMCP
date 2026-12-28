@@ -283,7 +283,7 @@ def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, c
     said = capsys.readouterr().out
     assert "form 2 -> 1" in said and "Nothing was changed" in said and "board" not in said
     assert run(host, "back", "--before", "0.15.0", "--yes") == (
-        0, [["systemctl", "stop", f"{f.unit('calendar')}.socket", f"{f.unit('calendar')}.service"]])
+        0, [["systemctl", "stop", *(f"{f.unit(x)}.{kind}" for kind in ("socket", "service") for x in ("apps", "calendar"))]])
     assert held(path) == before["calendar"] and "Install a version before 0.15.0 now" in capsys.readouterr().out
     assert run(host, "back", "--before", "0.15.0", "--yes") == (0, [])
     assert run(host, "back", "--before", "0.14.0", "--yes")[1][0][2:] == [
@@ -348,7 +348,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],
     "agent-keys": ["add8080c6eaa", "01f05b84ac18"],
-    "blog": ["f1c3a2b9aac2"],
+    "blog": ["f1c3a2b9aac2", "dbdb134fc41c"],
     "shelf": ["0331b70751ce"],
 }
 

@@ -862,12 +862,13 @@ def render_public(site: Site, name: str, f) -> str:  # noqa: ANN001 — f: porta
             out += [Route(f"/apps/{a.id}", match="exact", auth="public", nginx=f"return 301 /apps/{a.id}/$is_args$args;"),
                     Route(f"/apps/{a.id}/api/", auth="public", nginx="return 404;", note="nobody has an account here: what is made stays in the browser"),
                     Route(f"/apps/{a.id}/", auth="public", note=f"{a.id}, for whoever comes",
-                          nginx=f"alias {root.rstrip('/')}/;\nindex index.html;\n{files}\nadd_header Content-Security-Policy \"{OPEN_CSP}\" always;")]
+                          nginx=f"alias {root.rstrip('/')}/;\nindex index.html;\n{files}\nadd_header Content-Security-Policy \"{OPEN_CSP.replace('SITE', f.issuer)}\" always;")]
     return "\n".join(line for r in out for line in _location(site.public, r, name)) + "\n"
 
 
-# An app that stands on the public host runs its own files and reaches no other place; a post may hold it in a frame.
-OPEN_CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+# An app that stands on the public host runs its own files and reaches no other place than the site (SITE), which tells the
+# frame who is reading (web/frame/frame.ts askReader) and that host nothing else; a post may hold it in a frame.
+OPEN_CSP = "default-src 'self'; connect-src 'self' SITE; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 
 
 def render_locations(site: Site, name: str, live: set[str] | None = None) -> str:

@@ -147,5 +147,6 @@ def test_the_public_host_is_the_blog_and_what_is_open_and_nothing_else_of_the_si
     if any(a.open for a in web.site.apps):
         status, headers, body = there("/apps/eq-sandbox/?from=/x/y.board.json")
         assert status == 200 and body == b"<html>the board" and "frame-ancestors 'self'" in headers["Content-Security-Policy"]
+        assert "connect-src 'self' https://www.m00nny.kr;" in headers["Content-Security-Policy"]  # who reads is asked of the site
         assert there("/apps/eq-sandbox/api/me")[0] == 404 and there("/apps/eq-sandbox")[1]["Location"] == "/apps/eq-sandbox/"
     assert json.loads(web("/blog/api/v1/posts")[2])["token"] == "for blog"  # on the site, with who asks

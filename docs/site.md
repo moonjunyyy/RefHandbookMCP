@@ -550,9 +550,10 @@ t() and on a text with no English; adding a language is a catalog per side and i
 
 ## What anyone reads
 
-The blog is read on a host of its own (`blog.<realm in lowercase>`, or `[site] public_host`), without a sign-in, and
-written on the site at `/blog`. Neither the site's cookie nor any of its APIs is on that host; an app that declares
-`open = true` stands there too. How it is turned on, what a router in front needs, and how a page to work with is put in a
+Each person's blog is read on a host of its own (`blog.<realm in lowercase>/@name`, or `[site] public_host`), without a
+sign-in, and written on the site at `/blog`. Neither the site's cookie nor any of its APIs is on that host; an app that
+declares `open = true` stands there too. Its pages may ask the site one thing, who is reading: `to_reader` in
+`src/portal/api.py` is the only CORS the site answers. How it is turned on, what a router in front needs, and how a page to work with is put in a
 post: [docs/blog.md](blog.md).
 
 ## Not included (on purpose)

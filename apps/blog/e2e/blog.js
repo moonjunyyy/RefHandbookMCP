@@ -9,7 +9,7 @@ const host = require('../../../web/e2e/blog-host');
 run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock, shot }) => {
   // ── read, by someone who is not signed in ──
   const asked = [], wrong = [];
-  const sought = (url) => /^\/(no-such-post|시험-글-하나|옮긴-글)$/.test(decodeURIComponent(new URL(url || host.ORIGIN).pathname));  // asked for to find nothing there
+  const sought = (url) => /^\/(no-such-post|@pen\/(시험-글-하나|옮긴-글))$/.test(decodeURIComponent(new URL(url || host.ORIGIN).pathname));  // asked for to find nothing there
   const reader = async (options = {}) => {
     const c = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ko-KR', ...options });
     await host.install(c, asked);
@@ -85,7 +85,7 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await at(r, '/field-equations');
   const pictures = await r.$$eval('.post figure > img', (all) => all.map((x) => [x.complete && x.naturalWidth, x.alt.length > 10]));
   step('…그림은 제자리에 서고 설명이 아래에 있다', (await r.evaluate(() => document.documentElement.dataset.theme)) === 'dark' && pictures.length === 2 && (await r.$$('.post figcaption')).length === 2, JSON.stringify(pictures));
-  step('사이트의 API 도 쿠키도 부르지 않는다', asked.every((x) => x.startsWith(host.ORIGIN)) && !asked.some((x) => /\/api\/(?!v1\/me$)/.test(x.replace(host.ORIGIN, ''))), [...new Set(asked.filter((x) => x.includes('/api/')))].join());
+  step('사이트에는 누가 읽는지만 묻는다: 다른 API 도 쿠키도 없다', asked.every((x) => x.startsWith(host.ORIGIN) || x === 'https://www.m00nny.kr/auth/api/v1/reader') && !asked.some((x) => /\/api\/(?!v1\/me$)/.test(x.replace(host.ORIGIN, '').replace(/^https:.*/, ''))), [...new Set(asked.filter((x) => x.includes('/api/')))].join());
   const gone = await r.goto(`${host.ORIGIN}/no-such-post`);
   step('없는 주소는 404 이고 목록으로 가는 길이 있다', gone.status() === 404 && !!(await r.$('main a.button[href="/"]')));
   const phone = await reader({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
@@ -97,11 +97,69 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await at(words, '/duality-fourier');
   step('스크립트가 없어도 제목과 글은 읽힌다', (await words.textContent('main h1')).startsWith('맞바꾸어') && (await words.textContent('.written')).includes('## 샘플링하면'));
 
-  // ── written, by someone who may ──
-  // the card is theirs alone who may write (app.toml `groups`): the mock's person has it here and in no other test
-  mock.addCard({ id: 'blog', title: '블로그', description: '누구나 읽는 글을 쓰는 곳', about: '', tags: ['글쓰기', '자료'], code: '', icon: '🖋️', href: '/blog', optional: true, default: true, links: [{ label: '블로그', href: '/blog' }], widgets: [] });
-  await open('/blog', '.blog-mine li');
-  step('쓰는 곳: 글마다 제목 · 상태 · 태그', (await page.$$('.blog-mine li')).length === 3 && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
+  // ── a blog of one's own ──
+  mock.addCard({ id: 'blog', title: '블로그', description: '누구나 읽는 내 블로그', about: '', tags: ['글쓰기', '자료'], code: '', icon: '🖋️', href: '/blog', optional: true, default: true, links: [{ label: '블로그', href: '/blog' }], widgets: [] });
+  await open('/blog', '.blog-make');
+  step('블로그가 없으면 만드는 자리가 먼저다: 관리자에게는 사이트와 함께 온 글도', !(await page.$('.blog-tools')) && (await page.$$('.blog-mine li')).length === 3 && (await page.textContent('.blog-at')).includes('blog.m00nny.kr/@'));
+  await shot('make');
+  await page.fill('.blog-make input[name=title]', '펜과 종이'); await page.fill('.blog-make input[name=name]', 'pen'); await page.fill('.blog-make textarea', '적어 두는 곳');
+  await page.click('.blog-make button[type=submit]');
+  await page.waitForSelector('.blog-tools');
+  await page.click('button:has-text("모두 내 블로그로 가져오기")');
+  await page.waitForFunction(() => document.querySelectorAll('main > .blog-mine li').length === 3 && !document.querySelector('main section'));
+  step('만들면 그 이름의 목록이 되고, 함께 온 글이 한 번에 들어온다', (await page.textContent('.page-head h1')) === '펜과 종이' && (await page.getAttribute('.blog-tools > a', 'href')) === `${host.ORIGIN}/@pen` && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
+  await at(r, '/conjugate-planes');
+  step('밖의 전 주소는 새 자리로 이어진다', new URL(r.url()).pathname === '/@pen/conjugate-planes' && (await r.textContent('.blog-post .whose')) === '펜과 종이', r.url());
+
+  // ── how it looks ──
+  await host.beside(page.context());
+  await open('/blog/look', '.settings-controls .look-preview');
+  await page.click('[data-look=palette] button:has-text("바다")'); await page.waitForSelector('[data-look=palette] [aria-pressed=true]:has-text("바다")');
+  await page.selectOption('#heading', 'maruburi'); await page.waitForFunction(() => document.querySelector('#heading').value === 'maruburi' && !document.querySelector('#heading').disabled);
+  await page.click('[data-row=list] button:has-text("그림 카드")'); await sleep(300);
+  for (const [which, w, hh, c] of [['cover', 1600, 500, '#7aa5c9'], ['face', 300, 300, '#c97a5a']]) {
+    const data = await page.evaluate(([x, y, f]) => { const k = document.createElement('canvas'); k.width = x; k.height = y; const g = k.getContext('2d'); g.fillStyle = f; g.fillRect(0, 0, x, y); return k.toDataURL('image/png').split(',')[1]; }, [w, hh, c]);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click(`[data-picture=${which}] button:has-text("그림 고르기")`)]);
+    await chooser.setFiles({ name: `${which}.png`, mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+    await page.waitForSelector(`[data-picture=${which}] img`);
+  }
+  await page.click('button:has-text("링크 더하기")'); await page.fill('.blog-links input[name=url]', 'https://github.com/pen'); await page.fill('.blog-links input[name=label]', 'GitHub');
+  await page.click('.blog-make button:has-text("저장")'); await sleep(300);
+  await shot('look');
+  const seenAs = (p) => p.evaluate(() => { const c = getComputedStyle(document.documentElement); return { accent: c.getPropertyValue('--accent').trim(), serif: c.getPropertyValue('--serif'), dark: document.documentElement.dataset.theme ?? '' }; });
+  const light = await reader();
+  await at(light, '/@pen');
+  const worn = await seenAs(light);
+  step('블로그의 모양은 누구에게나 그 모양이다: 색, 제목 글꼴, 표지와 대표 그림, 링크, 카드', worn.accent === '#1d4ed8' && worn.serif.includes('MaruBuri') && (await light.$$eval('.blog-head img', (all) => all.map((x) => x.naturalWidth))).join() === '1600,300'
+    && (await light.$eval('.blog-head .links a', (x) => x.href)) === 'https://github.com/pen' && (await light.$$('.blog-list.cards li')).length === 3, JSON.stringify(worn));
+  await light.screenshot({ path: `${process.env.SHOTS || '/tmp'}/blog-own.png`, fullPage: true });
+  await at(light, '/');
+  step('모두의 첫 화면은 사이트의 모양이고, 글마다 누구의 블로그인지 보인다', (await seenAs(light)).accent !== '#1d4ed8' && (await light.$$eval('.blog-list .whose', (all) => all.map((x) => x.textContent))).join() === '펜과 종이,펜과 종이,펜과 종이');
+
+  // ── who reads: known by the site ──
+  step('아무도 아니면 고치는 길은 보이지 않는다', (await light.$eval('header nav > a:last-child', (x) => x.textContent)) === '로그인' && !(await light.isVisible('.blog-own').catch(() => false)));
+  host.reader.uid = 'tester'; host.reader.prefs = { theme: 'dark', look: { palette: 'forest', size: 'large' } };
+  await at(light, '/');
+  await light.waitForSelector('header nav details.me');
+  const mine = await seenAs(light);
+  step('사이트에 로그인했으면 공개 쪽도 안다: 이름의 메뉴가 서고, 제 테마를 입는다', (await light.textContent('header nav details.me summary')) === 'tester' && mine.accent === '#4ade80' && mine.dark === 'dark' && !(await light.$('header nav a:text-is("로그인")')), JSON.stringify(mine));
+  await at(light, '/@pen/conjugate-planes');
+  await light.waitForSelector('.blog-own:not([hidden]) a');
+  step('제 글에는 고치기가 서고, 블로그의 모양은 그대로이되 밝기와 글자 크기는 읽는 사람의 것이다', (await light.$eval('.blog-own a', (x) => /^https:\/\/www\.m00nny\.kr\/blog\/[0-9a-f]+$/.test(x.href))) && (await seenAs(light)).accent === '#60a5fa'
+    && (await light.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--root-size').trim())) === '112.5%', JSON.stringify(await seenAs(light)));
+  await light.screenshot({ path: `${process.env.SHOTS || '/tmp'}/blog-reader.png` });
+  await light.reload(); const early = await light.evaluate(() => document.documentElement.style.getPropertyValue('--accent'));
+  step('다음에는 처음부터 그 모양으로 그려진다', early === '#60a5fa', early);
+  host.reader.uid = 'bob'; host.reader.prefs = {};
+  await at(light, '/@pen'); await light.waitForFunction(() => document.querySelector('header nav details.me summary')?.textContent === 'bob');
+  step('남의 블로그에서는 고치는 길이 없다', !(await light.isVisible('.blog-own')));
+  host.reader.uid = null;
+  await at(light, '/'); await light.waitForSelector('header nav a:text-is("로그인")');
+  const left = await seenAs(light);
+  step('로그아웃하면 그 사람의 모양도 남지 않는다', left.dark === '' && !['#4ade80', '#60a5fa'].includes(left.accent), JSON.stringify(left));
+
+  // ── written ──
+  await open('/blog', '.blog-tools');
   await page.click('.blog-tools button');
   await page.fill('dialog input[name=title]', '시험 글 하나');
   await page.click('dialog button:has-text("쓰기")');
@@ -132,19 +190,19 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await page.focus('.blog-write textarea');
   await page.keyboard.press('Control+s');
   await page.waitForFunction(() => !document.querySelector('.blog-tools [role=status]').textContent);
-  const drafted = await r.goto(`${host.ORIGIN}/시험-글-하나`);
+  const drafted = await r.goto(`${host.ORIGIN}/@pen/시험-글-하나`);
   step('저장한 초안은 밖에서 보이지 않는다', drafted.status() === 404);
   await page.click('.blog-tools button:has-text("공개하기")');
   await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '공개');
-  await at(r, '/시험-글-하나');
+  await at(r, '/@pen/시험-글-하나');
   step('공개하면 읽힌다: 첫째로, 파일과 함께', (await r.textContent('.post > p')).startsWith('고친 첫 줄') && !!(await r.waitForSelector('.post iframe[data-fits]')) && (await r.$eval('.post figure > img', (x) => x.naturalWidth > 0)));
   await page.fill('.blog-write textarea', '아주 다른 글');
   await page.fill('input[name=slug]', '옮긴-글');
   await page.click('.blog-tools button:has-text("저장")');
   await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent !== '공개');
-  await r.goto(`${host.ORIGIN}/시험-글-하나`);
+  await r.goto(`${host.ORIGIN}/@pen/시험-글-하나`);
   await r.waitForSelector('.post > p');
-  step('고쳐 저장한 것은 다시 공개할 때까지 밖에 없고, 옮긴 주소로는 전의 주소가 이어진다', new URL(r.url()).pathname === `/${encodeURIComponent('옮긴-글')}` && (await r.textContent('.post')).startsWith('고친 첫 줄') && (await page.textContent('.blog-tools .tag')) === '고친 뒤 공개하지 않음', `${decodeURIComponent(r.url())} · ${await page.textContent('.blog-tools .tag')}`);
+  step('고쳐 저장한 것은 다시 공개할 때까지 밖에 없고, 옮긴 주소로는 전의 주소가 이어진다', new URL(r.url()).pathname === `/@pen/${encodeURIComponent('옮긴-글')}` && (await r.textContent('.post')).startsWith('고친 첫 줄') && (await page.textContent('.blog-tools .tag')) === '고친 뒤 공개하지 않음', `${decodeURIComponent(r.url())} · ${await page.textContent('.blog-tools .tag')}`);
   await shot('write');
   let asks = 0;
   page.once('dialog', (d) => { asks += 1; void d.dismiss(); });
@@ -157,7 +215,7 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await page.click('.blog-tools button[aria-haspopup], .blog-tools button.more');
   await pick('공개 거두기');
   await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '초안');
-  step('공개를 거두면 밖에서 사라지고 글은 남는다', (await r.goto(`${host.ORIGIN}/옮긴-글`)).status() === 404 && (await page.inputValue('.blog-write textarea')) === '저장하지 않은 글');
+  step('공개를 거두면 밖에서 사라지고 글은 남는다', (await r.goto(`${host.ORIGIN}/@pen/옮긴-글`)).status() === 404 && (await page.inputValue('.blog-write textarea')) === '저장하지 않은 글');
   await page.click('.blog-tools button[aria-haspopup], .blog-tools button.more');
   await pick('지우기');
   await page.click('dialog button:has-text("지우기")');

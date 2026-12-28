@@ -22,7 +22,7 @@
 | `parts.css`·`style.css` | 토큰으로 그리는 부품과 호환 진입점 |
 | `theme.js` | 쿠키와 모양 캐시(토큰, 고른 열린 글꼴의 스타일시트)를 첫 칠 전에 적용 |
 | `shell.js` | 서비스가 직접 그리는 페이지(로그인 · 계정 신청과 가입 · 연결 동의와 그 안내)가 프레임을 받는 두 줄: 사람의 설정을 적용하고(load) 사이트의 머리글을 그린다(chrome). 이런 페이지는 문서를 직접 쓰지 않고 틀 넷(`base.html` · `sso_base.html` · `refhandbook/page.py`, 공개 호스트의 `blog_base.html`) 가운데 하나에 제목과 본문만 준다 — 넷째 `<!doctype html>` 은 시험이 막는다 |
-| `post.css`, `blog.css`, `blog.js`, `figure.css`, `figure.js` | 글과 공개 호스트(`docs/blog.md`). 공개 호스트는 다른 호스트이지만 프레임은 같은 파일이고, `me` 가 '아무도 아님' 이라 답한다: 머리글에는 누구나 쓰는 것(`me.open`)과 밝고 어두움의 단추, 로그인만 선다 |
+| `post.css`, `blog.css`, `blog.js`, `figure.css`, `figure.js` | 글과 공개 호스트(`docs/blog.md`). 공개 호스트는 다른 호스트이지만 프레임은 같은 파일이고, `me` 가 '아무도 아님' 이라 답한다: 머리글에는 누구나 쓰는 것(`me.open`)과 밝고 어두움의 단추, 로그인만 선다. 사이트에 로그인한 사람이면 사이트가 그렇게 말해 주고(`askReader`), 그 사람의 메뉴가 서고 모양을 입는다. 블로그는 제 모양을 `<html data-look>` 에 적으며, 그 페이지에서는 그것이 읽는 사람의 모양에 앞선다(`lookNow`) |
 | `web/fonts.json` → `/apps/site/fonts/` | 사이트가 직접 싣는 열린 글꼴(OFL). §1.3 |
 | `web/frame/` → `site.js`·`site.d/` | 계정 설정, 요소·부품·위젯·안내의 공통 API |
 

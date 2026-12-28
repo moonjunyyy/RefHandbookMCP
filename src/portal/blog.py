@@ -1,10 +1,14 @@
-"""The blog: what people of the site write for anyone to read, at an address of its own (docs/blog.md).
+"""The blogs: what each person of the site writes for anyone to read, at an address of its own (docs/blog.md).
 
 One store, two sides:
 
-    writing   /blog/api/v1/…    on the site, behind its sign-in; who may write is the app's `groups` (apps/blog/app.toml)
-    reading   /blog/public/…    what nginx serves as the whole of the blog's own host (blog.<the realm's domain>): no
+    writing   /blog/api/v1/…    on the site, behind its sign-in: a person's own blog, which nobody else writes in
+    reading   /blog/public/…    what nginx serves as the whole of the blogs' own host (blog.<the realm's domain>): no
                                 sign-in, no cookie, none of the site's APIs — a page there can reach nothing of anyone's
+
+A blog is one person's: its name is its address (`/@name`), its posts stand under it (`/@name/<address>`), and how it
+looks is its owner's to say. A post of nobody's blog (one that came with the site, or whose writer has made none yet)
+stands at the root. An administrator takes what is read there off the page, and writes only what is nobody's.
 
 A post is markdown with files beside it: pictures, documents, and pages of their own (`.html`) that a reader works with
 (`![what it shows](plane.html)`). What is being written and what is read are two things: a save changes the first, and
@@ -37,7 +41,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.routing import Route
 
 from . import i18n, stores
-from .api import ApiError, answer, body, endpoint, forbidden, unauthorized
+from .api import ApiError, answer, body, endpoint, forbidden, to_reader, unauthorized
 from .i18n import t
 from .security import Static
 
@@ -62,6 +66,20 @@ TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "
          "csv": "text/csv; charset=utf-8", "txt": "text/plain; charset=utf-8", "mp4": "video/mp4", "webm": "video/webm",
          "mp3": "audio/mpeg"}
 RESERVED = {"apps", "auth", "feed", "public", "static"}  # what the host serves besides posts
+# a blog
+NAME = re.compile(r"[a-z0-9가-힣](?:[a-z0-9가-힣-]{0,28}[a-z0-9가-힣])?")  # i18n: data
+ABOUT_MAX = 300
+LINKS_MAX = 6
+POSTS_MAX = 1000
+SPACE = 500 << 20     # the files of one person's blog
+LISTS = ("lines", "cards")
+FACES = ("cover", "face")  # the wide picture at its head, and the small one beside its title
+FACE_TYPES = {"png", "jpg", "jpeg", "gif", "webp", "avif"}
+LOOKS = ("palette", "corner", "type", "heading", "mono")  # of the site's look (deploy/look.toml), what a blog chooses for itself
+TONES = {"bg", "card", "soft", "line", "text", "muted", "ok", "warn", "bad", "bad-text", "accent", "accent-hover", "accent-text",
+         "accent-soft", "accent-fill", "accent-fill-hover", "accent-fill-text"}  # what a colour of one's own becomes (web/frame/color.ts)
+HEX = re.compile(r"#[0-9a-fA-F]{6}")
+PICTURE = re.compile(r"!\[[^\]]*\]\(<?([^)>\s]+\.(?:png|jpe?g|gif|webp|avif|svg))>?\)", re.I)
 
 FORM = stores.Form("blog", (stores.Step("0.16.0", "posts, the files beside them, and what of them is read", (stores.Objects("""
 CREATE TABLE IF NOT EXISTS posts (
@@ -74,7 +92,19 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE TABLE IF NOT EXISTS blobs (sha TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS moved (slug TEXT PRIMARY KEY, post TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS given (name TEXT PRIMARY KEY, at REAL NOT NULL);
-"""),)),))
+"""),)), stores.Step("0.18.0", "a blog of each person's own, and a post's address in it", (stores.Columns("posts", (
+    ("path", "TEXT NOT NULL DEFAULT ''"),)), stores.Objects("""
+CREATE TABLE IF NOT EXISTS blogs (
+  owner TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, title TEXT NOT NULL, about TEXT NOT NULL DEFAULT '',
+  dress TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS named (name TEXT PRIMARY KEY, owner TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS went (
+  owner TEXT NOT NULL, path TEXT NOT NULL, post TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE, PRIMARY KEY (owner, path));
+CREATE INDEX IF NOT EXISTS posts_author ON posts(author);
+"""))),))
+# `posts.path`: the post's address in its writer's blog ('': as its slug says). `slug` is one of its own among all posts: the
+# address at the root, where a post of no blog stands and from where one of a blog is led to its place.
+# `named`: the names a blog had. `went`: the addresses a post had in it. Both lead on.
 
 
 class BlogError(ApiError):
@@ -123,6 +153,114 @@ class Blog:
             raise BlogError(t("그런 글이 없습니다."), 404, "not_found")
         return post
 
+    # ── a blog ───────────────────────────────────────────────────────────
+
+    def _blogs(self, where: str = "1", *args: Any) -> list[dict[str, Any]]:
+        cur = self.db.execute(f"SELECT * FROM blogs WHERE {where}", args)
+        return [b | {"dress": json.loads(b["dress"])} for b in (dict(zip([c[0] for c in cur.description], r)) for r in cur.fetchall())]
+
+    def _blog(self, owner: str) -> dict[str, Any] | None:
+        return next(iter(self._blogs("owner = ?", owner)), None) if owner else None
+
+    def blog(self, owner: str) -> dict[str, Any] | None:
+        """A person's blog, for its owner."""
+        with self._lock:
+            b = self._blog(owner)
+        if b is None:
+            return None
+        d = b["dress"]
+        return {k: b[k] for k in ("name", "title", "about")} | {
+            "href": f"/@{b['name']}", "look": d.get("look", {}), "tones": d.get("tones", {}), "links": d.get("links", []),
+            "list": d.get("list", LISTS[0]), "pin": d.get("pin"), "pictures": {w: d[w]["sha"][:12] for w in FACES if w in d}}
+
+    def set_blog(self, owner: str, said: dict[str, Any], choices: dict[str, Any] | None = None) -> dict[str, Any]:
+        """A person's blog, made or changed: what is not said stays. `choices`: the site's look, of which it takes its own."""
+        with self._lock, self.db:
+            was, v = self._blog(owner), {}
+            if was is None or "name" in said:
+                name = unicodedata.normalize("NFC", str(said.get("name") or "")).strip().lower().removeprefix("@")
+                if not NAME.fullmatch(name):
+                    raise BlogError(t("블로그의 주소는 한글, 영문 소문자, 숫자와 - 로 30자까지 적습니다."))
+                if self.db.execute("SELECT 1 FROM blogs WHERE name = ? AND owner != ? UNION SELECT 1 FROM named WHERE name = ? AND owner != ?",
+                                   (name, owner, name, owner)).fetchone():
+                    raise BlogError(t("이미 다른 블로그의 주소입니다: {name}", name=name), 409, "taken")
+                v["name"] = name
+            if was is None or "title" in said:
+                v["title"] = " ".join(str(said.get("title") or "").split())
+                if not v["title"]:
+                    raise BlogError(t("블로그의 이름을 적으세요."))
+                if len(v["title"]) > TITLE_MAX:
+                    raise BlogError(t("{n}자까지 적을 수 있습니다.", n=TITLE_MAX))
+            if "about" in said:
+                v["about"] = str(said["about"] or "").replace("\r\n", "\n").strip()
+                if len(v["about"]) > ABOUT_MAX:
+                    raise BlogError(t("{n}자까지 적을 수 있습니다.", n=ABOUT_MAX))
+            dress = (was["dress"] if was else {}) | _dress(said, choices or {})
+            v |= {"dress": json.dumps(dress, ensure_ascii=False), "updated": time.time()}
+            if was is None:
+                v |= {"owner": owner, "created": v["updated"]}
+                self.db.execute(f"INSERT INTO blogs ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})", tuple(v.values()))
+            else:
+                if v.get("name", was["name"]) != was["name"]:  # it was read there: that name leads on, and is nobody else's
+                    self.db.execute("INSERT OR REPLACE INTO named VALUES (?, ?)", (was["name"], owner))
+                self.db.execute(f"UPDATE blogs SET {', '.join(f'{k} = ?' for k in v)} WHERE owner = ?", (*v.values(), owner))
+            self.db.execute("DELETE FROM named WHERE name = ?", (v.get("name", ""),))
+        return self.blog(owner)  # type: ignore[return-value]
+
+    def _dressed(self, owner: str, change: dict[str, Any]) -> None:
+        """Some of a blog's dress, changed; None takes one off."""
+        b = self._blog(owner)
+        if b is None:
+            raise BlogError(t("블로그를 먼저 만드세요."), 409, "no_blog")
+        dress = {k: v for k, v in (b["dress"] | change).items() if v is not None}
+        self.db.execute("UPDATE blogs SET dress = ?, updated = ? WHERE owner = ?", (json.dumps(dress, ensure_ascii=False), time.time(), owner))
+
+    def set_picture(self, owner: str, which: str, name: str, data: bytes | None) -> dict[str, Any]:
+        """The wide picture at the head of a blog, or the small one beside its title; None takes it off."""
+        if which not in FACES:
+            raise BlogError(t("그런 자리가 없습니다."), 404, "not_found")
+        kind = name.rsplit(".", 1)[-1].lower()
+        if data is not None and kind not in FACE_TYPES:
+            raise BlogError(t("그림 파일을 고르세요."))
+        if data is not None and len(data) > FILE_MAX:
+            raise BlogError(t("파일 하나는 {n}MB까지입니다.", n=FILE_MAX >> 20), 413, "too_large")
+        with self._lock, self.db:
+            if data is None:
+                self._dressed(owner, {which: None})
+            else:
+                self._dressed(owner, {which: {"type": kind, "sha": self._keep(owner, data)}})
+            self._sweep()
+        return self.blog(owner)  # type: ignore[return-value]
+
+    def pin(self, pid: str, on: bool) -> None:
+        """The post that stands first in its blog: one, or none."""
+        with self._lock, self.db:
+            self._dressed(self._need(pid)["author"], {"pin": pid if on else None})
+
+    def _named_by(self, owner: str) -> set[str]:
+        """The files a person's posts and blog name, those of what is read among them."""
+        out = {r[0] for r in self.db.execute("SELECT f.sha FROM files f JOIN posts p ON p.id = f.post WHERE p.author = ?", (owner,))}
+        for (shown,) in self.db.execute("SELECT shown FROM posts WHERE author = ? AND shown IS NOT NULL", (owner,)):
+            out |= set(json.loads(shown)["files"].values())
+        b = self._blog(owner)
+        return out | {b["dress"][w]["sha"] for w in FACES if b and w in b["dress"]}
+
+    def _keep(self, owner: str, data: bytes) -> str:
+        """A file's bytes, kept once whoever names them; refused where a person has no more room."""
+        sha = hashlib.sha256(data).hexdigest()
+        size = dict(self.db.execute("SELECT sha, size FROM blobs"))
+        have = self._named_by(owner)
+        if owner and sha not in have and sum(size.get(x, 0) for x in have) + len(data) > SPACE:
+            raise BlogError(t("블로그에 둘 수 있는 파일은 모두 {n}MB까지입니다.", n=SPACE >> 20), 413, "too_large")
+        self.db.execute("INSERT OR IGNORE INTO blobs VALUES (?, ?, ?)", (sha, len(data), data))
+        return sha
+
+    def _path(self, post: dict[str, Any], blog: dict[str, Any] | None) -> str:
+        """A post's address, from the root of the host."""
+        return f"/@{blog['name']}/{post['path'] or post['slug']}" if blog else f"/{post['slug']}"
+
+    # ── a post ───────────────────────────────────────────────────────────
+
     def _files(self, pid: str) -> dict[str, str]:
         return dict(self.db.execute("SELECT name, sha FROM files WHERE post = ? ORDER BY name", (pid,)))
 
@@ -134,16 +272,19 @@ class Blog:
         """A post for the one who writes it: `state` is draft (nobody reads it), shown, or changed (what is read is older)."""
         shown = post["shown"]
         state = "draft" if not shown else "shown" if {k: shown[k] for k in self._content(post)} == self._content(post) else "changed"
-        out = {k: post[k] for k in ("id", "slug", "author", "title", "summary", "tags", "lang", "version", "created", "updated")}
-        out |= {"state": state, "at": shown["at"] if shown else None, "edited": shown["edited"] if shown else None}
+        blog = self._blog(post["author"])
+        out = {k: post[k] for k in ("id", "author", "title", "summary", "tags", "lang", "version", "created", "updated")}
+        out |= {"slug": (post["path"] or post["slug"]) if blog else post["slug"], "href": self._path(post, blog), "state": state,
+                "at": shown["at"] if shown else None, "edited": shown["edited"] if shown else None}
         if whole:
             size = dict(self.db.execute("SELECT f.name, b.size FROM files f JOIN blobs b ON b.sha = f.sha WHERE f.post = ?", (post["id"],)))
             out |= {"body": post["body"], "files": [{"name": n, "size": size[n], "type": type_of(n)} for n in sorted(size)]}
         return out
 
-    def posts(self) -> list[dict[str, Any]]:
+    def posts(self, author: str = "") -> list[dict[str, Any]]:
+        """A person's posts; '': those that are in nobody's hands."""
         with self._lock:
-            ids = [r[0] for r in self.db.execute("SELECT id FROM posts ORDER BY updated DESC, id")]
+            ids = [r[0] for r in self.db.execute("SELECT id FROM posts WHERE author = ? ORDER BY updated DESC, id", (author,))]
             return [self.json(self._need(i)) for i in ids]
 
     def get(self, pid: str) -> dict[str, Any]:
@@ -154,7 +295,19 @@ class Blog:
         with self._lock:
             return self._need(pid)["author"]
 
-    def _checked(self, said: dict[str, Any], pid: str = "") -> dict[str, Any]:
+    def _taken(self, slug: str, owner: str, pid: str = "") -> bool:
+        """Whether an address is another post's: in the blog of `owner`, or ('') at the root. One that a post had is still its own."""
+        if owner:
+            return bool(self.db.execute("SELECT 1 FROM posts WHERE author = ? AND id != ? AND iif(path = '', slug, path) = ? "
+                                        "UNION SELECT 1 FROM went WHERE owner = ? AND path = ? AND post != ?", (owner, pid, slug, owner, slug, pid)).fetchone())
+        return bool(self.db.execute("SELECT 1 FROM posts WHERE slug = ? AND id != ? UNION SELECT 1 FROM moved WHERE slug = ? AND post != ?",
+                                    (slug, pid, slug, pid)).fetchone())
+
+    def _place(self, author: str) -> str:
+        """Whose addresses a writer's posts have: their blog's, or ('') the root's while they have none."""
+        return author if self._blog(author) else ""
+
+    def _checked(self, said: dict[str, Any], owner: str, pid: str = "") -> dict[str, Any]:
         """The fields of a post as a page sent them, each as it is kept; what is not one is refused."""
         out: dict[str, Any] = {}
         for k, most, need in (("title", TITLE_MAX, True), ("summary", SUMMARY_MAX, False), ("body", BODY_MAX, False)):
@@ -179,24 +332,26 @@ class Blog:
             slug = unicodedata.normalize("NFC", str(said["slug"] or "")).strip().lower()
             if not SLUG.fullmatch(slug) or slug in RESERVED:
                 raise BlogError(t("주소는 한글, 영문 소문자, 숫자와 - 로 적습니다."))
-            taken = self.db.execute("SELECT 1 FROM posts WHERE slug = ? AND id != ? UNION SELECT 1 FROM moved WHERE slug = ? AND post != ?",
-                                    (slug, pid, slug, pid)).fetchone()
-            if taken:
+            if self._taken(slug, owner, pid):
                 raise BlogError(t("이미 다른 글의 주소입니다: {slug}", slug=slug), 409, "taken")
             out["slug"] = slug
         return out
 
-    def _free(self, slug: str) -> str:
+    def _free(self, slug: str, owner: str = "") -> str:
         out, n = slug, 1
-        while self.db.execute("SELECT 1 FROM posts WHERE slug = ? UNION SELECT 1 FROM moved WHERE slug = ?", (out, out)).fetchone():
+        while self._taken(out, owner):
             n += 1
             out = f"{slug}-{n}"
         return out
 
     def new(self, author: str, said: dict[str, Any]) -> dict[str, Any]:
         with self._lock, self.db:
-            v = self._checked({"title": ""} | said)
-            v.setdefault("slug", self._free(slug_of(v["title"])))
+            if author and self.db.execute("SELECT count(*) FROM posts WHERE author = ?", (author,)).fetchone()[0] >= POSTS_MAX:
+                raise BlogError(t("글은 {n}개까지 둘 수 있습니다.", n=POSTS_MAX))
+            owner = self._place(author)
+            v = self._checked({"title": ""} | said, owner)
+            want = v.get("slug") or slug_of(v["title"])
+            v |= {"slug": self._free(want), "path": self._free(want, owner)} if owner else {"slug": v.get("slug") or self._free(want)}
             now, pid = time.time(), secrets.token_hex(6)
             v |= {"id": pid, "author": author, "created": now, "updated": now}
             self.db.execute(f"INSERT INTO posts ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})", tuple(v.values()))
@@ -208,12 +363,31 @@ class Blog:
             post = self._need(pid)
             if base != post["version"]:
                 raise BlogError(t("그사이 다른 곳에서 이 글을 고쳤습니다. 새로 고친 뒤 다시 적어 주세요."), 409, "changed")
-            v = self._checked(said, pid)
-            if post["shown"] and v.get("slug", post["slug"]) != post["slug"]:  # it was read there: that address leads on
-                self.db.execute("INSERT OR REPLACE INTO moved VALUES (?, ?)", (post["slug"], pid))
-            self.db.execute("DELETE FROM moved WHERE slug = ?", (v.get("slug", post["slug"]),))
-            v |= {"updated": time.time(), "version": post["version"] + 1}
+            owner = self._place(post["author"])
+            v = self._checked(said, owner, pid)
+            was = (post["path"] or post["slug"]) if owner else post["slug"]
+            now = v.pop("slug", was)
+            if owner:  # it was read there: that address leads on
+                if post["shown"] and now != was:
+                    self.db.execute("INSERT OR REPLACE INTO went VALUES (?, ?, ?)", (owner, was, pid))
+                self.db.execute("DELETE FROM went WHERE owner = ? AND path = ?", (owner, now))
+            else:
+                if post["shown"] and now != was:
+                    self.db.execute("INSERT OR REPLACE INTO moved VALUES (?, ?)", (was, pid))
+                self.db.execute("DELETE FROM moved WHERE slug = ?", (now,))
+            v |= {"path" if owner else "slug": now, "updated": time.time(), "version": post["version"] + 1}
             self.db.execute(f"UPDATE posts SET {', '.join(f'{k} = ?' for k in v)} WHERE id = ?", (*v.values(), pid))
+        return self.get(pid)
+
+    def take(self, pid: str, owner: str) -> dict[str, Any]:
+        """A post in nobody's hands goes into a person's blog; where it stood leads there."""
+        with self._lock, self.db:
+            post = self._need(pid)
+            if post["author"]:
+                raise BlogError(t("다른 사람의 글입니다."), 403, "forbidden")
+            if self._blog(owner) is None:
+                raise BlogError(t("블로그를 먼저 만드세요."), 409, "no_blog")
+            self.db.execute("UPDATE posts SET author = ?, path = ? WHERE id = ?", (owner, self._free(post["slug"], owner), pid))
         return self.get(pid)
 
     def remove(self, pid: str) -> None:
@@ -235,9 +409,7 @@ class Blog:
             have = self._files(pid)
             if name not in have and len(have) >= FILES_MAX:
                 raise BlogError(t("파일은 {n}개까지 붙일 수 있습니다.", n=FILES_MAX))
-            sha = hashlib.sha256(data).hexdigest()
-            self.db.execute("INSERT OR IGNORE INTO blobs VALUES (?, ?, ?)", (sha, len(data), data))
-            self.db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?)", (pid, name, sha))
+            self.db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?)", (pid, name, self._keep(self._need(pid)["author"], data)))
             self._sweep()
         return self.get(pid)
 
@@ -263,6 +435,8 @@ class Blog:
         named = {r[0] for r in self.db.execute("SELECT sha FROM files")}
         for (shown,) in self.db.execute("SELECT shown FROM posts WHERE shown IS NOT NULL"):
             named |= set(json.loads(shown)["files"].values())
+        for b in self._blogs():
+            named |= {b["dress"][w]["sha"] for w in FACES if w in b["dress"]}
         for (sha,) in self.db.execute("SELECT sha FROM blobs").fetchall():
             if sha not in named:
                 self.db.execute("DELETE FROM blobs WHERE sha = ?", (sha,))
@@ -285,27 +459,62 @@ class Blog:
             self._sweep()
         return self.get(pid)
 
-    def read(self) -> list[dict[str, Any]]:
-        """The posts anyone reads, the newest first."""
-        with self._lock:
-            rows = self.db.execute("SELECT slug, shown FROM posts WHERE shown IS NOT NULL").fetchall()
-        return sorted(({"slug": s} | json.loads(x) for s, x in rows), key=lambda p: (-p["at"], p["slug"]))
+    def _read(self, post: dict[str, Any], blog: dict[str, Any] | None) -> dict[str, Any]:
+        """A post as it is read: what was published of it, where it stands, and whose blog that is."""
+        shown = post["shown"]
+        first = next((unicodedata.normalize("NFC", m) for m in PICTURE.findall(shown["body"]) if unicodedata.normalize("NFC", m) in shown["files"]), None)
+        return {"id": post["id"], "href": self._path(post, blog), "author": post["author"], "picture": first,
+                "blog": {"name": blog["name"], "title": blog["title"], "href": f"/@{blog['name']}"} if blog else None,
+                "pinned": bool(blog) and blog["dress"].get("pin") == post["id"]} | shown
 
-    def at(self, slug: str) -> dict[str, Any] | str | None:
-        """What is read at an address; the address it moved to; None where nothing is."""
-        slug = unicodedata.normalize("NFC", slug)
+    def read(self, name: str = "") -> list[dict[str, Any]]:
+        """The posts anyone reads, the newest first: everyone's, or one blog's."""
         with self._lock:
-            post = self._row("slug = ?", slug)
-            if post is not None:
-                return {"slug": post["slug"]} | post["shown"] if post["shown"] else None
-            row = self.db.execute("SELECT p.slug FROM moved m JOIN posts p ON p.id = m.post WHERE m.slug = ? AND p.shown IS NOT NULL",
-                                  (slug,)).fetchone()
+            blogs = {b["owner"]: b for b in (self._blogs("name = ?", name) if name else self._blogs())}
+            ids = [r[0] for r in self.db.execute("SELECT id, author FROM posts WHERE shown IS NOT NULL") if not name or r[1] in blogs]
+            posts = [self._need(i) for i in ids]
+        return sorted((self._read(p, blogs.get(p["author"])) for p in posts), key=lambda p: (-p["at"], p["href"]))
+
+    def called(self, name: str) -> dict[str, Any] | str | None:
+        """The blog of a name, as anyone sees it; the name it has now; None where there is none."""
+        name = unicodedata.normalize("NFC", name)
+        with self._lock:
+            if b := next(iter(self._blogs("name = ?", name)), None):
+                return b | {"href": f"/@{b['name']}"}
+            row = self.db.execute("SELECT b.name FROM named n JOIN blogs b ON b.owner = n.owner WHERE n.name = ?", (name,)).fetchone()
         return row[0] if row else None
 
-    def shown_file(self, slug: str, name: str) -> tuple[bytes, str]:
-        post = self.at(slug)
+    def at(self, slug: str, name: str = "") -> dict[str, Any] | str | None:
+        """What is read at an address, of the blog `name` or ('') of the root; the path it is at now; None where nothing is."""
+        slug = unicodedata.normalize("NFC", slug)
         with self._lock:
-            return self._blob(post["files"].get(unicodedata.normalize("NFC", name)) if isinstance(post, dict) else None)
+            if name:
+                b = next(iter(self._blogs("name = ?", unicodedata.normalize("NFC", name))), None)
+                if b is None:
+                    now = self.called(name)
+                    return f"/@{now}/{slug}" if isinstance(now, str) else None
+                if (post := self._row("author = ? AND iif(path = '', slug, path) = ?", b["owner"], slug)) is not None:
+                    return self._read(post, b) if post["shown"] else None
+                row = self.db.execute("SELECT post FROM went WHERE owner = ? AND path = ?", (b["owner"], slug)).fetchone()
+            else:
+                if (post := self._row("slug = ?", slug)) is not None:
+                    b = self._blog(post["author"])
+                    return None if not post["shown"] else self._path(post, b) if b else self._read(post, None)
+                row = self.db.execute("SELECT post FROM moved WHERE slug = ?", (slug,)).fetchone()
+            post = self._need(row[0]) if row else None
+            return self._path(post, self._blog(post["author"])) if post and post["shown"] else None
+
+    def shown_file(self, slug: str, file: str, name: str = "") -> tuple[bytes, str]:
+        post = self.at(slug, name)
+        with self._lock:
+            return self._blob(post["files"].get(unicodedata.normalize("NFC", file)) if isinstance(post, dict) else None)
+
+    def picture(self, name: str, which: str) -> tuple[bytes, str, str]:
+        """A picture of a blog's own: its bytes, their digest, and what kind they are."""
+        b = self.called(name)
+        said = b["dress"].get(which) if isinstance(b, dict) and which in FACES else None
+        with self._lock:
+            return *self._blob(said["sha"] if said else None), said["type"] if said else ""
 
     # ── what comes with the site ─────────────────────────────────────────
 
@@ -326,6 +535,53 @@ class Blog:
                             self.put_file(post["id"], f.name, f.read_bytes())
                     self.publish(post["id"], at)
                     self.db.execute("INSERT INTO given VALUES (?, ?)", (name, time.time()))
+
+
+def _dress(said: dict[str, Any], choices: dict[str, Any]) -> dict[str, Any]:
+    """How a blog looks, as its owner sent it, each part checked: only what the site has to choose from, colours that are
+    colours, and links that are addresses."""
+    out: dict[str, Any] = {}
+    if "look" in said:
+        look = {k: v for k, v in dict(said["look"] or {}).items() if v}
+        for k, v in look.items():
+            if k == "accent":
+                ok = isinstance(v, str) and HEX.fullmatch(v)
+            else:
+                ok = k in LOOKS and v in {c["id"] for c in choices.get(k, [])}
+            if not ok:
+                raise BlogError(t("그런 모양이 없습니다: {name}", name=f"{k} {v}"[:60]))
+        tones = {s: dict((said.get("tones") or {}).get(s) or {}) for s in ("light", "dark")} if look.get("accent") else {}
+        if any(k not in TONES or not isinstance(v, str) or not HEX.fullmatch(v) for of in tones.values() for k, v in of.items()):
+            raise BlogError(t("그런 모양이 없습니다: {name}", name="tones"))
+        out |= {"look": look, "tones": tones}
+    if "links" in said:
+        links = [{"label": " ".join(str(x.get("label") or "").split())[:40], "url": str(x.get("url") or "").strip()[:300]} for x in said["links"] or []]
+        links = [x for x in links if x["label"] or x["url"]]
+        if len(links) > LINKS_MAX:
+            raise BlogError(t("링크는 {n}개까지입니다.", n=LINKS_MAX))
+        if not all(re.fullmatch(r"(https?://|mailto:)[^\s\"'<>]+", x["url"]) for x in links):
+            raise BlogError(t("링크는 https:// 로 시작하는 주소나 mailto: 주소입니다."))
+        out["links"] = [x | {"label": x["label"] or re.sub(r"^(https?://|mailto:)", "", x["url"]).strip("/")[:40]} for x in links]
+    if "list" in said:
+        if said["list"] not in LISTS:
+            raise BlogError(t("그런 모양이 없습니다: {name}", name=str(said["list"])[:60]))
+        out["list"] = said["list"]
+    return out
+
+
+def tokens_of(look: dict[str, Any], dress: dict[str, Any]) -> dict[str, Any] | None:
+    """What a blog's look says of the tokens (web/frame/frame.ts lookTokens, which does it for a person's own); None: the
+    blog has none of its own, and is seen as its reader sees the site."""
+    mine = dress.get("look") or {}
+    if not mine:
+        return None
+    pick = {k: next((c for c in look.get(k) or [] if c["id"] == mine.get(k)), None) for k in LOOKS}
+    both: dict[str, str] = {}
+    for k in ("corner", "type", "heading", "mono"):
+        both |= (pick[k] or {}).get("tokens") or {}
+    scheme = {s: ((pick["palette"] or {}).get(s) or {}) | (dress.get("tones") or {}).get(s, {}) for s in ("light", "dark")}
+    fonts = [f for k in ("type", "heading", "mono") for f in (pick[k] or (look.get(k) or [{}])[0]).get("fonts", [])]
+    return scheme | {"both": both, "fonts": [f"{look['fonts']}{f}.css" for f in dict.fromkeys(fonts)] if look.get("fonts") else []}
 
 
 def _seconds(day: Any) -> float:
@@ -373,19 +629,22 @@ def file_answer(request: Request, name: str, data: bytes, sha: str, *, host: str
 
 def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, home: str, signin: str,
             stranger: Callable[[str], dict[str, Any]], who: Callable[[Request], str | None], writes: Callable[[str], bool],
-            is_admin: Callable[[str], bool]) -> None:
+            is_admin: Callable[[str], bool], prefs: Callable[[str], dict[str, Any]] = lambda uid: {}) -> None:
     """The writing and the reading, on the service. `origin`: the site's, where the writing is; `address`: the public
     host's; `name`: the site's name; `home`: its front page; `signin`: its sign-in; `stranger`: what the frame of a page
-    is told for someone who is not signed in, in a language: the look, and what stands on the public host."""
+    is told for someone who is not signed in, in a language: the look, and what stands on the public host; `prefs`: a
+    person's settings of the site."""
     api = endpoint(origin=origin)
 
-    def writer(request: Request, pid: str = "") -> str:
+    def writer(request: Request, pid: str = "", over: bool = False) -> str:
+        """Who asks, if they may write. A post is its writer's and nobody else's; one in nobody's hands is an
+        administrator's to look after, and (`over`) what is read of another's is an administrator's to take off the page."""
         uid = who(request)
         if uid is None:
             raise unauthorized()
         if not writes(uid):
             raise forbidden(t("블로그에 글을 쓸 수 있는 사람이 아닙니다."))
-        if pid and blog.author(pid) != uid and not is_admin(uid):  # a post is its writer's, and the administrators'
+        if pid and (author := blog.author(pid)) != uid and not (is_admin(uid) and (over or not author)):
             raise forbidden(t("다른 사람의 글입니다."))
         return uid
 
@@ -398,13 +657,45 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
     @on("GET", "/posts")
     async def posts(request: Request) -> Any:
         uid = writer(request)
-        admin = is_admin(uid)
-        return {"me": uid, "address": address, "posts": [p for p in await run_in_threadpool(blog.posts) if admin or p["author"] == uid],
-                "limits": LIMITS}
+        out = {"me": uid, "address": address, "blog": blog.blog(uid), "posts": await run_in_threadpool(blog.posts, uid), "limits": LIMITS}
+        if is_admin(uid):  # what is in nobody's hands, and what others have for anyone to read (its drafts are its writer's)
+            read = await run_in_threadpool(blog.read)
+            out |= {"loose": await run_in_threadpool(blog.posts), "others": [{k: p[k] for k in ("id", "href", "author", "title", "at", "blog")}
+                                                                             for p in read if p["author"] not in ("", uid)]}
+        return out
+
+    @on("GET", "/reader")
+    async def reader(request: Request) -> Any:
+        """For a page of the public host, once the sign-in has said that somebody is there (sso.py): whose blog is
+        theirs, and how they have the site look. Nothing else of anyone's is answered to that host."""
+        uid = who(request)
+        if uid is None:
+            raise unauthorized()
+        mine, kept = blog.blog(uid), prefs(uid)
+        return JSONResponse({"uid": uid, "admin": is_admin(uid), "blog": mine and mine["name"], "prefs": {k: kept[k] for k in ("lang", "theme", "look") if k in kept}},
+                            headers=to_reader(request, address))
+
+    @on("PUT", "/blog")
+    async def set_blog(request: Request) -> Any:
+        return await run_in_threadpool(blog.set_blog, writer(request), await body(request), stranger(i18n.current())["look"])
+
+    @on("PUT", "/blog/pictures/{which}/{name}")
+    async def set_picture(request: Request) -> Any:
+        uid = writer(request)
+        if int(request.headers.get("content-length") or 0) > FILE_MAX:
+            raise BlogError(t("파일 하나는 {n}MB까지입니다.", n=FILE_MAX >> 20), 413, "too_large")
+        return await run_in_threadpool(blog.set_picture, uid, request.path_params["which"], request.path_params["name"], await request.body())
+
+    @on("DELETE", "/blog/pictures/{which}")
+    async def drop_picture(request: Request) -> Any:
+        return await run_in_threadpool(blog.set_picture, writer(request), request.path_params["which"], "", None)
 
     @on("POST", "/posts")
     async def new(request: Request) -> Any:
-        return answer(await run_in_threadpool(blog.new, writer(request), await body(request)), 201)
+        uid = writer(request)
+        if blog.blog(uid) is None:
+            raise BlogError(t("블로그를 먼저 만드세요."), 409, "no_blog")
+        return answer(await run_in_threadpool(blog.new, uid, await body(request)), 201)
 
     @on("GET", "/posts/{pid}")
     async def one(request: Request) -> Any:
@@ -431,8 +722,19 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
 
     @on("POST", "/posts/{pid}/withdraw")
     async def withdraw(request: Request) -> Any:
+        uid = writer(request, pid := request.path_params["pid"], over=True)
+        out = await run_in_threadpool(blog.withdraw, pid)
+        return out if out["author"] in ("", uid) else {"ok": True}  # another's words are not answered with
+
+    @on("POST", "/posts/{pid}/take")
+    async def take(request: Request) -> Any:
+        return await run_in_threadpool(blog.take, pid := request.path_params["pid"], writer(request, pid))
+
+    @on("POST", "/posts/{pid}/pin")
+    async def pin(request: Request) -> Any:
         writer(request, pid := request.path_params["pid"])
-        return await run_in_threadpool(blog.withdraw, pid)
+        await run_in_threadpool(blog.pin, pid, bool((await body(request)).get("on")))
+        return {"ok": True}
 
     @on("PUT", "/posts/{pid}/files/{name}")
     async def put_file(request: Request) -> Any:
@@ -455,15 +757,19 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
     # ── the public host ──────────────────────────────────────────────────
 
     templates = Jinja2Templates(directory=HERE / "templates")
-    templates.env.globals.update(t=t, day=_day, iso=_iso, enc=lambda s: quote(s, safe=""))
+    templates.env.globals.update(t=t, day=_day, iso=_iso, enc=lambda s: quote(s, safe=""), at=lambda s: quote(s, safe="/@"))
+    policy = PAGE_CSP.replace("connect-src 'self'", f"connect-src 'self' {origin}")  # who reads is asked of the site (web/frame/frame.ts askReader)
 
-    def page(request: Request, template: str, status: int = 200, **ctx: Any) -> HTMLResponse:
+    def page(request: Request, template: str, status: int = 200, dress: dict[str, Any] | None = None, **ctx: Any) -> HTMLResponse:
+        """`dress`: how the blog it is of looks; without one, as the site does (and, for one who is signed in there, as theirs does)."""
         lang = i18n.current()
         frame = stranger(lang)
-        fonts = [f"{frame['look']['fonts']}{x}.css" for kind in ("type", "heading", "mono") for x in (frame["look"][kind] or [{}])[0].get("fonts", [])]
+        worn = tokens_of(frame["look"], dress or {})
+        fonts = worn["fonts"] if worn else [f"{frame['look']['fonts']}{x}.css" for kind in ("type", "heading", "mono") for x in (frame["look"][kind] or [{}])[0].get("fonts", [])]
         return templates.TemplateResponse(request, template, {"lang": lang, "name": name, "home": home, "address": address, "frame": frame,
+                                                              "worn": json.dumps(worn, ensure_ascii=False) if worn else "",
                                                               "fonts": list(dict.fromkeys(fonts)), **ctx},
-                                          status_code=status, headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-cache",
+                                          status_code=status, headers={"Content-Security-Policy": policy, "Cache-Control": "no-cache",
                                                                        "Referrer-Policy": "strict-origin-when-cross-origin", "Vary": "Cookie, Accept-Language"})
 
     def nothing(request: Request) -> HTMLResponse:
@@ -478,41 +784,88 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
         return JSONResponse({"uid": None, "title": name, "signin": signin, "home": home} | stranger(i18n.current()),
                             headers={"Cache-Control": "no-cache", "Vary": "Cookie, Accept-Language"})
 
-    @app.get(f"{PUBLIC}/", include_in_schema=False)
-    def front(request: Request, tag: str = "") -> Response:
-        every = blog.read()
+    def list_(request: Request, tag: str, of: dict[str, Any] | None = None) -> Response:
+        every = blog.read(of["name"] if of else "")
         tags = sorted({x for p in every for x in p["tags"]})
         tag = unicodedata.normalize("NFC", tag)
         tag = tag if tag in tags else ""
-        return page(request, "blog_list.html", posts=[p for p in every if not tag or tag in p["tags"]], tags=tags, tag=tag)
+        shown = [p for p in every if not tag or tag in p["tags"]]
+        return page(request, "blog_list.html", dress=of and of["dress"], blog=of, posts=sorted(shown, key=lambda p: not (of and p["pinned"])),
+                    tags=tags, tag=tag, here=of["href"] if of else "/")
+
+    @app.get(f"{PUBLIC}/", include_in_schema=False)
+    def front(request: Request, tag: str = "") -> Response:
+        return list_(request, tag)
+
+    def feed_of(posts: list[dict[str, Any]], title: str, at: str = "") -> Response:
+        return Response(atom(posts[:30], address, title, at), media_type="application/atom+xml",
+                        headers={"Cache-Control": "max-age=600", "Content-Security-Policy": "default-src 'none'"})
 
     @app.get(f"{PUBLIC}/feed.xml", include_in_schema=False)
     def feed() -> Response:
-        return Response(atom(blog.read()[:30], address, name), media_type="application/atom+xml",
-                        headers={"Cache-Control": "max-age=600", "Content-Security-Policy": "default-src 'none'"})
+        return feed_of(blog.read(), name)
 
-    @app.get(f"{PUBLIC}/{{slug}}", include_in_schema=False)
-    def post(request: Request, slug: str) -> Response:
-        found = blog.at(slug)
+    def leads(to: str) -> Response:
+        return RedirectResponse(f"{address}{quote(to, safe='/@')}", 301)
+
+    def post(request: Request, slug: str, of: str = "") -> Response:
+        found = blog.at(slug, of)
         if isinstance(found, str):
-            return RedirectResponse(f"{address}/{quote(found)}", 301)
+            return leads(found)
         if found is None:
             return nothing(request)
-        every = blog.read()  # the newest first
-        i = next(n for n, p in enumerate(every) if p["slug"] == found["slug"])
-        return page(request, "blog_post.html", post=found, newer=every[i - 1] if i else None, older=every[i + 1] if i + 1 < len(every) else None)
+        near = blog.read(of) if of else [p for p in blog.read() if not p["blog"]]  # its neighbours are of the same blog, the newest first
+        i = next(n for n, p in enumerate(near) if p["id"] == found["id"])
+        whose = blog.called(of) if of else None
+        return page(request, "blog_post.html", dress=whose["dress"] if isinstance(whose, dict) else None, post=found,
+                    newer=near[i - 1] if i else None, older=near[i + 1] if i + 1 < len(near) else None)
 
-    @app.get(f"{PUBLIC}/{{slug}}/{{file}}", include_in_schema=False)
-    def shown_file(request: Request, slug: str, file: str) -> Response:
+    def shown_file(request: Request, slug: str, file: str, of: str = "") -> Response:
         try:
-            data, sha = blog.shown_file(slug, file)
+            data, sha = blog.shown_file(slug, file, of)
         except BlogError:
-            return nothing(request)
+            to = blog.at(slug, of)
+            return leads(f"{to}/{file}") if isinstance(to, str) else nothing(request)
         return file_answer(request, file, data, sha, host=address, keep="max-age=300")
 
+    # a blog's own addresses before the root's: `/@name/post` is also a post's file by its shape
+    @app.get(f"{PUBLIC}/@{{of}}", include_in_schema=False)
+    def one_blog(request: Request, of: str, tag: str = "") -> Response:
+        found = blog.called(of)
+        return leads(f"/@{found}") if isinstance(found, str) else list_(request, tag, found) if found else nothing(request)
 
-LIMITS = {"title": TITLE_MAX, "summary": SUMMARY_MAX, "body": BODY_MAX, "file": FILE_MAX, "types": sorted(TYPES)}
-PAGE_CSP = ("default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
+    @app.get(f"{PUBLIC}/@{{of}}/feed.xml", include_in_schema=False)
+    def blog_feed(request: Request, of: str) -> Response:
+        found = blog.called(of)
+        return leads(f"/@{found}/feed.xml") if isinstance(found, str) else feed_of(blog.read(found["name"]), found["title"], found["href"]) if found else nothing(request)
+
+    @app.get(f"{PUBLIC}/@{{of}}/_/{{which}}", include_in_schema=False)
+    def blog_picture(request: Request, of: str, which: str) -> Response:
+        try:
+            data, sha, kind = blog.picture(of, which)
+        except BlogError:
+            return nothing(request)
+        return file_answer(request, f"{which}.{kind}", data, sha, host=address, keep="max-age=300")
+
+    @app.get(f"{PUBLIC}/@{{of}}/{{slug}}", include_in_schema=False)
+    def blog_post(request: Request, of: str, slug: str) -> Response:
+        return post(request, slug, of)
+
+    @app.get(f"{PUBLIC}/@{{of}}/{{slug}}/{{file}}", include_in_schema=False)
+    def blog_file(request: Request, of: str, slug: str, file: str) -> Response:
+        return shown_file(request, slug, file, of)
+
+    @app.get(f"{PUBLIC}/{{slug}}", include_in_schema=False)
+    def root_post(request: Request, slug: str) -> Response:
+        return post(request, slug)
+
+    @app.get(f"{PUBLIC}/{{slug}}/{{file}}", include_in_schema=False)
+    def root_file(request: Request, slug: str, file: str) -> Response:
+        return shown_file(request, slug, file)
+
+
+LIMITS = {"about": ABOUT_MAX, "links": LINKS_MAX, "title": TITLE_MAX, "summary": SUMMARY_MAX, "body": BODY_MAX, "file": FILE_MAX, "types": sorted(TYPES)}
+PAGE_CSP = ("default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; "
             "form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 
 
@@ -525,15 +878,16 @@ def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
 
 
-def atom(posts: list[dict[str, Any]], address: str, name: str) -> str:
-    """The feed: what a reader's program asks for."""
+def atom(posts: list[dict[str, Any]], address: str, name: str, at: str = "") -> str:
+    """The feed: what a reader's program asks for. `at`: the blog it is of ('': everyone's)."""
+    base = escape(f"{address}{quote(at, safe='/@')}")
     out = ['<?xml version="1.0" encoding="utf-8"?>', '<feed xmlns="http://www.w3.org/2005/Atom">', f"<title>{escape(name)}</title>",
-           f'<link href="{escape(address)}/"/>', f'<link rel="self" href="{escape(address)}/feed.xml"/>', f"<id>{escape(address)}/</id>",
+           f'<link href="{base}{"" if at else "/"}"/>', f'<link rel="self" href="{base}/feed.xml"/>', f"<id>{base}/</id>",
            f"<updated>{_iso(max((p['edited'] for p in posts), default=0))}</updated>", f"<author><name>{escape(name)}</name></author>"]
     for p in posts:
-        at = f"{address}/{quote(p['slug'])}"
-        out += ["<entry>", f"<title>{escape(p['title'])}</title>", f'<link href="{escape(at)}"/>', f"<id>{escape(at)}</id>",
+        to = escape(f"{address}{quote(p['href'], safe='/@')}")
+        by = f"<author><name>{escape(p['blog']['title'])}</name></author>" if p["blog"] and not at else ""
+        out += ["<entry>", f"<title>{escape(p['title'])}</title>", f'<link href="{to}"/>', f"<id>{to}</id>", by,
                 f"<published>{_iso(p['at'])}</published>", f"<updated>{_iso(p['edited'])}</updated>", f"<summary>{escape(p['summary'])}</summary>",
                 *[f'<category term="{escape(x)}"/>' for x in p["tags"]], "</entry>"]
-    return "\n".join([*out, "</feed>"]) + "\n"
-
+    return "\n".join([*(x for x in out if x), "</feed>"]) + "\n"

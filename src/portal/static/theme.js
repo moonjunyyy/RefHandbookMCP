@@ -9,6 +9,11 @@
   if (m) root.setAttribute('data-theme', m[1]);
   try {
     var t = JSON.parse(localStorage.getItem('look') || 'null');
+    var worn = JSON.parse(root.getAttribute('data-look') || 'null');  // the page's own look: a blog's (docs/blog.md), with the reader's text size
+    if (worn) {
+      if (t && t.both && t.both['root-size']) worn.both['root-size'] = t.both['root-size'];
+      t = worn;
+    }
     if (!t) return;
     if (t.both && /^repeat\(\d+, minmax\(0, 1fr\)\)$/.test(t.both['home-grid'] || '')) delete t.both['home-grid'];
     var dark = m ? m[1] === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;

@@ -60,6 +60,10 @@ const EN = {
   "다시 시도": "Retry",
   "앱": "Apps",
   "설정": "Settings",
+  "내 블로그": "My blog",
+  "글 쓰고 고치기": "Write and edit",
+  "내 블로그 만들기": "Make my blog",
+  "사이트로": "To the site",
   "로그아웃": "Sign out",
   "로그인": "Sign in",
   "밝게 보기": "Light",
@@ -297,13 +301,20 @@ function lookTokens(look, p) {
   };
   return { light: { ...pal?.light, ...custom("light") }, dark: { ...pal?.dark, ...custom("dark") }, both, fonts };
 }
+const worn = () => {
+  const said2 = document.documentElement.dataset.look;
+  return said2 ? JSON.parse(said2) : null;
+};
+function lookNow() {
+  const own = lookTokens(frame.look, prefs.look ?? {}), page = worn();
+  return page ? { ...page, both: { ...page.both, ...own.both["root-size"] ? { "root-size": own.both["root-size"] } : {} } } : own;
+}
 function applyLook() {
-  const t2 = lookTokens(frame.look, prefs.look ?? {});
   try {
-    localStorage.setItem(LOOK, JSON.stringify(t2));
+    localStorage.setItem(LOOK, JSON.stringify(lookTokens(frame.look, prefs.look ?? {})));
   } catch {
   }
-  putLook(t2);
+  putLook(lookNow());
 }
 function putLook(t2) {
   const el = document.documentElement;
@@ -459,7 +470,29 @@ async function load() {
   setLang(prefs.lang);
   await speak();
   remember();
+  if (frame.home) void askReader();
   return frame;
+}
+const READER = "reader";
+async function askReader() {
+  const ask = async (path) => {
+    const r = await fetch(new URL(path, frame.home), { credentials: "include", headers: { Accept: "application/json" } });
+    return r.ok ? await r.json() : null;
+  };
+  try {
+    const there = await ask("/auth/api/v1/reader");
+    if (!there) return;
+    const who = there.uid ? await ask("/blog/api/v1/reader") : null;
+    if (there.uid && !who) return;
+    if (!who && localStorage.getItem(READER) === null) return;
+    if (who) localStorage.setItem(READER, "1");
+    else localStorage.removeItem(READER);
+    frame.reader = who ? { uid: who.uid, admin: who.admin, blog: who.blog } : void 0;
+    Object.assign(prefs, fromStored({ ...who?.prefs ?? {} }, frame.cards));
+    remember();
+    document.dispatchEvent(new Event("reader"));
+  } catch {
+  }
 }
 let preferenceWrite = Promise.resolve();
 function savePrefs(update) {
@@ -663,6 +696,7 @@ function chrome() {
     document.body.prepend(top);
   }
   header();
+  if (frame.home) document.addEventListener("reader", header);
   return top;
 }
 let refit = () => void 0;
@@ -790,7 +824,8 @@ function header() {
         )
       ))
     ],
-    !frame.uid && [
+    !frame.uid && frame.reader && [openBar(), readerMenu(frame.reader)],
+    !frame.uid && !frame.reader && [
       openBar(),
       frame.home && schemeButton(),
       // from the public host the sign-in is another host's, and no address here is one it could lead back to
@@ -823,6 +858,25 @@ function header() {
   }
 }
 let closing$1 = false;
+function readerMenu(r) {
+  const on = (path) => new URL(path, frame.home).href;
+  return hoverMenu(h(
+    "details",
+    { class: "me" },
+    h("summary", { title: t("내 메뉴") }, h("code", null, r.uid)),
+    h(
+      "div",
+      null,
+      r.blog && h("a", { href: `/@${encodeURIComponent(r.blog)}` }, t("내 블로그")),
+      h("a", { href: on("/blog") }, r.blog ? t("글 쓰고 고치기") : t("내 블로그 만들기")),
+      h("hr"),
+      h("a", { href: on("/") }, t("사이트로")),
+      h("a", { href: on("/settings") }, t("설정")),
+      h("hr"),
+      h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
+    )
+  ));
+}
 function openBar() {
   if (!frame.open.length) return null;
   const all = frame.open.map(openLink), rest = h("div", null);
@@ -2190,6 +2244,7 @@ export {
   loading,
   locale,
   lookColors,
+  lookNow,
   lookTokens,
   main,
   mayLeave,
