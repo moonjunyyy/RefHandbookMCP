@@ -1,12 +1,13 @@
 # @@generated@@
 # The apps' storage (portal/apps.py): each user's JSON values, per app the site hosts; and the blog
-# (portal/blog.py), what of it anyone reads and who may write (their groups, asked of NSS). Its own user,
+# (portal/blog.py), what of it anyone reads and who may write (their groups, asked of NSS); and the apps people
+# hand in, which stand without an install (portal/shelf.py). Its own user,
 # with no keytab and no secret: it trusts the SSO's tokens, checked with the public key.
 [Unit]
 # its port is @@unit:apps@@.socket's (systemd hands the socket over as fd 3), so a restart refuses no one
 Requires=@@unit:apps@@.socket
 After=@@unit:apps@@.socket
-Description=@@name@@ apps storage and blog
+Description=@@name@@ apps storage, blog and handed-in apps
 After=network-online.target nss-user-lookup.target
 Wants=network-online.target
 

@@ -490,6 +490,7 @@ STORES = (
     Kept("sso", "devices.db", "PORTAL_SSO_DEVICES_DB", "portal.devices:FORM"),
     Kept("apps", "store.db", "PORTAL_APPS_DB", "portal.apps:FORM"),
     Kept("apps", "blog.db", "PORTAL_BLOG_DB", "portal.blog:FORM"),
+    Kept("apps", "shelf.db", "PORTAL_SHELF_DB", "portal.shelf:FORM"),
     Kept("vault", "vault.db", "PORTAL_VAULT_DB", "portal.vault:FORM"),
     Kept("calendar", "calendar.db", "PORTAL_CALENDAR_DB", "portal.calendar:FORM"),
     Kept("handbook", "auth.db", "RHB_DATA_DIR", "refhandbook.remote:AUTH_FORM", folder=True),

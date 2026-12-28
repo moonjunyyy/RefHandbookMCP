@@ -145,7 +145,7 @@ Enter 가 양식을 보내지 않는다(프레임의 keydown 이 모든 페이�
 
 | 부분 | 하는 일 |
 |---|---|
-| 선언 (앱의 `app.toml`, `docs/apps.md`) | `module`(페이지를 그리는 ES 모듈)과 `pages`(그 모듈이 그리는 주소; `/` 로 끝나면 그 아래 전부)를 적는다. 정적 앱의 `module` 은 제 파일 아래의 경로이고, `pages` 를 적지 않으면 `/apps/<id>/` 다. `portal/site.py` 가 검사하고, `/auth/api/v1/me` 의 `pages` 로 그 사람이 볼 수 있는 앱의 것만 내려간다 |
+| 선언 (앱의 `app.toml`, `docs/apps.md`) | `module`(페이지를 그리는 ES 모듈)과 `pages`(그 모듈이 그리는 주소; `/` 로 끝나면 그 아래 전부)를 적는다. 정적 앱의 `module` 은 제 파일 아래의 경로이고, `pages` 를 적지 않으면 `/apps/<id>/` 다. `portal/site.py` 가 검사하고, `/auth/api/v1/me` 의 `pages` 로 그 사람이 볼 수 있는 앱의 것만 내려간다. 설치 없이 낸 앱의 것은 `/apps/site/api/v1/shelf` 가 같은 꼴로 말하고, 프레임이 둘을 합친다(`stand()`) |
 | 셸 (`web/src/main.ts`) | nginx 는 모든 페이지 주소에 셸의 `index.html` 을 답한다. 셸은 머리글과 제 페이지(홈 · 앱 · 설정)를 그리고, 나머지 주소는 선언한 앱의 모듈을 불러 그린다. 사이트 안의 링크는 문서를 다시 받지 않는다 — 머리글의 링크도, 앱 안의 링크도 같다 |
 | 모듈 | `export default (host, ctx) => 떠나는 일`. `host` 안에만 그리고, 밖에 둔 것(문서의 듣는 이, 대화상자, 타이머)은 돌려준 함수가 거둔다. 무엇을 입는지는 `export const styles = wears(new URL('./app.css', import.meta.url))` 로 말한다(아래) |
 

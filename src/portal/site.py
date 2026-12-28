@@ -406,6 +406,20 @@ class Site:
                 if a.card and (not a.groups or set(a.groups) & set(groups))]
 
 
+def card(a: App, lang: str) -> dict:
+    """An app as the pages are told of it (/auth/api/v1/me, and the shelf's own): its words in `lang`, where it opens (its
+    first link, or its page among the apps), its widgets."""
+    return {"id": a.id, "title": a.text("title", lang), "description": a.text("description", lang),
+            "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code],
+            "icon": a.icon, "href": a.links[0].href if a.links else f"/app/{a.id}", "optional": a.optional, "default": a.default,
+            **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
+            "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],
+            "widgets": [{"id": w.id, "title": w.text("title", lang), "description": w.text("description", lang),
+                         "href": w.href, "size": w.size, **({"was": w.was} if w.was else {}),
+                         **({"params": [p.json(lang) for p in w.params]} if w.params else {})}
+                        for w in a.widgets]}
+
+
 def _route(app_id: str, d: dict) -> Route:
     known = set(Route.__dataclass_fields__)
     bad = set(d) - known
@@ -538,6 +552,62 @@ def _given(d: dict, f) -> bool:  # noqa: ANN001 — f: portal.facts.Facts
     return all(f.extra.get(k) for k in need)
 
 
+def one(d: dict, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
+    """An app as its declaration says it (declared.app_of), checked by itself. What it may not share with another — its id,
+    its paths, its kinds — is load()'s to look at, or the shelf's (portal/shelf.py)."""
+    from dataclasses import replace
+
+    d = dict(d)
+    routes = tuple(_route(d.get("id", "?"), r) for r in d.pop("route", []))
+    links = tuple(Link(**{**ln, "groups": tuple(ln.get("groups", ()))}) for ln in d.pop("link", []))
+    code = _addresses(d.get("id", "?"), d.pop("code", ""))
+    widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
+    kinds = tuple(_kind(d.get("id", "?"), k) for k in d.pop("kind", []))
+    d["groups"] = tuple(d.get("groups", ()))
+    d["pages"] = tuple(d.get("pages", ()))
+    d["requires"] = tuple(d.get("requires", ()))
+    d["tags"] = tuple(d.get("tags", ()))
+    if set(d["tags"]) - set(TAGS):
+        raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")
+    known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds"}
+    bad = set(d) - known
+    if bad:
+        raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
+    said = d.pop("reports", {})
+    if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
+        raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
+    a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, reports=(said.get("post", ""), said.get("page", "")))
+    if not NAME.match(a.id):
+        raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
+    if a.default and not a.optional:
+        raise SiteError(f"app {a.id}: default is for an optional app (one that is not is always on)")
+    if a.module and not a.pages:
+        if not a.static:
+            raise SiteError(f"app {a.id}: a module draws pages: name their paths")
+        a = replace(a, pages=(f"/apps/{a.id}/",))
+    if a.pages and not (a.module or a.static):
+        raise SiteError(f"app {a.id}: pages need the module that draws them (or a static app that is the shell)")
+    if a.storage:
+        a = replace(a, storage=_storage(a.id, a.storage))
+    _anyones(a)
+    if a.static or a.storage:
+        a = _hosted(a, f)
+    if a.module:
+        a = replace(a, module=_module(a, a.module, "module"))
+    if a.widgets:
+        if len({w.id for w in a.widgets}) < len(a.widgets):
+            raise SiteError(f"app {a.id}: a widget id is declared twice")
+        a = replace(a, widgets=tuple(replace(w, href=_module(a, w.module, f"widget {w.id}: module")) for w in a.widgets))
+    for k in a.kinds:
+        if not any(_takes(p, re.split(r"[?#]", k.href)[0]) for p in a.pages):
+            raise SiteError(f"app {a.id}: kind {k.name} opens at {k.href}, and the app draws no such page")
+    if a.provides:
+        a = replace(a, provides=_module(a, a.provides, "provides"))
+    if a.audience and not NAME.match(a.audience):
+        raise SiteError(f"app {a.id}: audience {a.audience!r}: lowercase letters, digits and -")
+    return a
+
+
 def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.Facts (default: the site's own)
     from .facts import FactError, facts, local_file
 
@@ -549,65 +619,17 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         data = _filled(data, f)
     except FactError as e:
         raise SiteError(str(e)) from e
-    from dataclasses import replace
-
     apps, seen_ids, seen_paths, seen_kinds, shell = [], set(), set(), {}, ""
     for d in data.get("app", []):
-        d = dict(d)
-        routes = tuple(_route(d.get("id", "?"), r) for r in d.pop("route", []))
-        links = tuple(Link(**{**ln, "groups": tuple(ln.get("groups", ()))}) for ln in d.pop("link", []))
-        code = _addresses(d.get("id", "?"), d.pop("code", ""))
-        widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
-        kinds = tuple(_kind(d.get("id", "?"), k) for k in d.pop("kind", []))
-        d["groups"] = tuple(d.get("groups", ()))
-        d["pages"] = tuple(d.get("pages", ()))
-        d["requires"] = tuple(d.get("requires", ()))
-        d["tags"] = tuple(d.get("tags", ()))
-        if set(d["tags"]) - set(TAGS):
-            raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")
-        known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds"}
-        bad = set(d) - known
-        if bad:
-            raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
-        said = d.pop("reports", {})
-        if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
-            raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
-        a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, reports=(said.get("post", ""), said.get("page", "")))
-        if not NAME.match(a.id):
-            raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
-        if a.default and not a.optional:
-            raise SiteError(f"app {a.id}: default is for an optional app (one that is not is always on)")
-        if a.module and not a.pages:
-            if not a.static:
-                raise SiteError(f"app {a.id}: a module draws pages: name their paths")
-            a = replace(a, pages=(f"/apps/{a.id}/",))
-        if a.pages and not (a.module or a.static):
-            raise SiteError(f"app {a.id}: pages need the module that draws them (or a static app that is the shell)")
+        a = one(d, f)
         if a.pages and not a.module:
             if shell:
                 raise SiteError(f"app {a.id}: the site has one shell, and it is {shell}")
             shell = a.id
-        if a.storage:
-            a = replace(a, storage=_storage(a.id, a.storage))
-        _anyones(a)
-        if a.static or a.storage:
-            a = _hosted(a, f)
-        if a.module:
-            a = replace(a, module=_module(a, a.module, "module"))
-        if a.widgets:
-            if len({w.id for w in a.widgets}) < len(a.widgets):
-                raise SiteError(f"app {a.id}: a widget id is declared twice")
-            a = replace(a, widgets=tuple(replace(w, href=_module(a, w.module, f"widget {w.id}: module")) for w in a.widgets))
         for k in a.kinds:
-            if not any(_takes(p, re.split(r"[?#]", k.href)[0]) for p in a.pages):
-                raise SiteError(f"app {a.id}: kind {k.name} opens at {k.href}, and the app draws no such page")
             if k.name in seen_kinds:
                 raise SiteError(f"app {a.id}: kind {k.name} is {seen_kinds[k.name]}'s already")
             seen_kinds[k.name] = a.id
-        if a.provides:
-            a = replace(a, provides=_module(a, a.provides, "provides"))
-        if a.audience and not NAME.match(a.audience):
-            raise SiteError(f"app {a.id}: audience {a.audience!r}: lowercase letters, digits and -")
         apps.append(a)
         if a.id in seen_ids:
             raise SiteError(f"app {a.id} is declared twice")
@@ -722,14 +744,16 @@ def _audience_regex(r: Route) -> str:
     return f"~^{re.escape(r.path.rstrip('/'))}(/|\\?|$)"
 
 
+def _by_place(site: Site) -> list[tuple[App, Route]]:
+    """Every route in the order nginx would look for its place: a pattern, then the longest path. A map takes the first of its
+    lines that fits, so a path that others lie under (/apps/, the shelf's) comes after them, or their tokens would be its own."""
+    return sorted(((a, r) for a in site.apps for r in a.routes), key=lambda x: (x[1].match != "regex", -len(x[1].path)))
+
+
 def _fresh_map(site: Site) -> list[str]:
     """Which locations need a password given in the session (X-Auth-Fresh), by the same patterns."""
-    out = ["map $request_uri $auth_fresh {", '    default "";']
-    for a in site.apps:
-        for r in a.routes:
-            if r.fresh:
-                out.append(f"    {_audience_regex(r):40} 1;   # {a.id}")
-    return out + ["}"]
+    return ["map $request_uri $auth_fresh {", '    default "";',
+            *(f"    {_audience_regex(r):40} 1;   # {a.id}" for a, r in _by_place(site) if r.fresh), "}"]
 
 
 # How long a browser keeps a file of an app the site hosts: one whose address changes with what is in it (the name a
@@ -749,12 +773,7 @@ def render_map(site: Site, name: str) -> str:
            "# inside the auth subrequest, where $uri is /_auth.",
            *[f"limit_req_zone $binary_remote_addr zone={name}_{z}:10m rate={rate};" for z, rate in ZONES.items()],
            "map $request_uri $auth_audience {", '    default "";']
-    for a in site.apps:
-        if not a.audience:
-            continue
-        for r in a.routes:
-            if r.auth == "site":
-                out.append(f"    {_audience_regex(r):40} {a.audience};   # {a.id}")
+    out += [f"    {_audience_regex(r):40} {a.audience};   # {a.id}" for a, r in _by_place(site) if a.audience and r.auth == "site"]
     out.append("}")
     out += [*_fresh_map(site), KEPT]
     return "\n".join(out) + "\n"

@@ -6,10 +6,11 @@
 // added. The app's page says more — what it does, the widgets it offers the main page, its links — and its one
 // action is 추가, or 열기 with 빼기 beside it. Seeing the store marks every app seen (its "new" tag goes).
 
-import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
+import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, person, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
 import { t } from '../i18n/site';
 import { setOn } from '../lib/added';
+import { VIEWS } from './offers';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 const ALL = '';
@@ -63,7 +64,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
       h('div', { class: 'store-text' },
         h('h3', null, link(`/app/${c.id}`, c.title), fresh(c) && [' ', tag(t('새 앱'), 'ok')]),
         c.description && h('p', { class: 'desc' }, c.description),
-        c.tags.length > 0 && h('p', { class: 'tags' }, c.tags.map(tagged))),
+        c.tags.length > 0 && h('p', { class: 'tags' }, c.tags.map(tagged)), c.by && h('p', { class: 'small muted' }, t('낸 사람'), ' ', person(c.by))),
       !!frame.uid && h('div', { class: 'app-tools' }, add(c)));
   }
   function add(c: Card): HTMLButtonElement {
@@ -89,7 +90,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
 export async function apps(): Promise<void> {
   const params = new URLSearchParams(location.search);
   title(t('앱'));
-  replace(main(), pageHead(t('앱')), catalog(params.get('q') ?? '', params.get('tag') ?? ALL),
+  replace(main(), pageHead(t('앱'), undefined, frame.uid ? VIEWS() : undefined), catalog(params.get('q') ?? '', params.get('tag') ?? ALL),
     !frame.uid && h('p', { class: 'actions' }, primaryLink(`${frame.signin}/login?next=/apps`, t('로그인'))));
   (main().querySelector('input[type=search]') as HTMLInputElement | null)?.focus();
   markSeen();
@@ -127,6 +128,7 @@ export async function app(id: string): Promise<void> {
   const widgets = widgetsOf(c);
   replace(main(), head, acts,
     c.about && h('p', { class: 'about' }, c.about),
+    c.by && h('p', { class: 'small muted' }, t('낸 사람'), ' ', person(c.by)),
     c.code.length > 0 && section(t('연결 주소'), h('ul', { class: 'plain addresses' }, c.code.map(address))),  // an app that is addresses is its addresses first
     c.links.length > 0 && section(t('링크'), h('ul', { class: 'plain' }, c.links.map(l => h('li', null, link(l.href, l.label))))),
     section(t('홈에 올릴 수 있는 위젯'), h('ul', { class: 'plain' }, widgets.map(w => h('li', null, w.title, ' ', h('span', { class: 'muted small' }, isUnit(sizeOf(w.size)) ? t('아이콘') : `${cellsOf(sizeOf(w.size)).cols}×${cellsOf(sizeOf(w.size)).rows}`))))));

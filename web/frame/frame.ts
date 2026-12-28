@@ -22,7 +22,8 @@ export interface Widget { id: string; title: string; description: string; href: 
 export interface Address { label: string; value: string }
 export interface Card { reports?: { post: string; page: string };
                         id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;
-                        href: string; optional: boolean; default: boolean; links: { label: string; href: string }[]; widgets: Widget[] }
+                        href: string; optional: boolean; default: boolean; links: { label: string; href: string }[]; widgets: Widget[];
+                        by?: string }  // who handed it in, of an app that stands without an install (docs/apps.md)
 /** One choice of the person's look (docs/frame.md §1.3), as the site file declares it: the tokens it redeclares —
  * a palette for each theme, the others once. The first choice of a kind is theme.css's own (nothing redeclared).
  * A font choice also names the open fonts it needs (`fonts`: ids, their stylesheets at `Look.fonts`) and the
@@ -49,6 +50,7 @@ export interface Open { id: string; title: string; icon: string; href: string; o
 export interface Frame { uid: string | null; title: string; signin: string; portal: string; lang: string;
                          theme: string; frame: number; version?: string; cards: Card[]; pages: Page[];
                          kinds: Record<string, string>; parts: Record<string, string>; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look;
+                         waits?: number;     // for an administrator: apps handed in that wait for them
                          open: Open[];       // for someone who is not signed in: all there is for them
                          home?: string }     // on the public host: where the site itself is
 
@@ -249,6 +251,21 @@ function remember(): void {
   applyTheme(prefs.theme);
 }
 
+let installed: Pick<Frame, 'cards' | 'pages' | 'kinds' | 'parts'> | null = null;
+/** The apps that stand without an install (portal/shelf.py), put among the site's own: from here on nothing tells them apart. A
+ * name the site has already is the site's. Asked again when what stands has changed. */
+export async function stand(): Promise<void> {
+  const own = installed ??= { cards: frame.cards, pages: frame.pages ?? [], kinds: frame.kinds, parts: frame.parts };
+  try {
+    const r = await fetch('/apps/site/api/v1/shelf', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    if (!r.ok) return;
+    const on = await r.json() as Pick<Frame, 'cards' | 'pages' | 'kinds' | 'parts' | 'waits'>;
+    const taken = new Set(own.cards.map(c => c.id));
+    Object.assign(frame, { cards: [...own.cards, ...on.cards.filter(c => !taken.has(c.id))], pages: [...own.pages, ...on.pages.filter(p => !taken.has(p.app))],
+                           kinds: { ...on.kinds, ...own.kinds }, parts: { ...on.parts, ...own.parts }, waits: on.waits });
+  } catch { /* the shelf is not reachable: the site's own apps are all there */ }
+}
+
 /** The frame and the person's settings, applied: call once, before drawing anything. Never throws for a
  * signed-out person or an unreachable store (what this browser last had, else the defaults). */
 export async function load(): Promise<Frame> {
@@ -265,6 +282,7 @@ export async function load(): Promise<Frame> {
   const given: Partial<Look> = frame.look ?? {};  // an older sign-in's answer has no look: theme.css as it is
   frame.look = { palette: given.palette ?? [], corner: given.corner ?? [], type: given.type ?? [], heading: given.heading ?? [], mono: given.mono ?? [],
                  size: given.size ?? [], columns: given.columns ?? [], fonts: given.fonts ?? '', groups: given.groups ?? {} };
+  const shelf = frame.uid ? stand() : null;
   DEFAULTS.apps = frame.cards.filter(c => c.default && c.optional).map(c => c.id);  // R13: the site file says which
   let raw: Record<string, unknown> = {};
   try { raw = JSON.parse(localStorage.getItem(LOCAL) ?? '{}'); } catch { /* none kept here */ }
@@ -286,6 +304,7 @@ export async function load(): Promise<Frame> {
       }
     } catch { /* the store is not reachable: what this browser had */ }
   }
+  await shelf;  // asked beside the settings: which of the person's apps there are is known when both have come
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
   await speak();

@@ -110,8 +110,8 @@ async function handle(route) {
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
-  if ((m = /^\/apps\/([a-z0-9-]+)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p)) && store[m[1]]) {
-    const s = store[m[1]];
+  if ((m = /^\/apps\/([a-z0-9-]+)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p)) && (store[m[1]] || APPS.site.apps()[m[1]])) {
+    const s = store[m[1]] ??= new Map();
     if (!m[2]) return json(route, 200, { keys: [...s.keys()].map((key) => ({ key })) });
     if (req.method() === 'GET') { const v = s.get(m[2]); return v === undefined ? json(route, 404, { error: 'no such key' }) : route.fulfill({ status: 200, contentType: 'application/json', body: v }); }
     if (req.method() === 'PUT') { s.set(m[2], req.postData() || 'null'); return route.fulfill({ status: 204, body: '' }); }
@@ -129,7 +129,7 @@ async function handle(route) {
     return there ? file(route, BUILT[m[1]], m[2]) : file(route, DIST, 'index.html');
   }
   if (p.startsWith('/apps/eq-sandbox/') && !EQ_MODULE) return route.fulfill({ status: 200, contentType: TYPES['.html'], body: '<!doctype html><html><head><script src="/auth/static/theme.js"></script><link rel="stylesheet" href="/auth/static/style.css"></head><body><header><a class="brand" id="brand" href="/"></a><nav id="nav"></nav></header><main id="main"><h1>eq</h1></main><script type="module">import { load, header } from "/auth/static/site.js"; await load(); header(); document.body.dataset.ready = "1";</script></body></html>' });
-  if (shell(p)) return file(route, DIST, 'index.html');
+  if (shell(p) || (p.startsWith('/apps/') && !/\.\w+$/.test(p))) return file(route, DIST, 'index.html');  // under /apps/, what is nobody's file is a page (portal/shelf.py)
   return route.fulfill({ status: 404, body: 'not found' });
 }
 

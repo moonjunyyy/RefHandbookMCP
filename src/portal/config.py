@@ -192,6 +192,9 @@ class Settings:
     # what people write for anyone to read (portal/blog.py), kept by the same service
     blog_db: str = field(default_factory=lambda: _env(
         "BLOG_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/blog.db"))
+    # the apps people hand in (portal/shelf.py), kept by it too
+    shelf_db: str = field(default_factory=lambda: _env(
+        "SHELF_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/shelf.db"))
     # the calendar service (portal/calendar.py) and the vault service (portal/vault.py): each its own state
     calendar_db: str = field(default_factory=lambda: _env(
         "CALENDAR_DB", running_dir("STATE_DIRECTORY", _f().state_dir("calendar")) + "/calendar.db"))
