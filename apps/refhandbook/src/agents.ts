@@ -8,6 +8,7 @@ import { flowProgress, flowView, presetItem, stateWord } from './flows';
 import { Key, providerName, roleName } from './grant';
 import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
 import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from './lib/refs';
+import { roomNotes } from './sandbox';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -381,6 +382,7 @@ export async function files(pid = WORK): Promise<void> {
     files: `/agents/api/v1${mounted ? `/places/${encodeURIComponent(pid)}` : ''}/files`,
     href: x => filesHref(pid, x),
     trash: mounted ? '.trash' : undefined,
+    notes: mounted ? undefined : roomNotes,
   }, path);
   title(`${path ? path.split('/').pop() + ' · ' : ''}${p.name} · ${t('파일')}`);
   replace(main(), pageHead(t('파일')), switcher,

@@ -55,6 +55,14 @@ def rename_noreplace(src: str, dst: str, src_fd: int, dst_fd: int) -> None:
     rename(src, dst, src_fd, dst_fd)
 
 
+NEAR = 0.8  # of its limit: from here on a place is said to be nearly full, to the person and to the model
+
+
+def fullness(used: int | None, limit: float | None) -> str:
+    """How a place stands to its limit: '' (well inside, or not known), near, over."""
+    return "" if used is None or not limit or used < NEAR * limit else "near" if used <= limit else "over"
+
+
 class Files:
     """The file operations on one directory, `top`. A subclass gives `top`, `WHAT`, `ALIAS`, `Error` and `_fail`."""
 
@@ -160,6 +168,13 @@ class Files:
             return out
         finally:
             os.close(d)
+
+    def room(self) -> dict[str, Any]:
+        """How near the place is to where it holds no more: {size, limit, full}, of the filesystem it is on (a dataset of its
+        own has its quota for the whole). What is held to another limit says so in its own `room`."""
+        v = os.statvfs(self.top)
+        size, limit = (v.f_blocks - v.f_bfree) * v.f_frsize, (v.f_blocks - v.f_bfree + v.f_bavail) * v.f_frsize
+        return {"size": size, "limit": limit, "full": fullness(size, limit)}
 
     def info(self, rel: str) -> dict[str, Any]:
         """One entry in full: what the listing says of it, and for a folder what is in it all the way down — files,

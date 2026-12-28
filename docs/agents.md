@@ -687,8 +687,10 @@ branches side by side. The rest is read where it stands.
     sandbox does not see, and the last piece renames the whole into `/work` (`Workspace.place`), never over a name;
     an uploaded file has no execute bit. The page is the site's one file view (docs/files.md §1).
     (`agents/api.py` `files*`)
-  - `/sandbox/use`: how much of the sandbox is used (`agents/usage.py`). `/work` against the largest disk limit of a
-    container, by folder with when anything in it last changed, each folder opened in turn; the runs of this moment with the
+  - The disk against its limit stands on top of `/sandbox`, `/sandbox/jobs`, `/sandbox/use` and the file view (docs/files.md §1),
+    known at once: the last measure, or the one the last run left (`disk`, written with it). From 80% it is a warning, and the
+    model is told with every command's result (`DISK:`, cap_api) while something can still be removed.
+  - `/sandbox/use`: how much of the sandbox is used (`agents/usage.py`). `/work` by folder with when anything in it last changed, each folder opened in turn; the runs of this moment with the
     processors and the memory they take (read from their cgroups, `inactive_file` left out: what was read and may go is not
     what a run needs); each container's runs of the last 7 days; what the images and the units' builds take. A folder is
     walked by a process of its own (`agents/walk.py`) beside the page, which shows the last measure until the new one is

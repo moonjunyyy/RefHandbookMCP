@@ -77,7 +77,7 @@ def test_how_much_the_workspace_holds_is_said_by_folder_with_when_each_last_chan
     os.link(work / "forks/b.bin", work / "again.bin")  # one file under two names is one file's room
     (work / "out").symlink_to("/usr")
     first = call(client, "GET", "/use").json()
-    assert first["work"] == {"path": "", "busy": True} and first["disk"]["total"] >= first["disk"]["free"] > 0  # nobody waits for the walk
+    assert first["work"] == {"path": "", "busy": True} and first["filesystem"]["total"] >= first["filesystem"]["free"] > 0  # nobody waits for the walk
     d = measured(client)
     by = {x["name"]: x for x in d["names"]}
     assert set(by) == {"forks", "notes.txt", "again.bin", "out"} and d["files"] == 4 and by["out"]["size"] < 100 and not by["out"]["dir"]
@@ -90,6 +90,23 @@ def test_how_much_the_workspace_holds_is_said_by_folder_with_when_each_last_chan
     assert usage.walk.walk(str(work))["more"]["n"] == 3
 
 
+def test_the_file_view_says_how_near_its_place_is_to_its_limit_and_what_is_removed_there_counts_at_once(client):
+    files = lambda method, path="": client.request(method, f"/agents/api/v1/files?path={path}", headers={  # noqa: E731
+        "X-Auth-Token": site_token(client.key, "moon"), "X-Requested-With": "fetch", "Origin": BASE})
+    ws = ws_of()
+    ws.set_policy("default", actor="user", disk_mb=2)
+    (ws.work / "big").write_bytes(b"x" * 1_800_000)
+    first = files("GET").json()["room"]
+    assert first["size"] is None and first["busy"] and first["limit"] == 2 << 20  # nothing is known yet, and it says so
+    measured(client)
+    room = files("GET").json()["room"]
+    assert (room["size"], room["full"], room["container"]) == (1_800_000, "near", "default") and not room["busy"]
+    assert files("DELETE", "big").status_code == 200
+    assert files("GET").json()["room"]["busy"]
+    measured(client)
+    assert files("GET").json()["room"] | {"at": 0} == {**room, "size": 0, "full": "", "at": 0, "by": {k: "" for k in room["by"]}}
+
+
 def test_what_ran_these_days_is_summed_by_container_and_what_runs_now_is_read_where_it_runs(client, tmp_path):
     ws, now = ws_of(), time.time()
 
@@ -100,7 +117,9 @@ def test_what_ran_these_days_is_summed_by_container_and_what_runs_now_is_read_wh
     ran("job:b", started=now - 30, finished=now - 20)               # from before a run's use was written
     ran("job:c", state="lost", started=now - 5000)                  # nobody knows how long
     ran("job:d", started=now - 30 * 86400, finished=now - 29 * 86400)  # not of these days
-    [c] = [x for x in call(client, "GET", "/use").json()["containers"] if x["name"] == "default"]
+    whole = call(client, "GET", "/use").json()
+    assert whole["disk"]["container"] == "default" and whole["disk"]["limit"] == call(client, "GET", "/containers").json()["disk"]["limit"]  # the one that ran most
+    [c] = [x for x in whole["containers"] if x["name"] == "default"]
     assert (c["runs"], round(c["wall_s"]), c["cpu_s"], c["memory"]) == (3, 70, 90.0, 5 << 20) and c["disk_mb"] > 0
     leaf = tmp_path / "leaf"
     leaf.mkdir()

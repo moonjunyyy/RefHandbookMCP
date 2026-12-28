@@ -41,6 +41,8 @@ from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from typing import Any, Literal
 
+from portal.filecore import fullness
+
 from . import reports, work_api, workqueue
 from .agents.fs import FileSystem, shown
 from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError, asker_of
@@ -161,9 +163,20 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
             out.append(f"--- {which} ({a.get(which + '_bytes', len(text))} bytes)\n{text[:show]}{cut}")
     out += _formed(j)
     out += _hints(ws, j)
+    out += _full(j)
     if plans := _awaiting(ws, j["id"]):
         out.append(f"PLAN {_names(ws, plans)} awaited this run: record what it shows, then set the plan done.")
     return "\n".join(out)
+
+
+def _full(j: dict[str, Any]) -> list[str]:
+    """That /work is nearly at the limit of the run's container, or over it: who fills it is told while they still can."""
+    used, limit, age = j["attrs"].get("disk") or (None, 0, 0)
+    if not fullness(used, limit):
+        return []
+    return [f"DISK: /work holds {used / (1 << 30):.1f} GB of the {limit / (1 << 30):.0f} at which this container's runs are stopped "
+            f"({used / limit:.0%}, measured {_took(age)} before the run ended). What is doubled or done with goes before anything "
+            "large is made: card sys-leavings."]
 
 
 _NOTED: dict[str, None] = {}  # the jobs whose output was looked through, the last of them (a job is shown more than once)

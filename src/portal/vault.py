@@ -1015,7 +1015,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         rel = path_of(request, place)
         kind = place.kind(rel)
         if kind == "dir":
-            return {"path": rel, "kind": "dir", "ro": place.ro, "entries": place.listing(rel)}
+            return {"path": rel, "kind": "dir", "ro": place.ro, "entries": place.listing(rel), "room": place.room()}
         if kind != "file":
             raise VaultError(400, t("링크나 특수 파일은 열지 않습니다: {path}", path=rel))
         f, size = place.open_file(rel)

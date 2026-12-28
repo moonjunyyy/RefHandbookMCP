@@ -8,7 +8,8 @@ userland and is not a container: it is in `moving`, where nothing new comes, unt
 It is the user's channel, as the approvals are (agents/approvals.py): the same sign-in (`who`, a `fresh` route), the same
 write header and origin, and what is written is written as `user`.
 
-    GET    containers             {containers, moving: {containers, units}, offered}: each in a line, what a new one is made of
+    GET    containers             {containers, moving: {containers, units}, offered, disk}: each in a line, what a new one is
+                                  made of, how near /work is to its limit
     GET    containers/{name}      one in full: its fields, its mounts and where each stands, what runs in it
     PUT    containers/{name}      {description, image, egress, exec_work, units, mounts, limits}: set it; what is not named stays
     GET    images                 the images, what stands on each
@@ -18,6 +19,7 @@ write header and origin, and what is written is written as `user`.
     POST   units/{name}/share     an administrator's: the unit, with what it needs, becomes the server's and everyone's
     GET    sizes                  {images: {name: bytes}, units: {name@build: bytes}}: measured apart, a tree being large
     GET    use                    how much of the sandbox is used (agents/usage.py): /work by folder, the containers, now
+    GET    use/disk               how near /work is to where runs are stopped: {size, limit, full, container, by, at, busy}
     GET    use/folder?path=       one folder of /work by name, as last measured; `busy` while a new measure is on its way
     GET    use/now                the runs of this moment and what each takes
     GET    jobs?limit=            the last jobs · GET jobs/{id}: one in full, with its output · POST jobs/{id}/cancel
@@ -336,7 +338,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             base = ws.base_policy()
             return {"containers": [x for x in lines if x["image"] != HOST],
                     "moving": {"containers": [x for x in lines if x["image"] == HOST], "units": [u for u in units(ws) if not _on_image(u)]},
-                    "waiting": waiting, "base": {k: base.get(k) for k in LIMITS}, "offered": _offered(ws)}
+                    "disk": usage.disk(ws, time.time()), "waiting": waiting, "base": {k: base.get(k) for k in LIMITS}, "offered": _offered(ws)}
         return await on(request, get)
 
     @route("/containers/{name}", ["GET"])
@@ -397,6 +399,10 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     @route("/use", ["GET"])
     async def use(request: Request) -> Any:
         return await on(request, lambda ws: usage.whole(ws, time.time()))
+
+    @route("/use/disk", ["GET"])
+    async def use_disk(request: Request) -> Any:
+        return await on(request, lambda ws: usage.disk(ws, time.time()))
 
     @route("/use/folder", ["GET"])
     async def use_folder(request: Request) -> Any:

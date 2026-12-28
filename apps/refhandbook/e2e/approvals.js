@@ -66,14 +66,29 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   step('호스트 위에 남은 것은 컨테이너와 섞이지 않고 옮길 것에 모인다', (await texts('main section:nth-of-type(1) .item-head > a')).join() === 'build,dev' && (await texts('main section:nth-of-type(2) .item-head > a')).join() === 'sci,sci-python' && (await heads())[1].startsWith('옮길 것 (2)'), JSON.stringify(await texts('main .item-head > a')));
   step('승인을 기다리는 것이 있으면 그 화면으로 이어진다', (await texts('main p.flash')).join().includes('dev'), JSON.stringify(await texts('main p.flash')));
   await shot('sandbox-containers');
-  // (m3c) how much of it is used (src/use.ts)
+  // (m3c) the disk against its limit, on top of the sandbox's first page (shared/room.ts), and how much is used (src/use.ts)
+  const disk = async () => [await page.$eval('main .room', (e) => e.dataset.full ?? ''), ...(await texts('main .room .room-left')), ...(await texts('main .room .meter-label'))].join('|');
+  step('샌드박스의 첫 화면 맨 위에 디스크가 한도까지 얼마나 남았는지 선다', (await disk()) === '|25 GB 남음|39 GB / 64 GB · 61%' && (await page.$eval('main', (m) => [...m.children].findIndex((x) => x.classList.contains('room')) < [...m.children].findIndex((x) => x.classList.contains('section')))), await disk());
+  for (const [held, want] of [[58, 'near|6 GB 남음|58 GB / 64 GB · 91%'], [70, 'over|6 GB 넘음|70 GB / 64 GB · 109%']]) {
+    appr().use.held = held;
+    await open('/sandbox', 'main .room .meter');
+    step(`한도에 가까우면 경고가 되고, 넘으면 멈춘다고 말한다 (${held} GB)`, (await disk()) === want && (await texts('main .room')).join().includes(held > 64 ? '멈춥니다. 다 쓴 것' : '한도에 가깝습니다'), await disk());
+    await shot(`sandbox-disk-${held}`);
+  }
+  await open('/agents/files', 'main table.files');
+  step('파일 보기에도 같은 자리에 선다 — 작업 공간은 컨테이너의 한도로', (await disk()) === 'over|6 GB 넘음|70 GB / 64 GB · 109%' && (await page.$$eval('main .room a', (xs) => xs.map((x) => x.getAttribute('href')))).join() === '/sandbox/containers/dev,/sandbox/use', await disk());
+  await shot('files-disk');
+  await open('/agents/files/cccc000011112222', 'main table.files');
+  step('컨테이너에 붙은 내 폴더는 그 폴더가 있는 디스크로', (await disk()) === '|380 GB 남음|120 GB / 500 GB · 24%', await disk());
+  appr().use.held = 39;
+  await open('/sandbox', 'main .room .meter');
   await page.click('main .page-head nav.segs a:text-is("사용량")');
   await page.waitForFunction(() => /재는 중/.test(document.querySelector('main section')?.textContent ?? ''));
   await page.waitForSelector('main table.use');
-  step('사용량: 처음 잴 때는 재는 중이라 하고, 재고 나면 그 자리에 선다 — 한도 가운데 얼마, 큰 것부터', (await texts('main section:nth-of-type(1) .meter-label'))[0] === '39 GB / 64 GB' && (await texts('main table.use tbody td:first-child')).map((x) => x.trim()).join('|') === 'runs|notes.txt 7일 넘게 그대로', JSON.stringify([await texts('main section:nth-of-type(1) .meter-label'), await texts('main table.use tbody td:first-child')]));
+  step('사용량: 처음 잴 때는 재는 중이라 하고, 재고 나면 그 자리에 선다 — 큰 것부터, 오래 그대로인 것은 표시가 붙는다', (await texts('main table.use tbody td:first-child')).map((x) => x.trim()).join('|') === 'runs|notes.txt 7일 넘게 그대로', JSON.stringify(await texts('main table.use tbody td:first-child')));
   await page.waitForSelector('main table.running');
   step('지금 도는 작업은 쓰는 CPU 와 메모리가 한도와 함께 보인다', (await texts('main table.running .meter-label')).join('|') === '2.6 / 4|1.5 GB / 4 GB', JSON.stringify(await texts('main table.running .meter-label')));
-  step('지난 7일은 컨테이너마다 센다. 한도를 넘은 것은 표시가 붙는다', (await texts('main table.use-days tbody tr:nth-child(1) td')).map((x) => x.trim()).join('|') === 'dev|312|4h 13m|6h 7m|3 GB / 8 GB|64 GB' && (await texts('main table.use-days tbody tr:nth-child(2) .tag')).join() === '넘음', JSON.stringify(await texts('main table.use-days tbody td')));
+  step('지난 7일은 컨테이너마다 센다. 한도를 넘은 것은 표시가 붙는다', (await texts('main table.use-days tbody tr:nth-child(1) td')).map((x) => x.trim()).join('|') === 'dev|312|4h 13m|6h 7m|3 GB / 8 GB|39 GB / 64 GB' && (await page.$$eval('main table.use-days td:last-child .meter', (ms) => ms.map((m) => m.dataset.tone ?? ''))).join() === ',bad', JSON.stringify(await texts('main table.use-days tbody td')));
   await shot('sandbox-use');
   await page.click('main table.use a:text-is("runs")');
   await page.waitForSelector('main .crumbs');

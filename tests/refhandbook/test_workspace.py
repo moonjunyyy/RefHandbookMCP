@@ -5,8 +5,10 @@ import asyncio
 import base64
 import hashlib
 import os
+import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -480,6 +482,54 @@ def test_a_job_that_fills_the_workspace_is_stopped(ws, monkeypatch):
     ws.set_policy("dev", actor="user", disk_mb=2)
     out = _until_ended(cap_api.shell("sleep 2; head -c 5000000 /dev/zero > big; sleep 20", wait=0).split()[0])
     assert "stopped: the workspace went over the policy's 2 MB" in out
+
+
+def _unboxed(monkeypatch, ws, leaf):
+    """Runs of this store on the host itself, where no sandbox can stand inside another: the runner's own part is the real
+    one. `leaf`: a folder in place of the run's cgroup."""
+    made = Runner._spec
+
+    def spec(self, j, jobdir):
+        s = made(self, j, jobdir)
+        s.cgroup = str(leaf)
+        return s
+    monkeypatch.setattr(Runner, "_spec", spec)
+    monkeypatch.setattr(workspace.launcher, "start", lambda path, out, err: subprocess.Popen(
+        ["sh", str(Path(path).parent / "script")], cwd=ws.work, stdout=out, stderr=err, start_new_session=True))
+
+
+def test_a_run_leaves_what_it_took_and_how_near_the_disk_is_to_its_limit(ws, monkeypatch, tmp_path):
+    from refhandbook.agents import usage
+
+    for name, text in {"cpu.stat": "usage_usec 1500000\n", "memory.stat": "anon 1\ninactive_file 100\n", "memory.current": "4196", "memory.peak": "9000"}.items():
+        (tmp_path / name).write_text(text)
+    _unboxed(monkeypatch, ws, tmp_path)
+    ws.set_policy("dev", actor="user", disk_mb=2)
+    r = Runner(ws, cgroups=False)
+
+    def ran(command):
+        return ws.job(r.run_now(ws.submit_command(command, actor="model"))["id"])
+    try:
+        j = ran("sleep 0.7; echo hi")
+        assert "error" not in j["attrs"], j["attrs"]["error"]
+        assert (j["state"], j["attrs"]["cpu_s"], j["attrs"]["memory"]) == ("done", 1.5, 4096) and "DISK" not in cap_api._render(ws, j)
+        assert ran("true")["attrs"]["memory"] == 9000  # over before it was looked at: the most the cgroup ever had
+        (ws.work / "kept").write_bytes(b"x" * 1_800_000)
+        ws.size._ended = float("-inf")  # the next measure is due
+        ws.size.last()
+        while ws.size.busy:
+            time.sleep(0.02)
+        j = ran("true")
+        used, limit, age = j["attrs"]["disk"]
+        assert used >= 1_800_000 and limit == 2 << 20 and age >= 0
+        out = cap_api._render(ws, j)
+        assert "DISK: /work holds 0.0 GB of the 0" in out and "(86%, measured" in out and "sys-leavings" in out
+        # the site knows it before it has measured anything itself, and says it by container
+        monkeypatch.setattr(usage, "_held", usage.OrderedDict())
+        d = usage.disk(ws, time.time())
+        assert (d["size"], d["busy"], d["full"], d["container"], d["limit"], d["by"]["dev"]) == (used, True, "near", "dev", 2 << 20, "near")
+    finally:
+        r.close()
 
 
 @needs_sandbox

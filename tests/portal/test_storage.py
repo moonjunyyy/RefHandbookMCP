@@ -233,3 +233,17 @@ def test_root_stages_the_whole_storage_of_those_who_use_it(tmp_path, key, site):
     ro = mounts.plan(tmp_path / "state", tmp_path / "stage", 999, mounts.parse(f"{site}/data/{{user}}=storage:ro"), min_uid=0,
                      getpw=getpw, picks=mounts.vault_picks)
     assert [s.ro for s in ro.stages] == [True] and ro.status["alice"][f"{site}/data/alice"] == "ok"
+
+
+def test_a_place_says_how_near_it_is_to_where_it_holds_no_more(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+
+    from portal import filecore
+
+    mb = 1 << 20
+    assert [filecore.fullness(x, 10 * mb) for x in (None, 0, 8 * mb - 1, 8 * mb, 10 * mb, 10 * mb + 1)] == ["", "", "", "near", "near", "over"]
+    assert filecore.fullness(5, None) == ""
+    # a dataset of 100 blocks, 90 taken; what the filesystem keeps for root (5) is no room of anyone's
+    monkeypatch.setattr(os, "statvfs", lambda at: SimpleNamespace(f_blocks=100, f_bfree=10, f_bavail=5, f_frsize=4096))
+    assert filecore.Storage(tmp_path).room() == {"size": 90 * 4096, "limit": 95 * 4096, "full": "near"}

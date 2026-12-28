@@ -141,4 +141,10 @@ export default {
   '크게': 'Larger',
   // show/sheet.ts
   '시트': 'Sheets',
+  // room.ts
+  '디스크': 'Disk',
+  '크기를 재는 중입니다…': 'Measuring…',
+  '{size} 남음': '{size} left',
+  '{size} 넘음': '{size} over',
+  '거의 찼습니다. 다 쓴 것을 지우세요.': 'Nearly full. Remove what is done with.',
 } as Record<string, string>;

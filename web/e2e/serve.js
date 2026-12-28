@@ -72,7 +72,7 @@ function placeFiles(route, req, sub, q, map, opts) {
   const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
   const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
   if (sub === '' && req.method() === 'GET') {
-    if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ro: !!opts.ro });
+    if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ro: !!opts.ro, room: opts.room ?? { size: 120 * 2 ** 30, limit: 500 * 2 ** 30, full: '' } });
     return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', ro: !!opts.ro, size: Buffer.byteLength(map.get(rel)), text: wordsOf(map.get(rel)) })
       : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
   }

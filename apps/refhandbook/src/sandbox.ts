@@ -6,12 +6,18 @@
 import { act, api, button, empty, form, go, h, help, link, main, menuButton, meta, num, pageHead, replace, section, tag, title, when } from '/auth/static/site.js';
 import type { AppContext, Child, Json } from '/auth/static/site.js';
 import { size } from '/apps/site/shared/1/filekind.js';
+import { gauge } from '/apps/site/shared/1/room.js';
 import { n_, t } from './i18n';
 import { fields, historyHref, HOST, recordHref, recordMenu, STATE, stateTag, unitRef, usedBy, written } from './lib/records';
 import { here, jobRef, policyRef } from './lib/refs';
 
 const channel = api('/sandbox/api/v1');
 const seg = encodeURIComponent;
+
+/** What is said of the room in /work (shared/room.ts): whose limit it is, that runs are stopped over it, and where what takes it is seen. */
+export const roomNotes = (d: Json): Child[] => [[t('한도를 정한 컨테이너:'), ' ', policyRef(d.container)],
+  d.full === 'over' ? t('한도를 넘어 작업이 멈춥니다. 다 쓴 것을 지우세요.') : d.full === 'near' && t('한도에 가깝습니다. 넘으면 작업이 멈춥니다.'),
+  !location.pathname.startsWith('/sandbox/use') && link('/sandbox/use', t('무엇이 차지하나'))];
 
 export const VIEWS = (): { href: string; label: string }[] => [
   { href: '/sandbox', label: t('컨테이너') }, { href: '/sandbox/use', label: t('사용량') }, { href: '/sandbox/images', label: t('이미지') },
@@ -24,6 +30,8 @@ const HOW: Record<string, [string, string]> = { new: ['', ''], changed: [n_('아
 const LIMIT: [string, string][] = [['timeout', n_('시간(초)')], ['memory_mb', n_('메모리 MB')], ['cpus', 'CPU'],
   ['disk_mb', n_('디스크 MB')], ['tmp_mb', 'tmp MB'], ['concurrent', n_('동시 실행')]];
 
+/** The disk against its limit, over the pages of the sandbox where one looks when a run was stopped. */
+const disk = (d: Json): HTMLElement => gauge(d, { name: '/work', notes: roomNotes, again: () => channel.get('/use/disk') });
 const imageRef = (name: string): HTMLElement => link(`/sandbox/images#${seg(name)}`, name);
 const list = (names: string[], ref: (n: string) => Child): Child => names.map((n, i) => [i > 0 && ', ', ref(n)]);
 
@@ -47,6 +55,7 @@ export async function containers(): Promise<void> {
   const { moving } = d, left = moving.containers.length + moving.units.length;
   replace(main(), pageHead(t('샌드박스'), undefined, VIEWS()),
     meta(t('컨테이너는 이미지 위에 기능 단위를 골라 쌓은 것입니다'), ' ', help(t('Claude 의 명령과 스크립트, 에이전트의 작업이 여기서 돕니다. 한 번 허용한 컨테이너 안의 일은 다시 묻지 않습니다. 넓히는 변경을 모델이 제안하면 승인 화면에서 기다립니다.'))),
+    disk(d.disk),
     d.waiting.length > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 것:'), ' ', d.waiting.map((w: Json, i: number) => [i > 0 && ', ', link(historyHref(w.kind, w.name), w.name)]), ' · ', link('/approvals', t('승인 화면으로'))),
     !d.offered.images.length ? section('', empty(t('이미지가 없습니다. 서버의 관리자가 하나 들여야 컨테이너를 만들 수 있습니다.')), bringIn())
       : section(t('컨테이너 ({n})', { n: d.containers.length }), h('p', { class: 'actions' }, link('/sandbox/new-container', t('새 컨테이너'))),
@@ -290,8 +299,8 @@ export const ran = (j: Json): string => (j.unit ? t('{name} 짓기', { name: j.u
 
 export async function jobs(): Promise<void> {
   title(t('작업'));
-  const all: Json[] = (await channel.get('/jobs?limit=100')).jobs;
-  replace(main(), pageHead(t('작업'), undefined, VIEWS()), meta(t('샌드박스에서 돈 마지막 {n}개', { n: all.length })),
+  const [{ jobs: all }, held] = await Promise.all([channel.get('/jobs?limit=100') as Promise<{ jobs: Json[] }>, channel.get('/use/disk')]);
+  replace(main(), pageHead(t('작업'), undefined, VIEWS()), meta(t('샌드박스에서 돈 마지막 {n}개', { n: all.length })), disk(held),
     section('', all.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'jobs' },
       h('thead', null, h('tr', null, [t('한 일'), t('상태'), t('시작'), t('걸린 시간'), t('종료 코드'), t('컨테이너')].map(x => h('th', null, x)))),
       h('tbody', null, all.map(j => {

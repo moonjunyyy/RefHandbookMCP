@@ -203,6 +203,16 @@ class Size:
     def busy(self) -> bool:
         return self._busy
 
+    def due(self) -> None:
+        """The next who asks starts a measure, however short ago the last one was."""
+        with self._lock:
+            self._ended = float("-inf")
+
+    @property
+    def age(self) -> float:
+        """Seconds since the last measure was begun: it says nothing of what was written or removed after."""
+        return time.monotonic() - self._begun
+
     def last(self, since: float = float("-inf")) -> Any:
         """The last measure, None while there is none begun at `since` (time.monotonic()) or later: one is then begun
         at once."""
@@ -870,6 +880,18 @@ class Workspace(Files):
     def _fail(self, kind: str, message: str, path: str = "") -> Exception:
         return WorkspaceError(message, kind)
 
+    def room(self) -> dict[str, Any]:
+        """Not the filesystem's: a run is stopped at its container's disk limit (agents/usage.py)."""
+        from . import usage
+
+        return usage.disk(self, time.time())
+
+    def remove(self, rel: str) -> None:
+        from . import usage
+
+        super().remove(rel)
+        usage.changed(self)
+
     def uploads(self) -> Uploads:
         """The uploads into the workspace (portal/uploads.py): their parts gather beside it, in the store's own
         folder the sandbox does not see, and the last piece moves the whole in."""
@@ -1335,7 +1357,9 @@ class Runner:
                         elif (self.ws.size.last() or 0) + (own.last() or 0) > room and not result.get("error"):
                             p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
                             result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB: remove what is done with (card sys-leavings), then run it again"
-            result |= {"exit": code, "cpu_s": cores.usage(spec.cgroup), "memory": peak or cores.memory(spec.cgroup, most=True)}
+            held = self.ws.size.last()
+            result |= {"exit": code, "cpu_s": cores.usage(spec.cgroup), "memory": peak or cores.memory(spec.cgroup, most=True),
+                       "disk": None if held is None else [held, disk_mb << 20, round(self.ws.size.age, 1)]}
             state = ("cancelled" if result.get("cancelled") else "failed" if result.get("error")
                      else "done" if code == 0 else "failed")
         except Exception as e:  # noqa: BLE001 — a runner never dies of one job
