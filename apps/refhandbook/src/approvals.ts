@@ -7,14 +7,13 @@ import { act, agents, api, button, choice, empty, flashNext, form, go, h, help, 
 import type { Child, Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { fields, historyHref, HOST, KIND, kindWord, recordHref, recordMenu, STATE, stateTag, usedBy, value, who } from './lib/records';
+import { actWaits } from './acts';
 import { flowView } from './flows';
 import { grantForm, helpersOn, routesForm } from './grant';
 import type { Key, Options } from './grant';
+import { VIEWS, waits } from './lib/waits';
 
 const channel = api('/approvals/api/v1');
-
-const VIEWS = (): { href: string; label: string }[] => [
-  { href: '/approvals', label: t('기다리는 것') }, { href: '/approvals/records', label: t('기능 기록') }];
 
 const seg = encodeURIComponent;
 
@@ -30,19 +29,6 @@ function changes(now: Json | null, spec: Json): HTMLElement {
 const folded = (label: string, text: string): Child => !!text && h('details', null, h('summary', null, label), h('pre', null, text));
 
 // ── what waits ──────────────────────────────────────────────────────────────
-
-/** One thing that waits: what it is and what deciding it does, and the two answers. Decided, it says so where it stood. */
-function waits(head: Child, body: Child, yes: string, decide: (approve: boolean) => Promise<Json>): HTMLElement {
-  const acts = h('div', { class: 'actions' });
-  const el = h('div', { class: 'item' }, h('div', { class: 'item-head' }, head), body, acts);
-  const answer = (approve: boolean) => async () => {
-    await decide(approve);
-    replace(acts, tag(approve ? t('승인함') : t('거절함'), approve ? 'ok' : ''));
-    el.classList.add('decided');
-  };
-  replace(acts, button(yes, answer(true)), button(t('거절'), answer(false), 'secondary'));
-  return el;
-}
 
 export async function waiting(): Promise<void> {
   const old = /^#policy-(.+)$/.exec(location.hash);  // where a policy's form was before it had a page of its own
@@ -67,11 +53,12 @@ export async function waiting(): Promise<void> {
       h('span', { class: 'muted small' }, t('{who} 요청 · {when}', { who: who(r.by), when: when(r.requested) }))),
     r.goal && r.goal !== r.title && h('p', { class: 'small' }, r.goal),
     h('div', { class: 'actions' }, primaryLink(`/approvals/runs/${seg(r.id)}`, t('키와 한도를 정해 승인'))));
-  const n = d.grants.length + d.rules.length + d.runs.length;
+  const n = d.acts.length + d.grants.length + d.rules.length + d.runs.length;
   replace(main(), pageHead(t('승인'), undefined, VIEWS()),
     meta(t('여기서 정하는 것은 모델이 대신할 수 없습니다'), ' ', help(t('모델이 쓴 것 가운데 할 수 있는 일을 넓히는 버전, 막는 규칙이 될 제안, 모델이 요청한 실행이 여기서 기다립니다. 좁히는 변경과 스크립트는 승인 없이 바로 적용됩니다.'))),
     !n && section('', empty(t('기다리는 것이 없습니다.')),
       h('p', { class: 'actions' }, link('/sandbox', t('컨테이너 {n}개', { n: d.containers })), link('/approvals/records', t('기능 기록 {n}개', { n: d.records })))),
+    d.acts.length > 0 && section(t('앱에서 하려는 일 ({n})', { n: d.acts.length }), d.acts.map(actWaits)),
     d.runs.length > 0 && section(t('모델이 요청한 실행 ({n})', { n: d.runs.length }), d.runs.map(run)),
     d.grants.length > 0 && section(t('넓어지는 권한 ({n})', { n: d.grants.length }), d.grants.map(grant)),
     d.rules.length > 0 && section([t('제안된 규칙 ({n})', { n: d.rules.length }), help(t('제안은 경고로만 돌다가, 여기서 승인하면 막는 규칙이 됩니다.'))], d.rules.map(rule)));

@@ -318,11 +318,12 @@ pages, as long as the API keeps its version.
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
 | `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | an app's modules — its pages, its widgets on the main page, what it lends the others — with its words and its style beside them (`apps/<id>/src/`, built by `web/app.mjs`) |
 | `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
-| `/apps/<id>/…` of an app nobody installed, `/apps/site/api/v1/{shelf,offers,decisions}` | the apps people hand in, once an administrator took them (`portal/shelf.py`, the `<site>-apps` unit; docs/apps.md "설치 없이 내는 앱"); what is no file of theirs is answered with the shell; `decisions` is a `fresh` route |
+| `/apps/<id>/…` of an app nobody installed, `/apps/site/api/v1/{shelf,apps,offers,decisions}` | the apps people hand in, once an administrator took them (`portal/shelf.py`, the `<site>-apps` unit; docs/apps.md "설치 없이 내는 앱"); what is no file of theirs is answered with the shell; `decisions` is a `fresh` route |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
-| `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
-| `/sandbox/api/v1/…` | the sandbox: containers, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
+| `/auth/api/v1/acting`, `/auth/exchange` | how far a person lets a model go in each app, and the token it goes with (`portal/acting.py`, docs/apps.md "모델이 앱을 다루는 길"); the exchange answers the handbook's own key and no cookie |
+| `/approvals/api/v1/…` | what waits for the user and what they settled: acts in the apps, grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
+| `/sandbox/api/v1/…` | the sandbox: containers, how much is used, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |

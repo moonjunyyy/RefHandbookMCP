@@ -13,8 +13,8 @@ import { here, jobRef, policyRef } from './lib/refs';
 const channel = api('/sandbox/api/v1');
 const seg = encodeURIComponent;
 
-const VIEWS = (): { href: string; label: string }[] => [
-  { href: '/sandbox', label: t('컨테이너') }, { href: '/sandbox/images', label: t('이미지') },
+export const VIEWS = (): { href: string; label: string }[] => [
+  { href: '/sandbox', label: t('컨테이너') }, { href: '/sandbox/use', label: t('사용량') }, { href: '/sandbox/images', label: t('이미지') },
   { href: '/sandbox/units', label: t('기능 단위') }, { href: '/sandbox/jobs', label: t('작업') }];
 
 const BUILT: Record<string, [string, string]> = { built: [n_('지음'), 'ok'], building: [n_('짓는 중'), 'warn'], failed: [n_('짓기 실패'), 'bad'], gone: [n_('지은 것이 없음'), 'bad'] };
@@ -281,13 +281,12 @@ export async function unit(ctx: AppContext, name = ''): Promise<void> {
 // ── the jobs ────────────────────────────────────────────────────────────────
 
 /** How long a job took, or has been running. */
-const took = (j: Json, now = Date.now() / 1000): string => {
-  if (!j.started) return '';
-  const s = Math.max(0, (j.ended ?? now) - j.started);
-  return s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;
-};
+const took = (j: Json, now = Date.now() / 1000): string => (j.started ? lasted(Math.max(0, (j.ended ?? now) - j.started)) : '');
+/** How long, as a person reads it. */
+export const lasted = (s: number): string =>
+  s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;
 /** What a job ran, in a line: a command as it was typed, the unit it built, or a script and its arguments. */
-const ran = (j: Json): string => (j.unit ? t('{name} 짓기', { name: j.unit }) : j.command ? `$ ${j.command.split('\n')[0]}` : j.script ?? j.id);
+export const ran = (j: Json): string => (j.unit ? t('{name} 짓기', { name: j.unit }) : j.command ? `$ ${j.command.split('\n')[0]}` : j.script ?? j.id);
 
 export async function jobs(): Promise<void> {
   title(t('작업'));
@@ -324,6 +323,8 @@ export async function job(id: string): Promise<void> {
       j.container && [h('dt', null, t('컨테이너')), h('dd', null, policyRef(j.container))],
       j.cwd && j.cwd !== '/work' && [h('dt', null, t('폴더')), h('dd', null, h('code', null, j.cwd))],
       h('dt', null, t('시작')), h('dd', null, j.started ? when(j.started) : t('아직 시작하지 않았습니다.'), j.started && ` · ${took(j, j.now)}`),
+      typeof j.cpu_s === 'number' && [h('dt', null, t('CPU 시간')), h('dd', null, lasted(j.cpu_s))],
+      typeof j.memory === 'number' && [h('dt', null, t('최고 메모리')), h('dd', null, size(j.memory))],
       j.exit !== null && j.exit !== undefined && [h('dt', null, t('종료 코드')), h('dd', null, String(j.exit))],
       j.verdict && [h('dt', null, t('통과 조건')), h('dd', null, h('code', null, j.verdict.condition))],
       j.awaited_by.length > 0 && [h('dt', null, t('기다리는 계획')), h('dd', null, j.awaited_by.map((p: Json) => h('div', null, link(`/handbook/tree?id=${seg(p.id)}`, p.text.slice(0, 120)))))]),

@@ -27,8 +27,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import audit, i18n, tokens, validators
-from .api import to_reader
+from . import acting, audit, declared, i18n, tokens, validators
+from .api import ApiError, body, check_write, to_reader
 from . import membership
 from . import site as site_mod
 from .accounts import SMB_WARNINGS
@@ -69,7 +69,7 @@ def next_from_query(query: str) -> str:
     return safe_next(unquote(query[i + 6:])) if i >= 0 else "/"
 
 
-def create_app(settings: Settings | None = None, kerberos=None, signing_key=None, directory=None, devices=None) -> FastAPI:
+def create_app(settings: Settings | None = None, kerberos=None, signing_key=None, directory=None, devices=None, choices=None) -> FastAPI:
     s = settings or Settings()
     audiences = s.audiences()  # apps.toml is read at start: a bad file stops the SSO, not a request
     if len(s.sso_secret) < 32:
@@ -83,6 +83,20 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
     devices = devices or LazyStore(s.sso_devices_db, s.sso_secret, s.sso_device_days)
     device_cookie = f"{s.sso_cookie}_device"  # on the sign-in's path only: no backend ever sees it
     fresh_age = s.sso_fresh_age or s.sso_max_age
+    choices = choices or acting.Choices(s.acting_db, s.site().acting)
+
+    def actor_key() -> object | None:
+        """The handbook's public key, read when it is first asked for: the installer may make it while this runs."""
+        if not kept.get("actor") and Path(s.actor_key_file).is_file():
+            kept["actor"] = tokens.load_public_key(s.actor_key_file)
+        return kept.get("actor")
+
+    def audience_of(app_id: str) -> str:
+        return next((a.audience for a in s.site().apps if a.id == app_id and a.audience), acting.ANYTHING_ELSE)
+
+    kept: dict[str, object] = {}
+    exchange = acting.Exchange(choices, issuer=s.sso_issuer, address=f"{s.sso_issuer}{SIGNIN}/exchange", signing_key=signing_key,
+                               actor_key=actor_key, pages=s.actor_pages, audience_of=audience_of, ttl=s.token_ttl)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -176,7 +190,8 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         if aud:
             if aud not in audiences:
                 return Response(status_code=500)  # a typo in nginx; fail closed and visibly
-            headers["X-Auth-Token"] = tokens.issue(signing_key, s.sso_issuer, aud, uid, s.token_ttl)
+            sure = {"fresh": True} if request.headers.get("x-auth-fresh") == "1" else {}  # what a location that asked for it may prove
+            headers["X-Auth-Token"] = tokens.issue(signing_key, s.sso_issuer, aud, uid, s.token_ttl, **sure)
         return Response(status_code=200, headers=headers)
 
     # ---- the main page -----------------------------------------------------------------------
@@ -443,6 +458,52 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         signed in here, and as whom. Answered to that host's pages alone; a page beside a post has no origin, and is not
         one of them. Like `me`, never refused: nobody is an answer."""
         return JSONResponse({"uid": session_user(request)}, headers=to_reader(request, s.site().address))
+
+    # ---- a model that acts for a person (portal/acting.py) --------------------------------------
+
+    def refused(status: int, code: str, message: str) -> JSONResponse:
+        return JSONResponse({"error": {"code": code, "message": message}}, status, headers={"Cache-Control": "no-store"})
+
+    @app.get(f"{SIGNIN}/api/v1/acting")
+    async def acting_said(request: Request):
+        """What a person lets a model do: the words there are for each deed, the site's own, and theirs app by app."""
+        uid = session_user(request)
+        if uid is None:
+            return refused(401, "unauthorized", "sign in first")
+        return JSONResponse({"deeds": acting.DEEDS, "usual": choices.usual, "apps": await run_in_threadpool(choices.of, uid)},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.put(f"{SIGNIN}/api/v1/acting/{{app_id}}")
+    async def acting_choose(request: Request, app_id: str):
+        """{deed: say, …} for one app. Under a password of this session: a remembered device's is asked for it first."""
+        uid = session_user(request)
+        if uid is None or not fresh(request):
+            return refused(401, "unauthorized", "sign in first")
+        try:
+            check_write(request, s.sso_issuer)
+            said = await body(request)
+            if not declared.NAME.match(app_id):
+                raise ValueError("no such app")
+            await run_in_threadpool(choices.choose, uid, app_id, said)
+        except ApiError as e:
+            return refused(e.status, e.code, e.message)
+        except ValueError as e:
+            return refused(400, "invalid", str(e))
+        audit.record(uid, "acting", app_id, True, ip(request), " ".join(f"{d}={v}" for d, v in sorted(said.items())))
+        return JSONResponse({"apps": await run_in_threadpool(choices.of, uid)}, headers={"Cache-Control": "no-store"})
+
+    @app.post(f"{SIGNIN}/exchange")
+    async def exchange_token(request: Request):
+        """RFC 8693, for the handbook alone: its key signs who it acts for. No cookie is looked at."""
+        form = {k: str(v) for k, v in (await request.form()).items()}
+        try:
+            uid, out = await run_in_threadpool(exchange.give, form)
+        except acting.Refused as e:
+            return JSONResponse({"error": e.code, "error_description": e.why}, 401 if e.code == "invalid_client" else 503 if e.code == "temporarily_unavailable" else 400,
+                                headers={"Cache-Control": "no-store"})
+        if out["scope"] != "read":
+            audit.record(uid, "acted", form["resource"], True, ip(request), f"{out['scope']}, by {acting.ACTOR}")
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     @app.get(f"{SIGNIN}/healthz")
     async def healthz():

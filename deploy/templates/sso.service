@@ -21,6 +21,8 @@ LogsDirectoryMode=0700
 StateDirectory=@@unit:sso@@
 StateDirectoryMode=0700
 Environment=PORTAL_SITE=@@site_file@@
+Environment=PORTAL_ACTOR_KEY_FILE=/etc/@@unit:handbook@@/handbook-public.pem
+Environment=PORTAL_ACTOR_PAGES=@@handbook_audience@@
 EnvironmentFile=-/etc/@@unit:sso@@/sso.env
 WorkingDirectory=@@code@@
 # one worker: the sign-in throttle is in memory

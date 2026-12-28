@@ -28,6 +28,13 @@ eq-sandbox = { path = "../equation-sandbox" }
 items = 10000
 size  = "1m"
 
+# 모델이 앱에서 하는 일의 처음 값: no(끔) · ask(물어보고) · yes(바로). 사람마다 앱마다 승인 화면에서 바꾼다(docs/apps.md).
+# 적지 않은 것은 no 다.
+[acting]
+read   = "yes"
+write  = "ask"
+remove = "ask"
+
 # 호스트의 값은 Kerberos realm 에서 나온다(src/portal/facts.py). 다르게 할 것만 적는다.
 [site]
 aliases       = ["m00nny.kr"]

@@ -1,7 +1,7 @@
 """What the site's files say, read into the one form portal/site.py checks (docs/apps.md is their guide).
 
     deploy/site.toml        `apps` (which, in the menu's order), [site] (the host's facts), [source] (where an app
-                            comes from, when that is not apps/<id>), [storage] (how much a person may keep in an app)
+                            comes from, when that is not apps/<id>), [storage] (how much a person may keep in an app), [acting] (what a model may do in them until a person says)
     deploy/look.toml        what the settings page offers over the theme: palettes, corners, fonts, sizes
     <the app>/app.toml      one app, in its own folder: how it is drawn and served, then its words by language
 
@@ -36,6 +36,9 @@ ROUTES = {
     "form": {"auth": "public", "limit": "login", "burst": 5, "body": "16k"},  # a form for someone with no account yet
     "open": {"auth": "public"},  # no sign-in: public files, or a service that asks for its own key
 }
+# [acting]: what a model may do in an app until its person says (portal/acting.py): for each deed, the words there are
+NO, ASK, YES = "no", "ask", "yes"
+DEEDS: dict[str, tuple[str, ...]] = {"read": (NO, YES), "write": (NO, ASK, YES), "remove": (NO, ASK, YES)}
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
         "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask",
         "kind", "provides", "host", "open", "opens")
@@ -122,7 +125,7 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
     """({site, look, app: [...]}, {an app that is not where its source says: that place}). An `[[app]]` written in the
     site file itself is one more app, in the same words as an app.toml."""
     data, apps, absent = _toml(site_file), [], {}
-    _only(str(site_file), data, ("apps", "site", "source", "storage", "app"), "tables")
+    _only(str(site_file), data, ("apps", "site", "source", "storage", "acting", "app"), "tables")
     storage = data.get("storage", {}) | (_toml(local).get("storage", {}) if local and local.exists() else {})
     _only(f"{site_file}: [storage]", storage, STORAGE)
     for app, source in sources(site_file, local).items():
@@ -136,7 +139,8 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
         apps.append(app_of(d, source.folder(app, fetched), storage, guest=source != Source()))
     apps += [app_of(d, storage=storage) for d in data.get("app", [])]
     look = look_file(site_file)
-    return {"site": data.get("site", {}), "look": look_of(_toml(look)) if look.exists() else {}, "app": apps}, absent
+    acting = data.get("acting", {}) | (_toml(local).get("acting", {}) if local and local.exists() else {})
+    return {"site": data.get("site", {}), "look": look_of(_toml(look)) if look.exists() else {}, "acting": acting, "app": apps}, absent
 
 
 # ── an app ───────────────────────────────────────────────────────────────

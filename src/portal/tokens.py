@@ -34,23 +34,38 @@ def load_public_key(path: str):
     return load_pem_public_key(Path(path).read_bytes())
 
 
-def issue(private_key, issuer: str, audience: str, uid: str, ttl: int = 60) -> str:
+def issue(private_key, issuer: str, audience: str, uid: str, ttl: int = 60, **more) -> str:
+    """`more`: what else the token says. `fresh`: a password was given in the session it comes from; `act`, `scope`, `app`:
+    it is not the person who comes with it but who acts for them, for this deed in this app (portal/acting.py)."""
     now = int(time.time())
-    return jwt.encode({"iss": issuer, "aud": audience, "sub": uid, "iat": now, "exp": now + ttl},
+    return jwt.encode({"iss": issuer, "aud": audience, "sub": uid, "iat": now, "exp": now + ttl, **more},
                       private_key, algorithm=ALGORITHM)
 
 
-def verify(public_key, token: str, issuer: str, audience: str) -> str:
-    """The uid in a valid token for `audience`; TokenError otherwise."""
+def claims(public_key, token: str, issuer: str, audience: str) -> dict:
+    """All that a valid token for `audience` says; TokenError otherwise."""
     try:
-        claims = jwt.decode(token, public_key, algorithms=[ALGORITHM], audience=audience, issuer=issuer,
-                            leeway=LEEWAY, options={"require": ["exp", "iat", "sub", "aud", "iss"]})
+        return jwt.decode(token, public_key, algorithms=[ALGORITHM], audience=audience, issuer=issuer,
+                          leeway=LEEWAY, options={"require": ["exp", "iat", "sub", "aud", "iss"]})
     except jwt.PyJWTError as e:
         raise TokenError(str(e)) from e
-    return str(claims["sub"])
 
 
-def genkey(directory: str) -> None:
+def verify(public_key, token: str, issuer: str, audience: str, deed: str = "", app: str = "") -> str:
+    """The uid in a valid token for `audience`; TokenError otherwise. One of somebody who acts for the person is refused,
+    unless it is for this very `deed` in this very `app`: a service that names neither answers the person alone."""
+    c = claims(public_key, token, issuer, audience)
+    if "act" in c and not (deed and c.get("scope") == deed and c.get("app") == app):
+        raise TokenError("the token of who acts for a person, where it does not reach")
+    return str(c["sub"])
+
+
+def acting(public_key, token: str, issuer: str, audience: str) -> bool:
+    """Whether a token `verify` took is one of somebody who acts for the person."""
+    return "act" in claims(public_key, token, issuer, audience)
+
+
+def genkey(directory: str, name: str = "sso") -> None:
     import os
 
     from cryptography.hazmat.primitives import serialization
@@ -59,14 +74,14 @@ def genkey(directory: str) -> None:
     d = Path(directory)
     d.mkdir(parents=True, exist_ok=True)
     key = Ed25519PrivateKey.generate()
-    priv = d / "sso-signing.pem"
+    priv = d / f"{name}-signing.pem"
     if priv.exists():
         raise SystemExit(f"{priv} exists; remove it first to rotate the key")
     fd = os.open(priv, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                   serialization.NoEncryption()))
-    pub = d / "sso-public.pem"
+    pub = d / f"{name}-public.pem"
     pub.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
                                                   serialization.PublicFormat.SubjectPublicKeyInfo))
     pub.chmod(0o644)
@@ -74,7 +89,7 @@ def genkey(directory: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "genkey":
-        genkey(sys.argv[2])
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "genkey":
+        genkey(*sys.argv[2:])
     else:
-        raise SystemExit("usage: python -m portal.tokens genkey <directory>")
+        raise SystemExit("usage: python -m portal.tokens genkey <directory> [<name>]")

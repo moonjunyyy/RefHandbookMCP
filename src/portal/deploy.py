@@ -20,7 +20,7 @@ rendered from deploy/templates: nothing on the host is named by hand. Run it aga
                this site's realm, DNs and current admins, for the directory's admin to merge; and
                {samba.ldif,smb-passdb.conf}: Samba's side of the SMB passwords (docs/smb.md)
     once       /etc/<unit>/<role>.env (secrets and local overrides; never overwritten), the SSO's token
-               key pair, the handbook's agent key pair
+               key pair, the handbook's two (who a model acts for, the agents' keys)
     then       nginx -t, daemon-reload, enable, restart, the sandbox check; and what only an admin can
                do (the Kerberos keytabs), with the exact commands
 
@@ -416,12 +416,12 @@ def _fill_secret(env: Path, key: str) -> bool:
 
 
 def _key_pair(module: str, directory: Path, private: str, public: str, sh: Run, python: Path, notes: list[str],
-              owner: tuple[int, int] | None) -> None:
+              owner: tuple[int, int] | None, *named: str) -> None:
     """A key pair made once by `python -m <module> ... <directory>` (portal.tokens, the agent keys); the
     private half 0400 (owned by `owner`, else root's), the public half 0644."""
     if not (directory / private).exists():
         verb = "genkey" if module == "portal.tokens" else "gen"
-        if sh([str(python), "-m", module, verb, str(directory)]) == 0:
+        if sh([str(python), "-m", module, verb, str(directory), *named]) == 0:
             notes.append(f"made the key pair {private}, {public} in /{directory.relative_to(directory.anchor)}")
         else:
             notes.append(f"could not make {private} in {directory}: rerun the installer")
@@ -451,6 +451,10 @@ def _secrets(f: Facts, root: Path, sh: Run, real: bool, notes: list[str]) -> Non
     sso_ids = _ids(f.user("sso"))
     _key_pair("portal.tokens", root / "etc" / f.unit("sso"), "sso-signing.pem", "sso-public.pem", sh, python, notes,
               sso_ids if real and sso_ids[0] >= 0 else None)  # the SSO signs; every backend reads the public half
+    # who a model acts for: the handbook signs it, the sign-in checks it (portal/acting.py)
+    book_ids = _ids(f.user("handbook"))
+    _key_pair("portal.tokens", root / "etc" / f.unit("handbook"), "handbook-signing.pem", "handbook-public.pem", sh, python, notes,
+              book_ids if real and book_ids[0] >= 0 else None, "handbook")
     # the runner's credential (LoadCredential reads it as root); the server holds the public half
     _key_pair("refhandbook.agents.keys", root / "etc" / f.unit("handbook"), "agent-keys", "agent-keys.pub", sh,
               python, notes, None)

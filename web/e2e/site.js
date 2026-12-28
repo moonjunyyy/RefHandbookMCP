@@ -49,6 +49,8 @@ module.exports = {
       return json(route, 200, { cards: standing.map(card), pages: standing.map((id) => ({ app: id, module: `/apps/${id}/app.js`, paths: [`/apps/${id}/`] })),
         kinds: {}, parts: {}, waits: admin ? Object.values(apps).filter((a) => a.versions[0].state === 'offered').length : 0 });
     }
+    if (rest === '/apps') return json(route, 200, { me: uid, offers: Object.keys(apps).filter(mine).map(brief),
+      apps: [{ id: 'wordgen', title: '글타래', icon: '🔤', description: '', keeps: true }, { id: 'eq-sandbox', title: '수식 샌드박스', icon: '∑', description: '', keeps: true }, { id: 'calendar', title: '캘린더', icon: '📅', description: '', keeps: false }] });
     if (rest === '/offers' && method === 'GET') return json(route, 200, { offers: Object.keys(apps).filter(mine).map(brief), me: uid, admin });
     if (rest === '/offers') {
       const d = body(req), id = /id = "([^"]*)"/.exec(d.declaration)[1];

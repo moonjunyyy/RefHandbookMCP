@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import declared
-from .declared import NAME, SiteError
+from .declared import DEEDS, NAME, SiteError
 from .i18n import N_, catalog, t
 
 # A widget's room on the main page's grid (docs/frame.md §4): the one declaration — the frame receives it
@@ -341,6 +341,7 @@ class App:
 class Site:
     apps: tuple[App, ...] = field(default_factory=tuple)
     look: dict = field(default_factory=dict, compare=False, hash=False)  # look.toml, checked (_look)
+    acting: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # [acting]: what a model may do in an app, until its person says (acting.py)
     absent: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # an app of the list whose declaration is not where its source says: that place
 
     def look_in(self, lang: str) -> dict:
@@ -648,7 +649,15 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             seen_paths.add(key)
             if not (r.upstream or a.upstream) and not any(d in r.nginx for d in ("alias", "return", "rewrite")):
                 raise SiteError(f"app {a.id}: route {r.path} has no upstream (and no alias/return/rewrite of its own)")
-    return Site(tuple(apps), _look(data), absent)
+    return Site(tuple(apps), _look(data), _acting(data.get("acting", {})), absent)
+
+
+def _acting(said: dict) -> dict[str, str]:
+    """[acting] of the site file: for each deed, the word it starts with (portal/acting.py). Not said: no."""
+    for deed, say in said.items():
+        if say not in DEEDS.get(deed, ()):
+            raise SiteError(f"[acting]: {deed} = {say!r}; it says " + ", ".join(f"{d} ({' | '.join(x)})" for d, x in DEEDS.items()))
+    return dict(said)
 
 
 def _module(a: App, path: str, what: str) -> str:

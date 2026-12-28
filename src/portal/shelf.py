@@ -340,15 +340,19 @@ class Shelf:
             self._on = None
 
 
-def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request], str | None], is_admin: Callable[[str], bool]) -> None:
+def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request], str | None], is_admin: Callable[[str], bool],
+            acting: Callable[[Request], str | None] = lambda r: None, groups_of: Callable[[str], set[str]] = lambda uid: set()) -> None:
+    """`who`: the person who asks; `acting`: the one a model acts for (portal/acting.py), as far as its token goes. A model has
+    what is this person's and nothing an administrator has besides: what is decided here is never decided by one."""
     api = endpoint(origin=origin)
 
     def user(request: Request, own: str = "", admins: bool = False) -> tuple[str, bool]:
         """Who asks, and whether they administer; `own`: an app only its author and the administrators know of."""
         uid = who(request)
+        model = uid is None and not admins and (uid := acting(request)) is not None
         if uid is None:
             raise unauthorized()
-        admin = is_admin(uid)
+        admin = not model and is_admin(uid)
         if admins and not admin:
             raise forbidden(t("관리자만 할 수 있습니다."))
         if own and not (admin and shelf.author(own)) and shelf.author(own) != uid:
@@ -374,6 +378,20 @@ def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request],
         waits = shelf.db.execute("SELECT count(*) FROM versions WHERE state = ?", (OFFERED,)).fetchone()[0] if admin else 0
         return {"cards": [card(a, lang) | {"by": shelf.author(a.id)} for a in on.values()], "pages": [drawn(a) for a in on.values()],
                 "kinds": {k.name: k.href for a in on.values() for k in a.kinds}, "parts": {a.id: a.provides for a in on.values() if a.provides}, "waits": waits}
+
+    @route("GET", f"{API}/apps")
+    async def everything(request: Request) -> Any:
+        """Every app there is for this person, installed or of the shelf, and what they handed in: `keeps`, whether it has a
+        store of theirs."""
+        uid, _ = user(request)
+        lang = i18n.current()
+
+        def get() -> Any:
+            mine = groups_of(uid)
+            there = [a for a in shelf.site.apps if a.card and (not a.groups or set(a.groups) & mine)] + list(shelf.on().values())
+            return [{"id": a.id, "title": a.text("title", lang) or a.id, "icon": a.icon, "description": a.text("description", lang),
+                     "keeps": a.storage is not None, **({"by": by} if (by := shelf.author(a.id)) and a.id in shelf.on() else {})} for a in there]
+        return {"apps": await run_in_threadpool(get), "offers": await run_in_threadpool(shelf.list, uid, False, lang), "me": uid}
 
     @route("GET", f"{API}/offers")
     async def offers(request: Request) -> Any:

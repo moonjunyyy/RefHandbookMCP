@@ -146,6 +146,7 @@ card capability record, an import) save without a base and replace what is store
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
 | `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window; one that goes on is an item of the session's queue, which comes up by itself once it has ended with what it came to — nothing waits for it, no turn ends for it — and, with a topic, a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits; of one that still runs it gives the end of what it has said so far, and `output` all of it). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
+| `app_read`, `app_write` | The apps of the site the server stands in: which there are, handing in one built in the sandbox, what an app keeps for the person. How far a model may go is the person's choice, app by app (docs/apps.md "모델이 앱을 다루는 길") |
 | `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
@@ -251,7 +252,8 @@ held 65 GB, 10 of them anything's only copy. `end` names what stands at the top 
 (over all the sessions it went on in), and the model removes what is done with before it replies. At most once a day
 `start` puts what nothing has written in for 7 days into that conversation's queue, behind its own work, with the card
 `sys-leavings`: doubled, or made again at will, or a step that is over, goes unasked; the only copy of something is
-moved where it belongs. The server itself removes nothing.
+moved where it belongs. The server itself removes nothing. How much of it is used, by folder, the person sees at
+`/sandbox/use` (docs/agents.md §9).
 
 **What a write needed** (`gates.py`). The steps of the procedure whose occasion the server can see —
 the card a write's occasion needs (intent, types, correction, evidence …), the topic's reading and frame

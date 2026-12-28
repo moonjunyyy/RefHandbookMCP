@@ -236,6 +236,12 @@ class Settings:
     # keeps them open for sso_fresh_age seconds (0: as long as the session).
     sso_devices_db: str = field(default_factory=lambda: _env(
         "SSO_DEVICES_DB", running_dir("STATE_DIRECTORY", _f().state_dir("sso")) + "/devices.db"))
+    # A model that acts for a person (portal/acting.py): what each lets it do, the handbook's public key, and the audience
+    # of the handbook's own pages, whose browser tokens prove the person is there.
+    acting_db: str = field(default_factory=lambda: _env(
+        "ACTING_DB", running_dir("STATE_DIRECTORY", _f().state_dir("sso")) + "/acting.db"))
+    actor_key_file: str = field(default_factory=lambda: _env("ACTOR_KEY_FILE", _f().conf_dir("handbook") + "/handbook-public.pem"))
+    actor_pages: str = field(default_factory=lambda: _env("ACTOR_PAGES", "refhandbook"))
     sso_device_days: int = field(default_factory=lambda: int(_env("SSO_DEVICE_DAYS", "30")))
     sso_fresh_age: int = field(default_factory=lambda: int(_env("SSO_FRESH_AGE", "0")))
 

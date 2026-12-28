@@ -314,7 +314,10 @@ def test_the_handbook_takes_its_settings_from_the_sites_facts(fresh, tmp_path):
                    "RHB_SSO_PUBLIC_KEY_FILE": f"{f.conf_dir('sso')}/sso-public.pem", "RHB_SSO_ISSUER": f.issuer,
                    "RHB_SSO_AUDIENCE": "refhandbook", "RHB_LOGIN_URL": "/auth/login",
                    "RHB_SANDBOX_MOUNT_STAGE": f"/run/{f.name}-mounts", "RHB_SITE_TITLE": f.realm,
-                   "RHB_ADMIN_GROUP": f.admin_group}
+                   "RHB_ADMIN_GROUP": f.admin_group,
+                   # the hand a model has in the site's apps (refhandbook/acts.py): its key, and whom it asks
+                   "RHB_ACT_KEY_FILE": f"{f.conf_dir('handbook')}/handbook-signing.pem", "RHB_EXCHANGE_URL": f"{f.upstream('sso')}/auth/exchange",
+                   "RHB_APPS_URL": f.upstream("apps")}
     files = deploy.rendered(f, SITE)
     runner = files[f"/etc/systemd/system/{f.unit('runner')}.service"][0]
     assert f"User={f.user('handbook')}" in runner and f"StateDirectory={f.unit('handbook')}" in runner

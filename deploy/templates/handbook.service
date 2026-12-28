@@ -14,7 +14,7 @@ Wants=network-online.target
 Type=simple
 User=@@user:handbook@@
 Group=@@user:handbook@@
-# 0755 and root's: the agent key pair lives here (the private half 0400, the runner's credential)
+# 0755 and root's: the agent key pair (the private half 0400, the runner's credential) and the handbook's own (its private half this user's)
 ConfigurationDirectory=@@unit:handbook@@
 ConfigurationDirectoryMode=0755
 StateDirectory=@@unit:handbook@@
@@ -27,6 +27,9 @@ Environment=RHB_SSO_ISSUER=@@issuer@@
 Environment=RHB_SSO_AUDIENCE=@@handbook_audience@@
 Environment=RHB_LOGIN_URL=@@signin@@/login
 Environment=RHB_ADMIN_GROUP=@@admin_group@@
+Environment=RHB_ACT_KEY_FILE=/etc/@@unit:handbook@@/handbook-signing.pem
+Environment=RHB_EXCHANGE_URL=@@upstream:sso@@@@signin@@/exchange
+Environment=RHB_APPS_URL=@@upstream:apps@@
 Environment=RHB_SANDBOX_MOUNT_STAGE=/run/@@name@@-mounts
 EnvironmentFile=-/etc/@@unit:handbook@@/handbook.env
 WorkingDirectory=/var/lib/@@unit:handbook@@

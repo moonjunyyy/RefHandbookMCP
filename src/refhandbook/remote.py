@@ -49,7 +49,7 @@ from portal import stores
 from portal.facts import SIGNIN
 from portal.i18n import N_, t
 
-from . import cap_api
+from . import acts, apps_api, cap_api
 from .page import page
 from .store import Handbook
 
@@ -129,6 +129,9 @@ class Config:
     access_ttl: int = 3600
     refresh_ttl: int = 30 * 86400
     session_ttl: int = 90 * 86400  # absolute: a grant's tokens end this long after it
+    act_key_file: str = ""  # RHB_ACT_KEY_FILE: signs who a model acts for (refhandbook/acts.py); without it, its apps are out of reach
+    exchange_url: str = ""  # RHB_EXCHANGE_URL: the sign-in's token exchange, on this host
+    apps_url: str = ""      # RHB_APPS_URL: the apps' service (portal/apps.py)
     extra_hosts: tuple[str, ...] = ()  # Host headers accepted besides the public host and loopback
 
     @property
@@ -172,6 +175,9 @@ class Config:
             access_ttl=int(_env("RHB_ACCESS_TTL", str(cls.access_ttl))),  # type: ignore[arg-type]
             refresh_ttl=int(_env("RHB_REFRESH_TTL", str(cls.refresh_ttl))),  # type: ignore[arg-type]
             session_ttl=int(_env("RHB_SESSION_TTL", str(cls.session_ttl))),  # type: ignore[arg-type]
+            act_key_file=_url_env("RHB_ACT_KEY_FILE", ""),  # type: ignore[arg-type]
+            exchange_url=_url_env("RHB_EXCHANGE_URL", ""),  # type: ignore[arg-type]
+            apps_url=_url_env("RHB_APPS_URL", ""),  # type: ignore[arg-type]
             extra_hosts=_list("RHB_ALLOWED_HOSTS", ()),
         )
 
@@ -661,6 +667,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     agents_api.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,
                        lock=server._CALLS)
 
+    apps_api.configure(*_acting(cfg), server.asking)
     from .agents import approvals  # the user's channel: what a model proposes, asks for, and may do
 
     approvals.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,
@@ -692,6 +699,23 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
         return PlainTextResponse("ok")
 
     return m
+
+
+def _acting(cfg: Config) -> tuple[acts.Hand | None, acts.Acts | None]:
+    """The hand a model has in the site's apps. A key that is not there yet (the installer makes it) leaves it without one, and
+    nothing else is held up."""
+    from portal import tokens
+
+    if not (cfg.act_key_file and cfg.exchange_url and cfg.apps_url):
+        return None, None
+    try:
+        key = tokens.load_private_key(cfg.act_key_file)
+    except (OSError, ValueError) as e:
+        log.warning("the site's apps are out of the models' reach: %s", e)
+        return None, None
+    issuer = cfg.sso_issuer or cfg.public_url
+    place = acts.Place(key, cfg.exchange_url, f"{issuer}{SIGNIN}/exchange", cfg.apps_url.rstrip("/"), cfg.public_url)
+    return acts.Hand(place), acts.Acts(str(Path(cfg.data_dir) / "acts.db"))
 
 
 def _authorization_server_routes(app, auth: AuthSettings, provider: SQLiteOAuthProvider) -> None:  # noqa: ANN001

@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from . import agents_api, cap_api, entry_api, gates, graphs, render, reports, work_api
+from . import agents_api, apps_api, cap_api, entry_api, gates, graphs, render, reports, work_api
 from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
@@ -366,5 +366,7 @@ cap_api.configure(handbook, _CALLS)
 agents_api.configure(handbook, _CALLS)
 for _fn in cap_api.WRITE_TOOLS + agents_api.WRITE_TOOLS:
     tool(APPEND)(_fn)
-for _fn in agents_api.READ_TOOLS:
+for _fn in agents_api.READ_TOOLS + apps_api.READ_TOOLS:
     tool(READ)(_fn)
+for _fn in apps_api.WRITE_TOOLS:
+    tool(DELETE)(_fn)

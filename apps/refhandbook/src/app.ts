@@ -5,6 +5,7 @@ import { go, wears } from '/auth/static/site.js';
 import { app } from '/apps/site/shared/1/app.js';
 import { t } from './i18n';
 import * as agents from './agents';
+import { entrusted } from './acts';
 import * as approvals from './approvals';
 import { presets } from './flows';
 import * as sandbox from './sandbox';
@@ -26,6 +27,7 @@ export default app(ctx => [
   [/^\/agents\/keys\/?$/, agents.keys],
   [/^\/agents\/files(?:\/([0-9a-z]+))?\/?$/, agents.files],
   [/^\/approvals\/?$/, approvals.waiting],
+  [/^\/approvals\/apps\/?$/, entrusted],
   [/^\/approvals\/runs\/([^/]+)\/?$/, approvals.runAsked],
   [/^\/approvals\/records\/?$/, approvals.records],
   [/^\/approvals\/records\/([^/]+)\/([^/]+)\/?$/, approvals.record],
@@ -35,6 +37,7 @@ export default app(ctx => [
     go(to.replace(/^\/sandbox\/containers\/?$/, '/sandbox') + location.search);
   }],
   [/^\/sandbox\/?$/, sandbox.containers],
+  [/^\/sandbox\/use\/?$/, async () => (await import('./use')).use()],
   [/^\/sandbox\/containers\/([^/]+)\/?$/, name => sandbox.container(ctx, name)],
   [/^\/sandbox\/new-container\/?$/, () => sandbox.container(ctx)],
   [/^\/sandbox\/images\/?$/, sandbox.images],

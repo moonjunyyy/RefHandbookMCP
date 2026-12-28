@@ -488,6 +488,7 @@ STORES = (
     Kept("portal", "invites.db", "PORTAL_INVITES_DB", "portal.invites:FORM"),
     Kept("portal", "projects.db", "PORTAL_PROJECTS_DB", "portal.projects:FORM"),
     Kept("sso", "devices.db", "PORTAL_SSO_DEVICES_DB", "portal.devices:FORM"),
+    Kept("sso", "acting.db", "PORTAL_ACTING_DB", "portal.acting:FORM"),
     Kept("apps", "store.db", "PORTAL_APPS_DB", "portal.apps:FORM"),
     Kept("apps", "blog.db", "PORTAL_BLOG_DB", "portal.blog:FORM"),
     Kept("apps", "shelf.db", "PORTAL_SHELF_DB", "portal.shelf:FORM"),
@@ -495,6 +496,7 @@ STORES = (
     Kept("calendar", "calendar.db", "PORTAL_CALENDAR_DB", "portal.calendar:FORM"),
     Kept("handbook", "auth.db", "RHB_DATA_DIR", "refhandbook.remote:AUTH_FORM", folder=True),
     Kept("handbook", "board.db", "RHB_DATA_DIR", "refhandbook.board:FORM", folder=True),
+    Kept("handbook", "acts.db", "RHB_DATA_DIR", "refhandbook.acts:FORM", folder=True),
     Kept("handbook", "agent-keys.db", "RHB_DATA_DIR", "refhandbook.agents.keys:FORM", folder=True, also=("runner",)),
 )
 

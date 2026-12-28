@@ -19,7 +19,8 @@ OPENS = {  # the store -> what opens it: a class of the services, and what it is
     "projects": ("portal.projects:ProjectStore",), "devices": ("portal.devices:DeviceStore", "a secret"),
     "apps": ("portal.apps:Store",), "blog": ("portal.blog:Blog", None), "shelf": ("portal.shelf:Shelf", SimpleNamespace(apps=()), None), "vault": ("portal.vault:Registry",), "calendar": ("portal.calendar:Store",),
     "auth": ("refhandbook.remote:SQLiteOAuthProvider",), "agent-keys": ("refhandbook.agents.keys:KeyStore",),
-    "board": ("refhandbook.board:Board",), "reports": ("refhandbook.reports:Reports",)}
+    "board": ("refhandbook.board:Board",), "reports": ("refhandbook.reports:Reports",),
+    "acts": ("refhandbook.acts:Acts",), "acting": ("portal.acting:Choices", {})}
 SAME_FILE = {"reports": "board"}
 VALUES = {"TEXT": lambda i: f"글 {i}", "INTEGER": lambda i: i, "REAL": lambda i: i + 0.5, "BLOB": lambda i: bytes([i])}
 
@@ -30,7 +31,10 @@ def open_(name: str, folder: Path):  # noqa: ANN201
     make, path = getattr(importlib.import_module(module), cls), folder / f"{SAME_FILE.get(name, name)}.db"
     if "cfg" in inspect.signature(make).parameters:  # it names its own file in the data directory
         return make(SimpleNamespace(data_dir=folder, public_url="https://site.test"))
-    return make(str(path), *more)
+    made = make(str(path), *more)
+    if hasattr(made, "_open"):  # one that makes its file only when it first has something to keep
+        made._open(create=True)
+    return made
 
 
 def fill(db: sqlite3.Connection, rows: int = 3) -> None:
