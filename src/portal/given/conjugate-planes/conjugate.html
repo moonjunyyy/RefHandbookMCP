@@ -19,7 +19,8 @@
 #left { cursor: grab; } #left:active { cursor: grabbing; }
 #right { border-left: 1px solid var(--line); }
 @media (max-width: 44rem) { .pair { grid-template-columns: 1fr; } #right { border-left: 0; border-top: 1px solid var(--line); } .board h1 + p { min-height: 0; } }
-.pair text { font-family: var(--sans); }
+.pair text { font-family: var(--sans); white-space: pre; }
+.says b { white-space: pre-wrap; }
 .says { margin: 0; padding: var(--s3); border-radius: var(--control-radius); background: var(--soft); text-align: center; }
 .says b { display: block; font-size: 1.15rem; line-height: 1.5; } .says span { color: var(--muted); }
 #nav { margin-bottom: var(--s3); }
@@ -46,6 +47,10 @@
   <label>시간 t <output id="tv"></output><input id="time" type="range" min="0" max="1" step=".005" value=".125"></label>
   <label>주파수 f <output id="fv"></output><input id="freq" type="range" min="0" max="8" step=".05" value="2"></label>
 </div>
+<div class="fig-knobs" id="legs" hidden>
+  <label>전류 I <output id="curV"></output><input id="cur" type="range" min=".2" max="4" step=".1" value="3"></label>
+  <label>저항 R <output id="resV"></output><input id="res" type="range" min=".5" max="2.5" step=".1" value="2"></label>
+</div>
 <div class="fig-bar" id="presets">
   <button type="button" class="secondary" data-phi="0">저항</button>
   <button type="button" class="secondary" data-phi="90">코일</button>
@@ -62,6 +67,7 @@ const el = k => document.getElementById(k), num = k => +el(k).value, pi = Math.P
 // 색은 토큰의 이름이다: 밝게와 어둡게가 바뀌면 그림이 저절로 따라온다
 const N = 'var(--text)', E = 'var(--volt)', B = 'var(--amp)', O = 'var(--mark)', G = 'var(--muted)', D = 'var(--grid)', W = 'var(--card)';
 const ORDER = [0, 6, 1, 2, 3, 4, 5], FULL = 4;  // FULL: 네 칸이 뜻하는 전류(A)
+const LEFT = 584, RIGHT = 858, SPAN = 200;  // 르장드르 변환: 두 그래프의 원점과 네 칸의 너비
 const modes = ['공액과 전력', '전류와 저항', '직렬과 병렬', '코일과 커패시터', '르장드르 변환', '푸리에 변환', '네 직사각형'];
 const titles = ['반대로 도는 두 평면, 남는 것은 위상차', '전압을 고정하면 넓이가 보존된다', '공통으로 묶인 축과 더해지는 축', '두 장에 저장되는 에너지', '좌표를 정할까, 기울기를 정할까?', '시간과 주파수가 만드는 회전', '두 복소평면의 곱을 네 넓이로 펼치기'];
 const sub = ['전압과 전류를 함께 돌리면 전류의 공액은 반대로 돈다. 두 각을 더하면 공통 위상이 사라진다.', '전압과 전류의 비를 구할 때도 공액을 쓴다. 두 크기는 반비례하고 두 위상의 차이는 임피던스의 각이 된다.', '같은 임피던스 Z 두 개를 연결한다. 직렬은 전류를 공유하고, 병렬은 전압을 공유한다.', '같은 전류를 흘려도 코일과 커패시터에 걸리는 전압은 반대 방향이다.', '저항에서 전류를 정하면 점이 정해진다. 전압을 정하면 같은 점에 닿는 접선의 기울기가 정해진다.', '같은 위상을 서로 반대 방향으로 읽는 두 복소 지수함수가 푸리에 변환과 역변환에 쓰인다.', 'V = a + jb,   I = c + jd 로 놓는다. 아래 평면에서는 I* = c − jd 이므로 허수 성분의 부호가 바뀐다.'];
@@ -88,13 +94,14 @@ function plane(y, deg, sg, c, label, r) {
 }
 function draw() {
   const i = num('amp'), h = num('theta'), a = num('phi'), z = 10 / i, r = z * cos(a * rad), x = z * sin(a * rad), p = 10 * i * cos(a * rad), q = 10 * i * sin(a * rad), t = num('time'), f = num('freq'), u = 360 * t * f;
-  for (const [id, v] of Object.entries({ ampV: fmt(i) + ' A', thetaV: fmt(h) + '°', phiV: fmt(a) + '°', tv: t.toFixed(3) + ' s', fv: fmt(f) + ' Hz' })) el(id).textContent = v;
+  const I = num('cur'), Rr = num('res'), Vr = Rr * I;  // 르장드르 변환의 장: R을 고정하고 I만 움직인다
+  for (const [id, v] of Object.entries({ curV: fmt(I) + ' A', resV: fmt(Rr) + ' Ω', ampV: fmt(i) + ' A', thetaV: fmt(h) + '°', phiV: fmt(a) + '°', tv: t.toFixed(3) + ' s', fv: fmt(f) + ' Hz' })) el(id).textContent = v;
   el('title').textContent = titles[page]; el('sub').textContent = sub[page];
   // ── 왼쪽: 두 평면
   markup = '';
-  const aa = page === 5 ? u : h + a, bb = page === 5 ? -u : -h;
-  const v = plane(356, aa, 1, E, page === 5 ? '역변환 핵   ∠ ' + ang(u) : 'V   =   10 V   ∠ ' + ang(aa), 1);
-  const w = plane(631, bb, -1, B, page === 5 ? '변환 핵   ∠ ' + ang(-u) : 'I*   =   ' + fmt(i) + ' A   ∠ ' + ang(-h), page === 5 ? 1 : i / FULL);
+  const aa = page === 5 ? u : page === 4 ? h : h + a, bb = page === 5 ? -u : -h;
+  const v = plane(356, aa, 1, E, page === 5 ? '역변환 핵   ∠ ' + ang(u) : page === 4 ? 'Vᵣ   =   ' + fmt(Vr) + ' V   ∠ ' + ang(h) : 'V   =   10 V   ∠ ' + ang(aa), page === 4 ? Vr / 10 : 1);
+  const w = plane(631, bb, -1, B, page === 5 ? '변환 핵   ∠ ' + ang(-u) : 'I*   =   ' + fmt(page === 4 ? I : i) + ' A   ∠ ' + ang(-h), page === 5 ? 1 : (page === 4 ? I : i) / FULL);
   L(v, w, O, 2, '5 6'); dot(v, E); dot(w, B);
   el('left').innerHTML = markup;
   // ── 오른쪽: 이 장의 그림
@@ -122,7 +129,7 @@ function draw() {
     for (let j = 0; j < 2; j++) {
       const y = 337 + j * 222, c = j ? E : B;
       row(y - 36, j ? '병렬   ·   전압 고정' : '직렬   ·   전류 고정', c);
-      for (const k of [0, 1]) { const b = 631 + k * 182; A([b, y], [b + 174, y], c, 5); T(b + 84, y + 33, j ? fmt(i) + ' A' : '10 V', c, 20); }
+      for (const k of [0, 1]) { const n = j ? 174 * i / FULL : 174, b = 631 + k * (n + 8); A([b, y], [b + n, y], c, 5); T(b + n / 2, y + 33, j ? fmt(i) + ' A' : '10 V', c, 20); }
       row(y + 89, j ? '전류 합 ' + fmt(i * 2) + ' A     |Z합| = ' + fmt(z / 2) + ' Ω' : '전압 합 20 V     |Z합| = ' + fmt(2 * z) + ' Ω');
     }
     formula('직렬   Z합 = Z₁ + Z₂            병렬   Y합 = Y₁ + Y₂', 'Y = 1/Z = Z*/|Z|² 이므로 어드미턴스의 위상은 −φ다.  φ를 0°로 두면 직렬·병렬 저항이 된다.');
@@ -140,25 +147,41 @@ function draw() {
     row(708, '주황색은 현재 위상차  ' + fmt(a) + '°', O, 20);
     formula('Zʟ = jωL     ↔     Zᴄ = 1/(jωC)', '순간 저장 에너지     자기장  W = Li²/2     ↔     전기장  W = Cv²/2      ·      코일과 커패시터의 Q는 부호가 반대다.');
   } else if (page === 4) {
-    title('저항 성분의 소산 함수 Ψ');
-    const x0 = 644, y0 = 538, sc = 118 / Math.max(1, r * i * i / 2), F = k => r * k * k * .5 * sc, U = F(i), sx = 316 / (1.4 * i), b = [x0 + sx * i, y0 - U];
-    L([x0, 267], [x0, 684], G); L([x0, 538], [1023, 538], G); T(1031, 565, 'I'); T(617, 278, 'Ψ');
-    curve(t => [x0 + 316 * t, y0 - F(1.4 * i * t)], B, 5);
-    L([x0, y0 + U], [x0 + 316, y0 - 1.8 * U], O, 3); L(b, [b[0], 538], D, 3, '6 6'); dot(b, O, 8); dot([x0, y0 + U], O);
-    row(715, r < .0001 ? 'R = 0에서는 기울기가 0으로 고정된다.' : '기울기  Vᵣ = RI = ' + fmt(r * i) + ' V', O, 21);
-    formula('Ψ(I) = RI²/2     ↔     Ψ*(Vᵣ) = Vᵣ²/(2R)      (R > 0)', '왼쪽에서 저항 성분만 취해 R을 고정한 곡선이다. 코일에서는 쇄교자속 λ와 전류 i, 커패시터에서는 전하 q와 전압 v가 짝이다.');
+    title('저항 성분의 소산 함수 Ψ와 짝 Ψ*');
+    // 같은 저항을 두 번 읽는다. 왼쪽은 전류가 좌표이고 전압이 기울기, 오른쪽은 그 반대다. 색은 양을 따라가므로 두 그래프에서 서로 바뀐다
+    const w = Vr * I / 2;
+    for (const [x0, x, full, k, c, s, name, unit, slope, sname, sunit, f, g] of [
+      [LEFT, I, 4, Rr, B, E, 'I', 'A', Vr, 'Vᵣ', 'V', 'Ψ', 'Ψ*'],
+      [RIGHT, Vr, 10, 1 / Rr, E, B, 'Vᵣ', 'V', I, 'I', 'A', 'Ψ*', 'Ψ']]) {
+      const P = (a, e) => [x0 + SPAN * a / full, 500 - 9 * e], end = 1.12 * full;
+      for (let j = 1; j <= 4; j++) L(P(j * full / 4, -20), P(j * full / 4, 20), D, 1);
+      for (let j = -4; j <= 4; j++) L(P(0, 5 * j), P(end, 5 * j), D, 1);
+      L(P(0, -20.5), P(0, 20.5), G, 2); L(P(0, 0), P(end, 0), G, 2);
+      L(P(0, -w), P(x, -w), G, 1.5, '4 5'); L(P(x, -w), P(x, 0), G, 1.5, '4 5');
+      const top = Math.min(end, Math.sqrt(2 * 20.5 / k)), far = Math.min(end, (20.5 + w) / slope);
+      curve(t => P(top * t, k * (top * t) ** 2 / 2), c, 4);
+      L(P(0, -w), P(far, slope * far - w), s, 3);
+      L(P(0, 0), P(x, 0), c, 7); L(P(x, 0), P(x, w), c, 7); L(P(0, 0), P(0, -w), s, 7);
+      dot(P(x, w), O, 8); dot(P(0, -w), O, 5);
+      T(x0, 274, '좌표 ' + name + ' = ' + fmt(x) + ' ' + unit, c, 17, 700, 'start'); T(x0, 298, '기울기 ' + sname + ' = ' + fmt(slope) + ' ' + sunit, s, 17, 700, 'start');
+      const [px, py] = P(x, w / 2), [, qy] = P(0, -w / 2);
+      T(px + 9, py < 480 ? py + 6 : 524, f, c, 19, 700, 'start'); T(x0 - 9, Math.max(qy + 6, 518), g, s, 19, 700, 'end');
+    }
+    row(720, 'Ψ + Ψ* = ' + fmt(w) + ' + ' + fmt(w) + ' = ' + fmt(2 * w) + ' W = Vᵣ I', N, 22);
+    formula('Ψ(I) = RI²/2     ↔     Ψ*(Vᵣ) = Vᵣ²/(2R)', '한쪽의 좌표는 다른 쪽의 기울기이고, 한쪽의 높이는 다른 쪽 접선의 절편이다. 코일에서는 쇄교자속 λ와 전류 i, 커패시터에서는 전하 q와 전압 v가 짝이다.');
   } else if (page === 6) {
     const A_ = 10 * cos((h + a) * rad), b = 10 * sin((h + a) * rad), c = i * cos(h * rad), d = i * sin(h * rad);
     title('V I* = (a + jb)(c − jd)');
     const lengths = [Math.abs(A_), Math.abs(b)], heights = [Math.abs(c), Math.abs(d)];
-    const X = lengths[0] / (lengths[0] + lengths[1]) * 340, Y = heights[0] / (heights[0] + heights[1]) * 270;
+    const perV = 340 / (10 * Math.SQRT2), perA = 270 / (FULL * Math.SQRT2);  // 한 눈금으로 그린다: 전류를 바꾸면 넓이도 그만큼 바뀐다
+    const X = lengths[0] * perV, Y = heights[0] * perA, wide = X + lengths[1] * perV, high = Y + heights[1] * perA, x0 = 820 - wide / 2, y0 = 456 - high / 2;
     const labels = ['ac', 'bc', '−ad', 'bd'];
     for (let k = 0; k < 4; k++) {
-      const m = k % 2, v = k > 1, w = m ? 340 - X : X, f = v ? 270 - Y : Y, u = 650 + (m ? X : 0), y = 321 + (v ? Y : 0), re = k === 0 || k === 3;
+      const m = k % 2, v = k > 1, w = m ? wide - X : X, f = v ? high - Y : Y, u = x0 + (m ? X : 0), y = y0 + (v ? Y : 0), re = k === 0 || k === 3;
       R(u, y, w, f, `color-mix(in srgb, ${re ? B : E} 26%, ${W})`);
-      if (w > 40 && f > 32) T(u + w / 2, y + f / 2 + 7, labels[k], re ? B : E, 21, 700);
+      if (w > 34 && f > 24) T(u + w / 2, y + f / 2 + 7, labels[k], re ? B : E, 21, 700);
     }
-    L([650 + X, 321], [650 + X, 591], W, 3); L([650, 321 + Y], [990, 321 + Y], W, 3);
+    L([x0 + X, y0], [x0 + X, y0 + high], W, 3); L([x0, y0 + Y], [x0 + wide, y0 + Y], W, 3);
     row(291, 'a = ' + fmt(A_) + ' V      b = ' + fmt(b) + ' V', G, 19);
     row(628, 'c = ' + fmt(c) + ' A      d = ' + fmt(d) + ' A', G, 19);
     row(673, 'P = ac + bd = ' + fmt(p) + ' W', B, 22); row(718, 'Q = bc − ad = ' + fmt(q) + ' var', E, 22);
@@ -182,21 +205,30 @@ function select(j) {
   const on = el('nav').querySelector('[aria-pressed="true"]');
   on.append(Object.assign(document.createElement('span'), { className: 'mark' }));
   el('nav').scrollLeft = on.offsetLeft - (el('nav').clientWidth - on.offsetWidth) / 2;
-  el('knobs').hidden = el('presets').hidden = j === 5; el('extra').hidden = j !== 5;
-  el('scale').textContent = j === 5 ? '푸리에 핵의 크기는 언제나 1이므로 두 원의 반경이 같습니다.' : '원의 반경과 화살표의 길이가 크기입니다. 위 평면의 한 칸은 2.5 V, 아래 평면의 한 칸은 1 A입니다.';
-  el('hint').textContent = j === 5 ? '시간과 주파수를 하나씩 바꿔 보세요. 이 장에서는 두 평면에 푸리에 핵을 표시합니다.' : '그림을 드래그하면 평면을 보는 각도가 바뀝니다. 공통 위상을 움직여 오른쪽에 남는 값을 확인하세요.';
+  el('knobs').hidden = j === 4 || j === 5; el('presets').hidden = j === 5; el('extra').hidden = j !== 5; el('legs').hidden = j !== 4;
+  for (const b of document.querySelectorAll('[data-phi]')) b.hidden = j === 4;
+  el('right').style.cursor = j === 4 ? 'ew-resize' : '';
+  el('scale').textContent = j === 5 ? '푸리에 핵의 크기는 언제나 1이므로 두 원의 반경이 같습니다.' : '원의 반경과 화살표의 길이가 크기입니다. 위 평면의 한 칸은 2.5 V, 아래 평면의 한 칸은 1 A입니다.' + (j === 4 ? ' 두 그래프의 가로 한 칸도 같고, 세로 한 칸은 5 W입니다.' : '');
+  el('hint').textContent = j === 5 ? '시간과 주파수를 하나씩 바꿔 보세요. 이 장에서는 두 평면에 푸리에 핵을 표시합니다.' : j === 4 ? '두 그래프의 점을 좌우로 끌어 보세요. 저항을 키우면 왼쪽 곡선은 가팔라지고 오른쪽 곡선은 완만해집니다.' : '그림을 드래그하면 평면을 보는 각도가 바뀝니다. 공통 위상을 움직여 오른쪽에 남는 값을 확인하세요.';
   draw();
 }
 function preset(a) { el('phi').value = a; if (a === 53.13) el('amp').value = 2; draw(); }
-function stop() { clearInterval(timer); timer = 0; el('play').textContent = '공통 위상 회전 ▷'; }
-el('play').onclick = () => { if (timer) return stop(); el('play').textContent = '회전 정지'; timer = setInterval(() => { el('theta').value = (num('theta') + 181) % 360 - 180; draw(); }, 40); };
-el('reset').onclick = () => { stop(); az = -.18; tilt = .43; el('theta').value = 20; el('time').value = .125; el('freq').value = 2; preset(53.13); };
+function stop() { clearInterval(timer); timer = 0; el('play').textContent = page === 4 ? '전류를 오르내리기 ▷' : '공통 위상 회전 ▷'; }
+function sweep() { let k = Math.asin(Math.max(-1, Math.min(1, (num('cur') - 2.1) / 1.9))); return setInterval(() => { k += .03; el('cur').value = 2.1 + 1.9 * sin(k); draw(); }, 40); }
+el('play').onclick = () => { if (timer) return stop(); el('play').textContent = page === 4 ? '멈추기' : '회전 정지'; timer = page === 4 ? sweep() : setInterval(() => { el('theta').value = (num('theta') + 181) % 360 - 180; draw(); }, 40); };
+el('reset').onclick = () => { stop(); az = -.18; tilt = .43; el('theta').value = 20; el('time').value = .125; el('freq').value = 2; el('cur').value = 3; el('res').value = 2; preset(53.13); };
 for (const b of document.querySelectorAll('[data-phi]')) b.onclick = () => preset(+b.dataset.phi);
 for (const x of document.querySelectorAll('input')) x.oninput = draw;
 let drag = null;
 el('left').onpointerdown = e => { drag = [e.clientX, e.clientY, az, tilt]; el('left').setPointerCapture(e.pointerId); };
 el('left').onpointermove = e => { if (!drag) return; az = drag[2] + (e.clientX - drag[0]) * .009; tilt = Math.max(.19, Math.min(.45, drag[3] + (e.clientY - drag[1]) * .004)); draw(); };
 el('left').onpointercancel = el('left').onpointerup = () => { drag = null; };
+// 르장드르 변환: 왼쪽 그래프에서는 전류를, 오른쪽 그래프에서는 전압을 잡아 끈다
+let held = 0;
+const pull = e => { const x = new DOMPoint(e.clientX, e.clientY).matrixTransform(el('right').getScreenCTM().inverse()).x; el('cur').value = held === LEFT ? (x - LEFT) / SPAN * 4 : (x - RIGHT) / SPAN * 10 / num('res'); draw(); };
+el('right').onpointerdown = e => { if (page !== 4) return; stop(); const r = el('right').getBoundingClientRect(); held = e.clientX < r.left + r.width / 2 ? LEFT : RIGHT; el('right').setPointerCapture(e.pointerId); pull(e); };
+el('right').onpointermove = e => { if (held) pull(e); };
+el('right').onpointercancel = el('right').onpointerup = () => { held = 0; };
 select(0);
 </script>
 </body>

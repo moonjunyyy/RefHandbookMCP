@@ -4,7 +4,7 @@ html, body { background: transparent; min-height: 0; }
 body { margin: 0; padding: 0; overflow-x: hidden; }
 body::before, body::after { content: none; }
 .fig-bar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0 0 var(--s3); }
-.fig-bar[hidden], .fig-knobs[hidden] { display: none; }
+:is(.fig-bar, .fig-knobs)[hidden], :is(.fig-bar, .fig-knobs) [hidden] { display: none; }
 /* what a reader turns: a name, its value, and the slider the width of its place */
 .fig-knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--s3); margin: var(--s3) 0; }
 .fig-knobs label { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--s2); align-items: baseline; margin: 0; padding: var(--s2) var(--s3);

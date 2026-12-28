@@ -45,6 +45,22 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   const said = [];
   for (let i = 0; i < 7; i += 1) { await fig.click(`#nav button:nth-child(${i + 1})`); said.push(await fig.evaluate(() => [document.querySelector('#nav [aria-pressed=true]').textContent, document.getElementById('formula').textContent.length > 5, document.querySelectorAll('#right *').length > 8, /NaN|undefined|Infinity/.test(document.body.innerHTML)])); }
   step('일곱 장이 모두 그려진다', said.length === 7 && said.every(([, a, b, bad]) => a && b && !bad), said.map((x) => x[0]).join(' · '));
+  // a knob that only the numbers follow says nothing: the drawing itself has to move with the current
+  const still = await fig.evaluate(() => { const out = [], lines = () => [...document.querySelectorAll('#right > :not(text)')].map((x) => x.outerHTML).join('').match(/-?\d+(\.\d+)?/g).map(Number);
+    for (const b of [...document.querySelectorAll('#nav button')].map((x) => x.textContent)) { [...document.querySelectorAll('#nav button')].find((x) => x.textContent === b).click();
+      const k = ['amp', 'cur'].map((id) => document.getElementById(id)).find((x) => x?.offsetParent); if (!k) continue;
+      const was = k.value, turn = (v) => { k.value = v; k.dispatchEvent(new Event('input')); return lines(); }, low = turn(1), high = turn(4); turn(was);
+      if (low.length === high.length && low.every((v, i) => Math.abs(v - high[i]) < 1)) out.push(b); }
+    return out; });
+  step('전류를 바꾸면 전류 손잡이가 있는 모든 장에서 그림이 움직인다', still.length === 0, still.join());
+  await fig.click('#nav button:has-text("르장드르")');
+  const pair = () => fig.evaluate(() => { const L = [...document.querySelectorAll('#right line')].map((x) => ({ c: x.getAttribute('stroke'), w: +x.getAttribute('stroke-width'), x1: +x.getAttribute('x1'), y1: +x.getAttribute('y1'), x2: +x.getAttribute('x2'), y2: +x.getAttribute('y2') }));
+    const thick = L.filter((l) => l.w === 7), thin = L.filter((l) => l.w === 3);
+    return [0, 1].map((k) => { const [base, high, low] = thick.slice(3 * k, 3 * k + 3), t = thin[k]; return { base: base.c, high: high.c, low: low.c, tangent: t.c, up: Math.round(high.y1 - high.y2), down: Math.round(low.y2 - low.y1), at: Math.round(base.x2 - base.x1), rise: (t.y1 - t.y2) / (t.x2 - t.x1) }; }); });
+  const [l, g] = await pair(); await range('cur', 2); const [l2, g2] = await pair(); await fig.click('#reset');
+  step('르장드르 장은 그래프 둘이고 색이 서로 바뀐다: 한쪽 좌표의 색이 다른 쪽 접선의 색, 한쪽 높이의 길이가 다른 쪽 절편의 길이',
+    l.base === g.tangent && g.base === l.tangent && l.base !== g.base && l.high === g.low && g.high === l.low && l.up === g.down && g.up === l.down, JSON.stringify([l, g]));
+  step('전류를 3 A 에서 2 A 로 줄이면 두 그래프의 좌표와 기울기가 같은 비로 준다', [[l, l2], [g, g2]].every(([a, b]) => Math.abs(b.at / a.at - 2 / 3) < .02 && Math.abs(b.rise / a.rise - 2 / 3) < .02), JSON.stringify([l2, g2]));
   await fig.click('#nav button:nth-child(1)');
   const before = wrong.length;
   const out = await fig.evaluate(async () => { const tried = []; for (const f of [() => document.cookie, () => localStorage.length, () => fetch('/feed.xml').then((x) => x.text()), () => parent.document.title])
