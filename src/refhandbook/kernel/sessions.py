@@ -44,6 +44,18 @@ def _row(g: Graph, sid: str) -> dict[str, Any] | None:
     return dict(r) if r else None
 
 
+def known(g: Graph, sid: str, scope: str) -> dict[str, Any] | None:
+    """A session of this scope by its token, open or over; None when there was never one."""
+    s = _row(g, (sid or "").strip())
+    return s if s is not None and s["scope"] == scope else None
+
+
+def over(g: Graph, sid: str, scope: str) -> str:
+    """' (it ended at 14:30)' for a session that is over; '' for a token that never was one."""
+    s = known(g, sid, scope)
+    return "" if s is None or s["closed"] is None else f" (it ended at {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['closed']))})"
+
+
 def get(g: Graph, sid: str, scope: str | None = None) -> dict[str, Any]:
     s = _row(g, (sid or "").strip())
     if s is None or s["closed"] is not None or (scope is not None and s["scope"] != scope):

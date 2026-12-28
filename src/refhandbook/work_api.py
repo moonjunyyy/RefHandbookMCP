@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, reports, workqueue
+from . import gates, graphs, naming, reports, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -41,6 +41,8 @@ WINDOW = 30 * 60.0     # "in use": a session was used this recently
 MAX_TEXT = 400         # one statement
 MAX_EVIDENCE = 400     # how it is known: a method and a locator, not the derivation
 MAX_MAP = 2000         # a topic's map: where its things are
+MAX_SYNCED = 80        # what a document was last brought to: a commit, a hash, a date
+ONE = "two sentences at most, two clauses about a semicolon at most, no list and no second paragraph"  # what `statements` takes for one
 SHOWN = 12             # how many lines of one kind a view lists
 DUE_HEADING = "DUE"    # start's list of the plans whose awaited work has ended
 LINKS = (work.BASIS, "on", "replaces", "member", "of", "under", work.AWAITS)
@@ -122,13 +124,27 @@ def _end(g: Graph, s: dict[str, Any], why: str) -> None:
     g.log("kernel", f"session {s['id']} {why}", STORE)
 
 
+def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[dict[str, Any], str]:
+    """A session for a conversation, and the words that say so. `before`: the one it named, which is over — the
+    conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again)."""
+    now = time.time() if now is None else now
+    old = sessions.known(g, before, STORE) if before.strip() else None
+    if old is not None and old["closed"] is None:
+        _end(g, old, "ran out")
+    s, _ = sessions.open(g, STORE, "chat", now=now)
+    scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
+    return s, "" if not before.strip() else (f" ({before.strip()} is over: this conversation goes on in {s['id']})" if old
+                                             else f" ({before.strip()!r} is no session of this store: this is a new one)")
+
+
 def _session(g: Graph, sid: str) -> dict[str, Any]:
     """The open session `sid`, marked as used now; a refusal that says to start otherwise."""
     try:
         s = sessions.get(g, sid, STORE)
     except sessions.SessionError:
-        raise WorkError(f"REFUSED: no open session {sid!r}. start opens one: it is the first call of every "
-                        "conversation, and every write names the session it returns. Nothing was written.") from None
+        raise WorkError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid, STORE)}. start opens one: it is the first call of every "
+                        "conversation, and pop(said=…) does when the user has written again; every write names the session "
+                        "they return. Nothing was written.") from None
     now = time.time()
     if now - s["active"] > IDLE:
         _end(g, s, "ran out")
@@ -168,7 +184,7 @@ def _feedback() -> list[str]:
     """For an administrator's conversation: how much stands on the site's list of what got in people's way."""
     list_, uid, admin = reports.here() or (None, "", False)
     n = len(list_.list(uid, True, ("open",))) if list_ is not None and admin else 0
-    return [f"FEEDBACK: {n} report(s) wait; pop(lane='{workqueue.FEEDBACK}') takes the one met most, and its ack answers it.", ""] if n else []
+    return [f"FEEDBACK: {n} report(s) wait; pop(lane='{workqueue.FEEDBACK}') takes the one met most, and its ack answers it (peek=True: the list).", ""] if n else []
 
 
 def _signals() -> list[str]:
@@ -320,7 +336,7 @@ def _store_notes() -> list[str]:
 
 
 def start(
-    session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one.")] = "",
+    session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one, and so does one that is over.")] = "",
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
@@ -333,20 +349,20 @@ def start(
     upkept = upkeep.run_sweep(g, now)  # at most once a day; it never stops a conversation from starting
     with g.tx():
         for old in sessions.open_sessions(g, STORE):
-            if now - old["active"] > IDLE and old["id"] != session.strip():
+            if now - old["active"] > IDLE:
                 _end(g, old, "ran out")
-        if session.strip():
-            s = _session(g, session.strip())
+        before = sessions.known(g, session, STORE)
+        if goes_on := before is not None and before["closed"] is None:
+            s, said_so = _session(g, session.strip()), " (resumed)"
         else:
-            s, _ = sessions.open(g, STORE, "chat", now=now)
-            scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
+            s, said_so = open_session(g, session, now)
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
-        if said.strip() or not session.strip():
+        if said.strip() or not goes_on:
             workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
-    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "",
+    return "\n".join([f"SESSION {s['id']}{said_so}", *_store_notes(), *upkept, "",
                       *have, "", *_due(g), *_feedback(), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
                       "IN HAND (taken for you; ack it when done):", first])
 
@@ -355,50 +371,18 @@ def start(
 
 def _topic(g: Graph, ref: str) -> dict[str, Any]:
     """A topic by its id or its name."""
-    ref = (ref or "").strip()
-    n = g.get_node(ref) if ref else None
-    if n is not None and n["type"] == "entry":
-        return n
-    rows = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (ref,)).fetchall()
-    if len(rows) == 1:
-        return g.node(rows[0][0])
-    raise WorkError(f"REFUSED: no topic {ref!r}. start lists the topics (id and name); entry_node(title) makes one. "
-                    "Nothing was written.")
-
-
-def _by_label(g: Graph, E: str, label: str) -> str | None:
-    """The node a topic routes to under this name: the route's label, else the node's own short name when
-    exactly one routed node has it (a route may carry another label than the name the node was added by)."""
-    r = g.db.execute("SELECT dst FROM k_edges WHERE src = ? AND type = 'ref' AND json_extract(attrs, '$.label') = ?",
-                     (E, label)).fetchone()
-    if r:
-        return r[0]
-    own = g.db.execute("SELECT e.dst FROM k_edges e JOIN k_nodes n ON n.id = e.dst WHERE e.src = ? AND e.type = 'ref'"
-                       " AND json_extract(n.attrs, '$.rid') = ?", (E, label)).fetchall()
-    return own[0][0] if len(own) == 1 else None
+    if E := naming.topic(g, ref):
+        return g.node(E)
+    raise WorkError(f"REFUSED: no topic {(ref or '').strip()!r}.{naming.offer(naming.topics_near(g, ref or ''))} start lists the "
+                    "topics (id and name); entry_node(title) makes one. Nothing was written.")
 
 
 def resolve(g: Graph, ref: str, topic: str = "") -> str:
-    """A node by its id, by `<topic>/<short name>`, or by its short name in `topic`."""
-    ref = (ref or "").strip()
-    if ref and g.get_node(ref) is not None:
-        return ref
-    named = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (ref,)).fetchall()
-    if len(named) == 1:
-        return named[0][0]  # a topic, by its name
-    found = None
-    if "/" in ref:
-        t, label = ref.rsplit("/", 1)
-        try:
-            found = _by_label(g, _topic(g, t)["id"], label)
-        except WorkError:
-            found = None
-    elif topic:
-        found = _by_label(g, topic, ref)
-    if found is None:
-        raise WorkError(f"REFUSED: no node {ref!r}: name it by its id (n:…), by <topic>/<short name>, or by its short "
-                        "name in the topic of this call. Nothing was written.")
-    return found
+    """A node by its id, by `<topic>/<short name>`, or by its short name in `topic` (naming.py)."""
+    if found := naming.find(g, ref, topic):
+        return found
+    raise WorkError(f"REFUSED: {naming.lacking(g, ref)} A node is named by its id (n:…), by <topic>/<short name>, or by its "
+                    "short name in the topic of this call. Nothing was written.")
 
 
 def _name(g: Graph, node: str) -> str:
@@ -495,12 +479,12 @@ def add(
     type: Annotated[str, Field(description="directive (what the user is after: its intent, inferred) · criterion · reading (of a term, or one possible intent) · symbol · "
                                            "assumption · unknown · result (from outside) · object (a definition) · claim · "
                                            "approximation · parked · plan (a next action) · document")],
-    text: Annotated[str, Field(description=f"The one statement, at most {MAX_TEXT} characters. For a document: its title or path.")],
+    text: Annotated[str, Field(description=f"The one statement, at most {MAX_TEXT} characters: {ONE}. For a document: its title or path.")],
     topic: Annotated[str, Field(description="The topic it is routed from: an entry's id or name (start lists them).")],
     basis: Annotated[list[str] | None, Field(description="The nodes it rests on: ids, or short names of this topic (E3), or <topic>/<short name>.")] = None,
     state: Annotated[str, Field(description="Its state; empty takes the type's first (what the user states or what follows from it: on, confirmed, established).")] = "",
     by: Annotated[str, Field(description="Whose statement: user · model · entailed(<what it follows from>). Empty: user for a directive, else model.")] = "",
-    evidence: Annotated[str, Field(description="How it is known: the method and a locator (file:, chat:, a URL); for a model's proposal, 'closure: <what it was checked against>'.")] = "",
+    evidence: Annotated[str, Field(description=f"How it is known, at most {MAX_EVIDENCE} characters: the method and a locator (file:, chat:, a URL); for a model's proposal, 'closure: <what it was checked against>'.")] = "",
 ) -> str:
     """Add one node: one statement of one type, routed from one topic, resting on its basis. Refused when
     the text holds more than one statement or runs long: write one node per statement and link them.
@@ -571,7 +555,8 @@ def _dependents(g: Graph, node: str) -> list[str]:
 def set_field(
     session: Annotated[str, Field(description="The session start returned.")],
     node: Annotated[str, Field(description="The node: its id, or <topic>/<short name>.")],
-    field: Annotated[str, Field(description="text · state · by · evidence; for a document also synced; for a topic: map · question · reviewed.")],
+    field: Annotated[str, Field(description=f"text (one statement, at most {MAX_TEXT} characters: {ONE}) · state · by · evidence (at most {MAX_EVIDENCE}: a method and a "
+                                            f"locator); for a document also synced (the version it was brought to, at most {MAX_SYNCED}); for a topic: map (at most {MAX_MAP}) · question · reviewed.")],
     value: Annotated[str, Field(description="The new value, whole (it replaces the old one; the log keeps the history).")],
 ) -> str:
     """Replace one field of one node. state takes one of the type's states, optionally with a note
@@ -636,7 +621,7 @@ def set_field(
             g.update_node(nid, actor=ACTOR, attrs=stamp | {"evidence": _short(value, "evidence", MAX_EVIDENCE)})
         elif field == "synced" and n["type"] == work.DOCUMENT:
             g.update_node(nid, actor=ACTOR, attrs={"sync_clock": g.clock(), "plan": None,
-                                                   "sha": _short(value, "synced", 80) or None})
+                                                   "sha": _short(value, "synced", MAX_SYNCED) or None})
         else:
             raise WorkError("REFUSED: field is text, state, by or evidence (a document also takes synced). "
                             "Nothing was written.")

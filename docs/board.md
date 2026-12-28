@@ -51,7 +51,8 @@ It is one list, whoever leaves it:
 The same word while it is open is the same report met once more; how many people met it, then how often,
 orders the list. A report is read by who left it and by the administrators; an administrator answers it
 (새 제보 · 보는 중 · 답함 · 두기로 함, with a word). A conversation of an administrator's is told how many wait
-(`start`), takes the one met most with `pop(lane='feedback')`, and its `ack` is the answer — so a session that
+(`start`), reads the whole list with `pop(lane='feedback', peek=true)`, takes the one met most with `pop(lane='feedback')`
+(before what else its session holds), and its `ack` is the answer — so a session that
 looks after the site on a schedule finds there what its use has turned up. An answered report is kept half a
 year; one person (with their models) leaves at most 60 a day.
 

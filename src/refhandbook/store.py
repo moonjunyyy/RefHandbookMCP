@@ -25,6 +25,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from . import naming
+
 PHASES = ("memory", "action", "deferred")
 ITEM_KINDS = ("step", "caution", "note")
 ITEM_FIELDS = {"phase", "kind", "text", "response", "when", "goto", "ends"}
@@ -416,7 +418,8 @@ class Handbook:
 
     def _require(self, entry_id: str) -> None:
         if not self.exists(entry_id):
-            raise HandbookError(f"no entry with id {entry_id!r}")
+            raise HandbookError(f"no entry with id {entry_id!r}.{naming.offer(naming.near(entry_id, self._column('SELECT id FROM entries')))}"
+                                " lookup(<the situation>) finds a card by what it is for")
 
     def save_entry(
         self,
@@ -631,7 +634,8 @@ class Handbook:
     def get_entry(self, entry_id: str) -> dict[str, Any]:
         row = self.db.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
         if row is None:
-            raise HandbookError(f"no entry with id {entry_id!r}")
+            raise HandbookError(f"no entry with id {entry_id!r}.{naming.offer(naming.near(entry_id, self._column('SELECT id FROM entries')))}"
+                                " lookup(<the situation>) finds a card by what it is for")
         entry = dict(row)
         entry["triggers"] = self._column("SELECT phrase FROM triggers WHERE entry_id = ? ORDER BY phrase", entry_id)
         entry["tags"] = self._column("SELECT tag FROM tags WHERE entry_id = ? ORDER BY tag", entry_id)

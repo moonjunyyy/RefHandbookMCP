@@ -25,6 +25,7 @@ from typing import Any
 
 from portal import filecore
 
+from .. import naming
 from .capkinds import mount_resolve, mount_shared
 from .places import Mounted
 from .workspace import Workspace, WorkspaceError
@@ -98,11 +99,37 @@ class FileSystem:
         """Where its files are, in words: each path, and whether it may be written."""
         return ", ".join([f"{self.ws.ALIAS} (rw)", *(f"{m['target']} ({'rw' if m.get('rw') else 'ro'})" for m in self.mounts)])
 
+    def _found(self, path: str) -> tuple[filecore.Files, str, str]:
+        """(the place, the path in it, what is there), or the refusal that says how far the path goes and what is there
+        under a name like the one that is not."""
+        place, rel = self.at(path)
+        try:
+            return place, rel, place.kind(rel)
+        except WorkspaceError as e:
+            parts, had = [p for p in rel.split("/") if p not in ("", ".")], []
+            for p in parts:
+                try:
+                    if place.kind("/".join([*had, p])) != "dir":
+                        break
+                except WorkspaceError:
+                    break
+                had.append(p)
+            if len(had) == len(parts):
+                raise
+            names = [n for n, *_ in place.entries("/".join(had) or ".")]
+            raise WorkspaceError(f"{e}. {self.name('/'.join([*self._head(path, rel), *had]))} is there, without {parts[len(had)]!r}."
+                                 f"{naming.offer(naming.near(parts[len(had)], names))}") from e
+
+    @staticmethod
+    def _head(path: str, rel: str) -> list[str]:
+        """What stands before the place's own path in the path as it was written: its mount, or /work."""
+        return [path[:len(path) - len(rel)].rstrip("/")] if path.startswith("/") and rel and path.endswith(rel) else []
+
     # ── the four ─────────────────────────────────────────────────────────
 
     def read(self, path: str, offset: int = 0, limit: int = 0) -> str:
-        place, rel = self.at(path)
-        if place.kind(rel) == "dir":
+        place, rel, kind = self._found(path)
+        if kind == "dir":
             return self._folder(place, rel)
         f, size = place.open_file(rel)
         with f:
@@ -135,8 +162,8 @@ class FileSystem:
 
     def download(self, path: str, offset: int = 0, limit: int = 0) -> dict[str, Any]:
         """{data, offset, size, sha256 (of the whole file), next (None at the end)}."""
-        place, rel = self.at(path)
-        if place.kind(rel) == "dir":
+        place, rel, kind = self._found(path)
+        if kind == "dir":
             raise WorkspaceError(f"{path} is a folder: pack it in the shell (tar -czf /work/x.tar.gz …), then download that")
         f, size = place.open_file(rel)
         with f:

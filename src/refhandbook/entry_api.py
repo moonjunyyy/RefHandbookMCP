@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from . import gates, graphs
+from . import gates, graphs, naming
 from .kernel.graph import ID_RE, Graph
 from .store import HandbookError
 
@@ -32,17 +32,18 @@ def _g() -> Graph:
     return graphs.G()
 
 
-def _node(g: Graph, node_id: str) -> dict[str, Any]:
-    n = g.get_node(node_id)
-    if n is None:
-        raise EntryError(f"no node {node_id!r}")
-    return n
+def _node(g: Graph, name: str) -> dict[str, Any]:
+    """The node a call names, by whatever name (naming.py)."""
+    found = naming.find(g, name)
+    if found is None:
+        raise EntryError(naming.lacking(g, name))
+    return g.node(found)
 
 
-def _entry(g: Graph, node_id: str) -> dict[str, Any]:
-    n = _node(g, node_id)
+def _entry(g: Graph, name: str) -> dict[str, Any]:
+    n = _node(g, name)
     if n["type"] != "entry":
-        raise EntryError(f"{node_id!r} is a {n['type']}, not an entry node: a ref starts from an entry node")
+        raise EntryError(f"{name!r} is a {n['type']}, not an entry node: a ref starts from an entry node")
     return n
 
 
@@ -73,11 +74,12 @@ def entry_node(
         raise EntryError(f"bad name {name!r}: lowercase letters, digits and . _ - only")
     more = {k: v for k, v in (("question", question.strip()), ("name", name)) if v}
     with g.tx():
+        if id:
+            id = _entry(g, id)["id"]  # noqa: A001 — the parameter's name is the tool's
         if name and (taken := g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?"
                                            " AND id != ?", (name, id)).fetchone()):
             raise EntryError(f"REFUSED: topic {taken[0]} already has the name {name!r}. Nothing was written.")
         if id:
-            _entry(g, id)
             g.update_node(id, actor=ACTOR, content=title, attrs=more or None)
             return f"entry {id}: {title}"
         why = why_new.strip()
@@ -99,15 +101,14 @@ def entry_node(
 
 def ref(
     entry: Annotated[str, Field(description="The entry node the route starts from.")],
-    node: Annotated[str, Field(description="Any node: a statement's (n:…), a card's (card:<id>), another topic's, a tag's.")],
+    node: Annotated[str, Field(description="Any node: a statement (n:…, or <topic>/<short name>), a card (card:<id>), another topic, a tag.")],
     label: Annotated[str, Field(description="The name the node has in this topic (E3, a short title); optional.")] = "",
 ) -> str:
     """Route an entry to a node: one ref, labelled with the name the node has there. Nothing is copied.
     Making an existing ref again replaces its label and keeps its bookmark and when it was made."""
     g = _g()
     with g.tx():
-        _entry(g, entry)
-        _node(g, node)
+        entry, node = _entry(g, entry)["id"], _node(g, node)["id"]
         old = _ref(g, entry, node)
         if old is not None:
             g.set_edge_attrs(entry, "ref", node, actor=ACTOR, attrs={**old["attrs"], "label": label})
@@ -124,7 +125,7 @@ def unref(
     """Take a route out of an entry. The node itself stays."""
     g = _g()
     with g.tx():
-        _entry(g, entry)
+        entry, node = _entry(g, entry)["id"], _node(g, node)["id"]
         if not g.unlink(entry, "ref", node, actor=ACTOR):
             raise EntryError(f"no ref {entry} -> {node}")
     return f"unref {entry} -> {node}"
@@ -139,7 +140,7 @@ def tag(
     g = _g()
     t = tag_id(name)
     with g.tx():
-        _node(g, node)
+        node = _node(g, node)["id"]
         if remove:
             if not g.unlink(node, "tagged", t, actor=ACTOR):
                 raise EntryError(f"{node} does not carry {name!r}")
@@ -162,7 +163,7 @@ def bookmark(
     bookmark off. Only this entry's ref is marked: the same node may be a bookmark in one entry and not in another."""
     g = _g()
     with g.tx():
-        _entry(g, entry)
+        entry, node = _entry(g, entry)["id"], _node(g, node)["id"]
         old = _ref(g, entry, node)
         if old is None:
             raise EntryError(f"no ref {entry} -> {node}: make the ref first")
@@ -193,6 +194,7 @@ def delete_node(
     g = _g()
     with g.tx():
         n = _node(g, node)
+        node = n["id"]
         if n["type"] not in ("entry", "tag"):
             row = g.db.execute("SELECT 1 FROM k_type_class WHERE type = ? AND class = 'row'", (n["type"],)).fetchone()
             where = _DELETED_ELSEWHERE.get(n["type"]) or (
@@ -254,7 +256,7 @@ def _type_names(g: Graph, types: list[str]) -> set[str]:
 
 
 def refs(
-    node: Annotated[str, Field(description="Any node id: a topic's, a statement's (n:…), a card's (card:<id>), a tag's.")],
+    node: Annotated[str, Field(description="Any node: a topic (its id or name), a statement (n:…, or <topic>/<short name>), a card (card:<id>), a tag.")],
     direction: Annotated[Literal["out", "in"], Field(description="out: its refs; in: its reverse refs (what reaches it).")] = "out",
     order: Annotated[Literal["latest", "random", "bookmarked"], Field(
         description="latest: when each link was made, newest first; random: shuffled by a seed (returned, pass it "
@@ -270,6 +272,7 @@ def refs(
     only: nothing in the graph changes. Open one with open_node, or list its refs in turn."""
     g = _g()
     n = _node(g, node)
+    node = n["id"]
     near, far = ("src", "dst") if direction == "out" else ("dst", "src")
     rows = [(r[0], r[1], json.loads(r[2] or "{}"), r[3]) for r in g.db.execute(
         f"SELECT {far}, type, attrs, clock FROM k_edges WHERE {near} = ?", (node,))]
@@ -278,7 +281,7 @@ def refs(
         rows = [r for r in rows if r[1] in names]
     ctx = entry or (node if n["type"] == "entry" else "")
     if ctx:
-        _entry(g, ctx)
+        ctx = _entry(g, ctx)["id"]
     labels = {e["dst"]: e["attrs"] for e in g.edges(src=ctx, type_="ref")} if ctx else {}
     latest = sorted(rows, key=lambda r: (-r[3], r[0], r[1]))
     if order == "random":
@@ -308,7 +311,7 @@ def _names(g: Graph, sql: str, node: str, type_: str) -> str:
 
 
 def open_node(
-    node: Annotated[str, Field(description="Any node id; a topic also by its name.")],
+    node: Annotated[str, Field(description="Any node: its id, or <topic>/<short name>; a topic also by its name.")],
     session: Annotated[str, Field(description="The session start returned: the read counts for its gates (a topic read before a statement in it).")] = "",
 ) -> str:
     """Open one node: what it is, who wrote it, what it says, what it rests on, and how many links of each type
@@ -318,10 +321,8 @@ def open_node(
     from .kernel.packages import work
 
     g = _g()
-    if g.get_node(node) is None and (named := g.db.execute(
-            "SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (node,)).fetchone()):
-        node = named[0]
     n = _node(g, node)
+    node = n["id"]
     a = n["attrs"] or {}
     count = lambda col: ", ".join(f"{t} {c}" for t, c in g.db.execute(  # noqa: E731
         f"SELECT type, COUNT(*) FROM k_edges WHERE {col} = ? GROUP BY type ORDER BY type", (node,))) or "none"
@@ -357,16 +358,6 @@ def open_node(
 
 TREE_ORDER = ("directive", "criterion", "reading", "symbol", "assumption", "unknown", "result", "object", "claim",
               "approximation", "parked", "plan", "document")
-
-
-def _entry_of(g: Graph, ref: str) -> str:
-    """A topic's id from its id or its name; '' when there is none."""
-    n = g.get_node(ref) if ref else None
-    if n is not None and n["type"] == "entry":
-        return ref
-    row = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?",
-                       (ref,)).fetchone() if ref else None
-    return row[0] if row else ""
 
 
 def _rows_of(g: Graph) -> set[str]:
@@ -423,9 +414,9 @@ def tree_rows(g: Graph, root: str, direction: str = "down", depth: int = 3, limi
     from .kernel.packages import work
 
     finished = work.CLASSES["finished"]
-    E = _entry_of(g, root)
-    root_id = E or root
-    n = _node(g, root_id)
+    n = _node(g, root)
+    root_id = n["id"]
+    E = root_id if n["type"] == "entry" else ""
     if direction == "up" and E:
         raise EntryError("a topic rests on nothing: read a topic down, or one of its nodes up")
     if direction not in ("down", "up"):
@@ -433,7 +424,7 @@ def tree_rows(g: Graph, root: str, direction: str = "down", depth: int = 3, limi
     rows: list[dict[str, Any]] = []
     context = ""
     if direction == "down":
-        context = E or _entry_of(g, entry)
+        context = E or naming.topic(g, entry)
         if not context:
             first = g.db.execute("SELECT e.src FROM k_edges e JOIN k_nodes t ON t.id = e.src AND t.type = 'entry'"
                                  " WHERE e.dst = ? AND e.type = 'ref' ORDER BY e.clock LIMIT 1", (root_id,)).fetchone()

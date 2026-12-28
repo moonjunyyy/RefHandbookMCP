@@ -145,7 +145,7 @@ card capability record, an import) save without a base and replace what is store
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
-| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window; one that goes on is an item of the session's queue, which comes up by itself once it has ended with what it came to — nothing waits for it, no turn ends for it — and, with a topic, a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
+| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window; one that goes on is an item of the session's queue, which comes up by itself once it has ended with what it came to — nothing waits for it, no turn ends for it — and, with a topic, a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits; of one that still runs it gives the end of what it has said so far, and `output` all of it). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
 | `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
@@ -275,6 +275,13 @@ from its topic under a short name (E3, H2), and a node may be routed from severa
 **Sessions.** One per conversation, on the whole store. A write that meets another session's later change
 of the same node is refused once, with what the node says now (CONFLICT); repeated with that in view, it
 goes through. A session not used for 12 hours is over; what it left open is open in the topics.
+A conversation ends its session before each reply, and the user may write again: `pop(said=…)`, the call every message begins
+with, then opens the next session and says its name, and so does `start` given a session that is over. Nothing else takes a
+session that has ended: its refusal says when it did.
+
+**Names.** Every command takes a node by its id (or the beginning of one that no other begins with), by `<topic>/<short name>`, or
+by its short name where the call has a topic; a topic also by its name (`naming.py`). A name that finds nothing is refused
+with what is near it: the topics that have such a short name, the names spelled alike.
 
 **The cards that come with the server.** `src/refhandbook/cards/*.md` is their only source (`cards.py`):
 one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`KEYS`), what to do at once

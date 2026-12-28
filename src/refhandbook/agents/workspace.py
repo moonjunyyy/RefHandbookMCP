@@ -55,6 +55,7 @@ from typing import Any
 from portal.filecore import Files
 from portal.uploads import Uploads
 
+from .. import naming
 from ..kernel import capabilities, capkinds  # noqa: F401 — registers the kernel's kinds
 from ..kernel.graph import Conflict, Graph, KernelError
 from ..kernel.packages import work
@@ -578,7 +579,8 @@ class Workspace(Files):
     def policy(self, name: str) -> dict[str, Any]:
         n = self.g.get_node(f"policy:{_name(name, 'policy')}")
         if n is None:
-            raise WorkspaceError(f"no policy {name!r} in force; policies: {', '.join(self.policies()) or 'none'}")
+            raise WorkspaceError(f"no policy {name!r} in force.{naming.offer(naming.near(name, self.policies()))} "
+                                 f"policies: {', '.join(self.policies()) or 'none'}")
         return n
 
     def base_policy(self) -> dict[str, Any]:
@@ -616,7 +618,8 @@ class Workspace(Files):
     def script(self, name: str) -> dict[str, Any]:
         n = self.g.get_node(f"script:{_name(name, 'script')}")
         if n is None or n["state"] != "active":
-            raise WorkspaceError(f"no script {name!r} in force; scripts: {', '.join(self.scripts()) or 'none'}")
+            raise WorkspaceError(f"no script {name!r} in force.{naming.offer(naming.near(name, self.scripts()))} "
+                                 f"scripts: {', '.join(self.scripts()) or 'none'}")
         return n
 
     def scripts(self) -> list[str]:
@@ -695,9 +698,10 @@ class Workspace(Files):
             if given:
                 raise WorkspaceError("inputs are for a script of a form; this one takes args")
             return {}
-        if args:
-            raise WorkspaceError(f"a {spec['form']} script takes its inputs by name (inputs), not args")
         want, given = forms.inputs_of(spec), dict(given or {})
+        if args:
+            raise WorkspaceError(f"a script of a form ({spec['form']}) takes its inputs by name, not args: inputs={{"
+                                 + ", ".join(f"{k!r}: <{d['type']}>" for k, d in want.items() if "from" not in d) + "}")
         miss = sorted(k for k, d in want.items() if k not in given and "from" not in d)
         extra = sorted(set(given) - set(want))
         if miss or extra:
@@ -805,6 +809,19 @@ class Workspace(Files):
             kept = (a.get("files") or {}).get(sha) if sha else None
             sha = kept["blob"] if kept else None
         return self.g.get_blob(sha).decode(errors="replace") if sha else ""
+
+    def so_far(self, j: dict[str, Any], which: str = "stdout", keep: int = OUTPUT_CAP) -> tuple[str, int]:
+        """(the end of what a job that still runs has said, `keep` bytes at most; how many bytes it has said). A script of
+        a form says nothing on the way: what it leaves is what it declared."""
+        if j["state"] != "running" or j["attrs"].get("form"):
+            return "", 0
+        try:
+            with open(self.base / "jobs" / j["id"][4:] / which, "rb") as f:
+                size = f.seek(0, os.SEEK_END)
+                f.seek(max(0, size - keep))
+                return f.read(keep).decode(errors="replace"), size
+        except OSError:  # it has only just begun, or has just ended
+            return "", 0
 
     def awaiting(self, jid: str) -> list[dict[str, Any]]:
         """The plans that await this job (work package: plan --awaits--> job), in any state."""

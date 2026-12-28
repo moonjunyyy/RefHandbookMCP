@@ -7,8 +7,9 @@ import time
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from refhandbook import Handbook, cards, entry_api, graphs, server, work_api
+from refhandbook import Handbook, cards, entry_api, graphs, server, work_api, workqueue
 from refhandbook.kernel.packages import work
+from refhandbook.store import HandbookError
 from refhandbook.work_api import WorkError
 
 from .conftest import Work, node_id, said, token
@@ -72,6 +73,29 @@ def test_no_write_without_a_session_and_none_after_its_end(hb):
     work_api.end(s)
     with pytest.raises(WorkError, match=f"no open session '{s}'"):
         work_api.add(s, "claim", "x holds", "geo")
+
+
+def test_a_conversation_that_goes_on_after_its_session_ended_gets_the_next_one(w):
+    """end closes a session before each reply; the user writes again, and what the procedure says to call is pop(said=…)."""
+    work_api.end(w.s)
+    with pytest.raises(HandbookError, match=rf"no open session '{w.s}' \(it ended at .*pop\(session, said=…\) opens the next one"):
+        workqueue.pop(w.s)
+    out = workqueue.pop(w.s, said="and now the second part")
+    new = token(out)
+    assert new != w.s and out.startswith(f"SESSION {new} ({w.s} is over: this conversation goes on in {new})\n")
+    assert "sys-intake" in out and "and now the second part" in out
+    work_api.add(new, "claim", "x holds", "geo", by="user")
+    work_api.end(new)
+    out = work_api.start(new, said="a third")
+    assert out.startswith(f"SESSION {token(out)} ({new} is over") and token(out) != new and "a third" in out.split("IN HAND")[1]
+    out = work_api.start("S9-gone")  # start refuses nobody
+    assert "'S9-gone' is no session of this store" in out.splitlines()[0]
+
+
+def test_a_session_not_used_for_long_is_over_and_the_conversation_goes_on_in_the_next(w):
+    w.g.db.execute("UPDATE k_sessions SET active = ? WHERE id = ?", (time.time() - work_api.IDLE - 1, w.s))
+    out = work_api.start(w.s)
+    assert token(out) != w.s and [s["id"] for s in work_api.sessions.open_sessions(w.g, work_api.STORE)] == [token(out)]
 
 
 def test_a_session_runs_out_and_start_closes_the_ones_left_open(w):

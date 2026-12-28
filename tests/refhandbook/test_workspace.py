@@ -113,9 +113,49 @@ def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(w
         cap_api.run("s", wait=0, session=conv.s, why="the count")
     with pytest.raises(WorkError, match="no topic 'nope'"):
         cap_api.run("s", wait=0, session=conv.s, topic="nope")
-    with pytest.raises(WorkError, match="one node holds one statement"):
-        cap_api.run("s", wait=0, session=conv.s, topic="geo", why="First. Second. Third.")
     assert cap_api.job("list") == "No jobs yet."
+
+
+def test_a_command_is_not_refused_for_the_words_of_its_plan(ws, conv):
+    """A plan is one statement: a `why` that says more is kept to what fits, and the answer says so."""
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    for why, kept in (("First. Second. Third.", ": First."), ("the count of " + "x" * 600, "…"), ("- one\n- two\n- three", None), ("a; b; c; d", None)):
+        out = cap_api.run("s", wait=0, session=conv.s, topic="geo", why=why)
+        plan = conv.g.node(conv.g.edges(type_=work.AWAITS, dst=out.split()[0])[0]["src"])
+        assert plan["content"].startswith("read back the run of `s`") and len(plan["content"]) <= work_api.MAX_TEXT
+        assert kept is None or plan["content"].endswith(kept)
+        assert "first statement of `why`" in out or plan["content"].endswith(" ".join(why.split()))
+    out = cap_api.shell("printf '%s' " + "y" * 900, wait=0, session=conv.s, topic="geo", why="z" * 300)
+    assert "PROMISE: plan" in out
+
+
+@needs_sandbox
+def test_what_a_running_job_has_said_so_far_is_read_while_it_runs(ws):
+    out = cap_api.shell("echo begun; echo a warning >&2; sleep 6; echo ended", wait=2)
+    jid = out.split()[0]
+    assert "running" in out.splitlines()[0] and "--- stdout so far (6 bytes)\nbegun" in out and "--- stderr so far" in out
+    seen = cap_api.job("output", jid)
+    assert seen.startswith("begun\n") and f"… {jid} still runs" in seen
+    done = _until_ended(jid)
+    assert "ended" in done and "so far" not in done and "still runs" not in cap_api.job("output", jid)
+
+
+@needs_sandbox
+def test_a_word_the_shell_ran_out_of_back_quotes_is_told_from_a_command_that_is_missing(ws):
+    out = cap_api.shell('echo "closes the `sorry` of S4"')
+    assert "HINT: the shell ran `sorry`" in out and "<<'EOF'" in out
+    assert "HINT" not in cap_api.shell("no-such-tool-here")
+
+
+def test_a_path_that_is_not_there_is_refused_with_how_far_it_goes_and_what_is_near(ws):
+    f = fs.FileSystem(ws)
+    f.write("/work/notes/reading.md", b"x")
+    with pytest.raises(WorkspaceError, match=r"/work/notes is there, without 'readings.md'\. Near it: reading.md\."):
+        f.read("/work/notes/readings.md")
+    with pytest.raises(WorkspaceError, match=r"/work is there, without 'note'\. Near it: notes\."):
+        f.read("note/reading.md")
+    with pytest.raises(WorkspaceError, match="is there, without"):
+        f.download("/work/notes/none/deep.md")
 
 
 def test_a_session_named_alone_says_whose_queue_the_answer_ends_with(ws, conv):

@@ -228,10 +228,13 @@ def _touched_topics(g: Graph, sid: str) -> set[str]:
 
 def visible(g: Graph, sid: str, lane: str = "") -> list[dict[str, Any]]:
     """The ready items this session may take: its own, the shared ones (user, upkeep) of the topics it worked in,
-    and every mandatory one meant for it. lane='user' or 'upkeep' takes from that whole lane."""
+    and every mandatory one meant for it. lane='user' or 'upkeep' takes from that whole lane, 'feedback' from the
+    reports it took."""
     own = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ?", (sid,))
     if lane == "session":
         return own
+    if lane == FEEDBACK:  # the site's reports taken into this session: what was asked for, before its other items
+        return [r for r in own if r["ref"].startswith(REPORT)]
     if lane in SHARED:
         return _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = ?", (lane,))
     shared = _rows(g, f"SELECT * FROM k_queue WHERE state = 'ready' AND lane IN ({','.join('?' * len(SHARED))})", SHARED)
@@ -439,8 +442,8 @@ def _session(g: Graph, sid: str) -> dict[str, Any] | None:
 def _need_session(g: Graph, sid: str) -> dict[str, Any]:
     s = _session(g, sid)
     if s is None:
-        raise QueueError(f"REFUSED: no open session {sid!r}. start opens one: it is the first call of every "
-                         "conversation. Nothing was taken.")
+        raise QueueError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid or '', STORE)}. When the user has written again, "
+                         "pop(session, said=…) opens the next one; so does start. Nothing was taken.")
     return s
 
 
@@ -452,6 +455,8 @@ def take(g: Graph, sid: str, lane: str = "", now: float | None = None) -> str:
     _release(g, now)
     _met(g, sid, now)
     pick = choose(visible(g, sid, lane), now)
+    if pick is None and lane == FEEDBACK:
+        return "No report waits that this session has not taken."
     if pick is None and not lane and (open_ := held(g, sid, now)["now"]):  # before the end, what is not finished is shown again
         return (f"NOT FINISHED: item {open_[0]['id']} was taken and not reported. Do it and ack it, or ack(outcome='dropped') "
                 f"and say why.\n\n{show(g, hb, open_[0], sid, now)}")
@@ -483,11 +488,30 @@ def queued_note(lines: list[str]) -> str:
     return ("\nQUEUED (mandatory: the next pop takes these first; the write above went through):\n" + "\n".join(lines))
 
 
+NOT_THEIRS = "The list of reports is an administrator's to take from; push(lane='feedback') leaves one."
+
+
+def _reports_listed(now: float) -> str:
+    """The whole of the site's open reports, a line each, the one met most first: read, and nothing taken."""
+    list_, uid, admin = reports.here() or (None, "", False)
+    if list_ is None or not admin:
+        return NOT_THEIRS
+    rows = list_.list(uid, True, reports.OPEN)
+    return "\n".join([f"REPORTS ({len(rows)} open): pop(lane='{FEEDBACK}') takes the first; its ack answers it."] + [
+        f"  {x['id']}  {x['source']} · {x['n']}×, {x['people']} people · {_ago(now - x['last'])}"
+        + (f" · at {x['at']}" if x["at"] else "") + (" · in hand" if x["state"] == "doing" else "") + f"\n    {' '.join(x['text'].split())}"
+        for x in rows])
+
+
+def _ago(seconds: float) -> str:
+    return f"{seconds / 86400:.0f} d ago" if seconds >= 172800 else f"{seconds / 3600:.0f} h ago" if seconds >= 5400 else f"{max(seconds, 0) / 60:.0f} min ago"
+
+
 def _reports_in(g: Graph, sid: str, now: float) -> str:
     """The site's open reports as items of this session, the one met most first; '' when they came, else why not."""
     list_, uid, admin = reports.here() or (None, "", False)
     if list_ is None or not admin:
-        return "The list of reports is an administrator's to take from; push(lane='feedback') leaves one."
+        return NOT_THEIRS
     for x in reversed(list_.list(uid, True, reports.OPEN)[:SHOWN]):
         put(g, session=sid, ref=REPORT + x["id"], text=x["text"][:MAX_TEXT], priority=1.0 + math.log1p(x["people"]) + math.log1p(x["n"]) / 4, now=now,
             why=f"feedback · {x['source']} · {x['n']}×, {x['people']} people" + (f" · at {x['at']}" if x["at"] else ""))
@@ -540,22 +564,30 @@ def pop(
     session: Annotated[str, Field(description="The session start returned.")],
     said: Annotated[str, Field(description="Only on the first pop after the user wrote: what they said, in a few words. Queues the intake of their message first.")] = "",
     lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates; 'feedback': what stood in people's way (an administrator's).")] = "",
-    peek: Annotated[bool, Field(description="List what is queued, take nothing.")] = False,
+    peek: Annotated[bool, Field(description="List what is queued, take nothing (with lane='feedback': the whole list of reports).")] = False,
 ) -> str:
     """Take the next item: what to do now, with the card that says how. Every user message starts with
-    pop(said=…). Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
+    pop(said=…): where the session was ended before the last reply, it opens the next one and says its name.
+    Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
     g = graphs.G()
     now = time.time()
     with g.tx():
-        s = _need_session(g, session)
+        s, opened = _session(g, session), ""
+        if s is None and said.strip():  # the user wrote again after the reply: the conversation goes on
+            from . import work_api  # (it reads this module's names)
+
+            s, so = work_api.open_session(g, session, now)
+            opened = f"SESSION {s['id']}{so}\n"
+        s = s or _need_session(g, session)
         ensure(g)
         if said.strip():
             put(g, lane="session", session=s["id"], kind="card", ref=INTAKE, text=said.strip()[:MAX_TEXT],
                 mandatory=True, why="the user wrote", now=now)
         if lane == FEEDBACK:
+            if peek:
+                return f"{opened}{_reports_listed(now)}\n{have_line(g, s['id'], now)}"
             if why := _reports_in(g, s["id"], now):
-                return f"{why}\n{have_line(g, s['id'], now)}"
-            lane = ""
+                return f"{opened}{why}\n{have_line(g, s['id'], now)}"
         if peek:
             _release(g, now)
             _met(g, s["id"], now)
@@ -568,8 +600,8 @@ def pop(
             if fade:
                 out.append(f"FADED ({len(fade)}): weight under {FADE:g} of priority — do it, push it again, or "
                            "ack(outcome='dropped') with why")
-            return "\n".join(out)
-        return f"{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
+            return opened + "\n".join(out)
+        return f"{opened}{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
 
 
 def push(

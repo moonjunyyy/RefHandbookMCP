@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from . import graphs
+from . import graphs, naming
 from .kernel.graph import Graph
 from .store import HandbookError
 
@@ -98,7 +98,7 @@ def memo(
     action: Annotated[Literal["list", "read", "write", "drop"], Field(description="list: every memo, one line each; read / write / drop: one memo, by key.")] = "list",
     key: Annotated[str, Field(description="The memo's name, e.g. fourier-duality/live-rows: letters, digits and . _ : / + -")] = "",
     text: Annotated[str, Field(description="write: the note, short (it replaces the one under this key).")] = "",
-    about: Annotated[list[str] | None, Field(description="write: the nodes it was read from (a topic's id, a statement's, card:<id>); the memo reads STALE once one of them has changed.")] = None,
+    about: Annotated[list[str] | None, Field(description="write: the nodes it was read from (a topic, a statement as n:… or <topic>/<short name>, card:<id>); the memo reads STALE once one of them has changed.")] = None,
     ttl_days: Annotated[float, Field(gt=0, le=MAX_DAYS, description="write: how long it is kept.")] = DEFAULT_DAYS,
 ) -> str:
     """Your own quick notes, kept the way a cache is. Before working out again a reading that took many calls
@@ -143,11 +143,11 @@ def memo(
             raise HandbookError(f"REFUSED: {len(text)} characters; a memo holds at most {MAX_CHARS}. Something this "
                                 "long is a file (files), a card or a document, with a memo pointing at it. Nothing "
                                 "was written.")
-        sources = list(dict.fromkeys(about or []))
-        missing = [s for s in sources if g.get_node(s) is None]
-        if missing:
-            raise HandbookError(f"REFUSED: no node {', '.join(map(repr, missing))} to be about (a topic's id, a "
-                                "statement's, card:<id>). Nothing was written.")
+        found = {s: naming.find(g, s) for s in about or []}
+        if missing := [naming.lacking(g, s) for s, i in found.items() if i is None]:
+            raise HandbookError(f"REFUSED: {' '.join(missing)} What a memo is to be about is a topic (its id or name), a "
+                                "statement (n:…, <topic>/<short name>) or a card (card:<id>). Nothing was written.")
+        sources = list(dict.fromkeys(i for i in found.values() if i))
         nid = "memo:" + key
         attrs = {"key": key, "written": now, "expires": now + ttl_days * 86400,
                  "seen": {s: _stamp(g, s) for s in sources}}
