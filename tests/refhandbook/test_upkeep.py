@@ -216,3 +216,23 @@ def test_a_finished_directive_of_the_users_is_offered_and_disposed_one_that_stan
     assert done in text and live not in text
     out = upkeep.dispose(w.s, [done, live], why="answered long ago")
     assert "DISPOSE: 1 of 2" in out and graphs.G().get_node(done) is None and graphs.G().get_node(live) is not None
+
+
+def test_a_finished_plan_the_kernel_wrote_is_offered_and_disposed_its_live_plans_and_other_writing_are_not(w):
+    done = w.add("plan", "Read back the build log.")
+    live = w.add("plan", "Wait for the build.")
+    note = w.add("claim", "The build log is kept.")
+    w.set(done, "state", "done")
+    g = graphs.G()
+    with g.tx():
+        g.db.executemany("UPDATE k_nodes SET author = 'kernel' WHERE id = ?", [(done,), (live,), (note,)])
+    with g.tx():
+        upkeep.sweep(g, later(g, 30))
+    text = next(r["text"] for r in upkeep._open_items(g) if r["topic"] == w.E)
+    assert done in text and live not in text and note not in text
+    out = upkeep.dispose(w.s, [done, live, note], why="the build log was read back")
+    assert "DISPOSE: 1 of 3" in out and "written by kernel" in out
+    g = graphs.G()
+    assert g.get_node(done) is None and g.get_node(live) is not None and g.get_node(note) is not None
+    out = upkeep.dispose(w.s, [done], action="restore")
+    assert "restored with" in out and graphs.G().get_node(done)["author"] == "kernel"
