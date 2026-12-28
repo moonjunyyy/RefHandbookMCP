@@ -108,13 +108,19 @@ def _run_summary(t: Team, r: dict[str, Any]) -> dict[str, Any]:
             "requested": a.get("requested"), "ended": a.get("ended")}
 
 
+def _named(n: dict[str, Any]) -> dict[str, Any]:
+    """A note or a file another note rests on: whose it is and what it is called."""
+    a = n["attrs"]
+    return {"id": n["id"], "by": a.get("by"), "title": a.get("title") or a.get("path") or n["content"].strip().split("\n")[0][:120]}
+
+
 BOARD = 50  # the shared notes a run's page shows: the latest
 
 
 def _note(n: dict[str, Any]) -> dict[str, Any]:
     a = n["attrs"]
     return {"id": n["id"], "kind": a.get("kind"), "state": n["state"], "by": a.get("by"), "title": a.get("title"),
-            "at": a.get("at"), "text": n["content"]}
+            "at": a.get("at"), "verified_by": a.get("verified_by"), "text": n["content"]}
 
 
 # a download: a file's bytes, or a zip as it is packed — the site's one file core's (portal/filecore.py), the explorer's too
@@ -324,7 +330,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                     "usage": t.run_usage(run), "tree": t.tree(run),
                     "result": ({"outcome": res["attrs"].get("outcome"), "text": res["content"],
                                 "notes": [_note(n) for n in t.carried(res["id"])]} if res else None),
-                    "board": [_note(n) for n in t.board(run)[-BOARD:]], "board_all": len(t.board(run)), "branches": branches_of(ws, run, a)}
+                    "board": [{**_note(n), "on": [_named(x) for x in t.rests_on(n["id"])]} for n in t.board(run)[-BOARD:]], "board_all": len(t.board(run)), "branches": branches_of(ws, run, a)}
         return await locked(get)
 
     @route("/runs/{run}/handed/{pid}", ["GET"])

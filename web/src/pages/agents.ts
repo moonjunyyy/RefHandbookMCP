@@ -77,7 +77,7 @@ function fold(key: string, line: Child, rest: () => Child | Promise<Child>): HTM
 const clock = (ts: number): string => new Date(ts * 1000).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
 
 /** What an agent handed in when it ended: its first line, and the whole of it when opened. */
-function handedIn(run: string, n: Json): Child {
+function handedIn(run: string, n: Json, who: Map<string, string>): Child {
   const p = n.handed;
   if (!p) return null;
   const line = [h('b', null, p.outcome === 'partial' ? t('일부 제출') : p.outcome === 'failed' ? t('실패 보고') : p.outcome === 'cancelled' ? t('취소됨') : t('제출')), ' ', p.text];
@@ -85,50 +85,61 @@ function handedIn(run: string, n: Json): Child {
   return fold(`${run}/${p.id}`, line, async () => {
     const got = whole.get(`${run}/${p.id}`) ?? await agents.get(`/runs/${encodeURIComponent(run)}/handed/${p.id}`) as Json;
     whole.set(`${run}/${p.id}`, got);
-    return [h('pre', { class: 'wrap' }, got.text), (got.notes as Json[]).map(x => h('p', { class: 'small' }, `[${x.id.split(':').pop()}] ${x.title || x.text.split('\n')[0]}`))];
+    return [h('pre', { class: 'wrap' }, got.text), (got.notes as Json[]).map(x => noteLine(x, who))];
   });
 }
 
 /** The agents, each under the one that called it, in the order they began: when each worked and what it handed in. A
  * flow's blocks stand on the first level (the conductor that opens them calls no model: it is the flow itself, and is not
  * shown); under a team block, those its agent called. */
-function tree(run: string, all: Json[]): Child {
+function tree(run: string, all: Json[], who = names(all)): Child {
   const nodes = all.flatMap(n => n.conductor ? n.children as Json[] : [n]);
   if (!nodes.length) return null;
   return h('ul', { class: 'tree' }, nodes.map(n => {
     const st = n.status || n.state, id = n.id.split(':').pop();
-    return h('li', null, n.block
+    return h('li', { id }, n.block
       ? [h('b', null, n.block), ' ', h('code', null, id), n.visit > 1 && [' ', tag(t('{k}번째', { k: n.visit }))], n.team && [' ', tag(t('팀'))]]
       : [h('b', null, id), ' ', tag(roleName(n.role))], ' ',
       tag(stateWord(st), ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
       h('span', { class: 'muted small' }, ` ${n.model}${thinks(n)} · `, n.began && `${when(n.began)}–${n.ended ? clock(n.ended) : ''} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
         spent(n.usage)),
-      !n.block && h('div', { class: 'small' }, n.goal), handedIn(run, n), tree(run, n.children));  // a block's goal is its command, in the flow
+      !n.block && h('div', { class: 'small' }, n.goal), handedIn(run, n, who), tree(run, n.children, who));  // a block's goal is its command, in the flow
   }));
 }
 
-/** Who wrote a note, as the page names its agents: a block by its title, a helper by its number. */
-function names(all: Json[], out = new Map<string, string>()): Map<string, string> {
+/** The run's agents as the page names them: a block by its title (and which time round), a helper under the block that
+ * called it. Each is the way to its row above, where what it did and handed in stands. */
+function names(all: Json[], under = '', out = new Map<string, string>()): Map<string, string> {
   for (const n of all) {
     const id = n.id.split(':').pop();
-    out.set(n.id, n.block ? `${n.block}${n.visit > 1 ? ' ' + t('{k}번째', { k: n.visit }) : ''}` : id);
-    names(n.children, out);
+    const own = n.conductor ? '' : n.block ? `${n.block}${n.visit > 1 ? ' ' + t('{k}번째', { k: n.visit }) : ''}` : `${under ? under + ' › ' : ''}${roleName(n.role)} ${id}`;
+    out.set(n.id, own);
+    names(n.children, own, out);
   }
   return out;
 }
+const agentRef = (who: Map<string, string>, id: string): Child => {
+  const short = (id ?? '').split(':').pop()!;
+  return who.get(id) ? h('a', { class: 'by', href: `#${short}` }, who.get(id)!) : h('span', { class: 'by' }, short);
+};
 
-/** The notes the agents shared, the earliest first: when, who, and the note's title, which opens to the note. */
+/** A note of the run: when, who wrote it, whether another agent checked it (and who), and its title, which opens to the note. */
+function noteLine(n: Json, who: Map<string, string>): HTMLElement {
+  const text = n.text.trim(), first = n.title || text.split('\n')[0];
+  const checked = n.state === 'verified' ? tag(t('검증됨'), 'ok') : n.state === 'disputed' ? tag(t('이의 있음'), 'bad') : null;
+  const line = [h('span', { class: 'small' }, h('span', { class: 'muted' }, n.at && `${clock(n.at)} `), agentRef(who, n.by), ' '), first];
+  const on = (n.on ?? []) as Json[];  // what it was written from, so that a finding can be followed back
+  const more = [checked && h('p', { class: 'small' }, checked, ' ', n.verified_by && agentRef(who, n.verified_by)), h('pre', { class: 'wrap' }, text),
+    on.length > 0 && h('ul', { class: 'plain small' }, on.map(x => h('li', null, t('근거'), ' ', x.by && agentRef(who, x.by), ' ', x.title)))];
+  return h('div', { class: 'run-note' }, first === text && !checked && !on.length ? h('p', { class: 'small' }, line) : fold(n.id, [line, checked && [' ', checked.cloneNode(true)]], () => more));
+}
+
+/** The notes the agents shared, the earliest first. */
 function sharedNotes(r: Json): Child {
   if (!r.board.length) return false;
   const who = names(r.tree), all = r.board_all ?? r.board.length;
-  return section([t('공유된 노트'), help(t('에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 섭니다.'))],
-    all > r.board.length && meta(t('모두 {all}개 가운데 최근 {n}개', { all, n: r.board.length })),
-    r.board.map((n: Json) => {
-      const text = n.text.trim(), first = n.title || text.split('\n')[0];
-      const line = [h('span', { class: 'muted small' }, n.at && `${clock(n.at)} `, who.get(n.by) ?? '', ' '),
-        n.state === 'verified' ? [tag(t('검증됨'), 'ok'), ' '] : n.state === 'disputed' ? [tag(t('이의 있음'), 'bad'), ' '] : null, first];
-      return first === text ? h('p', { class: 'small' }, line) : fold(n.id, line, () => h('pre', { class: 'wrap' }, text));
-    }));
+  return section([t('공유된 노트'), help(t('에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 서고, 앞의 이름이 쓴 에이전트입니다. 이름을 누르면 그 에이전트의 줄로 갑니다.'))],
+    all > r.board.length && meta(t('모두 {all}개 가운데 최근 {n}개', { all, n: r.board.length })), r.board.map((n: Json) => noteLine(n, who)));
 }
 
 function flowSection(r: Json): HTMLElement {
@@ -269,7 +280,7 @@ async function drawRun(id: string, background = false): Promise<void> {
         }, h('input', { name: 'name', required: true, pattern: '[a-z0-9][a-z0-9._\\-]*', placeholder: t('프리셋 이름') }),
           h('button', { class: 'secondary' }, t('프리셋으로 저장'))))),
     r.result && section(h('span', null, t('결과'), ' ', tag(r.result.outcome)), h('pre', { class: 'wrap' }, r.result.text),
-      r.result.notes.map((n: Json) => h('p', { class: 'small' }, `[${n.id}] ${n.text}`))),
+      r.result.notes.map((n: Json) => noteLine(n, names(r.tree)))),
     repositories(r),
     sharedNotes(r));
   const field = root.querySelector<HTMLInputElement>('input[name=name]');

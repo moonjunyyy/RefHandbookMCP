@@ -19,7 +19,7 @@ const agent = (n, more) => ({ id: `run:f1:a${n}`, state: 'closed', status: 'done
 const RUN = { id: 'run:f1', title: '연구', phase: 'done', state: 'closed', requested_by: 'user', goal: 'x', input: 'x', preset: null, error: null, stuck: null, warnings: [],
   recipe: { input: '', title: '', grant: {}, flow: ROUND }, flow: ROUND, flow_end: 'end', proposal: null, approve_url: null, usage: { input: 1, output: 1, cache_read: 0 }, result: null, board_all: 61, branches: { branch: 'run/f1', why: '', repos: [{ repo: '/Workspace/rhz', state: 'kept', files: 4, why: 'the run ended cancelled', into: 'master', made: true },
     { repo: '/Vault', state: 'failed', files: 0, why: "fatal: '/Vault' is already registered", into: '', made: false }, { repo: '/Workspace/x', state: 'closed', files: 0, why: 'git said no', into: '', made: false }] },
-  board: [{ id: 'run:f1:n2', kind: 'finding', state: 'verified', by: 'run:f1:a4', title: 'W1 끝', text: 'W1 끝\n\n커밋 95c7355', at: 1798418000 }, { id: 'run:f1:n10', kind: 'decision', state: 'proposed', by: 'run:f1:a7', title: '', text: '승인', at: 1798420000 }],
+  board: [{ id: 'run:f1:n2', kind: 'finding', state: 'verified', verified_by: 'run:f1:a5', by: 'run:f1:a4', title: 'W1 끝', text: 'W1 끝\n\n커밋 95c7355', at: 1798418000 }, { id: 'run:f1:n10', kind: 'decision', state: 'proposed', by: 'run:f1:a7', title: '', text: '승인', at: 1798420000, on: [{ id: 'run:f1:n2', by: 'run:f1:a4', title: 'W1 끝' }] }],
   grant: { routes: [{ key: 'anthropic/main', model: 'claude-x', roles: ['lead', 'worker', 'verifier'] }], max_agents: 4, max_spawns: 16, max_depth: 3, max_steps: 60, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'all', policy: 'dev', effort: '' },
   flow_path: [{ step: 's1', agent: 'run:f1:a2', next: 'Execute' }, { step: 's2', agent: 'run:f1:a3', next: 'Submit' }, { step: 's4', agent: 'run:f1:a6', next: 'Accept' }, { step: 's1', agent: 'run:f1:a7', next: '끝' }],
   tree: [agent(1, { role: 'lead', conductor: true, steps: 0, children: [agent(2, { block: 'Leader', visit: 1 }),
@@ -100,8 +100,17 @@ const RUN = { id: 'run:f1', title: '연구', phase: 'done', state: 'closed', req
   step('펼친 제출은 화면이 새로 그려져도 펼친 채다', (await page.textContent(`${lineOf} pre`)).includes('빌드 녹색') && asked === 2, String(asked));
   RUN.state = 'closed';
   await page.goto(`${BASE}/agents/runs/run:f1`, { waitUntil: 'networkidle' });
-  const shared = await page.$$eval('main section', (e) => { const s = e.find((x) => x.querySelector('h2')?.textContent.startsWith('공유된 노트')); return [s.textContent.includes('모두 61개 가운데 최근 2개'), ...[...s.querySelectorAll('details.told-of > summary, :scope > p.small')].map((x) => x.textContent.replace(/^\D*\d\d:\d\d /, '')).filter((x) => /W1|승인/.test(x))]; });
-  step('공유된 노트: 쓴 차례대로, 누가 썼는지와 함께, 몇 개 가운데인지', same(shared, [true, 'a4 검증됨 W1 끝', 'Leader 2번째 승인']), JSON.stringify(shared));
+  const shared = await page.$$eval('main section > .run-note', (e) => e.map((x) => (x.querySelector('summary') ?? x).textContent.replace(/^\D*\d\d:\d\d /, '')));
+  step('공유된 노트: 쓴 차례대로, 쓴 에이전트의 이름(누구 아래의 누구인지)과 함께', same(shared, ['Worker › 워커 a4 W1 끝 검증됨', 'Leader 2번째 승인']) && (await page.textContent('main')).includes('모두 61개 가운데 최근 2개'), JSON.stringify(shared));
+  await page.click('main section > .run-note summary', { position: { x: 4, y: 8 } });
+  await page.waitForSelector('main section > .run-note .told p');
+  step('노트를 펴면 누가 검증했는지도 있다', (await page.textContent('main section > .run-note .told p')) === '검증됨 Worker › 검증 a5');
+  await page.click('main section > .run-note:last-child summary', { position: { x: 4, y: 8 } });
+  step('… 어느 노트에서 나왔는지도', (await page.textContent('main section > .run-note:last-child .told li')) === '근거 Worker › 워커 a4 W1 끝');
+  await page.screenshot({ path: 'out/flow-notes.png', fullPage: true });
+  await page.click('main section > .run-note a.by');
+  await page.waitForTimeout(150);
+  step('이름을 누르면 그 에이전트의 줄로 간다', await page.evaluate(() => { const r = document.getElementById('a4').getBoundingClientRect(); return location.hash === '#a4' && r.top >= 0 && r.bottom < innerHeight; }));
   const repos = await page.$$eval('ul.branches > li', (e) => e.map((x) => [x.querySelector('code').textContent, x.querySelector('.tag').textContent, x.querySelector('p.small').textContent]));
   step('고친 저장소: 남은 까닭과 합치는 법, 브랜치를 만들지 못한 데', same(repos, [['/Workspace/rhz', '합치지 않고 남김', '실행이 취소되어 합치지 않았습니다.'],
     ['/Vault', '저장소를 바로 고침', '브랜치를 만들지 못해 저장소를 바로 고쳤습니다. 실행이 끝나도 따로 합쳐지지 않습니다.'], ['/Workspace/x', '읽기만', '브랜치를 만들지 못해, 이 실행은 이 저장소를 읽기만 합니다.']]), JSON.stringify(repos));

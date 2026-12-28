@@ -100,7 +100,7 @@ export default {
   '프리셋으로 저장': 'Save as preset',
   '결과': 'Result',
   '공유된 노트': 'Shared notes',
-  '에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 섭니다.': 'Notes the agents posted for each other as they worked, in the order they were written.',
+  '에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 서고, 앞의 이름이 쓴 에이전트입니다. 이름을 누르면 그 에이전트의 줄로 갑니다.': 'Notes the agents posted for each other as they worked, in the order they were written; the name before each is the agent that wrote it, and leads to that agent\'s row.',
   '모두 {all}개 가운데 최근 {n}개': 'The latest {n} of {all}',
   '검증됨': 'Verified',
   '이의 있음': 'Disputed',

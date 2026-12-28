@@ -580,6 +580,10 @@ class Team:
         notes = [self.g.node(e["src"]) for e in self.g.edges(dst=run, type_="posted")]
         return sorted((n for n in notes if n["state"] not in ("retired", "superseded")), key=_written)
 
+    def rests_on(self, nid: str) -> list[dict[str, Any]]:
+        """The notes (and files) a note was written from, in the order they were written."""
+        return sorted((self.g.node(e["dst"]) for e in self.g.edges(src=nid, type_="derived_from")), key=_written)
+
     def verify(self, nid: str, by: str, verdict: str, evidence: str, *, actor: str = "model") -> dict[str, Any]:
         if verdict not in ("verified", "disputed"):
             raise TeamError("verdict: verified or disputed")

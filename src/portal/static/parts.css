@@ -647,7 +647,11 @@ ul.plain li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .branches code { overflow-wrap: anywhere; }
 .branches li > p.small { margin: var(--s1) 0 0; }
 /* a line that opens to the rest of what was said: what an agent handed in, a note the agents shared (pages/agents.ts) */
-.told-of > summary { font-size: .92rem; cursor: pointer; overflow-wrap: anywhere; }
+.told-of > summary { font-size: .92rem; cursor: pointer; }
+.run-note { padding: var(--s1) 0; }
+.run-note > p.small { margin: 0; }
+.run-note .by { font-weight: 600; }
+ul.tree li[id] { scroll-margin-top: calc(var(--head-h, 4rem) + var(--s3)); }
 .told { margin: var(--s1) 0 var(--s2) var(--s3); }
 .told pre { max-height: 60vh; overflow-y: auto; }
 ul.plain li:first-child { border-top: 0; padding-top: 0; }

@@ -1230,6 +1230,8 @@ def test_what_a_run_shared_and_handed_in_stands_in_the_order_it_was_written(tmp_
     assert one["handed"]["text"] == "All done" and one["handed"]["more"]  # its first line; the rest is asked for
     got = t.handin(run, one["handed"]["id"])
     assert got["text"].endswith("in twelve steps") and [n["content"] for n in got["notes"]] == steps
+    late = t.note(run, one["id"], "from two of them", refs=[got["notes"][11]["id"], got["notes"][1]["id"]])
+    assert [n["content"] for n in t.rests_on(late)] == ["step 2", "step 12"]
     with pytest.raises(TeamError, match="not something handed in"):
         t.handin(run, "n1")
 
