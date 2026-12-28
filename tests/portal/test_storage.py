@@ -102,6 +102,23 @@ def test_a_folder_is_listed_and_a_file_shown_downloaded_or_opened(client, key, s
     assert client.get(f"{API}/{pid}/files/raw?path=out", headers=alice).status_code == 400
 
 
+
+@pytest.mark.parametrize("asked, status, start, end", [
+    ("", 200, 0, 30), ("bytes=0-9", 206, 0, 10), ("bytes=10-", 206, 10, 30), ("bytes=-5", 206, 25, 30), ("bytes=20-999", 206, 20, 30),
+    ("bytes=-999", 206, 0, 30), ("bytes=30-", 416, 0, 0), ("bytes=-0", 416, 0, 0),
+    ("bytes=0-1,4-5", 200, 0, 30), ("bytes=9-3", 200, 0, 30), ("bytes=-", 200, 0, 30), ("lines=1-2", 200, 0, 30)])
+def test_a_file_is_read_by_the_range_that_is_asked_for(client, key, site, asked, status, start, end):
+    alice = as_user(key)
+    data = bytes(range(30))
+    (site / "data" / "alice" / "film.mp4").write_bytes(data)
+    r = client.get(f"{API}/{places(client, alice)['me']['id']}/files/raw?path=film.mp4", headers={**alice, **({"Range": asked} if asked else {})})
+    assert (r.status_code, r.content) == (status, data[start:end])
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["content-length"] == str(end - start)
+    assert r.headers.get("content-range") == {200: None, 206: f"bytes {start}-{end - 1}/30", 416: "bytes */30"}[status]
+    if status != 416:
+        assert r.headers["content-type"] == "video/mp4" and r.headers["content-disposition"] == "inline"
+
+
 def test_folders_are_made_moved_and_deleted_to_the_roots_trash(client, key, site):
     alice = as_user(key)
     pid = places(client, alice)["me"]["id"]

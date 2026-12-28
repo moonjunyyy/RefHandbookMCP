@@ -3,6 +3,9 @@
 const { json, body, uploaded, placeFiles } = require('../../../web/e2e/serve');
 
 let stores;
+// a few files to be looked at (apps/files/e2e/samples), in a folder of their own
+const fs = require('fs'), path = require('path'), AT = path.join(__dirname, '../../files/e2e/samples');
+const SAMPLES = fs.readdirSync(AT).map((name) => [`Papers/Samples/${name}`, fs.readFileSync(path.join(AT, name))]);
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
 // where a vault may be: the tester's storage, a project's, and a project whose storage is not there yet (listed, not choosable)
 const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
@@ -33,7 +36,7 @@ const STORAGE = [{ id: 'aaaa000011112222', path: '/data/tester', group: null, re
                  { id: 'bbbb000011112222', path: '/project/chain', group: 'chain', ready: true, why: '', ro: false, status: 'ok', reason: '' },
                  { id: '', path: '/project/lab', group: 'lab', ready: false, why: 'no-storage', ro: false, status: '', reason: '' }];
 function resetStores() {
-  stores = new Map([['aaaa000011112222', new Map([['Papers/draft.md', '# Draft\n'], ['photo.png', 'PNG'], ['.bashrc', 'hidden\n']])],
+  stores = new Map([['aaaa000011112222', new Map([['Papers/draft.md', '# Draft\n'], ...SAMPLES, ['photo.png', 'PNG'], ['.bashrc', 'hidden\n']])],
                     ['bbbb000011112222', new Map([['plan.txt', 'the plan\n']])]]);
 }
 

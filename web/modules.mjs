@@ -13,6 +13,7 @@ export const elsewhere = id => /^\/(?:auth|apps)\/.*\.js$/.test(id);
  * stylesheets go under `<at>assets/`, each named by its content: a browser keeps those for good (portal/site.py KEPT). */
 export const modules = ({ root = '.', base, input, out = 'dist', at = '', empty = false }) => build({
   configFile: false, root, base, logLevel: 'warn',
+  worker: { format: 'es', rollupOptions: { output: { entryFileNames: `${at}assets/[name]-[hash].js`, chunkFileNames: `${at}assets/[name]-[hash].js`, assetFileNames: `${at}assets/[name]-[hash][extname]` } } },  // a thread's program stands with the module that starts it
   build: { outDir: out, emptyOutDir: empty, target: 'es2022', modulePreload: false, assetsInlineLimit: 0,  // no data: addresses — the pages' policy takes none
            rollupOptions: { external: elsewhere, input, preserveEntrySignatures: 'strict',
                             output: { entryFileNames: '[name].js', chunkFileNames: `${at}assets/[name]-[hash].js`, assetFileNames: `${at}assets/[name]-[hash][extname]` } } },

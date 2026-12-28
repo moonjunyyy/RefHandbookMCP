@@ -1057,12 +1057,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     @app.get(f"{STORE}/{{pid}}/files/raw")
     def storage_raw(request: Request, pid: str):
-        """A file to open in the browser; one that could run as a page (an SVG, HTML) is only ever downloaded."""
+        """A file to open in the browser, or the range of it that is asked for; one that could run as a page (an SVG, HTML) is
+        only ever downloaded."""
         uid = gate(request)
         place = place_of(uid, pid)
         rel = place.rel(request.query_params.get("path", ""))
         f, size = place.open_file(rel)
-        return StreamingResponse(filecore.file_chunks(f), headers={**filecore.shown(rel.rsplit("/", 1)[-1]), "Content-Length": str(size)})
+        status, more, chunks = filecore.part(f, size, request.headers.get("range", ""))
+        return StreamingResponse(chunks, status_code=status, headers={**filecore.shown(rel.rsplit("/", 1)[-1]), **more})
 
     @app.get(f"{STORE}/{{pid}}/files/info")
     def storage_info(request: Request, pid: str):

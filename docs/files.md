@@ -24,7 +24,7 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 | order | a press on a column, a press again the other way round (보기 holds the same); folders always first |
 | hidden names | a name with a dot first is left out, and the line under the list says how many; 보기 there, in the 보기 menu, or `.` shows them, dimmed. The order and this are the person's, kept with their account (`prefs.files`) |
 | details | 정보… : the exact size, what a folder holds all the way down, the mode, where it is (in the sandbox, or as ssh knows it) |
-| open | the row's link, a double click, a finger's tap; ↑ ↓ go through the names, Alt+↑ to the folder above; an image, a video or a sound is shown on its page |
+| open | the row's link, a double click, a finger's tap; ↑ ↓ go through the names, Alt+↑ to the folder above; a file's page shows what is in it (below) |
 | pick | the boxes — a slide down them picks a run (a finger's too), Shift+click a run, the head's box or Ctrl+A all; a press on a row (Ctrl or ⌘ one more, Shift a run); a frame drawn with the mouse from anywhere that is not a name |
 | new folder · the place's new file | the head (in the folder that is open) and a folder's menu |
 | rename · move | the menu (한 단계 위로, 옮기기… with the folders to pick from, or a path), or a drag: a mouse takes the name (or a picked row anywhere) after 6px, a finger or a pen any of the row after a long press of 450ms; what is picked goes along; the ghost says the name or how many |
@@ -35,6 +35,32 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 
 A thing of a page takes drags and drops as a folder when it carries `data-dir` (its path) and `data-explorer` (the
 place's id): the folder's rows, the path's links, the open folder as a whole.
+
+### What a file's page shows (`web/shared/1/viewer.ts`)
+
+One table says which file is drawn by what; a new kind is a row of it and a module under `web/shared/1/show/`, fetched when
+such a file is opened and not before. What is not in the table is its words when it is text, else a line that says it is not
+shown here. Downloading and opening in the browser stand at the head for every file.
+
+| file | drawn by | how |
+|---|---|---|
+| png jpg gif webp avif bmp ico svg (heic where the browser can) | `pictures.ts` | whole on its page; ‹ › and ← → go to the pictures beside it, in the person's order. A press, or F: as large as the window |
+| pdf | `pdf.ts`, pdf.js | page by page, its words to be found and copied, its links; read by the parts that are looked at |
+| hwp hwpx | `hwp.ts`, rhwp (WebAssembly) | page by page as the document is laid out, in the reader's own fonts |
+| docx · pptx | `word.ts` docx-preview · `slides.ts` pptx-to-html | page by page · slide by slide; charts and some shapes are left out |
+| xlsx · csv tsv | `sheet.ts` · `table.ts` | cells, as the workbook shows them (dates, percent, money, merged cells); nothing is computed. 5,000 rows by 100 columns at most, more of them drawn as they are scrolled to |
+| md | `note.ts`, `markdown.ts` | as the notes read, with the pictures and files beside it |
+| mp4 webm mov · mp3 wav … | `media.ts` | the browser's own player |
+
+- **The whole window** (pictures) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
+  next; two presses, two fingers or + − look closer, and then a drag moves the picture and the wheel changes its size; one press
+  (or I) hides the words; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
+- **Documents** (`reel.ts`) scroll with the page under a bar that stays: the page read (write a number to go there), smaller, the
+  first size, larger. A page is drawn when it is near and let go when it is far.
+- **Nothing in a file is run.** Lists, tables and notes are built from text. What another program's reader makes (docx, pptx, hwp)
+  is put into a frame that runs no script (`paper.ts`: `sandbox` without `allow-scripts`), and its links are the web's or none.
+- **Words that are not UTF-8** are read again as CP949 (or UTF-16 by its mark): what Excel and older editors save here.
+- A file is read whole but for a PDF, a film and a sound, so each kind has a largest size (`most`); past it the page says so.
 
 ## 2. Uploads in pieces (`src/portal/uploads.py`, `web/shared/1/upload.ts`)
 
@@ -72,7 +98,7 @@ The way into one's storage from the web, besides SMB and ssh (portal-projects E5
 shows on connecting to the server: the person's own storage, then each project's they are in — a project with no
 storage yet, or that the system does not list them in yet, is in the list with why, not openable (the vault's places:
 `no-storage`, `not-member`, `not-offered`). A place opens on the site's one folder page (`web/shared/1/folder.ts`), the
-same page as /work (§1); a file the browser can show opens in a new tab ("브라우저에서 열기").
+same page as /work (§1).
 
 - **Which places.** The vault service's offered roots (`PORTAL_VAULT_ROOTS`, docs/vault.md): an offer without `{group}`
   is the person's own, one with `{group}` gives each group of theirs whose directory is there. A `:ro` offer is a
@@ -91,7 +117,7 @@ same page as /work (§1); a file the browser can show opens in a new tab ("브�
 - **The API** (the vault service, `/vault/api/v1/storage`): `GET /storage` → `{places: [{id, path, group, ready, why, ro,
   status, reason}]}` (`id`: a digest of the root's path); on `/storage/<id>/files`: `GET ?path=` (a folder's entries —
   `{name, kind, size, mtime, mode, items?, target?}` — or a file's text, `null` when it is not text), `GET /info?path=` (one
-  entry in full), `GET /download?path=[&path=…]`, `GET /raw?path=`, `POST /mkdir {path}`,
+  entry in full), `GET /download?path=[&path=…]`, `GET /raw?path=` (the file as its type, or the one range a `Range` header asks for), `POST /mkdir {path}`,
   `POST /move {from, to}` or `{from: [...], into}`, `DELETE ?path=[&path=…]`, and the upload of §2. A place that is not
   the person's is not found (404).
 

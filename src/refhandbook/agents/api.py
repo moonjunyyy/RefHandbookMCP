@@ -523,10 +523,12 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
 
     @files_route("/raw", ["GET"])
     async def files_raw(request: Request) -> Any:
-        """A file to open in the browser; one that could run as a page of this site is only ever downloaded."""
+        """A file to open in the browser, or the range of it that is asked for; one that could run as a page of this site is
+        only ever downloaded."""
         rel = rel_of(request)
         f, size = await in_place(request, lambda at: at.open_file(rel))
-        return StreamingResponse(_file_chunks(f), headers={**filecore.shown(rel.rsplit("/", 1)[-1]), "Content-Length": str(size)})
+        status, more, chunks = filecore.part(f, size, request.headers.get("range", ""))
+        return StreamingResponse(chunks, status_code=status, headers={**filecore.shown(rel.rsplit("/", 1)[-1]), **more})
 
     @files_route("/download", ["GET"])
     async def files_download(request: Request) -> Any:

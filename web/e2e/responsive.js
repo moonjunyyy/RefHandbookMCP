@@ -18,7 +18,7 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/vault/v1/Wide.md', '.note-body table'],
                ['/board', 'main h1'], ['/handbook', '.kg-canvas[data-nodes]'], ['/projects', 'main h1'], ['/projects/lab', 'main h1'],
                ['/agents/', 'main h1'], ['/agents/runs/run:b1', 'ul.branches'], ['/agents/presets', 'main h1'], ['/agents/flows', 'main h1'],
-               ['/agents/keys', 'main h1'], ['/agents/files', 'main table.files tbody tr'], ['/agents/files?path=runs/r1/report.md', 'main pre']];
+               ['/agents/keys', 'main h1'], ['/agents/files', 'main table.files tbody tr'], ['/agents/files?path=runs/r1/report.md', '.file-view .note-body']];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MEASURE = () => {

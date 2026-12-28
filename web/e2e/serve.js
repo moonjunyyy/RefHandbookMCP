@@ -63,13 +63,17 @@ function rowOf(map, rel, dir) {
 }
 const isDir = (map, rel) => !rel || map.get(rel) === null || [...map.keys()].some((k) => k.startsWith(`${rel}/`));
 
+const KINDS = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', heic: 'image/heic', pdf: 'application/pdf', mp4: 'video/mp4', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv' };
+/** A file's words, or null when it is not text (portal/vault.py storage_files). */
+const wordsOf = (data) => { const s = typeof data === 'string' ? data : data.toString('utf8'); return s.slice(0, 8000).includes('\u0000') ? null : s; };
+
 /** One place's files API (the agents' /files, a storage place's …/files): `sub` is what follows the files prefix. */
 function placeFiles(route, req, sub, q, map, opts) {
   const rel = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
   const no = (what) => json(route, 400, { error: { code: 'invalid', message: what } });
   if (sub === '' && req.method() === 'GET') {
     if (isDir(map, rel)) return json(route, 200, { path: rel, kind: 'dir', entries: entriesOf(map, rel), ro: !!opts.ro });
-    return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', ro: !!opts.ro, size: Buffer.byteLength(map.get(rel)), text: map.get(rel) })
+    return map.has(rel) ? json(route, 200, { path: rel, kind: 'file', ro: !!opts.ro, size: Buffer.byteLength(map.get(rel)), text: wordsOf(map.get(rel)) })
       : json(route, 404, { error: { code: 'not_found', message: `${rel}: no such file or directory` } });
   }
   if (sub === '/download' && q.getAll('path').length > 1) {
@@ -91,7 +95,13 @@ function placeFiles(route, req, sub, q, map, opts) {
       ...(row.kind === 'dir' ? { total: { files: held.filter(([, x]) => x !== null).length, folders: 0, bytes: held.reduce((n, [, x]) => n + (x ? Buffer.byteLength(x) : 0), 0), more: false } } : {}) });
   }
   if (opts.ro && req.method() !== 'GET') return no(`${opts.where} is read-only`);
-  if (sub === '/raw') return route.fulfill({ status: 200, contentType: 'text/plain', body: map.get(rel) || '' });
+  if (sub === '/raw') {  // the whole, or the range that is asked for (portal/filecore.py part)
+    if (!map.get(rel)) return route.fulfill({ status: 404, body: '' });
+    const data = Buffer.from(map.get(rel)), m = /^bytes=(\d+)-(\d*)$/.exec(req.headers().range || ''), headers = { 'Accept-Ranges': 'bytes', 'Content-Type': KINDS[rel.split('.').pop().toLowerCase()] || 'application/octet-stream' };
+    if (!m) return route.fulfill({ status: 200, headers: { ...headers, 'Content-Length': String(data.length) }, body: data });
+    const end = Math.min(m[2] ? +m[2] + 1 : data.length, data.length), part = data.subarray(+m[1], end);
+    return route.fulfill({ status: 206, headers: { ...headers, 'Content-Range': `bytes ${m[1]}-${end - 1}/${data.length}`, 'Content-Length': String(part.length) }, body: part });
+  }
   const up = /^\/upload(?:\/(\w+))?$/.exec(sub);
   if (up) return uploaded(route, req, up[1], (x) => map.has(x) || isDir(map, x), (x, data) => map.set(x, data.toString()));
   if (sub === '/mkdir' && req.method() === 'POST') {

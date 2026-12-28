@@ -99,7 +99,6 @@ export default {
   '고른 것 지우기': 'Delete the pick',
   '정보': 'Details',
   '읽기 전용': 'Read-only',
-  '여기서 보여 줄 수 없는 파일입니다. 내려받거나 브라우저에서 엽니다.': 'This file cannot be shown here. Download it, or open it in the browser.',
   // markdown.ts
   '노트를 찾을 수 없습니다: {name}': 'Note not found: {name}',
   // upload.ts
@@ -117,4 +116,29 @@ export default {
   '올렸습니다': 'Uploaded',
   '{path} 로 올렸습니다': 'Uploaded as {path}',
   '멈췄습니다': 'Stopped',
+  // viewer.ts
+  '여기서 보여 줄 수 없는 파일입니다. 내려받거나 브라우저에서 엽니다.': 'This file cannot be shown here. Download it, or open it in the browser.',
+  '파일을 읽지 못했습니다 ({status}).': 'The file could not be read ({status}).',
+  '{size} 를 넘는 파일은 여기서 열지 않습니다. 내려받아 여세요.': 'A file larger than {size} is not opened here. Download it to open it.',
+  '암호가 걸린 문서입니다. 내려받아 여세요.': 'This document has a password. Download it to open it.',
+  '여는 중…': 'Opening…',
+  '이 파일을 열지 못했습니다. 내려받아 여세요.': 'This file could not be opened. Download it to open it.',
+  '원문': 'As written',
+  // show/grid.ts
+  '{rows}행 {columns}열': '{rows} rows, {columns} columns',
+  '앞의 {rows}행 {columns}열까지 보입니다': 'the first {rows} rows and {columns} columns are shown',
+  // show/pictures.ts
+  '이 브라우저는 HEIC 사진을 그리지 못합니다. 내려받아 여세요.': 'This browser cannot draw HEIC photos. Download it to open it.',
+  '이 그림을 읽지 못했습니다. 내려받아 여세요.': 'This picture could not be read. Download it to open it.',
+  '크게 보기': 'Full window',
+  '이전 그림': 'Previous picture',
+  '다음 그림': 'Next picture',
+  '닫기': 'Close',
+  // show/reel.ts
+  '쪽': 'Page',
+  '처음 크기로': 'Back to the first size',
+  '작게': 'Smaller',
+  '크게': 'Larger',
+  // show/sheet.ts
+  '시트': 'Sheets',
 } as Record<string, string>;

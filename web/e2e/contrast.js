@@ -217,6 +217,15 @@ const MEASURE = (scope) => {
   await measure('files-places', 'main');
   await visit('/files/aaaa000011112222', 'main table.files tbody tr');
   await measure('files-place', 'main');
+  // a file's page: the bar over a document, a table's cells, a note, a picture on its page and in the whole window
+  for (const [name, seen] of [['report.docx', '.doc-page'], ['budget.xlsx', 'table.cells'], ['trip.md', '.file-view .note-body'], ['sunset.png', '.picture-size:not(:empty)']]) {
+    await visit(`/files/aaaa000011112222?path=Papers/Samples/${name}`, seen);
+    await measure(`file-${name}`, 'main');
+  }
+  await page.click('.picture-stage img');
+  await page.waitForSelector('dialog.whole[open] b:not(:empty)');
+  await measure('picture-whole', 'dialog.whole');
+  await page.keyboard.press('Escape');
   // a run's page with its branches (agents/branches.py): the merged, kept and unchanged tags
   await visit('/agents/runs/run:b1', 'ul.branches');
   await measure('run-branches', 'main');

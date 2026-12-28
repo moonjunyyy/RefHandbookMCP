@@ -4,7 +4,8 @@
 //
 //   frame       frame/index.ts       /auth/static/site.js — not minified: it is read as it is served, and it is committed
 //                                    (src/portal/static), so a fresh install has it without a build
-//   shared      shared/<n>/*.ts      /apps/site/shared/<n>/<name>.js, and their types beside them
+//   shared      shared/<n>/*.ts      /apps/site/shared/<n>/<name>.js, and their types beside them; what the reader of PDFs asks
+//                                    for by name (its tables of letters, its fonts) under <n>/pdf/
 //   shell       index.html           the page every address of the site is answered with (deploy: --app site web/dist)
 //   fonts       fonts.json           /apps/site/fonts/ (scripts/fonts.mjs)
 //
@@ -12,7 +13,8 @@
 // part does not change because another did. A file named by its content is under an assets/ of its part's own (kept for good
 // by the browser, portal/site.py); the addresses above stay, and are asked for again each time.
 
-import { readdirSync, rmSync } from 'node:fs';
+import { cpSync, readdirSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { elsewhere, modules, tsc } from './modules.mjs';
@@ -33,6 +35,8 @@ const PARTS = {
   shared: async () => {
     rmSync(`${OUT}/shared`, { recursive: true, force: true });
     for (const at of SHARED) await modules({ base: BASE, at: `${at}/`, input: Object.fromEntries(names(at).map(x => [`${at}/${x}`, `${at}/${x}.ts`])) });
+    const pdf = dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
+    for (const what of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) cpSync(`${pdf}/${what}`, `${OUT}/shared/1/pdf/${what}`, { recursive: true, filter: x => !/quickjs/i.test(x) });  // no script of a document is run
     tsc('tsconfig.shared.json');
   },
   shell: async () => {

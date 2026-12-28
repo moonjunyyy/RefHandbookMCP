@@ -46,14 +46,6 @@ export function kindWord(e: Named): string {
   return ext && ext.length <= 6 ? `${ext.toUpperCase()} ${t(k.label)}` : t(k.label);
 }
 
-/** Whether the browser can draw the file on a page as it is, and as what. */
-export function drawnAs(name: string): 'img' | 'video' | 'audio' | null {
-  const id = BY_EXT.get(extOf(name))?.id, ext = extOf(name);
-  if (id === 'image') return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico'].includes(ext) ? 'img' : null;
-  if (id === 'video') return ['mp4', 'm4v', 'webm', 'mov'].includes(ext) ? 'video' : null;
-  return id === 'audio' ? 'audio' : null;
-}
-
 /** The entry's mark: a folder is a filled shape in the site's accent, a file a sheet in the muted ink with its sign. */
 export function mark(e: Named | 'up'): SVGSVGElement {
   const what = e === 'up' ? 'up' : e.kind === 'dir' ? 'dir' : e.kind === 'file' ? kindOf(e).id : 'link';

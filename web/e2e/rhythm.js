@@ -137,7 +137,8 @@ const RULES = () => {
     const wrap = el.closest('.table-wrap');
     if (wrap) { if (el.scrollWidth > wrap.clientWidth + 1) out.push(['R11', `${where(el.closest('section, .card') || wrap).slice(0, 30)} ${el.scrollWidth}px in ${wrap.clientWidth}px`]); continue; }
     const c = el.parentElement.closest('.card, section, main');
-    if (c && box(el).right > box(c).right + 1) out.push(['R8', `${where(el)} ${Math.round(box(el).right - box(c).right)}px past ${where(c).slice(0, 30)}`]);
+    const held = el.closest('.cells-wrap') ?? el;  // a file's cells are a sheet of any size, seen through a box that scrolls: the box is what has to stay
+    if (c && box(held).right > box(c).right + 1) out.push(['R8', `${where(el)} ${Math.round(box(held).right - box(c).right)}px past ${where(c).slice(0, 30)}`]);
   }
   // R9 — a list of terms
   for (const dl of document.querySelectorAll('main dl, body > section dl')) {

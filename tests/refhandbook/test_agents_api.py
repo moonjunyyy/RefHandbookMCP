@@ -157,6 +157,8 @@ def test_the_workspace_read_only(api):
     info = call(api, "GET", "/files/info?path=out").json()
     assert info["where"] == "/work/out" and info["total"] == {"files": 1, "folders": 0, "bytes": 5, "more": False}
     assert call(api, "GET", "/files/raw?path=out/a.txt").headers["content-disposition"] == "inline"
+    some = api.get(f"{V1}/files/raw?path=out/a.txt", headers={"X-Auth-Token": site_token(api.key, "moon"), "Range": "bytes=1-3"})
+    assert (some.status_code, some.text, some.headers["content-range"]) == (206, "ell", "bytes 1-3/5")
     ws.write("out/page.html", "<script>1</script>")
     assert call(api, "GET", "/files/raw?path=out/page.html").headers["content-disposition"].startswith("attachment")  # never a page here
     assert call(api, "GET", "/files?path=../../etc/passwd").status_code == 404

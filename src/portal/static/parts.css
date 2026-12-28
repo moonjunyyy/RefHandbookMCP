@@ -208,8 +208,68 @@ tr.hidden-name > td:not(.pick, .actions) { opacity: .72; }
 :is(ul.tree.explorer, .drag-ghost, .file-about) .file-mark { margin-right: var(--s1); }
 .place-switch { margin: 0 0 var(--s3); }
 .place-switch + .meta { margin-top: 0; }
-.file-shown { display: block; max-width: 100%; max-height: 70vh; margin: var(--s3) auto 0; border-radius: var(--control-radius); }
+/* what a file holds, on its page (web/shared/1/viewer.ts): under the head and the line that says what it is */
+.file-view { min-width: 0; margin-top: var(--s3); }
+.file-view > pre, .file-view .note-body > :last-child { margin-bottom: 0; }
+.file-shown { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: var(--control-radius); }
 audio.file-shown { width: 100%; }
+/* a document: its pages on a ground, under a bar that stays in sight — which page, how large */
+.doc-bar { position: sticky; top: var(--head-h, 0px); z-index: 4; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; justify-content: space-between;
+           min-height: var(--control-h); padding: var(--s2) 0; background: var(--card); }
+.doc-page { display: inline-flex; align-items: center; gap: var(--s2); margin: 0; font-weight: 400; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.doc-page input { width: 5.5em; margin: 0; text-align: right; }
+.doc-zoom { display: flex; gap: var(--s1); margin-left: auto; }
+.doc-zoom button { min-width: var(--control-h); margin: 0; font-variant-numeric: tabular-nums; }
+.doc-ground { overflow-x: auto; overflow-y: hidden; padding: var(--s3); background: var(--soft); border-radius: var(--control-radius); }
+.doc-paper { display: block; border: 0; margin: 0 auto; }
+.pdf { display: grid; gap: var(--s3); width: max-content; margin: 0 auto; }
+.pdf-page { position: relative; justify-self: center; width: calc(var(--w) * var(--scale, 1) * 1px); height: calc(var(--h) * var(--scale, 1) * 1px); background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+.pdf-page > canvas { display: block; width: 100%; height: 100%; }
+.pdf-page > a { position: absolute; z-index: 1; border-radius: 2px; }
+.pdf-page > a:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* a PDF's words over its picture, to be found and copied: where each stands is said by pdf.js (TextLayer) */
+.pdf-words { position: absolute; inset: 0; overflow: clip; line-height: 1; letter-spacing: normal; word-spacing: normal; text-align: initial; text-size-adjust: none; -webkit-text-size-adjust: none; transform-origin: 0 0;
+             --scale-round-x: 1px; --scale-round-y: 1px; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdf-words :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; }
+.pdf-words > :not(.markedContent), .pdf-words .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdf-words .markedContent { display: contents; }
+.pdf-words ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+/* a table of a file: the letters and the numbers of its cells stay in sight */
+.file-view .segs + div { margin-top: var(--s3); }
+.cells-wrap { overflow: auto; max-height: 78dvh; border: 1px solid var(--line); border-radius: var(--control-radius); }
+table.cells { width: max-content; margin: 0; border-collapse: separate; border-spacing: 0; font-size: .9rem; }
+table.cells :is(td, th) { max-width: 26rem; padding: var(--s1) var(--s2); border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre;
+                          text-align: left; vertical-align: middle; background: var(--card); }
+table.cells td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.cells td.bold { font-weight: 650; }
+table.cells :is(thead td, th) { position: sticky; z-index: 1; background: var(--soft); color: var(--text); font-size: .8rem; font-weight: 500; text-align: center; font-variant-numeric: tabular-nums; }
+table.cells thead :is(td, th) { top: 0; }
+table.cells :is(tbody th, thead td) { left: 0; }
+table.cells thead td { z-index: 2; }
+/* a picture on its page, whole; a press away it is as large as the window */
+.picture { position: relative; }
+.picture-stage { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); height: clamp(16rem, calc(100dvh - var(--head-h, 0px) - 22rem), 70rem); background: var(--soft); border-radius: var(--control-radius); overflow: hidden; }
+.picture-stage img { max-width: 100%; max-height: 100%; cursor: zoom-in; }
+.picture-sign { flex: none; width: 1.4em; height: 1.4em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.35em; }
+.picture-step { position: absolute; top: 50%; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin: -1.375rem 0 0; padding: 0; color: var(--text); background: color-mix(in srgb, var(--card) 82%, transparent); border: 1px solid var(--line); border-radius: 50%; }
+.picture-step.back { left: var(--s2); } .picture-step.next { right: var(--s2); }
+.picture-bar { position: static; }
+.picture-bar button { display: inline-flex; align-items: center; gap: var(--s2); margin: 0; }
+dialog.whole { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; overflow: hidden; color: var(--room-ink); background: var(--room); border: 0; border-radius: 0; box-shadow: none; }
+dialog.whole:focus { outline: none; }
+.whole-stage { position: absolute; inset: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); touch-action: none; user-select: none; -webkit-user-select: none; }
+.whole-stage img { max-width: 100%; max-height: 100%; }
+.whole-stage.closer { cursor: grab; }
+.whole-stage .empty { color: var(--room-ink); }
+.whole-head { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: var(--s2); padding: calc(var(--s2) + env(safe-area-inset-top)) var(--s3) var(--s4); background: linear-gradient(var(--room-veil), transparent); pointer-events: none; }
+.whole-head p { flex: 1; min-width: 0; display: grid; margin: 0; } .whole-head p > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .whole-head p > span { color: var(--room-muted); }
+.whole-act { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; margin: 0; padding: 0; color: var(--room-ink); background: var(--room-veil); border: 0; border-radius: 50%; pointer-events: auto; }
+.whole-act:hover { color: var(--room-ink); background: var(--room-lit); }
+.whole-act:is(.back, .next) { position: absolute; top: calc(50% - 1.375rem); } .whole-act.back { left: var(--s2); } .whole-act.next { right: var(--s2); }
+.whole-act[hidden], .picture-step[hidden] { display: none; }
+.whole :is(.whole-head, .whole-act) { transition: opacity .15s; } .whole.bare :is(.whole-head, .whole-act) { opacity: 0; pointer-events: none; }
+@media (max-width: 560px) { .doc-ground { padding: var(--s2) 0; } }
 .file-about { max-width: 34rem; }
 .file-about .where { user-select: all; }
 /* the frame the mouse draws over the rows to pick them */

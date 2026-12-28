@@ -13,6 +13,8 @@
   --dark-ok: #4ade80; --dark-warn: #fbbf24; --dark-bad: #f87171;
   --bg: var(--light-bg); --card: var(--light-card); --soft: var(--light-soft); --text: var(--light-text); --muted: var(--light-muted); --line: var(--light-line);
   --light-accent: #92400e; --dark-accent: #f59e0b; --accent: var(--light-accent); --accent-hover: #78350f; --accent-text: #fffbeb; --accent-soft: #fef3c7;
+  /* a document's own sheet, and the dark room a picture is looked at in: the same whatever the page's look is */
+  --paper: #fff; --paper-ink: #000; --paper-edge: rgb(0 0 0 / .13); --room: #000; --room-ink: #fff; --room-muted: #ddd; --room-veil: rgb(0 0 0 / .55); --room-lit: rgb(80 80 80 / .7);
   --ok: var(--light-ok); --bad: var(--light-bad); --bad-text: #fff; --warn: var(--light-warn);
   --shadow: 0 1px 2px rgb(28 25 23 / .05); --lift: 0%; --shadow-pop: 0 8px 24px rgb(28 25 23 / .16); --scrim: rgb(28 25 23 / .35);
   --radius: 10px; --radius-s: 6px;
