@@ -9,6 +9,7 @@
 import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, meta, onMenu, pageHead, primaryLink, replace, store, tag, title } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { t } from '../i18n/inference';
+import { beside } from '/apps/site/shared/1/beside.js';
 
 const APP = 'inference';
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (apps/inference/app.toml)
@@ -324,15 +325,12 @@ export async function chat(id = ''): Promise<void> {
     { key: '/', label: t('메시지 쓰기'), run: () => field.focus() },
     { key: 'Escape', label: t('멈추기'), run: () => busy?.abort(), when: () => !!busy },
   ]);
-  // a narrow screen shows the conversation first; '목록' opens the list above it
-  const sideToggle = h('button', { type: 'button', class: 'secondary chat-side-toggle', 'aria-expanded': 'false' },
-    h('span', { 'aria-hidden': 'true' }, '☰'), ' ', t('목록'));
-  const page = h('div', { class: 'chat' }, sideToggle, aside, h('section', { class: 'chat-talk' }, head, status, log, compose));
-  sideToggle.addEventListener('click', () => {
-    const open = page.classList.toggle('side-open');
-    sideToggle.setAttribute('aria-expanded', String(open));
-  });
+  // the conversations stay by the one that is open, however long it is
+  const page = h('div', { class: 'chat' });
+  const rail = beside(page, aside, list, t('목록'));
+  page.append(rail.el, h('section', { class: 'chat-talk' }, head, status, log, compose));
   replace(main(), page);
+  rail.show();
   void look();
   if (!coarse()) field.focus();
 }

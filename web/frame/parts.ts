@@ -234,6 +234,8 @@ export function header(): void {
   if (top && typeof ResizeObserver !== 'undefined') {
     barWatch?.disconnect();
     barWatch = new ResizeObserver(() => {  // the width alone: a height that changes with the layout is no reason
+      // …to fit it again; what stays under it while a page is scrolled asks how high it is (0: it goes with the page)
+      document.documentElement.style.setProperty('--head-h', `${getComputedStyle(top).position === 'sticky' ? Math.round(top.getBoundingClientRect().height) : 0}px`);
       const w = Math.round(top.getBoundingClientRect().width);
       if (w !== barWidth) { barWidth = w; requestAnimationFrame(() => refit()); }
     });

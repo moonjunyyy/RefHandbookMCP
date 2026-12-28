@@ -731,6 +731,7 @@ function header() {
   if (top && typeof ResizeObserver !== "undefined") {
     barWatch?.disconnect();
     barWatch = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--head-h", `${getComputedStyle(top).position === "sticky" ? Math.round(top.getBoundingClientRect().height) : 0}px`);
       const w = Math.round(top.getBoundingClientRect().width);
       if (w !== barWidth) {
         barWidth = w;

@@ -12,6 +12,8 @@
 import { api, ApiError, button, choice, dialog, empty, flash, frame, go, h, help, href, keys, main, menuButton, message, onMenu, pageHead, parts, primaryLink, replace, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from '../i18n/vault';
+import { beside } from '/apps/site/shared/1/beside.js';
+import type { Beside } from '/apps/site/shared/1/beside.js';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
 import { explorer, followed, within as under } from '/apps/site/shared/1/explorer.js';
 import type { Entry } from '/apps/site/shared/1/explorer.js';
@@ -231,7 +233,8 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   const noteMenu = (p: string, here = false): MenuSection[] => files.menu(noteEntry(p), here);
 
   /** The tree stays as drawn; opening another note only moves the mark (and opens its folder). */
-  const markCurrent = (): void => { void files.reveal(opened?.path ?? ''); };
+  const markCurrent = (): void => { void files.reveal(opened?.path ?? '').then(() => rail?.show()); };
+  let rail: Beside | undefined;
 
   const search = h('input', { type: 'search', placeholder: t('노트 찾기'), 'aria-label': t('노트 찾기') });
   const found = h('div');
@@ -376,22 +379,19 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
     ev.preventDefault();
     const url = new URL(a.href);
     if (!ctx.move(a.href)) return;
-    void open(url.pathname.slice(base.length).split('/').map(decodeURIComponent).join('/'));
+    // another note is read from its top, wherever in the last one the reader was
+    void open(url.pathname.slice(base.length).split('/').map(decodeURIComponent).join('/')).then(() => { if (!url.hash) window.scrollTo(0, 0); });
   };
   keys([
-    { key: '/', label: t('노트 찾기'), run: () => { (aside.querySelector('input[type=search]') as HTMLInputElement | null)?.focus(); } },
+    { key: '/', label: t('노트 찾기'), run: () => { rail?.open(); search.focus(); } },
     { key: 'n', label: t('새 노트'), run: () => files.newFile(folder) },
     { key: 'e', label: t('편집'), run: async () => { if (!opened) return; if (editing) await leaveEditor(); else { editing = true; await drawNote(); } }, when: () => !!opened },
     { key: 'Escape', label: t('보기로'), run: async () => { await leaveEditor(); }, when: () => editing },
   ]);
-  // a narrow screen shows the note first; '목록' opens the side (the vault, its search, its tree) above it
-  const sideToggle = h('button', { type: 'button', class: 'secondary vault-side-toggle', 'aria-expanded': 'false' },
-    h('span', { 'aria-hidden': 'true' }, '☰'), ' ', t('목록'), ' · ', nameOf(current));
-  const page = h('div', { class: 'vault', onclick: within }, sideToggle, aside, article);
-  sideToggle.addEventListener('click', () => {
-    const open = page.classList.toggle('side-open');
-    sideToggle.setAttribute('aria-expanded', String(open));
-  });
+  // the vault, its search and its tree stay by the note, however long it is
+  const page = h('div', { class: 'vault', onclick: within });
+  rail = beside(page, aside, found, t('목록'), nameOf(current));
+  page.append(rail.el, article);
   replace(main(), page);
   ctx.guard(page, dirty);
   await open(path);

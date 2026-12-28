@@ -2168,7 +2168,7 @@ async function run() {
   await open(mp, `${BASE}/vault/v1/Ideas/Operators.md`, '.note-body');
   const sideShut = await mp.$eval('.vault-side', (s) => getComputedStyle(s).display === 'none');
   const noteTop = await mp.$eval('.note', (n) => n.getBoundingClientRect().top);
-  await mp.click('.vault-side-toggle');
+  await mp.click('.beside-toggle');
   const sideOpen = await mp.$eval('.vault-side', (s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().top < document.querySelector('.note').getBoundingClientRect().top);
   step('폰의 노트 화면은 글이 먼저이고, 목록을 누르면 볼트와 파일 나무가 글 위에 열린다', sideShut && noteTop < 400 && sideOpen, JSON.stringify({ sideShut, noteTop, sideOpen }));
   await shot(mp, 'n-phone-notes');
@@ -2302,9 +2302,9 @@ async function run() {
   await cp.setViewportSize({ width: 390, height: 844 });
   await sleep(300);
   const shut8 = await cp.$eval('.chat-side', (s) => getComputedStyle(s).display === 'none');
-  await cp.click('.chat-side-toggle');
-  const open8 = await cp.$eval('.chat-side', (s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().top < document.querySelector('.chat-talk').getBoundingClientRect().top);
-  step('폰 폭에서는 대화가 먼저이고, 목록을 누르면 대화 목록이 그 위에 열린다', shut8 && open8, JSON.stringify({ shut8, open8 }));
+  await cp.click('.beside-toggle');
+  const open8 = await cp.$eval('.chat-side', (s) => { const r = s.getBoundingClientRect(); return getComputedStyle(s).display !== 'none' && r.top >= document.querySelector('.beside-toggle').getBoundingClientRect().bottom && r.bottom <= innerHeight; });
+  step('폰 폭에서는 대화가 먼저이고, 목록을 누르면 대화 목록이 그 위에 겹쳐 열린다(대화를 내려 둔 채로도)', shut8 && open8, JSON.stringify({ shut8, open8, y: await cp.evaluate(() => scrollY) }));
   await shot(cp, 'p-chat-phone');
   await cp.setViewportSize({ width: 1280, height: 860 });
   await cp.click(`.chat-list li[data-chat="${id1}"]`, { button: 'right' });
