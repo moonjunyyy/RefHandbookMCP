@@ -58,7 +58,7 @@ def web(tmp_path_factory):
     site_file = with_router(tmp)
     f = facts(str(site_file))
     for path, text in {"site/index.html": "<html>the shell", "site/assets/app-AZnjnY-6.js": "1", "site/assets/plain.js": "1",
-                       "site/fonts/a/a-87.woff2": "1", "site/apps/refhandbook.js": "1", "site/shared/1/post.js": "2",
+                       "site/fonts/a/a-87.woff2": "1", "refhandbook/app.js": "1", "site/shared/1/post.js": "2",
                        "eq-sandbox/index.html": "<html>the board", "eq-sandbox/app.js": "1"}.items():
         file = tmp / f.apps_root.lstrip("/") / path
         file.parent.mkdir(parents=True, exist_ok=True)

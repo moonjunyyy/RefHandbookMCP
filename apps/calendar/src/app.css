@@ -1,0 +1,124 @@
+/* The calendar's page (docs/calendar.md): one head row, a month grid, the day opened under it, the week by the hour.
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); flex-wrap: wrap; }
+.peek .peek-cal { border-left: 3px solid var(--ev, var(--accent)); padding-left: var(--s1); }
+.peek .peek-notes { max-height: 9em; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+.cal-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
+.cal-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+.cal-nav h1 { margin: 0 var(--s2); font-size: 1.25rem; }  /* after what is pressed: its length moves nothing */
+.cal-scale { display: inline-flex; }
+.cal-scale button.link:disabled { opacity: .4; cursor: default; }
+.cal-nav button.link { font-size: 1.4rem; line-height: 1; padding: 2px var(--s2); }
+.cal-nav > a { margin-left: var(--s2); }
+.cal-nav .segs { margin: 0 0 0 var(--s2); }
+.cal-nav .segs > button { padding: 0 var(--s3); }
+.cal-sources { margin: 0; }
+.cal-grid { display: flex; flex-direction: column; background: var(--line); border: 1px solid var(--line);
+            border-radius: var(--grid-radius); overflow: hidden; }
+/* the month: weeks in a column that scrolls on, under the weekday names (calendar.ts drawGrid) */
+/* its height is the room down to the window's edge (--cal-h, calendar.ts fitMonth); it scrolls on with no bar: the weeks have no end to show.
+   --cal-day-tall: how many times as tall as it is wide a day may be — past it a tall window shows more weeks, not taller days */
+.cal-weeks { --cal-day-tall: 1.15; position: relative; display: flex; flex-direction: column; max-height: var(--cal-h, min(70vh, 45rem)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+/* on a phone a day is a finger wide: its date and one line of an event make it a little taller than wide */
+@media (max-width: 560px) { .cal-weeks { --cal-day-tall: 1.25; } }
+.cal-weeks::-webkit-scrollbar, .wk-body::-webkit-scrollbar { display: none; }
+.cal-wds, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: none; }
+.cal-weeks, .cal-wds, .cal-week { gap: 1px; }  /* the lines between the days are the grid's ground showing through */
+.cal-wds { position: sticky; top: 0; z-index: 1; background: var(--line); border-bottom: 1px solid var(--line); }
+.cal-wd { overflow: hidden; text-overflow: ellipsis; background: var(--card);  /* the card, not soft: muted on soft is 4.29:1 */ padding: var(--s2); font-size: .78rem; color: var(--muted); text-align: center; }
+.cal-day { background: var(--card); min-height: var(--cal-day, 5.75rem); padding: var(--s1) var(--s1) var(--s1); cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cal-day:hover { background: var(--soft); }
+.cal-day.other .cal-num { color: var(--muted); }  /* another month: its number is dim; the background stays the card's (4.5:1) */
+.cal-day.today .cal-num { background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); }
+.cal-day.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-num { align-self: flex-end; font-size: .8rem; width: 1.8em; height: 1.8em; line-height: 1.8em; text-align: center; border-radius: 50%; }
+.cal-num.first { width: auto; padding: 0 var(--s1); border-radius: var(--control-radius); }  /* a month's first day says its month */
+.cal-ev { --ev: var(--accent); display: flex; gap: var(--s1); align-items: baseline; justify-content: flex-start; width: 100%; text-align: left; padding: 1px var(--s1) 1px var(--s1); margin: 0;
+          border: 0; border-left: 3px solid var(--ev); border-radius: 3px; background: var(--card);
+          color: var(--text); font: inherit; font-size: .78rem; line-height: 1.35; cursor: pointer; min-width: 0; }
+.cal-ev:hover { background: var(--soft); color: var(--text); }
+.cal-ev .cal-time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.cal-ev .cal-title { overflow: hidden; max-height: 1lh; }
+.cal-more { padding-left: var(--s1); }
+.cal-ev[draggable="true"] { cursor: grab; }
+:is(.cal-ev, .cal-tray-rows li, .cal-todo).dragging { opacity: .4; }
+.cal-ev.repeats .cal-title::before, .day-list .cal-ev.repeats::before { content: "↻ "; color: var(--muted); }
+.cal-day.over, .wk-col.over, .wk-allcol.over { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--soft); }
+.cal-grid:empty, .cal-day-panel:empty, .wk:empty { display: none; }
+/* the week: a head row, an all-day row, then the hours in a scroll — the first column the hours, seven days beside */
+.wk { border: 1px solid var(--line); border-radius: var(--grid-radius); overflow: hidden; background: var(--card); }
+.wk-row { display: grid; grid-template-columns: 3.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); }
+.wk-head { background: var(--card); border-bottom: 1px solid var(--line); }
+.wk-corner { padding: var(--s1) var(--s1); text-align: right; }
+.wk-day { padding: var(--s1) var(--s1); text-align: center; font-size: .8rem; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: var(--s1); }
+.wk-day .wk-num { font-size: .95rem; color: var(--text); width: 1.8em; height: 1.8em; line-height: 1.8em; text-align: center; border-radius: 50%; }
+.wk-day.today .wk-num { background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); }
+.wk-day button.wk-num { border: 0; background: none; box-shadow: none; padding: 0; font: inherit; font-size: .95rem; cursor: pointer; }
+.wk-day button.wk-num:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.wk-allday { border-bottom: 1px solid var(--line); min-height: 1.75rem; }
+.wk-allcol { container: day / inline-size; padding: 3px 2px; display: flex; flex-direction: column; gap: 2px; min-width: 0; border-left: 1px solid var(--line); }
+.wk-body { display: grid; grid-template-columns: 3.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); max-height: min(70vh, 45rem); overflow-y: auto; scrollbar-width: none; }  /* the height is set to the room (calendar.ts drawWeek) */
+.wk-hours .wk-hour { font-size: .72rem; color: var(--muted); text-align: right; padding-right: var(--s1); transform: translateY(-.6em); font-variant-numeric: tabular-nums; }
+.wk-col { position: relative; border-left: 1px solid var(--line); cursor: pointer; }
+.wk-col .wk-line { border-top: 1px solid var(--line); box-sizing: border-box; }
+.wk-col .wk-ev { position: absolute; overflow: hidden; z-index: 1; width: auto; align-items: flex-start; flex-direction: column; gap: 0; cursor: grab; }
+.wk-col .wk-ev.repeats { cursor: pointer; }
+.wk-col .wk-ev .cal-title { max-height: none; }
+.wk-col .wk-ghost { position: absolute; left: 0; z-index: 1; box-sizing: border-box; border: 1px dashed var(--accent); border-radius: 3px; background: var(--soft); pointer-events: none; }
+.wk-now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--bad); z-index: 2; pointer-events: none; }
+@media (max-width: 760px) {
+  .wk-row, .wk-body { grid-template-columns: 2.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); }
+  .wk-day .wk-wd { display: none; }
+}
+.cal-day-panel { margin-top: var(--s4); }
+.cal-day-panel h2 { margin: 0; font-size: 1.1rem; }
+.day-list { display: grid; gap: var(--s1); margin-top: var(--s2); }
+.day-list .cal-ev { font-size: .95rem; padding: var(--s2) var(--s2); }
+.day-list .day-row { display: flex; align-items: center; gap: var(--s1); }
+.day-list .day-row .cal-ev { flex: 1; min-width: 0; }
+.day-list .day-row button.more { visibility: hidden; }
+.day-list .day-row:hover button.more, .day-list .day-row:focus-within button.more { visibility: visible; }
+.cal-day-panel h3.small { margin: var(--s4) 0 var(--s1); font-weight: 600; }
+.cal-day-panel .day-tasks .tasks-widget form.tasks-add input { max-width: 26.25rem; }
+.cal-sources-row { display: flex; align-items: center; gap: var(--s1); }
+.cal-day-panel .section-head { align-items: center; }
+.cal-day-panel .section-head .actions { display: inline-flex; margin: 0; align-items: center; gap: var(--s1); }
+.cal-nav h1 button.link, .cal-day-panel h2 button.link { font: inherit; padding: 0; color: inherit; }
+.cal-list { display: grid; gap: var(--s4); }
+.cal-list:empty, .cal-year:empty { display: none; }
+.cal-list-day .day-list { margin-top: var(--s1); }
+.cal-year { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--s5) var(--s4); }
+@media (max-width: 760px) {
+  .cal-ev .cal-time { display: none; }
+  .cal-nav h1 { min-width: 0; }
+}
+/* the to-dos beside the grid, asked for by the head's button: what is to be placed, dragged onto a day or an hour */
+.cal-stage { min-width: 0; }
+.cal-tray:empty { display: none; }
+.cal-tray { min-width: 0; }
+.cal-tray h2 { margin: 0; font-size: 1.05rem; }
+.cal-place.with-tray { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 17rem); gap: var(--s4); align-items: start; }
+@media (max-width: 1100px) { .cal-place.with-tray { grid-template-columns: minmax(0, 1fr); } }
+.cal-tray-toggle { display: inline-flex; align-items: center; gap: var(--s1); }
+.cal-tray-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.cal-tray-rows { list-style: none; margin: 0; padding: 0; }
+.cal-tray-rows li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 0; border-top: 1px solid var(--line); cursor: grab; }
+.cal-tray-rows li:first-child { border-top: 0; }
+.cal-tray-rows + .items-group { margin-top: var(--s4); }
+.cal-tray-rows input { flex: none; width: auto; margin: 0; }
+.cal-tray-rows .text { flex: 1; min-width: 0; }
+.cal-tray-rows .small { flex: none; }
+.cal-tray-rows .late { color: var(--bad); }
+.cal-todo { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s1); font-size: .78rem; line-height: 1.35; cursor: grab; }
+.cal-todo input { flex: none; width: auto; height: 1em; margin: 0; }
+.cal-todo .cal-title { overflow: hidden; max-height: 1lh; min-width: 0; }
+.cal-todo .small { flex: none; }
+@container day (max-width: 8.5rem) { .cal-todo .small { display: none; } }  /* a narrow day keeps its room for the text: the to-do's own page says when it is due */
+.cal-day { position: relative; }
+.cal-todos { position: absolute; left: 0; top: var(--s1); line-height: 1.8em; }
+form.devices-add { display: flex; gap: var(--s2); align-items: center; margin: var(--s2) 0 0; }
+form.devices-add input { flex: 1; margin: 0; }
+.device-made { margin-top: var(--s3); }
+.device-made input.mono { font-family: var(--mono); }
+.cal-ev.over .cal-title { color: var(--muted); text-decoration: line-through; }

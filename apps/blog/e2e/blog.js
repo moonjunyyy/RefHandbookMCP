@@ -93,7 +93,7 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   const id = new URL(page.url()).pathname.split('/').pop();
   step('제목을 적으면 초안이 생기고 쓰는 화면이 열린다: 주소는 제목에서', (await page.inputValue('input[name=slug]')) === '시험-글-하나' && (await page.textContent('.blog-tools .tag')) === '초안');
   await page.fill('.blog-write textarea', '첫 줄 $x^2$가 있다.\n\n## 둘째\n\n끝.');
-  await page.waitForSelector('.writing-read .katex');
+  await page.waitForSelector('.blog-read .katex');
   // a page to work with and a picture, dropped on the writing
   await page.evaluate(() => {
     const dt = new DataTransfer();
@@ -104,13 +104,13 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
     el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
     el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   });
-  await page.waitForSelector('.writing-read iframe[data-fits]');
+  await page.waitForSelector('.blog-read iframe[data-fits]');
   await page.waitForFunction(() => document.querySelectorAll('.blog-files li').length === 2);
   step('끌어다 놓은 파일이 붙고 본문에 자리가 생긴다', (await page.inputValue('.blog-write textarea')).endsWith('끝.\n\n![](count.html)\n\n![](dot.svg)\n\n'), JSON.stringify(await page.inputValue('.blog-write textarea')));
-  const f = await (await page.$('.writing-read iframe')).contentFrame();
+  const f = await (await page.$('.blog-read iframe')).contentFrame();
   await f.click('button'); await f.click('button');
   await page.fill('.blog-write textarea', (await page.inputValue('.blog-write textarea')).replace('첫 줄', '고친 첫 줄'));
-  await page.waitForFunction(() => document.querySelector('.writing-read p').textContent.startsWith('고친'));
+  await page.waitForFunction(() => document.querySelector('.blog-read p').textContent.startsWith('고친'));
   step('글을 고쳐도 만지던 자료는 그대로다', (await f.textContent('#n')) === '2', await f.textContent('#n').catch(String));
   step('저장하기 전에는 그렇게 말한다', (await page.textContent('.blog-tools [role=status]')).includes('저장하지 않은'));
   await page.focus('.blog-write textarea');

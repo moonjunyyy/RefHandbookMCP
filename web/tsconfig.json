@@ -27,8 +27,6 @@
   "include": [
     "src",
     "frame",
-    "shared",
-    "widgets",
-    "parts"
+    "shared"
   ]
 }

@@ -6,7 +6,7 @@ message with values names them as {name} and passes them to t(): t("{uid}님", u
 at import marks its texts N_("…") and translates them where it shows them: t(NAMES[x]).
 
 Which language a request is in: the site-wide `lang` cookie (the person's setting, which the pages
-write: web/src/lib/prefs.ts), else the browser's Accept-Language, else Korean. `Language` (ASGI
+write: web/frame/frame.ts), else the browser's Accept-Language, else Korean. `Language` (ASGI
 middleware) decides it once per request and keeps it in a context variable, so every t() under that
 request (handlers, templates, the thread pool) speaks it without passing it along.
 """

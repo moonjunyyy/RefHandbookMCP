@@ -255,7 +255,7 @@ per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the
 
 ## The approval page
 
-`/approvals`, pages of the site's own (`web/src/pages/approvals.ts`) over the API `/approvals/api/v1`
+`/approvals`, pages of the site's own (`apps/refhandbook/src/approvals.ts`) over the API `/approvals/api/v1`
 (`agents/approvals.py`), behind the site sign-in (nginx passes the SSO's X-Auth-Token for the audience `refhandbook`,
 and asks for the password again on a remembered device). Two views, and a page of its own for each thing they name:
 
@@ -265,7 +265,7 @@ and asks for the password again on a remembered device). Two views, and a page o
 - **기능 기록** (`/approvals/records`, `/approvals/records/<kind>/<name>`): every capability record, its settings, body, who uses it
   and its history; rename, review, deprecate, remove, restore, a new version.
 
-The sandbox itself has a menu of its own, `/sandbox` (`web/src/pages/sandbox.ts` over `/sandbox/api/v1`,
+The sandbox itself has a menu of its own, `/sandbox` (`apps/refhandbook/src/sandbox.ts` over `/sandbox/api/v1`,
 `agents/containers.py`; the same channel, sign-in and checks). It says the records by what they are — a policy on an image
 is a container, a layer built on one a unit — and asks for nothing a container does not have:
 

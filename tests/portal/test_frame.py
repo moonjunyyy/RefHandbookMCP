@@ -143,7 +143,7 @@ def test_every_hosted_app_takes_the_chrome_from_the_frame():
     for d, text in apps:
         if (d / "index.html").is_file():
             assert "chrome()" in text and "drawPage(" in text, f"{d.name} does not take the site's chrome"
-        assert re.search(r"export default (?:(?:async )?function \w+\(host: HTMLElement, ctx: AppContext\)|app\(ctx =>)", text), f"{d.name} has no page module"
+        assert re.search(r"export default (?:(?:async )?function \w+\(host: HTMLElement, ctx: AppContext\)|app\((?:ctx|\(\)) =>)", text), f"{d.name} has no page module"
         assert not re.search(r"<header|window\.(?:confirm|prompt|alert)\(|createElement\('dialog'\)", text), f"{d.name} draws a part the frame has"
         found = SITE_ROUTE.search(text)
         assert not found, f"{d.name} links a page of the site itself: {found and found.group(0)}"
@@ -273,7 +273,7 @@ def test_the_frame_says_what_the_apps_are_to_each_other(app):
     assert out["kinds"] == {} == out["parts"]  # signed out: nothing of the apps
     c, _ = sign_in(app)
     me = c.get("/auth/api/v1/me").json()
-    assert me["kinds"]["project"] == "/projects/{id}" and me["parts"]["todo"] == "/apps/site/parts/todo.js"
+    assert me["kinds"]["project"] == "/projects/{id}" and me["parts"]["todo"] == "/apps/todo/parts.js"
     assert "person" not in me["kinds"] and "person" in site.load(SITE, facts(str(SITE))).kinds_for({"admin"})  # an account's page is the administrators'
 
 
@@ -425,8 +425,9 @@ def test_explanations_only_go_down():
 
 
 def test_no_link_is_dressed_as_a_button_on_the_rewritten_pages():
+    pages = {p.name: p for p in front.pages()}
     for name in ("home.ts", "apps.ts", "settings.ts", "calendar.ts", "vault.ts"):
-        text = (PAGES / name).read_text()
+        text = pages[name].read_text()
         assert "class: 'button" not in text and "buttonLink(" not in text, f"{name}: a link dressed as a button"
 
 

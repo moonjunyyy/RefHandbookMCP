@@ -9,9 +9,15 @@
 .blog-tools > * { margin: 0; }
 .blog-write { display: grid; gap: var(--s4); }
 .blog-write > *, .blog-write .cols { margin: 0; }
-.blog-write .writing { height: max(24rem, 68vh); }
-.blog-write .writing-read .post { --column: 100%; }
-.blog-write.drop .writing { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--control-radius); }
+/* the field, and beside it the text as it is read; a narrow window has the reading under the writing */
+.blog-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); height: max(24rem, 68vh); }
+.blog-pair > textarea { height: 100%; margin: 0; resize: none; }
+.blog-read { height: 100%; overflow: auto; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--bg); }
+.blog-read[data-empty]::before { content: attr(data-none); color: var(--muted); }
+.blog-read > .post > :first-child { margin-top: 0; }
+@media (max-width: 760px) { .blog-pair { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } }
+.blog-read .post { --column: 100%; }
+.blog-write.drop .blog-pair { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--control-radius); }
 .blog-files { list-style: none; margin: 0; padding: 0; }
 .blog-files > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .blog-files > li:first-child { border-top: 0; }

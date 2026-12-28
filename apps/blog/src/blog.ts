@@ -9,7 +9,6 @@ import { dropped, pick } from '/apps/site/shared/1/upload.js';
 import { n_, t } from './i18n';
 
 const blog = api('/blog/api/v1');
-const look = (ctx: AppContext): Promise<unknown> => Promise.all([ctx.style('/auth/static/post.css'), ctx.style(new URL('./app.css', import.meta.url).href)]);  // a post as it is read, and this app's own
 
 interface Post { id: string; slug: string; author: string; title: string; summary: string; tags: string[]; lang: string; version: number; updated: number;
                  state: 'draft' | 'shown' | 'changed'; body: string; files: { name: string; size: number; type: string }[];
@@ -33,12 +32,12 @@ function deeds(p: Json, address: string, done: (gone: boolean) => void): MenuIte
     } }];
 }
 
-export async function postsPage(ctx: AppContext): Promise<void> {
-  const [d] = await Promise.all([blog.get('/posts') as Promise<{ me: string; address: string; posts: Json[] }>, look(ctx)]);
+export async function postsPage(): Promise<void> {
+  const d = await blog.get('/posts') as { me: string; address: string; posts: Json[] };
   const row = (p: Json): HTMLElement => h('li', { 'data-post': p.id },
     h('div', { class: 'what' }, link(`/blog/${p.id}`, p.title), state(p), p.summary && h('p', null, p.summary),
       meta(ago(p.updated * 1000), p.author && p.author !== d.me && [' · ', p.author], p.tags.map((x: string) => [' · ', x]))),
-    menuButton(() => [{ title: p.title, items: [{ label: t('고치기'), run: () => go(`/blog/${p.id}`) }, ...deeds(p, d.address, () => void postsPage(ctx))] }]));
+    menuButton(() => [{ title: p.title, items: [{ label: t('고치기'), run: () => go(`/blog/${p.id}`) }, ...deeds(p, d.address, () => void postsPage())] }]));
   replace(main(), pageHead(t('블로그')),
     h('div', { class: 'blog-tools' }, h('p', { class: 'actions' }, button(t('새 글'), create)), outside(`${d.address}/`, new URL(d.address).host)),
     d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(row)) : empty(t('아직 글이 없습니다.')));
@@ -53,7 +52,7 @@ async function create(): Promise<void> {
 
 export async function postPage(ctx: AppContext, id: string): Promise<void> {
   // what draws a post brings the markdown with it: asked for here, where one is drawn, and not by the list
-  const [first, { drawPost }] = await Promise.all([blog.get(`/posts/${id}`) as Promise<Post>, import('/apps/site/shared/1/post.js'), look(ctx)]);
+  const [first, { drawPost }] = await Promise.all([blog.get(`/posts/${id}`) as Promise<Post>, import('/apps/site/shared/1/post.js')]);
   let p = first;
   const { limits, opens } = p;
   const place = { address: p.address, limits, opens };
@@ -63,7 +62,7 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
   const lang = h('select', { name: 'lang', onchange: () => changed() }, LANGS.map(([k, name]: [string, string]) => h('option', { value: k }, name)));
   const words = h('textarea', { name: 'body', maxlength: limits.body, spellcheck: false, 'aria-label': t('본문') });
   const post = h('div', { class: 'note-body post' });
-  const read = h('div', { class: 'writing-read', role: 'region', 'aria-label': t('보이는 모습'), 'data-none': t('쓴 글이 여기에 보입니다.'), tabindex: '0' }, post);
+  const read = h('div', { class: 'blog-read', role: 'region', 'aria-label': t('보이는 모습'), 'data-none': t('쓴 글이 여기에 보입니다.'), tabindex: '0' }, post);
   const files = h('ul', { class: 'blog-files' }), head = h('div'), said = h('span', { class: 'muted small', role: 'status' });
 
   const kept = (): Json => ({ title: title.value.trim(), summary: summary.value.trim(), slug: slug.value.trim(), lang: lang.value, body: words.value,
@@ -157,7 +156,7 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
     h('label', null, t('제목'), title), h('label', null, t('한 줄 설명'), help(t('목록과 검색, 공유한 링크에 보입니다.')), summary),
     h('div', { class: 'cols' }, h('label', null, t('주소'), help(t('공개한 뒤에 바꾸면 전의 주소는 새 주소로 이어집니다.')), slug),
       h('label', null, t('태그'), help(t('빈칸으로 나눕니다.')), tags), h('label', null, t('글의 언어'), lang)),
-    h('div', { class: 'writing' }, words, read),
+    h('div', { class: 'blog-pair' }, words, read),
     h('div', null, h('p', { class: 'actions' }, button(t('파일 붙이기'), async () => attach(await pick()), 'secondary'),
       help(t('그림, PDF, 영상, 만져 보는 자료(HTML)를 이 화면에 끌어다 놓아도 됩니다. 본문에서는 ![설명](파일 이름)으로 놓습니다. 설명은 그림 아래에 보입니다.'))), files));
   const over = (ev: DragEvent): boolean => !!ev.dataTransfer?.types.includes('Files');

@@ -79,7 +79,7 @@ def test_a_hosted_app_gets_its_routes(tmp_path):
     assert "alias /var/www/m00nny/apps/wordgen/;" in out and "proxy_pass http://127.0.0.1:8100;" in out
     bad = tmp_path / "site.toml"
     bad.write_text('[storage]\nitems = 1\nsize = "1k"\n[[app]]\nid = "x"\ntitle = "X"\nstorage = true\naudience = "account"\n')
-    with pytest.raises(site.SiteError, match="audience is its id"):
+    with pytest.raises(site.SiteError, match="audience of an app with a storage is its id"):
         site.load(bad, f)
     bad.write_text('[[app]]\nid = "x"\ntitle = "X"\nstatic = "relative/dir"\n')
     with pytest.raises(site.SiteError, match="absolute"):
@@ -108,7 +108,7 @@ def test_publishing_replaces_the_apps_files(tmp_path):
     assert builds() == ["<h1>v1</h1>", "<h1>v2</h1>"]  # this one and the one before
     assert deploy.install_app(f, SITE, "wordgen", dist, root) == 0  # the same again (every install does): nothing is published
     assert builds() == ["<h1>v1</h1>", "<h1>v2</h1>"] and (target / "index.html").read_text() == "<h1>v2</h1>"
-    assert deploy.install_app(f, SITE, "account", dist, root) == 1  # not a hosted app
+    assert deploy.install_app(f, SITE, "smb", dist, root) == 1  # an app of a card alone: nothing is built of it
     assert deploy.install_app(f, SITE, "wordgen", tmp_path, root) == 1  # no build there
 
 

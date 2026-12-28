@@ -54,19 +54,20 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 
 ## 앱의 폴더
 
-이 저장소의 앱은 `apps/<id>/` 한 곳에 다 있다. 대화(`apps/inference/`)가 본보기다.
+이 저장소의 앱은 `apps/<id>/` 한 곳에 다 있다. 위젯과 부품까지 있는 본보기는 할 일(`apps/todo/`), 저장소를 쓰는 본보기는 대화(`apps/inference/`)다.
 
 | 자리 | 무엇 |
 |---|---|
 | `app.toml` | 선언. `module = "app.js"`, `build = "dist"` |
 | `package.json` | 이름과 `"build": "node ../../web/app.mjs"` 한 줄. 의존하는 패키지가 있으면 여기에 적는다 |
-| `tsconfig.json` | `{ "extends": "../../web/tsconfig.json", "include": ["src"] }` — 프레임과 공유 모듈의 타입이 따라온다 |
+| `tsconfig.json` | `{ "extends": "../../web/tsconfig.json", "include": ["src", "../*/src/parts.ts"] }` — 프레임과 공유 모듈의 타입, 다른 앱이 빌려주는 것의 타입이 따라온다 |
 | `src/app.ts` | 화면. 짓고 나면 `dist/app.js` |
 | `src/widgets.ts`, `src/parts.ts` | 있으면 홈의 위젯(`widgets = "widgets.js"`)과 다른 앱에게 주는 부품(`provides = "parts.js"`) |
 | `src/i18n/index.ts`, `src/i18n/en.ts` | 앱의 말. 한국어가 원문이고 영어는 읽는 사람만 받는다 |
-| `src/*.css` | 앱만의 스타일. `ctx.style(new URL('./app.css', import.meta.url).href)` 로 입는다. 색과 길이는 사이트의 토큰으로만 적는다 |
+| `src/*.css` | 앱만의 스타일. 그것을 입는 모듈이 `export const styles = wears(new URL('./app.css', import.meta.url))` 로 말한다(`docs/frame.md` §1.8). 남의 페이지와 홈에 그려지는 것은 `parts.css` · `widgets.css` 로 갈라, 거기서 제 페이지의 것까지 받지 않게 한다. 색과 길이는 사이트의 토큰으로만 적는다 |
+| `src/lib/` | 여러 화면이 함께 쓰는 것이 있으면 |
 | `e2e/*.js` | 화면 시험. `web/e2e/kit.js` 의 `run` 위에 쓰고, `web/e2e/run.sh` 가 찾아 돌린다 |
-| `e2e/site.js` | 시험의 모의 사이트가 이 앱의 서버 대신 할 답과, 폭 · 배치를 재는 시험이 열어 볼 페이지 |
+| `e2e/site.js` | 시험의 모의 사이트(`web/e2e/mock.js`)가 이 앱의 서비스 대신 할 답과 그 상태(`mock.of('todo')`), 폭 · 배치를 재는 시험이 열어 볼 페이지. 서비스가 다른 앱의 것이면 답은 거기에 있다: 할 일은 캘린더의, 파일은 노트의 서비스다 |
 
 ```sh
 npm run build -w apps/inference                              # 이 앱만 짓는다. 뿌리의 npm run build 는 모두
@@ -77,6 +78,7 @@ sudo deploy/install.sh --back inference                      # 직전 게시로 
 - 앱은 제 주소를 모른다. 제 파일은 `import.meta.url` 로, 저장소는 `ctx.store` 로 찾는다. 폴더 밖의 파일은 부르지 않는다: 프레임과 공유 모듈은 주소로, 다른 앱의 것은 이름으로 청한다.
 - 설치기는 지금 게시된 것과 같은 빌드를 다시 게시하지 않는다. 그래서 "직전 게시"는 늘 마지막으로 바뀌기 전의 것이다.
 - 사이트에 없는 이름이나 모듈을 부르는 빌드는 게시하지 않고 무엇이 없는지 말한다. 새 프레임에 기대는 앱이면 사이트를 먼저 설치한다.
+- 사이트와 앱은 같은 설치에서 함께 짓는다. 사이트는 지었는데 이 저장소의 앱 하나가 지어지지 않았으면, 설치기는 아무것도 건드리지 않고 그렇다고 말한다: 그대로 가면 그 앱의 주소에 답할 것이 없다.
 - 되돌린 뒤 설치를 다시 돌리면 `dist` 에 있는 것이 게시된다. 되돌린 채로 두려면 고친 것을 지은 뒤에 설치한다.
 - 빌드 도구가 따로 필요하면(글타래는 React 를 쓴다) `package.json` 의 `build` 가 제 것을 부르면 된다. 지켜야 하는 것은 `app.toml` 이 적은 모듈이 나오는 것뿐이다.
 
@@ -147,7 +149,7 @@ users = "사용자 관리"
 ### 홈의 위젯: `[widget]`, `[ask]`
 
 ```toml
-widgets = "/apps/site/widgets/calendar.js"     # 위젯을 그리는 모듈
+widgets = "widgets.js"                         # 위젯을 그리는 모듈
 
 [widget]
 upcoming = { size = "1x2", ask = ["days", "calendar"] }
@@ -169,7 +171,7 @@ calendar = { label = "캘린더", all = "모든 캘린더" }
 ### 다른 앱에게 주는 것: `[kind]`, `provides`
 
 ```toml
-provides = "/apps/site/parts/projects.js"   # 다른 앱이 빌려 쓰는 부품
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품
 
 [kind]
 project = "/projects/{id}"

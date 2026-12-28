@@ -31,10 +31,11 @@ nav a:hover { color: var(--text); }
    apps, a calendar, the graph's canvas, a tree beside what is open — takes more of a wide window; a page to read keeps
    its column, and its text its measure (.note-body, .about). */
 body { --page-width: 68.75rem; }  /* 1100px at the 16px root */
+
 /* a workspace widens with the window past the reading column in a straight line, its margins the scale's largest step,
    up to 97.5rem (1560px at the 16px root)
-   (docs/frame.md §1.6): no width where it jumps */
-body:has(main :is(.folder, .beside, .cal-weeks, .wk-body, .kg-canvas, .flow-editor, .widgets, .catalog, .kg-rows)) {
+   (docs/frame.md §1.6): no width where it jumps. An app says it of what it draws: the class `workspace` */
+body:has(main :is(.workspace, .folder, .beside, .flow-editor, .widgets, .catalog)) {
   --page-width: max(68.75rem, min(97.5rem, calc(100vw - 2 * var(--s5)))); }
 main { background: var(--page-surface); max-width: var(--page-width); margin: 0 auto; padding: var(--s4) var(--s4) var(--s5); }
 a { color: var(--accent); text-underline-offset: 3px; }
@@ -53,12 +54,12 @@ code { font-family: var(--mono); font-size: .88em; }
 .narrow { max-width: 28.75rem; margin: var(--s5) auto; }
 /* a form is a column of its fields at one gap (docs/frame.md §1.7 R4): the gap spaces them, not each field's margin, so a
    pair of fields (.cols), a check, a note and the buttons stand as far apart as two fields do. A form that is a row
-   (inline, row, search, launch) is not one of these */
-:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search, .launch) { display: grid; gap: var(--s3); }
-:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search, .launch) > :is(label, .cols, .actions, p, details) { margin: 0; }
-:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search, .launch) > button { justify-self: start; }
+   (inline, row, search) is not one of these */
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) { display: grid; gap: var(--s3); }
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) > :is(label, .cols, .actions, p, details) { margin: 0; }
+:is(.card, section, dialog, .narrow) > form:not(.inline, .row, .search) > button { justify-self: start; }
 /* a narrow card's form (the sign-in, a password, a confirmation): its button the form's width */
-.narrow > form:not(.inline, .row, .search, .launch) > button { justify-self: stretch; width: 100%; }
+.narrow > form:not(.inline, .row, .search) > button { justify-self: stretch; width: 100%; }
 .grid { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.75rem), 1fr)); }
 .card form + form { margin-top: var(--s3); }
 
@@ -134,16 +135,7 @@ td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
 /* who may do what: a row a feature under what it is of, a column a holder, and a box where they meet — the features on the
    left as wide as they need, the columns alike */
 .grid > .whole { grid-column: 1 / -1; }
-.perm { margin-bottom: var(--s4); }
-.perm > .table-wrap { width: fit-content; max-width: 100%; margin-top: 0; box-shadow: none; }
-table.rights :is(th, td) { padding-block: var(--s2); }
-table.rights :is(th, td):not(:first-child) { text-align: center; min-width: 8rem; }
-table.rights thead th { vertical-align: bottom; color: var(--text); }
-table.rights thead th small { display: block; font-weight: 400; }
-table.rights tr.of, table.rights tr.of:hover > td { background: var(--soft); }
-table.rights tr.of th { font: inherit; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--text); }
-table.rights input { display: inline-block; width: auto; margin: 0; vertical-align: middle; }
-table.rights td.anyone { font-size: .85em; }
+
 @media (max-width: 1100px) { th, td:not(.num, .actions) { white-space: normal; } td.wrap { min-width: 10em; } }
 /* a phone: a table of records shows each row as a card of named values — each cell carries its column's name (data-label,
    set by the frame: parts.ts labelCells) — not a table wider than the window (docs/frame.md §1.7 R11). A table of files has
@@ -160,7 +152,6 @@ table.rights td.anyone { font-size: .85em; }
   .table-wrap > table:not(.files) td:empty { display: none; }
   .table-wrap > table:not(.files) tbody tr:hover td { background: none; }
   .table-wrap > table:not(.files) tbody th { padding: 0; border: 0; }
-  .perm > .table-wrap { width: auto; }
 }
 /* a table whose rows are picked (the agents' files): a narrow box column, the picked rows marked, and the count in the head */
 th.pick, td.pick { width: 1%; padding-right: 0; }
@@ -295,9 +286,7 @@ input.short { display: inline-block; width: 6rem; }
 .item > p { margin: var(--s1) 0; }
 .item-head { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: baseline; }
 .item-head .tag { margin: 0; }
-dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--soft); border-radius: var(--panel-radius); font-size: .88rem;
-        grid-template-columns: max-content 1fr; gap: 3px var(--s4); }
-dl.kv dt { font-family: var(--mono); font-size: .9em; }
+
 details > summary { cursor: pointer; }
 details:not(.panel) { margin: var(--s2) 0; }
 details:not(.panel) > summary { font-size: .88rem; color: var(--accent); }
@@ -317,7 +306,7 @@ details:not(.panel) > summary { font-size: .88rem; color: var(--accent); }
 .fold > button.more { position: absolute; top: 0; right: 0; height: var(--line-h); }
 .fold:has(> button.more) > details > summary { padding-right: 2.6em; }
 .fold-head { flex: 1 1 12rem; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
-:is(.fold-title, .fold-hint) { min-width: 0; max-height: 1lh; overflow: hidden; }  /* cut between words, as .rec-desc */
+:is(.fold-title, .fold-hint) { min-width: 0; max-height: 1lh; overflow: hidden; }  /* cut between words, as the menu's .detail */
 .fold-title { font-weight: 500; }
 .fold > details[open] > summary .fold-title { max-height: none; font-weight: 600; }
 .fold-head .tag { flex: none; margin: 0; }
@@ -347,96 +336,30 @@ pre.wrap { white-space: pre-wrap; word-break: break-word; }
 /* an inline form with a field (a preset's schedule): the field and its button on one line */
 .actions form.inline { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: var(--s1); align-items: center; margin: 0; }
 .actions form.inline :is(input, select) { width: auto; max-width: 100%; min-width: 0; margin: 0; }
-input.cron { width: 14em; font-family: var(--mono, monospace); }
+
 td.num { text-align: right; white-space: nowrap; width: 1%; }
 /* the pages' app (web/): hidden parts, a key's model picker, a route row's tools */
 .hidden { display: none !important; }
-.model-pick { display: flex; gap: var(--s1); }
-.model-pick select, .model-pick input { margin: 0; }
-/* how hard an agent thinks, and under it what its model gets where that is another level */
-.effort-pick { display: grid; min-width: 0; }
-.effort-sent:not(:empty) { margin-top: var(--s1); }
-td.row-tools { white-space: nowrap; }
-td.row-tools button { padding: 2px var(--s1); }
+
 ul.groups li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1); margin: 0 var(--s2) var(--s1) 0; }
 ul.groups li button.link { white-space: nowrap; }
 ul.groups li select { width: auto; margin: 0; }
-/* the flow designer (web/src/pages/flows.ts) */
-.flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) 18.75rem; gap: var(--s4); align-items: start; }
-@media (max-width: 760px) { .flow-editor { grid-template-columns: 1fr; } }
-.flow-canvas { width: 100%; height: clamp(18rem, 60vh, 40rem); display: block; background: var(--soft); border: 1px solid var(--line);
-               border-radius: var(--panel-radius); touch-action: none; cursor: grab; user-select: none; outline: none; }
-.flow-canvas.view { height: auto; max-height: clamp(18rem, 60vh, 40rem); cursor: default; }
-.flow-canvas.panning { cursor: grabbing; }
-.flow-canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft); }
-.flow-block rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
-.flow-block { cursor: move; }
-.flow-block.selected rect { stroke: var(--accent); stroke-width: 2.5; }
-.flow-block text { fill: var(--text); font: 13px var(--sans); pointer-events: none; }
-.flow-block .flow-title { font-weight: 700; font-size: 14px; }
-.flow-block .flow-meta, .flow-block .flow-goal { fill: var(--muted); font-size: 12px; }
-.flow-block .port { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
-.flow-block .port.out { cursor: crosshair; fill: var(--accent); }
-.flow-edge { fill: none; stroke: var(--muted); stroke-width: 2; }
-.flow-edge.drawing { stroke: var(--accent); stroke-dasharray: 5 4; }
-.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
-.flow-edge-g.selected .flow-edge { stroke: var(--accent); stroke-width: 3; }
-.flow-arrowhead { fill: var(--muted); }
-.flow-block.st-done rect, .flow-block.st-done .port { stroke: var(--ok); }
-.flow-block.st-running rect, .flow-block.st-waiting rect, .flow-block.st-ready rect { stroke: var(--accent); stroke-dasharray: 6 4; }
-.flow-block.st-failed rect, .flow-block.st-cancelled rect { stroke: var(--bad); }
-.flow-block.st-skipped { opacity: .55; }
-.flow-panel h3 { margin-top: 0; }
-.flow-panel .next-actions h3 { margin-top: var(--s4); }
-.next-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s2); align-items: center; margin: var(--s1) 0; }
-.flow-block.incomplete rect { stroke: var(--bad); stroke-dasharray: 5 4; }
-.flow-block.incomplete .flow-goal { fill: var(--bad); }
-.flow-block.st-idle rect { stroke-dasharray: 2 4; }
-.flow-label rect { fill: var(--card); stroke: var(--line); }
-.flow-label text { fill: var(--text); font: 12px var(--sans); }
-.flow-edge-g.selected .flow-label rect, .flow-edge-g.taken .flow-label rect { stroke: var(--accent); }
-.flow-edge-g.taken .flow-edge { stroke: var(--ok); stroke-width: 3; }
-.flow-label { cursor: pointer; }
-.flow-edge-g.to-end .flow-label rect { stroke: var(--text); }
-.flow-edge-g.to-end .flow-label text { font-weight: 700; }
+
 .inline-field { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; }
 input.short { width: 5em; }
-/* a preset run from a list: its input, then its buttons, on one row (wrapping on a narrow screen) */
-form.launch { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
-form.launch input { flex: 1 1 15rem; width: auto; margin: 0; }
+
 /* the apps: their marks, the app list, the main page's layout in the settings */
 /* an app's mark: never carries its own margin — the row it sits in sets the gap to the text (nav, widget head, launcher, card) */
 .app-icon { display: inline-flex; align-items: center; justify-content: center; width: var(--icon); flex: none; }
 .app-icon.big { width: var(--icon-big); height: var(--icon-big); font-size: calc(var(--icon-big) * .55); border-radius: var(--control-radius); background: var(--soft);
                 border: 1px solid var(--line); margin: 0; flex: none; }
-.app-list { display: grid; gap: var(--s2); margin-top: var(--s3); }
-.app-row { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); }
-.app-row .app-text { flex: 1; min-width: 0; }
-.app-row .app-text p { margin: var(--s1) 0 0; }
-.app-row .links a { margin-right: var(--s2); }
-.app-tools { display: flex; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
-@media (max-width: 560px) { .app-row { flex-wrap: wrap; } .app-row .app-tools { width: 100%; justify-content: flex-start; } }  /* the row's own tools: a card's tools (.store-card) keep their size, or its text has no room */
-.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); flex-wrap: wrap; }
-ol.layout { list-style: none; padding: 0; margin: var(--s3) 0 0; display: grid; gap: var(--s1); }
-ol.layout li { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); }
-ol.layout li.off { opacity: .55; }
-ol.layout .grow { flex: 1; }
-ol.layout label.check.inline { margin: 0; padding: 0; align-items: center; white-space: nowrap; }
-ol.layout label.check.inline input { margin: 0; }
 
-/* a capability record in the list of them (/approvals/records): why it is not in use, and its description cut to two lines */
-.rec-why { color: var(--warn); }
-/* A text that may not grow is cut between words, not inside one: it wraps as any text does (theme.css keeps a word
-   whole on a line) and only its first line — or two — is shown (max-height in lh). No ellipsis: one would stand
-   inside a word. So here, the menu's detail, a tile's name, a day's event, a pick row, a font's sample, and the
-   widgets' items and bars (widgets.css). Addresses and code (.clip, pre, code) go on being cut at the letter. */
-.rec-desc { color: var(--muted); white-space: normal; max-height: 2lh; overflow: hidden; }
+.app-tools { display: flex; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
+
 ol.history { list-style: none; margin: 0; padding: 0; font-size: .86rem; }
 ol.history li { margin: 2px 0; overflow-wrap: anywhere; }
 details.edit > form { margin-top: var(--s2); }
 details.edit textarea, textarea[name=mounts] { font: .85em/1.45 var(--mono); }
-.clip { display: inline-block; max-width: min(34em, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        vertical-align: bottom; }
 
 /* ── the frame's own parts (docs/frame.md §1.2, §4) ─────────────────── */
 /* a switch: on or off, kept at once */
@@ -497,6 +420,10 @@ details.help:not([open]) > p { display: none; }  /* closed, it takes no room at 
 .menu .menu-item.danger:hover, .menu .menu-item.danger:focus-visible { color: var(--bad); }
 .menu .menu-item:disabled { color: var(--muted); cursor: default; background: none; }
 .menu .menu-item strong { font-weight: 600; white-space: nowrap; }
+/* A text that may not grow is cut between words, not inside one: it wraps as any text does (theme.css keeps a word
+   whole on a line) and only its first line — or two — is shown (max-height in lh). No ellipsis: one would stand
+   inside a word. So the menu's detail, a tile's name, a day's event, a pick row, a font's sample, and the
+   widgets' items and bars (widgets.css). Addresses and code (.clip, pre, code) go on being cut at the letter. */
 .menu .menu-item .detail { color: var(--muted); font-size: .85em; min-width: 0; overflow: hidden; max-height: 1lh; }
 .menu .menu-item kbd { margin-left: auto; font: .75em var(--mono); color: var(--muted); }
 /* a peek: a thing's card at its place, between its line in a list and its dialog — a sheet on a narrow screen */
@@ -507,8 +434,7 @@ details.help:not([open]) > p { display: none; }  /* closed, it takes no room at 
 .peek form { margin: 0; }
 .peek form input[type=text], .peek form select { width: 100%; margin: 0; }
 .peek form select { margin-top: var(--s2); }
-.peek .peek-cal { border-left: 3px solid var(--ev, var(--accent)); padding-left: var(--s1); }
-.peek .peek-notes { max-height: 9em; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+
 .peek .actions { align-items: center; }
 .peek .actions .more { margin-left: auto; }
 @media (max-width: 760px) { .peek { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-height: 70vh; } }
@@ -523,13 +449,7 @@ dialog .actions { justify-content: flex-end; margin-top: var(--s4); }
 /* a paragraph and more is written in a field as wide as it is read, which grows with it; markdown has its reading beside it (lib/writing.ts) */
 dialog:has(textarea.long) { width: min(44rem, 94vw); max-width: none; }
 textarea.long { field-sizing: content; width: 100%; min-height: calc(5lh + 2 * var(--s2)); max-height: 56vh; }
-dialog:has(.writing) { width: min(70rem, 94vw); max-width: none; }
-.writing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); height: min(30rem, 54vh); }
-.writing > textarea { height: 100%; margin: 0; resize: none; }
-.writing-read { height: 100%; overflow: auto; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--bg); }
-.writing-read[data-empty]::before { content: attr(data-none); color: var(--muted); }
-.writing-read > :first-child { margin-top: 0; }
-@media (max-width: 760px) { .writing { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); height: 62vh; } }
+
 /* the page's keys, as declared (R14) */
 ul.keys { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: var(--s5); }
 ul.keys li { display: flex; align-items: center; gap: var(--s3); padding: var(--s1) 0; break-inside: avoid; }
@@ -604,9 +524,7 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 /* the app catalog: a search, then a row per app with its switch */
 .catalog { display: grid; gap: var(--s2); margin-top: var(--s3); }
 .catalog input[type=search] { margin: 0 0 var(--s1); }
-.app-row .app-text > div > a { color: var(--text); text-decoration: none; font-weight: 600; }
-.app-row .app-text > div > a:hover { color: var(--accent); }
-.app-row.on { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+
 /* what a thing says of itself (an app's description), one line, under its name */
 .desc { margin: var(--s1) 0 0; color: var(--muted); font-size: .9em; }
 /* what a thing says of itself under a page head (its id, state, numbers): data, not an explanation */
@@ -621,7 +539,7 @@ section .meta, .item .meta { margin: 0 0 var(--s2); }
 .store-card .store-text, .store-head .store-text { flex: 1; min-width: 0; }
 .store-card h3 { margin: 0; font: 600 1.05rem/1.3 var(--sans); }
 .store-card h3 .tag, .store-head h1 .tag { margin: 0 0 0 var(--s1); vertical-align: middle; font-size: .7rem; }
-.store-card h3 a, .note h1 a { color: var(--text); text-decoration: none; }
+.store-card h3 a { color: var(--text); text-decoration: none; }
 .store-card h3 a:hover { color: var(--accent); }
 .store-card .app-tools { align-self: center; }
 /* the person's apps, first in the store: a tile per app — its mark and name open it; ⋯ (hover, focus) has its page and the way out */
@@ -644,252 +562,38 @@ section .meta, .item .meta { margin: 0 0 var(--s2); }
 .about { line-height: 1.7; margin: var(--s1) 0 var(--s4); max-width: 64ch; }
 ul.plain { list-style: none; padding: 0; margin: 0; }
 ul.plain li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
-.branches code { overflow-wrap: anywhere; }
-.branches li > p.small { margin: var(--s1) 0 0; }
-/* a line that opens to the rest of what was said: what an agent handed in, a note the agents shared (pages/agents.ts) */
-.told-of > summary { font-size: .92rem; cursor: pointer; }
-.run-note { padding: var(--s1) 0; }
-.run-note > p.small { margin: 0; }
-.run-note .by { font-weight: 600; }
+
 ul.tree li[id] { scroll-margin-top: calc(var(--head-h, 4rem) + var(--s3)); }
-.told { margin: var(--s1) 0 var(--s2) var(--s3); }
-.told pre { max-height: 60vh; overflow-y: auto; }
+
 ul.plain li:first-child { border-top: 0; padding-top: 0; }
 ul.addresses li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s2) 0; }
 ul.addresses li > .muted { grid-column: 1 / -1; }
 ul.addresses li > :is(code, a) { min-width: 0; }
 
-/* ── the public board (docs/board.md): its search and actions on one row, its lines (.folds), what a share carries, a report's words */
-.board-tools { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
-.board-tools input[type="search"] { flex: 1; min-width: min(100%, 16rem); margin: 0; }
-.board-tools .actions { margin: 0; }
-.board-tools ~ .segs + div { margin-top: var(--s4); }
-.release { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); margin: var(--s4) 0; }
-.release .actions { margin: 0; }
-.report-text { margin: var(--s1) 0 0; white-space: pre-line; }
-.report-answer { margin: var(--s2) 0 0; padding-left: var(--s3); border-left: 2px solid var(--ok); white-space: pre-line; }
-.share-preview { max-width: 60rem; }
-.share-preview .flow-canvas.view { max-height: 40vh; }
-.share-steps { padding-left: var(--s4); }
-.share-steps li { margin: var(--s2) 0; }
-.share-script { max-height: 40vh; overflow: auto; }
-
-/* ── the calendar (§3.3): one head row, a month grid, the day opened under it */
-.cal-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
-.cal-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
-.cal-nav h1 { margin: 0 var(--s2); font-size: 1.25rem; }  /* after what is pressed: its length moves nothing */
-.cal-scale { display: inline-flex; }
-.cal-scale button.link:disabled { opacity: .4; cursor: default; }
-.cal-nav button.link { font-size: 1.4rem; line-height: 1; padding: 2px var(--s2); }
-.cal-nav > a { margin-left: var(--s2); }
-.cal-nav .segs { margin: 0 0 0 var(--s2); }
-.cal-nav .segs > button { padding: 0 var(--s3); }
-.cal-sources { margin: 0; }
-:is(.cal-sources, .kg-legend) .chip { --ev: var(--accent); display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2);
+/* chips that put a layer of the page on and off (the calendars, what a graph draws): a mark in the layer's colour, filled while it is on */
+.toggles .chip { --ev: var(--accent); display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2);
   border: 0; border-radius: var(--control-radius); background: none; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; }
-:is(.cal-sources, .kg-legend) .chip:hover { background: var(--tray); color: var(--text); }
-:is(.cal-sources, .kg-legend) .chip .dot { position: relative; flex: none; width: 1em; height: 1em; margin: 0; border-radius: 3px; background: none; box-shadow: inset 0 0 0 1.5px var(--ev);
+.toggles .chip:hover { background: var(--tray); color: var(--text); }
+.toggles .chip .dot { position: relative; flex: none; width: 1em; height: 1em; margin: 0; border-radius: 3px; background: none; box-shadow: inset 0 0 0 1.5px var(--ev);
   transition: box-shadow .16s; }
-:is(.cal-sources, .kg-legend) .chip[aria-pressed="true"] .dot { box-shadow: inset 0 0 0 .5em var(--ev); }
-:is(.cal-sources, .kg-legend) .chip .dot::after { content: ""; position: absolute; left: .34em; top: .14em; width: .2em; height: .46em; border: solid var(--card); border-width: 0 .13em .13em 0;
+.toggles .chip[aria-pressed="true"] .dot { box-shadow: inset 0 0 0 .5em var(--ev); }
+.toggles .chip .dot::after { content: ""; position: absolute; left: .34em; top: .14em; width: .2em; height: .46em; border: solid var(--card); border-width: 0 .13em .13em 0;
   transform: rotate(45deg); opacity: 0; transition: opacity .16s; }
-:is(.cal-sources, .kg-legend) .chip[aria-pressed="true"] .dot::after { opacity: 1; }
-:is(.cal-sources, .kg-legend) .chip[aria-pressed="false"] { color: var(--unchosen); }
+.toggles .chip[aria-pressed="true"] .dot::after { opacity: 1; }
+.toggles .chip[aria-pressed="false"] { color: var(--unchosen); }
 .dot { display: inline-block; width: .65em; height: .65em; border-radius: 50%; background: var(--ev, var(--accent)); margin-right: 2px; }
-.cal-grid { display: flex; flex-direction: column; background: var(--line); border: 1px solid var(--line);
-            border-radius: var(--grid-radius); overflow: hidden; }
-/* the month: weeks in a column that scrolls on, under the weekday names (calendar.ts drawGrid) */
-/* its height is the room down to the window's edge (--cal-h, calendar.ts fitMonth); it scrolls on with no bar: the weeks have no end to show.
-   --cal-day-tall: how many times as tall as it is wide a day may be — past it a tall window shows more weeks, not taller days */
-.cal-weeks { --cal-day-tall: 1.15; position: relative; display: flex; flex-direction: column; max-height: var(--cal-h, min(70vh, 45rem)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-/* on a phone a day is a finger wide: its date and one line of an event make it a little taller than wide */
-@media (max-width: 560px) { .cal-weeks { --cal-day-tall: 1.25; } }
-.cal-weeks::-webkit-scrollbar, .wk-body::-webkit-scrollbar { display: none; }
-.cal-wds, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: none; }
-.cal-weeks, .cal-wds, .cal-week { gap: 1px; }  /* the lines between the days are the grid's ground showing through */
-.cal-wds { position: sticky; top: 0; z-index: 1; background: var(--line); border-bottom: 1px solid var(--line); }
-.cal-wd { overflow: hidden; text-overflow: ellipsis; background: var(--card);  /* the card, not soft: muted on soft is 4.29:1 */ padding: var(--s2); font-size: .78rem; color: var(--muted); text-align: center; }
-.cal-day { background: var(--card); min-height: var(--cal-day, 5.75rem); padding: var(--s1) var(--s1) var(--s1); cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.cal-day:hover { background: var(--soft); }
-.cal-day.other .cal-num { color: var(--muted); }  /* another month: its number is dim; the background stays the card's (4.5:1) */
-.cal-day.today .cal-num { background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); }
-.cal-day.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
-.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.cal-num { align-self: flex-end; font-size: .8rem; width: 1.8em; height: 1.8em; line-height: 1.8em; text-align: center; border-radius: 50%; }
-.cal-num.first { width: auto; padding: 0 var(--s1); border-radius: var(--control-radius); }  /* a month's first day says its month */
-.cal-ev { --ev: var(--accent); display: flex; gap: var(--s1); align-items: baseline; justify-content: flex-start; width: 100%; text-align: left; padding: 1px var(--s1) 1px var(--s1); margin: 0;
-          border: 0; border-left: 3px solid var(--ev); border-radius: 3px; background: var(--card);
-          color: var(--text); font: inherit; font-size: .78rem; line-height: 1.35; cursor: pointer; min-width: 0; }
-.cal-ev:hover { background: var(--soft); color: var(--text); }
-.cal-ev .cal-time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
-.cal-ev .cal-title { overflow: hidden; max-height: 1lh; }
-.cal-more { padding-left: var(--s1); }
-.cal-ev[draggable="true"] { cursor: grab; }
-.cal-ev.dragging { opacity: .4; }
-.cal-ev.repeats .cal-title::before, .day-list .cal-ev.repeats::before { content: "↻ "; color: var(--muted); }
-.cal-day.over, .wk-col.over, .wk-allcol.over { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--soft); }
-.cal-grid:empty, .cal-day-panel:empty, .wk:empty { display: none; }
-/* the week: a head row, an all-day row, then the hours in a scroll — the first column the hours, seven days beside */
-.wk { border: 1px solid var(--line); border-radius: var(--grid-radius); overflow: hidden; background: var(--card); }
-.wk-row { display: grid; grid-template-columns: 3.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); }
-.wk-head { background: var(--card); border-bottom: 1px solid var(--line); }
-.wk-corner { padding: var(--s1) var(--s1); text-align: right; }
-.wk-day { padding: var(--s1) var(--s1); text-align: center; font-size: .8rem; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: var(--s1); }
-.wk-day .wk-num { font-size: .95rem; color: var(--text); width: 1.8em; height: 1.8em; line-height: 1.8em; text-align: center; border-radius: 50%; }
-.wk-day.today .wk-num { background: var(--accent-fill, var(--accent)); color: var(--accent-fill-text, var(--accent-text)); }
-.wk-day button.wk-num { border: 0; background: none; box-shadow: none; padding: 0; font: inherit; font-size: .95rem; cursor: pointer; }
-.wk-day button.wk-num:hover { box-shadow: inset 0 0 0 1px var(--accent); }
-.wk-allday { border-bottom: 1px solid var(--line); min-height: 1.75rem; }
-.wk-allcol { container: day / inline-size; padding: 3px 2px; display: flex; flex-direction: column; gap: 2px; min-width: 0; border-left: 1px solid var(--line); }
-.wk-body { display: grid; grid-template-columns: 3.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); max-height: min(70vh, 45rem); overflow-y: auto; scrollbar-width: none; }  /* the height is set to the room (calendar.ts drawWeek) */
-.wk-hours .wk-hour { font-size: .72rem; color: var(--muted); text-align: right; padding-right: var(--s1); transform: translateY(-.6em); font-variant-numeric: tabular-nums; }
-.wk-col { position: relative; border-left: 1px solid var(--line); cursor: pointer; }
-.wk-col .wk-line { border-top: 1px solid var(--line); box-sizing: border-box; }
-.wk-col .wk-ev { position: absolute; overflow: hidden; z-index: 1; width: auto; align-items: flex-start; flex-direction: column; gap: 0; cursor: grab; }
-.wk-col .wk-ev.repeats { cursor: pointer; }
-.wk-col .wk-ev .cal-title { max-height: none; }
-.wk-col .wk-ghost { position: absolute; left: 0; z-index: 1; box-sizing: border-box; border: 1px dashed var(--accent); border-radius: 3px; background: var(--soft); pointer-events: none; }
-.wk-now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--bad); z-index: 2; pointer-events: none; }
-@media (max-width: 760px) {
-  .wk-row, .wk-body { grid-template-columns: 2.5rem repeat(var(--wk-days, 7), minmax(0, 1fr)); }
-  .wk-day .wk-wd { display: none; }
-}
-.cal-day-panel { margin-top: var(--s4); }
-.cal-day-panel h2 { margin: 0; font-size: 1.1rem; }
-.day-list { display: grid; gap: var(--s1); margin-top: var(--s2); }
-.day-list .cal-ev { font-size: .95rem; padding: var(--s2) var(--s2); }
-.day-list .day-row { display: flex; align-items: center; gap: var(--s1); }
-.day-list .day-row .cal-ev { flex: 1; min-width: 0; }
-.day-list .day-row button.more { visibility: hidden; }
-.day-list .day-row:hover button.more, .day-list .day-row:focus-within button.more { visibility: visible; }
-.cal-day-panel h3.small { margin: var(--s4) 0 var(--s1); font-weight: 600; }
-.cal-day-panel .day-tasks .tasks-widget form.tasks-add input { max-width: 26.25rem; }
-.cal-sources-row { display: flex; align-items: center; gap: var(--s1); }
-.cal-day-panel .section-head { align-items: center; }
-.cal-day-panel .section-head .actions { display: inline-flex; margin: 0; align-items: center; gap: var(--s1); }
-.cal-nav h1 button.link, .cal-day-panel h2 button.link { font: inherit; padding: 0; color: inherit; }
-.cal-list { display: grid; gap: var(--s4); }
-.cal-list:empty, .cal-year:empty { display: none; }
-.cal-list-day .day-list { margin-top: var(--s1); }
-.cal-year { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--s5) var(--s4); }
-@media (max-width: 760px) {
-  .cal-ev .cal-time { display: none; }
-  .cal-nav h1 { min-width: 0; }
-}
-/* the to-dos beside the grid, asked for by the head's button: what is to be placed, dragged onto a day or an hour */
-.cal-stage { min-width: 0; }
-.cal-tray:empty { display: none; }
-.cal-tray { min-width: 0; }
-.cal-tray h2 { margin: 0; font-size: 1.05rem; }
-.cal-place.with-tray { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 17rem); gap: var(--s4); align-items: start; }
-@media (max-width: 1100px) { .cal-place.with-tray { grid-template-columns: minmax(0, 1fr); } }
-.cal-tray-toggle { display: inline-flex; align-items: center; gap: var(--s1); }
-.cal-tray-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.cal-tray-rows { list-style: none; margin: 0; padding: 0; }
-.cal-tray-rows li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 0; border-top: 1px solid var(--line); cursor: grab; }
-.cal-tray-rows li:first-child { border-top: 0; }
-.cal-tray-rows + .items-group { margin-top: var(--s4); }
-.cal-tray-rows input { flex: none; width: auto; margin: 0; }
-.cal-tray-rows .text { flex: 1; min-width: 0; }
-.cal-tray-rows .small { flex: none; }
-.cal-tray-rows .late { color: var(--bad); }
-:is(.cal-tray-rows li, .cal-todo, .todo-row).dragging { opacity: .4; }
-.cal-todo { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s1); font-size: .78rem; line-height: 1.35; cursor: grab; }
-.cal-todo input { flex: none; width: auto; height: 1em; margin: 0; }
-.cal-todo .cal-title { overflow: hidden; max-height: 1lh; min-width: 0; }
-.cal-todo .small { flex: none; }
-@container day (max-width: 8.5rem) { .cal-todo .small { display: none; } }  /* a narrow day keeps its room for the text: the to-do's own page says when it is due */
-.cal-day { position: relative; }
-.cal-todos { position: absolute; left: 0; top: var(--s1); line-height: 1.8em; }
-.cal-ev.over .cal-title, .linked .over { color: var(--muted); text-decoration: line-through; }
-/* what a thing is linked to: a line each, and what may be linked from here under them */
-ul.linked { list-style: none; margin: 0; padding: 0; }
-ul.linked li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; border-top: 1px solid var(--line); }
-ul.linked li:first-child { border-top: 0; }
-ul.linked li > a { min-width: 0; }
-ul.linked li > .more { margin-left: auto; }
-ul.linked .linked-kind { flex: none; width: 1.3em; text-align: center; }
-ul.linked .linked-kind input { width: auto; margin: 0; vertical-align: middle; }
-.linked-add { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: var(--s1) 0 0; }
-.linked-add button.link { padding: 0; }
-.finder ul.found { list-style: none; margin: var(--s2) 0 0; padding: 0; max-height: 16rem; overflow-y: auto; }
-.finder ul.found label.check { display: flex; align-items: center; gap: var(--s2); margin: 0; min-height: 2.125rem; }
-.finder ul.found input { flex: none; width: auto; margin: 0; }
-.finder .found-text { min-width: 0; }
-.finder input[type=search] { margin: var(--s2) 0 0; }
 
-/* ── the to-dos (/todo): what to look at, the lines, and the chosen one beside them */
-.todo { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); gap: var(--s5); align-items: start; }
-.todo.open { grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr) minmax(16rem, 22rem); }
-.todo-main { min-width: 0; max-width: 56rem; }
-.todo-nav { display: block; font-size: inherit; }
-.todo-views { display: grid; gap: 0; }
-.todo-views + .todo-views { margin-top: var(--s4); }
-.todo-nav-head { margin: 0; padding: 0 var(--s3); color: var(--muted); font-size: .82rem; }
-.todo-views > button { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s3); border: 0; border-radius: var(--control-radius);
-  background: none; color: var(--text); font: inherit; font-size: var(--body-size); font-weight: 500; text-align: left; cursor: pointer; box-shadow: none; }
-.todo-views > button:hover { background: var(--tray); }
-.todo-views > button[aria-current] { background: var(--tray); font-weight: 600; }
-:is(.todo-views > button, .todo-col, .todo-row).over { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.todo-n { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
-.todo-n.bad { color: var(--bad); font-weight: 600; }
-.todo-main form.tasks-add, .todo-side form.tasks-add { margin: 0; }
-.todo-main form.tasks-add input, .todo-side form.tasks-add input { width: 100%; margin: 0; }
-.todo-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--control-h); margin: var(--s2) 0; }
-.todo-said { margin: 0; }
-.todo-look { margin-left: auto; }
-.todo-look .segs { margin: 0; }
-.todo-group { margin: 0 0 var(--s4); }
-.todo-group.late .items-group > span:first-child { color: var(--bad); }
-ul.todo-rows { list-style: none; margin: 0; padding: 0; }
-.todo-row { display: flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2); border-top: 1px solid var(--line); border-radius: 0; }
-.todo-rows > .todo-row:first-child { border-top: 0; }
-.todo-row.under { padding-left: calc(var(--s2) + 1.75rem); }
-.todo-side .todo-row.under { padding-left: 0; }
-.todo-row:hover { background: var(--soft); }
-.todo-row.sel { background: var(--tray); }
-.todo-row > input { flex: none; width: auto; margin: 0; }
-.todo-row > .todo-text { flex: 1; min-width: 0; display: block; padding: var(--s1) 0; border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
-.todo-row.done .text { color: var(--muted); text-decoration: line-through; }
-.todo-tags { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 var(--s2); }
-.todo-tags .tag { margin: 0; }
-.todo-star { color: var(--accent); }
-.todo-row .todo-star { margin-right: var(--s1); }
-.todo-row button.more { visibility: hidden; }
-:is(.todo-row:hover, .todo-row:focus-within, .todo-row.sel) button.more { visibility: visible; }
-@media (hover: none) { .todo-row button.more { visibility: visible; } }
-.todo-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
-.todo-col { min-width: 0; min-height: 8rem; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
-.todo-col > p.small { margin: 0; }
-.todo-col .todo-row { flex-wrap: wrap; padding: var(--s1) 0; }
-.todo-col .todo-row > .todo-tags { order: 4; flex-basis: 100%; justify-content: flex-start; padding-left: 1.75rem; }
-.todo-col .todo-tags:empty { display: none; }
-@media (max-width: 760px) { .todo-board { grid-template-columns: minmax(0, 1fr); } .todo-col { min-height: 0; } }
-.todo-side:empty { display: none; }
-.todo-side { min-width: 0; padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
-.todo-side-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
-.todo-side-head label { display: flex; align-items: center; gap: var(--s2); margin: 0; }
-.todo-side-head label input { width: auto; margin: 0; }
-.todo-side-head .actions { display: inline-flex; align-items: center; margin: 0; }
-.todo-side textarea.todo-title { width: calc(100% + var(--s4)); min-height: 0; margin: var(--s2) calc(-1 * var(--s2)); padding: var(--s1) var(--s2); border-color: transparent; background: none; font-size: 1.1rem; font-weight: 600; line-height: 1.4; resize: none; overflow: hidden; }
-.todo-side textarea.todo-title:is(:hover, :focus) { border-color: var(--line); }
-.todo-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s3); }
-.todo-fields label { font-size: .85rem; }
-.todo-fields .todo-due { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 var(--s3); }
-.todo-side h3 { margin: var(--s4) 0 var(--s1); font-size: .95rem; }
-.todo-side-foot { margin-top: var(--s5); }
-/* narrower: what to look at is a row over the lines, and the chosen one a sheet over the page's lower edge */
-@media (max-width: 1100px) {
-  .todo, .todo.open { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
-  .todo-nav { display: flex; gap: 0 var(--s1); }
-  .todo-views { display: contents; }
-  .todo-nav-head { display: none; }
-  .todo-views > button { flex: none; white-space: nowrap; }
-  .todo-main { max-width: none; }
-  .todo-side { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; max-height: 72vh; overflow-y: auto; border-width: 1px 0 0; border-radius: var(--panel-radius) var(--panel-radius) 0 0; box-shadow: var(--shadow-pop); }
-  .todo.open { padding-bottom: 72vh; }
-}
-@media (max-width: 560px) { .todo-row { flex-wrap: wrap; } .todo-row > .todo-tags { order: 4; flex-basis: 100%; justify-content: flex-start; padding-left: 1.75rem; } .todo-row > .todo-tags:empty { display: none; } }
+/* an editor: what is worked on, and beside it what is said of what is picked there (the presets' flow; the equations' board, an
+   app of a repository of its own, stands on these too) */
+.flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) 18.75rem; gap: var(--s4); align-items: start; }
+@media (max-width: 760px) { .flow-editor { grid-template-columns: 1fr; } }
+.flow-canvas { width: 100%; height: clamp(18rem, 60vh, 40rem); display: block; background: var(--soft); border: 1px solid var(--line);
+               border-radius: var(--panel-radius); touch-action: none; cursor: grab; user-select: none; outline: none; }
+.flow-canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft); }
+.flow-panel h3 { margin-top: 0; }
+/* a number beside a name: how many there are */
+.badge { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.badge.bad { color: var(--bad); font-weight: 600; }
 
 /* ── a list beside what is read from it (web/shared/1/beside.ts; docs/frame.md R16): the notes, the conversations. The rail
    stays under the site's header (--head-h: its height where it stays, 0 where it goes with the page); in it the list
@@ -931,21 +635,8 @@ button.secondary.beside-end { padding: 0 var(--s2); border-color: transparent; f
                                    border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); box-shadow: var(--shadow-pop); }
 }
 
-/* ── the notes (§4.3): the tree beside the note; the note's head, its body as rendered, its editor */
-/* the side's width goes with the window's: a quarter of it, never under 12.5rem, 21.25rem at most */
-.vault { --beside-w: minmax(12.5rem, clamp(13.75rem, 24vw, 21.25rem)); }
-.vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
-.vault-side .segs { margin: 0; }
-.vault-side ul.tree { margin: 0; padding: 0; font-size: .92rem; }
-.vault-side ul.tree li { margin: 0; padding: 2px 0; }
-.vault-side ul.tree li.current > a { font-weight: 600; color: var(--accent); }
-.vault-side ul.tree details > summary { padding: 2px 0; color: var(--text); }
-.vault-side ul.tree ul.tree { padding-left: var(--s3); }
-.vault-side ul.tree.hits li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
-.vault-side .snippet { margin: 2px 0 0; }
-.vault-side .tree-head { margin: 0 0 var(--s1); }
 /* where the open note is, a line a level, each set in from the one before: the vault's Home, the folders, the note. A name
-   is cut between words (.rec-desc), the note's own at its second line; very deep, the way scrolls in its third of the window */
+   is cut between words, the note's own at its second line; very deep, the way scrolls in its third of the window */
 .way { max-height: 33vh; overflow-y: auto; margin-top: var(--s1); padding: var(--s1) 0; border-block: 1px solid var(--line); font-size: .92rem; line-height: 1.35; }
 .way ol { list-style: none; margin: 0; padding: 0; }
 .way ol ol { padding-left: var(--s3); }
@@ -955,7 +646,7 @@ button.secondary.beside-end { padding: 0 var(--s2); border-color: transparent; f
 .way span { min-width: 0; max-height: 1lh; overflow: hidden; }
 .way :is(a, button.link)[aria-current] { font-weight: 600; color: var(--accent); }
 .way [aria-current] span { max-height: 2lh; }
-.vault-side .tree-head button { padding: var(--s1) var(--s3); }
+
 /* the one file view (web/shared/1/explorer.ts) in that side: a row's ⋯ shows with the pointer or the focus on the row (always where
    there is no pointer to hover with); the folder or the file that is open is marked */
 ul.tree.explorer li { position: relative; }
@@ -965,41 +656,10 @@ ul.tree.explorer li > button.more[aria-expanded="true"] { visibility: visible; b
 @media (hover: none) { ul.tree.explorer li > button.more { visibility: visible; } ul.tree.explorer li { padding-right: var(--s6, 2rem); } }
 ul.tree.explorer li.current > details > summary, ul.tree.explorer li.current > details > summary a { font-weight: 600; color: var(--accent); }
 ul.tree.explorer summary a { color: inherit; text-decoration: none; }
-/* the approvals and the sandbox (web/src/pages/approvals.ts, sandbox.ts): what a person decides, what is in force, what ran */
-.item.decided { opacity: .6; }
-.record-about { white-space: pre-line; max-width: 78ch; }
+
 fieldset { min-width: 0; margin: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); }
 fieldset > legend { padding: 0 var(--s1); font-size: .9rem; font-weight: 600; }
 fieldset > p { margin: 0 0 var(--s2); }
-/* fields that come and go with a choice made above them: they stand in the form as its own fields do */
-form .fields-if { display: contents; }
-form .fields-if > :is(label, .cols, fieldset) { margin: 0; }
-.name-set { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
-.name-set label.check { margin: 0; }
-/* a unit a container may pick: its name, what it is for, and the way to it or to its newer build */
-.unit-row { display: grid; grid-template-columns: minmax(9rem, auto) minmax(0, 1fr) auto; gap: var(--s1) var(--s3); align-items: baseline; padding: var(--s1) 0; }
-.unit-row + .unit-row { border-top: 1px solid var(--line); }
-.unit-row label.check { margin: 0; }
-.holds { columns: 18rem; }
-.holds li { break-inside: avoid; }
-.jobs .command { font-family: var(--mono); font-weight: 500; font-size: .92em; }
-/* a mount, a route: its parts in a line while the window has the room, under one another on a narrow one */
-.mount-rows, .route-rows { display: grid; gap: var(--s2); margin: var(--s2) 0; }
-.mount-row { display: grid; grid-template-columns: minmax(0, 2fr) auto minmax(0, 1fr) auto auto auto; gap: var(--s2); align-items: center; }
-.route-row { display: grid; grid-template-columns: auto minmax(0, 4fr) minmax(0, 4fr) minmax(0, 3fr) auto auto; gap: var(--s2); align-items: center; }
-:is(.mount-row, .route-row) :is(input:not([type=checkbox]), select) { width: 100%; margin: 0; }
-:is(.mount-row, .route-row) label { margin: 0; }
-.route-row > .num { font-variant-numeric: tabular-nums; min-width: 1em; }  /* each row is a grid of its own: the same first column in all */
-.route-roles { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
-@media (max-width: 760px) {
-  .unit-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .unit-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
-  .route-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .mount-row { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .mount-row, .route-row { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
-  .mount-row > input, .route-row > :is(select, .model-pick, .effort-pick, input) { grid-column: 1 / -1; }
-  .mount-row > .muted, .route-row > .muted { display: none; }
-}
 
 /* a row dragged onto a folder: its name follows the pointer; the folder it would go into is lit */
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 16rem; padding: var(--s1) var(--s3); overflow: hidden;
@@ -1009,7 +669,7 @@ body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; 
 ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td, .crumbs a.drop, .way .drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 ul.tree.explorer li, ul.tree.explorer summary, table.files tbody tr { -webkit-touch-callout: none; }
 ul.tree.explorer summary a:hover { text-decoration: underline; }
-.vault-side .tree-head { display: flex; flex-wrap: wrap; gap: var(--s1); }
+
 /* files dropped from the desktop (lib/explorer.ts takeDrops): a folder of the tree or a row lights as above; a page's
    folder as a whole (the open folder) is outlined */
 .folder[data-explorer].drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
@@ -1022,34 +682,7 @@ ul.tree.explorer summary a:hover { text-decoration: underline; }
 .uploads li .name, .uploads li progress { grid-column: 1; }
 .uploads li progress { width: 100%; height: .375rem; }
 .uploads li button { grid-column: 2; grid-row: 1 / span 2; padding: 0 var(--s2); }
-/* the vault's head: its name (or the tray of them when there are several) and its ⋯ */
-.vault-head { display: flex; align-items: center; gap: var(--s1); justify-content: space-between; }
-.vault-head .vault-name { font-weight: 600; }
-.vault-head .segs { flex: 0 1 auto; }
-/* a vault that is not ready: its standing, why, what to do (R11) */
-.vault-status { max-width: 35rem; margin-top: var(--s3); }
-.vault-status h2 { margin: 0; }
-.vault-status .reason { margin: var(--s2) 0 0; }
-.vault-status .actions { margin-top: var(--s3); }
-.vault-status .vault-path { margin: var(--s1) 0 0; }
-dialog code.root { display: block; padding: var(--s1) var(--s2); background: var(--soft); border-radius: var(--control-radius); overflow-wrap: anywhere; }
-.note { min-width: 0; }
-.note-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
-.note-head h1 { margin: 0; font-size: 1.5rem; }
-.note-head .actions { display: flex; gap: var(--s3); align-items: center; margin: 0; }
-/* the backlinks: a pill that says how many; pressed, the list opens under it */
-.note-head details.backlinks { position: relative; margin: 0; }
-.note-head details.backlinks > summary { width: auto; height: auto; padding: 3px var(--s2); border-radius: 999px; font: 500 .8rem/1.2 var(--sans);
-                                         color: var(--text); border: 1px solid var(--line); background: var(--soft); }
-.note-head details.backlinks > summary:hover { color: var(--accent); border-color: var(--accent); }
-.note-head details.backlinks > ul, .note-head details.backlinks > p { position: absolute; right: 0; z-index: 20; margin: var(--s1) 0 0; padding: var(--s2) var(--s3);
-                                         min-width: 14em; max-width: 32em; font-size: .9rem; background: var(--card); border: 1px solid var(--line);
-                                         border-radius: var(--control-radius); box-shadow: var(--shadow-pop); list-style: none; }
-.note-head details.backlinks > ul li { padding: 3px 0; }
-details.backlinks > summary { cursor: pointer; color: var(--muted); font-size: .88rem; }
-details.backlinks[open] { position: relative; }
-details.backlinks[open] > :not(summary) { position: absolute; right: 0; z-index: 2; min-width: 13.75rem; margin-top: var(--s1); padding: var(--s2) var(--s3);
-                                           background: var(--card); border: 1px solid var(--line); border-radius: var(--control-radius); box-shadow: var(--shadow-pop); }
+
 .note-body { line-height: 1.7; font-size: 1.02rem; max-width: 72ch; }
 .note-body.small { font-size: .9rem; line-height: 1.55; }
 .note-body h1 { font-size: 1.5rem; } .note-body h2 { font-size: 1.25rem; } .note-body h3 { font-size: 1.1rem; }
@@ -1069,7 +702,6 @@ details.backlinks[open] > :not(summary) { position: absolute; right: 0; z-index:
 .note-body .tag { font-size: .78em; }
 .note-body input[type=checkbox] { margin: 0 .4em 0 0; }
 .note-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: var(--s1) 0; }
-textarea.editor { width: 100%; min-height: 60vh; font: .95rem/1.55 var(--mono); tab-size: 2; resize: vertical; }
 /* the main page with nothing on: one action, where the grid would be */
 .empty-home { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); max-width: 36rem; margin: 0 auto; padding: calc(var(--s5) * 2) 0; }
 .empty-home h2 { margin: 0; }
@@ -1110,29 +742,10 @@ ul.devices li { display: flex; align-items: center; gap: var(--s2); padding: var
 ul.devices li:first-child { border-top: 0; }
 ul.devices li .text { flex: 1; font-weight: 600; }
 ul.devices li button.link { padding: 0; }
-form.devices-add { display: flex; gap: var(--s2); align-items: center; margin: var(--s2) 0 0; }
-form.devices-add input { flex: 1; margin: 0; }
-.device-made { margin-top: var(--s3); }
-.device-made input.mono { font-family: var(--mono); }
+
 dialog h3.small { margin: var(--s3) 0 var(--s1); font-weight: 600; }
-/* the to-do list (§7.3): written in place, checked in place; a menu on each line */
-.tasks-widget form.tasks-add { margin: 0 0 var(--s1); }
-.tasks-widget form.tasks-add input { width: 100%; margin: 0; padding: 0 var(--s2); }
-ul.tasks { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
-ul.tasks li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 2px 0; border-top: 1px solid var(--line); }
-ul.tasks li:first-child { border-top: 0; }
-ul.tasks li label.check.inline { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); margin: 0; padding: var(--s1) 0; cursor: pointer; }
-ul.tasks li label.check.inline input { margin: 0; flex: none; }
-ul.tasks li .text { min-width: 0; }  /* a to-do is read whole: its row grows */
-ul.tasks li.done .text { color: var(--muted); text-decoration: line-through; }
-ul.tasks li button.more { visibility: hidden; }
-ul.tasks li:hover button.more, ul.tasks li:focus-within button.more { visibility: visible; }
-ul.tasks.compact li { min-height: 1.625rem; padding: 0; border-top: 0; }
-.tasks-foot { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s1); }
-.tasks-foot button.link { padding: 0; font-size: inherit; }
+
 .tag.small { font-size: .7rem; padding: 1px var(--s1); }
-.due-today { margin-top: var(--s2); }
-.due-today p { margin: 0 0 2px; }
 
 /* Settings use the same tokens as the page being customized. */
 .settings-status:empty { display: none; }
@@ -1183,83 +796,6 @@ button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
 .palette-field .inline-field { display: flex; gap: var(--s2); }
 .palette-field [aria-invalid=true] { border-color: var(--bad); }
 
-/* ── the knowledge graph (/handbook, web/src/pages/graph.ts): a drawing and, beside it, the node that was pressed */
-.kg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(13.75rem, 20rem); gap: var(--s4); align-items: start; }
-.kg-stage { position: relative; min-height: clamp(16rem, 50vh, 40rem); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--grid-radius); }
-.kg-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
-.kg-tools { position: absolute; top: var(--s2); right: var(--s2); display: flex; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--grid-radius); }
-.kg-tools button.link { font-size: 1.1rem; line-height: 1; padding: var(--s1) var(--s2); }
-.kg-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin-bottom: var(--s2); color: var(--muted); font-size: .85rem; }
-.kg-key { display: inline-flex; align-items: center; gap: var(--s1); }
-.kg-key .dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: var(--ev); }
-.kg-side { min-width: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.kg-keys { display: inline-flex; gap: var(--s4); align-items: center; }
-.kg-legend [hidden], .kg-tools [hidden] { display: none; }
-.kg-find { width: 100%; margin: 0 0 var(--s2); }
-.kg-topics { list-style: none; margin: 0 0 var(--s3); padding: 0; }
-.kg-topics li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); font-size: .9rem; }
-.kg-topics li:first-child { border-top: 0; }
-.kg-topics button.link { min-width: 0; text-align: start; color: var(--text); }
-.kg-topics button.link:hover { color: var(--accent); }
-.kg-back { margin: 0 0 var(--s2); font-size: .85rem; }
-.kg-side h2 { margin: 0 0 var(--s1); font-size: 1.05rem; }
-.kg-meta { margin: 0 0 var(--s2); color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
-.kg-text { margin: 0 0 var(--s2); padding: var(--s2); max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; background: var(--soft); border-radius: var(--grid-radius); }
-.kg-links { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s2); margin: 0; color: var(--muted); font-size: .85rem; }
-.kg-links dd { margin: 0; overflow-wrap: break-word; }
-.kg-linked { margin: 0 0 var(--s1); font-size: .85rem; }
-.kg-links .kg-linked { font-size: inherit; }
-.kg-linked ul { margin: var(--s1) 0 var(--s2); max-height: 30vh; overflow: auto; }
-@media (max-width: 760px) { .kg { grid-template-columns: minmax(0, 1fr); } .kg-side { max-height: none !important; } }
-/* the same graph read as a tree (pages/tree.ts): the drawing's card, its side, the site's ul.tree */
-.kg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }
-.kg-bar select { margin: 0; width: auto; min-width: 12em; max-width: 100%; }
-.kg-bar .kg-find { flex: 1 1 12rem; width: auto; max-width: 22rem; margin: 0; }
-/* the outline: one line a statement, all of a height — a mark for how it stands, what it says, and at the end of the
-   line its state and short name. A level is an indent with its line; what is chosen and what is near it are lit */
-.kg-outline { height: var(--room, 60vh); min-height: 0; overflow: auto; padding: var(--s1) 0; scrollbar-gutter: stable; }
-.kg-where { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); padding: var(--s1) var(--s3) var(--s2); }
-.kg-where[hidden] { display: none; }
-.kg-from { font-weight: 600; }
-.kg-line { --step: 1.25rem; display: flex; align-items: center; gap: var(--s2); min-width: 0; height: 2.1rem; padding: 0 var(--s3) 0 calc(var(--s1) + var(--level) * var(--step)); cursor: pointer; outline: none;
-           background: repeating-linear-gradient(to right, transparent 0 calc(var(--step) - 1px), var(--line) calc(var(--step) - 1px) var(--step)) calc(var(--s1) + .5rem - var(--step)) 0 / calc(var(--level) * var(--step)) 100% no-repeat; }
-.kg-line:hover { background-color: var(--soft); }
-.kg-line.near { background-color: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
-.kg-line.sel { background-color: var(--accent-soft); }
-.kg-line:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
-.kg-twist { flex: none; width: 1rem; height: 1rem; display: grid; place-items: center; color: var(--muted); }
-.kg-twist:not(.leaf)::before { content: ""; width: .38rem; height: .38rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .12s; }
-.kg-twist.open::before { transform: rotate(45deg); }
-.kg-line:hover > .kg-twist { color: var(--text); }
-/* how it stands: open is full, standing a ring, over a grey ring, fallen a cross */
-.kg-dot { flex: none; width: .62rem; height: .62rem; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ok); }
-.kg-dot.open { background: var(--accent); box-shadow: none; }
-.kg-dot.over { box-shadow: inset 0 0 0 1.5px var(--muted); }
-.kg-dot.fell { border-radius: 0; box-shadow: none; background: linear-gradient(45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%); }
-.kg-kind { flex: none; color: var(--muted); font-size: .8rem; }
-.kg-said { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.kg-line.over .kg-said { color: var(--muted); }
-.kg-line mark { background: var(--accent-soft); color: inherit; box-shadow: 0 0 0 1px var(--accent); border-radius: 2px; }
-.kg-n { flex: none; padding: 0 var(--s2); border-radius: 999px; background: var(--tray); color: var(--muted); font-size: .75rem; line-height: 1.5; font-variant-numeric: tabular-nums; }
-.kg-n.live { background: none; color: var(--accent); }
-.kg-end { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); margin-left: auto; color: var(--muted); font-size: .8rem; }
-.kg-end code { min-width: 3.2em; text-align: right; font-size: .78rem; background: none; padding: 0; }
-.kg-near { color: var(--accent); font-weight: 600; }
-.kg-kind-head { position: sticky; top: calc(-1 * var(--s1)); z-index: 1; background-color: var(--card); border-bottom: 1px solid var(--line); font-weight: 600; }
-.kg-kind-head:not(:first-child) { margin-top: var(--s2); }
-.kg-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); margin: 0 0 var(--s2); color: var(--muted); font-size: .85rem; }
-/* the legend's marks switch what is shown */
-.kg-show { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2); border: 0; border-radius: var(--control-radius); background: none; color: var(--text); font: inherit; }
-.kg-show:hover { background: var(--tray); color: var(--text); }
-.kg-show[aria-pressed="false"] { color: var(--unchosen); }
-.kg-show[aria-pressed="false"] .kg-show-word { text-decoration: line-through; }
-.kg-show[aria-pressed="false"] .kg-dot { opacity: .45; }
-@media (max-width: 760px) {
-  .kg-outline { height: 58vh; }
-  .kg-line { --step: .8rem; padding-right: var(--s2); }
-  .kg-end .kg-state { display: none; }
-  .kg-end code { min-width: 0; }
-}
 /* read by a screen reader, not seen */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 .widths-note { margin: var(--s2) 0 0; text-align: center; }

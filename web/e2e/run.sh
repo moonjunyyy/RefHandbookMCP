@@ -29,41 +29,12 @@ line=$(head -1 layout.log)
 echo "layout: $line"
 grep '^BAD' layout.log | head -20
 case "$line" in *"violations: 0"*) ok=$((ok + 1));; *) bad=$((bad + 1));; esac
-# the knowledge graph's page (graph-view.js)
-if node graph-view.js > graph.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 graph.log
-grep '^FAIL' graph.log
 # the home's widgets: load failure, retry, cleanup, refresh (home.mjs)
 if node home.mjs > home.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 home.log
 grep '^FAIL' home.log
-if node graph-map.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # how it is worked out (web/src/lib/kg-map.ts)
-# the same graph read as a tree (tree-view.js)
-if node tree-view.js > tree.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 tree.log
-grep '^FAIL' tree.log
 if node appearance.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-# the list beside a long note (beside.js)
-if node beside.js > beside.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 beside.log
-grep '^FAIL' beside.log
-# a flow's end, whom a team block hands parts to, and a run's agents under the blocks that called them (flow.js)
-if node flow.js > flow.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 flow.log
-grep '^FAIL' flow.log
-# how hard an agent thinks, set on a block, its helpers and a route (effort.js)
-if node effort.js > effort.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 effort.log
-grep '^FAIL' effort.log
-# the calendar's head, scale and room (calendar-scale.js)
-if node calendar-scale.js > scale.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 scale.log
-grep '^FAIL' scale.log
-# the to-dos, and what is linked to them (todo.js)
-if node todo.js > todo.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
-head -1 todo.log
-grep '^FAIL' todo.log
 # what the apps are to each other: leaving, addresses, parts, a site without one of them (between.js)
 if node between.js > between.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 between.log
@@ -72,8 +43,8 @@ grep '^FAIL' between.log
 if node alone.mjs > alone.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 alone.log
 grep '^FAIL' alone.log
-# the apps of a folder of their own, each by what it brings to be tried by (apps/<id>/e2e; site.js is what it says to the mock)
-for t in ../../apps/*/e2e/*.js; do
+# the apps, each by what its folder brings to try it by (apps/<id>/e2e; site.js is what it says to the mock)
+for t in ../../apps/*/e2e/*.js ../../apps/*/e2e/*.mjs; do
   case "$t" in */site.js|*'*'*) continue;; esac
   if node "$t" > app.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
   head -1 app.log

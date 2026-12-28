@@ -24,21 +24,23 @@ async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {
     await mock.install(ctx);
     mock.reset();
     mock.put('site', 'prefs', { ...prefs, ...(apps ? { apps } : {}) });  // an account that has seen the pages' guides
-    const page = await ctx.newPage();
-    page.on('pageerror', (e) => wrong.push(String(e)));
-    page.on('console', (m) => { if (m.type() === 'error' && !(provoked && m.text().includes(String(provoked)))) wrong.push(m.text()); });
-    page.on('response', (r) => { if (r.status() >= 400 && r.status() !== provoked) wrong.push(`${r.status()} ${r.url()}`); });
-    await scenario({
-      browser, ctx, page, step, sleep, mock,
-      BASE: mock.ORIGIN,
-      provoke: (status) => { provoked = status; },
+    const watch = (page) => {
+      page.on('pageerror', (e) => wrong.push(String(e)));
+      page.on('console', (m) => { if (m.type() === 'error' && !(provoked && m.text().includes(String(provoked)))) wrong.push(m.text()); });
+      page.on('response', (r) => { if (r.status() >= 400 && r.status() !== provoked) wrong.push(`${r.status()} ${r.url()}`); });
+    };
+    const on = (page) => ({  // what a scenario does on a page: on the first one by name, on another through on(…)
       open: async (url, sel) => { await page.goto(`${mock.ORIGIN}${url}`, { waitUntil: 'networkidle' }); if (sel) await page.waitForSelector(sel); await sleep(150); },
       texts: (sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim())),
       box: (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), h: Math.round(r.height) }; }),
+      menuItems: () => page.$$eval('.menu[role=menu] .menu-item strong', (els) => els.map((e) => e.textContent.trim())),
       menuOf: async (sel) => { await page.click(sel, { button: 'right' }); await page.waitForSelector('.menu[role=menu]'); },
       pick: async (label) => { await page.click(`.menu[role=menu] .menu-item:has(strong:text-is("${label}"))`); await sleep(300); },
-      shot: (as) => page.screenshot({ path: path.join(OUT, `${name}-${as}.png`) }),
+      shot: (as) => page.screenshot({ path: path.join(OUT, `${name}-${as}.png`), fullPage: true }),
     });
+    const page = await ctx.newPage();
+    watch(page);
+    await scenario({ browser, ctx, page, step, sleep, mock, watch, on, ...on(page), BASE: mock.ORIGIN, provoke: (status) => { provoked = status; } });
     step('페이지 오류도 콘솔 오류도 없다', wrong.length === 0, wrong.join(' | ').slice(0, 400));
   } catch (e) { step('예외', false, String(e.stack || e).slice(0, 700)); }
   await browser.close();

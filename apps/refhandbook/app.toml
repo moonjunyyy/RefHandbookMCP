@@ -1,15 +1,16 @@
 # MCP — Claude 에 붙이는 커넥터와, 그 지식 그래프 · 승인 · 샌드박스 · 에이전트의 화면.
-# 화면 web/src/apps/refhandbook.ts · 서버 src/refhandbook/
+# 화면은 이 폴더(src/) · 서버 src/refhandbook/
 id      = "refhandbook"
 icon    = "📘"
 title   = "MCP"
 menu    = "MCP"                      # 서버가 그리는 페이지의 메뉴에도 선다
 tags    = ["AI", "연구", "도구"]
 service = "handbook"
-module  = "/apps/site/apps/refhandbook.js"
+module  = "app.js"
 pages   = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/", "/sandbox", "/sandbox/"]
 connect = "https://@@domain@@/mcp"
-provides = "/apps/site/parts/refhandbook.js"   # 다른 앱이 빌려 쓰는 부품
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품
+build   = "dist"
 
 [link]
 graph     = "/handbook"

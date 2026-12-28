@@ -47,7 +47,7 @@
 - 역할: `facts.ROLES` 에 `vault: 8110`, `calendar: 8120`. 역할마다 `deploy/templates/<role>.service`(`apps.service` 꼴: 제 사용자·`StateDirectory`·`uvicorn portal.<mod>:create_app --factory --fd 3`), 소켓은 자동(`listen.socket`).
 - 토큰: nginx 가 경로마다 그 audience 의 토큰을 찍고(`X-Auth-Token`), 서비스는 공개키로 `uid` 만 얻는다. **소속은 NSS** — `portal/membership.py` 의 `groups_of(uid)`(SSO 의 `nss_groups` 를 옮긴 것)와 `project_groups_of(uid)`(그 중 gid 가 프로젝트 구간 `[project_gid_min, project_gid_max]` 인 것). 요청마다 다시 본다.
 - 선언: `[[app]]` 에 `audience`·`upstream = "@@upstream:<role>@@"`·`[[app.route]]`(`/calendar/api/`·`/vault/api/`: `limit = "api"`, `signin = false`; `/calendar/feed/`: `auth = "public"`); 페이지 경로는 `site` 앱의 `pages` 에(`/calendar`, `/vault`, `/vault/`).
-- 위젯 모듈은 **페이지 앱이 낸다**: `web/widgets/<app>.ts` → `web/dist/widgets/<app>.js`(앱의 페이지와 함께 짓는다: `web/build.mjs`, `docs/frame.md` §1.10), 선언은 절대 경로 `module = "/apps/site/widgets/<app>.js"`. `/apps/site/` 는 공개 정적이므로 홈이 import 하고, 모듈은 제 서비스의 API 를 사이트 쿠키로 부른다(`docs/frame.md` §4.1 의 계약 그대로; `ctx.widget.id` 로 무엇을 그릴지 안다).
+- 위젯 모듈은 **앱이 낸다**: `apps/<app>/src/widgets.ts` → `/apps/<app>/widgets.js`(앱의 페이지와 함께 짓는다: `web/app.mjs`, `docs/frame.md` §1.10), 선언은 `widgets = "widgets.js"`. 홈이 import 하고, 모듈은 제 서비스의 API 를 사이트 쿠키로 부른다(`docs/frame.md` §4.1 의 계약 그대로; `ctx.widget.id` 로 무엇을 그릴지 안다).
 - 문서는 영어(`docs/calendar.md`, `docs/vault.md`; `docs/site.md`·`docs/projects.md` 갱신).
 
 ## 3. 캘린더
@@ -70,7 +70,7 @@
 **끌어 옮기기**(4차): 일정 칩은 `draggable` — 월 격자에서 다른 날 칸에 놓으면 그 날수만큼, 주 격자에서 시간 칸에 놓으면 그 날·그 시각(30분 단위)으로, 종일 칸에 놓으면 그 날로 — 길이를 지킨 채 `PATCH events/{id} {start, end}`(종일은 날짜, 시각은 UTC 순간) 하고 다시 그린다. 반복 일정(`recurring`)은 끌 수 없고(`↻` 표시, draggable 아님) 누르면 대화상자뿐 — 계열째 옮기는 것은 대화상자의 시작·끝으로. 키보드 대안은 그 대화상자. 일 보기·에이전트 예약 소스는 아직 밖.
 
 ### 3.4 위젯
-`/apps/site/widgets/calendar.js` 하나가 `ctx.widget.id` 로 그리고, 칸의 크기(`ctx.size`)만큼 보인다 — 부품은 프레임의 것(`docs/frame.md` §4.2). `today`(오늘, 2x1): 날짜와 수(일정·오늘 마감·지남), 오늘의 일정을 시간선으로(종일 먼저, 지난 것 흐리게, 지금·다음 표시, 캘린더 색), 마감이거나 지난 할 일(바로 체크); 두 행이면 내일도. `upcoming`(다가오는 일, 1x1): 7일의 띠(날마다 수와 색)와 날마다 묶인 일정. `month`(이번 달, 2x2): 달(날마다 단계, 오늘, ‹ ›)과 고른 날의 일정. `tasks`(할 일): 마감별 묶음과 끝낸 정도(§7.5).
+`/apps/calendar/widgets.js` 하나가 `ctx.widget.id` 로 그리고, 칸의 크기(`ctx.size`)만큼 보인다 — 부품은 프레임의 것(`docs/frame.md` §4.2). `today`(오늘, 2x1): 날짜와 수(일정·오늘 마감·지남), 오늘의 일정을 시간선으로(종일 먼저, 지난 것 흐리게, 지금·다음 표시, 캘린더 색), 마감이거나 지난 할 일(바로 체크); 두 행이면 내일도. `upcoming`(다가오는 일, 1x1): 7일의 띠(날마다 수와 색)와 날마다 묶인 일정. `month`(이번 달, 2x2): 달(날마다 단계, 오늘, ‹ ›)과 고른 날의 일정. `tasks`(할 일): 마감별 묶음과 끝낸 정도(§7.5).
 
 ## 4. 볼트
 <!-- sec:s4 basis: U2 A5 A8 A9 A6 A11 E4 -->
@@ -89,7 +89,7 @@
 첫 요소는 **노트**(Home.md 가 있으면 그것, 없으면 첫 노트). 왼쪽 **트리**(접히는 폴더, 끝 행 '새 노트'), 위 **검색 하나**(결과가 트리 자리에). 노트 머리: 제목(2026-12-28 부터; 경로는 왼쪽 상자에 한 단에 한 줄로 — U80) · 보기↔편집 **스위치** · 백링크 ⓘ. 편집은 같은 자리의 `textarea`(저장 = 버튼 하나, 충돌이면 flash 한 줄; CodeMirror 는 이 묶음 밖). 렌더는 브라우저에서 `markdown-it` + wikilink + KaTeX(페이지 묶음에만 든다 — 동적 import). 볼트가 여럿이면 머리의 칩, 없으면 빈 상태 = '볼트 추가' 대화상자(경로·이름; 뿌리 목록을 보여 준다). 주소: `/vault`, `/vault/<id>/<path>`.
 
 ### 4.4 위젯
-`recent`(최근 노트, 1x1): 7일 동안 고친 수와 14일의 활동, 최근 고친 노트(폴더, 얼마 전) — 칸이 담는 만큼. `tags`(태그, 1x1): 태그별 노트 수 막대, 누르면 볼트 검색(`/vault/<id>?q=<tag>`). `home`(Home, 2x2): Home.md 를 그려 보인다(이 모듈만 markdown-it 을 품는다). 모듈 `/apps/site/widgets/vault.js`, 부품은 프레임의 것(`docs/frame.md` §4.2).
+`recent`(최근 노트, 1x1): 7일 동안 고친 수와 14일의 활동, 최근 고친 노트(폴더, 얼마 전) — 칸이 담는 만큼. `tags`(태그, 1x1): 태그별 노트 수 막대, 누르면 볼트 검색(`/vault/<id>?q=<tag>`). `home`(Home, 2x2): Home.md 를 그려 보인다(이 모듈만 markdown-it 을 품는다). 모듈 `/apps/vault/widgets.js`, 부품은 프레임의 것(`docs/frame.md` §4.2).
 
 ## 5. 통과 기준 (실행 전 선언)
 <!-- sec:s5 basis: C1 C3 U3 U2 A8 E4 -->
@@ -141,7 +141,7 @@
 ### 7.5 할 일 — 체크리스트 위젯 (R10·R12)
 - **모델.** `portal/calendar.py` 에 사람의 할 일: `tasks(id, uid, text ≤ 200, done 0|1, due date|'', rank, created, updated)`; API `GET /tasks`(열린 것 먼저 rank 순, 끝난 것은 뒤에 최근 순) · `POST /tasks {text, due?}` · `PATCH /tasks/{id} {text?, done?, due?, rank?}` · `DELETE /tasks/{id}` · `POST /tasks/clear-done`; 200개까지. 한 사람의 것만(프로젝트 할 일은 밖). ICS 피드에는 넣지 않는다(VTODO 는 폰 캘린더가 대개 무시한다).
 - (0.15.0: 할 일은 제 앱이 되었다 — 위젯은 `todo/tasks`, 필드·연결·CalDAV 는 `docs/todo.md`.)
-- **위젯 `calendar/tasks` '할 일'**(`web/src/lib/tasks.ts` 의 `taskList` — 위젯과 날 패널이 같이 쓴다). 입력 한 줄(적고 Enter), 항목 행 = 체크박스 + 글 + 기한 표식(오늘 = warn, 지남 = bad "{n}일 지남", 내일, 날짜), 행의 메뉴(우클릭·⋯): 오늘까지·내일까지·날짜 고르기…·기한 없애기 / 고치기…·끝남(다시 할 일로)·지우기; 아래 "{n}개 남음" 또는 "다 끝났습니다" 와 '끝난 것 치우기'. 끝난 항목은 줄을 긋고 아래로. 저장은 즉시(R6), 실패하면 되돌린다.
+- **위젯 `calendar/tasks` '할 일'**(`apps/todo/src/lib/tasks.ts` 의 `taskList` — 위젯과 날 패널이 같이 쓴다). 입력 한 줄(적고 Enter), 항목 행 = 체크박스 + 글 + 기한 표식(오늘 = warn, 지남 = bad "{n}일 지남", 내일, 날짜), 행의 메뉴(우클릭·⋯): 오늘까지·내일까지·날짜 고르기…·기한 없애기 / 고치기…·끝남(다시 할 일로)·지우기; 아래 "{n}개 남음" 또는 "다 끝났습니다" 와 '끝난 것 치우기'. 끝난 항목은 줄을 긋고 아래로. 저장은 즉시(R6), 실패하면 되돌린다.
 - **대시보드.** '오늘'(2x1) 은 일정 아래에 '마감인 할 일'(오늘까지·지난 것)을 보이고, 옆에 '할 일'(1x1) 을 두면 홈이 일정 대시보드다; 캘린더 페이지의 날 패널은 '이 날까지인 할 일' 을 일정 아래에 보이고(체크·메뉴 그대로), 거기 적은 줄은 그 날까지다. 위젯 선언의 설명이 이 쓰임을 말한다.
 
 ### 7.6 홈 편집 — 위젯 고르기 (R12)

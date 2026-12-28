@@ -1,0 +1,9 @@
+{
+  "name": "site-handbook",
+  "private": true,
+  "version": "1.0.0",
+  "description": "The connector's pages (docs/handbook.md, docs/agents.md), an app of the site built with the site's own builder (docs/frame.md §1.10).",
+  "scripts": {
+    "build": "node ../../web/app.mjs"
+  }
+}
