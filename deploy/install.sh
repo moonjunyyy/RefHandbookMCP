@@ -5,6 +5,7 @@
 #   --check          print the derived facts and services
 #   --render-into    DIR: only render every file under DIR
 #   --app ID DIST    publish an app's built files at /apps/ID/
+#   --back ID        serve the publication of an app before the one that is served
 # Paths are taken from where you run it (no cd here): `--app wordgen dist` means ./dist.
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)

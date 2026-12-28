@@ -550,14 +550,15 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
               "this again, or install the version before again.", file=sys.stderr)
         return 1
     (root / f.apps_root.lstrip("/")).mkdir(parents=True, exist_ok=True)
-    # an app whose build is in the code tree (the site's pages: web/dist) is published first, so the
-    # nginx files below already send its paths to it (and, without a build, leave them where they were)
-    for a in site_mod.load(site_file, f).apps:
-        if a.build and (src / a.build / "index.html").is_file():
-            install_app(f, site_file, a.id, src / a.build, root)
-        elif a.build:
-            notes.append(f"{a.id}: no build at {a.build} (cd {Path(a.build).parent} && npm ci && npm run build); "
-                         "its paths stay with the services until it is published")
+    # an app whose build is in the code tree is published first, so the nginx files below already send its paths to it
+    # (and, without a build, leave them where they were); the shell before the others, which ask it for what they share
+    for a in sorted((a for a in site_mod.load(site_file, f).apps if a.build), key=lambda a: bool(a.module)):
+        if not (src / a.build).is_dir():
+            built = Path(os.path.normpath(src / a.build))
+            notes.append(f"{a.id}: no build at {a.build} (cd {src if built.is_relative_to(src) else built.parent} && npm ci && npm run build); "
+                         "its paths stay as they are until it is published")
+        elif install_app(f, site_file, a.id, src / a.build, root) != 0:
+            notes.append(f"{a.id}: not published (above); what it had stays")
     files = rendered(f, site_file, root)
     write_rendered(files, root)
     beside = root / Path(f.site_file).parent.relative_to("/")
@@ -624,23 +625,82 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     return 0
 
 
-def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path = Path("/")) -> int:
-    """Publish an app's built files (its `dist`) at /apps/<id>/: copied into <apps_root>/<id>, replacing
-    what was there. The app must be in the site file with `static = true`."""
+# What a built module asks another for at its address (never bundled: web/modules.mjs), and what a module gives.
+_ASKS = re.compile(r"""\b(?:import|export)\s*(?:\{([^{}]*)\}\s*from\s*|\*\s*(?:as\s+[\w$]+\s+)?from\s*|\(\s*)?["'`](/(?:auth/static|apps)/[^"'`]+\.js)["'`]""")
+_GIVES = re.compile(r"export\s*(?:\{([^{}]*)\}|(?:async\s+)?(?:function\*?|class|const|let|var)\s+([\w$]+))")
+
+
+def _digest_of(build: Path) -> dict[str, str]:
+    return {p.relative_to(build).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in build.rglob("*") if p.is_file()}
+
+
+def _lacks(app_id: str, dist: Path, f: Facts, root: Path) -> list[str]:
+    """What the modules of a build ask the site for and it does not have: the frame, a shared module, another app's, or a
+    name in one. Such a build would open on a page that says its files did not come (web/frame/bring.ts)."""
+    places = {"/auth/static/": root / f.code.lstrip("/") / "src/portal/static", f"/apps/{app_id}/": dist, "/apps/": root / f.apps_root.lstrip("/")}
+    given: dict[str, set[str]] = {}
+    out = set()
+    for p in dist.rglob("*.js"):
+        for names, at in _ASKS.findall(p.read_text(errors="replace")):
+            if at not in given:
+                top = next(x for x in places if at.startswith(x))
+                module = places[top] / at.removeprefix(top)
+                given[at] = {n for many, one in _GIVES.findall(module.read_text(errors="replace"))
+                             for n in ([one] if one else [x.split(" as ")[-1].strip() for x in many.split(",")])} if module.is_file() else set()
+            if not given[at]:
+                out.add(at)
+            else:
+                out |= {f"{name} of {at}" for x in names.split(",") if (name := x.split(" as ")[0].strip()) and name not in given[at]}
+    return sorted(out)
+
+
+def _whole(app, dist: Path) -> str:  # noqa: ANN001 — app: portal.site.App
+    """What a build must have to be this app's, and lacks ('' when it is whole): the modules the site's files name, or — the
+    shell, which has none — the page."""
+    own = f"/apps/{app.id}/"
+    named = [m.removeprefix(own) for m in (app.module, app.provides, *(w.href for w in app.widgets)) if m.startswith(own)]
+    return next((x for x in (named if app.module else ["index.html"]) if not (dist / x).is_file()), "")
+
+
+def _hosted(f: Facts, site_file: Path, app_id: str):  # noqa: ANN202
     app = next((a for a in site_mod.load(site_file, f).apps if a.id == app_id), None)
     if app is None or app.static is not True:
-        print(f"{app_id}: no app with `static = true` in {site_file}", file=sys.stderr)
+        print(f"{app_id}: no app with a build of its own in {site_file}", file=sys.stderr)
+        return None
+    return app
+
+
+def _publications(target: Path) -> list[Path]:
+    """The builds of an app that are kept, in the order they were published; <id> is a symlink onto the one that is served."""
+    return sorted(x for x in target.parent.glob(f".{target.name}.*") if x.is_dir() and x.name[len(target.name) + 2:].isdigit())
+
+
+def _serve(target: Path, build: Path) -> None:
+    """Swap the symlink in one rename: nginx serves the one build or the other, never a half-copied or missing one."""
+    link = target.with_name(f".{target.name}.link")
+    link.unlink(missing_ok=True)
+    link.symlink_to(build.name)
+    os.replace(link, target)
+
+
+def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path = Path("/")) -> int:
+    """Publish an app's built files (its `dist`) at /apps/<id>/: copied into a directory of their own under <apps_root>, which
+    <id> then points to. What was served until then is kept (put_back); a build that is served already is left as it is, so
+    that the one kept is the one before a change and not a copy of the same."""
+    if (app := _hosted(f, site_file, app_id)) is None:
         return 1
-    if not (dist / "index.html").is_file():
-        print(f"{dist}: no index.html (build the app first)", file=sys.stderr)
+    if lacks := _whole(app, dist):
+        print(f"{dist}: no {lacks}, which the site's files name (build the app first: npm ci && npm run build)", file=sys.stderr)
         return 1
-    own = f"/apps/{app_id}/"
-    if app.module.startswith(own) and not (dist / app.module.removeprefix(own)).is_file():
-        print(f"{dist}: no {app.module.removeprefix(own)}, the module the site file names for its pages (build the app first)", file=sys.stderr)
+    if lacks := _lacks(app_id, dist, f, root):
+        print(f"{app_id}: not published. The build asks the site for what it does not have: {', '.join(lacks)}. It was built with a newer "
+              "site than the one installed: install the site first (sudo deploy/install.sh)", file=sys.stderr)
         return 1
     target = root / f.apps_root.lstrip("/") / app_id
-    # each publication is a directory of its own; <id> is a symlink swapped onto it in one rename, so
-    # nginx serves the old build or the new one, never a half-copied or missing one
+    served = target.resolve() if target.is_symlink() and target.exists() else None
+    if served and _digest_of(served) == _digest_of(dist):
+        print(f"/apps/{app_id}/ serves this build already")
+        return 0
     new = target.with_name(f".{app_id}.{time.time_ns()}")  # never the name of the build being served
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(dist, new)
@@ -648,15 +708,31 @@ def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path =
         p.chmod(0o755 if p.is_dir() else 0o644)  # nginx's to read, whatever the build left
     if target.exists() and not target.is_symlink():  # the layout before symlinks: kept aside, then dropped
         target.rename(target.with_name(f".{app_id}.before"))
-    link = target.with_name(f".{app_id}.link")
-    link.unlink(missing_ok=True)
-    link.symlink_to(new.name)
-    os.replace(link, target)
-    builds = sorted(x for x in target.parent.glob(f".{app_id}.*") if x.is_dir() and x.name[len(app_id) + 2:].isdigit())
-    for x in [*builds[:-2], target.with_name(f".{app_id}.before")]:  # this build and the one before stay
-        if x != new:
+    _serve(target, new)
+    for x in [*_publications(target), target.with_name(f".{app_id}.before")]:  # this build and the one before stay
+        if x not in (new, served):
             shutil.rmtree(x, ignore_errors=True)
-    print(f"published {dist} at /apps/{app_id}/ ({target})")
+    print(f"published {dist} at /apps/{app_id}/ ({target})" + (f"; `--back {app_id}` puts back what was there" if served else ""))
+    return 0
+
+
+def put_back(f: Facts, site_file: Path, app_id: str, root: Path = Path("/")) -> int:
+    """Serve the publication before the one that is served; asked again, that one. The next install publishes what is built."""
+    if (app := _hosted(f, site_file, app_id)) is None:
+        return 1
+    target = root / f.apps_root.lstrip("/") / app_id
+    served = target.resolve() if target.is_symlink() and target.exists() else None
+    before = next((x for x in reversed(_publications(target)) if x != served), None)
+    if served is None or before is None:
+        print(f"{app_id}: no publication before this one is kept; nothing was changed", file=sys.stderr)
+        return 1
+    if lacks := _whole(app, before):
+        print(f"{app_id}: the publication before has no {lacks}, which the site's files name now: it is of an older declaration. Install "
+              "the version of the site it came with; nothing was changed", file=sys.stderr)
+        return 1
+    _serve(target, before)
+    at = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(before.name.rsplit(".", 1)[1]) / 1e9))
+    print(f"/apps/{app_id}/ serves the build published {at} again; the same command brings back the one it had")
     return 0
 
 
@@ -666,7 +742,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--render-into", metavar="DIR", help="only render every file under DIR (nothing installed)")
     p.add_argument("--check", action="store_true", help="print the derived facts and the services, and exit")
     p.add_argument("--app", nargs=2, metavar=("ID", "DIST"),
-                   help="publish an app's built files at /apps/ID/ (an app of the site file with static = true)")
+                   help="publish an app's built files at /apps/ID/ (an app with a build of its own)")
+    p.add_argument("--back", metavar="ID", help="serve the publication of an app before the one that is served")
     a = p.parse_args(argv)
     site_file = Path(a.site)
     f = facts(str(site_file))
@@ -689,6 +766,11 @@ def main(argv: list[str] | None = None) -> int:
             print("run as root: sudo deploy/install.sh --app ID DIST", file=sys.stderr)
             return 1
         return install_app(f, site_file, a.app[0], Path(a.app[1]))
+    if a.back:
+        if os.geteuid() != 0:
+            print("run as root: sudo deploy/install.sh --back ID", file=sys.stderr)
+            return 1
+        return put_back(f, site_file, a.back)
     if a.render_into:
         write_rendered(rendered(f, site_file), Path(a.render_into))
         print(f"rendered into {a.render_into}")
