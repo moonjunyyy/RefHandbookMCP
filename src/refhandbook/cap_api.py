@@ -528,7 +528,9 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     one), `cwd` where it starts (default /work). What stays: /work and the folders the container mounts
     read-write, by the same paths `files` uses. The rest of its root goes when the command ends.
     Its output comes back if it ends within `wait` seconds (at most 50); otherwise its promise, at once, and it
-    goes on. Name the `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
+    goes on. In a session, /work is that conversation's own fork of it: what its commands write shows to its next
+    commands and to files(session=…), and reaches /work for everyone when the session ends (end merges it). Name the
+    `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
     topic awaits it, so the result comes back even to a later conversation. With a `session` alone the queue holds
     it: go on with the work, and what has ended comes up as the next item. Several that do not need each other: give
     each `wait=0`, and they run side by side, as many as the container runs at once. `timeout` bounds the run (at
@@ -646,16 +648,17 @@ def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str =
 
 
 def files(action: Literal["read", "write", "upload", "download"] = "read", path: str = ".", text: str = "", data: str = "",
-          ref: str = "", offset: int = 0, limit: int = 0, sha256: str = "", container: str = "") -> str:
+          ref: str = "", offset: int = 0, limit: int = 0, sha256: str = "", container: str = "", session: str = "") -> str:
     """The files of a container, by the paths it sees them at: /work/… (a relative path starts there) and the
     folders it mounts, as /Workspace/… . read: a file's text from `offset` (bytes), a picture as a picture, or what
     is in a folder; with `ref`, a stored blob (a file a run left) in place of a path.
     write: the whole file, from `text` or a stored blob (`ref`). upload: a file from bytes: `data` in base64, or
     `ref`; a large one in pieces, each at the `offset` where the last ended, `sha256` (of the whole) with the last.
     download: a file's bytes in base64 from `offset`, with the size and sha256 of the whole. Missing folders are
-    made. Anything else (find, move, delete, unpack) is a line of `shell`. `container` as there."""
+    made. Anything else (find, move, delete, unpack) is a line of `shell`. `container` as there. With the `session`,
+    /work is that conversation's fork of it, as its shell commands see it."""
     ws = W()
-    fs = FileSystem(ws, container)
+    fs = FileSystem(ws, container, asker=asker(session))
     if action == "read":
         return shown(f"blob {ref[:12]}", ws.g.get_blob(ref)) if ref else fs.read(path, offset, limit)
     if action == "download":
@@ -719,6 +722,31 @@ def blob(action: Literal["put", "append", "info"], text: str = "", ref: str = ""
 
 
 READ_TOOLS: list[Callable[..., str]] = []
-WRITE_TOOLS = [_locked(f) for f in (cap, shell, files, job, run, blob)]
+def fork(action: Literal["list", "merge", "discard"] = "list", name: str = "") -> str:
+    """The forks of /work (each conversation's commands see /work through a fork of their own, merged when its session
+    ends): list: the open and the kept ones; merge or discard a kept one by its `name` (end(fork='keep') kept it).
+    A merge takes what does not conflict; what does is left beside the path as <path>.conflict-<fork>, and queued."""
+    ws = W()
+    F = ws.forks
+    if action == "list":
+        rows = [m for n in F.names() if (m := F.meta(n))]
+        if not rows:
+            return "no forks of /work"
+        return "\n".join(f"{m['name']} [{m['state']}{' → ' + m['action'] if m['state'] == 'closing' else ''}] "
+                         f"{len(m['running'])} running · {len(m['layers'])} layer(s) · last used "
+                         f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(m['last']))}" for m in rows)
+    if not name:
+        raise WorkspaceError(f"name the kept fork to {action}")
+    done = F.settle_kept(name, action)
+    from .agents import forks as _forks
+
+    said = _forks.report({name: done} if done else {})
+    with ws.g.tx():
+        for text in said["tasks"]:
+            workqueue.put(ws.g, lane="user", kind="task", text=text, why=f"fork {name} merged", priority=2.0)
+    return "\n".join(said["lines"]) or f"{name}: {action} waits for the commands of other conversations to end"
+
+
+WRITE_TOOLS = [_locked(f) for f in (cap, shell, files, job, run, blob, fork)]
 globals().update({f.__name__: f for f in WRITE_TOOLS})
 TOOLS = {f.__name__: f for f in WRITE_TOOLS}

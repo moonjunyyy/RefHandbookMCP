@@ -119,9 +119,30 @@ def _snode(sid: str) -> str:
 def _end(g: Graph, s: dict[str, Any], why: str) -> None:
     """Close a session as the kernel (one that ran out, or one whose gate has passed)."""
     sessions.close(g, s["id"])
+    _close_fork(g, s["id"])
     if g.get_node(_snode(s["id"])) is not None:
         g.update_node(_snode(s["id"]), actor="kernel", state="closed", attrs={"closed_as": why}, validate=False)
     g.log("kernel", f"session {s['id']} {why}", STORE)
+
+
+def _close_fork(g: Graph, sid: str, how: str = "merge") -> list[str]:
+    """The session's fork of /work (agents/forks.py) merged, kept or discarded once its commands end: lines for end, and
+    the conflicts a merge left in the shared lane for the model to reconcile (site-frame U72). Never stops end."""
+    from .agents import forks
+
+    try:
+        F = forks.at_store(graphs.hb().path)
+        if F is None or forks.name_of(sid) not in F.names():
+            return []
+        alive = {r[0] for r in g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running'")}
+        said = forks.report(F.close(sid, how, alive=alive))
+    except Exception as e:  # noqa: BLE001
+        return [f"FORK: not closed ({type(e).__name__}: {e}); it closes as merged when it has been idle"]
+    for text in said["tasks"]:
+        workqueue.put(g, lane="user", kind="task", text=text, why=f"{sid}'s fork merged", priority=2.0)
+    if not said["lines"]:  # its commands still run: it closes when they end
+        return [f"FORK {forks.name_of(sid)}: {how} once its running commands end"]
+    return said["lines"]
 
 
 def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[dict[str, Any], str]:
@@ -726,10 +747,13 @@ def carry(
 def end(
     session: Annotated[str, Field(description="The session start returned.")],
     idle: Annotated[str, Field(description="Only when nodes were written and the user asked nothing: why.")] = "",
+    fork: Annotated[str, Field(description="What becomes of this session's fork of /work: merge (into /work for everyone; "
+                                           "the default) · keep (kept apart, merged or discarded later with fork()) · discard.")] = "merge",
 ) -> str:
     """Close the session, before the reply. Nothing holds it open: what it pushed and did not do goes to the
     shared queue, an error in a topic it worked in is queued there for the next session of that topic, and the
-    open directives of those topics are listed (they stay in their topics)."""
+    open directives of those topics are listed (they stay in their topics). Its fork of /work is merged (or kept, or
+    discarded) once its commands have ended; what does not merge is queued to be reconciled, not asked about."""
     g = G()
     with g.tx():
         s = _session(g, session)
@@ -765,6 +789,10 @@ def end(
         out += "\nQUEUED FOR A LATER SESSION (shared lane):\n" + "\n".join(handed[:SHOWN])
     if lines:
         out += "\n" + "\n".join(lines)
+    with g.tx():
+        forked = _close_fork(g, s["id"], fork)
+    if forked:
+        out += "\n" + "\n".join(forked)
     if left_there := leavings.end(g, leavings.folder(graphs.hb().path), s["id"]):
         out += "\n" + "\n".join(left_there)
     if notes:

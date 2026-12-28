@@ -56,6 +56,7 @@ from portal.filecore import Files
 from portal.uploads import Uploads
 
 from .. import naming
+from . import forks
 from ..kernel import capabilities, capkinds  # noqa: F401 — registers the kernel's kinds
 from ..kernel.graph import Conflict, Graph, KernelError
 from ..kernel.packages import work
@@ -254,6 +255,7 @@ class Workspace(Files):
         for d in ("work", "jobs", "queue"):
             (self.base / d).mkdir(parents=True, exist_ok=True)
         self.work, self.bells = self.base / "work", self.base / "bells"
+        self.forks = forks.Forks(self.base)  # each conversation's fork of /work (agents/forks.py)
         self.size = Size(self.work)
         self.owner, self.owner_uid = _owner(hb)
         self.on_queue = lambda: None  # sees to it that a runner is there, for a store whose runner is this process (cap_api)
@@ -897,6 +899,40 @@ class Workspace(Files):
         folder the sandbox does not see, and the last piece moves the whole in."""
         return Uploads(self.base / "uploads")
 
+    # The trunk's own writers (the site's file view, the files tool asked by no conversation, uploads) change /work in
+    # place: each open fork keeps the old version first, so that it goes on seeing its fork point (agents/forks.py).
+
+    def write(self, rel: str, text: str) -> int:
+        self.forks.preserve(rel, copy=True)
+        return super().write(rel, text)
+
+    def remove(self, rel: str) -> None:
+        self.forks.preserve(rel)
+        return super().remove(rel)
+
+    def mkdir(self, rel: str) -> str:
+        self.forks.preserve(rel)
+        return super().mkdir(rel)
+
+    def move(self, src: str, dst: str) -> str:
+        self.forks.preserve(src)
+        self.forks.preserve(dst)
+        return super().move(src, dst)
+
+    def place(self, part: Path, rel: str) -> str:
+        self.forks.preserve(rel)
+        return super().place(part, rel)
+
+    def open_put(self, rel: str) -> Any:
+        self.forks.preserve(rel, copy=True)
+        return super().open_put(rel)
+
+    def move_into(self, srcs: list[str], into: str) -> list[str]:
+        for s in srcs:
+            self.forks.preserve(s)
+            self.forks.preserve(f"{into.rstrip('/')}/{s.rstrip('/').rsplit('/', 1)[-1]}")
+        return super().move_into(srcs, into)
+
 
 # ── the runner ───────────────────────────────────────────────────────────
 
@@ -936,6 +972,7 @@ class Runner:
         self.askers: dict[str, float] = {}  # who asked for something, and when last (kept())
         self.held: set[str] = set()  # the jobs it runs: none is claimed that no thread is free for
         self.bell = bell.Bell(ws.bells / bell.RUNNER)  # rung when something is queued, and when a place comes free
+        self._ticked = float("-inf")
         self.hostetc = ws.base / "hostetc"
         if not self.hostetc.exists():
             sandbox.prepare_hostetc(self.hostetc)
@@ -1030,6 +1067,7 @@ class Runner:
     def poll(self) -> int:
         """Start every job that can start now; returns how many."""
         started = 0
+        self.forks_tick()
         while (j := self._claim()) is not None:
             self.pool.submit(self._run, j)
             started += 1
@@ -1133,9 +1171,10 @@ class Runner:
         interp = j["attrs"]["interpreter"]
         out = self._egress(j["id"][4:], pol)
         env = {**on.env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
+        fork = self._fork(j, jobdir) if not apart else {}
         return sandbox.Spec(
             argv=[self._program(on, pol, interp), "/job/script", *j["attrs"]["args"], *argv_more],
-            root=str(jobdir / "root"), work=work_dir, **self._stands(on, pol["commands"]),
+            root=str(jobdir / "root"), work=work_dir, **self._stands(on, pol["commands"]), **fork,
             # a container's root is the run's to write where what it writes may run; it goes with the job
             upper=str(jobdir / "upper") if on.base != sandbox.HOST and pol.get("exec_work") else None,
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
@@ -1146,6 +1185,43 @@ class Runner:
             timeout=float(j["attrs"]["timeout"]), bind_ids=ids, env=env, **self._room(j["id"][4:], pol),
             cwd=j["attrs"].get("cwd") or "/work",
             work_exec=bool(pol.get("exec_work")))
+
+    def _fork(self, j: dict[str, Any], jobdir: Path) -> dict[str, Any]:
+        """Spec fields for the fork of /work a command of a conversation sees (agents/forks.py); {} for one asked by no
+        conversation, an agent's (it has its branches), a layer build's, or with forks turned off."""
+        a = j["attrs"]
+        who = asker_of(a)
+        if not forks.ON or not who or a.get("agent") or a.get("build") or a.get("form"):
+            return {}
+        f = self.ws.forks.begin(who, j["id"], jobdir)
+        return {"work_lowers": f["lowers"], "work_upper": f["upper"], "work_workdir": f["workdir"]}
+
+    def alive(self) -> set[str]:
+        """The jobs running now, of the whole store."""
+        with self.lock:
+            return {r[0] for r in self.ws.g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running'")}
+
+    def forks_done(self, done: dict[str, Any]) -> None:
+        """What settling forks came to: the conflicts it left go to the shared lane, for the model to reconcile (U72)."""
+        lines = forks.report(done)
+        if not lines["tasks"]:
+            return
+        from .. import workqueue
+
+        with self.lock, self.ws.g.tx():
+            for text in lines["tasks"]:
+                workqueue.put(self.ws.g, lane="user", kind="task", text=text, why="a fork's merge", priority=2.0)
+
+    def forks_tick(self) -> None:
+        """Idle forks closed as merged, closings that can go on: at most once a minute, never stopping the runner."""
+        now = time.monotonic()
+        if now - self._ticked < 60:
+            return
+        self._ticked = now
+        try:
+            self.forks_done(self.ws.forks.tick(alive=self.alive()))
+        except Exception:  # noqa: BLE001 — a fork's trouble never stops the runner
+            logging.getLogger(__name__).exception("forks")
 
     def _room(self, key: str, pol: dict[str, Any]) -> dict[str, Any]:
         """Spec fields for how much a run may use, and where it does: its limits, its cgroup, its processors. Until
@@ -1332,12 +1408,14 @@ class Runner:
         jobdir = self.ws.base / "jobs" / j["id"][4:]
         jobdir.mkdir(parents=True, exist_ok=True)
         result: dict[str, Any] = {}
+        forked = False
         try:
             spec = self._spec(j, jobdir)
+            forked = spec.work_upper is not None
             (jobdir / "spec.json").write_text(spec.to_json())
             with self.lock:
                 disk_mb = int(self.ws.policy(j["attrs"]["policy"])["attrs"]["disk_mb"])
-            began, room, own, peak = time.monotonic(), None, Size(jobdir / "upper"), 0
+            began, room, own, peak = time.monotonic(), None, Size(jobdir), 0  # its root's upper, and its fork's
             with open(jobdir / "stdout", "wb") as out, open(jobdir / "stderr", "wb") as err:
                 p = launcher.start(str(jobdir / "spec.json"), out.fileno(), err.fileno())
                 while True:
@@ -1378,6 +1456,11 @@ class Runner:
             if left["errors"] and state == "done":
                 state, result["error"] = "failed", "the form was not filled: " + "; ".join(left["errors"][:5])
         self._leave(j["id"][4:])
+        if forked or (jobdir / "fork-upper").exists():  # what it wrote becomes its fork's newest layer
+            try:
+                self.forks_done(self.ws.forks.end(asker_of(j["attrs"]), j["id"], jobdir, alive=self.alive() - {j["id"]}))
+            except Exception as e:  # noqa: BLE001 — the job's own result still lands
+                result.setdefault("error", f"its fork: {type(e).__name__}: {e}")
         for attempt in range(5):  # the result must land: a busy store is waited out, not dropped
             try:
                 with self.lock:
