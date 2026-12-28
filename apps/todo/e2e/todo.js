@@ -144,8 +144,8 @@ const groups = (page) => page.$$eval('.todo-group', (els) => els.map((g) => [g.q
   // ── a phone: nothing runs over the edge, and the chosen one comes up from below
   await page.setViewportSize({ width: 360, height: 760 });
   await open(`/todo?v=all&t=${one('전기요금').id}`, '.todo-side textarea');
-  const side = await page.$eval('.todo-side', (b) => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, bottom: Math.round(r.bottom), w: innerWidth, h: innerHeight, over: document.documentElement.scrollWidth - innerWidth }; });
-  step('폰: 옆이 아래에서 올라오고 가로로 넘치지 않는다', side.left === 0 && side.right === side.w && side.bottom === side.h && side.over <= 0, JSON.stringify(side));
+  const side = await page.$eval('.todo-side', (b) => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, bottom: Math.round(r.bottom), w: document.documentElement.clientWidth, h: innerHeight, over: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
+  step('폰: 옆이 아래에서 올라오고 가로로 넘치지 않는다', side.left === 0 && Math.abs(side.right - side.w) <= 1 && side.bottom === side.h && side.over <= 0, JSON.stringify(side));
 
   step('쪽 오류 없음', errors.length === 0, errors.join(' / '));
   await browser.close();

@@ -72,7 +72,7 @@ function measure() {
     if(ratio<4.5-.02)bad.push({text:el.textContent.trim().slice(0,30),cls:el.className,ratio:+ratio.toFixed(2),fg:s.color,bg:b});
   }
   const overflow=document.documentElement.scrollWidth-document.documentElement.clientWidth;
-  const outside=[...scope.querySelectorAll('*')].filter(el=>{const r=el.getBoundingClientRect();return r.width&&r.right>innerWidth+1&&getComputedStyle(el).position!=='fixed';}).slice(0,5).map(el=>el.tagName+'.'+el.className);
+  const outside=[...scope.querySelectorAll('*')].filter(el=>{const r=el.getBoundingClientRect();return r.width&&r.right>document.documentElement.clientWidth+1&&getComputedStyle(el).position!=='fixed';}).slice(0,5).map(el=>el.tagName+'.'+el.className);
   return {count,min,overflow,outside,bad};
 }
 

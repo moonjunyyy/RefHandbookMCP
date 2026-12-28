@@ -70,7 +70,7 @@ const EDGES = () => {
 };
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ args: ['--no-sandbox'], ignoreDefaultArgs: ['--hide-scrollbars'] });  // with the bars a person has: a short page and a long one stand at one place
   const pages = [...PAGES, ...MORE], got = [], breaches = [];
   for (const finger of [true, false]) {
     const ctx = await context(browser, finger, finger ? 390 : 1280), jobs = [...pages];

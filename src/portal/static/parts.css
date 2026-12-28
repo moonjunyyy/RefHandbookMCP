@@ -30,8 +30,6 @@ nav a:hover { color: var(--text); }
    Every page is one column of --page-width, whatever is drawn in it, and the header's edges follow it: from one app to the
    next nothing of the frame moves (docs/frame.md §1.7 R17). What must not be as wide as the page keeps a measure of its own,
    from its left edge: text --measure, a form's fields --form, a column beside another --side (theme.css). */
-/* the room of the scroll bar is kept on a page that does not scroll: with it and without, the column stands at one place */
-html { scrollbar-gutter: stable; }
 main { background: var(--page-surface); max-width: var(--page-width); margin: 0 auto; padding: var(--s4) var(--s4) var(--s5); }
 a { color: var(--accent); text-underline-offset: 3px; }
 a:hover { color: var(--accent-hover); }
@@ -255,6 +253,7 @@ table.cells thead td { z-index: 2; }
 .picture-bar button { display: inline-flex; align-items: center; gap: var(--s2); margin: 0; }
 dialog.whole { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; overflow: hidden; color: var(--room-ink); background: var(--room); border: 0; border-radius: 0; box-shadow: none; }
 dialog.whole:focus { outline: none; }
+html:has(dialog.whole[open]) { overflow: hidden; }  /* the window's whole width is the picture's: no bar beside it */
 .whole-stage { position: absolute; inset: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); touch-action: none; user-select: none; -webkit-user-select: none; }
 .whole-stage img { max-width: 100%; max-height: 100%; }
 .whole-stage.closer { cursor: grab; }

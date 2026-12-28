@@ -153,7 +153,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
   let fetched = 0;
   page.on('request', (r) => { if (/\/apps\/inference\/.*\.css$/.test(r.url())) fetched += 1; });
-  await page.evaluate(() => { window.bare = 0; const look = () => { const c = document.querySelector('.chat'); if (c && !getComputedStyle(c).getPropertyValue('--beside-w')) window.bare += 1; requestAnimationFrame(look); }; look(); });
+  await page.evaluate(() => { window.bare = 0; const look = () => { const c = document.querySelector('.chat-talk'); if (c && getComputedStyle(c).display !== 'grid') window.bare += 1; requestAnimationFrame(look); }; look(); });
   await page.click(`.chat-list li a[href="${one}"]`);
   await page.waitForFunction((p) => location.pathname === p && document.querySelectorAll('.chat-turn').length === 14, one);
   const sheets = () => page.$$eval('head link[rel=stylesheet]', (ls) => ls.map((l) => new URL(l.href).pathname).filter((p) => p.startsWith('/apps/inference/')));

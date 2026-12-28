@@ -166,7 +166,7 @@ run('viewer', async ({ page, ctx, step, sleep, texts, mock, watch, provoke, BASE
   const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
   await mock.install(phone);
   const small = await phone.newPage(); watch(small);
-  const over = () => small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  const over = () => small.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const wide = [];
   for (const [name, sel] of [['사진/1.png', '.picture-stage img'], ['book.pdf', '.pdf-page canvas'], ['notice.hwp', 'iframe.doc-paper'], ['report.docx', 'iframe.doc-paper'], ['talk.pptx', 'iframe.doc-paper'], ['budget.xlsx', 'table.cells'], ['trip/note.md', '.note-body']]) { await open(name, sel, small); await sleep(200); wide.push([name, await over()]); }
   step('폰: 어느 문서도 옆으로 넘치지 않는다', wide.every(([, x]) => x <= 0), JSON.stringify(wide));

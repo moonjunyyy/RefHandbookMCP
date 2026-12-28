@@ -671,7 +671,7 @@ async function run() {
   const check = await ctx.newPage();
   await check.setViewportSize({ width: 360, height: 800 });
   await open(check, BASE + '/settings', '.look-preview');
-  step('모바일에서도 모양 설정이 화면 너비에 맞는다', await check.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  step('모바일에서도 모양 설정이 화면 너비에 맞는다', await check.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await check.route(BASE + '/apps/site/api/store/prefs', route => route.request().method() === 'PUT'
     ? route.fulfill({ status: 503 }) : route.fallback());
   await check.selectOption('select[name=theme]', 'light');
@@ -752,7 +752,7 @@ async function run() {
     const tops = kids.map((k) => Math.round(k.getBoundingClientRect().top));
     const head = document.querySelector('body > header').getBoundingClientRect();
     return { n: kids.length, oneLine: Math.max(...tops) - Math.min(...tops) < 8, fits: b.scrollWidth <= b.clientWidth + 1,
-             hidden: [...b.children].filter((k) => k.hidden).length, inside: head.right <= window.innerWidth + 1 };
+             hidden: [...b.children].filter((k) => k.hidden).length, inside: head.right <= document.documentElement.clientWidth + 1 };
   });
   const bar = await barOf();
   step('폰 너비에서 앱 바는 한 줄이고 화면 안에 들며, 들어가지 못한 앱은 ⋯ 아래로 간다', bar.oneLine && bar.fits && bar.inside && bar.hidden > 0, JSON.stringify(bar));
