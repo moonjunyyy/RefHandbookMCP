@@ -52,7 +52,13 @@ def test_a_conversation_that_goes_on_in_another_session_is_still_told_of_what_it
     assert "LEFT IN" not in work_api.end(token(work_api.start()))  # another conversation: it stood there when that one began
 
 
-def test_what_nothing_has_written_in_for_a_week_is_an_item_once_a_day_with_the_card_that_judges_it(there):
+def test_what_was_unpacked_today_is_not_old_whatever_dates_its_files_say(there):
+    made(there, "node-v24", days=300)
+    assert leavings.old(there, time.time()) == [] and [n for n, _ in leavings.old(there, time.time() + 8 * leavings.DAY)] == ["before", "node-v24"]
+
+
+def test_what_nothing_has_written_in_for_a_week_is_an_item_once_a_day_with_the_card_that_judges_it(there, monkeypatch):
+    monkeypatch.setattr(leavings, "_changed", lambda st: st.st_mtime)  # the one time a test can set
     made(there, "toolchain", days=9)
     made(there, "in-use", days=9)
     (there / "in-use" / "today").write_text("x")

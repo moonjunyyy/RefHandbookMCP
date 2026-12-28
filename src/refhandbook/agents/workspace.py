@@ -191,12 +191,19 @@ class Size:
 
     def __init__(self, path: Path, every: float = 5.0):
         self.path, self.every = path, every
-        self.value: int | None = None
+        self.value: Any = None
         self._lock = threading.Lock()
         self._begun = self._ended = float("-inf")
         self._busy = False
 
-    def last(self, since: float = float("-inf")) -> int | None:
+    def measure(self) -> Any:
+        return _walk(self.path)
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    def last(self, since: float = float("-inf")) -> Any:
         """The last measure, None while there is none begun at `since` (time.monotonic()) or later: one is then begun
         at once."""
         with self._lock:
@@ -210,7 +217,9 @@ class Size:
     def _measure(self) -> None:
         begun, value = time.monotonic(), self.value
         try:
-            value = _walk(self.path)
+            value = self.measure()
+        except Exception as e:  # noqa: BLE001 — a folder that went meanwhile: the last measure stands
+            log.info("%s was not measured: %s", self.path, e)
         finally:
             with self._lock:
                 self.value, self._begun, self._ended, self._busy = value, begun, time.monotonic(), False
@@ -1306,7 +1315,7 @@ class Runner:
             (jobdir / "spec.json").write_text(spec.to_json())
             with self.lock:
                 disk_mb = int(self.ws.policy(j["attrs"]["policy"])["attrs"]["disk_mb"])
-            began, room, own = time.monotonic(), None, Size(jobdir / "upper")
+            began, room, own, peak = time.monotonic(), None, Size(jobdir / "upper"), 0
             with open(jobdir / "stdout", "wb") as out, open(jobdir / "stderr", "wb") as err:
                 p = launcher.start(str(jobdir / "spec.json"), out.fileno(), err.fileno())
                 while True:
@@ -1314,6 +1323,7 @@ class Runner:
                         code = p.wait(timeout=0.5)
                         break
                     except subprocess.TimeoutExpired:
+                        peak = max(peak, cores.memory(spec.cgroup) or 0)
                         with self.lock:
                             cancel = self.ws.g.node(j["id"])["attrs"].get("cancel")
                         if cancel and not result.get("cancelled"):
@@ -1325,7 +1335,7 @@ class Runner:
                         elif (self.ws.size.last() or 0) + (own.last() or 0) > room and not result.get("error"):
                             p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
                             result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB: remove what is done with (card sys-leavings), then run it again"
-            result["exit"] = code
+            result |= {"exit": code, "cpu_s": cores.usage(spec.cgroup), "memory": peak or cores.memory(spec.cgroup, most=True)}
             state = ("cancelled" if result.get("cancelled") else "failed" if result.get("error")
                      else "done" if code == 0 else "failed")
         except Exception as e:  # noqa: BLE001 — a runner never dies of one job

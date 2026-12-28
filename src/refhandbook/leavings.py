@@ -59,12 +59,17 @@ def _files(at: Path) -> Iterator[os.stat_result]:
             continue
 
 
+def _changed(st: os.stat_result) -> float:
+    """When a file came to be as it is. Not st_mtime: what is unpacked today says the date of whoever packed it."""
+    return st.st_ctime
+
+
 def _seen(at: Path, until: float, since: float = float("inf")) -> tuple[int, float] | None:
-    """(how many bytes, when it was last written in), None when the look ran out of time; it stops at the first thing
-    written after `since`, for who only asks whether there is one."""
+    """(how many bytes, when anything in it last changed), None when the look ran out of time; it stops at the first
+    thing changed after `since`, for who only asks whether there is one."""
     size, last = 0, 0.0
     for k, st in enumerate(_files(at)):
-        size, last = size + st.st_blocks * 512, max(last, st.st_mtime)
+        size, last = size + st.st_blocks * 512, max(last, _changed(st))
         if last > since:
             break
         if k % 256 == 255 and time.monotonic() > until:

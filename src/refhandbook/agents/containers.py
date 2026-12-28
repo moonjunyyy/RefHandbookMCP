@@ -17,6 +17,9 @@ write header and origin, and what is written is written as `user`.
     PUT    units/{name}           {container, needs, description, env, script, note}: a new version, built at once
     POST   units/{name}/share     an administrator's: the unit, with what it needs, becomes the server's and everyone's
     GET    sizes                  {images: {name: bytes}, units: {name@build: bytes}}: measured apart, a tree being large
+    GET    use                    how much of the sandbox is used (agents/usage.py): /work by folder, the containers, now
+    GET    use/folder?path=       one folder of /work by name, as last measured; `busy` while a new measure is on its way
+    GET    use/now                the runs of this moment and what each takes
     GET    jobs?limit=            the last jobs · GET jobs/{id}: one in full, with its output · POST jobs/{id}/cancel
 """
 
@@ -35,7 +38,7 @@ from portal.api import ApiError, bad, body, endpoint, missing, unauthorized
 from portal.i18n import t
 
 from ..store import Handbook, HandbookError
-from . import images, places
+from . import images, places, usage
 from .approvals import SHOWN, _actions, _line, _used_by
 from .capkinds import SYS, layer_dir, mount_roots, share_unit
 from .layers import LayerError, LayerStore, split_build
@@ -280,7 +283,8 @@ def job_line(j: dict[str, Any]) -> dict[str, Any]:
     return {"id": j["id"], "state": j["state"], "script": a.get("script"), "command": a.get("command"), "unit": a.get("build"),
             "args": a.get("args") or [], "exit": a.get("exit"),
             "container": a.get("policy") or a.get("under"), "author": j["author"], "submitted": a.get("submitted") or j.get("created"),
-            "started": a.get("started"), "ended": a.get("finished"), "verdict": a.get("verdict")}
+            "started": a.get("started"), "ended": a.get("finished"), "verdict": a.get("verdict"),
+            "cpu_s": a.get("cpu_s"), "memory": a.get("memory")}
 
 
 def job_full(ws: Workspace, jid: str) -> dict[str, Any]:
@@ -389,6 +393,20 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     async def sizes(request: Request) -> Any:
         ims, builds = await on(request, trees)
         return await anyio.to_thread.run_sync(lambda: {"images": measured(ims), "units": measured(builds)})
+
+    @route("/use", ["GET"])
+    async def use(request: Request) -> Any:
+        return await on(request, lambda ws: usage.whole(ws, time.time()))
+
+    @route("/use/folder", ["GET"])
+    async def use_folder(request: Request) -> Any:
+        return await on(request, lambda ws: usage.folder(ws, request.query_params.get("path", "")))
+
+    @route("/use/now", ["GET"])
+    async def use_now(request: Request) -> Any:
+        runs = await on(request, usage.running)
+        took = await anyio.to_thread.run_sync(lambda: usage.taken(runs))  # without the lock: it reads twice, a moment apart
+        return {"runs": [{**job_line(r["job"]), "limits": r["limits"], "takes": x} for r, x in zip(runs, took, strict=True)], "at": time.time()}
 
     @route("/jobs", ["GET"])
     async def jobs(request: Request) -> Any:

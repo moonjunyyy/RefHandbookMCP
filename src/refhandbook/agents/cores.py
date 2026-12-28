@@ -37,6 +37,19 @@ def usage(leaf: str | Path | None) -> float | None:
         return None
 
 
+def memory(leaf: str | Path | None, most: bool = False) -> int | None:
+    """The bytes a cgroup holds and cannot give back (a file it has read and is done with counts for nothing), or the
+    `most` it ever had, such files and all; None where that cannot be read."""
+    try:
+        at = Path(leaf or "")
+        if most:
+            return int((at / "memory.peak").read_text()) if leaf else None
+        spare = (at / "memory.stat").read_text().split("\ninactive_file ", 1)[1].split(None, 1)[0] if leaf else 0
+        return max(0, int((at / "memory.current").read_text()) - int(spare)) if leaf else None
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def physical(cpu: int) -> str:
     """The physical core a processor is a thread of, by the list of its threads."""
     try:
