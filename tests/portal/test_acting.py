@@ -285,6 +285,34 @@ def test_the_same_asked_again_waits_once_and_there_is_an_end_to_what_waits(world
         apps_api.app_write("store:wordgen/more", value=0)
 
 
+def test_the_hand_calls_the_services_of_its_host_past_any_proxy(monkeypatch):
+    """A token went out to the environment's proxy (seen 2026-12-29, the services run for real in a sandbox that has one)."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"access_token": "t"}')
+
+        def log_message(self, *_):
+            pass
+    there = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=there.serve_forever, daemon=True).start()
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("no_proxy", "")
+    at = f"http://127.0.0.1:{there.server_port}"
+    try:
+        assert Hand(Place(Ed25519PrivateKey.generate(), at + "/auth/exchange", EXCHANGE, at, ISS)).token("mina", "wordgen", "read") == "t"
+    finally:
+        there.shutdown()
+    assert seen == ["/auth/exchange"]
+
+
 def test_beside_no_site_the_tools_say_so():
     apps_api.configure(None, None, None)
     with pytest.raises(ActError, match="stands beside no site"):

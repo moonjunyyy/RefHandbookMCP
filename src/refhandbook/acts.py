@@ -114,7 +114,7 @@ class Place:
 
 class Hand:
     def __init__(self, place: Place, client: http.Client | None = None):
-        self.place, self.client = place, client or http.Client(timeout=30, workers=1)
+        self.place, self.client = place, client or http.Client(timeout=30, workers=1, direct=True)
 
     def token(self, uid: str, app: str, deed: str, there: str = "") -> str:
         """For one deed in one app. `there`: the token of the person's browser, when it is they who say so now."""
