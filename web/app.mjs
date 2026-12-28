@@ -6,14 +6,15 @@
 //   src/widgets.ts  dist/widgets.js   its widgets (`widgets`)
 //   src/parts.ts    dist/parts.js     what it lends the other apps (`provides`)
 //
+// Its types are checked first; `--unchecked` leaves that out (alone.mjs, which builds the same sources many times over).
 // The app is not told its address, nor the site's: its own files are found beside the module, wherever it is published.
 
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { modules, tsc } from './modules.mjs';
 
-const app = resolve(process.argv[2] ?? '.');
+const args = process.argv.slice(2), app = resolve(args.find(x => !x.startsWith('--')) ?? '.');
 const input = Object.fromEntries(['app', 'widgets', 'parts'].map(x => [x, join(app, 'src', `${x}.ts`)]).filter(([, from]) => existsSync(from)));
 if (!Object.keys(input).length) { console.error(`${app}: no src/app.ts, src/widgets.ts or src/parts.ts`); process.exit(2); }
-tsc(join(app, 'tsconfig.json'), '--noEmit');
+if (!args.includes('--unchecked')) tsc(join(app, 'tsconfig.json'), '--noEmit');
 await modules({ root: app, base: './', input, empty: true });

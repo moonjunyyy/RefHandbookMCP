@@ -1,5 +1,5 @@
-"""Where the front's sources are (docs/frame.md §1.10): the site's own under web/, and each app that has moved to a folder of
-its own, apps/<id>/src. The rules of the front are the same in both places, so what reads the sources asks here."""
+"""Where the front's sources are (docs/frame.md §1.10): the site's own under web/ (the shell, the frame, what is shared), and
+each app's in its folder, apps/<id>/src. The rules of the front are the same in both places, so what reads the sources asks here."""
 
 from __future__ import annotations
 
@@ -20,18 +20,18 @@ def _all(*places: tuple[Path, str]) -> list[Path]:
 
 
 def folders() -> dict[str, Path]:
-    """The apps the site's builder builds in their own folder (web/app.mjs): {id: folder}. One with a builder of its own
+    """The apps the site's builder builds (web/app.mjs): {id: folder}. One with a builder of its own
     (글타래, the equations) keeps to the contract, not to how these are written."""
     return {p.parent.name: p.parent for p in sorted((ROOT / "apps").glob("*/package.json")) if "web/app.mjs" in p.read_text()}
 
 
 def sources() -> list[Path]:
-    return _all(*((WEB / top, "*.ts") for top in ("src", "shared", "widgets", "parts", "frame")), *((a / "src", "*.ts") for a in folders().values()))
+    return _all(*((WEB / top, "*.ts") for top in ("src", "shared", "frame")), *((a / "src", "*.ts") for a in folders().values()))
 
 
 def apps_sources() -> list[Path]:
-    """What draws the apps, and nothing of the frame or the shared modules."""
-    return _all(*((WEB / top, "*.ts") for top in ("src", "widgets", "parts")), *((a / "src", "*.ts") for a in folders().values()))
+    """What draws the shell and the apps, and nothing of the frame or the shared modules."""
+    return _all((WEB / "src", "*.ts"), *((a / "src", "*.ts") for a in folders().values()))
 
 
 def pages() -> list[Path]:

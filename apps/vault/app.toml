@@ -1,13 +1,14 @@
 # 노트 — Obsidian 볼트를 브라우저에서.
-# 화면 web/src/apps/vault.ts · 서버 src/portal/vault.py
+# 화면은 이 폴더(src/) · 서버 src/portal/vault.py
 id      = "vault"
 icon    = "📝"
 tags    = ["글쓰기", "연구"]
 default = true
 service = "vault"
-module  = "/apps/site/apps/vault.js"
+module  = "app.js"
 pages   = ["/vault", "/vault/"]
-widgets = "/apps/site/widgets/vault.js"
+widgets = "widgets.js"
+build   = "dist"
 
 [kind]                                         # 노트의 {id} 는 <볼트>/<길>
 note  = "/vault/{id}"

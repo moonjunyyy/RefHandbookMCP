@@ -514,7 +514,7 @@ def create_app(settings: Settings | None = None, directory=None, kerberos=None, 
 
     account_api.install(app, acc, signed_in_uid=signed_in_uid, ip=ip,
                         join_link=lambda token: f"{s.public_url}{url('/join/' + token)}")
-    if projects is not None:  # a project's invitation link is a page of the site (web/src/pages/projects.ts)
+    if projects is not None:  # a project's invitation link is a page of the site (apps/projects/src/projects.ts)
         prj = Projects(s, directory, projects)
         prj.publish()  # who may do what, for the calendar service (portal/permissions.py)
         projects_api.install(app, acc, prj, signed_in_uid=signed_in_uid, ip=ip,

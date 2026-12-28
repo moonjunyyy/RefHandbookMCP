@@ -6,6 +6,7 @@ export type { Address, Card, Page, FilesView, Widget, Param, Frame, Prefs, Place
 export { LANGS, setLang, resolveLang, lang, locale, t, n_, words } from './i18n';
 export type { Catalogs } from './i18n';
 export { NotBrought } from './bring';
+export { wears } from './wear';
 export { main, api, site, agents, account, ApiError, message, chrome, header, title, pageHead, section, empty, help, tag, flash, flashNext, showPending, act, report, button, toggle, select, choice, settle, form, dialog, go, link, primaryLink, when, num, meta, menu, onMenu, menuButton, closeMenu, fold, folds, peek, closePeek, keys, keysDialog } from './parts';
 export type { Fold, Json, MenuItem, MenuSection, MenuAt, Key } from './parts';
 export { launcher, LAUNCHER, widgetsOf, mount, unmount, refresh, loading, failed, guard, paramsOf, choicesOf, widgetList, openWord, spanStyle, fit, dayKey, ago, items, groupHead, stats, meter, dayStrip, monthGrid, bars, activity, legend } from './widgets';

@@ -1,7 +1,7 @@
 """The approvals' JSON API (/approvals/api/v1; docs/kernel.md "Reviewing the rules", docs/agents.md §9): the user's channel,
 where a model's proposal becomes a rule that blocks, where a capability that widens what the model may do is granted,
 and where a run the model asked for gets its grant. What is written here is written as `user`. The sandbox itself — its
-containers, images, units and jobs — is /sandbox's (agents/containers.py). The pages are the site's pages app's (/approvals…, web/src/pages/approvals.ts), of the same parts as every other.
+containers, images, units and jobs — is /sandbox's (agents/containers.py). The pages are the site's pages app's (/approvals…, apps/refhandbook/src/approvals.ts), of the same parts as every other.
 
 Behind the site sign-in: nginx asks the SSO, which mints an X-Auth-Token for the audience `refhandbook`, and every
 request verifies it (`who`); the route is `fresh`: a session a remembered device opened gives the password once more

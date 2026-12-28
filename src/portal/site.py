@@ -292,7 +292,7 @@ class App:
     tr: dict[str, dict[str, str]] = field(default_factory=dict, compare=False, hash=False)
     # An app hosted by the site itself (portal/apps.py): `static` serves its built files at /apps/<id>/
     # (true: from <apps_root>/<id>, or a directory), `storage` gives each user a JSON store at
-    # /apps/<id>/api/. Their routes are generated; the app's audience is its id.
+    # /apps/<id>/api/. Their routes are generated; with a storage the app's audience is its id.
     static: bool | str = False
     storage: Storage | None = None
     # The app's pages (docs/frame.md §1.8): `module` is the ES module that draws them — a path under the app's own
@@ -638,10 +638,11 @@ def _hosted(a: App, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
     """The routes of an app the site hosts, before any of its own."""
     from dataclasses import replace
 
-    if a.audience and a.audience != a.id:
-        raise SiteError(f"app {a.id}: a hosted app's audience is its id ({a.id}), not {a.audience!r}")
-    # a public app (the site's pages) reads the services' own APIs: no token is minted for it
-    audience = "" if a.public and not a.storage else a.id
+    # each user's storage (portal/apps.py) takes a token of the app's own; an app without one may be one that calls a service
+    # under that service's name (the board's is the handbook's), and its files need no token
+    if a.storage and a.audience and a.audience != a.id:
+        raise SiteError(f"app {a.id}: the audience of an app with a storage is its id ({a.id}), not {a.audience!r}")
+    audience = a.id if a.storage else a.audience
     base = f"/apps/{a.id}"
     routes = []
     if a.storage:

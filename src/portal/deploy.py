@@ -294,9 +294,9 @@ def _version(tree: Path) -> str:
 
 
 def _digest(tree: Path) -> str:
-    """What a tree's own code is, to tell one deploy from the next: its Python, its pages' build and its site's files."""
+    """What a tree's own code is, to tell one deploy from the next: its Python, its pages' builds and its site's files."""
     h = hashlib.sha256()
-    for top in ("src", "web/dist", "deploy"):
+    for top in ("src", "web/dist", *sorted(d.relative_to(tree) for d in tree.glob("apps/*/dist")), "deploy"):
         for f in sorted(p for p in (tree / top).rglob("*") if p.is_file() and "__pycache__" not in p.parts):
             h.update(str(f.relative_to(tree)).encode() + b"\0" + f.read_bytes())
     return h.hexdigest()
@@ -532,6 +532,10 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     print(f"site {f.name}: realm {f.realm}, domain {f.domain}, code {f.code}")
     if _gather(f, site_file, sh) != 0:
         return 1
+    if half := _half_built(f, site_file, src, root):
+        print(f"the site is built and {', '.join(half)} not: build them together (cd {src} && npm ci && npm run build) and run this again; "
+              "nothing was touched", file=sys.stderr)
+        return 1
     _migrate(f, root, sh, notes)
     for role in USERS:
         if _ids(f.user(role))[0] < 0:
@@ -681,6 +685,17 @@ def _serve(target: Path, build: Path) -> None:
     link.unlink(missing_ok=True)
     link.symlink_to(build.name)
     os.replace(link, target)
+
+
+def _half_built(f: Facts, site_file: Path, src: Path, root: Path) -> list[str]:
+    """The apps of this tree that would be left with no page: the site is built and they are not, nor was a build of theirs
+    ever published — nginx would send their addresses nowhere. (One published before keeps what it has.)"""
+    apps = [a for a in site_mod.load(site_file, f).apps if a.build]
+    built = {a.id: Path(os.path.normpath(src / a.build)) for a in apps}
+    if not any(built[a.id].is_dir() for a in apps if not a.module):
+        return []
+    return [a.id for a in apps if a.module and built[a.id].is_relative_to(src) and not built[a.id].is_dir()
+            and not (root / f.apps_root.lstrip("/") / a.id).exists()]
 
 
 def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path = Path("/")) -> int:

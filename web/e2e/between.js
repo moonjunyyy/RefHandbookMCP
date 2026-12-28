@@ -6,6 +6,7 @@
 // that name it go on without it. Then an app published while a window is open (§1.10), and whose words a person fetches. First line of the output: "between: N steps, failed: M".
 const { chromium } = require('playwright');
 const mock = require('./mock');
+const calendarMock = mock.of('calendar');
 
 const BASE = mock.ORIGIN;
 const lines = [], failed = [], errors = [];
@@ -83,21 +84,23 @@ export default async (host, ctx) => {
   step('문서를 떠날 때(새로 고침)는 브라우저가 묻는다', asked.join() === 'beforeunload', asked.join());
 
   // ── the others' things, by their kind; their parts, drawn by them
-  mock.addTask({ text: '빌려 그린 할 일' });
+  calendarMock.addTask({ text: '빌려 그린 할 일' });
   await open('/apps/lone/', '.lent .tasks');
   step('다른 앱의 것은 종류로 부르면 그 자리로 가는 링크다', (await page.getAttribute('.known a', 'href')) === '/projects/lab');
   step('아무 앱도 갖지 않은 종류는 이름만 선다', !(await page.$('.unknown a')) && (await page.textContent('.unknown')) === 'a thing');
   step('주소: 길의 조각마다 부호화하고, 앱의 자리도 같은 물음이며, 없으면 null', (await page.textContent('.addresses')) === JSON.stringify(['/vault/v1/Ideas/A%20b.md', '/calendar', null, null]), await page.textContent('.addresses'));
   step('할 일 앱의 목록을 빌려 그린다: 거기서 적으면 할 일이 된다', (await page.$$eval('.lent .tasks .text', (els) => els.map((e) => e.textContent))).includes('빌려 그린 할 일'));
   await page.fill('.lent input[name=task]', '여기서 적음'); await page.keyboard.press('Enter'); await sleep(400);
-  step('빌린 목록도 제 일을 한다', mock.tasks().some((x) => x.text === '여기서 적음'));
+  const worn = () => page.$$eval('link[rel=stylesheet][href*="/apps/"]', (els) => els.map((e) => new URL(e.href).pathname));
+  step('빌린 것은 제 앱의 옷을 입고 온다', await page.$eval('.lent ul.tasks li', (e) => getComputedStyle(e).display) === 'flex' && (await worn()).some((x) => x.startsWith('/apps/todo/')), JSON.stringify(await worn()));
+  step('빌린 목록도 제 일을 한다', calendarMock.tasks().some((x) => x.text === '여기서 적음'));
   step('없는 앱의 부품은 null 이다', (await page.getAttribute('#main', 'data-nobody')) === 'null', await page.getAttribute('#main', 'data-nobody'));
 
   // ── a site without an app others name
   fresh('calendar', 'vault', 'projects', 'board');
   mock.without('todo');
-  mock.addTask({ text: '보이지 않을 것', due: mock.today() });
-  mock.addEvent({ summary: '회의', start: `${mock.today()}T03:00:00Z`, end: `${mock.today()}T04:00:00Z` });
+  calendarMock.addTask({ text: '보이지 않을 것', due: mock.today() });
+  calendarMock.addEvent({ summary: '회의', start: `${mock.today()}T03:00:00Z`, end: `${mock.today()}T04:00:00Z` });
   await open(`/calendar?d=${mock.today()}`, '.day-list');
   step('할 일 앱이 없는 캘린더: 일정은 그대로이고 할 일의 자리는 없다', !!(await page.$('.day-list')) && !(await page.$('.cal-tray-toggle')) && !(await page.$('.day-tasks')) && !(await page.textContent('#main')).includes('보이지 않을 것'));
   await open('/vault', '.note-body');
@@ -114,7 +117,7 @@ export default async (host, ctx) => {
   step('프로젝트 앱이 없는 공개 보드: 프로젝트의 갈래가 없다', !(await page.$$eval('.segs button', (els) => els.map((b) => b.textContent))).includes('프로젝트'));
 
   // ── each app published by itself (docs/frame.md §1.10): a window open across a publication, and whose words are fetched
-  const late = '**/apps/site/apps/calendar.js', NEWER = `import { notInThisFrame } from '/auth/static/site.js';\nexport default () => notInThisFrame();`;
+  const late = '**/apps/calendar/app.js', NEWER = `import { notInThisFrame } from '/auth/static/site.js';\nexport default () => notInThisFrame();`;
   const answer = (body) => (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body });
   fresh('calendar', 'board');
   await open('/board', '.board-tools');
@@ -132,7 +135,7 @@ export default async (host, ctx) => {
   await ctx.unroute(late, never);
   const read = async (lang) => {  // what of the site's scripts a visit to the board fetches, as text
     fresh('board'); mock.put('site', 'prefs', { apps: ['board', 'calendar'], lang });
-    const got = [], hear = (r) => { if (/\/apps\/site\/.*\.js$/.test(r.url())) got.push(r.text().catch(() => '')); };
+    const got = [], hear = (r) => { if (/\/apps\/[\w-]+\/.*\.js$/.test(r.url())) got.push(r.text().catch(() => '')); };
     page.on('response', hear);
     await open('/board', '.board-tools');
     page.off('response', hear);

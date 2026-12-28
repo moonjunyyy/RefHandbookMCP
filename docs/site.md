@@ -258,10 +258,9 @@ own app, and a `public` route clears any token header. Adding a service: an `app
 name in `apps` of `deploy/site.toml`, then `sudo deploy/install.sh`.
 
 **One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
-app's `app.toml` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
-at `/apps/site/apps/<id>.js`), the chat's and 글타래's in a folder of their own (`module = "app.js"`, under `/apps/inference/`
-and `/apps/wordgen/`), and nothing else differs. The apps move out of `web/` one by one (site-frame U26; docs/apps.md
-"앱의 폴더"). nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
+app's `app.toml` names in `pages` (docs/frame.md §1.8). Every app is built in a folder of its own (`apps/<id>`, or its own
+repository: `module = "app.js"`, published at `/apps/<id>/app.js`); what `web/` holds is the shell, the frame and what the apps
+share (docs/apps.md "앱의 폴더"). nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
 
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
 own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in, and with
@@ -317,11 +316,9 @@ pages, as long as the API keeps its version.
 |---|---|
 | `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`web/app.toml`: a build, `pages`, no module): nginx answers each with its `index.html` |
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
-| `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | the modules of an app of a folder of its own (`apps/<id>/src/`, built by `web/app.mjs`), with its words and its style beside them |
-| `/apps/site/apps/<id>.js`, `/apps/site/parts/<id>.js` | the same of the apps whose code is still in `web/`, each built by itself (`web/src/apps/`) |
+| `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | an app's modules — its pages, its widgets on the main page, what it lends the others — with its words and its style beside them (`apps/<id>/src/`, built by `web/app.mjs`) |
 | `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
-| `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
 | `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
 | `/sandbox/api/v1/…` | the sandbox: containers, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
@@ -352,7 +349,9 @@ sudo deploy/install.sh --back inference  # an app as it was before its last chan
 ```
 
 Until the pages app is published, its paths stay with the services that answered them before (the
-installer renders nginx from what is published), so an update never leaves a path unanswered.
+installer renders nginx from what is published). The site and the apps of this repository are built together: with the one
+built and another not, the installer stops before it changes anything and says which, so that no address is left with
+nothing to answer it.
 
 Updates do not refuse anyone:
 
@@ -508,9 +507,7 @@ R10–R16).
 
 The module is an ES module the frame imports from the app's own path; its default export draws into
 the cell: `export default (host, ctx) => …`, with `ctx = { frame, prefs, t, lang, theme, go, api,
-card, widget }`. An app the pages app draws (the calendar, the notes, the projects) has no files of
-its own, so its module is the pages app's: `module = "/apps/site/widgets/<app>.js"`, built from
-`web/widgets/<app>.ts` with the app's pages (`web/build.mjs`),
+card, widget }`. It is a file of the app's own build (`widgets = "widgets.js"`, from `apps/<id>/src/widgets.ts`),
 one module per app that reads `ctx.widget.id` for which of its widgets to draw. It calls its own app's API (`/apps/<id>/api/…`) with the site cookie, as the app's
 pages do, and styles itself with the tokens and the parts. Every app also has a *launcher* widget
 (its mark, name and links), the one shown when it declares no module and the one a failing module
@@ -541,7 +538,7 @@ each other language has a catalog, falling back to the Korean.
 
 | where | how | catalog |
 |---|---|---|
-| the pages (`web/`) | `t('…', {values})`, `n_()` in tables, each app's own (`words`, `web/frame/i18n.ts`) | `web/src/i18n/en/<app>.ts`, the shared modules' `web/shared/<n>/i18n/en.ts`, the frame's `web/frame/i18n/en.ts` |
+| the pages (`web/`, `apps/`) | `t('…', {values})`, `n_()` in tables, each app's own (`words`, `web/frame/i18n.ts`) | each app's `src/i18n/en.ts`, the shell's `web/src/i18n/en/site.ts`, the shared modules' `web/shared/<n>/i18n/en.ts`, the frame's `web/frame/i18n/en.ts` |
 | server pages, messages | `t("…", **values)`, `N_()` in tables (`portal/i18n.py`); templates `{{ t('…') }}` | `portal/locale/en.py` |
 
 The language of a request: the person's setting (the site-wide `lang` cookie, which the pages write

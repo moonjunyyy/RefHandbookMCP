@@ -1,0 +1,192 @@
+// The approvals (/approvals…) and the sandbox (/sandbox…) in Chromium, before the mock site: what waits and what is decided, the
+// records, the containers, the images, the units and the jobs.
+const { run } = require('../../../web/e2e/kit');
+
+run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep, provoke, mock, ctx, BASE, on }) => {
+  const handbookMock = mock.of('refhandbook');
+  // (m3) the approvals (/approvals…, pages/approvals.ts): the site's own parts over their API (site-frame U38 — the pages a
+  // service drew kept a look and ways of their own), and every name on them leads to the thing in full (site-frame U56)
+  handbookMock.resetApprovals();
+  const appr = handbookMock.approvals;
+  const views = () => texts('main .page-head nav.segs a');
+  await open('/approvals', 'main .item');
+  step('승인: 다른 페이지와 같은 머리 — 앱의 쪽들과 승인의 보기 둘', (await texts('main .page-head nav.tabs a[aria-current]')).join() === '승인' && (await views()).join() === '기다리는 것,기능 기록', JSON.stringify([await texts('main .page-head nav.tabs a'), await views()]));
+  step('승인: 첫 화면은 기다리는 것만 보인다 — 실행 · 넓어지는 권한 · 제안된 규칙', (await texts('main section h2')).map((x) => x.replace(/ ?i?$/, '')).join() .startsWith('모델이 요청한 실행 (1),넓어지는 권한 (1),제안된 규칙 (1)'), JSON.stringify(await texts('main section h2')));
+  step('넓어지는 권한은 바뀌는 것만 견주어 보인다', (await texts('main section:nth-of-type(2) > .item > dl.kv dt')).join() === 'egress', JSON.stringify(await texts('main section:nth-of-type(2) dl.kv')));
+  await page.click('main section:nth-of-type(2) .item > .actions button:text-is("승인")');
+  await page.waitForSelector('main .item.decided');
+  step('승인하면 그 자리에서 승인함이 된다', (await texts('main .item.decided > .actions')).join() === '승인함' && JSON.stringify(appr().decided[0]) === '["grants/policy/dev",{"version":3,"decision":"approve"}]', JSON.stringify(appr().decided));
+  await page.click('main section:nth-of-type(3) .item > .actions button:text-is("거절")');
+  await page.waitForFunction(() => document.querySelectorAll('main .item.decided').length === 2);
+  step('규칙의 거절은 읽은 글의 해시와 함께 간다', JSON.stringify(appr().decided[1]) === '["rules/rv_basis",{"decision":"reject","seen":"abcdef123456"}]', JSON.stringify(appr().decided));
+  await page.click('main a:text-is("키와 한도를 정해 승인")');
+  await page.waitForSelector('main .route-row select');
+  await page.fill('main input[name=max_agents]', '4');
+  await page.click('main button:text-is("승인하고 시작")');
+  await sleep(300);
+  const sent = appr().decided[2];
+  step('모델이 요청한 실행: 키 · 모델 · 역할과 한도를 정해 승인하면 그 실행으로 간다', sent?.[0] === 'runs/run:ask1' && sent[1].grant.max_agents === 4 && sent[1].grant.routes[0].key === 'anthropic/main' && sent[1].grant.routes[0].roles.length === 3 && page.url().includes('/agents/runs/run%3Aask1'), JSON.stringify([sent, page.url()]));
+  await open('/approvals', 'main p.empty');
+  step('다 정하면 기다리는 것이 없다고 말하고, 정책과 기록으로 이어진다', (await texts('main section .actions a')).join() === '컨테이너 3개,기능 기록 15개', JSON.stringify(await texts('main section')));
+  // (m3b) the sandbox (/sandbox…, pages/sandbox.ts): containers, images, units, jobs, and what is still on the host (site-frame U57–U60)
+  await page.click('main a:text-is("컨테이너 3개")');
+  await page.waitForSelector('main .item');
+  const heads = () => texts('main section > h2');
+  step('샌드박스: 컨테이너 · 이미지 · 기능 단위 · 작업이 제 메뉴다', page.url().endsWith('/sandbox') && (await views()).join() === '컨테이너,이미지,기능 단위,작업' && (await texts('main .page-head nav.tabs a[aria-current]')).join() === '샌드박스', JSON.stringify([page.url(), await views()]));
+  step('호스트 위에 남은 것은 컨테이너와 섞이지 않고 옮길 것에 모인다', (await texts('main section:nth-of-type(1) .item-head > a')).join() === 'build,dev' && (await texts('main section:nth-of-type(2) .item-head > a')).join() === 'sci,sci-python' && (await heads())[1].startsWith('옮길 것 (2)'), JSON.stringify(await texts('main .item-head > a')));
+  step('승인을 기다리는 것이 있으면 그 화면으로 이어진다', (await texts('main p.flash')).join().includes('dev'), JSON.stringify(await texts('main p.flash')));
+  await shot('sandbox-containers');
+  await page.click('main .item-head a:has-text("dev")');
+  await page.waitForSelector('main .mount-row');
+  step('컨테이너는 제 페이지에 양식 · 폴더의 상태 · 이것을 쓰는 것이 있다', page.url().endsWith('/sandbox/containers/dev') && (await texts('main .mount-stands a')).join() === '파일 보기,파일 보기' && (await texts('main .used-by a')).join() === 'fsx', JSON.stringify(await texts('main .used-by li')));
+  const askedOf = () => page.evaluate(() => [...document.querySelectorAll('main .policy-form :is(textarea, input:not([type=hidden]), select)[name]')].map((x) => (x.name === 'unit' ? `${x.checked ? '+' : ''}${x.value}` : x.name)).filter((x) => /^(commands|network|ports|\+?[a-z:]+[-a-z0-9]*@?\d*)$/.test(x) && !/^(description|image|egress|exec_work|source|target|rw|timeout|memory_mb|cpus|disk_mb|tmp_mb|concurrent)$/.test(x)).join());
+  step('컨테이너에는 호스트의 명령 · 네트워크 · 포트를 묻지 않고, 그 이미지 위의 단위만 내놓는다', (await askedOf()) === '+tool-text@1,+node@2,ml-python,sys:fonts', await askedOf());
+  await page.click('main .unit-row button:text-is("새 빌드 @2 로")');
+  await page.fill('main input[name=timeout]', 'soon');
+  provoke(400);
+  await page.click('main .policy-form button:text-is("저장")');
+  await page.waitForSelector('.toast.error');
+  step('거절된 저장은 까닭을 말하고 적은 것을 남긴다', (await texts('.toast.error')).join().includes('숫자로') && (await page.inputValue('main input[name=timeout]')) === 'soon');
+  provoke(0);
+  await page.fill('main input[name=timeout]', '300');
+  await page.check('main .unit-row input[value=ml-python]');
+  await page.click('main button:text-is("폴더 더하기")');
+  await page.fill('main .mount-row:last-child [name=source]', '/data/tester/papers');
+  await page.fill('main .mount-row:last-child [name=target]', '/Papers');
+  await page.click('main .policy-form button:text-is("저장")');
+  await page.waitForFunction(() => document.querySelector('main .policy-form [role=status]')?.textContent === '저장함');
+  const dev = appr().containers.find((p) => p.name === 'dev');
+  step('저장은 그 자리에서 말하고, 단위는 고른 빌드로, 폴더는 줄로 더한다', dev.timeout === '300' && dev.mounts.length === 3 && dev.mounts[2].target === '/Papers' && dev.units.join() === 'tool-text@2,node@2,ml-python@1' && !('commands' in dev), JSON.stringify(dev));
+  await shot('sandbox-container');
+  await open('/sandbox', 'main .item');
+  await page.click('main a:text-is("이미지 위로 옮기기")');
+  await page.waitForSelector('main .unit-row');
+  step('옮기기: 이미지가 골라져 있고, 쓰던 단위는 그 이미지 위의 것으로, 없는 것은 다시 지을 것으로 말한다', (await page.inputValue('main select[name=image]')) === 'sys:ubuntu-26.04' && (await askedOf()).startsWith('+tool-text,node') && (await texts('main fieldset p.small a')).join() === 'sci-python', JSON.stringify([await askedOf(), await texts('main fieldset p.small')]));
+  await page.click('main .policy-form button:text-is("옮기기")');
+  await page.waitForFunction(() => document.querySelector('main .meta a')?.textContent === '컨테이너');
+  const boxed = appr().containers.find((p) => p.name === 'sci');
+  step('옮기면 컨테이너가 되고 호스트의 것은 남지 않는다', boxed.image === 'sys:ubuntu-26.04' && !boxed.host && boxed.units.join() === 'tool-text@2', JSON.stringify(boxed));
+  await page.click('main .page-head a:text-is("기능 단위")');
+  await page.waitForSelector('main .item');
+  await page.waitForFunction(() => [...document.querySelectorAll('main [data-size]')].every((x) => x.textContent));
+  step('기능 단위는 이미지별로 서고, 상태 · 크기 · 쓰는 컨테이너를 말한다', (await texts('main section .item-head > a')).join() === 'tool-text,node,ml-python,lean-438,sys:fonts' && (await texts('main .item:nth-of-type(4) .tag')).join() === '짓는 중' && (await texts('main .item:first-of-type p.small a')).join() === 'dev,sci', JSON.stringify(await texts('main section .item')));
+  await shot('sandbox-units');
+  await page.click('main .item-head a:has-text("ml-python")');
+  await page.waitForSelector('main table.builds');
+  step('단위는 담은 것 · 빌드 · 스크립트가 한 페이지다', (await heads()).join().startsWith('이 단위,담은 것') && (await texts('main ul.holds li')).join() === '/usr/local/lib/python3.14/dist-packages/torch,/etc/ld.so.cache 아래 것을 바꿈' && (await page.inputValue('main textarea[name=script]')) === 'mkdir -p /opt/ml-python\n', JSON.stringify([await heads(), await texts('main ul.holds li')]));
+  await shot('sandbox-unit');
+  await open('/sandbox/units/sci-python', 'main form#build');
+  step('호스트 위에서 지은 것은 짓는 컨테이너를 골라 다시 짓는다', (await texts('main p.flash')).join().includes('호스트 위에서 지은') && (await texts('main select[name=container] option')).join() === 'build,dev,sci', JSON.stringify(await texts('main p.flash')));
+  await page.click('main form#build button:text-is("새 빌드 짓기")');
+  await page.waitForFunction(() => document.querySelector('main .meta .tag')?.textContent === '짓는 중');
+  step('다시 지으면 짓는 중이 되고 그 작업으로 이어진다', (await texts('main p.flash a')).join() === '진행 보기' && appr().units.find((u) => u.name === 'sci-python').container === 'sci', JSON.stringify(await texts('main p.flash')));
+  await page.click('main .page-head a:text-is("이미지")');
+  await page.waitForSelector('main .item dl');
+  step('이미지는 그 위에 선 컨테이너와 단위를 말한다', (await texts('main .item dd:nth-of-type(1) a')).join() === 'build,dev,sci', JSON.stringify(await texts('main .item dl')));
+  await shot('sandbox-images');
+  await page.click('main .page-head a:text-is("작업")');
+  await page.waitForSelector('main table.jobs');
+  step('작업은 명령이면 명령 줄로, 빌드면 단위의 이름으로 선다', (await texts('main table.jobs tbody td:first-child b')).join('|') === 'fsx|fsx|lean-438 짓기|$ cd RefHandbookMCP && git log -3', JSON.stringify(await texts('main table.jobs tbody td:first-child b')));
+  await shot('sandbox-jobs');
+  await page.click('main table.jobs tbody tr:last-child a');
+  await page.waitForSelector('main pre');
+  step('명령의 작업은 여러 줄이면 모두 보인다', (await texts('main pre')).join().includes('git status --short'), JSON.stringify(await texts('main pre')));
+  for (const [was, now] of [['/approvals/policies', '/sandbox'], ['/approvals/policies/dev', '/sandbox/containers/dev'], ['/approvals/jobs', '/sandbox/jobs'], ['/approvals/new-policy', '/sandbox/new-container']]) {
+    await open(was, 'main .page-head');
+    await page.waitForFunction((to) => location.pathname === to, now).catch(() => {});
+    step(`예전의 주소 ${was} 는 ${now} 로 간다`, new URL(page.url()).pathname === now, page.url());
+  }
+  await open('/sandbox/containers/dev', 'main .mount-row');
+  await page.click('main .mount-stands a:text-is("파일 보기")');
+  await page.waitForSelector('main table.files tbody tr');
+  step('폴더에서 그 파일로 이어진다', page.url().includes('/agents/files/'), page.url());
+  await page.click('main .meta a:text-is("dev")');
+  await page.waitForSelector('main .mount-row');
+  step('파일의 컨테이너 이름에서 그 컨테이너로 돌아온다', page.url().endsWith('/sandbox/containers/dev'), page.url());
+  await page.click('main .used-by a:has-text("fsx")');
+  await page.waitForSelector('main ol.history');
+  step('기록은 설정 · 본문 · 이력이 한 페이지다', page.url().endsWith('/approvals/records/script/fsx') && (await texts('main section > h2')).join() === '설정,본문,이력 (2)' && (await texts('main dl.kv a')).join() === 'dev', JSON.stringify(await texts('main section > h2')));
+  await page.click('main .meta button.more');
+  await page.waitForSelector('.menu[role=menu]');
+  step('기록의 ⋯: 이름 바꾸기 · 점검 · 폐기 예정 · 제거', JSON.stringify(await menuItems()) === '["이름 바꾸기…","지금 점검","폐기 예정으로…","제거…"]', JSON.stringify(await menuItems()));
+  await pick('폐기 예정으로…');
+  await page.fill('dialog[open] input', '새 것이 있다');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('main .meta .tag.bad');
+  step('폐기 예정으로 두면 까닭이 그 페이지에 선다', (await texts('main > p.flash')).join().includes('새 것이 있다'), JSON.stringify(await texts('main > p.flash')));
+  await open('/approvals/records', 'main table.records');
+  await page.fill('main input[type=search]', 'tool-text');
+  step('기록을 찾고 갈래로 좁힌다', (await texts('main table.records tbody a b')).join() === 'tool-text' && page.url().includes('q=tool-text'), page.url());
+  await page.fill('main input[type=search]', '');
+  await page.click('main .segs button:has-text("은퇴")');
+  step('은퇴한 기록은 제 갈래에 있고, 대신한 것으로 이어진다', (await texts('main table.records tbody a')).join() === 'old-probe,대체: fsx', JSON.stringify(await texts('main table.records tbody a')));
+  await open('/sandbox/jobs', 'main table.jobs');
+  await page.click('main table.jobs tbody tr:first-child a');
+  await page.waitForSelector('main pre');
+  step('작업을 누르면 그 출력 · 스크립트 · 기다리는 계획으로 이어진다', page.url().endsWith('/sandbox/jobs/job%3Aaa11') && (await texts('main pre')).join().includes('db494a2') && (await texts('main dl a')).join() === 'fsx,dev,끝나면 결과를 읽는다', JSON.stringify(await texts('main dl a')));
+  await open('/approvals#policy-dev', 'main .mount-row');
+  step('예전의 정책 자리(#policy-…)도 그 컨테이너로 간다', page.url().endsWith('/sandbox/containers/dev'), page.url());
+  // a run's branches (agents/branches.py): what became of each repository of its read-write mounts
+  handbookMock.slowPlaces(1500);
+  const r0 = Date.now();
+  await page.goto(`${BASE}/agents/runs/run:b1`);
+  await page.waitForSelector('ul.branches', { timeout: 4000 });
+  const runAt = Date.now() - r0;
+  step('실행 화면이 저장소의 자리(1.5s 지연)를 기다리지 않는다', runAt < 1200 && !(await page.$('ul.branches a')), `${runAt}ms`);
+  await page.waitForSelector('ul.branches a', { timeout: 4000 });
+  step('자리가 오면 저장소의 경로가 그 폴더로 가는 링크가 된다', (await page.$$eval('ul.branches a', (as) => as.map((x) => x.getAttribute('href'))))[0].startsWith('/agents/files/'));
+  handbookMock.slowPlaces(0);
+  const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
+  step('실행 페이지가 고친 저장소마다 어디에 합쳐졌는지, 남았으면 까닭과 합치는 법을 말한다; 고치지 않은 것은 수만', (await texts('main section h2')).some((x) => x.startsWith('고친 저장소'))
+    && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', 'dev에 합쳐짐', ''], ['/Workspace/NNG-lean', '합치지 않고 남김', 'README.md']])
+    && (await page.textContent('ul.branches')).includes('git merge run/b1') && (await page.textContent('main')).includes('열었지만 고치지 않은 저장소 1개'), JSON.stringify(brs));
+  await shot('agents-run-branches');
+  const live = await ctx.newPage();
+  let checks = 0;
+  await live.route(url => decodeURIComponent(url.pathname) === '/agents/api/v1/runs/run:live', route => {
+    checks++;
+    return route.fulfill({ json: { id: 'run:live', title: 'Live', phase: 'running', state: checks > 1 ? 'closed' : 'open',
+      goal: 'work', requested_by: 'user', usage: { input: checks, output: 0, cache_read: 0 }, tree: [], board: [],
+      recipe: { input: 'work', title: '', grant: {}, flow: null } } });
+  });
+  await on(live).open('/agents/runs/run:live', 'input[name=name]');
+  await live.fill('input[name=name]', 'draft-preset');
+  await live.waitForFunction(() => document.querySelector('main').textContent.includes('입력 2'));
+  step('실행 상태가 자동 갱신돼도 프리셋 입력과 초점을 지킨다',
+    (await live.inputValue('input[name=name]')) === 'draft-preset'
+    && await live.$eval('input[name=name]', el => el === document.activeElement));
+  await live.close();
+
+  const copyPage = await ctx.newPage();
+  await copyPage.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await on(copyPage).open('/vault/v1/Home.md', '.note-body');
+  await copyPage.click('.vault-side .vault-head button.more');
+  await on(copyPage).pick('경로');
+  await copyPage.waitForSelector('dialog[open] textarea');
+  step('클립보드가 없어도 경로를 직접 복사할 수 있고 가짜 성공을 표시하지 않는다',
+    await copyPage.$eval('dialog[open] textarea', field => field.value.length > 0 && field.selectionEnd === field.value.length)
+    && !(await copyPage.$('.toast.ok')));
+  await copyPage.close();
+
+  const journey = await ctx.newPage();
+  await on(journey).open('/calendar?v=week', '.cal-nav');
+  let fetches = 0, releaseOld;
+  const old = new Promise(resolve => { releaseOld = resolve; });
+  await journey.route('**/calendar/api/v1/events?*', async route => {
+    const n = ++fetches;
+    const start = new Date(new URL(route.request().url()).searchParams.get('from'));
+    start.setUTCDate(start.getUTCDate() + 3);
+    const end = new Date(start.getTime() + 3600000);
+    if (n === 1) await old;
+    await route.fulfill({ json: { events: [{ id: 'race-' + n, cal: 'u-1', start: start.toISOString(), end: end.toISOString(),
+      summary: 'Fetch ' + n, allday: false }] } });
+  });
+  const next = journey.locator('.cal-nav button').filter({ hasText: '›' });
+  await next.click();
+  await next.click();
+  await journey.waitForSelector('.wk :text-is("Fetch 2")');
+  releaseOld();
+  await journey.waitForLoadState('networkidle');
+  step('캘린더의 느린 이전 응답이 최신 화면을 덮지 않는다', (await journey.locator('.wk :text-is("Fetch 2")').count()) > 0);
+  await journey.close();
+}, { width: 1100, height: 820, apps: ['refhandbook'] });

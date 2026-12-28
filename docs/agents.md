@@ -655,7 +655,7 @@ branches side by side. The rest is read where it stands.
     the model's suggestion (limits, a model per role) and returns the approval URL. Nothing runs
     before approval.
   - `agent_keys()`: the registered keys, without key material.
-- **Pages** (behind the site sign-in; `web/src/pages/agents.ts`, `approvals.ts`, `sandbox.ts`):
+- **Pages** (behind the site sign-in; `apps/refhandbook/src/agents.ts`, `approvals.ts`, `sandbox.ts`):
   - `/agents/keys`: register (with the provider's model list as the check) and delete keys;
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled

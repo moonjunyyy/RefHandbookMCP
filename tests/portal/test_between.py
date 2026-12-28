@@ -26,12 +26,8 @@ def _declared() -> dict[str, dict]:
 
 
 def _source(app: str, module: str) -> Path | None:
-    """The source of a module this build publishes: /apps/site/apps/x.js, …/widgets/x.js, …/parts/x.js, or a file of the
-    app's own build (web/app.mjs: app.js, widgets.js, parts.js)."""
-    if app in front.folders() and re.fullmatch(r"[a-z]+\.js", module):
-        return front.folders()[app] / "src" / module.replace(".js", ".ts")
-    m = re.fullmatch(r"/apps/site/((apps|widgets|parts)/[a-z0-9-]+)\.js", module)
-    return WEB / ("src" if m[2] == "apps" else "") / f"{m[1]}.ts" if m else None
+    """The source of a module an app's build publishes (web/app.mjs: app.js, widgets.js, parts.js)."""
+    return front.folders()[app] / "src" / module.replace(".js", ".ts") if app in front.folders() and module else None
 
 
 def _reached(roots: list[Path]) -> set[str]:
@@ -85,6 +81,26 @@ def test_an_app_of_its_own_folder_is_all_in_it():
         elsewhere = [p.relative_to(ROOT).as_posix() for p in front.sources() + front.sheets() if folder not in p.parents
                      and re.search(rf"\bapps/{app}/", p.read_text())]
         assert not elsewhere, f"{app}'s folder is named by {elsewhere}"
+
+
+def test_the_sites_sheets_dress_no_app_alone():
+    """docs/frame.md §1.8: what one app alone is dressed in is a sheet of its folder, worn by its modules (`styles`) wherever they
+    are drawn. The site's (parts.css and those beside it) hold what several draw with, and the shell's own."""
+    says = re.compile(r"""'[^'\n]*'|"[^"\n]*"|`[^`]*`""")
+    word = re.compile(r"(?<![\w-])[a-z][\w-]*")
+    words = {owner: {w for f in files for lit in says.findall((ROOT / f).read_text()) for w in word.findall(lit)} for owner, files in _owned().items()}
+    words["frame"] = {w for p in [*(WEB / "frame").rglob("*.ts"), *(WEB / "shared").rglob("*.ts"), *(ROOT / "apps/WordGenerator/src").rglob("*.ts*")]
+                      for lit in says.findall(p.read_text()) for w in word.findall(lit)}
+    words["server"] = {w for p in [*(ROOT / "src").rglob("*.html"), *(ROOT / "src").rglob("*.py")] for c in re.findall(r"""class=\\?["']([^"']*)""", p.read_text())
+                       for w in word.findall(c)}
+    elsewhere = {"flow-editor", "flow-canvas", "flow-panel"}  # the equations' too: an app whose repository is not read here
+    alone: dict[str, set[str]] = {}
+    for p in front.STATIC.glob("*.css"):
+        for c in set(re.findall(r"\.([a-z][\w-]*)", re.sub(r"/\*.*?\*/|\{[^{}]*\}|url\([^)]*\)", " ", p.read_text(), flags=re.S))):
+            users = {owner for owner, w in words.items() if c in w}
+            if len(users) == 1 and not users & {"site", "frame", "server"} and c not in elsewhere:
+                alone.setdefault(*users, set()).add(c)
+    assert not alone, f"classes of one app in the site's sheets: {alone}"
 
 
 def test_what_the_apps_share_is_asked_for_at_its_address():

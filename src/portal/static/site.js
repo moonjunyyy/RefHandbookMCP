@@ -467,6 +467,48 @@ function ownCard(base = document.baseURI) {
   const m = /\/apps\/([^/]+)\//.exec(new URL(base).pathname);
   return m ? frame.cards.find((c) => c.id === m[1]) : void 0;
 }
+const wears = (...sheets2) => sheets2.map((x) => x.href);
+const sheets = /* @__PURE__ */ new Map();
+const undress = () => {
+  for (const [href2, s] of sheets) if (!s.on.size) {
+    s.el.remove();
+    sheets.delete(href2);
+  }
+};
+let here = {};
+function arrive() {
+  here = {};
+  return here;
+}
+function dress(href2, page = here) {
+  const had = sheets.get(href2);
+  if (had) {
+    had.on.add(page);
+    return had.there;
+  }
+  const el = document.createElement("link");
+  const there = new Promise((done) => {
+    el.onload = () => done();
+    el.onerror = () => {
+      el.remove();
+      sheets.delete(href2);
+      done();
+    };
+  });
+  el.rel = "stylesheet";
+  el.href = href2;
+  sheets.set(href2, { el, there, on: /* @__PURE__ */ new Set([page]) });
+  document.head.append(el);
+  return there;
+}
+function depart(page, host) {
+  for (const s of sheets.values()) s.on.delete(page);
+  const next = new MutationObserver(() => {
+    next.disconnect();
+    undress();
+  });
+  next.observe(host, { childList: true });
+}
 class NotBrought extends Error {
   constructor(module, cause) {
     super(t("이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다."));
@@ -486,7 +528,7 @@ async function bring(module) {
   } catch (e) {
     throw new NotBrought(module, e);
   }
-  await speak();
+  await Promise.all([speak(), ...(mod.styles ?? []).map((x) => dress(x))]);
   return mod;
 }
 const main = () => document.getElementById("main");
@@ -1438,45 +1480,9 @@ function mayLeave() {
   return !unsaved() || window.confirm(t("저장하지 않은 변경을 버리고 이동할까요?"));
 }
 const MOVED = "page-moved";
-const sheets = /* @__PURE__ */ new Map();
-const undress = () => {
-  for (const [href2, s] of sheets) if (!s.on.size) {
-    s.el.remove();
-    sheets.delete(href2);
-  }
-};
-function dress(page, href2) {
-  const had = sheets.get(href2);
-  if (had) {
-    had.on.add(page);
-    return had.there;
-  }
-  const el = document.createElement("link");
-  const there = new Promise((done) => {
-    el.onload = () => done();
-    el.onerror = () => {
-      el.remove();
-      sheets.delete(href2);
-      done();
-    };
-  });
-  el.rel = "stylesheet";
-  el.href = href2;
-  sheets.set(href2, { el, there, on: /* @__PURE__ */ new Set([page]) });
-  document.head.append(el);
-  return there;
-}
-function leaveSheets(page, host) {
-  for (const s of sheets.values()) s.on.delete(page);
-  const next = new MutationObserver(() => {
-    next.disconnect();
-    undress();
-  });
-  next.observe(host, { childList: true });
-}
-function pageContext(app, path, host) {
-  const base = `/apps/${app}/`, page = {};
-  const style = (file) => dress(page, new URL(file, location.origin + base).href);
+function pageContext(app, path, host, page = arrive()) {
+  const base = `/apps/${app}/`;
+  const style = (file) => dress(new URL(file, location.origin + base).href, page);
   const guard2 = (at, dirty) => {
     drafts.push({ at, dirty });
     window.addEventListener("beforeunload", closing);
@@ -1490,7 +1496,7 @@ function pageContext(app, path, host) {
   return {
     ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style, guard: guard2, move },
     clear: () => {
-      leaveSheets(page, host);
+      depart(page, host);
       drafts = [];
       window.removeEventListener("beforeunload", closing);
     }
@@ -1506,8 +1512,8 @@ function pageAt(path) {
   }
   return best;
 }
-async function drawPage(draw, host, app, path) {
-  const { ctx, clear } = pageContext(app, path, host);
+async function drawPage(draw, host, app, path, here2) {
+  const { ctx, clear } = pageContext(app, path, host, here2);
   try {
     const leave = await draw(host, ctx) ?? null;
     return () => {
@@ -1523,9 +1529,15 @@ async function drawPage(draw, host, app, path) {
   }
 }
 async function mountPage(host, page, path) {
-  const mod = await bring(page.module);
-  if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
-  return drawPage(mod.default, host, page.app, path);
+  const here2 = arrive();
+  try {
+    const mod = await bring(page.module);
+    if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
+    return await drawPage(mod.default, host, page.app, path, here2);
+  } catch (e) {
+    depart(here2, host);
+    throw e;
+  }
 }
 function launcher(c) {
   const pages = c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
@@ -2161,6 +2173,7 @@ export {
   unmount,
   values,
   version,
+  wears,
   when,
   widgetList,
   widgetsOf,

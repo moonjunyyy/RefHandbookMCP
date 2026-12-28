@@ -12,7 +12,7 @@ const BASE = mock.ORIGIN;
 // 768), the middle one (820, 1024, 1100), the wide one (1280 to 2560) and a window turned on its side (1080x1920)
 const WINDOWS = [[360, 740], [390, 844], [600, 960], [768, 1024], [820, 1180], [1024, 768], [1100, 820], [1280, 800], [1440, 900],
                  [1920, 1080], [1080, 1920], [2560, 1440]];
-// every page of web/src/main.ts (and the account's), at an address the mock answers
+// every page of the site, at an address the mock answers
 const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], ['/app/calendar', '.store-head'], ['/settings', '.value'],
                ['/account/', 'main h1'], ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'], ['/calendar?v=day', '.wk-body'],
                ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/vault/v1/Wide.md', '.note-body table'],

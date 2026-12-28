@@ -1,11 +1,12 @@
 # 파일 — 내 저장소와 프로젝트의 저장소를 브라우저에서.
-# 화면 web/src/apps/files.ts · 서버는 노트 서비스의 것(src/portal/vault.py, /vault/api/v1/storage)
+# 화면은 이 폴더(src/) · 서버는 노트 서비스의 것(src/portal/vault.py, /vault/api/v1/storage)
 id      = "files"
 icon    = "🗂️"
 tags    = ["자료"]
 default = true
-module  = "/apps/site/apps/files.js"
+module  = "app.js"
 pages   = ["/files", "/files/"]
+build   = "dist"
 
 [kind]
 storage = "/files/{id}"

@@ -1,13 +1,14 @@
 # 프로젝트 — 사람들이 직접 만드는 그룹. 저장소와 캘린더와 볼트의 주인이 된다.
-# 화면 web/src/apps/projects.ts · 서버는 계정 서비스의 것(src/portal/projects.py)
+# 화면은 이 폴더(src/) · 서버는 계정 서비스의 것(src/portal/projects.py)
 id      = "projects"
 icon    = "🧩"
 tags    = ["자료"]
 default = true
-module  = "/apps/site/apps/projects.js"
+module  = "app.js"
 pages   = ["/projects", "/projects/"]
-widgets = "/apps/site/widgets/projects.js"
-provides = "/apps/site/parts/projects.js"   # 다른 앱이 빌려 쓰는 부품
+widgets = "widgets.js"
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품
+build   = "dist"
 
 [kind]
 project = "/projects/{id}"

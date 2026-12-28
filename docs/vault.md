@@ -9,9 +9,9 @@ the text's top and bottom. The view/edit
 switch edits in place; wikilinks go to notes, `$…$` is set as mathematics, backlinks are one line
 under the head. The files stay what they are — the same directory, the same `.md`, Obsidian over
 SMB and the browser on one vault at once — so nothing is imported and nothing is exported. The
-service is `<name>-vault` (port 8110, `facts.ROLES`), behind the site sign-in; the pages app draws
-it (`/vault`, `/vault/<vault>/<path>`, `web/src/pages/vault.ts`, markdown and mathematics in
-`web/shared/1/markdown.ts`) and its widgets (`web/widgets/vault.ts`: the notes last changed; Home).
+service is `<name>-vault` (port 8110, `facts.ROLES`), behind the site sign-in; the app draws
+it (`/vault`, `/vault/<vault>/<path>`, `apps/vault/src/vault.ts`, markdown and mathematics in
+`web/shared/1/markdown.ts`) and its widgets (`apps/vault/src/widgets.ts`: the notes last changed; Home).
 
 ## Whose files, and how the service reaches them
 

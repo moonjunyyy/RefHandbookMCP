@@ -1,13 +1,14 @@
 # 할 일 — 내 것과 프로젝트의 것.
-# 화면 web/src/apps/todo.ts · 서버는 캘린더 서비스의 것(src/portal/todo.py, /calendar/api/v1/tasks)
+# 화면은 이 폴더(src/) · 서버는 캘린더 서비스의 것(src/portal/todo.py, /calendar/api/v1/tasks)
 id      = "todo"
 icon    = "☑️"
 tags    = ["일정"]
 default = true
-module  = "/apps/site/apps/todo.js"
+module  = "app.js"
 pages   = ["/todo"]
-widgets = "/apps/site/widgets/todo.js"
-provides = "/apps/site/parts/todo.js"   # 다른 앱이 빌려 쓰는 부품
+widgets = "widgets.js"
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품
+build   = "dist"
 
 [kind]
 task = "/todo?t={id}"

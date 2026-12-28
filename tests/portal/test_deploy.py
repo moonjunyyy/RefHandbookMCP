@@ -14,9 +14,13 @@ from portal.facts import facts, krb5_default_realm
 REPO = Path(__file__).resolve().parents[2]
 
 
+HALF_BUILT = deploy._half_built
+
+
 @pytest.fixture
 def fresh(monkeypatch):
     facts.cache_clear()
+    monkeypatch.setattr(deploy, "_half_built", lambda *_: [])  # what happens to be built in this tree is no part of the tests
     yield monkeypatch
     facts.cache_clear()
 
@@ -341,17 +345,38 @@ def test_the_pages_take_over_their_paths_once_published_and_not_before(fresh, tm
     dist.mkdir()
     (dist / "index.html").write_text("<p>pages</p>")
     s = site.load(SITE, f)
-    ours = [a for a in s.apps if a.module.startswith("/apps/site/")]
-    (dist / "apps").mkdir()
-    for a in ours[1:]:  # one app's module is not in this build: its paths stay where they were
-        (dist / a.module.removeprefix("/apps/site/")).write_text("")
     assert deploy.install_app(f, SITE, "site", dist, tmp_path) == 0
+    ours = [a for a in s.apps if a.module]
+    for a in ours[1:]:  # one app is not published: its paths stay where they were
+        for x in {a.module, a.provides, *(w.href for w in a.widgets)} - {""}:
+            (tmp_path / a.id).mkdir(exist_ok=True)
+            (tmp_path / a.id / x.removeprefix(f"/apps/{a.id}/")).write_text("")
+        assert deploy.install_app(f, SITE, a.id, tmp_path / a.id, tmp_path) == 0
     after = deploy.rendered(f, SITE, root=tmp_path)
     assert "location = / {" not in after[f"/etc/nginx/sites-available/{f.domain}.conf"][0]
     apps = after[f"/etc/nginx/snippets/{f.name}-apps.conf"][0]
     n = sum(len(a.pages) for a in [s.shell, *ours[1:]])
     assert "location = / {" in apps and apps.count("rewrite ^ /apps/site/index.html last;") == n  # the shell's pages and the apps'
     assert ours[0].id == "account" and "proxy_pass http://127.0.0.1:8080;" in apps.split("location /account/ {")[1].split("}")[0]
+
+
+def test_a_site_built_without_one_of_its_apps_is_not_installed(fresh, tmp_path, capsys):
+    """The site and the apps of this tree are built together: with the site's build there and an app's not, nginx would take the
+    app's address from whoever answered it and send it nowhere (`npm run build` in web/ alone, as it once was enough)."""
+    fresh.setattr(deploy, "_half_built", HALF_BUILT)
+    f, src, root = facts(str(SITE)), tmp_path / "src", tmp_path / "root"
+    apps = [a for a in site.load(SITE, f).apps if a.build and a.module and not a.build.startswith(("../", "/"))]
+    assert "todo" in [a.id for a in apps]
+    assert deploy._half_built(f, SITE, src, root) == []  # nothing is built: a server without its pages
+    (src / "web/dist").mkdir(parents=True)
+    assert deploy._half_built(f, SITE, src, root) == [a.id for a in apps]
+    sh = Recorder()
+    assert deploy.install(SITE, root=root, sh=sh, src=src) == 1 and not sh.calls and not root.exists()
+    assert "todo" in capsys.readouterr().err
+    for a in apps[1:]:
+        (src / a.build).mkdir(parents=True)
+    (root / f.apps_root.lstrip("/") / apps[0].id).mkdir(parents=True)  # published before: it keeps what it has
+    assert deploy._half_built(f, SITE, src, root) == []
 
 
 def test_the_calendar_and_the_vault_have_their_units():

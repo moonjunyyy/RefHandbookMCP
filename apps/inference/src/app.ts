@@ -1,9 +1,12 @@
 // The chat, as the site's shell sees it (docs/frame.md §1.8): one page, a conversation of the person's at each address
 // (docs/inference.md).
 
+import { wears } from '/auth/static/site.js';
 import { app } from '/apps/site/shared/1/app.js';
 import { chat } from './chat';
 import { t } from './i18n';
+
+export const styles = wears(new URL('./app.css', import.meta.url));
 
 export default app(ctx => [
   [/^\/chat\/?$/, () => chat(ctx)],

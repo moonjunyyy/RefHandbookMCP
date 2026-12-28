@@ -17,7 +17,7 @@ import { locale, t } from './i18n';
 import { api, button, message } from './parts';
 
 export interface WidgetContext extends HostContext { card: Card; widget: Widget; size: Size; params: Record<string, string> }
-export type WidgetModule = { default: (host: HTMLElement, ctx: WidgetContext) => void | (() => void) | Promise<void | (() => void)> };
+export type WidgetModule = { default: (host: HTMLElement, ctx: WidgetContext) => void | (() => void) | Promise<void | (() => void)>; styles?: readonly string[] };
 
 /** The widget every app has: a launcher — its mark and name, the way in; an app with more than one page lists
  * them. What the app is and its address are the store's to say (/app/<id>), not the main page's. */

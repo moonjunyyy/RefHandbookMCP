@@ -4,8 +4,8 @@ A calendar is a thing of a group (docs/projects.md): a person has their own, and
 theirs has one, and the site shows them together — one month grid, the person's events and their
 projects' on it, each calendar a box to tick above the grid. Phones take it as an iCalendar subscription.
 The service is `<name>-calendar` (its own user, its own state; `facts.ROLES` gives it port 8120),
-behind the site sign-in, and the pages app draws it (`/calendar`, `web/src/pages/calendar.ts`) and
-its widgets (`web/widgets/calendar.ts`: today — with the to-dos due by today under the events —, the
+behind the site sign-in, and the app draws it (`/calendar`, `apps/calendar/src/calendar.ts`) and
+its widgets (`apps/calendar/src/widgets.ts`: today — with the to-dos due by today under the events —, the
 next seven days, and the month). The to-dos are an app of their own over the same service
 (docs/todo.md); here they stand beside the grid when 할 일 in the head is on. The page shows time at its levels (`?v=year|week|day|list&d=…`; the
 month has no `v`): the year (twelve months, each day at the level of its events), the month (a column

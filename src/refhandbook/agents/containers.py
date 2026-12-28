@@ -1,5 +1,5 @@
 """The sandbox's JSON API (/sandbox/api/v1; docs/agents.md §9): the user's containers, what they stand on, what they
-stack, and what ran in them. The pages are the site's pages app's (/sandbox…, web/src/pages/sandbox.ts).
+stack, and what ran in them. The pages are the site's pages app's (/sandbox…, apps/refhandbook/src/sandbox.ts).
 
 A container is a policy that stands on an image, and a unit (기능 단위) a layer built on one: the same capability records
 (agents/capkinds.py), said by what they are. A policy or a layer from before the server had an image stands on the host's

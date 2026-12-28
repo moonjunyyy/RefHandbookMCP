@@ -6,6 +6,7 @@
 // then the worst offenders.
 const { chromium } = require('playwright');
 const mock = require('./mock');
+const boardMock = mock.of('board');
 
 const MEASURE = (scope) => {
   const parse = (c) => { const m = /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/.exec(c); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
@@ -221,15 +222,15 @@ const MEASURE = (scope) => {
   await measure('run-branches', 'main');
 
   // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
-  mock.boardAdmin(true);
-  Object.assign(mock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
+  boardMock.boardAdmin(true);
+  Object.assign(boardMock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
   await visit('/board', '.notice');
   await measure('board', 'main');
   await page.click('.notice summary');
   await page.click('[data-share=s1] summary');
   await page.waitForSelector('[data-share=s1] .flow-canvas');
   await measure('board-open', 'main');
-  mock.boardAdmin(false);
+  boardMock.boardAdmin(false);
 
   // disabled controls are allowed to be dim (WCAG exempts them); everything else must reach 4.5:1
   const all = passes.flatMap(([pass, rows]) => rows.filter((r) => r.where === 'on' && !r.disabled).map((r) => ({ ...r, pass })));

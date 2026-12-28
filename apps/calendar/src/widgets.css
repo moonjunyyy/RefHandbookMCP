@@ -1,0 +1,13 @@
+/* The calendar's widgets on the main page: today, what is coming, the month.
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+.widget-date { font: 600 .95rem/1.3 var(--serif); color: var(--text); text-decoration: none; }
+a.widget-date:hover { color: var(--accent); }
+/* in a widget its weeks share the height the cell has, down to a line of a day each; what is picked is under it */
+.month-room { flex: 1 1 auto; min-height: 12.5rem; display: flex; flex-direction: column; }
+.month-room > .month, .month-room .month-grid { flex: 1; min-height: 0; }
+.month-room .month-grid { grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); }
+.month-room button.month-day { min-height: 0; padding: 0; }
+.today-cols { display: grid; gap: var(--s2) var(--s4); }
+@container (min-width: 30rem) { .today-cols { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+.widget-tasks .item-lead { min-width: 0; }
+.widget-tasks .item[data-done] .item-text { color: var(--muted); text-decoration: line-through; }
