@@ -25,7 +25,7 @@
 | `web/fonts.json` → `/apps/site/fonts/` | 사이트가 직접 싣는 열린 글꼴(OFL). §1.3 |
 | `web/frame/` → `site.js`·`site.d/` | 계정 설정, 요소·부품·위젯·안내의 공통 API |
 
-프레임의 공개 계약은 토큰 이름, 부품 클래스, ESM export다. 깨뜨리는 변경은 버전 경로를 나눠 제공한다. `npm run build`는 프레임 JS와 타입 선언도 생성하며, 설치본을 위해 이 산출물은 소스와 함께 반환한다.
+프레임의 공개 계약은 토큰 이름, 부품 클래스, ESM export다. 깨뜨리는 변경은 버전 경로를 나눠 제공한다. 빌드(§1.10)는 프레임 JS와 타입 선언도 생성하며, 설치본을 위해 이 산출물은 소스와 함께 반환한다.
 
 ### 색·글꼴·모서리
 
@@ -39,7 +39,7 @@
 
 본문·제목·코드의 글꼴은 각각 `--sans/--serif/--mono` 이고, 사람은 셋을 따로 고른다(`deploy/look.toml` 의 `type`·`heading`·`mono`). 각 토큰은 theme.css 에서 첫 글꼴과 대체 목록으로 나뉜다(`--sans: var(--sans-default)`, `--sans-default: "Plus Jakarta Sans", var(--sans-fallback)`). 선택지는 자기 글꼴을 앞에 두고 같은 대체 목록을 잇는다(`sans = '"Pretendard Variable", var(--sans-fallback)'`). 각 종류의 첫 선택지는 theme.css 그대로이고, theme.css 가 앞에 둔 글꼴이 열린 글꼴이면 그것을 불러온다(Plus Jakarta Sans·고운바탕·JetBrains Mono) — 고르지 않은 종류는 첫 선택지다. 토큰은 몸 글꼴 → 제목 → 코드 순으로 얹혀, 고른 제목 글꼴이 본문 선택지가 말한 `--serif` 를 이긴다.
 
-글꼴 파일은 사이트가 직접 싣는다. `web/fonts.json` 이 열린 글꼴(OFL)마다 id·글꼴 이름·npm 패키지·가져올 CSS·라이선스를 선언하고, `npm run build`(`build:fonts`, `web/scripts/fonts.mjs`)가 패키지의 `@font-face` 를 읽어 woff2 만 남기고(unicode-range 조각은 그대로) 이름을 선언대로 붙여 `dist/fonts/<id>.css` 와 `dist/fonts/<id>/`(파일과 라이선스)를 만든다. 페이지 앱이 dist 를 `/apps/site/` 에 내므로 같은 출처이고 CSP(`default-src 'self'`) 안이다. 선택지는 `fonts = [id…]` 로 필요한 글꼴을 이름으로 부르고, 사이트 파일 `[look] fonts` 가 그 주소의 뿌리다. 프레임은 고른 선택지의 스타일시트만 `<head>` 에 `link[data-look-font]` 로 붙이고(theme.js 가 첫 칠 전에, site.js 가 바뀔 때), 브라우저는 그 글꼴 중에서도 글이 쓰는 조각만 받는다. 설정의 글꼴 목록은 갈래(고딕·명조·손글씨·제목용·고정폭 — `portal/site.py` FONT_GROUPS)로 묶고 줄마다 그 글꼴로 쓴 견본을 보이며, 견본의 글꼴은 줄이 보일 때 불러온다. 앱은 글꼴 출처를 쓰지 않는다 — 글꼴은 프레임이 붙인다.
+글꼴 파일은 사이트가 직접 싣는다. `web/fonts.json` 이 열린 글꼴(OFL)마다 id·글꼴 이름·npm 패키지·가져올 CSS·라이선스를 선언하고, 빌드(`build.mjs` 의 `fonts`, `web/scripts/fonts.mjs`)가 패키지의 `@font-face` 를 읽어 woff2 만 남기고(unicode-range 조각은 그대로) 이름을 선언대로 붙여 `dist/fonts/<id>.css` 와 `dist/fonts/<id>/`(파일과 라이선스)를 만든다. 페이지 앱이 dist 를 `/apps/site/` 에 내므로 같은 출처이고 CSP(`default-src 'self'`) 안이다. 선택지는 `fonts = [id…]` 로 필요한 글꼴을 이름으로 부르고, 사이트 파일 `[look] fonts` 가 그 주소의 뿌리다. 프레임은 고른 선택지의 스타일시트만 `<head>` 에 `link[data-look-font]` 로 붙이고(theme.js 가 첫 칠 전에, site.js 가 바뀔 때), 브라우저는 그 글꼴 중에서도 글이 쓰는 조각만 받는다. 설정의 글꼴 목록은 갈래(고딕·명조·손글씨·제목용·고정폭 — `portal/site.py` FONT_GROUPS)로 묶고 줄마다 그 글꼴로 쓴 견본을 보이며, 견본의 글꼴은 줄이 보일 때 불러온다. 앱은 글꼴 출처를 쓰지 않는다 — 글꼴은 프레임이 붙인다.
 
 ### 배경과 저장
 
@@ -179,7 +179,27 @@ Enter 가 양식을 보내지 않는다(프레임의 keydown 이 모든 페이�
 
 지금 빌려주는 것: 할 일(목록 · 이어진 것 · 날의 말 · 시간 잡기 — 캘린더, 노트, 프로젝트가 쓴다), 프로젝트(그것이 무엇인지 — 공개 보드), MCP(공유된 프리셋과 기능 단위의 내용 — 공개 보드).
 
-`tests/portal/test_between.py` 가 지킨다: 두 앱이 함께 쓰는 파일은 공유 모듈(`web/src/lib` 의 여덟)뿐인가, 앱의 코드에 남의 주소가 적혀 있는가, 부르는 종류를 어느 앱이든 갖고 있는가. `web/e2e/between.js` 는 사이트의 묶음을 하나도 쓰지 않는 앱을 하나 올려 떠나기 · 주소 · 부품을 재고, 앱을 하나씩 뺀 사이트에서 그것을 부르던 페이지를 연다.
+`tests/portal/test_between.py` 가 지킨다: 두 앱이 함께 쓰는 파일이 있는가(있으면 부품이거나 공유 모듈이다), 앱의 코드에 남의 주소가 적혀 있는가, 부르는 종류를 어느 앱이든 갖고 있는가. `web/e2e/between.js` 는 사이트의 묶음을 하나도 쓰지 않는 앱을 하나 올려 떠나기 · 주소 · 부품을 재고, 앱을 하나씩 뺀 사이트에서 그것을 부르던 페이지를 연다.
+
+### 묶음은 하나씩 게시된다 (§1.10)
+
+화면은 조각마다 따로 빌드되고, 조각은 서로를 묶지 않고 주소로 부른다. 그래서 하나를 고쳐 게시하면 그 조각의 파일만 바뀌고, 브라우저는 나머지를 다시 받지 않는다. 전에는 아홉 앱과 셸이 한 번에 묶여, 공개 보드의 문장 하나를 고쳐도 모든 앱의 파일 이름이 달라졌다(2026-12-28).
+
+| 조각 | 소스 | 주소 | 바뀌면 |
+|---|---|---|---|
+| 프레임 | `web/frame/` | `/auth/static/site.js` | 프레임만 |
+| 공유 모듈 | `web/shared/1/*.ts` | `/apps/site/shared/1/<이름>.js`, 타입은 그 옆의 `.d.ts` | 공유 모듈만 |
+| 앱 | `web/src/apps/<id>.ts` 와 그 위젯 · 부품 | `/apps/site/apps/<id>.js` · `widgets/<id>.js` · `parts/<id>.js` | 그 앱만 |
+| 셸 | `web/index.html` | 페이지 주소 전부 | 셸만 |
+
+- **공유 모듈**은 화면을 만드는 부품이고 어느 앱의 일도 모른다: 앱의 틀(`app`), 파일 보기와 폴더 페이지(`explorer` · `folder` · `filekind` · `upload`), 마크다운(`markdown`), 복사(`clipboard`). 앱은 프레임을 가져오듯 주소로 가져온다: `import { explorer } from '/apps/site/shared/1/explorer.js'`. 앱 하나만 쓰게 된 것은 그 앱의 것이다.
+- **주소의 1은 계약의 판이다.** 더하는 변경은 그 자리에서 하고, 깨는 변경은 `web/shared/2/` 로 나란히 낸다. 옛 판을 부르는 앱이 없어지면 지운다. 제 저장소에서 짓는 앱도 같은 주소를 쓴다: 빌드에서 밖에 두고(`external`), 타입은 `tsconfig.json` 의 `paths` 로 `.d.ts` 를 가리킨다.
+- **말도 앱의 것이다.** 앱은 제 사전을 `words({ en: () => import('./en') })` 로 내놓고 거기서 `t` 를 받는다. 읽는 언어의 사전만, 그 앱이 처음 열릴 때 받는다. 모듈이 쓰이기 전에 사전이 와 있게 하는 것은 프레임이다(`bring`). 전에는 한 사전에 모두 담겨 한국어로 읽는 사람도 영어를 다 받았고, 두 앱이 같은 말을 달리 옮기면 나중 것이 이겼다.
+- **열어 둔 창과 새 게시.** 창은 처음 받은 프레임과 모듈을 닫을 때까지 쓴다. 그사이 사이트가 새로 게시되어 창의 것과 새로 받은 것이 맞지 않으면(없는 파일, 없는 이름) 셸이 그 주소를 문서로 한 번 다시 연다(`NotBrought`). 새로 연 문서에서도 오지 않으면 그렇다고 말한다.
+
+저장소의 뿌리가 npm 작업 공간이다: `npm ci && npm run build` 가 사이트와 `apps/` 의 앱을 모두 짓고, 잠금 파일은 하나다. `web/` 에서 `npm run build -- board` 는 조각 하나(`frame` · `shared` · 앱의 id · `shell` · `fonts`)만 짓고 남의 파일은 건드리지 않는다(`web/build.mjs`).
+
+`web/e2e/alone.mjs` 가 소스의 사본으로 잰다: 앱마다 코드와 말을 고치면 그 앱의 파일만 바뀌는가, 그 앱만 지어도 전부 지은 것과 같은가, 공유 모듈과 프레임을 고쳐도 앱의 파일은 그대로인가, 셸과 모든 앱의 첫 로딩은 합해서 150 KB(gzip) 이하인가.
 
 아직 이 약속 밖인 것: 데이터. 캘린더가 `/tasks` 를, 노트가 `/links/moved` 를 부르듯 남의 서비스의 JSON API 를 바로 부르는 곳이 남아 있다. 앱 API 규약이 그것을 종류로 바꾼다.
 

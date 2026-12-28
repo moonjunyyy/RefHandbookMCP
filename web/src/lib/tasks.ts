@@ -11,7 +11,7 @@
 
 import { button, dialog, go, groupHead, h, href, menuButton, meter, onMenu, ref, replace, stats } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/todo';
 import { askTime, cal, comes, dayKey, fromDay } from './todo';
 import type { Task } from './todo';
 

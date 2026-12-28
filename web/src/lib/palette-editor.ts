@@ -1,6 +1,6 @@
 import { COLOR_ROLES, button, editedColors, frame, h, lookColors, normalizeHex, prefs, replace, select } from '/auth/static/site.js';
 import type { ColorRole, ColorScheme, LookPrefs, ThemeColors } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/site';
 
 const labels: Record<ColorRole, () => string> = {
   bg: () => t('페이지 배경'), card: () => t('카드 배경'), soft: () => t('보조 배경'),

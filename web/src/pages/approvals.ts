@@ -5,7 +5,7 @@
 
 import { act, agents, api, button, choice, empty, flashNext, form, go, h, help, link, main, message, menuButton, meta, pageHead, primaryLink, replace, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/refhandbook';
 import { fields, historyHref, HOST, KIND, kindWord, recordHref, recordMenu, STATE, stateTag, usedBy, value, who } from '../lib/records';
 import { flowView } from './flows';
 import { grantForm, routesForm } from './grant';

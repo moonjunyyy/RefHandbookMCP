@@ -7,7 +7,7 @@ policies mount (the Files page of MCP, §4), a vault (the notes' tree), and a pe
 app, §3). On the server the places that are pages of files share one file core too (`src/portal/filecore.py`): walked on descriptors, no
 symlink followed, the same operations and the same downloads.
 
-## 1. The file view (`web/src/lib/explorer.ts`) and the folder page (`web/src/lib/folder.ts`)
+## 1. The file view (`web/shared/1/explorer.ts`) and the folder page (`web/shared/1/folder.ts`)
 
 A page gives a `Source`; the part gives a row's menu under its ⋯ and its right-click, the dialogs, dragging, and what
 follows a change. The notes draw its tree beside the note (folders first, opened where they stand, a closed one's rows drawn when it is opened, the open folders kept
@@ -20,7 +20,7 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 
 | what | how |
 |---|---|
-| read | each entry has its mark (a folder a filled shape in the accent, a file a sheet with the sign of its kind), its kind in words, its size (a folder: how many entries) and its time; the kinds are one table (`web/src/lib/filekind.ts`). A phone shows the three in a line under the name |
+| read | each entry has its mark (a folder a filled shape in the accent, a file a sheet with the sign of its kind), its kind in words, its size (a folder: how many entries) and its time; the kinds are one table (`web/shared/1/filekind.ts`). A phone shows the three in a line under the name |
 | order | a press on a column, a press again the other way round (보기 holds the same); folders always first |
 | hidden names | a name with a dot first is left out, and the line under the list says how many; 보기 there, in the 보기 menu, or `.` shows them, dimmed. The order and this are the person's, kept with their account (`prefs.files`) |
 | details | 정보… : the exact size, what a folder holds all the way down, the mode, where it is (in the sandbox, or as ssh knows it) |
@@ -36,7 +36,7 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 A thing of a page takes drags and drops as a folder when it carries `data-dir` (its path) and `data-explorer` (the
 place's id): the folder's rows, the path's links, the open folder as a whole.
 
-## 2. Uploads in pieces (`src/portal/uploads.py`, `web/src/lib/upload.ts`)
+## 2. Uploads in pieces (`src/portal/uploads.py`, `web/shared/1/upload.ts`)
 
 A body has a limit (`client_max_body_size` of the site and of the router in front of it: the largest a route declares, the
 notes' 5m), and a request that
@@ -71,7 +71,7 @@ The pages show what is being sent in a panel at the window's lower right: a row 
 The way into one's storage from the web, besides SMB and ssh (portal-projects E54). Its first screen is the list SMB
 shows on connecting to the server: the person's own storage, then each project's they are in — a project with no
 storage yet, or that the system does not list them in yet, is in the list with why, not openable (the vault's places:
-`no-storage`, `not-member`, `not-offered`). A place opens on the site's one folder page (`web/src/lib/folder.ts`), the
+`no-storage`, `not-member`, `not-offered`). A place opens on the site's one folder page (`web/shared/1/folder.ts`), the
 same page as /work (§1); a file the browser can show opens in a new tab ("브라우저에서 열기").
 
 - **Which places.** The vault service's offered roots (`PORTAL_VAULT_ROOTS`, docs/vault.md): an offer without `{group}`

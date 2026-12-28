@@ -2,7 +2,7 @@
 // (pages/graph.ts, pages/tree.ts, lib/kg-node.ts): a statement's kind, how it stands, and what a link is. A word the
 // graph has and this table does not is shown as it is.
 
-import { t } from './i18n';
+import { t } from '../i18n/refhandbook';
 
 const KINDS: Record<string, () => string> = {
   entry: () => t('주제'), tag: () => t('태그'), card: () => t('카드'),

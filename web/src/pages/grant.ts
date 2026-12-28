@@ -3,7 +3,7 @@
 
 import { h, help, link } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
+import { n_, t } from '../i18n/refhandbook';
 
 export interface Key { ref: string; provider: string; label: string; format: string; models: string[];
                        models_listed: boolean; status: string; levels?: Record<string, string[]> }

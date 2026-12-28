@@ -1,0 +1,16 @@
+{
+  "name": "refhandbookmcp",
+  "private": true,
+  "description": "The site's front and the apps built here, as one npm workspace: one install, one lock file (docs/site.md \"Installing\").",
+  "workspaces": [
+    "web",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

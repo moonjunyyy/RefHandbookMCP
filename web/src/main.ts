@@ -3,10 +3,10 @@
 // module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
 // Claude's consent are server pages of their own.
 
-import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, mayLeave, message, mountPage, MOVED, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, mayLeave, message, mountPage, MOVED, NotBrought, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
 import type { Leave } from '/auth/static/site.js';
-import { t } from './lib/i18n';
-import { app } from './lib/app';
+import { t } from './i18n/site';
+import { app } from '/apps/site/shared/1/app.js';
 import { app as appPage, apps } from './pages/apps';
 import { home } from './pages/home';
 import { settings } from './pages/settings';
@@ -52,8 +52,9 @@ async function render(before = ''): Promise<void> {
       : await drawPage(own, host, 'site', path);
     showPending();
   } catch (e) {
-    // an app whose build is from before it had a module is a document of its own still: the server answers its address
-    if (page && before && e instanceof TypeError && page.paths.some(p => p.startsWith('/apps/'))) { location.assign(location.href); return; }
+    // the site was published anew since this window was opened: what it has and what it asks for no longer fit. The address
+    // is loaded as a document, which brings all of one publication; there `before` is empty, so it is done once
+    if (before && e instanceof NotBrought) { location.assign(location.href); return; }
     replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e)), h('p', { class: 'actions' }, button(t('다시 시도'), () => render(path)))));
   } finally {
     drawing = false;

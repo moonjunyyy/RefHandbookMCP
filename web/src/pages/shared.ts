@@ -3,7 +3,7 @@
 
 import { h, tag } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/refhandbook';
 import { flowView } from './flows';
 
 /** What a preset copy runs: its blocks drawn as the presets page draws them, then each block's command; the run's limits. */

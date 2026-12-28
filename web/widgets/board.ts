@@ -4,7 +4,7 @@
 
 import { ago, api, fit, guard, h, items, replace, stats, tag } from '/auth/static/site.js';
 import type { Item, Json, WidgetContext } from '/auth/static/site.js';
-import { n_, t } from '../src/lib/i18n';
+import { n_, t } from '../src/i18n/board';
 
 const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기능 단위') };
 const P = '/board';

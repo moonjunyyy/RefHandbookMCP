@@ -7,8 +7,8 @@
 
 import { account, act, api as service, dialog, empty, flash, flashNext, form, frame, go, h, help, href, link, main, menuButton, meta, pageHead, parts, person, replace, section, tag, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { copyText } from '../lib/clipboard';
+import { n_, t } from '../i18n/projects';
+import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 const api = () => account();
 const P = '/projects';

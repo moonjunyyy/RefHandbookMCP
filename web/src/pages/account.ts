@@ -3,8 +3,8 @@
 
 import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, person, ref, replace, section, site, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
-import { copyText } from '../lib/clipboard';
+import { t } from '../i18n/account';
+import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 interface Me { user: Json; roles: string[]; may: Record<string, boolean>; shells: string[]; requests: boolean; invites: boolean }
 

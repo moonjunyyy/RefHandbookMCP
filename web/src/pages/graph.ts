@@ -10,7 +10,7 @@
 // tree (pages/tree.ts) reads the same graph as a tree.
 
 import { api, button, empty, h, keys, link, main, message, pageHead, replace, tag, title } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/refhandbook';
 import { editButton } from '../lib/kg-edit';
 import { DENSE, disc, layOut, part, seed, shortName, tiesOf, viewOf } from '../lib/kg-map';
 import type { Disc, Raw, RawLink, Spot, Tie } from '../lib/kg-map';

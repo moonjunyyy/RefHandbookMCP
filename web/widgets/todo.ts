@@ -5,7 +5,7 @@
 
 import { bars, guard, h, link, replace, stats } from '/auth/static/site.js';
 import type { WidgetContext } from '/auth/static/site.js';
-import { t } from '../src/lib/i18n';
+import { t } from '../src/i18n/todo';
 import { taskList } from '../src/lib/tasks';
 import { cal, lateBy } from '../src/lib/todo';
 import type { Task } from '../src/lib/todo';

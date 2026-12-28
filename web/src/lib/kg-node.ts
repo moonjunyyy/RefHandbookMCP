@@ -4,7 +4,7 @@
 
 import { h, link } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/refhandbook';
 import { kindWord, linkWord, stateWord } from './kg-words';
 import { jobRef, withJobs } from './refs';
 

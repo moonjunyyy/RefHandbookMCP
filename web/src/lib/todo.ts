@@ -3,7 +3,7 @@
 // day lib/tasks.ts, and what is linked to a thing lib/linked.ts; what other apps use of all this is parts/todo.ts.
 
 import { api, dialog, h } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/todo';
 
 export const cal = api('/calendar/api/v1');
 

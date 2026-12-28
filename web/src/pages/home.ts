@@ -24,7 +24,7 @@ import { act, button, cellsOf, choicesOf, dialog, flash, frame, go, h, keys, isU
          tag, title, toggle, widgetsOf, LAUNCHER } from '/auth/static/site.js';
 import type { Card, MenuSection, Placement, Size, Widget } from '/auth/static/site.js';
 import { setOn } from '../lib/added';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/site';
 import { arrange, fill, reading, settle } from '../lib/arrange';
 import type { Box } from '../lib/arrange';
 

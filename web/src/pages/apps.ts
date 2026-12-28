@@ -8,9 +8,9 @@
 
 import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/site';
 import { setOn } from '../lib/added';
-import { copyText } from '../lib/clipboard';
+import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 const ALL = '';
 

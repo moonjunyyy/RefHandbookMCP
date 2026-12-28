@@ -4,7 +4,7 @@
 
 import { act, ago, api, choice, dialog, empty, folds, h, meta, num, person, replace, section, tag, when } from '/auth/static/site.js';
 import type { Child, Fold, Json, MenuSection } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
+import { n_, t } from '../i18n/board';
 
 const board = api('/board/api/v1');
 /** The states, each its word and its mark; the first two are open. */

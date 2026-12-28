@@ -8,7 +8,7 @@
 
 import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, meta, onMenu, pageHead, primaryLink, replace, store, tag, title } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/inference';
 
 const APP = 'inference';
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (apps/inference/app.toml)
@@ -36,7 +36,7 @@ let render: ((text: string) => string) | null = null;
 let math: { hasMath: (s: string) => boolean; loadMath: () => Promise<void> } | null = null;
 async function renderer(): Promise<(text: string) => string> {
   if (!render) {
-    const md = await import('../lib/markdown');
+    const md = await import('/apps/site/shared/1/markdown.js');
     render = md.renderer({ note: () => null, raw: p => p });  // markdown-it with html: false: no HTML from the model
     math = { hasMath: md.hasMath, loadMath: md.loadMath };
   }

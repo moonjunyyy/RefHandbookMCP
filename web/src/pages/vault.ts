@@ -11,10 +11,10 @@
 
 import { api, ApiError, button, choice, dialog, empty, flash, frame, go, h, help, href, keys, main, menuButton, message, onMenu, pageHead, parts, primaryLink, replace, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Json, MenuSection } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { copyText } from '../lib/clipboard';
-import { explorer, followed, within as under } from '../lib/explorer';
-import type { Entry } from '../lib/explorer';
+import { n_, t } from '../i18n/vault';
+import { copyText } from '/apps/site/shared/1/clipboard.js';
+import { explorer, followed, within as under } from '/apps/site/shared/1/explorer.js';
+import type { Entry } from '/apps/site/shared/1/explorer.js';
 
 const vaults = api('/vault/api/v1');
 const LAST = 'vault.last';  // the vault this browser opened last
@@ -170,7 +170,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
     walk(tree);
   }
   index();
-  const md = await import('../lib/markdown');  // markdown-it; KaTeX comes with the first note that has mathematics
+  const md = await import('/apps/site/shared/1/markdown.js');  // markdown-it; KaTeX comes with the first note that has mathematics
   const render = md.renderer({
     note: target => {
       const name = target.replace(/^\/+|\/+$/g, '');

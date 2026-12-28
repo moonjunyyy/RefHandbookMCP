@@ -18,12 +18,16 @@
     "paths": {
       "/auth/static/site.js": [
         "./frame/index.ts"
+      ],
+      "/apps/site/shared/*.js": [
+        "./shared/*.ts"
       ]
     }
   },
   "include": [
     "src",
     "frame",
+    "shared",
     "widgets",
     "parts"
   ]

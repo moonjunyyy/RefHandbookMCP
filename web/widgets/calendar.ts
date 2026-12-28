@@ -10,7 +10,7 @@
 
 import { ago, api, dayKey, dayStrip, failed, fit, guard, h, items, legend, monthGrid, parts, replace, stats } from '/auth/static/site.js';
 import type { Item, ItemGroup, Parts, WidgetContext } from '/auth/static/site.js';
-import { t } from '../src/lib/i18n';
+import { t } from '../src/i18n/calendar';
 
 const cal = api('/calendar/api/v1');
 type Task = Parameters<Parts['todo']['askTime']>[0];

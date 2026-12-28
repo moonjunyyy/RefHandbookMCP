@@ -12,7 +12,7 @@
 ## 개발
 
 ```sh
-npm install
+npm ci           # 저장소의 뿌리에서: 작업 공간 하나로 받는다
 npm run dev      # http://localhost:8180/apps/wordgen/ (이 저장소의 프레임, 로그인하지 않은 상태: 브라우저 저장)
 npm test         # 생성기·저장 테스트
 npm run build    # dist/app.js(셸이 부르는 모듈), dist/app.css, dist/index.html(제 문서)

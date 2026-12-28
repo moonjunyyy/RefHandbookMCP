@@ -4,7 +4,7 @@
 // The pages app publishes dist at /apps/site/, so a page links /apps/site/fonts/<id>.css (the address is
 // [look] fonts of the site file) when, and only when, the person chose a look that names the font. A font's
 // unicode-range slices stay as its package cut them: a browser fetches only the slices its text uses.
-// Run by `npm run build` after vite (which empties dist), or alone: node scripts/fonts.mjs.
+// Run by the build (build.mjs, its part `fonts`).
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -25,9 +25,15 @@ function declarations(block) {
   });
 }
 
+/** Where a package is installed: beside this app, or beside the workspace it is part of. */
+function packageAt(name, from = web) {
+  const at = join(from, 'node_modules', name);
+  return existsSync(at) || dirname(from) === from ? at : packageAt(name, dirname(from));
+}
+
 /** One font into dist/fonts: its stylesheet and its files; what it took, for the report. */
 function build(font) {
-  const root = join(web, 'node_modules', font.package);
+  const root = packageAt(font.package);
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const dir = join(out, font.id);
   mkdirSync(dir, { recursive: true });

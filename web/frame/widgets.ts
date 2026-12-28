@@ -9,6 +9,7 @@
 // month, bars and a run of days' activity. Their look is widgets.css (tokens only); how many rows a cell
 // holds is theme.css's (--cell-items beside --cell).
 
+import { bring } from './bring';
 import { Child, h, replace } from './dom';
 import { Card, Param, Placement, Size, Widget, cellsOf, isUnit, sizeOf } from './frame';
 import { HostContext, hostContext } from './app';
@@ -134,7 +135,7 @@ export async function mount(cell: HTMLElement, c: Card, w: Widget, size: Size = 
       try {
         const done = m.stop; m.stop = () => {};
         try { done(); } catch (e) { console.warn('widget cleanup', e); }
-        const mod = (await import(/* @vite-ignore */ w.href)) as WidgetModule;
+        const mod = await bring<WidgetModule>(w.href);
         if (typeof mod.default !== 'function') throw new Error(`${w.href}: no default export`);
         const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
         if (typeof stop !== 'function') return;

@@ -10,6 +10,7 @@ src/portal/               the site: facts (what derives from the realm), the sit
                           installer, the sign-in (SSO), the account portal, the apps' storage
 src/refhandbook/          the handbook: MCP server (OAuth, consent after the site sign-in),
                           cards, the knowledge graph and its work commands, kernel, agents and their sandbox runner
+package.json              one npm workspace: web/ and the apps built here (one install, one lock file)
 web/                      the site's pages (TypeScript, vite): /, /account/…, /agents/… over the APIs
 apps/                     the apps: each folder's app.toml says what one is; those built here have their code beside it
 deploy/site.toml          the site file: which apps, and where each comes from (docs/apps.md)
@@ -24,5 +25,5 @@ docs/                     site.md (the site and portal), apps.md (declaring an a
 sudo deploy/install.sh --check     # what it derives, before touching anything
 sudo deploy/install.sh             # install or update everything
 uv run pytest                      # both suites
-cd web && npm ci && npm run build  # the pages (published by the installer)
+npm ci && npm run build            # the pages and the apps built here (published by the installer)
 ```

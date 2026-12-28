@@ -2,6 +2,7 @@
 // its app declared for it, and a part of theirs, by its name. Neither the address nor the module is ever written in another
 // app's code, so an app moves, or is not in this site, and the ones that name it go on: a name instead of a link, no part.
 
+import { bring } from './bring';
 import type { Child } from './dom';
 import { h } from './dom';
 import { frame } from './frame';
@@ -30,6 +31,6 @@ export const person = (uid: string): HTMLElement => ref('person', uid, h('code',
 export async function parts<K extends keyof Parts>(app: K): Promise<Parts[K] | null> {
   const module = frame.parts[app];
   try {
-    return module ? (await import(/* @vite-ignore */ module)) as Parts[K] : null;
+    return module ? await bring<Parts[K]>(module) : null;
   } catch (e) { console.warn('parts', app, e); return null; }
 }

@@ -9,7 +9,7 @@
 
 import { api, button, empty, h, keys, main, message, pageHead, replace, select, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/refhandbook';
 import { editButton } from '../lib/kg-edit';
 import { kindWord, standing, STANDINGS, stateWord } from '../lib/kg-words';
 import type { Standing } from '../lib/kg-words';

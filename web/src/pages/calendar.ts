@@ -24,8 +24,8 @@
 
 import { act, api, button, choice, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection, Parts } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { copyText } from '../lib/clipboard';
+import { n_, t } from '../i18n/calendar';
+import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 const cal = api('/calendar/api/v1');
 type Task = Parameters<Parts['todo']['askTime']>[0];   // a to-do, as the app that lends its list says it

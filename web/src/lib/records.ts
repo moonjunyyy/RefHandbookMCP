@@ -3,7 +3,7 @@
 
 import { api, dialog, flash, h, link, tag, when } from '/auth/static/site.js';
 import type { Child, Json, MenuItem, MenuSection } from '/auth/static/site.js';
-import { n_, t } from './i18n';
+import { n_, t } from '../i18n/refhandbook';
 import { policyRef } from './refs';
 
 const channel = api('/approvals/api/v1');

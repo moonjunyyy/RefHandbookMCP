@@ -3,7 +3,7 @@
 // bundle in it — because that is where a variable the apps shared would have been two (site-frame T24): something not yet
 // saved is asked about before the page is left, whoever takes the person from it; a thing of another app is a link by its
 // kind and a name where no app has it; another app's part is drawn by it. Then the site without one of its apps: the ones
-// that name it go on without it. First line of the output: "between: N steps, failed: M".
+// that name it go on without it. Then an app published while a window is open (§1.10), and whose words a person fetches. First line of the output: "between: N steps, failed: M".
 const { chromium } = require('playwright');
 const mock = require('./mock');
 
@@ -112,6 +112,35 @@ export default async (host, ctx) => {
   mock.without('projects');
   await open('/board', '.board-tools');
   step('프로젝트 앱이 없는 공개 보드: 프로젝트의 갈래가 없다', !(await page.$$eval('.segs button', (els) => els.map((b) => b.textContent))).includes('프로젝트'));
+
+  // ── each app published by itself (docs/frame.md §1.10): a window open across a publication, and whose words are fetched
+  const late = '**/apps/site/apps/calendar.js', NEWER = `import { notInThisFrame } from '/auth/static/site.js';\nexport default () => notInThisFrame();`;
+  const answer = (body) => (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body });
+  fresh('calendar', 'board');
+  await open('/board', '.board-tools');
+  await page.evaluate(() => { window.opened = 'before'; });
+  await ctx.route(late, answer(NEWER), { times: 1 });
+  await page.click('header nav a[href="/calendar"]');
+  await page.waitForSelector('.cal-nav');
+  step('열어 둔 창에 없는 것을 새 앱이 부르면, 그 주소를 문서로 다시 열어 그린다', at() === '/calendar' && await page.evaluate(() => window.opened === undefined));
+  let times = 0;
+  const never = (r) => { times += 1; return answer(NEWER)(r); };
+  await ctx.route(late, never);
+  await page.goto(`${BASE}/calendar`, { waitUntil: 'networkidle' });
+  await sleep(400);
+  step('새로 연 문서에서도 맞지 않으면 그렇다고 말하고, 되풀이해 열지 않는다', times === 1 && (await page.textContent('main')).includes('이 화면의 파일이 오지 않았습니다'), `${times}번`);
+  await ctx.unroute(late, never);
+  const read = async (lang) => {  // what of the site's scripts a visit to the board fetches, as text
+    fresh('board'); mock.put('site', 'prefs', { apps: ['board', 'calendar'], lang });
+    const got = [], hear = (r) => { if (/\/apps\/site\/.*\.js$/.test(r.url())) got.push(r.text().catch(() => '')); };
+    page.on('response', hear);
+    await open('/board', '.board-tools');
+    page.off('response', hear);
+    return [(await Promise.all(got)).join('\n'), await page.textContent('h1')];
+  };
+  const [ko, h1ko] = await read('ko'), [en, h1en] = await read('en');
+  step('한국어로 읽으면 영어 사전을 받지 않고, 영어로 읽으면 연 앱의 것만 받는다', h1ko === '공개 보드' && h1en === 'Public board' && !ko.includes('Search the board')
+    && en.includes('Search the board') && !en.includes('Switch month and week views'), JSON.stringify([h1ko, h1en]));
 
   step('페이지 오류가 없다', errors.length === 0, errors.join(' | ').slice(0, 300));
   await browser.close();

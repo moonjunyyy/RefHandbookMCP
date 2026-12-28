@@ -3,7 +3,7 @@
 
 import { act, agents, flashNext, form, h, link, showPending, tag, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/refhandbook';
 
 export const cronHelp = () => [t('예약은 cron 다섯 칸(분 시 일 월 요일, 서버 시간)입니다.'), ' ',
   h('code', null, '0 9 * * mon-fri'), ': ', t('평일 9시'), ', ', h('code', null, '@daily'), ': ', t('매일'), '. ',

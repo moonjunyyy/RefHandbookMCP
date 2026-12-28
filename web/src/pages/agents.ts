@@ -3,10 +3,10 @@
 
 import { act, agents, empty, flashNext, form, go, h, help, link, main, meta, num, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
+import { n_, t } from '../i18n/refhandbook';
 import { flowProgress, flowView, presetItem } from './flows';
 import { Key, providerName, roleName } from './grant';
-import { folderPage, pathHere, placeSwitch } from '../lib/folder';
+import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
 import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from '../lib/refs';
 
 const PHASE: Record<string, [string, string]> = {

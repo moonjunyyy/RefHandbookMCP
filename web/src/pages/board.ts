@@ -10,7 +10,7 @@
 
 import { account, act, ago, api, button, choice, dialog, empty, flash, fold, folds, go, h, help, href, link, main, message, meta, pageHead, parts, person, replace, report, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json, MenuSection } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
+import { n_, t } from '../i18n/board';
 import { reports } from './reports';
 import type { Line } from './reports';
 import { writing } from '../lib/writing';
@@ -116,7 +116,7 @@ function releaseRow(d: Board, reload: () => void): HTMLElement {
 
 /** A notice is markdown, rendered without HTML (the notes' renderer, which comes when the first one is opened). */
 async function noticeText(n: Json): Promise<Child[]> {
-  const { renderer } = await import('../lib/markdown');
+  const { renderer } = await import('/apps/site/shared/1/markdown.js');
   const text = h('div', { class: 'note-body' });
   text.innerHTML = renderer({ note: () => null, raw: p => p })(n.body);  // markdown-it, html: false
   return [text, meta(when(n.updated))];

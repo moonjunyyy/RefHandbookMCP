@@ -2,7 +2,7 @@
 // holds one is as wide as the two need (parts.css .writing); a narrow window has the reading under the writing.
 
 import { h } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/board';
 
 /** A markdown field with its reading beside it, drawn as it is typed (the notes' renderer, without HTML). */
 export function writing(field: HTMLTextAreaElement): HTMLElement {
@@ -14,7 +14,7 @@ export function writing(field: HTMLTextAreaElement): HTMLElement {
   let render: ((s: string) => string) | null = null;
   let timer = 0;
   const draw = async (): Promise<void> => {
-    render ??= (await import('./markdown')).renderer({ note: () => null, raw: p => p });
+    render ??= (await import('/apps/site/shared/1/markdown.js')).renderer({ note: () => null, raw: p => p });
     read.innerHTML = render(field.value);  // markdown without HTML (markdown-it, html: false)
     read.toggleAttribute('data-empty', !field.value.trim());
     together();

@@ -60,6 +60,10 @@ grep '^FAIL' todo.log
 if node between.js > between.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 between.log
 grep '^FAIL' between.log
+# each part of the front built by itself, and what it all weighs (alone.mjs)
+if node alone.mjs > alone.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 alone.log
+grep '^FAIL' alone.log
 # the rules of the main page's arrangement, as they are (arrange.mjs: node reads web/src/lib/arrange.ts)
 if node arrange.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node home-pick.mjs; then ok=$((ok + 1)); else bad=$((bad + 1)); fi  # empty home, first-visit guide, widget picker + settings dialog

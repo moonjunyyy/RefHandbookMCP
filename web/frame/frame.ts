@@ -4,7 +4,7 @@
 // load() for all of them; the language and the theme are applied at once and kept as site cookies so the
 // server pages and the next first paint agree with the account.
 
-import { setLang } from './i18n';
+import { setLang, speak } from './i18n';
 import { COLOR_ROLES, normalizeHex, paletteTokens } from './colors';
 import type { ColorRole, ColorScheme, ThemeColors } from './colors';
 
@@ -283,6 +283,7 @@ export async function load(): Promise<Frame> {
   }
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
+  await speak();
   remember();
   return frame;
 }

@@ -16,9 +16,7 @@ from portal.site import SiteError
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web"
-IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*["'](\.[^"']+)["']""")
-# What the apps built here share and will import from the site (the plan's shared modules): nothing in them is any one app's.
-SHARED = {f"src/lib/{x}.ts" for x in ("app", "clipboard", "explorer", "filekind", "folder", "i18n", "markdown", "upload")}
+IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']""")
 
 
 def _declared() -> dict[str, dict]:
@@ -40,9 +38,11 @@ def _reached(roots: list[Path]) -> set[str]:
             continue
         seen.add(name)
         for to in IMPORT.findall(p.read_text()):
+            if not to.startswith("."):
+                continue  # another part's, at its address; or a package's
             f = (p.parent / to).resolve()
             stack.append(next(x for x in (f.with_name(f.name + ".ts"), f / "index.ts") if x.is_file()))
-    return {x for x in seen if not x.startswith("src/i18n/")}  # the words are one catalogue still, each app's file in it its own
+    return seen
 
 
 def _owned() -> dict[str, set[str]]:
@@ -58,9 +58,26 @@ def test_no_app_is_written_with_anothers_code():
     for app, files in owned.items():
         for f in files:
             users.setdefault(f, set()).add(app)
-    both = {f: sorted(apps) for f, apps in sorted(users.items()) if len(apps) > 1 and f not in SHARED}
-    assert not both, f"used by more than one app, and no shared module: {both}"
-    assert not {f for f in SHARED if len(users.get(f, ())) < 2}, "a shared module only one app uses is that app's"
+    both = {f: sorted(apps) for f, apps in sorted(users.items()) if len(apps) > 1}
+    assert not both, f"used by more than one app: ask the other for it (parts), or share it (web/shared): {both}"
+    apps = [f.relative_to(WEB).as_posix() for top in ("src", "widgets", "parts") for f in (WEB / top).rglob("*.ts") if not f.name.startswith("._")]
+    assert not {f for f in apps if f not in users and "/i18n/en/" not in f}, "no app's: nothing publishes it"
+
+
+def test_what_the_apps_share_is_asked_for_at_its_address():
+    """web/shared/<n>/<name>.ts is published at /apps/site/shared/<n>/<name>.js (docs/frame.md §1.10): a module the apps
+    import from there, as they do the frame, so that it is one instance and they do not change when it does."""
+    at = {f"/apps/site/{p.relative_to(WEB).with_suffix('.js')}": p for p in (WEB / "shared").glob("*/*.ts") if not p.name.startswith("._")}
+    used: dict[str, set[str]] = {}
+    for app, files in _owned().items():
+        for to in {x for f in files for x in IMPORT.findall((WEB / f).read_text()) if x.startswith("/apps/")}:
+            assert to in at, f"{app}: no such shared module: {to}"
+            for f in _reached([at[to]]):  # with what it stands on
+                used.setdefault(f, set()).add(app)
+    alone = {f: sorted(used.get(f, ())) for p in at.values() if len(used.get(f := p.relative_to(WEB).as_posix(), ())) < 2}
+    assert not alone, f"a shared module only one app uses is that app's: {alone}"
+    for p in at.values():
+        assert all(f.startswith(f"shared/{p.parent.name}/") for f in _reached([p])), f"{p.name}: a shared module has nothing of an app's, nor of another number's"
 
 
 def test_no_app_writes_anothers_address():

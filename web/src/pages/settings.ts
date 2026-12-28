@@ -7,7 +7,7 @@
 
 import { button, choice, DEFAULTS, editedColors, flash, frame, h, IMAGE, LANGS, lookTokens, main, normalizeHex, onApps, pageHead, prefs, previewFonts, primaryLink, ref, replace, savePrefs, section, select } from '/auth/static/site.js';
 import type { FontKind, LookChoice, LookKind, LookPrefs, Prefs } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/site';
 import { paletteEditor } from '../lib/palette-editor';
 
 /** The languages to choose from: the browser's, or one of the site's (each named in its own). */

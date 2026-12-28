@@ -472,7 +472,7 @@ def test_the_open_fonts_are_declared_once():
     deps = json.loads((WEB / "package.json").read_text())["devDependencies"]
     assert all(f["package"] in deps for f in catalog.values()), "a font whose package the pages app does not depend on"
     assert all(re.fullmatch(r"\d+\.\d+\.\d+", deps[f["package"]]) for f in catalog.values()), "a font package not pinned"
-    assert '"build:fonts"' in (WEB / "package.json").read_text() and "build:fonts" in json.loads((WEB / "package.json").read_text())["scripts"]["build"]
+    assert "fonts: () => import('./scripts/fonts.mjs')" in (WEB / "build.mjs").read_text()
     look = _look()
     used = set()
     for kind in site.FONT_KINDS:

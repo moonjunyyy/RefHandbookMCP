@@ -5,8 +5,8 @@
 
 import { api, button, empty, frame, h, help, link, main, meta, pageHead, primaryLink, ref, replace, section, tag, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { folderPage, pathHere, placeSwitch } from '../lib/folder';
+import { n_, t } from '../i18n/files';
+import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
 
 const storage = api('/vault/api/v1/storage');
 

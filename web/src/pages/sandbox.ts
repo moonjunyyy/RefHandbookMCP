@@ -5,8 +5,8 @@
 
 import { act, api, button, empty, form, go, h, help, link, main, menuButton, meta, num, pageHead, replace, section, tag, title, when } from '/auth/static/site.js';
 import type { AppContext, Child, Json } from '/auth/static/site.js';
-import { size } from '../lib/filekind';
-import { n_, t } from '../lib/i18n';
+import { size } from '/apps/site/shared/1/filekind.js';
+import { n_, t } from '../i18n/refhandbook';
 import { fields, historyHref, HOST, recordHref, recordMenu, STATE, stateTag, unitRef, usedBy, written } from '../lib/records';
 import { here, jobRef, policyRef } from '../lib/refs';
 

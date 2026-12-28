@@ -1,7 +1,7 @@
 // The notes: the vaults, and a vault with a note open.
 
-import { app } from '../lib/app';
-import { t } from '../lib/i18n';
+import { app } from '/apps/site/shared/1/app.js';
+import { t } from '../i18n/vault';
 import { vault } from '../pages/vault';
 
 export default app(ctx => [

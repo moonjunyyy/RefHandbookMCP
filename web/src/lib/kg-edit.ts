@@ -5,7 +5,7 @@
 
 import { api, button, dialog, flash, h, message } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/refhandbook';
 
 const hb = api('/handbook/api/v1');
 const FIXED = new Set(['card', 'tag', 'session', 'missing', 'verdict', 'config']);  // read here, changed elsewhere

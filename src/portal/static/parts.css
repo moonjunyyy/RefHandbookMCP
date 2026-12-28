@@ -170,7 +170,7 @@ tr.picked td, tbody tr.picked:hover td { background: var(--accent-soft); }
 /* a row's tools (its ⋯) are its last column: as narrow as they are, at the row's right edge. A cell is never the flex row
    .actions is elsewhere — as one it left the table's columns and its ⋯ stood at the left of whatever width was over */
 td.actions, th.actions { display: table-cell; width: 1%; margin: 0; text-align: right; white-space: nowrap; }
-/* a folder's list (web/src/lib/folder.ts, docs/files.md §1): the path, the tools, the entries with their marks. The name takes the
+/* a folder's list (web/shared/1/folder.ts, docs/files.md §1): the path, the tools, the entries with their marks. The name takes the
    room the window gives and wraps; the kind, the size and the time keep to the right, each as narrow as it is; a phone shows them
    in a line under the name. max-width 0 sizes the name by the room left, not by its longest word, so a word longer than that room
    breaks where it must (the root's overflow-wrap) and no other word is cut: never 'anywhere' */
@@ -943,7 +943,7 @@ ul.todo-rows { list-style: none; margin: 0; padding: 0; }
 .vault-side .snippet { margin: 2px 0 0; }
 .vault-side .tree-head { margin: 0 0 var(--s1); }
 .vault-side .tree-head button { padding: var(--s1) var(--s3); }
-/* the one file view (web/src/lib/explorer.ts) in that side: a row's ⋯ shows with the pointer or the focus on the row (always where
+/* the one file view (web/shared/1/explorer.ts) in that side: a row's ⋯ shows with the pointer or the focus on the row (always where
    there is no pointer to hover with); the folder or the file that is open is marked */
 ul.tree.explorer li { position: relative; }
 ul.tree.explorer li > button.more { position: absolute; top: 0; right: 0; padding: 0 var(--s2); line-height: 1.35; visibility: hidden; }

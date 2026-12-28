@@ -1,7 +1,7 @@
 // The chat: one page, a conversation of the person's at each address (docs/inference.md).
 
-import { app } from '../lib/app';
-import { t } from '../lib/i18n';
+import { app } from '/apps/site/shared/1/app.js';
+import { t } from '../i18n/inference';
 import { chat } from '../pages/chat';
 
 export default app(() => [

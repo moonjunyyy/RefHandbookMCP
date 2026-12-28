@@ -3,6 +3,7 @@
 // with the shell (web/src/apps) or as an app of its own (apps/), the page has the same header, the same parts, the same
 // ways of moving about and of being left. A widget (widgets.ts) is the same bargain for a cell of the main page.
 
+import { bring } from './bring';
 import { Card, Page, frame, prefs } from './frame';
 import { lang, t } from './i18n';
 import { href, parts, ref } from './others';
@@ -89,7 +90,7 @@ export async function drawPage(draw: AppModule['default'], host: HTMLElement, ap
 
 /** Draw an app's page into `host`: its module, imported once, with its context. The answer is how to leave it. */
 export async function mountPage(host: HTMLElement, page: Page, path: string): Promise<Leave> {
-  const mod = (await import(/* @vite-ignore */ page.module)) as AppModule;
+  const mod = await bring<AppModule>(page.module);
   if (typeof mod.default !== 'function') throw new Error(`${page.module}: no default export`);
   return drawPage(mod.default, host, page.app, path);
 }

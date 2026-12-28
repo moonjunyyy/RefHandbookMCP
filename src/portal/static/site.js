@@ -72,8 +72,10 @@ const EN = {
   "알렸습니다. 답은 보드의 제보에 남습니다.": "Reported. The answer will be under Reports on the board.",
   "알리기": "Report",
   "저장하지 않은 변경을 버리고 이동할까요?": "Discard unsaved changes and leave?",
+  "이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다.": "The files of this page did not come. Reload to fetch them again.",
   "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
+  "저장": "Save",
   "취소": "Cancel",
   "열기": "Open",
   "메뉴": "Menu",
@@ -116,9 +118,28 @@ function setLang(pref) {
 const lang = () => current$1;
 const locale = () => LOCALES[current$1] ?? "ko-KR";
 const n_ = (text) => text;
-function t(text, values2) {
-  const out = (current$1 === "ko" ? void 0 : CATALOGS[current$1]?.[text]) ?? text;
+const said$1 = (text, catalog, values2) => {
+  const out = catalog?.[text] ?? text;
   return values2 ? out.replace(/\{(\w+)\}/g, (m, k) => k in values2 ? String(values2[k]) : m) : out;
+};
+function t(text, values2) {
+  return said$1(text, CATALOGS[current$1], values2);
+}
+const brought = [];
+function words(from) {
+  const have = {};
+  brought.push({ from, have });
+  return { t: (text, values2) => said$1(text, have[current$1], values2), n_ };
+}
+async function speak() {
+  await Promise.all(brought.map(async ({ from, have }) => {
+    if (have[current$1] || !from[current$1]) return;
+    try {
+      have[current$1] = (await from[current$1]()).default;
+    } catch (e) {
+      console.warn("words", current$1, e);
+    }
+  }));
 }
 const COLOR_ROLES = ["bg", "card", "soft", "text", "muted", "line", "accent", "link", "ok", "warn", "bad"];
 function normalizeHex(value) {
@@ -412,6 +433,7 @@ async function load() {
   }
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
+  await speak();
   remember();
   return frame;
 }
@@ -444,6 +466,28 @@ const onApps = () => prefs.apps.map((id) => frame.cards.find((c) => c.id === id 
 function ownCard(base = document.baseURI) {
   const m = /\/apps\/([^/]+)\//.exec(new URL(base).pathname);
   return m ? frame.cards.find((c) => c.id === m[1]) : void 0;
+}
+class NotBrought extends Error {
+  constructor(module, cause) {
+    super(t("이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다."));
+    this.module = module;
+    this.cause = cause;
+  }
+  module;
+  cause;
+}
+async function bring(module) {
+  let mod;
+  try {
+    mod = await import(
+      /* @vite-ignore */
+      module
+    );
+  } catch (e) {
+    throw new NotBrought(module, e);
+  }
+  await speak();
+  return mod;
 }
 const main = () => document.getElementById("main");
 class ApiError extends Error {
@@ -783,8 +827,8 @@ function empty(text) {
   return h("p", { class: "empty muted" }, text);
 }
 function help(text) {
-  const words = h("p", null, text);
-  const d = h("details", { class: "help" }, h("summary", { title: t("도움말") }, "i"), words);
+  const words2 = h("p", null, text);
+  const d = h("details", { class: "help" }, h("summary", { title: t("도움말") }, "i"), words2);
   const away = (ev) => {
     if (!(ev.target instanceof Node && d.contains(ev.target))) d.open = false;
   };
@@ -799,12 +843,12 @@ function help(text) {
   d.addEventListener("toggle", () => {
     for (const [f, fn] of [["pointerdown", away], ["focusin", away], ["keydown", esc]]) d.open ? document.addEventListener(f, fn, true) : document.removeEventListener(f, fn, true);
     if (!d.open) return;
-    words.style.setProperty("--shift", "0px");
-    const r = words.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12;
-    if (r.right > edge) words.style.setProperty("--shift", `${Math.max(12 - r.left, edge - r.right)}px`);
-    if (r.bottom > innerHeight) words.scrollIntoView({ block: "nearest" });
+    words2.style.setProperty("--shift", "0px");
+    const r = words2.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12;
+    if (r.right > edge) words2.style.setProperty("--shift", `${Math.max(12 - r.left, edge - r.right)}px`);
+    if (r.bottom > innerHeight) words2.scrollIntoView({ block: "nearest" });
   });
-  words.addEventListener("click", (ev) => ev.preventDefault());
+  words2.addEventListener("click", (ev) => ev.preventDefault());
   return d;
 }
 function meta(...children) {
@@ -1275,18 +1319,15 @@ function href(kind, id = "") {
   if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
   return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
 }
-function ref(kind, id, words = id) {
+function ref(kind, id, words2 = id) {
   const to = href(kind, id);
-  return to ? link(to, words) : words instanceof HTMLElement ? words : h("span", null, words);
+  return to ? link(to, words2) : words2 instanceof HTMLElement ? words2 : h("span", null, words2);
 }
 const person = (uid) => ref("person", uid, h("code", null, uid));
 async function parts(app) {
   const module = frame.parts[app];
   try {
-    return module ? await import(
-      /* @vite-ignore */
-      module
-    ) : null;
+    return module ? await bring(module) : null;
   } catch (e) {
     console.warn("parts", app, e);
     return null;
@@ -1445,10 +1486,7 @@ async function drawPage(draw, host, app, path) {
   }
 }
 async function mountPage(host, page, path) {
-  const mod = await import(
-    /* @vite-ignore */
-    page.module
-  );
+  const mod = await bring(page.module);
   if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
   return drawPage(mod.default, host, page.app, path);
 }
@@ -1545,7 +1583,7 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
   resize.observe(body);
   mutate.observe(body, { childList: true, subtree: true });
   const params = paramsOf(w, p);
-  const words = h("span", { class: "widget-said" });
+  const words2 = h("span", { class: "widget-said" });
   replace(cell, w.id === LAUNCHER ? null : h(
     "div",
     { class: "widget-head" },
@@ -1553,10 +1591,10 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
     h("a", { href: c.href }, c.title),
     " · ",
     p?.title || w.title,
-    words
+    words2
   ), body);
   if (!p?.title) void said(w, params).then((list) => {
-    if (list.length) replace(words, " — ", list.join(" · "));
+    if (list.length) replace(words2, " — ", list.join(" · "));
   });
   const m = {
     body,
@@ -1580,10 +1618,7 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
         } catch (e) {
           console.warn("widget cleanup", e);
         }
-        const mod = await import(
-          /* @vite-ignore */
-          w.href
-        );
+        const mod = await bring(w.href);
         if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
         const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
         if (typeof stop !== "function") return;
@@ -1983,6 +2018,7 @@ export {
   LAUNCHER,
   LOOK_KINDS,
   MOVED,
+  NotBrought,
   THEMES,
   account,
   act,
@@ -2090,5 +2126,6 @@ export {
   version,
   when,
   widgetList,
-  widgetsOf
+  widgetsOf,
+  words
 };

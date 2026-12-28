@@ -4,7 +4,7 @@
 
 import { api, button, choice, dialog, flash, h, menuButton, message, ref, replace } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/todo';
 import { cal, dayKey, dayWord, hm, todayKey } from './todo';
 import type { Task } from './todo';
 

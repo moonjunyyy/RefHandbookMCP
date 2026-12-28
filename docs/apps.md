@@ -33,7 +33,7 @@ description = "Today's experiments, a line each"
 about       = "Write down experiments by day. What you write stays with your account."
 ```
 
-이 앱은 `/apps/lablog/` 에서 열린다. 화면의 규약(모듈이 받는 것)은 `docs/frame.md` §1.8 에 있다.
+이 앱은 `/apps/lablog/` 에서 열린다. 화면의 규약(모듈이 받는 것)은 `docs/frame.md` §1.8 에, 사이트에서 가져다 쓰는 것(프레임, 파일 보기 같은 공유 모듈)은 §1.10 에 있다.
 
 ## 앱이 어디서 오는가
 

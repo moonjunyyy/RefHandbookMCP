@@ -10,7 +10,7 @@
 
 import { act, agents, empty, flash, flashNext, form, go, h, help, link, main, meta, pageHead, replace, section, svg, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
+import { n_, t } from '../i18n/refhandbook';
 import { effortPicker, grantForm, Key, keyLabel, modelPicker, Options } from './grant';
 import { cronHelp, scheduling } from './schedule';
 

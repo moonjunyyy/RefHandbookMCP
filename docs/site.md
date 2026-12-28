@@ -315,7 +315,8 @@ pages, as long as the API keeps its version.
 |---|---|
 | `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`web/app.toml`: a build, `pages`, no module): nginx answers each with its `index.html` |
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
-| `/apps/site/apps/<id>.js` | the modules of the apps built with the shell (`web/src/apps/`) |
+| `/apps/site/apps/<id>.js`, `/apps/site/parts/<id>.js` | the modules of the apps whose code is in `web/`, each built by itself (`web/src/apps/`), and what they lend each other |
+| `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
@@ -341,7 +342,7 @@ and its API both call them.
 Building and publishing the pages:
 
 ```sh
-cd web && npm ci && npm run build        # web/dist
+npm ci && npm run build                  # web/dist, and the apps built here (apps/*/dist): one npm workspace
 sudo deploy/install.sh                   # publishes web/dist with everything else, or alone:
 sudo deploy/install.sh --app site web/dist
 ```
@@ -366,7 +367,7 @@ Updates do not refuse anyone:
 
 | what | `Cache-Control` | why |
 |---|---|---|
-| a file a build names by its content (`/apps/<id>/assets/name-<hash>.js`), a font with its version (`….woff2?v=`) | `max-age=31536000, immutable` | another content has another address: it is not asked for again (`portal/site.py` `KEPT`) |
+| a file a build names by its content (`/apps/…/assets/name-<hash>.js`), a font with its version (`….woff2?v=`) | `max-age=31536000, immutable` | another content has another address: it is not asked for again (`portal/site.py` `KEPT`) |
 | the other files of an app, its `index.html` first; the frame (`/auth/static/`, `security.Static`) | `no-cache` | kept, and asked for each time by its ETag: a new build or a new frame is met at once |
 | pages of the services, every API | `no-store` | they hold what is someone's |
 
@@ -449,7 +450,7 @@ A page takes it with two lines in its head (`theme.js`, then `style.css`) and on
 again in its own stylesheet; nothing in the site file says anything about themes. The tokens, the
 classes and the exports are the contract: `site.js` exports `version` and the frame answers `frame`
 in `/auth/api/v1/me`; a change that breaks them ships beside this one as `/auth/static/v2/`.
-`web/frame/` is the source; `npm run build` (in `web/`) emits `site.js` and its types into
+`web/frame/` is the source; the build (`npm run build -- frame`, in `web/`) emits `site.js` and its types into
 `src/portal/static/`, which are committed, so a fresh install serves them without a build.
 
 ## Each person's site: apps, widgets, theme, language, start page
@@ -503,7 +504,7 @@ The module is an ES module the frame imports from the app's own path; its defaul
 the cell: `export default (host, ctx) => …`, with `ctx = { frame, prefs, t, lang, theme, go, api,
 card, widget }`. An app the pages app draws (the calendar, the notes, the projects) has no files of
 its own, so its module is the pages app's: `module = "/apps/site/widgets/<app>.js"`, built from
-`web/widgets/<app>.ts` beside the pages (`web/vite.widgets.config.ts`; `npm run build` makes both),
+`web/widgets/<app>.ts` with the app's pages (`web/build.mjs`),
 one module per app that reads `ctx.widget.id` for which of its widgets to draw. It calls its own app's API (`/apps/<id>/api/…`) with the site cookie, as the app's
 pages do, and styles itself with the tokens and the parts. Every app also has a *launcher* widget
 (its mark, name and links), the one shown when it declares no module and the one a failing module
@@ -534,7 +535,7 @@ each other language has a catalog, falling back to the Korean.
 
 | where | how | catalog |
 |---|---|---|
-| the pages (`web/`) | `t('…', {values})`, `n_()` in tables (`web/src/lib/i18n.ts`) | `web/src/i18n/en/*.ts` |
+| the pages (`web/`) | `t('…', {values})`, `n_()` in tables, each app's own (`words`, `web/frame/i18n.ts`) | `web/src/i18n/en/<app>.ts`, the shared modules' `web/shared/<n>/i18n/en.ts`, the frame's `web/frame/i18n/en.ts` |
 | server pages, messages | `t("…", **values)`, `N_()` in tables (`portal/i18n.py`); templates `{{ t('…') }}` | `portal/locale/en.py` |
 
 The language of a request: the person's setting (the site-wide `lang` cookie, which the pages write

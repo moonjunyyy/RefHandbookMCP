@@ -2,8 +2,8 @@
 // presets, keys and files.
 
 import { go } from '/auth/static/site.js';
-import { app } from '../lib/app';
-import { t } from '../lib/i18n';
+import { app } from '/apps/site/shared/1/app.js';
+import { t } from '../i18n/refhandbook';
 import * as agents from '../pages/agents';
 import * as approvals from '../pages/approvals';
 import { presets } from '../pages/flows';

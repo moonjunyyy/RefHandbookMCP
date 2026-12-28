@@ -5,7 +5,7 @@
 
 import { account, fit, guard, h, items, replace, stats } from '/auth/static/site.js';
 import type { WidgetContext } from '/auth/static/site.js';
-import { t } from '../src/lib/i18n';
+import { t } from '../src/i18n/projects';
 
 interface Project { cn: string; title: string; description: string; member: boolean; role: string; members: string[]; archived: number | null;
                     may?: { manage?: boolean } }
