@@ -6,8 +6,8 @@ projects' on it, each calendar a box to tick above the grid. Phones take it as a
 The service is `<name>-calendar` (its own user, its own state; `facts.ROLES` gives it port 8120),
 behind the site sign-in, and the pages app draws it (`/calendar`, `web/src/pages/calendar.ts`) and
 its widgets (`web/widgets/calendar.ts`: today — with the to-dos due by today under the events —, the
-next seven days, and the to-do list itself: a line written with Enter, checked off in place, its due
-day and the rest on its menu). The page shows time at its levels (`?v=year|week|day|list&d=…`; the
+next seven days, and the month). The to-dos are an app of their own over the same service
+(docs/todo.md); here they stand beside the grid when 할 일 in the head is on. The page shows time at its levels (`?v=year|week|day|list&d=…`; the
 month has no `v`): the year (twelve months, each day at the level of its events), the month (a column
 of weeks that scrolls on — the title and `?m=` follow the month in view; the weeks are read 52 at a
 time, under the bound of one query), the week and the day (seven columns from Monday, or one, over an
@@ -25,7 +25,8 @@ calendar's name above the grid — hide, only this one, rename and recolour, its
 name typed; the main one stays); the ⋯ after them — a new calendar (the person's or a project's), show
 all, the phone subscription. Sharing is by project: an event moved or copied onto a project's calendar
 is seen by its members; a subscription address carries a calendar to a phone. The day panel also
-lists the to-dos due that day, and a line written there is due that day.
+lists the to-dos meant for or due that day, and a line written there is due that day. An event's card
+shows the to-dos and the notes linked to it.
 
 ## What a person sees
 
@@ -68,12 +69,7 @@ and spans at most 400 days (`MAX_OCCURRENCES`, `MAX_SPAN_DAYS`): bounds, not fea
 | `GET /freebusy?group=<cn>&from&to` | `{group, busy: {uid: [[start, end], ...]}}` |
 | `GET` · `POST /feeds` `{cals, name}` · `DELETE /feeds/<token>` | subscription addresses; `cals = []` is everything the person may see |
 | `GET /calendar/feed/<token>.ics` | the feed itself — a public route: the token is the key, read-only, revoked by deleting it |
-| `GET /members?group=cn` | the members of a project of the person's: whom an event or a to-do of it may be assigned to |
-| `GET /tasks[?list=]` | to-dos of one view — `mine` (the default: the person's own list), `assigned` (to them, on their projects' lists), `all` (both), `@<project>` (that project's list): open ones first in the list's order (`rank`), then the done ones, latest first |
-| `POST /tasks` `{text, due?, group?, assignee?}` | → 201; `due` a date or absent; `group`: on that project's list; at most 200 on one list |
-| `PATCH /tasks/<id>` `{text?, done?, due?, rank?, assignee?}` · `DELETE /tasks/<id>` | a change; taking one out — the person's own, or one on the list of a project of theirs |
-| `POST /tasks/clear-done[?group=cn]` | takes out the done ones of the person's list, or of that project's → `{removed}` |
-| `GET /tasklists` | the lists a person may choose (the to-do widget's setting reads it): `mine`, `assigned`, `@<project>` for each project |
+| `/tasks`, `/tasklists`, `/members`, `/links` | the to-dos and what is linked to what: docs/todo.md |
 | `GET` · `POST /devices` `{name}` · `DELETE /devices/<id>` | device passwords for CalDAV: `POST` answers the password once (`password`, `username`, `url`); the list never does |
 
 A write must say `Content-Type: application/json` (as the apps' store: a cross-site form cannot).
@@ -114,7 +110,10 @@ their own and their projects'); a calendar `/calendar/dav/<uid>/<cid>/` carries 
 `sync-token` (its `version`, grown by every change under it); an event is `<id>.ics` with `getetag`
 `"<seq>"`, `GET` · `PUT` (`If-None-Match: *` makes, `If-Match` changes; a stale tag is 412) · `DELETE`.
 `REPORT`: `calendar-query` (a time range, repeats expanded), `calendar-multiget`, `sync-collection`
-(the changes since a token, deletions as 404 members from the tombstones). The resource name a client
+(the changes since a token, deletions as 404 members from the tombstones; with no token, everything).
+The home holds two kinds of collection, each saying which component it takes
+(`supported-calendar-component-set`): the calendars (`VEVENT`) and the lists of to-dos (`VTODO`:
+`tasks/`, `tasks.<project>/`; docs/todo.md "On a phone"). The resource name a client
 chooses becomes the event's id and its `UID` is kept (`ical_uid`); what the model does not hold is
 refused with a reason — a repeat outside the RRULE subset, a change to one instance of a repeat
 (`RECURRENCE-ID`), a calendar made over DAV (`MKCALENDAR`: calendars are made on the page). Times with a
@@ -123,7 +122,7 @@ refused with a reason — a repeat outside the RRULE subset, a change to one ins
 ## The feed
 
 A feed is a random token in the person's record (`feeds`), listing which calendars it covers; the
-address `/calendar/feed/<token>.ics` is public in nginx (`[[app.route]] auth = "public"`), because a
+address `/calendar/feed/<token>.ics` is public in nginx (`as = "open"`, `apps/calendar/app.toml`), because a
 phone's calendar app cannot sign in to the site. The response is one `VCALENDAR` with the covered
 calendars' events as `VEVENT`s, repeats as the `RRULE`/`EXDATE` they were written as (a phone expands
 them itself), lines folded at 75 octets. The page makes one on the first "폰에 구독" and shows it
@@ -134,18 +133,19 @@ with a copy; "거두기" deletes it, and the address stops working.
 SQLite under the service's state directory, `PORTAL_CALENDAR_DB` (`/var/lib/<name>-calendar/calendar.db`):
 `calendars` (id, owner, kind, name, color, main), `events` (id, cal, summary, description, location,
 start, end, allday, rrule, exdates, status, created/updated and by whom, seq), `feeds` (token, uid,
-cals, name). Deleting a calendar deletes its events (`ON DELETE CASCADE`).
+cals, name), `tasks`, `lists` and `links` (docs/todo.md). Deleting a calendar deletes its events (`ON DELETE CASCADE`).
+How the file goes from one version's form to the next, and back: docs/site.md, "The stores".
 
 `deploy/templates/calendar.service` (with the socket every listening role gets, `listen.socket`):
 `uvicorn portal.calendar:create_app --factory --fd 3`, as every service (docs/site.md, "updates without downtime"); the unit has no keytab and no secret —
 it checks the SSO's token for the audience `calendar` with the public key. The site file declares the
-app (`[[app]] id = "calendar"`, `audience = "calendar"`, routes `/calendar/api/` with `signin = false`
-and `/calendar/feed/` public, pages `/calendar`, widgets `today` 2x1 and `upcoming`), and
+app (`apps/calendar/app.toml`: `service = "calendar"`, routes `/calendar/api/` with `signin = false`
+and `/calendar/feed/` public, pages `/calendar`, widgets `today`, `upcoming` and `month`), and
 `tests/portal/test_calendar.py` covers the rules, the span, the feed and who sees what.
 
 ## Not here (on purpose)
 
-Invitations and attendees (`ATTENDEE`, replies), CalDAV, a two-way sync with a phone, time zones
-in the record (an instant is enough), alarms, and agents' schedules beside the events
+Invitations and attendees (`ATTENDEE`, replies), time zones in the record (an instant is enough), an
+event's alarms, and agents' schedules beside the events
 (docs/projects.md names them for later). A project's calendar is its members' alone; there is no
 public or read-only sharing beyond the feed.

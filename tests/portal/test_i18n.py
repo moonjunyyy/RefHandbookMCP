@@ -1,5 +1,5 @@
-"""The site in more than one language (portal/i18n.py, web/src/lib/i18n.ts): every text a person reads
-goes through t(), and every one has its English. Korean left outside t() is a text no other language
+"""The site in more than one language (portal/i18n.py, web/frame/i18n.ts): every text a person reads
+goes through t(), and every one has its English, in the catalogue of the app that says it. Korean left outside t() is a text no other language
 gets; a t() with no English shows Korean to an English reader. A line may say `i18n: data` where its
 Korean is data (a language's own name), not a text to translate. A table built before the language is
 known marks its texts N_() (n_() in the pages) and shows t(TABLE[x])."""
@@ -20,11 +20,12 @@ ROOT = Path(__file__).resolve().parents[2]
 HANGUL = re.compile(r"[가-힣ㄱ-ㆎ]")
 EXEMPT = "i18n: data"
 
-# ── the pages app (TypeScript) ───────────────────────────────────────────
+# ── the front (TypeScript) ───────────────────────────────────────────────
 
-WEB = ROOT / "web" / "src"
+WEB = ROOT / "web"
 T_CALL = re.compile(r"\b(?:t|n_)\(\s*'((?:[^'\\]|\\.)*)'")
 ENTRY = re.compile(r"^\s*'((?:[^'\\]|\\.)*)'\s*:\s*'(?:[^'\\]|\\.)*',?\s*$", re.M)
+WORDS = re.compile(r"""^import \{[^}]*\bt\b[^}]*\} from '(\.[^']*i18n[^']*)';$""", re.M)
 
 
 def _ts_code(text: str) -> str:
@@ -39,25 +40,40 @@ def _ours(p: Path) -> bool:
 
 
 def _web_sources() -> list[Path]:
-    pages = [p for p in sorted(WEB.rglob("*.ts")) if "i18n" not in p.relative_to(WEB).parts[:1] and _ours(p)]
-    return pages + [p for p in sorted((WEB.parent / "widgets").glob("*.ts")) if _ours(p)]  # the widgets speak the pages' words
+    return [p for top in ("src", "shared", "widgets", "parts", "frame") for p in sorted((WEB / top).rglob("*.ts")) if "i18n" not in p.parts and p.name != "i18n.ts" and _ours(p)]
 
 
-def _web_catalog() -> dict[str, str]:
-    out = {}
-    for p in filter(_ours, (WEB / "i18n" / "en").glob("*.ts")):
-        for m in ENTRY.finditer(p.read_text()):
-            out[m.group(1)] = p.name
+def _said() -> dict[Path, dict[str, set[str]]]:
+    """The texts said with each catalogue: {en.ts: {text: files}}. Which one a file speaks with is what it takes its t() from."""
+    out: dict[Path, dict[str, set[str]]] = {}
+    for p in _web_sources():
+        texts = {m.group(1) for m in T_CALL.finditer(_ts_code(p.read_text()))}
+        if not texts:
+            continue
+        came = WORDS.search(p.read_text())
+        assert came, f"{p.relative_to(ROOT)}: whose words are these? (import {{ t }} from the app's i18n)"
+        at = (p.parent / came[1]).resolve()  # i18n/<app>, or i18n (a file beside its folder, or the folder's index)
+        en = at / "en.ts" if at.is_dir() else at.parent / "en" / f"{at.name}.ts"
+        for x in texts:
+            out.setdefault(en, {}).setdefault(x, set()).add(p.name)
     return out
 
 
-def test_every_text_of_the_pages_has_its_english():
-    have = _web_catalog()
-    missing = sorted({m.group(1) for p in _web_sources() for m in T_CALL.finditer(_ts_code(p.read_text()))} - set(have))
-    assert not missing, f"{len(missing)} texts with no English (web/src/i18n/en/): {missing[:20]}"
+def test_every_text_has_its_english_where_it_is_said_and_none_is_left_over():
+    """An app's catalogue holds what the app says, all of it and nothing else: it goes with the app, wherever the app goes."""
+    said = _said()
+    assert len(said) >= 12, sorted(said)
+    wrong = []
+    for en, texts in said.items():
+        have = {m.group(1) for m in ENTRY.finditer(en.read_text().replace(":\n", ":"))}
+        name = en.relative_to(ROOT)
+        wrong += [f"{name}: no English for {x!r} ({', '.join(sorted(texts[x]))})" for x in sorted(set(texts) - have)]
+        if "frame" not in name.parts:  # the frame's has the words of the server's parts too
+            wrong += [f"{name}: nobody says {x!r}" for x in sorted(have - set(texts))]
+    assert not wrong, f"{len(wrong)}:\n" + "\n".join(wrong[:30])
 
 
-def test_no_korean_is_left_outside_t_in_the_pages():
+def test_no_korean_is_left_outside_t():
     left = []
     for p in _web_sources():
         for n, line in enumerate(_ts_code(p.read_text()).splitlines(), 1):

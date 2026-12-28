@@ -34,12 +34,13 @@ import base64
 import contextlib
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
-from . import work_api, workqueue
+from . import reports, work_api, workqueue
 from .agents.fs import FileSystem, shown
 from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
 from .kernel import sessions
@@ -55,7 +56,8 @@ SHOW = 20_000  # characters of output a tool result shows
 MAX_WAIT = 50.0  # seconds a call may wait for its job; nothing else waits for one
 LIVE = tuple(s for s, classes in JOB_STATES.items() if "live" in classes)  # a job not yet ended
 CALL_SHOWN = 160  # characters of a run's call that its plan quotes
-NO_WAIT = "Do not check it again in this turn: go on with other work, or end the turn and say it is running."
+BESIDE = "It goes on beside the work: do the next piece meanwhile"  # how the answer of a job not yet ended ends
+QUEUE_SHOWN = 6000  # characters of a job's output its item in the queue shows
 
 
 def configure(resolve: Callable[[], Handbook], lock: threading.RLock) -> None:
@@ -64,6 +66,7 @@ def configure(resolve: Callable[[], Handbook], lock: threading.RLock) -> None:
     so other calls, and the runner's threads, go on."""
     global _resolve, _lock
     _resolve, _lock = resolve, lock
+    workqueue.job_says = lambda jid: _render(W(), W().job(jid), QUEUE_SHOWN)
 
 
 def _locked(fn: Callable[..., str]) -> Callable[..., str]:
@@ -143,6 +146,7 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
     head = f"{j['id']} {_call(a)}: {j['state']}"
     if j["state"] in LIVE:
         return _promise(ws, j, head)
+    _note_missing(ws, j)
     head += f" (exit {a.get('exit', '-')}, {_flight(j)})" + (f" — {a['error']}" if a.get("error") else "")
     out = [head]
     for which in ("stdout", "stderr"):
@@ -156,6 +160,21 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
     if plans := _awaiting(ws, j["id"]):
         out.append(f"PLAN {_names(ws, plans)} awaited this run: record what it shows, then set the plan done.")
     return "\n".join(out)
+
+
+_NOTED: dict[str, None] = {}  # the jobs whose output was looked through, the last of them (a job is shown more than once)
+
+
+def _note_missing(ws: Workspace, j: dict[str, Any]) -> None:
+    """The commands a run's container had not got, counted once a run on the site's list of what stood in the way."""
+    if reports.reach is None or j["id"] in _NOTED:
+        return
+    _NOTED[j["id"]] = None
+    while len(_NOTED) > 512:
+        _NOTED.pop(next(iter(_NOTED)))
+    tail = "\n".join(ws.output(j, which)[-65536:] for which in ("stdout", "stderr"))
+    for c in reports.missing_commands(tail.encode()):
+        reports.seen(f"no such command in the container: {c}", at="sandbox")
 
 
 def _formed(j: dict[str, Any]) -> list[str]:
@@ -205,15 +224,47 @@ def _names(ws: Workspace, plans: list[dict[str, Any]]) -> str:
     return ", ".join(work_api.called(ws.g, p["id"]) for p in plans)
 
 
+def _behind(ws: Workspace, j: dict[str, Any]) -> list[str]:
+    """Why a job has not started: what its container runs now, as many as it runs at once, and how many wait before it."""
+    a = j["attrs"]
+    if j["state"] != "queued" or a.get("build"):
+        return []
+    try:
+        limit = int(ws.policy(a["policy"])["attrs"].get("concurrent", 2))
+    except WorkspaceError:
+        return []
+    others = [ws.g.node(i) for (i,) in ws.g.db.execute(
+        "SELECT id FROM k_nodes WHERE type = 'job' AND state IN ('queued', 'running') AND "
+        "json_extract(attrs, '$.policy') = ? AND json_extract(attrs, '$.build') IS NULL AND id != ?", (a["policy"], j["id"]))]
+    on = [o for o in others if o["state"] == "running"]
+    before = sum(o["state"] == "queued" and (o["attrs"].get("submitted") or 0) < (a.get("submitted") or 0) for o in others)
+    if len(on) < limit:
+        return []
+    runs = "; ".join(f"{o['id']} {_short(_call(o['attrs']))} {_flight(o)}" for o in on[:4])
+    return [f"WAITS: container {a['policy']!r} runs {limit} at once, over all of the user's conversations: {runs}."
+            + (f" {before} more wait before this one." if before else "")
+            + " How many is its policy's `concurrent`, the user's to raise."]
+
+
+def _short(call: str) -> str:
+    call = call.replace("\n", " ")
+    return call if len(call) <= 48 else call[:47] + "…"
+
+
 def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
-    """What a job not yet ended gives back at once: how long it has been where it is, and the plan that keeps its
-    promise, or that none does and how to make one."""
-    plans = _awaiting(ws, j["id"])
-    keep = (f"PROMISE: plan {_names(ws, plans)} awaits it: when the job ends the plan turns {work.DUE}, and start "
-            f"lists it under {work_api.DUE_HEADING}." if plans else
-            "PROMISE: none: no plan awaits it, so only a check brings its result back. Make one: job(action='check', "
-            f"id='{j['id']}', session=<the session>, topic=<a topic>, why=<what the result is for>).")
-    return "\n".join([f"{head} {_flight(j)}", keep, NO_WAIT])
+    """What a job not yet ended gives back at once: how long it has been where it is, and what keeps its promise — the
+    item of the queue it comes up as, the plan of a topic that awaits it — or that only a check brings it back."""
+    plans, item = _awaiting(ws, j["id"]), workqueue.job_item(ws.g, j["id"])
+    out = [f"{head} {_flight(j)}", *_behind(ws, j)]
+    if plans:
+        out.append(f"PROMISE: plan {_names(ws, plans)} awaits it: when the job ends the plan turns {work.DUE}, and start "
+                   f"lists it under {work_api.DUE_HEADING}.")
+    if item:
+        out.append(f"{BESIDE}. Item {item} of the queue is this job: once it has ended, pop and ack hand it to you with what it came to.")
+    else:
+        out.append(f"{BESIDE}, and ask after it between one piece and the next: job(action='check', id='{j['id']}')."
+                   + ("" if plans else " With session= the queue would hand it to you."))
+    return "\n".join(out)
 
 
 def _plan_text(call: str, why: str) -> str:
@@ -424,13 +475,22 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     read-write, by the same paths `files` uses. The rest of its root goes when the command ends.
     Its output comes back if it ends within `wait` seconds (at most 50); otherwise its promise, at once, and it
     goes on. Name the `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
-    topic awaits it, so the result comes back even to a later conversation. Never wait for it: go on, or end the
-    turn. `timeout` bounds the run (at most the container's)."""
+    topic awaits it, so the result comes back even to a later conversation. With a `session` alone the queue holds
+    it: go on with the work, and what has ended comes up as the next item. Several that do not need each other: give
+    each `wait=0`, and they run side by side, as many as the container runs at once. `timeout` bounds the run (at
+    most the container's)."""
     ws = W()
     _sweep(ws)
     plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
     jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
-    return _started(ws, jid, wait, plan, session=session)
+    slept = _SLEEPS.match(command)
+    warn = ([f"HINT: a line that begins by sleeping holds one of the places its container runs at once. {BESIDE}; what a job "
+             "came to comes up in the queue (pop, ack) once it has ended, or by job(action='check') between two pieces."]
+            if slept and float(slept[1]) >= 10 else None)
+    return _started(ws, jid, wait, plan, warn, session=session)
+
+
+_SLEEPS = re.compile(r"\s*sleep\s+(\d+(?:\.\d+)?)s?\b")
 
 
 def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,
@@ -438,6 +498,9 @@ def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, 
     _ensure_runner(ws)
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
+    if j["state"] in LIVE and session.strip():
+        with contextlib.suppress(sessions.SessionError), ws.g.tx():  # a session that is not open: said below (_held)
+            workqueue.await_job(ws.g, sessions.get(ws.g, session.strip(), work_api.STORE)["id"], jid, _call(j["attrs"]))
     return "\n".join([*(warn or []), _render(ws, ws.job(jid)), *([said] if said else []), *_held(ws, session)])
 
 
@@ -499,6 +562,9 @@ def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str =
             else:
                 plan = _binding(ws, session, topic, basis, why, _call(j["attrs"]))
                 said = _bind(ws, j["id"], plan)
+        if (j := ws.job(j["id"]))["state"] not in LIVE:
+            with ws.g.tx():
+                workqueue.job_read(ws.g, j["id"], f"read back: {j['state']}")
         return "\n".join([_render(ws, ws.job(j["id"])), *([said] if said else []), *_held(ws, session)])
     if action == "output":
         text = ws.output(ws.job(id), which)

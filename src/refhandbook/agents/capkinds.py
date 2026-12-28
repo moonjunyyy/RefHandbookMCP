@@ -322,7 +322,8 @@ def in_use(reg: Registry) -> set[str]:
         for p in (n["attrs"].get("layers") or []) if n else []:
             m = PIN_RE.match(p)
             if m and m.group(2):
-                out.add(layer_dir(m.group(1), int(m.group(2))))
+                d = layer_dir(m.group(1), int(m.group(2)))
+                out |= {d, _store(reg).given()(d)}  # what it stacks goes by the one name (LayerStore.resolve)
     return out
 
 
@@ -338,7 +339,9 @@ def share_unit(ws: Any, entry: str) -> Callable[[], str]:
     if name.startswith(SYS):
         raise CapError(f"{name} is the server's already")
     d, store = layer_dir(name, int(n)), ws.layer_store()
-    base = store.get(d).base
+    base, was = store.get(d).base, store.given()(d)
+    if was != d:  # given before
+        return lambda: "@".join(was.rsplit(".v", 1))
     given = [layer_dir(p, int(v)) for x in ws.dev_policy_spec()["layers"] for p, _, v in [x.partition("@")] if p != SYS + name]
     if found := store.clash([d, *(x for x in given if store.get(x).base == base)]):
         raise CapError(f"{name}@{n}: {found[0]} and {found[1]} both hold /{found[2]}, and differently: build one over the "

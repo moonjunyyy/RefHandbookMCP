@@ -55,12 +55,27 @@ const EN = {
   "서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.": "The server is not reachable. Try again in a moment.",
   "요청이 실패했습니다 ({status})": "The request failed ({status})",
   "내 메뉴": "My menu",
+  "불러오는 중…": "Loading…",
+  "불러오지 못했습니다.": "Could not load this.",
+  "다시 시도": "Retry",
   "앱": "Apps",
   "설정": "Settings",
   "로그아웃": "Sign out",
   "로그인": "Sign in",
   "도움말": "Help",
+  "보기": "See it",
+  "보내기": "Send",
+  "내용": "Text",
+  "불편 알리기": "Report a problem",
+  "무엇을 하려다 어디서 막혔나요?": "What were you doing, and where did it stop you?",
+  "화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.": "The page’s address {at} goes with it. Only you and the administrators see it.",
+  "알렸습니다. 답은 보드의 제보에 남습니다.": "Reported. The answer will be under Reports on the board.",
+  "알리기": "Report",
+  "저장하지 않은 변경을 버리고 이동할까요?": "Discard unsaved changes and leave?",
+  "이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다.": "The files of this page did not come. Reload to fetch them again.",
+  "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
+  "저장": "Save",
   "취소": "Cancel",
   "열기": "Open",
   "메뉴": "Menu",
@@ -70,7 +85,9 @@ const EN = {
   "이 목록": "this list",
   // the widgets' parts (frame/widgets.ts)
   "{n}개 더": "{n} more",
+  "{title} 메뉴": "{title} menu",
   "{n}개": "{n}",
+  "방금": "just now",
   "이전 달": "Previous month",
   "다음 달": "Next month",
   "적음": "Few",
@@ -101,9 +118,28 @@ function setLang(pref) {
 const lang = () => current$1;
 const locale = () => LOCALES[current$1] ?? "ko-KR";
 const n_ = (text) => text;
-function t(text, values2) {
-  const out = (current$1 === "ko" ? void 0 : CATALOGS[current$1]?.[text]) ?? text;
+const said$1 = (text, catalog, values2) => {
+  const out = catalog?.[text] ?? text;
   return values2 ? out.replace(/\{(\w+)\}/g, (m, k) => k in values2 ? String(values2[k]) : m) : out;
+};
+function t(text, values2) {
+  return said$1(text, CATALOGS[current$1], values2);
+}
+const brought = [];
+function words(from) {
+  const have = {};
+  brought.push({ from, have });
+  return { t: (text, values2) => said$1(text, have[current$1], values2), n_ };
+}
+async function speak() {
+  await Promise.all(brought.map(async ({ from, have }) => {
+    if (have[current$1] || !from[current$1]) return;
+    try {
+      have[current$1] = (await from[current$1]()).default;
+    } catch (e) {
+      console.warn("words", current$1, e);
+    }
+  }));
 }
 const COLOR_ROLES = ["bg", "card", "soft", "text", "muted", "line", "accent", "link", "ok", "warn", "bad"];
 function normalizeHex(value) {
@@ -189,6 +225,8 @@ const frame = {
   frame: 0,
   cards: [],
   pages: [],
+  kinds: {},
+  parts: {},
   menu: [],
   sizes: [],
   grid: 1,
@@ -215,11 +253,11 @@ const inRange = (value, max) => typeof value === "number" && Number.isInteger(va
 const fontSheet = (id, look = frame.look) => `${look.fonts}${id}.css`;
 function previewFonts(ids = []) {
   for (const id of ids) {
-    const href = fontSheet(id);
+    const href2 = fontSheet(id);
     if (!frame.look.fonts || document.head.querySelector(`link[data-font-preview="${CSS.escape(id)}"]`)) continue;
     const l = document.createElement("link");
     l.rel = "stylesheet";
-    l.href = href;
+    l.href = href2;
     l.dataset.fontPreview = id;
     document.head.append(l);
   }
@@ -272,11 +310,11 @@ function putLook(t2) {
   for (const [k, v] of Object.entries({ ...dark ? t2.dark : t2.light, ...t2.both })) el.style.setProperty(`--${k}`, v);
   const kept = Array.from(document.head.querySelectorAll("link[data-look-font]"));
   for (const l of kept) if (!t2.fonts.includes(l.getAttribute("href") ?? "")) l.remove();
-  for (const href of t2.fonts) {
-    if (kept.some((l2) => l2.getAttribute("href") === href && l2.isConnected)) continue;
+  for (const href2 of t2.fonts) {
+    if (kept.some((l2) => l2.getAttribute("href") === href2 && l2.isConnected)) continue;
     const l = document.createElement("link");
     l.rel = "stylesheet";
-    l.href = href;
+    l.href = href2;
     l.setAttribute("data-look-font", "");
     document.head.append(l);
   }
@@ -326,6 +364,12 @@ function fromStored(raw, cards) {
     };
     p.apps = ids.filter((id) => !hidden.has(id)).sort((a, b) => rank(a) - rank(b));
   }
+  for (const c of cards) for (const w of c.widgets) {
+    const [app, id] = (w.was ?? "").split("/");
+    if (!id || !p.home.some((x) => x.app === app && x.widget === id)) continue;
+    p.home = p.home.map((x) => x.app === app && x.widget === id ? { ...x, app: c.id, widget: w.id } : x);
+    if (p.apps.includes(app) && !p.apps.includes(c.id)) p.apps = p.apps.flatMap((x) => x === app ? [x, c.id] : [x]);
+  }
   if (!THEMES.includes(p.theme)) p.theme = "auto";
   if (!p.look || typeof p.look !== "object" || Array.isArray(p.look)) p.look = {};
   return p;
@@ -346,6 +390,8 @@ async function load() {
   }
   frame.cards = (frame.cards ?? []).map((c) => ({ description: "", about: "", tags: [], code: [], icon: "", href: "", optional: true, default: false, links: [], widgets: [], ...c })).map((c) => typeof c.code === "string" ? { ...c, code: c.code ? [{ label: "", value: c.code }] : [] } : c);
   frame.menu ??= [];
+  frame.kinds ??= {};
+  frame.parts ??= {};
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: "1x1", cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given = frame.look ?? {};
@@ -387,6 +433,7 @@ async function load() {
   }
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
+  await speak();
   remember();
   return frame;
 }
@@ -420,6 +467,28 @@ function ownCard(base = document.baseURI) {
   const m = /\/apps\/([^/]+)\//.exec(new URL(base).pathname);
   return m ? frame.cards.find((c) => c.id === m[1]) : void 0;
 }
+class NotBrought extends Error {
+  constructor(module, cause) {
+    super(t("이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다."));
+    this.module = module;
+    this.cause = cause;
+  }
+  module;
+  cause;
+}
+async function bring(module) {
+  let mod;
+  try {
+    mod = await import(
+      /* @vite-ignore */
+      module
+    );
+  } catch (e) {
+    throw new NotBrought(module, e);
+  }
+  await speak();
+  return mod;
+}
 const main = () => document.getElementById("main");
 class ApiError extends Error {
   constructor(status, code, message2) {
@@ -435,15 +504,19 @@ async function call(method, url, body) {
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== void 0) headers["Content-Type"] = "application/json";
   let r;
-  try {
-    r = await fetch(url, {
-      method,
-      headers,
-      body: body === void 0 ? void 0 : JSON.stringify(body),
-      credentials: "same-origin"
-    });
-  } catch {
-    throw new ApiError(0, "network", t("서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요."));
+  for (let again = 0; ; again++) {
+    try {
+      r = await fetch(url, {
+        method,
+        headers,
+        body: body === void 0 ? void 0 : JSON.stringify(body),
+        credentials: "same-origin"
+      });
+      break;
+    } catch {
+      if (method !== "GET" || again === 2) throw new ApiError(0, "network", t("서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요."));
+      await new Promise((go2) => setTimeout(go2, 400 * 4 ** again));
+    }
   }
   const text = await r.text();
   let data = null;
@@ -474,9 +547,9 @@ const account = () => api(`${frame.portal}/api/v1`);
 function message(e) {
   return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
 }
-function current(href) {
+function current(href2) {
   const path = location.pathname.replace(/\/$/, "") || "/";
-  const h2 = href.replace(/\/$/, "") || "/";
+  const h2 = href2.replace(/\/$/, "") || "/";
   return h2 === "/" ? path === "/" : path === h2 || path.startsWith(h2 + "/");
 }
 function hoverMenu(d) {
@@ -643,6 +716,7 @@ function header() {
           own.flatMap((c) => [h("a", { href: c.href }, c.title), ...c.links.filter((l) => l.href !== c.href).map((l) => h("a", { href: l.href }, l.label))]),
           h("a", { href: "/apps" }, t("앱")),
           h("a", { href: "/settings" }, t("설정")),
+          heard() && h("button", { type: "button", onclick: () => void report() }, t("불편 알리기")),
           pageHelp && h("button", { type: "button", onclick: () => pageHelp?.() }, t("사용 안내")),
           h("hr"),
           h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
@@ -657,6 +731,7 @@ function header() {
   if (top && typeof ResizeObserver !== "undefined") {
     barWatch?.disconnect();
     barWatch = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--head-h", `${getComputedStyle(top).position === "sticky" ? Math.round(top.getBoundingClientRect().height) : 0}px`);
       const w = Math.round(top.getBoundingClientRect().width);
       if (w !== barWidth) {
         barWidth = w;
@@ -665,8 +740,8 @@ function header() {
     });
     barWatch.observe(top);
   }
-  if (!closing) {
-    closing = true;
+  if (!closing$1) {
+    closing$1 = true;
     document.addEventListener("click", (ev) => {
       for (const d of nav.querySelectorAll("details[open]")) if (!d.contains(ev.target)) d.removeAttribute("open");
     });
@@ -675,7 +750,7 @@ function header() {
     });
   }
 }
-let closing = false;
+let closing$1 = false;
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
@@ -739,12 +814,12 @@ function settle(row, name = "") {
   else requestAnimationFrame(place);
   return row;
 }
-function tabCurrent(href, all) {
+function tabCurrent(href2, all) {
   const path = location.pathname.replace(/\/$/, "");
   const norm2 = (x) => x.replace(/\/$/, "");
   const under = all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/"));
   const best = under.sort((a, b) => norm2(b).length - norm2(a).length)[0];
-  return best !== void 0 && norm2(best) === norm2(href);
+  return best !== void 0 && norm2(best) === norm2(href2);
 }
 function section(heading, ...body) {
   return h("section", { class: "card section" }, heading && h("h2", null, heading), ...body);
@@ -753,7 +828,29 @@ function empty(text) {
   return h("p", { class: "empty muted" }, text);
 }
 function help(text) {
-  return h("details", { class: "help" }, h("summary", { title: t("도움말") }, "i"), h("p", null, text));
+  const words2 = h("p", null, text);
+  const d = h("details", { class: "help" }, h("summary", { title: t("도움말") }, "i"), words2);
+  const away = (ev) => {
+    if (!(ev.target instanceof Node && d.contains(ev.target))) d.open = false;
+  };
+  const esc = (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      d.open = false;
+      d.querySelector("summary")?.focus();
+    }
+  };
+  d.addEventListener("toggle", () => {
+    for (const [f, fn] of [["pointerdown", away], ["focusin", away], ["keydown", esc]]) d.open ? document.addEventListener(f, fn, true) : document.removeEventListener(f, fn, true);
+    if (!d.open) return;
+    words2.style.setProperty("--shift", "0px");
+    const r = words2.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12;
+    if (r.right > edge) words2.style.setProperty("--shift", `${Math.max(12 - r.left, edge - r.right)}px`);
+    if (r.bottom > innerHeight) words2.scrollIntoView({ block: "nearest" });
+  });
+  words2.addEventListener("click", (ev) => ev.preventDefault());
+  return d;
 }
 function meta(...children) {
   return h("p", { class: "meta" }, ...children);
@@ -788,12 +885,30 @@ function showPending() {
   if (pending) flash(...pending);
   pending = null;
 }
+const heard = () => frame.uid ? frame.cards.find((c) => c.reports)?.reports : void 0;
+async function report(what = "") {
+  const to = heard();
+  if (!to) return;
+  const names = location.pathname.split("/").slice(1), own = names.findIndex((s) => !/^[a-z-]+$/.test(s));
+  const at = `/${(own < 0 ? names : names.slice(0, own)).join("/")}`;
+  const text = h("textarea", { name: "report", class: "long", required: true, maxlength: 2e3, placeholder: t("무엇을 하려다 어디서 막혔나요?") }, what && `${what}
+`);
+  if (!await dialog(t("불편 알리기"), h(
+    "div",
+    null,
+    h("label", null, t("내용"), text),
+    h("p", { class: "muted small" }, t("화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.", { at }))
+  ), { ok: t("보내기") })) return;
+  if (await act(null, () => api(to.post).post("", { text: text.value, at }))) {
+    flash("ok", t("알렸습니다. 답은 보드의 제보에 남습니다."), { label: t("보기"), run: () => go(to.page) });
+  }
+}
 async function act(button2, fn) {
   if (button2) button2.disabled = true;
   try {
     return await fn();
   } catch (e) {
-    flash("error", message(e));
+    flash("error", message(e), e instanceof ApiError && e.status >= 500 && heard() ? { label: t("알리기"), run: () => void report(message(e)) } : void 0);
     return void 0;
   } finally {
     if (button2) button2.disabled = false;
@@ -812,10 +927,10 @@ document.addEventListener("keydown", (ev) => {
 });
 function labelCells() {
   for (const table of document.querySelectorAll(".table-wrap > table:not(.files)")) {
-    const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
+    const names = [...table.querySelectorAll("thead th")].map((th) => th.dataset.name ?? th.textContent?.trim() ?? "");
     for (const tr of table.querySelectorAll("tbody tr"))
       [...tr.children].forEach((td, i) => {
-        const n = names[i] ?? "";
+        const n = td.colSpan > 1 ? "" : names[i] ?? "";
         if (td.getAttribute("data-label") !== n) td.setAttribute("data-label", n);
       });
   }
@@ -915,6 +1030,15 @@ function dialog(heading, body, opts = {}) {
     d.addEventListener("close", () => {
       resolve(d.returnValue === "ok");
       d.remove();
+    });
+    d.addEventListener("cancel", (ev) => {
+      const said2 = d.querySelector("details.help[open]");
+      if (said2) {
+        said2.open = false;
+        ev.preventDefault();
+        return;
+      }
+      if ([...d.querySelectorAll("textarea")].some((x) => x.value.trim() && x.value !== x.defaultValue) && !confirm(t("쓰던 글을 버릴까요?"))) ev.preventDefault();
     });
     d.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" || ev.isComposing) return;
@@ -1085,6 +1209,43 @@ function menuButton(build, label = t("더 보기")) {
   }, "⋯");
   return b;
 }
+function fold(one, attrs = {}) {
+  const body = h("div", { class: "fold-body" });
+  let drawn = false;
+  const draw = async () => {
+    if (drawn) return;
+    drawn = true;
+    try {
+      replace(body, await one.body());
+    } catch (e) {
+      drawn = false;
+      replace(body, h("p", { class: "flash error" }, message(e)));
+    }
+  };
+  const lid = h("details", { open: !!one.open }, h(
+    "summary",
+    null,
+    h("span", { class: "fold-head" }, h("span", { class: "fold-title", title: one.title }, one.title), one.marks),
+    one.aside && h("span", { class: "fold-aside" }, one.aside),
+    one.hint && h("span", { class: "fold-hint" }, one.hint)
+  ), body);
+  lid.addEventListener("toggle", () => {
+    if (lid.open) void draw();
+    one.toggled?.(lid.open);
+  });
+  if (one.open) void draw();
+  if (one.menu) onMenu(lid.querySelector("summary"), one.menu, { label: one.title });
+  return h("article", { ...attrs, class: `fold ${attrs.class ?? ""}`.trim() }, lid, one.menu && menuButton(one.menu, t("{title} 메뉴", { title: one.title })));
+}
+function folds(lines, few = lines.length) {
+  const shown = Math.max(few, lines.map((x) => x.querySelector("details")?.open).lastIndexOf(true) + 1), rest = lines.length - shown;
+  const list = h("div", { class: "folds" }, rest > 1 ? lines.slice(0, shown) : lines);
+  if (rest > 1) list.append(h("p", { class: "folds-more" }, button(t("{n}개 더", { n: rest }), () => {
+    replace(list, lines);
+    lines[shown].querySelector("summary")?.focus();
+  }, "link")));
+  return list;
+}
 let openPeek = null;
 function closePeek() {
   openPeek?.close();
@@ -1145,16 +1306,34 @@ function go(path) {
   history.pushState(null, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
-function link(href, ...children) {
-  return h("a", { href }, ...children);
+function link(href2, ...children) {
+  return h("a", { href: href2 }, ...children);
 }
-function primaryLink(href, text) {
-  const a = link(href, text);
+function primaryLink(href2, text) {
+  const a = link(href2, text);
   a.className = "primary";
   return a;
 }
 const when = (ts) => ts ? new Date(ts * 1e3).toLocaleString(locale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-";
 const num = (n) => n ? n.toLocaleString(locale()) : "-";
+function href(kind, id = "") {
+  if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
+  return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
+}
+function ref(kind, id, words2 = id) {
+  const to = href(kind, id);
+  return to ? link(to, words2) : words2 instanceof HTMLElement ? words2 : h("span", null, words2);
+}
+const person = (uid) => ref("person", uid, h("code", null, uid));
+async function parts(app) {
+  const module = frame.parts[app];
+  try {
+    return module ? await bring(module) : null;
+  } catch (e) {
+    console.warn("parts", app, e);
+    return null;
+  }
+}
 function store(app) {
   const uid = frame.uid;
   const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
@@ -1199,8 +1378,17 @@ function store(app) {
   return {
     uid,
     put,
-    async get(key) {
-      if (!uid) return kept(key);
+    async keys() {
+      if (!uid) return null;
+      try {
+        const r = await fetch(`/apps/${app}/api/store`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+        if (r.ok) return new Set((await r.json()).keys.map((k) => k.key));
+      } catch {
+      }
+      return null;
+    },
+    async get(key, held) {
+      if (!uid || held && !held.has(key)) return kept(key);
       try {
         const r = await fetch(at(key), { credentials: "same-origin" });
         if (r.ok) {
@@ -1229,7 +1417,19 @@ function store(app) {
     }
   };
 }
-const hostContext = () => ({ frame, prefs, t, lang: lang(), theme: frame.theme, go, api });
+const hostContext = () => ({ frame, prefs, t, lang: lang(), theme: frame.theme, go, api, href, ref, parts });
+let drafts = [];
+const unsaved = () => drafts.some((d) => d.at.isConnected && d.dirty());
+const closing = (ev) => {
+  if (unsaved()) {
+    ev.preventDefault();
+    ev.returnValue = "";
+  }
+};
+function mayLeave() {
+  return !unsaved() || window.confirm(t("저장하지 않은 변경을 버리고 이동할까요?"));
+}
+const MOVED = "page-moved";
 function pageContext(app, path) {
   const base = `/apps/${app}/`;
   const sheets = [];
@@ -1241,10 +1441,22 @@ function pageContext(app, path) {
     sheets.push(el);
     document.head.append(el);
   });
+  const guard2 = (at, dirty) => {
+    drafts.push({ at, dirty });
+    window.addEventListener("beforeunload", closing);
+  };
+  const move = (to) => {
+    if (!mayLeave()) return false;
+    history.pushState(null, "", to);
+    document.dispatchEvent(new Event(MOVED));
+    return true;
+  };
   return {
-    ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style },
+    ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style, guard: guard2, move },
     clear: () => {
       for (const el of sheets.splice(0)) el.remove();
+      drafts = [];
+      window.removeEventListener("beforeunload", closing);
     }
   };
 }
@@ -1275,10 +1487,7 @@ async function drawPage(draw, host, app, path) {
   }
 }
 async function mountPage(host, page, path) {
-  const mod = await import(
-    /* @vite-ignore */
-    page.module
-  );
+  const mod = await bring(page.module);
   if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
   return drawPage(mod.default, host, page.app, path);
 }
@@ -1342,7 +1551,24 @@ async function said(w, params) {
   }
   return out;
 }
+const mounted = /* @__PURE__ */ new Map();
+function unmount(cell) {
+  const m = mounted.get(cell);
+  if (!m) return;
+  mounted.delete(cell);
+  m.gone = true;
+  m.off();
+  const stop = m.stop;
+  m.stop = () => {
+  };
+  try {
+    stop();
+  } catch (e) {
+    console.warn("widget cleanup", e);
+  }
+}
 async function mount(cell, c, w, size = sizeOf(w.size), p) {
+  unmount(cell);
   const unit = isUnit(size);
   cell.classList.toggle("unit", unit);
   if (unit) {
@@ -1350,8 +1576,15 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
     return;
   }
   const body = h("div", { class: "widget-body" });
+  const cut2 = () => {
+    body.toggleAttribute("data-cut", body.scrollTop + body.clientHeight < body.scrollHeight - 2);
+  };
+  body.addEventListener("scroll", cut2, { passive: true });
+  const resize = new ResizeObserver(cut2), mutate = new MutationObserver(cut2);
+  resize.observe(body);
+  mutate.observe(body, { childList: true, subtree: true });
   const params = paramsOf(w, p);
-  const words = h("span", { class: "widget-said" });
+  const words2 = h("span", { class: "widget-said" });
   replace(cell, w.id === LAUNCHER ? null : h(
     "div",
     { class: "widget-head" },
@@ -1359,26 +1592,136 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
     h("a", { href: c.href }, c.title),
     " · ",
     p?.title || w.title,
-    words
+    words2
   ), body);
   if (!p?.title) void said(w, params).then((list) => {
-    if (list.length) replace(words, " — ", list.join(" · "));
+    if (list.length) replace(words2, " — ", list.join(" · "));
   });
+  const m = {
+    body,
+    gone: false,
+    busy: false,
+    stop: () => {
+    },
+    off: () => {
+      resize.disconnect();
+      mutate.disconnect();
+    },
+    run: async () => {
+      if (m.gone || m.busy || w.id === LAUNCHER || !w.href) return;
+      m.busy = true;
+      try {
+        const done = m.stop;
+        m.stop = () => {
+        };
+        try {
+          done();
+        } catch (e) {
+          console.warn("widget cleanup", e);
+        }
+        const mod = await bring(w.href);
+        if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
+        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
+        if (typeof stop !== "function") return;
+        if (m.gone) stop();
+        else m.stop = stop;
+      } catch (e) {
+        console.warn("widget", c.id, w.id, e);
+        if (m.gone) return;
+        body.removeAttribute("data-ready");
+        replace(body, launcher(c), failedNote(e, () => {
+          void m.run();
+        }));
+      } finally {
+        m.busy = false;
+      }
+    }
+  };
+  mounted.set(cell, m);
   if (w.id === LAUNCHER || !w.href) {
     replace(body, launcher(c));
     return;
   }
-  try {
-    const mod = await import(
-      /* @vite-ignore */
-      w.href
-    );
-    if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
-    await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
-  } catch (e) {
-    console.warn("widget", c.id, w.id, e);
-    replace(body, launcher(c));
+  watch();
+  await m.run();
+}
+const STALE_MS = 6e4;
+let hiddenAt = 0, today = "", watching = false;
+function refresh() {
+  today = dayKey(/* @__PURE__ */ new Date());
+  for (const [cell, m] of [...mounted]) {
+    if (!cell.isConnected) {
+      unmount(cell);
+      continue;
+    }
+    void m.run();
   }
+}
+function watch() {
+  if (watching) return;
+  watching = true;
+  today = dayKey(/* @__PURE__ */ new Date());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (hiddenAt && Date.now() - hiddenAt > STALE_MS || dayKey(/* @__PURE__ */ new Date()) !== today) refresh();
+    hiddenAt = 0;
+  });
+  const midnight = () => {
+    const n = /* @__PURE__ */ new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
+    setTimeout(() => {
+      if (document.visibilityState !== "hidden") refresh();
+      midnight();
+    }, next.getTime() - n.getTime());
+  };
+  midnight();
+}
+function loading(host) {
+  replace(host, h("p", { class: "muted small", role: "status" }, t("불러오는 중…")));
+}
+function failedNote(e, retry) {
+  return h(
+    "div",
+    { class: "widget-failed", "aria-live": "polite" },
+    h("p", { class: "muted small" }, t("불러오지 못했습니다."), " ", message(e)),
+    button(t("다시 시도"), () => retry(), "small")
+  );
+}
+function failed(host, e, retry) {
+  replace(host, failedNote(e, retry));
+}
+async function guard(host, run) {
+  let gone = false, stop = () => {
+  };
+  const go2 = async (again) => {
+    const ready = host.hasAttribute("data-ready");
+    if (!ready || again) loading(host);
+    try {
+      const out = await run();
+      if (typeof out === "function") {
+        if (gone) out();
+        else stop = out;
+      }
+      host.setAttribute("data-ready", "");
+    } catch (e) {
+      console.warn("widget", e);
+      if (gone || ready && !again) return;
+      host.removeAttribute("data-ready");
+      failed(host, e, () => {
+        void go2(true);
+      });
+    }
+  };
+  await go2(false);
+  return () => {
+    gone = true;
+    const s = stop;
+    stop = () => {
+    };
+    s();
+  };
 }
 function fit(ctx) {
   const per = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue("--cell-items"), 10);
@@ -1391,7 +1734,7 @@ function ago(when2, now = Date.now()) {
   const units = [["year", 31536e6], ["month", 2592e6], ["week", 6048e5], ["day", 864e5], ["hour", 36e5], ["minute", 6e4]];
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
   for (const [unit, size] of units) if (Math.abs(ms) >= size) return rtf.format(Math.round(ms / size), unit);
-  return rtf.format(0, "minute");
+  return t("방금");
 }
 function mark(el, colour) {
   if (colour && CSS.supports("color", colour)) el.style.setProperty("--mark", colour);
@@ -1449,9 +1792,9 @@ function meter(value, max, label) {
 }
 const LEVELS = 3;
 const level = (n, max) => n <= 0 || max <= 0 ? 0 : Math.max(1, Math.ceil(LEVELS * n / max));
-function dayStrip(days, today = /* @__PURE__ */ new Date()) {
+function dayStrip(days, today2 = /* @__PURE__ */ new Date()) {
   const max = Math.max(0, ...days.map((d) => d.n));
-  const now = dayKey(today);
+  const now = dayKey(today2);
   return h("ol", { class: "day-strip" }, days.map((d) => {
     const label = `${d.date.toLocaleDateString(locale(), { month: "long", day: "numeric", weekday: "long" })} · ${t("{n}개", { n: d.n })}`;
     const dots = h(
@@ -1675,6 +2018,8 @@ export {
   LANGS,
   LAUNCHER,
   LOOK_KINDS,
+  MOVED,
+  NotBrought,
   THEMES,
   account,
   act,
@@ -1699,18 +2044,23 @@ export {
   drawPage,
   editedColors,
   empty,
+  failed,
   fit,
   flash,
   flashNext,
+  fold,
+  folds,
   fontSheet,
   form,
   frame,
   go,
   groupHead,
+  guard,
   guide,
   h,
   header,
   help,
+  href,
   isUnit,
   items,
   keys,
@@ -1720,10 +2070,12 @@ export {
   legend,
   link,
   load,
+  loading,
   locale,
   lookColors,
   lookTokens,
   main,
+  mayLeave,
   menu,
   menuButton,
   message,
@@ -1742,11 +2094,16 @@ export {
   pageAt,
   pageHead,
   paramsOf,
+  parts,
   peek,
+  person,
   prefs,
   previewFonts,
   primaryLink,
+  ref,
+  refresh,
   replace,
+  report,
   resolveLang,
   savePrefs,
   section,
@@ -1765,9 +2122,11 @@ export {
   tile,
   title,
   toggle,
+  unmount,
   values,
   version,
   when,
   widgetList,
-  widgetsOf
+  widgetsOf,
+  words
 };

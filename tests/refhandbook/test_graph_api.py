@@ -77,6 +77,7 @@ def test_an_entry_opens_into_its_rows_their_basis_links_and_their_tags(client):
     assert seen["id"] == geo and set(nodes) == {e1, e2, "tag:charts"}
     assert (nodes[e2]["type"], nodes[e2]["kind"], nodes[e2]["state"], nodes[e2]["label"]) == ("row", "object", "established", "E2")
     assert nodes[e2]["title"] == "E2 · its chart" and nodes[e1]["mark"] is False
+    assert nodes[e2]["done"] is False  # finished or not, by the state's class: the page draws the open ones apart
     assert {(x["s"], x["t"], x["kind"]) for x in seen["links"]} == {(e2, e1, "basis"), (e2, "tag:charts", "tag")}
     assert get(client, "/graph/entry", id=e1).status_code == 404  # a statement is not an entry
     assert get(client, "/graph/entry", id="n:nothing").status_code == 404

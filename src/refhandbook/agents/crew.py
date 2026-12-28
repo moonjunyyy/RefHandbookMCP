@@ -38,6 +38,7 @@ import logging
 import os
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -51,16 +52,17 @@ from ..store import HandbookError
 from . import costs
 from . import providers as P
 from .http import Client, HttpError
-from .keys import Key, KeyError_, KeyStore, scrub
+from .keys import RELIST, Key, KeyError_, KeyStore, scrub
 from . import flows
 from .presets import Presets
-from .team import NOTE_KINDS, ROLES, Team, TeamError, render_note
-from .branches import branch_name
+from .team import NOTE_KINDS, ROLES, Team, TeamError, effort_of, render_note
+from .branches import Branches, branch_name
 from .workspace import Workspace
 
 log = logging.getLogger("refhandbook.crew")
 
 K = "kernel"
+RELIST_WAIT = 20.0  # seconds the first agent on a key waits for a newer model list, at most
 LEASE = 120.0  # seconds; renewed before every step and while waiting
 TICK = 1.0
 SHOW = 6000  # characters of a tool result the model sees (head and tail of longer output)
@@ -113,14 +115,20 @@ How to work:
   it rests on in refs. Others see your notes by id; post=true shares a note with the whole run.
 - The sandbox (sh, read, write, ls) has no network unless the user's policy allows it; your working
   directory there is your run's directory under /work, shared with your team.
-- Spawn only for independent, context-heavy subtasks; give a child the note ids it needs (give),
-  not long text. Prefer the cheaper models for workers when the grant offers them (spawn's model).
-- Read your children's results with wait before you finish; you cannot finish while one is unread.
-- A note becomes verified only when another agent checks it (verify). Never verify your own note.
+{team}- A note becomes verified only when another agent checks it (verify). Never verify your own note.
 - End with finish(outcome, text, refs): text is what your parent (or the user) reads; refs carry the
   notes that back it. If finish is refused, the refusal says what is missing.
 - Stuck on a known kind of problem? lookup the symptom in the handbook and follow the card.
 """
+
+# what an agent that may spawn is told besides (a flow's plain block works alone: it has no such tools)
+TEAM = """\
+- Spawn only for independent, context-heavy subtasks; give a child the note ids it needs (give),
+  not long text. Where your brief leaves the model of those you spawn to you, name the cheapest one
+  that can do the part (spawn's model).
+- Read your children's results with wait before you finish; you cannot finish while one is unread.
+"""
+ALONE = ("spawn", "wait", "cancel")  # the tools of an agent with others under it
 
 ROLE_TEXT = {
     "lead": "Your role: lead. Plan the work, split it among workers where that pays, check what comes "
@@ -130,19 +138,21 @@ ROLE_TEXT = {
     "verifier": "Your role: verifier. Check the notes and results you were given: re-derive, re-run, look "
                 "for counter-evidence. Mark each with verify (verified or disputed, with evidence), then "
                 "finish with your verdict.",
+    "alone": "Your role: this step of the flow, alone. Do its task yourself, thoroughly, and finish with what "
+             "you found or made, and the notes and files that back it: the next step works from that.",
 }
 
 
 def next_label(choices: list[dict[str, str]], want: str) -> str | None:
     """The arrow a flow step's agent named (its label as drawn), by name or by the step it leads to."""
     for c in choices:
-        if want in (c["label"].lower(), c["to"].lower()):
+        if want in (c["label"].lower(), c["to"].lower() or flows.END):
             return c["label"]
     return None
 
 
-def system_prompt(role: str) -> str:
-    return COMMON + "\n" + ROLE_TEXT[role]
+def system_prompt(role: str, alone: bool = False) -> str:
+    return COMMON.replace("{team}", "" if alone else TEAM) + "\n" + ROLE_TEXT["alone" if alone else role]
 
 
 S = {"type": "string"}
@@ -246,6 +256,7 @@ class Ctx:
     key: Key
     transcript: Transcript
     history: list[Any] = field(default_factory=list)
+    alone: bool = False  # a flow's plain block: it spawns nobody
     finished: bool = False
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
@@ -269,7 +280,9 @@ class Crew:
         self.rid = f"crew:{os.getpid()}:{secrets.token_hex(3)}"
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.sems: dict[str, asyncio.Semaphore] = {}
+        self.relisted: dict[tuple[str, str], float] = {}  # a key → when its provider was last asked for its models
         self.ending: list[tuple[str, str]] = []  # runs that just ended, and how: their branches are finished next
+        self.waits: dict[str, tuple[list[str], str]] = {}  # an agent in `wait` → what for, and its mode (all, any)
         self.stopped = False
 
     # ── the planner ──────────────────────────────────────────────────────
@@ -300,8 +313,14 @@ class Crew:
                 mark(self.ws, run)
         started = 0
         for run in self.runs():
-            with self.lock:
-                start = self._plan(run)
+            try:
+                with self.lock:
+                    start = self._plan(run)
+            except Exception as e:  # noqa: BLE001 — one run that cannot be planned holds no other up
+                log.exception("run %s: planning", run)
+                self._stuck(run, f"{type(e).__name__}: {e}")
+                continue
+            self._stuck(run, "")
             for aid in start:
                 self.tasks[aid] = asyncio.create_task(self._agent(aid), name=aid)
                 started += 1
@@ -328,6 +347,16 @@ class Crew:
         except Exception:  # noqa: BLE001 — one run's branches never stop the crew
             log.exception("run %s: its branches", run)
 
+    def _stuck(self, run: str, why: str) -> None:
+        """Say on the run why it does not go on (the page shows it), and take that back once it does."""
+        try:
+            with self.lock:
+                n = self.g.get_node(run)
+                if n is not None and (n["attrs"].get("stuck") or "") != why:
+                    self.g.update_node(run, actor=K, attrs={"stuck": why or None})
+        except Exception:  # noqa: BLE001
+            log.exception("run %s: saying why it is stuck", run)
+
     def _plan(self, run: str) -> list[str]:
         t, g = self.team, self.g
         n = g.get_node(run)
@@ -350,7 +379,7 @@ class Crew:
         root = t.root(run)
         if root is None:
             try:
-                root = t.open_agent(run, role="lead", goal=n["content"], mode="root", actor=K)
+                root = t.open_agent(run, role="lead", goal=n["content"], mode="root", actor=K, own=bool(a.get("flow")))
             except (KernelError, HandbookError) as e:
                 t.set_phase(run, "failed", error=str(e))
                 t.cancel_run(run, f"the lead could not start: {e}", actor=K)
@@ -359,7 +388,8 @@ class Crew:
         if g.node(root)["state"] == "closed":
             ra = g.node(root)["attrs"]
             if ra.get("outcome") in ("cancelled", "failed"):  # the lead did not get there: the run failed
-                t.set_phase(run, "failed", error=ra.get("error") or f"the lead ended {ra.get('outcome')}")
+                stopped = ra.get("flow_end") if ra.get("flow_end") != "end" else None  # a flow says where, and why
+                t.set_phase(run, "failed", error=ra.get("error") or stopped or f"the lead ended {ra.get('outcome')}")
             try:
                 t.close_run(run, actor=K)
             except ScopeRefused as e:
@@ -381,6 +411,7 @@ class Crew:
                 t.mark_request(q["id"], "started", agent=child)
             except (KernelError, HandbookError) as e:
                 t.mark_request(q["id"], "dropped", why=str(e))
+        self._unjam(run)
         start = []
         for ag in t.agents(run, "open"):
             if ag["id"] in self.tasks:
@@ -388,6 +419,24 @@ class Crew:
             if t.lease(ag["id"], self.rid, LEASE):
                 start.append(ag["id"])
         return start
+
+    def _unjam(self, run: str) -> None:
+        """When every agent at work waits for others and those asked for have no place to start in, none of them
+        could ever go on: the last one asked for is dropped, and whoever waits for it is told to do it itself."""
+        t = self.team
+        queued = t.queued(run)
+        if not queued or t.free_slot(run) is not None:
+            return
+        for a in t.crewed(run):
+            if a["state"] != "open":
+                continue
+            ids, mode = self.waits.get(a["id"], ([], ""))
+            done, pending, dropped = self._resolve(ids)
+            if not pending or (mode == "any" and (done or dropped)):
+                return  # at work, or about to be
+        n = t.grant(run)["max_agents"]
+        t.mark_request(queued[-1]["id"], "dropped", why=f"all {n} agents the run may have at once are waiting for "
+                       "others, so it cannot start: do it yourself")
 
     def _retained(self, run: str) -> None:
         """Transcripts follow retention: kept under all and verified, removed under exits and purge."""
@@ -458,19 +507,22 @@ class Crew:
         if p is not None and p["state"] == "sent":
             t.read(aid, p["id"])
         chosen = n["attrs"].get("next")
-        edge = flows.choose(flow, s["id"], chosen)
+        edge = flows.choose(flow, s["id"], chosen, sum(1 for x in path if x["step"] == s["id"]))
         if outcome in ("failed", "cancelled") and not chosen:
-            return self._end(aid, flow, path, f"'{s['title']}' {outcome}")
+            why = p["content"].removeprefix("cancelled: ").splitlines()[:1] if p and outcome == "cancelled" else []
+            return self._end(aid, flow, path, ": ".join([f"'{s['title']}' {outcome}", *(x[:300] for x in why)]))
         if edge is None:
             if flows.outs(flow, s["id"]):
                 return self._end(aid, flow, path, f"'{s['title']}' chose no next step"
                                  + (f" ({chosen!r} is not one of its arrows)" if chosen else ""))
             return self._end(aid, flow, path, "")
+        last["next"] = edge["label"]
+        if not edge["to"]:
+            return self._end(aid, flow, path, "")
         visits = sum(1 for x in path if x["step"] == edge["to"])
         if visits >= flow["max_visits"]:
             nxt = flows.step(flow, edge["to"])
             return self._end(aid, flow, path, f"'{nxt['title']}' would run more than {flow['max_visits']} times")
-        last["next"] = edge["label"]
         before = {"title": s["title"], "outcome": outcome, "text": p["content"] if p else "",
                   "give": [x["id"] for x in t.carried(p["id"])] if p else []}
         return self._open_block(aid, run, flow, path, edge["to"], before)
@@ -481,23 +533,27 @@ class Crew:
         that came with it); it learns the arrows out of it, to choose one when it finishes."""
         t = self.team
         s = flows.step(flow, sid)
+        if t.free_slot(run) is None:  # the block before is still giving its place back: the next look tries again
+            t.update_agent(aid, flow_path=[*path, {"step": sid, "after": before}], status="waiting")
+            return False
+        visit = 1 + sum(1 for x in path if x["step"] == sid)
         goal = s["command"]
         if before:
             goal += (f"\n\nWhat the previous step '{before['title']}' returned ({before['outcome']}):\n"
                      f"{before['text']}")
-        choices = [{"label": e["label"], "to": flows.step(flow, e["to"])["title"]} for e in flows.outs(flow, sid)]
+        choices = [{"label": e["label"], "to": flows.step(flow, e["to"])["title"] if e["to"] else ""}
+                   for e in flows.ways(flow, sid, visit)]
         try:
-            child = t.open_agent(run, role="lead" if s.get("team") else "worker", goal=goal, parent=aid, model=s["model"], key=s["key"],
-                                 give=(before or {}).get("give") or [], actor=K, variant=s["title"])
-        except ScopeRefused:
-            # no slot just now (the block before is still releasing its own): the next look tries again
-            path = [*path, {"step": sid, "after": before}]
-            t.update_agent(aid, flow_path=path, status="waiting")
-            return False
-        except (KernelError, HandbookError) as e:
+            with self.g.tx():  # the block and its place on the path at once: a runner stopped here opens it once
+                child = t.open_agent(run, role="lead" if s.get("team") else "worker", goal=goal, parent=aid, model=s["model"],
+                                     key=s["key"], give=(before or {}).get("give") or [], actor=K, variant=s["title"], own=True,
+                                     helpers=flows.helpers(s), effort=s.get("effort", ""),
+                                     helper_effort=s.get("helper_effort", "") if s.get("team") else "")
+                t.update_agent(child, step=sid, block=s["title"], visit=visit, alone=not s.get("team"), choices=choices,
+                               round=visit > 1 and flows.endless(flow))
+                t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
+        except (KernelError, HandbookError) as e:  # there was a place: what refused it stays, so the flow ends
             return self._end(aid, flow, path, f"'{s['title']}' could not start: {e}")
-        t.update_agent(child, step=sid, block=s["title"], choices=choices)
-        t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
         return False
 
     def _end(self, aid: str, flow: dict[str, Any], path: list[dict[str, Any]], why: str) -> bool:
@@ -556,11 +612,20 @@ class Crew:
         parts = [f"You are agent {aid}, role {a['role']}, depth {a['depth']} of at most {grant['max_depth']}.",
                  f"Run {run}. The user's goal: {r['content']}"]
         if a.get("block"):
-            parts.append(f"You are the step '{a['block']}' of a flow the user drew. Your task: {n['content']}")
+            k = int(a.get("visit") or 1)
+            parts.append(f"You are the step '{a['block']}' of a flow the user drew"
+                         + (f", for the {_nth(k)} time" if k > 1 else "") + f". Your task: {n['content']}")
             choices = a.get("choices") or []
             if len(choices) > 1:
-                parts.append("When you finish, choose what comes next with finish(next=...), one of:\n"
-                             + "\n".join(f"- {c['label']!r} (goes to the step '{c['to']}')" for c in choices))
+                parts.append("When you finish, choose what comes next with finish(next=...), one of:\n" + "\n".join(
+                    f"- {c['label']!r} (" + (f"goes to the step '{c['to']}')" if c["to"] else
+                                             "ends the run: your finish text is the result the user reads)") for c in choices))
+                if a.get("round"):
+                    parts.append(f"The flow is drawn as a round with no way out, so it goes on until a step ends it. "
+                                 f"When the user's goal is met and another round would find nothing to do, choose "
+                                 f"{choices[-1]['label']!r}; while something is left, go on.")
+            elif choices and not choices[0]["to"]:
+                parts.append("The run ends when you finish: your finish text is the result the user reads.")
             elif choices:
                 parts.append(f"When you finish, the step '{choices[0]['to']}' comes next and gets your finish text.")
             else:
@@ -572,8 +637,9 @@ class Crew:
         if a.get("variant"):
             parts.append(f"Your variant: {a['variant']}")
         parts.append(f"Sandbox: your working directory is /work/runs/{run.split(':', 1)[1]} (policy "
-                     f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you; "
-                     f"{grant['max_agents']} agents at once and {grant['max_spawns']} in all for the run.")
+                     f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
+                     + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
+                        f"{len(t.free_tickets(run))} more to spawn in the run."))
         try:
             rw = [m["target"] for m in self.ws.policy(grant["policy"])["attrs"].get("mounts") or [] if m.get("rw")]
         except HandbookError:
@@ -584,9 +650,18 @@ class Crew:
                          "and merged into the branch the repository has checked out when the run ends done, and left on "
                          "the branch if the merge conflicts. Files outside the repositories change in place. A worktree "
                          "holds what git tracks: install or build what is untracked (node_modules, .venv) there if you "
-                         "need it.")
-        models = sorted({f"{x['model']} ({', '.join(x['roles'])})" for x in grant["routes"]})
-        parts.append("Models of the grant: " + "; ".join(models))
+                         "need it. Commit on that branch and switch to no other: what is on another is not merged.")
+            if shut := self._shut(run):
+                parts.append(shut)
+        on = a.get("helpers")
+        if on and not on.get("any"):
+            parts.append(f"The agents you spawn run on {on['model']} (the user's choice: leave spawn's model out).")
+        elif on:
+            parts.append(f"The agents you spawn run on {on['model']} unless you name another (spawn's model). "
+                         "Models: " + "; ".join(sorted({x["model"] + self._priced(x) for x in grant["routes"]})))
+        elif not a.get("alone"):
+            models = sorted({f"{x['model']} ({', '.join(x['roles'])}{self._priced(x, '; ')})" for x in grant["routes"]})
+            parts.append("Models of the grant: " + "; ".join(models))
         if pinned:
             parts.append("Notes you hold (pinned):\n" + "\n".join(pinned))
         if others:
@@ -596,6 +671,21 @@ class Crew:
         if note:
             parts.append(note)
         return "\n\n".join(parts)
+
+    def _shut(self, run: str) -> str:
+        """The repositories the run may only read, because no branch could be made in them, and why; '' when none."""
+        shut = Branches(run_dir(self.ws, run), run).closed()
+        return "Read-only in this run, since no branch of its own could be made there: " + "; ".join(
+            f"{r.inside} ({' '.join(r.why.split())[:200]})" for r in shut) if shut else ""
+
+    def _priced(self, route: dict[str, Any], head: str = ": ") -> str:
+        """What a route's model costs, for whoever may choose it; '' when no list says."""
+        try:
+            key = next((k for k in self.keys.list(self.uid) if k.ref == route["key"]), None) if self.keys else None
+            price = costs.price_of(key, route["model"], self.prices) if key else None
+        except (KeyError_, OSError, sqlite3.Error):
+            price = None
+        return f"{head}{price['input'] * 1e6:g} USD in, {price['output'] * 1e6:g} out per million tokens" if price else ""
 
     def _route(self, aid: str) -> tuple[dict[str, Any], dict[str, Any], int]:
         n = self.g.node(aid)
@@ -625,7 +715,9 @@ class Crew:
         else:
             ctx = Ctx(aid, a["run"], a["role"], int(a.get("segment", 0)), i, self.adapter_for(key), key,
                       Transcript(run_root / a["transcript"]))
+            await self._relist(ctx)
             self._load(ctx)
+        ctx.alone = bool(a.get("alone"))
         nudges = 0
         while True:
             await asyncio.sleep(0)  # one step at a time per agent: no agent holds the loop
@@ -641,7 +733,7 @@ class Crew:
                 self.team.update_agent(aid, status="running")
                 model = grant["routes"][ctx.route]["model"]
                 info = ctx.key.model_info.get(model) or {}
-                opts = P.Options(effort=grant.get("effort") or None, takes=info.get("effort"),
+                opts = P.Options(effort=effort_of(grant, n, ctx.route) or None, takes=info.get("effort"),
                                  trim=n["attrs"]["context"] == "trim",
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
@@ -727,6 +819,22 @@ class Crew:
             brief = self._brief(ctx.aid, note)
         self._say(ctx, brief)
 
+    async def _relist(self, ctx: Ctx) -> None:
+        """Ask the provider for its model list again when the one kept with the key is old (keys.RELIST): what a
+        model takes and costs changes, and only this process can open the key to ask. A provider that does not
+        answer is asked again after as long; the list kept stands."""
+        key, who = ctx.key, (ctx.key.provider, ctx.key.label)
+        if self.keys is None or self.http is None or time.time() - max(key.listed, self.relisted.get(who, 0)) < RELIST:
+            return
+        self.relisted[who] = time.time()
+        try:
+            async with asyncio.timeout(RELIST_WAIT):
+                catalog = await ctx.adapter.catalog(self.http, key.secret)
+            if catalog:
+                key.model_info = await asyncio.to_thread(self.keys.relist, self.uid, key.provider, key.label, catalog)
+        except (P.ProviderError, HttpError, KeyError_, NotImplementedError, OSError, TimeoutError, ValueError) as e:
+            log.warning("crew %s: the model list of %s/%s: %s", self.uid, *who, e)
+
     async def _learn(self, ctx: Ctx, model: str) -> None:
         """Keep with the key the effort levels `model` refused in this call, for the agents after it."""
         info = ctx.key.model_info.setdefault(model, {})
@@ -802,7 +910,8 @@ class Crew:
         return s
 
     async def _call(self, ctx: Ctx, model: str, opts: P.Options) -> P.Step:
-        system = system_prompt(ctx.role)
+        system = system_prompt(ctx.role, ctx.alone)
+        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE)]
         assert self.http is not None
         while True:
             err = ""
@@ -811,7 +920,7 @@ class Crew:
                     if ctx.key.provider == "custom":
                         await P.check_endpoint(ctx.adapter.base)
                     async with self._sem(f"{ctx.key.provider}/{ctx.key.label}"):
-                        return await ctx.adapter.step(self.http, ctx.key.secret, model, system, TOOLS, ctx.history, opts)
+                        return await ctx.adapter.step(self.http, ctx.key.secret, model, system, tools, ctx.history, opts)
                 except P.ProviderError as e:
                     err = scrub(str(e), [ctx.key.secret])
                     if e.auth:
@@ -847,6 +956,7 @@ class Crew:
                 continue
             old = ctx.adapter
             ctx.key, ctx.adapter, ctx.route = key, self.adapter_for(key), j
+            await self._relist(ctx)
             with self.lock:
                 self.team.update_agent(ctx.aid, route=j, provider=provider, key=label, model=route["model"],
                                        last_switch=why[:500])
@@ -910,6 +1020,8 @@ class Crew:
             j = self.ws.job(jid)
             out, err = self.ws.output(j, "stdout"), self.ws.output(j, "stderr")
             hints = _hints(self.ws, j)
+        if "Read-only file system" in out + err and (shut := self._shut(ctx.run)):
+            hints = [*hints, shut]
         a = j["attrs"]
         head = f"{j['state']}" + (f", exit {a['exit']}" if "exit" in a else "") + (f": {a['error']}" if a.get("error") else "")
         return (f"{head}\n--- stdout ---\n{_cut(out, SHOW // 2)}" + (f"\n--- stderr ---\n{_cut(err, SHOW // 3)}" if err else "")
@@ -975,6 +1087,8 @@ class Crew:
                  n: int = 1, variants: list[str] | None = None) -> str:
         with self.lock:
             me = self.g.node(ctx.aid)
+            if me["attrs"].get("alone"):
+                raise TeamError("this step works alone (the user did not make it a team): do it yourself")
             if mode == "fresh":
                 if not goal.strip():
                     raise TeamError("a spawn needs a goal")
@@ -988,9 +1102,13 @@ class Crew:
                 k = max(1, min(int(n or len(variants or []) or 1), MAX_CLONES))
                 vs = (variants or []) + [""] * k
                 specs = [{"role": ctx.role, "goal": me["content"], "give": [], "model": me["attrs"]["model"],
+                          "key": f"{me['attrs']['provider']}/{me['attrs']['key']}",  # a copy of you: where you are
                           "mode": "clone", "variant": vs[i]} for i in range(k)]
             else:
                 raise TeamError("mode: fresh, split or clone")
+            if mode != "clone":
+                for spec in specs:  # said now, not when a queued one would start
+                    self.team.helper_on(me, spec["model"])
             out = []
             for spec in specs:
                 if self.team.free_slot(ctx.run) is None:
@@ -1038,19 +1156,23 @@ class Crew:
             if not ids:
                 return "you have no unfinished children"
             self.team.update_agent(ctx.aid, status="waiting")
-        while True:
-            with self.lock:
-                done, pending, dropped = self._resolve(ids)
-                if self.g.node(ctx.aid)["state"] != "open":
-                    raise TeamError("you were cancelled")
-                if (mode == "any" and (done or dropped)) or not pending or time.time() > end:
-                    out = [self._exit_of(ctx.aid, a) for a in done] + [f"{q}: not started ({why})" for q, why in dropped]
-                    if pending:
-                        out.append("still running: " + ", ".join(pending))
-                    self.team.update_agent(ctx.aid, status="running")
-                    return "\n\n".join(out)
-                self.team.lease(ctx.aid, self.rid, LEASE)
-            await asyncio.sleep(POLL)
+            self.waits[ctx.aid] = (list(ids), mode)
+        try:
+            while True:
+                with self.lock:
+                    done, pending, dropped = self._resolve(ids)
+                    if self.g.node(ctx.aid)["state"] != "open":
+                        raise TeamError("you were cancelled")
+                    if (mode == "any" and (done or dropped)) or not pending or time.time() > end:
+                        out = [self._exit_of(ctx.aid, a) for a in done] + [f"{q}: not started ({why})" for q, why in dropped]
+                        if pending:
+                            out.append("still running: " + ", ".join(pending))
+                        self.team.update_agent(ctx.aid, status="running")
+                        return "\n\n".join(out)
+                    self.team.lease(ctx.aid, self.rid, LEASE)
+                await asyncio.sleep(POLL)
+        finally:
+            self.waits.pop(ctx.aid, None)
 
     def _resolve(self, ids: list[str]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
         done, pending, dropped = [], [], []
@@ -1138,6 +1260,10 @@ class Crew:
             out.append(f"New {kind} {p['id']} from {p['attrs'].get('from')}: {p['content']}"
                        + "".join("\n  " + render_note(x, full=False) for x in notes))
         return out
+
+
+def _nth(k: int) -> str:
+    return f"{k}{'th' if 10 <= k % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th')}"
 
 
 def _render_step(step: P.Step, results: list[tuple[P.ToolCall, str, bool]]) -> str:

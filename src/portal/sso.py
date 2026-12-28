@@ -23,7 +23,6 @@ from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
@@ -37,7 +36,7 @@ from .devices import DeviceError, LazyStore, label_of
 from .directory import Directory, DirectoryError
 from .facts import SIGNIN, facts
 from .kerberos import Kerberos, KerberosError, LoginResult
-from .security import SecurityHeadersMiddleware, Throttle, csrf_ok, csrf_token, user_key
+from .security import SecurityHeadersMiddleware, Static, Throttle, csrf_ok, csrf_token, user_key
 from .i18n import t
 from .validators import ValidationError
 
@@ -90,7 +89,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
     # and the sign-in should carry over. Lax still keeps the cookie off cross-site POSTs.
     app.add_middleware(SessionMiddleware, secret_key=s.sso_secret, session_cookie=s.sso_cookie,
                        max_age=s.sso_max_age, same_site="lax", https_only=s.cookie_secure, path="/")
-    app.mount(f"{SIGNIN}/static", StaticFiles(directory=HERE / "static"), name="static")
+    app.mount(f"{SIGNIN}/static", Static(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals.update(t=i18n.t, lang=i18n.current)
     app.add_middleware(i18n.Language)  # the request's language, for every message and page under it
@@ -424,21 +423,24 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
 
         def card(a):  # noqa: ANN001, ANN202 — `href`: where the app opens (its first link, or its menu's)
             return {"id": a.id, "title": a.text("title", lang), "description": a.text("description", lang),
-                    "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code], "icon": a.icon, "href": a.menu_href or (a.links[0].href if a.links else f"/app/{a.id}"),
+                    "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code], "icon": a.icon, "href": a.links[0].href if a.links else f"/app/{a.id}",
                     "optional": a.optional, "default": a.default,
+                    **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
                     "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],
                     "widgets": [{"id": w.id, "title": w.text("title", lang), "description": w.text("description", lang),
-                                 "href": w.href, "size": w.size,
+                                 "href": w.href, "size": w.size, **({"was": w.was} if w.was else {}),
                                  **({"params": [p.json(lang) for p in w.params]} if w.params else {})}
                                 for w in a.widgets]}
         return JSONResponse({"uid": uid, "title": s.site_title, "signin": SIGNIN, "portal": facts().portal_root,
-                             "lang": lang, "theme": theme, "frame": site_mod.FRAME,
+                             "lang": lang, "theme": theme, "frame": site_mod.FRAME, "version": site_mod.version() if uid else "",
                              "sizes": [{"id": k, "cols": c, "rows": r} for k, (c, r) in site_mod.SIZES.items()], "grid": site_mod.GRID,
                              "look": site.look_in(lang),
                              # signed out: nothing of the site's apps (their names, abouts, addresses) — the sign-in only
                              "cards": [card(a) for a in site.cards(groups)] if uid else [],
                              # what the site's shell mounts: each app's module and its paths (docs/frame.md §1.8)
                              "pages": site.pages_for(groups) if uid else [],
+                             # what the apps are to each other: where a thing of each kind opens, the parts they lend (§1.9)
+                             "kinds": site.kinds_for(groups) if uid else {}, "parts": site.parts_for(groups) if uid else {},
                              "menu": [{"label": ln.label, "href": ln.href} for ln in site.menu(groups, lang)] if uid else []},
                             headers={"Cache-Control": "no-store", "Vary": "Cookie, Accept-Language"})
 

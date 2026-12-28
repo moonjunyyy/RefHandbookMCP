@@ -90,6 +90,9 @@ async def body(request: Request) -> dict[str, Any]:
     return data
 
 
+on_fault: Callable[[Request, Exception], None] | None = None  # told of an answer that ended in a bug (the handbook counts them)
+
+
 def endpoint(*, origin: str, user_errors: tuple[type[BaseException], ...] = (),
              refusals: tuple[type[BaseException], ...] = (),
              backend_errors: tuple[type[BaseException], ...] = ()) -> Callable[..., Any]:
@@ -114,9 +117,11 @@ def endpoint(*, origin: str, user_errors: tuple[type[BaseException], ...] = (),
                 ref = secrets.token_hex(4)
                 log.warning("[%s] %s %s: %s", ref, request.method, request.url.path, e)
                 return failure(ApiError(502, "backend", f"the operation could not be completed (reference {ref})"))
-            except Exception:  # noqa: BLE001 — a bug answers as one, with a reference to find it by
+            except Exception as e:  # noqa: BLE001 — a bug answers as one, with a reference to find it by
                 ref = secrets.token_hex(4)
                 log.exception("[%s] %s %s", ref, request.method, request.url.path)
+                if on_fault is not None:
+                    on_fault(request, e)
                 return failure(ApiError(500, "internal", f"something went wrong (reference {ref})"))
         return run
     return deco

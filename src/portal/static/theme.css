@@ -32,7 +32,7 @@
   --s1: var(--u); --s2: calc(2 * var(--u)); --s3: calc(3 * var(--u)); --s4: calc(4 * var(--u)); --s5: calc(6 * var(--u));
   --pad: calc(4.5 * var(--u)); --pad-s: calc(3 * var(--u)); --gap: calc(2.75 * var(--u));
   /* a cell of the main page's grid (registered below: home.ts reads it in px) */
-  --cell: 6.875rem;
+  --cell: 9.75rem;
   /* the body's letters, and every control's (docs/frame.md §1.7 R7): one size, so a button is never smaller than the words
      beside it; with a finger 16px, under which a phone zooms into the field it types in */
   --body-size: .9375rem;
@@ -74,7 +74,7 @@
 
 @media (pointer: coarse) { :root { --body-size: 1rem; --control-h: max(44px, calc(2.75 * var(--body-size))); } }
 /* --cell computed to px wherever it is read (home.ts measures a row with it) */
-@property --cell { syntax: '<length>'; inherits: true; initial-value: 110px; }
+@property --cell { syntax: '<length>'; inherits: true; initial-value: 156px; }
 :root:lang(ko) { --label-font: .8rem var(--sans); --label-tracking: 0; --label-case: none; --heading-tracking: 0; }
 
 :root, .look-preview, .palette-preview {

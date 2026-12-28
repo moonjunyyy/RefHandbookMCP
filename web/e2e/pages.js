@@ -6,11 +6,11 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/settings', '.value'],
                ['/account/', 'main form'], ['/account/admin/users', 'main table'], ['/account/admin/users/new', 'main form'],
                ['/account/admin/users/bob', 'main dl'], ['/account/admin/requests', 'main .item'], ['/account/admin/invites', 'main table'],
-               ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'],
+               ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'], ['/todo', '.todo-row'], ['/todo?v=all&t=t1', '.todo-side textarea'],
                ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/board', 'main h1'],
                ['/handbook', '.kg-canvas[data-nodes]'], ['/handbook/tree', '.kg-rows[data-rows]'], ['/projects', 'main h1'],
                ['/projects/lab', 'main h1'], ['/agents/', 'main h1'], ['/agents/presets', 'main h1'], ['/agents/keys', 'main h1'],
-               ['/agents/files', 'main table.files tbody tr'], ['/files', 'main ul.places'],
+               ['/agents/files', 'main table.files tbody tr'], ['/files', 'main ul.places'], ['/chat', '.chat .chat-compose textarea'],
                ['/approvals', 'main .item'], ['/approvals/records', 'main table.records'],
                ['/approvals/records/script/fsx', 'main dl.kv'], ['/sandbox', 'main .item'], ['/sandbox/containers/dev', 'main .mount-row'], ['/sandbox/containers/sci', 'main .policy-form'],
                ['/sandbox/new-container', 'main .unit-row'], ['/sandbox/images', 'main .item dl'], ['/sandbox/units', 'main .item'], ['/sandbox/units/ml-python', 'main table.builds'], ['/sandbox/new-unit', 'main form#build'],
@@ -18,7 +18,7 @@ const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], 
                ['/apps/wordgen/', '.wordgen .wg-card'], ['/apps/wordgen/?tab=draft', '.wordgen textarea:enabled'], ['/apps/wordgen/?tab=dictionary', '.wordgen .wg-words-list li'],
                ['/auth/login', 'section.card form'], ['/auth/device', 'section.card'], ['/auth/devices', 'section.card'], ['/auth/logout', 'section.card']];
 const SERVER = { '/auth/login': 'login', '/auth/device': 'device', '/auth/devices': 'devices', '/auth/logout': 'logout' };
-const APPS = ['refhandbook', 'calendar', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb'];
+const APPS = ['refhandbook', 'calendar', 'todo', 'vault', 'projects', 'wordgen', 'eq-sandbox', 'smb'];
 
 /** A context with the mock site: a mouse, or a finger (touch, a phone's agent). */
 async function context(browser, finger, width) {
@@ -30,6 +30,10 @@ async function context(browser, finger, width) {
   });
   mock.reset();
   mock.put('site', 'prefs', { apps: APPS });
+  await ctx.addInitScript(() => { try { if (location.pathname === '/calendar') localStorage.setItem('cal.tray', location.search.includes('v=week') ? '1' : ''); } catch { /* off */ } });  // the week with the to-dos beside it
+  mock.addTask({ text: '학회 초록을 마무리하고 그림 두 개를 다시 그려서 공저자에게 돌리기', day: mock.today(), due: mock.today(), est: 90, star: true, note: '분량 두 쪽', rrule: 'FREQ=WEEKLY' });  // t1: a long one with everything on it
+  mock.addTask({ text: '참고문헌', parent: 't1' });
+  mock.addTask({ text: '서버 점검', group: 'lab', by: 'bob', assignee: 'tester', due: '2026-01-02' });
   return ctx;
 }
 

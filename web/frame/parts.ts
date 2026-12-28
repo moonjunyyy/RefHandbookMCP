@@ -26,11 +26,16 @@ async function call(method: string, url: string, body?: unknown): Promise<Json> 
   if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let r: Response;
-  try {
-    r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-                           credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, 'network', t('서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.'));
+  for (let again = 0; ; again++) {
+    try {
+      r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+                             credentials: 'same-origin' });
+      break;
+    } catch {
+      // a reading that met a dropped connection (a service restarting, a machine that was busy) is asked again, twice
+      if (method !== 'GET' || again === 2) throw new ApiError(0, 'network', t('서버에 닿지 않습니다. 잠시 뒤 다시 시도하세요.'));
+      await new Promise(go => setTimeout(go, 400 * 4 ** again));
+    }
   }
   const text = await r.text();
   let data: Json = null;
@@ -217,6 +222,7 @@ export function header(): void {
           own.flatMap(c => [h('a', { href: c.href }, c.title), ...c.links.filter(l => l.href !== c.href).map(l => h('a', { href: l.href }, l.label))]),
           h('a', { href: '/apps' }, t('앱')),
           h('a', { href: '/settings' }, t('설정')),
+          heard() && h('button', { type: 'button', onclick: () => void report() }, t('불편 알리기')),
           pageHelp && h('button', { type: 'button', onclick: () => pageHelp?.() }, t('사용 안내')),
           h('hr'),
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
@@ -228,6 +234,8 @@ export function header(): void {
   if (top && typeof ResizeObserver !== 'undefined') {
     barWatch?.disconnect();
     barWatch = new ResizeObserver(() => {  // the width alone: a height that changes with the layout is no reason
+      // …to fit it again; what stays under it while a page is scrolled asks how high it is (0: it goes with the page)
+      document.documentElement.style.setProperty('--head-h', `${getComputedStyle(top).position === 'sticky' ? Math.round(top.getBoundingClientRect().height) : 0}px`);
       const w = Math.round(top.getBoundingClientRect().width);
       if (w !== barWidth) { barWidth = w; requestAnimationFrame(() => refit()); }
     });
@@ -330,7 +338,20 @@ export function empty(text: string): HTMLElement {
 
 /** One line of help, shown when asked for: the only place an explanation lives (§5 R3). */
 export function help(text: Child): HTMLElement {
-  return h('details', { class: 'help' }, h('summary', { title: t('도움말') }, 'i'), h('p', null, text));
+  const words = h('p', null, text);
+  const d = h('details', { class: 'help' }, h('summary', { title: t('도움말') }, 'i'), words) as HTMLDetailsElement;
+  const away = (ev: Event) => { if (!(ev.target instanceof Node && d.contains(ev.target))) d.open = false; };
+  const esc = (ev: Event) => { if ((ev as KeyboardEvent).key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); d.open = false; d.querySelector('summary')?.focus(); } };
+  d.addEventListener('toggle', () => {
+    for (const [f, fn] of [['pointerdown', away], ['focusin', away], ['keydown', esc]] as const) d.open ? document.addEventListener(f, fn, true) : document.removeEventListener(f, fn, true);
+    if (!d.open) return;
+    words.style.setProperty('--shift', '0px');
+    const r = words.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12;
+    if (r.right > edge) words.style.setProperty('--shift', `${Math.max(12 - r.left, edge - r.right)}px`);
+    if (r.bottom > innerHeight) words.scrollIntoView({ block: 'nearest' });
+  });
+  words.addEventListener('click', ev => ev.preventDefault());  // reading it is no press on the label it stands in
+  return d;
 }
 
 /** What a thing says of itself under its name (its id, its state, its numbers): data, not an explanation. */
@@ -372,13 +393,32 @@ export function showPending(): void {
 
 // ── actions ───────────────────────────────────────────────────────────────
 
-/** Run an action: the button waits while it runs; a refusal is shown; what succeeded shows in place. */
+/** Where word of what stood in the way is left and read: the app that declares it (the site file's `reports`). */
+const heard = (): { post: string; page: string } | undefined => frame.uid ? frame.cards.find(c => c.reports)?.reports : undefined;
+
+/** Say what stood in the way (docs/board.md, "Reports"): the words, and the page they were said on — its place among
+ * the site's pages, not what was open in it. `what` is what they saw, to go on from. */
+export async function report(what = ''): Promise<void> {
+  const to = heard();
+  if (!to) return;
+  const names = location.pathname.split('/').slice(1), own = names.findIndex(s => !/^[a-z-]+$/.test(s));
+  const at = `/${(own < 0 ? names : names.slice(0, own)).join('/')}`;
+  const text = h('textarea', { name: 'report', class: 'long', required: true, maxlength: 2000, placeholder: t('무엇을 하려다 어디서 막혔나요?') }, what && `${what}\n`);
+  if (!await dialog(t('불편 알리기'), h('div', null, h('label', null, t('내용'), text),
+    h('p', { class: 'muted small' }, t('화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.', { at }))), { ok: t('보내기') })) return;
+  if (await act(null, () => api(to.post).post('', { text: text.value, at }))) {
+    flash('ok', t('알렸습니다. 답은 보드의 제보에 남습니다.'), { label: t('보기'), run: () => go(to.page) });
+  }
+}
+
+/** Run an action: the button waits while it runs; a refusal is shown; what succeeded shows in place. A fault of the
+ * service's own can be told of from where it is shown. */
 export async function act<T>(button: HTMLButtonElement | null, fn: () => Promise<T>): Promise<T | undefined> {
   if (button) button.disabled = true;
   try {
     return await fn();
   } catch (e) {
-    flash('error', message(e));
+    flash('error', message(e), e instanceof ApiError && e.status >= 500 && heard() ? { label: t('알리기'), run: () => void report(message(e)) } : undefined);
     return undefined;
   } finally {
     if (button) button.disabled = false;
@@ -407,9 +447,9 @@ document.addEventListener('keydown', ev => {
 // (parts.css, ≤560px; docs/frame.md §1.7 R11) — the tables the pages draw and the server's pages' alike, as they appear.
 function labelCells(): void {
   for (const table of document.querySelectorAll<HTMLTableElement>('.table-wrap > table:not(.files)')) {
-    const names = [...table.querySelectorAll('thead th')].map(th => th.textContent?.trim() ?? '');
+    const names = [...table.querySelectorAll<HTMLElement>('thead th')].map(th => th.dataset.name ?? th.textContent?.trim() ?? '');
     for (const tr of table.querySelectorAll('tbody tr'))
-      [...tr.children].forEach((td, i) => { const n = names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });
+      [...tr.children].forEach((td, i) => { const n = (td as HTMLTableCellElement).colSpan > 1 ? '' : names[i] ?? ''; if (td.getAttribute('data-label') !== n) td.setAttribute('data-label', n); });
   }
 }
 let labelling = 0;
@@ -481,6 +521,12 @@ export function dialog(heading: string, body: Child, opts: { ok?: string; cancel
         h('div', { class: 'actions' },
           !opts.justClose && h('button', { type: 'button', class: 'secondary', onclick: () => d.close('') }, opts.cancel ?? t('취소')), okBtn)));
     d.addEventListener('close', () => { resolve(d.returnValue === 'ok'); d.remove(); });
+    // Esc does not throw away a text being written without asking
+    d.addEventListener('cancel', ev => {
+      const said = d.querySelector<HTMLDetailsElement>('details.help[open]');
+      if (said) { said.open = false; ev.preventDefault(); return; }  // the words opened last close first
+      if ([...d.querySelectorAll('textarea')].some(x => x.value.trim() && x.value !== x.defaultValue) && !confirm(t('쓰던 글을 버릴까요?'))) ev.preventDefault();
+    });
     // Enter confirms wherever the focus is — a select, a checkbox, a switch, the dialog itself — not only in a text
     // input (the form's implicit submission); a textarea keeps Enter, a button keeps its own; Esc is the dialog's own
     d.addEventListener('keydown', ev => {
@@ -626,6 +672,42 @@ export function menuButton(build: () => MenuSection[], label: string = t('더 �
   const b = h('button', { type: 'button', class: 'more', 'aria-label': label, title: label, 'aria-haspopup': 'menu',
                           onclick: (ev: MouseEvent) => { ev.stopPropagation(); menu(b, build(), { label }); } }, '⋯');
   return b;
+}
+
+// ── a line that opens ──────────────────────────────────────────────────────
+
+/** A thing in a list to be looked through (docs/frame.md §5 R15): its title, and at the end of the line what tells it from
+ * the others (whose, when). What it holds is drawn under it when it is asked for, the first time, and not before.
+ * `marks`: tags after the title; `hint`: words under it, when the title alone does not say why it is in the list;
+ * `menu`: its ⋯, by the right-click too; `toggled` is told when it opens and closes. */
+export interface Fold { title: string; marks?: Child; aside?: Child; hint?: Child; body: () => Child | Promise<Child>;
+                        menu?: () => MenuSection[]; open?: boolean; toggled?: (open: boolean) => void }
+
+export function fold(one: Fold, attrs: Record<string, unknown> = {}): HTMLElement {
+  const body = h('div', { class: 'fold-body' });
+  let drawn = false;
+  const draw = async (): Promise<void> => {
+    if (drawn) return;
+    drawn = true;
+    try { replace(body, await one.body()); }
+    catch (e) { drawn = false; replace(body, h('p', { class: 'flash error' }, message(e))); }  // closed and opened again, it is asked again
+  };
+  const lid = h('details', { open: !!one.open }, h('summary', null,
+    h('span', { class: 'fold-head' }, h('span', { class: 'fold-title', title: one.title }, one.title), one.marks),
+    one.aside && h('span', { class: 'fold-aside' }, one.aside), one.hint && h('span', { class: 'fold-hint' }, one.hint)), body);
+  lid.addEventListener('toggle', () => { if (lid.open) void draw(); one.toggled?.(lid.open); });
+  if (one.open) void draw();
+  if (one.menu) onMenu(lid.querySelector('summary')!, one.menu, { label: one.title });
+  return h('article', { ...attrs, class: `fold ${attrs.class ?? ''}`.trim() }, lid, one.menu && menuButton(one.menu, t('{title} 메뉴', { title: one.title })));
+}
+
+/** The lines of a list: the first `few`, and the rest at a press (never one alone: it takes no more room than the word for
+ * it). One that is open is never among the rest. */
+export function folds(lines: HTMLElement[], few = lines.length): HTMLElement {
+  const shown = Math.max(few, lines.map(x => x.querySelector('details')?.open).lastIndexOf(true) + 1), rest = lines.length - shown;
+  const list = h('div', { class: 'folds' }, rest > 1 ? lines.slice(0, shown) : lines);
+  if (rest > 1) list.append(h('p', { class: 'folds-more' }, button(t('{n}개 더', { n: rest }), () => { replace(list, lines); lines[shown].querySelector('summary')?.focus(); }, 'link')));
+  return list;
 }
 
 // ── the peek: a thing's card, at its place ────────────────────────────────

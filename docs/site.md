@@ -48,7 +48,8 @@ Other protections:
   `kadm5.acl` gives `*/admin` every privilege.
 - LDAPS with certificate validation; HTTPS-only `SameSite=Strict` session cookies; CSRF tokens on
   every form; strict input validation before anything reaches a DN or a kadmin query; login
-  throttling (plus Kerberos lockout policy); CSP and other security headers; `Cache-Control: no-store`.
+  throttling (plus Kerberos lockout policy); CSP and other security headers; `Cache-Control: no-store`
+  on every page and answer (the frame's own files apart, which hold nothing of anyone's: "What a browser keeps", below).
 - Roles and the disabled flag are re-read from LDAP on every request: disabling a user or removing
   them from `admin` takes effect immediately, not when their session expires.
 - Every login and change goes to a JSON-lines audit log (who, what, target, IP).
@@ -92,11 +93,12 @@ sudo deploy/install.sh             # install or update
 | portal path | `/account` | `portal_root` |
 
 What the installer does: creates a system user per role (the runner runs as the handbook's); copies
-the code and builds its virtualenv with `uv sync --frozen` from `uv.lock`; installs `deploy/site.toml`
-as `/etc/<name>/site.toml`; renders a unit per role, the nginx site and snippets, and the directory's
+the code and builds its virtualenv with `uv sync --frozen` from `uv.lock`; installs `deploy/site.toml`,
+`look.toml` and every app's `app.toml` under `/etc/<name>/` (`site.toml`, `look.toml`, `apps/<id>.toml`); renders a unit per role, the nginx site and snippets, and the directory's
 side (below) from `deploy/templates/`; makes once what must be made once (each role's env file in
 `/etc/<unit>/`, secrets and local overrides only; the SSO's token key pair; the handbook's agent key
-pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. A host on
+pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. Before any of
+them is touched it tries the new version on a copy of every store ("The stores", below). A host on
 an older layout is moved to the derived names (`ldap-portal`, and the handbook's own `refhandbook`
 and `refhandbook-runner` with `/var/lib/refhandbook`): the old units are removed and their `/etc`,
 `/var/lib`, `/var/log` carried over, and what is left behind (old code copies, the old handbook user)
@@ -107,7 +109,7 @@ is listed for removal.
 With a TLS-terminating proxy in front (a router holding a DNS-challenged certificate, say), name it
 in `[site]`: `router = "192.168.0.1"` (an address or CIDR, or a list: the router's address as
 this host sees it, so its inside interface). Keep it out of the repository by putting it in
-`deploy/site.local.toml` (git-ignored; its `[site]` keys win over `site.toml`'s, and it is installed
+`deploy/site.local.toml` (git-ignored; its `[site]` and `[source]` keys win over `site.toml`'s, and it is installed
 beside it). nginx then serves plain HTTP
 on `listen` (80) and:
 - answers only the router (and localhost); anyone else reaching the port directly gets 403;
@@ -117,7 +119,7 @@ on `listen` (80) and:
 
 The apps need nothing else: cookies stay `Secure` (the browser sees https) and the backends are
 told `X-Forwarded-Proto: https`. The installer renders the router's side into
-`/etc/<name>/router/<domain>.conf`: `Host` and `X-Forwarded-For` passed on, the site's 4m body
+`/etc/<name>/router/<domain>.conf`: `Host` and `X-Forwarded-For` passed on, the site's body
 limit, and no buffering with long timeouts for `/mcp`'s streamed answers.
 
 It ends with what only an admin can do, as exact commands for this site: the keytabs it could not
@@ -205,7 +207,8 @@ Name and email are personal data. What the portal does about it:
 - Collects only username and purpose as required; name and email are optional and say what they are for.
 - Shows a consent notice (items, purpose, retention, the right to refuse) and requires agreement
   before a request is accepted. Set `PORTAL_PRIVACY_CONTACT` to name who answers questions about it.
-- Deletes request data as soon as it is decided, or after the TTL.
+- Deletes request data as soon as it is decided, or after the TTL. A copy of the store made for an update
+  ("The stores") may hold it at most 30 days more.
 - Keeps names out of `gecos`, and rule `{4}` in `deploy/slapd-acl.ldif` makes `cn`, `sn`,
   `givenName`, `displayName`, `mail`, `gecos` (and the other contact attributes) readable only by
   the user and the portal. Before that rule, every signed-in account could read every user's name
@@ -243,29 +246,30 @@ The site runs behind one nginx server with one Kerberos sign-in:
 | `/agents` | refhandbook's approval page | `auth_request` + token |
 | `/mcp`, `/authorize`, `/token`, `/register`, `/revoke`, `/login`, `/.well-known/oauth-*` | the handbook (docs/handbook.md) | its own OAuth; `/login` via `auth_request` + token |
 
-**Services are declared, not hand-wired.** `deploy/site.toml` lists every service once: its
+**Services are declared, not hand-wired.** `deploy/site.toml` lists the apps and where each comes from, and an
+app's own `app.toml` (docs/apps.md) says the rest once: its
 routes, the audience its tokens are minted for, its card on the main page and its menu entry
 (`portal/site.py`). The installer renders from it the nginx snippets (the audience map and the
 locations, included by the site's nginx config, which keeps only TLS, the main page and the
-sign-in); the SSO shows its cards on the main page and mints tokens for the audiences the file
-declares, and the portal's menu shows its apps. The renderer refuses duplicate routes, unknown fields and limits, and
+sign-in); the SSO shows its cards on the main page and mints tokens for the audiences the files
+declare, and the portal's menu shows its apps. The renderer refuses duplicate routes, unknown fields and limits, and
 routes with nowhere to go; a `site` route goes through the sign-in and carries a token only for its
-own app, and a `public` route clears any token header. Adding a service: one `[[app]]` in
-`deploy/site.toml`, then `sudo deploy/install.sh`.
+own app, and a `public` route clears any token header. Adding a service: an `app.toml`, its
+name in `apps` of `deploy/site.toml`, then `sudo deploy/install.sh`.
 
 **One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
-app's `[[app]]` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
+app's `app.toml` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
 at `/apps/site/apps/<id>.js`), 글타래's by the app itself (`module = "app.js"`, under `/apps/wordgen/`), and nothing else
 differs. nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
 
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
-own: an `[[app]]` with `static = true` has its files served at `/apps/<id>/` behind the sign-in, and with
+own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in, and with
 `storage = true` each user gets a JSON store next to it, `/apps/<id>/api/store/<key>`
 (`portal/apps.py`, the `<site>-apps` unit), so what they save follows their account. Tokens for it
 are minted for the app's id alone, and the store checks the app in the path against them: one app's
-token does not open another's data. The installer publishes the build `build` names in the code tree
+token does not open another's data. The installer publishes the build `build` names in the app's folder
 (`apps/WordGenerator/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the module
-the site file names. Until a build with its module is published, the app's address stays the document of the build it has.
+its `app.toml` names. Until a build with its module is published, the app's address stays the document of the build it has.
 
 How it fits together:
 - nginx asks the SSO (`/auth/check`) before every protected request. A browser is known by the
@@ -309,9 +313,10 @@ pages, as long as the API keeps its version.
 
 | path | who answers |
 |---|---|
-| `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`[[app]] id = "site"`: static, `pages`, no module): nginx answers each with its `index.html` |
+| `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`web/app.toml`: a build, `pages`, no module): nginx answers each with its `index.html` |
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
-| `/apps/site/apps/<id>.js` | the modules of the apps built with the shell (`web/src/apps/`) |
+| `/apps/site/apps/<id>.js`, `/apps/site/parts/<id>.js` | the modules of the apps whose code is in `web/`, each built by itself (`web/src/apps/`), and what they lend each other |
+| `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
@@ -337,7 +342,7 @@ and its API both call them.
 Building and publishing the pages:
 
 ```sh
-cd web && npm ci && npm run build        # web/dist
+npm ci && npm run build                  # web/dist, and the apps built here (apps/*/dist): one npm workspace
 sudo deploy/install.sh                   # publishes web/dist with everything else, or alone:
 sudo deploy/install.sh --app site web/dist
 ```
@@ -358,6 +363,76 @@ Updates do not refuse anyone:
 - nginx is reloaded, not restarted. The runner resumes its agents after a restart (their leases
   expire and the next runner takes them).
 
+### What a browser keeps, and what goes packed
+
+| what | `Cache-Control` | why |
+|---|---|---|
+| a file a build names by its content (`/apps/…/assets/name-<hash>.js`), a font with its version (`….woff2?v=`) | `max-age=31536000, immutable` | another content has another address: it is not asked for again (`portal/site.py` `KEPT`) |
+| the other files of an app, its `index.html` first; the frame (`/auth/static/`, `security.Static`) | `no-cache` | kept, and asked for each time by its ETag: a new build or a new frame is met at once |
+| pages of the services, every API | `no-store` | they hold what is someone's |
+
+Scripts, styles and JSON go gzipped (`deploy/templates/site.conf`); CalDAV's XML and calendars do not (a packed answer's
+ETag is weak, and a phone's `If-Match` needs the strong one).
+
+**A route inside another service's route.** nginx answers `/x` by itself with a redirect to `/x/` whenever a proxied `/x/`
+is declared. Where `/x` is a path of the service around it, that service sends the browser back to `/x`, and round it goes
+until the browser gives up (some twenty times; the sandbox's files page never opened so, and a run's page took three
+seconds). The renderer therefore gives such a path to the service around it, exactly (`portal/site.py` `_bare`);
+`tests/portal/test_nginx.py` asks a real nginx for each of them.
+
+## A version
+
+The site has one version, `pyproject.toml`'s (`0.13.0`): the handbook's server says it to its clients, `/me`
+carries it, the settings show it. A deploy says which it brings (`version 0.11.0 → 0.12.0`), and when the
+code changed under the same version, it says that too.
+
+What people meet changed → the version goes up, in the same change:
+
+1. `version` in `pyproject.toml`, and the project's own entry in `uv.lock`: the second number for something new,
+   the third for a repair, the first when something people relied on goes away.
+2. `src/refhandbook/releases/<version>.md`: what changed, written for the people who use the site — a title (at
+   most 80 characters, with the version in it), then at most 4000 of Markdown, in the order they will meet it, saying
+   what to do where a thing they did works differently. No names of files, branches or modules.
+3. `tests/stores/<the version before>/`: its stores as its own code makes them (`tests/stores/make.py`), for this and
+   every later version to be tried on ("The stores", below).
+
+After the deploy the board offers it to an administrator as a draft notice (docs/board.md); posting it is theirs.
+`tests/refhandbook/test_reports.py` holds the three together.
+
+## The stores: copied, then moved
+
+What the services keep is in SQLite files, each in its service's state directory (`stores.STORES` in
+`src/portal/stores.py`; `refhandbook stores list` says where each is, its form and its copies). When a version
+keeps something new, the file goes from one form to the next by code, never by hand:
+
+1. **The deploy asks first.** `refhandbook stores check` (the installer runs it) takes a copy of each store, moves it
+   and takes it back, and compares; the stores are only read. One that would not move stops the deploy before a unit
+   is touched.
+2. **The service moves its own store when it opens it**: it holds every other writer off, copies the file to
+   `copies/` beside it, opens the copy and counts its rows, then runs the steps in one transaction and looks at what
+   they left (the rows of each table, the references). Whatever fails, the file is as it was, and the service says why.
+3. **The way back is a command.** An earlier version does not know the later form, so before installing one:
+
+   ```sh
+   cd /opt/<name>-site
+   sudo .venv/bin/refhandbook stores --site /etc/<name>/site.toml back --before 0.15.0         # what it would do, and what only the copy would keep
+   sudo .venv/bin/refhandbook stores --site /etc/<name>/site.toml back --before 0.15.0 --yes   # stops those services, copies, takes back
+   ```
+
+   then the earlier version's `deploy/install.sh`. `restore <store> <copy> --yes` puts a whole copy back instead
+   (what was written after it is in the copy it makes first).
+
+The newest five copies of a store stay, none longer than 30 days; older ones go when the store is next opened. `stores
+copy` makes one whenever it is wanted. A person's handbook has its own (docs/kernel.md), and a vault's index is made
+again from its notes.
+
+**To change what a store holds**, add a `Step` at the end of its `FORM`, with the release that brings it: `Objects`
+(tables, indexes, triggers) and `Columns` go up and back by themselves; `Rows` moves what the rows hold by a function,
+and has no way back but the copy. `tests/portal/test_stores.py` holds the rule: it takes the stores of every release
+that is out up to this version and back (`tests/stores/<release>/`, made by `make.py` with that release's code when the
+version is next raised), and fails on a table changed anywhere else, a file opened past `stores.connect`, and a step
+rewritten after it went out.
+
 ## The frame: what every page and app shares
 
 The sign-in serves one frame to every page of the site and every app it hosts (docs/frame.md):
@@ -375,12 +450,12 @@ A page takes it with two lines in its head (`theme.js`, then `style.css`) and on
 again in its own stylesheet; nothing in the site file says anything about themes. The tokens, the
 classes and the exports are the contract: `site.js` exports `version` and the frame answers `frame`
 in `/auth/api/v1/me`; a change that breaks them ships beside this one as `/auth/static/v2/`.
-`web/frame/` is the source; `npm run build` (in `web/`) emits `site.js` and its types into
+`web/frame/` is the source; the build (`npm run build -- frame`, in `web/`) emits `site.js` and its types into
 `src/portal/static/`, which are committed, so a fresh install serves them without a build.
 
 ## Each person's site: apps, widgets, theme, language, start page
 
-Every app of the site file (`[[app]]`) is off until a person turns it on — except that a new account
+Every app of the site file is off until a person turns it on — except that a new account
 (no settings kept yet) starts with the apps the site file marks `default = true` (the projects, the
 calendar, the notes; `/me` says which, the code names none); a kept choice, an empty one too, stays as
 it is. The catalog (`/apps`)
@@ -395,27 +470,32 @@ own menu, under their name, with the catalog, the settings and the way out. The 
 (`tests/portal/test_site.py`): a title of at most 24 characters with no parenthesis, a line of at
 most 48 with no trailing period, an about of at most 240, tags from the site's vocabulary
 (`portal/site.py` `TAGS`: 연구 · 글쓰기 · AI · 도구 · 일정 · 자료), and every optional app tagged.
-An app's words come in other languages too (`tr.en = { title, description, about, menu }`, a link's
-`tr = { en = … }`); the frame (`/auth/api/v1/me`) gives them in the person's language, the tags
+An app's words stand by language in its file (`[ko]`, `[en]`: docs/apps.md); the frame (`/auth/api/v1/me`) gives them in the person's language, the tags
 included, with each card's `href` (where it opens).
 
 The main page is a grid of **widgets**: the pieces the apps that are on offer. An app declares them:
 
 ```toml
-[[app.widget]]
-id = "boards"            # unique within the app
-title = "최근 작업판"
-description = "최근에 연 작업판으로 바로"   # one line (80 characters): what the person choosing it reads
-module = "widget.js"     # a static app: a path under its own files; a service: an absolute path
-size = "1x1"             # 1x1 | 2x1 | 2x2 cells
-tr.en = { title = "Recent boards", description = "Straight to the boards you opened last" }
+widgets = "widget.js"     # what draws them. An app with a build: a path under its files; any other: an absolute path
+
+[widget]
+boards = { size = "1x1" }
+
+[ko.widget]
+boards = { title = "최근 작업판", description = "최근에 연 작업판으로 바로" }   # one line (80 characters): what the person choosing it reads
 ```
+
+A widget that moves to another app says where it was: `was = "<app>/<widget>"` (the to-dos', once
+`calendar/tasks`). A place a person saved under that address is the new one's, and the app it is of now
+is turned on with it (`web/frame/frame.ts` `fromStored`).
 
 The sizes a cell may have are one declaration (`portal/site.py` `SIZES`, carried in `/me` as `sizes`);
 the person picks widgets on the main page (위젯 고르기): a sheet of the apps that are on, a row per
 widget — a switch, the title, the description, the size — kept as it is switched, with the pointed-at
-widget drawn beside the list by its own module; on the grid a widget is moved by dragging its head and
-resized by its corner (snapping to a declared size), with no edit mode. Every object on the pages has its
+widget drawn beside the list by its own module; on the grid a widget is moved by any part of it and
+resized by its corner (snapping to a declared size), with no edit mode. A width nobody arranged by hand
+arranges itself with no gap left, a widget drawn a declared size larger where that closes one
+(`docs/frame.md` §4). Every object on the pages has its
 menu where it is (right-click, its ⋯, Shift+F10): an event, a day, a calendar, a vault, a note, a row of
 the tree, a to-do, a widget cell; each page declares its keys and `?` lists them (`docs/frame.md` §5
 R10–R16).
@@ -424,7 +504,7 @@ The module is an ES module the frame imports from the app's own path; its defaul
 the cell: `export default (host, ctx) => …`, with `ctx = { frame, prefs, t, lang, theme, go, api,
 card, widget }`. An app the pages app draws (the calendar, the notes, the projects) has no files of
 its own, so its module is the pages app's: `module = "/apps/site/widgets/<app>.js"`, built from
-`web/widgets/<app>.ts` beside the pages (`web/vite.widgets.config.ts`; `npm run build` makes both),
+`web/widgets/<app>.ts` with the app's pages (`web/build.mjs`),
 one module per app that reads `ctx.widget.id` for which of its widgets to draw. It calls its own app's API (`/apps/<id>/api/…`) with the site cookie, as the app's
 pages do, and styles itself with the tokens and the parts. Every app also has a *launcher* widget
 (its mark, name and links), the one shown when it declares no module and the one a failing module
@@ -455,7 +535,7 @@ each other language has a catalog, falling back to the Korean.
 
 | where | how | catalog |
 |---|---|---|
-| the pages (`web/`) | `t('…', {values})`, `n_()` in tables (`web/src/lib/i18n.ts`) | `web/src/i18n/en/*.ts` |
+| the pages (`web/`) | `t('…', {values})`, `n_()` in tables, each app's own (`words`, `web/frame/i18n.ts`) | `web/src/i18n/en/<app>.ts`, the shared modules' `web/shared/<n>/i18n/en.ts`, the frame's `web/frame/i18n/en.ts` |
 | server pages, messages | `t("…", **values)`, `N_()` in tables (`portal/i18n.py`); templates `{{ t('…') }}` | `portal/locale/en.py` |
 
 The language of a request: the person's setting (the site-wide `lang` cookie, which the pages write

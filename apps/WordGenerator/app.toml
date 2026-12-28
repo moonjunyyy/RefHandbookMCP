@@ -1,0 +1,18 @@
+# 글타래 — 소설을 위한 키워드와 집필 메모.
+# 화면은 이 폴더(src/), 서버 코드는 없다: 사람마다의 저장소만 쓴다
+id      = "wordgen"
+icon    = "✍️"
+tags    = ["글쓰기"]
+storage = true
+module  = "app.js"
+build   = "dist"
+
+[ko]
+title       = "글타래"
+description = "소설을 위한 키워드와 집필 메모"
+about       = "무작위 키워드로 이야기를 틔우고, 떠오른 메모를 적어 둡니다. 키워드 세트와 메모는 계정에 남습니다."
+
+[en]
+title       = "Geultarae"
+description = "Keywords and writing notes for fiction"
+about       = "Spark a story with random keywords and keep the notes that come. Keyword sets and notes stay with your account."

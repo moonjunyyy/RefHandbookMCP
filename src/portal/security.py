@@ -6,6 +6,7 @@ import time
 from collections import defaultdict, deque
 
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.staticfiles import StaticFiles
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -15,6 +16,16 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",  # pages can show one-time passwords
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 }
+
+
+class Static(StaticFiles):
+    """The frame's own files. They hold nothing of anyone's: a browser keeps them and asks whether they changed (their
+    ETag), where a page (no-store, above) is fetched whole every time."""
+
+    def file_response(self, *args, **kw):  # noqa: ANN002, ANN003, ANN201
+        response = super().file_response(*args, **kw)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

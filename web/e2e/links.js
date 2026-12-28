@@ -3,7 +3,8 @@
 //   names — the things the mock site knows that have a page (a policy, a preset, a key, a project, a person, a job, a
 //           record), said by name in a page's text with no link on it, elsewhere than on their own page;
 //   dead  — the links of all those pages that open no page: "없는 페이지", an error, or a 404.
-// Not counted: a name in a heading of its own item, in a field or a choice, in code a person copies (pre), on a button.
+// Not counted: a name in a heading of its own item, in a field or a choice, in code a person copies (pre), on a button, on a
+// line that opens (summary: a press opens it, and the link is in what it opens to).
 const { chromium } = require('playwright');
 const { PAGES, SERVER, context, BASE } = require('./pages');
 
@@ -18,7 +19,7 @@ function unlinked(names) {
   const walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const el = n.parentElement;
-    if (!el || el.closest('a, button, select, textarea, pre, h1, h2, svg, dialog, .menu, label') || !el.getClientRects().length) continue;
+    if (!el || el.closest('a, button, select, textarea, pre, h1, h2, svg, dialog, .menu, label, summary') || !el.getClientRects().length) continue;
     for (const [kind, name, page] of names) {
       if (here === page || !new RegExp(`(^|[^\\p{L}\\p{N}_./@\\\\-])${name.replace('/', '\\/')}($|[^\\p{L}\\p{N}_/@\\\\-])`, 'u').test(n.textContent)) continue;
       const item = el.closest('.item, tr, li, .store-card');  // a row says its thing once with the link, and may say its name again

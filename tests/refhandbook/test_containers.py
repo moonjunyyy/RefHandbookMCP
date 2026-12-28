@@ -107,7 +107,8 @@ def test_a_containers_folders_say_where_they_stand_and_which_place_they_are(clie
     h = {"X-Auth-Token": site_token(client.key)}
     assert d["mounts"][0]["place"] in {p["id"] for p in client.get("/agents/api/v1/places", headers=h).json()["places"]}
     ws_of().put_script("probe", "cat /etc/hostname", actor="model", policy="dev", description="x")
-    assert call(client, "GET", "/containers/dev").json()["used_by"] == [{"kind": "script", "name": "probe"}]
+    used = call(client, "GET", "/containers/dev").json()["used_by"]
+    assert {"kind": "script", "name": "probe"} in used and {"kind": "script", "name": "grid-order"} in used  # its own, and what everyone is given
 
 
 def test_the_containers_open_without_the_default_one(client):
@@ -236,6 +237,28 @@ def test_an_administrator_gives_everyone_a_unit_of_theirs(client, accounts, shar
     assert sorted(x.name for x in at.list()) == ["base.v1", "tool.v1"]  # not twice
     shutil.rmtree(tool.parent), shutil.rmtree(base.parent)
     assert (there / "opt/tool/bin/a").read_text() == "tool opt/tool/bin/a"  # its maker's may go
+
+
+def test_a_unit_and_the_servers_of_it_are_one_whichever_is_given_first(client, accounts, shared, monkeypatch):  # noqa: F811
+    """The one built over another is given with it. The other is then the server's under another store's name: it is not
+    set against what was built over it, nor is what else its maker built over it."""
+    monkeypatch.setenv("RHB_RUNNER", "external")
+    accounts.admins |= {"moon"}
+    shared("small")
+    shared("fonts.v4", "small", files=["opt/old/x"])  # the server's builds are numbered by themselves
+    own("fonts", files=["usr/share/fonts/list", "etc/fonts/conf"])
+    own("browser", files=["usr/share/fonts/list", "opt/browser/x"], parents=["fonts.v1"])
+    own("tex", files=["etc/fonts/conf", "opt/tex/x"], parents=["fonts.v1"])
+    for name, at in (("browser", "sys:browser@1"), ("fonts", "sys:fonts@5"), ("tex", "sys:tex@1"), ("fonts", "sys:fonts@5")):
+        r = call(client, "POST", f"/units/{name}/share")
+        assert r.status_code == 200 and at in r.json()["said"], (name, r.text)
+    there = LayerStore(system_root(ws_of().hb))
+    assert sorted(x.name for x in there.list()) == ["browser.v1", "fonts.v4", "fonts.v5", "tex.v1"] and there.get("tex.v1").parents == ["fonts.v5"]
+    assert ws_of().policy("dev")["attrs"]["layers"] == ["sys:browser@1", "sys:tex@1"]
+    # a stack of theirs and the server's: what both stand on is there once, below both, so neither hides what the other changed
+    store = ws_of().layer_store()
+    assert store.resolve(["sys:browser.v1", "tex.v1"])[1] == ["sys:browser.v1", "sys:tex.v1", "sys:fonts.v5"]
+    assert call(client, "PUT", "/containers/box", {"units": ["sys:browser", "tex", "fonts"]}).status_code == 200
 
 
 def test_what_everyone_gets_is_an_administrators_to_say_and_stands_on_the_servers_image(client, accounts, shared, monkeypatch):  # noqa: F811

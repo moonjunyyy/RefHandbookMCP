@@ -1,7 +1,8 @@
 // Presets, each a flow: a run drawn as blocks and arrows (agents/flows.py). A block is one agent: a key, a
 // model on it and a command. An arrow is a next action with a name; when a block's agent finishes it
-// picks one of its arrows by name (one arrow: no choice; none: the flow ends there). Arrows may lead
-// back (a review that sends a draft back), up to a number of visits per block.
+// picks one of its arrows by name (one arrow: no choice; none, or one to the end: the flow ends there). Arrows
+// may lead back (a review that sends a draft back), up to a number of visits per block. A plain block's agent
+// works alone; a team block's hands parts to agents under it, on the model the block says.
 //
 // Blocks move by dragging; an arrow is drawn from a block's right dot to another block (or added from
 // the block's panel); the background pans, the wheel zooms. Every preset is a flow (one block is the
@@ -9,13 +10,14 @@
 // (?from=<run>), to start again as it was or changed. The backend checks a flow and says what is wrong.
 
 import { act, agents, empty, flash, flashNext, form, go, h, help, link, main, meta, pageHead, replace, section, svg, tag, values, when } from '/auth/static/site.js';
-import type { Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { grantForm, Key, keyLabel, modelPicker, Options } from './grant';
+import type { Child, Json } from '/auth/static/site.js';
+import { n_, t } from '../i18n/refhandbook';
+import { ANY, effortPicker, grantForm, helpersOn, Key, keyLabel, modelPicker, Options } from './grant';
 import { cronHelp, scheduling } from './schedule';
 
 export interface Step { id: string; title: string; key: string; model: string; command: string; team: boolean;
-                       x: number; y: number }
+                       effort?: string; helper_effort?: string; helper_key?: string; helper_model?: string; x: number; y: number }
+/** `to` '': the end of the run. */
 export interface Edge { from: string; to: string; label: string }
 export interface Flow { steps: Step[]; edges: Edge[]; start: string; max_visits: number }
 
@@ -25,20 +27,37 @@ const W = 220, H = 86, GAP_X = 340, GAP_Y = 140;
 export function normalize(raw: Json): Flow {
   const steps: Step[] = (raw.steps ?? []).map((s: Json) => ({
     id: s.id, title: s.title ?? s.id, key: s.key ?? '', model: s.model ?? '', command: s.command ?? s.goal ?? '',
-    team: !!s.team, x: Number(s.x) || 0, y: Number(s.y) || 0 }));
-  return { steps, edges: (raw.edges ?? []).map((e: Json) => ({ from: e.from, to: e.to, label: e.label ?? '' })),
+    team: !!s.team, ...(s.effort ? { effort: s.effort } : {}), ...(s.helper_effort ? { helper_effort: s.helper_effort } : {}),
+    ...(s.helper_model ? { helper_key: s.helper_key, helper_model: s.helper_model } : {}),
+    x: Number(s.x) || 0, y: Number(s.y) || 0 }));
+  return { steps, edges: (raw.edges ?? []).map((e: Json) => ({ from: e.from, to: e.to ?? '', label: e.label ?? '' })),
            start: raw.start ?? steps[0]?.id ?? '', max_visits: Number(raw.max_visits) || 3 };
 }
 
 /** What a block still needs before the flow can be kept, said as a text to show with t() ('' if nothing). */
 function lacks(s: Step): string {
-  return !s.key ? n_('키를 정하세요') : !s.model ? n_('모델을 정하세요') : !s.command.trim() ? n_('명령을 정하세요') : '';
+  return !s.key ? n_('키를 정하세요') : !s.model ? n_('모델을 정하세요') : s.team && s.helper_key && !s.helper_model ? n_('하위 에이전트의 모델을 정하세요')
+    : !s.command.trim() ? n_('명령을 정하세요') : '';
 }
 
 const outsOf = (flow: Flow, id: string) => flow.edges.filter(e => e.from === id);
-const titleOf = (flow: Flow, id: string) => flow.steps.find(s => s.id === id)?.title || id;
+const titleOf = (flow: Flow, id: string) => id === '' ? t('끝') : flow.steps.find(s => s.id === id)?.title || id;
 /** An arrow's name as the model sees it: its own, or the block it leads to. */
 const nameOf = (flow: Flow, e: Edge) => e.label.trim() || titleOf(flow, e.to);
+
+/** Whether no block that can be reached ends the run (as agents/flows.py `endless`). */
+export function endless(flow: Flow): boolean {
+  const seen = new Set<string>(), todo = [flow.start || (flow.steps[0]?.id ?? '')];
+  while (todo.length) {
+    const id = todo.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const out = outsOf(flow, id);
+    if (!out.length || out.some(e => e.to === '')) return false;
+    todo.push(...out.map(e => e.to));
+  }
+  return true;
+}
 
 // ── drawing (the editor's, and a run's read-only view with each block's state) ──
 
@@ -51,7 +70,7 @@ export function arrange(flow: Flow): void {
   while (queue.length) {
     const id = queue.shift()!;
     for (const e of outsOf(flow, id)) {
-      if (!depth.has(e.to)) { depth.set(e.to, depth.get(id)! + 1); queue.push(e.to); }
+      if (e.to && !depth.has(e.to)) { depth.set(e.to, depth.get(id)! + 1); queue.push(e.to); }
     }
   }
   const rows = new Map<number, number>();
@@ -79,6 +98,14 @@ function geometry(a: Step, b: Step): { d: string; mx: number; my: number } {
            mx: (bx1 + bx2) / 2, my: 0.125 * (by1 + by2) + 0.75 * low };
 }
 
+const END_UP = 30;  // how far above its block the end an arrow leads to is drawn
+
+/** The arrow to the end: up from the block's right part to the end's own mark, which carries its name. */
+function toEnd(a: Step): { d: string; mx: number; my: number } {
+  const x = a.x + W - 48;
+  return { d: `M${x},${a.y} L${x},${a.y - END_UP + 13}`, mx: x, my: a.y - END_UP };
+}
+
 function clip(text: string, n: number): string {
   return text.length > n ? text.slice(0, n - 1) + '…' : text;
 }
@@ -87,29 +114,34 @@ const textWidth = (t: string) => [...t].reduce((w, c) => w + (c.charCodeAt(0) > 
 
 function blockShape(s: Step, opts: { selected?: boolean; start?: boolean; state?: StepState }): SVGGElement {
   const st = opts.state, missing = !st && lacks(s);
+  const row = s.team ? [25, 43, 60, 77] : [26, 48, 0, 70];  // a team has a line more: whom it hands parts to
+  const lined = (y: number, said: string, level?: string): Child => [
+    svg('text', { x: 14, y, class: 'flow-meta' }, clip(said, 28 - (level ? level.length + 1 : 0))),
+    level && svg('text', { x: W - 14, y, class: 'flow-meta flow-level', 'text-anchor': 'end' }, level)];
   return svg('g', { class: `flow-block${opts.selected ? ' selected' : ''}${st ? ' st-' + st.state : ''}${missing ? ' incomplete' : ''}`,
                     transform: `translate(${s.x},${s.y})`, 'data-step': s.id },
     svg('rect', { width: W, height: H, rx: 10 }),
-    svg('text', { x: 14, y: 26, class: 'flow-title' }, (opts.start ? '▶ ' : '') + clip(s.title || s.id, 20)),
-    svg('text', { x: 14, y: 48, class: 'flow-meta' }, (s.team ? t('팀') + ' · ' : '') + (s.model ? clip(s.model, 28) : t('모델 없음'))),
-    svg('text', { x: 14, y: 70, class: 'flow-goal' },
+    svg('text', { x: 14, y: row[0], class: 'flow-title' }, (opts.start ? '▶ ' : '') + clip(s.title || s.id, 20)),
+    lined(row[1], s.model || t('모델 없음'), s.effort),
+    s.team && lined(row[2], `└ ${t('팀')} · ${helpersOn(s)}`, s.helper_effort),
+    svg('text', { x: 14, y: row[3], class: 'flow-goal' },
       st ? st.label : missing ? t(missing) : clip(s.command.replace(/\s+/g, ' '), 28)),
     svg('circle', { class: 'port in', cx: 0, cy: H / 2, r: 6, 'data-port': 'in' }),
     svg('circle', { class: 'port out', cx: W, cy: H / 2, r: 7, 'data-port': 'out' }));
 }
 
-function edgeShape(flow: Flow, e: Edge, a: Step, b: Step, opts: { selected?: boolean; taken?: number; i?: number }): SVGGElement {
-  const g = geometry(a, b);
-  // a lone arrow named only for where it leads says nothing the drawing does not
-  const named = outsOf(flow, e.from).length > 1 || (e.label.trim() !== '' && e.label.trim() !== titleOf(flow, e.to));
+function edgeShape(flow: Flow, e: Edge, a: Step, b: Step | undefined, opts: { selected?: boolean; taken?: number; i?: number }): SVGGElement {
+  const g = b ? geometry(a, b) : toEnd(a);
+  // a lone arrow named only for where it leads says nothing the drawing does not (the end is its name)
+  const named = !b || outsOf(flow, e.from).length > 1 || (e.label.trim() !== '' && e.label.trim() !== titleOf(flow, e.to));
   const text = nameOf(flow, e) + (opts.taken ? ` ×${opts.taken}` : '');
   const w = textWidth(text) + 14;
-  return svg('g', { class: `flow-edge-g${opts.selected ? ' selected' : ''}${opts.taken ? ' taken' : ''}`,
+  return svg('g', { class: `flow-edge-g${b ? '' : ' to-end'}${opts.selected ? ' selected' : ''}${opts.taken ? ' taken' : ''}`,
                     'data-edge': opts.i === undefined ? null : String(opts.i) },
     svg('path', { class: 'flow-edge-hit', d: g.d }),
     svg('path', { class: 'flow-edge', d: g.d, 'marker-end': 'url(#arrow)' }),
     (named || opts.taken) && svg('g', { class: 'flow-label', transform: `translate(${g.mx - w / 2},${g.my - 11})` },
-      svg('rect', { width: w, height: 22, rx: 11 }), svg('text', { x: 7, y: 15 }, text)));
+      svg('rect', { width: w, height: 22, rx: b ? 11 : 4 }), svg('text', { x: 7, y: 15 }, text)));
 }
 
 function arrowDefs(): SVGDefsElement {
@@ -119,7 +151,8 @@ function arrowDefs(): SVGDefsElement {
 }
 
 function bounds(flow: Flow): { x0: number; y0: number; x1: number; y1: number } {
-  return { x0: Math.min(...flow.steps.map(s => s.x)) - 30, y0: Math.min(...flow.steps.map(s => s.y)) - 30,
+  const top = Math.min(...flow.steps.map(s => s.y - (outsOf(flow, s.id).some(e => e.to === '') ? END_UP + 11 : 0)));
+  return { x0: Math.min(...flow.steps.map(s => s.x)) - 30, y0: top - 30,
            x1: Math.max(...flow.steps.map(s => s.x + W)) + 30, y1: Math.max(...flow.steps.map(s => s.y + H)) + 90 };
 }
 
@@ -131,13 +164,15 @@ export function flowView(raw: Json, states: Record<string, StepState>, taken: Ma
   return svg('svg', { class: 'flow-canvas view', viewBox: `${b.x0} ${b.y0} ${b.x1 - b.x0} ${b.y1 - b.y0}`,
                       preserveAspectRatio: 'xMinYMin meet' },
     arrowDefs(),
-    flow.edges.map(e => byId.get(e.from) && byId.get(e.to) &&
-      edgeShape(flow, e, byId.get(e.from)!, byId.get(e.to)!, { taken: taken.get(`${e.from}>${nameOf(flow, e)}`) })),
+    flow.edges.map(e => byId.get(e.from) && (e.to === '' || byId.get(e.to)) &&
+      edgeShape(flow, e, byId.get(e.from)!, byId.get(e.to), { taken: taken.get(`${e.from}>${nameOf(flow, e)}`) })),
     flow.steps.map(s => blockShape(s, { start: s.id === flow.start, state: states[s.id] })));
 }
 
 const STATE: Record<string, string> = { done: n_('완료'), running: n_('실행 중'), waiting: n_('기다리는 중'), ready: n_('시작'),
                                         cancelled: n_('취소됨'), failed: n_('실패') };
+
+export const stateWord = (st: string): string => (STATE[st] ? t(STATE[st]) : st);
 
 /** A run's flow: each block's state (its last visit's, with the number of visits), the arrows taken,
  * and the path in words. */
@@ -153,12 +188,13 @@ export function flowProgress(run: Json): { states: Record<string, StepState>; ta
     const n = x.agent ? byAgent.get(x.agent) : null;
     const st = n ? (n.status || n.state || 'running') : 'waiting';
     const k = visits.get(x.step)!;
-    states[x.step] = { state: st, label: (STATE[st] ? t(STATE[st]) : st) + (k > 1 ? ' · ' + t('{k}번째', { k }) : '') };
+    states[x.step] = { state: st, label: stateWord(st) + (k > 1 ? ' · ' + t('{k}번째', { k }) : '') };
     if (x.next) {
       const key = `${x.step}>${x.next}`;
       taken.set(key, (taken.get(key) ?? 0) + 1);
     }
-    path.push(titleOf(flow, x.step) + (x.next && outsOf(flow, x.step).length > 1 ? ` (${x.next})` : ''));
+    const out = outsOf(flow, x.step);  // what was chosen, where there was a choice: the drawn arrows', or the end of a round with none
+    path.push(titleOf(flow, x.step) + (x.next && (out.length > 1 || !out.some(e => nameOf(flow, e) === x.next)) ? ` (${x.next})` : ''));
   }
   const over = run.state === 'closed' || run.phase === 'done' || run.phase === 'cancelled' || run.phase === 'failed';
   for (const s of flow.steps) {
@@ -184,7 +220,7 @@ export async function presets(name?: string): Promise<void> {
 /** One preset: what it runs, what it lacks, its schedules; run it with an input, or open it. */
 export function presetItem(p: Json, mine: Set<string>): HTMLElement {
   const f = normalize(p.flow ?? {});
-  const todo = f.steps.filter(s => lacks(s) || !mine.has(s.key)).length;
+  const todo = f.steps.filter(s => lacks(s) || !mine.has(s.key) || (s.team && s.helper_key && !mine.has(s.helper_key))).length;
   const on = (p.schedules ?? []).filter((s: Json) => s.enabled);
   const input = h('input', { name: 'input', placeholder: p.goal ? t('입력 (비우면: {goal})', { goal: clip(p.goal, 30) }) : t('입력 (선택)') });
   return h('div', { class: 'item' },
@@ -234,7 +270,7 @@ async function editor(name: string | null): Promise<void> {
   let flow: Flow = start?.flow ? normalize(start.flow) : starter(keys);
   if (recipe && !flow.steps.some(s => s.x || s.y)) arrange(flow);
   const byRef = new Map(keys.map(k => [k.ref, k]));
-  const gf = grantForm(opts, start?.grant);
+  const gf = grantForm(opts, start?.grant, true);
   let sel: { kind: 'step' | 'edge'; id: string } | null = null;
   let dirty = !preset;
   const view = { x: 0, y: 0, k: 1 };
@@ -250,13 +286,18 @@ async function editor(name: string | null): Promise<void> {
   const step = (id: string) => flow.steps.find(s => s.id === id);
   const edgeId = (e: Edge) => `${e.from}>${e.to}`;
 
+  const noEnd = h('p', { class: 'flash', role: 'status' });
+
   function drawShapes(): void {  // the blocks and arrows (the panel keeps its focus while one types in it)
+    const round = flow.steps.length > 0 && endless(flow);
+    noEnd.classList.toggle('hidden', !round);
+    replace(noEnd, round && t('이 순서도에는 끝이 없습니다. 한 바퀴 돌아 다시 온 블럭이 더 할 일이 없다고 보면 거기서 실행을 끝냅니다. 끝낼 블럭을 정하려면 그 블럭의 다음 동작에 「끝」을 더하세요.'));
     world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
     const byId = new Map(flow.steps.map(s => [s.id, s]));
     replace(world,
       flow.edges.map((e, i) => {
         const a = byId.get(e.from), b = byId.get(e.to);
-        return a && b && edgeShape(flow, e, a, b, { selected: sel?.kind === 'edge' && sel.id === edgeId(e), i });
+        return a && (b || e.to === '') && edgeShape(flow, e, a, b, { selected: sel?.kind === 'edge' && sel.id === edgeId(e), i });
       }),
       flow.steps.map(s => blockShape(s, { selected: sel?.kind === 'step' && sel.id === s.id, start: s.id === flow.start })));
   }
@@ -273,11 +314,13 @@ async function editor(name: string | null): Promise<void> {
     const out = outsOf(flow, s.id);
     const others = flow.steps.filter(o => o.id !== s.id && !out.some(e => e.to === o.id));
     const pick = h('select', null, h('option', { value: '' }, t('다음 블럭 고르기…')),
-      others.map(o => h('option', { value: o.id }, o.title)), h('option', { value: '+' }, '+ ' + t('새 블럭')));
+      others.map(o => h('option', { value: o.id }, o.title)), h('option', { value: '+' }, '+ ' + t('새 블럭')),
+      !out.some(e => e.to === '') && h('option', { value: '.' }, t('끝 (실행을 마친다)')));
     pick.addEventListener('change', () => {
       let to = pick.value;
       if (!to) return;
       if (to === '+') to = addStep(s).id;
+      if (to === '.') to = '';
       flow.edges.push({ from: s.id, to, label: '' });
       changed();
       sel = { kind: 'step', id: s.id };
@@ -286,7 +329,7 @@ async function editor(name: string | null): Promise<void> {
     return h('div', { class: 'next-actions' },
       h('h3', null, t('다음 동작'), help(out.length > 1
         ? t('이 블럭의 모델이 끝날 때 결과를 보고 아래 이름 중 하나를 고릅니다. 명령에 언제 무엇을 고를지 적어 두세요.')
-        : out.length === 1 ? t('끝나면 언제나 {next}(으)로 결과를 넘깁니다.', { next: titleOf(flow, out[0].to) })
+        : out.length === 1 && out[0].to ? t('끝나면 언제나 {next}(으)로 결과를 넘깁니다.', { next: titleOf(flow, out[0].to) })
           : t('여기서 끝납니다. 이 블럭의 결과가 실행의 결과가 됩니다.'))),
       out.map(e => h('div', { class: 'next-row' },
         h('input', { value: e.label, placeholder: titleOf(flow, e.to), maxlength: 60, 'aria-label': t('이름'),
@@ -299,6 +342,28 @@ async function editor(name: string | null): Promise<void> {
         } }, '✕'))),
       h('div', { class: 'actions' }, pick));
   }
+
+  /** What a team block's helpers run on: its own model, one the user picks, or any of the flow's by its agent's choice. */
+  function helperPicker(s: Step): HTMLElement {
+    const hk = s.helper_key ? byRef.get(s.helper_key) : undefined;
+    const at = s.helper_model === ANY ? ANY : s.helper_key ?? '';
+    const sel = h('select', { 'aria-label': t('하위 에이전트의 모델'), onchange: (e: Event) => {
+      const v = (e.target as HTMLSelectElement).value;
+      s.helper_key = v && v !== ANY ? v : undefined;
+      s.helper_model = v === ANY ? ANY : v ? byRef.get(v)?.models[0] ?? '' : undefined;
+      changed(); draw();
+    } },
+      h('option', { value: '', selected: at === '' }, t('이 블럭과 같은 모델')),
+      s.helper_key && !hk && h('option', { value: s.helper_key, selected: true }, t('{key} (등록되지 않은 키)', { key: s.helper_key })),
+      keys.map(x => h('option', { value: x.ref, selected: x.ref === at }, keyLabel(x))),
+      h('option', { value: ANY, selected: at === ANY }, t('에이전트가 이 순서도의 모델에서 고름')));
+    return h('div', null, sel, hk && modelPicker(hk.models, s.helper_model ?? '', m => {
+      if (m !== s.helper_model) { s.helper_model = m; changed(); draw(); } }));
+  }
+
+  /** The levels the helpers' model takes, where it is one that is known. */
+  const helperLevels = (s: Step): string[] | undefined => s.helper_model === ANY ? undefined
+    : byRef.get(s.helper_key ?? s.key)?.levels?.[s.helper_model ?? s.model];
 
   function drawPanel(): void {
     if (sel?.kind === 'edge') {
@@ -314,7 +379,7 @@ async function editor(name: string | null): Promise<void> {
     const s = sel?.kind === 'step' ? step(sel.id) : null;
     if (!s) {
       replace(panel, h('h3', null, t('블럭'), help([t('블럭을 누르면 여기서 키·모델·명령과 다음 동작을 정합니다. 블럭 오른쪽의 점을 다른 블럭으로 끌어도 화살표가 생깁니다. 빈 곳을 끌면 화면이 움직이고, 휠로 확대합니다. 선택한 것은 Delete 키로 지웁니다.'), ' ',
-        t('▶ 표시가 시작 블럭입니다. 실행의 입력은 시작 블럭이 받고, 화살표가 없는 블럭에서 끝납니다.')])),
+        t('▶ 표시가 시작 블럭입니다. 실행의 입력은 시작 블럭이 받고, 화살표가 없는 블럭이나 「끝」으로 가는 화살표에서 끝납니다.')])),
         empty(t('블럭을 누르세요.')));
       return;
     }
@@ -333,9 +398,12 @@ async function editor(name: string | null): Promise<void> {
             keys.map(x => h('option', { value: x.ref, selected: x.ref === s.key }, keyLabel(x)))))
         : h('p', { class: 'flash error' }, t('먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
       k && field(t('모델'), t('이 키의 모델'), modelPicker(k.models, s.model, m => {
-        if (m !== s.model) { s.model = m; changed(); drawShapes(); } })),
+        if (m !== s.model) { s.model = m; changed(); draw(); } })),  // the levels to choose from are the model's
+      k && field(t('사고 수준'), '', effortPicker(opts, s.effort ?? '', v => { s.effort = v || undefined; changed(); drawShapes(); }, k.levels?.[s.model], gf.effort())),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.team, onchange: (e: Event) => {
-        s.team = (e.target as HTMLInputElement).checked; changed(); drawShapes(); } }), t('팀으로 실행'), help(t('켜면 이 블럭의 에이전트가 일을 나눠 하위 에이전트에게 맡기고 결과를 모읍니다.'))),
+        s.team = (e.target as HTMLInputElement).checked; changed(); draw(); } }), t('팀으로 실행'), help(t('켜면 이 블럭의 에이전트가 일을 나눠 하위 에이전트에게 맡기고 결과를 모읍니다. 끄면 혼자 합니다. 블럭과 블럭은 누가 부르는 것이 아니라 화살표를 따라 차례로 열립니다.'))),
+      s.team && field(t('하위 에이전트의 모델'), t('이 블럭이 부르는 에이전트'), helperPicker(s)),
+      s.team && field(t('하위 에이전트의 사고 수준'), '', effortPicker(opts, s.helper_effort ?? '', v => { s.helper_effort = v || undefined; changed(); drawShapes(); }, helperLevels(s), gf.effort())),
       field(t('명령'), s.id === flow.start ? t('시작 블럭: 명령과 함께 실행의 입력을 받습니다.') : t('앞 블럭의 결과가 이 명령 뒤에 붙어 전달됩니다.'),
         h('textarea', { rows: 7, 'aria-label': t('이 블럭이 할 일'), oninput: (e: Event) => {
           s.command = (e.target as HTMLTextAreaElement).value; changed(); drawShapes(); } }, s.command)),
@@ -557,11 +625,12 @@ async function editor(name: string | null): Promise<void> {
           flow = starter(keys, true); sel = null; changed(); draw(); fit();
         } }, t('예시: 작성 → 검토 반복')),
         h('label', { class: 'inline-field' }, t('한 블럭 최대 반복 (회)'), ' ', visits)),
+      noEnd,
       h('div', { class: 'flow-editor' }, canvas, panel)),
     section(t('예약'), schedules),
     h('details', { class: 'panel' }, h('summary', null, t('한도 · 실행 환경'), help(t('라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 컨테이너를 정합니다.'))), gf.el));
   gf.el.addEventListener('input', changed);
-  gf.el.addEventListener('change', changed);
+  gf.el.addEventListener('change', () => { changed(); drawPanel(); });  // a block that sets no level has the run's
   draw();
   void drawSchedules();
   // once the canvas has its size, and whenever it changes (a narrow window, a turned phone)

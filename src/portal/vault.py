@@ -59,7 +59,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,7 +69,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import filecore, membership, tokens, uploads
+from . import filecore, membership, stores, tokens, uploads
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS storage (
     since   REAL NOT NULL
 );
 """
+FORM = stores.Form("vault", (stores.Step("0.11.0", "the folders registered, whose storage is known", (stores.Objects(SCHEMA),)),))
+# made again from the notes whenever it is not there: no form, no copy
 INDEX = """
 CREATE TABLE IF NOT EXISTS notes (path TEXT PRIMARY KEY, title TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path UNINDEXED, title, body, tokenize = 'unicode61');
@@ -134,13 +136,8 @@ class Registry:
     """Who registered which directory as a vault (PORTAL_VAULT_DB)."""
 
     def __init__(self, path: str):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
-        if path != ":memory:":
-            os.chmod(path, 0o600)
+        self.db = stores.connect(path, FORM, isolation_level=None)
 
     def _rec(self, row: tuple) -> VaultRecord:
         return VaultRecord(*row)
@@ -286,57 +283,40 @@ class Vault:
             raise VaultError(400, t("볼트 밖으로 나가는 경로입니다: {path}", path=rel))
         return p
 
-    def walk(self):  # noqa: ANN201
-        """(rel, Path) of every file, dotted folders and files left out, at most MAX_ENTRIES."""
-        n = 0
-        for dirpath, dirs, files in os.walk(self.root):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d)))
-            for f in sorted(files):
-                if f.startswith("."):
-                    continue
-                p = Path(dirpath) / f
-                if p.is_symlink():
-                    continue
-                n += 1
-                if n > MAX_ENTRIES:
+    def walk(self) -> Iterator[tuple[str, os.DirEntry[str]]]:
+        """(path in the vault, entry) of every folder and file, a folder before what it holds and its files before its
+        folders, by name; the dotted ones and the links left out; at most MAX_ENTRIES of each. Read once from the directories:
+        the tree and the index are asked for with every note, and a vault holds thousands."""
+        n, todo = [0, 0], [("", str(self.root))]  # files, folders
+        while todo:
+            up, folder = todo.pop()
+            try:
+                with os.scandir(folder) as found:
+                    held = sorted((e for e in found if not e.name.startswith(".") and not e.is_symlink()), key=lambda e: e.name)
+            except OSError:
+                continue
+            folders = [(f"{up}{e.name}", e) for e in held if e.is_dir()]
+            for rel, e in [*((f"{up}{e.name}", e) for e in held if not e.is_dir()), *folders]:
+                n[e.is_dir()] += 1
+                if max(n) > MAX_ENTRIES:
                     return
-                yield p.relative_to(self.root).as_posix(), p
-
-    def folders(self):  # noqa: ANN201
-        """The path of every folder, the dotted ones and the links left out, at most MAX_ENTRIES."""
-        n = 0
-        for dirpath, dirs, _ in os.walk(self.root):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d)))
-            for d in dirs:
-                n += 1
-                if n > MAX_ENTRIES:
-                    return
-                yield (Path(dirpath) / d).relative_to(self.root).as_posix()
+                yield rel, e
+            todo += [(f"{rel}/", e.path) for rel, e in reversed(folders)]
 
     def tree(self) -> dict:
         top: dict = {"name": "", "path": "", "type": "dir", "children": []}
         nodes: dict[str, dict] = {"": top}
-
-        def folder(rel: str) -> dict:
-            if rel in nodes:
-                return nodes[rel]
-            parent = folder(rel.rpartition("/")[0])
-            node = {"name": rel.rpartition("/")[2], "path": rel, "type": "dir", "children": []}
-            parent["children"].append(node)
-            nodes[rel] = node
-            return node
-
-        for rel, p in self.walk():
-            parent = folder(rel.rpartition("/")[0])
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            parent["children"].append({"name": rel.rpartition("/")[2], "path": rel,
-                                       "type": "note" if is_note(rel) else "text" if is_text(rel) else "file",
-                                       "mtime": st.st_mtime, "size": st.st_size})
-        for rel in self.folders():  # a folder that holds no file yet is a folder all the same
-            folder(rel)
+        for rel, e in self.walk():
+            if e.is_dir():
+                node = nodes[rel] = {"name": e.name, "path": rel, "type": "dir", "children": []}
+            else:
+                try:
+                    st = e.stat()
+                except OSError:
+                    continue
+                node = {"name": e.name, "path": rel, "type": "note" if is_note(rel) else "text" if is_text(rel) else "file",
+                        "mtime": st.st_mtime, "size": st.st_size}
+            nodes[rel.rpartition("/")[0]]["children"].append(node)
         return top
 
     def read(self, rel: str) -> dict:
@@ -468,18 +448,18 @@ class Vault:
             try:
                 known = {r[0]: r[1] for r in self.index.execute("SELECT path, mtime FROM notes")}
                 seen = set()
-                for rel, p in self.walk():
-                    if not is_note(rel):
+                for rel, e in self.walk():
+                    if not is_note(rel) or e.is_dir():
                         continue
                     seen.add(rel)
                     try:
-                        st = p.stat()
+                        st = e.stat()
                     except OSError:
                         continue
                     if known.get(rel) == st.st_mtime:
                         continue
                     try:
-                        text = p.read_bytes()[:MAX_TEXT].decode("utf-8", "replace")
+                        text = Path(e.path).read_bytes()[:MAX_TEXT].decode("utf-8", "replace")
                     except OSError:
                         continue
                     title = note_name(rel).rpartition("/")[2]

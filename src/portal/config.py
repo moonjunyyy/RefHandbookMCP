@@ -186,11 +186,9 @@ class Settings:
         "PROJECTS_SMB_CONF", _f().extra.get("projects_smb_conf", f"/etc/samba/{_f().name}-projects.conf")))
     # Where links handed out (invitations) point: the site as browsers reach it.
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", f"https://{_f().domain}").rstrip("/"))
-    # The apps' storage (portal/apps.py): each user's JSON values, per app.
+    # The apps' storage (portal/apps.py): each user's JSON values, per app. How much they may keep is the site file's to say.
     apps_db: str = field(default_factory=lambda: _env(
         "APPS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/store.db"))
-    apps_max_value: int = field(default_factory=lambda: int(_env("APPS_MAX_VALUE", str(1 << 20))))
-    apps_max_keys: int = field(default_factory=lambda: int(_env("APPS_MAX_KEYS", "200")))
     # the calendar service (portal/calendar.py) and the vault service (portal/vault.py): each its own state
     calendar_db: str = field(default_factory=lambda: _env(
         "CALENDAR_DB", running_dir("STATE_DIRECTORY", _f().state_dir("calendar")) + "/calendar.db"))

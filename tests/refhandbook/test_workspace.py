@@ -11,7 +11,7 @@ import time
 import pytest
 
 from refhandbook import Handbook, cap_api, cli, graphs, server, work_api
-from refhandbook.agents import fs, sandbox
+from refhandbook.agents import fs, sandbox, workspace
 from refhandbook.agents.workspace import Runner, Workspace, WorkspaceError
 from refhandbook.kernel.graph import Forbidden, KernelError
 from refhandbook.kernel.packages import work
@@ -50,7 +50,7 @@ def _until_ended(jid: str, within: float = 30) -> str:
     """A test waits for a job; the tools never do (check answers at once)."""
     deadline = time.monotonic() + within
     out = cap_api.job("check", jid)
-    while "PROMISE:" in out and time.monotonic() < deadline:
+    while cap_api.BESIDE in out and time.monotonic() < deadline:
         time.sleep(0.2)
         out = cap_api.job("check", jid)
     return out
@@ -75,7 +75,7 @@ def test_a_run_that_outlasts_its_window_gives_a_promise_a_plan_keeps(ws, conv):
     assert time.monotonic() - t < 5
     jid = out.split()[0]
     assert out.splitlines()[0].startswith(f"{jid} slow --fast: queued for ")
-    assert "PROMISE: plan K1 (geo) awaits it: when the job ends the plan turns queued" in out and cap_api.NO_WAIT in out
+    assert "PROMISE: plan K1 (geo) awaits it: when the job ends the plan turns queued" in out and cap_api.BESIDE in out
     plan = conv.g.node(conv.g.edges(type_=work.AWAITS, dst=jid)[0]["src"])
     assert plan["type"] == "plan" and plan["state"] == work.AWAITING and plan["attrs"]["status"] == f"running: {jid}"
     assert plan["content"] == "read back the run of `slow --fast`: the check of E1"
@@ -98,7 +98,7 @@ def test_check_never_waits_and_binds_a_job_no_plan_awaits(ws, conv):
     t = time.monotonic()
     out = cap_api.job("check", jid)
     assert time.monotonic() - t < 1
-    assert "PROMISE: none: no plan awaits it" in out and f"job(action='check', id='{jid}', session=" in out
+    assert "PROMISE" not in out and f"{cap_api.BESIDE}, and ask after it between one piece and the next: job(action='check', id='{jid}')" in out
     out = cap_api.job("check", jid, session=conv.s, topic="geo")
     assert "PROMISE: plan K1 (geo) awaits it" in out
     assert "NOT BOUND: plan K1 (geo) already awaits" in cap_api.job("check", jid, session=conv.s, topic="geo")
@@ -121,9 +121,54 @@ def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(w
 def test_a_session_named_alone_says_whose_queue_the_answer_ends_with(ws, conv):
     cap_api.cap("add", kind="script", name="s", body="true\n")
     out = cap_api.run("s", wait=0, session=conv.s)
-    assert "PROMISE: none" in out and out.splitlines()[-1].startswith("HAVE (")
+    assert cap_api.BESIDE in out and out.splitlines()[-1].startswith("HAVE (") and "running 1: " in out.splitlines()[-1]
     assert cap_api.job("check", out.split()[0], session=conv.s).splitlines()[-1].startswith("HAVE (")
     assert cap_api.run("s", wait=0, session="S9-gone").splitlines()[-1] == "no open session 'S9-gone': start opens one"
+
+
+def test_a_job_that_goes_on_stands_in_the_queue_and_comes_up_when_it_has_ended(ws, conv):
+    """Nobody asks after it and no turn ends for it: the work goes on, and pop hands out what the job came to."""
+    from refhandbook import workqueue
+
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    with conv.g.tx():
+        workqueue.ensure(conv.g)
+        conv.g.db.execute("UPDATE k_queue SET state = 'done'")
+    workqueue.push(conv.s, ["draw the chart", "check its origin"])
+    out = cap_api.run("s", wait=0, session=conv.s)
+    jid = out.split()[0]
+    n = workqueue.job_item(conv.g, jid)
+    assert f"Item {n} of the queue is this job" in out and "end the turn" not in out
+    out = workqueue.pop(conv.s)  # while it runs, the work
+    assert "DO         draw the chart" in out and "running 1: " in out.splitlines()[-1]
+    chart = int(out.split("ITEM ", 1)[1].split()[0])
+    assert "\n  running      " in workqueue.pop(conv.s, peek=True)
+    _end_as_lost(ws, jid)
+    out = workqueue.ack(conv.s, chart, response="drawn")  # it has ended: before the ordinary work that is left
+    assert f"ITEM {n} · job {jid}" in out and f"{jid} s: lost" in out and "running" not in out.splitlines()[-1]
+    out = workqueue.ack(conv.s, n, response="the runner died")
+    assert "DO         check its origin" in out
+    # read by hand before its turn comes: done, and not handed out again
+    jid = cap_api.run("s", wait=0, session=conv.s).split()[0]
+    _end_as_lost(ws, jid)
+    assert ": lost" in cap_api.job("check", jid, session=conv.s) and workqueue.job_item(conv.g, jid) is None
+
+
+def test_a_job_still_running_when_the_session_ends_is_handed_on(ws, conv):
+    from refhandbook import workqueue
+
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    with conv.g.tx():
+        workqueue.ensure(conv.g)
+        conv.g.db.execute("UPDATE k_queue SET state = 'done'")
+    alone = cap_api.run("s", wait=0, session=conv.s).split()[0]
+    kept = cap_api.run("s", wait=0, session=conv.s, topic="geo").split()[0]
+    assert "still running: " in workqueue.pop(conv.s)  # nothing else is queued: the reply says so
+    work_api.end(conv.s)
+    assert workqueue.job_item(conv.g, kept) is None  # the plan in the topic keeps it
+    _end_as_lost(ws, alone)
+    later = token(work_api.start())
+    assert f"{alone} s: lost" in workqueue.pop(later, lane="user")
 
 
 def test_the_default_policy_is_the_kernels_and_a_models_widening_waits_for_the_user(ws):
@@ -316,11 +361,12 @@ def test_a_mounted_folder_is_read_by_its_path_and_written_where_the_container_ma
 
 @needs_sandbox
 def test_a_command_line_runs_in_the_container_and_declares_nothing(ws):
+    kept = cap_api.cap("list", kind="script")  # the ones everyone is given
     out = cap_api.shell("mkdir -p a/b && echo hi > a/b/f\ncat a/b/f; pwd", wait=30)
     assert "$ mkdir -p a/b && echo hi > a/b/f …: done (exit 0" in out and "hi\n/work" in out
     out = cap_api.shell("ls; rm -r /work/a; exit 3", cwd="a/b", wait=30)
     assert "failed (exit 3" in out and "\nf\n" in out and not (ws.work / "a").exists()
-    assert "script" not in cap_api.cap("list", kind="script")  # no record is made
+    assert cap_api.cap("list", kind="script") == kept  # no record is made
     assert "$ ls; rm -r /work/a; exit 3" in cap_api.job("list")
     a = ws.jobs(1)[0]["attrs"]
     assert (a["policy"], a["script"]) == ("dev", "shell") and "form" not in a
@@ -335,6 +381,65 @@ def test_a_workspace_over_its_limit_is_cleaned_in_the_shell(ws):
     (ws.work / "big").write_bytes(b"x" * (3 << 20))
     out = cap_api.shell("sleep 6; rm big; ls | wc -l", wait=30)  # past the first look at its size
     assert "done (exit 0" in out and "\n0\n" in out, out
+
+
+@needs_sandbox
+def test_jobs_run_side_by_side_and_wait_for_no_walk_of_the_workspace(ws, monkeypatch):
+    walks = []
+
+    def walk(path):  # a workspace of a million files on a slow disk
+        walks.append(path)
+        time.sleep(3)
+        return 0
+
+    monkeypatch.setattr(workspace, "_walk", walk)
+    ws.set_policy("dev", actor="user", concurrent=4)
+    t = time.monotonic()
+    ids = [cap_api.shell("date +%s.%N; sleep 1; date +%s.%N", wait=0).split()[0] for _ in range(4)]
+    ends = [_until_ended(jid) for jid in ids]
+    assert time.monotonic() - t < 2.8, ends  # before the first walk is over
+    spans = [[float(x) for x in e.split("bytes)\n")[1].split()[:2]] for e in ends]
+    assert max(a for a, _ in spans) < min(b for _, b in spans), spans  # all four at one time
+    assert sum(p == ws.work for p in walks) == 1  # one walk, however many jobs
+
+
+@needs_sandbox
+def test_a_queued_job_says_what_it_waits_for(ws):
+    ws.set_policy("dev", actor="user", concurrent=1)
+    one = cap_api.shell("sleep 2; echo one", wait=0).split()[0]
+    deadline = time.monotonic() + 10
+    while ws.job(one)["state"] == "queued" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    two, out = cap_api.shell("echo two", wait=0), cap_api.shell("echo three", wait=0)
+    assert f"WAITS: container 'dev' runs 1 at once, over all of the user's conversations: {one} $ sleep 2; echo one" in two
+    assert "1 more wait before this one" in out and "more wait before" not in two
+    assert "\nthree\n" in _until_ended(out.split()[0]) and "WAITS" not in cap_api.job("check", one)
+
+
+def test_a_store_claims_no_job_it_has_no_thread_for(ws, monkeypatch):
+    ws.set_policy("dev", actor="user", concurrent=8)
+    r, go = Runner(ws, workers=2, cgroups=False), threading.Event()
+    monkeypatch.setattr(r, "_execute", lambda j: go.wait(10))
+    ids = [ws.submit_command("true", actor="model") for _ in range(3)]
+    try:
+        assert r.poll() == 2 and sorted(ws.job(i)["state"] for i in ids) == ["queued", "running", "running"]
+    finally:
+        go.set()
+        r.close()
+
+
+def test_a_line_that_sleeps_first_is_told_what_it_holds(ws):
+    assert "HINT: a line that begins by sleeping holds one of the places" in cap_api.shell("sleep 48; date", wait=0)
+    assert "HINT" not in cap_api.shell("sleep 1; date", wait=0)
+
+
+@needs_sandbox
+def test_a_job_that_fills_the_workspace_is_stopped(ws, monkeypatch):
+    monkeypatch.setattr(workspace.Size.__init__, "__defaults__", (0.5,))
+    ws.size.every = 0.5
+    ws.set_policy("dev", actor="user", disk_mb=2)
+    out = _until_ended(cap_api.shell("sleep 2; head -c 5000000 /dev/zero > big; sleep 20", wait=0).split()[0])
+    assert "stopped: the workspace went over the policy's 2 MB" in out
 
 
 @needs_sandbox
@@ -362,7 +467,7 @@ def test_a_long_job_runs_on_while_the_conversation_does_other_work(ws):
     out = cap_api.run("slow", wait=0)
     jid = out.split()[0]
     assert ": queued" in out or ": running" in out
-    assert "PROMISE: none" in out and cap_api.NO_WAIT in out
+    assert "PROMISE" not in out and cap_api.BESIDE in out and f"job(action='check', id='{jid}')" in out
     cap_api.files("write", "meanwhile.txt", text="other work")
     out = _until_ended(jid)
     assert ": done" in out and "finished" in out
@@ -669,3 +774,39 @@ def test_a_build_seen_before_it_is_committed_is_not_forgotten(ws, tmp_path, monk
     r.reap_lost()
     assert (r._claim() or {}).get("id") == again
     r.close()
+
+
+def _give(monkeypatch, **scripts):
+    monkeypatch.setattr(workspace, "given_scripts", lambda: {
+        n.replace("_", "-"): ({"interpreter": "sh", "policy": "dev", "description": n, "form": "inspect", "inputs": {}, "outputs": {"n": "integer"}}, b)
+        for n, b in scripts.items()})
+
+
+def test_a_script_everyone_has_follows_the_server_until_the_user_changes_it(ws, monkeypatch):
+    _give(monkeypatch, look="echo 1\n", count="echo 1\n", gone="echo 1\n")
+    ws.follow()
+    body = lambda n: ws.g.get_blob(ws.script(n)["attrs"]["blob"]).decode()  # noqa: E731
+    assert [ws.caps.find("script", n)["author"] for n in ("look", "count", "gone")] == ["kernel"] * 3
+    ws.caps.update("script", "count", body="echo mine\n", actor="user")
+    ws.caps.remove("script", "gone", actor="user", why="not wanted")
+    _give(monkeypatch, look="echo 2\n", count="echo 2\n", gone="echo 2\n")
+    ws.follow()
+    assert (body("look"), body("count")) == ("echo 2\n", "echo mine\n")
+    assert ws.caps.find("script", "gone")["state"] == "retired"
+
+
+def test_a_script_whose_container_has_not_what_it_needs_waits_and_is_said_once(ws, monkeypatch):
+    monkeypatch.setattr(workspace, "given_scripts", lambda: {"look": ({"interpreter": "no-such-interpreter", "policy": "dev"}, "x\n")})
+    said = lambda: ws.g.db.execute("SELECT count(*) FROM k_log WHERE event LIKE 'script look not given%'").fetchone()[0]  # noqa: E731
+    ws.follow()
+    assert ws.caps.find("script", "look") is None and said() == 1
+    now = time.time()
+    monkeypatch.setattr(workspace.time, "time", lambda: now + 3700)
+    ws.follow()
+    assert said() == 1
+
+
+def test_the_scripts_that_are_given_are_whole():
+    given = workspace.given_scripts()
+    spec, body = given["screen-check"]
+    assert set(spec["outputs"]) >= {"overflow", "contrast", "focus", "report", "sheet"} and "chromium" in body

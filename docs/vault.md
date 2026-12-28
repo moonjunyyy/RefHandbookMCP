@@ -8,7 +8,7 @@ under the head. The files stay what they are — the same directory, the same `.
 SMB and the browser on one vault at once — so nothing is imported and nothing is exported. The
 service is `<name>-vault` (port 8110, `facts.ROLES`), behind the site sign-in; the pages app draws
 it (`/vault`, `/vault/<vault>/<path>`, `web/src/pages/vault.ts`, markdown and mathematics in
-`web/src/lib/markdown.ts`) and its widgets (`web/widgets/vault.ts`: the notes last changed; Home).
+`web/shared/1/markdown.ts`) and its widgets (`web/widgets/vault.ts`: the notes last changed; Home).
 
 ## Whose files, and how the service reaches them
 
@@ -75,6 +75,9 @@ vault's folder (`mounts.ROOTS`). That is what the files app (docs/files.md §3) 
 | `GET /vaults/<id>/links?path=` | `{links: [{path, text}], backlinks: [path]}`; `GET /vaults/<id>/tags` |
 | `GET /vaults/<id>/recent?n=` | the notes last changed |
 
+What a note is linked to besides notes — to-dos and events — is the calendar service's (docs/todo.md
+"Links"): the page shows 이어진 것 under the head, and tells that service when it renames or moves a note.
+
 A path is relative to the vault, cleaned (`clean()`: no `.` or `..` segments, no empty ones, each
 segment ≤ 255 bytes); anything else is `400`. A write must say `Content-Type: application/json`.
 Errors are `{error}` with the status.
@@ -106,7 +109,7 @@ anywhere in the vault; tags are `#word`. The index is a cache: deleting it costs
 `deploy/templates/vault.service` (`uvicorn portal.vault:create_app --factory --fd 3`, no keytab, no
 secret: the SSO's token for the audience `vault`), `vault.env` (made once, never overwritten),
 `vault-mounts.service/.path/.timer`; `portal/deploy.py` installs and enables them with the rest.
-The site file declares the app (`[[app]] id = "vault"`, title `노트`, `audience = "vault"`, route
+The site file declares the app (`apps/vault/app.toml`: title `노트`, `service = "vault"`, route
 `/vault/api/` with a 5 MB body, pages `/vault` and `/vault/`, widgets `recent` and `home` 2x2).
 `tests/portal/test_vault.py` covers the paths, the tree, If-Match, trash, search, links and
 backlinks, and the staged-path rule.

@@ -13,50 +13,53 @@ const EQ = process.env.EQ_ROOT;           // eq-sandbox public/ (widget.js)
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
                 '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
 
-const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map() };
+const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];  // agents/providers.EFFORT_SCALE; the order each is tried in is effort_order's
+let kept = {};  // the presets saved here, as they were sent
+const store = { site: new Map(), 'eq-sandbox': new Map(), wordgen: new Map(), inference: new Map() };
 const W = (app) => `/apps/site/widgets/${app}.js`;
-// a widget's settings as /me carries them (deploy/site.toml's [[app.widget.param]])
+// a widget's settings as /me carries them ([ask] of its app's app.toml)
 const P_CAL = { id: 'calendar', label: '캘린더', default: '', from: { path: '/calendar/api/v1/calendars', list: 'calendars', value: 'id', label: 'name' }, all: '모든 캘린더' };
 const P_DAYS = { id: 'days', label: '기간', default: '7', choices: [{ value: '3', label: '3일' }, { value: '7', label: '7일' }, { value: '14', label: '14일' }] };
 const P_FORM_UP = { id: 'form', label: '모양', default: 'both', choices: [{ value: 'both', label: '띠와 목록' }, { value: 'list', label: '목록만' }, { value: 'strip', label: '띠만' }] };
 const P_FORM_RECENT = { id: 'form', label: '모양', default: 'both', choices: [{ value: 'both', label: '흐름과 목록' }, { value: 'list', label: '목록만' }] };
 const P_VAULT = { id: 'vault', label: '볼트', default: '', from: { path: '/vault/api/v1/vaults', list: 'vaults', value: 'id', label: 'name' }, all: '첫 볼트' };
 const CARDS = [
-  { id: 'account', title: '계정', description: '내 프로필과 비밀번호', about: '프로필과 비밀번호를 고칩니다.', tags: [], code: '', icon: '👤', href: '/account/', optional: false,
+  { id: 'account', reports: { post: '/board/api/v1/reports', page: '/board?view=report' }, title: '계정', description: '내 프로필과 비밀번호', about: '프로필과 비밀번호를 고칩니다.', tags: [], code: '', icon: '👤', href: '/account/', optional: false,
     links: [{ label: '내 계정', href: '/account/' }, { label: '사용자 관리', href: '/account/admin/users' }], widgets: [] },
   { id: 'projects', title: '프로젝트', description: '함께 쓰는 그룹', about: '프로젝트는 사람들이 직접 만드는 그룹입니다.', tags: ['자료'], code: '', icon: '🧩', href: '/projects', optional: true, default: true,
-    links: [{ label: '프로젝트', href: '/projects' }], widgets: [{ id: 'mine', title: '내 프로젝트', description: '내가 든 프로젝트와 그 캘린더로 바로', href: W('projects'), size: '1x1' }] },
+    links: [{ label: '프로젝트', href: '/projects' }], widgets: [{ id: 'mine', title: '내 프로젝트', description: '내가 든 프로젝트와 그 캘린더로 바로', href: W('projects'), size: '1x2' }] },
   { id: 'calendar', title: '캘린더', description: '내 일정과 프로젝트 일정을 한 달력에', about: '내 캘린더와 프로젝트의 캘린더를 한 달력에 겹쳐 봅니다. 구독 주소를 폰에 넣을 수 있습니다.', tags: ['일정'], code: '', icon: '📅', href: '/calendar', optional: true, default: true,
-    links: [{ label: '캘린더', href: '/calendar' }], widgets: [{ id: 'today', params: [P_CAL], title: '오늘', description: '오늘의 일정과 마감인 할 일 — 넓은 칸', href: W('calendar'), size: '2x1' }, { id: 'upcoming', params: [P_DAYS, P_CAL, P_FORM_UP], title: '다가오는 일', description: '앞으로 7일의 일정', href: W('calendar'), size: '1x1' },
-             { id: 'month', params: [P_CAL], title: '이번 달', description: '한 달을 한눈에', href: W('calendar'), size: '2x2' },
-             { id: 'tasks', title: '할 일', description: '체크리스트 — 홈에서 바로 적고, 끝나면 체크', href: W('calendar'), size: '1x1' }] },
+    links: [{ label: '캘린더', href: '/calendar' }], widgets: [{ id: 'today', params: [P_CAL], title: '오늘', description: '오늘의 일정과 마감인 할 일 — 넓은 칸', href: W('calendar'), size: '2x1' }, { id: 'upcoming', params: [P_DAYS, P_CAL, P_FORM_UP], title: '다가오는 일', description: '앞으로 7일의 일정', href: W('calendar'), size: '1x2' },
+             { id: 'month', params: [P_CAL], title: '이번 달', description: '한 달을 한눈에', href: W('calendar'), size: '2x2' }] },
+  { id: 'todo', title: '할 일', description: '오늘 할 것과 앞으로 할 것, 내 것과 프로젝트의 것', about: '할 날과 기한을 따로 적고, 캘린더에 그 일을 할 시간을 잡습니다.', tags: ['일정'], code: '', icon: '☑️', href: '/todo', optional: true, default: true,
+    links: [{ label: '할 일', href: '/todo' }], widgets: [{ id: 'tasks', was: 'calendar/tasks', title: '할 일', description: '체크리스트 — 홈에서 바로 적고, 끝나면 체크', href: W('todo'), size: '1x2' },
+             { id: 'late', title: '밀린 것', description: '기한이 지난 할 일 — 늦은 날수만큼 긴 막대', href: W('todo'), size: '1x1' }] },
   { id: 'vault', title: '노트', description: 'Obsidian 볼트를 브라우저에서', about: '내 저장소의 마크다운 볼트를 읽고 고칩니다. 검색, 백링크, 최근 노트.', tags: ['글쓰기', '연구'], code: '', icon: '📝', href: '/vault', optional: true, default: true,
-    links: [{ label: '노트', href: '/vault' }], widgets: [{ id: 'recent', params: [P_VAULT, P_FORM_RECENT], title: '최근 노트', description: '마지막으로 고친 노트 다섯', href: W('vault'), size: '1x1' },
-                                                          { id: 'tags', params: [P_VAULT], title: '태그', description: '볼트의 태그', href: W('vault'), size: '1x1' }, { id: 'home', title: 'Home', description: '볼트의 Home 노트를 그대로 — 큰 칸', href: W('vault'), size: '2x2' }] },
+    links: [{ label: '노트', href: '/vault' }], widgets: [{ id: 'recent', params: [P_VAULT, P_FORM_RECENT], title: '최근 노트', description: '마지막으로 고친 노트 다섯', href: W('vault'), size: '1x2' },
+                                                          { id: 'tags', params: [P_VAULT], title: '태그', description: '볼트의 태그', href: W('vault'), size: '1x2' }, { id: 'home', title: 'Home', description: '볼트의 Home 노트를 그대로 — 큰 칸', href: W('vault'), size: '2x2' }] },
   { id: 'eq-sandbox', title: '수식 플립플롭', description: '수식을 블록처럼 뒤집고 옮기는 작업판', about: '방정식의 항을 끌어 옮기고 뒤집어 정리합니다.', tags: ['연구', '도구'], code: '', icon: '🧮', href: '/apps/eq-sandbox/', optional: true,
     links: [{ label: '열기', href: '/apps/eq-sandbox/' }], widgets: [{ id: 'boards', title: '최근 작업판', description: '최근에 연 작업판으로 바로', href: '/apps/eq-sandbox/widget.js', size: '1x1' }] },
   { id: 'wordgen', title: '글타래', description: '소설을 위한 키워드와 집필 메모', about: '무작위 키워드로 이야기를 틔웁니다.', tags: ['글쓰기'], code: '', icon: '✍️', href: '/apps/wordgen/', optional: true,
     links: [{ label: '열기', href: '/apps/wordgen/' }], widgets: [] },
   { id: 'smb', title: 'SMB 저장소', description: '내 저장소를 탐색기나 Finder 에 붙이는 주소', tags: ['자료'], icon: '🗄️', href: '', optional: true, links: [], widgets: [],
-    about: "내 저장소는 SMB 로 열립니다. 이 서버의 SMB 포트는 표준(445)이 아닌 38445 라서, Windows 에서는 먼저 아래 명령으로 한 번 연결한 뒤 탐색기 주소를 엽니다(Windows 11 24H2 이상). macOS·Linux 는 smb:// 주소를 Finder 의 '서버에 연결'이나 파일 관리자에 그대로 넣습니다.",
-    code: [{ label: 'Windows — 한 번 연결(명령 프롬프트)', value: 'net use \\\\samba.example.org\\{user} /TCPPORT:38445' },
-           { label: 'Windows — 탐색기 주소', value: '\\\\samba.example.org\\{user}' },
-           { label: 'macOS · Linux · 그 밖', value: 'smb://samba.example.org:38445/{user}' }] },
+    about: "저장소를 탐색기, Finder, 파일 관리자에 붙입니다. 포트는 표준(445)이 아닌 38445 입니다.",
+    code: [{ label: "Windows — 처음 한 번, 명령 프롬프트에 (Windows 11 24H2 이상)", value: 'net use \\\\samba.example.org\\{user} /TCPPORT:38445' },
+           { label: "Windows — 그다음부터, 탐색기 주소창에", value: '\\\\samba.example.org\\{user}' },
+           { label: "macOS — Finder 의 '서버에 연결'에 · Linux — 파일 관리자 주소창에", value: 'smb://samba.example.org:38445/{user}' }] },
   { id: 'agents', title: '에이전트', description: '내 API 키로 돌리는 에이전트 팀과 샌드박스', about: '에이전트 팀을 실행합니다.', tags: ['AI', '도구'], code: '', icon: '🤖', href: '/agents/', optional: true,
     links: [{ label: '에이전트 실행', href: '/agents/' }, { label: '승인', href: '/approvals' }, { label: '샌드박스', href: '/sandbox' }, { label: '프리셋', href: '/agents/presets' }, { label: '파일', href: '/agents/files' }], widgets: [] },
 ];
-// the apps' pages as /me carries them, and the paths nginx answers with the shell: read from the site file (portal/site.py
-// checks it; here each [[app]]'s own lines are enough), so the mock never says of an app what the site does not
-const DECLARED = require('fs').readFileSync(require('path').join(__dirname, '../../deploy/site.toml'), 'utf8').split(/^\[\[app\]\]$/m).slice(1).map((x) => {
-  const own = (k) => (new RegExp(`^${k} = (.*?)(?:  #.*)?$`, 'm').exec(x) || [])[1];
-  const app = JSON.parse(own('id')), module = JSON.parse(own('module') || '""');
-  const paths = JSON.parse((own('pages') || (module ? `["/apps/${app}/"]` : '[]')).replace(/@@portal_root@@/g, '/account'));
-  return { app, module: module && !module.startsWith('/') ? `/apps/${app}/${module}` : module, paths };
-});
+// what the site's files declare (run.sh: site-json.py reads them with portal/declared.py), so the mock never says of an app what the
+// site does not: the apps' pages as /me carries them, which are the paths nginx answers with the shell
+const SITE = JSON.parse(process.env.SITE_JSON);
+const DECLARED = SITE.apps;
 // the equations' build is in a repository of its own (EQ_ROOT): without its module the app's page here is a bare document
 const EQ_MODULE = require('fs').existsSync(require('path').join(EQ, 'app.js'));
 const PAGES = DECLARED.filter((x) => x.module && (x.app !== 'eq-sandbox' || EQ_MODULE));
-const shell = (p) => DECLARED.some((x) => (x.app === 'site' || PAGES.includes(x)) && x.paths.some((d) => (d !== '/' && d.endsWith('/') ? p.startsWith(d) && !p.startsWith('/apps/') || p === d : p === d)));
+let gone = new Set();   // apps this site is without (mock.without)
+let added = new Map();  // apps of a build of their own (mock.addApp): id -> {app, module, paths, kinds, provides, card, files}
+const here = () => [...PAGES.filter((x) => !gone.has(x.app)), ...added.values()];
+const shell = (p) => [...DECLARED.filter((x) => x.app === 'site'), ...here()].some((x) => x.paths.some((d) => (d !== '/' && d.endsWith('/') ? p.startsWith(d) && !p.startsWith('/apps/') || p === d : p === d)));
 // the handbook's graph (/handbook, refhandbook/graph_api.py): two topics, what joins them (a route, a row both reach, a
 // tag of both), a card, and what one topic opens into
 const GRAPH = {
@@ -91,13 +94,13 @@ let said = new Map();
 const FIXED_KINDS = ['card', 'tag', 'session', 'missing', 'verdict', 'config'];  // read on the graph pages, changed elsewhere
 // the sizes a cell may have, in the grid's units — GRID of them make a cell's side (portal/site.py SIZES and GRID, as /me carries them)
 const GRID = 2;
-const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, { id: '1x1', cols: 2, rows: 2 }, { id: '2x1', cols: 4, rows: 2 }, { id: '1x2', cols: 2, rows: 4 }, { id: '2x2', cols: 4, rows: 4 },
-               { id: '3x1', cols: 6, rows: 2 }, { id: '3x2', cols: 6, rows: 4 }, { id: '4x2', cols: 8, rows: 4 }];
-// the look's choices (the site file's [look], as /me carries them — run.sh reads them with portal/site.py)
-const GUIDES = ['home', 'apps', 'calendar', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen'].map(id => id + ':1');
-const LOOK = JSON.parse(process.env.LOOK_JSON || 'null') || { palette: [], corner: [], type: [], size: [], columns: [] };
+const SIZES = [{ id: 'icon', cols: 1, rows: 1 }, ...[1, 2, 3, 4].flatMap((r) => [1, 2, 3, 4].map((c) => ({ id: `${c}x${r}`, cols: c * GRID, rows: r * GRID })))];
+// the look's choices (deploy/look.toml, as /me carries them)
+const GUIDES = ['home', 'apps', 'calendar', 'todo', 'vault', 'projects', 'agents', 'sandbox', 'settings', 'account', 'wordgen', 'chat'].map(id => id + ':1');
+const LOOK = SITE.look;
 let extraCards = [];
 let slowLinks = 0;  // ms the /links answer is held back (the page must not wait for it)
+let slowPlaces = 0;  // ms the sandbox's places are (a run's page must not wait for them)
 let uid = 'tester';
 
 // ── the public board, in memory (refhandbook/board.py, board_api.py) ─────────
@@ -105,6 +108,10 @@ let board;
 function resetBoard() {
   const flow = { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] };
   board = { admin: false, seq: 1,
+    release: { version: '0.12.0', title: '0.12.0 업데이트 안내', body: '## 홈\n\n- 위젯은 아무 데나 잡고 끕니다.' },
+    reports: [{ id: 'ra', source: 'service', text: 'no such command in the container: /usr/bin/time', at: 'sandbox', state: 'open', answer: '', n: 12, first: 1.7e9, last: 1.7e9, who: ['tester', 'bora'] },
+              { id: 'rb', source: 'model', text: '조회가 칸을 120자에서 자른다', at: '', state: 'open', answer: '', n: 1, first: 1.7e9, last: 1.7e9, who: ['bora'] },
+              { id: 'rc', source: 'person', text: '도움말이 세로로 길게 선다', at: '/sandbox', state: 'done', answer: '0.12.0 에서 고쳤습니다.', n: 1, first: 1.7e9, last: 1.7e9, who: ['tester'] }],
     notices: [{ id: 'n1', title: '점검 안내', body: '토요일 밤 **두 시간** 멈춥니다.', author: 'root', pinned: true, created: 1, updated: 1 }],
     shares: [{ id: 's1', kind: 'preset', name: 'daily', author: 'bob', title: '아침 보고', about: '매일 아침 보고서', version: 1, imports: 0, created: 1, updated: 1,
                hidden: false, hidden_why: null, payload: { title: '아침 보고', goal: '오늘의 보고', limits: { policy: 'default', max_turns: 20 }, flow } }],
@@ -114,15 +121,22 @@ function resetBoard() {
 
 // ── the calendar, in memory ───────────────────────────────────────────────
 let calendars, events, feeds, seq, tasks, devices;
+let ties;  // the links: pairs of addresses (portal/todo.py links)
+const TASK_FIELDS = ['text', 'done', 'due', 'rank', 'assignee', 'state', 'day', 'due_at', 'note', 'est', 'star', 'rrule', 'parent'];
+function newTask(d) {
+  const x = { text: '', done: false, state: '', day: '', due: '', due_at: '', note: '', est: 0, star: false, rrule: '', parent: '', done_at: 0, group: '', assignee: '', by: uid, rank: tasks.length + 1, ...d,
+              id: `t${++seq}`, created: seq, updated: d.updated || seq };
+  tasks.push(x); return x;
+}
 // where a vault may be: the tester's storage, a project's, and a project whose storage is not there yet (listed, not choosable)
 const PLACES = [{ path: '/data/tester', group: null, ready: true, why: '' }, { path: '/project/chain', group: 'chain', ready: true, why: '' },
                 { path: '/project/lab', group: 'lab', ready: false, why: 'no-storage' }];
 let places = PLACES;
 // a project's permissions (portal/permissions.py): what every member does (the apps' own), the catalogue of the
 // project unit's features, and lab as its owner (the tester) sees it
-const COMMON = [{ name: '일정', what: '일정 만들기 · 고치기 · 지우기, 프로젝트 캘린더 만들기 · 고치기 · 지우기' },
-                { name: '할 일', what: '할 일 만들기 · 고치기 · 지우기 · 끝내기 · 끝난 것 치우기' },
-                { name: '노트', what: '프로젝트 볼트 등록 · 이름 바꾸기 · 빼기, 노트 읽고 쓰기' }];
+const COMMON = [{ app: 'calendar', name: '일정', what: ['일정 만들기 · 고치기 · 지우기', '프로젝트 캘린더 만들기 · 고치기 · 지우기'] },
+                { app: 'tasks', name: '할 일', what: ['할 일 만들기 · 고치기 · 지우기 · 끝내기', '끝난 할 일 치우기'] },
+                { app: 'vault', name: '노트', what: ['프로젝트 볼트 등록 · 이름 바꾸기 · 빼기', '노트 읽고 쓰기'] }];
 const CATALOGUE = [
   { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
   { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },
@@ -425,14 +439,24 @@ function placeFiles(route, req, sub, q, map, opts) {
   return json(route, 404, { error: { code: 'not_found', message: 'no such api' } });
 }
 
+// the inference server behind /chat/api/ (m00nny_utils torch/inference/server.py, OpenAI's shapes): one model, and
+// an answer as server-sent events — `mode` ok, down (nginx's 502, the server unreachable) or slow (the answer after
+// `slowMs`, for stopping one); `asked` keeps every request's body
+let chatState;
+const resetChat = () => { chatState = { mode: 'ok', slowMs: 4000, asked: [], answer: (q) => `**받은 말**: ${q}\n\n- 하나\n- 둘\n\n$x^2$` }; };
+
 function reset() {
+  kept = {};
   for (const s of Object.values(store)) s.clear();
+  resetChat();
   said = new Map();
   extraCards = [];
+  gone = new Set();
+  added = new Map();
   uid = 'tester';
   calendars = [{ id: 'u-1', owner: 'tester', kind: 'user', name: '내 캘린더', color: '', main: true, created: 1 },
                { id: 'g-1', owner: 'lab', kind: 'group', name: 'lab', color: '#33aa55', main: true, created: 2 }];
-  events = []; feeds = []; seq = 0; tasks = []; devices = []; slowLinks = 0;
+  events = []; feeds = []; seq = 0; tasks = []; ties = []; devices = []; slowLinks = 0; slowPlaces = 0;
   lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
   labRights = ALL.slice();
   resetWork();
@@ -505,16 +529,19 @@ async function handle(route) {
   }
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
-    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, cards: [...CARDS, ...extraCards], pages: uid ? PAGES : [], menu: [], sizes: SIZES, grid: GRID, look: LOOK });
+    return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, version: '0.12.0', cards: [...CARDS.filter((c) => !gone.has(c.id)), ...extraCards],
+      pages: uid ? here().map(({ app, module, paths }) => ({ app, module, paths })) : [], kinds: uid ? Object.assign({}, ...here().map((x) => x.kinds)) : {},
+      parts: uid ? Object.fromEntries(here().filter((x) => x.provides).map((x) => [x.app, x.provides])) : {}, menu: [], sizes: SIZES, grid: GRID, look: LOOK });
   }
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
-  if ((m = /^\/apps\/(site|eq-sandbox|wordgen)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
+  if ((m = /^\/apps\/(site|eq-sandbox|wordgen|inference)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p))) {
     const s = store[m[1]];
     if (!m[2]) return json(route, 200, { keys: [...s.keys()].map((key) => ({ key })) });
     if (req.method() === 'GET') { const v = s.get(m[2]); return v === undefined ? json(route, 404, { error: 'no such key' }) : route.fulfill({ status: 200, contentType: 'application/json', body: v }); }
     if (req.method() === 'PUT') { s.set(m[2], req.postData() || 'null'); return route.fulfill({ status: 204, body: '' }); }
+    if (req.method() === 'DELETE') { s.delete(m[2]); return route.fulfill({ status: 204, body: '' }); }
     return json(route, 404, { error: 'no such api' });
   }
   if (p.startsWith('/account/api/v1/') && !p.startsWith('/account/api/v1/projects')) {
@@ -552,6 +579,25 @@ async function handle(route) {
     if (!lab.grants[m[1]].length) delete lab.grants[m[1]];
     return json(route, 200, labView());
   }
+  // the inference server
+  if (p.startsWith('/chat/api/v1/')) {
+    if (!uid) return json(route, 401, { error: { message: 'sign in first' } });
+    if (chatState.mode === 'down') return route.fulfill({ status: 502, contentType: 'text/html', body: '<html><body><h1>502 Bad Gateway</h1></body></html>' });
+    if (p === '/chat/api/v1/models') return json(route, 200, { object: 'list', data: [{ id: 'gemma-test', object: 'model', owned_by: 'm00nny_utils' }] });
+    if (p === '/chat/api/v1/chat/completions' && req.method() === 'POST') {
+      const asked = body(req);
+      chatState.asked.push(asked);
+      if (chatState.mode === 'slow') await new Promise((r) => setTimeout(r, chatState.slowMs));
+      const last = [...asked.messages].reverse().find((x) => x.role === 'user');
+      const id = `chatcmpl-${chatState.asked.length}`;
+      const ev = (o) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1767000000, model: 'gemma-test', ...o })}\n\n`;
+      const parts = [ev({ choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] }),
+        ...chatState.answer(last ? last.content : '').match(/[\s\S]{1,6}/g).map((c) => ev({ choices: [{ index: 0, delta: { content: c }, finish_reason: null }] })),
+        ev({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }), 'data: [DONE]\n\n'];
+      try { return await route.fulfill({ status: 200, contentType: 'text/event-stream', body: parts.join('') }); } catch { return undefined; }  // one the page stopped
+    }
+    return json(route, 404, { error: { message: 'no such api' } });
+  }
   // the calendar
   if (p.startsWith('/calendar/api/v1/')) {
     if (!uid) return json(route, 401, { error: 'sign in first' });
@@ -579,28 +625,62 @@ async function handle(route) {
     if ((m = /^devices\/(\w+)$/.exec(rest)) && req.method() === 'DELETE') { const n = devices.length; devices = devices.filter((d) => d.id !== m[1]); return n === devices.length ? json(route, 404, { error: '그런 기기가 없습니다.' }) : route.fulfill({ status: 204, body: '' }); }
     if (rest === 'members' && req.method() === 'GET') return json(route, 200, { group: q.get('group'), members: ['bob', 'tester'] });
     if (rest === 'tasklists' && req.method() === 'GET') return json(route, 200, { lists: [{ id: 'mine', name: '내 것만' }, { id: 'assigned', name: '내가 맡은 것만' }, { id: '@lab', name: '프로젝트 lab' }] });
+    // the to-dos and the links (portal/todo.py): what each view holds, one level under another, and what is linked to what
+    const shownTask = (x) => ({ ...x, blocks: ties.filter((l) => l.includes(`task:${x.id}`)).map((l) => events.find((e) => l.includes(`event:${e.id}`))).filter(Boolean)
+      .sort((a, b) => a.start.localeCompare(b.start)).map((e) => ({ id: e.id, cal: e.cal, summary: e.summary, start: e.start, end: e.end, allday: e.allday })) });
     if (rest === 'tasks' && req.method() === 'GET') {
-      const out = tasks.slice().sort((a, b) => (a.done - b.done) || (a.done ? b.updated - a.updated : a.rank - b.rank));
-      return json(route, 200, { tasks: out });
+      const list = q.get('list') || 'mine', own = (x) => !x.group && x.by === uid;
+      const has = list[0] === '@' ? (x) => x.group === list.slice(1) : { mine: own, assigned: (x) => x.assignee === uid, all: (x) => own(x) || x.assignee === uid, every: (x) => own(x) || !!x.group }[list];
+      if (!has) return json(route, 400, { error: 'list' });
+      return json(route, 200, { tasks: tasks.filter(has).sort((a, b) => (a.done - b.done) || (a.done ? b.updated - a.updated : a.rank - b.rank)).map(shownTask) });
     }
     if (rest === 'tasks' && req.method() === 'POST') {
       const d = body(req), text = (d.text || '').trim();
       if (!text) return json(route, 400, { error: 'text 을(를) 적으세요.' });
       if (d.due && !/^\d{4}-\d{2}-\d{2}$/.test(d.due)) return json(route, 400, { error: 'due 는 날짜(2026-11-02)입니다.' });
-      const x = { id: `t${++seq}`, text, done: false, due: d.due || '', rank: tasks.length + 1, created: seq, updated: seq, group: d.group || '', assignee: d.assignee || '', by: uid };
-      tasks.push(x); return json(route, 201, x);
+      return json(route, 201, shownTask(newTask({ ...d, text })));
     }
-    if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done).length; tasks = tasks.filter((x) => !x.done); return json(route, 200, { removed: n }); }
+    if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done && !x.group).length; tasks = tasks.filter((x) => !x.done || x.group); return json(route, 200, { removed: n }); }
+    if ((m = /^tasks\/(\w+)\/block$/.exec(rest)) && req.method() === 'POST') {
+      const x = tasks.find((y) => y.id === m[1]), d = body(req);
+      if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
+      const end = d.end || new Date(new Date(d.start).getTime() + (x.est || 60) * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const e = { id: `e${++seq}`, cal: d.cal || 'u-1', summary: x.text, description: '', location: '', start: d.start, end, allday: false, rrule: '', exdates: [], status: 'CONFIRMED',
+                  created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: '' };
+      events.push(e); ties.push([`event:${e.id}`, `task:${x.id}`]);
+      if (d.day && !x.day) x.day = d.day;
+      return json(route, 201, { event: e, task: shownTask(x) });
+    }
     if ((m = /^tasks\/(\w+)$/.exec(rest))) {
       const x = tasks.find((y) => y.id === m[1]);
       if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
-      if (req.method() === 'PATCH') { const d = body(req); for (const k of ['text', 'done', 'due', 'rank', 'assignee']) if (k in d) x[k] = d[k]; x.updated = ++seq; return json(route, 200, x); }
-      if (req.method() === 'DELETE') { tasks = tasks.filter((y) => y !== x); return route.fulfill({ status: 204, body: '' }); }
+      if (req.method() === 'GET') return json(route, 200, shownTask(x));
+      if (req.method() === 'PATCH') {
+        const d = body(req); for (const k of TASK_FIELDS) if (k in d) x[k] = d[k];
+        x.updated = Date.now() / 1000 + ++seq / 1000;
+        if ('done' in d) { x.done_at = d.done ? x.updated : 0; if (d.done) x.state = ''; }
+        if (d.done && x.rrule === 'FREQ=DAILY') { newTask({ ...x, id: undefined, rrule: '' }); const next = d.today.slice(0, 8) + String(+d.today.slice(8) + 1).padStart(2, '0'); Object.assign(x, { done: false, done_at: 0, day: x.day && next, due: x.due && next }); }
+        return json(route, 200, shownTask(x));
+      }
+      if (req.method() === 'DELETE') { tasks = tasks.filter((y) => y !== x && y.parent !== x.id); ties = ties.filter((l) => !l.includes(`task:${x.id}`)); return route.fulfill({ status: 204, body: '' }); }
+    }
+    if (rest === 'links/moved' && req.method() === 'POST') { const d = body(req), at = (s) => (d.from.endsWith('/') ? s.startsWith(d.from) : s === d.from); ties = ties.map((l) => l.map((s) => (at(s) ? d.to + s.slice(d.from.length) : s))); return json(route, 200, { moved: 1 }); }
+    if (rest === 'links' && req.method() === 'POST') { const d = body(req); ties.push([d.a, d.b].sort()); return json(route, 201, { a: d.a, b: d.b }); }
+    if (rest === 'links' && req.method() === 'DELETE') { const a = q.get('a'), b = q.get('b'); ties = ties.filter((l) => !(l.includes(a) && l.includes(b))); return route.fulfill({ status: 204, body: '' }); }
+    if (rest === 'links' && req.method() === 'GET') {
+      const of = q.get('of');
+      return json(route, 200, { of, links: ties.filter((l) => l.includes(of)).map((l) => l.find((s) => s !== of)).map((address) => {
+        const [kind, id] = [address.slice(0, address.indexOf(':')), address.slice(address.indexOf(':') + 1)];
+        if (kind === 'task') { const x = tasks.find((y) => y.id === id); return x && { address, kind, id, title: x.text, done: x.done, due: x.due, day: x.day, group: x.group }; }
+        if (kind === 'event') { const e = events.find((y) => y.id === id); return e && { address, kind, id, title: e.summary, start: e.start, end: e.end, allday: e.allday, cal: e.cal }; }
+        return { address, kind, vault: id.slice(0, id.indexOf('/')), path: id.slice(id.indexOf('/') + 1) };
+      }).filter(Boolean) });
     }
     if (rest === 'events' && req.method() === 'GET') {
       const lo = parse(q.get('from')), hi = parse(q.get('to'));
       const want = (q.get('cal') || '').split(',').filter(Boolean);
-      const out = events.filter((e) => !want.length || want.includes(e.cal)).flatMap((e) => expand(e, lo, hi)).sort((a, b) => a.start.localeCompare(b.start));
+      const out = events.filter((e) => !want.length || want.includes(e.cal)).flatMap((e) => expand(e, lo, hi)).sort((a, b) => a.start.localeCompare(b.start))
+        .map((e) => ({ ...e, tasks: ties.filter((l) => l.includes(`event:${e.id}`)).map((l) => tasks.find((x) => l.includes(`task:${x.id}`))).filter(Boolean).map((x) => ({ id: x.id, text: x.text, done: x.done })) }));
       return json(route, 200, { events: out });
     }
     if (rest === 'events' && req.method() === 'POST') {
@@ -616,7 +696,7 @@ async function handle(route) {
       if (!e) return json(route, 404, { error: '그런 일정이 없습니다.' });
       if (req.method() === 'GET') return json(route, 200, e);
       if (req.method() === 'PATCH') { Object.assign(e, body(req), { seq: e.seq + 1, updated_by: uid }); return json(route, 200, e); }
-      if (req.method() === 'DELETE') { events = events.filter((x) => x !== e); return route.fulfill({ status: 204, body: '' }); }
+      if (req.method() === 'DELETE') { events = events.filter((x) => x !== e); ties = ties.filter((l) => !l.includes(`event:${e.id}`)); return route.fulfill({ status: 204, body: '' }); }
     }
     if (rest === 'feeds' && req.method() === 'GET') return json(route, 200, { feeds: feeds.map((f) => ({ ...f, url: `${ORIGIN}/calendar/feed/${f.token}.ics` })) });
     if (rest === 'feeds' && req.method() === 'POST') { const f = { token: `tok${++seq}`, cals: body(req).cals || [], name: body(req).name || '', created: 1 }; feeds.push(f); return json(route, 201, { ...f, url: `${ORIGIN}/calendar/feed/${f.token}.ics` }); }
@@ -716,9 +796,12 @@ async function handle(route) {
     return json(route, 404, { error: 'no such api' });
   }
   if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',
-    status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'] }]);
+    status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'], levels: { 'claude-x': ['low', 'medium', 'high', 'xhigh', 'max'] } },
+    { ref: 'gemini/main', provider: 'gemini', label: 'main', fingerprint: 'AIza…e5hU', status: 'ok', format: 'gemini', base_url: '', last_used: 1765000000, used_by: [], models_listed: true,
+      models: ['gemini-flash', 'gemini-pro', 'gemini-tiny'], levels: { 'gemini-pro': ['low', 'medium', 'high'], 'gemini-tiny': [] } }]);
   if (req.method() === 'GET' && p === '/agents/api/v1/options') return json(route, 200, { providers: ['anthropic', 'openai', 'custom'], formats: ['anthropic', 'openai-chat'], roles: ['lead', 'worker', 'verifier'], context: ['full', 'trim'], handoff: ['digest', 'all'],
-    retention: ['all', 'verified'], efforts: ['', 'high'], policies: ['default', 'dev'], defaults: { max_agents: 3, max_spawns: 12, max_depth: 2, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', handoff: 'digest', retention: 'verified', policy: 'default', effort: '' }, max_routes: 8 });
+    retention: ['all', 'verified'], efforts: ['', ...EFFORTS], effort_order: Object.fromEntries(EFFORTS.map((e, i) => [e, [...EFFORTS].sort((a, b) => Math.abs(EFFORTS.indexOf(a) - i) - Math.abs(EFFORTS.indexOf(b) - i) || EFFORTS.indexOf(a) - EFFORTS.indexOf(b))])), policies: ['default', 'dev'], defaults: { max_agents: 3, max_spawns: 12, max_depth: 2, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', handoff: 'digest', retention: 'verified', policy: 'default', effort: '' }, max_routes: 8 });
+  if (req.method() === 'PUT' && p.startsWith('/agents/api/v1/presets/')) { const name = p.split('/').pop(), b = body(req); kept[name] = b; return json(route, 200, { name, title: b.title, goal: b.goal, grant: b.grant, flow: b.flow, schedules: [] }); }
   if (req.method() === 'GET' && p === '/agents/api/v1/presets') return json(route, 200, [{ name: 'daily', title: '아침 보고', goal: '오늘의 보고를 쓴다', schedules: [],
     flow: { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', key: 'anthropic/main', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] } }]);
   if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
@@ -736,13 +819,13 @@ async function handle(route) {
       grant: { routes: [{ key: 'anthropic/main', model: 'claude-x', roles: ['lead', 'worker'] }], max_agents: 2, max_spawns: 6, max_depth: 1, max_steps: 40, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'verified', policy: 'dev' }, flow: null, flow_path: [], flow_end: null, proposal: null, approve_url: null,
       usage: { input: 10, output: 20, cache_read: 0 }, tree: [], result: { outcome: 'done', text: '정리했습니다', notes: [] }, board: [],
       branches: { branch: 'run/b1', why: '', repos: [
-        { repo: '/Workspace/RefHandbookMCP', state: 'merged', files: 3, why: '' },
-        { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md' },
-        { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '' }] } });
+        { repo: '/Workspace/RefHandbookMCP', state: 'merged', files: 3, why: '', into: 'dev', made: true },
+        { repo: '/Workspace/NNG-lean', state: 'kept', files: 1, why: 'conflicts:\nREADME.md', into: 'master', made: true },
+        { repo: '/Workspace/OnlineViL', state: 'unchanged', files: 0, why: '', into: 'master', made: true }] } });
   }
   if (p.startsWith('/approvals/api/v1/')) return uid ? approvals(route, req, p.slice('/approvals/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
   if (p.startsWith('/sandbox/api/v1/')) return uid ? sandbox(route, req, p.slice('/sandbox/api/v1/'.length)) : json(route, 401, { error: { code: 'unauthorized', message: 'sign in first' } });
-  if (p === '/agents/api/v1/places') return json(route, 200, { places: SANDBOX });
+  if (p === '/agents/api/v1/places') { if (slowPlaces) await new Promise((r) => setTimeout(r, slowPlaces)); return json(route, 200, { places: SANDBOX }); }
   const at = /^\/agents\/api\/v1\/places\/(\w+)\/files(\/.*)?$/.exec(p);
   if (at) {
     const place = SANDBOX.find((x) => x.id === at[1]);
@@ -794,11 +877,31 @@ async function handle(route) {
     const bare = ({ payload, ...x }) => x;  // eslint-disable-line no-unused-vars
     const now = () => Date.now() / 1000;
     if (rest === '' && method === 'GET') {
-      return json(route, 200, { me: { uid, admin }, kinds: ['preset', 'layer'], limits: { title: 80, about: 240, notice: 4000 },
+      return json(route, 200, { me: { uid, admin }, kinds: ['preset', 'layer'], limits: { title: 80, about: 240, notice: 4000, report: 2000 }, version: '0.12.0', release: admin ? B.release : null,
         shares: B.shares.filter(seen).sort((a, b) => b.updated - a.updated).map(bare),
         notices: [...B.notices].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated) });
     }
     if (rest === 'mine' && method === 'GET') return json(route, 200, B.mine);
+    const pass = /^releases\/([\d.]+)\/pass$/.exec(rest);
+    if (pass && method === 'POST') { B.release = null; return json(route, 200, { passed: pass[1] }); }
+    // what stands in the way (refhandbook/reports.py): read by who left it and the administrators, who answer it
+    if (rest === 'reports' && method === 'GET') return json(route, 200, { me: { uid, admin }, states: ['open', 'doing', 'done', 'aside'], limits: { report: 2000, answer: 1000 },
+      reports: B.reports.filter((r) => admin || r.who.includes(uid)).map(({ who, ...r }) => ({ ...r, people: who.length, mine: who.includes(uid), by: admin ? who : [] })) });
+    if (rest === 'reports' && method === 'POST') {
+      const r = { id: `r${B.seq++}`, source: 'person', text: String(body(req).text).trim(), at: body(req).at || '', state: 'open', answer: '', n: 1, first: now(), last: now(), who: [uid] };
+      B.reports.unshift(r);
+      return json(route, 201, r);
+    }
+    const rep = /^reports\/(\w+)$/.exec(rest);
+    if (rep) {
+      const r = B.reports.find((x) => x.id === rep[1]);
+      if (!r) return no(404, '그런 제보가 없습니다.');
+      if (method === 'DELETE') { B.reports.splice(B.reports.indexOf(r), 1); return json(route, 200, { deleted: r.id }); }
+      if (!admin) return no(403, '제보에는 관리자가 답합니다.');
+      const d = body(req);
+      Object.assign(r, { state: d.state, answer: d.answer ?? r.answer, answered: now() });
+      return json(route, 200, r);
+    }
     if (rest === 'shares' && method === 'POST') {
       const d = body(req);
       const item = (B.mine[d.kind] || []).find((x) => x.name === d.name && !x.why);
@@ -856,6 +959,7 @@ async function handle(route) {
     }
     return no(404, 'no such api');
   }
+  for (const x of added.values()) if (x.files[p]) return route.fulfill({ status: 200, contentType: TYPES['.js'], body: x.files[p] });
   if (p === '/apps/eq-sandbox/widget.js') return file(route, EQ, 'widget.js');
   if (p.startsWith('/apps/site/')) return file(route, DIST, p.slice('/apps/site/'.length));
   if (p.startsWith('/apps/wordgen/') && !shell(p) && process.env.WORDGEN_ROOT) return file(route, process.env.WORDGEN_ROOT, p.slice('/apps/wordgen/'.length) || 'index.html');
@@ -867,8 +971,13 @@ async function handle(route) {
 
 module.exports = {
   ORIGIN,
+  preset: (name) => kept[name],
   equations: EQ_MODULE,
   addCard: card => extraCards.push(card),
+  // an app built by itself: its module and whatever else it has are `files`, by their addresses (nothing of the site's bundle)
+  addApp: (x) => added.set(x.app, { kinds: {}, provides: '', ...x }),
+  without: (...apps) => { gone = new Set(apps); },
+  chat: () => chatState,
   install: (context) => context.route(`${ORIGIN}/**`, handle),
   reset,
   signOut: () => { uid = null; },
@@ -881,7 +990,11 @@ module.exports = {
   places: (list) => { places = list || PLACES; },
   rights: (list) => { labRights = list || ALL.slice(); },
   lab: () => lab,
-  addTask: (x) => { tasks.push({ id: `t${++seq}`, done: false, due: '', rank: tasks.length + 1, created: seq, updated: seq, group: '', assignee: '', by: uid, ...x }); },
+  today: () => { const d = new Date(), pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; },
+  addTask: (x) => newTask(x),
+  addEvent: (x) => { const e = { id: `e${++seq}`, cal: 'u-1', description: '', location: '', allday: false, rrule: '', exdates: [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: '', ...x }; events.push(e); return e; },
+  tie: (a, b) => { ties.push([a, b].sort()); },
+  ties: () => ties.map((l) => l.slice()),
   vaults: () => vaults.slice(),
   calendars: () => calendars.slice(),
   files: () => files,
@@ -894,6 +1007,7 @@ module.exports = {
   setFile: (rel, text) => { files.set(rel, { text, mtime: Date.now() / 1000 }); },
   devices: () => devices.slice(),
   slowLinks: (ms) => { slowLinks = ms; },
+  slowPlaces: (ms) => { slowPlaces = ms; },
   board: () => board,
   boardAdmin: (on) => { board.admin = on; },
 };

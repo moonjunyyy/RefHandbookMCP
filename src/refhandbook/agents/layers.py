@@ -21,6 +21,7 @@ import re
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from string import Template
@@ -80,16 +81,19 @@ class Layer:
         return self.__dict__.copy()
 
 
+_DIFFER: dict[tuple[tuple[str, str], ...], str | None] = {}  # LayerStore._differ
 SYS = "sys:"  # an image or a layer of the server's shared store: the administrator's, read by every user
 
 
 class LayerStore:
     """A store of images and layers. `system` is the server's shared store, whose images and layers this
-    one names with the prefix "sys:" (and may stack, or build on)."""
+    one names with the prefix "sys:" (and may stack, or build on). `owner`: whose store it is; a layer of
+    theirs that was given to everyone (share) and the server's of it are one unit (given)."""
 
-    def __init__(self, root: str | Path, system: LayerStore | None = None):
+    def __init__(self, root: str | Path, system: LayerStore | None = None, owner: str = ""):
         self.root = Path(root)
         self.system = system
+        self.owner = owner
 
     def _where(self, name: str) -> tuple[LayerStore, str]:
         if name.startswith(SYS):
@@ -170,15 +174,27 @@ class LayerStore:
                     return prefix + max(own, key=lambda x: x.created).name
         return None
 
+    def given(self) -> Callable[[str], str]:
+        """The one name of a layer: of one of this store that was given to everyone, what the server calls it
+        ("sys:…"); of any other, its own. A stack may reach one unit by both names (its own, and as what a unit of
+        the server's was built over), and is to hold it once."""
+        there = {(x.origin, x.created): SYS + x.name for x in self.system.list() if x.origin} if self.system and self.owner else {}
+
+        def name(n: str) -> str:
+            return n if n.startswith(SYS) or not there else there.get((f"{self.owner}/{n}", self.get(n).created), n)
+        return name
+
     def resolve(self, names: list[str]) -> tuple[str, list[str]]:
         """The base and the lower stack (top first) for a selection of layers and all they stand on: a
-        layer is above every one of its parents, whichever was named first, and is there once. All must
-        share one base (HOST when there are none)."""
+        layer is above every one of its parents, whichever was named first, and is there once, whichever
+        of its names it was reached by (given). All must share one base (HOST when there are none)."""
         done: list[str] = []  # bottom first
         base: str | None = None
+        one = self.given()
 
         def visit(n: str, seen: tuple[str, ...]) -> None:
             nonlocal base
+            n = one(n)
             if n in seen:
                 raise LayerError(f"layer {n!r} is its own parent")
             if n in done:
@@ -199,18 +215,28 @@ class LayerStore:
     def clash(self, names: list[str]) -> tuple[str, str, str] | None:
         """Two layers of a stack that hold one path differently though neither was built over the other, and
         the path. With none, the order the layers were named in says nothing about what the sandbox sees."""
+        one = self.given()
+
         def over(n: str) -> set[str]:
-            return {p for q in self.get(n).parents for p in (q, *over(q))}
+            return {p for q in map(one, self.get(n).parents) for p in (q, *over(q))}
 
         stack = self.resolve(names)[1]
         below = {n: over(n) for n in stack}
         for i, a in enumerate(stack):
             for b in stack[i + 1:]:
                 if b not in below[a] and a not in below[b]:
-                    path = next(images.clashes(str(self.tree(a)), str(self.tree(b))), None)
+                    path = self._differ(a, b)
                     if path is not None:
                         return a, b, path
         return None
+
+    def _differ(self, a: str, b: str) -> str | None:
+        """The first path two layers hold differently. A build never changes, so two are compared once in a process:
+        what everyone gets is worked out from every pair of the server's, while a store waits for it."""
+        key = tuple((str(self.tree(n)), self.get(n).created) for n in (a, b))
+        if key not in _DIFFER:
+            _DIFFER[key] = next(images.clashes(key[0][0], key[1][0]), None)
+        return _DIFFER[key]
 
     def _write(self, layer: Layer) -> None:
         d = self.root / "layers" / layer.name
@@ -293,6 +319,7 @@ class LayerStore:
                     dst = tree / point
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     os.rename(src, dst)  # onto the empty tree itself, when the point is the root
+            images.sweep(str(tree))
             layer = Layer(name, base, parents, description, time.strftime("%Y-%m-%dT%H:%M:%S%z"), network,
                           dict(env or {}))
             final.mkdir()

@@ -1,0 +1,113 @@
+# what a person says	the card that should come up among the first three	set (a: read while the keywords were written, b: held out, measured once before any change)
+어제까지 되던 로그인이 오늘은 500 을 낸다	sys-fault	a
+the build suddenly fails and I have no idea why	sys-fault	b
+언제부터 깨졌는지 커밋을 찾아 줘	sys-bisect	a
+which commit introduced this regression	sys-bisect	b
+이 저장소 처음 보는데 구조 좀 파악해 줘	sys-repo	a
+give me an overview of this codebase	sys-repo	b
+이 함수 인자를 바꾸고 싶은데 쓰는 데가 많아	sys-change	a
+refactor this module without breaking its callers	sys-change	b
+DB 스키마를 바꿔야 하는데 서비스는 계속 돌아야 해	sys-migrate	a
+move the stored data to a new format with no downtime	sys-migrate	b
+이 PR 머지해도 되는지 봐 줘	sys-code-review	a
+review my diff before I merge it	sys-code-review	b
+리뷰어가 남긴 코멘트 반영해 줘	sys-review-answer	a
+address the reviewer's comments	sys-review-answer	b
+이 파서에 테스트를 붙여 줘	sys-write-tests	a
+what tests should I write for this function	sys-write-tests	b
+학습 루프가 너무 느려	sys-slow	a
+it runs out of memory, find what takes the space	sys-slow	b
+새 버전 내고 변경 내역 써 줘	sys-release	a
+bump the version and write the release notes	sys-release	b
+이 서버를 밖에 열어도 안전한가	sys-threats	a
+do a security review of the login flow	sys-threats	b
+이 CSV 에 뭐가 들었는지 봐 줘	sys-table	a
+take a first look at this spreadsheet	sys-table	b
+두 방법의 성능 차이가 유의미한가	sys-compare	a
+is group A really better than group B	sys-compare	b
+실험을 어떻게 짜야 할까, 표본은 몇 개나	sys-experiment	a
+design an experiment to test this hypothesis	sys-experiment	b
+하이퍼파라미터를 뭐부터 튜닝하지	sys-training	a
+compare my method with the baselines fairly	sys-training	b
+유한요소 결과를 믿어도 되나, 격자를 더 잘게 해야 하나	sys-simulation	a
+does my solver converge at the right order	sys-simulation	b
+측정값에 곡선을 맞춰서 파라미터를 뽑아 줘	sys-fit	a
+fit a model to these measurements	sys-fit	b
+논문에 넣을 그래프 그려 줘	sys-figure	a
+make a plot of these results	sys-figure	b
+증명이 여기서 막혔어	sys-stuck	a
+I can't get past this step of the derivation	sys-stuck	b
+이 명제에 반례가 있나 찾아봐	sys-counterexample	a
+is this inequality always true? try to break it	sys-counterexample	b
+1.6449340668 이 무슨 상수인지 알아봐	sys-constant	a
+find a closed form for this number	sys-constant	b
+1, 2, 5, 14, 42 이 수열이 뭐야	sys-constant	b
+Mathlib 에 이 보조정리가 이미 있나	sys-lemma	a
+what is this lemma called in mathlib	sys-lemma	b
+이 정리를 Lean 으로 증명해 줘	sys-lean-proof	a
+write a Lean 4 proof of this theorem	sys-lean-proof	b
+이 식의 차원이 맞나	sys-units	a
+which dimensionless groups govern this problem	sys-units	b
+뺄셈에서 유효숫자가 날아가는 것 같아	sys-digits	a
+the answer changes with floating point precision	sys-digits	b
+이 주제의 최근 논문들을 정리해 줘	sys-survey	a
+do a literature review on prompt-based continual learning	sys-survey	b
+이 논문 읽고 설명해 줘	sys-paper	a
+read this arXiv paper critically	sys-paper	b
+논문 표 2 의 수치를 재현해 줘	sys-reproduce	a
+reimplement the paper and match its numbers	sys-reproduce	b
+참고문헌이 진짜 있는 논문인지 확인해 줘	sys-citations	a
+check that these references exist	sys-citations	b
+다른 AI 가 써 준 노트인데 맞는 말인지 봐 줘	sys-appraise	a
+someone sent me this proposal, is it sound	sys-appraise	b
+논문 초록이랑 서론 써 줘	sys-manuscript	a
+draft the paper from these results	sys-manuscript	b
+사용자 매뉴얼 써 줘	sys-manual	a
+write a README and a how-to guide	sys-manual	b
+이 글 좀 다듬어 줘	sys-revise	a
+edit my paragraph but keep the meaning	sys-revise	b
+이 문서를 영어로 번역해 줘	sys-translate	a
+translate this into Korean	sys-translate	b
+소설 다음 장면 써 줘	sys-story	a
+help me plot a short story	sys-story	b
+후배한테 푸리에 변환을 가르쳐야 해	sys-explain	a
+explain this to a beginner	sys-explain	b
+할 일이 많은데 순서를 짜 줘	sys-plan	a
+break this project into steps	sys-plan	b
+A 안이랑 B 안 중에 뭐가 나을까	sys-decide	a
+which database should we choose	sys-decide	b
+이 계획을 시작하기 전에 뭐가 잘못될 수 있을까	sys-premortem	a
+what could go wrong with this rollout	sys-premortem	b
+원인이 이것일 수도 있고 저것일 수도 있어	sys-causes	a
+several explanations fit the data, which one is it	sys-causes	b
+아이디어 좀 많이 내 줘	sys-ideas	a
+brainstorm different approaches	sys-ideas	b
+서버가 죽었어, 접속이 안 돼	sys-outage	a
+the site is down	sys-outage	b
+장애가 끝났으니 왜 그랬는지 정리하고 재발을 막자	sys-aftermath	a
+write a postmortem of the incident	sys-aftermath	b
+로그가 몇십만 줄인데 뭐가 문제인지 봐 줘	sys-log	a
+find the anomaly in this huge log file	sys-log	b
+폴더의 중복 파일을 정리해 줘	sys-bulk	a
+rename thousands of files safely	sys-bulk	b
+docx 를 PDF 로 바꿔 줘	sys-convert	a
+extract the text from this PDF	sys-convert	b
+이 방식을 앞으로도 쓰게 절차로 남겨 줘	sys-ability	a
+turn this workflow into a reusable procedure	sys-ability	b
+랜딩 페이지 하나 만들어 줘	sys-design	a
+run a parameter sweep that takes hours	sys-long-job	b
+이 아이디어가 이미 있는 건가	sys-situate	a
+is this claim true, verify it	sys-verify	b
+# c: what one user asked for between October and December 2026, as other conversations had noted it, taken before the cards were written
+샌드박스의 쉘 실행이 한 번에 하나씩만 도는 까닭을 밝히고, 여럿이 나란히 돌게 한다	sys-fault	c
+비밀번호 변경이 실패 메시지만 있고 성공 메시지가 없다, 오류 원인을 찾아 고친다	sys-fault	c
+38GB 를 잡는 것이 무엇 때문인지 확인하고 메모리를 줄인다	sys-slow	c
+업데이트나 배포 때마다 버전을 제대로 올리고 사용자용 공지를 써서 준다	sys-release	c
+저장소에 새로 올라온 리뷰들을 읽고 확인한다	sys-review-answer	c
+모델이 범한 오류의 기여요인 · 유발요인 · 개선대책을 따진다	sys-aftermath	c
+이온을 홀에 수직으로 유도하는 효과를 수치로 예측한다	sys-simulation	c
+같은 이미지가 여러 폴더에 흩어져 있으니 골라서 한꺼번에 옮긴다	sys-bulk	c
+논문들의 결과표가 다른 방법을 얼마나 다루는지 최근 문헌을 조사한다	sys-survey	c
+추론서버와 웹서버 사이 통신을 암호화하고 외부 공개에 안전한지 본다	sys-threats	c
+첨부한 다른 AI 의 노트를 이해하고 검토한다	sys-appraise	c
+사이트를 쓰는 사람들에게 줄 매뉴얼 느낌의 안내를 쓴다	sys-manual	c

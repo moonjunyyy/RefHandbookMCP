@@ -8,6 +8,8 @@ approval page (`approve_url`), the user's channel with no script on it.
     GET    me                         who is signed in
     GET    options                    the vocabulary a form needs: roles, levels, efforts, policies,
                                       the grant's defaults, the models each provider suggests
+    POST   lean                       {text}: one Lean file, checked in the user's own container apart from their files
+                                      (agents/prove.py) → {report}; 504 when Lean has not answered in time
     GET    keys                       the user's keys, each with its own models
     POST   keys                       {provider, label, secret, format?, base_url?}: checked, sealed
     DELETE keys/{provider}/{label}
@@ -65,7 +67,7 @@ from ..store import Handbook, HandbookError
 from . import costs, cron, crew, flows
 from . import providers as P
 from . import keys as K
-from . import places
+from . import places, prove
 from .branches import Branches
 from .presets import Presets
 from .team import (CONTEXT_LEVELS, DEFAULT_GRANT, EFFORTS, HANDOFF_LEVELS, MAX_ROUTES, RETENTION_LEVELS, ROLES,
@@ -79,7 +81,7 @@ log = logging.getLogger("refhandbook.agents.api")
 def _key(k: K.KeyInfo) -> dict[str, Any]:
     return {"ref": k.ref, "provider": k.provider, "label": k.label, "format": k.format, "base_url": k.base_url,
             "fingerprint": k.fingerprint, "status": k.status, "created": k.created, "last_used": k.last_used,
-            "models": k.offered,
+            "models": k.offered, "levels": k.levels,
             "models_listed": bool(k.models)}
 
 
@@ -102,14 +104,23 @@ def _run_summary(t: Team, r: dict[str, Any]) -> dict[str, Any]:
     u = t.run_usage(r["id"])
     return {"id": r["id"], "title": a.get("title", ""), "phase": a.get("phase"), "state": r["state"],
             "requested_by": r.get("origin") or r["author"], "preset": a.get("preset"), "schedule": a.get("schedule"),
-            "agents": len(t.agents(r["id"])), "tokens": u.get("input", 0) + u.get("output", 0),
+            "agents": len(t.crewed(r["id"])), "tokens": u.get("input", 0) + u.get("output", 0),
             "requested": a.get("requested"), "ended": a.get("ended")}
+
+
+def _named(n: dict[str, Any]) -> dict[str, Any]:
+    """A note or a file another note rests on: whose it is and what it is called."""
+    a = n["attrs"]
+    return {"id": n["id"], "by": a.get("by"), "title": a.get("title") or a.get("path") or n["content"].strip().split("\n")[0][:120]}
+
+
+BOARD = 50  # the shared notes a run's page shows: the latest
 
 
 def _note(n: dict[str, Any]) -> dict[str, Any]:
     a = n["attrs"]
     return {"id": n["id"], "kind": a.get("kind"), "state": n["state"], "by": a.get("by"), "title": a.get("title"),
-            "text": n["content"]}
+            "at": a.get("at"), "verified_by": a.get("verified_by"), "text": n["content"]}
 
 
 # a download: a file's bytes, or a zip as it is packed — the site's one file core's (portal/filecore.py), the explorer's too
@@ -183,8 +194,29 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         policies, usual = await locked(lambda: (lambda ws: (ws.policies(), ws.container()))(Workspace(stores(uid))))
         return {"roles": list(ROLES), "context": list(CONTEXT_LEVELS), "handoff": list(HANDOFF_LEVELS),
                 "retention": list(RETENTION_LEVELS), "efforts": list(EFFORTS), "policies": policies,
+                # a level → those sent in its place, the nearest first: the first a model takes is what it gets
+                "effort_order": {e: P.effort_order(e) for e in EFFORTS if e},
                 "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
                 "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
+
+    # ── a Lean file, checked ─────────────────────────────────────────────
+
+    @route("/lean", ["POST"])
+    async def lean(request: Request) -> Any:
+        uid = user(request)
+        text = (await body(request)).get("text")
+        if not isinstance(text, str):
+            raise bad("text: the Lean file")
+        ws = await locked(lambda: Workspace(stores(uid)))
+        jid = await locked(lambda: prove.ask(ws, text))
+        with anyio.move_on_after(prove.WAIT):
+            while True:
+                j = await locked(lambda: ws.job(jid))
+                if j["state"] in prove.ENDED:
+                    return {"report": await locked(lambda: prove.report(ws, j))}
+                await anyio.sleep(prove.STEP)
+        await locked(lambda: ws.cancel(jid, actor="user"))
+        raise ApiError(504, "late", t("Lean 이 {n}초 안에 답하지 않았습니다", n=int(prove.WAIT)))
 
     # ── keys ─────────────────────────────────────────────────────────────
 
@@ -197,9 +229,10 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             used: dict[str, list[str]] = {}
             for p in ps.list():
                 for st in (p["attrs"].get("flow") or {}).get("steps", []):
-                    names = used.setdefault(st.get("key", ""), [])
-                    if p["attrs"]["name"] not in names:
-                        names.append(p["attrs"]["name"])
+                    for ref in {st.get("key", ""), st.get("helper_key", "")} - {""}:
+                        names = used.setdefault(ref, [])
+                        if p["attrs"]["name"] not in names:
+                            names.append(p["attrs"]["name"])
             return [{**_key(k), "used_by": used.get(k.ref, [])} for k in keystore().list(uid)]
         return await locked(get)
 
@@ -289,7 +322,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                       else {"input": "", "flow": flows.from_grant(r["content"], grant or a.get("proposal"))})
             recipe.update(title=a.get("title", ""), grant=flows.limits(grant))
             return {**_run_summary(t, r), "goal": r["content"], "input": given, "recipe": recipe,
-                    "error": a.get("error"), "grant": grant,
+                    "error": a.get("error"), "stuck": a.get("stuck"), "grant": grant,
                     "warnings": costs.limit_warnings(grant, keystore().list(uid), costs.Prices(data_dir)),
                     "flow": a.get("flow"), "flow_path": ra.get("flow_path") or [], "flow_end": ra.get("flow_end"),
                     "proposal": a.get("proposal") if a.get("phase") == "requested" else None,
@@ -297,7 +330,22 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                     "usage": t.run_usage(run), "tree": t.tree(run),
                     "result": ({"outcome": res["attrs"].get("outcome"), "text": res["content"],
                                 "notes": [_note(n) for n in t.carried(res["id"])]} if res else None),
-                    "board": [_note(n) for n in t.board(run)[-50:]], "branches": branches_of(ws, run, a)}
+                    "board": [{**_note(n), "on": [_named(x) for x in t.rests_on(n["id"])]} for n in t.board(run)[-BOARD:]], "board_all": len(t.board(run)), "branches": branches_of(ws, run, a)}
+        return await locked(get)
+
+    @route("/runs/{run}/handed/{pid}", ["GET"])
+    async def run_handed(request: Request) -> Any:
+        uid = user(request)
+        run, pid = request.path_params["run"], request.path_params["pid"]
+
+        def get() -> Any:
+            _, t, _ = space(uid)
+            the_run(t, run)
+            try:
+                got = t.handin(run, pid)
+            except TeamError as e:
+                raise missing(str(e)) from e
+            return {**got, "notes": [_note(n) for n in got["notes"]]}
         return await locked(get)
 
     @route("/runs/{run}/cancel", ["POST"])

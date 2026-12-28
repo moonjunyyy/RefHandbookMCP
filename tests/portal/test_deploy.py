@@ -48,17 +48,17 @@ def test_nothing_rendered_names_a_site_by_hand(fresh, tmp_path):
     """Another realm, the same templates: not one m00nny anywhere."""
     fresh.setenv("PORTAL_REALM", "EXAMPLE.ORG")
     s = tmp_path / "site.toml"
-    s.write_text(SITE.read_text().replace('aliases = ["m00nny.kr"]', "aliases = []"))
+    s.write_text(re.sub(r'(?m)^(aliases\s*=) .*', r"\1 []", SITE.read_text()))
     files = deploy.rendered(facts(str(s)), s)
     assert set(files) >= {"/etc/systemd/system/example-portal.service", "/etc/systemd/system/example-sso.service",
                           "/etc/nginx/sites-available/www.example.org.conf",
                           "/etc/nginx/snippets/example-apps.conf",
                           "/etc/example/site.toml"}
     for path, (content, _) in files.items():
-        if path.endswith("site.toml"):
-            continue  # the input itself, copied (its comments show the m00nny derivations)
+        if path == "/etc/example/site.toml":
+            continue  # the input itself, copied: this site's own values are written there
         assert "m00nny" not in content.lower(), path
-        assert "@@" not in content, path
+        assert "@@" not in content or path.startswith("/etc/example/apps/"), path  # an app's file is another copy: filled when it is read
     unit = files["/etc/systemd/system/example-portal.service"][0]
     assert "User=example-portal" in unit and "ConfigurationDirectory=example-portal" in unit
     assert "EnvironmentFile=-/etc/example-portal/portal.env" in unit and "Environment=PORTAL_SITE=/etc/example/site.toml" in unit
@@ -98,6 +98,19 @@ def test_moving_onto_the_sockets_stops_each_service_once(fresh, tmp_path):
         stop = sh.calls.index(["systemctl", "stop", f"m00nny-{role}.service"])
         start = sh.calls.index(["systemctl", "enable", "--now", f"m00nny-{role}.socket"])
         assert stop < start < sh.calls.index(["systemctl", "restart", f"m00nny-{role}.service"])
+
+
+def test_a_store_that_cannot_be_moved_stops_the_deploy_before_any_unit(fresh, tmp_path, capsys):
+    which = shutil.which
+    fresh.setattr(deploy.shutil, "which", lambda cmd: "/usr/bin/uv" if cmd == "uv" else which(cmd))
+    fresh.setattr(deploy, "_sync_code", lambda src, dst: None)
+    calls = []
+    assert deploy.install(SITE, root=tmp_path, sh=lambda c: calls.append(c) or int("stores" in c)) == 1
+    check = calls[-1]
+    assert check == [str(tmp_path / "opt/m00nny-site/.venv/bin/refhandbook"), "stores", "--site", str(SITE), "check"]
+    assert not any(c[0] == "systemctl" for c in calls) and not (tmp_path / "etc/systemd/system/m00nny-portal.service").exists()
+    said = capsys.readouterr().err
+    assert "the units were not touched and the stores are as they were" in said
 
 
 def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, capsys):
@@ -368,6 +381,20 @@ def test_the_calendar_and_the_vault_have_their_units():
             "--service-user m00nny-vault --stage /run/m00nny-vault-mounts") in mounts
     assert "PathChanged=/var/lib/m00nny-vault/mount-requests" in files["/etc/systemd/system/m00nny-vault-mounts.path"][0]
     assert "OnUnitActiveSec=1min" in files["/etc/systemd/system/m00nny-vault-mounts.timer"][0]
+
+
+def test_a_deploy_says_the_version_it_brings_and_when_it_was_not_raised(tmp_path):
+    from portal import deploy
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    for tree, v, code in ((old, "0.11.0", "a = 1"), (new, "0.12.0", "a = 2")):
+        (tree / "src").mkdir(parents=True)
+        (tree / "src" / "m.py").write_text(code)
+        (tree / "pyproject.toml").write_text(f'[project]\nname = "x"\nversion = "{v}"\n')
+    assert deploy._version(old) == "0.11.0" and deploy._version(tmp_path) == "" and deploy._digest(old) != deploy._digest(new)
+    assert "0.11.0 → 0.12.0" in deploy._said_version("0.11.0", "0.12.0", True)[0]
+    assert "raises it" in deploy._said_version("0.12.0", "0.12.0", True)[0]
+    assert deploy._said_version("0.12.0", "0.12.0", False) == ["version 0.12.0"] == deploy._said_version("", "0.12.0", True)
 
 
 def test_the_code_is_copied_readable_whatever_the_working_tree_had(tmp_path):

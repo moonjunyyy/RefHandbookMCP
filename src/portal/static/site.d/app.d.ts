@@ -1,5 +1,6 @@
 import { Card, Page, frame, prefs } from './frame';
 import { t } from './i18n';
+import { href, parts, ref } from './others';
 import { api, go } from './parts';
 import { Store } from './store';
 /** What the site hands any piece of an app, a page or a widget. */
@@ -11,10 +12,15 @@ export interface HostContext {
     theme: string;
     go: typeof go;
     api: typeof api;
+    href: typeof href;
+    ref: typeof ref;
+    parts: typeof parts;
 }
 /** What a page is drawn with. `app`: the app's id; `card`: its words, when it has a card; `path`: the address asked for
  * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: a stylesheet of the app's own
- * (a file under `base`, or a path), there before the page is drawn and gone when it is left. */
+ * (a file under `base`, or a path), there before the page is drawn and gone when it is left; `guard`: while `at` is on the
+ * page and `dirty()`, the person is asked before anything takes them from it; `move`: another address of the app's own,
+ * drawn by the app in the same page — false when they were asked and stay. */
 export interface AppContext extends HostContext {
     app: string;
     card: Card | null;
@@ -22,6 +28,8 @@ export interface AppContext extends HostContext {
     base: string;
     store: Store;
     style: (file: string) => Promise<void>;
+    guard: (at: HTMLElement, dirty: () => boolean) => void;
+    move: (to: string) => boolean;
 }
 /** What leaving a page does: the shell calls it once, before anything else is drawn in the element. */
 export type Leave = () => void;
@@ -29,6 +37,10 @@ export type AppModule = {
     default: (host: HTMLElement, ctx: AppContext) => void | Leave | Promise<void | Leave>;
 };
 export declare const hostContext: () => HostContext;
+/** Whether the page may be left: it has nothing unsaved, or the person says so. The shell asks before it draws another. */
+export declare function mayLeave(): boolean;
+/** What the document is told when a page moved to another address by itself (ctx.move): the shell keeps where the person is. */
+export declare const MOVED = "page-moved";
 /** The context of a page, and how what it put in the document's head goes away with it. */
 export declare function pageContext(app: string, path: string): {
     ctx: AppContext;

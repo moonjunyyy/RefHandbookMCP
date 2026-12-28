@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from portal import deploy, site, tokens
 from portal.apps import Store, create_app
 from portal.config import Settings
-from portal.facts import facts
+from portal.facts import facts, local_file
 
 ISS = "https://www.m00nny.kr"
 
@@ -20,9 +20,12 @@ def key():
 
 @pytest.fixture
 def client(tmp_path, key):
-    s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE),
-                 apps_max_keys=3, apps_max_value=1000)
-    return TestClient(create_app(s, Store(":memory:", s.apps_max_keys), key.public_key()))
+    """The site with room for little: three items, a kilobyte each."""
+    small = tmp_path / "site.toml"
+    small.write_text(SITE.read_text())
+    local_file(small).write_text('[storage]\nitems = 3\nsize = "1k"\n')
+    s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(small))
+    return TestClient(create_app(s, Store(":memory:"), key.public_key()))
 
 
 def as_user(key, uid="alice", aud="wordgen"):
@@ -61,8 +64,11 @@ def test_writes_are_json_small_and_few(client, key):
     assert put("Bad Key", "1").status_code == 400
     for k in ("a", "b", "c"):
         assert put(k, "1").status_code == 204
-    assert put("d", "1").status_code == 409  # at most 3 keys here
+    r = put("d", "1")
+    assert r.status_code == 409 and "at most 3 " in r.json()["error"]
     assert put("a", "2").status_code == 204  # replacing one is fine
+    assert put("b", '"가나다"').status_code == 204  # what a list says of its size is bytes, not letters
+    assert {k["key"]: k["size"] for k in client.get("/apps/wordgen/api/store", headers=alice).json()["keys"]} == {"a": 1, "b": 11, "c": 1}
 
 
 def test_a_hosted_app_gets_its_routes(tmp_path):
@@ -72,7 +78,7 @@ def test_a_hosted_app_gets_its_routes(tmp_path):
     out = site.render_locations(site.load(SITE, f), "m00nny")
     assert "alias /var/www/m00nny/apps/wordgen/;" in out and "proxy_pass http://127.0.0.1:8100;" in out
     bad = tmp_path / "site.toml"
-    bad.write_text('[[app]]\nid = "x"\ntitle = "X"\nstorage = true\naudience = "account"\n')
+    bad.write_text('[storage]\nitems = 1\nsize = "1k"\n[[app]]\nid = "x"\ntitle = "X"\nstorage = true\naudience = "account"\n')
     with pytest.raises(site.SiteError, match="audience is its id"):
         site.load(bad, f)
     bad.write_text('[[app]]\nid = "x"\ntitle = "X"\nstatic = "relative/dir"\n')

@@ -67,7 +67,7 @@ async function run() {
 
   // (a0) a new account (no settings kept): the calendar, the projects and the notes are on — three launchers, three apps in the header (C22)
   await open(page, `${BASE}/`, '.widgets');
-  step('새 계정은 사이트 파일이 default 로 표시한 앱(프로젝트·캘린더·노트, 그 순)이 켜진 채 시작한다 (C34)', JSON.stringify(await cells(page)) === '["projects/launcher","calendar/launcher","vault/launcher"]' && (await navApps(page)).length === 3, JSON.stringify(await cells(page)));
+  step('새 계정은 사이트 파일이 default 로 표시한 앱(프로젝트·캘린더·할 일·노트, 그 순)이 켜진 채 시작한다 (C34)', JSON.stringify(await cells(page)) === '["projects/launcher","calendar/launcher","todo/launcher","vault/launcher"]' && (await navApps(page)).length === 4, JSON.stringify(await cells(page)));
   step('켜진 것은 아직 저장되지 않았다(설정 없음 = 기본)', mock.get('site', 'prefs') === undefined);
   mock.put('site', 'prefs', { apps: [] });
   // (a) an account that turned everything off: the main page is one action, which goes to the store; the header holds only the person's menu
@@ -80,7 +80,7 @@ async function run() {
   await shot(page, 'a-empty');
   await page.click('main a.primary');
   await page.waitForSelector('.catalog .store-card');
-  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .segs button')).length >= 3 && (await cards(page)).length === 7 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
+  step("'앱 추가'는 가게(/apps)로 간다: 검색 + 칩 + 추가할 앱의 카드", page.url().endsWith('/apps') && !!(await page.$('.catalog input[type=search]')) && (await page.$$('.catalog .segs button')).length >= 3 && (await cards(page)).length === 8 && !(await page.$('.my-apps')), `${page.url()} cards ${(await cards(page)).length}`);
   step('계정은 가게의 카드가 아니라 이름 메뉴 안이다', !(await page.$('.catalog [data-app=account]')) && (await texts(page, 'header details.me div a')).includes('계정'));
 
   // (b) the store (round 7): the apps added come first as tiles that open them; the rest are cards with one action, 추가 — no switch
@@ -99,7 +99,7 @@ async function run() {
   await sleep(200);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
-  step('내 앱 타일은 추가한 순서, 남은 카드는 사이트 파일의 순서다', JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen","agents"]' && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb"]',
+  step('내 앱 타일은 추가한 순서, 남은 카드는 사이트 파일의 순서다', JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen","agents"]' && JSON.stringify(await cards(page)) === '["projects","calendar","todo","vault","smb"]',
     `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   step('타일은 아이콘과 이름이고, 누르면 그 앱이다', (await page.$eval('.my-app[data-app=wordgen] > a', (a) => a.getAttribute('href'))) === '/apps/wordgen/'
     && (await texts(page, '.my-app[data-app=wordgen] .my-app-name')).join() === '글타래' && !!(await page.$('.my-app[data-app=wordgen] .app-icon')));
@@ -107,13 +107,13 @@ async function run() {
   step('타일의 메뉴(우클릭·⋯): 앱 정보·빼기', JSON.stringify(await menuItems(page)) === '["앱 정보","빼기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '빼기');
   step('빼면 저장되고 카드로 돌아간다', JSON.stringify(mock.get('site', 'prefs').apps) === '["eq-sandbox","wordgen"]' && JSON.stringify(await tiles(page)) === '["eq-sandbox","wordgen"]'
-    && JSON.stringify(await cards(page)) === '["projects","calendar","vault","smb","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
+    && JSON.stringify(await cards(page)) === '["projects","calendar","todo","vault","smb","agents"]', `${JSON.stringify(await tiles(page))} ${JSON.stringify(await cards(page))}`);
   await page.click('.catalog .store-card[data-app=agents] .app-tools button');
   await sleep(200);
   step("칩은 '전체'와 태그다('내 앱'은 칩이 아니라 위의 타일)", !(await texts(page, '.catalog .segs button')).includes('내 앱') && (await texts(page, '.catalog .segs button'))[0] === '전체');
   await page.click('.catalog .segs button:text-is("일정")');
   await sleep(100);
-  step('태그 칩은 그 갈래만(타일도 카드도)', JSON.stringify(await cards(page)) === '["calendar"]' && (await tiles(page)).length === 0 && page.url().endsWith('?tag=%EC%9D%BC%EC%A0%95'), page.url());
+  step('태그 칩은 그 갈래만(타일도 카드도)', JSON.stringify(await cards(page)) === '["calendar","todo"]' && (await tiles(page)).length === 0 && page.url().endsWith('?tag=%EC%9D%BC%EC%A0%95'), page.url());
   await page.click('.catalog .segs button:text-is("전체")');
   await page.fill('.catalog input[type=search]', '글');
   await sleep(100);
@@ -157,13 +157,13 @@ async function run() {
   // (c) the widget module: eq-sandbox's recent boards, from its own store
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() - 1000 }, { id: 'b2', title: '작업판 2', updated: Date.now() }]);
   await open(page, `${BASE}/`, '.widgets');
-  step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 마지막 칸이 '위젯 고르기'다 (C29, 7차)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집")'))
-    && (await page.$eval('.widgets', (g) => g.lastElementChild.matches('button.add-widget') && g.lastElementChild.textContent.includes('위젯 고르기'))) && (await page.$eval('main', (m) => m.firstElementChild.matches('.widgets'))));
+  step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 격자 안에는 위젯뿐이며, 그 아래 가운데에 '위젯 고르기'가 있다 (C29, U70)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집")'))
+    && (await page.$eval('.widgets', (g) => [...g.children].every((c) => c.matches('.widget')))) && (await texts(page, '.home-foot button:not([hidden])')).join() === '+위젯 고르기' && (await page.$eval('main', (m) => [...m.children].find((c) => !c.matches('.sr-only')).matches('.widgets'))));
   await page.keyboard.press('w');
   await page.waitForSelector('dialog[open] .pick-list');
   const rows = await page.$$eval('dialog .pick-row', (els) => els.map((e) => ({ app: e.dataset.app, w: e.dataset.widget, title: e.querySelector('.pick-title').textContent, desc: e.querySelector('.pick-desc').textContent, size: e.querySelector('.tag.size').textContent, h: e.getBoundingClientRect().height, on: e.querySelector('input').checked })));
-  step('w 가 시트를 열고, 앱별 행마다 스위치·이름·설명·크기(cols×rows)다 (C24·C34)', rows.length === 9 && rows.every((r) => r.title && r.desc && r.size) && rows.filter((r) => r.w === 'launcher').length === 4
-    && rows.find((r) => r.w === 'tasks').desc.startsWith('체크리스트') && rows.find((r) => r.w === 'today').size === '2×1' && rows.filter((r) => r.on).length === 4, JSON.stringify(rows.map((r) => [r.app, r.w, r.size, r.on])));
+  step('w 가 시트를 열고, 앱별 행마다 스위치·이름·설명·크기(cols×rows)다 (C24·C34)', rows.length === 8 && rows.every((r) => r.title && r.desc && r.size) && rows.filter((r) => r.w === 'launcher').length === 4
+    && rows.find((r) => r.w === 'boards').desc.startsWith('최근에 연') && rows.find((r) => r.w === 'today').size === '2×1' && rows.filter((r) => r.on).length === 4, JSON.stringify(rows.map((r) => [r.app, r.w, r.size, r.on])));
   const rootPx = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
   step('행은 2.75rem(뿌리 16px 에서 44px)을 넘지 않는다', rows.every((r) => r.h <= 2.75 * rootPx), JSON.stringify([rootPx, ...rows.map((r) => Math.round(r.h))]));
   await page.hover('dialog .pick-row[data-app="eq-sandbox"][data-widget="boards"]');
@@ -185,7 +185,17 @@ async function run() {
   step('배치가 저장되었다', JSON.stringify(mock.get('site', 'prefs').home) === '[{"app":"eq-sandbox","widget":"launcher"},{"app":"wordgen","widget":"launcher"},{"app":"agents","widget":"launcher"},{"app":"calendar","widget":"launcher"},{"app":"eq-sandbox","widget":"boards"}]', JSON.stringify(mock.get('site', 'prefs').home));
   await shot(page, 'c-widgets');
 
-  // (d) in place: keyboard move, remove, a drag by the head, a resize by the grip and by the menu
+  // (c2) nothing was put by hand yet: the cells arrange themselves with no gap left, and there is nothing to fill (U70)
+  const whole = () => page.$eval('.widgets', (g) => { const n = getComputedStyle(g).gridTemplateColumns.split(' ').length, b = [...g.children].map((c) => [c.style.gridColumn, c.style.gridRow].map((x) => x.split(' / span ').map(Number)));
+    return { n, rows: Math.max(...b.map(([, [r, h]]) => r + h - 1)), taken: b.reduce((sum, [[, w], [, h]]) => sum + w * h, 0) }; });
+  const gridOf = await whole();
+  step('손대지 않은 홈은 빈틈없이 선다 — 위젯은 빈자리를 메우는 크기로 (U70)', gridOf.taken === gridOf.n * gridOf.rows && (await page.$eval('.home-foot button:text-is("빈자리 채우기")', (b) => b.hidden)), JSON.stringify(gridOf));
+
+  // (d) in place: keyboard move, remove, a drag by the head, a resize by the grip and by the menu; the launchers in a row,
+  // the widget after them, as someone put them
+  const inRow = mock.get('site', 'prefs');
+  mock.put('site', 'prefs', { ...inRow, home: inRow.home.map((p, i) => ({ ...p, at: { [gridOf.n]: [i + 1, 1] } })) });
+  await open(page, `${BASE}/`, '.widgets .widget[data-widget=boards] .widget-list');
   await page.focus('.widgets .widget:nth-child(5)');
   await page.keyboard.press('Alt+ArrowLeft');
   await sleep(300);
@@ -194,14 +204,33 @@ async function run() {
   await page.keyboard.press('Delete');
   await sleep(300);
   step('Delete 로 칸이 빠진다', JSON.stringify(await cells(page)) === '["eq-sandbox/launcher","agents/launcher","eq-sandbox/boards","calendar/launcher"]', JSON.stringify(await cells(page)));
-  step('칸의 머리가 손잡이다(실행기는 칸)', (await page.$eval('.widgets .widget:nth-child(3) .widget-head', (e) => e.getAttribute('draggable'))) === 'true'
-    && (await page.$eval('.widgets .widget:nth-child(1)', (e) => e.getAttribute('draggable'))) === 'true');
-  const from = await (await page.$('.widgets .widget:nth-child(3) .widget-head')).boundingBox();
-  const to = await (await page.$('.widgets .widget:nth-child(1)')).boundingBox();
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(to.x + 20, to.y + 20, { steps: 8 });
-  await page.mouse.move(to.x + 30, to.y + 30, { steps: 4 });
+  await page.click('.flash button:text-is("되돌리기")');
+  await sleep(300);
+  step('뺀 것은 알림의 되돌리기로 돌아온다', (await cells(page)).includes('wordgen/launcher'), JSON.stringify(await cells(page)));
+  await page.focus('.widgets .widget:nth-child(2)');
+  await page.keyboard.press('Delete');
+  await sleep(300);
+  // a cell is taken by any part of it that is not a control, and carried under the pointer: from the cell's own corner
+  // to the first cell's. The others stand as they will while it is carried, and Esc puts all of it back
+  const cellAt = async (n) => (await page.$(`.widgets .widget:nth-child(${n})`)).boundingBox();
+  const from = await cellAt(3), to = await cellAt(1);
+  const carryTo = async () => {
+    await page.mouse.move(from.x + from.width / 2, from.y + 14);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + to.x - from.x, from.y + 14 + to.y - from.y, { steps: 10 });
+    await sleep(260);
+  };
+  const stands = () => page.$$eval('.widgets > .widget', (cs) => cs.map((c) => `${c.dataset.app}/${c.dataset.widget} ${c.style.gridColumn} ${c.style.gridRow}`).join('; '));
+  const wasAt = await stands();
+  await carryTo();
+  const carried1 = await page.evaluate(() => { const c = document.querySelector('.widget.carried').getBoundingClientRect(), o = document.querySelector('.widget-drop');
+    return { drop: `${o.style.gridColumn} ${o.style.gridRow}`, x: Math.round(c.x), picked: getSelection().toString(), others: [...document.querySelectorAll('.widgets > .widget:not(.carried)')].map((e) => `${e.dataset.app} ${e.style.gridRow}`).join() }; });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await sleep(300);
+  step('나르는 동안 놓일 자리가 보이고 다른 칸이 먼저 비킨다; 글은 골라지지 않고 Esc 가 되돌린다', carried1.drop === '1 / span 2 1 / span 2' && Math.abs(carried1.x - to.x) <= 2 && carried1.picked === '' && carried1.others.includes('eq-sandbox 3 / span')
+    && (await stands()) === wasAt && !(await page.$('.widget.carried, .widget-drop')), JSON.stringify([carried1, wasAt, await stands()]));
+  await carryTo();
   await page.mouse.up();
   await sleep(400);
   // by place (U36): the cell stands where it was dropped — the grid's first unit — and the launcher it covers went below it;
@@ -209,22 +238,28 @@ async function run() {
   const placeOf = (app, widget) => { const p = mock.get('site', 'prefs').home.find((x) => x.app === app && x.widget === widget); return p && p.at && Object.values(p.at)[0]; };
   const dragged = JSON.stringify(await cells(page)) === '["eq-sandbox/boards","agents/launcher","eq-sandbox/launcher","calendar/launcher"]'
     && JSON.stringify(placeOf('eq-sandbox', 'boards')) === '[1,1]' && JSON.stringify(placeOf('eq-sandbox', 'launcher')) === '[1,3]' && JSON.stringify(placeOf('agents', 'launcher')) === '[3,1]';
-  step('머리를 끌어 자리를 옮긴다: 놓은 곳에 서고, 덮인 칸만 아래로 비킨다 (C29, U36)', dragged, JSON.stringify([await cells(page), mock.get('site', 'prefs').home]));
+  step('칸을 끌어 자리를 옮긴다: 놓은 곳에 서고, 덮인 칸만 아래로 비킨다 (C29, U36)', dragged, JSON.stringify([await cells(page), mock.get('site', 'prefs').home]));
   const eqL = '.widgets .widget[data-app=eq-sandbox][data-widget=launcher]';
   const homeOf = (app, widget) => mock.get('site', 'prefs').home.find((x) => x.app === app && x.widget === widget);
   // the cell's menu (C23·C29): by keyboard (Shift+F10) and by its ⋯; the sizes as declared, then move and remove
   await page.focus(eqL);
   await page.keyboard.press('Shift+F10');
   await page.waitForSelector('.menu[role=menu]');
-  step('칸의 메뉴가 키보드로 열리고 설정·선언된 크기·네 방향·빼기다', JSON.stringify(await menuItems(page)) === '["설정","아이콘","1×1","2×1","1×2","2×2","3×1","3×2","4×2","왼쪽으로","오른쪽으로","위로","아래로","빼기"]' && (await page.evaluate(() => document.activeElement.classList.contains('menu-item'))), JSON.stringify(await menuItems(page)));
+  step('칸의 메뉴가 키보드로 열리고 설정·한 걸음 크게와 작게·네 방향·빼기다', JSON.stringify(await menuItems(page)) === '["설정","넓게","좁게","길게","짧게","아이콘으로","왼쪽으로","오른쪽으로","위로","아래로","빈자리 채우기","빼기"]' && (await page.evaluate(() => document.activeElement.classList.contains('menu-item'))), JSON.stringify(await menuItems(page)));
   await page.keyboard.press('Escape');
   await sleep(100);
   step('Esc 로 닫히고 초점이 칸으로 돌아온다', !(await page.$('.menu[role=menu]')) && (await page.evaluate(() => document.activeElement.classList.contains('widget'))));
   await page.hover(eqL);
   await page.click(`${eqL} .widget-tools button.more`);
   await page.waitForSelector('.menu[role=menu]');
-  await pickItem(page, '1×2');
-  step('메뉴의 크기로 칸이 선 자리에서 커지고 배치에 남는다', homeOf('eq-sandbox', 'launcher').size === '1x2' && (await page.$eval(eqL, (e) => e.style.gridRow)) === `3 / span ${mock.sizes().find((s) => s.id === '1x2').rows}`
+  await pickItem(page, '길게');  // an icon grows into a cell first
+  await page.waitForSelector(`${eqL}[data-size="1x1"]`);
+  await page.focus(eqL);
+  await page.keyboard.press('Shift+F10');
+  await page.waitForSelector('.menu[role=menu]');
+  await pickItem(page, '길게');
+  await page.waitForSelector(`${eqL}[data-size="1x2"]`);
+  step('메뉴의 길게로 칸이 선 자리에서 커지고 배치에 남는다', homeOf('eq-sandbox', 'launcher').size === '1x2' && (await page.$eval(eqL, (e) => e.style.gridRow)) === `3 / span ${mock.sizes().find((s) => s.id === '1x2').rows}`
     && JSON.stringify(placeOf('eq-sandbox', 'launcher')) === '[1,3]', JSON.stringify(mock.get('site', 'prefs').home));
   // the grip: dragged one column to the right, the cell snaps to 2×2 (the nearest declared size with its 2 rows)
   await page.hover(eqL);
@@ -405,21 +440,21 @@ async function run() {
   step('체크하면 끝난 것으로 저장되고 줄이 그어진다', mock.tasks()[0].done === true && !!(await page.$('.cal-day-panel ul.tasks li.done')));
   // a project's to-do: shown with its project and its 담당, and given to a member from its menu
   const viaApi = (method, path, data) => page.evaluate(async ([m, p, d]) => { await fetch(`/calendar/api/v1/${p}`, { method: m, headers: { 'Content-Type': 'application/json' }, body: d ? JSON.stringify(d) : undefined }); }, [method, path, data]);
-  await viaApi('POST', 'tasks', { text: '서버 점검', group: 'lab', due: todayKey });
+  await viaApi('POST', 'tasks', { text: '서버 점검', group: 'lab', assignee: 'tester', due: todayKey });  // the day shows one's own and what one is assigned
   await page.keyboard.press('t');
   await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("서버 점검")');
   await menuOf(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .text');  // the row's own menu (⋯ shows on hover only in the narrow panel)
-  const assignMenu = await menuItems(page);
+  const assignMenu = await menuItems(page), sharedTags = (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join();
   await pickItem(page, 'bob');
-  await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("@bob")');
+  await page.waitForFunction(() => ![...document.querySelectorAll('.cal-day-panel ul.tasks li')].some((li) => li.textContent.includes('서버 점검')));
   const shared = mock.tasks().find((x) => x.text === '서버 점검');
-  step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡긴다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
-    && (await texts(page, '.cal-day-panel ul.tasks li:has-text("서버 점검") .tag')).join() === '오늘,@bob,lab', JSON.stringify([assignMenu, shared]));
+  step('프로젝트의 할 일은 그 프로젝트와 담당이 줄에 보이고, 메뉴에서 구성원에게 맡기면 내 날에서 빠진다', assignMenu.includes('담당 없음') && assignMenu.includes('bob') && assignMenu.includes('tester') && shared.assignee === 'bob'
+    && sharedTags === '오늘,@tester,lab', JSON.stringify([assignMenu, sharedTags, shared]));
   await viaApi('DELETE', `tasks/${shared.id}`);
   // a project's permissions: holding nothing of the catalogue, another member's to-do on the project's list is
   // changed, checked off and taken out like any (the app's own), and only not given a 담당
   mock.rights([]);
-  mock.addTask({ text: '남의 일', group: 'lab', by: 'bob', due: todayKey });
+  mock.addTask({ text: '남의 일', group: 'lab', by: 'bob', assignee: 'tester', due: todayKey });
   await page.keyboard.press('t');
   await page.waitForSelector('.cal-day-panel ul.tasks li:has-text("남의 일")');
   await menuOf(page, '.cal-day-panel ul.tasks li:has-text("남의 일") .tag');
@@ -436,21 +471,29 @@ async function run() {
   // the project's page: who may do what — the base, 관리자, a group made from the catalogue and given to a member
   const pp = await ctx.newPage();
   watch(pp);
-  await open(pp, `${BASE}/projects/lab`, '.perm[data-perm=base]');
-  const baseChecked = await pp.$$eval('.perm[data-perm=base] fieldset.perm-app > label.check input', (bs) => bs.filter((b) => b.checked).map((b) => b.name));
-  const commonLines = await texts(pp, '.perm-common-list li');
-  step('프로젝트 화면의 권한: 앱의 기능(구성원 모두)이 따로 보이고, 모든 구성원의 것(처음엔 없음)과 관리자 그룹이 앱별 체크 목록으로 보인다',
-    JSON.stringify(baseChecked) === '[]' && !!(await pp.$('.perm[data-perm=admin]')) && commonLines.length === 3 && commonLines[0].startsWith('일정'),
-    JSON.stringify([baseChecked, commonLines]));
+  await open(pp, `${BASE}/projects/lab`, '.perm table.rights');
+  const held = (perm) => pp.$$eval(`table.rights input[data-perm="${perm}"]`, (bs) => bs.filter((b) => b.checked).map((b) => b.name));
+  const [baseHeld, adminHeld, anyone] = [await held('base'), await held('admin'), await texts(pp, 'table.rights tr:has(td.anyone) td:first-child')];
+  step('프로젝트 화면의 권한은 표 하나다: 앱의 기능은 "누구나", 모든 구성원의 것(처음엔 없음)과 관리자 그룹은 열마다 칸',
+    !baseHeld.length && adminHeld.length === 6 && anyone.length === 6 && anyone[0].startsWith('일정') && await pp.$eval('.perm .actions button', (b) => b.disabled),
+    JSON.stringify([baseHeld, adminHeld, anyone]));
   await pp.fill('main form.row input[name=title]', '일정관리자');
   await pp.click('main form.row:has(input[name=title]) button');
-  await pp.waitForFunction(() => document.querySelectorAll('.perm').length === 3);  // the base, 관리자, the new one
+  await pp.waitForFunction(() => document.querySelectorAll('table.rights thead th').length === 4);  // the features, the base, 관리자, the new one
   const rid = mock.lab().groups.find((g) => g.title === '일정관리자').id;
-  await pp.check(`.perm[data-perm=${rid}] fieldset.perm-app:has(legend:has-text("일정")) legend input`);
-  await pp.click(`.perm[data-perm=${rid}] .actions button.secondary`);
-  await pp.waitForFunction((r) => !!document.querySelector(`.perm[data-perm=${r}] input[name="event.assign"]:checked`), rid);
-  step('그룹을 만들고 앱의 머리 칸을 체크해 저장하면 그 앱의 기능이 모두 그 그룹의 것이 된다',
-    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]', JSON.stringify(mock.lab()));
+  await pp.check(`table.rights input[data-perm="${rid}"][name="event.assign"]`);
+  await pp.check('table.rights tr.of input[data-perm=base]');  // 프로젝트's head box: all three of its features
+  await pp.click('.perm .actions button');
+  for (let i = 0; i < 40 && !mock.lab().groups.find((g) => g.id === rid).keys.length; i++) await sleep(50);  // the columns go one after the other
+  await pp.waitForFunction((r) => !!document.querySelector(`table.rights input[data-perm="${r}"][name="event.assign"]:checked`) && document.querySelector('.perm .actions button').disabled, rid);
+  step('바뀐 열을 저장 한 번이 모두 저장한다: 새 그룹의 한 칸과, 앱의 머리 칸이 고른 모든 구성원의 셋',
+    JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]' && JSON.stringify(mock.lab().base) === '["members","settings","grant"]', JSON.stringify(mock.lab()));
+  await pp.click(`table.rights th[data-perm="${rid}"] button.more`);
+  await pp.click('.menu [role=menuitem]:has-text("이름 바꾸기")');
+  await pp.fill('dialog input[name=title]', '담당 정하는 이');
+  await pp.click('dialog button[type=submit]');
+  await pp.waitForFunction((r) => (document.querySelector(`table.rights th[data-perm="${r}"]`)?.textContent || '').startsWith('담당 정하는 이'), rid);
+  step('그룹의 이름은 머리의 ⋯ 에서 바꾸고, 가진 것은 그대로다', JSON.stringify(mock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]', JSON.stringify(mock.lab()));
   await pp.selectOption('li[data-member=bob] select', rid);
   await pp.waitForSelector(`li[data-member=bob] .tag[data-role=${rid}]`);
   step('구성원 줄에서 권한 그룹을 주면 그 구성원 옆에 붙는다', JSON.stringify(mock.lab().grants) === JSON.stringify({ bob: [rid] }), JSON.stringify(mock.lab().grants));
@@ -747,9 +790,9 @@ async function run() {
   await page.goto(`${BASE}/vault`);
   await page.waitForSelector('.note-body', { timeout: 4000 });
   const bodyAt = Date.now() - t0;
-  step('본문이 백링크 응답(1.5s 지연)을 기다리지 않는다 (C31)', bodyAt < 1200 && !(await page.$('details.backlinks')), `${bodyAt}ms`);
-  await page.waitForSelector('details.backlinks', { timeout: 4000 });
-  step('백링크는 그 뒤에 채워진다', (await texts(page, 'details.backlinks summary'))[0] === '백링크 1');
+  step('본문이 백링크 응답(1.5s 지연)을 기다리지 않는다 (C31)', bodyAt < 1200 && !(await page.$('details.backlinks:not(.joined)')), `${bodyAt}ms`);
+  await page.waitForSelector('details.backlinks:not(.joined)', { timeout: 4000 });
+  step('백링크는 그 뒤에 채워진다', (await texts(page, 'details.backlinks:not(.joined) summary'))[0] === '백링크 1');
   mock.slowLinks(0);
   step('수식이 있는 노트가 KaTeX 청크를 가져왔다', fetched.some((u) => /katex/i.test(u)), fetched.filter((u) => /assets/.test(u)).join(' '));
   step('노트의 첫 요소는 Home 노트다', (await texts(page, '.note-head h1'))[0] === 'Home' && (await texts(page, '.note-body h1'))[0] === 'Home');
@@ -759,7 +802,7 @@ async function run() {
   step('수식이 그려진다', (await page.$$('.note-body .katex')).length >= 2 && !!(await page.$('.note-body .katex-display')));
   step('트리에 폴더와 노트가 있고 머리에 새 노트와 볼트의 ⋯ 가 있다', (await texts(page, '.vault-side ul.tree summary')).includes('Ideas') && (await texts(page, '.vault-side ul.tree a')).includes('Home')
     && (await texts(page, '.vault-side .tree-head button')).includes('새 노트') && !!(await page.$('.vault-side .vault-head button.more')));
-  step('백링크가 ⓘ 한 줄이다', (await texts(page, 'details.backlinks summary'))[0] === '백링크 1');
+  step('백링크가 ⓘ 한 줄이다', (await texts(page, 'details.backlinks:not(.joined) summary'))[0] === '백링크 1');
   await page.fill('.vault-side input[type=search]', 'bracket');
   await page.waitForSelector('.tree.hits');
   step('검색 결과가 트리 자리에 온다', (await texts(page, '.tree.hits li a')).join() === 'Lie algebras');
@@ -807,6 +850,10 @@ async function run() {
   step('넓은 표는 노트 안에서 스크롤되고 페이지는 넓어지지 않는다 (C31)', widths.article[0] <= widths.article[1] + 1 && widths.table[0] > widths.table[1] && widths.doc[0] <= widths.doc[1], JSON.stringify(widths));
   // the tree stays as drawn when another note opens; the keys: / finds, e edits, Esc leaves (asking when dirty)
   await page5.$eval('.vault-side ul.tree', (u) => { u.dataset.mark = 'kept'; });
+  const closed = '.vault-side details[data-dir="Ideas"]';
+  step('닫힌 폴더의 줄은 열 때 그린다', !(await page5.$(`${closed} li`)));
+  await page5.click(`${closed} > summary`, { position: { x: 4, y: 8 } });
+  step('열면 그 자리에 선다', !!(await page5.waitForSelector(`${closed} li[data-path="Ideas/Operators.md"]`, { timeout: 2000 })));
   await page5.click('.vault-side ul.tree li[data-path="Lie algebras.md"] a');
   await page5.waitForSelector('.note-head h1:text-is("Lie algebras")');
   step('노트를 바꿔도 트리는 다시 만들어지지 않는다 (C31)', (await page5.$eval('.vault-side ul.tree', (u) => u.dataset.mark)) === 'kept' && (await texts(page5, '.vault-side li.current a'))[0] === 'Lie algebras');
@@ -1000,7 +1047,7 @@ async function run() {
   step('할 일 위젯: 홈에서 바로 적고 목록에 선다 (C26)', mock.tasks().length === 2 && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .text')).join() === '초록 고치기'
     && (await texts(page, '.widget[data-widget=tasks] .tasks-foot')).join().includes('1개 남음'), JSON.stringify(await texts(page, '.widget[data-widget=tasks]')));
   await menuOf(page, '.widget[data-widget=tasks] ul.tasks li:not(.done)');
-  step('할 일의 메뉴: 기한·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘까지","내일까지","날짜 고르기…","기한 없애기","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
+  step('할 일의 메뉴: 기한·열기·시간 잡기·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘까지","내일까지","날짜 고르기…","기한 없애기","열기","시간 잡기…","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '내일까지');
   step('기한을 주면 그 표가 선다', mock.tasks().find((x) => x.text === '초록 고치기').due > todayKey && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .tag')).join() === '내일');
   await page.click('.widget[data-widget=tasks] .tasks-foot button:text-is("끝난 것 치우기")');
@@ -1072,7 +1119,7 @@ async function run() {
   await page.waitForSelector('dialog[open] .pick-row[data-app=calendar][data-widget=upcoming]');
   await page.click('dialog[open] .pick-row[data-app=calendar][data-widget=upcoming] button:text-is("하나 더")');
   await page.waitForSelector('dialog[open] .pick-row[data-app=calendar][data-widget=upcoming] .tag:text-is("×2")');
-  const w9plain = !(await page.$('dialog[open] .pick-row[data-app=calendar][data-widget=tasks] button:text-is("하나 더")'));
+  const w9plain = !(await page.$('dialog[open] .pick-row[data-app=todo][data-widget=tasks] button:text-is("하나 더")'));
   await page.keyboard.press('Escape');
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 2 && [...document.querySelectorAll(sel)].every((e) => e.querySelector('.day-strip')), w9cell);
   await w9menu(1, '설정');
@@ -1133,7 +1180,7 @@ async function run() {
   await page.setViewportSize(w10view);
   await sleep(400);
   const w10back = await w10span();
-  step('큰 크기: 칸은 격자의 열 수를 넘지 않는다 — 좁아지면 있는 열을 다 쓰고 옆으로 넘치지 않으며, 넓어지면 제 크기다 (C64)', w10.sizes === 8 && w10wide[0] === `1 / span ${Math.min(8, w10wide[1])}` && w10wide[2]
+  step('큰 크기: 칸은 격자의 열 수를 넘지 않는다 — 좁아지면 있는 열을 다 쓰고 옆으로 넘치지 않으며, 넓어지면 제 크기다 (C64)', w10.sizes === 17 && w10wide[0] === `1 / span ${Math.min(8, w10wide[1])}` && w10wide[2]
     && w10narrow[1] < 8 && w10narrow[0] === `1 / span ${w10narrow[1]}` && w10narrow[2] && w10back[0] === w10wide[0], JSON.stringify([w10wide, w10narrow, w10back]));
   await w9menu(0, '설정');
   await page.waitForSelector('dialog[open] select[name=form]');
@@ -1154,7 +1201,7 @@ async function run() {
   // (w11) the grid's unit and the icon tile (U23-3)
   const w11sel = '.widgets .widget[data-widget=recent]';
   mock.put('site', 'prefs', { ...w9Prefs, apps: ['calendar', 'vault'], homeCustomized: true,
-                              home: [{ app: 'calendar', widget: 'launcher' }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id }, { app: 'calendar', widget: 'today', size: mock.sizes()[1].id }] });
+                              home: [{ app: 'calendar', widget: 'launcher', at: { 8: [1, 1] } }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id, at: { 8: [2, 1] } }, { app: 'calendar', widget: 'today', size: mock.sizes()[1].id, at: { 8: [3, 1] } }] });
   await open(page, `${BASE}/`, '.widgets .widget.unit');
   await page.waitForSelector('.widgets .widget[data-widget=today] .widget-head');
   const w11 = await page.evaluate(async () => {
@@ -1165,13 +1212,13 @@ async function run() {
              tiles: cells.filter((c) => c.classList.contains('unit')).map((c) => [c.querySelector('.launcher.tile a')?.getAttribute('href'), c.querySelector('.tile-name')?.textContent, !!c.querySelector('.widget-head'), !!c.querySelector('.app-icon')]),
              least: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cell')), columns: getComputedStyle(document.querySelector('.widgets')).gridTemplateColumns.split(' ').length, fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
   });
-  const w11share = (w11.boxes[0][0] * w11.boxes[0][1]) / (w11.boxes[2][0] * w11.least);  // against a 1×1 cell's least room: its width by the cell's height (theme.css --cell); a cell with much in it grows taller
+  const w11share = (w11.boxes[0][0] * w11.boxes[0][1]) / (w11.boxes[2][0] * w11.boxes[2][1]);  // against a 1×1 cell, as tall as its size says whatever is in it
   step('격자의 단위는 칸의 반이고, 한 단위짜리는 앱의 표식과 그 아래 이름뿐이다 — 1×1 칸의 약 1/4 (U23-3)', w11.grid === 2 && w11.columns === 8 && w11.unit.join() === 'true,true,false'
     && JSON.stringify(w11.tiles) === JSON.stringify([['/calendar', '캘린더', false, true], ['/vault', '최근 노트', false, true]]) && w11share > .2 && w11share < .32 && w11.fits, JSON.stringify({ ...w11, share: w11share }));
   await page.hover(w11sel);
   await page.click(`${w11sel} .widget-tools button.more`);
   await page.waitForSelector('.menu[role=menu]');
-  await pickItem(page, '1×1');
+  await pickItem(page, '넓게');
   await page.waitForSelector(`${w11sel} .widget-head`);
   step('아이콘은 칸의 메뉴에서 1×1 위젯이 된다', mock.get('site', 'prefs').home[1].size === mock.sizes()[1].id && !(await page.$(`${w11sel}.unit`)) && !!(await page.$(`${w11sel} .items, ${w11sel} .items-none`)), JSON.stringify(mock.get('site', 'prefs').home));
   await page.setViewportSize({ width: 390, height: w10view.height });
@@ -1182,12 +1229,12 @@ async function run() {
   await sleep(400);
   step('좁은 창에서는 단위 둘이 한 줄이다 — 아이콘은 반 줄, 칸은 한 줄 전체, 옆으로 넘치지 않는다', w11row[1] === 2 && w11phone[0][0] === '1 / span 1' && w11phone[1][0] === '1 / span 2' && w11phone[2][0] === '1 / span 2'
     && Math.abs(w11phone[2][1] - w11row[0]) <= 1 && w11phone[0][1] < w11row[0] / 2 && w11row[2], JSON.stringify([w11phone, w11row]));
-  // (w12) U36: a 4×2, a 1×1 and icons. Flowed, the icons stand in the first row beside the 1×1; an icon put a unit down
+  // (w12) U36: a 4×2, a 1×1 and icons. The icons were put in the first row beside the 1×1; an icon put a unit down
   // stands in the second row, is there after a reload, and nothing is packed back up; a narrower window has places of its own
   const w12icon = '.widgets .widget[data-app=vault][data-widget=recent]';
   mock.put('site', 'prefs', { ...w9Prefs, apps: ['calendar', 'vault'], homeCustomized: true,
-                              home: [{ app: 'calendar', widget: 'today', size: '1x1' }, { app: 'calendar', widget: 'launcher' }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id },
-                                     { app: 'calendar', widget: 'upcoming', size: '4x2' }] });
+                              home: [{ app: 'calendar', widget: 'today', size: '1x1', at: { 8: [1, 1] } }, { app: 'calendar', widget: 'launcher', at: { 8: [3, 1] } }, { app: 'vault', widget: 'recent', size: mock.sizes()[0].id, at: { 8: [4, 1] } },
+                                     { app: 'calendar', widget: 'upcoming', size: '4x2', at: { 8: [1, 3] } }] });
   await open(page, `${BASE}/`, w12icon);
   const w12at = () => page.$$eval('.widgets > .widget', (cs) => Object.fromEntries(cs.map((c) => [c.dataset.widget, [c.style.gridColumn, c.style.gridRow].join(' | ')])));
   const w12flow = await w12at();
@@ -1209,6 +1256,17 @@ async function run() {
   await sleep(400);
   step('다른 폭의 창은 제 자리를 따로 가진다: 좁은 창에서는 순서대로 흐르고, 넓은 창으로 돌아오면 둔 자리 그대로다 (U36)',
     w12phone.recent === '2 / span 1 | 3 / span 1' && w12phone.upcoming === '1 / span 2 | 4 / span 4' && JSON.stringify(await w12at()) === JSON.stringify(w12put), JSON.stringify([w12phone, await w12at()]));
+  // and asked for, the gaps are filled: the four fill the grid, one a size larger, which is said and can be taken back;
+  // put by hand after that, a cell drawn larger keeps the size it has there, and only there
+  await page.click('.home-foot button:text-is("빈자리 채우기")');
+  await page.waitForFunction(() => document.querySelector('.home-foot button').hidden);
+  await sleep(300);
+  const w12full = await whole(), w12grown = await page.$eval('.widgets .widget[data-widget=today]', (c) => c.dataset.size);
+  await page.focus('.widgets .widget[data-widget=upcoming]');
+  await page.keyboard.press('Alt+ArrowDown');
+  await sleep(300);
+  const w12own = mock.get('site', 'prefs').home.find((p) => p.widget === 'today'), w12after = await page.$eval('.widgets .widget[data-widget=today]', (c) => c.dataset.size);
+  step('빈자리 채우기가 틈을 없앤다: 위젯을 한 크기 크게 그려서라도, 그 폭에서만 (U70)', w12full.taken >= w12full.n * w12full.rows - 2 && w12grown === '3x1' && w12after === '3x1' && w12own.size === '1x1' && JSON.stringify(w12own.at) === '{"8":[1,1,6,2]}', JSON.stringify([w12full, w12grown, w12own]));
   mock.put('site', 'prefs', w9Prefs);
 
   // (h) the theme: chosen in the settings, applied at once, kept as the cookie and in the account, survives a reload
@@ -1228,7 +1286,7 @@ async function run() {
 
   // (h2) the look (round 7, docs/frame.md §1.3): the colour, the corners, the type, the text size, the main page's columns, an image
   // under the page — the site file's choices as /me carries them, each kept with the account and put on at once as tokens on <html>
-  const LOOK = JSON.parse(process.env.LOOK_JSON);
+  const LOOK = JSON.parse(process.env.SITE_JSON).look;
   const prop = (name) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
   const chipsOf = (kind) => texts(page, `[data-look=${kind}] button`);
   const pickLook = async (kind, label) => { await page.click(`[data-look=${kind}] button:text-is("${label}")`); await sleep(300); await page.waitForSelector(`[data-look=${kind}]`); };
@@ -1397,7 +1455,7 @@ async function run() {
   await check.focus('.widgets .widget');
   await check.keyboard.press('Delete');
   await check.waitForFunction(() => !document.querySelector('.widgets .widget'));
-  await open(check, BASE + '/', '.widgets .add-widget');
+  await open(check, BASE + '/', '.home-foot .add-widget');
   step('마지막 위젯을 빼면 다시 열어도 홈이 비어 있다', (await cells(check)).length === 0
     && mock.get('site', 'prefs').homeCustomized === true);
   mock.put('site', 'prefs', savedHome);
@@ -1406,7 +1464,7 @@ async function run() {
   // (i) an app's own page: the same frame (header with the apps that are on, the theme) from site.js
   await open(page, `${BASE}/apps/eq-sandbox/`, 'body > header details.me');
   step('앱 페이지도 같은 테마다', (await theme(page)) === 'dark');
-  step('앱 페이지의 헤더도 같은 프레임이다(켠 앱 셋·이름 메뉴)', (await navApps(page)).length === 3 && !!(await page.$('header details.me')), JSON.stringify(await navApps(page)));
+  step('앱 페이지의 헤더도 같은 프레임이다(켠 앱 넷·이름 메뉴)', (await navApps(page)).length === 4 && !!(await page.$('header details.me')), JSON.stringify(await navApps(page)));
 
   // (m) the agents' files: the workspace is the user's only way to the sandbox's files — each entry's menu downloads, renames or
   // moves, deletes; a folder is made; a folder downloads as a zip (site-agent-files U1). Only the workspace is set afresh: the
@@ -1801,10 +1859,19 @@ async function run() {
   await open(page, `${BASE}/approvals#policy-dev`, 'main .mount-row');
   step('예전의 정책 자리(#policy-…)도 그 컨테이너로 간다', page.url().endsWith('/sandbox/containers/dev'), page.url());
   // a run's branches (agents/branches.py): what became of each repository of its read-write mounts
-  await open(page, `${BASE}/agents/runs/run:b1`, 'ul.branches');
+  mock.slowPlaces(1500);
+  const r0 = Date.now();
+  await page.goto(`${BASE}/agents/runs/run:b1`);
+  await page.waitForSelector('ul.branches', { timeout: 4000 });
+  const runAt = Date.now() - r0;
+  step('실행 화면이 저장소의 자리(1.5s 지연)를 기다리지 않는다', runAt < 1200 && !(await page.$('ul.branches a')), `${runAt}ms`);
+  await page.waitForSelector('ul.branches a', { timeout: 4000 });
+  step('자리가 오면 저장소의 경로가 그 폴더로 가는 링크가 된다', (await page.$$eval('ul.branches a', (as) => as.map((x) => x.getAttribute('href'))))[0].startsWith('/agents/files/'));
+  mock.slowPlaces(0);
   const brs = await page.$$eval('ul.branches li', (ls) => ls.map((l) => [l.querySelector('code').textContent, l.querySelector('.tag').textContent, l.querySelector('pre') ? l.querySelector('pre').textContent : '']));
-  step('실행 페이지가 브랜치와 저장소마다 그 결과를 보인다(병합됨·브랜치에 남음+충돌 파일·바뀐 것 없음)', (await texts(page, 'main section h2 code')).includes('run/b1')
-    && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', '병합됨', ''], ['/Workspace/NNG-lean', '브랜치에 남음', 'conflicts:\nREADME.md'], ['/Workspace/OnlineViL', '바뀐 것 없음', '']]), JSON.stringify(brs));
+  step('실행 페이지가 고친 저장소마다 어디에 합쳐졌는지, 남았으면 까닭과 합치는 법을 말한다; 고치지 않은 것은 수만', (await texts(page, 'main section h2')).some((x) => x.startsWith('고친 저장소'))
+    && JSON.stringify(brs) === JSON.stringify([['/Workspace/RefHandbookMCP', 'dev에 합쳐짐', ''], ['/Workspace/NNG-lean', '합치지 않고 남김', 'README.md']])
+    && (await page.textContent('ul.branches')).includes('git merge run/b1') && (await page.textContent('main')).includes('고치지 않은 저장소 1개'), JSON.stringify(brs));
   await shot(page, 'agents-run-branches');
   const live = await ctx.newPage();
   let checks = 0;
@@ -1872,7 +1939,7 @@ async function run() {
   const page3 = await ctx3.newPage();
   watch(page3);
   await open(page3, `${BASE}/`, '.widgets');
-  step('옛 계정은 보이던 앱이 켜진 채 깨어난다', JSON.stringify(await cells(page3)) === '["agents/launcher","eq-sandbox/launcher"]', JSON.stringify(await cells(page3)));
+  step('옛 계정은 보이던 앱이 켜진 채 깨어난다', JSON.stringify(await cells(page3)) === '["agents/launcher","eq-sandbox/launcher","todo/launcher"]', JSON.stringify(await cells(page3)));
   await ctx3.close();
 
   // (l) signed out: the main page sends the visitor straight to the sign-in page (next=/), drawing nothing of its own
@@ -1897,23 +1964,34 @@ async function run() {
   await mock.install(ctx5);
   const bp = await ctx5.newPage();
   watch(bp);
-  const shareCard = (sel) => texts(bp, `.store-card.share${sel}`);
+  const shareLine = (sel) => texts(bp, `.share${sel}`);
+  const unfold = async (sel, holds) => { await bp.click(`${sel} summary`); await bp.waitForSelector(`${sel} .fold-body ${holds}`); };
   await open(bp, `${BASE}/board`, '.notice');
-  step('보드: 고정 공지가 그려지고, 공유 카드는 종류·올린 이·판·가져간 수를 말한다', !!(await bp.$('.notice.pinned .note-body strong'))
-    && (await shareCard('[data-share=s1]')).join().includes('bob') && (await shareCard('[data-share=s1]')).join().includes('판 1'), (await shareCard('')).join(' | '));
-  step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.segs button')) === '["전체","공지","프리셋","기능 단위","프로젝트"]', JSON.stringify(await texts(bp, '.segs button')));
+  const shut = await bp.$$eval('.fold', (els) => els.map((e) => [Math.round(e.getBoundingClientRect().height), e.querySelector('details').open, e.querySelector('.fold-body').childElementCount]));
+  step('보드는 제목의 목록이다: 닫힌 줄은 한 줄 높이이고, 펴기 전에는 그 안을 그리지 않는다', shut.length >= 2 && shut.every(([h, on, n]) => h <= 56 && !on && n === 0), JSON.stringify(shut));
+  step('보드: 고정 공지는 그렇다고 하고, 공유의 줄은 종류와 올린 이를 말한다', (await texts(bp, '.notice[data-notice=n1] .tag')).join() === '고정'
+    && /프리셋 · bob/.test((await shareLine('[data-share=s1]')).join()) && !(await bp.$('.notice .note-body')), (await shareLine('')).join(' | '));
+  step('칩은 전체·공지·종류(서버가 말한 것)·프로젝트다', JSON.stringify(await texts(bp, '.segs button')) === '["전체","공지","프리셋","기능 단위","프로젝트","제보"]', JSON.stringify(await texts(bp, '.segs button')));
+  await unfold('.notice[data-notice=n1]', '.note-body strong');
+  step('제목을 누르면 그 자리에서 본문이 펴지고, 주소가 그것을 가리킨다', bp.url().endsWith('?open=n1'), bp.url());
+  await bp.reload({ waitUntil: 'networkidle' });
+  step('그 주소로 오면 그것이 펴져 있다', !!(await bp.$('.notice[data-notice=n1] details[open] .note-body strong')) && (await bp.$$('.fold details[open]')).length === 1);
+  await bp.click('.notice[data-notice=n1] summary');
+  await sleep(80);
+  step('다시 누르면 접히고 주소에서도 빠진다', !(await bp.$('.fold details[open]')) && bp.url().endsWith('/board'), bp.url());
   await bp.click('.segs button:text-is("기능 단위")');
   step('기능 단위 칩: 프리셋 공유는 빠지고 공지도 빠지며 주소에 남는다', !(await bp.$('[data-share=s1]')) && !(await bp.$('.notice')) && bp.url().includes('view=layer'), bp.url());
   await bp.click('.segs button:text-is("전체")');
+  await bp.fill('.board-tools input[type=search]', '두 시간');
+  step('제목에 없고 본문에 있는 말로 찾으면, 그 말이 든 데가 줄에 보인다', (await texts(bp, '.notice .fold-hint b')).join() === '두 시간' && !(await bp.$('[data-share]')), (await texts(bp, '.fold-hint')).join(' | '));
   await bp.fill('.board-tools input[type=search]', '없는말');
   step('검색이 공지와 공유를 함께 거른다', !(await bp.$('.notice')) && !(await bp.$('[data-share]')) && bp.url().includes('q='));
   await bp.fill('.board-tools input[type=search]', '');
-  await bp.click('[data-share=s1] h3 button');
-  await bp.waitForSelector('dialog[open] .flow-canvas');
+  await unfold('[data-share=s1]', '.flow-canvas');
   await shot(bp, 'm-share');
-  step('공유를 열면 블럭 그림·명령·한도가 보이고 키는 없다', (await texts(bp, 'dialog[open] .share-steps pre')).join() === '오늘의 보고를 쓴다'
-    && (await texts(bp, 'dialog[open] .share-preview dt code')).includes('max_turns') && !(await texts(bp, 'dialog[open]')).join().includes('anthropic/'));
-  await bp.click('dialog[open] button[type=submit]');
+  step('공유를 펴면 블럭 그림·명령·한도와 판이 보이고 키는 없다', (await texts(bp, '[data-share=s1] .share-steps pre')).join() === '오늘의 보고를 쓴다'
+    && (await texts(bp, '[data-share=s1] .share-preview dt code')).includes('max_turns') && (await shareLine('[data-share=s1]')).join().includes('판 1') && !(await shareLine('[data-share=s1]')).join().includes('anthropic/'));
+  await bp.click('[data-share=s1] .fold-body button:text-is("가져오기")');
   await bp.waitForSelector('dialog[open] input[name=as]');
   step('가져올 이름은 공유의 이름이 기본이고, 내 키로 돈다고 말한다', (await bp.inputValue('dialog[open] input[name=as]')) === 'daily'
     && (await texts(bp, 'dialog[open]')).join().includes('anthropic'));
@@ -1922,16 +2000,14 @@ async function run() {
   await bp.waitForSelector('.toast.error');
   step('이미 있는 이름이면 까닭을 말한다', (await texts(bp, '.toast.error')).join().includes('이미 있는'), (await texts(bp, '.toast.error')).join());
   allowed = 0;
-  await bp.click('[data-share=s1] .app-tools button:text-is("가져오기")');
-  await bp.waitForSelector('dialog[open] .share-detail');
-  await bp.click('dialog[open] button[type=submit]');
+  await bp.click('[data-share=s1] .fold-body button:text-is("가져오기")');
   await bp.waitForSelector('dialog[open] input[name=as]');
   await bp.fill('dialog[open] input[name=as]', 'morning');
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForSelector('.toast.ok');
-  await sleep(300);
-  step('다른 이름이면 내 프리셋이 되고, 알림에 열기가 있으며 가져간 수가 오른다', mock.board().mine.preset.some((x) => x.name === 'morning')
-    && (await texts(bp, '.toast.ok button')).join() === '열기' && (await shareCard('[data-share=s1]')).join().includes('1번 가져감'), (await shareCard('[data-share=s1]')).join());
+  await bp.waitForFunction(() => document.querySelector('[data-share=s1] .fold-body')?.textContent.includes('1번 가져감'), null, { timeout: 5000 }).catch(() => {});
+  step('다른 이름이면 내 프리셋이 되고, 알림에 열기가 있으며 펴 둔 그 자리에서 가져간 수가 오른다', mock.board().mine.preset.some((x) => x.name === 'morning')
+    && (await texts(bp, '.toast.ok button')).join() === '열기' && (await shareLine('[data-share=s1]')).join().includes('1번 가져감'), (await shareLine('[data-share=s1]')).join());
   await bp.click('.board-tools button:text-is("공유하기")');
   await bp.waitForSelector('dialog[open] select[name=kind]');
   await bp.selectOption('dialog[open] select[name=kind]', 'layer');
@@ -1940,10 +2016,11 @@ async function run() {
   await bp.selectOption('dialog[open] select[name=kind]', 'preset');
   await bp.fill('dialog[open] textarea[name=about]', '내 아침 보고');
   await bp.click('dialog[open] button[type=submit]');
-  const mineSel = '.store-card.share:has(.tag.ok)';  // mine: the one share that carries the ok tag (내 공유)
+  const mineSel = '.share:has(.tag.ok)';  // mine: the one share that carries the ok tag (내 공유)
   await bp.waitForSelector(mineSel);
-  step('내 프리셋을 공유하면 내 공유 카드가 맨 앞에 서고, 내 것에는 가져오기가 없다', (await texts(bp, `${mineSel} .desc`)).join() === '내 아침 보고' && (await bp.$eval('.store-card.share', (e) => !!e.querySelector('.tag.ok')))
-    && !(await bp.$(`${mineSel} .app-tools button:text-is("가져오기")`)));
+  await unfold(mineSel, '.flow-canvas');
+  step('내 프리셋을 공유하면 내 공유가 맨 앞에 서고, 내 것에는 가져오기 대신 그것으로 가는 길이 있다', (await texts(bp, `${mineSel} .desc`)).join() === '내 아침 보고' && (await bp.$eval('.share', (e) => !!e.querySelector('.tag.ok')))
+    && !(await bp.$(`${mineSel} button:text-is("가져오기")`)) && (await texts(bp, `${mineSel} .fold-body .actions a`)).join() === '내 프리셋 열기');
   await bp.click(`${mineSel} button.more`);
   await bp.waitForSelector('.menu[role=menu]');
   step('내 공유의 메뉴: 다시 공유·내리기 (관리자가 아니면 숨기기는 없다)', JSON.stringify(await menuItems(bp)) === '["다시 공유","내리기"]', JSON.stringify(await menuItems(bp)));
@@ -1951,7 +2028,7 @@ async function run() {
   await bp.waitForSelector('dialog[open] select[name=kind][disabled]');
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes('판 2'), mineSel);
-  step('다시 공유하면 같은 카드의 판이 오른다', (await bp.$$(mineSel)).length === 1 && (await shareCard(':has(.tag.ok)')).join().includes('판 2') && (await texts(bp, `${mineSel} .tag.ok`)).join() === '내 공유');
+  step('다시 공유하면 같은 줄의 판이 오른다', (await bp.$$(mineSel)).length === 1 && (await shareLine(':has(.tag.ok)')).join().includes('판 2') && (await texts(bp, `${mineSel} .tag.ok`)).join() === '내 공유');
   step('관리자가 아니면 공지 쓰기가 없다', !(await bp.$('.board-tools button:text-is("공지 쓰기")')) && !(await bp.$('.notice button.more')));
   mock.boardAdmin(true);
   await open(bp, `${BASE}/board`, '.notice');
@@ -1959,11 +2036,56 @@ async function run() {
   await bp.waitForSelector('dialog[open] textarea[name=body]');
   await bp.fill('dialog[open] input[name=title]', '새 기능');
   await bp.fill('dialog[open] textarea[name=body]', '**공개 보드**가 열렸습니다.\n\n- 프리셋\n- 기능 단위');
+  await bp.waitForSelector('dialog[open] .writing-read li');
+  const wr = await bp.evaluate(() => { const b = (s) => document.querySelector(`dialog[open] ${s}`).getBoundingClientRect(), f = b('textarea[name=body]'), r = b('.writing-read'); return [Math.round(f.width), Math.round(f.height), Math.round(r.width), r.left > f.right]; });
+  step('긴 글을 쓰는 창: 글 칸이 넓고 높으며 읽힐 모습이 그 옆에 그려진다', wr[0] >= 440 && wr[1] >= 400 && wr[3] && (await texts(bp, 'dialog[open] .writing-read li')).join() === '프리셋,기능 단위', JSON.stringify(wr));
+  await bp.click('dialog[open] summary:text-is("i")');
+  const hp = await bp.$eval('dialog[open] details.help > p', (p) => { const r = p.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), r.right <= innerWidth]; });
+  await bp.keyboard.press('Escape');
+  await sleep(80);
+  step('도움말 풍선은 읽히는 폭으로 열리고, Esc 는 풍선만 닫는다', hp[0] > 200 && hp[1] < 100 && hp[2] && !(await bp.$('details.help[open]')) && !!(await bp.$('dialog[open]')), JSON.stringify(hp));
   await bp.click('dialog[open] button[type=submit]');
-  await bp.waitForSelector('.notice:has(b:text-is("새 기능"))');
-  step('관리자가 쓴 공지가 고정 공지 다음에 서고, 마크다운으로 그려진다', JSON.stringify(await texts(bp, '.notice .item-head b')) === '["점검 안내","새 기능"]'
-    && !!(await bp.$('.notice:has(b:text-is("새 기능")) .note-body li')), JSON.stringify(await texts(bp, '.notice .item-head b')));
-  await bp.click('[data-share=s1] button.more');
+  const fresh = '.notice:has(.fold-title:text-is("새 기능"))';
+  await bp.waitForSelector(fresh);
+  await unfold(fresh, '.note-body li');
+  step('관리자가 쓴 공지가 고정 공지 다음에 서고, 펴면 마크다운으로 그려진다', JSON.stringify(await texts(bp, '.notice .fold-title')) === '["점검 안내","새 기능"]', JSON.stringify(await texts(bp, '.notice .fold-title')));
+// a version's notice waits for the administrator, and what stands in people's way is one list
+  step('새 버전의 공지가 관리자를 기다린다', (await texts(bp, '.release b')).join() === '0.12.0 공지가 준비되어 있습니다');
+  await bp.click('.release button:text-is("읽고 올리기")');
+  await bp.waitForSelector('dialog[open] .writing-read li');
+  step('읽고 올리기는 그 판의 글로 시작한다', (await bp.$eval('dialog[open] input[name=title]', (i) => i.value)) === '0.12.0 업데이트 안내' && (await bp.$eval('dialog[open] h2', (h) => h.textContent)) === '공지 쓰기');
+  await bp.click('dialog[open] button:text-is("취소")');
+  await bp.click('.release button:text-is("올리지 않기")');
+  await bp.waitForFunction(() => !document.querySelector('.release'));
+  await bp.hover('header details.me summary');
+  await bp.click('header details.me button:text-is("불편 알리기")');
+  await bp.waitForSelector('dialog[open] textarea[name=report]');
+  await bp.fill('dialog[open] textarea[name=report]', '공유 카드의 메뉴가 안 열린다');
+  step('불편 알리기: 어느 쪽에서나 이름 메뉴에 있고, 보던 쪽의 주소가 함께 간다', (await texts(bp, 'dialog[open]')).join().includes('/board'));
+  await bp.click('dialog[open] button[type=submit]');
+  await bp.waitForSelector('.flash.ok');
+  await bp.click('.flash.ok button:text-is("보기")');
+  await bp.waitForSelector('.report');
+  const reps = () => bp.$$eval('.report', (rs) => rs.map((r) => [r.dataset.state, r.querySelector('.fold-title').textContent, r.querySelector('summary').innerText.replace(/\s+/g, ' ')]));
+  const r1 = await reps();
+  step('제보는 사람 · 모델 · 자동 집계가 한 목록이고, 관리자는 모두 본다', r1.length === 3 && r1[0][1] === '공유 카드의 메뉴가 안 열린다' && r1.some((r) => r[1] === '컨테이너에 없는 명령: /usr/bin/time' && r[2].includes('2명이 12번') && r[2].includes('자동 집계'))
+    && r1.some((r) => r[2].includes('모델')) && bp.url().includes('view=report'), JSON.stringify(r1));
+  await bp.click('.report[data-report=ra] button.more');
+  await bp.waitForSelector('.menu[role=menu]');
+  await pickItem(bp, '답하기…');
+  await bp.fill('dialog[open] textarea[name=answer]', 'tool-sys 단위에 있습니다.');
+  await bp.click('dialog[open] button[type=submit]');
+  await bp.waitForFunction(() => document.querySelectorAll('.report').length === 2);
+  await bp.click('.segs button:text-is("답한 것")');
+  for (const s of await bp.$$('.report summary')) await s.click();
+  await sleep(80);
+  step('관리자의 답은 답한 것에 남는다', (await texts(bp, '.report-answer')).join('|') === 'tool-sys 단위에 있습니다.|0.12.0 에서 고쳤습니다.', JSON.stringify(await texts(bp, '.report-answer')));
+  mock.boardAdmin(false);
+  await open(bp, `${BASE}/board?view=report`, '.report');
+  step('다른 사람은 자기 것만 본다', (await reps()).every((r) => !r[1].includes('조회가')) && !(await bp.$('.release')), JSON.stringify(await reps()));
+  mock.boardAdmin(true);
+  await open(bp, `${BASE}/board`, '.notice');
+    await bp.click('[data-share=s1] button.more');
   await bp.waitForSelector('.menu[role=menu]');
   step('관리자의 남의 공유 메뉴: 숨기기·내리기', JSON.stringify(await menuItems(bp)) === '["숨기기","내리기"]', JSON.stringify(await menuItems(bp)));
   await pickItem(bp, '숨기기');
@@ -1971,15 +2093,27 @@ async function run() {
   await bp.fill('dialog[open] input[name=why]', '확인 중');
   await bp.click('dialog[open] button[type=submit]');
   await bp.waitForSelector('[data-share=s1][data-hidden]');
-  step('숨기면 관리자에게는 까닭과 함께 숨김으로 보인다', (await shareCard('[data-share=s1]')).join().includes('숨김: 확인 중'));
+  await unfold('[data-share=s1]', '.flow-canvas');
+  step('숨기면 관리자에게는 그렇다고 보이고, 펴면 까닭을 말한다', (await texts(bp, '[data-share=s1] .tag.bad')).join() === '숨겨 둠' && (await shareLine('[data-share=s1]')).join().includes('숨김: 확인 중'));
   await shot(bp, 'm-board');
   mock.boardAdmin(false);
   await open(bp, `${BASE}/board`, '.notice');
-  step('숨긴 공유는 다른 사람에게 보이지 않는다', !(await bp.$('[data-share=s1]')) && (await bp.$$('.store-card.share')).length === 1);
+  step('숨긴 공유는 다른 사람에게 보이지 않는다', !(await bp.$('[data-share=s1]')) && (await bp.$$('.share')).length === 1);
   mock.put('site', 'prefs', { apps: ['board'], home: [{ app: 'board', widget: 'news' }] });
   await open(bp, `${BASE}/`, '.widget[data-widget=news] .items');
   const news = await texts(bp, '.widget[data-widget=news] .item-text');
   step('보드 위젯: 공지(고정 먼저)와 새 공유를 보인다', news[0] === '점검 안내' && news.includes('아침 보고') && (await texts(bp, '.widget[data-widget=news] .stat-n')).join() === '2,1', JSON.stringify(news));
+  for (let i = 1; i <= 7; i++) mock.board().notices.push({ id: `m${i}`, title: `지난 공지 ${i}`, body: '본문\n'.repeat(60), author: 'root', pinned: false, created: 0, updated: 0 });
+  await bp.click('.widget[data-widget=news] a:has-text("새 기능")');
+  await bp.waitForSelector('.notice details[open] .note-body li');
+  step('위젯의 줄은 보드에서 그것을 편 채로 연다', (await texts(bp, '.fold:has(details[open]) .fold-title')).join() === '새 기능', bp.url());
+  await open(bp, `${BASE}/board`, '.notice');
+  const lines = async () => [(await bp.$$('.notice')).length, (await texts(bp, '.folds-more button')).join()];
+  const some = await lines();
+  await bp.click('.folds-more button');
+  step('전체에서는 다섯 줄까지이고, 나머지는 누르면 이어진다', some.join() === '5,4개 더' && (await lines()).join() === '9,', `${some} → ${await lines()}`);
+  await open(bp, `${BASE}/board?open=m7`, '.notice .note-body');
+  step('나머지에 든 것을 주소가 가리키면 거기까지 보인다', (await bp.$$('.notice')).length === 9 && await bp.$eval('.notice[data-notice=m7]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }));
   await ctx5.close();
 
   // (n) a phone: the apps' bar is one line, the rest under '⋯' with the bar's editor; the notes page shows the note first
@@ -2034,11 +2168,156 @@ async function run() {
   await open(mp, `${BASE}/vault/v1/Ideas/Operators.md`, '.note-body');
   const sideShut = await mp.$eval('.vault-side', (s) => getComputedStyle(s).display === 'none');
   const noteTop = await mp.$eval('.note', (n) => n.getBoundingClientRect().top);
-  await mp.click('.vault-side-toggle');
+  await mp.click('.beside-toggle');
   const sideOpen = await mp.$eval('.vault-side', (s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().top < document.querySelector('.note').getBoundingClientRect().top);
   step('폰의 노트 화면은 글이 먼저이고, 목록을 누르면 볼트와 파일 나무가 글 위에 열린다', sideShut && noteTop < 400 && sideOpen, JSON.stringify({ sideShut, noteTop, sideOpen }));
   await shot(mp, 'n-phone-notes');
   await ctx6.close();
+
+  // (o) a connection that drops: a reading is asked again by itself; one that stays down says so with a way to try again
+  const ctx7 = await browser.newContext({ viewport: { width: 1180, height: 844 }, locale: 'ko-KR' });
+  await mock.install(ctx7);
+  const np = await ctx7.newPage();
+  let drops = 0;
+  const drop = (n) => { drops = n; };
+  await np.route('**/board/api/v1/**', (r) => { if (drops > 0) { drops -= 1; return r.abort('connectionreset'); } return r.fallback(); });
+  drop(1);
+  await np.goto(`${BASE}/board`);
+  await np.waitForSelector('.notice');
+  step('끊긴 읽기는 저절로 다시 묻는다', drops === 0 && !!(await np.$('.notice')));
+  drop(99);
+  await np.goto(`${BASE}/board`);
+  await np.waitForSelector('main button:text-is("다시 시도")', { timeout: 15000 });
+  const said7 = (await texts(np, 'main'))[0];
+  drop(0);
+  await np.click('main button:text-is("다시 시도")');
+  await np.waitForSelector('.notice');
+  step('닿지 않으면 그렇게 말하고, 다시 시도가 그 쪽을 다시 연다', said7.includes('서버에 닿지 않습니다'), said7);
+  await ctx7.close();
+
+  // (p) the chat (docs/inference.md §5): a conversation with the inference server behind /chat/api/ — sent with Enter,
+  // answered as it streams, kept in the person's store with its history and its session; a new one, and back by its
+  // name; the settings in the next request; a stop; a server that cannot be reached, said under the turn with a retry;
+  // rename and delete from the list's menu; an Enter that ends a composition; the phone's list
+  const ctx8 = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' });
+  await mock.install(ctx8);
+  mock.reset();
+  mock.put('site', 'prefs', {});  // the account of the scenarios: it has seen the pages' guides (mock.js GUIDES)
+  const cp = await ctx8.newPage();
+  watch(cp);
+  const shown8 = async (sel) => cp.$eval(sel, (b) => getComputedStyle(b).display !== 'none');
+  const settled = (n) => cp.waitForFunction((k) => document.querySelectorAll('.chat-turn').length === k && !document.querySelector('.chat-turn[aria-busy]')
+    && !!document.querySelector('.chat-compose button[type=submit]:not([hidden])'), n);
+  await open(cp, `${BASE}/chat`, '.chat .chat-compose textarea');
+  await cp.waitForFunction(() => document.querySelector('.chat-head .tag')?.textContent === 'gemma-test');
+  step('빈 계정의 대화: 목록이 비었다고 말하고, 머리에 추론서버의 모델이 선다',
+    (await texts(cp, '.chat-list li')).join() === '아직 대화가 없습니다.' && (await texts(cp, '.chat-head h1')).join() === '새 대화'
+      && (await texts(cp, '.chat-log li')).join().includes('gemma-test'), JSON.stringify(await texts(cp, '.chat-log li')));
+  await cp.fill('.chat-compose textarea', '안녕');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await settled(2);
+  await sleep(300);
+  const chats1 = mock.get('inference', 'chats');
+  const id1 = chats1 && chats1.list[0] && chats1.list[0].id;
+  const c1 = id1 && mock.get('inference', `c.${id1}`);
+  const asked1 = mock.chat().asked[0] || {};
+  step('Enter 로 보낸 말에 답이 오는 대로 그려지고(마크다운, 수식), 대화가 저장소에 남고 주소가 그 대화다; 답이 끝나면 보내기만 보인다',
+    !!c1 && c1.messages.length === 2 && c1.messages[1].content.startsWith('**받은 말**: 안녕') && new URL(cp.url()).pathname === `/chat/${id1}`
+      && (await texts(cp, '.chat-list li a')).join() === '안녕' && (await texts(cp, '.chat-head h1')).join() === '안녕'
+      && !!(await cp.$('.chat-turn[data-role=assistant] .note-body strong')) && !!(await cp.$('.chat-turn[data-role=assistant] .note-body li'))
+      && !!(await cp.$('.chat-turn[data-role=assistant] .note-body .katex'))
+      && await shown8('.chat-compose button[type=submit]') && !(await shown8('.chat-compose button:text-is("멈추기")')), JSON.stringify({ c1, url: cp.url() }));
+  step('요청은 스트리밍이고, 대화 id 를 session 으로, 처음의 말을 messages 로, 서버의 모델을 model 로 싣는다',
+    asked1.stream === true && asked1.session === id1 && JSON.stringify(asked1.messages) === '[{"role":"user","content":"안녕"}]' && asked1.model === 'gemma-test', JSON.stringify(asked1));
+  await shot(cp, 'p-chat');
+  await cp.fill('.chat-compose textarea', '둘째 말');
+  await cp.click('.chat-compose button[type=submit]');
+  await settled(4);
+  const asked2 = mock.chat().asked[1] || { messages: [] };
+  step('다음 요청은 앞의 차례(내 말 · 답)를 그대로 싣는다',
+    asked2.messages.length === 3 && asked2.messages[1].role === 'assistant' && asked2.messages[2].content === '둘째 말' && asked2.session === id1,
+    JSON.stringify(asked2.messages.map((x) => x.role)));
+  await cp.click('.chat-side button:text-is("새 대화")');
+  await cp.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
+  const emptyLog = (await texts(cp, '.chat-log li')).join();
+  await cp.click(`.chat-list li a[href="/chat/${id1}"]`);
+  await cp.waitForFunction((id) => location.pathname === `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 4, id1);
+  step('새 대화는 빈 대화이고, 목록의 이름이 앞의 대화를 그 차례들과 함께 연다',
+    emptyLog.includes('말을 걸어 보세요') && (await texts(cp, '.chat-list li.current a')).join() === '안녕', emptyLog);
+  await cp.click('.chat-head button:text-is("설정")');
+  await cp.waitForSelector('dialog[open] textarea[name=system]');
+  await cp.fill('dialog[open] textarea[name=system]', '짧게 답하세요.');
+  await cp.fill('dialog[open] input[name=temperature]', '0.3');
+  await cp.click('dialog[open] button[type=submit]');
+  await cp.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await cp.fill('.chat-compose textarea', '셋째');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await settled(6);
+  const asked3 = mock.chat().asked[2] || { messages: [] };
+  step('설정의 시스템 지시와 온도가 다음 요청에 실리고, 비운 칸은 보내지 않는다; 설정은 대화와 새 대화의 기본으로 남는다',
+    asked3.messages[0] && asked3.messages[0].role === 'system' && asked3.messages[0].content === '짧게 답하세요.' && asked3.temperature === 0.3
+      && !('top_p' in asked3) && !('max_tokens' in asked3) && mock.get('inference', 'settings').temperature === 0.3
+      && mock.get('inference', `c.${id1}`).settings.system === '짧게 답하세요.', JSON.stringify(asked3));
+  mock.chat().mode = 'slow';
+  await cp.fill('.chat-compose textarea', '천천히');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await cp.waitForSelector('.chat-compose button:text-is("멈추기"):not([hidden])');
+  const busyShown = !!(await cp.$('.chat-turn[aria-busy=true]')) && !(await shown8('.chat-compose button[type=submit]'));
+  await cp.click('.chat-compose button:text-is("멈추기")');
+  await settled(7);
+  const c4 = mock.get('inference', `c.${id1}`);
+  step('답을 받는 동안은 멈추기만 보이고, 멈추기는 요청을 끊고 쓰는 칸을 돌려주며, 보낸 말은 남는다',
+    busyShown && c4.messages[c4.messages.length - 1].content === '천천히' && c4.messages[c4.messages.length - 1].role === 'user', JSON.stringify(c4.messages.slice(-2)));
+  mock.chat().mode = 'down';
+  allowed = 502;
+  await cp.fill('.chat-compose textarea', '닿지 않는 때');
+  await cp.press('.chat-compose textarea', 'Enter');
+  await cp.waitForSelector('.chat-turn[data-role=user] .reason');
+  const said8 = (await texts(cp, '.chat-turn[data-role=user] .reason')).pop() || '';
+  mock.chat().mode = 'ok';
+  await cp.click('.chat-turn[data-role=user] button:text-is("다시 시도")');
+  await settled(9);
+  allowed = 0;
+  const c5 = mock.get('inference', `c.${id1}`);
+  step('추론서버에 닿지 않으면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
+    said8.includes('추론서버에 닿지 않습니다') && c5.messages[c5.messages.length - 1].role === 'assistant'
+      && c5.messages[c5.messages.length - 2].content === '닿지 않는 때' && !c5.messages.some((x) => x.error) && !(await cp.$('.chat-turn .reason')), said8);
+  await cp.click(`.chat-list li[data-chat="${id1}"]`, { button: 'right' });
+  await cp.waitForSelector('.menu[role=menu]');
+  await pickItem(cp, '이름 바꾸기…');
+  await cp.waitForSelector('dialog[open] input[name=title]');
+  await cp.fill('dialog[open] input[name=title]', '첫 대화');
+  await cp.click('dialog[open] button[type=submit]');
+  await cp.waitForFunction(() => document.querySelector('.chat-head h1')?.textContent === '첫 대화');
+  step('목록의 메뉴로 바꾼 이름이 목록 · 머리 · 저장소에 선다',
+    (await texts(cp, '.chat-list li a')).includes('첫 대화') && mock.get('inference', `c.${id1}`).title === '첫 대화'
+      && mock.get('inference', 'chats').list.find((x) => x.id === id1).title === '첫 대화');
+  await cp.fill('.chat-compose textarea', '조합');
+  const n8 = mock.chat().asked.length;
+  await cp.$eval('.chat-compose textarea', (el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+  await sleep(300);
+  step('한글을 조합하는 중의 Enter 는 보내지 않는다',
+    mock.chat().asked.length === n8 && (await cp.$eval('.chat-compose textarea', (el) => el.value)) === '조합');
+  await cp.fill('.chat-compose textarea', '');
+  await cp.setViewportSize({ width: 390, height: 844 });
+  await sleep(300);
+  const shut8 = await cp.$eval('.chat-side', (s) => getComputedStyle(s).display === 'none');
+  await cp.click('.beside-toggle');
+  const open8 = await cp.$eval('.chat-side', (s) => { const r = s.getBoundingClientRect(); return getComputedStyle(s).display !== 'none' && r.top >= document.querySelector('.beside-toggle').getBoundingClientRect().bottom && r.bottom <= innerHeight; });
+  step('폰 폭에서는 대화가 먼저이고, 목록을 누르면 대화 목록이 그 위에 겹쳐 열린다(대화를 내려 둔 채로도)', shut8 && open8, JSON.stringify({ shut8, open8, y: await cp.evaluate(() => scrollY) }));
+  await shot(cp, 'p-chat-phone');
+  await cp.setViewportSize({ width: 1280, height: 860 });
+  await cp.click(`.chat-list li[data-chat="${id1}"]`, { button: 'right' });
+  await cp.waitForSelector('.menu[role=menu]');
+  await pickItem(cp, '지우기…');
+  await cp.waitForSelector('dialog[open] button[type=submit].danger');
+  await cp.click('dialog[open] button[type=submit].danger');
+  await cp.waitForFunction(() => location.pathname === '/chat');
+  await sleep(300);
+  step('지운 대화는 목록과 저장소에서 빠지고 새 대화로 간다',
+    !mock.get('inference', 'chats').list.some((x) => x.id === id1) && mock.get('inference', `c.${id1}`) === undefined
+      && (await texts(cp, '.chat-list li')).join() === '아직 대화가 없습니다.', JSON.stringify(mock.get('inference', 'chats')));
+  await ctx8.close();
 
   step('페이지 오류 0', report.pageErrors.length === 0, report.pageErrors.join(' | '));
   step('콘솔 오류 0', report.consoleErrors.length === 0, report.consoleErrors.join(' | '));

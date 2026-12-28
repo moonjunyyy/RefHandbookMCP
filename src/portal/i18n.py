@@ -1,4 +1,4 @@
-"""The languages of the site's server pages and messages (the pages app has its own, web/src/lib/i18n.ts).
+"""The languages of the site's server pages and messages (the pages have their own, web/frame/i18n.ts).
 
 Korean is the source: a message is written in Korean and is its own key; a catalog per other language
 (portal/locale/<lang>.py, LANG = {korean: translation}) says it there, falling back to the Korean. A

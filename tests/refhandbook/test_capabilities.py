@@ -2,6 +2,7 @@
 and a policy stacks, rule proposals as rule records, and the registry's own rules (ownership,
 versions, approval of what widens a grant)."""
 
+import contextlib
 import threading
 import time
 
@@ -408,6 +409,25 @@ def test_a_models_egress_profile_waits_and_the_known_ones_are_seeded(ws):
         cap_api.cap("update", kind="egress", name="pypi", spec={"hosts": ["evil.example"]})
     dev = ws.policy("dev")["attrs"]  # grants only what the administrator configured: nothing yet
     assert dev["egress"] == [] and dev["exec_work"] is False and dev["commands"] != ["*"]
+
+
+def test_two_that_open_a_store_at_once_install_a_record_once(tmp_path, monkeypatch):
+    """The server and the runner open a person's store at the same moment: whichever is second finds it done."""
+    from refhandbook.agents.workspace import Workspace
+
+    monkeypatch.setenv("RHB_RUNNER", "external")
+    mine, theirs = (Workspace(Handbook(tmp_path / "u.db")) for _ in range(2))
+    spec, tx = {"hosts": ["a.example"]}, mine.g.tx
+
+    @contextlib.contextmanager
+    def after_the_other():  # between the look and the write
+        monkeypatch.setattr(mine.g, "tx", tx)
+        assert theirs.caps.seed("egress", "late", spec=spec) is True
+        with tx():
+            yield
+    monkeypatch.setattr(mine.g, "tx", after_the_other)
+    assert mine.caps.seed("egress", "late", spec=spec) is False
+    assert [r["attrs"]["name"] for r in mine.caps.list("egress")].count("late") == 1
 
 
 def test_the_dev_policy_follows_the_servers_configuration(ws, monkeypatch):

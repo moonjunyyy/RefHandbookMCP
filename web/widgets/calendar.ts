@@ -4,17 +4,16 @@
 //              first; past muted, the one now, the next), the to-dos due checked off in place; a taller cell adds tomorrow.
 //   upcoming — the days ahead (the place's setting: 3, 7 or 14) as a strip (how full each is, in its calendars' colours), then their events by day.
 //   month    — the month, each day shaded by how full it is; a day picked shows its events under it; ‹ › move.
-//   tasks    — the to-do list (written and checked in place) by when it is due, with how much is done.
 // A place's settings (ctx.params): which calendar (today, upcoming, month), how many days and which form — the strip
 // and the list, or one of them (upcoming). A form that shades days carries its legend.
 // Built by web/ into dist/widgets/calendar.js and declared in the site file as an absolute module path.
 
-import { api, ago, dayKey, dayStrip, fit, h, items, legend, monthGrid, replace, stats } from '/auth/static/site.js';
-import type { Item, ItemGroup, WidgetContext } from '/auth/static/site.js';
-import { t } from '../src/lib/i18n';
-import { dueWord, taskList, Task } from '../src/lib/tasks';
+import { ago, api, dayKey, dayStrip, failed, fit, guard, h, items, legend, monthGrid, parts, replace, stats } from '/auth/static/site.js';
+import type { Item, ItemGroup, Parts, WidgetContext } from '/auth/static/site.js';
+import { t } from '../src/i18n/calendar';
 
 const cal = api('/calendar/api/v1');
+type Task = Parameters<Parts['todo']['askTime']>[0];
 interface Calendar { id: string; name: string; color: string }
 interface Occurrence { id: string; cal: string; summary: string; location: string; start: string; end: string; allday: boolean }
 
@@ -72,7 +71,8 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   const now = new Date();
   const start = midnight(now);
   const days = ctx.size.rows > 1 ? 2 : 1;
-  const [{ list, colour }, r] = await Promise.all([occurrences(start, addDays(start, days), ctx.params?.calendar), cal.get('/tasks?list=all')]);
+  const todo = await parts('todo');  // how a to-do's day is said; where the to-do app is not, the day is its events alone
+  const [{ list, colour }, r] = await Promise.all([occurrences(start, addDays(start, days), ctx.params?.calendar), todo ? cal.get('/tasks?list=all') : { tasks: [] }]);
   const key = dayKey(now);
   const todays = onDay(list, key);
   const next = todays.find(o => !o.allday && fromServer(o.start) > now);
@@ -92,16 +92,16 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
       box.disabled = true;
       void cal.patch(`/tasks/${x.id}`, { done: true }).then(() => draw(open.filter(y => y.id !== x.id))).catch(() => { box.checked = false; box.disabled = false; });
     });
-    const when = dueWord(x.due);
-    return { text: x.text, lead: box, aside: h('span', { class: `tag small ${when.kind}`.trim() }, when.text) };
+    const when = todo!.said({ ...x, day: '' });  // by when it is due, whatever day it is meant for
+    return { text: x.text, lead: box, aside: h('span', { class: `tag small ${when.tone}`.trim() }, when.text) };
   }) }] : [], t('오늘까지 할 일이 없습니다.'), open.length > room ? { href: dayHref(key), n: open.length - room } : undefined));
-  draw(tasks);
+  if (todo) draw(tasks);
   replace(host,
     h('div', { class: 'widget-top' }, h('a', { class: 'widget-date', href: dayHref(key) }, now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' })),
-      stats([{ n: todays.length, label: t('일정') }, { n: tasks.length - late, label: t('오늘 마감'), tone: tasks.length - late ? 'warn' : '' },
+      stats([{ n: todays.length, label: t('일정') }, ...(todo ? [{ n: tasks.length - late, label: t('오늘 마감'), tone: tasks.length - late ? 'warn' as const : '' as const }] : []),
              ...(late ? [{ n: late, label: t('지남'), tone: 'bad' as const }] : [])])),
     h('div', { class: 'today-cols' },
-      items(events, t('오늘은 일정이 없습니다.'), todays.length > room ? { href: dayHref(key), n: todays.length - room } : undefined), due));
+      items(events, t('오늘은 일정이 없습니다.'), todays.length > room ? { href: dayHref(key), n: todays.length - room } : undefined), todo && due));
 }
 
 async function upcoming(host: HTMLElement, ctx: WidgetContext): Promise<void> {
@@ -136,7 +136,7 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   let colour: (o: Occurrence) => string = () => '';
   const counts = new Map<string, number>();
   const agenda = h('div', { class: 'month-agenda' });
-  const grid = h('div');
+  const grid = h('div', { class: 'month-room' });
   const room = Math.max(1, fit(ctx) - ctx.size.rows * 2);  // the month takes most of the cell: the picked day's list gets the rest
   function drawAgenda(): void {
     const day = onDay(list, picked);
@@ -148,7 +148,7 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   function drawGrid(): void {
     replace(grid, monthGrid({ year, month: mon, counts, today: now, picked,
       pick: k => { picked = k; drawGrid(); drawAgenda(); },
-      move: by => { const d = new Date(year, mon + by, 1); year = d.getFullYear(); mon = d.getMonth(); void load(); } }));
+      move: by => { const d = new Date(year, mon + by, 1); year = d.getFullYear(); mon = d.getMonth(); void load().catch(e => failed(host, e, () => { void load().catch(() => {}); })); } }));
   }
   async function load(): Promise<void> {
     const first = new Date(year, mon, 1);
@@ -164,10 +164,10 @@ async function month(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   await load();
 }
 
-export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
-  replace(host, h('p', { class: 'muted small' }, '…'));
-  if (ctx.widget.id === 'tasks') { await taskList(host, { grouped: true, list: String(ctx.params?.list || 'all') }); return; }  // the place's own choice of list
-  if (ctx.widget.id === 'upcoming') { await upcoming(host, ctx); return; }
-  if (ctx.widget.id === 'month') { await month(host, ctx); return; }
-  await today(host, ctx);
+export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<() => void> {
+  return guard(host, async () => {
+    if (ctx.widget.id === 'upcoming') { await upcoming(host, ctx); return; }
+    if (ctx.widget.id === 'month') { await month(host, ctx); return; }
+    await today(host, ctx);
+  });
 }

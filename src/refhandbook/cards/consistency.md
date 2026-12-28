@@ -2,7 +2,7 @@
 WHEN: work rests on two or more premises not yet checked together: a premise was added, a symbol's sense seems to shift, two conclusions part, or the user asks for the check
 KEYS: premise consistency check; conflicting premises; hidden assumption; new premise; 전제 일관성; 전제 충돌; 전제끼리 모순; 숨은 전제; 새 전제; 앞뒤가 안 맞
 GOAL: whether the premises hold together on one object is decided; a conflict is named by its smallest set, each premise with its origin
-TAGS: skill
+TAGS: skill math
 
 * The premises are several observations of one object. Taking one alone and showing it insufficient is not this check.
 1. State in one line the object they speak of. Read them in the original, each with its origin: user, entailed, model.

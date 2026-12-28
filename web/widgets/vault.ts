@@ -3,13 +3,12 @@
 //   recent — how many notes changed in the last 7 days and each of the last 14, then the notes last changed (where they
 //            are, how long ago), as many as the cell holds.
 //   tags   — the vault's tags as bars by how many notes carry them; a tag opens the vault's search for it.
-//   home   — the vault's Home note, rendered. The Home widget renders markdown without the page's mathematics (that
-//            module is heavier than a widget should be): formulas show as written.
+//   home   — the vault's Home note, rendered as its page renders it (the shared markdown, brought when this widget is on);
+//            its formulas show as written: KaTeX is heavier than a widget should be.
 
-import { activity, api, ago, bars, dayKey, fit, h, items, replace, stats } from '/auth/static/site.js';
+import { ApiError, activity, api, ago, bars, dayKey, fit, guard, h, items, replace, stats } from '/auth/static/site.js';
 import type { WidgetContext } from '/auth/static/site.js';
-import { t } from '../src/lib/i18n';
-import MarkdownIt from 'markdown-it';
+import { t } from '../src/i18n/vault';
 
 const vaults = api('/vault/api/v1');
 const href = (vid: string, path: string) => `/vault/${vid}/${path.split('/').map(encodeURIComponent).join('/')}`;
@@ -51,23 +50,24 @@ async function home(host: HTMLElement, vid: string): Promise<void> {
   const base = api(`/vault/api/v1/vaults/${vid}`);
   try {
     const note = await base.get('/file?path=Home.md');
-    const md = new MarkdownIt({ html: false, linkify: true });
+    const { renderer } = await import('/apps/site/shared/1/markdown.js');
     const body = h('div', { class: 'note-body small' });
-    body.innerHTML = md.render(String(note.text).replace(/^---\n[\s\S]*?\n---\n/, '').replace(/!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
-      (_m, target: string, alias?: string) => `[${alias ?? target}](${href(vid, target.trim().endsWith('.md') ? target.trim() : `${target.trim()}.md`)})`));
+    body.innerHTML = renderer({ note: x => href(vid, x.endsWith('.md') ? x : `${x}.md`), raw: p => `/vault/api/v1/vaults/${vid}/raw?path=${encodeURIComponent(p)}` })(String(note.text));
     replace(host, body);
-  } catch {
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;  // no Home note is an answer; anything else is a failure
     replace(host, h('p', { class: 'muted small' }, h('a', { href: `/vault/${vid}` }, t('Home 노트가 없습니다.'))));
   }
 }
 
-export default async function widget(host: HTMLElement, ctx: WidgetContext): Promise<void> {
-  replace(host, h('p', { class: 'muted small' }, '…'));
-  const listed = await vaults.get('/vaults');
-  const usable = (listed.vaults as { id: string; name: string; status: string }[]).filter(x => x.status === 'ok');
-  const v = usable.find(x => x.id === ctx.params?.vault) ?? usable[0];  // the place's vault when it is usable, else the first
-  if (!v) { replace(host, h('p', { class: 'muted small' }, h('a', { href: '/vault' }, t('볼트 추가')))); return; }
-  if (ctx.widget.id === 'home') { await home(host, v.id); return; }
-  if (ctx.widget.id === 'tags') { await tags(host, ctx, v.id); return; }
-  await recent(host, ctx, v.id);
+export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<() => void> {
+  return guard(host, async () => {
+    const listed = await vaults.get('/vaults');
+    const usable = (listed.vaults as { id: string; name: string; status: string }[]).filter(x => x.status === 'ok');
+    const v = usable.find(x => x.id === ctx.params?.vault) ?? usable[0];  // the place's vault when it is usable, else the first
+    if (!v) { replace(host, h('p', { class: 'muted small' }, h('a', { href: '/vault' }, t('볼트 추가')))); return; }
+    if (ctx.widget.id === 'home') { await home(host, v.id); return; }
+    if (ctx.widget.id === 'tags') { await tags(host, ctx, v.id); return; }
+    await recent(host, ctx, v.id);
+  });
 }

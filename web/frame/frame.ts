@@ -4,22 +4,24 @@
 // load() for all of them; the language and the theme are applied at once and kept as site cookies so the
 // server pages and the next first paint agree with the account.
 
-import { setLang } from './i18n';
+import { setLang, speak } from './i18n';
 import { COLOR_ROLES, normalizeHex, paletteTokens } from './colors';
 import type { ColorRole, ColorScheme, ThemeColors } from './colors';
 
 /** A widget's room on the grid, in the grid's units: one of the sizes the site declares (`frame.sizes`, from
  * portal/site.py SIZES); `frame.grid` units make a cell's side. */
 export interface Size { id: string; cols: number; rows: number }
-/** A setting a widget declares ([[app.widget.param]]): one of `choices`, or one of the person's own objects read
+/** A setting a widget declares ([ask] of its app's app.toml): one of `choices`, or one of the person's own objects read
  * `from` a path of the site (`list` in its answer; an item's `value` and `label`) with `all`, the word for no filter. */
 export interface Param { id: string; label: string; default: string; choices?: { value: string; label: string }[];
                          from?: { path: string; list: string; value: string; label: string }; all?: string }
-export interface Widget { id: string; title: string; description: string; href: string; size: string; params?: Param[] }
+export interface Widget { id: string; title: string; description: string; href: string; size: string; params?: Param[];
+                         was?: string }  // "<app>/<widget>": what it was, under another app
 
-/** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
+/** One way to connect to an app (its app.toml's `connect`): its value may name the person looking as {user}. */
 export interface Address { label: string; value: string }
-export interface Card { id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;
+export interface Card { reports?: { post: string; page: string };
+                        id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;
                         href: string; optional: boolean; default: boolean; links: { label: string; href: string }[]; widgets: Widget[] }
 /** One choice of the person's look (docs/frame.md §1.3), as the site file declares it: the tokens it redeclares —
  * a palette for each theme, the others once. The first choice of a kind is theme.css's own (nothing redeclared).
@@ -38,20 +40,23 @@ export type FontKind = (typeof FONT_KINDS)[number];
 export interface LookPrefs { palette?: string; corner?: string; type?: string; heading?: string; mono?: string; size?: string; columns?: number; image?: string;
   accent?: string; colors?: Partial<Record<ColorScheme, ThemeColors>>; radius?: number; imageBlur?: number; imageDim?: number;
 }
-/** An app's pages (docs/frame.md §1.8): the module that draws them, and their paths (one ending in "/": and everything below). */
+/** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
 export interface Page { app: string; module: string; paths: string[] }
 export interface Frame { uid: string | null; title: string; signin: string; portal: string; lang: string;
-                         theme: string; frame: number; cards: Card[]; pages: Page[]; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
+                         theme: string; frame: number; version?: string; cards: Card[]; pages: Page[];
+                         kinds: Record<string, string>; parts: Record<string, string>; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 
 /** A place a person gave a widget: its size and title (their own, else the widget's) and its settings (the
  * widget's declared parameters, as they set them here). The same widget may have several places. */
-/** A cell of the main page. `at`: where the person put it — by the count of the grid's unit columns, the column and
- * the row of its first unit (from 1). A window of another width has places of its own; with none, the cells flow. */
+/** A cell of the main page. `at`: where it stands once the person has arranged that width by hand — by the count of the
+ * grid's unit columns, the column and the row of its first unit (from 1), then its columns and rows where it is drawn
+ * at another size than its own there (it was filling a gap). A width with none arranges itself (lib/arrange.ts fill). */
 export interface Placement { app: string; widget: string; size?: string; title?: string; params?: Record<string, string>;
-                             at?: Record<string, [number, number]> }
+                             at?: Record<string, [col: number, row: number, cols?: number, rows?: number]> }
 /** How the file views show a folder: names with a dot first too, sorted by which column, the other way round. */
 export interface FilesView { hidden?: boolean; sort?: string; desc?: boolean }
 
@@ -73,7 +78,7 @@ export interface Prefs {
  * R13) — filled from the frame once it is loaded; a kept `apps`, an empty one too, is the person's own choice. */
 export const DEFAULTS: Prefs = { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: [], look: {} };
 export const frame: Frame = { uid: null, title: '', signin: '/auth', portal: '/account', lang: 'ko', theme: 'auto', frame: 0,
-                              cards: [], pages: [], menu: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
+                              cards: [], pages: [], kinds: {}, parts: {}, menu: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
 
 /** An image under the page: an address of this site or an https one, nothing that could leave the url("…"). */
 export const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
@@ -221,6 +226,13 @@ function fromStored(raw: Record<string, unknown>, cards: Card[]): Prefs {
     const rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? order.length + ids.indexOf(id) : i; };
     p.apps = ids.filter(id => !hidden.has(id)).sort((a, b) => rank(a) - rank(b));
   }
+  // a widget that is another app's now (the site file's `was`): the place a person gave it goes with it, and so does the app
+  for (const c of cards) for (const w of c.widgets) {
+    const [app, id] = (w.was ?? '').split('/');
+    if (!id || !p.home.some(x => x.app === app && x.widget === id)) continue;
+    p.home = p.home.map(x => (x.app === app && x.widget === id ? { ...x, app: c.id, widget: w.id } : x));
+    if (p.apps.includes(app) && !p.apps.includes(c.id)) p.apps = p.apps.flatMap(x => (x === app ? [x, c.id] : [x]));
+  }
   if (!(THEMES as readonly string[]).includes(p.theme)) p.theme = 'auto';
   if (!p.look || typeof p.look !== 'object' || Array.isArray(p.look)) p.look = {};
   return p;
@@ -242,7 +254,7 @@ export async function load(): Promise<Frame> {
   // an answer from an older sign-in (or a test's) may lack the newer fields: every card is whole here
   frame.cards = (frame.cards ?? []).map(c => ({ description: '', about: '', tags: [], code: [], icon: '', href: '', optional: true, default: false, links: [], widgets: [], ...(c as Partial<Card>) } as Card))
     .map(c => typeof (c.code as unknown) === 'string' ? { ...c, code: (c.code as unknown as string) ? [{ label: '', value: c.code as unknown as string }] : [] } : c);
-  frame.menu ??= [];
+  frame.menu ??= []; frame.kinds ??= {}; frame.parts ??= {};
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: '1x1', cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given: Partial<Look> = frame.look ?? {};  // an older sign-in's answer has no look: theme.css as it is
@@ -271,6 +283,7 @@ export async function load(): Promise<Frame> {
   }
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
+  await speak();
   remember();
   return frame;
 }

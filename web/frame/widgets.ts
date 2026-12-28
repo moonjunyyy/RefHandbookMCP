@@ -1,5 +1,5 @@
 // The main page's widgets (docs/frame.md §4): an app's piece, drawn into a cell by the module the app
-// declared ([[app.widget]] → me.cards[].widgets[].href). The frame imports the module and hands it the
+// declared ([widget] of the app's app.toml → me.cards[].widgets[].href). The frame imports the module and hands it the
 // cell and a context — with the size the person gave the cell; the module calls its own app's API. An app
 // with no module, and a module that fails, gets the launcher: the app's mark, name and links.
 //
@@ -9,11 +9,12 @@
 // month, bars and a run of days' activity. Their look is widgets.css (tokens only); how many rows a cell
 // holds is theme.css's (--cell-items beside --cell).
 
+import { bring } from './bring';
 import { Child, h, replace } from './dom';
 import { Card, Param, Placement, Size, Widget, cellsOf, isUnit, sizeOf } from './frame';
 import { HostContext, hostContext } from './app';
 import { locale, t } from './i18n';
-import { api } from './parts';
+import { api, button, message } from './parts';
 
 export interface WidgetContext extends HostContext { card: Card; widget: Widget; size: Size; params: Record<string, string> }
 export type WidgetModule = { default: (host: HTMLElement, ctx: WidgetContext) => void | (() => void) | Promise<void | (() => void)> };
@@ -88,27 +89,142 @@ async function said(w: Widget, params: Record<string, string>): Promise<string[]
   return out;
 }
 
-/** Draw a widget into its cell: the module when there is one, the launcher otherwise or on failure. `size`: the
- * cell's (the person's own, else the widget's declared one); `p`: the place, for its title and its settings. */
+// A mounted cell, kept until it is unmounted: its observers, the module's cleanup, and the way to run the module again.
+interface Mounted { body: HTMLElement; off: () => void; stop: () => void; gone: boolean; busy: boolean; run: () => Promise<void> }
+const mounted = new Map<HTMLElement, Mounted>();
+
+/** The cell is gone (the grid drew without it, the page left): its observers stop and the module's cleanup runs
+ * — what a widget set up (a timer, a listener) goes with it. A cleanup that is not ready yet (the module is still
+ * loading) runs when it comes. */
+export function unmount(cell: HTMLElement): void {
+  const m = mounted.get(cell);
+  if (!m) return;
+  mounted.delete(cell);
+  m.gone = true;
+  m.off();
+  const stop = m.stop;
+  m.stop = () => {};
+  try { stop(); } catch (e) { console.warn('widget cleanup', e); }
+}
+
+/** Draw a widget into its cell: the module when there is one, the launcher otherwise or on failure (with the
+ * reason and a retry). `size`: the cell's (the person's own, else the widget's declared one); `p`: the place, for
+ * its title and its settings. The module's `default` may return a cleanup: it runs on `unmount`, and before the
+ * module is asked again (a refresh, §4.2) — so `default` is called again on the same host after its cleanup. */
 export async function mount(cell: HTMLElement, c: Card, w: Widget, size: Size = sizeOf(w.size), p?: Placement): Promise<void> {
+  unmount(cell);  // a cell drawn again lets go of what it held
   const unit = isUnit(size);  // one unit: the mark and the name — no head, and the module is not asked
   cell.classList.toggle('unit', unit);
   if (unit) { replace(cell, tile(c, w.id === LAUNCHER ? c.title : p?.title || w.title)); return; }
   const body = h('div', { class: 'widget-body' });
+  // more of it than the cell holds scrolls inside; while there is more below, its end fades (parts.css)
+  const cut = (): void => { body.toggleAttribute('data-cut', body.scrollTop + body.clientHeight < body.scrollHeight - 2); };
+  body.addEventListener('scroll', cut, { passive: true });
+  const resize = new ResizeObserver(cut), mutate = new MutationObserver(cut);
+  resize.observe(body);
+  mutate.observe(body, { childList: true, subtree: true });
   const params = paramsOf(w, p);
   const words = h('span', { class: 'widget-said' });
   replace(cell, w.id === LAUNCHER ? null : h('div', { class: 'widget-head' },
     c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), h('a', { href: c.href }, c.title), ' · ', p?.title || w.title, words), body);
   if (!p?.title) void said(w, params).then(list => { if (list.length) replace(words, ' — ', list.join(' · ')); });
+  const m: Mounted = { body, gone: false, busy: false, stop: () => {}, off: () => { resize.disconnect(); mutate.disconnect(); },
+    run: async () => {
+      if (m.gone || m.busy || w.id === LAUNCHER || !w.href) return;
+      m.busy = true;
+      try {
+        const done = m.stop; m.stop = () => {};
+        try { done(); } catch (e) { console.warn('widget cleanup', e); }
+        const mod = await bring<WidgetModule>(w.href);
+        if (typeof mod.default !== 'function') throw new Error(`${w.href}: no default export`);
+        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
+        if (typeof stop !== 'function') return;
+        if (m.gone) stop(); else m.stop = stop;
+      } catch (e) {
+        console.warn('widget', c.id, w.id, e);  // the person sees the launcher and why; the console says more
+        if (m.gone) return;
+        body.removeAttribute('data-ready');
+        replace(body, launcher(c), failedNote(e, () => { void m.run(); }));
+      } finally { m.busy = false; }
+    } };
+  mounted.set(cell, m);
   if (w.id === LAUNCHER || !w.href) { replace(body, launcher(c)); return; }
-  try {
-    const mod = (await import(/* @vite-ignore */ w.href)) as WidgetModule;
-    if (typeof mod.default !== 'function') throw new Error(`${w.href}: no default export`);
-    await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
-  } catch (e) {
-    console.warn('widget', c.id, w.id, e);  // the person sees the launcher; the console says why
-    replace(body, launcher(c));
+  watch();
+  await m.run();
+}
+
+// ── refresh: what a widget shows is as of when it was drawn; the page comes back ───────────────────────────────
+
+/** How long the page may be out of sight before what it shows is asked for again. */
+const STALE_MS = 60_000;
+let hiddenAt = 0, today = '', watching = false;
+
+/** Ask every cell on the page again: the module's cleanup runs, then `default` is called again on the same host.
+ * A cell that left the document without being unmounted is let go. */
+export function refresh(): void {
+  today = dayKey(new Date());
+  for (const [cell, m] of [...mounted]) {
+    if (!cell.isConnected) { unmount(cell); continue; }
+    void m.run();
   }
+}
+
+function watch(): void {
+  if (watching) return;
+  watching = true;
+  today = dayKey(new Date());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > STALE_MS || dayKey(new Date()) !== today) refresh();
+    hiddenAt = 0;
+  });
+  const midnight = (): void => {  // a page left open overnight: 'today' is another day
+    const n = new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
+    setTimeout(() => { if (document.visibilityState !== 'hidden') refresh(); midnight(); }, next.getTime() - n.getTime());
+  };
+  midnight();
+}
+
+// ── a widget while it loads and when it fails (§4.2) ──────────────────────────────────────────────────────────
+
+/** What a widget shows while its data comes. */
+export function loading(host: HTMLElement): void {
+  replace(host, h('p', { class: 'muted small', role: 'status' }, t('불러오는 중…')));
+}
+
+function failedNote(e: unknown, retry: () => void): HTMLElement {
+  return h('div', { class: 'widget-failed', 'aria-live': 'polite' },
+    h('p', { class: 'muted small' }, t('불러오지 못했습니다.'), ' ', message(e)),
+    button(t('다시 시도'), () => retry(), 'small'));
+}
+
+/** What a widget shows when its data did not come: why, and a way to try again. */
+export function failed(host: HTMLElement, e: unknown, retry: () => void): void {
+  replace(host, failedNote(e, retry));
+}
+
+/** A widget's whole life in one place: `loading` while `run` works, then whatever `run` drew; when it throws, the
+ * reason and a retry (`failed`) — except on a refresh, where what is shown stays (the data of a moment ago is
+ * better than none). `run` may return a cleanup; guard returns one that also stops a retry still to come.
+ * `export default (host, ctx) => guard(host, async () => { …draw… })` */
+export async function guard(host: HTMLElement, run: () => Promise<void | (() => void)>): Promise<() => void> {
+  let gone = false, stop: () => void = () => {};
+  const go = async (again: boolean): Promise<void> => {
+    const ready = host.hasAttribute('data-ready');
+    if (!ready || again) loading(host);
+    try {
+      const out = await run();
+      if (typeof out === 'function') { if (gone) out(); else stop = out; }
+      host.setAttribute('data-ready', '');
+    } catch (e) {
+      console.warn('widget', e);
+      if (gone || ready && !again) return;
+      host.removeAttribute('data-ready');
+      failed(host, e, () => { void go(true); });
+    }
+  };
+  await go(false);
+  return () => { gone = true; const s = stop; stop = () => {}; s(); };
 }
 
 // ── the parts widgets draw with (§4.2) ────────────────────────────────────
@@ -129,7 +245,7 @@ export function ago(when: Date | number, now: number = Date.now()): string {
   const units: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31536e6], ['month', 2592e6], ['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
   for (const [unit, size] of units) if (Math.abs(ms) >= size) return rtf.format(Math.round(ms / size), unit);
-  return rtf.format(0, 'minute');
+  return t('방금');  // the language's own word for it is 'this minute' (현재 분)
 }
 
 /** A colour the data gives (a calendar's), onto an element as --mark — only a colour CSS reads as one. */

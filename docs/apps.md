@@ -1,0 +1,194 @@
+# 앱을 선언하는 법
+
+사이트의 앱은 파일 하나로 선언한다. 앱의 폴더에 `app.toml` 을 두고, `deploy/site.toml` 의 목록에 이름을 올린 뒤 `sudo deploy/install.sh` 를 돌린다.
+
+| 파일 | 말하는 것 |
+|---|---|
+| `deploy/site.toml` | 어떤 앱이 있고(순서가 곧 메뉴의 순서), 어디서 오는가 |
+| `<앱의 폴더>/app.toml` | 앱 하나: 화면, 서버, 위젯, 경로, 그리고 언어마다의 말 |
+| `deploy/look.toml` | 설정의 '모양'에서 고를 수 있는 색, 글꼴, 모서리, 크기 |
+| `deploy/site.local.toml` | 이 호스트만의 값. 저장소에 없고, `[site]`, `[source]`, `[storage]` 를 덮어쓴다 |
+
+읽는 코드는 `src/portal/declared.py`, 값을 검사하는 코드는 `src/portal/site.py` 다. 모르는 칸이나 선언하지 않은 것에 붙은 말은 거절하므로, 오타는 설치 전에 드러난다. `sudo deploy/install.sh --check` 는 아무것도 바꾸지 않고 읽은 결과를 보여 준다.
+
+## 가장 작은 앱
+
+```toml
+# 실험 일지 — 오늘 한 실험을 적는다.
+id      = "lablog"
+icon    = "🧪"
+tags    = ["연구"]
+storage = true          # 사람마다의 저장소
+module  = "app.js"      # 화면을 그리는 모듈
+build   = "dist"        # 빌드가 있는 곳. 이 폴더에서 시작한다
+
+[ko]
+title       = "실험 일지"
+description = "오늘 한 실험을 한 줄씩"
+about       = "실험을 날짜마다 적습니다. 적은 것은 계정에 남습니다."
+
+[en]
+title       = "Lab log"
+description = "Today's experiments, a line each"
+about       = "Write down experiments by day. What you write stays with your account."
+```
+
+이 앱은 `/apps/lablog/` 에서 열린다. 화면의 규약(모듈이 받는 것)은 `docs/frame.md` §1.8 에, 사이트에서 가져다 쓰는 것(프레임, 파일 보기 같은 공유 모듈)은 §1.10 에 있다.
+
+## 앱이 어디서 오는가
+
+`apps` 에 적힌 이름은 `apps/<이름>/` 에서 찾는다. 다른 곳에 있으면 `[source]` 에 적는다.
+
+```toml
+apps = ["calendar", "eq-sandbox", "lablog"]
+
+[source]
+eq-sandbox = { path = "../equation-sandbox" }                          # 폴더. 이 저장소에서 시작한다
+lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장소와, 태그나 커밋
+```
+
+- **폴더**는 그 자리에서 읽는다. 상대 경로로 적으면 호스트와 샌드박스처럼 뿌리가 다른 곳에서도 같은 폴더를 가리킨다.
+- **저장소**는 설치기가 `rev` 의 것을 `/opt/<이름>-site-apps/<앱>` 에 받는다. `rev` 가 바뀌면 전의 빌드를 지운다. 빌드는 하지 않는다: 빌드가 없으면 설치기가 칠 명령을 알려 주고, 그때까지는 이미 게시된 것이 그대로 열린다.
+- **이 호스트에서만 다른 곳**이면 `site.local.toml` 의 `[source]` 에 적는다.
+- 목록에 있는 앱이 그 자리에 없으면 설치기는 아무것도 건드리지 않고 멈춘다. 그대로 가면 앱이 말없이 사라지기 때문이다.
+
+## 칸
+
+### 앱
+
+| 칸 | 뜻 |
+|---|---|
+| `id` | 이름. `site.toml` 의 목록과 같아야 한다 |
+| `icon`, `tags` | 이모지나 한두 글자, 태그는 연구 · 글쓰기 · AI · 도구 · 일정 · 자료 가운데서 |
+| `module` | 화면을 그리는 ES 모듈. 제 빌드 안의 경로이거나 `/` 로 시작하는 주소 |
+| `pages` | 그 모듈이 그리는 주소. `/` 로 끝나면 그 아래 전부. 빌드가 있는 앱은 적지 않으면 `/apps/<id>/` |
+| `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다 |
+| `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다. 둘 수 있는 양은 아래 "저장소의 양" |
+| `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `handbook`). 토큰은 앱의 `id` 앞으로 나온다 |
+| `upstream`, `audience` | 서비스가 사이트의 것이 아니거나, 토큰의 주인이 `id` 와 다를 때 |
+| `default` | `true` 면 새 계정에서 켜진 채로 시작한다 |
+| `optional` | `false` 면 끌 수 없고 앱 가게에 서지 않는다 |
+| `card` | `false` 면 카드가 없다 |
+| `groups` | 볼 수 있는 그룹. 서버는 서버대로 확인한다 |
+| `requires` | 이 호스트가 주어야 하는 `[site]` 의 값. 하나라도 없으면 앱이 없는 것과 같다 |
+| `public` | `true` 면 파일을 로그인 없이 낸다 |
+| `provides` | 다른 앱이 빌려 쓰는 부품의 모듈. 아래 "다른 앱에게 주는 것" |
+| `reports` | 불편을 알리는 곳 `{ post, page }` |
+
+### 저장소의 양: `[storage]`
+
+한 사람이 앱마다 둘 수 있는 항목의 수(`items`)와 항목 하나의 크기(`size`)다. 사이트의 값은 `deploy/site.toml` 에 한 번 적고, 다르게 할 앱만 제 파일에 적는다. 적은 칸만 바뀐다.
+
+```toml
+# deploy/site.toml
+[storage]
+items = 10000
+size  = "1m"
+```
+
+```toml
+# 앱의 app.toml
+storage = { items = 50000 }
+```
+
+코드에는 대신할 값이 없다. 어디에도 적지 않으면 설치 전에 멈춘다. `size` 는 앱 저장소의 nginx 경로에 그대로 들어가고, 사이트와 앞단 라우터의 한도는 모든 경로 가운데 가장 큰 것을 따른다. 라우터의 설정은 설치기가 만들어 주지만 옮기는 것은 관리자다.
+
+### 말: `[ko]`, `[en]`
+
+`title`(이름), `description`(한 줄), `about`(두세 문장), `menu`. 다른 언어에 없는 말은 한국어로 보인다. 모든 언어에서 같은 이름이면 파일의 맨 위에 `title = "MCP"` 처럼 한 번만 적는다.
+
+아래의 링크, 위젯, 고르는 것의 말도 언어 아래에 이름으로 모은다: `[ko.link]`, `[ko.widget]`, `[ko.ask]`, `[ko.connect]`.
+
+### 링크: `[link]`
+
+```toml
+[link]
+graph = "/handbook"
+users = { href = "/account/admin/users", groups = ["admin"] }   # 이 그룹에만 보인다
+
+[ko.link]
+graph = "지식 그래프"
+users = "사용자 관리"
+```
+
+적은 순서로 선다. 화면이 하나뿐인 앱은 적지 않는다: 앱의 이름으로 첫 주소를 연다.
+
+### 홈의 위젯: `[widget]`, `[ask]`
+
+```toml
+widgets = "/apps/site/widgets/calendar.js"     # 위젯을 그리는 모듈
+
+[widget]
+upcoming = { size = "1x2", ask = ["days", "calendar"] }
+
+[ask]                                          # 위젯을 놓을 때 고르는 것
+days     = { choices = ["3", "7", "14"], default = "7" }
+calendar = { from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" } }
+
+[ko.widget]
+upcoming = { title = "다가오는 일", description = "앞으로 7일의 일정" }
+
+[ko.ask]
+days     = { label = "기간", choices = { 3 = "3일", 7 = "7일", 14 = "14일" } }
+calendar = { label = "캘린더", all = "모든 캘린더" }
+```
+
+`size` 는 `icon` 이거나 `1x1` 에서 `4x4` 까지의 칸(가로 x 세로)이고, 적지 않으면 `1x1` 이다. `from` 은 그 사람의 것 가운데서 고르게 하고, `all` 은 거르지 않을 때의 말이다. 다른 앱에서 옮겨 온 위젯은 `was = "calendar/tasks"` 로 전의 자리를 잇는다.
+
+### 다른 앱에게 주는 것: `[kind]`, `provides`
+
+```toml
+provides = "/apps/site/parts/projects.js"   # 다른 앱이 빌려 쓰는 부품
+
+[kind]
+project = "/projects/{id}"
+person  = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@@"] }   # 이 그룹에만 링크다
+```
+
+다른 앱은 이 앱의 주소를 적지 않고 `ref('project', 'lab')` 처럼 종류로 묻는다(`docs/frame.md` §1.9). `{id}` 는 그것의 이름이 들어갈 자리이고, 없어도 된다. 주소는 이 앱의 `pages` 안이어야 하고, 한 종류는 한 앱의 것이다. 둘 다 설치 전에 확인한다. 짧은 이름은 이 저장소의 앱의 것이고, `[source]` 에서 온 앱의 종류에는 앱의 이름이 앞에 붙는다: `lablog` 가 적은 `entry` 는 밖에서 `lablog.entry` 다. 그래서 나중에 온 앱이 남의 이름을 차지하지 못한다.
+
+`provides` 는 부품을 내는 모듈이다. 그 모듈이 내보내는 것이 다른 앱에게 약속한 것 전부이므로, 더할 수는 있어도 있는 것의 뜻은 바꾸지 않는다.
+
+### 경로: `[route]`
+
+서버가 받는 주소다. 흔한 꼴은 한 낱말로 적고, 다른 것만 덧붙인다.
+
+| `as` | 뜻 | 대신하는 값 |
+|---|---|---|
+| `api` | 화면이 부르는 JSON. 로그인이 필요하고, 401 도 JSON 으로 답한다 | `limit = "api"`, `burst = 40`, `body = "64k"`, `signin = false` |
+| `form` | 아직 계정이 없는 사람의 양식 | `auth = "public"`, `limit = "login"`, `burst = 5`, `body = "16k"` |
+| `open` | 로그인 없이 연다 | `auth = "public"` |
+
+```toml
+[route]
+"/calendar/api/"      = { as = "api" }
+"/vault/api/"         = { as = "api", body = "5m" }
+"/.well-known/caldav" = { to = "/calendar/dav/" }     # 다른 주소로 보낸다
+```
+
+| 칸 | 뜻 |
+|---|---|
+| `limit`, `burst` | 요청 수의 한도(`login`, `oauth`, `api`)와 한꺼번에 받는 수 |
+| `body` | 받는 크기(`64k`, `5m`) |
+| `stream` | 답을 모으지 않고 흘려보낸다 |
+| `signin` | `false` 면 401 을 로그인 페이지로 보내지 않고 그대로 답한다 |
+| `fresh` | 기억된 기기로 들어온 세션이면 비밀번호를 한 번 더 묻는다 |
+| `match` | `exact`(그 주소만), `priority`(정규식보다 먼저). `^` 로 시작하는 주소는 정규식이다 |
+| `upstream` | 앱의 것이 아닌 다른 서버 |
+| `nginx` | 위로 안 되는 것의 nginx 지시문. 그대로 들어가므로 설정처럼 검토한다 |
+
+### 연결 주소: `[connect]`
+
+화면 대신 주소를 주는 앱의 것이다. 하나면 `connect = "https://…"`, 여럿이면 `[connect]` 에 이름마다 적고 `[ko.connect]` 에 어느 프로그램의 것인지 적는다. `{user}` 는 보는 사람의 이름이 된다.
+
+### 자리표
+
+`@@domain@@`, `@@portal_root@@` 처럼 적으면 이 사이트의 값이 들어간다(`src/portal/facts.py`). `[site]` 에 적은 칸도 같은 방식으로 부른다.
+
+## 모양: `look.toml`
+
+목록마다 첫째가 기본값이다. 글꼴은 `[font]` 에 한 번 적고 `type`(본문), `heading`(제목), `mono`(코드)가 이름으로 부른다. 색은 `[palette.<이름>]` 이 밝은 화면과 어두운 화면에서 같은 토큰을 바꾸고, 글자와 바탕의 대비 4.5:1 은 시험이 확인한다(`tests/portal/test_site.py`).
+
+## 설치된 자리
+
+`/etc/<이름>/` 에 같은 파일이 나란히 선다: `site.toml`, `look.toml`, `apps/<id>.toml`. 서비스는 이것을 읽는다. 고칠 때는 저장소의 파일을 고치고 설치기를 다시 돌린다.

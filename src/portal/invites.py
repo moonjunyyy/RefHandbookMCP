@@ -7,13 +7,12 @@ once: it is claimed before the account is made, and put back if making it fails.
 expire after `ttl_hours`.
 """
 import hashlib
-import os
 import secrets
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 
+from . import stores
 from .i18n import t
 
 SCHEMA = """
@@ -26,6 +25,7 @@ CREATE TABLE IF NOT EXISTS invites (
     expires    REAL NOT NULL
 );
 """
+FORM = stores.Form("invites", (stores.Step("0.11.0", "the links to an account", (stores.Objects(SCHEMA),)),))
 
 
 class InviteError(Exception):
@@ -52,15 +52,10 @@ class Invite:
 
 class InviteStore:
     def __init__(self, path: str, ttl_hours: int = 168, max_active: int = 100):
-        if path != ":memory:":
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.ttl = ttl_hours * 3600
         self.max_active = max_active
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.executescript(SCHEMA)
-        if path != ":memory:":
-            os.chmod(path, 0o600)
+        self.db = stores.connect(path, FORM, isolation_level=None)
 
     def _sweep(self) -> None:
         self.db.execute("DELETE FROM invites WHERE expires < ?", (time.time(),))

@@ -3,11 +3,10 @@
 // module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
 // Claude's consent are server pages of their own.
 
-import { chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, message, mountPage, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { button, chrome, closeMenu, closePeek, drawPage, frame, h, header, keys, load, main, mayLeave, message, mountPage, MOVED, NotBrought, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
 import type { Leave } from '/auth/static/site.js';
-import { t } from './lib/i18n';
-import { app } from './lib/app';
-import { canLeave } from './lib/navigation';
+import { t } from './i18n/site';
+import { app } from '/apps/site/shared/1/app.js';
 import { app as appPage, apps } from './pages/apps';
 import { home } from './pages/home';
 import { settings } from './pages/settings';
@@ -19,7 +18,8 @@ const own = app(() => [
   [/^\/settings\/?$/, settings],
 ], () => [{ at: /^\/$/, id: 'home', title: t('홈'), steps: [
       { title: t('내 작업 공간'), text: t('앱을 추가하면 홈에 실행기가 생깁니다. 위젯 고르기에서 일정·노트 같은 내용을 바로 올릴 수 있습니다.'), target: '.widgets, .empty-home' },
-      { title: t('배치와 크기'), text: t('위젯 제목을 끌어 원하는 자리에 놓습니다 — 놓은 곳에 그대로 서고, 빈 줄도 그대로 남습니다. 크기는 오른쪽 아래 모서리나 ⋯ 메뉴로 바꿉니다. 키보드에서는 위젯에 초점을 두고 Alt+방향키로 한 칸씩 옮깁니다.'), target: '.widget' }] },
+      { title: t('배치와 크기'), text: t('위젯 제목을 끌어 원하는 자리에 놓습니다 — 놓은 곳에 그대로 서고, 빈 줄도 그대로 남습니다. 크기는 오른쪽 아래 모서리나 ⋯ 메뉴로 바꿉니다. 키보드에서는 위젯에 초점을 두고 Alt+방향키로 한 칸씩 옮깁니다.'), target: '.widget' },
+      { title: t('위젯 고르기'), text: t('w 키나 아래 + 위젯 고르기로 위젯을 올립니다. 빈 곳을 오른쪽 클릭하면 위젯 고르기와 빈자리 채우기를 고를 수 있습니다.'), target: '.add-widget, .empty-home' }] },
           { at: /^\/apps/, id: 'apps', title: t('앱'), steps: [
       { title: t('앱 찾기'), text: t('검색과 갈래로 앱을 찾고 이름을 눌러 기능과 연결 주소를 확인합니다.'), target: '.catalog' },
       { title: t('내 앱에 추가'), text: t('추가한 앱은 상단 메뉴와 홈에 나타납니다. 앱의 ⋯ 메뉴에서 정보를 열거나 뺄 수 있습니다.'), target: '.my-apps, .store' }] },
@@ -52,9 +52,10 @@ async function render(before = ''): Promise<void> {
       : await drawPage(own, host, 'site', path);
     showPending();
   } catch (e) {
-    // an app whose build is from before it had a module is a document of its own still: the server answers its address
-    if (page && before && e instanceof TypeError && page.paths.some(p => p.startsWith('/apps/'))) { location.assign(location.href); return; }
-    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e))));
+    // the site was published anew since this window was opened: what it has and what it asks for no longer fit. The address
+    // is loaded as a document, which brings all of one publication; there `before` is empty, so it is done once
+    if (before && e instanceof NotBrought) { location.assign(location.href); return; }
+    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e)), h('p', { class: 'actions' }, button(t('다시 시도'), () => render(path)))));
   } finally {
     drawing = false;
   }
@@ -69,7 +70,7 @@ function press(ev: MouseEvent): void {
   if (!a || a.origin !== location.origin || a.hasAttribute('download') || (a.target && a.target !== '_self') || !drawn(a.pathname)) return;
   if (a.hash && a.pathname === location.pathname && a.search === location.search) return;  // a place on this page
   ev.preventDefault();
-  if (!canLeave()) return;
+  if (!mayLeave()) return;
   const before = accepted;
   if (a.href !== location.href) history.pushState(null, '', a.href);
   accepted = location.href;
@@ -81,12 +82,12 @@ async function start(): Promise<void> {
   chrome();
   document.addEventListener('click', press);
   window.addEventListener('popstate', () => {
-    if (!canLeave()) { history.pushState(null, '', accepted); return; }
+    if (!mayLeave()) { history.pushState(null, '', accepted); return; }
     const before = accepted;
     accepted = location.href;
     void render(before);
   });
-  document.addEventListener('vault-note-navigation', () => { accepted = location.href; });
+  document.addEventListener(MOVED, () => { accepted = location.href; });
   await render();
 }
 

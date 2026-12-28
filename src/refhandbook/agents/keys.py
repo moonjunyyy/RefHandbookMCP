@@ -36,6 +36,10 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from portal import stores
+
+from .providers import EFFORT_SCALE
+
 PROVIDERS = ("anthropic", "openai", "gemini", "custom")
 # the wire format each provider speaks; a custom key names its own
 FORMATS = ("anthropic", "openai", "openai-chat", "gemini")
@@ -57,16 +61,18 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created     REAL NOT NULL,
     last_used   REAL,
     status      TEXT NOT NULL DEFAULT 'ok',
-    format      TEXT NOT NULL DEFAULT '',
-    base_url    TEXT NOT NULL DEFAULT '',
-    models      TEXT NOT NULL DEFAULT '[]',
-    model_info  TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (uid, provider, label)
 );
 """
-# columns added after the first schema: (name, declaration)
-LATER = (("format", "TEXT NOT NULL DEFAULT ''"), ("base_url", "TEXT NOT NULL DEFAULT ''"),
-         ("models", "TEXT NOT NULL DEFAULT '[]'"), ("model_info", "TEXT NOT NULL DEFAULT '{}'"))
+FORM = stores.Form("agent-keys", (
+    stores.Step("0.11.0", "each person's keys, sealed", (
+        stores.Objects(SCHEMA),
+        stores.Columns("api_keys", (("format", "TEXT NOT NULL DEFAULT ''"), ("base_url", "TEXT NOT NULL DEFAULT ''"),
+                                    ("models", "TEXT NOT NULL DEFAULT '[]'"), ("model_info", "TEXT NOT NULL DEFAULT '{}'"))))),
+    stores.Step("0.14.0", "when a provider's model list was read", (
+        stores.Columns("api_keys", (("listed", "REAL NOT NULL DEFAULT 0"),)),))))
+MODELS_KEPT = 500
+RELIST = 24 * 3600.0  # seconds a model list is taken as current: the runner reads an older one again (crew._relist)
 
 
 class KeyError_(ValueError):
@@ -186,6 +192,17 @@ class KeyInfo:
         return f"{self.provider}/{self.label}"
 
     @property
+    def levels(self) -> dict[str, list[str]]:
+        """model → the effort levels to choose from for it: those its provider lists, without those it refused. A
+        model of which neither is known is left out."""
+        out = {}
+        for m, i in self.model_info.items():
+            refused = set(i.get("refused") or [])
+            if i.get("effort") is not None or refused:
+                out[m] = [x for x in (i["effort"] if i.get("effort") is not None else EFFORT_SCALE) if x not in refused]
+        return out
+
+    @property
     def offered(self) -> list[str]:
         """The models to choose from with this key: its server's list, else the format's suggestions."""
         return list(self.models) or list(SUGGESTED_MODELS.get(self.format, []))
@@ -200,6 +217,7 @@ class Key:
     format: str
     base_url: str
     model_info: dict[str, dict[str, Any]] = field(default_factory=dict)
+    listed: float = 0.0  # when its model list was read (0: not known)
 
 
 def split_ref(ref: str) -> tuple[str, str]:
@@ -227,17 +245,12 @@ class KeyStore:
         self.path = str(path)
         self.public = public
         self.private = private
-        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        with self._db() as db:
-            db.executescript(SCHEMA)
-            have = {r[1] for r in db.execute("PRAGMA table_info(api_keys)")}
-            for name, decl in LATER:
-                if name not in have:
-                    db.execute(f"ALTER TABLE api_keys ADD COLUMN {name} {decl}")
+        with self._db():  # made, or brought to its form, now: not at the first use
+            pass
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=10)
+        db = stores.connect(self.path, FORM, timeout=10)
         try:
             with db:
                 yield db
@@ -267,12 +280,12 @@ class KeyStore:
         epk, nonce, ct = seal(self.public, secret, _aad(uid, provider, label, fmt, base_url))
         fp = fingerprint(secret)
         now = time.time()
-        ms = sorted(set(models or []))[:500]
+        ms = sorted(set(models or []))[:MODELS_KEPT]
         info = {m: dict(v) for m, v in (model_info or {}).items() if m in ms and isinstance(v, dict)}
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO api_keys (uid, provider, label, epk, nonce, ct, fingerprint, created,"
-                       " status, format, base_url, models, model_info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?)",
-                       (uid, provider, label, epk, nonce, ct, fp, now, fmt, base_url, json.dumps(ms), json.dumps(info)))
+                       " status, format, base_url, models, model_info, listed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?)",
+                       (uid, provider, label, epk, nonce, ct, fp, now, fmt, base_url, json.dumps(ms), json.dumps(info), now))
         return KeyInfo(provider, label, fp, now, None, "ok", fmt, base_url, ms, info)
 
     def list(self, uid: str) -> list[KeyInfo]:
@@ -294,7 +307,7 @@ class KeyStore:
         if self.private is None:
             raise KeyError_("this process cannot open keys")
         with self._db() as db:
-            row = db.execute("SELECT epk, nonce, ct, format, base_url, model_info FROM api_keys WHERE uid = ?"
+            row = db.execute("SELECT epk, nonce, ct, format, base_url, model_info, listed FROM api_keys WHERE uid = ?"
                              " AND provider = ? AND label = ?", (uid, provider, label)).fetchone()
             if row is None:
                 raise KeyError_(f"no {provider} key {label!r} registered for {uid}")
@@ -302,7 +315,26 @@ class KeyStore:
                        (time.time(), uid, provider, label))
         fmt, base = row[3] or NATIVE_FORMAT.get(provider, ""), row[4] or ""
         secret = unseal(self.private, row[0], row[1], row[2], _aad(uid, provider, label, fmt, base))
-        return Key(provider, label, secret, fmt, base, json.loads(row[5] or "{}"))
+        return Key(provider, label, secret, fmt, base, json.loads(row[5] or "{}"), row[6] or 0.0)
+
+    def relist(self, uid: str, provider: str, label: str, catalog: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Keep a newer model list with the key, and what the runner learned of the models still in it. A level refused
+        before is forgotten once the provider's own list of that model has changed: it is found out again. Returns the
+        models' info."""
+        ms = sorted(catalog)[:MODELS_KEPT]
+        with self._db() as db:
+            row = db.execute("SELECT model_info FROM api_keys WHERE uid = ? AND provider = ? AND label = ?",
+                             (uid, provider, label)).fetchone()
+            if row is None:
+                raise KeyError_(f"no {provider} key {label!r} registered for {uid}")
+            was, info = json.loads(row[0] or "{}"), {}
+            for m in ms:
+                info[m], old = dict(catalog[m]), was.get(m) or {}
+                if old.get("refused") and ("effort" not in old or old["effort"] == info[m].get("effort")):
+                    info[m]["refused"] = old["refused"]
+            db.execute("UPDATE api_keys SET models = ?, model_info = ?, listed = ? WHERE uid = ? AND provider = ? AND label = ?",
+                       (json.dumps(ms), json.dumps(info), time.time(), uid, provider, label))
+        return info
 
     def learn(self, uid: str, provider: str, label: str, model: str, refused: list[str]) -> dict[str, Any]:
         """Add effort levels `model` refused (a 400 naming the field) to what the key keeps of it, so the

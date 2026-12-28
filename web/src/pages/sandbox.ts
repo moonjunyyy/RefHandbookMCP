@@ -4,10 +4,9 @@
 // images stands under the containers as what is to be moved: nothing new comes there, and it goes when it is empty.
 
 import { act, api, button, empty, form, go, h, help, link, main, menuButton, meta, num, pageHead, replace, section, tag, title, when } from '/auth/static/site.js';
-import type { Child, Json } from '/auth/static/site.js';
-import { size } from '../lib/filekind';
-import { n_, t } from '../lib/i18n';
-import { watchDraft } from '../lib/navigation';
+import type { AppContext, Child, Json } from '/auth/static/site.js';
+import { size } from '/apps/site/shared/1/filekind.js';
+import { n_, t } from '../i18n/refhandbook';
 import { fields, historyHref, HOST, recordHref, recordMenu, STATE, stateTag, unitRef, usedBy, written } from '../lib/records';
 import { here, jobRef, policyRef } from '../lib/refs';
 
@@ -70,7 +69,7 @@ export async function containers(): Promise<void> {
 const bringIn = (): HTMLElement => h('p', { class: 'small muted' }, t('서버의 터미널에서:'), ' ', h('code', null, 'refhandbook images import <name> <archive.tar>'));
 
 /** A container: its form, where its folders stand, what runs in it, and what may be done with it. */
-export async function container(name = ''): Promise<void> {
+export async function container(ctx: AppContext, name = ''): Promise<void> {
   const fresh = !name;  // a new one: its page is an address of its own, so a container may have any name
   const start = fresh ? await channel.get('/containers') : null;
   const c: Json = fresh ? { name: '', description: '', image: start.offered.image ?? '', egress: [], exec_work: false, units: [], ...start.base, mounts: [], offered: start.offered, used_by: [], actions: [], record: null }
@@ -138,7 +137,7 @@ export async function container(name = ''): Promise<void> {
     if (!await act(b, () => channel.put(`/containers/${seg(to)}`, body))) return;
     dirty = false;
     if (fresh || (moving && image.value !== HOST)) { go(recordHref('policy', to)); return; }
-    await container(to);
+    await container(ctx, to);
     replace(main().querySelector('.policy-form [role=status]')!, t('저장함'));
   },
     h('div', { class: 'cols' },
@@ -160,7 +159,7 @@ export async function container(name = ''): Promise<void> {
       rows, button(t('폴더 더하기'), () => { rows.append(row()); (rows.lastElementChild!.querySelector('input') as HTMLInputElement).focus(); }, 'secondary')),
     h('fieldset', null, h('legend', null, t('한도')), h('div', { class: 'fields' }, LIMIT.map(([k, label]) => h('label', null, t(label), field(k, c[k], { inputmode: 'decimal' }))))),
     h('div', { class: 'actions' }, h('button', null, fresh ? t('만들기') : moving && image.value !== HOST ? t('옮기기') : t('저장')), saved));
-  watchDraft(f, () => dirty);
+  ctx.guard(f, () => dirty);
 
   replace(main(), pageHead(fresh ? t('새 컨테이너') : c.name, undefined, VIEWS()),
     !fresh && meta(link('/sandbox', moving ? t('옮길 것') : t('컨테이너')), ' · ', c.record && stateTag(STATE, c.record.state), ' ', written(c.record), ' ',
@@ -216,7 +215,7 @@ export async function units(): Promise<void> {
 let poll = 0;
 
 /** A unit: what it holds, its builds and who stacks each, and the script it is built by — with the form that builds it again. */
-export async function unit(name = ''): Promise<void> {
+export async function unit(ctx: AppContext, name = ''): Promise<void> {
   window.clearTimeout(poll);
   const fresh = !name;
   const start = fresh ? await channel.get('/containers') : null;
@@ -237,7 +236,7 @@ export async function unit(name = ''): Promise<void> {
     const body = { container: builder.value, needs: [...el.querySelectorAll<HTMLInputElement>('input[name=needs]:checked')].map(x => x.value), description: text('description'), env: env.value, script: script.value, note: text('note') };
     if (!await act(b, () => channel.put(`/units/${seg(to)}`, body))) return;
     dirty = false;
-    if (fresh) go(recordHref('layer', to)); else await unit(to);
+    if (fresh) go(recordHref('layer', to)); else await unit(ctx, to);
   },
     h('div', { class: 'cols' }, fresh && h('label', null, t('이름'), h('input', { name: 'name', required: true, pattern: '[a-z0-9][a-z0-9._\\-]*', maxlength: 64, oninput: changed })),
       h('label', null, t('설명'), h('input', { name: 'description', value: u.description, oninput: changed }))),
@@ -248,7 +247,7 @@ export async function unit(name = ''): Promise<void> {
     h('label', null, t('빌드 스크립트'), ' ', h('span', { class: 'muted small' }, t('루트로 돌고, 바꾼 것이 그대로 단위가 됩니다. /opt/이름 아래에 두면 다른 단위와 부딪히지 않습니다')), script),
     h('label', null, t('메모'), h('input', { name: 'note', placeholder: t('무엇을 왜 바꿨는지'), oninput: changed })),
     h('div', { class: 'actions' }, h('button', null, fresh ? t('짓기') : t('새 빌드 짓기'))));
-  watchDraft(f, () => dirty);
+  ctx.guard(f, () => dirty);
 
   replace(main(), pageHead(fresh ? t('새 기능 단위') : u.name, undefined, VIEWS()),
     !fresh && meta(link(moving ? '/sandbox' : '/sandbox/units', moving ? t('옮길 것') : t('기능 단위')), ' · ', unitState(u), ' ', written(u.record), ' ',
@@ -269,14 +268,14 @@ export async function unit(name = ''): Promise<void> {
       h('tbody', null, u.builds.map((b: Json) => h('tr', null, h('td', null, `@${b.build}`), h('td', null, sizeOf(`${u.name}@${b.build}`)), h('td', { class: 'small' }, when(Date.parse(b.created) / 1000)),
         h('td', null, b.image === HOST ? t('호스트') : imageRef(b.image)), h('td', null, b.containers.length ? list(b.containers, (n: string) => policyRef(n)) : '-'))))))),
     u.to_share && section([t('모두에게 주기'), help(t('지은 것을 필요한 단위와 함께 서버의 것으로 올립니다. 기본 구성을 그대로 쓰는 사용자의 개발 컨테이너에 바로 들어가고, 내 것은 그대로 남습니다. 거두는 것은 서버의 터미널에서 합니다: refhandbook layers remove'))],
-      h('div', { class: 'actions' }, button(t('모든 사용자에게 주기'), async () => { await channel.post(`/units/${seg(u.name)}/share`); await unit(u.name); }, 'secondary'))),
+      h('div', { class: 'actions' }, button(t('모든 사용자에게 주기'), async () => { await channel.post(`/units/${seg(u.name)}/share`); await unit(ctx, u.name); }, 'secondary'))),
     !u.server && section(fresh ? '' : t('다시 짓기'), builders.length ? f : empty(t('이미지 위에 선 컨테이너가 없어 지을 곳이 없습니다.'))),
     u.used_by.length > 0 && section(t('이것을 쓰는 것 ({n})', { n: u.used_by.length }), usedBy(u.used_by)),
     !fresh && u.record && section(t('기록'), h('p', { class: 'actions' }, link(historyHref('layer', u.name), t('버전과 이력')))));
   here();
   void sizes('units');
   const at = location.pathname;
-  if (u.state === 'building') poll = window.setTimeout(() => { if (location.pathname === at && !dirty) void unit(name); }, 5000);
+  if (u.state === 'building') poll = window.setTimeout(() => { if (location.pathname === at && !dirty) void unit(ctx, name); }, 5000);
 }
 
 // ── the jobs ────────────────────────────────────────────────────────────────

@@ -1,0 +1,67 @@
+# MCP — Claude 에 붙이는 커넥터와, 그 지식 그래프 · 승인 · 샌드박스 · 에이전트의 화면.
+# 화면 web/src/apps/refhandbook.ts · 서버 src/refhandbook/
+id      = "refhandbook"
+icon    = "📘"
+title   = "MCP"
+menu    = "MCP"                      # 서버가 그리는 페이지의 메뉴에도 선다
+tags    = ["AI", "연구", "도구"]
+service = "handbook"
+module  = "/apps/site/apps/refhandbook.js"
+pages   = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/", "/sandbox", "/sandbox/"]
+connect = "https://@@domain@@/mcp"
+provides = "/apps/site/parts/refhandbook.js"   # 다른 앱이 빌려 쓰는 부품
+
+[link]
+graph     = "/handbook"
+approvals = "/approvals"
+sandbox   = "/sandbox"
+files     = "/agents/files"
+runs      = "/agents/"
+presets   = "/agents/presets"
+keys      = "/agents/keys"
+
+[kind]
+preset = "/agents/presets/{id}"
+layer  = "/sandbox/units/{id}"                 # 기능 단위
+
+[route]
+"/handbook/api/"                       = { as = "api", body = "" }
+# Claude 를 허용하는 화면. fresh: 기억된 기기로 들어온 세션이면 비밀번호를 한 번 더 묻는다
+"/login"                               = { match = "exact", limit = "login", burst = 5, fresh = true }
+"^/(register|authorize|token|revoke)$" = { as = "open", limit = "oauth", burst = 20 }
+"/.well-known/oauth-"                  = { as = "open", match = "priority" }
+# 커넥터 자신의 OAuth 토큰으로 연다
+"/mcp"                                 = { as = "open", stream = true }
+# 사람만의 길(승인, 샌드박스의 정책): 모델이 아니라 본인인지 다시 묻는다
+"/approvals/api/"                      = { as = "api", body = "1m", fresh = true }
+"/sandbox/api/"                        = { as = "api", body = "1m", fresh = true }
+"/agents/api/"                         = { as = "api", body = "1m" }
+# 파일은 2 MiB 조각으로 온다(src/portal/uploads.py)
+"/agents/api/v1/files/upload"          = { as = "api", body = "4m" }
+"/agents/api/v1/places/"               = { as = "api", body = "4m" }
+
+[ko]
+description = "Claude 에 붙이는 커넥터 — 지식 그래프, 승인, 샌드박스, 에이전트"
+about       = "Claude 에 커스텀 커넥터로 더하면, 이 사이트에 로그인한 뒤 허용 화면이 나옵니다. Claude 는 절차 카드·지식 그래프·샌드박스를 쓰고, 여기서는 그 그래프를 보고, 모델이 제안한 규칙과 능력을 승인하고, 샌드박스의 컨테이너와 파일, 작업을 다루고, 내 API 키로 에이전트 팀을 실행합니다."
+
+[ko.link]
+graph     = "지식 그래프"
+approvals = "승인"
+sandbox   = "샌드박스"
+files     = "샌드박스 파일"
+runs      = "에이전트 실행"
+presets   = "프리셋"
+keys      = "API 키"
+
+[en]
+description = "Graph, approvals, sandbox and agents for Claude"
+about       = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, set up its sandbox and run agent teams."
+
+[en.link]
+graph     = "Knowledge graph"
+approvals = "Approvals"
+sandbox   = "Sandbox"
+files     = "Sandbox files"
+runs      = "Agent runs"
+presets   = "Presets"
+keys      = "API keys"

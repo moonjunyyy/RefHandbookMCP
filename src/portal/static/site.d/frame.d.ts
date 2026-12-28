@@ -6,7 +6,7 @@ export interface Size {
     cols: number;
     rows: number;
 }
-/** A setting a widget declares ([[app.widget.param]]): one of `choices`, or one of the person's own objects read
+/** A setting a widget declares ([ask] of its app's app.toml): one of `choices`, or one of the person's own objects read
  * `from` a path of the site (`list` in its answer; an item's `value` and `label`) with `all`, the word for no filter. */
 export interface Param {
     id: string;
@@ -31,13 +31,18 @@ export interface Widget {
     href: string;
     size: string;
     params?: Param[];
+    was?: string;
 }
-/** One way to connect to an app (site.toml's `code`): its value may name the person looking as {user}. */
+/** One way to connect to an app (its app.toml's `connect`): its value may name the person looking as {user}. */
 export interface Address {
     label: string;
     value: string;
 }
 export interface Card {
+    reports?: {
+        post: string;
+        page: string;
+    };
     id: string;
     title: string;
     description: string;
@@ -99,7 +104,8 @@ export interface LookPrefs {
     imageBlur?: number;
     imageDim?: number;
 }
-/** An app's pages (docs/frame.md §1.8): the module that draws them, and their paths (one ending in "/": and everything below). */
+/** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
 export interface Page {
     app: string;
     module: string;
@@ -113,8 +119,11 @@ export interface Frame {
     lang: string;
     theme: string;
     frame: number;
+    version?: string;
     cards: Card[];
     pages: Page[];
+    kinds: Record<string, string>;
+    parts: Record<string, string>;
     menu: {
         label: string;
         href: string;
@@ -127,15 +136,16 @@ export declare const THEMES: readonly ["auto", "light", "dark"];
 export type Theme = (typeof THEMES)[number];
 /** A place a person gave a widget: its size and title (their own, else the widget's) and its settings (the
  * widget's declared parameters, as they set them here). The same widget may have several places. */
-/** A cell of the main page. `at`: where the person put it — by the count of the grid's unit columns, the column and
- * the row of its first unit (from 1). A window of another width has places of its own; with none, the cells flow. */
+/** A cell of the main page. `at`: where it stands once the person has arranged that width by hand — by the count of the
+ * grid's unit columns, the column and the row of its first unit (from 1), then its columns and rows where it is drawn
+ * at another size than its own there (it was filling a gap). A width with none arranges itself (lib/arrange.ts fill). */
 export interface Placement {
     app: string;
     widget: string;
     size?: string;
     title?: string;
     params?: Record<string, string>;
-    at?: Record<string, [number, number]>;
+    at?: Record<string, [col: number, row: number, cols?: number, rows?: number]>;
 }
 /** How the file views show a folder: names with a dot first too, sorted by which column, the other way round. */
 export interface FilesView {

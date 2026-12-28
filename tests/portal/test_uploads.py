@@ -1,14 +1,14 @@
 """Uploads in pieces (portal/uploads.py): the protocol itself, a vault's upload over HTTP, and the site's routes that
-let a piece through (deploy/site.toml)."""
+let a piece through (the apps' app.toml)."""
 import os
 import re
 import stat
 import time
-import tomllib
 
 import pytest
 
-from portal import uploads
+from portal import site, uploads
+from portal.facts import facts
 from portal.uploads import CHUNK, UploadError, Uploads, free
 
 from .conftest import SITE
@@ -107,7 +107,6 @@ def _bytes(size: str) -> int:
 
 
 def test_the_routes_of_uploads_let_a_piece_through():
-    site = tomllib.loads(SITE.read_text())
-    routes = {r["path"]: r for a in site["app"] for r in a.get("route", [])}
+    routes = {r.path: r for a in site.load(SITE, facts(str(SITE))).apps for r in a.routes}
     for path in ("/agents/api/v1/files/upload", "/agents/api/v1/places/", "/vault/api/"):
-        assert _bytes(routes[path]["body"]) >= CHUNK, path
+        assert _bytes(routes[path].body) >= CHUNK, path

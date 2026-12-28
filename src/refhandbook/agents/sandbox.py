@@ -168,6 +168,7 @@ class Spec:
     hostetc: str | None = None  # the host base's prepared /etc (prepare_hostetc)
     binds_ro: list[tuple[str, str]] = field(default_factory=list)  # (host path, path inside)
     binds_rw: list[tuple[str, str]] = field(default_factory=list)
+    binds_over: list[tuple[str, str]] = field(default_factory=list)  # read-only, over what a read-write bind shows there
     network: bool = False
     uid: int = 1000
     gid: int = 1000
@@ -211,6 +212,7 @@ class Spec:
         d["limits"] = Limits(**d.get("limits", {}))
         d["binds_ro"] = [tuple(b) for b in d.get("binds_ro", [])]
         d["binds_rw"] = [tuple(b) for b in d.get("binds_rw", [])]
+        d["binds_over"] = [tuple(b) for b in d.get("binds_over", [])]
         return cls(**d)
 
     @property
@@ -806,7 +808,8 @@ def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
     mount("tmpfs", f"{root}/tmp", "tmpfs", MS_NOSUID | MS_NODEV | (0 if spec.work_exec else MS_NOEXEC),
           f"mode=1777,size={spec.limits.tmp_mb}m")
     mount("tmpfs", f"{root}/run", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=8m")
-    for src, dst, rw in [(s, d, False) for s, d in spec.binds_ro] + [(s, d, True) for s, d in spec.binds_rw]:
+    for src, dst, rw in ([(s, d, False) for s, d in spec.binds_ro] + [(s, d, True) for s, d in spec.binds_rw]
+                         + [(s, d, False) for s, d in spec.binds_over]):
         target = f"{root}/{dst.lstrip('/')}"
         if os.path.isdir(src):
             _mkdir(target)

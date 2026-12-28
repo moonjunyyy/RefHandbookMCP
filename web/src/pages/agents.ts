@@ -3,10 +3,10 @@
 
 import { act, agents, empty, flashNext, form, go, h, help, link, main, meta, num, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { flowProgress, flowView, presetItem } from './flows';
+import { n_, t } from '../i18n/refhandbook';
+import { flowProgress, flowView, presetItem, stateWord } from './flows';
 import { Key, providerName, roleName } from './grant';
-import { folderPage, pathHere, placeSwitch } from '../lib/folder';
+import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
 import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from '../lib/refs';
 
 const PHASE: Record<string, [string, string]> = {
@@ -52,16 +52,94 @@ function spent(u: Json): string {
   return out.map(x => ` · ${x}`).join('');
 }
 
-function tree(nodes: Json[]): Child {
+/** How hard an agent thinks: the level its model got, after the one that was set where the two differ. */
+function thinks(n: Json): string {
+  if (n.effort === null || n.effort === undefined) return '';
+  const got = n.effort || t('받지 않음');
+  return ` · ${t('사고 수준')} ${n.asked && n.asked !== n.effort ? `${n.asked} → ${got}` : got}`;
+}
+
+// what is unfolded on a run's page and what was read for it: the page is drawn again as the run goes on
+const unfolded = new Set<string>(), whole = new Map<string, Json>();
+
+/** A line that opens to the rest of it, and stays open as the page is drawn again. */
+function fold(key: string, line: Child, rest: () => Child | Promise<Child>): HTMLElement {
+  const body = h('div', { class: 'told' });
+  const fill = async (): Promise<void> => {
+    try { replace(body, await rest()); } catch (e) { replace(body, h('p', { class: 'small' }, e instanceof Error ? e.message : String(e))); }
+  };
+  const d = h('details', { class: 'told-of', open: unfolded.has(key) }, h('summary', null, line), body);
+  d.addEventListener('toggle', () => { if (d.open) { unfolded.add(key); if (!body.hasChildNodes()) void fill(); } else unfolded.delete(key); });
+  if (d.open) void fill();
+  return d;
+}
+
+const clock = (ts: number): string => new Date(ts * 1000).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
+
+/** What an agent handed in when it ended: its first line, and the whole of it when opened. */
+function handedIn(run: string, n: Json, who: Map<string, string>): Child {
+  const p = n.handed;
+  if (!p) return null;
+  const line = [h('b', null, p.outcome === 'partial' ? t('일부 제출') : p.outcome === 'failed' ? t('실패 보고') : p.outcome === 'cancelled' ? t('취소됨') : t('제출')), ' ', p.text];
+  if (!p.more) return h('p', { class: 'small' }, line);
+  return fold(`${run}/${p.id}`, line, async () => {
+    const got = whole.get(`${run}/${p.id}`) ?? await agents.get(`/runs/${encodeURIComponent(run)}/handed/${p.id}`) as Json;
+    whole.set(`${run}/${p.id}`, got);
+    return [h('pre', { class: 'wrap' }, got.text), (got.notes as Json[]).map(x => noteLine(x, who))];
+  });
+}
+
+/** The agents, each under the one that called it, in the order they began: when each worked and what it handed in. A
+ * flow's blocks stand on the first level (the conductor that opens them calls no model: it is the flow itself, and is not
+ * shown); under a team block, those its agent called. */
+function tree(run: string, all: Json[], who = names(all)): Child {
+  const nodes = all.flatMap(n => n.conductor ? n.children as Json[] : [n]);
   if (!nodes.length) return null;
   return h('ul', { class: 'tree' }, nodes.map(n => {
-    const st = n.status || n.state;
-    return h('li', null, h('b', null, n.id.split(':').pop()), ' ', tag(roleName(n.role)), ' ',
-      tag(st, ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
-      h('span', { class: 'muted small' }, ` ${n.model} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
+    const st = n.status || n.state, id = n.id.split(':').pop();
+    return h('li', { id }, n.block
+      ? [h('b', null, n.block), ' ', h('code', null, id), n.visit > 1 && [' ', tag(t('{k}번째', { k: n.visit }))], n.team && [' ', tag(t('팀'))]]
+      : [h('b', null, id), ' ', tag(roleName(n.role))], ' ',
+      tag(stateWord(st), ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
+      h('span', { class: 'muted small' }, ` ${n.model}${thinks(n)} · `, n.began && `${when(n.began)}–${n.ended ? clock(n.ended) : ''} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
         spent(n.usage)),
-      h('div', { class: 'small' }, n.goal), tree(n.children));
+      !n.block && h('div', { class: 'small' }, n.goal), handedIn(run, n, who), tree(run, n.children, who));  // a block's goal is its command, in the flow
   }));
+}
+
+/** The run's agents as the page names them: a block by its title (and which time round), a helper under the block that
+ * called it. Each is the way to its row above, where what it did and handed in stands. */
+function names(all: Json[], under = '', out = new Map<string, string>()): Map<string, string> {
+  for (const n of all) {
+    const id = n.id.split(':').pop();
+    const own = n.conductor ? '' : n.block ? `${n.block}${n.visit > 1 ? ' ' + t('{k}번째', { k: n.visit }) : ''}` : `${under ? under + ' › ' : ''}${roleName(n.role)} ${id}`;
+    out.set(n.id, own);
+    names(n.children, own, out);
+  }
+  return out;
+}
+const agentRef = (who: Map<string, string>, id: string): Child => {
+  const short = (id ?? '').split(':').pop()!;
+  return who.get(id) ? h('a', { class: 'by', href: `#${short}` }, who.get(id)!) : h('span', { class: 'by' }, short);
+};
+
+/** A note of the run: when, who wrote it, whether another agent checked it (and who), and its title, which opens to the note. */
+function noteLine(n: Json, who: Map<string, string>): HTMLElement {
+  const text = n.text.trim(), first = n.title || text.split('\n')[0];
+  const checked = n.state === 'verified' ? tag(t('검증됨'), 'ok') : n.state === 'disputed' ? tag(t('이의 있음'), 'bad') : null;
+  const line = [h('span', { class: 'small' }, h('span', { class: 'muted' }, n.at && `${clock(n.at)} `), agentRef(who, n.by), ' '), first];
+  const on = (n.on ?? []) as Json[];  // what it was written from, so that a finding can be followed back
+  const more = [checked && h('p', { class: 'small' }, checked, ' ', n.verified_by && agentRef(who, n.verified_by)), h('pre', { class: 'wrap' }, text),
+    on.length > 0 && h('ul', { class: 'plain small' }, on.map(x => h('li', null, t('근거'), ' ', x.by && agentRef(who, x.by), ' ', x.title)))];
+  return h('div', { class: 'run-note' }, first === text && !checked && !on.length ? h('p', { class: 'small' }, line) : fold(n.id, [line, checked && [' ', checked.cloneNode(true)]], () => more));
+}
+
+/** The notes the agents shared, the earliest first. */
+function sharedNotes(r: Json): Child {
+  if (!r.board.length) return false;
+  const who = names(r.tree), all = r.board_all ?? r.board.length;
+  return section([t('공유된 노트'), help(t('에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 서고, 앞의 이름이 쓴 에이전트입니다. 이름을 누르면 그 에이전트의 줄로 갑니다.'))],
+    all > r.board.length && meta(t('모두 {all}개 가운데 최근 {n}개', { all, n: r.board.length })), r.board.map((n: Json) => noteLine(n, who)));
 }
 
 function flowSection(r: Json): HTMLElement {
@@ -76,30 +154,49 @@ function flowSection(r: Json): HTMLElement {
 let poll = 0, runVersion = 0;
 let lastRun: { id: string; data: string; root: HTMLElement } | undefined;
 
-/** What a run's branch is to each repository (agents/branches.py): its label and its tag's kind. */
-function branchState(state: string): [string, string] {
-  switch (state) {
-    case 'open': return [t('작업 중'), ''];
-    case 'merged': return [t('병합됨'), 'ok'];
-    case 'kept': return [t('브랜치에 남음'), 'warn'];
-    case 'unchanged': return [t('바뀐 것 없음'), ''];
-    case 'lost': return [t('사라짐'), 'bad'];
-    default: return [t('만들지 못함'), 'bad'];
-  }
+/** Why a run's work in a repository was not merged, in words (agents/branches.py says it as git or the run did). */
+function unmerged(why: string): Child {
+  if (why === 'the run ended cancelled') return t('실행이 취소되어 합치지 않았습니다.');
+  if (why === 'the run ended failed') return t('실행이 실패해서 합치지 않았습니다.');
+  const files = /^conflicts:\n([\s\S]+)$/.exec(why)?.[1];
+  return files ? [t('같은 데를 고친 것이 있어 합치지 않았습니다:'), h('pre', { class: 'wrap small' }, files)]
+    : [t('git이 합치지 못했습니다:'), h('pre', { class: 'wrap small' }, why)];
 }
 
-/** The run's branch over the repositories of its read-write mounts: each one's place, what became of it, what git said. */
-function branches(b: Json | null, places: Json[]): Child {
+/** What the run changed in the person's repositories, and where it is now (agents/branches.py): merged, or on the run's
+ * branch with the way to merge it, or — where no branch could be made — read only. Those it left alone are a count. */
+function repositories(r: Json): Child {
+  const b = r.branches as Json | null;
   if (!b) return false;
-  return section(h('span', null, t('브랜치'), ' ', h('code', null, b.branch)),
-    b.why && meta(b.why),
-    b.repos.length > 0 && h('ul', { class: 'plain branches' }, b.repos.map((r: Json) => {
-      const [label, kind] = branchState(r.state);
-      return h('li', null, sandboxPathRef(places, r.repo), ' ', tag(label, kind),
-        r.files > 0 && [' ', h('span', { class: 'small' }, t('파일 {n}개', { n: r.files }))],
-        r.why && h('pre', { class: 'wrap small' }, r.why));
-    })));
+  const live = r.state === 'open', all = b.repos as Json[];
+  const row = (x: Json, label: string, kind: string, ...more: Child[]): HTMLElement => {
+    const at = sandboxPathRef([], x.repo);
+    // where the repository is among the person's files: a link on its path once that is known — the page never waits for it
+    void places().then(ps => at.replaceWith(sandboxPathRef(ps, x.repo)), () => { /* the path stands as words */ });
+    return h('li', null, at, ' ', tag(label, kind), x.files > 0 && [' ', h('span', { class: 'small' }, t('파일 {n}개', { n: x.files }))], ...more);
+  };
+  const said = (why: string) => why && h('pre', { class: 'wrap small' }, why);
+  const note = (...c: Child[]) => h('p', { class: 'small' }, ...c);
+  const rows = all.flatMap(x => {
+    if (x.state === 'merged') return [row(x, x.into ? t('{branch}에 합쳐짐', { branch: x.into }) : t('합쳐짐'), 'ok')];
+    if (x.state === 'kept') return [row(x, t('합치지 않고 남김'), 'warn', note(unmerged(x.why)), note(t('합치려면 이 저장소에서:'), ' ', h('code', null, `git merge ${b.branch}`)))];
+    if (x.state === 'closed') return [row(x, t('읽기만'), 'warn', note(t('브랜치를 만들지 못해, 이 실행은 이 저장소를 읽기만 합니다.')), said(x.why))];
+    if (x.state === 'lost') return [row(x, t('사라짐'), 'bad', said(x.why))];
+    if (x.state === 'failed' && x.made) return [row(x, t('마무리하지 못함'), 'bad', note(t('고친 것이 브랜치에 다 담기지 않았습니다. 작업하던 폴더는 그대로 두었습니다.')), said(x.why))];
+    if (x.state === 'failed') return [row(x, t('저장소를 바로 고침'), 'bad', note(t('브랜치를 만들지 못해 저장소를 바로 고쳤습니다. 실행이 끝나도 따로 합쳐지지 않습니다.')), said(x.why))];
+    return [];
+  });
+  const open = all.filter(x => x.state === 'open'), same = all.filter(x => x.state === 'unchanged').length;
+  return section([t('고친 저장소'), help(t('에이전트는 저장소를 바로 고치지 않고, 이 실행의 브랜치에서 고칩니다. 실행이 완료로 끝나면 저장소가 열어 둔 브랜치에 합쳐지고, 취소되거나 실패하면 합치지 않고 남습니다.'))],
+    b.why && meta(b.why.startsWith('the policy offers no git') ? t('이 컨테이너에는 git이 없어, 저장소를 바로 고칩니다.') : b.why),
+    live && open.length > 0 && h('p', null, t('고친 것은 브랜치'), ' ', h('code', null, b.branch), t('에 따로 쌓이고 있습니다. 완료로 끝나면 합쳐집니다.')),
+    rows.length > 0 && h('ul', { class: 'plain branches' }, rows),
+    live && open.length > 0 && fold(`${r.id}/open`, t('이 브랜치로 연 저장소 {n}개', { n: open.length }), () => h('ul', { class: 'plain branches' }, open.map(x => h('li', null, h('code', null, x.repo))))),
+    !live && !rows.length && all.length > 0 && empty(t('고친 저장소가 없습니다.')),
+    !live && rows.length > 0 && same > 0 && meta(t('고치지 않은 저장소 {n}개', { n: same })));
 }
+let placed: Promise<Json[]> | undefined;
+const places = (): Promise<Json[]> => placed ??= agents.get('/places').then((x: Json) => x.places, e => { placed = undefined; throw e; });
 
 export async function run(id: string): Promise<void> {
   await drawRun(id);
@@ -124,8 +221,6 @@ async function drawRun(id: string, background = false): Promise<void> {
     }
     return;
   }
-  // where the repositories of the run's branch are among the person's files
-  const places: Json[] = r.branches?.repos?.length ? await agents.get('/places').then((x: Json) => x.places, () => []) : [];
   if (version !== runVersion || !here()) return;
   if (r.state === 'open') schedule();
   const data = JSON.stringify(r);
@@ -146,22 +241,24 @@ async function drawRun(id: string, background = false): Promise<void> {
     r.approve_url && h('p', { class: 'flash' }, t('Claude가 요청한 실행입니다. 승인 화면에서 키·모델·한도를 정해 승인하면 시작합니다.'), ' ',
       h('a', { href: r.approve_url }, t('승인 화면으로'))),
     h('div', { role: 'status', class: 'muted small', 'data-run-update': '' }),
-    r.error && h('p', { class: 'flash error' }, r.error),
+    r.error && r.error !== r.flow_end && h('p', { class: 'flash error' }, r.error),  // where a flow stopped is said at the flow
+    r.stuck && h('p', { class: 'flash error' }, t('이 실행을 진행하지 못하고 있습니다: {reason}', { reason: r.stuck })),
     r.flow ? section(t('입력'), r.input ? h('p', null, r.input) : empty(t('없음 (블럭의 명령만으로 실행)')))
       : section(t('목표'), h('p', null, r.goal)),
     g && section(t('허가'),
-      h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
-        h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '))))),
-      meta(t('동시 {agents} · 총 {spawns} · 깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
-        { agents: g.max_agents, spawns: g.max_spawns, depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
-          context: g.context, retention: g.retention }), ' · ', t('컨테이너'), ' ', policyRef(g.policy),
+      !r.flow && h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
+        h('span', { class: 'muted small' }, x.roles.map(roleName).join(', '), x.effort && ` · ${t('사고 수준')} ${x.effort}`)))),
+      meta((r.flow ? t('동시 {agents} · 하위 에이전트 {spawns}', { agents: g.max_agents, spawns: g.max_spawns })
+        : t('동시 {agents} · 총 {spawns}', { agents: g.max_agents, spawns: g.max_spawns })), ' · ', t('깊이 {depth} · 턴 {steps} · 토큰 {tokens} · 문맥 {context} · 보관 {retention}',
+        { depth: g.max_depth, steps: g.max_steps, tokens: g.max_tokens || t('무제한'),
+          context: g.context, retention: g.retention }), ' · ', g.effort && `${t('사고 수준')} ${g.effort} · `, t('컨테이너'), ' ', policyRef(g.policy),
         Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
       (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
-    section(t('에이전트'),
+    section([t('에이전트'), r.flow && [' ', help(t('순서도가 연 블럭들이 돈 차례대로 서고, 팀 블럭 아래에는 그 블럭이 부른 하위 에이전트가 섭니다.'))]],
       meta(t('입력 {input} · 출력 {output} · 캐시 {cache} 토큰',
         { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) }), spent(r.usage)),
-      tree(r.tree) ?? empty(r.phase === 'requested' ? t('승인되면 시작합니다.') : t('아직 시작하지 않았습니다.')),
+      tree(r.id, r.tree) ?? empty(r.phase === 'requested' ? t('승인되면 시작합니다.') : t('아직 시작하지 않았습니다.')),
       r.state === 'open' && h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
         if (await act(e.target as HTMLButtonElement, () => agents.post(`/runs/${r.id}/cancel`))) void run(id);
       } }, t('실행 취소')))),
@@ -183,10 +280,9 @@ async function drawRun(id: string, background = false): Promise<void> {
         }, h('input', { name: 'name', required: true, pattern: '[a-z0-9][a-z0-9._\\-]*', placeholder: t('프리셋 이름') }),
           h('button', { class: 'secondary' }, t('프리셋으로 저장'))))),
     r.result && section(h('span', null, t('결과'), ' ', tag(r.result.outcome)), h('pre', { class: 'wrap' }, r.result.text),
-      r.result.notes.map((n: Json) => h('p', { class: 'small' }, `[${n.id}] ${n.text}`))),
-    branches(r.branches, places),
-    r.board.length > 0 && section(t('공유된 노트'), r.board.map((n: Json) =>
-      h('p', { class: 'small' }, tag(n.state, n.state === 'verified' ? 'ok' : ''), ` ${n.text}`))));
+      r.result.notes.map((n: Json) => noteLine(n, names(r.tree)))),
+    repositories(r),
+    sharedNotes(r));
   const field = root.querySelector<HTMLInputElement>('input[name=name]');
   if (field && draft !== undefined) field.value = draft;
   replace(main(), root);
@@ -201,6 +297,20 @@ const FORMAT: Record<string, string> = {
   anthropic: 'Anthropic Messages', openai: 'OpenAI Responses',
   'openai-chat': 'OpenAI Chat Completions (vLLM, Ollama, OpenRouter …)', gemini: 'Gemini generateContent',
 };
+
+/** A key's models, together where they take the same levels of thinking; those not known yet last. */
+function modelsOf(k: Json): Child {
+  const by = new Map<string, string[]>();
+  for (const m of k.models as string[]) {
+    const levels = k.levels?.[m] as string[] | undefined;
+    const said = !levels ? '' : levels.length ? levels.join(' · ') : t('받지 않음');
+    by.set(said, [...by.get(said) ?? [], m]);
+  }
+  const names = (ms: string[]) => h('p', { class: 'small' }, ms.map(m => h('code', null, m, ' ')));
+  if (by.size === 1 && by.has('')) return names(by.get('')!);
+  return h('dl', { class: 'kv' }, [...by].sort(([a], [b]) => Number(!a) - Number(!b)).map(([said, ms]) =>
+    [h('dt', null, said || t('아직 모름')), h('dd', null, names(ms))]));
+}
 
 export async function keys(): Promise<void> {
   const [list, opts] = await Promise.all([agents.get('/keys') as Promise<Json[]>, agents.get('/options')]);
@@ -220,7 +330,7 @@ export async function keys(): Promise<void> {
       k.used_by.length > 0 && h('p', { class: 'small' }, t('쓰는 프리셋:'), ' ',
         k.used_by.map((n: string, i: number) => [i ? ', ' : '', link(`/agents/presets/${n}`, n)])),
       h('details', null, h('summary', null, k.models_listed ? t('모델 {n}개', { n: k.models.length }) : t('모델 {n}개 (제공자 목록 없음: 추천 목록)', { n: k.models.length })),
-        h('p', { class: 'small' }, k.models.map((m: string) => h('code', null, m, ' ')))),
+        modelsOf(k)),
       h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
         const users = k.used_by.length ? '\n' + t('이 키를 쓰는 프리셋({names})은 블럭의 키를 다시 고를 때까지 실행되지 않습니다.', { names: k.used_by.join(', ') }) : '';
         if (!confirm(t('{key} 키를 지울까요?', { key: k.ref }) + users)) return;

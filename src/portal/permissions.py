@@ -5,8 +5,8 @@ permissions: make, change and delete events and to-dos (anyone's), make and remo
 calendars, register its vaults (COMMON says it in words; the files are every member's over SMB).
 A permission is one of the features that exist only in the project unit and no app or standard has
 — a project's own management, giving an item a 담당 — named by a key (the catalogue below; the
-project page shows each app as a section with a box per feature, so a whole app is a section's
-boxes). A project has one owner, who holds every key and three acts no group can be given: edit the
+project page is one table: a row a feature, under its app, and a column for every member and for
+each group). A project has one owner, who holds every key and three acts no group can be given: edit the
 permission groups and the base, hand the project over, delete it. Every member holds the base, a
 list the owner checks (by default nothing). A permission group is a name and a list the owner checks,
 given to members; 'admin' (관리자) is in every project and holds the whole catalogue until the owner
@@ -45,11 +45,12 @@ APPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
 KEYS: tuple[str, ...] = tuple(k for _, _, items in APPS for k, _ in items)
 OWNER_ACTS: tuple[str, ...] = ("roles", "hand_over", "delete")  # the owner's alone (and a site admin's, in the portal)
 DEFAULT_BASE: tuple[str, ...] = ()
-# (app's name, what every member does in it) — the apps' own functions, not permissions: the page shows them apart
-COMMON: tuple[tuple[str, str], ...] = (
-    (N_("일정"), N_("일정 만들기 · 고치기 · 지우기, 프로젝트 캘린더 만들기 · 고치기 · 지우기")),
-    (N_("할 일"), N_("할 일 만들기 · 고치기 · 지우기 · 끝내기 · 끝난 것 치우기")),
-    (N_("노트"), N_("프로젝트 볼트 등록 · 이름 바꾸기 · 빼기, 노트 읽고 쓰기")),
+# (app, its name, what every member does in it, a line each) — the apps' own functions, not permissions: the page's
+# table says "누구나" beside them
+COMMON: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("calendar", N_("일정"), (N_("일정 만들기 · 고치기 · 지우기"), N_("프로젝트 캘린더 만들기 · 고치기 · 지우기"))),
+    ("tasks", N_("할 일"), (N_("할 일 만들기 · 고치기 · 지우기 · 끝내기"), N_("끝난 할 일 치우기"))),
+    ("vault", N_("노트"), (N_("프로젝트 볼트 등록 · 이름 바꾸기 · 빼기"), N_("노트 읽고 쓰기"))),
 )
 ADMIN = "admin"
 ADMIN_TITLE = N_("관리자")
@@ -67,9 +68,9 @@ def catalogue() -> list[dict[str, Any]]:
             for app, name, items in APPS]
 
 
-def common() -> list[dict[str, str]]:
-    """What every member does, by app, in the request's language (shown apart from the catalogue)."""
-    return [{"name": t(name), "what": t(what)} for name, what in COMMON]
+def common() -> list[dict[str, Any]]:
+    """What every member does, by app, in the request's language."""
+    return [{"app": app, "name": t(name), "what": [t(w) for w in what]} for app, name, what in COMMON]
 
 
 def rights(entry: dict | None, uid: str, member: bool) -> set[str]:

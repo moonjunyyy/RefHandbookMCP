@@ -1,0 +1,112 @@
+# The scripts everyone has: each is put in a user's store once, as the kernel's record, and brought to what stands here
+# while the kernel owns it (workspace.py `follow`). One the user changed or removed is theirs. `body` is the file beside
+# this one; the rest is a script's record (agents/capkinds.py ScriptKind): the form it fills, what goes in, what comes out.
+
+[screen-check]
+body = "screen-check.js"
+description = "look at pages in Chromium: site (a folder) and paths (pages in it, by spaces; empty: index.html), at 390, 768 and 1280px, light and dark, on one sheet (PNG); counts errors, overflow, contrast, focus, targets, motion, long lines and the looks that come by default. The container needs the units browser and fonts."
+form = "inspect"
+policy = "dev"
+interpreter = "node"
+requires = ["node"]
+inputs = { site = { type = "dir", at = "/work/in/site" }, paths = { type = "text", at = "/work/in/paths", from = "index.html" } }
+outputs = { errors = "integer", overflow = "integer", contrast = "integer", focus = "integer", targets = "integer", motion = "integer", lines = "integer", defaults = "integer", report = "file", sheet = "file" }
+
+[repo-map]
+body = "repo-map.py"
+description = "a repository at a glance: repo (a folder): languages, rules and build files, entry points, what changes most and together, tests."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { repo = "dir" }
+outputs = { files = "integer", lines = "integer", commits = "integer", tests = "integer", report = "file" }
+
+[table-look]
+body = "table-look.py"
+description = "a table before it is used: table (csv, tsv, json lines, xlsx): types, missing, repeated rows, ranges, values far out, columns that say the same; leaves it as csv (sheet)."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { table = "file" }
+outputs = { rows = "integer", columns = "integer", missing = "integer", repeated = "integer", ragged = "integer", far = "integer", constant = "integer", twins = "integer", report = "file", sheet = "file" }
+
+[compare-groups]
+body = "compare-groups.py"
+description = "is the difference real: table (csv), columns ('group value', or 'group value pair'): difference of means, 95 % interval, size in spreads, p by permutation, Holm over the pairs. The container needs the unit sci-python."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { table = "file", columns = "text" }
+outputs = { difference = "number", low = "number", high = "number", p = "number", groups = "integer", used = "integer", report = "file" }
+
+[grid-order]
+body = "grid-order.py"
+description = "what refinement says of a computed value: runs (text: 'step value', a line a run, three or more): order observed, value at step 0, band of the finest, whether the order holds (from a fourth run)."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { runs = "text" }
+outputs = { order = "number", at_zero = "number", band_percent = "number", ratio = "number", asymptotic = "bool", report = "file" }
+
+[identify-number]
+body = "identify-number.py"
+description = "exact forms a number could have: value (its digits), basis (constants, by spaces: 'pi**2 log(2) zeta(3)'; empty: common ones), each with the digits it explains and uses. The container needs the unit sci-python."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { value = "text", basis = { type = "text", from = "" } }
+outputs = { digits = "integer", forms = "integer", strong = "integer", best = "text", surplus = "number", report = "file" }
+
+[mathlib-find]
+body = "mathlib-find.py"
+description = "declarations of the container's Mathlib whose name or statement holds all the words, with file and line. The container needs the unit lean-mathlib."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { words = "text" }
+outputs = { found = "integer", first = "text", report = "file" }
+
+[unit-groups]
+body = "unit-groups.py"
+description = "the groups without units that quantities form: quantities (text, a line each: 'name: M L^-1 T^-2'), exactly, and the quantities that enter none."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { quantities = "text" }
+outputs = { groups = "integer", rank = "integer", alone = "integer", first = "text", report = "file" }
+
+[paper-find]
+body = "paper-find.py"
+description = "papers by words (query, since: a year) at arXiv and OpenAlex, or what identifiers are (ids: DOIs, arXiv numbers), retractions marked. Needs the egress arxiv, and web for OpenAlex and Crossref; what could not be asked is said."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { query = { type = "text", from = "" }, since = { type = "text", from = "" }, ids = { type = "text", from = "" } }
+outputs = { papers = "integer", unresolved = "integer", retracted = "integer", unasked = "integer", report = "file" }
+
+[log-shapes]
+body = "log-shapes.py"
+description = "a log by the shapes of its lines: log (text or gzip): numbers, ids and times masked, how many of each, first and last, the rare, those that begin or stop within it."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { log = "file" }
+outputs = { lines = "integer", shapes = "integer", wrong = "integer", rare = "integer", begin_late = "integer", stop_early = "integer", report = "file" }
+
+[file-twins]
+body = "file-twins.py"
+description = "files of the same content under folder, whatever their names (sha256), with what the copies take; reads only."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { folder = "dir" }
+outputs = { files = "integer", groups = "integer", copies = "integer", bytes = "integer", unread = "integer", report = "file", twins = "file" }
+
+[same-facts]
+body = "same-facts.py"
+description = "what of the checkable went missing or came in between two versions of a text (before, after): numbers, formulas, code, addresses, headings; for an edit, a translation, a summary."
+form = "inspect"
+policy = "dev"
+interpreter = "python3"
+inputs = { before = "file", after = "file" }
+outputs = { missing = "integer", added = "integer", same = "bool", report = "file" }

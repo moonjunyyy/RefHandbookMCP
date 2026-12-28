@@ -115,6 +115,7 @@ def test_a_run_takes_as_many_routes_as_it_needs(api, cfg):
     keys = {k["ref"]: k["used_by"] for k in call(api, "GET", "/keys").json()}
     assert keys == {"anthropic/main": ["survey"], "custom/gpu": []}  # which presets a key would take with it
     assert call(api, "GET", f"/runs/{run}", uid="kim").status_code == 404  # another's store
+    assert call(api, "GET", f"/runs/{run}/handed/p1").status_code == 404  # nothing handed in yet
     assert call(api, "POST", f"/runs/{run}/cancel").json()["id"] == run
     t = Team(Workspace(server._user_store("moon")).g)
     assert t.g.node(run)["attrs"]["cancel"] == "cancelled by the user"
@@ -298,7 +299,7 @@ def test_a_flow_preset_and_a_flow_run(api):
     assert p["flow"]["start"] == "plan" and p["flow"]["max_visits"] == 3
     assert [(x["key"], x["model"]) for x in p["grant"]["routes"]] == [("anthropic/main", "claude-opus-5-5"),
                                                                        ("custom/gpu", "qwen3-32b")]
-    assert p["grant"]["max_agents"] == 2 and p["grant"]["max_spawns"] >= 7  # raised to what the flow needs
+    assert p["grant"]["max_agents"] == 1  # as set: the conductor's place and the blocks' tickets come on top
     bad = {**flow, "steps": [*flow["steps"][:1], {**flow["steps"][1], "key": "openai/none"}]}
     r = call(api, "PUT", "/presets/pipeline", {"grant": {}, "flow": bad})
     assert r.status_code == 400 and "not a key you registered" in r.json()["error"]["message"]

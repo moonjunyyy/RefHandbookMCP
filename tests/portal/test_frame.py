@@ -239,6 +239,10 @@ def test_the_sign_in_serves_the_frame(app):
                        ("site.js", "export")):
         r = c.get(f"/auth/static/{name}")
         assert r.status_code == 200 and must in r.text, name
+        # kept by the browser, which asks whether it changed: a page is fetched whole every time, its frame is not
+        assert r.headers["cache-control"] == "no-cache", name
+        assert c.get(f"/auth/static/{name}", headers={"If-None-Match": r.headers["etag"]}).status_code == 304, name
+    assert c.get("/auth/login").headers["cache-control"] == "no-store"
     for page in ("/auth/login", "/"):
         assert 'src="/auth/static/theme.js"' in c.get(page).text  # before the stylesheet: no flash of the wrong theme
 
@@ -266,12 +270,22 @@ def test_the_frame_lists_each_apps_widgets(app):
     assert next(x for x in en["cards"] if x["id"] == "eq-sandbox")["tags"] == ["Research", "Tools"]
 
 
+def test_the_frame_says_what_the_apps_are_to_each_other(app):
+    """Where a thing of each kind opens, for whoever may open it, and what each app lends (docs/frame.md §1.9)."""
+    out = TestClient(app).get("/auth/api/v1/me").json()
+    assert out["kinds"] == {} == out["parts"]  # signed out: nothing of the apps
+    c, _ = sign_in(app)
+    me = c.get("/auth/api/v1/me").json()
+    assert me["kinds"]["project"] == "/projects/{id}" and me["parts"]["todo"] == "/apps/site/parts/todo.js"
+    assert "person" not in me["kinds"] and "person" in site.load(SITE, facts(str(SITE))).kinds_for({"admin"})  # an account's page is the administrators'
+
+
 def test_the_frame_declares_the_sizes_and_the_default_apps(app):
     """R13 and §4: the frame reads which apps a new account starts with, and which sizes a cell may have,
     from the site file through /me — no list in the code."""
     c, _ = sign_in(app)
     me = c.get("/auth/api/v1/me").json()
-    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "vault", "files", "board"]  # the board: the notices reach everyone
+    assert [c["id"] for c in me["cards"] if c["default"]] == ["projects", "calendar", "todo", "vault", "files", "board"]  # the board: the notices reach everyone
     assert all(c["optional"] for c in me["cards"] if c["default"])
     assert me["sizes"] == [{"id": k, "cols": c, "rows": r} for k, (c, r) in site.SIZES.items()]
     # the grid's unit: one size is one unit (the icon tile, the first — the default), the others are whole cells
@@ -289,20 +303,20 @@ def test_every_widget_says_what_it_is():
             assert w.text("description", "en") != w.description, (a.id, w.id)  # it has its English
 
 
-WIDGET = '[[app]]\nid = "x"\ntitle = "X"\nstatic = true\n[[app.widget]]\n'
+WIDGET = '[[app]]\nid = "x"\ntitle = "X"\nstatic = true\nwidgets = "w.js"\n[app.ko.widget]\nw = { title = "W" }\n'
 
 
 @pytest.mark.parametrize("bad, message", [
-    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\n[[app.widget]]\nid = "w"\ntitle = "W2"\nmodule = "w2.js"\n', "declared twice"),
-    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\nsize = "3x3"\n', "size is one of"),
+    (WIDGET + '[app.widget]\nw = { size = "5x5" }\n', "size is one of"),
     ('[[app]]\nid = "x"\ntitle = "X"\nstatic = true\noptional = false\ndefault = true\n', "default is for an optional app"),
-    (WIDGET + 'id = "w"\ntitle = "W"\n', "needs id, title and module"),
-    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\ncolour = "red"\n', "unknown widget fields"),
-    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\ndescription = "' + "x" * 81 + '"\n', "one line"),
-    (WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\ntr.en = { size = "2x2" }\n', "names title or description"),
-    (WIDGET + 'id = "Bad Id"\ntitle = "W"\nmodule = "w.js"\n', "widget id"),
-    ('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[[app.widget]]\nid = "w"\ntitle = "W"\nmodule = "w.js"\n',
-     "absolute path"),
+    (WIDGET.replace('widgets = "w.js"\n', "") + '[app.widget]\nw = {}\n', "needs id, title and module"),
+    (WIDGET.replace('{ title = "W" }', "{}") + '[app.widget]\nw = {}\n', "needs id, title and module"),
+    (WIDGET + '[app.widget]\nw = { colour = "red" }\n', "unknown fields"),
+    (WIDGET.replace('"W" }', '"W", description = "' + "x" * 81 + '" }') + '[app.widget]\nw = {}\n', "one line"),
+    (WIDGET + '[app.widget]\nw = {}\n[app.en.widget]\nw = { size = "2x2" }\n', "unknown words"),
+    (WIDGET + '[app.widget]\n"Bad Id" = {}\n[app.en.widget]\n"Bad Id" = {}\n', "unknown names"),
+    (WIDGET.replace("\nw = ", '\n"Bad Id" = ') + '[app.widget]\n"Bad Id" = {}\n', "widget id"),
+    (WIDGET.replace("static = true", 'upstream = "http://a"') + '[app.widget]\nw = {}\n', "absolute path"),
 ])
 def test_a_bad_widget_is_refused(tmp_path, bad, message):
     f = tmp_path / "site.toml"
@@ -313,41 +327,44 @@ def test_a_bad_widget_is_refused(tmp_path, bad, message):
 
 def test_a_services_widget_names_its_own_path(tmp_path):
     f = tmp_path / "site.toml"
-    f.write_text('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\n[[app.widget]]\nid = "w"\ntitle = "W"\nmodule = "/x/widget.js"\nsize = "2x1"\n')
+    f.write_text('[[app]]\nid = "x"\ntitle = "X"\nupstream = "http://a"\nwidgets = "/x/widget.js"\n[app.widget]\nw = { size = "2x1" }\n[app.ko.widget]\nw = { title = "W" }\n')
     s = site.load(f, facts(str(SITE)))
     assert s.apps[0].widgets[0].href == "/x/widget.js" and s.apps[0].widgets[0].size == "2x1"
 
 
-# ── a widget's settings ([[app.widget.param]]): declared in the site file, kept by a person with each place ──
+# ── a widget's settings ([ask]): declared in the app's file, kept by a person with each place ──
 
-PARAM = WIDGET + 'id = "w"\ntitle = "W"\nmodule = "w.js"\n[[app.widget.param]]\n'
-DAYS = 'id = "days"\nlabel = "기간"\ndefault = "7"\nchoices = [{ value = "3", label = "사흘" }, { value = "7", label = "이레" }]\n'
-FROM = 'from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" }\n'
+ASK = WIDGET + '[app.widget]\nw = { ask = %s }\n[app.ask]\n'
+DAYS = 'days = { default = "7", choices = ["3", "7"] }\n'
+DAYS_KO = '[app.ko.ask]\ndays = { label = "기간", choices = { 3 = "사흘", 7 = "이레" } }\n'
+CAL = 'cal = { from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" } }\n'
 
 
 def test_a_widget_declares_its_settings(tmp_path):
     f = tmp_path / "site.toml"
-    f.write_text(PARAM + DAYS + 'tr.en = { label = "Range", choices = { "3" = "3 days" } }\n'
-                 '[[app.widget.param]]\nid = "calendar"\nlabel = "캘린더"\n' + FROM + 'all = "모든 캘린더"\ntr.en = { label = "Calendar", all = "All calendars" }\n')
+    f.write_text(ASK % '["days", "cal"]' + DAYS + CAL + DAYS_KO + 'cal = { label = "캘린더", all = "모든 캘린더" }\n[app.en.ask]\n'
+                 'days = { label = "Range", choices = { 3 = "3 days" } }\ncal = { label = "Calendar", all = "All calendars" }\n')
     days, cal = site.load(f, facts(str(SITE))).apps[0].widgets[0].params
     assert days.json("ko") == {"id": "days", "label": "기간", "default": "7", "choices": [{"value": "3", "label": "사흘"}, {"value": "7", "label": "이레"}]}
     assert days.json("en") == {"id": "days", "label": "Range", "default": "7", "choices": [{"value": "3", "label": "3 days"}, {"value": "7", "label": "이레"}]}
-    assert cal.json("en") == {"id": "calendar", "label": "Calendar", "default": "", "all": "All calendars",
+    assert cal.json("en") == {"id": "cal", "label": "Calendar", "default": "", "all": "All calendars",
                               "from": {"path": "/calendar/api/v1/calendars", "list": "calendars", "value": "id", "label": "name"}}
     assert cal.json("ko")["all"] == "모든 캘린더"
 
 
 @pytest.mark.parametrize("bad, message", [
-    (PARAM + 'id = "days"\nlabel = "기간"\n', "one of choices and from"),
-    (PARAM + DAYS + FROM + 'all = "모두"\n', "one of choices and from"),
-    (PARAM + DAYS.replace('default = "7"', 'default = "9"'), "default is one of its choices"),
-    (PARAM + DAYS + 'colour = "red"\n', "unknown parameter fields"),
-    (PARAM + DAYS + 'all = "모두"\n', "all goes with from"),
-    (PARAM + 'id = "cal"\nlabel = "캘린더"\nfrom = { path = "https://elsewhere/x", list = "a", value = "id", label = "name" }\nall = "모두"\n', "a path of the site"),
-    (PARAM + 'id = "cal"\nlabel = "캘린더"\n' + FROM, "the word for no filter"),
-    (PARAM + DAYS + '[[app.widget.param]]\n' + DAYS, "parameter id is declared twice"),
-    (PARAM + DAYS + 'tr.en = { title = "x" }\n', "names label, all or choices"),
-    (PARAM + 'id = "Bad Id"\nlabel = "기간"\n', "a parameter needs an id"),
+    (ASK % '["days"]' + 'days = {}\n' + DAYS_KO.replace(', choices = { 3 = "사흘", 7 = "이레" }', ""), "one of choices and from"),
+    (ASK % '["days"]' + DAYS.replace('default = "7"', 'default = "9"') + DAYS_KO, "default is one of its choices"),
+    (ASK % '["days"]' + DAYS.replace("{ ", '{ colour = "red", ', 1) + DAYS_KO, "unknown fields"),
+    (ASK % '["days"]' + DAYS + DAYS_KO.replace("choices", 'all = "모두", choices'), "all goes with from"),
+    (ASK % '["days"]' + DAYS + DAYS_KO.replace('7 = "이레"', '9 = "아흐레"'), "unknown values"),
+    (ASK % '["cal"]' + CAL.replace("/calendar/api", "https://elsewhere") + '[app.ko.ask]\ncal = { label = "캘린더", all = "모두" }\n', "a path of the site"),
+    (ASK % '["cal"]' + CAL + '[app.ko.ask]\ncal = { label = "캘린더" }\n', "the word for no filter"),
+    (ASK % '["days", "days"]' + DAYS + DAYS_KO, "parameter id is declared twice"),
+    (ASK % '["days"]' + DAYS + DAYS_KO + '[app.en.ask]\ndays = { title = "x" }\n', "unknown words"),
+    (ASK % '["days"]' + DAYS, "a parameter needs an id"),  # no label in any language
+    (ASK % '["weeks"]' + DAYS + DAYS_KO, "no such thing"),
+    (ASK % "[]" + DAYS + DAYS_KO, "no widget asks"),
 ])
 def test_a_bad_setting_is_refused(tmp_path, bad, message):
     f = tmp_path / "site.toml"
@@ -362,7 +379,9 @@ def test_the_frame_carries_a_widgets_settings(app):
     me = c.get("/auth/api/v1/me").json()
     widgets = {w["id"]: w for w in next(x for x in me["cards"] if x["id"] == "calendar")["widgets"]}
     assert [p["id"] for p in widgets["upcoming"]["params"]] == ["days", "calendar", "form"]
-    assert [p["id"] for p in widgets["tasks"]["params"]] == ["list"]  # which list a place shows: the viewer's own choice
+    todo = {w["id"]: w for w in next(x for x in me["cards"] if x["id"] == "todo")["widgets"]}
+    assert [p["id"] for p in todo["tasks"]["params"]] == ["list"]  # which list a place shows: the viewer's own choice
+    assert todo["tasks"]["was"] == "calendar/tasks" and "was" not in todo["late"]  # a place saved under the old address shows the same widget
     assert widgets["upcoming"]["params"][0]["default"] == "7" and widgets["upcoming"]["params"][1]["all"] == "모든 캘린더"
     en = c.get("/auth/api/v1/me", headers={"Accept-Language": "en"}).json()
     days = next(w for x in en["cards"] if x["id"] == "calendar" for w in x["widgets"] if w["id"] == "upcoming")["params"][0]
@@ -389,7 +408,7 @@ PAGES = WEB / "src" / "pages"
 # explanatory paragraphs the pages still carry (docs/frame.md §5): the rewritten pages have none, and the
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "sandbox.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
-           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "tree.ts": 0}
+           "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 
@@ -430,7 +449,7 @@ FAMILY_TOKEN = {"type": "sans", "heading": "serif", "mono": "mono"}
 
 def _look() -> dict:
     import tomllib
-    return site._look(tomllib.loads(SITE.read_text()))
+    return site.load(SITE, facts(str(SITE))).look
 
 
 def _face(kind: str, c: dict) -> str:
@@ -453,7 +472,7 @@ def test_the_open_fonts_are_declared_once():
     deps = json.loads((WEB / "package.json").read_text())["devDependencies"]
     assert all(f["package"] in deps for f in catalog.values()), "a font whose package the pages app does not depend on"
     assert all(re.fullmatch(r"\d+\.\d+\.\d+", deps[f["package"]]) for f in catalog.values()), "a font package not pinned"
-    assert '"build:fonts"' in (WEB / "package.json").read_text() and "build:fonts" in json.loads((WEB / "package.json").read_text())["scripts"]["build"]
+    assert "fonts: () => import('./scripts/fonts.mjs')" in (WEB / "build.mjs").read_text()
     look = _look()
     used = set()
     for kind in site.FONT_KINDS:

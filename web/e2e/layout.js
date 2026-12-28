@@ -68,7 +68,7 @@ const MEASURE = (rules) => {
   }
   // clipped text: a text element wider than its box, or a card column wider than the card
   for (const el of document.querySelectorAll('h1, h2, h3, a, button, .chip, .desc, .tag, .widget-head, .launcher')) {
-    if (!vis(el)) continue;
+    if (!vis(el) || el.matches('.sr-only')) continue;  // read out, not seen: cut to nothing on purpose
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible') out.bad.push({ where: where(el), what: 'clipped', value: el.scrollWidth - el.clientWidth });
   }
   // the store card: the icon column's top aligns with the title's text top; its one action is vertically centred on the card
@@ -92,10 +92,10 @@ const MEASURE = (rules) => {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 }, locale: 'ko-KR' });
   await mock.install(ctx);
   mock.reset();
-  mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: ['eq-sandbox', 'calendar', 'vault', 'projects'],
+  mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: ['eq-sandbox', 'calendar', 'todo', 'vault', 'projects'],
                               home: [{ app: 'calendar', widget: 'today' }, { app: 'eq-sandbox', widget: 'boards' }, { app: 'vault', widget: 'recent' },
                                      { app: 'projects', widget: 'mine' }, { app: 'vault', widget: 'home' }, { app: 'eq-sandbox', widget: 'launcher' },
-                                     { app: 'calendar', widget: 'tasks' }],
+                                     { app: 'todo', widget: 'tasks' }],
                               seen: ['eq-sandbox', 'wordgen', 'agents'] });
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() }]);
   const page = await ctx.newPage();
@@ -127,7 +127,7 @@ const MEASURE = (rules) => {
   await page.waitForSelector('.menu[role=menu]');
   await measure('cell-menu');
   await page.keyboard.press('Escape');
-  await page.click('.widgets > button.add-widget');
+  await page.click('.home-foot .add-widget');
   await page.waitForSelector('dialog[open] .pick-list');
   await page.hover('dialog .pick-row[data-app="calendar"][data-widget="today"]');
   await page.waitForSelector('dialog .pick-preview .widget');

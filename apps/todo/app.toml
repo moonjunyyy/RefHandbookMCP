@@ -1,0 +1,44 @@
+# 할 일 — 내 것과 프로젝트의 것.
+# 화면 web/src/apps/todo.ts · 서버는 캘린더 서비스의 것(src/portal/todo.py, /calendar/api/v1/tasks)
+id      = "todo"
+icon    = "☑️"
+tags    = ["일정"]
+default = true
+module  = "/apps/site/apps/todo.js"
+pages   = ["/todo"]
+widgets = "/apps/site/widgets/todo.js"
+provides = "/apps/site/parts/todo.js"   # 다른 앱이 빌려 쓰는 부품
+
+[kind]
+task = "/todo?t={id}"
+
+[widget]
+tasks = { size = "1x2", was = "calendar/tasks", ask = ["list"] }
+late  = { size = "1x1" }
+
+[ask]
+list = { from = { path = "/calendar/api/v1/tasklists", list = "lists", value = "id", label = "name" } }
+
+[ko]
+title       = "할 일"
+description = "오늘 할 것과 앞으로 할 것, 내 것과 프로젝트의 것"
+about       = "할 날과 기한을 따로 적고, 하위 항목과 메모를 붙이고, 캘린더에 그 일을 할 시간을 잡습니다. 이어 둔 일정과 노트는 양쪽에서 보입니다. 폰의 미리 알림 앱에 CalDAV 로 붙습니다."
+
+[ko.widget]
+tasks = { title = "할 일", description = "체크리스트 — 마감별로 묶고 얼마나 끝냈는지, 홈에서 바로 적고 체크" }
+late  = { title = "밀린 것", description = "기한이 지난 할 일 — 늦은 날수만큼 긴 막대, 오래된 것부터" }
+
+[ko.ask]
+list = { label = "목록", all = "내 것과 내가 맡은 것" }
+
+[en]
+title       = "To-dos"
+description = "What to do, yours and your projects'"
+about       = "The day you mean to do a thing and the day it is due, kept apart; steps and notes under it; time taken for it on the calendar. The events and notes you link show on both sides. A phone's reminders app reads and writes them over CalDAV."
+
+[en.widget]
+tasks = { title = "Tasks", description = "A checklist — grouped by when it is due, how much is done, written and ticked on the main page" }
+late  = { title = "Overdue", description = "To-dos past their day — a bar as long as each is late, the oldest first" }
+
+[en.ask]
+list = { label = "List", all = "Mine and assigned to me" }

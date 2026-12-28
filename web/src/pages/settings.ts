@@ -5,9 +5,9 @@
 // at once, with its default beside it when it is not the default. The apps are added in the store (/apps) and
 // the main page is arranged on the main page: neither is a setting.
 
-import { DEFAULTS, IMAGE, LANGS, button, choice, editedColors, flash, frame, h, lookTokens, main, normalizeHex, onApps, pageHead, prefs, previewFonts, primaryLink, replace, savePrefs, section, select } from '/auth/static/site.js';
+import { button, choice, DEFAULTS, editedColors, flash, frame, h, IMAGE, LANGS, lookTokens, main, normalizeHex, onApps, pageHead, prefs, previewFonts, primaryLink, ref, replace, savePrefs, section, select } from '/auth/static/site.js';
 import type { FontKind, LookChoice, LookKind, LookPrefs, Prefs } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/site';
 import { paletteEditor } from '../lib/palette-editor';
 
 /** The languages to choose from: the browser's, or one of the site's (each named in its own). */
@@ -239,7 +239,8 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
   controls.append(section(t('일반'),
     value('lang', t('언어'), languages(), () => location.reload()),
     value('start', t('시작 페이지'), starts())));
-  replace(main(), pageHead(t('설정')), status, controls);
+  replace(main(), pageHead(t('설정')), status, controls,
+    frame.version && h('p', { class: 'settings-version small' }, ref('notices', '', t('버전 {version}', { version: frame.version }))));
   for (const field of controls.querySelectorAll('select')) field.id = field.name;
   if (focus) controls.querySelector<HTMLElement>(focus)?.focus();
 }

@@ -107,13 +107,14 @@ def opened(g: Graph, entry: str) -> dict[str, Any]:
     if n is None or n["type"] != "entry":
         raise ApiError(404, "not_found", f"no entry {entry!r}")
     rows = _row_types(g)
+    over = {(t, s) for t, s in g.db.execute("SELECT type, state FROM k_state_class WHERE class = 'finished'")}
     nodes: dict[str, dict[str, Any]] = {}
     for dst, attrs, type_, state in g.db.execute(
             "SELECT e.dst, e.attrs, n.type, n.state FROM k_edges e JOIN k_nodes n ON n.id = e.dst"
             " WHERE e.src = ? AND e.type = 'ref' ORDER BY e.clock", (entry,)):
         if type_ in rows:
             a = json.loads(attrs or "{}")
-            nodes[dst] = {"id": dst, "type": "row", "kind": type_, "state": state, "label": a.get("label", ""),
+            nodes[dst] = {"id": dst, "type": "row", "kind": type_, "state": state, "done": (type_, state) in over, "label": a.get("label", ""),
                           "title": entry_api.title(g, dst, a.get("label", "")), "mark": bool(a.get("bookmark"))}
     links: list[dict[str, Any]] = []
     ids = list(nodes)

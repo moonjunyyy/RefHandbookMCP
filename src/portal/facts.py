@@ -129,6 +129,11 @@ class Facts:
         return f"/var/www/{self.name}/apps"
 
     @property
+    def fetched(self) -> str:
+        """Where the installer keeps the apps that come from a repository ([source] git): beside the code, which it replaces."""
+        return f"{self.code}-apps"
+
+    @property
     def site_file(self) -> str:
         return f"/etc/{self.name}/site.toml"
 

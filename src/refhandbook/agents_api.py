@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from .agents.keys import KeyStore
-from .agents.team import ROLES, Team, TeamError, render_note
+from .agents.team import EFFORTS, ROLES, Team, TeamError, render_note
 from .store import Handbook
 
 _resolve: Callable[[], Handbook] | None = None
@@ -66,10 +66,22 @@ def _usage(u: dict[str, int]) -> str:
 
 
 def _tree(nodes: list[dict[str, Any]], depth: int = 0) -> list[str]:
+    """One line an agent, under the one that started it. In a flow: the conductor, the blocks as they ran, and under
+    a team block its helpers."""
     out = []
     for n in nodes:
+        if n.get("conductor"):
+            out.append(f"{'  ' * depth}- {n['id']} conductor [{n['status']}]: opens the flow's blocks one after another, "
+                       "calls no model")
+            out += _tree(n["children"], depth + 1)
+            continue
+        what = n["role"] + (" (helper)" if depth and not n.get("block") else "")
+        if n.get("block"):
+            what = f"block '{n['block']}'" + (f" #{n['visit']}" if n["visit"] > 1 else "") + (" (team)" if n["team"] else "")
         effort = "" if n.get("effort") is None else f" · effort {n['effort'] or '(none taken)'}"
-        out.append(f"{'  ' * depth}- {n['id']} {n['role']} [{n['status']}] {n['model']}{effort} · {n['steps']} turns · "
+        if effort and n.get("asked") and n["asked"] != n["effort"]:
+            effort += f" (set {n['asked']})"
+        out.append(f"{'  ' * depth}- {n['id']} {what} [{n['status']}] {n['model']}{effort} · {n['steps']} turns · "
                    f"{_usage(n['usage'])}: {n['goal'][:120]}")
         out += _tree(n["children"], depth + 1)
     return out
@@ -85,7 +97,8 @@ def agent_run(
     title: str = "",
     suggest: Annotated[dict[str, Any] | None, Field(
         description="request: what you suggest for the grant, shown to the user, who decides: e.g. "
-                    "{max_agents, max_spawns, max_depth, max_steps, context, roles: {lead: model, worker: model}}")] = None,
+                    "{max_agents, max_spawns, max_depth, max_steps, context, roles: {lead: model, worker: model}, "
+                    "effort: level, efforts: {lead: level, worker: level}}")] = None,
     why: str = "",
     preset: Annotated[str, Field(description="request: start from this preset of the user's (its goal, unless "
                                              "goal is given, and its grant, prefilled for the user's approval)")] = "",
@@ -147,11 +160,13 @@ def agent_run(
             if a.get("phase") == "requested":
                 out.append(f"waiting for the user's approval: {approval_url(run)}")
             else:
-                agents = t.agents(run)
+                agents = t.crewed(run)
                 live = [x for x in agents if x["state"] == "open"]
                 out.append(f"agents: {len(live)} working, {len(agents)} in all · usage {_usage(t.run_usage(run))}")
             if a.get("error"):
                 out.append(f"error: {a['error']}")
+            if a.get("stuck"):
+                out.append(f"does not go on: {a['stuck']}")
             res = t.result(run)
             if res:
                 out.append(f"result ({res['attrs'].get('outcome')}): {res['content'][:2000]}")
@@ -185,6 +200,8 @@ def _suggest(s: dict[str, Any] | None) -> dict[str, Any]:
     roles = s.get("roles")
     if isinstance(roles, dict):
         keep["roles"] = {r: str(m)[:200] for r, m in roles.items() if r in ROLES}
+    if isinstance(s.get("efforts"), dict):
+        keep["efforts"] = {r: str(e) for r, e in s["efforts"].items() if r in ROLES and e in EFFORTS}
     return json.loads(json.dumps(keep, default=str))
 
 

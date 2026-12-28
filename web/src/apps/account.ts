@@ -1,8 +1,8 @@
 // The account, and its administration, under the portal's root (the frame says where).
 
 import { frame } from '/auth/static/site.js';
-import { app } from '../lib/app';
-import { t } from '../lib/i18n';
+import { app } from '/apps/site/shared/1/app.js';
+import { t } from '../i18n/account';
 import * as account from '../pages/account';
 
 const at = (rest: string) => new RegExp(`^${frame.portal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${rest}/?$`);

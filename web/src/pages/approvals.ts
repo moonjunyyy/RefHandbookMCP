@@ -5,10 +5,10 @@
 
 import { act, agents, api, button, choice, empty, flashNext, form, go, h, help, link, main, message, menuButton, meta, pageHead, primaryLink, replace, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
+import { t } from '../i18n/refhandbook';
 import { fields, historyHref, HOST, KIND, kindWord, recordHref, recordMenu, STATE, stateTag, usedBy, value, who } from '../lib/records';
 import { flowView } from './flows';
-import { grantForm, routesForm } from './grant';
+import { grantForm, helpersOn, routesForm } from './grant';
 import type { Key, Options } from './grant';
 
 const channel = api('/approvals/api/v1');
@@ -85,8 +85,9 @@ export async function runAsked(id: string): Promise<void> {
   if (!r.waits) { history.replaceState(null, '', own); go(own); return; }  // nothing to decide any more: the run's own page
   const [keys, opts] = await Promise.all([agents.get('/keys') as Promise<Key[]>, agents.get('/options') as Promise<Options>]);
   title(r.title || r.id);
-  const limits = grantForm(opts, r.proposal);
-  const routes = r.flow ? null : routesForm(keys, opts, r.proposal);
+  const limits = grantForm(opts, r.proposal, !!r.flow);
+  const routes = r.flow ? null : routesForm(keys, opts, r.proposal, () => limits.effort());
+  limits.el.querySelector('select[name=effort]')?.addEventListener('change', () => routes?.draw());  // a route that sets none has the run's
   const decide = (yes: boolean) => async (): Promise<void> => {
     const d = await channel.post(`/runs/${seg(id)}`, yes ? { decision: 'approve', grant: { ...limits.grant(), ...(routes ? { routes: routes.routes() } : {}) } } : { decision: 'reject' });
     if (d.warnings?.length) flashNext('ok', d.warnings.join(' '));
@@ -98,7 +99,8 @@ export async function runAsked(id: string): Promise<void> {
     r.error && h('p', { class: 'flash error' }, r.error),
     r.input && section(r.flow ? t('입력') : t('목표'), h('p', null, r.input)),
     r.flow && section([t('순서도'), help(t('프리셋의 순서도대로 실행합니다. 블럭의 키·모델은 프리셋에서 고칩니다.'))], flowView(r.flow, {}, new Map()),
-      h('ol', null, r.flow.steps.map((s: Json) => h('li', null, h('b', null, s.title), ' ', h('span', { class: 'muted small' }, `${s.key} · ${s.model}`, s.team && ` · ${t('팀')}`),
+      h('ol', null, r.flow.steps.map((s: Json) => h('li', null, h('b', null, s.title), ' ', h('span', { class: 'muted small' }, `${s.key} · ${s.model}`, s.effort && ` · ${t('사고 수준')} ${s.effort}`,
+          s.team && ` · ${t('팀')} · ${t('하위 에이전트')} ${helpersOn(s)}`, s.team && s.helper_effort && ` · ${t('사고 수준')} ${s.helper_effort}`),
         h('div', { class: 'small' }, s.command))))),
     !keys.length ? section('', h('p', { class: 'flash error' }, t('먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키'))), h('p', { class: 'actions' }, button(t('거절'), decide(false), 'secondary')))
       : section([t('실행 승인'), help(t('모델이 제안한 값으로 채워져 있습니다. 키·모델·한도를 정해 승인하면 시작합니다.'))],

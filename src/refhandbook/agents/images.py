@@ -15,6 +15,7 @@ resolved with the tree as the root, as the sandbox will see it.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import filecmp
 import hashlib
@@ -108,7 +109,29 @@ def _kind(p: str) -> str:
     return "dir" if os.path.isdir(p) else "file"
 
 
+# What a system writes of itself while it works, and makes again (FHS: /run, /tmp, /var/cache, /var/log, /var/tmp; apt's
+# lists): two builds always differ in it, and nothing asks a unit for it.
+TRACES = ("run", "tmp", "var/cache", "var/lib/apt/lists", "var/log", "var/tmp")
+LEFT_OUT = ("run", "tmp", "var/cache/apt", "var/cache/ldconfig", "var/lib/apt/lists", "var/log", "var/tmp")
+
+
+def sweep(tree: str) -> None:
+    """Take the traces of its making out of a tree just built (LEFT_OUT; a font cache and its like stay): the files,
+    not the directories, which a program may look for. Never through a link: the script that made the tree may have
+    put one there, and it leads out of the tree."""
+    for rel in LEFT_OUT:
+        ways = [os.path.join(tree, *rel.split("/")[:i + 1]) for i in range(rel.count("/") + 1)]
+        if any(map(os.path.islink, ways)):
+            continue
+        for at, _, files in os.walk(ways[-1]):
+            for name in files:
+                with contextlib.suppress(OSError):  # it stays then: a trace is never compared
+                    os.unlink(os.path.join(at, name))
+
+
 def _same(a: str, b: str, kind: str) -> bool:
+    if os.path.samestat(os.lstat(a), os.lstat(b)):
+        return True  # one file, linked (LayerStore.share)
     if kind == "link":
         return os.readlink(a) == os.readlink(b)
     if kind == "file":
@@ -118,13 +141,16 @@ def _same(a: str, b: str, kind: str) -> bool:
 
 def clashes(a: str, b: str, rel: str = "") -> Iterator[str]:
     """The paths two trees hold differently. Where there is none, it makes no difference which of the two is
-    stacked over the other. Only directories both hold are read."""
+    stacked over the other. Only directories both hold are read, and what a build leaves of itself (TRACES) is
+    no part of what a tree holds."""
     try:
         both = sorted(set(os.listdir(os.path.join(a, rel))) & set(os.listdir(os.path.join(b, rel))))
     except NotADirectoryError:
         return
     for name in both:
         at = os.path.join(rel, name)
+        if at in TRACES:
+            continue
         pa, pb = os.path.join(a, at), os.path.join(b, at)
         ka, kb = _kind(pa), _kind(pb)
         if ka == kb == "dir":

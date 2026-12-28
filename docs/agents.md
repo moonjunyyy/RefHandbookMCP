@@ -152,6 +152,11 @@ ag_pre_too_deep(D, M) :- attr(Self, depth, D), attr(Self, run, R), edge(R, gover
 - **Tickets** bound the total number of spawns, because `ag_pre_ticket_used` reads holders in any
   state.
 - **Forgery is impossible**, because `author(S, user)` must hold.
+- **A flow's own** (§6, "Flows"): what a flow opens by itself is sealed beside the user's numbers, marked `of: flow`:
+  one slot for its conductor, and a ticket for the conductor and for each time each block may run
+  (`flows.own_tickets`). Nothing an agent spawns can take one (`Team.free_slot`, `free_tickets`), so
+  `max_spawns` is the helpers' number and a loop never runs out of blocks because of them. The grant keeps
+  the numbers as the user set them, so a run started again gets the same.
 
 **Budgets are the exception.** Summing tokens and cost needs aggregation, so v1 enforces them in
 the runner against the grant's numbers, which are still data. The usage counters are written
@@ -272,11 +277,16 @@ loop:
   - per-provider concurrency limits, with backoff on 429 and 529 responses;
   - agents waiting on `wait` cost nothing;
   - a spawn while no slot is free does not fail. It records a `queued` spawn request, which
-    still consumes a ticket, and the scheduler opens it when a slot frees.
+    still consumes a ticket, and the scheduler opens it when a slot frees;
+  - when every agent at work is in `wait` and none of what they wait for can start (it is queued, and they hold
+    all the slots), the last request is dropped, and its asker's `wait` returns saying to do that part itself
+    (`Crew._unjam`);
+  - a run whose planning fails holds no other run up: the reason stands on the run (`stuck`, on its page and in
+    `agent_run status`) until it plans again.
 - **Efficiency guidance** in the `ag-lead` card:
   - spawn for independent, context-heavy subtasks;
   - give children `refs`, not transcripts;
-  - prefer cheaper models for workers;
+  - prefer cheaper models for workers where the choice is the agent's (the brief lists each model with its price);
   - use `race` only while slots are idle.
 - **Provider adapters** are plain `httpx` against the three REST APIs (Anthropic Messages, OpenAI
   Responses, Gemini `generateContent`), with no SDKs; `httpx` is already present through `mcp`.
@@ -284,19 +294,27 @@ loop:
     onto its API.
   - The provider-native turn is stored verbatim in the transcript, so the reasoning state is passed
     back exactly as the API requires.
-  - The grant's `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
+  - How hard an agent thinks (`team.effort_of`): its own level (a flow's block sets its agent's, and a
+    team block that of the agents it hands work to, `helper_effort`, which theirs inherit), else its
+    route's, else the run's. The model never sets one: a spawn has no such parameter.
+  - An `effort` is a level of one scale (`providers.EFFORT_SCALE`: none < minimal < low <
     medium < high < xhigh < max), put where each wire format takes it: Anthropic
     `output_config.effort`, OpenAI Responses `reasoning.effort`, Chat Completions
     `reasoning_effort`, Gemini `generationConfig.thinkingConfig.thinkingLevel`. Which levels a
     model takes is the model's own and is not listed: a 400 that names the field marks the level
     refused by that model, and the call goes again with the nearest level not refused (the lower
     first at the same distance), or without the field once every level is refused. The adapter
-    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent.
+    keeps what each model refused; the agent's `effort` (in the tree) is the level last sent, and
+    `asked` the one set for it: the page shows both where they differ (xhigh → high).
   - Each adapter reads its provider's model list (`catalog`) for what it says of each model, kept
     with the key: Anthropic lists the effort levels a model takes (they are sent as listed, so no
     400 is needed to find them), Gemini whether it thinks at all (one that does not gets no level),
-    OpenAI nothing. Where the list says nothing, the 400 above finds the levels, and the runner
-    keeps them with the key (`refused`), so the next agent starts from them.
+    OpenAI nothing. Gemini's levels are read from the API's own description (the values its discovery
+    document names for the field, found along `effort_path`): which of them one model takes is not said
+    there. Where nothing is said, the 400 above finds the levels, and the runner keeps them with the key
+    (`refused`), so the next agent starts from them.
+  - A key's model list is read again by the runner, the one process that can open the key, when it is
+    older than `keys.RELIST` (a day): new models and levels come in without the key being registered again.
   - A `fake` adapter replays scripted turns for tests.
 - **Prices and budget** (agents/costs.py): each call's tokens, counted once by kind
   (`Adapter.billable`), are priced at the model's price: the one its provider's list gives
@@ -315,7 +333,8 @@ The grant's `routes` are the routing policy: an ordered list of `{key: "provider
 roles}`, roles among `lead`, `worker`, `verifier` (at least one route serves the lead, which starts
 the run). An agent starts on the first route for its role; `spawn(model=…)` picks the first route
 for the child's role that runs that model, so a lead can put workers on a cheaper model the grant
-offers.
+offers. In a flow the routes only list what may be used: which agent runs on which is each block's to
+say ("Flows"), never the order of the list.
 
 A call is retried with backoff on 408/409/429/5xx/529 and network errors (honouring `retry-after`).
 When it keeps failing, or the provider refuses the key (401/403: the key is marked `rejected`), or
@@ -334,26 +353,65 @@ Every preset, and every run started from the pages, is a flow drawn on the pages
 `agents/flows.py`); one block is the simple case.
 A block is one agent: a title, one of the user's keys, a model on it, and a command (what it is
 told to do). An arrow is a next action with a name ("고쳐", "통과"; unnamed, it is named for the
-block it leads to). One block is the start (the first, unless another is marked). A team block's agent
-leads (it may split its command among helpers it spawns); a plain one works alone.
+block it leads to); it leads to another block, or to the end of the run (`to`: ""). One block is the
+start (the first, unless another is marked). A plain block's agent works alone: it has no `spawn`.
+
+**Who starts whom.** Blocks do not call each other: the conductor opens them one after another, along the
+arrows. Only a team block's agent spawns, and what it spawns are its helpers (role worker or verifier), on
+the block's own key and model, or on the ones the block names for them (`helper_key`, `helper_model`), or,
+with `helper_model` "*", on any model of the flow its agent names (its own when it names none). A helper
+that spawns gives its own the same. A `spawn` naming another model than the block allows is refused with
+the reason.
+
+```
+conductor (calls no model)
+├─ Leader            block, alone         the block's model
+├─ Worker            block, team          the block's model
+│   ├─ worker        helper               the block's helper model (nothing said: the block's)
+│   └─ verifier      helper               the same
+├─ Reviewer          block, alone         the block's model
+└─ Leader #2         the same block, come round again
+```
 
 The run's root agent is then the crew's conductor, which calls no model. It opens the start block;
 when a block's agent finishes, it follows the arrow the agent chose, `finish(next=<name>)`. With one
 arrow out there is nothing to choose; with several, finish is refused until the agent names one of
-them (its brief lists them; a plain-text answer that names exactly one counts); with none, the flow
-ends there. The next block's goal is its command, then the previous block's result text, and it
+them (its brief lists them; a plain-text answer that names exactly one counts); with none, or along an
+arrow to the end, the flow ends there. The next block's goal is its command, then the previous block's result text, and it
 holds the notes that result carried. Arrows may lead back (a review that sends a draft back): a
 block runs at most `max_visits` times (default 3), and the flow stops when one would run once more.
 A failed block stops the flow unless its agent chose an arrow (a "실패" arrow is a choice too).
 
+A flow may be drawn with no end: every block that can be reached has an arrow out, and none leads to the
+end (`flows.endless`; the editor says so). It would go round to `max_visits` whatever its agents found, so
+a block it has come round to again is offered the end beside its arrows (`flows.ways`: `finish(next="끝")`),
+and told to choose it when the goal is met and another round would find nothing to do. Never on the first
+round, and never in a flow that draws its own end.
+
+**How a run ends.** Every way it stops leaves a result and, where it was not the drawn end, the reason
+(`flow_end`, `error`):
+
+| what happens | the run | its branches |
+|---|---|---|
+| a block with no arrow finishes, or an arrow to the end is taken | done | merged |
+| a block would run more than `max_visits` times, or names no arrow it has | done, result `partial`, the reason | merged |
+| a block cannot be opened (a refusal other than "no slot just now") | the same | merged |
+| a block's agent fails, or its model turns are used up | failed, the reason | left on `run/<hex>` |
+| the run's tokens or cost are used up; the user cancels | cancelled | left on `run/<hex>` |
+
+"No slot just now" is the one refusal the conductor waits on: the block before is still giving its place
+back.
+
 The result is the last block's text after the path taken; the conductor keeps the path
 (`flow_path`: step, agent, the arrow taken) and why it stopped (`flow_end`). The run's routing is
 the blocks' keys and models, so a flow needs no route table; the grant is raised to what it needs
-(the conductor and one block at once, a ticket per block run, depth 1). A flow is kept in a preset
+(a block at once, and a helper beside it where one is a team; as many levels), and the conductor's place and
+the blocks' tickets come on top of it (§3, "Limits as rows"). A flow is kept in a preset
 (`flow`), with an optional input (the goal), so it runs now or on a schedule as any preset does.
 
 A goal with a routing table (a preset or a run from before flows, or a run Claude asked for with
-routes) reads as a flow of one team block on the route that leads (`flows.from_grant`): presets are
+routes) reads as a flow of one team block on the route that leads, its helpers on the workers' route
+(`flows.from_grant`): presets are
 migrated so when the store is opened, and a run's `recipe` (to start it again) is always a flow.
 Claude asking for a run from a preset (`agent_run(preset=...)`) gets the preset's flow; its approval
 shows the blocks and sets only the limits. `{date}`/`{time}` fill in the input and the commands.
@@ -467,7 +525,10 @@ nothing new stands on the host's userland; what does keeps the builds it pins un
 **Units.** What an image lacks is not added to it but kept beside it, one folder a function (`layerstore/layers/<name>.v<N>/tree`):
 a compiler, a Lean toolchain, a Python stack. A container picks them by name and build, in no order. That holds because two
 that would hide something of one another are refused together (`LayerStore.clash`: one path, held differently, neither built
-over the other); when one is meant to change another, it is built over it (`parents`), comes with it, and lies above it. A
+over the other); when one is meant to change another, it is built over it (`parents`), comes with it, and lies above it. What a
+system writes of itself while it works is no part of a unit (`images.TRACES`: `/var/log`, `/var/cache`, `/tmp`, apt's lists): it is
+never compared, and what of it nobody reads again is not kept. And a unit is one, whichever store it is reached in: a user's that
+was given to everyone and the server's of it are the same (`LayerStore.given`), and a stack holds it once. A
 unit that keeps to `/opt/<name>` and puts its commands on the `PATH` through its `env` never clashes. So a chain of commits is a
 special case (each needs the one before), and merging two is not needed: what would have to be merged is built again.
 
@@ -487,7 +548,8 @@ their owner changes them, and until then they follow the server:
 
 A unit is built once, by whoever needs it first, and given to everyone as it is: `share` links its files into the
 server's store with what it stands on, under the maker's name and build number, so nothing is built or copied again
-and the maker's own may go. One that holds a path of another of the server's differently is refused; should two such meet
+and the maker's own may go. Any order does, and what does not go keeps none of the others back. A bundled recipe
+(`layers build`) never takes the place of a unit a user gave. One that holds a path of another of the server's differently is refused; should two such meet
 anyway, the older is given and the log names the other. What cannot be read of the settings is said in the log and left as
 it was: a slip there takes nobody's container away.
 
@@ -519,10 +581,16 @@ when the run ends done — the person's checkout changes only then, and runs sid
   link. A mount that is part of a repository (its `.git` above the mount) is not branched, nor a repository whose `.git`
   is a file (a submodule, another worktree). Files of a mount outside every repository are written in place, as before.
 - **Before the run's first command** each repository gets a worktree on `run/<hex>` (`RHB_RUN_BRANCH`), made from its
-  HEAD. The worktree is the runner's (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the
+  HEAD. Every run's worktree stands at the same path for its agents, and git refuses a second one at a path that is
+  registered, so it is made at a place of the run's own (`/git/<slug>@<hex>`) and registered at the path the agents see:
+  a run begun beside another, or after one that was never finished, gets its own. The worktree is the runner's (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the
   repository's place in the mount, and the repository's git directory at `/git/<slug>` (where the worktree's `.git`
   points), so git works as in any worktree. A worktree holds what git tracks: untracked and ignored files (node_modules,
   .venv, data) are not in it. The agents are told so in their brief. The person's own commands see the mount as it is.
+- **No branch, no writing.** A repository in which git makes no worktree (`closed`) is shown to the run's agents read-only
+  over its mount (`Spec.binds_over`); their brief, and a command that meets it, say which and why, and nothing is left
+  behind in it. So the person's checkout is changed by a merge and by nothing else. A repository with no commit yet
+  (`empty`) is written in place, as files outside every repository are.
 - **At the run's end** the crew hands the run to the runner, outside the store's lock: each worktree's changes are
   committed on the branch (an agent may also commit there itself); a run that ended done has its branch merged into the
   branch the repository has checked out (fast-forward when it can be). A merge that conflicts, or that would overwrite
@@ -531,7 +599,9 @@ when the run ends done — the person's checkout changes only then, and runs sid
   worktrees and their registrations are removed after successful finalization. If finalization fails before Git
   confirms the work is on the run branch, the worktree and its registration are preserved and the run reports
   its location for recovery. The run keeps what became of each repository (`branches` on the run:
-  merged · kept · unchanged · failed · lost, the number of files, what git said), and its page shows it.
+  merged · kept · unchanged · closed · empty · failed · lost, the number of files, the branch it was merged into, what
+  git said). Its page ("고친 저장소") says it in words, for the repositories the run changed or could not: where it was
+  merged, or why it was not and how to merge it; the rest are a count.
 - **Every git command on a repository runs in the sandbox**, under the run's policy (its `sh` and `git`, its layers and
   limits, no network, only the binds it needs): an agent can write a repository's config, attributes and hooks, and none
   of that may run outside the sandbox (hooks are also turned off, `core.hooksPath=/dev/null`). The runner itself only
@@ -566,7 +636,10 @@ when the run ends done — the person's checkout changes only then, and runs sid
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
     from the suggestion, approve or reject;
-  - `/agents/runs/<id>`: the grant, the live tree with usage, the shared notes, the result, the run's branches
+  - `/agents/runs/<id>`: the grant, the live tree with usage (in a flow: the blocks in the order they ran, by title
+    and which time round, and under a team block its helpers by role; the conductor is not shown), each with when it worked
+    and what it handed in (its first line; `GET runs/<id>/handed/<p>` the whole), the shared notes in the order they were
+    written (the latest fifty), the result, the run's branches
     (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
     Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;
@@ -588,6 +661,13 @@ when the run ends done — the person's checkout changes only then, and runs sid
     (`agents/api.py` `files*`)
   - The model sees presets with `agent_run(action="presets")` and asks for a run from one with
     `agent_run(action="request", preset=…)`: prefilled for the user's approval, never started.
+- **A Lean file for a page of the site** (`agents/prove.py`): `POST /agents/api/v1/lean {text}` → `{report}`. An app
+  that holds a statement and its proof as one Lean file (the equations' 묻기) has it checked in the person's own
+  development container, by the Lean a layer of it brings (`/opt/<layer>/LEAN_BIN`, `LEAN_PATH`). A Lean file runs what
+  it says, so the job is set *apart*: its own empty `/work`, none of the folders the container mounts, no way out
+  (`apart` on a job, `Runner._spec`). The report says which file was checked (its sha256) and how Lean ended, then
+  every line that refuses: an error, or a proof left open (`sorry`). A run that Lean did not finish is an error of the
+  request, never a report; after 150 s it is cancelled (504).
 - **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`, `refhandbook
   sandbox-exec` (internal); `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
   (the installer, once).

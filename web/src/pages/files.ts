@@ -3,11 +3,10 @@
 // own storage, then each project's; a place that cannot be opened yet says why. A place opens on the site's one folder
 // page (lib/folder.ts), as the sandbox's places do.
 
-import { api, button, empty, frame, h, help, link, main, meta, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
+import { api, button, empty, frame, h, help, link, main, meta, pageHead, primaryLink, ref, replace, section, tag, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { n_, t } from '../lib/i18n';
-import { folderPage, pathHere, placeSwitch } from '../lib/folder';
-import { projectRef } from '../lib/refs';
+import { n_, t } from '../i18n/files';
+import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
 
 const storage = api('/vault/api/v1/storage');
 
@@ -41,7 +40,7 @@ export async function places(): Promise<void> {
     return h('li', { class: 'item' },
       h('div', { class: 'item-head' }, open ? link(placeHref(p.id), nameOf(p)) : h('b', null, nameOf(p)),
         tag(t(word), kind), p.ro && tag(t('읽기 전용'))),
-      (p.path || p.group) && meta(p.path && h('code', null, p.path), p.path && p.group && ' · ', p.group && projectRef(p.group, t('프로젝트 보기'))),
+      (p.path || p.group) && meta(p.path && h('code', null, p.path), p.path && p.group && ' · ', p.group && ref('project', p.group, t('프로젝트 보기'))),
       !open && h('p', { class: 'reason' }, p.ready ? p.reason : t(WHY[p.why] ?? WHY['no-storage'])));
   };
   replace(main(), pageHead(t('파일')),
@@ -78,6 +77,6 @@ export async function place(pid: string): Promise<void> {
   }, path);
   title(`${path ? path.split('/').pop() + ' · ' : ''}${nameOf(p)} · ${t('파일')}`);
   replace(main(), pageHead(t('파일')),
-    meta(link('/files', t('저장소 목록')), ' · ', h('b', null, nameOf(p)), ' ', h('code', null, p.path), p.group && [' · ', projectRef(p.group, t('프로젝트 보기'))], p.ro && [' ', tag(t('읽기 전용'))]),
+    meta(link('/files', t('저장소 목록')), ' · ', h('b', null, nameOf(p)), ' ', h('code', null, p.path), p.group && [' · ', ref('project', p.group, t('프로젝트 보기'))], p.ro && [' ', tag(t('읽기 전용'))]),
     switcher, page);
 }

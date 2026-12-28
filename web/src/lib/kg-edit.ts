@@ -5,7 +5,7 @@
 
 import { api, button, dialog, flash, h, message } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
-import { t } from './i18n';
+import { t } from '../i18n/refhandbook';
 
 const hb = api('/handbook/api/v1');
 const FIXED = new Set(['card', 'tag', 'session', 'missing', 'verdict', 'config']);  // read here, changed elsewhere
@@ -18,8 +18,8 @@ export function editButton(one: Json, done: (now: Json) => void | Promise<void>)
     const entry = one.type === 'entry';
     const was = { title: String(one.content ?? ''), question: String(one.question ?? ''), text: String(one.content ?? '') };
     const title = h('input', { type: 'text', name: 'title', required: true, value: was.title });
-    const question = h('textarea', { name: 'question', rows: 3, cols: 60 }, was.question);
-    const text = h('textarea', { name: 'text', rows: 6, cols: 60, required: true }, was.text);
+    const question = h('textarea', { name: 'question', class: 'long' }, was.question);
+    const text = h('textarea', { name: 'text', class: 'long', required: true }, was.text);
     const body = h('div', null,  // one field under another, each the dialog's width (a statement is read as a paragraph)
       ...(entry ? [h('label', null, t('제목'), title), h('label', null, t('질문'), question)] : [h('label', null, t('내용'), text)]),
       h('p', { class: 'muted small' }, entry ? t('주제의 제목과 질문을 고칩니다.')

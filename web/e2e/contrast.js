@@ -59,10 +59,10 @@ const MEASURE = (scope) => {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 }, locale: 'ko-KR', colorScheme: process.env.SCHEME || 'light' });
   await mock.install(ctx);
   mock.reset();
-  mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: ['eq-sandbox', 'calendar', 'vault', 'projects'],
+  mock.put('site', 'prefs', { lang: 'auto', theme: 'auto', start: '/', apps: ['eq-sandbox', 'calendar', 'todo', 'vault', 'projects'],
                               home: [{ app: 'calendar', widget: 'today' }, { app: 'eq-sandbox', widget: 'boards' }, { app: 'vault', widget: 'recent' },
                                      { app: 'projects', widget: 'mine' }, { app: 'vault', widget: 'home' }, { app: 'eq-sandbox', widget: 'launcher' },
-                                     { app: 'calendar', widget: 'tasks' }],
+                                     { app: 'todo', widget: 'tasks' }],
                               seen: ['eq-sandbox', 'wordgen', 'agents'] });
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() }]);
   const page = await ctx.newPage();
@@ -111,7 +111,7 @@ const MEASURE = (scope) => {
   await menuAt('.widgets .widget:nth-child(2)');
   await measure('cell-menu', '.menu[role=menu]');
   await page.keyboard.press('Escape');
-  await page.click('.widgets > button.add-widget');
+  await page.click('.home-foot .add-widget');
   await page.waitForSelector('dialog[open] .pick-list');
   await page.hover('dialog .pick-row[data-app="eq-sandbox"][data-widget="boards"]');
   await page.waitForSelector('dialog .pick-preview .widget-list');
@@ -220,15 +220,15 @@ const MEASURE = (scope) => {
   await visit('/agents/runs/run:b1', 'ul.branches');
   await measure('run-branches', 'main');
 
-  // the public board: the notices, a hidden share's card as an administrator sees it, a share's copy
+  // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
   mock.boardAdmin(true);
   Object.assign(mock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
   await visit('/board', '.notice');
   await measure('board', 'main');
-  await page.click('[data-share=s1] h3 button');
-  await page.waitForSelector('dialog[open] .flow-canvas');
-  await measure('share', 'dialog');
-  await page.keyboard.press('Escape');
+  await page.click('.notice summary');
+  await page.click('[data-share=s1] summary');
+  await page.waitForSelector('[data-share=s1] .flow-canvas');
+  await measure('board-open', 'main');
   mock.boardAdmin(false);
 
   // disabled controls are allowed to be dim (WCAG exempts them); everything else must reach 4.5:1

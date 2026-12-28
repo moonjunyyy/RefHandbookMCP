@@ -118,7 +118,7 @@ const MEASURE = (finger) => {
       }
     }
     // a switch takes Enter: the sign-in's and a page of the site's own
-    for (const [path, ready] of [['/auth/login', 'section.card form'], ['/handbook/tree', '.kg-rows[data-rows]']]) {
+    for (const [path, ready] of [['/auth/login', 'section.card form'], ['/vault/v1/Ideas/Operators.md', '.note-body']]) {
       await page.setViewportSize({ width: 1100, height: 900 });
       await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' });
       await page.waitForSelector(ready);

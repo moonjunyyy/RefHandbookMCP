@@ -243,6 +243,74 @@ def test_no_effort_puts_no_field():
         assert _step(a, http, effort=None).effort is None and http.sent() == [None]
 
 
+def test_an_agents_effort_is_its_own_then_its_routes_then_the_runs():
+    from refhandbook.agents.team import check_effort, check_grant, effort_of
+
+    g = check_grant({"effort": "medium", "routes": [
+        {"key": "anthropic/main", "model": "a", "roles": ["lead"], "effort": "XHigh"},
+        {"key": "gemini/main", "model": "g", "roles": ["worker", "verifier"]}]})
+    assert g["routes"][0]["effort"] == "xhigh" and "effort" not in g["routes"][1]
+    agent = lambda route, **a: {"attrs": {"route": route, **a}}  # noqa: E731
+    assert effort_of(g, agent(0)) == "xhigh" and effort_of(g, agent(1)) == "medium"
+    assert effort_of(g, agent(0, effort_own="low")) == "low" and effort_of(g, agent(0), 1) == "medium"
+    assert effort_of({"routes": []}, agent(3)) == ""
+    assert check_effort(None) == "" and check_effort("minimal") == "minimal"
+    for bad in ({"effort": "hard"}, {"routes": [{"key": "anthropic/main", "model": "a", "effort": "hard"}]}):
+        with pytest.raises(TeamError):
+            check_grant({"routes": [{"key": "anthropic/main", "model": "a"}], **bad})
+
+
+def test_a_block_and_its_helpers_think_as_hard_as_each_is_set(tmp_path, ks):
+    """A flow: a team block at high whose helpers are at low, then a block that sets nothing. Each call carries its own
+    level, and what a model gave in its place is told apart from what was set."""
+    ks.put("moon", "anthropic", "main", "test-secret-0002")
+    asked = []
+
+    class Told(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.agent["goal"].splitlines()[0], opts.effort))
+            s = await super().step(http, key, model, system, tools, history, opts)
+            s.effort = "medium" if opts.effort == "low" else opts.effort
+            return s
+
+    def policy(agent, history, system):
+        if agent["goal"].startswith("lead it"):
+            if not _turns(history):
+                return {"calls": [("spawn", {"mode": "fresh", "role": "worker", "goal": "help"})]}
+            if _turns(history) == 1:
+                return {"calls": [("wait", {})]}
+        return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
+
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: Told(policy))
+    from refhandbook.agents import flows
+    flow = flows.check({"steps": [
+        {"id": "a", "title": "A", "key": "anthropic/main", "model": "m", "command": "lead it", "team": True,
+         "effort": "high", "helper_effort": "low"},
+        {"id": "b", "title": "B", "key": "anthropic/main", "model": "m", "command": "end it"}],
+        "edges": [{"from": "a", "to": "b"}], "start": "a"})
+    assert "effort" not in flow["steps"][1]
+    with crew.lock:
+        run = crew.team.begin("", {"effort": "medium", "max_agents": 4}, title="t", flow=flow)
+        C.mark(crew.ws, run)
+    asyncio.run(_drive(crew, run))
+    assert set(asked) == {("lead it", "high"), ("help", "low"), ("end it", "medium")}
+    root = crew.team.tree(run)[0]
+    lead, last = root["children"]
+    assert (lead["asked"], lead["effort"]) == ("high", "high") and (last["asked"], last["effort"]) == ("medium", "medium")
+    assert (lead["children"][0]["asked"], lead["children"][0]["effort"]) == ("low", "medium")
+    from refhandbook.agents_api import _tree
+    assert any(" · effort medium (set low) · " in x for x in _tree([root]))
+
+
+def test_a_routing_table_reads_as_a_block_with_its_levels():
+    from refhandbook.agents import flows
+
+    f = flows.from_grant("do it", {"routes": [{"key": "a/x", "model": "m", "roles": ["lead"], "effort": "high"},
+                                              {"key": "a/x", "model": "n", "roles": ["worker"], "effort": "low"}]})
+    assert f["steps"][0]["effort"] == "high" and f["steps"][0]["helper_effort"] == "low"
+    assert "effort" not in flows.from_grant("do it", {"routes": [{"key": "a/x", "model": "m", "roles": ["*"]}]})["steps"][0]
+
+
 # ── the routing policy ───────────────────────────────────────────────────
 
 
@@ -366,7 +434,7 @@ def test_the_tree_shows_the_effort_level_sent(tmp_path, ks):
     assert tree[0]["effort"] == "high"
     from refhandbook.agents_api import _tree
 
-    assert " · effort high · " in _tree(tree)[0]
+    assert " · effort high (set xhigh) · " in _tree(tree)[0]  # both, where they differ
     (tmp_path / "b").mkdir()
     crew2 = _crew(tmp_path / "b", ks, lambda agent, history, system: {"calls": [("finish", {"outcome": "done",
                                                                                           "text": "ok"})]})
@@ -702,7 +770,7 @@ def test_the_installed_code_imports_without_the_dev_packages():
     src = pathlib.Path(__file__).resolve().parents[2] / "src"
     mods = sorted(".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__")
                   for p in src.rglob("*.py") if not p.name.startswith("._")
-                  and not {"__pycache__", "recipes"} & set(p.parts))  # recipes are scripts the sandbox runs
+                  and not {"__pycache__", "recipes", "scripts"} & set(p.parts))  # these run in the sandbox, not in the server
     code = ("import sys, importlib\n"
             "for dev in ('httpx', 'pytest'): sys.modules[dev] = None\n"
             f"for m in {mods!r}:\n"
@@ -821,7 +889,8 @@ def test_a_flow_is_blocks_and_named_arrows():
     assert flows.routes(f) == [{"key": KEY, "model": "claude-opus-5-5", "roles": ["lead", "worker", "verifier"]},
                                {"key": KEY, "model": "claude-haiku-5-5", "roles": ["lead", "worker", "verifier"]}]
     g = flows.fit({"max_agents": "1", "max_spawns": 1, "max_depth": 0}, f)
-    assert (g["max_agents"], g["max_spawns"], g["max_depth"]) == (2, 10, 1)
+    assert (g["max_agents"], g["max_spawns"], g["max_depth"]) == (1, 1, 1) and flows.own_tickets(f) == 10
+    assert flows.fit(flows.limits(g), f) == g  # fitted again (a run started again) it stays as it is
     assert flows.choose(f, "write", None)["to"] == "review"  # one arrow: nothing to choose
     assert flows.choose(f, "review", " 통과 ")["to"] == "publish" and flows.choose(f, "review", None) is None
     assert flows.choose(f, "publish", None) is None  # no arrow: the end
@@ -904,6 +973,285 @@ def test_a_loop_stops_at_its_visits_and_a_missing_choice_ends_it(tmp_path, ks):
     asyncio.run(_drive(crew, run))
     path = crew.g.node(crew.team.root(run))["attrs"]["flow_path"]
     assert [x["step"] for x in path] == ["write", "review", "publish"]
+
+
+# ── a flow's shape: who runs on what, whose tickets are whose, and that it ends ──
+
+ROUND = {"steps": [block("plan", "plan the work", model="claude-fable-5-1"),
+                   block("work", "do the work", team=True)],
+         "edges": [{"from": "plan", "to": "work"}, {"from": "work", "to": "plan"}]}  # round and round: no end drawn
+
+
+def round_policy(rounds, spawn=None, seen=None):
+    """plan: goes on until it has run `rounds` times, then says the end; work: spawns, waits, reports."""
+    seen = {} if seen is None else seen
+
+    def policy(agent, history, system):
+        goal, t = agent["goal"], _turns(history)
+        if goal.startswith("plan"):
+            if t == 0:
+                seen["plan"] = seen.get("plan", 0) + 1
+            nxt = {"next": "끝"} if seen["plan"] > rounds else {"next": "WORK"} if seen["plan"] > 1 else {}
+            return {"calls": [("finish", {"outcome": "done", "text": f"plan {seen['plan']}", **nxt})]}
+        if goal.startswith("do the work"):
+            if t == 0 and spawn:
+                return {"calls": [("spawn", spawn)]}
+            if t == 1 and spawn:
+                seen.setdefault("spawned", []).append(_results(history)[-1]["text"])
+                return {"calls": [("wait", {})]}
+            again = {"next": "PLAN"} if re.search(r"for the \d+[a-z]{2} time", str(history)) else {}
+            return {"calls": [("finish", {"outcome": "done", "text": "worked", **again})]}
+        return {"calls": [("finish", {"outcome": "done", "text": f"part: {goal}"})]}
+    return policy
+
+
+def _flow_run(crew, flow, grant=None, goal="x"):
+    run = crew.team.begin(goal, grant or {}, flow=flow)
+    C.mark(crew.ws, run)
+    return run
+
+
+def _helpers(crew, run):
+    blocks = {x["agent"] for x in crew.g.node(crew.team.root(run))["attrs"]["flow_path"]}
+    return [a for a in crew.team.agents(run) if a["attrs"].get("parent") in blocks]
+
+
+def test_a_flow_drawn_with_no_end_is_ended_by_a_block_that_comes_round(tmp_path, ks):
+    """The user's 'Research and Validate': every block has an arrow out, so no agent could end the run."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, round_policy(2, spawn={"mode": "fresh", "goal": "a part"}))
+    run = _flow_run(crew, {**ROUND, "max_visits": 15})
+    asyncio.run(_drive(crew, run))
+    root = crew.g.node(crew.team.root(run))["attrs"]
+    assert [x["step"] for x in root["flow_path"]] == ["plan", "work", "plan", "work", "plan"]
+    assert root["flow_end"] == "end" and root["flow_path"][-1]["next"] == "끝"
+    assert crew.team.result(run)["attrs"]["outcome"] == "done"
+    first, again = (crew.g.node(root["flow_path"][i]["agent"])["attrs"]["choices"] for i in (0, 2))
+    assert [c["label"] for c in first] == ["WORK"]  # not before it has been round once
+    assert again == [{"label": "WORK", "to": "WORK"}, {"label": "끝", "to": ""}]
+
+
+def test_an_arrow_may_lead_to_the_end(tmp_path, ks):
+    f = flows.check({**ROUND, "edges": [*ROUND["edges"], {"from": "plan", "to": "", "label": "충분"}]}, {KEY})
+    assert f["edges"][-1] == {"from": "plan", "to": "", "label": "충분"} and not flows.endless(f)
+    assert flows.check({**ROUND, "edges": [{"from": "plan", "to": ""}]})["edges"][0]["label"] == "끝"
+    assert flows.endless(flows.check(ROUND)) and not flows.endless(flows.check(REVIEW))
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+
+    def policy(agent, history, system):
+        return {"calls": [("finish", {"outcome": "done", "text": "enough already", "next": "충분"})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, f)
+    asyncio.run(_drive(crew, run))
+    root = crew.g.node(crew.team.root(run))["attrs"]
+    assert [(x["step"], x["next"]) for x in root["flow_path"]] == [("plan", "충분")] and root["flow_end"] == "end"
+    assert crew.team.result(run)["content"] == "enough already"
+
+
+def test_a_block_out_of_turns_stops_the_flow_with_that_reason(tmp_path, ks):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, lambda a, h, s: {"calls": [("recall", {"query": "x"})]})
+    run = _flow_run(crew, ROUND, {"max_steps": 3})
+    asyncio.run(_drive(crew, run))
+    a = crew.g.node(run)["attrs"]
+    assert a["phase"] == "failed" and a["error"] == "'PLAN' cancelled: its 3 model turns are used up"
+
+
+def test_helpers_never_take_a_blocks_ticket(tmp_path, ks):
+    """d150ec72: helpers used up what the loop's blocks needed, and the conductor waited for a slot for good."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {}
+    crew = _crew(tmp_path, ks, round_policy(99, spawn={"mode": "split", "parts": [{"goal": f"part {i}"} for i in range(3)]},
+                                            seen=seen))
+    run = _flow_run(crew, {**ROUND, "max_visits": 4}, {"max_agents": 2, "max_spawns": 5})
+    asyncio.run(_drive(crew, run))
+    root = crew.g.node(crew.team.root(run))["attrs"]
+    assert len(root["flow_path"]) == 8 and "'PLAN' would run more than 4 times" in root["flow_end"]
+    assert len(_helpers(crew, run)) == 5  # the user's number, all of it the helpers'
+    assert "used up" in seen["spawned"][-1]
+    assert crew.team.grant(run)["max_spawns"] == 5  # kept as set: starting the run again does not grow it
+
+
+def test_a_flow_that_cannot_open_a_block_ends_and_says_why(tmp_path, ks):
+    """A run approved before blocks had tickets of their own: with none left it ends, instead of waiting for good."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, round_policy(99))
+    run = _flow_run(crew, {**ROUND, "max_visits": 4})
+    g = crew.g
+    for (nid,) in g.db.execute("SELECT id FROM k_nodes WHERE type = 'ticket' AND json_extract(attrs, '$.run') = ?", (run,)).fetchall():
+        if int("".join(c for c in nid.rsplit(":", 1)[1] if c.isdigit())) >= 4 or not nid.rsplit(":", 1)[1].isdigit():
+            g.delete_node(nid, actor="kernel")
+    asyncio.run(_drive(crew, run))
+    root = g.node(crew.team.root(run))["attrs"]
+    assert [x["step"] for x in root["flow_path"]] == ["plan", "work", "plan"]
+    assert "'WORK' could not start" in root["flow_end"] and "no ticket left" in root["flow_end"]
+    assert crew.team.result(run)["attrs"]["outcome"] == "partial"
+
+
+@pytest.mark.parametrize("helper,asks,got", [
+    ({}, None, "claude-opus-5-5"),  # nothing said: the block's own model, not the first block's
+    ({"helper_key": KEY, "helper_model": "claude-haiku-5-5"}, None, "claude-haiku-5-5"),
+    ({"helper_model": "*"}, None, "claude-opus-5-5"),  # left to the agent: its own unless it names one
+    ({"helper_model": "*"}, "claude-fable-5-1", "claude-fable-5-1"),
+])
+def test_a_team_blocks_helpers_run_on_the_model_its_block_says(tmp_path, ks, helper, asks, got):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    flow = {"steps": [ROUND["steps"][0], {**ROUND["steps"][1], **helper}], "edges": [{"from": "plan", "to": "work"}]}
+    crew = _crew(tmp_path, ks, round_policy(99, spawn={"mode": "fresh", "goal": "a part", **({"model": asks} if asks else {})}))
+    run = _flow_run(crew, flow)
+    asyncio.run(_drive(crew, run))
+    assert [a["attrs"]["model"] for a in _helpers(crew, run)] == [got]
+    work = crew.g.node(crew.g.node(crew.team.root(run))["attrs"]["flow_path"][1]["agent"])
+    brief = C.Transcript(C.run_dir(crew.ws, run) / work["attrs"]["transcript"]).lines()[0]["entries"][0]["text"]
+    assert ("claude-fable-5-1" in brief) == (helper.get("helper_model") == "*") and got in brief
+
+
+def test_a_helpers_model_is_the_users_to_choose_and_a_plain_block_works_alone(tmp_path, ks):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {}
+    crew = _crew(tmp_path, ks, round_policy(99, spawn={"mode": "fresh", "goal": "a part", "model": "claude-fable-5-1"}, seen=seen))
+    run = _flow_run(crew, {**ROUND, "edges": ROUND["edges"][:1]})
+    asyncio.run(_drive(crew, run))
+    assert not _helpers(crew, run) and "run on claude-opus-5-5" in seen["spawned"][0]
+    tools = {}
+
+    class Listing(P.Fake):
+        async def step(self, http, secret, model, system, tools_, history, opts):
+            tools[opts.agent["goal"].split()[0]] = {x.name for x in tools_}
+            return await super().step(http, secret, model, system, tools_, history, opts)
+
+    def policy(agent, history, system):
+        if agent["goal"].startswith("plan") and _turns(history) == 0:
+            return {"calls": [("spawn", {"mode": "fresh", "goal": "do it for me"})]}
+        return {"calls": [("finish", {"outcome": "done", "text": (_results(history) or [{"text": ""}])[-1]["text"]})]}
+
+    (tmp_path / "b").mkdir()
+    fake = Listing(policy)
+    crew = _crew(tmp_path / "b", ks, policy, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {**ROUND, "edges": ROUND["edges"][:1]})
+    asyncio.run(_drive(crew, run))
+    path = crew.g.node(crew.team.root(run))["attrs"]["flow_path"]
+    assert len(crew.team.agents(run)) == 3  # the conductor and the two blocks
+    assert "works alone" in crew._exit(crew.team.root(run), path[0]["agent"])["content"]
+    assert not {"spawn", "wait", "cancel"} & tools["plan"] and {"spawn", "wait", "cancel"} <= tools["do"]
+
+
+def test_a_block_names_what_its_helpers_run_on():
+    lead = block("a", "lead it", team=True)
+    f = flows.check({"steps": [{**lead, "helper_key": KEY, "helper_model": "claude-haiku-5-5"}]}, {KEY})
+    assert {r["model"] for r in flows.routes(f)} == {"claude-opus-5-5", "claude-haiku-5-5"}
+    assert "helper_model" not in flows.check({"steps": [{**lead, "team": False, "helper_model": "*"}]})["steps"][0]
+    for bad, why in (({"helper_model": "claude-haiku-5-5"}, "a key"), ({"helper_key": KEY}, "a model"),
+                     ({"helper_key": "other/k", "helper_model": "m"}, "not a key you registered")):
+        with pytest.raises(TeamError, match=why):
+            flows.check({"steps": [{**lead, **bad}]}, {KEY})
+    g = flows.fit({"max_agents": 1, "max_spawns": 1, "max_depth": 0}, f)
+    assert (g["max_agents"], g["max_spawns"], g["max_depth"]) == (2, 2, 2)  # room for one helper beside the block
+    # a run of before flows, its workers on a cheaper route: the block keeps them there
+    f = flows.from_grant("do it", {"routes": [{"key": KEY, "model": "claude-opus-5-5", "roles": ["lead"]},
+                                              {"key": KEY, "model": "claude-haiku-5-5", "roles": ["worker"]}]})
+    assert (f["steps"][0]["model"], f["steps"][0]["helper_model"]) == ("claude-opus-5-5", "claude-haiku-5-5")
+
+
+def test_agents_that_all_wait_for_a_place_are_told_to_go_on(tmp_path, ks):
+    """One agent at once, and it waits for one it asked for: nothing could ever start."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = []
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t < 2:
+            return {"calls": [("spawn", {"mode": "split", "parts": [{"goal": "a"}, {"goal": "b"}]}) if t == 0 else ("wait", {})]}
+        seen.append(_results(history)[-1]["text"])
+        return {"calls": [("finish", {"outcome": "done", "text": "did it myself"})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _start(crew, max_agents=1)
+    asyncio.run(_drive(crew, run))
+    assert crew.team.result(run)["content"] == "did it myself"
+    assert seen[0].count("not started") == 2 and "do it yourself" in seen[0]
+
+
+def test_a_run_that_cannot_be_planned_does_not_hold_the_others(tmp_path, ks, monkeypatch):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, lambda a, h, s: {"calls": [("finish", {"outcome": "done", "text": "ok"})]})
+    runs = sorted(_start(crew, goal=f"g{i}") for i in range(2))
+    plan = crew._plan
+
+    def broken(run):
+        if run == runs[0]:
+            raise RuntimeError("no such column")
+        return plan(run)
+
+    monkeypatch.setattr(crew, "_plan", broken)
+    asyncio.run(_drive(crew, runs[1]))
+    assert crew.g.node(runs[1])["attrs"]["phase"] == "done"
+    assert "no such column" in crew.g.node(runs[0])["attrs"]["stuck"]
+
+
+def test_the_tree_says_which_block_an_agent_is_and_whose_helper(tmp_path, ks):
+    from refhandbook import agents_api
+    from refhandbook.agents import api
+
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, round_policy(1, spawn={"mode": "fresh", "goal": "a part"}))
+    run = _flow_run(crew, {**ROUND, "max_visits": 5})
+    asyncio.run(_drive(crew, run))
+    top, = crew.team.tree(run)
+    assert top["conductor"] and [(x["block"], x["visit"], x["team"]) for x in top["children"]] == [
+        ("PLAN", 1, False), ("WORK", 1, True), ("PLAN", 2, False)]
+    helper, = top["children"][1]["children"]
+    assert helper["block"] is None and helper["role"] == "worker"
+    lines = agents_api._tree([top])
+    assert "conductor" in lines[0] and "claude" not in lines[0]
+    assert "PLAN" in lines[1] and "helper" in lines[3] and "'PLAN' #2" in lines[4]
+    assert api._run_summary(crew.team, crew.g.node(run))["agents"] == 4  # the conductor is no agent of the user's
+
+
+def test_what_a_run_shared_and_handed_in_stands_in_the_order_it_was_written(tmp_path, ks):
+    """Ids as text put n10 before n2: the page's list was out of order, and its last fifty were not the latest."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+
+    def policy(agent, history, system):
+        if _turns(history) == 0:
+            return {"calls": [("note", {"text": f"step {i}", "post": True}) for i in range(1, 13)]}
+        return {"calls": [("finish", {"outcome": "done", "text": "# All done\n\nin twelve steps",
+                                      "refs": [r["text"] for r in reversed(_results(history))]})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, {"steps": [block("a", "do it")]})
+    asyncio.run(_drive(crew, run))
+    t, steps = crew.team, [f"step {i}" for i in range(1, 13)]
+    assert [n["content"] for n in t.board(run)] == steps
+    top, = t.tree(run)
+    one, = top["children"]
+    assert one["began"] <= one["ended"] and one["handed"]["outcome"] == "done"
+    assert one["handed"]["text"] == "All done" and one["handed"]["more"]  # its first line; the rest is asked for
+    got = t.handin(run, one["handed"]["id"])
+    assert got["text"].endswith("in twelve steps") and [n["content"] for n in got["notes"]] == steps
+    late = t.note(run, one["id"], "from two of them", refs=[got["notes"][11]["id"], got["notes"][1]["id"]])
+    assert [n["content"] for n in t.rests_on(late)] == ["step 2", "step 12"]
+    with pytest.raises(TeamError, match="not something handed in"):
+        t.handin(run, "n1")
+
+
+def test_an_agent_is_told_which_repositories_it_may_only_read(tmp_path, ks, monkeypatch):
+    from refhandbook.agents import branches as B
+
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    crew = _crew(tmp_path, ks, lambda a, h, s: {"calls": [("finish", {"outcome": "done", "text": "ok"})]})
+    root = tmp_path / "data" / crew.ws.owner
+    root.mkdir(parents=True)
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    with crew.lock:
+        crew.ws.set_policy("dev", actor="user", mounts=[{"source": str(root), "target": "/W", "rw": True}])
+    run = _start(crew, policy="dev")
+    with B.Branches(C.run_dir(crew.ws, run), run)._locked() as m:
+        m.made, m.repos = True, [B.Repo("/x", "a", "/W/a", "a-1", state="closed", why="git said no")]
+    asyncio.run(_drive(crew, run))
+    brief = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
+    assert "Read-only in this run" in brief and "/W/a (git said no)" in brief and "switch to no other" in brief
 
 
 def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_of_them(tmp_path, ks, monkeypatch):
@@ -990,6 +1338,62 @@ def test_the_model_lists_say_what_each_model_takes():
         {"id": "auto", "pricing": {"prompt": "-1", "completion": "-1"}}]})
     assert c["x/y"]["price"] == {"input": 1e-06, "output": 4e-06, "cache_read": 1e-07} and c["auto"] == {}
     assert _catalog(P.OpenAI(), {"data": [{"id": "b"}, {"id": "a"}]}) == {"a": {}, "b": {}}
+
+
+def test_gemini_says_its_levels_in_its_own_description():
+    """Google's model list says whether a model thinks, not how: the levels are the values of the request's field in its
+    discovery document, found along the path the adapter writes the level to."""
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    seen = []
+    described = {"schemas": {
+        "GenerateContentRequest": {"properties": {"generationConfig": {"$ref": "GenerationConfig"}}},
+        "GenerationConfig": {"properties": {"thinkingConfig": {"$ref": "ThinkingConfig"}}},
+        "ThinkingConfig": {"properties": {"thinkingLevel": {"type": "string", "enum": [
+            "THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]}}}}}
+
+    class Http:
+        async def get(self, url, headers=None):
+            seen.append(url)
+            d = described if "discovery" in url else {"models": [
+                {"name": "models/g3", "supportedGenerationMethods": ["generateContent"], "thinking": True},
+                {"name": "models/old", "supportedGenerationMethods": ["generateContent"]}]}
+            return Response(200, {}, jsonlib.dumps(d).encode())
+
+    got = asyncio.run(P.Gemini().catalog(Http(), ""))
+    assert got == {"g3": {"effort": ["minimal", "low", "medium", "high", "xhigh"]}, "old": {}}
+    assert seen[1] == "https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta"
+    seen.clear()
+    asyncio.run(P.Gemini("https://proxy.example.org/v1beta").catalog(Http(), ""))  # another server: its list alone
+    assert len(seen) == 1
+
+
+def test_an_old_model_list_is_read_again_and_keeps_what_was_learned(tmp_path, ks):
+    ks.put("moon", "gemini", "main", "test-secret-0001", models=["g3"], model_info={"g3": {}})
+    ks.learn("moon", "gemini", "main", "g3", ["xhigh"])
+    assert ks.info("moon", "gemini", "main").levels["g3"] == [x for x in P.EFFORT_SCALE if x != "xhigh"]
+    asked = []
+
+    class Listing(P.Fake):
+        async def catalog(self, http, key):  # noqa: ANN001
+            asked.append(key)
+            return {"g3": {"effort": ["low", "high", "xhigh"]}, "g4": {"effort": ["low"]}}
+
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: Listing(
+        lambda agent, history, system: {"calls": [("finish", {"outcome": "done", "text": "ok"})]}))
+    asyncio.run(_drive(crew, _start(crew, routes=[{"key": "gemini/main", "model": "g3", "roles": ["*"]}])))
+    assert asked == []  # the list is of today
+    with ks._db() as db:
+        db.execute("UPDATE api_keys SET listed = 0")  # a key kept before the time was
+    for _ in range(2):
+        asyncio.run(_drive(crew, _start(crew, routes=[{"key": "gemini/main", "model": "g3", "roles": ["*"]}])))
+    assert asked == ["test-secret-0001"]
+    info = ks.info("moon", "gemini", "main")
+    assert info.models == ["g3", "g4"] and info.levels == {"g3": ["low", "high"], "g4": ["low"]}
+    assert ks.relist("moon", "gemini", "main", {"g3": {"effort": ["low", "high", "xhigh", "max"]}})["g3"] == {
+        "effort": ["low", "high", "xhigh", "max"]}  # its provider says otherwise now: what was refused is asked again
 
 
 def test_a_level_the_model_does_not_list_is_never_sent():

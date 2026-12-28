@@ -6,24 +6,13 @@
 // added. The app's page says more — what it does, the widgets it offers the main page, its links — and its one
 // action is 추가, or 열기 with 빼기 beside it. Seeing the store marks every app seen (its "new" tag goes).
 
-import { button, cellsOf, choice, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
+import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
-import { t } from '../lib/i18n';
-import { copyText } from '../lib/clipboard';
+import { t } from '../i18n/site';
+import { setOn } from '../lib/added';
+import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 const ALL = '';
-
-/** Add an app or take it out: it enters (leaves) the person's apps and, when they arranged their main page by
- * hand, its launcher enters (its widgets leave) that arrangement. */
-export async function setOn(c: Card, on: boolean): Promise<void> {
-  await savePrefs(() => {
-    const apps = on ? [...prefs.apps.filter(x => x !== c.id), c.id] : prefs.apps.filter(x => x !== c.id);
-    let home = prefs.home;
-    if (home.length || prefs.homeCustomized) home = on ? [...home.filter(p => p.app !== c.id || p.widget !== 'launcher'), { app: c.id, widget: 'launcher' }]
-      : home.filter(p => p.app !== c.id);
-    return { apps, home };
-  });
-}
 
 const fresh = (c: Card) => prefs.seen.length > 0 && !prefs.seen.includes(c.id);
 const mark = (c: Card, big = true) => h('span', { class: `app-icon${big ? ' big' : ''}`, 'aria-hidden': 'true' }, c.icon || c.title.slice(0, 1));
@@ -78,7 +67,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
       !!frame.uid && h('div', { class: 'app-tools' }, add(c)));
   }
   function add(c: Card): HTMLButtonElement {
-    const b = button(t('추가'), async () => { await setOn(c, true); draw(); }, 'secondary');
+    const b = button(t('추가'), async () => { await setOn(c, true); draw(); flash('ok', t('{app}을(를) 추가했습니다.', { app: c.title }), { label: t('홈에서 보기'), run: () => go('/') }); }, 'secondary');
     b.setAttribute('aria-label', t('{app} 추가', { app: c.title }));
     return b;
   }
@@ -138,9 +127,9 @@ export async function app(id: string): Promise<void> {
   const widgets = widgetsOf(c);
   replace(main(), head, acts,
     c.about && h('p', { class: 'about' }, c.about),
-    section(t('홈에 올릴 수 있는 위젯'), h('ul', { class: 'plain' }, widgets.map(w => h('li', null, w.title, ' ', h('span', { class: 'muted small' }, `${cellsOf(sizeOf(w.size)).cols}×${cellsOf(sizeOf(w.size)).rows}`))))),
+    c.code.length > 0 && section(t('연결 주소'), h('ul', { class: 'plain addresses' }, c.code.map(address))),  // an app that is addresses is its addresses first
     c.links.length > 0 && section(t('링크'), h('ul', { class: 'plain' }, c.links.map(l => h('li', null, link(l.href, l.label))))),
-    c.code.length > 0 && section(t('연결 주소'), h('ul', { class: 'plain addresses' }, c.code.map(address))));
+    section(t('홈에 올릴 수 있는 위젯'), h('ul', { class: 'plain' }, widgets.map(w => h('li', null, w.title, ' ', h('span', { class: 'muted small' }, isUnit(sizeOf(w.size)) ? t('아이콘') : `${cellsOf(sizeOf(w.size)).cols}×${cellsOf(sizeOf(w.size)).rows}`))))));
   markSeen();
 }
 

@@ -8,6 +8,7 @@ A card file is short and has one shape:
     GOAL: <what following it achieves>       optional
     TAGS: signal                             optional; start lists a signal card under SIGNALS, a skill card under CAN
     KIND: reference                          optional; a reference card's text follows the blank line as it is
+    SOURCE: <where what it says comes from>  optional; shown as the procedure's last note
 
     * <what to do at once, before reading on>
     1. <a step>
@@ -31,7 +32,7 @@ PREFIX = "sys-"
 MAX_CARD = 1600   # characters of a card file
 MAX_STEPS = 7     # numbered steps of a procedure
 MAX_LINE = 280    # one step, caution or immediate item
-HEAD = re.compile(r"^(WHEN|KEYS|GOAL|TAGS|KIND):\s*(.*)$")
+HEAD = re.compile(r"^(WHEN|KEYS|GOAL|TAGS|KIND|SOURCE):\s*(.*)$")
 STEP = re.compile(r"^(\d+)\.\s+(.*)$")
 BRANCH = re.compile(r"^IF\s+(.+?):\s*(.*?)(?:\s+>>\s*(\S+))?$")  # IF <when>: <text> >> <card>
 GOTO = re.compile(r"^(.*?)\s+>>\s*(\S+)$")  # <text> >> <card>
@@ -84,6 +85,8 @@ def parse(name: str, text: str) -> dict[str, Any]:
                 items[-1]["text"] += " " + line.strip()
             else:
                 raise CardError(f"{name}: a procedure's lines begin with '* ', 'N. ' or '! ': {line[:40]!r}")
+        if head.get("SOURCE"):
+            items.append({"text": f"Source: {head['SOURCE']}", "kind": "note"})
     entry = {"id": PREFIX + name.lower(), "title": lines[0][2:].strip(), "kind": kind, "condition": head["WHEN"],
              "objective": head.get("GOAL", ""), "body": body, "items": items,
              "triggers": [k.strip() for k in head["KEYS"].split(";") if k.strip()],

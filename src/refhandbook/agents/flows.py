@@ -1,16 +1,23 @@
 """Flows: a run drawn as blocks and arrows (docs/agents.md "Flows").
 
 A block is one agent: a title, a key and model of the user's, and a command (what it is told to do).
-A team block's agent leads: it may split its command among helpers it spawns (any of the flow's models)
-and returns one result; a plain block does its command itself.
-An arrow from A to B is a next action, named (a label, e.g. "검토 필요", "완료"). When a block's agent
-finishes, it chooses which of its arrows to follow (finish(next=<label>)); with one arrow there is
-nothing to choose, with none the flow ends there. The block the arrow leads to gets the previous
-block's result (its text, and the notes it carried) after its own command. Arrows may lead back: a
-block runs at most `max_visits` times in a run, and the flow stops when one would run once more.
+A plain block's agent works alone. A team block's leads: it may split its command among helpers it
+spawns, and returns one result. The user says what the helpers run on (`helper_key`, `helper_model`):
+nothing said, the block's own key and model; "*", any model of the flow, by the agent's own choice.
+An arrow from A to B is a next action, named (a label, e.g. "검토 필요", "완료"); one that leads nowhere
+(`to`: "") leads to the end of the run. When a block's agent finishes, it chooses which of its arrows
+to follow (finish(next=<label>)); with one arrow there is nothing to choose, with none the flow ends
+there. The block the arrow leads to gets the previous block's result (its text, and the notes it
+carried) after its own command. Arrows may lead back: a block runs at most `max_visits` times in a
+run, and the flow stops when one would run once more. A flow drawn with no end at all (`endless`) can
+be ended by any block that has come round again: it is offered the end beside its arrows (`ways`).
+A block may set how hard its agent thinks (`effort`), and a team block that of its helpers
+(`helper_effort`); one that does not leaves it to the run's (team.effort_of).
 
 A run with a flow is conducted, not led: its root agent is the crew's conductor, which never calls a
 model. The run's routing is the blocks' keys and models; the user sets only the limits and levels.
+The limits on agents are the helpers' and the blocks' at work: the conductor has a place of its own,
+and every block has a ticket for each time it may run (`own_tickets`), which no helper can take.
 
 Every preset is a flow; a goal with a routing table (a preset or run of before flows, or a run Claude
 asked for) reads as a flow of one team block (from_grant), so all of them open in the same editor.
@@ -24,11 +31,14 @@ from typing import Any
 
 from portal.i18n import t
 
-from .team import ROLES, TeamError, check_grant
+from .team import ROLES, TeamError, check_effort, check_grant
 
 STEP_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 MAX_STEPS = 32
 MAX_VISITS = 20
+EFFORT_FIELDS = ("effort", "helper_effort")  # kept on a block only where it sets one
+ANY = "*"  # a team block's helper_model: whichever of the flow's models its agent names
+END = "end"  # what an agent may call the end of the run, whatever the arrow to it is named
 
 
 def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
@@ -61,15 +71,17 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         command = str(s.get("command", "")).strip()
         if not command:
             raise TeamError(f"block {title}: a command (what it is told to do)")
+        levels = {k: check_effort(s.get(k), f"block {title}: ") for k in EFFORT_FIELDS}
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
-                      "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y"))})
+                      "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
+                      **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
-        a, b = str((e or {}).get("from", "")), str((e or {}).get("to", ""))
-        if a not in ids or b not in ids:
+        a, b = str((e or {}).get("from", "")), str((e or {}).get("to") or "")
+        if a not in ids or (b and b not in ids):
             raise TeamError(f"an arrow {a or '?'} → {b or '?'} joins blocks that are not in the flow")
-        label = " ".join(str((e or {}).get("label", "")).split())[:60] or titles[b]
+        label = " ".join(str((e or {}).get("label", "")).split())[:60] or (titles[b] if b else t("끝"))
         if (a, label.lower()) in seen:
             raise TeamError(f"two arrows out of {titles[a]} are both named {label!r}")
         seen.add((a, label.lower()))
@@ -84,6 +96,22 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
     if not 1 <= visits <= MAX_VISITS:
         raise TeamError(f"max_visits: 1–{MAX_VISITS}")
     return {"steps": steps, "edges": edges, "start": start, "max_visits": visits}
+
+
+def _helpers(s: dict[str, Any], title: str, keys: set[str] | None) -> dict[str, str]:
+    """What a team block's helpers run on, as it is kept: nothing where it is the block's own."""
+    key, model = str(s.get("helper_key") or "").strip(), str(s.get("helper_model") or "").strip()
+    if model == ANY:
+        return {"helper_model": ANY}
+    if not key and not model:
+        return {}
+    if "/" not in key:
+        raise TeamError(f"block {title}: a key for its helpers")
+    if keys is not None and key not in keys:
+        raise TeamError(f"block {title}: {key} is not a key you registered")
+    if not model or len(model) > 200 or any(c.isspace() for c in model):
+        raise TeamError(f"block {title}: a model for its helpers")
+    return {"helper_key": key, "helper_model": model}
 
 
 def fill(goal: str, at: dt.datetime) -> str:
@@ -104,10 +132,14 @@ def from_grant(goal: str, grant: dict[str, Any] | None) -> dict[str, Any]:
     serving the lead, else the first), told the goal. Not checked: a grant with no route gives a
     block with no key or model, for the user to choose."""
     routes = (grant or {}).get("routes") or []
-    lead = next((r for r in routes if "lead" in r.get("roles", []) or "*" in r.get("roles", [])),
-                routes[0] if routes else {})
+    serves = lambda role: next((r for r in routes if role in r.get("roles", []) or "*" in r.get("roles", [])), {})  # noqa: E731
+    lead = serves("lead") or (routes[0] if routes else {})
+    worker = serves("worker")
+    levels = {"effort": lead.get("effort"), "helper_effort": worker.get("effort")}
+    if worker and (worker.get("key"), worker.get("model")) != (lead.get("key"), lead.get("model")):
+        levels.update(helper_key=worker.get("key"), helper_model=worker.get("model"))
     return {"steps": [{"id": "main", "title": t("실행"), "key": lead.get("key", ""), "model": lead.get("model", ""),
-                       "command": goal.strip(), "team": True, "x": 40.0, "y": 60.0}],
+                       "command": goal.strip(), "team": True, "x": 40.0, "y": 60.0, **{k: v for k, v in levels.items() if v}}],
             "edges": [], "start": "main", "max_visits": 3}
 
 
@@ -124,23 +156,40 @@ def _num(v: Any) -> float:
 
 
 def routes(flow: dict[str, Any]) -> list[dict[str, Any]]:
-    """The run's routing: each distinct key and model of the blocks, for any role."""
+    """The run's routing: each distinct key and model of the blocks and their helpers, for any role. It lists
+    what may be used; which agent runs on which is each block's own to say (helpers)."""
     out, seen = [], set()
     for s in flow["steps"]:
-        if (s["key"], s["model"]) not in seen:
-            seen.add((s["key"], s["model"]))
-            out.append({"key": s["key"], "model": s["model"], "roles": list(ROLES)})
+        for key, model in ((s["key"], s["model"]), (s.get("helper_key"), s.get("helper_model"))):
+            if key and (key, model) not in seen:
+                seen.add((key, model))
+                out.append({"key": key, "model": model, "roles": list(ROLES)})
     return out
 
 
+def helpers(s: dict[str, Any]) -> dict[str, Any] | None:
+    """What the agents a block's agent spawns run on: {key, model}, with any=True where it may name another of
+    the flow's models; None for a plain block, which works alone."""
+    if not s.get("team"):
+        return None
+    if s.get("helper_key"):
+        return {"key": s["helper_key"], "model": s["helper_model"]}
+    return {"key": s["key"], "model": s["model"], **({"any": True} if s.get("helper_model") == ANY else {})}
+
+
+def own_tickets(flow: dict[str, Any]) -> int:
+    """The agents a flow opens by itself: its conductor, and each block as often as it may run."""
+    return len(flow["steps"]) * flow["max_visits"] + 1
+
+
 def fit(grant: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
-    """The grant a flow runs under, checked: its blocks' routing, the conductor and one block at once, a
-    ticket per block run (each block at most max_visits times), the blocks one level below the conductor.
-    The user's limits stand where they are larger (a block may spawn helpers of its own)."""
+    """The grant a flow runs under, checked: its blocks' routing, and room for a block (one level below the
+    conductor) and, where one is a team, a helper beside it. The user's limits stand where they are larger;
+    the conductor's place and the blocks' tickets come on top of them (Team.approve), so fitting a grant
+    that was fitted changes nothing."""
     cfg = check_grant({**grant, "routes": routes(flow)})
-    n = len(flow["steps"]) * flow["max_visits"] + 1
-    return check_grant({**cfg, "max_agents": max(cfg["max_agents"], 2), "max_spawns": min(1024, max(cfg["max_spawns"], n)),
-                        "max_depth": max(cfg["max_depth"], 1)})
+    least = 2 if any(s.get("team") for s in flow["steps"]) else 1
+    return check_grant({**cfg, "max_agents": max(cfg["max_agents"], least), "max_depth": max(cfg["max_depth"], least)})
 
 
 def step(flow: dict[str, Any], sid: str) -> dict[str, Any]:
@@ -151,10 +200,39 @@ def outs(flow: dict[str, Any], sid: str) -> list[dict[str, str]]:
     return [e for e in flow["edges"] if e["from"] == sid]
 
 
-def choose(flow: dict[str, Any], sid: str, choice: str | None) -> dict[str, str] | None:
-    """The arrow to follow out of a block: the only one, or the one its agent named; None: the end."""
+def endless(flow: dict[str, Any]) -> bool:
+    """Whether no block that can be reached ends the run: each has an arrow out, and none leads to the end."""
+    seen, todo = set(), [flow["start"]]
+    while todo:
+        sid = todo.pop()
+        if sid in seen:
+            continue
+        seen.add(sid)
+        out = outs(flow, sid)
+        if not out or any(not e["to"] for e in out):
+            return False
+        todo += [e["to"] for e in out]
+    return True
+
+
+def ways(flow: dict[str, Any], sid: str, visit: int = 1) -> list[dict[str, str]]:
+    """Where a block's agent may go on its `visit`-th time: its arrows, and the end of the run when the flow is
+    drawn with none and has come round to it again."""
     out = outs(flow, sid)
-    if len(out) <= 1:
-        return out[0] if out else None
+    if visit > 1 and endless(flow):
+        label = t("끝")
+        while any(e["label"].lower() == label.lower() for e in out):  # an arrow has the word already
+            label += "!"
+        return [*out, {"from": sid, "to": "", "label": label}]
+    return out
+
+
+def choose(flow: dict[str, Any], sid: str, choice: str | None, visit: int = 1) -> dict[str, str] | None:
+    """The way out of a block its agent named; with nothing said, its only arrow; None: no such way, or no arrow."""
     want = " ".join((choice or "").split()).lower()
-    return next((e for e in out if e["label"].lower() == want), None)
+    if want:
+        got = next((e for e in ways(flow, sid, visit) if e["label"].lower() == want), None)
+        if got is not None:
+            return got
+    out = outs(flow, sid)
+    return out[0] if len(out) == 1 else None

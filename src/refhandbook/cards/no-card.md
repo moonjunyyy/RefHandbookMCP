@@ -6,4 +6,4 @@ GOAL: the work goes on by judgment inside the procedure, and a situation that wi
 1. Say in one line that no card fits. Never bend the situation to fit a card.
 2. IF how others handle it can be found: that is looked for beside the work >> sys-search
 3. Do the work by judgment, inside the procedure start gave: directives, nodes with their basis, end.
-4. If the situation will recur, save what worked as a card: one situation, short steps, the cues it is found by. Write it in English; the user's words, their terms and the cues stay as the user says them.
+4. IF the situation will recur: what worked is made a card, tried by the words that should find it >> sys-ability

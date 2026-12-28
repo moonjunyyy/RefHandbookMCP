@@ -1,0 +1,170 @@
+# 설정의 "모양"에서 고를 수 있는 것. 목록마다 첫째가 기본값이고, 이름은 언어마다(ko, en) 적는다.
+# 토큰(--accent, --radius …)의 뜻은 src/portal/static/theme.css 와 docs/frame.md §1.3.
+
+# 홈의 칸 수. 0 은 들어가는 만큼.
+columns = [0, 2, 3, 4, 5, 6]
+# 열린 글꼴이 있는 곳(web/fonts.json 의 이름으로 부른다).
+fonts = "/apps/site/fonts/"
+
+corner = [
+  { id = "soft", ko = "둥글게", en = "Soft" },
+  { id = "square", ko = "각지게", en = "Square", tokens = { radius = "3px", radius-s = "2px" } },
+  { id = "round", ko = "더 둥글게", en = "Round", tokens = { radius = "16px", radius-s = "10px" } },
+]
+
+size = [
+  { id = "normal", ko = "보통", en = "Normal" },
+  { id = "small", ko = "작게", en = "Small", tokens = { root-size = "93.75%" } },
+  { id = "large", ko = "크게", en = "Large", tokens = { root-size = "112.5%" } },
+  { id = "larger", ko = "더 크게", en = "Larger", tokens = { root-size = "125%" } },
+]
+
+# 본문(type), 제목(heading), 코드(mono)의 글꼴. 이름만 있는 것은 아래 [font] 에 있다.
+type = [
+  { id = "sans", ko = "기본 고딕", en = "Default sans", group = "sans", files = ["plus-jakarta-sans"] },
+  "pretendard", "wanted-sans", "suit", "spoqa", "noto-sans", "ibm-plex-sans", "nanum-gothic", "nanum-barun-gothic",
+  "nanum-square", "nanum-square-round", "gothic-a1", "gowun-dodum", "sunflower", "inter",
+  { id = "system", ko = "기기 글꼴", en = "The device's", group = "sans", tokens = { sans = "system-ui, sans-serif" } },
+  { id = "humanist", name = "Segoe UI / Noto Sans", group = "sans", tokens = { sans = '"Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif' } },
+  { id = "serif", ko = "기본 명조", en = "Default serif", group = "serif", files = ["gowun-batang"], tokens = { sans = "var(--serif-default)" } },
+  "noto-serif", "nanum-myeongjo", "gowun-batang", "maruburi", "hahmlet", "source-serif",
+  { id = "book", name = "Georgia / Noto Serif", group = "serif", tokens = { sans = 'Georgia, "Noto Serif KR", "Nanum Myeongjo", serif', serif = 'Georgia, "Noto Serif KR", "Nanum Myeongjo", serif' } },
+  "gaegu", "nanum-barun-pen", "hi-melody",
+  { id = "mono", ko = "코드 글꼴로", en = "The code font", group = "mono", tokens = { sans = "var(--mono)", serif = "var(--mono)" } },
+]
+
+heading = [
+  { id = "serif", ko = "기본 명조", en = "Default serif", group = "serif", files = ["gowun-batang"] },
+  { id = "body", ko = "본문과 같게", en = "As the body", group = "sans", tokens = { serif = "var(--sans)" } },
+  "pretendard", "nanum-gothic", "nanum-barun-gothic", "nanum-square", "nanum-square-round", "noto-serif",
+  "nanum-myeongjo", "gowun-batang", "maruburi", "hahmlet", "song-myung", "do-hyeon", "black-han-sans", "jua", "orbit",
+  "gaegu", "nanum-pen", "nanum-brush", "nanum-barun-pen", "hi-melody",
+]
+
+mono = [
+  { id = "default", ko = "기본 고정폭", en = "Default monospace", group = "mono", files = ["jetbrains-mono"] },
+  "jetbrains-mono", "d2coding", "fira-code", "source-code-pro", "ibm-plex-mono", "nanum-gothic-coding",
+  { id = "system", ko = "기기 고정폭", en = "The device's monospace", group = "mono", tokens = { mono = "ui-monospace, monospace" } },
+]
+
+# 글꼴. css 뒤에는 무리(group)의 대체 글꼴이 저절로 붙고, files 는 이름과 다를 때만 적는다.
+[font]
+pretendard          = { ko = "프리텐다드", en = "Pretendard", group = "sans", css = '"Pretendard Variable"' }
+wanted-sans         = { ko = "원티드 산스", en = "Wanted Sans", group = "sans", css = '"Wanted Sans Variable"' }
+suit                = { ko = "수트", en = "SUIT", group = "sans", css = '"SUIT Variable"' }
+spoqa               = { ko = "스포카 한 산스 네오", en = "Spoqa Han Sans Neo", group = "sans", css = '"Spoqa Han Sans Neo"', files = ["spoqa-han-sans-neo"] }
+noto-sans           = { ko = "본고딕 (Noto Sans KR)", en = "Noto Sans KR", group = "sans", css = '"Noto Sans KR Variable"', files = ["noto-sans-kr"] }
+ibm-plex-sans       = { name = "IBM Plex Sans KR", group = "sans", css = '"IBM Plex Sans KR"', files = ["ibm-plex-sans-kr"] }
+nanum-gothic        = { ko = "나눔고딕", en = "Nanum Gothic", group = "sans", css = '"Nanum Gothic"' }
+nanum-barun-gothic  = { ko = "나눔바른고딕", en = "NanumBarunGothic", group = "sans", css = "NanumBarunGothic" }
+nanum-square        = { ko = "나눔스퀘어", en = "NanumSquare", group = "sans", css = "NanumSquare" }
+nanum-square-round  = { ko = "나눔스퀘어라운드", en = "NanumSquareRound", group = "sans", css = "NanumSquareRound" }
+gothic-a1           = { ko = "고딕 A1", en = "Gothic A1", group = "sans", css = '"Gothic A1"' }
+gowun-dodum         = { ko = "고운돋움", en = "Gowun Dodum", group = "sans", css = '"Gowun Dodum"' }
+sunflower           = { name = "Sunflower", group = "sans", css = "Sunflower" }
+inter               = { ko = "Inter + 프리텐다드", en = "Inter + Pretendard", group = "sans", css = '"Inter Variable", "Pretendard Variable"', files = ["inter", "pretendard"] }
+noto-serif          = { ko = "본명조 (Noto Serif KR)", en = "Noto Serif KR", group = "serif", css = '"Noto Serif KR Variable"', files = ["noto-serif-kr"] }
+nanum-myeongjo      = { ko = "나눔명조", en = "Nanum Myeongjo", group = "serif", css = '"Nanum Myeongjo"' }
+gowun-batang        = { ko = "고운바탕", en = "Gowun Batang", group = "serif", css = '"Gowun Batang"' }
+maruburi            = { ko = "마루부리", en = "MaruBuri", group = "serif", css = "MaruBuri" }
+hahmlet             = { ko = "함렛", en = "Hahmlet", group = "serif", css = '"Hahmlet Variable"' }
+source-serif        = { ko = "Source Serif + 본명조", en = "Source Serif + Noto Serif KR", group = "serif", css = '"Source Serif 4 Variable", "Noto Serif KR Variable"', files = ["source-serif-4", "noto-serif-kr"] }
+gaegu               = { ko = "개구", en = "Gaegu", group = "hand", css = "Gaegu" }
+nanum-barun-pen     = { ko = "나눔바른펜", en = "NanumBarunpen", group = "hand", css = "NanumBarunpen" }
+hi-melody           = { ko = "하이멜로디", en = "Hi Melody", group = "hand", css = '"Hi Melody"' }
+song-myung          = { ko = "송명", en = "Song Myung", group = "serif", css = '"Song Myung"' }
+do-hyeon            = { ko = "도현", en = "Do Hyeon", group = "display", css = '"Do Hyeon"' }
+black-han-sans      = { ko = "검은고딕", en = "Black Han Sans", group = "display", css = '"Black Han Sans"' }
+jua                 = { ko = "주아", en = "Jua", group = "display", css = "Jua" }
+orbit               = { name = "Orbit", group = "display", css = "Orbit" }
+nanum-pen           = { ko = "나눔손글씨 펜", en = "Nanum Pen Script", group = "hand", css = '"Nanum Pen Script"', files = ["nanum-pen-script"] }
+nanum-brush         = { ko = "나눔손글씨 붓", en = "Nanum Brush Script", group = "hand", css = '"Nanum Brush Script"', files = ["nanum-brush-script"] }
+jetbrains-mono      = { name = "JetBrains Mono + D2Coding", group = "mono", css = '"JetBrains Mono", D2Coding', files = ["jetbrains-mono", "d2coding"] }
+d2coding            = { name = "D2Coding", group = "mono", css = "D2Coding" }
+fira-code           = { name = "Fira Code + D2Coding", group = "mono", css = '"Fira Code Variable", D2Coding', files = ["fira-code", "d2coding"] }
+source-code-pro     = { name = "Source Code Pro + D2Coding", group = "mono", css = '"Source Code Pro Variable", D2Coding', files = ["source-code-pro", "d2coding"] }
+ibm-plex-mono       = { name = "IBM Plex Mono + D2Coding", group = "mono", css = '"IBM Plex Mono", D2Coding', files = ["ibm-plex-mono", "d2coding"] }
+nanum-gothic-coding = { ko = "나눔고딕코딩", en = "Nanum Gothic Coding", group = "mono", css = '"Nanum Gothic Coding"' }
+
+# 색. 밝은 화면(light)과 어두운 화면(dark)이 같은 토큰을 바꾼다. 첫째는 theme.css 그대로.
+[palette.amber]
+ko = "호박"
+en = "Amber"
+
+[palette.forest]
+ko    = "숲"
+en    = "Forest"
+light = { accent = "#166534", accent-hover = "#14532d", accent-text = "#f0fdf4", accent-soft = "#dcfce7" }
+dark  = { accent = "#4ade80", accent-hover = "#86efac", accent-text = "#052e16", accent-soft = "#123b24" }
+
+[palette.sea]
+ko    = "바다"
+en    = "Sea"
+light = { accent = "#1d4ed8", accent-hover = "#1e40af", accent-text = "#eff6ff", accent-soft = "#dbeafe" }
+dark  = { accent = "#60a5fa", accent-hover = "#93c5fd", accent-text = "#0b1b3a", accent-soft = "#172a4d" }
+
+[palette.plum]
+ko    = "자두"
+en    = "Plum"
+light = { accent = "#7e22ce", accent-hover = "#6b21a8", accent-text = "#faf5ff", accent-soft = "#f3e8ff" }
+dark  = { accent = "#c084fc", accent-hover = "#d8b4fe", accent-text = "#2a0b45", accent-soft = "#33184d" }
+
+[palette.ink]
+ko    = "먹"
+en    = "Ink"
+light = { accent = "#334155", accent-hover = "#1e293b", accent-text = "#f8fafc", accent-soft = "#e2e8f0" }
+dark  = { accent = "#cbd5e1", accent-hover = "#e2e8f0", accent-text = "#0f172a", accent-soft = "#273244" }
+
+[palette.ruby]
+ko    = "루비"
+en    = "Ruby"
+light = { accent = "#991b1b", accent-hover = "#7f1d1d", accent-text = "#ffffff", accent-soft = "#fee2e2", bg = "#fff5f5", card = "#fffafa", soft = "#fce8e8", muted = "#4c3336" }
+dark  = { accent = "#fca5a5", accent-hover = "#fecaca", accent-text = "#161312", accent-soft = "#40171a", bg = "#241116", card = "#2e181d", soft = "#3a2026", muted = "#d6b8bf" }
+
+[palette.rose]
+ko    = "장미"
+en    = "Rose"
+light = { accent = "#9d174d", accent-hover = "#831843", accent-text = "#ffffff", accent-soft = "#fce7f3" }
+dark  = { accent = "#f9a8d4", accent-hover = "#fbcfe8", accent-text = "#161312", accent-soft = "#43132a" }
+
+[palette.copper]
+ko    = "구리"
+en    = "Copper"
+light = { accent = "#9a3412", accent-hover = "#7c2d12", accent-text = "#ffffff", accent-soft = "#ffedd5" }
+dark  = { accent = "#fdba74", accent-hover = "#fed7aa", accent-text = "#161312", accent-soft = "#411e12" }
+
+[palette.olive]
+ko    = "올리브"
+en    = "Olive"
+light = { accent = "#3f6212", accent-hover = "#365314", accent-text = "#ffffff", accent-soft = "#ecfccb" }
+dark  = { accent = "#bef264", accent-hover = "#d9f99d", accent-text = "#161312", accent-soft = "#293711" }
+
+[palette.jade]
+ko    = "비취"
+en    = "Jade"
+light = { accent = "#115e59", accent-hover = "#134e4a", accent-text = "#ffffff", accent-soft = "#ccfbf1" }
+dark  = { accent = "#5eead4", accent-hover = "#99f6e4", accent-text = "#161312", accent-soft = "#123532" }
+
+[palette.ice]
+ko    = "빙하"
+en    = "Glacier"
+light = { accent = "#155e75", accent-hover = "#164e63", accent-text = "#ffffff", accent-soft = "#cffafe", bg = "#eff9fb", card = "#f9fdff", soft = "#e4f1f5", muted = "#36515c" }
+dark  = { accent = "#67e8f9", accent-hover = "#a5f3fc", accent-text = "#161312", accent-soft = "#12313e", bg = "#101f2b", card = "#142939", soft = "#193244", muted = "#a9c3d5" }
+
+[palette.cobalt]
+ko    = "코발트"
+en    = "Cobalt"
+light = { accent = "#3730a3", accent-hover = "#312e81", accent-text = "#ffffff", accent-soft = "#e0e7ff", bg = "#f1f4ff", card = "#fafbff", soft = "#e9edfc", muted = "#414d70" }
+dark  = { accent = "#a5b4fc", accent-hover = "#c7d2fe", accent-text = "#161312", accent-soft = "#252448", bg = "#15182b", card = "#1d213b", soft = "#292e49", muted = "#b9c0df" }
+
+[palette.orchid]
+ko    = "난초"
+en    = "Orchid"
+light = { accent = "#86198f", accent-hover = "#701a75", accent-text = "#ffffff", accent-soft = "#fae8ff" }
+dark  = { accent = "#f0abfc", accent-hover = "#f5d0fe", accent-text = "#161312", accent-soft = "#3f1945" }
+
+[palette.stone]
+ko    = "돌"
+en    = "Stone"
+light = { accent = "#44403c", accent-hover = "#292524", accent-text = "#ffffff", accent-soft = "#e7e5e4", bg = "#f3f1ee", card = "#fcfaf8", soft = "#ebe8e3", muted = "#4c4741" }
+dark  = { accent = "#d6d3d1", accent-hover = "#e7e5e4", accent-text = "#161312", accent-soft = "#332e2b", bg = "#1c1a18", card = "#272421", soft = "#34302c", muted = "#c5beb4" }

@@ -1,0 +1,63 @@
+# 캘린더 — 내 일정과 프로젝트의 일정을 한 달력에.
+# 화면 web/src/apps/calendar.ts · 서버 src/portal/calendar.py
+id      = "calendar"
+icon    = "📅"
+tags    = ["일정"]
+default = true
+service = "calendar"
+module  = "/apps/site/apps/calendar.js"
+pages   = ["/calendar"]
+widgets = "/apps/site/widgets/calendar.js"
+
+[kind]                                         # {id} 는 날짜(2026-12-27)
+day  = "/calendar?v=day&d={id}"
+week = "/calendar?v=week&d={id}"
+
+[widget]
+today    = { size = "2x1", ask = ["calendar"] }
+upcoming = { size = "1x2", ask = ["days", "calendar", "form"] }
+month    = { size = "2x2", ask = ["calendar"] }
+
+[ask]
+calendar = { from = { path = "/calendar/api/v1/calendars", list = "calendars", value = "id", label = "name" } }
+days     = { choices = ["3", "7", "14"], default = "7" }
+form     = { choices = ["both", "list", "strip"], default = "both" }
+
+[route]
+"/calendar/api/"      = { as = "api" }
+# 구독 주소(ICS): 주소가 곧 열쇠다
+"/calendar/feed/"     = { as = "open", limit = "api", burst = 20 }
+# CalDAV(RFC 4791): 폰의 캘린더 앱이 기기 비밀번호로 읽고 쓴다. 401 은 서비스가 답한다
+"/calendar/dav/"      = { as = "open", signin = false, limit = "api", burst = 40, body = "2m" }
+# 호스트 이름만 받은 CalDAV 앱이 여기로 와서 찾는다(RFC 6764)
+"/.well-known/caldav" = { to = "/calendar/dav/" }
+
+[ko]
+title       = "캘린더"
+description = "내 일정과 프로젝트 일정을 한 달력에"
+about       = "내 캘린더와 프로젝트마다 하나씩인 캘린더를 한 달력에 겹쳐 봅니다. 구독 주소를 만들어 폰의 캘린더에 넣을 수 있습니다."
+
+[ko.widget]
+today    = { title = "오늘", description = "오늘의 일정을 시간순으로, 지금과 다음을 짚고 마감인 할 일은 바로 체크 — 넓은 칸" }
+upcoming = { title = "다가오는 일", description = "앞으로 7일 — 날마다 얼마나 찼는지와 그 일정" }
+month    = { title = "이번 달", description = "한 달을 한눈에 — 날마다 얼마나 찼는지, 고른 날의 일정 — 큰 칸" }
+
+[ko.ask]
+calendar = { label = "캘린더", all = "모든 캘린더" }
+days     = { label = "기간", choices = { 3 = "3일", 7 = "7일", 14 = "14일" } }
+form     = { label = "모양", choices = { both = "띠와 목록", list = "목록만", strip = "띠만" } }
+
+[en]
+title       = "Calendar"
+description = "Your events and your projects' on one calendar"
+about       = "Your own calendar and one for each of your projects, on one page. Make a subscription address and add it to the calendar on your phone."
+
+[en.widget]
+today    = { title = "Today", description = "Today's events in time order, now and next pointed out, the tasks due checked off in place — a wide cell" }
+upcoming = { title = "Coming up", description = "The next seven days — how full each is, and its events" }
+month    = { title = "This month", description = "The month at a glance — how full each day is, the events of the day you pick — a big cell" }
+
+[en.ask]
+calendar = { label = "Calendar", all = "All calendars" }
+days     = { label = "Range", choices = { 3 = "3 days", 7 = "7 days", 14 = "14 days" } }
+form     = { label = "Form", choices = { both = "Strip and list", list = "List only", strip = "Strip only" } }

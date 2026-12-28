@@ -1,7 +1,7 @@
 // The projects: the list, one of them, and a way in by its link.
 
-import { app } from '../lib/app';
-import { t } from '../lib/i18n';
+import { app } from '/apps/site/shared/1/app.js';
+import { t } from '../i18n/projects';
 import * as projects from '../pages/projects';
 
 export default app(() => [

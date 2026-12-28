@@ -30,6 +30,7 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -45,6 +46,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -65,6 +67,8 @@ log = logging.getLogger("refhandbook.workspace")
 PKG = "sandbox"
 VERSION = "1"
 DEFAULT_POLICY = "default"
+WORKERS = 32  # jobs a store runs at once, over all its containers: each has a thread that waits for it; how many of one container run at once is its policy's
+RECENT = 30.0  # seconds a measure of the workspace stands for what a job began with
 UNSEEN = 3600.0  # seconds a marker may stand for a job the store does not show yet
 # The default policy's vocabulary: a coreutils-like set, a shell and Python for computation, no network.
 # Only the commands installed on the host are kept.
@@ -157,6 +161,59 @@ def _du(path: Path) -> int:
     return total
 
 
+@functools.cache
+def given_scripts() -> dict[str, tuple[dict[str, Any], str]]:
+    """The scripts everyone has, by name: (their record, their body). agents/scripts/scripts.toml declares them."""
+    here = Path(__file__).parent / "scripts"
+    out = {}
+    for name, d in tomllib.loads((here / "scripts.toml").read_text(encoding="utf-8")).items():
+        body = (here / d.pop("body")).read_text(encoding="utf-8")
+        out[name] = (d, body)
+    return out
+
+
+def _walk(path: Path) -> int:
+    """How many bytes are under a folder, by `du`: a process of its own, so that the walk of a million files takes no
+    turn of the threads that look after the jobs. Where there is no `du`, by this one."""
+    try:
+        p = subprocess.run(["du", "-s", "-x", "--apparent-size", "--block-size=1", "--", str(path)],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return int(p.stdout.split(None, 1)[0])  # it exits 1 over a file that went meanwhile, and still says the sum
+    except (OSError, ValueError, IndexError):
+        return _du(path)
+
+
+class Size:
+    """How much is under a folder, measured beside the work and never waited for: one walk at a time, however many jobs
+    ask, and the next no sooner than ten times what the last one took."""
+
+    def __init__(self, path: Path, every: float = 5.0):
+        self.path, self.every = path, every
+        self.value: int | None = None
+        self._lock = threading.Lock()
+        self._begun = self._ended = float("-inf")
+        self._busy = False
+
+    def last(self, since: float = float("-inf")) -> int | None:
+        """The last measure, None while there is none begun at `since` (time.monotonic()) or later: one is then begun
+        at once."""
+        with self._lock:
+            fresh = self.value is not None and self._begun >= since
+            due = time.monotonic() >= self._ended + max(self.every, 10 * (self._ended - self._begun))
+            if not self._busy and (due or not fresh):
+                self._busy = True
+                threading.Thread(target=self._measure, name="rhb-size", daemon=True).start()
+            return self.value if fresh else None
+
+    def _measure(self) -> None:
+        begun, value = time.monotonic(), self.value
+        try:
+            value = _walk(self.path)
+        finally:
+            with self._lock:
+                self.value, self._begun, self._ended, self._busy = value, begun, time.monotonic(), False
+
+
 class Workspace(Files):
     """One store's sandbox: its policies, scripts, layers, jobs and files. Every method that touches
     the store expects the caller to serialize access to the store's connection (the server's lock)."""
@@ -176,6 +233,7 @@ class Workspace(Files):
         for d in ("work", "jobs", "queue"):
             (self.base / d).mkdir(parents=True, exist_ok=True)
         self.work = self.base / "work"
+        self.size = Size(self.work)
         self.owner, self.owner_uid = _owner(hb)
         self.on_queue = lambda: None  # the in-process runner's wake-up (cap_api)
         self.caps = capabilities.Registry(self.g, {"ws": self, "hb": hb})
@@ -186,7 +244,7 @@ class Workspace(Files):
         self.on_queue()
 
     def layer_store(self) -> LayerStore:
-        return LayerStore(self.base / "layerstore", system=system_layers(self.hb))
+        return LayerStore(self.base / "layerstore", system=system_layers(self.hb), owner=self.owner)
 
     # ── the version in force, as the runner reads it ─────────────────────
 
@@ -273,6 +331,8 @@ class Workspace(Files):
                        and current(p.rpartition(".v")[0]) for p in sys_layers.get(f"{b}.v{latest[b]}").parents)
 
         good = [b for b in latest if current(b)]
+        for b in sorted(set(latest) - set(good)):
+            log.warning("the server's layer %s is not given to everyone: it stands on an older build of another", b)
         below = {p for b in good for p in sys_layers.get(f"{b}.v{latest[b]}").parents}
         tops = [b for b in good if f"{b}.v{latest[b]}" not in below]  # each stack once, by its top
         if sys_layers and tops and sys_layers.clash([f"{b}.v{latest[b]}" for b in tops]):
@@ -314,15 +374,15 @@ class Workspace(Files):
         self.follow()
 
     def _given(self) -> str:
-        """What the kernel's two policies are made from, as a mark: they are worked out again only when it changes."""
+        """What the kernel's policies and scripts are made from, as a mark: they are worked out again only when it changes."""
         root = system_root(self.hb) if self.hb.path != ":memory:" else None
         seen = [str(p.stat().st_mtime_ns) if root and (p := root / d).is_dir() else "" for d in ("images", "layers")]
         env = [os.environ.get(k, "-") for k in ("RHB_SANDBOX_EGRESS", "RHB_SANDBOX_LIMITS", "RHB_SANDBOX_DEV_EXEC")]
-        return hashlib.sha256(json.dumps([str(root), seen, env, GIVEN_EGRESS, GIVEN_LIMITS]).encode()).hexdigest()[:16]
+        return hashlib.sha256(json.dumps([str(root), seen, env, GIVEN_EGRESS, GIVEN_LIMITS, given_scripts()]).encode()).hexdigest()[:16]
 
     def follow(self) -> None:
-        """The development and the default policy, made once per store (one the user removed stays removed), and
-        brought to what the server gives everyone whenever that has changed, while the kernel still owns them: a
+        """The development and the default policy, and the scripts everyone has (agents/scripts), made once per store
+        (one the user removed stays removed), and brought to what the server gives everyone whenever that has changed, while the kernel still owns them: a
         user's edit is left alone. Also a policy whose record says it is in force and that is not there is put back."""
         mark = self._given()
         failed = f"{mark} failed {int(time.time() // 3600)}"  # what did not go is tried again in an hour, or when it changed
@@ -336,14 +396,23 @@ class Workspace(Files):
                 self.g.log("kernel", f"policy {rec['attrs']['name']} could not be put back: {e}", rec["id"])
         if (row := self.g.db.execute("SELECT value FROM k_meta WHERE key = 'policies:given'").fetchone()) and row[0] in (mark, failed):
             return
+        told = bool(row) and row[0].startswith(f"{mark} failed")  # what does not go is said once, not every hour
         for name, spec in ((self.DEV, self.dev_policy_spec), (DEFAULT_POLICY, self.fresh_policy_spec)):
             try:
                 if name == self.DEV and self.caps.seed("policy", name, spec=spec()):
                     continue
-                self._refresh(name, spec())
+                self._refresh("policy", name, spec())
             except KernelError as e:
                 mark = failed
                 self.g.log("kernel", f"{name} policy not seeded or refreshed: {e}", f"policy:{name}")
+        for name, (spec, body) in given_scripts().items():  # after the policies: a script stands on what one shows
+            try:
+                if not self.caps.seed("script", name, spec=dict(spec), body=body):
+                    self._refresh("script", name, dict(spec), body)
+            except KernelError as e:  # its container has not what it needs yet
+                mark = failed
+                if not told:
+                    self.g.log("kernel", f"script {name} not given: {e}", f"script:{name}")
         with self.g.tx():
             self.g.db.execute("INSERT INTO k_meta VALUES ('policies:given', ?) ON CONFLICT(key) DO UPDATE SET"
                               " value = excluded.value", (mark,))
@@ -377,19 +446,18 @@ class Workspace(Files):
             return
         rec = self.caps.find("form", forms.ONCE)
         with self.g.tx():
-            self.g.db.execute("INSERT INTO k_meta VALUES (?, ?)", (mark, repr(time.time())))
-            if rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
+            if self.g.once(mark) and rec is not None and rec["state"] != "retired" and rec["author"] == "kernel":
                 self.caps.remove("form", forms.ONCE, actor="kernel", why="what is run once is a line of the container's shell (shell)")
 
-    def _refresh(self, name: str, spec: dict[str, Any]) -> str | None:
-        """Bring one of the kernel's policies to `spec`: only while the kernel still owns its versions."""
-        rec = self.caps.find("policy", name)
+    def _refresh(self, kind: str, name: str, spec: dict[str, Any], body: str | None = None) -> str | None:
+        """Bring one of the kernel's records to `spec` (and `body`): only while the kernel still owns its versions."""
+        rec = self.caps.find(kind, name)
         if rec is None or rec["author"] != "kernel" or rec["state"] != "active" or not rec["attrs"].get("version"):
             return None
         if self.caps.version(rec)["author"] != "kernel":
             return None
-        _, msg = self.caps.update("policy", name, spec=spec, actor="kernel", replace=True,
-                                  note="the server's configuration or layers changed")
+        _, msg = self.caps.update(kind, name, spec=spec, body=body, actor="kernel", replace=True,
+                                  note="what the server gives everyone changed")
         return None if msg.endswith("unchanged") else msg
 
     def _adopt(self) -> None:
@@ -406,7 +474,8 @@ class Workspace(Files):
         legacy = {r[0]: self.g.node(r[0]) for r in self.g.db.execute(
             "SELECT id FROM k_nodes WHERE type IN ('policy', 'script') ORDER BY type DESC, id")}  # scripts after policies
         with self.g.tx():
-            self.g.db.execute("INSERT INTO k_meta VALUES ('cap:adopted:sandbox', ?)", (repr(time.time()),))
+            if not self.g.once("cap:adopted:sandbox"):
+                return
             old = legacy.pop(f"policy:{DEFAULT_POLICY}", None)
             spec = self.fresh_policy_spec() if old is None else self.default_policy_spec()
             if old is not None:
@@ -562,10 +631,6 @@ class Workspace(Files):
             raise WorkspaceError("args is a list of strings")
         formed = self._formed(s["attrs"], args, inputs)
         t = self._bound(pol, timeout)
-        used = _du(self.work) // (1 << 20)
-        if used > int(pol["attrs"]["disk_mb"]):
-            raise WorkspaceError(f"the workspace uses {used} MB, over the policy's {pol['attrs']['disk_mb']} MB: "
-                                 "remove files first")
         return self._enqueue(name, actor, {
             "script": name, "blob": s["attrs"]["blob"], "interpreter": s["attrs"]["interpreter"],
             "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t, "version": s["attrs"].get("version"), **formed})
@@ -792,7 +857,7 @@ class Runner:
     `lost` when its lease expires. Store access goes through `lock` (the server's call lock in the
     MCP process, a private one in the runner unit)."""
 
-    def __init__(self, ws: Workspace, lock: threading.RLock | None = None, workers: int = 2, rid: str | None = None,
+    def __init__(self, ws: Workspace, lock: threading.RLock | None = None, workers: int = WORKERS, rid: str | None = None,
                  cgroups: bool | None = None):
         self.ws, self.lock = ws, lock or threading.RLock()
         if cgroups is None:
@@ -801,12 +866,16 @@ class Runner:
         # without one, rlimits (RLIMIT_AS for memory; no cpu share)
         self.cg = sandbox.Cgroups.prepare() if cgroups else None
         self.rid = rid or f"runner:{os.getpid()}:{secrets.token_hex(3)}"
+        self.workers = workers
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rhb-job")
+        self.held: set[str] = set()  # the jobs it runs: none is claimed that no thread is free for
         self.hostetc = ws.base / "hostetc"
         if not self.hostetc.exists():
             sandbox.prepare_hostetc(self.hostetc)
 
     def _claim(self) -> dict[str, Any] | None:
+        if len(self.held) >= self.workers:
+            return None
         with self.lock:
             for marker in sorted((self.ws.base / "queue").iterdir(), key=lambda p: p.stat().st_mtime):
                 jid = f"job:{marker.name}"
@@ -842,8 +911,15 @@ class Runner:
                 except Conflict:
                     continue
                 marker.unlink(missing_ok=True)
+                self.held.add(jid)
                 return self.ws.g.node(jid)
         return None
+
+    def _run(self, j: dict[str, Any]) -> None:
+        try:
+            self._execute(j)
+        finally:
+            self.held.discard(j["id"])
 
     def reap_lost(self) -> int:
         """Running jobs whose lease ran out belong to a runner that died. A queued job whose marker is gone gets
@@ -865,7 +941,7 @@ class Runner:
         """Start every job that can start now; returns how many."""
         started = 0
         while (j := self._claim()) is not None:
-            self.pool.submit(self._execute, j)
+            self.pool.submit(self._run, j)
             started += 1
         return started
 
@@ -876,9 +952,9 @@ class Runner:
             if j is None:
                 break
             if j["id"] == jid:
-                self._execute(j)
+                self._run(j)
                 break
-            self.pool.submit(self._execute, j)
+            self.pool.submit(self._run, j)
         with self.lock:
             return self.ws.job(jid)
 
@@ -915,24 +991,30 @@ class Runner:
                                          "grant the policy again without rw")
                 mounts.append((src, m["target"], m["rw"]))
         formed = bool(j["attrs"].get("form"))
-        if formed:
-            mounts = []  # a script of a form sees its declared inputs and nothing else of the user's
+        apart = formed or bool(j["attrs"].get("apart"))
+        if apart:
+            mounts = []  # a script of a form sees its declared inputs and nothing else of the user's; a run set apart, nothing
+        if apart and not formed:  # nor a way out: the container's tools alone (agents/prove.py)
+            pol = {**pol, "egress": [], "network": False}
         ids = {}
         for src, dst, _ in mounts:
             st = os.stat(src)
             ids[dst] = [st.st_dev, st.st_ino]
         # an agent's command: the run's worktrees over the repositories of its read-write mounts (agents/branches.py)
         rw_mounts = [(src, dst) for src, dst, rw in mounts if rw]
+        over: list[tuple[str, str]] = []
         if agent := j["attrs"].get("agent"):
-            rw_mounts, branch_ids = self._branch_views(agent, pol, rw_mounts)
+            rw_mounts, branch_ids, over = self._branch_views(agent, pol, rw_mounts)
             ids.update(branch_ids)
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
         work_dir, ins, argv_more = str(self.ws.work), [], []
-        if formed:  # its own /work: the inputs under in/, what it leaves under out/; it goes with the job
+        if apart:  # its own /work, which goes with the job
+            work_dir = str(jobdir / "work")
+            Path(work_dir).mkdir(parents=True, exist_ok=True)
+        if formed:  # the inputs under in/, what it leaves under out/
             wd = jobdir / "work"
-            (wd / "in").mkdir(parents=True, exist_ok=True)
+            (wd / "in").mkdir(exist_ok=True)
             (wd / "out").mkdir(exist_ok=True)
-            work_dir = str(wd)
             for inp in j["attrs"]["inputs"]:
                 inside = inp.get("at") or f"{forms.IN}/{inp['name']}"
                 if inp["type"] == "text":
@@ -964,7 +1046,7 @@ class Runner:
             upper=str(jobdir / "upper") if on.base != sandbox.HOST and pol.get("exec_work") else None,
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
             + ins + out.get("binds_ro", []), egress_port=out.get("egress_port"),
-            binds_rw=rw_mounts,
+            binds_rw=rw_mounts, binds_over=over,
             network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
             timeout=float(j["attrs"]["timeout"]), bind_ids=ids, limits=limits, cgroup=leaf, env=env,
@@ -991,23 +1073,28 @@ class Runner:
 
     # ── a run's branches (agents/branches.py) ──────────────────────────────────────────────────────────
 
-    def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], dict[str, list[int]]]:
+    def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]
+                      ) -> tuple[list[tuple[str, str]], dict[str, list[int]], list[tuple[str, str]]]:
         """The command's read-write mounts with the run's worktrees substituted for their repositories; the run's
-        first command makes them. A run whose branches cannot be made works in place, as before; why is kept."""
+        first command makes them. Then what is shown read-only over them: a repository that could be given no branch.
+        A run whose policy offers no git works in place; why is kept."""
         from .branches import Branches
         from .crew import run_dir
 
         if not rw:
-            return rw, {}
+            return rw, {}, []
         with self.lock:
             a = self.ws.g.get_node(agent)
         run = a["attrs"].get("run") if a else None
         if not run:
-            return rw, {}
+            return rw, {}, []
         offers = pol["commands"] == ["*"] or {"sh", "git"} <= set(pol["commands"])
-        return Branches(run_dir(self.ws, run), run).views(
+        b = Branches(run_dir(self.ws, run), run)
+        got, ids = b.views(
             rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),
             "" if offers else "the policy offers no git (sh and git): the repositories are written in place")
+        over = [(r.root, r.inside) for r in b.closed() if os.path.isdir(r.root)]
+        return got, {**ids, **{dst: [(st := os.stat(src)).st_dev, st.st_ino] for src, dst in over}}, over
 
     def end_branches(self, run: str, policy: str, outcome: str, goal: str) -> dict[str, Any] | None:
         """At a run's end: its branches committed, merged when it ended done (agents/branches.py). None when the
@@ -1139,24 +1226,24 @@ class Runner:
             (jobdir / "spec.json").write_text(spec.to_json())
             with self.lock:
                 disk_mb = int(self.ws.policy(j["attrs"]["policy"])["attrs"]["disk_mb"])
-            room = max(disk_mb << 20, _du(self.ws.work))  # over it already: it may not grow, and is there to be cleaned
+            began, room, own = time.monotonic(), None, Size(jobdir / "upper")
             with open(jobdir / "stdout", "wb") as out, open(jobdir / "stderr", "wb") as err:
                 p = subprocess.Popen(sandbox.command(str(jobdir / "spec.json")), stdout=out, stderr=err,
                                      stdin=subprocess.DEVNULL, start_new_session=True)
-                ticks = 0
                 while True:
                     try:
                         code = p.wait(timeout=0.5)
                         break
                     except subprocess.TimeoutExpired:
-                        ticks += 1
                         with self.lock:
                             cancel = self.ws.g.node(j["id"])["attrs"].get("cancel")
                         if cancel and not result.get("cancelled"):
                             p.send_signal(signal.SIGTERM)  # the launcher kills the namespace's pid 1
                             result["cancelled"] = True
-                        if ticks % 10 == 0 and _du(self.ws.work) + _du(jobdir / "upper") > room \
-                                and not result.get("error"):
+                        if room is None:  # over it already: it may not grow, and is there to be cleaned
+                            if (size := self.ws.size.last(began - RECENT)) is not None:
+                                room = max(disk_mb << 20, size)
+                        elif (self.ws.size.last() or 0) + (own.last() or 0) > room and not result.get("error"):
                             p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
                             result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB"
             result["exit"] = code

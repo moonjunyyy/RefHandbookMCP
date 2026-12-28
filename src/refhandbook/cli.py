@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
                                        "--data-dir (remote)")
     rn.add_argument("--data-dir", help="the remote server's data directory (RHB_DATA_DIR)")
     rn.add_argument("--once", action="store_true", help="start what is queued, wait for it, and exit")
-    rn.add_argument("--workers", type=int, default=4)
+    rn.add_argument("--workers", type=int, default=0, help="jobs a store runs at once, over all its containers")
     sub.add_parser("sandbox-check", help="report the sandbox primitives this host offers")
     mo = sub.add_parser("mounts", help="root: stage the offered directories (RHB_SANDBOX_MOUNTS) for every user, "
                                        "idmapped to the handbook's user (<name>-mounts.service)")
@@ -122,6 +122,12 @@ def main(argv: list[str] | None = None) -> int:
     mo.add_argument("--roots-env", default="RHB_SANDBOX_MOUNTS", help="the variable naming the offered roots (PORTAL_VAULT_ROOTS for the vault)")
     sub.add_parser("reject", help="the user's channel: reject a proposed rule (the model cannot revive it)"
                    ).add_argument("name")
+    sub.add_parser("stores", help="the files the site's services keep: list, check, copy, back, restore (portal/stores.py)")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["stores"]:
+        from portal import stores
+
+        return stores.main(argv[1:])
     args = parser.parse_args(argv)
     if args.env_file:
         load_env_file(args.env_file)
@@ -442,6 +448,10 @@ def _layers(args: argparse.Namespace) -> int:
         return 0
     if args.action in ("share", "remove"):
         return _share_layers(args, store, stores)
+    if args.maker:
+        print(f"error: build makes the bundled recipes, and takes no --from; to give everyone the units of {args.maker}: "
+              f"layers share --from {args.maker}", file=sys.stderr)
+        return 2
     if args.image == sandbox.HOST and store.newest_image():
         print(f"error: this server has an image: build on it (--image {store.newest_image()})", file=sys.stderr)
         return 2
@@ -451,6 +461,15 @@ def _layers(args: argparse.Namespace) -> int:
         if n not in book:
             print(f"error: no recipe {n!r} (recipes: {', '.join(book)})", file=sys.stderr)
             return 2
+    # a recipe takes the place of the unit of its name, and what stands on that would then be given to nobody
+    users = {of[0]: x.origin for x in store.list() if x.origin and (of := L.split_build(x.name))}
+    for n in sorted(names & set(users)):
+        said = f"{n}: the server has {users[n]} by this name"
+        if args.names:
+            print(f"error: {said}; layers remove {n} takes it away first", file=sys.stderr)
+            return 2
+        print(f"{said}, which stays: not built")
+    names -= set(users)
 
     def under(n: str) -> list[str]:
         return [p for p in book[n].get("parents", [])]
@@ -459,7 +478,7 @@ def _layers(args: argparse.Namespace) -> int:
     while changed:
         changed = False
         for n in book:
-            if n not in names and any(p in names for p in under(n)) and any(
+            if n not in names and n not in users and any(p in names for p in under(n)) and any(
                     x.name.rpartition(".v")[0] == n for x in store.list()):
                 names.add(n)
                 changed = True
@@ -571,10 +590,15 @@ def _share_layers(args: argparse.Namespace, store: Any, stores: list[Path]) -> i
                 raise LayerError(f"--from {args.maker or '<user>'}: no such store (there: {', '.join(p.stem for p in stores) or 'none'})")
             ws = Workspace(Handbook(str(db)))
             names = args.names or [x for x in ws.policy(ws.container())["attrs"].get("layers") or [] if not x.startswith("sys:")]
-            for n in names:
-                print(f"{n} → {share_unit(ws, n)()}")
+            left = []
+            for n in names:  # one that does not go keeps none of the others back
+                try:
+                    print(f"{n} → {share_unit(ws, n)()}", flush=True)
+                except (LayerError, HandbookError, OSError) as e:
+                    left.append(f"{n}: {e}")
             _everyone(stores)
-            return 0
+            print(*(f"not given: {x}" for x in left), sep="\n", end="\n" if left else "", file=sys.stderr)
+            return 1 if left else 0
         if not args.names:
             raise LayerError("layers remove NAME[@BUILD]")
         gone = []
@@ -665,7 +689,7 @@ def _runner(args: argparse.Namespace) -> int:
     import time
 
     from .agents.crew import CrewService
-    from .agents.workspace import Runner, Workspace
+    from .agents.workspace import WORKERS, Runner, Workspace
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     runners: dict[str, Runner] = {}
@@ -677,7 +701,7 @@ def _runner(args: argparse.Namespace) -> int:
     def runner_for(db: str) -> Runner:
         r = runners.get(db)
         if r is None:
-            r = runners[db] = Runner(Workspace(Handbook(db)), workers=args.workers)
+            r = runners[db] = Runner(Workspace(Handbook(db)), workers=args.workers or WORKERS)
         return r
 
     def stores() -> list[str]:

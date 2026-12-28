@@ -123,7 +123,7 @@ card capability record, an import) save without a base and replace what is store
 | :- | :- |
 | `lookup` | Symptom to candidate cards, with condition and objective |
 | `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended; under NEXT, the first item of the work queue (the intake of the user's message) |
-| `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused |
+| `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused; `push(lane='feedback')` leaves word of what of the service itself stood in the way, and an administrator's `pop(lane='feedback')` takes it up (docs/board.md, "Reports") |
 | `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
 | `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
@@ -133,7 +133,7 @@ card capability record, an import) save without a base and replace what is store
 | `refs`, `open_node` | List a node's links; open one node (a topic: what is open in it, and its check) |
 | `open_entry` | The card, plus related entries, and the topics that route to it (`TOPIC`); `rev=N` shows a kept earlier revision |
 | `index` | Contents list grouped by tag, kind, or letter |
-| `query` | One read-only SELECT (SQLite syntax) over the graph laid out as tables: `rows` (the statements by topic, short name, type and state), `nodes`, `links`, `verdicts`, `cards`. For a question about many nodes at once; it changes nothing and reads no other table of the store |
+| `query` | One read-only SELECT (SQLite syntax) over the graph laid out as tables: `rows` (the statements by topic, short name, type and state), `nodes`, `links`, `verdicts`, `cards`, `uses` (how often each card was opened, and when). For a question about many nodes at once; it changes nothing and reads no other table of the store |
 | `traverse` | Walk relations outward from a card |
 | `save_entry` | Create or update a card; an update names the revision it was written against (`base`) and is merged with what was saved since, or refused as a conflict ("Revisions and merging") |
 | `delete_entry` | Remove a card and its relations |
@@ -145,7 +145,7 @@ card capability record, an import) save without a base and replace what is store
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
-| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window, else a promise kept by a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
+| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window; one that goes on is an item of the session's queue, which comes up by itself once it has ended with what it came to — nothing waits for it, no turn ends for it — and, with a topic, a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
 | `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
@@ -177,9 +177,10 @@ in hand, whole.
 done and what is remembered. `start` used to list topics alone, so a conversation began from the ledger and never
 met a procedure it had not already thought to look up. A card tagged `skill` is the first card of a way of working:
 its condition says when, its steps send (`>>`) to the cards of its parts, and those name the script or the line of
-shell and what it runs in. `start` lists such cards as `situation → card`, a store's own before the server's, with
-what the development container holds and how many scripts are kept. Any conversation adds one: `save_entry` with the
-tag. An ability is taken as work, `push(card=<id>)`: a step that sends on (`>>`) under no condition is a part, and the
+shell and what it runs in. `start` lists such cards as `title → card`, a line a kind of work, a store's own before the
+server's, with what the development container holds and how many scripts are kept. Any conversation adds one:
+`save_entry` with the tag and a kind (`work_api.KINDS`: code, data, math, papers, words, choice, running); one without
+a kind stands under `yours`. An ability is taken as work, `push(card=<id>)`: a step that sends on (`>>`) under no condition is a part, and the
 ack of the card queues its parts in order; under an `IF` it is a branch, queued when named. A card that only says
 where things are is knowledge: it is routed from its topic and is not tagged.
 
@@ -192,6 +193,21 @@ know it is the right one, then the actions, the situation on the left and the ac
 a more urgent one keeps its state and comes back; what is unfinished is shown again before the end. From Degani and
 Wiener (NASA CR 177549): a response says the value, never "checked", and what matters most comes first, since
 interruptions come later. Not taken over: conditions as yes/no questions (CAP 708 5.3.1) — the cards say `IF`.
+
+**What the abilities cover, and how that is known.** Until 2026-12-27 the abilities were eleven, nearly all on how a
+model is to conduct research; of 111 things people say when they want something done
+(`tests/refhandbook/data/situations.tsv`), `lookup` brought a fitting card for 4 and a card for something else, or
+nothing, for the rest. A conversation that looks and finds nothing stops looking. The abilities added then follow four
+findings from outside. (1) Procedures chosen by people raise what an agent gets done, those a model writes from recall
+do not (SkillsBench, arXiv 2602.12670): so each card restates a source that was read (`SOURCE`), or calls a tool, and
+its commands were run in the container. (2) Picking from a flat list fails with its length and with how alike its
+entries are, and picking a kind first repairs it (arXiv 2601.04748): so `CAN` is by kind of work, and a part is a card
+without the tag, reached from its first card. (3) Short ones with two or three parts do better than complete ones: a card
+stays within 1,600 characters. (4) Evaluate before writing (Anthropic's authoring guide): the 111 sentences stood before
+the cards did. Set a was in view while the keywords were written, b and c were not: at the first measurement a gave
+49 of 49, b 49 of 50, c (what one user had asked for, in others' words) 9 of 12. The sentences keep every later
+change of a card honest (`test_cards.py`). Whether conversations take an ability up is another question, and its answer
+is in the store: `query("SELECT card, times, last FROM uses ORDER BY times DESC")`.
 
 **The work queue** (`workqueue.py`). The model runs a checklist; it does not keep one in mind. `pop` gives
 the next item and the card that says how; the model does it and `ack`s it with what it came to and the work
@@ -265,7 +281,18 @@ one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`K
 (`* `) and numbered steps; a step `IF <condition>: <text> >> sys-<card>` is a branch (`ack(branch=…)`
 queues that card). A file over 1,600 characters, with more than 7 steps or a line over 280
 characters, or holding more than one topic, is not loaded: it is split. The signal cards (tag `signal`)
-are the ones `start` lists. A card saved through `save_entry` is held to the same idea: one topic, at most
+are the ones `start` lists, and those tagged `skill` the abilities it lists under CAN: each the first card of
+one way of working, whose steps send to the others (`design`: a screen made in seven parts; `fault`, whose parts are
+`bisect` and `causes`). A card whose matter comes from elsewhere says so (`SOURCE`), restated in this handbook's words:
+`design` is Anthropic's frontend-design skill (Apache License 2.0), divided and reworded. The scripts such a card runs are
+given with it: `src/refhandbook/agents/scripts/` (`scripts.toml` declares them), put in every store once as the kernel's
+records and brought to what stands there while the user has not changed them. Each is tried on a case whose answer is known
+(`tests/refhandbook/test_given_scripts.py`): `screen-check` (a page in a browser), `repo-map` (a repository at a glance),
+`table-look` (a table before it is used), `compare-groups` (is a difference real), `grid-order` (what refinement says of a
+computed value), `identify-number` (forms a number could have), `mathlib-find` (is the lemma there), `unit-groups`
+(the groups without units), `paper-find` (papers by words, and what an identifier really is), `log-shapes` (a log by
+the shapes of its lines), `file-twins` (the same content under any name), `same-facts` (what an edit or a translation
+lost). What one cannot do in a container (no network, no numpy, no Mathlib) it says; it never says "not found" for it. A card saved through `save_entry` is held to the same idea: one topic, at most
 3,200 characters of text and 280 per line. A keyword a user adds to a `sys-` card survives a reload.
 
 **From a store of 0.10.** Opening a store that kept ledgers in tables moves it once (`kernel/graph_only.py`;
