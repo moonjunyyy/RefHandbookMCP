@@ -42,7 +42,7 @@ from .i18n import t
 from .site import App, Site, SiteError, card, one
 
 API = "/apps/site/api/v1"
-FILE_MAX = 8 << 20  # one file (the route's body limit, web/app.toml)
+FILE_MAX = 4 << 20  # one file: with what the route takes (web/app.toml), no more than the notes' own, so a router in front needs no new limit
 WHOLE_MAX = 32 << 20  # a version's files together
 FILES_MAX = 400
 APPS_MAX = 30  # one person's
