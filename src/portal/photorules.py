@@ -750,6 +750,16 @@ def rules_of(p: dict[str, Any]) -> dict[str, Any]:
     return {"rules": out[:MOST_RULES]}
 
 
+def as_rules(p: dict[str, Any]) -> bool:
+    """Whether a list of rules says all of a flow: it comes back from one as it was, but for what its blocks are called."""
+    names = {"id", *(e for b in BLOCKS.values() for e in b.exits)}
+
+    def plain(f: dict[str, Any]) -> Any:
+        at = {b["id"]: i for i, b in enumerate(f["blocks"])}
+        return at.get(f["start"]), [{k: at.get(v) if k in names else v for k, v in b.items()} for b in f["blocks"]]
+    return plain(p) == plain(flow_of(rules_of(p)["rules"]))
+
+
 def policy(d: Any) -> dict[str, Any]:
     """A policy as kept, from what a page sent: a flow with every block whole — or a list of rules, as the flow that says the same."""
     if isinstance(d, dict) and "rules" in d:

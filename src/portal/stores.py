@@ -150,11 +150,12 @@ class Columns:
 class Rows:
     """What the rows hold, moved by a function: `run(db)`. `due(db)`: whether a file with no number still needs it.
     `tables`: whose rows it may make fewer or more. `back`: what the release before can read again of what they hold;
-    with none, its way back is the copy."""
+    with none, its way back is the copy. `part`: the columns, and in how many rows, of which it can read only a part."""
     run: Callable[[sqlite3.Connection], None]
     due: Callable[[sqlite3.Connection], bool]
     tables: tuple[str, ...] = ()
     back: Callable[[sqlite3.Connection], None] | None = None
+    part: Callable[[sqlite3.Connection], list[tuple[str, int]]] | None = None
 
     @property
     def reversible(self) -> bool:
@@ -172,7 +173,7 @@ class Rows:
         self.back(db)
 
     def loses(self, db: sqlite3.Connection) -> list[tuple[str, int]]:
-        return []
+        return self.part(db) if self.part else []
 
 
 @dataclass(frozen=True)

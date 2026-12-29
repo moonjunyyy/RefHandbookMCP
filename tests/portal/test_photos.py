@@ -593,6 +593,10 @@ def test_what_0_22_0_kept_of_photo_folders_comes_back_to_the_letter(tmp_path):
     kept.change(of["new"], name="새 이름", trial={"asked": 80})
     kept.change(of["off"], inbox=["들어온 것"])
     kept.change(of["none"], policy=photorules.policy({"rules": [{"kind": "used"}]}))
+    assert photos_.unsaid(kept.db) == []
+    kept.change(of["none"], policy=photorules.policy({"start": "a", "blocks": [ask("a", [("name", "re", "(x)")], "b"), to("b", "{1}")]}))
+    assert vault.FORM.steps[3].changes[0].loses(kept.db) == [("libraries.policy", 1)]  # what `refhandbook stores back` says before it does it
+    kept.change(of["none"], policy=photorules.policy({"rules": [{"kind": "used"}]}))
     kept.db.close()
     stores.back(path, vault.FORM, 2)
     with closing(sqlite3.connect(path)) as db:
@@ -605,9 +609,9 @@ def test_what_0_22_0_kept_of_photo_folders_comes_back_to_the_letter(tmp_path):
 def test_a_flow_is_told_to_an_earlier_release_as_far_as_a_list_of_rules_goes():
     put = lambda to_, on=True, **c: {"kind": "put", "on": on, "how": "some", "if": {"any": False, "of": [{"field": "name", "op": "has", "value": "x"} | c]}, "to": to_}  # noqa: E731
     rules = [put("가"), put("나/{yyyy}", value="y"), *photorules.listed([{"kind": "near", "by": "time"}, {"kind": "used", "on": False}]), put("다", on=False)]
-    assert photorules.rules_of(photorules.policy({"rules": rules})) == {"rules": rules}
+    assert photorules.rules_of(photorules.policy({"rules": rules})) == {"rules": rules} and photorules.as_rules(photorules.policy({"rules": rules}))
     p = photorules.policy({"start": "q", "blocks": [ask("q", [("name", "re", "(a)")], "f", "r"), to("f", "{1}"), ask("r", [("name", "has", "z")], "w", "v"), weigh("w", {"kind": "used"}), weigh("v", {"kind": "near", "by": "look"}, unsure="g"), to("g", "{yyyy}")]})
-    assert [r["kind"] for r in photorules.rules_of(p)["rules"]] == ["near"]
+    assert [r["kind"] for r in photorules.rules_of(p)["rules"]] == ["near"] and not photorules.as_rules(p)
 
 
 # ── folders that are walked, and books ──

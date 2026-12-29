@@ -157,6 +157,12 @@ def ruled(db: sqlite3.Connection) -> None:
         db.execute("UPDATE libraries SET policy = ?, trial = ? WHERE id = ?", (policy, trial, lib))
 
 
+def unsaid(db: sqlite3.Connection) -> list[tuple[str, int]]:
+    """The flows of which a list of rules says only a part (photorules.as_rules)."""
+    n = sum("was" not in d and not photorules.as_rules(d) for _, d, _ in _each(db, "blocks"))
+    return [("libraries.policy", n)] if n else []
+
+
 def to_flow(db: sqlite3.Connection) -> bool:
     """Whether a file is older than that: a policy in it is a list, or it has not what came just before."""
     return bool(not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_ways'").fetchone() or

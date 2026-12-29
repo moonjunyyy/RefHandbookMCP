@@ -338,6 +338,13 @@ def test_the_directory_side_names_this_sites_admins(fresh, tmp_path, monkeypatch
     assert 'dn.one="ou=Users,dc=example,dc=org"' in ldif and "@@" not in ldif + acl
 
 
+def test_a_dn_of_kdc_conf_is_read_in_quotes_or_without(tmp_path):
+    """krb5's own documents write it in quotes; in the directory's rules it stands in quotes of theirs."""
+    conf = tmp_path / "kdc.conf"
+    conf.write_text('[dbmodules]\n    ldap_kdc_dn = "cn=kdc,dc=example,dc=org"\n    ldap_kadmind_dn = cn=kadmin,dc=example,dc=org\n')
+    assert [deploy._kdc_conf(k, str(conf)) for k in ("ldap_kdc_dn", "ldap_kadmind_dn", "x")] == ["cn=kdc,dc=example,dc=org", "cn=kadmin,dc=example,dc=org", ""]
+
+
 def test_the_installer_takes_paths_from_where_it_is_run(tmp_path):
     """`install.sh --app wordgen dist` means ./dist, not the repository's dist."""
     (tmp_path / "dist").mkdir()

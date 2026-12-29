@@ -263,7 +263,7 @@ def _kdc_conf(key: str, path: str = "/etc/krb5kdc/kdc.conf") -> str:
         for line in Path(path).read_text().splitlines():
             k, _, v = line.partition("=")
             if k.strip() == key:
-                return v.strip()
+                return v.strip().strip('"')  # krb5 reads a value in quotes and one without them alike
     except OSError:
         pass
     return ""
