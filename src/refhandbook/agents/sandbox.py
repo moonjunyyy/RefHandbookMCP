@@ -488,7 +488,9 @@ class Cgroups:
 
     `prepare()` moves this process into `<own>/supervisor` (cgroup v2 allows processes only in
     leaves once controllers are enabled below), enables memory/pids/cpu for `<own>/sandboxes`, and
-    returns an instance; None when the subtree is not ours to write."""
+    returns an instance; None when the subtree is not ours to write. `<own>/sandboxes` holds all the
+    runs together: to MEMORY of the machine's memory, and to `cpus` processors' worth (agents/cores.py:
+    the part of the machine the runs stand on; None: no limit of its own)."""
 
     CONTROLLERS = ("memory", "pids", "cpu")
     MEMORY = 0.8  # of the machine's, for all the runs together: each has its own limit, and their sum may be more than there is
@@ -505,7 +507,7 @@ class Cgroups:
         return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
 
     @classmethod
-    def prepare(cls, base: str | None = None) -> Cgroups | None:
+    def prepare(cls, base: str | None = None, cpus: float | None = None) -> Cgroups | None:
         own = Path(base) if base else cls.own()
         if own is None or not os.access(own, os.W_OK) or not (own / "cgroup.procs").exists():
             return None
@@ -523,6 +525,8 @@ class Cgroups:
                 (box / "cgroup.subtree_control").write_text(" ".join("+" + c for c in want))
             if "memory" in want:
                 (box / "memory.max").write_text(str(int(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * cls.MEMORY)))
+            if "cpu" in want:  # each run has its own limit, and several go at once: together they take no more than this
+                (box / "cpu.max").write_text(f"{int(cpus * 100000)} 100000" if cpus else "max 100000")
         except OSError:
             return None
         return cls(box)
@@ -1203,6 +1207,9 @@ def check() -> list[tuple[str, bool, str]]:
     deleg = own is not None and os.access(own, os.W_OK)
     out.append(("cgroup v2 delegation", deleg,
                 str(own) if deleg else "not delegated: rlimits instead (no memory limit; NPROC is per uid)"))
+    m, there = cores.machine(), len(os.sched_getaffinity(0))
+    out.append(("processors of the runs", True, f"{len(m.cpus)} of {there} ({cores.listed(m.cpus)}); RHB_SANDBOX_CPUS says how many"
+                + ("" if deleg or m.whole else ": seats only, no cgroup holds them to it")))
     out.append(_cache_kept(Path("/proc/vmstat").read_text(), float(Path("/proc/uptime").read_text().split()[0]),
                            os.uname().release))
     return out

@@ -177,3 +177,49 @@ def test_the_runs_together_leave_the_machine_some_memory(tmp_path):
     assert sandbox.Cgroups.prepare(str(tmp_path)) is not None
     total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     assert 0.7 * total < int((tmp_path / "sandboxes/memory.max").read_text()) < 0.9 * total
+
+
+def test_the_runs_together_stand_on_a_part_of_the_machine():
+    """Eight processors, two to a physical core (0 and 4, 1 and 5 …); four of them are the runs': two whole cores, from the far end."""
+    m = cores.Cores(range(8), core=lambda c: str(c % 4), clock=Clock(), room=4)
+    assert m.cpus == [2, 3, 6, 7] and m.held == 4 and not m.whole
+    assert m.take("a", 2) == [2, 3] and m.take("b", 2) == [6, 7]  # a physical core each first, as on a whole machine
+    assert m.take("c", 4) == [2, 3, 6, 7] == m.take("d", 64)  # one given more than their part has the part, not the machine
+    assert eight().held is None and eight().whole
+    assert cores.Cores(range(8), core=lambda c: str(c % 4), clock=Clock(), room=8).take("a", 8) is None
+    assert cores.Cores(range(8), core=lambda c: str(c % 4), clock=Clock(), room=1).cpus == [7]
+
+
+def test_how_much_of_the_machine_the_runs_have_is_the_administrators_to_say(monkeypatch, caplog):
+    monkeypatch.delenv("RHB_SANDBOX_CPUS", raising=False)
+    assert cores.room(32) == 16 and cores.room(3) == 1 and cores.room(1) == 1  # half of them, and at least one
+    for said, n in (("8", 8), (" 12 ", 12), ("all", 32), ("ALL", 32), ("64", 32)):
+        monkeypatch.setenv("RHB_SANDBOX_CPUS", said)
+        assert cores.room(32) == n
+    assert "RHB_SANDBOX_CPUS" not in caplog.text
+    for said in ("0", "-2", "half", "0.5"):  # a slip is said and takes no one's container away
+        monkeypatch.setenv("RHB_SANDBOX_CPUS", said)
+        assert cores.room(32) == 16
+    assert caplog.text.count("RHB_SANDBOX_CPUS") == 4
+
+
+def test_the_runs_together_leave_the_machine_some_processors(tmp_path):
+    (tmp_path / "cgroup.procs").touch()
+    (tmp_path / "cgroup.controllers").write_text("cpu io memory pids\n")
+    assert sandbox.Cgroups.prepare(str(tmp_path), cpus=12) is not None
+    assert (tmp_path / "sandboxes/cpu.max").read_text() == "1200000 100000"
+    assert sandbox.Cgroups.prepare(str(tmp_path)) is not None  # the runs have the machine: the box has no limit of its own
+    assert (tmp_path / "sandboxes/cpu.max").read_text() == "max 100000"
+
+
+def test_the_runner_holds_all_the_runs_to_their_part(ws, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cores, "_shared", cores.Cores(range(8), core=lambda c: str(c % 4), clock=Clock(), room=4))
+    monkeypatch.setattr(sandbox.Cgroups, "prepare", classmethod(lambda cls, base=None, cpus=None: seen.update(cpus=cpus)))
+    Runner(ws, cgroups=True).close()
+    assert seen == {"cpus": 4}
+
+
+def test_the_check_says_how_many_processors_the_runs_have():
+    name, ok, why = next(r for r in sandbox.check() if r[0] == "processors of the runs")
+    assert ok and "RHB_SANDBOX_CPUS" in why and f" of {len(os.sched_getaffinity(0))} " in why
