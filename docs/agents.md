@@ -558,6 +558,7 @@ their owner changes them, and until then they follow the server:
 | units | every unit of the server's | `refhandbook layers share [NAME …] --from USER`, or "모두에게 주기" on a unit's page; back with `layers remove NAME` |
 | ways out (`dev`) | where packages, sources and models come from (`GIVEN_EGRESS`); not `web`, any host at all | `RHB_SANDBOX_EGRESS="pypi npm …"`, `none` for none |
 | limits | an hour, 4 GB, two CPUs, 20 GB of `/work`, two at once (`GIVEN_LIMITS`) | `RHB_SANDBOX_LIMITS="memory_mb=8192 …"` |
+| the machine | those limits hold one run, and runs go at once: all of them together stand on half of the machine's processors and take no more (`cores.SHARE`), and hold no more than 0.8 of its memory | `RHB_SANDBOX_CPUS=12` (a number of processors), `all` for every one |
 | running what is built | yes | `RHB_SANDBOX_DEV_EXEC=0` |
 | folders of theirs | none: that is theirs to give, on `/sandbox` | `RHB_SANDBOX_MOUNTS` says where they may pick from |
 
