@@ -81,7 +81,8 @@ def test_the_expert_opens_after_the_others_and_its_flag_disputes_the_node_for_th
     assert "is disputed" in out
     node = rows("SELECT id FROM k_nodes WHERE content = 'A 는 B 이다'")[0][0]
     assert "review case" in (graphs.G().get_node(node)["attrs"] or {}).get("disputed", "")
-    fix = rows("SELECT lane, conversation FROM k_queue WHERE text LIKE 'Review case % flagged%'")
+    fix = rows("SELECT q.lane, c.conversation FROM k_queue q JOIN k_queue_conversation c ON c.item = q.id"
+               " WHERE q.text LIKE 'Review case % flagged%'")
     assert [tuple(x) for x in fix] == [("user", producer)]
     work_api.end(producer)
     back = token(workqueue.pop(producer, said="go on"))
@@ -94,8 +95,8 @@ def test_a_seat_left_undone_at_the_end_goes_back_to_be_handed_again(w):
     t = new_conversation()
     seat = [r[0] for r in seats() if r[4] == t][0]
     work_api.end(t)
-    r = rows("SELECT lane, state, session, conversation FROM k_queue WHERE id = ?", seat)[0]
-    assert tuple(r) == ("review", "ready", "", "")
+    r = rows("SELECT lane, state, session FROM k_queue WHERE id = ?", seat)[0]
+    assert tuple(r) == ("review", "ready", "") and workqueue.kept_for(graphs.G(), seat) == ""
 
 
 # ── the expert's seat: the user's choice (U72) ───────────────────────────

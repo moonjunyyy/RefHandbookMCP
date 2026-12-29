@@ -123,10 +123,11 @@ def assign(g: Graph, sid: str, now: float) -> list[str]:
                           " ORDER BY q.id", (LANE, CASE, conv)).fetchall():
         if len(handed) >= PER_SESSION:
             break
-        if g.db.execute("SELECT 1 FROM k_queue WHERE parent = ? AND conversation = ?", (r[1], conv)).fetchone():
+        if g.db.execute("SELECT 1 FROM k_queue q JOIN k_queue_conversation c ON c.item = q.id WHERE q.parent = ? AND c.conversation = ?",
+                        (r[1], conv)).fetchone():
             continue  # one seat of a case to a conversation
-        g.db.execute("UPDATE k_queue SET lane = 'session', session = ?, conversation = ?, ready = ? WHERE id = ?",
-                     (sid, conv, now, r[0]))
+        g.db.execute("UPDATE k_queue SET lane = 'session', session = ?, ready = ? WHERE id = ?", (sid, now, r[0]))
+        workqueue.keep_for(g, r[0], conv)
         handed.append(r[0])
     return told + ([f"REVIEW: {len(handed)} seat(s) of other conversations' review cases are this session's, mandatory "
                     f"({', '.join(map(str, handed))})"] if handed else [])
@@ -136,7 +137,10 @@ def give_back(g: Graph, row: dict[str, Any]) -> bool:
     """A session ends with a seat undone: it goes back to be handed to another conversation. Whether the row was one."""
     if not (row.get("ref") or "").startswith(REF):
         return False
-    g.db.execute("UPDATE k_queue SET lane = ?, session = '', conversation = '', state = 'ready', lease_session = NULL,"
+    from . import workqueue
+
+    workqueue.keep_for(g, row["id"], "")
+    g.db.execute("UPDATE k_queue SET lane = ?, session = '', state = 'ready', lease_session = NULL,"
                  " lease_until = NULL WHERE id = ?", (LANE, row["id"]))
     return True
 
@@ -190,11 +194,12 @@ def judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bo
         n = g.get_node(nid)
         if n is not None:
             g.update_node(nid, actor="kernel", attrs={"disputed": f"review case {case['id']}: {text[:200]}"}, validate=False)
-        i = g.db.execute("INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, created, conversation)"
-                         " VALUES ('user', '', 'task', '', ?, ?, ?, 3, 0, ?, ?, ?)",
+        i = g.db.execute("INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, created)"
+                         " VALUES ('user', '', 'task', '', ?, ?, ?, 3, 0, ?, ?)",
                          (f"Review case {case['id']} flagged {_name(g, nid)}: {text[:300]} — correct it by the clause, or "
                           "put the dispute to the user"[:workqueue.MAX_TEXT], f"review case {case['id']}", case["topic"],
-                          now, now, case["text"])).lastrowid
+                          now, now)).lastrowid
+        workqueue.keep_for(g, int(i), case["text"])  # it comes back to the conversation that wrote it
         lines.append(f"  the expert flagged it: {_name(g, nid)} is disputed, its correction queued ({i}) for the conversation "
                      "that wrote it")
     return True, lines
@@ -329,6 +334,8 @@ def _outcome(g: Graph, run: str) -> tuple[str, str | None]:
 def collect(g: Graph, now: float) -> list[str]:
     """The experts' runs that ended: each answer is judged as an ack is; one without its pointers, or a run that ended
     without one, puts the seat back as a chat seat. Lines saying so."""
+    from . import workqueue
+
     out = []
     for r in g.db.execute("SELECT * FROM k_queue WHERE ref = ? AND state = ?", (f"{REF}expert", ANSWERING)).fetchall():
         row = dict(r)
@@ -341,7 +348,7 @@ def collect(g: Graph, now: float) -> list[str]:
             out.append(f"REVIEW: case {row['parent']}: the expert ({row['response']}) answered: " + (said[0].strip() if said else ""))
             out += said[1:]
         else:
-            g.db.execute("UPDATE k_queue SET state = 'ready', lane = ?, session = '', conversation = '', response = NULL WHERE id = ?",
-                         (LANE, row["id"]))
+            g.db.execute("UPDATE k_queue SET state = 'ready', lane = ?, session = '', response = NULL WHERE id = ?", (LANE, row["id"]))
+            workqueue.keep_for(g, row["id"], "")
             out.append(f"REVIEW: case {row['parent']}: the model's answer did not stand ({phase}); its seat is a chat seat again")
     return out
