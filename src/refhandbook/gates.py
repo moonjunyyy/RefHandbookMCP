@@ -65,8 +65,11 @@ _NODE = re.compile(r"n:[0-9a-f]{32}")
 _RID = re.compile(r"(?<![A-Za-z0-9_/])(?:([a-z][a-z0-9-]*)/)?([A-Z]{1,2})(\d+)(?:\s*[–-]\s*(?:[A-Z]{1,2})?(\d+))?(?![A-Za-z0-9])")
 
 _TABLE = ("CREATE TABLE IF NOT EXISTS k_session_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL,"
-          " kind TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', ref INTEGER, at REAL NOT NULL, clock INTEGER)")
+          " kind TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', ref INTEGER, at REAL NOT NULL)")
 _INDEX = "CREATE INDEX IF NOT EXISTS k_session_events_sk ON k_session_events (session, kind, target)"
+# the graph's clock at each event, in a table of its own, so a record made before it is read as it is (no table's form
+# changes outside a store's steps: tests/portal/test_stores.py): what a node read then is held against the writes since
+_CLOCK = "CREATE TABLE IF NOT EXISTS k_session_clock (event INTEGER PRIMARY KEY, clock INTEGER NOT NULL)"
 
 
 # ── the record of what a session read ────────────────────────────────────
@@ -74,13 +77,13 @@ _INDEX = "CREATE INDEX IF NOT EXISTS k_session_events_sk ON k_session_events (se
 def _ensure(g: Graph) -> None:
     g.db.execute(_TABLE)
     g.db.execute(_INDEX)
-    if "clock" not in {r[1] for r in g.db.execute("PRAGMA table_info(k_session_events)")}:  # a record made before this column
-        g.db.execute("ALTER TABLE k_session_events ADD COLUMN clock INTEGER")
+    g.db.execute(_CLOCK)
 
 
 def _record(g: Graph, sid: str, kind: str, target: str = "", ref: int | None = None) -> int:
-    cur = g.db.execute("INSERT INTO k_session_events (session, kind, target, ref, at, clock) VALUES (?, ?, ?, ?, ?, ?)",
-                       (sid, kind, target, ref, time.time(), g.clock()))
+    cur = g.db.execute("INSERT INTO k_session_events (session, kind, target, ref, at) VALUES (?, ?, ?, ?, ?)",
+                       (sid, kind, target, ref, time.time()))
+    g.db.execute("INSERT INTO k_session_clock VALUES (?, ?)", (cur.lastrowid, g.clock()))
     return int(cur.lastrowid)
 
 
@@ -128,7 +131,8 @@ def _read(g: Graph, sid: str, node: str) -> bool:
     others = _others(g, sid)
     if not others:
         return False
-    clock = g.db.execute(f"SELECT max(clock) FROM k_session_events WHERE kind = 'read' AND target = ? AND session IN ({','.join('?' * len(others))})",
+    clock = g.db.execute("SELECT max(c.clock) FROM k_session_events e JOIN k_session_clock c ON c.event = e.id"
+                         f" WHERE e.kind = 'read' AND e.target = ? AND e.session IN ({','.join('?' * len(others))})",
                          (node, *others)).fetchone()[0]
     if clock is None:
         return False
