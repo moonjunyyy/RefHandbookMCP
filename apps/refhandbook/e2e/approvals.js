@@ -12,7 +12,7 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   // (m3a) what a model wants to do in the site's apps (src/acts.ts): what it is, before and after, and the three answers
   await open('/approvals', 'main .item');
   const act = (n) => `main section:nth-of-type(1) > .item:nth-of-type(${n})`;
-  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (7)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기|할 일 더하기|일정 고치기|할 일 3개 더하기|할 일 지우기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
+  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (9)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기|할 일 더하기|일정 고치기|할 일 3개 더하기|할 일 지우기|노트 고치기|노트 더하기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
   step('바뀌기 전과 뒤를 함께 보인다', (await texts(`${act(2)} summary`)).join() === '지금 있는 것,바꿀 것' && (await texts(`${act(2)} details[open] pre`)).join() === '["하나", "둘"]' && (await texts(`${act(3)} summary`)).join() === '지울 것', JSON.stringify([await texts(`${act(2)} summary`), await texts(`${act(3)} summary`)]));
   step('답은 셋이다: 이번만, 앞으로 바로, 거절', (await texts(`${act(2)} > .actions button`)).join() === '이번만,이 앱은 앞으로 바로,거절', JSON.stringify(await texts(`${act(2)} > .actions button`)));
   const rows = (n) => page.$$eval(`${act(n)} dl.kv.said dt`, (xs) => xs.map((x) => `${x.textContent}: ${x.nextElementSibling.textContent}`));
@@ -22,6 +22,9 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   step('함께 쓰는 것이면 그렇다고 말하고, 그 일정으로 가는 길이 있다', (await texts(`${act(5)} .tag`)).join() === '함께 쓰는 것' && (await texts(`${act(5)} p.muted`)).join().includes('구성원에게도') && (await page.getAttribute(`${act(5)} .item-head a`, 'href')) === '/calendar?e=e7' && !(await texts(`${act(4)} .tag`)).length, JSON.stringify([await texts(`${act(5)} .tag`), await page.$$eval(`${act(5)} .item-head a`, (xs) => xs.map((x) => x.getAttribute('href')))]));
   step('여럿이면 한 줄에 하나씩 모두 보인다', (await texts(`${act(6)} .act-many li`)).join('|') === ['하나', '둘', '셋'].map((x) => `${x} · 할 날 ${day('2026-12-30')}`).join('|'), JSON.stringify(await texts(`${act(6)} .act-many li`)));
   step('지우는 일은 함께 없어지는 것까지 말한다', (await rows(7)).join('|') === '할 일: 이사|중요: 예|함께 지워지는 것: 상자, 열쇠', JSON.stringify(await rows(7)));
+  const lines = (n) => page.$$eval(`${act(n)} .by-lines pre > *`, (xs) => xs.map((x) => `${x.localName}: ${x.textContent}`));
+  step('노트를 고치는 일은 바뀌는 줄만 부호와 함께, 곁의 줄과 건너뛴 줄 수도 — 바뀐 자리는 짚는다', (await lines(8)).join('|') === 'span: 같은 줄 19개|span:   연산자의 영역을 먼저 정한다.|del: - 유계 연산자는 모든 곳에서 정의된다.|ins: + 유계 연산자는 조밀한 곳에서 정의되면 넓혀진다.|ins: + 넓힌 것은 하나뿐이다.|span:   |span: 같은 줄 40개|del: - 돌아가기: [[Hom]]|ins: + 돌아가기: [[Home]]' && (await texts(`${act(8)} mark`)).join('|') === '|e' && (await texts(`${act(8)} summary`)).join() === '내용 넣는 줄 3개, 빼는 줄 2개' && (await page.getAttribute(`${act(8)} .item-head a`, 'href')) === '/vault/v1/Ideas/Operators.md', JSON.stringify([await lines(8), await texts(`${act(8)} mark`), await texts(`${act(8)} summary`)]));
+  step('새 노트의 긴 글은 접힌 채 몇 줄인지 말하고, 펴면 적힌 그대로다', (await rows(9)).join('|') === '자리: Ideas/긴 글.md|볼트: Research' && (await texts(`${act(9)} summary`)).join() === '내용 72줄' && !(await page.$(`${act(9)} .by-lines[open]`)) && (await page.$eval(`${act(9)} pre`, (x) => x.textContent)).startsWith('1번째 줄\n2번째 줄') && (await page.$eval(`${act(9)} .by-lines p`, (x) => x.textContent)) === '12줄 더 있음', JSON.stringify([await rows(9), await texts(`${act(9)} summary`)]));
   await shot('acts');
   await page.click(`${act(1)} button:text-is("이번만")`);
   await page.waitForSelector(`${act(1)}.decided`);
@@ -29,17 +32,18 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.waitForSelector(`${act(2)}.decided`);
   await page.click(`${act(3)} button:text-is("거절")`);
   await page.waitForSelector(`${act(3)}.decided`);
-  for (const [n, word] of [[4, '이번만'], [5, '이 앱은 함께 쓰는 것도 앞으로 바로'], [6, '거절'], [7, '이 앱은 앞으로 바로']]) {
+  for (const [n, word] of [[4, '이번만'], [5, '이 앱은 함께 쓰는 것도 앞으로 바로'], [6, '거절'], [7, '이 앱은 앞으로 바로'], [8, '이번만'], [9, '이 앱은 앞으로 바로']]) {
     await page.click(`${act(n)} button:text-is("${word}")`);
     await page.waitForSelector(`${act(n)}.decided`);
   }
-  step('이번만은 그 일만, 앞으로 바로는 그 앱의 그 일을 정한 뒤 승인한다', JSON.stringify(appr().decided) === '[["acts/act:app1",{"decision":"approve"}],["acting/wordgen",{"write":"yes"}],["acts/act:st1",{"decision":"approve"}],["acts/act:st2",{"decision":"reject"}],["acts/act:t1",{"decision":"approve"}],["acting/calendar",{"write":"yes","share":"yes"}],["acts/act:t2",{"decision":"approve"}],["acts/act:t3",{"decision":"reject"}],["acting/todo",{"remove":"yes"}],["acts/act:t4",{"decision":"approve"}]]', JSON.stringify(appr().decided));
+  step('이번만은 그 일만, 앞으로 바로는 그 앱의 그 일을 정한 뒤 승인한다', JSON.stringify(appr().decided) === '[["acts/act:app1",{"decision":"approve"}],["acting/wordgen",{"write":"yes"}],["acts/act:st1",{"decision":"approve"}],["acts/act:st2",{"decision":"reject"}],["acts/act:t1",{"decision":"approve"}],["acting/calendar",{"write":"yes","share":"yes"}],["acts/act:t2",{"decision":"approve"}],["acts/act:t3",{"decision":"reject"}],["acting/todo",{"remove":"yes"}],["acts/act:t4",{"decision":"approve"}],["acts/act:n1",{"decision":"approve"}],["acting/vault",{"write":"yes"}],["acts/act:n2",{"decision":"approve"}]]', JSON.stringify(appr().decided));
   step('낸 앱은 관리자의 승인이 남았음을 그 자리에서 말한다', (await texts(`${act(1)} > .actions`)).join().includes('관리자가 승인하면'), JSON.stringify(await texts(`${act(1)} > .actions`)));
+  mock.of('vault').vaults()[0].path = '/data/tester/Vault/Research';  // the container dev mounts what it lies in
   await page.click('main .page-head nav.segs a:text-is("앱 맡기기")');
   await page.waitForSelector('main table.entrusted');
   const cell = (app, deed) => page.$eval(`main select[name="${app}.${deed}"]`, (el) => [el.value, [...el.options].map((o) => o.text).join('/')].join(' '));
   step('앱마다 읽기 · 쓰기 · 지우기를 고르고, 고르지 않은 것은 사이트의 처음 값이다', [await cell('site', 'write'), await cell('wordgen', 'read'), await cell('wordgen', 'write'), await cell('eq-sandbox', 'remove')].join('|') === 'ask 끔/물어보고/바로|no 끔/켬|yes 끔/물어보고/바로|ask 끔/물어보고/바로', JSON.stringify([await cell('site', 'write'), await cell('wordgen', 'read'), await cell('wordgen', 'write'), await cell('eq-sandbox', 'remove')]));
-  step('모델이 손댈 것이 있는 앱만 표에 서고, 나머지는 아직이라고 말한다', (await page.$$eval('main tr[data-app]', (xs) => xs.map((x) => x.dataset.app))).join() === 'site,wordgen,eq-sandbox,calendar,todo' && (await texts('main p.small.muted')).join().includes('노트') && !(await texts('main p.small.muted')).join().includes('캘린더'), JSON.stringify(await texts('main p.small.muted')));
+  step('모델이 손댈 것이 있는 앱만 표에 서고, 나머지는 아직이라고 말한다', (await page.$$eval('main tr[data-app]', (xs) => xs.map((x) => x.dataset.app))).join() === 'site,wordgen,eq-sandbox,calendar,todo,vault' && (await texts('main p.small.muted')).join().includes('게시판') && !(await texts('main p.small.muted')).join().includes('캘린더'), JSON.stringify(await texts('main p.small.muted')));
   step('함께 쓰는 것은 프로젝트의 것이 있는 앱에만 묻는다', (await cell('calendar', 'share')) === 'yes 끔/물어보고/바로' && (await cell('todo', 'share')) === 'ask 끔/물어보고/바로' && !(await page.$('main select[name="wordgen.share"]')) && !(await page.$('main select[name="site.share"]')));
   await page.selectOption('main select[name="wordgen.write"]', 'no');
   await sleep(200);
@@ -49,6 +53,22 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.waitForSelector('.flash.toast');
   step('저장되지 않으면 고른 것이 되돌아가고 까닭을 말한다', (await cell('eq-sandbox', 'write')).startsWith('ask') && (await texts('.flash')).join().includes('저장할 수 없'), JSON.stringify([await cell('eq-sandbox', 'write'), await texts('.flash')]));
   provoke(0);
+  // the folders an app's things lie in, that a container mounts: whether a model's commands may write there is a choice too
+  await page.waitForSelector('main table.by-folder');
+  const mounted = () => page.$$eval('main table.by-folder tbody tr', (xs) => xs.map((x) => [x.dataset.mount, x.cells[0].innerText.replace(/\s+/g, ' '), x.cells[1].textContent, x.querySelector('select').value].join(' / ')));
+  step('폴더로 닿는 길: 노트가 있는 폴더를 붙인 컨테이너만, 지금 쓸 수 있는지와 함께', (await mounted()).join('|') === 'dev:/Vault / Research 노트 /data/tester/Vault / dev /Vault / ro', JSON.stringify(await mounted()));
+  await page.selectOption('main table.by-folder select', 'rw');
+  await sleep(200);
+  const box = () => appr().containers.find((c) => c.name === 'dev').mounts.map((x) => `${x.target} ${x.rw}`).join();
+  step('쓰기를 고르면 그 폴더만 바뀌고 컨테이너의 나머지는 그대로다', (await box()) === '/Workspace true,/Vault true' && appr().containers.find((c) => c.name === 'dev').units.length === 2, box());
+  const held = appr().containers.find((c) => c.name === 'dev'), both = held.mounts;
+  held.mounts = both.slice(0, 1);  // taken off on another screen meanwhile
+  await page.selectOption('main table.by-folder select', 'ro');
+  await sleep(200);
+  step('그사이 떼어진 폴더는 다시 붙이지 않는다. 고른 것이 되돌아가고 까닭을 말한다', (await mounted())[0].endsWith('/ rw') && held.mounts.length === 1 && (await texts('.flash')).join().includes('이미 떼어졌'), JSON.stringify([await mounted(), await texts('.flash')]));
+  held.mounts = both;
+  await page.selectOption('main table.by-folder select', 'ro');
+  await sleep(200);
   await shot('entrusted');
   appr().decided.length = 0;
   await open('/approvals', 'main .item');

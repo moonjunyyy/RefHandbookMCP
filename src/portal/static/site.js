@@ -657,7 +657,9 @@ function api(prefix) {
     post: (path, body = {}) => call("POST", prefix + path, body),
     put: (path, body) => call("PUT", prefix + path, body),
     patch: (path, body) => call("PATCH", prefix + path, body),
-    del: (path) => call("DELETE", prefix + path)
+    del: (path) => call("DELETE", prefix + path),
+    options: (path = "") => call("OPTIONS", prefix + path)
+    // what is answered there: a kind of things says itself so (portal/things.py)
   };
 }
 const site = api("/auth/api/v1");

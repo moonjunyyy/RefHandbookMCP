@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
-from portal import acting, apps, calendar, declared, shelf, site, sso, tokens
+from portal import acting, apps, calendar, declared, shelf, site, sso, tokens, vault
 from portal import permissions as pm
 from portal.config import Settings
 from portal.facts import facts
@@ -78,7 +78,13 @@ def world(tmp_path, monkeypatch):
     days = calendar.Store(":memory:")
     cal = TestClient(calendar.create_app(s, days, signing.public_key(), projects_of=lambda uid: PROJECTS.get(uid, set()), members_of=lambda g: MEMBERS.get(g, []),
                                          rights_of=lambda uid, g: set(pm.KEYS) if g in PROJECTS.get(uid, set()) else set()))
-    wire = Wire(**{"sso": signin, "apps": service, facts(str(SITE)).upstream("calendar").removeprefix("http://"): cal})
+    registry, disk = vault.Registry(":memory:"), tmp_path / "disk"
+    for d in ("home/mina/Research/Ideas", "home/joon", "projects/lab/Lab"):
+        (disk / d).mkdir(parents=True)
+    notes = TestClient(vault.create_app(s, registry, signing.public_key(), roots=f"{disk}/home/{{user}}=storage,{disk}/projects/{{group}}=project", data_dir=str(tmp_path / "vault"),
+                                        groups_of=lambda uid: sorted(PROJECTS.get(uid, set())), projects_of=lambda uid: PROJECTS.get(uid, set())))
+    at = lambda role: facts(str(SITE)).upstream(role).removeprefix("http://")  # noqa: E731
+    wire = Wire(**{"sso": signin, "apps": service, at("calendar"): cal, at("vault"): notes})
     hand = Hand(Place(book, "http://sso/auth/exchange", EXCHANGE, "http://apps", ISS, s.site().things), wire)
 
     class W:
@@ -86,7 +92,8 @@ def world(tmp_path, monkeypatch):
 
     w = W()
     w.choices, w.held, w.store, w.wire, w.hand, w.signing, w.book, w.service, w.signin = choices, held, store, wire, hand, signing, book, service, signin
-    w.days, w.cal = days, cal
+    w.days, w.cal, w.notes, w.registry, w.disk = days, cal, notes, registry, disk
+    w.serves = {"/calendar/": cal, "/vault/": notes}
     w.acts, w.me, w.folder = Acts(str(tmp_path / "acts.db")), "mina", {f"lablog/{k}": v for k, v in FILES.items()} | {"lablog/app.toml": LABLOG.encode()}
     apps_api.configure(hand, w.acts, lambda: w.me, waiting=nullcontext)
     monkeypatch.setattr(apps_api, "_files", lambda: Folder(w.folder))
@@ -348,8 +355,8 @@ def test_a_kind_says_what_it_is_and_what_may_be_asked_of_it(world):
     assert "[task]" in apps_api.app_read("app") and "[event]" in apps_api.app_read("app")
     with pytest.raises(ActError, match="not asked by when, only by list"):
         apps_api.app_read("task?when=today")
-    with pytest.raises(ActError, match="the kinds here: app, store, event, task"):
-        apps_api.app_read("note:x")
+    with pytest.raises(ActError, match="the kinds here: app, store, event, task, note"):
+        apps_api.app_read("photo:x")
 
 
 def test_a_to_do_is_shown_before_it_is_made_and_made_by_the_persons_click(world):
@@ -494,16 +501,17 @@ def test_a_to_do_that_goes_takes_what_lies_under_it_and_the_person_is_told(world
 def test_every_field_a_model_may_write_has_a_word_in_every_language(world):
     for x in world.hand.kinds.values():
         if hasattr(x, "thing"):
-            r = world.cal.options(x.thing.kind.api, headers={"X-Auth-Token": world.hand.token("mina", x.app, "read")}).json()
-            for lang in declared.LANGS:
-                assert set(r["fields"]) - {"today"} <= set(x.thing.kind.field_words(lang)), (x.name, lang)
+            serves = next(c for at, c in world.serves.items() if x.thing.kind.api.startswith(at))
+            r = serves.options(x.thing.kind.api, headers={"X-Auth-Token": world.hand.token("mina", x.app, "read")}).json()
+            for lang in declared.LANGS:  # one that is seen in another says in which
+                assert {f.get("into", k) for k, f in r["fields"].items()} <= set(x.thing.kind.field_words(lang)), (x.name, lang)
                 assert lang == declared.DEFAULT or set(x.thing.kind.tr[lang]["fields"]) == set(x.thing.kind.fields), (x.name, lang)
                 assert x.thing.kind.text(lang)
 
 
 def test_a_kind_is_answered_by_a_service_with_the_sites_sign_in_or_the_site_does_not_stand():
     s = site.load(SITE)
-    assert {(x.kind.name, x.app, x.audience) for x in s.things} == {("event", "calendar", "calendar"), ("task", "todo", "calendar")}
+    assert {(x.kind.name, x.app, x.audience) for x in s.things} == {("event", "calendar", "calendar"), ("task", "todo", "calendar"), ("note", "vault", "vault")}
     assert (s.audience_of("todo"), s.audience_of("calendar"), s.audience_of("nowhere")) == ("calendar", "calendar", "")
     a = next(a for a in s.apps if a.id == "todo")
     from dataclasses import replace
@@ -517,3 +525,152 @@ def test_a_kind_is_answered_by_a_service_with_the_sites_sign_in_or_the_site_does
     two = [replace(b, kinds=(*b.kinds, replace(b.kinds[0], name="other", api="/vault/api/v1/x"))) if b is a else b for b in s.apps]
     with pytest.raises(site.SiteError, match="tokens are for calendar"):
         site._things(two)
+
+
+# ── the notes: files of a vault, by the vault's own service ──────────────────
+
+HOME = "# Home\n\nStart at [[Ideas/Operators]]. #math\n"
+OPERATORS = "# Operators\n\n" + "\n".join(f"line {i}" for i in range(1, 41)) + "\n\nBack to [[Home]].\n"
+
+
+@pytest.fixture
+def notes(world):
+    """mina's own vault and the lab's, as Obsidian left them: (hers, the lab's), by their ids."""
+    disk = world.disk
+    (disk / "home/mina/Research/Home.md").write_text(HOME)
+    (disk / "home/mina/Research/Ideas/Operators.md").write_text(OPERATORS)
+    (disk / "projects/lab/Lab/Plan.md").write_text("# Plan\n")
+    return world.registry.add("mina", "Research", str(disk / "home/mina/Research")).id, world.registry.add("@lab", "Lab", str(disk / "projects/lab/Lab")).id
+
+
+def rev_of(what: str) -> str:
+    return apps_api.app_read(what).split("\n")[0].split("rev ")[1]
+
+
+def test_a_note_is_found_by_its_words_its_folder_its_tag_and_read_as_it_is_written(world, notes):
+    hers, lab = notes
+    out = apps_api.app_read("note")
+    assert f"{hers} = Research" in out and f"{lab} = Lab (project lab: its members see it)" in out and "3 note(s)" in out and str(world.disk / "home/mina/Research") in out
+    assert "edits: some of its lines" in out and "of one that is there only" in out
+    found = lambda ask: [x.split()[0] for x in apps_api.app_read(f"note?{ask}").split("\n")[1:]]  # noqa: E731
+    assert found("q=operators") == [f"note:{hers}/Ideas/Operators.md"] or f"note:{hers}/Ideas/Operators.md" in found("q=operators")
+    assert found("folder=Ideas") == [f"note:{hers}/Ideas/Operators.md"] and found("tag=math") == [f"note:{hers}/Home.md"] and found(f"vault={lab}") == [f"note:{lab}/Plan.md"]
+    assert found("tag=math&folder=Ideas") == [] and len(found("n=1")) == 1
+    one_ = apps_api.app_read(f"note:{hers}/Ideas/Operators.md")
+    assert f"characters ---\n{OPERATORS}" in one_ and '"backlinks": [\n  "Home.md"\n ]' in one_
+    world.me = "joon"
+    with pytest.raises(ActError, match="No such vault"):
+        apps_api.app_read(f"note:{hers}/Home.md")
+    assert found("") == [f"note:{lab}/Plan.md"]
+
+
+def test_a_long_note_comes_in_parts_and_none_of_it_is_left_out(world, notes):
+    whole = "\n".join(f"{i} " + "x" * 90 for i in range(600))
+    (world.disk / "home/mina/Research/Long.md").write_text(whole)
+    what, got, part = f"note:{notes[0]}/Long.md", "", 1
+    while True:
+        out = apps_api.app_read(what, part=part)
+        assert out.startswith(f"{what} rev ")
+        body, _, foot = out.rpartition("\n… part ")
+        got += body if part == 1 else body.partition("\n")[2]
+        if "goes on" not in foot:
+            break
+        part += 1
+    assert part == 3 and got.partition("characters ---\n")[2] == whole
+    with pytest.raises(ActError, match="part 9 of 3"):
+        apps_api.app_read(what, part=9)
+
+
+def test_a_change_of_a_note_is_shown_by_its_lines_and_made_as_it_was_shown(world, notes):
+    what, file = f"note:{notes[0]}/Ideas/Operators.md", world.disk / "home/mina/Research/Ideas/Operators.md"
+    aid = waits(apps_api.app_write(what, value={"edits": [{"old": "line 20\n", "new": "line twenty\nand a half\n"}]}, rev=rev_of(what), why="as you said"))
+    assert file.read_text() == OPERATORS
+    [a] = apps_api.waiting("mina")
+    assert a["act"]["deed"] == "write" and "line 40" not in json.dumps(a["act"])  # what is kept of it is what is shown, and what is sent
+    [c] = apps_api.shown(a["act"], "ko")["changes"]
+    assert c == {"title": "Ideas/Operators.md", "lines": [{"label": "내용", "text": {"more": 0, "lines": [
+        ["@", 19], [" ", "line 18"], [" ", "line 19"], ["-", "line 20"], ["+", "line twenty"], ["+", "and a half"], [" ", "line 21"], [" ", "line 22"], ["@", 20]]}}]}
+    world.yes(aid)
+    assert file.read_text() == OPERATORS.replace("line 20\n", "line twenty\nand a half\n")
+
+
+def test_an_edit_says_words_that_stand_there_once(world, notes):
+    what = f"note:{notes[0]}/Ideas/Operators.md"
+    rev = rev_of(what)
+    for value, said in (({"edits": [{"old": "line 1", "new": "x"}]}, "stands 11 times"), ({"edits": [{"old": "nowhere", "new": "x"}]}, "stands 0 times"), ({"edits": []}, "a list of"),
+                        ({"edits": [{"old": "", "new": "x"}]}, "a list of"), ({"text": "a", "append": "b"}, "one of text, edits and append"), ({"path": "Other.md"}, "No such field: path"), ({"text": 3}, "text")):
+        with pytest.raises(ActError, match=said):
+            apps_api.app_write(what, value=value, rev=rev)
+    assert apps_api.waiting("mina") == []
+
+
+def test_a_line_put_at_the_end_keeps_the_notes_own_line_ends(world, notes):
+    let(world, "vault", write="yes")
+    for name, was, then in (("a", "one", "one\ntwo\n"), ("b", "one\n", "one\ntwo\n"), ("c", "one\r\n", "one\r\ntwo\r\n"), ("d", "", "two\n")):
+        file = world.disk / f"home/mina/Research/{name}.md"
+        file.write_bytes(was.encode())
+        apps_api.app_write(f"note:{notes[0]}/{name}.md", value={"append": "two"}, rev=rev_of(f"note:{notes[0]}/{name}.md"))
+        assert file.read_bytes() == then.encode(), name
+    file = world.disk / "home/mina/Research/c.md"
+    apps_api.app_write(f"note:{notes[0]}/c.md", value={"edits": [{"old": "one\ntwo", "new": "1\n2"}]}, rev=rev_of(f"note:{notes[0]}/c.md"))
+    assert file.read_bytes() == b"1\r\n2\r\n"
+
+
+def test_a_note_that_is_not_utf8_is_not_written_back_with_what_could_not_be_read(world, notes):
+    file = world.disk / "home/mina/Research/old.md"
+    file.write_bytes("옛 글\n".encode("euc-kr"))
+    with pytest.raises(ActError, match="not UTF-8"):
+        apps_api.app_write(f"note:{notes[0]}/old.md", value={"append": "x"}, rev=rev_of(f"note:{notes[0]}/old.md"))
+    assert file.read_bytes() == "옛 글\n".encode("euc-kr")
+
+
+def test_what_obsidian_wrote_meanwhile_is_not_gone_over(world, notes):
+    what, file = f"note:{notes[0]}/Home.md", world.disk / "home/mina/Research/Home.md"
+    aid = waits(apps_api.app_write(what, value={"text": "# Anew\n"}, rev=rev_of(what)))
+    file.write_text("# Home\n\nher own hand\n")
+    with pytest.raises(ActError, match="has changed since this was asked"):
+        world.yes(aid)
+    assert file.read_text() == "# Home\n\nher own hand\n"
+
+
+def test_a_new_note_goes_where_it_is_said_and_never_over_one(world, notes):
+    hers, lab = notes
+    with pytest.raises(ActError, match="That note exists"):  # said before the person is asked, not after
+        apps_api.app_write("note", value={"vault": hers, "path": "Home", "text": "x"})
+    assert apps_api.waiting("mina") == []
+    let(world, "vault", write="yes", remove="yes")
+    with pytest.raises(ActError, match="Say in which vault"):
+        apps_api.app_write("note", value={"path": "New", "text": "x\n"})
+    x = one(apps_api.app_write("note", value={"vault": hers, "path": "Ideas/New", "text": "x\n"}))
+    assert x == f"note:{hers}/Ideas/New.md" and (world.disk / "home/mina/Research/Ideas/New.md").read_text() == "x\n"
+    for path, said in (("Ideas/New.md", "That note exists"), ("../out.md", "dot"), (".obsidian/app.json", "dot"), ("a.exe", "Not a text file"), ("", "path")):
+        with pytest.raises(ActError, match=said):
+            apps_api.app_write("note", value={"vault": hers, "path": path, "text": "y"})
+    assert waits(apps_api.app_write("note", value={"vault": lab, "path": "Minutes", "text": "x\n"})) and not (world.disk / "projects/lab/Lab/Minutes.md").exists()  # the lab's is seen by others
+    assert apps_api.waiting("mina")[-1]["act"]["deed"] == "write share"
+    world.me = "joon"  # one vault only: it need not be said
+    let_ = apps_api.app_write("note", value={"path": "Joon", "text": "x\n"})
+    assert waits(let_) and apps_api.shown(apps_api.waiting("joon")[0]["act"], "ko")["changes"][0]["lines"][1] == {"label": "볼트", "before": None, "after": "Lab · lab"}
+    world.me = "mina"
+    assert apps_api.app_write(x, remove=True, rev=rev_of(x)) == f"{x} is removed" and (world.disk / "home/mina/Research/.trash/Ideas/New.md").read_text() == "x\n"
+
+
+def test_the_vaults_service_opens_its_notes_and_nothing_else(world, notes):
+    hers, lab = notes
+    for deed in ("read", "write", "remove", "share"):
+        let(world, "vault", **{deed: "yes"})
+    at, js = "/vault/api/v1", {"Content-Type": "application/json"}
+
+    def ask(method, to, deed="write", rev="", app="vault", **body):
+        return world.notes.request(method, at + to, headers={**js, "X-Auth-Token": world.hand.token("mina", app, deed), **({"If-Match": f'"{rev}"'} if rev else {})}, json=body or None).status_code
+    rev, plan = rev_of(f"note:{hers}/Home.md"), rev_of(f"note:{lab}/Plan.md")
+    assert ask("PATCH", f"/notes/{lab}/Plan.md", rev=plan, append="x") == 403 and ask("DELETE", f"/notes/{lab}/Plan.md", deed="remove", rev=plan) == 403
+    assert ask("POST", "/notes", vault=lab, path="x", text="x") == 403 and ask("POST", "/notes", deed="write share", vault=lab, path="x", text="x") == 201
+    assert ask("PATCH", f"/notes/{hers}/Home.md", append="x") == 428 and ask("PATCH", f"/notes/{hers}/Home.md", rev="0" * 64, append="x") == 412
+    assert ask("DELETE", f"/notes/{hers}/Home.md", rev=rev) == 401 and ask("PATCH", f"/notes/{hers}/Home.md?try=1", deed="read", rev=rev, append="x") == 200
+    assert (world.disk / "home/mina/Research/Home.md").read_text() == HOME
+    for method, path in (("GET", "/vaults"), ("POST", "/vaults"), ("PATCH", f"/vaults/{hers}"), ("DELETE", f"/vaults/{hers}"), ("GET", f"/vaults/{hers}/tree"), ("GET", f"/vaults/{hers}/file?path=Home.md"),
+                         ("PUT", f"/vaults/{hers}/file?path=Home.md"), ("DELETE", f"/vaults/{hers}/file?path=Home.md"), ("POST", f"/vaults/{hers}/move"), ("GET", f"/vaults/{hers}/raw?path=Home.md"),
+                         ("POST", f"/vaults/{hers}/upload"), ("GET", "/storage"), ("GET", f"/vaults/{hers}/search?q=x")):
+        for deed in ("read", "write", "remove", "write share"):
+            assert ask(method, path, deed=deed) == 401, (method, path, deed)

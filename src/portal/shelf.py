@@ -382,7 +382,7 @@ def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request],
     @route("GET", f"{API}/apps")
     async def everything(request: Request) -> Any:
         """Every app there is for this person, installed or of the shelf, and what they handed in: `keeps`, whether it has a
-        store of theirs; `things`, the kinds in it a model may reach (portal/things.py), by their names and as they are called."""
+        store of theirs; `things`, the kinds in it a model may reach (portal/things.py), by their names: what one is called, where they are answered."""
         uid, _ = user(request)
         lang = i18n.current()
 
@@ -390,7 +390,7 @@ def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request],
             mine = groups_of(uid)
             there = [a for a in shelf.site.apps if a.card and (not a.groups or set(a.groups) & mine)] + list(shelf.on().values())
             return [{"id": a.id, "title": a.text("title", lang) or a.id, "icon": a.icon, "description": a.text("description", lang),
-                     "keeps": a.storage is not None, "things": {k.name: k.text(lang) for k in a.kinds if k.api}, **({"by": by} if (by := shelf.author(a.id)) and a.id in shelf.on() else {})} for a in there]
+                     "keeps": a.storage is not None, "things": {k.name: {"title": k.text(lang), "api": k.api} for k in a.kinds if k.api}, **({"by": by} if (by := shelf.author(a.id)) and a.id in shelf.on() else {})} for a in there]
         return {"apps": await run_in_threadpool(get), "offers": await run_in_threadpool(shelf.list, uid, False, lang), "me": uid}
 
     @route("GET", f"{API}/offers")

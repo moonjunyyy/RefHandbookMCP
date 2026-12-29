@@ -91,6 +91,14 @@ written it over SMB meanwhile) and refuses with `412` — the page shows one lin
 person's text in the editor. A new note is a `PUT` without `If-Match`; one over an existing path
 without a hash is `409`.
 
+**Within a model's reach** (docs/apps.md, "모델이 앱을 다루는 길"; `src/portal/things.py`): `/vault/api/v1/notes`, every
+note at one address, `<vault id>/<path>`, whichever vault it is in. `OPTIONS` says what a note is and which vaults there are,
+`GET ?q=&vault=&folder=&tag=&n=` finds or lists, `GET /<vault>/<path>` is the note with its links and its rev (the sha256 of the
+file), `POST` makes one, `PATCH` takes the whole `text`, or `edits` (`[{old, new}]`, each `old` standing there once), or `append`,
+and `DELETE` puts it into `.trash`. A project's vault takes `share` beside the deed. Nothing else of this service answers a
+model's token: not the registry, nor the tree, the files, a move, an upload. A container that mounts the vault to write is
+another way to the same files, which its person lets or not on `/approvals/apps`.
+
 ## The index
 
 Search, links and tags come from the service's own SQLite per vault

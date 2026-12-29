@@ -2,7 +2,7 @@
 
 A kind that an app declares with an `api` ([kind], portal/declared.py) is answered at that address in one way, whatever it is:
 
-    OPTIONS <api>          what one is: {about, list, asks, fields, shows}, for the model: in English
+    OPTIONS <api>          what one is: {about, list, asks, fields, shows, folders?}, for the model: in English
     GET     <api>?…        a list, under the name `list` says
     GET     <api>/<id>     one, its rev the ETag
     POST    <api>          a new one
@@ -12,6 +12,11 @@ A kind that an app declares with an `api` ([kind], portal/declared.py) is answer
     ?try=1 with one of the last three: all is looked at as if it were done, and nothing is. The answer is what would be:
     {deeds, rev, before, after, words: {before, after}}, `words` what a person reads in place of a value (a calendar's name
     for its id). That is a reading, so the person is shown an act before it is one, and a mistake is found before they are asked.
+
+A field is {about, choices?, required?}, and `once` (only a new one says it) or `later` (only one that is there); `into` names the
+field in which what it says is seen, where it is none itself (a change of a note's text by its lines). `folders` is for things that
+are files: [{id, name, path}], where they lie on the host. A container of the sandbox that mounts one to write lets a model at them
+by its commands, past all of this: that is its person's to let or not too, and the page of choices shows it (/approvals/apps).
 
 The pages use the same addresses, and need not say a rev. Who acts for a person (a token with `act`, portal/acting.py) has to,
 sends no field that is not one, and goes as far as the token's deeds: `write` or `remove`, and with it `share` where others
@@ -65,7 +70,7 @@ class Things:
         """A page may send what the service passes over; a model is told, or it would believe it done."""
         if who.deeds is None:
             return
-        may = {k for k, f in about(who.uid)["fields"].items() if new or not f.get("once")}
+        may = {k for k, f in about(who.uid)["fields"].items() if not f.get("later" if new else "once")}
         if more := sorted(set(data) - may):
             raise self.refused(400, t("모르는 칸입니다: {names}. 여기서 쓸 수 있는 것: {known}", names=", ".join(more), known=", ".join(sorted(may))))
 

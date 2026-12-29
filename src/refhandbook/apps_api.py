@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from . import cap_api
-from .acts import DONE, FAILED, REFUSED, WAITS, ActError, Acts, Ask, Hand
+from .acts import DONE, FAILED, REFUSED, SHOWN, WAITS, ActError, Acts, Ask, Hand
 
 NOT_HERE = "this server stands beside no site: its apps are reached where the site is installed"
 
@@ -44,11 +44,21 @@ def _here() -> tuple[Hand, Acts, str]:
     return _hand, _acts, _who()
 
 
+def _part(text: str, what: str, part: int) -> str:
+    """One part of a long answer, under its first line, which says what it is of, and where the next is."""
+    of = max(1, -(-len(text) // SHOWN))
+    if not 1 <= part <= of:
+        raise ActError(f"{what}: part {part} of {of}")
+    head = text.partition("\n")[0] + "\n" if part > 1 else ""
+    return head + text[(part - 1) * SHOWN:part * SHOWN] + (f"\n… part {part} of {of}" + (f": app_read({what!r}, part={part + 1}) goes on" if part < of else "") if of > 1 else "")
+
+
 def app_read(
-    what: Annotated[str, Field(description="app: every app of the site, and what this person handed in · app:<id>: one · <kind>, as event or task: what one is, its fields, how a list is asked for · <kind>?<asked>: a list (task?list=every, event?from=2026-11-02&to=2026-11-09) · <kind>:<id>: one, with its rev · store:<app>: the names of what an app keeps for the person · store:<app>/<key>: a value, with its rev · act:<id>: what came of an act that waited")] = "app",
+    what: Annotated[str, Field(description="app: every app of the site, and what this person handed in · app:<id>: one · <kind>, as event, task or note: what one is, its fields, how a list is asked for · <kind>?<asked>: a list (task?list=every, event?from=2026-11-02&to=2026-11-09, note?q=operator) · <kind>:<id>: one, with its rev · store:<app>: the names of what an app keeps for the person · store:<app>/<key>: a value, with its rev · act:<id>: what came of an act that waited")] = "app",
+    part: Annotated[int, Field(description="Of a long answer, which part: the answer says how many there are.")] = 1,
 ) -> str:
-    """Read in the apps of the user's site: their events and to-dos and their projects', which apps there are, what one
-    keeps for them, what became of an act that waited for them. How far a model may go in each app is the user's choice,
+    """Read in the apps of the user's site: their events, to-dos and notes and their projects', which apps there are, what
+    one keeps for them, what became of an act that waited for them. How far a model may go in each app is the user's choice,
     on the site's approvals page."""
     hand, acts, uid = _here()
     if what.strip().startswith("act:"):
@@ -59,21 +69,21 @@ def app_read(
     kind, rest = hand.kind_of(what)
     with _waiting():
         try:
-            return kind.read(hand, uid, rest)
+            return _part(kind.read(hand, uid, rest), what, part)
         except Ask:  # reading is let or not: a site whose word for it is another is told so
             raise ActError("this site asks its person before anything is read here, and there is no page for that") from None
 
 
 def app_write(
-    what: Annotated[str, Field(description="<kind>, as event or task: a new one · <kind>:<id>: change it, or remove it · app (with folder): hand in an app · app:<id> with remove: take back one the person handed in · store:<app>/<key>: a value an app keeps for them")],
+    what: Annotated[str, Field(description="<kind>, as event, task or note: a new one · <kind>:<id>: change it, or remove it · app (with folder): hand in an app · app:<id> with remove: take back one the person handed in · store:<app>/<key>: a value an app keeps for them")],
     value: Annotated[Any, Field(description="<kind>: {field: value}, of a new one all it says, of one that is there what changes; several new ones: a list. app_read('<kind>') says the fields. store: the whole new value, as JSON.")] = None,
     folder: Annotated[str, Field(description="app: the folder of the sandbox the app was built in, where its app.toml is (/work/lablog).")] = "",
     rev: Annotated[str, Field(description="The rev app_read showed, which this replaces; empty for a new one.")] = "",
     remove: Annotated[bool, Field(description="Remove it instead.")] = False,
     why: Annotated[str, Field(description="In a line, for the user who may be asked: what this is for.")] = "",
 ) -> str:
-    """Write in the apps of the user's site: put an event on their calendar or a to-do on their list, change or remove one,
-    hand in an app you built (it stands for everyone once an administrator takes it), change what an app keeps. The user chose app by app whether a model may, may once they
+    """Write in the apps of the user's site: put an event on their calendar, a to-do on their list, a note in their vault, change or
+    remove one, hand in an app you built (it stands for everyone once an administrator takes it), change what an app keeps. The user chose app by app whether a model may, may once they
     are asked, or may not. Where they are asked, this returns at once with act:<id>: the act stands on their approvals
     page. Never ask them to approve in chat, never wait: give the address and go on."""
     hand, acts, uid = _here()

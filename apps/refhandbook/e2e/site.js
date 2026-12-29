@@ -99,7 +99,12 @@ function resetApprovals() {
       { id: 'act:t3', kind: 'task', app: 'todo', deed: 'write', what: 'task', why: '', asked: AT, thing: '할 일', new: true,
         changes: ['하나', '둘', '셋'].map((x) => ({ title: x, lines: [{ label: '할 일', before: null, after: x }, { label: '할 날', before: null, after: '2026-12-30' }] })) },
       { id: 'act:t4', kind: 'task', app: 'todo', deed: 'remove', what: 'task:7be2', why: '', asked: AT, thing: '할 일', new: false,
-        changes: [{ title: '이사', lines: [{ label: '할 일', before: '이사', after: null }, { label: '중요', before: true, after: null }, { label: '함께 지워지는 것', before: ['상자', '열쇠'], after: null }] }] }],
+        changes: [{ title: '이사', lines: [{ label: '할 일', before: '이사', after: null }, { label: '중요', before: true, after: null }, { label: '함께 지워지는 것', before: ['상자', '열쇠'], after: null }] }] },
+      // a note, whose long text is read by its lines (src/refhandbook/acts.py difference)
+      { id: 'act:n1', kind: 'note', app: 'vault', deed: 'write', what: 'note:v1/Ideas/Operators.md', why: '', asked: AT, thing: '노트', new: false,
+        changes: [{ title: 'Ideas/Operators.md', lines: [{ label: '내용', text: { more: 0, lines: [['@', 19], [' ', '연산자의 영역을 먼저 정한다.'], ['-', '유계 연산자는 모든 곳에서 정의된다.'], ['+', '유계 연산자는 조밀한 곳에서 정의되면 넓혀진다.'], ['+', '넓힌 것은 하나뿐이다.'], [' ', ''], ['@', 40], ['-', '돌아가기: [[Hom]]'], ['+', '돌아가기: [[Home]]']] } }] }] },
+      { id: 'act:n2', kind: 'note', app: 'vault', deed: 'write', what: 'note', why: '', asked: AT, thing: '노트', new: true,
+        changes: [{ title: 'Ideas/긴 글.md', lines: [{ label: '자리', before: null, after: 'Ideas/긴 글.md' }, { label: '볼트', before: null, after: 'Research' }, { label: '내용', text: { more: 12, lines: Array.from({ length: 60 }, (_, i) => ['+', `${i + 1}번째 줄`]) } }] }] }],
     lets: { wordgen: { read: 'no' } },
     use: { asked: 0, held: 39 },
   };
@@ -184,7 +189,7 @@ function sandbox(route, req, rest) {
       if (/[^0-9.,]/.test(String(d.timeout ?? ''))) return no(400, `timeout: 숫자로 적어 주세요 ('${d.timeout}')`);
       if (!c) { c = containerOf(m[1]); appr.containers.push(c); appr.records.push(recordOf('policy', m[1], { version: 1 })); }
       const pin = (x) => (x.includes('@') ? x : `${x}@${appr.units.find((u) => u.name === x).build}`);
-      Object.assign(c, { ...d, units: d.units ? d.units.map(pin) : c.units, mounts: d.mounts.filter((x) => x.source).map((x) => c.mounts.find((o) => o.source === x.source && o.target === x.target && o.rw === x.rw) ?? { ...x, place: '', status: 'pending', reason: '' }) });
+      Object.assign(c, { ...d, units: d.units ? d.units.map(pin) : c.units, mounts: d.mounts.filter((x) => x.source).map((x) => ({ place: '', status: 'pending', reason: '', ...c.mounts.find((o) => o.source === x.source && o.target === x.target), ...x })) });
       if (c.image !== 'host') delete c.host;
     }
     if (!c) return no(404, `그런 컨테이너가 없습니다: ${m[1]}`);

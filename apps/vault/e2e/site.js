@@ -73,6 +73,7 @@ module.exports = {
     if (p.startsWith('/vault/api/v1/')) {
       if (!uid) return json(route, 401, { error: 'sign in first' });
       const rest = p.slice('/vault/api/v1/'.length);
+      if (rest === 'notes' && req.method() === 'OPTIONS') return json(route, 200, { about: '', list: 'notes', asks: {}, fields: {}, shows: {}, folders: vaults.map((v) => ({ id: v.id, name: v.name, path: v.path })) });
       if (rest === 'storage' && req.method() === 'GET') return json(route, 200, { places: STORAGE });
       if ((m = /^storage\/(\w+)\/files(\/.*)?$/.exec(rest))) {
         const map = stores.get(m[1]);

@@ -523,7 +523,7 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
                            "due_at": {"about": "the instant on that day, when an hour matters"}, "est": {"about": "the minutes it takes"},
                            "star": {"about": "true: it matters more"}, "state": {"about": "'' or doing"},
                            "done": {"about": "true: checked off, with what lies under it; one that repeats stands again at its next day"},
-                           "today": {"about": "with done, the person's day today, when it may not be the server's"},
+                           "today": {"about": "with done, the person's day today, when it may not be the server's", "later": True, "into": "done"},
                            "rrule": {"about": "FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT or UNTIL, for a weekly one BYDAY=MO,WE; it needs a day or a due"},
                            "parent": {"about": "the id of the to-do it lies under, one step deep, on the same list"},
                            "group": {"about": "the project on whose list it goes: its members see it; their own when not said", "choices": {g: g for g in groups}, "once": True},

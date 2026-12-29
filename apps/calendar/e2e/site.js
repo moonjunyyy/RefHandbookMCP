@@ -57,6 +57,7 @@ module.exports = {
     if (p.startsWith('/calendar/api/v1/')) {
       if (!uid) return json(route, 401, { error: 'sign in first' });
       const rest = p.slice('/calendar/api/v1/'.length);
+      if (req.method() === 'OPTIONS') return json(route, 200, { about: '', list: rest, asks: {}, fields: {}, shows: {} });
       if (rest === 'calendars' && req.method() === 'GET') return json(route, 200, { calendars, projects: ['lab'], rights: { lab: rights } });
       if (rest === 'calendars' && req.method() === 'POST') {
         const d = body(req);

@@ -57,6 +57,7 @@ export function api(prefix: string) {
     put: (path: string, body: unknown) => call('PUT', prefix + path, body),
     patch: (path: string, body: unknown) => call('PATCH', prefix + path, body),
     del: (path: string) => call('DELETE', prefix + path),
+    options: (path = '') => call('OPTIONS', prefix + path),   // what is answered there: a kind of things says itself so (portal/things.py)
   };
 }
 

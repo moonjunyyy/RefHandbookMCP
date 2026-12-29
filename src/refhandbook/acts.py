@@ -7,7 +7,7 @@ An act is one deed in one app, said as data, so that it can be shown before it i
     {kind: app,    app: site,   deed: remove, what: app:lablog}
     {kind: store,  app: lablog, deed: write,  what: store:lablog/days, value, rev, before}
     {kind: store,  app: lablog, deed: remove, what: store:lablog/days, rev, before}
-    {kind: task,   app: todo,   deed: write share, what: task:7be2, rev, changes: [{before, after, words}], value: [{…}]}
+    {kind: task,   app: todo,   deed: write share, what: task:7be2, rev, changes: [{before, after, words, texts}], value: [{…}]}
 
 Hand carries one out. It has no right of its own: for each it asks the sign-in for a token, in the person's name and for that
 deed in that app alone, and whether there is one is what the person chose there (portal/acting.py). Where they asked to be
@@ -34,6 +34,7 @@ import time
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -47,7 +48,11 @@ KEPT = 30 * 86400.0      # how long an act that is over is remembered
 WAITS_MAX = 50           # acts of one person that may wait at once
 WAITS, DONE, REFUSED, FAILED = "waits", "done", "refused", "failed"
 PASSED = ("node_modules",)  # never of a build, and thousands of files
-SHOWN = 20_000           # characters of a value a tool or the page shows
+SHOWN = 20_000           # characters of one part of what a tool says
+LONG = 300               # characters of a text that is read by its lines
+AROUND = 2               # lines shown beside one that changes
+LINES_MAX = 2000         # of a text's change, that are kept to be shown
+ALIKE_MAX = 3000         # lines between a text's first change and its last in which what stays is looked for
 ADDS_MAX = 50            # new things in one act
 
 FORM = stores.Form("acts", (stores.Step("0.19.0", "what a model asked to do in an app, and what came of it", (stores.Objects("""
@@ -325,8 +330,7 @@ class Store:
         value, rev = self._value(hand, uid, app, key)
         if not rev:
             raise ActError(f"store:{app}/{key}: nothing is kept under that name")
-        text = json.dumps(value, ensure_ascii=False, indent=1)
-        return f"rev {rev}\n{text[:SHOWN]}" + (f"\n… {len(text) - SHOWN} more characters" if len(text) > SHOWN else "")
+        return f"rev {rev}\n{json.dumps(value, ensure_ascii=False, indent=1)}"
 
     def plan(self, hand: Hand, uid: str, rest: str, *, value: Any, folder: str, rev: str, remove: bool, files: Callable[[], Any]) -> dict[str, Any]:
         app, key = self._of(rest)
@@ -352,6 +356,34 @@ class Store:
         return f"{act['what']} is " + ("removed" if act["deed"] == "remove" else f"written: rev {rev}")
 
 
+def by_lines(v: Any) -> bool:
+    """Whether a value is a text a person reads by its lines."""
+    return isinstance(v, str) and ("\n" in v or len(v) > LONG)
+
+
+def difference(was: str, now: str) -> dict[str, Any]:
+    """What a text's change comes to, for who is shown it: {lines: [[how, line]], more}. `how`: + put in, - taken out, a space for
+    one beside them that stays; "@" n: n lines stay and are passed over. No line at all: only the ends of lines change."""
+    a, b = was.splitlines(), now.splitlines()
+    top = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    end = next((i for i, (x, y) in enumerate(zip(reversed(a[top:]), reversed(b[top:]))) if x != y), min(len(a), len(b)) - top)
+    at, to = max(0, top - AROUND), max(0, end - AROUND)  # what is the same at both ends is not looked through
+    x, y = a[at:len(a) - to], b[at:len(b) - to]
+    out: list[list[Any]] = [["@", at]] if at else []
+    seen = 0
+    groups = [[("replace", 0, len(x), 0, len(y))]] if max(len(x), len(y)) > ALIKE_MAX else SequenceMatcher(None, x, y).get_grouped_opcodes(AROUND)
+    for group in groups if x != y else ():
+        if (gap := group[0][1] - seen) > 0:
+            out = [["@", at + gap]] if not seen else [*out, ["@", gap]]
+        for how, i1, i2, j1, j2 in group:
+            out += [[" ", s] for s in x[i1:i2]] if how == "equal" else [*(["-", s] for s in x[i1:i2]), *(["+", s] for s in y[j1:j2])]
+        seen = group[-1][2]
+    if (rest := to + len(x) - seen) > 0 and x != y:
+        out.append(["@", rest])
+    out = out if x != y else []
+    return {"lines": out[:LINES_MAX], "more": max(0, len(out) - LINES_MAX)}
+
+
 class Thing:
     """<kind>:<id>: a thing of a kind the site's apps declare. Its service says what one is and answers the five verbs
     (portal/things.py); what a deed on it takes, and what would come of it, it says to a try, which does nothing."""
@@ -373,7 +405,9 @@ class Thing:
     def read(self, hand: Hand, uid: str, rest: str) -> str:
         if rest and not rest.startswith("?"):
             r = self._call(hand, uid, "read", "GET", "/" + quote(rest, safe=""))
-            return f"{self.name}:{rest} rev {self._rev(r)}\n{json.dumps(r.json(), ensure_ascii=False, indent=1)}"
+            x = r.json()  # a long text as it is written, so that a line of it can be named word for word
+            return (f"{self.name}:{rest} rev {self._rev(r)}\n{json.dumps({k: v for k, v in x.items() if not by_lines(v)}, ensure_ascii=False, indent=1)}"
+                    + "".join(f"\n--- {k}, {len(v)} characters ---\n{v}" for k, v in x.items() if by_lines(v)))
         d = self._call(hand, uid, "read", "OPTIONS").json()
         asked = dict(parse_qsl(rest[1:]))
         if more := sorted(set(asked) - set(d["asks"])):
@@ -381,25 +415,20 @@ class Thing:
         out = [] if rest else self._said(d)
         if rest or not any(a.get("required") for a in d["asks"].values()):
             found = self._call(hand, uid, "read", "GET", f"?{urlencode(asked)}" if asked else "").json()[d["list"]]
-            names, size = [*d["fields"], *d["shows"]], 0
-            out.append(f"{len(found)} {self.name}(s)" + (":" if found else ""))
-            for n, x in enumerate(found):
-                line = f"  {self.name}:{x['id']} {self._line(x, names)}"
-                if (size := size + len(line)) > SHOWN:
-                    out.append(f"  … {len(found) - n} more: ask for fewer")
-                    break
-                out.append(line)
+            names = [*d["fields"], *d["shows"]]
+            out += [f"{len(found)} {self.name}(s)" + (":" if found else ""), *(f"  {self.name}:{x['id']} {self._line(x, names)}" for x in found)]
         return "\n".join(out)
 
     def _said(self, d: dict[str, Any]) -> list[str]:
         """What one is, as its service says it."""
         def lines(what: dict[str, Any]) -> list[str]:
-            return [f"  {k}{'*' if f.get('required') else ''}: {f['about']}" + ("; when it is made only" if f.get("once") else "")
+            return [f"  {k}{'*' if f.get('required') else ''}: {f['about']}" + ("; when it is made only" if f.get("once") else "; of one that is there only" if f.get("later") else "")
                     + (" (" + " · ".join(f"{c}" + (f" = {w}" if w != c else "") for c, w in f["choices"].items()) + ")" if f.get("choices") else "") for k, f in what.items()]
         ask = "&".join(f"{k}=…" for k, a in d["asks"].items() if a.get("required")) or f"{next(iter(d['asks']), '')}=…"
         return [d["about"], f"A list: app_read('{self.name}?{ask}'), asked by", *lines(d["asks"]),
                 f"One, with its rev: app_read('{self.name}:<id>'). Its fields (* a new one has to say):", *lines(d["fields"]),
                 *(f"  ({k}: {w}; it is read only)" for k, w in d["shows"].items()),
+                *(f"As files: {f['name']} is {f['path']} on the host. A container that mounts it to write is the person's leave to work there by commands too." for f in d.get("folders", [])),
                 f"app_write('{self.name}', value={{…}}) makes one, or several with a list of them; '{self.name}:<id>' with its rev and the fields that change changes it, with remove takes it out."]
 
     def plan(self, hand: Hand, uid: str, rest: str, *, value: Any, folder: str, rev: str, remove: bool, files: Callable[[], Any]) -> dict[str, Any]:
@@ -414,8 +443,13 @@ class Thing:
         method, at = ("DELETE" if remove else "PATCH", "/" + quote(rest, safe="")) if rest else ("POST", "")
         tried = [self._call(hand, uid, "read", method, at + "?try=1", None if remove else v, headers={"if-match": f'"{rev}"'} if rest else None).json() for v in given]
         takes = {d for x in tried for d in x["deeds"]}
+        for x in tried:  # of a text that is read by its lines, what changes in it is kept to be shown, and not the whole of it twice
+            was, now = x["before"] or {}, x["after"] or {}
+            long = [k for k in {**was, **now} if by_lines(was.get(k)) or by_lines(now.get(k))]
+            x["texts"] = {k: difference(was.get(k) or "", now.get(k) or "") for k in long if was.get(k) != now.get(k)}
+            x |= {side: {k: v for k, v in x[side].items() if k not in long} if x[side] is not None else None for side in ("before", "after")}
         return {"kind": self.name, "app": self.app, "deed": " ".join(d for d in acting.DEEDS if d in takes), "what": f"{self.name}:{rest}" if rest else self.name, "rev": rev,
-                "changes": [{k: x[k] for k in ("before", "after", "words")} for x in tried], "value": None if remove else given, **({} if rest else {"new": True})}
+                "changes": [{k: x[k] for k in ("before", "after", "words", "texts")} for x in tried], "value": None if remove else given, **({} if rest else {"new": True})}
 
     def do(self, hand: Hand, uid: str, act: dict[str, Any], there: str, files: Callable[[], Any]) -> str:
         rest = act["what"].partition(":")[2]
@@ -442,12 +476,12 @@ class Thing:
         said = lambda x, words, k: words[k] if k in words else labels.get(k, {}).get(str(x[k]), x[k]) if x.get(k) not in (None, "", False, 0, []) else None  # noqa: E731
         out = []
         for i, c in enumerate(act["changes"]):
-            was, now, words = c["before"] or {}, c["after"] or {}, c["words"]
+            was, now, words, texts = c["before"] or {}, c["after"] or {}, c["words"], c.get("texts", {})
             sent = (act["value"] or [{}] * len(act["changes"]))[i]
-            names = [*labels, *(k for k in sent if k not in labels and k in now)]
-            rows = [(k, said(was, words["before"], k), said(now, words["after"], k)) for k in names]
+            names = [*labels, *(k for k in {**sent, **texts} if k not in labels and (k in now or k in texts))]
+            rows = [(k, {"text": texts[k]} if k in texts else {"before": said(was, words["before"], k), "after": said(now, words["after"], k)}) for k in names]
             head = next((str(x.get(k)) for x in (was, now) for k in labels if x.get(k)), "")
-            out.append({"title": head, "lines": [{"label": labels.get(k, {}).get("label", k), "before": b, "after": a} for k, b, a in rows if b != a]})
+            out.append({"title": head, "lines": [{"label": labels.get(k, {}).get("label", k), **r} for k, r in rows if "text" in r or r["before"] != r["after"]]})
         return {"thing": self.thing.kind.text(lang), "new": bool(act.get("new")), "changes": out}
 
 

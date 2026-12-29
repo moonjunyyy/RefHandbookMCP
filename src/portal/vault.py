@@ -18,6 +18,7 @@ behind the site sign-in (docs/vault.md).
     GET    /vault/api/v1/vaults/<id>/search?q=          full text (FTS5), with snippets
     GET    /vault/api/v1/vaults/<id>/links?path=        {links, backlinks}
     GET    /vault/api/v1/vaults/<id>/recent?n=          the notes last changed
+    …      /vault/api/v1/notes[/<vault>/<path>]         the notes of all of them, one address a note: within a model's reach (portal/things.py)
     POST   /vault/api/v1/vaults/<id>/create             make the vault's missing folder (it stood in error: 'does not exist')
 
 The explorer (docs/files.md §3): a person's storage and their projects' as places, like SMB's list of shares —
@@ -61,6 +62,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import anyio
@@ -69,7 +71,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import filecore, membership, photos, stores, tokens, uploads
+from . import filecore, membership, photos, stores, things, tokens, uploads
 from .config import Settings
 from .i18n import t
 from .security import SecurityHeadersMiddleware
@@ -83,6 +85,8 @@ TRASH = filecore.TRASH
 MAX_TEXT = 4 << 20  # bytes of one note
 MAX_RAW = 64 << 20
 MAX_ENTRIES = 20000  # of one tree
+LISTED = 20  # notes of a list that does not say how many, and at most
+LISTED_MAX = 100
 MAX_VIEW = 500_000  # bytes of a file's text the files page shows
 REFRESH_EVERY = 2.0  # seconds between two walks of the same vault
 GROUPS_EVERY = 30.0  # seconds a person's groups are kept before NSS is asked again
@@ -219,6 +223,20 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def edited(text: str, edits: object) -> str:
+    """A text with some of its lines changed: each edit {old, new}, the old words standing there once. The text's own line ends
+    are kept: who writes the edit sees none."""
+    if not isinstance(edits, list) or not edits or not all(isinstance(e, dict) and set(e) == {"old", "new"} and isinstance(e["old"], str) and e["old"] and isinstance(e["new"], str) for e in edits):
+        raise VaultError(400, t("edits 는 old 와 new 를 가진 것의 목록입니다."))
+    ends = (lambda s: s.replace("\r\n", "\n").replace("\n", "\r\n")) if "\r\n" in text else (lambda s: s)
+    for i, e in enumerate(edits, 1):
+        old = ends(e["old"])
+        if (n := text.count(old)) != 1:
+            raise VaultError(400, t("{i}번째 고침의 old 가 노트에 {n}번 있습니다. 한 번만 있는 만큼 앞뒤를 더 적으세요: {old}", i=i, n=n, old=e["old"][:80]))
+        text = text.replace(old, ends(e["new"]))
+    return text
+
+
 # ── a place of the explorer: a storage root ───────────────────────────────
 
 
@@ -335,13 +353,17 @@ class Vault:
         st = p.stat()
         return {"path": rel, "text": data.decode("utf-8", "replace"), "sha256": sha(data), "mtime": st.st_mtime, "size": st.st_size}
 
-    def write(self, rel: str, text: str, if_match: str | None) -> dict:
-        p = self.resolve(rel)
+    def fits(self, rel: str, text: str) -> bytes:
+        """What a note of this name and text is on the disk, or why there can be none."""
         if not is_text(rel):
             raise VaultError(415, t("글 파일이 아닙니다: {path}", path=rel))
         data = text.encode()
         if len(data) > MAX_TEXT:
             raise VaultError(413, t("너무 큰 파일입니다: {path}", path=rel))
+        return data
+
+    def write(self, rel: str, text: str, if_match: str | None) -> dict:
+        p, data = self.resolve(rel), self.fits(rel, text)
         with self._lock:
             exists = p.exists()
             if exists:
@@ -484,16 +506,27 @@ class Vault:
             self.index.execute("COMMIT")
             self._refreshed = time.monotonic()
 
-    def search(self, q: str, limit: int = 50) -> list[dict]:
+    @staticmethod
+    def _of(folder: str, tag: str) -> tuple[str, list[object]]:
+        """The notes of a folder, with a tag: what a query says of their path."""
+        sql, args = "", []
+        if folder:
+            sql, args = sql + " AND substr(path, 1, ?) = ?", [*args, len(folder) + 1, folder + "/"]
+        if tag:
+            sql, args = sql + " AND path IN (SELECT path FROM tags WHERE tag = ?)", [*args, tag.lstrip("#")]
+        return sql, args
+
+    def search(self, q: str, limit: int = 50, folder: str = "", tag: str = "") -> list[dict]:
         self.refresh()
         terms = [x for x in re.split(r"\s+", q.strip()) if x]
         if not terms:
             return []
         match = " ".join('"' + x.replace('"', '""') + '"*' for x in terms)
+        only, args = self._of(folder, tag)
         with self._lock:
             rows = self.index.execute(
-                "SELECT path, title, snippet(fts, 2, '[', ']', '…', 12) FROM fts WHERE fts MATCH ? ORDER BY bm25(fts) LIMIT ?",
-                (match, limit)).fetchall()
+                f"SELECT path, title, snippet(fts, 2, '[', ']', '…', 12) FROM fts WHERE fts MATCH ?{only} ORDER BY bm25(fts) LIMIT ?",
+                (match, *args, limit)).fetchall()
         return [{"path": r[0], "title": r[1], "snippet": r[2]} for r in rows]
 
     @staticmethod
@@ -536,10 +569,11 @@ class Vault:
         backlinks = sorted({src for src, dst in rows if src != rel and self.resolve_link(dst, paths, names) == rel})
         return {"path": rel, "links": links, "backlinks": backlinks}
 
-    def recent(self, n: int = 10) -> list[dict]:
+    def recent(self, n: int = 10, folder: str = "", tag: str = "") -> list[dict]:
         self.refresh()
+        only, args = self._of(folder, tag)
         with self._lock:
-            rows = self.index.execute("SELECT path, title, mtime, size FROM notes ORDER BY mtime DESC LIMIT ?", (n,)).fetchall()
+            rows = self.index.execute(f"SELECT path, title, mtime, size FROM notes WHERE 1{only} ORDER BY mtime DESC LIMIT ?", (*args, n)).fetchall()
         return [{"path": r[0], "title": r[1], "mtime": r[2], "size": r[3]} for r in rows]
 
     def tags(self) -> list[dict]:
@@ -996,6 +1030,137 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.get(f"{PREFIX}/vaults/{{vid}}/tags")
     def tags(request: Request, vid: str):
         return {"tags": opened(gate(request), vid).tags()}
+
+    # ── the notes, whichever vault they are in: one address a note, <vault>/<path>, as a link names it (portal/things.py)
+    kept = things.Things(AUDIENCE, public_key, s.sso_issuer, AUDIENCE, VaultError)
+    NOTES = f"{PREFIX}/notes"
+
+    def reachable(uid: str) -> dict[str, VaultRecord]:
+        return {r.id: r for r in registry.among(owners(uid)) if status(uid, r)[2] is not None}
+
+    def shared(rec: VaultRecord) -> bool:
+        return rec.uid.startswith("@")
+
+    def about_notes(uid: str) -> dict:
+        """What a note is, to a model."""
+        there = reachable(uid)
+        names = {r.id: r.name + (f" (project {r.uid[1:]}: its members see it)" if shared(r) else "") for r in there.values()}
+        return {"about": "A note: a markdown file of a vault, the folder Obsidian opens. Its id is <vault>/<path>. [[name]] in the text leads to another note. "
+                         "One that is removed goes to the vault's .trash. A note keeps its name and place here: moving one is the person's, on the page."
+                         + ("" if there else " This person has no vault that can be reached now: they add one on the page of the notes."),
+                "list": "notes",
+                "asks": {"q": {"about": "words in it, all of them"}, "vault": {"about": "in this vault only", "choices": names}, "folder": {"about": "under this folder, as Ideas/2026"},
+                         "tag": {"about": "with this tag"}, "n": {"about": f"how many: {LISTED} when not said, at most {LISTED_MAX}; the last changed first, or with q the nearest"}},
+                "fields": {"path": {"about": "where it lies in the vault, as Ideas/Operators.md; .md is put on when it has no ending", "required": True, "once": True},
+                           "vault": {"about": "in which; may be left out where there is one only", "choices": names, "once": True},
+                           "text": {"about": "the whole of it, markdown", "required": True},
+                           "edits": {"about": "some of its lines, in place of the whole: [{old, new}], old standing there once, word for word", "later": True, "into": "text"},
+                           "append": {"about": "put at its end, on a line of its own", "later": True, "into": "text"}},
+                "shows": {"changed": "when it last was", "snippet": "where the words of q stand", "links": "what it leads to", "backlinks": "the notes that lead to it"},
+                "folders": [{"id": r.id, "name": names[r.id], "path": r.path} for r in there.values()]}
+
+    def named(rec: VaultRecord) -> Callable[[dict], dict[str, str]]:
+        """What a person reads for the vault's id."""
+        return lambda x: {"vault": rec.name + (f" · {rec.uid[1:]}" if shared(rec) else "")}
+
+    def of_note(uid: str, nid: str) -> tuple[VaultRecord, Vault, str]:
+        """A note by its address: whose it is, its vault, its path there."""
+        vid, _, rel = nid.partition("/")
+        v = opened(uid, vid)  # not theirs, or not there: said so
+        return registry.find(owners(uid), vid), v, clean(rel)  # type: ignore[return-value]
+
+    def changed(at: float) -> str:
+        return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    @app.options(NOTES)
+    def what_a_note_is(request: Request):
+        return about_notes(kept.gate(request).uid)
+
+    @app.get(NOTES)
+    def list_notes(request: Request):
+        uid, q = kept.gate(request).uid, request.query_params
+        n = max(1, min(LISTED_MAX, int(q["n"]))) if q.get("n", "").isdigit() else LISTED
+        only = [q["vault"]] if q.get("vault") else list(reachable(uid))
+        folder, words, out = clean(q["folder"]) if q.get("folder") else "", q.get("q", "").strip(), []
+        for vid in only:
+            v = opened(uid, vid)
+            found = v.search(words, n, folder, q.get("tag", "")) if words else v.recent(n, folder, q.get("tag", ""))
+            out += [{"id": f"{vid}/{x['path']}", "title": x["title"], **({"snippet": x["snippet"]} if words else {"changed": changed(x["mtime"]), "at": x["mtime"]})} for x in found]
+        if not words:
+            out.sort(key=lambda x: -x.pop("at"))
+        return {"notes": out[:n]}
+
+    @app.get(f"{NOTES}/{{nid:path}}")
+    def get_note(request: Request, nid: str):
+        _, v, rel = of_note(kept.gate(request).uid, nid)
+        x = v.read(rel)
+        near = v.links(rel) if is_note(rel) else {"links": [], "backlinks": []}
+        return things.tagged({"id": nid, "vault": nid.partition("/")[0], "path": rel, "changed": changed(x["mtime"]), "links": [y["path"] or f"{y['text']} (no such note)" for y in near["links"]],
+                              "backlinks": near["backlinks"], "text": x["text"]}, x["sha256"])
+
+    @app.post(NOTES)
+    async def add_note(request: Request):
+        me = kept.gate(request)
+        d = await body_of(request)
+
+        def act() -> Response:
+            kept.known(me, d, about_notes, new=True)
+            there, vid = list(reachable(me.uid)), str(d.get("vault") or "")
+            if not vid and len(there) != 1:
+                raise VaultError(400, t("어느 볼트인지 vault 에 적으세요: {ids}", ids=", ".join(there) or "-"))
+            rel, text = clean(str(d.get("path") or "")), d.get("text")
+            rel = rel if Path(rel).suffix else rel + NOTE
+            if not isinstance(text, str):
+                raise VaultError(400, t("text 에 글을 주세요."))
+            rec, v, rel = of_note(me.uid, f"{vid or there[0]}/{rel}")
+            v.fits(rel, text)
+            if v.taken(rel):
+                raise VaultError(409, t("이미 있는 노트입니다. 지금 내용을 읽은 뒤 고치세요."))
+            new = {"vault": rec.id, "path": rel, "text": text}
+            if (held := kept.settle(request, me, after=new, shared=shared(rec), words=named(rec))) is not None:
+                return held
+            return things.tagged({"id": f"{rec.id}/{rel}", **new}, v.write(rel, text, None)["sha256"], 201)
+        return await anyio.to_thread.run_sync(act)
+
+    @app.patch(f"{NOTES}/{{nid:path}}")
+    async def change_note(request: Request, nid: str):
+        me = kept.gate(request)
+        d = await body_of(request)
+
+        def act() -> Response:
+            rec, v, rel = of_note(me.uid, nid)
+            kept.known(me, d, about_notes, new=False)
+            how = [k for k in ("text", "edits", "append") if k in d]
+            if len(how) != 1:
+                raise VaultError(400, t("text, edits, append 가운데 하나를 주세요."))
+            x = v.read(rel)
+            was, text = x["text"], d[how[0]]
+            if how[0] != "edits" and not isinstance(text, str):
+                raise VaultError(400, t("text 에 글을 주세요."))
+            if how[0] != "text" and sha(was.encode()) != x["sha256"]:  # read with what it could not make out: written back, that would be lost
+                raise VaultError(415, t("UTF-8 이 아닌 글이라 일부만 고칠 수 없습니다: {path}", path=rel))
+            if how[0] == "edits":
+                text = edited(was, text)
+            elif how[0] == "append":
+                end = "\r\n" if "\r\n" in was else "\n"
+                text = was + ("" if not was or was.endswith("\n") else end) + text.replace("\r\n", "\n").rstrip("\n").replace("\n", end) + end
+            v.fits(rel, text)
+            here = {"vault": rec.id, "path": rel}
+            if (held := kept.settle(request, me, before={**here, "text": was}, after={**here, "text": text}, rev=x["sha256"], shared=shared(rec), words=named(rec))) is not None:
+                return held
+            return things.tagged({"id": nid, **here, "text": text}, v.write(rel, text, x["sha256"])["sha256"])
+        return await anyio.to_thread.run_sync(act)
+
+    @app.delete(f"{NOTES}/{{nid:path}}")
+    def remove_note(request: Request, nid: str):
+        me = kept.gate(request)
+        rec, v, rel = of_note(me.uid, nid)
+        x = v.read(rel)
+        gone = {"vault": rec.id, "path": rel, "text": x["text"], "trash": f"{TRASH}/{rel}"}
+        if (held := kept.settle(request, me, before=gone, rev=x["sha256"], shared=shared(rec), words=named(rec))) is not None:
+            return held
+        v.trash(rel)
+        return Response(status_code=204)
 
     # ── the explorer: the person's places and the files in them (docs/files.md §3)
     # Every call names the place by its id (a digest of its root's path); a place that is not the person's is not found.
