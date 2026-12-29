@@ -175,6 +175,16 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   let w = await measure('.shots-bar');
   await small.screenshot({ path: require('path').join(__dirname, '../../../web/e2e/out/files-phone-picked.png') });
   step('폰: 고른 사진의 단추들이 넘치지 않고 영어로 읽힌다', w.over <= 0 && !w.left.length, JSON.stringify(w));
+  await small.tap('.shot:nth-child(1) .shot-pick');
+  await small.evaluate(async () => {
+    const el = document.querySelector('.shot:nth-child(2) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
+    el.dispatchEvent(ev('pointerdown'));
+    await new Promise((done) => setTimeout(done, 550));
+    document.dispatchEvent(ev('pointerup'));
+  });
+  const held_ = await small.$$eval('.menu[role=menu] .menu-item strong', (els) => els.map((e) => e.textContent));
+  step('폰: 사진을 길게 누르면 그 메뉴', held_.join('|') === 'Download|Move…|Up one level|Rename or move…|Photos like it|See in Files|Delete', held_.join('|'));
+  await small.keyboard.press('Escape');
   await small.goto(`${BASE}${files}?path=${encodeURIComponent('사진/맛집')}`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.folder-tools button:has-text("See in Photos")');
   w = await measure('.folder-tools');

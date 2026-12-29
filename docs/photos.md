@@ -208,12 +208,6 @@ name without the ending, with `zip` beside the count, always a book. It is not u
 
 The address of an open book is the folder's with `&read=1`, so the way back (a phone's, too) closes the book and nothing else.
 
-## 6. Tried by
-
-`tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
-`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
-folder>` runs it with the real model).
-
 ## 6. The same files in the files app
 
 A photo is a file of the storage place its library is in, and that place is the files app's (docs/files.md §3). So that a person need not
@@ -221,9 +215,9 @@ think of which of the two they are in:
 
 **From one to the other.** The photos lend the files' pages what a file is here (`apps/photos/src/parts.ts`, `lens.ts`; docs/frame.md
 §1.9), and the folder page draws it (`Lens` of `web/shared/1/folder.ts`) without knowing whose it is: a word beside a folder that is a
-photo folder; a picture's own small one in the place of its mark; a folder in one opens here at that folder, a picture at its place among the others (`?folder=&at=<name>`), a zip as the
-book it is; and a folder that is in none is made one from its menu. The other way every photo and folder has 파일에서 보기 in its menu. The
-address left behind names the photo, so going back is to it. `GET /photos/api/v1/at?place=` says which libraries are in a place, from the
+photo folder; a picture's own small one in the place of its mark; a folder in one opens here at that folder, a picture at its place
+among the others (`?folder=&at=<name>`), a zip as the book it is; and a folder that is in none is made one from its menu. The other way
+every photo and folder has 파일에서 보기 in its menu. The address left behind names the photo, so going back is to it. `GET /photos/api/v1/at?place=` says which libraries are in a place, from the
 kept rows alone: it is asked with every folder.
 
 **What can be done.** The tree, the covers and the photos are entries of the site's one file view (`web/shared/1/explorer.ts`), given the
@@ -241,3 +235,9 @@ Nothing of it can fail the act itself: the files are where they are, and the nex
 
 **What no page saw** (SMB, ssh, an agent) is found by the walk, which knows a photo again by its size and time, but not that a folder has
 another name. A library whose own folder is not there says so (`there`), keeps what it knows, and is given its folder again (`PATCH {path}`).
+
+## 7. Tried by
+
+`tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/files.js` (the photos and the files' pages over one storage, both ways), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+folder>` runs it with the real model).
