@@ -20,7 +20,7 @@ import struct
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Container, Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -29,9 +29,10 @@ from urllib.parse import quote
 import numpy as np
 
 from .photorules import Shelf, natural, way
-from .photozip import LOOSE, zipped
+from .photozip import zipped
 
 SHORT = 256  # px of the short side of a small picture: enough for the model, which is given all of it, and for a grid
+LONG = 8  # times that, the long side at most: more is left out, at the ends of a wide one and at the foot of a tall one
 LENT = 120.0  # seconds a device has a photo for before another may look at it
 PICTURES = frozenset("jpg jpeg jfif png webp gif bmp tif tiff heic heif avif".split())
 READING = "reading"  # `wrong` while the worker has the file open: it is left at a file that stopped it
@@ -76,6 +77,18 @@ def under(folder: str, top: str) -> bool:
     return not top or folder == top or folder.startswith(top + "/")
 
 
+def ways(folder: str) -> Iterator[str]:
+    """The folder and all it is in, the top ('') left out."""
+    while folder.strip("/"):
+        yield folder
+        folder = folder.rpartition("/")[0]
+
+
+def within(folder: str, tops: Container[str]) -> bool:
+    """Whether a folder is one of these or under one, however many they are; '' among them is all there is."""
+    return "" in tops or any(x in tops for x in ways(folder))
+
+
 def label(folder: str, top: str) -> str:
     """A folder of the storage place as a library whose top is `top` names it: by the way from its top ('' the top itself),
     and with a '/' first when it is not in the library (a folder new photos come from)."""
@@ -87,18 +100,10 @@ def full(name: str, top: str) -> str:
     return name.strip("/") if name.startswith("/") else "/".join(x for x in (top, name) if x)
 
 
-def outside(folders: list[str]) -> tuple[str, list[str]]:
-    """The rows in none of these folders of the storage place, nor under one, nor in a zip: a condition on `folder`, and its
-    values. '' is all of it."""
-    if "" in folders:
-        return "0", []
-    return " AND ".join([LOOSE, *["NOT (folder = ? OR (folder > ? AND folder < ?))"] * len(folders)]), [x for f in folders for x in (f, f"{f}/", f"{f}0")]  # '0' is the sign after '/'
-
-
-def waits(name: str, inbox: list[str]) -> bool:
+def waits(name: str, inbox: Container[str]) -> bool:
     """Whether what is in a folder is still to be put away: '' in the inbox is the top's own photos, not what is under it. A
     zip is a book, wherever it is."""
-    return not zipped(name) and any(name == x or (x != "" and under(name, x)) for x in inbox)
+    return not zipped(name) and (name in inbox or any(x in inbox for x in ways(name)))
 
 
 def pack(parts: Iterable[tuple[dict[str, Any], bytes]], **more: Any) -> bytes:
@@ -141,6 +146,8 @@ class Index:
         (self.folder / "small").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.db = sqlite3.connect(self.folder / "index.db", check_same_thread=False, isolation_level=None, timeout=30)
         self.lock = threading.RLock()
+        self.line: tuple[Any, deque[int]] = (None, deque())  # what is still to be read, in its order (`unread`)
+        self.past: dict[bool, int | None] = {}  # the photo lent last, from either end (`lend`)
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA synchronous = OFF")  # made again if it is lost
         self.db.executescript(TABLES)
@@ -167,6 +174,16 @@ class Index:
     def turn(self) -> str:
         return self.said("turn")
 
+    def cut(self) -> None:
+        """The small pictures of what is longer than LONG are made again, once: they were pressed together before, and are cut now."""
+        if self.said("long") == "cut":
+            return
+        with self.lock:
+            n = self.db.execute("UPDATE photos SET read = 0, look = NULL, lent = 0 WHERE read = 1 AND wrong = '' AND max(width, height) > ? * min(width, height)", (LONG,)).rowcount
+        self.say("long", "cut")
+        if n:
+            self.changed()
+
     def wears(self, model: str) -> None:
         """The vectors are this model's: another's are thrown away, two models' are not alike."""
         if self.said("model") != model:
@@ -176,6 +193,14 @@ class Index:
             self.changed()
 
     # ── what is in the folders
+    def first(self, found: dict[str, tuple[int, float]]) -> None:
+        """Photos of a library that has none yet, as the walk comes upon them: they are there before it has been everywhere."""
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.executemany("INSERT OR IGNORE INTO photos (path, folder, name, size, mtime) VALUES (?, ?, ?, ?, ?)", [(p, p.rpartition("/")[0], p.rpartition("/")[2], s, m) for p, (s, m) in found.items()])
+            self.db.execute("COMMIT")
+        self.changed()
+
     def meet(self, found: dict[str, tuple[int, float]]) -> tuple[int, int]:
         """The photos as they are now ({path: (size, mtime)}): new ones get a row, one that moved keeps its own, one that
         changed is read again, one that is gone goes. (new or changed, gone)."""
@@ -255,20 +280,44 @@ class Index:
                 continue
 
     def unread(self, n: int, top: str = "", inbox: list[str] | None = None, ahead: deque[int] | None = None) -> list[tuple[int, str, float]]:
-        """Photos to read (id, path, mtime): the folder that is open on a page (`open`), then `ahead` (each folder's first
-        page: its cover), then the ones waiting to be put away, then the newest."""
+        """Photos to read (id, path, mtime): the ones a page shows without a picture (`want`), the rest of the folder that is
+        open on it (`open`), then `ahead` (each folder's first page: its cover), then the ones waiting to be put away, then
+        the newest."""
         todo = "SELECT id, path, mtime FROM photos WHERE read = 0 AND wrong = ''"
+        out: dict[int, tuple[int, str, float]] = {}
+
+        def take(ids: deque[int]) -> None:
+            while ids and len(out) < n:
+                if r := self.db.execute(f"{todo} AND id = ?", (ids.popleft(),)).fetchone():
+                    out[r[0]] = r
         with self.lock:
-            out = self.db.execute(f"{todo} AND folder = ? ORDER BY name LIMIT ?", (self.said("open"), n)).fetchall()
-            had = {r[0] for r in out}
-            while ahead and len(out) < n:
-                if (i := ahead.popleft()) not in had and (r := self.db.execute(f"{todo} AND id = ?", (i,)).fetchone()):
-                    out.append(r)
-                    had.add(i)
-            if len(out) < n:
-                self.db.create_function("waits", 1, lambda f: waits(label(f, top), inbox or []), deterministic=True)
-                out += [r for r in self.db.execute(f"{todo} ORDER BY waits(folder) DESC, mtime DESC LIMIT ?", (n,)) if r[0] not in had][:n - len(out)]
-        return out
+            take(deque(json.loads(self.said("want") or "[]")))
+            for r in self.db.execute(f"{todo} AND folder = ? ORDER BY name LIMIT ?", (self.said("open"), n)).fetchall():
+                if len(out) < n:
+                    out[r[0]] = r
+            if ahead:
+                take(ahead)
+            key = top, tuple(inbox or [])
+            if self.line[0] == key:
+                take(self.line[1])
+            if len(out) < n:  # the line is at its end, or was never made: what there is now
+                self.line = key, self._in_line(top, set(inbox or []))
+                take(self.line[1])
+        return list(out.values())
+
+    def _in_line(self, top: str, inbox: set[str]) -> deque[int]:
+        """All that is to be read, the ones waiting to be put away first, then the newest: in order once, not for each batch."""
+        rows = self.db.execute("SELECT id, folder FROM photos WHERE read = 0 AND wrong = '' ORDER BY mtime DESC").fetchall()
+        come = {f: waits(label(f, top), inbox) for f in {r[1] for r in rows}}
+        return deque(i for i, f in sorted(rows, key=lambda r: not come[r[1]]))
+
+    def want(self, pids: list[int]) -> list[int]:
+        """A page shows these and has no picture of them: the ones that will have one, which are read next."""
+        with self.lock:
+            come = [i for i in pids if self.db.execute("SELECT 1 FROM photos WHERE id = ? AND read = 0 AND wrong IN ('', ?)", (i, READING)).fetchone()]
+            if come:
+                self.say("want", json.dumps(come))
+        return come
 
     def covers(self) -> deque[int]:
         """The first page of each folder, in the folders' order."""
@@ -304,21 +353,37 @@ class Index:
                 self.db.execute("UPDATE photos SET read = 1, wrong = '', taken = ?, own = ?, lat = ?, lon = ?, camera = ?, width = ?, height = ? WHERE id = ?",
                                 (facts.get("taken"), int(facts.get("own", False)), facts.get("lat"), facts.get("lon"), facts.get("camera", "")[:80], facts["width"], facts["height"], pid))
 
+    def outside(self, folders: list[str]) -> tuple[str, list[str]]:
+        """The rows in none of these folders of the storage place, nor under one, nor in a zip: a condition on `folder`, and its
+        values. '' is all of it."""
+        if "" in folders:
+            return "0", []
+        tops = set(folders)
+        with self.lock:
+            inside = [f for f, in self.db.execute("SELECT DISTINCT folder FROM photos") if zipped(f) or within(f, tops)]
+        return "folder NOT IN (SELECT value FROM json_each(?))", [json.dumps(inside)]
+
     # ── what is in the picture
     def lend(self, n: int, last: bool = False, books: list[str] | None = None) -> list[int]:
         """Photos to be looked at, for whoever asks: theirs for LENT seconds. The worker takes the newest; a device begins at
         the other end (`last`), so the two do not meet before the end. The pages of `books` (folders of the place) are not looked at."""
         now = time.time()
-        out, of = outside(books or [])
+        out, of = self.outside(books or [])
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
-            got = [r[0] for r in self.db.execute(f"SELECT id FROM photos WHERE look IS NULL AND read = 1 AND wrong = '' AND lent < ? AND {out} ORDER BY id {'ASC' if last else 'DESC'} LIMIT ?", (now, *of, n))]
+            for past in dict.fromkeys((self.past.get(last), None)):  # on from the last one; then from the end again, for what came back since
+                on = "" if past is None else f" AND id {'>' if last else '<'} {past}"
+                got = [r[0] for r in self.db.execute(f"SELECT id FROM photos WHERE look IS NULL AND read = 1 AND wrong = '' AND lent < ? AND {out}{on} ORDER BY id {'ASC' if last else 'DESC'} LIMIT ?", (now, *of, n))]
+                if got:
+                    break
+            self.past[last] = got[-1] if got else None
             self.db.executemany("UPDATE photos SET lent = ? WHERE id = ?", [(now + LENT, i) for i in got])
             self.db.execute("COMMIT")
         return got
 
     def give_back(self, pids: list[int]) -> None:
         with self.lock:
+            self.past.clear()
             self.db.executemany("UPDATE photos SET lent = 0 WHERE id = ? AND look IS NULL", [(i,) for i in pids])
 
     def take(self, looks: list[tuple[int, bytes]]) -> int:
@@ -343,7 +408,7 @@ class Index:
     # ── what stands where
     def counts(self, books: list[str] | None = None) -> dict[str, int]:
         """How many there are, how many of them were read, are to be looked at (`look`) and were (`looked`), and could not be read."""
-        out, of = outside(books or [])
+        out, of = self.outside(books or [])
         with self.lock:
             n, read, wrong = self.db.execute("SELECT COUNT(*), COALESCE(SUM(read), 0), COALESCE(SUM(wrong NOT IN ('', ?)), 0) FROM photos", (READING,)).fetchone()
             wrong += self.db.execute("SELECT COUNT(*) FROM zips WHERE wrong != ''").fetchone()[0]
@@ -370,8 +435,9 @@ class Index:
         folders: dict[str, int] = {}
         at = np.fromiter((folders.setdefault(r[1], len(folders)) for r in rows), np.int64, len(rows))
         names = [label(f, top) for f in folders]
-        waiting = np.array([waits(f, inbox or []) for f in names], bool)
-        left = np.array([f.startswith("/") or zipped(f) or any(under(f, x) for x in leave or [] if x) or any(under(f, x) for x in books or []) for f in names], bool)
+        come, off, bound = set(inbox or []), {x for x in leave or [] if x}, set(books or [])
+        waiting = np.array([waits(f, come) for f in names], bool)
+        left = np.array([f.startswith("/") or zipped(f) or within(f, off) or within(f, bound) for f in names], bool)
         look = np.zeros((len(rows), dims), np.int8)
         for i, r in enumerate(rows):
             if r[10] and len(r[10]) == dims:

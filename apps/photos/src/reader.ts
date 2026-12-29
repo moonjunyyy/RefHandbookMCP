@@ -17,6 +17,8 @@ export const HOW: How = { lay: 'auto', way: 'ltr', fit: 'page', cover: true, hal
 export interface Book { key: string; name: string; pages: Page[]; at: number; how: How; for: string }
 export interface Desk {
   raw(path: string): string;
+  /** A small picture of it, when one is at hand: it stands there until the page has come. */
+  small?(path: string): string | undefined;
   /** The page that is open now, each time it is another. */
   at(i: number, book: Book): void;
   how(how: How, book: Book): void;
@@ -91,7 +93,12 @@ export function read(first: Book, desk: Desk): void {
     return img;
   }
   const ratio = (l: Leaf): number => { const p = book.pages[l.page], r = p.width && p.height ? p.width / p.height : PAPER; return l.half ? r / 2 : r; };
-  const leaf = (l: Leaf, img?: HTMLImageElement): HTMLElement => { const el = h('div', { class: `leaf${l.half ? ` half ${l.half}` : ''}`, 'data-page': l.page }, img); el.style.setProperty('--ratio', String(ratio(l))); return el; };
+  const leaf = (l: Leaf, img?: HTMLImageElement): HTMLElement => {
+    const el = h('div', { class: `leaf${l.half ? ` half ${l.half}` : ''}`, 'data-page': l.page }, img); el.style.setProperty('--ratio', String(ratio(l)));
+    const p = book.pages[l.page], small = l.half || Math.max(p.width, p.height) > 8 * Math.min(p.width, p.height) ? undefined : desk.small?.(p.path);
+    if (small) el.style.backgroundImage = `url(${small})`;
+    return el;
+  };
 
   /** Draws the opening where the person is; `end`: they came back to it, and begin at its foot. */
   function draw(end = false): void {

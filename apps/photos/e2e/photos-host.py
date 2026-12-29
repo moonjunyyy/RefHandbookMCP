@@ -28,6 +28,7 @@ photos = top / "data" / UID / "사진"
 scenes.make(photos)
 (photos / "비어 있는 폴더").mkdir()
 scenes.books(top / "data" / UID / "책장")
+scenes.odd(top / "data" / UID / "모음")
 (top / "project" / "chain").mkdir(parents=True)
 key, home = Ed25519PrivateKey.generate(), "https://www.m00nny.kr"
 threads = int(os.environ.get("PHOTO_THREADS", "2"))
@@ -45,13 +46,14 @@ def said(method: str, path: str, d: dict | None = None):
     return ask(method, path, {"content-type": "application/json"}, json.dumps(d).encode() if d is not None else b"").json()
 
 
-# one library is there, and one of books, read to their end, before the first page asks
+# one library is there, one of books and one of many folders, read to their end, before the first page asks
 place = next(p["id"] for p in said("GET", API)["places"] if p["group"] is None)
 lib = said("POST", API, {"place": place, "path": "사진", "name": "우리 사진"})["id"]
 shelf = said("POST", API, {"place": place, "path": "책장", "name": "책장", "books": True})["id"]
-while app.state.photos.busy(lib) or app.state.photos.busy(shelf):
+many = said("POST", API, {"place": place, "path": "모음", "name": "모음"})["id"]
+while any(app.state.photos.busy(x) for x in (lib, shelf, many)):
     threading.Event().wait(0.05)
-print(json.dumps({"n": 0, "library": lib, "books": shelf, "place": place}), flush=True)
+print(json.dumps({"n": 0, "library": lib, "books": shelf, "odd": many, "place": place}), flush=True)
 try:
     for line in sys.stdin:
         q = json.loads(line)

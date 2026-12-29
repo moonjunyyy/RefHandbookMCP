@@ -66,6 +66,7 @@ HOURLY = 3600.0  # seconds between two walks nobody asked for
 IDLE = 600.0  # seconds a library's rows are kept at hand after the last question
 FRESH = 5.0  # seconds they are not made again while the worker goes on
 PAGE = 200  # photos of one answer
+FOLDERS = 5000  # folders one thing is said of
 PAGES = 1000  # and of a folder that is read
 FEW = 6  # photos shown of the ones some conditions hold for
 ROUND = 600  # photos waiting that are asked about at once
@@ -497,11 +498,21 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         n = np.bincount(s.folder, minlength=len(s.folders)) if len(s) else np.zeros(0, int)
         cover = {f: int(s.ids[i]) for f, i in s.covers.items()}
         m = eye() if "" not in lib.books else None
+
+        def folders() -> list[dict[str, Any]]:
+            inbox, books = set(lib.inbox), set(lib.books)
+            return sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, inbox), "target": bool(s.target[i]),
+                            "book": photozip.zipped(f) or photoindex.within(f, books)}
+                           for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))
         return {**said(lib), "ro": ro, **at.counts(pages(lib)), **kept.reading(lib.id, uid), "waiting": int(s.waiting.sum()), "walked": walked, "working": hands.busy(lid),
                 "looks": {"ready": m is not None, "here": bool(m and threads)},
-                "folders": sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, lib.inbox), "target": bool(s.target[i]),
-                                    "book": photozip.zipped(f) or any(photoindex.under(f, x) for x in lib.books)}
-                                   for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))}
+                "folders": s.keep("said", folders)}
+
+    @app.get(f"{ONE}/now")
+    def now(request: Request, lid: str):
+        """How far the reading is: what a page that is open asks every few seconds, in place of the whole of the library."""
+        lib = library(reach.gate(request), lid)
+        return {**index_of(lib).counts(pages(lib)), "working": hands.busy(lid)}
 
     @app.patch(ONE)
     async def change(request: Request, lid: str):
@@ -514,7 +525,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                 raise PhotoError(400, t("이름을 적으세요."))
         for k in ("inbox", "leave", "books"):
             if k in d:
-                if not isinstance(d[k], list) or len(d[k]) > 50:
+                if not isinstance(d[k], list) or len(d[k]) > FOLDERS:
                     raise PhotoError(400, t("폴더의 목록을 주세요."))
                 new[k] = list(dict.fromkeys(folder_name(x) for x in d[k]))
         if "policy" in d:
@@ -556,7 +567,10 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
     def thumbs(request: Request, lid: str):
         lib = library(reach.gate(request), lid)
         ids = [int(x) for x in request.query_params.get("ids", "").split(",") if x.isdigit()][:PACK]
-        return Response(photoindex.pack(index_of(lib).smalls(ids)), media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=3600"})
+        at = index_of(lib)
+        there = list(at.smalls(ids))
+        later = at.want(sorted(set(ids) - {x["id"] for x, _ in there}, key=ids.index))  # the page asks for these again
+        return Response(photoindex.pack(there, later=later), media_type="application/octet-stream", headers={"Cache-Control": "no-store" if later else "private, max-age=3600"})
 
     @app.get(f"{ONE}/page")
     def page(request: Request, lid: str):

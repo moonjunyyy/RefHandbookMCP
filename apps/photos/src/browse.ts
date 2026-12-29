@@ -173,7 +173,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   function tile(n: Node): HTMLElement {
     const p = n.own ? placeOf(lib, n.path) : undefined, through = n.full.filter(f => finished(placeOf(lib, f.path))).length, read = through === n.full.length;
     return h('li', { class: `cover${n.book ? ' book' : ''}${n.kids.length ? ' many' : ''}`, 'data-folder': n.path },
-      h('a', { ...enter(n.path), class: 'cover-open' }, h('span', { class: 'cover-face' }, n.cover !== null && thumb(id, n.cover), read ? h('span', { class: 'cover-read' }, t('다 읽음')) : p && readBar(p)),
+      h('a', { ...enter(n.path), class: 'cover-open', title: n.name }, h('span', { class: 'cover-face' }, n.cover !== null && thumb(id, n.cover), read ? h('span', { class: 'cover-read' }, t('다 읽음')) : p && readBar(p)),
         h('span', { class: 'cover-name' }, n.name), h('span', { class: 'small muted' }, count(n), !read && n.full.length > 1 && through > 0 && ` · ${t('{n}권 읽음', { n: num(through) })}`), n.waiting && tag(t('정리 전'))),
       n.book && n.own > 0 && h('a', { ...step(readHref(lib, n.path), () => void book(n.path, null)), class: 'cover-go', 'aria-label': t('{name} 읽기', { name: n.name }), title: t('읽기') }, '▶'));
   }
@@ -220,7 +220,8 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
         await photos.patch(`/${id}`, { books: on ? [...lib.books.filter(b => !(folder === '' || b.startsWith(`${folder}/`))), folder] : lib.books.filter(b => b !== folder) });
         await fresh();
         flash('ok', on ? t('이 폴더의 그림은 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 정리에서도 뺍니다.') : t('이 폴더의 그림을 사진으로 봅니다.'));
-      }) }] : [])];
+      }) }] : []),
+      { label: t('여러 폴더 정하기…'), run: () => go(`${pageOf(id, 'policy')}#folders`) }];
   }
   async function faults(): Promise<void> {
     const d = await photos.get(`/${id}/faults`);
@@ -274,14 +275,19 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   again(); back();
   if (reading) void open(lib, ctx, folder, null, false);
 
-  // while the folders are walked and read, what is new shows as it comes
-  let had = lib.photos + lib.read;
+  // while the folders are walked, the photos that are new show as they come; while they are read, each picture comes to its place
+  // by itself (lib.ts), and the page is not drawn again under whoever looks at it
   const look = async (): Promise<void> => {
     if (!page.isConnected) return;
     if (!document.hidden) {
-      const now: Library = await photos.get(`/${id}`).catch(() => lib);
-      const n = now.photos + now.read, news = n !== had && !picked.size && !document.querySelector('dialog[open]') && window.scrollY < 200;
-      if (news || (!now.working && lib.working)) { lib = now; had = n; drawFolders(true); drawHead(); if (news && all.length < 2 * PAGE) again(); }
+      const now: Pick<Library, 'photos' | 'look' | 'looked' | 'working'> = await photos.get(`/${id}/now`).catch(() => lib);
+      const free = !picked.size && !document.querySelector('dialog[open]') && window.scrollY < 200, more_ = now.photos !== lib.photos;
+      if ((more_ && free) || (!now.working && lib.working)) {
+        lib = await photos.get(`/${id}`).catch(() => lib);
+        drawFolders(true); drawHead();
+        if (free && (more_ || flat()) && all.length < 2 * PAGE) again();  // by the time they were taken, which is known now
+      } else if (help.firstElementChild) help.firstElementChild.dispatchEvent(new CustomEvent('now', { detail: now }));
+      else if (now.looked < now.look) { lib = { ...lib, look: now.look, looked: now.looked }; drawHead(); }
       if (!now.working) return;
     }
     window.setTimeout(() => void look(), 4000);

@@ -7,8 +7,9 @@ import { size } from './filekind';
 import { hold } from './hold';
 import { t } from './i18n';
 
-/** A picture to show: its name, what names it to whoever opened this, and its size when that is known. */
-export interface Pic { name: string; path: string; size?: number; said?: string }
+/** A picture to show: its name, what names it to whoever opened this, and its size when that is known. `small`: a small one of it,
+ * shown as large as it will be (`width`, `height`) until it is there. */
+export interface Pic { name: string; path: string; size?: number; said?: string; width?: number; height?: number; small?: string }
 /** What can be done to the picture that is open, beside taking it: a sign, a word, and the act (it is told how to shut the view). */
 export interface Act { sign: string; label: string; run: (p: Pic, shut: () => void) => void }
 
@@ -22,7 +23,7 @@ export const unseen = (name: string): HTMLElement => empty(/\.hei[cf]$/i.test(na
  * last when it is another. */
 export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw(path: string): string; shut?(path: string): void; acts?: Act[] }): void {
   let at = start;
-  const img = h('img', { alt: '', draggable: 'false' });
+  const img = h('img', { alt: '', draggable: 'false' }), coming = new Image();
   const stage = h('div', { class: 'whole-stage' }, img);
   const name = h('b'), about = h('span', { class: 'small' });
   const act = (d: string, label: string, run: () => void): HTMLButtonElement => h('button', { type: 'button', class: 'whole-act', 'aria-label': label, title: label, onclick: run }, icon(d));
@@ -38,18 +39,31 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
     const p = all[at];
     stage.querySelector('.empty')?.remove();
     img.hidden = false;
-    img.src = raw(p.path);
+    coming.removeAttribute('src');  // one that is on its way still is not waited for
+    const { width: w = 0, height: high = 0 } = p, k = Math.min(1, stage.clientWidth / w, stage.clientHeight / high);
+    if (p.small && w && high && Math.max(w, high) <= 8 * Math.min(w, high) && k > 0) {  // of a longer one the small picture is a part
+      img.style.width = `${w * k}px`; img.style.height = `${high * k}px`;
+      img.src = p.small;
+      coming.src = raw(p.path);
+    } else { unsized(); img.src = raw(p.path); }
     img.alt = name.textContent = p.name;
     about.textContent = [all.length > 1 && `${at + 1} / ${all.length}`, p.said, p.size && size(p.size)].filter(Boolean).join(' · ');
     take.href = raw(p.path);
     take.download = p.name;
     back.hidden = at === 0; next.hidden = at === all.length - 1;
     held.fit();
-    for (const q of [all[at + 1], all[at - 1]]) if (q) new Image().src = raw(q.path);  // the ones a step away are there when asked for
   }
+  const unsized = (): void => { img.style.width = img.style.height = ''; };
   function turn(by: number): boolean { if (!all[at + by]) return false; at += by; show(); return true; }
-  img.addEventListener('load', () => { about.textContent += ` · ${img.naturalWidth.toLocaleString(locale())} × ${img.naturalHeight.toLocaleString(locale())}`; });
-  img.addEventListener('error', () => { img.hidden = true; stage.append(unseen(all[at].name)); });
+  coming.addEventListener('load', () => { img.src = coming.src; unsized(); });  // it is here: the small one goes
+  img.addEventListener('load', () => {
+    if (img.src === all[at].small) return;
+    about.textContent += ` · ${img.naturalWidth.toLocaleString(locale())} × ${img.naturalHeight.toLocaleString(locale())}`;
+    for (const q of [all[at + 1], all[at - 1]]) if (q) new Image().src = raw(q.path);  // the ones a step away are there when asked for
+  });
+  const wrong = (): void => { img.hidden = true; stage.append(unseen(all[at].name)); };
+  img.addEventListener('error', wrong);
+  coming.addEventListener('error', () => { if (coming.hasAttribute('src')) wrong(); });
 
   d.addEventListener('keydown', ev => {
     const keys: Record<string, () => unknown> = { ArrowLeft: () => turn(-1), ArrowRight: () => turn(1), ' ': () => turn(ev.shiftKey ? -1 : 1), '+': () => held.closer(1.5), '=': () => held.closer(1.5),
@@ -64,6 +78,6 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
 
   d.addEventListener('close', () => { held.off(); d.remove(); if (at !== start) shut?.(all[at].path); });
   document.body.append(d);
-  show();
   d.showModal();
+  show();  // it has its size now
 }

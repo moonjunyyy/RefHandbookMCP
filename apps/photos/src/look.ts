@@ -9,21 +9,22 @@ import type { Library } from './lib';
 import type { Model } from './look-worker';
 import { t } from './i18n';
 
-const SHORT = 256, KEY = 'photos.helps';
+const SHORT = 256, LONG = 8, KEY = 'photos.helps';
 const at = new URL('/apps/photos/model/', location.origin);
 
 export const helps = (): boolean => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } };
 export const setHelps = (on: boolean): void => { try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { /* this visit alone */ } };
 
-/** A picture as the site keeps them small: upright, its short side 256, a jpeg. */
+/** A picture as the site keeps them small (photowork.py read): upright, its short side 256, no longer than eight times that, a jpeg. */
 export async function small(file: Blob): Promise<ArrayBuffer> {
-  const whole = await createImageBitmap(file, { imageOrientation: 'from-image' }), k = SHORT / Math.min(whole.width, whole.height);
-  const w = Math.min(8 * SHORT, Math.max(SHORT, Math.round(whole.width * k))), high = Math.min(8 * SHORT, Math.max(SHORT, Math.round(whole.height * k)));
+  const whole = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const wide = Math.min(whole.width, LONG * whole.height), tall = Math.min(whole.height, LONG * whole.width), k = SHORT / Math.min(wide, tall);
+  const w = Math.max(SHORT, Math.round(wide * k)), high = Math.max(SHORT, Math.round(tall * k));
   const canvas = new OffscreenCanvas(w, high), g = canvas.getContext('2d')!;
   g.imageSmoothingQuality = 'high';
   g.fillStyle = '#fff';  // colour: ok — under a picture that is see-through, as the server lays it (photoindex.py)
   g.fillRect(0, 0, w, high);
-  g.drawImage(whole, 0, 0, w, high);
+  g.drawImage(whole, Math.floor((whole.width - wide) / 2), 0, wide, tall, 0, 0, w, high);
   whole.close();
   return (await canvas.convertToBlob({ type: 'image/jpeg', quality: .85 })).arrayBuffer();
 }
@@ -129,6 +130,7 @@ export function helping(lib: Library, done: () => void): HTMLElement | null {
       if (e instanceof ApiError && e.status === 409) { setHelps(false); line.querySelector('input')!.checked = false; }  // this device sees otherwise than the site
     }
   }
+  line.addEventListener('now', ev => { const n = (ev as CustomEvent<{ look: number; looked: number }>).detail; lib = { ...lib, look: n.look }; bar.max = n.look || 1; if (!on) looked = n.looked; draw(); });
   draw();
   if (helps()) window.setTimeout(() => void go(), 400);  // once it stands in the page
   return line;

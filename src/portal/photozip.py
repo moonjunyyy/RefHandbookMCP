@@ -38,9 +38,6 @@ def zipped(path: str) -> bool:
     return any(x.lower().endswith(ENDS) for x in path.split("/"))
 
 
-LOOSE = "NOT (" + " OR ".join(f"folder LIKE '%{x}' OR folder LIKE '%{x}/%'" for x in ENDS) + ")"  # the same of a row, as a condition
-
-
 def _told(names: list[bytes]) -> str:
     """The letters names are in that do not say it: all of a zip's in one kind. What a Korean Windows wrote is often sound as
     Japanese too, and the other way round — but then as letters hardly anyone writes: the kind with the fewest of those."""

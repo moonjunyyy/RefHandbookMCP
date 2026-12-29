@@ -30,7 +30,7 @@ export async function sort(id: string): Promise<void> {
     replace(help, helping(lib, () => void draw()));
     if (!lib.waiting) {
       replace(page, section('', empty(lib.working ? t('사진을 읽는 중입니다. 정리할 것이 있으면 여기에 모입니다.') : t('정리할 사진이 없습니다.')),
-        h('p', { class: 'small muted' }, t('새 사진이 들어오는 폴더: {folders}', { folders: lib.inbox.map(folderName).join(', ') || '-' }), ' ', link(`${pageOf(id, 'policy')}#folders`, t('바꾸기')))));
+        h('p', { class: 'small muted' }, t('새 사진이 들어오는 폴더: {folders}', { folders: lib.inbox.length > 4 ? t('폴더 {n}곳', { n: lib.inbox.length }) : lib.inbox.map(folderName).join(', ') || '-' }), ' ', link(`${pageOf(id, 'policy')}#folders`, t('바꾸기')))));
       if (lib.working) window.setTimeout(() => { if (page.isConnected) void draw(); }, 4000);
       return;
     }
