@@ -1,6 +1,6 @@
 # Leavings: what a work left in /work
 WHEN: a work is over and what it made still stands in the sandbox; or an item names folders of /work nothing has written in for days; or a run was stopped because the workspace is full; or a clone or a build is about to be made there
-KEYS: clean up; leftover; disk full; went over the policy; duplicate files; worktree; rm -rf; 뒷정리; 파기; 중복 파일; 만료; 임시 파일; 용량; 끝나면 지우기
+KEYS: clean up; leftover; disk full; went over the policy; duplicate files; worktree; merged branch; 뒷정리; 작업 폴더; 머지된 가지; 브랜치 삭제; 파기; 중복 파일; 만료; 임시 파일; 용량; 끝나면 지우기
 GOAL: /work holds what is in use and the only copies, nothing twice
 
 * What is doubled or done with is removed without asking, whoever made it: judge what it is, not whose it was.
