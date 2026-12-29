@@ -415,9 +415,11 @@ What people meet changed → the version goes up, in the same change:
    what to do where a thing they did works differently. No names of files, branches or modules.
 3. `tests/stores/<the version before>/`: its stores as its own code makes them (`tests/stores/make.py`), for this and
    every later version to be tried on ("The stores", below).
+4. A layer of the test bed for the version before: its commit and what people did with it (docs/bed.md, "Layers"). Then
+   `tests/bed/bed.py try .` installs this one over them, on a host made small, before it is installed on the real one.
 
 After the deploy the board offers it to an administrator as a draft notice (docs/board.md); posting it is theirs.
-`tests/refhandbook/test_reports.py` holds the three together.
+`tests/refhandbook/test_reports.py` and `tests/portal/test_bed.py` hold these together.
 
 ## The stores: copied, then moved
 

@@ -19,9 +19,9 @@ from refhandbook.board import RELEASES
 from portal.stores import Columns, Form, Objects, Rows, Step, StoreError
 
 REPO = Path(__file__).resolve().parents[2]
-MADE = REPO / "tests/stores"  # <release>/<store>.sql: as that release's own code made it (make.py)
+MADE = REPO / "tests/stores"  # <release>/<store>.sql: as that release's own code made it (make.py); <release>/people/: as people left it (docs/bed.md)
 NAMES = {Path(k.file).stem if k.file != "store.db" else k.role: k for k in stores.STORES}
-OLD = [(r.name, s.stem) for r in sorted(MADE.iterdir()) if r.is_dir() for s in sorted(r.glob("*.sql"))]
+OLD = [(str(s.parent.relative_to(MADE)), s.stem) for s in sorted(MADE.rglob("*.sql"))]
 
 BASE = Step("1.0", "words", (Objects("CREATE TABLE IF NOT EXISTS words (id INTEGER PRIMARY KEY, text TEXT NOT NULL);"),))
 MARK = Step("1.1", "a mark", (Columns("words", (("mark", "TEXT NOT NULL DEFAULT ''"),)),
@@ -57,13 +57,15 @@ def test_every_store_an_earlier_release_made_comes_up_and_goes_back(tmp_path, re
         had, lacks, objects = form.had(db), form.lacks(db), {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
         columns = {t: ", ".join(c) for t, (c, _) in before.items()}
         rows = {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in columns.items()}
-    assert had == sum(stores.release(s.since) <= stores.release(release) for s in form.steps)  # a step names the release that brought it
+    assert had == sum(stores.release(s.since) <= stores.release(release.partition("/")[0]) for s in form.steps)  # a step names the release that brought it
     said = stores.check(path, form)
     assert path.read_bytes() == bytes_ and not (tmp_path / "copies").exists()  # only read
     assert ("nothing to move" in said[0]) == (not lacks) and (not lacks or "the same as before" in said[1])
     with closing(stores.connect(path, form)) as db:
         assert stores.number_of(db) == form.number and not form.lacks(db)
-        assert {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in columns.items()} == rows
+        now = {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in columns.items()}
+        said_anew = any(isinstance(c, Rows) for s in lacks for c in s.changes)  # what its rows hold was moved: as many are there
+        assert {t: len(r) for t, r in now.items()} == {t: len(r) for t, r in rows.items()} if said_anew else now == rows
     kept = stores.copies(path)
     assert len(kept) == bool(lacks)
     for c in kept:

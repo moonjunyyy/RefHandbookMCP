@@ -1,0 +1,12 @@
+BEGIN TRANSACTION;
+CREATE TABLE invites (
+    id         TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    note       TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    created    REAL NOT NULL,
+    expires    REAL NOT NULL
+);
+INSERT INTO "invites" VALUES('oJrAYGwANtPW','87c2cc67277ebd8d172835dfae8f6b810e18fde924187c859a98850090294501','아직 안 온 사람','mina',1.79852097863644027e+09,1.79912577863644027e+09);
+COMMIT;
+PRAGMA user_version = 1;

@@ -1,0 +1,66 @@
+# The test bed: the site's host made small, in a container of its own (docs/bed.md). What is said here is all it knows of the
+# site it stands for; the rest is the site's own installer, run as an administrator runs it.
+
+[host]
+realm   = "SAMPLE.TEST"      # nobody's: every name of the site derives from it (portal/facts.py)
+address = "127.0.0.1"
+keeps   = ["etc", "var/lib", "opt/{name}-site", "data", "home", "project"]   # where a layer's changes are looked for
+# what a host has below 1024 stands above it here: the container's user may not take those
+ports   = { ldaps = 1636, kdc = 1088, kadmin = 1749, kpasswd = 1464, nginx = 8088, router = 8443 }
+
+# What the site's installer asks systemd for and this container cannot give: one user id, no rights over others' files, and no
+# namespaces inside its own. The bed gives each person and project a plain folder instead (bed.py, `users`).
+[absent]
+provision    = "gives folders to other user ids"
+mounts       = "mounts with ids mapped"
+vault-mounts = "mounts with ids mapped"
+runner       = "makes namespaces: the agents' commands"
+
+# Who there is before the site is: the directory's administrator makes them by hand, as on a host.
+[[first]]
+uid = "mina"
+name = "강미나"
+groups = ["admin", "user"]
+
+# What is asked of the site before an install and after it, to hold the answers side by side (bed.py try): by whom, where, and
+# for each thing of a list, `<where> <the list>`, one more. What moves by itself is passed by.
+[seen]
+by    = ["mina", "jun", "sora", "theo"]
+at    = ["/account/api/v1/me", "/account/api/v1/projects", "/calendar/api/v1/calendars", "/calendar/api/v1/events?from=2026-01-01&to=2027-01-01",
+         "/calendar/api/v1/tasks?list=every", "/vault/api/v1/vaults", "/vault/api/v1/storage", "/photos/api/v1/libraries", "/blog/api/v1/posts",
+         "/board/api/v1/", "/board/api/v1/reports", "/apps/site/api/store/prefs", "/apps/wordgen/api/store", "/apps/site/api/v1/offers", "/auth/api/v1/acting",
+         "/approvals/api/v1/overview"]
+moves = ["limits", "tables", "version", "release", "at", "seen", "used", "last"]
+[seen.each]
+"/calendar/api/v1/calendars calendars" = "/calendar/api/v1/events?from=2026-01-01&to=2027-01-01&cal={id}"
+"/vault/api/v1/vaults vaults"          = "/vault/api/v1/vaults/{id}/tree"
+"/photos/api/v1/libraries libraries"   = "/photos/api/v1/libraries/{id}/policy"
+"/blog/api/v1/posts posts"             = "/blog/api/v1/posts/{id}"
+
+# The layers, the lowest first, each made over the one before (bed.py layer NAME). `rev`: a release of the site is installed
+# first, as it was installed on the host. Then what people did, days/<name>.py. A layer that is made is not made again: a new
+# release is a new layer on top.
+[[layer]]
+name = "people"      # who they are, and the projects they are in
+rev  = "6df1a75"     # 0.22.0
+
+[[layer]]
+name = "0.22.0"      # what they had by then, in every app
+
+[[layer]]
+name = "0.23.0"
+rev  = "ff23a55"
+
+[[layer]]
+name = "0.24.0"
+rev  = "de042fb"
+
+# 0.25.0 was made and never stood: its own check of the stores refused it over what people had (docs/bed.md)
+
+[[layer]]
+name = "0.26.0"
+rev  = "aa80e6e"
+
+[[layer]]
+name = "0.27.0"
+rev  = "6ddd5d2"
