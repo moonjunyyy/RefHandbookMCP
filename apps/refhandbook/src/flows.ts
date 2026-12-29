@@ -11,6 +11,7 @@
 
 import { act, agents, empty, flash, flashNext, form, go, h, help, link, main, meta, pageHead, replace, section, svg, tag, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
+import { arrowDefs, clip, ground, wordOn } from '/apps/site/shared/1/flow.js';
 import { n_, t } from './i18n';
 import { ANY, effortPicker, grantForm, helpersOn, Key, keyLabel, modelPicker, Options } from './grant';
 import { cronHelp, scheduling } from './schedule';
@@ -106,12 +107,6 @@ function toEnd(a: Step): { d: string; mx: number; my: number } {
   return { d: `M${x},${a.y} L${x},${a.y - END_UP + 13}`, mx: x, my: a.y - END_UP };
 }
 
-function clip(text: string, n: number): string {
-  return text.length > n ? text.slice(0, n - 1) + '…' : text;
-}
-
-const textWidth = (t: string) => [...t].reduce((w, c) => w + (c.charCodeAt(0) > 0x2e80 ? 13 : 7.2), 0);
-
 function blockShape(s: Step, opts: { selected?: boolean; start?: boolean; state?: StepState }): SVGGElement {
   const st = opts.state, missing = !st && lacks(s);
   const row = s.team ? [25, 43, 60, 77] : [26, 48, 0, 70];  // a team has a line more: whom it hands parts to
@@ -135,19 +130,11 @@ function edgeShape(flow: Flow, e: Edge, a: Step, b: Step | undefined, opts: { se
   // a lone arrow named only for where it leads says nothing the drawing does not (the end is its name)
   const named = !b || outsOf(flow, e.from).length > 1 || (e.label.trim() !== '' && e.label.trim() !== titleOf(flow, e.to));
   const text = nameOf(flow, e) + (opts.taken ? ` ×${opts.taken}` : '');
-  const w = textWidth(text) + 14;
   return svg('g', { class: `flow-edge-g${b ? '' : ' to-end'}${opts.selected ? ' selected' : ''}${opts.taken ? ' taken' : ''}`,
                     'data-edge': opts.i === undefined ? null : String(opts.i) },
     svg('path', { class: 'flow-edge-hit', d: g.d }),
     svg('path', { class: 'flow-edge', d: g.d, 'marker-end': 'url(#arrow)' }),
-    (named || opts.taken) && svg('g', { class: 'flow-label', transform: `translate(${g.mx - w / 2},${g.my - 11})` },
-      svg('rect', { width: w, height: 22, rx: b ? 11 : 4 }), svg('text', { x: 7, y: 15 }, text)));
-}
-
-function arrowDefs(): SVGDefsElement {
-  return svg('defs', null, svg('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7,
-                                           markerHeight: 7, orient: 'auto-start-reverse' },
-    svg('path', { d: 'M0,0 L10,5 L0,10 z', class: 'flow-arrowhead' })));
+    (named || opts.taken) && wordOn(text, g.mx, g.my, !!b));
 }
 
 function bounds(flow: Flow): { x0: number; y0: number; x1: number; y1: number } {
@@ -273,11 +260,33 @@ async function editor(name: string | null): Promise<void> {
   const gf = grantForm(opts, start?.grant, true);
   let sel: { kind: 'step' | 'edge'; id: string } | null = null;
   let dirty = !preset;
-  const view = { x: 0, y: 0, k: 1 };
 
-  const canvas = svg('svg', { class: 'flow-canvas', tabindex: 0 });
-  const world = svg('g');
-  canvas.append(arrowDefs(), world);
+  // blocks are moved by dragging them, and an arrow is drawn from a block's right dot to another block
+  const { el: canvas, world, fit } = ground({
+    bounds: () => (flow.steps.length ? bounds(flow) : null),
+    pick(what) {
+      if (!what) return;
+      const now = 'step' in what ? { kind: 'step' as const, id: what.step } : { kind: 'edge' as const, id: edgeId(flow.edges[Number(what.edge)]) };
+      if (sel?.kind === now.kind && sel.id === now.id) return;
+      sel = now;
+      draw();
+    },
+    port: id => { const a = step(id)!; return { x: a.x + W, y: a.y + H / 2 }; },
+    link(from, _port, to) {
+      if (to && to !== from && !flow.edges.some(e => e.from === from && e.to === to)) {
+        flow.edges.push({ from, to, label: '' });
+        changed();
+        sel = { kind: 'step', id: from };  // its panel: the new next action, to name
+      }
+      draw();
+    },
+    remove: () => removeSelected(),
+    hold(id) {
+      const s = step(id)!;
+      let moved = false;
+      return { x: s.x, y: s.y, to(x, y) { s.x = x; s.y = y; if (!moved) { moved = true; changed(); } drawShapes(); } };
+    },
+  });
   const panel = h('div', { class: 'flow-panel' });
   const unsaved = h('span', { class: 'muted small' });
   const changed = () => { dirty = true; unsaved.textContent = t('저장하지 않은 변경이 있습니다'); };
@@ -292,7 +301,6 @@ async function editor(name: string | null): Promise<void> {
     const round = flow.steps.length > 0 && endless(flow);
     noEnd.classList.toggle('hidden', !round);
     replace(noEnd, round && t('이 순서도에는 끝이 없습니다. 한 바퀴 돌아 다시 온 블럭이 더 할 일이 없다고 보면 거기서 실행을 끝냅니다. 끝낼 블럭을 정하려면 그 블럭의 다음 동작에 「끝」을 더하세요.'));
-    world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
     const byId = new Map(flow.steps.map(s => [s.id, s]));
     replace(world,
       flow.edges.map((e, i) => {
@@ -449,100 +457,6 @@ async function editor(name: string | null): Promise<void> {
     return s;
   }
 
-  /** Bring every block into view (zoomed out if need be, never in past 1). `always`: even if they are. */
-  function fit(always = true): void {
-    if (!flow.steps.length) return;
-    const r = canvas.getBoundingClientRect();
-    const { x0, y0, x1, y1 } = bounds(flow);
-    const inside = x0 * view.k + view.x >= 0 && y0 * view.k + view.y >= 0 &&
-      x1 * view.k + view.x <= r.width && y1 * view.k + view.y <= r.height;
-    if (inside && !always) return;
-    view.k = Math.min(1, r.width / (x1 - x0), r.height / (y1 - y0));
-    view.x = (r.width - (x1 - x0) * view.k) / 2 - x0 * view.k;
-    view.y = (r.height - (y1 - y0) * view.k) / 2 - y0 * view.k;
-    drawShapes();
-  }
-
-  // ── pointer: move a block, draw an arrow, pan; the wheel zooms ──
-  const toWorld = (ev: PointerEvent | WheelEvent) => {
-    const r = canvas.getBoundingClientRect();
-    return { x: (ev.clientX - r.left - view.x) / view.k, y: (ev.clientY - r.top - view.y) / view.k };
-  };
-  let drag: { kind: 'move'; step: Step; dx: number; dy: number; moved: boolean }
-    | { kind: 'link'; from: Step; line: SVGPathElement } | { kind: 'pan'; x: number; y: number; vx: number; vy: number } | null = null;
-
-  canvas.addEventListener('pointerdown', ev => {
-    const target = ev.target as Element;
-    const block = target.closest('[data-step]');
-    const edge = target.closest('[data-edge]');
-    const p = toWorld(ev);
-    canvas.setPointerCapture(ev.pointerId);
-    if (block) {
-      const s = step(block.getAttribute('data-step')!)!;
-      if (target.getAttribute('data-port') === 'out') {
-        const line = svg('path', { class: 'flow-edge drawing' });
-        world.append(line);
-        drag = { kind: 'link', from: s, line };
-      } else {
-        drag = { kind: 'move', step: s, dx: p.x - s.x, dy: p.y - s.y, moved: false };
-        if (sel?.kind !== 'step' || sel.id !== s.id) { sel = { kind: 'step', id: s.id }; draw(); }
-      }
-    } else if (edge) {
-      const e = flow.edges[Number(edge.getAttribute('data-edge'))];
-      sel = { kind: 'edge', id: edgeId(e) };
-      draw();
-    } else {
-      drag = { kind: 'pan', x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y };
-      canvas.classList.add('panning');
-    }
-  });
-  canvas.addEventListener('pointermove', ev => {
-    if (!drag) return;
-    const p = toWorld(ev);
-    if (drag.kind === 'move') {
-      drag.step.x = Math.round(p.x - drag.dx);
-      drag.step.y = Math.round(p.y - drag.dy);
-      if (!drag.moved) { drag.moved = true; changed(); }
-      drawShapes();
-    } else if (drag.kind === 'link') {
-      const a = drag.from;
-      drag.line.setAttribute('d', `M${a.x + W},${a.y + H / 2} L${p.x},${p.y}`);
-    } else {
-      view.x = drag.vx + ev.clientX - drag.x;
-      view.y = drag.vy + ev.clientY - drag.y;
-      world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
-    }
-  });
-  canvas.addEventListener('pointerup', ev => {
-    if (drag?.kind === 'link') {
-      drag.line.remove();
-      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-step]');
-      const to = over?.getAttribute('data-step');
-      const from = drag.from.id;
-      if (to && to !== from && !flow.edges.some(e => e.from === from && e.to === to)) {
-        flow.edges.push({ from, to, label: '' });
-        changed();
-        sel = { kind: 'step', id: from };  // its panel: the new next action, to name
-      }
-      draw();
-    }
-    canvas.classList.remove('panning');
-    drag = null;
-  });
-  canvas.addEventListener('wheel', ev => {
-    ev.preventDefault();
-    const r = canvas.getBoundingClientRect();
-    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
-    const k = Math.min(2, Math.max(0.3, view.k * (ev.deltaY < 0 ? 1.1 : 1 / 1.1)));
-    view.x = mx - (mx - view.x) * (k / view.k);
-    view.y = my - (my - view.y) * (k / view.k);
-    view.k = k;
-    world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
-  }, { passive: false });
-  canvas.addEventListener('keydown', ev => {
-    if ((ev.key === 'Delete' || ev.key === 'Backspace') && sel) { ev.preventDefault(); removeSelected(); }
-  });
-
   // ── saving, running, scheduling ──
   /** What is missing, said here before the server is asked (and the block that lacks it chosen). */
   function problems(): string | null {
@@ -633,10 +547,4 @@ async function editor(name: string | null): Promise<void> {
   gf.el.addEventListener('change', () => { changed(); drawPanel(); });  // a block that sets no level has the run's
   draw();
   void drawSchedules();
-  // once the canvas has its size, and whenever it changes (a narrow window, a turned phone)
-  let width = 0;
-  new ResizeObserver(() => {
-    const w = canvas.getBoundingClientRect().width;
-    if (w && Math.abs(w - width) > 1) { width = w; fit(); }
-  }).observe(canvas);
 }

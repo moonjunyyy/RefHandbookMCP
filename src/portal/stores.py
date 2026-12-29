@@ -149,11 +149,16 @@ class Columns:
 @dataclass(frozen=True)
 class Rows:
     """What the rows hold, moved by a function: `run(db)`. `due(db)`: whether a file with no number still needs it.
-    `tables`: whose rows it may make fewer or more. Its way back is the copy."""
+    `tables`: whose rows it may make fewer or more. `back`: what the release before can read again of what they hold;
+    with none, its way back is the copy."""
     run: Callable[[sqlite3.Connection], None]
     due: Callable[[sqlite3.Connection], bool]
     tables: tuple[str, ...] = ()
-    reversible = False
+    back: Callable[[sqlite3.Connection], None] | None = None
+
+    @property
+    def reversible(self) -> bool:
+        return self.back is not None
 
     def missing(self, db: sqlite3.Connection) -> bool:
         return self.due(db)
@@ -162,7 +167,9 @@ class Rows:
         self.run(db)
 
     def down(self, db: sqlite3.Connection) -> None:
-        raise StoreError("what the rows held before is in the copy only")
+        if self.back is None:
+            raise StoreError("what the rows held before is in the copy only")
+        self.back(db)
 
     def loses(self, db: sqlite3.Connection) -> list[tuple[str, int]]:
         return []

@@ -6,22 +6,11 @@ input.cron { width: 14em; font-family: var(--mono, monospace); }
 /* how hard an agent thinks, and under it what its model gets where that is another level */
 .effort-pick { display: grid; min-width: 0; }
 .effort-sent:not(:empty) { margin-top: var(--s1); }
-/* the flow designer (flows.ts) */
+/* the flow designer (flows.ts): its blocks; the ground and the arrows are the site's (parts.css) */
 .flow-canvas.view { height: auto; max-height: clamp(18rem, 60vh, 40rem); cursor: default; }
-.flow-canvas.panning { cursor: grabbing; }
-.flow-block rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
 .flow-block { cursor: move; }
-.flow-block.selected rect { stroke: var(--accent); stroke-width: 2.5; }
-.flow-block text { fill: var(--text); font: 13px var(--sans); pointer-events: none; }
 .flow-block .flow-title { font-weight: 700; font-size: 14px; }
-.flow-block .flow-meta, .flow-block .flow-goal { fill: var(--muted); font-size: 12px; }
-.flow-block .port { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
-.flow-block .port.out { cursor: crosshair; fill: var(--accent); }
-.flow-edge { fill: none; stroke: var(--muted); stroke-width: 2; }
-.flow-edge.drawing { stroke: var(--accent); stroke-dasharray: 5 4; }
-.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
-.flow-edge-g.selected .flow-edge { stroke: var(--accent); stroke-width: 3; }
-.flow-arrowhead { fill: var(--muted); }
+.flow-block .flow-goal { fill: var(--muted); font-size: 12px; }
 .flow-block.st-done rect, .flow-block.st-done .port { stroke: var(--ok); }
 .flow-block.st-running rect, .flow-block.st-waiting rect, .flow-block.st-ready rect { stroke: var(--accent); stroke-dasharray: 6 4; }
 .flow-block.st-failed rect, .flow-block.st-cancelled rect { stroke: var(--bad); }
@@ -31,11 +20,8 @@ input.cron { width: 14em; font-family: var(--mono, monospace); }
 .flow-block.incomplete rect { stroke: var(--bad); stroke-dasharray: 5 4; }
 .flow-block.incomplete .flow-goal { fill: var(--bad); }
 .flow-block.st-idle rect { stroke-dasharray: 2 4; }
-.flow-label rect { fill: var(--card); stroke: var(--line); }
-.flow-label text { fill: var(--text); font: 12px var(--sans); }
 .flow-edge-g.selected .flow-label rect, .flow-edge-g.taken .flow-label rect { stroke: var(--accent); }
 .flow-edge-g.taken .flow-edge { stroke: var(--ok); stroke-width: 3; }
-.flow-label { cursor: pointer; }
 .flow-edge-g.to-end .flow-label rect { stroke: var(--text); }
 .flow-edge-g.to-end .flow-label text { font-weight: 700; }
 /* a preset run from a list: its input, then its buttons, on one row (wrapping on a narrow screen) */

@@ -10,7 +10,10 @@
     POST   …/libraries/<id>/find {like | look | picture, where, offset, n}   photos: the newest, or the most like one;
                                  {folder, order: "name"}  one folder's own, as pages: by their names, 2 before 10
     GET    …/libraries/<id>/policy                        its policy, how it does, and what a policy can be made of
-    POST   …/libraries/<id>/try {policy}                  how a policy would do on what is already put away
+    POST   …/libraries/<id>/try {policy, photos?}         how a policy would do on what is already put away, and the way
+                                 of some photos down it
+    POST   …/libraries/<id>/holds {if}                    how many photos hold to some conditions, a few of them, and what a
+                                 regular expression catches in their names ({wrong}: it cannot be read as it stands)
     POST   …/libraries/<id>/fit                           a policy made from the folders as they are
     GET    …/libraries/<id>/suggest?offset=               the photos waiting, by the folder each would go to
     POST   …/libraries/<id>/move {moves: [{id, to}]}      put photos into folders (never over a name taken)
@@ -62,6 +65,7 @@ IDLE = 600.0  # seconds a library's rows are kept at hand after the last questio
 FRESH = 5.0  # seconds they are not made again while the worker goes on
 PAGE = 200  # photos of one answer
 PAGES = 1000  # and of a folder that is read
+FEW = 6  # photos shown of the ones some conditions hold for
 ROUND = 600  # photos waiting that are asked about at once
 MOVES = 1000  # photos of one move
 PACK = 64  # small pictures of one answer
@@ -120,6 +124,34 @@ CREATE TABLE IF NOT EXISTS photo_ways (
     PRIMARY KEY (library, uid, folder)
 );
 """
+
+
+def _each(db: sqlite3.Connection, form: str, other: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    for lib, kept in db.execute("SELECT id, policy FROM libraries").fetchall():
+        try:
+            d = json.loads(kept)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and form in d:
+            db.execute("UPDATE libraries SET policy = ?, trial = '{}' WHERE id = ?", (json.dumps(other(d), ensure_ascii=False), lib))
+
+
+def flowed(db: sqlite3.Connection) -> None:
+    """The policies kept as lists of rules, each as the flow that says the same (photorules.flow_of)."""
+    _each(db, "rules", photorules.policy)
+
+
+def ruled(db: sqlite3.Connection) -> None:
+    """And back: of each flow what a list of rules can say (photorules.rules_of); the rest is in the store's copy."""
+    _each(db, "blocks", photorules.rules_of)
+
+
+def to_flow(db: sqlite3.Connection) -> bool:
+    """Whether a file is older than that: a policy in it is a list, or it has not what came just before."""
+    return bool(not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_ways'").fetchone() or
+                db.execute("SELECT 1 FROM libraries WHERE json_valid(policy) AND json_type(policy, '$.rules') IS NOT NULL LIMIT 1").fetchone())
+
+
 BOOKS = (("books", "TEXT NOT NULL DEFAULT '[]'"),)  # of `libraries`: the folders whose pictures are the pages of books
 
 
@@ -165,7 +197,7 @@ class Kept:
             return [self._one(r) for r in self.db.execute("SELECT * FROM libraries").fetchall()]
 
     def add(self, owner: str, name: str, place: str, path: str, by: str, books: bool = False) -> Library:
-        lib = Library(uuid.uuid4().hex[:10], owner, name, place, path, [] if books else [""], [], photorules.policy(photorules.START), {}, by, time.time(), [""] if books else [])
+        lib = Library(uuid.uuid4().hex[:10], owner, name, place, path, [] if books else [""], [], photorules.policy({"rules": photorules.START}), {}, by, time.time(), [""] if books else [])
         with self.lock:
             try:
                 self.db.execute("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (lib.id, owner, name, place, path, *(json.dumps(x, ensure_ascii=False) for x in (lib.inbox, lib.leave, lib.policy, lib.trial)), by, lib.created, json.dumps(lib.books)))
@@ -390,7 +422,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
 
     @app.exception_handler(photorules.PolicyError)
     async def policy_error(request: Request, e: photorules.PolicyError):  # noqa: ANN202
-        return JSONResponse({"error": str(e)}, status_code=400)
+        return JSONResponse({"error": {"code": f"block:{e.block}", "message": str(e)} if e.block else str(e)}, status_code=400)
 
     # ── the libraries
     ALL = f"{PREFIX}/libraries"
@@ -557,10 +589,31 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         lib = library(reach.gate(request), lid)
         d = await reach.body_of(request)
         p = photorules.policy(d.get("policy"))
-        out = await anyio.to_thread.run_sync(lambda: photorules.trial(p, shelf(lib)))
+        ids = {x for x in (d.get("photos") or [])[:PACK] if isinstance(x, int)}
+
+        def go() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+            s = shelf(lib)
+            rows = np.flatnonzero(np.isin(s.ids, list(ids))) if ids else np.zeros(0, np.int64)
+            went = photorules.walk(p, s, rows)
+            return photorules.trial(p, s), [{"id": int(s.ids[i]), "to": to, "way": way} for i, to, way in zip(rows, went.folders, went.ways)]
+        out, went = await anyio.to_thread.run_sync(go)
         if p == lib.policy:
             kept.change(lib, trial=out)
-        return {"trial": out}
+        return {"trial": out, "went": went}
+
+    @app.post(f"{ONE}/holds")
+    async def holds(request: Request, lid: str):
+        lib = library(reach.gate(request), lid)
+        d = await reach.body_of(request)
+
+        def some() -> dict[str, Any]:
+            s, asked = shelf(lib), photorules.conditions(d.get("if") or {})
+            rows, _ = photorules.find(s, None, asked)
+            return {"total": len(rows), "of": len(s), "photos": [shown(s, i) | {"caught": photorules.caught(asked, s, i)} for i in rows[:FEW]]}
+        try:
+            return await anyio.to_thread.run_sync(some)
+        except photorules.PolicyError as e:  # asked while it is being written: not there yet is an answer
+            return {"wrong": str(e)}
 
     @app.post(f"{ONE}/fit")
     def fit(request: Request, lid: str):
@@ -583,12 +636,13 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         groups: dict[str, dict[str, Any]] = {}
         for k in range(0, len(some), 128):
             part = some[k:k + 128]
-            for i, to in zip(part, photorules.suggest(lib.policy, s, part)):
+            went = photorules.walk(lib.policy, s, part)
+            for i, to, way in zip(part, went.folders, went.ways):
                 first = to[0] if to else {"folder": None, "new": False, "score": 0}
                 g = groups.setdefault(first["folder"] if to else "", {"folder": first["folder"], "new": first["new"], "photos": []})
-                g["photos"].append(shown(s, i) | {"to": to, "sure": first["score"] >= sure})
+                g["photos"].append(shown(s, i) | {"to": to, "way": way, "sure": first["score"] >= sure})
         order = sorted(groups.values(), key=lambda g: (g["folder"] is None, -sum(p["sure"] for p in g["photos"]), -len(g["photos"])))
-        return {"total": len(rows), "offset": at, "groups": order, "sure": lib.trial.get("sure"), "unseen": int((s.norm[some] == 0).sum()), "rules": [r["kind"] for r in lib.policy["rules"]]}
+        return {"total": len(rows), "offset": at, "groups": order, "sure": lib.trial.get("sure"), "unseen": int((s.norm[some] == 0).sum())}
 
     # ── moving
     def put(uid: str, lib: Library, pairs: list[tuple[str, str]], batch: str) -> dict[str, Any]:

@@ -57,5 +57,6 @@ if __name__ == "__main__":
         for file in sorted(Path(d).glob("*.db")):
             with closing(sqlite3.connect(file)) as db:
                 fill(db)
-                (out / f"{file.stem}.sql").write_text("\n".join(db.iterdump()) + "\n")
+                number = db.execute("PRAGMA user_version").fetchone()[0]  # a dump leaves it out
+                (out / f"{file.stem}.sql").write_text("\n".join([*db.iterdump(), *([f"PRAGMA user_version = {number};"] if number else [])]) + "\n")
                 print(file.stem)

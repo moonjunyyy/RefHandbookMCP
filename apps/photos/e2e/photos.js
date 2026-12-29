@@ -92,34 +92,10 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await sleep(400);
   step('새 폴더로 옮긴다', (await api('GET', '')).folders.some((f) => f.path === '모음/새로' && f.n === n));
 
-  // ── the policy ──
-  await open(`${at}/policy`, '.trial-line b');
-  const said = async () => (await texts(page, '.trial-said b')).map((x) => parseInt(x, 10));
-  await page.waitForFunction(() => !document.querySelector('.trial.counting'));
-  const first = await said();
-  step('정책은 두 규칙으로 시작하고 얼마나 맞는지 말한다', (await page.$$('.rule')).length === 2 && first.length === 2 && first[0] > 60, first.join());
-  await page.click('.rule[data-rule="1"] .switch input');
-  await page.waitForFunction((was) => !document.querySelector('.trial.counting') && document.querySelectorAll('.trial-said b')[0].textContent !== was, `${first[0]}%`);
-  step('규칙을 끄면 다시 세고, 얼마나 달라졌는지 말한다', (await page.$('.rule[data-rule="1"].off')) && /[−+]\d/.test((await texts(page, '.trial-said'))[0]), (await texts(page, '.trial-said'))[0]);
-  await page.click('.actions button:has-text("내 폴더에 맞춰 짜기")');
-  await page.waitForSelector('.toast');
-  await page.waitForFunction(() => !document.querySelector('.trial.counting'));
-  const fitted = await said(), rules = await page.$$eval('.rule', (e) => e.map((x) => x.dataset.kind));
-  step('내 폴더에 맞춰 짜면 처음보다 잘 맞는다: 그날 첫 사진까지', fitted[0] > 85 && fitted[0] + fitted[1] > first[0] + first[1] + 20, `${first} → ${fitted} · ${rules}`);
-  // a rule of one's own: a condition, then a folder with places to fill
-  await page.click('.actions button:has-text("규칙 더하기")');
-  await page.click('.menu .menu-item:has-text("조건에 맞으면")');
-  await page.fill('dialog .condition input', 'Screenshot');
-  await page.click('dialog button[type=submit]');
-  await page.waitForSelector('dialog .folder-picker');
-  await page.fill('dialog .folder-picker input', '화면/');
-  await page.click('dialog .folder-picker .chip:has-text("연도")');
-  await page.click('dialog button[type=submit]');
-  await page.waitForSelector('.rule[data-kind=put]');
-  const kept = (await api('GET', '/policy')).policy.rules[0];
-  step('조건에 맞으면 이 폴더: 해마다 다른 폴더로', kept.kind === 'put' && kept.to === '화면/{yyyy}' && kept.if.of[0].value === 'Screenshot' && /화면\/〈연도〉/.test((await texts(page, '.rule[data-kind=put]'))[0]), (await texts(page, '.rule[data-kind=put]'))[0]);
+  // ── the policy: a word of it here, the whole in chart.js ──
+  await api('PATCH', '', { policy: { rules: [{ kind: 'put', to: '화면/{yyyy}', if: { of: [{ field: 'name', op: 'has', value: 'Screenshot' }] } }, { kind: 'near', by: 'look' }, { kind: 'near', by: 'time' }] } });
   await open(`${at}/sort`, '.sort-group .shot');
-  step('그 규칙이 정리에서 앞선다', (await texts(page, '.sort-group h2')).includes('화면/2024'), (await texts(page, '.sort-group h2')).join(' · '));
+  step('정해 둔 폴더가 정리에서 앞선다', (await texts(page, '.sort-group h2')).includes('화면/2024'), (await texts(page, '.sort-group h2')).join(' · '));
 
   // ── a phone, and the other language ──
   const phone = await ctx.browser().newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, locale: 'en-US' });

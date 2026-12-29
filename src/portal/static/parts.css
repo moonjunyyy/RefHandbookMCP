@@ -659,6 +659,22 @@ ul.addresses li > :is(code, a) { min-width: 0; }
                border-radius: var(--panel-radius); touch-action: none; cursor: grab; user-select: none; outline: none; }
 .flow-canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft); }
 .flow-panel h3 { margin-top: 0; }
+/* a flow as it is drawn (web/shared/1/flow.ts): blocks, arrows, and the word on one */
+.flow-canvas.panning { cursor: grabbing; }
+.flow-block rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.flow-block.selected rect { stroke: var(--accent); stroke-width: 2.5; }
+.flow-block text { fill: var(--text); font: 13px var(--sans); pointer-events: none; }
+.flow-block .flow-meta { fill: var(--muted); font-size: 12px; }
+.flow-block .port { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
+.flow-block .port.out { cursor: crosshair; fill: var(--accent); }
+.flow-edge { fill: none; stroke: var(--muted); stroke-width: 2; }
+.flow-edge.drawing { stroke: var(--accent); stroke-dasharray: 5 4; }
+.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.flow-edge-g.selected .flow-edge { stroke: var(--accent); stroke-width: 3; }
+.flow-arrowhead { fill: var(--muted); }
+.flow-label rect { fill: var(--card); stroke: var(--line); }
+.flow-label text { fill: var(--text); font: 12px var(--sans); }
+.flow-label { cursor: pointer; }
 /* a number beside a name: how many there are */
 .badge { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
 .badge.bad { color: var(--bad); font-weight: 600; }

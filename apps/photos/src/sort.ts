@@ -1,9 +1,12 @@
 // The photos that wait to be put away, together by the folder the policy suggests first. Nothing moves by itself: in each
 // group the photos that go are the picked ones — all, until some are pressed out — and go when the group's button is pressed.
 
-import { act, button, empty, flash, h, link, main, menu, menuButton, num, replace, section, tag, title } from '/auth/static/site.js';
+import { act, button, empty, flash, go, h, link, main, menu, menuButton, num, replace, section, tag, title } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { move } from './browse';
+import { blockOf, ruleWords } from './chart';
+import type { Flow } from './chart';
+import { reads } from './conditions';
 import type { Tables } from './conditions';
 import { t } from './i18n';
 import { cell, folderName, head, openPhoto, pageOf, percent, photos, pickFolder, setPicked } from './lib';
@@ -11,12 +14,12 @@ import type { Library, Photo, To } from './lib';
 import { helping } from './look';
 
 interface Group { folder: string | null; new: boolean; photos: Photo[] }
-interface Suggested { total: number; offset: number; groups: Group[]; sure: { score: number; share: number; right: number } | null; unseen: number; rules: string[] }
+interface Suggested { total: number; offset: number; groups: Group[]; sure: { score: number; share: number; right: number } | null; unseen: number }
 const FEW = 24;  // photos of a group shown at first
 
 export async function sort(id: string): Promise<void> {
   let lib: Library = await photos.get(`/${id}`);
-  const tables: Tables = (await photos.get(`/${id}/policy`)).tables;
+  const { tables, policy: flow } = await photos.get(`/${id}/policy`) as { tables: Tables; policy: Flow };
   const page = h('div', { class: 'sort-page' }), top = h('div'), help = h('div');
   title(`${t('정리')} · ${lib.name}`);
   replace(main(), top, help, page);
@@ -36,19 +39,19 @@ export async function sort(id: string): Promise<void> {
     const shown = d.groups.reduce((n, g) => n + g.photos.length, 0);
     replace(page,
       h('div', { class: 'sort-head' }, h('p', null, t('정리할 사진 {n}장', { n: num(d.total) }), d.total > shown && h('span', { class: 'muted' }, ` · ${t('먼저 {n}장', { n: num(shown) })}`)),
-        !lib.ro && certain.length > 1 && button(t('확실한 것 {n}장 모두 옮기기', { n: certain.length }), () => go(certain)),
+        !lib.ro && certain.length > 1 && button(t('확실한 것 {n}장 모두 옮기기', { n: certain.length }), () => put(certain)),
         d.sure && certain.length > 0 && h('span', { class: 'small muted' }, t('이미 정리한 사진으로 재 보면 확실한 것은 {right} 맞습니다.', { right: percent(d.sure.right) }))),
       d.unseen > 0 && lib.looks.ready && h('p', { class: 'small muted' }, t('{n}장은 아직 모습을 살펴보기 전이라 다른 규칙으로만 제안했습니다.', { n: num(d.unseen) })),
       d.groups.map(group));
   }
-  const go = (moves: { id: number; to: string }[]): Promise<unknown> => act(null, async () => { if (await move(lib, moves, () => void draw())) await draw(); });
-  const why = (to: To): string => [...new Set(to.why.filter(([, how]) => how > 0.1).map(([i]) => i))].map(i => label(i)).filter(Boolean).join(', ');
-  let names: string[] | null = null;
-  const label = (i: number): string => names?.[i] ?? '';
-  names = (await photos.get(`/${id}/policy`)).policy.rules.map((r: { kind: string; by?: string }) => {
-    const k = tables.kinds.find(x => x.id === r.kind)!;
-    return r.by ? (k.options.by.choices as [string, string][]).find(x => x[0] === r.by)![1] : k.label;
-  });
+  const put = (moves: { id: number; to: string }[]): Promise<unknown> => act(null, async () => { if (await move(lib, moves, () => void draw())) await draw(); });
+  /** Why a folder: what was weighed for it, or — it was named outright — what the photo was asked before it came there. */
+  const why = (p: Photo, to: To): string => [...new Set(to.why.filter(([, , how]) => how > 0.1).map(([id, i]) => {
+    const b = blockOf(flow, id);
+    if (b?.kind === 'weigh') return b.rules[i] && ruleWords(tables, b.rules[i]);
+    const way = p.way ?? [], last = way.slice(0, way.findIndex(([x]) => x === id)).filter(([, e]) => e === 'yes').at(-1), ask = last && blockOf(flow, last[0]);
+    return ask?.kind === 'ask' ? reads(tables, ask.if.of[0]) : t('정책에서 정한 폴더');
+  }))].filter(Boolean).join(', ');
 
   function group(g: Group): HTMLElement {
     const out = new Set<number>(), list = h('ul', { class: 'shots small-shots' }), head_ = h('div', { class: 'sort-group-head' });
@@ -64,9 +67,9 @@ export async function sort(id: string): Promise<void> {
     });
     const elsewhere = async (some: Photo[]): Promise<void> => { const f = await pickFolder(lib, t('옮길 폴더'), { now: g.folder ?? '', make: true, ok: t('옮기기') }); if (f !== null) await send(some, f); };
     const targets = (p: Photo): MenuSection[] => [
-      { title: p.name, items: [...(p.to ?? []).map(to => ({ label: folderName(to.folder), detail: to.new ? t('새 폴더') : [percent(to.score), why(to)].filter(Boolean).join(' · '), run: () => void send([p], to.folder) })),
+      { title: p.name, items: [...(p.to ?? []).map(to => ({ label: folderName(to.folder), detail: to.new ? t('새 폴더') : [percent(to.score), why(p, to)].filter(Boolean).join(' · '), run: () => void send([p], to.folder) })),
         { label: t('다른 폴더…'), run: () => void elsewhere([p]) }] },
-      { items: [{ label: t('크게 보기'), run: () => openPhoto(lib, left, p) }, { label: t('비슷한 사진'), run: () => window.open(`${pageOf(id)}?like=${p.id}`, '_blank', 'noopener') }] }];
+      { items: [{ label: t('크게 보기'), run: () => openPhoto(lib, left, p) }, { label: t('어떻게 여기로 왔나'), run: () => go(`${pageOf(id, 'policy')}?photo=${p.id}`) }, { label: t('비슷한 사진'), run: () => window.open(`${pageOf(id)}?like=${p.id}`, '_blank', 'noopener') }] }];
     function drawHead(): void {
       const n = going().length;
       replace(head_, h('h2', null, g.folder === null ? t('제안할 폴더가 없는 사진') : folderName(g.folder)), g.new && tag(t('새 폴더')), h('span', { class: 'badge' }, num(left.length)),
