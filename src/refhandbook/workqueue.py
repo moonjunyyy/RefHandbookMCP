@@ -89,7 +89,8 @@ _TABLE = """CREATE TABLE IF NOT EXISTS k_queue (
     parent INTEGER,
     response TEXT,
     created REAL NOT NULL,
-    closed REAL)"""
+    closed REAL,
+    conversation TEXT NOT NULL DEFAULT '')"""
 _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, session)"
 OPEN = ("ready", "leased")
 RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
@@ -105,6 +106,18 @@ class QueueError(HandbookError):
 def ensure(g: Graph) -> None:
     g.db.execute(_TABLE)
     g.db.execute(_INDEX)
+    if "conversation" not in {r[1] for r in g.db.execute("PRAGMA table_info(k_queue)")}:  # a queue made before this column
+        g.db.execute("ALTER TABLE k_queue ADD COLUMN conversation TEXT NOT NULL DEFAULT ''")
+
+
+def take_back(g: Graph, conv: str, sid: str) -> int:
+    """A conversation goes on in a new session: what it handed on to the shared lane at an earlier end, not yet taken
+    by another session, is its own again. How many came back."""
+    ensure(g)
+    if not conv:
+        return 0
+    return g.db.execute("UPDATE k_queue SET lane = 'session', session = ? WHERE lane = 'user' AND conversation = ?"
+                        " AND state IN ('ready', 'running')", (sid, conv)).rowcount
 
 
 def alpha(lane: str) -> float:
@@ -575,6 +588,8 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
     ensure(g)
     now = time.time() if now is None else now
     rows = _rows(g, "SELECT * FROM k_queue WHERE state IN ('ready', 'leased', 'running') AND lane = 'session' AND session = ?", (sid,))
+    own = g.db.execute("SELECT id, label FROM k_sessions WHERE id = ?", (sid,)).fetchone()
+    conv = ((own[1] or "") or own[0]) if own else ""  # what it hands on comes back if the conversation goes on
     handed = []
     for r in rows:
         if r["ref"].startswith(REPORT):  # it stays on the site's list: the next to take from it finds it there
@@ -583,11 +598,11 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'a plan awaits it' WHERE id = ?", (now, r["id"]))
         elif r["kind"] == "job":
             g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = CASE state WHEN 'running' THEN 'running' ELSE 'ready' END,"
-                         " lease_session = NULL, lease_until = NULL WHERE id = ?", (r["id"],))
+                         " lease_session = NULL, lease_until = NULL, conversation = ? WHERE id = ?", (conv, r["id"]))
             handed.append(describe(r | {"lane": "user"}, now))
         elif (r["kind"] == "task" and not r["mandatory"]) or r["kind"] == near.KIND:  # a pair not judged goes to the topic's next session
             g.db.execute("UPDATE k_queue SET lane = 'user', mandatory = 0, session = '', state = 'ready', lease_session = NULL,"
-                         " lease_until = NULL WHERE id = ?", (r["id"],))
+                         " lease_until = NULL, conversation = ? WHERE id = ?", (conv, r["id"]))
             handed.append(describe(r | {"lane": "user"}, now))
         else:
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'the session ended'"
