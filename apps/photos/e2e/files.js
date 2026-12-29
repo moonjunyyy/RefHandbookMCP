@@ -102,6 +102,14 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await page.click('.toast .link:has-text("되돌리기")');
   step('옮긴 것도 되돌린다', await until(async () => (await folders())['화면'] === before['화면']));
 
+  // the last of a folder: nothing of it is left on the page
+  await said(`/vault/api/v1/storage/${place}/files/mkdir`, 'POST', { path: '사진/한 장' });
+  await said(`/vault/api/v1/storage/${place}/files/move`, 'POST', { from: `사진/20241019_야경/${(await held('사진/20241019_야경'))[0]}`, to: '사진/한 장/밤.jpg' });
+  await open(`${at}?folder=${encodeURIComponent('한 장')}`, '.shot img[src]');
+  await drag('.shot .shot-open', '.beside-list .tree-top');
+  step('폴더의 마지막 사진을 맨 위로 끌면 그 폴더는 빈다', await until(async () => !(await page.$('.shot'))) && (await held('사진')).includes('밤.jpg'));
+  await page.keyboard.press('Escape');
+
   // ── what the files do shows among the photos ──
   await said(`/vault/api/v1/storage/${place}/files/move`, 'POST', { from: '사진/먹은 것', to: '사진/맛집' });
   await open(at, '.cover img[src]');

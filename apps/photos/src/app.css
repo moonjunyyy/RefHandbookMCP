@@ -73,7 +73,7 @@
 .shot-no { position: absolute; right: .25rem; bottom: .25rem; padding: 0 var(--s2); border-radius: 999px; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
 .shot.came { outline: 3px solid var(--accent); outline-offset: -3px; }
 .library.book .library-face img { aspect-ratio: 3 / 4; }
-.tree-top { margin: var(--s2) 0 0; font-weight: 500; } .tree-top a { display: flex; align-items: center; gap: var(--s1); color: inherit; text-decoration: none; } .tree-top.current { font-weight: 600; color: var(--accent); }
+.tree-top { margin: var(--s2) 0 0; font-weight: 500; } .tree-top a { display: flex; align-items: center; gap: var(--s1); color: inherit; text-decoration: none; } .tree-top.current { font-weight: 600; color: var(--accent); } .tree-top.drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 .tree-top + .tree { margin-top: 0; padding-left: var(--s3); }
 .beside-list .badge { margin-left: var(--s1); } .photos-page .tree li > a { color: inherit; text-decoration: none; } .photos-page .tree li > a:hover { text-decoration: underline; } .photos-page .tree li.current > a { font-weight: 600; color: var(--accent); }
 .photos-page .tree details { margin: 0; }

@@ -66,14 +66,14 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
 
   async function more(): Promise<void> {
     if (loading || (all.length && (all.length >= total || (byLook() && all.length >= LIKELY)))) return;
-    if (!flat() && !here()?.own) { drawNote(); return; }
+    if (!flat() && !here()?.own) { replace(grid); grid.inert = false; stood = 0; drawNote(); return; }
     loading = true;
     const mine = turn;
     try {
       const n = Math.max(PAGE, upTo && upTo + 24, stood);
       const d = await photos.post(`/${id}/find`, flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) });
       if (mine !== turn) return;
-      if (stood) { replace(grid); stood = 0; }
+      if (stood) { replace(grid); grid.inert = false; stood = 0; }
       total = d.total;
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
@@ -93,6 +93,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     stood = same ? all.length : 0;
     turn++; loading = false; all = []; total = 0; picked.clear();
     if (!stood) replace(grid);
+    grid.inert = stood > 0;
     for (const el of grid.children) setPicked(el, false);
     drawWay(); drawTiles(); drawBar();
     grid.classList.toggle('pages', asBook());
@@ -270,7 +271,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   function folderItems(): MenuItem[] {
     const n = here(), inOne = zipOf(folder) || lib.books.find(b => b !== folder && (b === '' || folder.startsWith(`${b}/`)));
     return flat() || !n ? [] : [
-      ...(n.own ? [{ label: t('책으로 보기'), run: () => void book(folder, null) }] : []),
+      ...(n.own && !folder ? [{ label: t('책으로 보기'), run: () => void book(folder, null) }] : []),  // of another folder the file view's menu has it
       ...(placeOf(lib, folder) ? [{ label: t('읽은 자리 지우기'), run: () => act(null, async () => { await photos.put(`/${id}/reading`, { folder, at: -1 }); await fresh(); }) }] : []),
       ...(n.own ? [{ label: byTime ? t('이름 순으로 놓기') : t('찍은 때 순으로 놓기'), run: () => { byTime = !byTime; to({}); } }] : []),
       ...(inOne === undefined ? [{ label: t('만화·스캔한 책 폴더'), detail: lib.books.includes(folder) ? t('켜짐') : t('꺼짐'), run: () => act(null, async () => {
@@ -325,7 +326,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     ev.preventDefault();
     to({ folder: new URL(a.href).searchParams.get('folder') ?? '', deep: false, like: null });
   });
-  const root = h('p', { class: 'tree-top' }, h('a', { href: pageOf(id) }, mark({ name: '', kind: 'dir' }), lib.name));
+  const root = h('p', { class: 'tree-top', ...dropAt('') }, h('a', { href: pageOf(id) }, mark({ name: '', kind: 'dir' }), lib.name));
   let words = '';
   function drawFolders(changed = false): void {
     const now = find.value.toLowerCase().split(/\s+/).filter(Boolean);
