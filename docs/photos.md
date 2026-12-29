@@ -231,7 +231,9 @@ notes' included (`told` in `vault.py`, `Photos.follow`). Rows go with their file
 a new file has its row before it is read; only what is in a folder or a zip that came from outside the library waits for the worker. What is
 said of a folder by its name goes with the folder (`Kept.follow`, `photorules.renamed`): inbox, leave, books, the folders a policy names (in a
 text with variables, those written before the first), a person's place in a book, the list of what was moved — and the library's own folder.
-Nothing of it can fail the act itself: the files are where they are, and the next walk sets right what was missed.
+Nothing of it can fail the act itself: the files are where they are, and the next walk sets right what was missed. A walk that was under
+way when they were moved has seen what is so no more, or nothing where the library's folder was: what it comes back with is not taken
+(`Index.stir`, `meet`), and there is another.
 
 **What no page saw** (SMB, ssh, an agent) is found by the walk, which knows a photo again by its size and time, but not that a folder has
 another name. A library whose own folder is not there says so (`there`), keeps what it knows, and is given its folder again (`PATCH {path}`).

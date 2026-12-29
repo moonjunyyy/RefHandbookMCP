@@ -3,6 +3,7 @@
 
 import { wears } from '/auth/static/site.js';
 import type { DayPiece } from '/auth/static/site.js';
+import './i18n';
 
 export const styles = wears(new URL('./parts.css', import.meta.url));
 

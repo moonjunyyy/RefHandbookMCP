@@ -504,13 +504,20 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         with open_lock:
             shelves.pop(lib.id, None)
 
+    def tops(lib: Library) -> list[str]:
+        """Where the photos of a library are: its folder, and those outside it that new ones come from."""
+        return [lib.path, *(full(x, lib.path) for x in lib.inbox if x.startswith("/"))]
+
     def holds_(lib: Library) -> Callable[[str], bool]:
-        """Whether a file of the place is a photo of this library: a picture under its top, or in a folder outside new ones come from."""
-        tops = [lib.path, *(full(x, lib.path) for x in lib.inbox if x.startswith("/"))]
-        return lambda path: photoindex.is_picture(path.rpartition("/")[2]) and any(under(path, x) and not any(p.startswith(".") for p in path[len(x):].split("/")) for x in tops)
+        """Whether a file of the place is a photo of this library: a picture in one of its folders."""
+        within = tops(lib)
+        return lambda path: photoindex.is_picture(path.rpartition("/")[2]) and any(under(path, x) and not any(p.startswith(".") for p in path[len(x):].split("/")) for x in within)
 
     def followed(lib: Library, uid: str, stamp: Stamp, moves: list[tuple[str, str]], gone: list[str], came: list[str]) -> None:
+        if not any(under(p, x) or under(x, p) for p in {*(p for m in moves for p in m), *gone, *came} for x in tops(lib)):
+            return  # nothing of it
         at, is_zip, had = index_of(lib), photozip.is_zip, holds_(lib)
+        at.stir()
         file = {p: stamp(p) for p in [*(b for _, b in moves), *came]}  # None: a folder
         kept.follow(lib, [(a, b, file[b] is None or (is_zip(a) and is_zip(b))) for a, b in moves])
         holds = holds_(lib)
@@ -524,7 +531,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         at.first({p: file[p] for p in new if inner(p) == p})
         if n or new:
             anew(lib)
-        if new or (n and hands.busy(lib.id)):  # it may have walked already, and would put back what it saw
+        if new or hands.busy(lib.id):  # the walk under way is lost
             asked_by.setdefault(lib.id, uid)
             hands.ask(lib.id)
 
@@ -686,6 +693,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         """The library's folder is this one: what is known of the photos, and said of the folders in it, holds for it."""
         was = lib.path
         kept.change(lib, path=path, inbox=[label(full(x, was), path) if x.startswith("/") else x for x in lib.inbox])
+        index_of(lib).stir()
         index_of(lib).follow([(was, path)], holds_(lib))
         anew(lib)
         hands.ask(lib.id)

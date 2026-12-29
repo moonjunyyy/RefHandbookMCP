@@ -99,6 +99,13 @@ def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, fl
     return found
 
 
+def stands(place: filecore.Storage, top: str) -> bool:
+    try:
+        return place.kind(top) == "dir"
+    except ValueError:
+        return False
+
+
 # ── one photo ─────────────────────────────────────────────────────────────
 
 
@@ -254,7 +261,13 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
                 why, mtime = photozip.BROKEN, -1.0
         zips[path] = size, mtime, len(held), why
         return held
-    n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)], bound, None if at.counts()["photos"] else at.first))
+    since = at.said("stirred")
+    found = walk(place, [top, *(full(x, top) for x in inbox)], bound, None if at.counts()["photos"] else at.first)
+    met = at.meet(found, since) if stands(place, top) else None
+    if met is None:  # moved while it was walked: what was seen is not how it is. Whoever moved it on a page has asked for another walk
+        at.close()
+        return n
+    n["new"], n["gone"] = met
     at.binds(zips)
     at.say("walked", str(int(datetime.now().timestamp())))
     threads, ahead = max(1, int(d.get("threads") or 1)), at.covers()

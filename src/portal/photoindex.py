@@ -21,7 +21,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Container, Iterable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -161,6 +161,18 @@ class Index:
     def close(self) -> None:
         self.db.close()
 
+    @contextmanager
+    def writes(self) -> Iterator[None]:
+        """All of it or none. Two processes write here: what is read inside is still so when it is written."""
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            self.db.execute("COMMIT")
+
     # ── a few words of the library's own
     def said(self, key: str) -> str:
         with self.lock:
@@ -201,24 +213,28 @@ class Index:
     # ── what is in the folders
     def first(self, found: dict[str, tuple[int, float]]) -> None:
         """Photos of a library that has none yet, as the walk comes upon them: they are there before it has been everywhere."""
-        with self.lock:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.writes():
             self.db.executemany("INSERT OR IGNORE INTO photos (path, folder, name, size, mtime) VALUES (?, ?, ?, ?, ?)", [(p, p.rpartition("/")[0], p.rpartition("/")[2], s, m) for p, (s, m) in found.items()])
-            self.db.execute("COMMIT")
         self.changed()
 
-    def meet(self, found: dict[str, tuple[int, float]]) -> tuple[int, int]:
-        """The photos as they are now ({path: (size, mtime)}): new ones get a row, one that moved keeps its own, one that
-        changed is read again, one that is gone goes. (new or changed, gone)."""
+    def stir(self) -> None:
+        """The folders are not as a walk that is under way saw them: what it comes back with is not taken (`meet`)."""
         with self.lock:
-            had = {p: (i, s, m) for i, p, s, m in self.db.execute("SELECT id, path, size, mtime FROM photos")}
-            gone = {p: v for p, v in had.items() if p not in found}
-            lost: dict[tuple[int, float], list[str]] = {}
-            for p, (_, s, m) in gone.items():
-                lost.setdefault((s, m), []).append(p)
-            new = changed = 0
-            self.db.execute("BEGIN IMMEDIATE")
-            try:
+            self.db.execute("INSERT INTO meta VALUES ('stirred', '1') ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1")
+
+    def meet(self, found: dict[str, tuple[int, float]], since: str | None = None) -> tuple[int, int] | None:
+        """The photos as they are now ({path: (size, mtime)}): new ones get a row, one that moved keeps its own, one that
+        changed is read again, one that is gone goes. (new or changed, gone); None: the folders were stirred after `since`."""
+        with self.lock:
+            with self.writes():
+                if since is not None and self.said("stirred") != since:
+                    return None
+                had = {p: (i, s, m) for i, p, s, m in self.db.execute("SELECT id, path, size, mtime FROM photos")}
+                gone = {p: v for p, v in had.items() if p not in found}
+                lost: dict[tuple[int, float], list[str]] = {}
+                for p, (_, s, m) in gone.items():
+                    lost.setdefault((s, m), []).append(p)
+                new = changed = 0
                 for p, (s, m) in found.items():
                     folder, _, name = p.rpartition("/")
                     if p in had:
@@ -237,10 +253,6 @@ class Index:
                     self.db.execute("INSERT INTO photos (path, folder, name, size, mtime) VALUES (?, ?, ?, ?, ?)", (p, folder, name, s, m))
                 for p, (i, _, _) in gone.items():
                     self.db.execute("DELETE FROM photos WHERE id = ?", (i,))
-                self.db.execute("COMMIT")
-            except BaseException:
-                self.db.execute("ROLLBACK")
-                raise
             for i, _, _ in gone.values():
                 self.small_of(i).unlink(missing_ok=True)
         if new or changed or gone:
@@ -262,11 +274,9 @@ class Index:
 
     def binds(self, zips: dict[str, tuple[int, float, int, str]]) -> None:
         """The zips there are now, {path: (size, mtime, its pages, why it could not be read)}, once their pages are written down (`meet`)."""
-        with self.lock:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.writes():
             self.db.execute("DELETE FROM zips")
             self.db.executemany("INSERT INTO zips VALUES (?, ?, ?, ?, ?)", [(p, *v) for p, v in zips.items()])
-            self.db.execute("COMMIT")
 
     def follow(self, moves: list[tuple[str, str | None]], stays: Callable[[str], bool]) -> int:
         """Files and folders went from one path of the place to another (None: away): what is known of the photos goes with them.
@@ -274,25 +284,20 @@ class Index:
         with self.lock:
             now: dict[int, str | None] = {}
             zips: list[tuple[str, str | None]] = []
-            for a, b in moves:
-                some = ("", ()) if not a else ("WHERE path = ? OR (path > ? AND path < ?)", (a, f"{a}/", f"{a}0"))
-                now |= {i: None if b is None else went(p, a, b) for i, p in self.db.execute(f"SELECT id, path FROM photos {some[0]}", some[1])}
-                zips += [(p, None if b is None else went(p, a, b)) for p, in self.db.execute(f"SELECT path FROM zips {some[0]}", some[1])]
-            left = [i for i, p in now.items() if p is None or not stays(p)]
-            for i in left:
-                del now[i]
-            self.db.execute("BEGIN IMMEDIATE")
-            try:
+            with self.writes():
+                for a, b in moves:
+                    some = ("", ()) if not a else ("WHERE path = ? OR (path > ? AND path < ?)", (a, f"{a}/", f"{a}0"))
+                    now |= {i: None if b is None else went(p, a, b) for i, p in self.db.execute(f"SELECT id, path FROM photos {some[0]}", some[1])}
+                    zips += [(p, None if b is None else went(p, a, b)) for p, in self.db.execute(f"SELECT path FROM zips {some[0]}", some[1])]
+                left = [i for i, p in now.items() if p is None or not stays(p)]
+                for i in left:
+                    del now[i]
                 self.db.executemany("DELETE FROM photos WHERE id = ?", [(i,) for i in left])
                 self.db.executemany("DELETE FROM photos WHERE path = ? AND id != ?", [(p, i) for i, p in now.items()])
                 self.db.executemany("UPDATE photos SET path = ?, folder = ?, name = ?, wrong = CASE WHEN read = 0 THEN '' ELSE wrong END WHERE id = ?",
                                     [(p, p.rpartition("/")[0], p.rpartition("/")[2], i) for i, p in now.items()])
                 for p, q in zips:
                     self.db.execute(*(("UPDATE OR REPLACE zips SET path = ? WHERE path = ?", (q, p)) if q else ("DELETE FROM zips WHERE path = ?", (p,))))
-                self.db.execute("COMMIT")
-            except BaseException:
-                self.db.execute("ROLLBACK")
-                raise
             for i in left:
                 self.small_of(i).unlink(missing_ok=True)
         if now or left or zips:
@@ -402,8 +407,7 @@ class Index:
         the other end (`last`), so the two do not meet before the end. The pages of `books` (folders of the place) are not looked at."""
         now = time.time()
         out, of = self.outside(books or [])
-        with self.lock:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.writes():
             for past in dict.fromkeys((self.past.get(last), None)):  # on from the last one; then from the end again, for what came back since
                 on = "" if past is None else f" AND id {'>' if last else '<'} {past}"
                 got = [r[0] for r in self.db.execute(f"SELECT id FROM photos WHERE look IS NULL AND read = 1 AND wrong = '' AND lent < ? AND {out}{on} ORDER BY id {'ASC' if last else 'DESC'} LIMIT ?", (now, *of, n))]
@@ -411,7 +415,6 @@ class Index:
                     break
             self.past[last] = got[-1] if got else None
             self.db.executemany("UPDATE photos SET lent = ? WHERE id = ?", [(now + LENT, i) for i in got])
-            self.db.execute("COMMIT")
         return got
 
     def give_back(self, pids: list[int]) -> None:
@@ -421,10 +424,8 @@ class Index:
 
     def take(self, looks: list[tuple[int, bytes]]) -> int:
         """Vectors of photos that had none: how many were kept."""
-        with self.lock:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.writes():
             n = sum(self.db.execute("UPDATE photos SET look = ?, lent = 0 WHERE id = ? AND look IS NULL AND read = 1", (v, i)).rowcount for i, v in looks)
-            self.db.execute("COMMIT")
         return n
 
     def look_of(self, pid: int) -> np.ndarray | None:

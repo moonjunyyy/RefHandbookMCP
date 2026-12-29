@@ -1187,6 +1187,37 @@ def test_a_library_whose_folder_went_away_says_so_and_is_given_another_with_all_
     assert (d["there"], d["photos"]) == (True, 21) and small_pictures(client, h, lid, "화면") == (before, pictures)
 
 
+def test_what_is_moved_while_the_folders_are_walked_is_not_lost(client, key, site, monkeypatch):
+    h, lid = as_user(key), made(client, as_user(key))["id"]
+    at, me = f"{STORE}/{place_of(client, h)}/files", site / "data" / "alice"
+    before, pictures = small_pictures(client, h, lid, "20240501_제주")
+    walk, read, reads = photowork.walk, photowork.read, []
+
+    def moved(a, b):
+        assert client.post(f"{at}/move", headers=h, json={"from": a, "to": b}).status_code == 200
+    sub, top, smb = lambda: moved("사진/20240501_제주", "사진/제주"), lambda: moved("사진", "그림"), lambda: (me / "그림").rename(me / "다른 곳")
+    meanwhile = [(None, sub), (top, None), (None, smb)]
+
+    def slow(*a, **kw):  # moved after it was everywhere, it comes back with where they were; before it set out, with nothing at all
+        before, after = meanwhile.pop(0) if meanwhile else (None, None)
+        if before:
+            before()
+        found = walk(*a, **kw)
+        if after:
+            after()
+        return found
+    monkeypatch.setattr(photowork, "walk", slow)
+    monkeypatch.setattr(photowork, "read", lambda f, name, mtime: reads.append(name) or read(f, name, mtime))
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    d = settled(client, h, lid)
+    assert (d["path"], d["photos"], d["there"], meanwhile) == ("그림", 21, False, []), "the last was over SMB: it waits for its folder, with all that is known"
+    (me / "다른 곳").rename(me / "그림")
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    d = settled(client, h, lid)
+    assert (d["photos"], d["there"]) == (21, True) and small_pictures(client, h, lid, "제주") == (before, pictures)
+    assert set(reads) <= {"broken.jpg"}, "no photo is read again: one that could not be read is tried once more where it is now"
+
+
 def test_a_zip_and_a_projects_photos_follow_too(client, key, site):
     h, me = as_user(key), site / "data" / "alice"
     with zipfile.ZipFile(me / "사진" / "1권.zip", "w") as z:
