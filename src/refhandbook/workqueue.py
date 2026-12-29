@@ -50,7 +50,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, near, render, reports
+from . import gates, graphs, near, render, reports, review
 from .kernel import sessions
 from .kernel.graph import Graph
 from .kernel.packages.work import AWAITS
@@ -594,6 +594,8 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
     for r in rows:
         if r["ref"].startswith(REPORT):  # it stays on the site's list: the next to take from it finds it there
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'back on the list' WHERE id = ?", (now, r["id"]))
+        elif review.give_back(g, r):  # a review seat undone goes back to be handed to another conversation
+            pass
         elif r["kind"] == "job" and g.edges(type_=AWAITS, dst=r["ref"]):  # a plan in a topic keeps its promise
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'a plan awaits it' WHERE id = ?", (now, r["id"]))
         elif r["kind"] == "job":
@@ -759,6 +761,9 @@ def ack(
         if row["kind"] == near.KIND and oc != "later" and row["state"] in OPEN:  # 'dropped' leaves the pair unsaid: the same answer
             oc = "done"
             judged, said = _judged(g, row, response, now)
+        elif (row["ref"] or "").startswith(review.REF) and oc != "later" and row["state"] in OPEN:  # a seat answers by its verdict
+            oc = "done"
+            judged, said = review.judged(g, row, response, now)
         if not judged:
             lines += [f"ITEM {row['id']} is still open.", *said]
         elif oc == "later":

@@ -80,9 +80,10 @@ class Work:
 @pytest.fixture(autouse=True)
 def _gates_off(monkeypatch):
     """The gates (gates.py) are tested in test_gates.py; the tests of everything else run without them."""
-    from refhandbook import gates
+    from refhandbook import gates, review
 
     monkeypatch.setattr(gates, "ENABLED", False)
+    monkeypatch.setattr(review, "ENABLED", False)  # the review (review.py) is tested in test_review.py
 
 
 @pytest.fixture

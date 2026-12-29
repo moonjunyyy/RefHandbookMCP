@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, leavings, naming, near, reports, workqueue
+from . import gates, graphs, leavings, naming, near, reports, review, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -225,15 +225,21 @@ def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[
         _carry_fork(old["id"], s["id"])
         back = workqueue.take_back(g, conv, s["id"])
     scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat", "conversation": conv})
+    seats = "".join(f"\n{x}" for x in review.assign(g, s["id"], now))  # other conversations' reviews, mandatory
+    return s, _said_so(before, old, then, s, conv, back) + seats
+
+
+def _said_so(before: str, old: dict[str, Any] | None, then: str, s: dict[str, Any], conv: str, back: int) -> str:
+    """What the SESSION line adds: which conversation this session goes on in, or that it begins one."""
     if not before.strip():
-        return s, ""
+        return ""
     if old is None:
-        return s, f" ({before.strip()!r} is no session of this store: this is a new one)"
+        return f" ({before.strip()!r} is no session of this store: this is a new one)"
     if then:
-        return s, (f" ({before.strip()} is over and the conversation went on from it in {then}: this is a new conversation;"
-                   f" to go on with that one, name {then})")
-    return s, (f" ({before.strip()} is over: this conversation goes on in {s['id']})\nCONVERSATION {conv}: what it read counts"
-               " unless changed since" + (f"; {back} item(s) it handed on are back in this session's lane" if back else ""))
+        return (f" ({before.strip()} is over and the conversation went on from it in {then}: this is a new conversation;"
+                f" to go on with that one, name {then})")
+    return (f" ({before.strip()} is over: this conversation goes on in {s['id']})\nCONVERSATION {conv}: what it read counts"
+            " unless changed since" + (f"; {back} item(s) it handed on are back in this session's lane" if back else ""))
 
 
 def _session(g: Graph, sid: str) -> dict[str, Any]:
@@ -648,6 +654,8 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
                                 "one whose condition fits"))
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
         beside = workqueue.hold(g, s["id"], nid, E["id"]) if gated else ""
+        if gated and by.lower().startswith("user"):  # a sample of what is written as the user's is reviewed (review.py)
+            review.wrote(g, s["id"], nid, time.time())
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
     return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + beside + workqueue.queued_note(queued)
 
@@ -715,6 +723,8 @@ def set_field(
             text = atom(value)
             before = near.taken_back(g, nid) if text != n["content"] else []
             g.update_node(nid, actor=ACTOR, content=text, attrs=stamp | ({"label": text} if n["type"] == work.DOCUMENT else {}))
+            if text != n["content"] and (n.get("origin") or "").lower().startswith("user"):
+                review.wrote(g, s["id"], nid, time.time())
             if deps := _dependents(g, nid):  # what rested on the old text is re-judged against the new one
                 said = (" set\nRESTS ON IT: " + "; ".join(deps[:SHOWN]) + (f"; and {len(deps) - SHOWN} more" if len(deps) > SHOWN else "")
                         + "\n  each: still holds, re-derive it, set it stale, or unlink this basis")
