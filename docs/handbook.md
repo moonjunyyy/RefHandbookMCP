@@ -124,7 +124,7 @@ card capability record, an import) save without a base and replace what is store
 | `lookup` | Symptom to candidate cards, with condition and objective |
 | `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended; under NEXT, the first item of the work queue (the intake of the user's message) |
 | `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused; `push(lane='feedback')` leaves word of what of the service itself stood in the way, and an administrator's `pop(lane='feedback')` takes it up (docs/board.md, "Reports") |
-| `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
+| `add` | One node: one piece of information of one type, routed from one topic, resting on its basis. Refused when the text holds more than one piece or runs long; `parts` takes the other pieces, each written as its own node of the same type, by, state and evidence and linked (`on`) to the first |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
 | `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `same`, `contradicts`, `narrows`, `apart` (what two statements held side by side are to each other: "Near statements" below), `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
 | `carry` | Keep one open directive open past the session, with the reason |
@@ -282,9 +282,14 @@ replaced another, the old one is shown for 32; a write shows 2.4 on average, non
 **Nodes.** A node holds one statement. Its type says what kind (directive, criterion, reading, symbol,
 assumption, unknown, result, object, claim, approximation, parked, plan, document), its state where it
 stands, `by` whose statement it is (user, entailed(<step>), model), and its evidence how it is known.
-`add` refuses a text that holds more than one statement (paragraphs, list items, three or more sentences
-or semicolon clauses) or more than 400 characters, and says how to split it; evidence is a method and a
-locator, at most 400 characters. A statement is never deleted: it is closed by its state.
+`add` refuses a text that holds more than one piece of information or more than 400 characters, and says how
+to split it. The pieces (`work_api.statements`) are its paragraphs, its list items or an inline enumeration
+((1) … (2) …), three or more clauses joined by semicolons, three or more sentences (a bare acknowledgement
+such as "ok" is not counted), or three or more statements joined by dashes, each ending in a finite predicate
+(an aside between two dashes is not one); a statement and its qualifier are one piece. The other pieces go in
+`parts` of the same `add`: each becomes its own node, linked `on` to the first, so the whole is read back by
+following the links. Evidence is a method and a locator, at most 400 characters. A statement is never deleted:
+it is closed by its state.
 
 **Basis.** `basis` is the one link a check follows: a node rests on what it names there. The work
 package's rules (`kernel/packages/work.py`, Datalog) say what is wrong in a topic (`check`: a node resting
