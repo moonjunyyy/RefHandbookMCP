@@ -221,3 +221,29 @@ def books(top: Path) -> None:
     bound(top / "묶음/탐험/2권.cbz", {f"{i:03}.jpg": comic(rng, i, 5, pale) for i in range(1, 6)})
     bound(top / "묶음/탐험/10권.zip", {f"{c}화/{i}.jpg": comic(rng, i, 4, pale) for c in (1, 2) for i in range(1, 5)})
     (top / "묶음/탐험/받다 만 책.zip").write_bytes((top / "묶음/탐험/2권.cbz").read_bytes()[:-3000])
+
+
+# ── a place of many folders, some of names without a space in them, and of pictures longer than a window ──
+
+LONG = ("[모음]_아주아주아주긴이름의폴더가띄어쓰기없이이어지는경우_v01-05_(2019)", "Some_Very_Long_Folder_Name_Without_Any_Space_In_It_v01-05_(2019)_complete",
+        "20240501_20240512_20240601_20240613_20240701_20240815", "띄어 쓴 이름은 길어도 줄을 바꾸어 가며 다 보이는데 세 줄을 넘으면 거기까지만 보이고 나머지는 올려 두면 보인다")
+
+
+def odd(top: Path) -> None:
+    def put(at: str, w: int, h: int, tint) -> None:
+        im = Image.new("RGB", (w, h), (236, 233, 226))
+        d = ImageDraw.Draw(im)
+        for k in range(0, max(w, h), 40):
+            box = (k + 6, 6, k + 34, h - 6) if w > h else (6, k + 6, w - 6, k + 34)
+            d.rectangle(box, fill=tuple(int(c * (1 - .5 * k / max(w, h))) for c in tint))
+        (top / at).parent.mkdir(parents=True, exist_ok=True)
+        im.save(top / at, quality=84)
+    for i in range(30):
+        put(f"행사_2019_{i + 1:02}/1.jpg", 160, 120, (90 + 5 * i, 120, 200 - 4 * i))
+    for i, name in enumerate(LONG):
+        put(f"{name}/1.jpg", 160, 120, (180, 90 + 30 * i, 80))
+    put(f"{LONG[0]}/{LONG[1]}/1.jpg", 120, 160, (80, 150, 120))
+    for name in ("제주", "부산", "강릉"):
+        put(f"여행/{name}/1.jpg", 160, 120, (70, 140, 170))
+    put("세로로 긴 그림/1.jpg", 80, 2400, (200, 110, 60))
+    put("가로로 긴 그림/1.jpg", 2400, 80, (60, 110, 200))

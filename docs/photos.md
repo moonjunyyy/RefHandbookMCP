@@ -29,6 +29,11 @@ A library is a folder of a place the files app shows, with four things said of i
   as one of books). They are not looked at, and nothing is suggested into them (§5). A zip of scans is one without being named.
 - **policy**: §3.
 
+What is said of a folder holds for all that is under it, so of folders in one another the page sends the outermost alone. The
+settings (`apps/photos/src/folders.ts`) show the folders as the tree they are, and any number of them are picked and set with one
+press (`web/shared/1/many.ts`; docs/frame.md §1.7 R19); one request carries the lists, and taking it back is one more. A list
+holds up to 5000 folders (`FOLDERS`), and a folder is held to a list by walking up its own way, not down the list.
+
 It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is four tables of
 the vault service's file: `libraries`, `photo_moves` (what was moved from the pages, for 90 days, so that it can be
 taken back), and of each person `photo_reading` (the page they are at in each book) and `photo_ways` (how they read). Removing a library forgets the index and leaves the photos.
@@ -42,12 +47,17 @@ A **worker**, a process of its own, walks the folders when a library is opened (
 ends when nothing is left. For each new photo it
 
 1. reads the file once: when, where and by what it was taken (EXIF; else the date in its name; else the file's own), how large;
-2. makes a small picture (jpeg, the short side 256 px, upright, sRGB) in `<data>/photos/<library>/small/`;
+2. makes a small picture (jpeg, the short side 256 px, upright, sRGB) in `<data>/photos/<library>/small/`. Of one longer than eight
+   times its short side only a part is kept: the middle of a wide one, the beginning of a tall one (a strip of a webtoon);
 3. looks at it: a vector of 384 numbers of 8 bits, for which pictures alike point the same way.
 
-It takes first the folder a page has open, then each folder's first page (its cover), then the photos waiting to be put away,
-then the newest. It runs behind everything else (nice 19), one library at
-a time. A file that ends the process is written down as the one and not opened again until it changes; the page lists the
+It takes first what a page shows and has no picture of yet: the page's request for small pictures says which, its answer names
+those still to come (`later`), and the page asks for them again while they are in sight. Then the rest of the folder that is open,
+then each folder's first page (its cover), then the photos waiting to be put away, then the newest. That line is put in order once
+a run, not for each batch: sorted anew for every 32 photos, a library of 60,000 took three times as long to read. Looking takes ten
+times as long as reading, so it begins when every photo has been read. The first walk of a library tells what it has found every
+second, so its folders show while it goes on; and a page that stays open asks how far it is (`/now`), not for the library again. It
+runs behind everything else (nice 19), one library at a time. A file that ends the process is written down as the one and not opened again until it changes; the page lists the
 files that could not be read. A photo that only moved keeps its row and what was made of it. An index that cannot be read
 (the machine went off) is begun again.
 
@@ -193,5 +203,5 @@ The address of an open book is the folder's with `&read=1`, so the way back (a p
 ## 6. Tried by
 
 `tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
-`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/chart.js` (the policy's flow), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).

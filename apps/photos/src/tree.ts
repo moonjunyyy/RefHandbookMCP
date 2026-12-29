@@ -12,7 +12,7 @@ export const ways = (path: string): string[] => (path.startsWith('/') || !path ?
 export const zipOf = (path: string): string => /^(.*?\.(?:zip|cbz))(?:\/|$)/i.exec(path)?.[1] ?? '';
 /** A folder by its own name; a zip without what only says that it is one. */
 export const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/(?<=.)\.(?:zip|cbz)$/i, '');
-const under = (path: string, top: string): boolean => top === '' || path === top || path.startsWith(`${top}/`);
+export const under = (path: string, top: string): boolean => top === '' || path === top || path.startsWith(`${top}/`);
 
 const made = new WeakMap<Library, Map<string, Node>>();
 export function nodes(lib: Library): Map<string, Node> {

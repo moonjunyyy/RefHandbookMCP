@@ -3,6 +3,8 @@
 
 import { act, ago, api, button, dialog, empty, form, go, h, help, link, main, menuButton, meta, pageHead, replace, section, tag } from '/auth/static/site.js';
 import type { Child, Json, LookPrefs, MenuItem } from '/auth/static/site.js';
+import { askBlock, until } from './block';
+import type { Block, Blocks } from './block';
 import { n_, t } from './i18n';
 
 export const blog = api('/blog/api/v1');
@@ -11,10 +13,11 @@ export interface Limits { title: number; summary: number; body: number; file: nu
 /** One's blog, as its owner has it: `pictures` are the digests of the ones it has. */
 export interface BlogOf { name: string; title: string; about: string; href: string; look: LookPrefs; links: { label: string; url: string }[];
                           list: string; pin: string | null; pictures: { cover?: string; face?: string } }
-export interface Mine { me: string; address: string; blog: BlogOf | null; posts: Json[]; limits: Limits; loose?: Json[]; others?: Json[] }
+export interface Mine { me: string; address: string; blog: BlogOf | null; posts: Json[]; limits: Limits; loose?: Json[]; others?: Json[];
+                       blocked?: { id: string; author: string; title: string; blocked: Block }[]; blocks?: Blocks }
 
 const STATE: Record<string, [string, string]> = { draft: [n_('초안'), ''], shown: [n_('공개'), 'ok'], changed: [n_('고친 뒤 공개하지 않음'), 'warn'] };
-export const state = (p: Json): HTMLElement => tag(t(STATE[p.state][0]), STATE[p.state][1]);
+export const state = (p: Json): HTMLElement => (p.blocked ? tag(t('막힘'), 'bad') : tag(t(STATE[p.state][0]), STATE[p.state][1]));
 export const at = (address: string, href: string): string => address + encodeURI(href);
 export const name = (address: string, href: string): string => new URL(address).host + href;  // as a person reads it
 
@@ -26,7 +29,7 @@ export const seen = (address: string, href: string): void => { window.open(at(ad
 export function deeds(p: Json, address: string, done: (gone: boolean) => void, pin?: string | null): MenuItem[] {
   return [
     ...(p.state !== 'draft' ? [
-      { label: t('공개된 글 보기'), run: () => seen(address, p.href) },
+      ...(p.blocked ? [] : [{ label: t('공개된 글 보기'), run: () => seen(address, p.href) }]),
       ...(p.author ? [{ label: p.id === pin ? t('고정 풀기') : t('맨 앞에 고정'), run: async () => { await blog.post(`/posts/${p.id}/pin`, { on: p.id !== pin }); done(false); } }] : []),
       { label: t('공개 거두기'), detail: t('초안으로 돌아갑니다. 글과 파일은 그대로 남습니다.'), run: async () => { await blog.post(`/posts/${p.id}/withdraw`); done(false); } }] : []),
     { label: t('지우기'), danger: true, run: async () => {
@@ -41,6 +44,14 @@ const again = (): void => void postsPage();
 const row = (p: Json, title: HTMLElement, marks: Child, items: MenuItem[], ...more: Child[]): HTMLElement => h('li', { 'data-post': p.id },
   h('div', { class: 'what' }, title, marks, p.summary && h('p', null, p.summary), meta(...more, (p.tags ?? []).map((x: string) => [' · ', x]))),
   menuButton(() => [{ title: p.title, items }]));
+
+/** A blocked post, as it would be read: for the administrator who is to say whether it may be. */
+async function judged(p: { id: string; title: string }): Promise<void> {
+  const [held, { drawPost }] = await Promise.all([blog.get(`/posts/${p.id}/held`), import('/apps/site/shared/1/post.js')]);
+  const el = h('div', { class: 'note-body post' });
+  await drawPost(el, held.body, { raw: (name: string) => `/blog/api/v1/posts/${p.id}/held/${encodeURIComponent(name)}`, opens: held.opens });
+  await dialog(held.title, h('div', { class: 'blog-held' }, held.summary && h('p', null, held.summary), el, meta(t('{when} 올림', { when: ago(held.edited * 1000) }))), { justClose: true });
+}
 
 export async function postsPage(): Promise<void> {
   const d = await blog.get('/posts') as Mine, mine = d.blog;
@@ -57,16 +68,21 @@ export async function postsPage(): Promise<void> {
   const others = d.others?.length ? section(t('다른 사람의 공개된 글'),
     h('ul', { class: 'blog-mine' }, d.others.map(p => row(p, outside(at(d.address, p.href), p.title), null, [
       { label: t('공개된 글 보기'), run: () => seen(d.address, p.href) },
-      { label: t('공개 거두기'), danger: true, detail: t('쓴 사람의 초안으로 돌아갑니다.'), run: async () => {
-        if (!await dialog(t('{title} 공개 거두기', { title: p.title }), h('p', null, t('밖에서 볼 수 없게 됩니다. 글은 쓴 사람에게 남고, 쓴 사람이 다시 공개할 수 있습니다.')), { ok: t('공개 거두기'), danger: true })) return;
-        await blog.post(`/posts/${p.id}/withdraw`); again();
+      { label: t('막기…'), danger: true, detail: t('까닭을 적고, 정한 날까지 아무도 읽지 못하게 합니다.'), run: async () => {
+        const said = await askBlock(p.title, d.blocks!, t('밖에서 볼 수 없게 됩니다. 글은 쓴 사람에게 그대로 남고, 쓴 사람은 까닭을 읽고 답할 수 있습니다.'));
+        if (said && await act(null, () => blog.put(`/posts/${p.id}/block`, said))) again();
       } }], p.author, p.blog && [' · ', p.blog.title], [' · ', ago(p.at * 1000)])))) : null;
+  const held = d.blocked?.length ? section(t('막아 둔 글'),
+    h('ul', { class: 'blog-mine' }, d.blocked!.map(p => row({ ...p, summary: `${p.blocked.title}: ${p.blocked.why}` }, p.title ? h('button', { class: 'link', onclick: () => void judged(p) }, h('b', null, p.title)) : h('b', null, t('쓴 사람이 공개를 거둔 글')), p.blocked.answer && [' ', tag(t('답이 왔음'), 'warn')], [
+      ...(p.title ? [{ label: t('읽어 보기'), run: () => judged(p) }] : []),
+      { label: t('풀기'), detail: t('쓴 사람이 마지막으로 올린 대로 다시 읽힙니다.'), run: async () => { await blog.del(`/posts/${p.id}/block`); again(); } }],
+      p.author, ' · ', until(p.blocked), p.blocked.by && [' · ', t('막은 사람: {who}', { who: p.blocked.by })], p.blocked.answer && [' · ', t('남긴 답: {text}', { text: p.blocked.answer })])))) : null;
   const own = (mine || d.posts.length > 0) && section('', d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.')));
   replace(main(), pageHead(mine?.title ?? t('블로그')),
     mine ? h('div', { class: 'blog-tools' }, h('p', { class: 'actions' }, button(t('새 글'), create), link('/blog/look', t('블로그 꾸미기'))), outside(at(d.address, mine.href), name(d.address, mine.href)))
       : null,
     !d.posts.length && loose, own, d.posts.length > 0 && loose,  // the posts there are stand first, whoever's they are
-    !mine && makeBlog(d, take), others);
+    !mine && makeBlog(d, take), held, others);
 }
 
 /** What a blog is called and where it is: asked once, before the first post, and changed on the page of its look. */

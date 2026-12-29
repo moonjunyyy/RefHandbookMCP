@@ -17,6 +17,7 @@
 .blog-more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s3); max-width: 44rem; margin: var(--s5) auto 0; padding-top: var(--s4); border-top: 1px solid var(--line); }
 .blog-more a { display: grid; gap: var(--s1); flex: 1 1 14rem; text-decoration: none; }
 .blog-more .next { text-align: end; }
+.blog-word { max-width: 44rem; margin: var(--s5) auto 0; }
 /* a blog's own head: its picture across the page, its face, what it says of itself */
 .blog-head { margin-bottom: var(--s4); }
 .blog-head .cover { display: block; width: 100%; height: clamp(7rem, 20vw, 14rem); margin-bottom: var(--s4); object-fit: cover; border-radius: var(--panel-radius); }

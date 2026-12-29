@@ -19,7 +19,7 @@ deploy/templates/         every file the installer renders (units, nginx, env, d
 deploy/install.sh         the installer
 tests/portal, tests/refhandbook
 tests/bed/                the site whole on a host made small, with people who are nobody's (docs/bed.md)
-docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), handbook.md, kernel.md, agents.md, bed.md
+docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), blocking.md (what an administrator holds back), handbook.md, kernel.md, agents.md, bed.md
 ```
 
 ```sh

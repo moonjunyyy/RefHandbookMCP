@@ -155,14 +155,13 @@ def test_a_blog_is_its_owners_alone(client, key, write):
     assert "others" not in seen["bob"] and seen["root2"]["others"] == []  # a draft is nobody else's to know of
 
 
-def test_an_administrator_takes_another_persons_post_off_the_page_and_does_no_more(client, write):
+def test_an_administrator_sees_what_others_have_for_anyone_to_read_and_does_not_unpublish_it(client, write):
+    """What they may do with it is to block it: test_blocks.py."""
     p = write("POST", "/posts", {"title": "글"}).json()
     write("POST", f"/posts/{p['id']}/publish")
-    assert write("POST", f"/posts/{p['id']}/withdraw", uid="bob").status_code == 403
     other = write("GET", "/posts", uid="root2").json()["others"]
     assert [(x["title"], x["author"], x["href"]) for x in other] == [("글", "alice", "/@a/글")]
-    assert write("POST", f"/posts/{p['id']}/withdraw", uid="root2").json() == {"ok": True}  # none of its words
-    assert read(client, "/@a/글").status_code == 404 and write("GET", f"/posts/{p['id']}").json()["state"] == "draft"
+    assert all(write("POST", f"/posts/{p['id']}/withdraw", uid=uid).status_code == 403 for uid in ("bob", "root2"))
 
 
 def test_where_a_group_is_named_only_its_people_have_blogs(tmp_path, key, posts):

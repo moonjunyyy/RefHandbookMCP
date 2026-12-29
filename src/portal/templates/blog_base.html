@@ -20,6 +20,7 @@
 </header>
 <main id="main">
   {% block content %}{% endblock %}
+  {% if contact and not report %}<p class="muted small blog-word"><a href="/_/report">{{ t('글 신고와 막기') }}</a></p>{% endif %}
 </main>
 <script type="module" src="/auth/static/blog.js"></script>
 </body>

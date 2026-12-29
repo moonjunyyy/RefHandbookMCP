@@ -731,6 +731,21 @@ button.secondary.beside-end { padding: 0 var(--s2); border-color: transparent; f
 .way :is(a, button.link)[aria-current] { font-weight: 600; color: var(--accent); }
 .way [aria-current] span { max-height: 2lh; }
 
+/* many picked at once out of a list (web/shared/1/many.ts): a box for all that is shown and the field that narrows it stay at the
+   top, with what is done with the picked ones; a line's note stands at its end, under its name where the window is narrow */
+.many-pick { border: 1px solid var(--line); border-radius: var(--control-radius); }
+.many-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
+.many-head > * { margin: 0; } .many-head > input[type="search"] { flex: 1 1 10rem; width: auto; min-width: 0; max-width: 22rem; } .many-head > .actions { flex-basis: 100%; } .many-head .actions button { margin: 0; } .many-head .actions[inert] { opacity: .5; }
+.many-pick input[type="checkbox"] { flex: none; width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--accent); }
+.many-list { list-style: none; max-height: min(34rem, 62vh); margin: 0; padding: var(--s1); overflow-y: auto; overscroll-behavior: contain; }
+.many-one { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); min-height: var(--control-h); padding: 0 var(--s2) 0 calc(var(--s2) + min(var(--deep, 0), 8) * var(--s4)); border-radius: var(--control-radius); }
+.many-one:hover { background: var(--soft); } .many-one:has(input:checked) { background: var(--accent-soft); } .many-one.fixed { color: var(--muted); }
+.many-one > label { display: flex; flex: 1 1 12rem; align-items: center; gap: var(--s2); min-width: 0; margin: 0; padding: var(--s1) 0; font-weight: 400; cursor: pointer; user-select: none; -webkit-user-select: none; } .many-one.fixed > label { cursor: default; }
+.many-one > .tag { margin: 0; } .many-name { min-width: 0; }
+.many-turn { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
+button.many-turn::before { content: ''; width: .42rem; height: .42rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .12s; } button.many-turn[aria-expanded="true"]::before { transform: rotate(45deg); }
+button.many-turn:hover { color: var(--text); background: var(--tray); }
+
 /* the one file view (web/shared/1/explorer.ts) in that side: a row's ⋯ shows with the pointer or the focus on the row (always where
    there is no pointer to hover with); the folder or the file that is open is marked */
 ul.tree.explorer li { position: relative; }

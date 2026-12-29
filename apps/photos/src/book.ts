@@ -6,7 +6,7 @@ import type { AppContext } from '/auth/static/site.js';
 import { HOW, read } from './reader';
 import type { Book, How } from './reader';
 import { t } from './i18n';
-import { API, fileHref, folderName, pageOf, pathOf, photos, rawOf, thumb } from './lib';
+import { API, fileHref, folderName, pageOf, pathOf, photos, rawOf, smallOf, thumb } from './lib';
 import type { Library, Photo, Place } from './lib';
 import { above, nameOf, nodeOf, ways } from './tree';
 
@@ -84,6 +84,7 @@ export async function open(lib: Library, ctx: AppContext, folder: string, start:
     if (!first.pages.length) { flash('error', t('이 폴더에는 사진이 없습니다.')); return; }
     read(first, {
       raw: path => rawOf(lib, path),
+      small: path => smallOf(lib.id, ids.get(path) ?? 0),
       at(i, b) {
         if (b.key !== now) { flush(); now = b.key; history.replaceState(history.state, '', `${pageOf(lib.id)}?${new URLSearchParams({ folder: now, read: '1' })}`); }
         at = i;

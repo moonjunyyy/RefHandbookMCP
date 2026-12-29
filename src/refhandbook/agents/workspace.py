@@ -962,7 +962,7 @@ class Runner:
             cgroups = os.environ.get("RHB_CGROUPS", "1") != "0"
         # memory and cpu limits: a delegated cgroup subtree (the runner unit has Delegate=yes);
         # without one, rlimits (RLIMIT_AS for memory; no cpu share)
-        self.cg = sandbox.Cgroups.prepare() if cgroups else None
+        self.cg = sandbox.Cgroups.prepare(cpus=cores.machine().held) if cgroups else None
         self.rid = rid or f"runner:{os.getpid()}:{secrets.token_hex(3)}"
         self.workers = workers
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rhb-job")

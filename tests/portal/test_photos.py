@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.ExifTags import GPS, IFD, Base
 
-from portal import names, photoindex, photorules, photowork, photozip, stores, vault
+from portal import filecore, names, photoindex, photorules, photowork, photozip, stores, vault
 from portal import photos as photos_
 from portal.config import Settings
 from portal.vault import Registry, create_app
@@ -156,6 +156,45 @@ def test_the_small_pictures_come_several_at_once_upright_and_small(client, key, 
     head, bodies = unpack(r.content)
     assert [x["id"] for x in head["items"]] == [got[0]["id"]]
     assert Image.open(io.BytesIO(bodies[0])).size == (256, 341)
+
+
+def test_what_is_very_long_is_cut_not_pressed_together_and_the_ones_made_before_are_made_again(client, key, site, tmp_path):
+    def longs(w, h, box):
+        im = Image.new("RGB", (w, h), BLUE)
+        im.paste(RED, box)
+        kept = io.BytesIO()
+        im.save(kept, "PNG")
+        said, small = photowork.read(io.BytesIO(kept.getvalue()), "a.png", 0.0)
+        assert (said["width"], said["height"]) == (w, h)
+        return Image.open(io.BytesIO(small)).convert("RGB")
+
+    def red(im):
+        a = np.asarray(im, int)
+        return bool((np.abs(a - np.array(RED)).max(axis=2) < 24).all())
+    tall, wide = longs(100, 3000, (0, 0, 100, 800)), longs(3000, 100, (1100, 0, 1900, 100))
+    assert (tall.size, wide.size) == ((256, 2048), (2048, 256)) and red(tall) and red(wide)  # where it begins, and its middle
+    assert longs(100, 800, (0, 0, 100, 400)).size == (256, 2048)  # all of one that is not longer
+
+    alice, top = as_user(key), site / "data" / "alice" / "사진" / "화면"
+    long = shot(top / "long.png", RED, size=(64, 1600))
+    lib = made(client, alice)
+    index = next(tmp_path.rglob("index.db"))
+    with closing(sqlite3.connect(index)) as db:  # as a version before left it
+        ids = dict(db.execute("SELECT name, id FROM photos"))
+        db.execute("DELETE FROM meta WHERE key = 'long'")
+        db.commit()
+    small = index.parent / "small" / f"{ids[long.name] % 256:02x}" / str(ids[long.name])
+    other = index.parent / "small" / f"{ids['IMG_300.jpg'] % 256:02x}" / str(ids["IMG_300.jpg"])
+    for p in (small, other):
+        p.write_bytes(b"old")
+    for _ in range(2):
+        client.post(f"{API}/{lib['id']}/look-again", headers=alice)
+        one = settled(client, alice, lib["id"])
+    assert one["looked"] == one["read"] and Image.open(small).size == (256, 2048) and other.read_bytes() == b"old"  # it alone
+    small.write_bytes(b"kept")
+    client.post(f"{API}/{lib['id']}/look-again", headers=alice)
+    settled(client, alice, lib["id"])
+    assert small.read_bytes() == b"kept"  # once
 
 
 def test_a_photo_that_moved_keeps_what_is_known_of_it_and_one_that_changed_is_read_again(client, key, site):
@@ -339,6 +378,19 @@ def test_the_folders_new_photos_come_from_and_the_ones_left_alone(client, key, s
     assert r["moved"] == 1 and (site / "data" / "alice" / "사진" / "20240501_제주" / "IMG_107.jpg").is_file()
     assert client.delete(f"{API}/{lib['id']}", headers=alice).status_code == 204 and client.get(API, headers=alice).json()["libraries"] == []
     assert (site / "data" / "alice" / "사진" / "20240501_제주" / "IMG_107.jpg").is_file()
+
+
+def test_a_thing_is_said_of_as_many_folders_as_there_are(client, key, site):
+    alice, top = as_user(key), site / "data" / "alice" / "사진"
+    names_ = [f"행사_{i:03}" for i in range(120)]
+    for i, n in enumerate(names_):
+        shot(top / n / "사진" / "1.jpg", GREEN, seed=i, size=(64, 48))
+    lib = made(client, alice)
+    one = client.patch(f"{API}/{lib['id']}", headers=alice, json={"leave": names_}).json()
+    assert one["leave"] == names_
+    got = {f["path"]: f["target"] for f in client.get(f"{API}/{lib['id']}", headers=alice).json()["folders"]}
+    assert not any(got[f"{n}/사진"] for n in names_) and got["화면"] and got["20240501_제주"]
+    assert client.patch(f"{API}/{lib['id']}", headers=alice, json={"leave": ["x"] * (photos_.FOLDERS + 1)}).status_code == 400
 
 
 def test_an_index_that_broke_is_made_again_from_the_photos(tmp_path):
@@ -675,6 +727,70 @@ def test_the_open_folder_and_the_covers_are_read_before_the_rest(tmp_path):
     assert at.said("open") == "1권"
     at.opened("없는 폴더")
     assert at.said("open") == "1권"
+
+
+def test_what_a_page_shows_without_a_picture_is_read_next_and_the_line_is_put_in_order_once(tmp_path, monkeypatch):
+    at = photoindex.Index(tmp_path / "x")
+    at.meet({f"{f}/{i}.jpg": (1, float(1000 * f + i)) for f in range(20) for i in range(100)})
+    asked, waits = [], photoindex.waits
+    monkeypatch.setattr(photoindex, "waits", lambda name, inbox: asked.append(name) or waits(name, inbox))
+    shown = list(at.ids([f"3/{i}.jpg" for i in range(5)]).values())
+    assert at.want([*shown, 999999]) == shown
+    order = []
+    while todo := at.unread(32, "", ["7"]):
+        at.reading([i for i, _, _ in todo])
+        order += [p for _, p, _ in todo]
+        for i, _, _ in todo:
+            at.learned(i, {"width": 1, "height": 1})
+        assert len(todo) == 32 or len(order) == 2000
+    assert len(set(order)) == 2000 and [p.partition("/")[0] for p in order[:5]] == ["3"] * 5 and {p.partition("/")[0] for p in order[5:105]} == {"7"}  # what is shown, what waits
+    assert order[105:107] == ["19/99.jpg", "19/98.jpg"] and len(asked) <= 3 * 20  # the newest; a folder is asked about, not each photo each time
+    assert at.want(shown) == []
+
+
+def test_a_first_walk_tells_what_it_found_before_it_has_been_everywhere(tmp_path, monkeypatch):
+    for f in range(4):
+        shot(tmp_path / "s" / f"{f}" / "1.jpg", RED, size=(32, 32))
+    monkeypatch.setattr(photowork, "EARLY", -1.0)
+    told = []
+    found = photowork.walk(filecore.Storage(tmp_path / "s", ro=True), [""], tell=told.append)
+    assert [list(x) for x in told] == [[f"{f}/1.jpg"] for f in map(int, "".join(k[0] for k in found)[:3])]
+    at = photoindex.Index(tmp_path / "x")
+    at.first(told[0])
+    before = at.ids(list(told[0]))
+    assert at.meet(found) == (3, 0) and at.ids(list(told[0])) == before
+
+
+def test_what_is_lent_goes_on_from_the_last_and_comes_round(tmp_path):
+    at = photoindex.Index(tmp_path / "x")
+    at.meet({f"{f}/{i}.jpg": (1, float(i)) for f in ("a", "책") for i in range(10)})
+    ids = at.ids([f"a/{i}.jpg" for i in range(10)])
+    for i in at.ids([f"{f}/{i}.jpg" for f in ("a", "책") for i in range(10)]).values():
+        at.learned(i, {"width": 1, "height": 1})
+    down = sorted(ids.values(), reverse=True)
+    assert [at.lend(4, books=["책"]) for _ in range(4)] == [down[:4], down[4:8], down[8:], []]
+    at.give_back(down[2:5])
+    assert at.lend(4, books=["책"]) == down[2:5] and at.counts(["책"])["look"] == 10
+
+
+def test_a_page_asks_again_for_the_pictures_that_are_still_to_come(client, key, site, tmp_path):
+    alice = as_user(key)
+    lib = made(client, alice)
+    at = photoindex.Index(next(tmp_path.rglob("index.db")).parent)
+    ids = [p["id"] for p in photos(client, alice, lib["id"])["photos"]][:3]
+    broken = at.ids(["사진/broken.jpg"])["사진/broken.jpg"]
+    at.db.execute("UPDATE photos SET read = 0 WHERE id = ?", (ids[1],))
+    at.small_of(ids[1]).unlink()
+    r = client.get(f"{API}/{lib['id']}/thumbs?ids={','.join(map(str, [*ids, broken]))}", headers=alice)
+    head, _ = unpack(r.content)
+    assert [x["id"] for x in head["items"]] == [ids[0], ids[2]] and head["later"] == [ids[1]] and r.headers["cache-control"] == "no-store" and json.loads(at.said("want")) == [ids[1]]
+    now = client.get(f"{API}/{lib['id']}/now", headers=alice).json()
+    assert now == {"photos": 21, "read": 19, "look": 19, "looked": 19, "wrong": 1, "working": False}
+    client.post(f"{API}/{lib['id']}/look-again", headers=alice)
+    settled(client, alice, lib["id"])
+    r = client.get(f"{API}/{lib['id']}/thumbs?ids={ids[1]}", headers=alice)
+    assert unpack(r.content)[0]["later"] == [] and len(unpack(r.content)[1]) == 1 and "max-age" in r.headers["cache-control"]
+    assert client.get(f"{API}/{lib['id']}/now", headers=as_user(key, "bob")).status_code == 404
 
 
 def test_where_a_person_is_in_a_book_and_how_they_read_it_is_theirs(books, key):

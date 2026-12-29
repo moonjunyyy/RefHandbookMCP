@@ -100,4 +100,7 @@ export default {
   // widgets/board.ts
   '새 공유': 'New shares',
   '아직 공지도 공유도 없습니다.': 'No notices or shares yet.',
+  '숨김': 'Unlisted',
+  '관리자에게만 보이는 프로젝트 ({n})': 'Projects only administrators see ({n})',
+  '목록에서 숨긴 프로젝트입니다. 다른 사람에게는 구성원이 아니면 보이지 않습니다.': 'Unlisted. Nobody else sees them unless they are in them.',
 } as Record<string, string>;

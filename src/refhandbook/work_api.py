@@ -60,11 +60,11 @@ _OPAQUE = re.compile(r"\$\$.*?\$\$|\$[^$\n]*\$|`[^`\n]*`|\([^()\n]*\)", re.S)  #
 _ABBR = re.compile(r"\b(e\.g|i\.e|cf|vs|etc|Fig|Eq|Sec|Thm|Prop|Def|No|al)\.", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?。])\s+(?=\S)")
 _REF_PART = re.compile(r"\b[A-Z]{1,2}\d{1,4}\s*(?:\(\d{1,2}\))+")   # 'H75 (2)', 'H74 (2)(3)': a part of a node, not a list
-_ENUM = re.compile(r"(?:(?<=\s)|^)(?:\((\d{1,2})\)|([①-⑳])|\(([가-하])\))(?=\s)")  # an inline enumerator: (1) ① (가)
-_FILLER = re.compile(r"^(?:(?:네+|예|아|음+|흠+|흐음+|ㅇ+|ㅋ+|ㅎ+|ㄱ+|응|그래|좋아요?|좋습니다|맞습니다|맞아요?|맞어|그렇죠|그렇지|"
-                     r"아하|오케이|ok|okay|yes|right)[\s.,!?…~ㅋㅎ]*)+$", re.I)  # a sentence that says nothing of its own
+_ENUM = re.compile(r"(?:(?<=\s)|^)(?:\((\d{1,2})\)|([①-⑳])|\(([가-하])\))(?=\s)")  # an inline enumerator: (1) ① (가) — i18n: data
+_FILLER = re.compile(r"^(?:(?:네+|예|아|음+|흠+|흐음+|ㅇ+|ㅋ+|ㅎ+|ㄱ+|응|그래|좋아요?|좋습니다|맞습니다|맞아요?|맞어|그렇죠|그렇지|"  # i18n: data
+                     r"아하|오케이|ok|okay|yes|right)[\s.,!?…~ㅋㅎ]*)+$", re.I)  # a sentence that says nothing of its own — i18n: data
 _DASH = re.compile(r"\s+—\s+")
-_FINAL = re.compile(r"(?:[다라요죠음함임됨님까냐]|하라|않는다)$")  # a Korean clause that ends in a finite predicate
+_FINAL = re.compile(r"(?:[다라요죠음함임됨님까냐]|하라|않는다)$")  # a Korean clause that ends in a finite predicate — i18n: data
 
 
 def _enumerated(raw: str) -> list[str]:
@@ -72,7 +72,7 @@ def _enumerated(raw: str) -> list[str]:
     enumerators of one kind that start the count. A reference to a part of a node (H75 (2)) is not one."""
     t = _REF_PART.sub("§", raw)
     marks = [m for m in _ENUM.finditer(t)]
-    keys = [(1, int(m[1])) if m[1] else (2, ord(m[2]) - 0x2460 + 1) if m[2] else (3, ord(m[3]) - ord("가") + 1)
+    keys = [(1, int(m[1])) if m[1] else (2, ord(m[2]) - 0x2460 + 1) if m[2] else (3, ord(m[3]) - ord("가") + 1)  # i18n: data
             for m in marks]
     if not any(k == (kind, 1) for kind in (1, 2, 3) for k in keys) or len(keys) < 2:
         return []

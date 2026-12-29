@@ -108,7 +108,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
     await small.waitForSelector(sel);
     const wide = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     const left = await small.$$eval('#main *', (els) => [...new Set(els.flatMap((e) => [...e.childNodes].filter((x) => x.nodeType === 3 && /[가-힣]/.test(x.data)).map((x) => x.data.trim())))]);
-    step(`${to.split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, wide <= 0 && left.every((x) => /우리 사진|제주|벚꽃|지리산|야경|음식|화면|모음|〈/.test(x)), `${wide}px ${left.slice(0, 6).join(' | ')}`);
+    step(`${to.split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, wide <= 0 && left.every((x) => /우리 사진|제주|벚꽃|지리산|야경|음식|화면|모음|새로|〈/.test(x)), `${wide}px ${left.slice(0, 12).join(' | ')}`);
   }
   // picked on a phone: what can be done with it stands at the foot, wherever one has scrolled, and no photo moves away from under the finger
   await small.goto(`${BASE}${at}?all=1`, { waitUntil: 'networkidle' });

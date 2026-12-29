@@ -51,7 +51,10 @@ export function unpack(bytes: ArrayBuffer): { head: Json; files: Uint8Array<Arra
 const PACK = 60, HELD = 3000;
 const held = new Map<string, string>();       // the pictures at hand, by library and photo: their addresses in this window, the oldest first
 const wanted = new Map<string, Map<number, HTMLImageElement[]>>();
-let asking = 0;
+let asking = 0, pause = 1000;
+
+/** A photo's small picture, when it is at hand. */
+export const smallOf = (lib: string, id: number): string | undefined => held.get(`${lib}/${id}`);
 
 async function ask(lib: string): Promise<void> {
   const all = wanted.get(lib);
@@ -65,6 +68,9 @@ async function ask(lib: string): Promise<void> {
     const { head, files } = unpack(await r.arrayBuffer());
     files.forEach((f, i) => held.set(`${lib}/${head.items[i].id}`, URL.createObjectURL(new Blob([f], { type: 'image/jpeg' }))));
     for (const [id, imgs] of some) for (const img of imgs) { const src = held.get(`${lib}/${id}`); if (src) img.src = src; }
+    const later = new Set<number>(head.later);  // they are being made: asked for again, those that are in sight then
+    pause = later.size && !files.length ? Math.min(pause * 1.5, 8000) : 1000;
+    if (later.size) window.setTimeout(() => { for (const [id, imgs] of some) if (later.has(id)) for (const img of imgs) if (img.isConnected) seen.observe(img); }, pause);
     for (const [k, src] of held) { if (held.size <= HELD) break; held.delete(k); URL.revokeObjectURL(src); }
   } catch { /* the window was left, or the way is broken: the place of the picture stays empty */ }
 }
@@ -108,7 +114,7 @@ export const setPicked = (el: Element, on: boolean): void => { el.querySelector(
 
 /** The photos as large as the window, from one of them. */
 export function openPhoto(lib: Library, all: Photo[], p: Photo, acts: Act[] = []): void {
-  whole(all.map(x => ({ name: x.name, path: pathOf(lib, x), said: [when(x), x.folder].filter(Boolean).join(' · ') })), Math.max(0, all.indexOf(p)), { raw: path => rawOf(lib, path), acts });
+  whole(all.map(x => ({ name: x.name, path: pathOf(lib, x), width: x.width, height: x.height, small: smallOf(lib.id, x.id), said: [when(x), x.folder].filter(Boolean).join(' · ') })), Math.max(0, all.indexOf(p)), { raw: path => rawOf(lib, path), acts });
 }
 /** The address of a photo's own bytes, by its way in the storage place: the files app's, or, of a page in a zip, this one's. */
 export const rawOf = (lib: Library, path: string): string => `${zipOf(path) ? `${API}/${lib.id}/page` : `/vault/api/v1/storage/${lib.place}/files/raw`}?path=${encodeURIComponent(path)}`;

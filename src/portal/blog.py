@@ -8,7 +8,7 @@ One store, two sides:
 
 A blog is one person's: its name is its address (`/@name`), its posts stand under it (`/@name/<address>`), and how it
 looks is its owner's to say. A post of nobody's blog (one that came with the site, or whose writer has made none yet)
-stands at the root. An administrator takes what is read there off the page, and writes only what is nobody's.
+stands at the root. An administrator writes only what is nobody's; another's they may block (portal/blocks.py).
 
 A post is markdown with files beside it: pictures, documents, and pages of their own (`.html`) that a reader works with
 (`![what it shows](plane.html)`). What is being written and what is read are two things: a save changes the first, and
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import secrets
 import threading
@@ -40,11 +41,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.templating import Jinja2Templates
 from starlette.routing import Route
 
-from . import i18n, stores
+from . import blocks, i18n, stores
 from .api import ApiError, answer, body, endpoint, forbidden, to_reader, unauthorized
 from .i18n import t
 from .security import Static
 
+log = logging.getLogger("portal.blog")
 HERE = Path(__file__).parent
 GIVEN = HERE / "given"  # the posts that come with the site, a folder each: post.toml, post.md and the files beside them
 API = "/blog/api/v1"
@@ -101,10 +103,10 @@ CREATE TABLE IF NOT EXISTS named (name TEXT PRIMARY KEY, owner TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS went (
   owner TEXT NOT NULL, path TEXT NOT NULL, post TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE, PRIMARY KEY (owner, path));
 CREATE INDEX IF NOT EXISTS posts_author ON posts(author);
-"""))),))
+"""))), stores.Step("0.28.0", "a post an administrator blocks", (stores.Columns("posts", (("blocked", "TEXT NOT NULL DEFAULT ''"),)),))))
 # `posts.path`: the post's address in its writer's blog ('': as its slug says). `slug` is one of its own among all posts: the
 # address at the root, where a post of no blog stands and from where one of a blog is led to its place.
-# `named`: the names a blog had. `went`: the addresses a post had in it. Both lead on.
+# `posts.blocked`: what it is under, as portal/blocks.py keeps it. `named`: the names a blog had. `went`: the addresses a post had in it. Both lead on.
 
 
 class BlogError(ApiError):
@@ -145,6 +147,7 @@ class Blog:
         out = dict(zip([c[0] for c in cur.description], row))
         out["tags"] = json.loads(out["tags"])
         out["shown"] = json.loads(out["shown"]) if out["shown"] else None
+        out["blocked"] = blocks.standing(out["blocked"])
         return out
 
     def _need(self, pid: str) -> dict[str, Any]:
@@ -269,13 +272,14 @@ class Blog:
         return {k: post[k] for k in ("title", "summary", "tags", "lang", "body")} | {"files": self._files(post["id"])}
 
     def json(self, post: dict[str, Any], *, whole: bool = False) -> dict[str, Any]:
-        """A post for the one who writes it: `state` is draft (nobody reads it), shown, or changed (what is read is older)."""
+        """A post for the one who writes it: `state` is draft (nobody reads it), shown, or changed (what is read is older);
+        `blocked`: why nobody reads it although it is shown."""
         shown = post["shown"]
         state = "draft" if not shown else "shown" if {k: shown[k] for k in self._content(post)} == self._content(post) else "changed"
         blog = self._blog(post["author"])
         out = {k: post[k] for k in ("id", "author", "title", "summary", "tags", "lang", "version", "created", "updated")}
         out |= {"slug": (post["path"] or post["slug"]) if blog else post["slug"], "href": self._path(post, blog), "state": state,
-                "at": shown["at"] if shown else None, "edited": shown["edited"] if shown else None}
+                "at": shown["at"] if shown else None, "edited": shown["edited"] if shown else None, "blocked": blocks.shown(post["blocked"])}
         if whole:
             size = dict(self.db.execute("SELECT f.name, b.size FROM files f JOIN blobs b ON b.sha = f.sha WHERE f.post = ?", (post["id"],)))
             out |= {"body": post["body"], "files": [{"name": n, "size": size[n], "type": type_of(n)} for n in sorted(size)]}
@@ -444,6 +448,7 @@ class Blog:
     # ── what is read ─────────────────────────────────────────────────────
 
     def publish(self, pid: str, now: float | None = None) -> dict[str, Any]:
+        """What is read of it is what it is now. Of one that is blocked: what will be, and what an administrator reads of it (`held`)."""
         with self._lock, self.db:
             post, now = self._need(pid), time.time() if now is None else now
             was = post["shown"]
@@ -459,13 +464,48 @@ class Blog:
             self._sweep()
         return self.get(pid)
 
+    def block(self, pid: str, said: dict[str, Any] | None, by: str) -> None:
+        """Nobody reads it, for a while and for a reason (blocks.py); None: they do again."""
+        with self._lock, self.db:
+            post = self._need(pid)
+            if said is not None and not post["shown"]:
+                raise BlogError(t("공개된 글이 아닙니다."), 409, "not_shown")
+            self.db.execute("UPDATE posts SET blocked = ? WHERE id = ?", (blocks.made(said, by) if said is not None else "", pid))
+
+    def answer(self, pid: str, said: Any) -> dict[str, Any]:
+        """The writer's word to the administrator who blocked it."""
+        with self._lock, self.db:
+            if (block := self._need(pid)["blocked"]) is None:
+                raise BlogError(t("막혀 있지 않습니다."), 409, "not_blocked")
+            self.db.execute("UPDATE posts SET blocked = ? WHERE id = ?", (blocks.answered(block, said), pid))
+        return self.get(pid)
+
+    def blocked(self) -> list[dict[str, Any]]:
+        """The posts under a block, for an administrator: whose they are and why. Of one taken back meanwhile, no word: it is its writer's."""
+        with self._lock:
+            posts = [self._need(r[0]) for r in self.db.execute("SELECT id FROM posts WHERE blocked != ''")]
+            return [{"id": p["id"], "author": p["author"], "title": p["shown"]["title"] if p["shown"] else "", "blocked": blocks.shown(p["blocked"], admin=True)}
+                    for p in sorted(posts, key=lambda p: -(p["blocked"] or {"at": 0})["at"]) if p["blocked"]]
+
+    def held(self, pid: str) -> dict[str, Any]:
+        """What would be read of a post were it not blocked, for the administrator who judges it: never the draft."""
+        with self._lock:
+            post = self._need(pid)
+            if not (post["blocked"] and post["shown"]):
+                raise BlogError(t("막아 둔 글이 아닙니다."), 404, "not_found")
+            return post["shown"]
+
+    def held_file(self, pid: str, file: str) -> tuple[bytes, str]:
+        with self._lock:
+            return self._blob(self.held(pid)["files"].get(unicodedata.normalize("NFC", file)))
+
     def _read(self, post: dict[str, Any], blog: dict[str, Any] | None) -> dict[str, Any]:
         """A post as it is read: what was published of it, where it stands, and whose blog that is."""
         shown = post["shown"]
         first = next((unicodedata.normalize("NFC", m) for m in PICTURE.findall(shown["body"]) if unicodedata.normalize("NFC", m) in shown["files"]), None)
         return {"id": post["id"], "href": self._path(post, blog), "author": post["author"], "picture": first,
                 "blog": {"name": blog["name"], "title": blog["title"], "href": f"/@{blog['name']}"} if blog else None,
-                "pinned": bool(blog) and blog["dress"].get("pin") == post["id"]} | shown
+                "pinned": bool(blog) and blog["dress"].get("pin") == post["id"], "blocked": post["blocked"]} | shown
 
     def read(self, name: str = "") -> list[dict[str, Any]]:
         """The posts anyone reads, the newest first: everyone's, or one blog's."""
@@ -473,7 +513,7 @@ class Blog:
             blogs = {b["owner"]: b for b in (self._blogs("name = ?", name) if name else self._blogs())}
             ids = [r[0] for r in self.db.execute("SELECT id, author FROM posts WHERE shown IS NOT NULL") if not name or r[1] in blogs]
             posts = [self._need(i) for i in ids]
-        return sorted((self._read(p, blogs.get(p["author"])) for p in posts), key=lambda p: (-p["at"], p["href"]))
+        return sorted((self._read(p, blogs.get(p["author"])) for p in posts if not p["blocked"]), key=lambda p: (-p["at"], p["href"]))
 
     def called(self, name: str) -> dict[str, Any] | str | None:
         """The blog of a name, as anyone sees it; the name it has now; None where there is none."""
@@ -485,7 +525,8 @@ class Blog:
         return row[0] if row else None
 
     def at(self, slug: str, name: str = "") -> dict[str, Any] | str | None:
-        """What is read at an address, of the blog `name` or ('') of the root; the path it is at now; None where nothing is."""
+        """What is read at an address, of the blog `name` or ('') of the root; the path it is at now; None where nothing is.
+        One that is blocked is there and says so (`blocked`): whoever answers must not show it."""
         slug = unicodedata.normalize("NFC", slug)
         with self._lock:
             if name:
@@ -507,7 +548,7 @@ class Blog:
     def shown_file(self, slug: str, file: str, name: str = "") -> tuple[bytes, str]:
         post = self.at(slug, name)
         with self._lock:
-            return self._blob(post["files"].get(unicodedata.normalize("NFC", file)) if isinstance(post, dict) else None)
+            return self._blob(post["files"].get(unicodedata.normalize("NFC", file)) if isinstance(post, dict) and not post["blocked"] else None)
 
     def picture(self, name: str, which: str) -> tuple[bytes, str, str]:
         """A picture of a blog's own: its bytes, their digest, and what kind they are."""
@@ -635,23 +676,35 @@ def file_answer(request: Request, name: str, data: bytes, sha: str, *, host: str
 
 def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, home: str, signin: str,
             stranger: Callable[[str], dict[str, Any]], who: Callable[[Request], str | None], writes: Callable[[str], bool],
-            is_admin: Callable[[str], bool], prefs: Callable[[str], dict[str, Any]] = lambda uid: {}) -> None:
+            is_admin: Callable[[str], bool], prefs: Callable[[str], dict[str, Any]] = lambda uid: {}, contact: str = "") -> None:
     """The writing and the reading, on the service. `origin`: the site's, where the writing is; `address`: the public
     host's; `name`: the site's name; `home`: its front page; `signin`: its sign-in; `stranger`: what the frame of a page
     is told for someone who is not signed in, in a language: the look, and what stands on the public host; `prefs`: a
     person's settings of the site."""
-    api = endpoint(origin=origin)
+    api = endpoint(origin=origin, user_errors=(blocks.BlockError,))
+    guide = f"{address}/_/report" if contact else ""  # what may be blocked and how it goes, for anyone to read
 
-    def writer(request: Request, pid: str = "", over: bool = False) -> str:
+    def writer(request: Request, pid: str = "") -> str:
         """Who asks, if they may write. A post is its writer's and nobody else's; one in nobody's hands is an
-        administrator's to look after, and (`over`) what is read of another's is an administrator's to take off the page."""
+        administrator's to look after."""
         uid = who(request)
         if uid is None:
             raise unauthorized()
         if not writes(uid):
             raise forbidden(t("블로그에 글을 쓸 수 있는 사람이 아닙니다."))
-        if pid and (author := blog.author(pid)) != uid and not (is_admin(uid) and (over or not author)):
+        if pid and (author := blog.author(pid)) != uid and not (is_admin(uid) and not author):
             raise forbidden(t("다른 사람의 글입니다."))
+        return uid
+
+    def admin(request: Request) -> str:
+        """Who asks, if they may block a post: an administrator, and one who has another's before them."""
+        uid = who(request)
+        if uid is None:
+            raise unauthorized()
+        if not is_admin(uid):
+            raise forbidden(t("관리자만 할 수 있습니다."))
+        if blog.author(request.path_params["pid"]) == uid:
+            raise BlogError(t("내 글입니다. 공개를 거두세요."))
         return uid
 
     def on(method: str, path: str) -> Callable[..., Any]:
@@ -667,7 +720,8 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
         if is_admin(uid):  # what is in nobody's hands, and what others have for anyone to read (its drafts are its writer's)
             read = await run_in_threadpool(blog.read)
             out |= {"loose": await run_in_threadpool(blog.posts), "others": [{k: p[k] for k in ("id", "href", "author", "title", "at", "blog")}
-                                                                             for p in read if p["author"] not in ("", uid)]}
+                                                                             for p in read if p["author"] not in ("", uid)],
+                    "blocked": await run_in_threadpool(blog.blocked), "blocks": blocks.choices() | {"guide": guide}}
         return out
 
     @on("GET", "/reader")
@@ -703,11 +757,14 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
             raise BlogError(t("블로그를 먼저 만드세요."), 409, "no_blog")
         return answer(await run_in_threadpool(blog.new, uid, await body(request)), 201)
 
+    def opens() -> dict[str, str]:
+        """By what of the site a file in a post is opened, by its ending."""
+        return {end: to for o in stranger(i18n.current())["open"] for end, to in o.get("opens", {}).items()}
+
     @on("GET", "/posts/{pid}")
     async def one(request: Request) -> Any:
         writer(request, pid := request.path_params["pid"])
-        opens = {end: to for o in stranger(i18n.current())["open"] for end, to in o.get("opens", {}).items()}
-        return blog.get(pid) | {"address": address, "limits": LIMITS, "opens": opens}
+        return blog.get(pid) | {"address": address, "limits": LIMITS, "opens": opens(), "guide": guide}
 
     @on("PUT", "/posts/{pid}")
     async def save(request: Request) -> Any:
@@ -728,9 +785,40 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
 
     @on("POST", "/posts/{pid}/withdraw")
     async def withdraw(request: Request) -> Any:
-        uid = writer(request, pid := request.path_params["pid"], over=True)
-        out = await run_in_threadpool(blog.withdraw, pid)
-        return out if out["author"] in ("", uid) else {"ok": True}  # another's words are not answered with
+        writer(request, pid := request.path_params["pid"])
+        return await run_in_threadpool(blog.withdraw, pid)
+
+    @on("PUT", "/posts/{pid}/block")
+    async def block(request: Request) -> Any:
+        uid = admin(request)
+        said = await body(request)
+        await run_in_threadpool(blog.block, pid := request.path_params["pid"], said, uid)
+        log.warning("post %s of %s blocked by %s (%s): %s", pid, blog.author(pid), uid, said["kind"], said["why"])
+        return {"ok": True}
+
+    @on("DELETE", "/posts/{pid}/block")
+    async def unblock(request: Request) -> Any:
+        uid = admin(request)
+        await run_in_threadpool(blog.block, pid := request.path_params["pid"], None, uid)
+        log.warning("post %s of %s let through again by %s", pid, blog.author(pid), uid)
+        return {"ok": True}
+
+    @on("GET", "/posts/{pid}/held")
+    async def held(request: Request) -> Any:
+        admin(request)
+        post = await run_in_threadpool(blog.held, request.path_params["pid"])
+        return {k: post[k] for k in ("title", "summary", "body", "edited")} | {"opens": opens()}
+
+    @on("GET", "/posts/{pid}/held/{name}")
+    async def held_file(request: Request) -> Any:
+        admin(request)
+        file = request.path_params["name"]
+        return file_answer(request, file, *await run_in_threadpool(blog.held_file, request.path_params["pid"], file), host=origin, keep="no-store")
+
+    @on("POST", "/posts/{pid}/answer")
+    async def answer_(request: Request) -> Any:
+        writer(request, pid := request.path_params["pid"])
+        return await run_in_threadpool(blog.answer, pid, (await body(request)).get("text"))
 
     @on("POST", "/posts/{pid}/take")
     async def take(request: Request) -> Any:
@@ -772,7 +860,7 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
         frame = stranger(lang)
         worn = tokens_of(frame["look"], dress or {})
         fonts = worn["fonts"] if worn else [f"{frame['look']['fonts']}{x}.css" for kind in ("type", "heading", "mono") for x in (frame["look"][kind] or [{}])[0].get("fonts", [])]
-        return templates.TemplateResponse(request, template, {"lang": lang, "name": name, "home": home, "address": address, "frame": frame,
+        return templates.TemplateResponse(request, template, {"lang": lang, "name": name, "home": home, "address": address, "contact": contact, "frame": frame,
                                                               "worn": json.dumps(worn, ensure_ascii=False) if worn else "",
                                                               "fonts": list(dict.fromkeys(fonts)), **ctx},
                                           status_code=status, headers={"Content-Security-Policy": policy, "Cache-Control": "no-cache",
@@ -820,6 +908,8 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
             return leads(found)
         if found is None:
             return nothing(request)
+        if found["blocked"]:
+            return page(request, "blog_blocked.html", 403)
         near = blog.read(of) if of else [p for p in blog.read() if not p["blog"]]  # its neighbours are of the same blog, the newest first
         i = next(n for n, p in enumerate(near) if p["id"] == found["id"])
         whose = blog.called(of) if of else None
@@ -833,6 +923,11 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
             to = blog.at(slug, of)
             return leads(f"{to}/{file}") if isinstance(to, str) else nothing(request)
         return file_answer(request, file, data, sha, host=address, keep="max-age=300")
+
+    @app.get(f"{PUBLIC}/_/report", include_in_schema=False)  # `_` begins no post's address
+    def report(request: Request) -> Response:
+        """How somebody reports a post, what may be reported, and what comes of it: said beforehand, where there is an address to write to."""
+        return page(request, "blog_report.html", days=blocks.DAYS, report=True) if contact else nothing(request)
 
     # a blog's own addresses before the root's: `/@name/post` is also a post's file by its shape
     @app.get(f"{PUBLIC}/@{{of}}", include_in_schema=False)

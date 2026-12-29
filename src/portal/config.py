@@ -171,6 +171,8 @@ class Settings:
     smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD", ""))
     mail_from: str = field(default_factory=lambda: _site("mail_from", f"noreply@{_f().domain}"))
     request_notify: str = field(default_factory=lambda: _site("request_notify", ""))
+    # Where somebody outside writes about what stands here for anyone to read (portal/blog.py); none: the pages name nobody.
+    contact: str = field(default_factory=lambda: _site("contact", ""))
     project_gid_min: int = field(default_factory=lambda: int(_env("PROJECT_GID_MIN", "30000")))
     project_gid_max: int = field(default_factory=lambda: int(_env("PROJECT_GID_MAX", "39999")))
     # A project's storage (portal/provision.py, docs/projects.md): the directory the projects' storage roots are

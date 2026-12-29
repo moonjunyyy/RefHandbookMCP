@@ -25,17 +25,20 @@ import signal
 import stat
 import sys
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from . import filecore, photozip
-from .photoindex import SHORT, Index, full, is_picture, small
+from .photoindex import LONG, SHORT, Index, full, is_picture, small
 
-BATCH = 32  # photos read, then looked at, before the next: what is new shows as it goes
+BATCH = 32  # photos read before the next are chosen: what a page came to show meanwhile goes first
+EARLY = 1.0  # seconds of a first walk after which what it found is told
 LARGEST = 300_000_000  # pixels of a picture that is opened
 QUALITY = 82
 NAMED = re.compile(r"(?<!\d)((?:19|20)\d\d)[-._]?(0[1-9]|1[0-2])[-._]?(0[1-9]|[12]\d|3[01])(?:(?:[-._ T]*|\s+at\s+)([01]\d|2[0-3])[-._:]?([0-5]\d)(?:[-._:]?([0-5]\d))?)?")
@@ -44,14 +47,21 @@ NAMED = re.compile(r"(?<!\d)((?:19|20)\d\d)[-._]?(0[1-9]|1[0-2])[-._]?(0[1-9]|[1
 # ── the folders ───────────────────────────────────────────────────────────
 
 
-def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, float], dict[str, tuple[int, float]]] | None = None) -> dict[str, tuple[int, float]]:
+def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, float], dict[str, tuple[int, float]]] | None = None,
+         tell: Callable[[dict[str, tuple[int, float]]], None] | None = None) -> dict[str, tuple[int, float]]:
     """Every photo under these folders of a place: {path: (size, mtime)}. A name with a dot first, a link and what is no
-    regular file are left out; a folder that is not there holds nothing. `bound`: the pages of a zip, asked for each there is."""
+    regular file are left out; a folder that is not there holds nothing. `bound`: the pages of a zip, asked for each there is.
+    `tell` hears of what was found every second or so, while it goes on."""
     found: dict[str, tuple[int, float]] = {}
+    told, at_ = 0, time.monotonic()
     zips: list[tuple[str, int, float]] = []
 
     def down(fd: int, at: str) -> None:
+        nonlocal told, at_
         inner = []
+        if tell and time.monotonic() - at_ > EARLY and len(found) > told:
+            tell(dict(islice(found.items(), told, None)))
+            told, at_ = len(found), time.monotonic()
         with os.scandir(fd) as it:
             for e in it:
                 if e.name.startswith("."):
@@ -144,7 +154,7 @@ def facts(im: Any, name: str, mtime: float) -> dict[str, Any]:
 
 
 def read(f: Any, name: str, mtime: float) -> tuple[dict[str, Any], bytes]:
-    """A photo's facts and its small picture: upright, sRGB, the short side SHORT."""
+    """A photo's facts and its small picture: upright, sRGB, the short side SHORT, the long one no more than LONG times that."""
     from PIL import Image, ImageCms, ImageOps
 
     Image.MAX_IMAGE_PIXELS = LARGEST
@@ -165,9 +175,13 @@ def read(f: Any, name: str, mtime: float) -> tuple[dict[str, Any], bytes]:
             under = Image.new("RGBA", out.size, "white")
             under.alpha_composite(out)
             out = under
-        scale = SHORT / min(out.size)
-        size = (max(SHORT, round(out.width * scale)), max(SHORT, round(out.height * scale)))
-        size = (min(size[0], 8 * SHORT), min(size[1], 8 * SHORT))  # a panorama, a page scrolled through
+        w, h = out.size
+        if max(w, h) > LONG * min(w, h):  # a panorama: its middle; a page scrolled through: where it begins
+            w, h = min(w, LONG * h), min(h, LONG * w)
+            left = (out.width - w) // 2
+            out = out.crop((left, 0, left + w, h))
+        scale = SHORT / min(w, h)
+        size = (max(SHORT, round(w * scale)), max(SHORT, round(h * scale)))
         if icc and out.mode in ("RGB", "RGBA"):
             out = out.convert("RGB").resize(size, Image.Resampling.BICUBIC, reducing_gap=3)
             try:
@@ -220,6 +234,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
     place = filecore.Storage(Path(d["root"]), ro=True)
     n = {"new": 0, "gone": 0, "read": 0, "looked": 0}
     at.stopped()
+    at.cut()
     top, inbox, books = d["top"], d.get("inbox") or [], [full(x, d["top"]) for x in d.get("books") or []]
     zips: dict[str, tuple[int, float, int, str]] = {}
 
@@ -239,7 +254,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
                 why, mtime = photozip.BROKEN, -1.0
         zips[path] = size, mtime, len(held), why
         return held
-    n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)], bound))
+    n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)], bound, None if at.counts()["photos"] else at.first))
     at.binds(zips)
     at.say("walked", str(int(datetime.now().timestamp())))
     threads, ahead = max(1, int(d.get("threads") or 1)), at.covers()
@@ -272,7 +287,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
                 at.learned(pid, said)
             zips_open.close()
             n["read"] += len(todo)
-            lent = at.lend(BATCH, books=books) if d.get("model") else []
+            lent = at.lend(BATCH, books=books) if d.get("model") and len(todo) < BATCH else []  # looking takes ten times as long: every photo has its picture first
             if lent:
                 if eye is None:
                     eye = Eye(Path(d["model"]), threads)

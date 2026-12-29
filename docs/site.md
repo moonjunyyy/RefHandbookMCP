@@ -207,6 +207,7 @@ Name and email are personal data. What the portal does about it:
 - Collects only username and purpose as required; name and email are optional and say what they are for.
 - Shows a consent notice (items, purpose, retention, the right to refuse) and requires agreement
   before a request is accepted. Set `PORTAL_PRIVACY_CONTACT` to name who answers questions about it.
+  (Where a reader of the public posts writes to is `contact` in `[site]`, which also puts up the page on reports: docs/blocking.md.)
 - Deletes request data as soon as it is decided, or after the TTL. A copy of the store made for an update
   ("The stores") may hold it at most 30 days more.
 - Keeps names out of `gecos`, and rule `{4}` in `deploy/slapd-acl.ldif` makes `cn`, `sn`,
@@ -412,7 +413,8 @@ What people meet changed → the version goes up, in the same change:
    the third for a repair, the first when something people relied on goes away.
 2. `src/refhandbook/releases/<version>.md`: what changed, written for the people who use the site — a title (at
    most 80 characters, with the version in it), then at most 4000 of Markdown, in the order they will meet it, saying
-   what to do where a thing they did works differently. No names of files, branches or modules.
+   what to do where a thing they did works differently. No names of files, branches or modules, and nothing about
+   the law: what a change answers to there is said in the docs.
 3. `tests/stores/<the version before>/`: its stores as its own code makes them (`tests/stores/make.py`), for this and
    every later version to be tried on ("The stores", below).
 4. A layer of the test bed for the version before: its commit and what people did with it (docs/bed.md, "Layers"). Then

@@ -614,6 +614,8 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
                          "its paths stay as they are until it is published")
         elif install_app(f, site_file, a.id, src / a.build, root) != 0:
             notes.append(f"{a.id}: not published (above); what it had stays")
+    if site_mod.load(site_file, f).public and "contact" not in f.extra:
+        notes.append(f"the blog names nobody to write to about a post, so its page on reports is not there: set contact in [site] of {local_file(f.site_file)} (docs/blocking.md)")
     files = rendered(f, site_file, root)
     write_rendered(files, root)
     beside = root / Path(f.site_file).parent.relative_to("/")
