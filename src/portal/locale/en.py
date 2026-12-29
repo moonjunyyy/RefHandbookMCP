@@ -625,6 +625,7 @@ LANG: dict[str, str] = {
     '관리자만 숨길 수 있습니다.': 'Only an administrator can hide a share.',
     '관리자만 다시 보일 수 있습니다.': 'Only an administrator can show it again.',
     '공지는 관리자가 씁니다.': 'Notices are written by administrators.',
+    '{low}–{high} 업데이트 안내': 'Updates {low}–{high}',
     '그런 기능 단위가 없습니다: {name}': 'No such unit: {name}',
     '관리자만 할 수 있습니다': 'Only an administrator can do this',
     '{name}: 이제 모든 사용자의 개발 컨테이너에 있습니다.': '{name}: now in every user\'s development container.',

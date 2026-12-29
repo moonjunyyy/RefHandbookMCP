@@ -77,6 +77,16 @@ def release_notice(version: str) -> tuple[str, str] | None:
     return head.lstrip("# ").strip(), body.strip()
 
 
+def _release(version: str) -> tuple[int, ...] | None:
+    """A version as numbers, to put versions in order; None for what is not one (a store may hold other words)."""
+    return tuple(map(int, version.split("."))) if re.fullmatch(r"\d+(\.\d+)*", version or "") else None
+
+
+def released() -> list[str]:
+    """The versions that have a notice of their own, oldest first."""
+    return sorted((f.stem for f in RELEASES.glob("*.md") if _release(f.stem)), key=lambda v: _release(v) or ())
+
+
 class BoardError(ValueError):
     """A request the board refuses, said to the person (status: the HTTP status the API answers with)."""
 
@@ -236,16 +246,47 @@ class Board:
             raise BoardError(t("그런 공지가 없습니다."), 404)
         return n
 
-    def unannounced(self, version: str) -> dict[str, str] | None:
-        """The running version's notice while nobody has posted it nor said it is not to be: the administrator's draft."""
-        n = release_notice(version)
+    def _told(self) -> list[tuple[int, ...]]:
+        """The versions whose notice was posted or said not to be: each covers the versions before it that were not told."""
         with self._lock:
-            told = self._db.execute("SELECT 1 FROM notices WHERE release = ? UNION SELECT 1 FROM releases_passed WHERE version = ?",
-                                    (version, version)).fetchone()
-        return None if n is None or told else {"version": version, "title": n[0], "body": n[1]}
+            rows = self._db.execute("SELECT release FROM notices WHERE release != '' UNION SELECT version FROM releases_passed").fetchall()
+        return [v for v in (_release(r[0]) for r in rows) if v]
+
+    def _span(self, upto: str) -> list[str]:
+        """The versions one notice for `upto` announces (U100: a deploy may skip versions, and their notices are not lost):
+        those with a notice, after the newest told before it, up to it. Where nothing before it was told, it alone."""
+        top = _release(upto)
+        if top is None:
+            return []
+        before = [v for v in self._told() if v < top]
+        if not before:
+            return [upto] if release_notice(upto) else []
+        return [v for v in released() if max(before) < (_release(v) or ()) <= top]
+
+    def unannounced(self, version: str) -> dict[str, Any] | None:
+        """The notice of the running version, and of the versions a deploy went past without their being told, while
+        nobody has posted it nor said it is not to be: the administrator's draft. One version's is its file's; several are
+        one notice, the newest first, each under its own heading. `limit`: what its body may hold, a notice's for each."""
+        top = _release(version)
+        if top is None:
+            return None
+        told = self._told()
+        if not told:  # nothing was ever told here: the running version's alone, not every version before it
+            pending = [version] if release_notice(version) else []
+        else:  # what came after the newest told, up to the running one (none where that or a later one was told)
+            pending = [v for v in released() if max(told) < (_release(v) or ()) <= top]
+        if not pending:
+            return None
+        newest = pending[-1]
+        notes = [(v, *release_notice(v)) for v in pending]  # type: ignore[misc]
+        if len(notes) == 1:
+            return {"version": newest, "versions": pending, "title": notes[0][1], "body": notes[0][2], "limit": NOTICE_MAX}
+        title = t("{low}–{high} 업데이트 안내", low=pending[0], high=newest)
+        body = "\n\n".join(f"## {head}\n\n{text}" for _, head, text in reversed(notes))
+        return {"version": newest, "versions": pending, "title": title[:TITLE_MAX], "body": body, "limit": NOTICE_MAX * len(pending)}
 
     def pass_over(self, version: str, actor: str, admin: bool) -> None:
-        """A version that is not announced."""
+        """A version that is not announced: with it, the versions before it that its draft gathered (U100)."""
         if not admin:
             raise BoardError(t("공지는 관리자가 씁니다."), 403)
         with self._lock, self._db:
@@ -254,7 +295,8 @@ class Board:
     def post(self, actor: str, admin: bool, title: str, body: str, pinned: bool = False, release: str = "") -> Notice:
         if not admin:
             raise BoardError(t("공지는 관리자가 씁니다."), 403)
-        title, body = _text(title, TITLE_MAX, t("제목")), _text(body, NOTICE_MAX, t("내용"), oneline=False)
+        title = _text(title, TITLE_MAX, t("제목"))
+        body = _text(body, NOTICE_MAX * max(1, len(self._span(str(release or "")))), t("내용"), oneline=False)
         now = round(time.time(), 3)
         nid = secrets.token_hex(6)
         with self._lock, self._db:
@@ -266,8 +308,10 @@ class Board:
         if not admin:
             raise BoardError(t("공지는 관리자가 씁니다."), 403)
         n = self.notice(nid)
+        with self._lock:
+            release = (self._db.execute("SELECT release FROM notices WHERE id = ?", (nid,)).fetchone() or [""])[0]
         title = n.title if title is None else _text(title, TITLE_MAX, t("제목"))
-        body = n.body if body is None else _text(body, NOTICE_MAX, t("내용"), oneline=False)
+        body = n.body if body is None else _text(body, NOTICE_MAX * max(1, len(self._span(release))), t("내용"), oneline=False)
         pin = n.pinned if pinned is None else bool(pinned)
         with self._lock, self._db:
             self._db.execute("UPDATE notices SET title = ?, body = ?, pinned = ?, updated = ? WHERE id = ?",

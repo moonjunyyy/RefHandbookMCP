@@ -95,10 +95,11 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await unfold(fresh, '.note-body li');
   step('관리자가 쓴 공지가 고정 공지 다음에 서고, 펴면 마크다운으로 그려진다', JSON.stringify(await texts('.notice .fold-title')) === '["점검 안내","새 기능"]', JSON.stringify(await texts('.notice .fold-title')));
 // a version's notice waits for the administrator, and what stands in people's way is one list
-  step('새 버전의 공지가 관리자를 기다린다', (await texts('.release b')).join() === '0.12.0 공지가 준비되어 있습니다');
+  step('새 버전의 공지가, 배포가 건너뛴 판의 것과 하나로, 관리자를 기다린다', (await texts('.release b')).join() === '0.11.1–0.12.0 공지 2개가 하나로 준비되어 있습니다');
   await page.click('.release button:text-is("읽고 올리기")');
   await page.waitForSelector('dialog[open] .writing-read li');
-  step('읽고 올리기는 그 판의 글로 시작한다', (await page.$eval('dialog[open] input[name=title]', (i) => i.value)) === '0.12.0 업데이트 안내' && (await page.$eval('dialog[open] h2', (h) => h.textContent)) === '공지 쓰기');
+  step('읽고 올리기는 모은 판들의 글로 시작하고, 판마다 4000자를 받는다', (await page.$eval('dialog[open] input[name=title]', (i) => i.value)) === '0.11.1–0.12.0 업데이트 안내' && (await page.$eval('dialog[open] h2', (h) => h.textContent)) === '공지 쓰기'
+    && (await page.$eval('dialog[open] textarea[name=body]', (x) => x.maxLength)) === 8000);
   await page.click('dialog[open] button:text-is("취소")');
   await page.click('.release button:text-is("올리지 않기")');
   await page.waitForFunction(() => !document.querySelector('.release'));
