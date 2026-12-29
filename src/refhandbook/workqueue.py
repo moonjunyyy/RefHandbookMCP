@@ -89,9 +89,11 @@ _TABLE = """CREATE TABLE IF NOT EXISTS k_queue (
     parent INTEGER,
     response TEXT,
     created REAL NOT NULL,
-    closed REAL,
-    conversation TEXT NOT NULL DEFAULT '')"""
+    closed REAL)"""
 _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, session)"
+# the conversation an item is kept for (an item a session handed on, a correction for the conversation that wrote a node):
+# a table of its own beside the queue's, so a queue made before it is read as it is
+_CONVERSATIONS = "CREATE TABLE IF NOT EXISTS k_queue_conversation (item INTEGER PRIMARY KEY, conversation TEXT NOT NULL)"
 OPEN = ("ready", "leased")
 RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
 JOB_WEIGHT = 2.0      # what has ended is read back before ordinary work, while it is still of use
@@ -106,8 +108,20 @@ class QueueError(HandbookError):
 def ensure(g: Graph) -> None:
     g.db.execute(_TABLE)
     g.db.execute(_INDEX)
-    if "conversation" not in {r[1] for r in g.db.execute("PRAGMA table_info(k_queue)")}:  # a queue made before this column
-        g.db.execute("ALTER TABLE k_queue ADD COLUMN conversation TEXT NOT NULL DEFAULT ''")
+    g.db.execute(_CONVERSATIONS)
+
+
+def keep_for(g: Graph, item: int, conv: str) -> None:
+    """The conversation an item is kept for: what it hands on comes back to it when it goes on ('' : none)."""
+    if conv:
+        g.db.execute("INSERT OR REPLACE INTO k_queue_conversation VALUES (?, ?)", (item, conv))
+    else:
+        g.db.execute("DELETE FROM k_queue_conversation WHERE item = ?", (item,))
+
+
+def kept_for(g: Graph, item: int) -> str:
+    r = g.db.execute("SELECT conversation FROM k_queue_conversation WHERE item = ?", (item,)).fetchone()
+    return r[0] if r else ""
 
 
 def take_back(g: Graph, conv: str, sid: str) -> int:
@@ -116,8 +130,8 @@ def take_back(g: Graph, conv: str, sid: str) -> int:
     ensure(g)
     if not conv:
         return 0
-    return g.db.execute("UPDATE k_queue SET lane = 'session', session = ? WHERE lane = 'user' AND conversation = ?"
-                        " AND state IN ('ready', 'running')", (sid, conv)).rowcount
+    return g.db.execute("UPDATE k_queue SET lane = 'session', session = ? WHERE lane = 'user' AND state IN ('ready', 'running')"
+                        " AND id IN (SELECT item FROM k_queue_conversation WHERE conversation = ?)", (sid, conv)).rowcount
 
 
 def alpha(lane: str) -> float:
@@ -600,11 +614,13 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'a plan awaits it' WHERE id = ?", (now, r["id"]))
         elif r["kind"] == "job":
             g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = CASE state WHEN 'running' THEN 'running' ELSE 'ready' END,"
-                         " lease_session = NULL, lease_until = NULL, conversation = ? WHERE id = ?", (conv, r["id"]))
+                         " lease_session = NULL, lease_until = NULL WHERE id = ?", (r["id"],))
+            keep_for(g, r["id"], conv)
             handed.append(describe(r | {"lane": "user"}, now))
         elif (r["kind"] == "task" and not r["mandatory"]) or r["kind"] == near.KIND:  # a pair not judged goes to the topic's next session
             g.db.execute("UPDATE k_queue SET lane = 'user', mandatory = 0, session = '', state = 'ready', lease_session = NULL,"
-                         " lease_until = NULL, conversation = ? WHERE id = ?", (conv, r["id"]))
+                         " lease_until = NULL WHERE id = ?", (r["id"],))
+            keep_for(g, r["id"], conv)
             handed.append(describe(r | {"lane": "user"}, now))
         else:
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'the session ended'"

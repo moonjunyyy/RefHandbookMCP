@@ -702,4 +702,18 @@ export default {
   '제거': 'Remove',
   '바로 은퇴합니다. 이력은 남고 복원할 수 있습니다': 'It retires at once. Its history stays, and it can be restored',
   '사유 (선택)': 'Reason (optional)',
+  // apps/refhandbook/src/review-setting.ts
+  '리뷰 패널의 전문가 자리': 'The review panel\'s expert',
+  '모델이 사용자의 말로 적은 것 가운데 일부를 다른 대화들이 검토합니다. 정 둘과 반 둘이 답한 뒤 전문가가 결정합니다.': 'Other conversations review a part of what a model wrote as the user\'s words. Two for, two against, then the expert decides.',
+  '저장했습니다.': 'Saved.',
+  '전문가': 'Expert',
+  '챗 자리 (기본)': 'A chat (default)',
+  '내 키의 모델': 'A model on my key',
+  '챗 자리: 다른 대화가 맡고, 요금이 들지 않습니다. 내 키의 모델: 고른 키와 모델로 한 번 실행됩니다. 무료 등급의 키는 보낸 내용을 제공자가 학습에 쓸 수 있고, Custom 키(사이트의 추론서버 같은)는 가격이 없어 비용을 0 으로 셉니다.': 'A chat: another conversation takes it, at no charge. A model on my key: one run on the key and model chosen. A free tier\'s provider may train on what is sent; a custom key (such as the site\'s inference server) has no price, so its cost counts as 0.',
+  '고른 키 {key} 가 지워져 다른 대화가 맡습니다.': 'The key {key} was deleted: another conversation takes the seat.',
+  '쓸 수 있는 키가 없습니다.': 'No key to use.',
+  '키 보기': 'See the key',
+  '비용 한도': 'Cost limit',
+  'USD, 0: 세기만': 'USD; 0: only counted',
+  '비용 한도를 적어 주세요 (0: 세기만 합니다).': 'Give a cost limit (0: only counted).',
 } as Record<string, string>;

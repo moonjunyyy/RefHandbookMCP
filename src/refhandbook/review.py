@@ -13,7 +13,15 @@ A seat answers by ack with its verdict: 'pass' or 'flag', 'clause: <a node of th
 'turn: chat:<where the user said it>'. An ack that lacks one, or names a clause that is no node or card, keeps the item.
 The expert's flag marks the node disputed and queues its correction for the conversation that wrote it (it comes back
 to it when that conversation goes on). A review is no approval: a pass is 'nothing found to stop it', and what the user
-said is changed only on their word. A seat left undone when its session ends goes back to be handed to another."""
+said is changed only on their word. A seat left undone when its session ends goes back to be handed to another.
+
+Who sits in the expert's seat is the user's choice, made on the settings page and nowhere else (U72, U71): a chat seat,
+handed as the others are (the default, at no charge), or a model on one of the user's own keys (the site's inference
+server through a custom key, a free tier, a paid key), with a cost limit the user sets. The choice is a node only the
+user writes (setting:review-expert, from /agents/api/v1/review): like a schedule (agents/presets.py), it is the user's
+approval given ahead of time, and when the expert's seat opens the run begins on that route alone, its goal the case.
+Its answer is judged by the same form as an ack; one without its pointers, a run that fails, or a key that is gone
+puts the seat back as a chat seat, so a case never waits on a model."""
 
 from __future__ import annotations
 
@@ -45,6 +53,10 @@ FOCUS = {
 VERDICT = re.compile(r"\b(pass|flag)\b", re.I)
 CLAUSE = re.compile(r"clause:\s*([^\s·,;]+)", re.I)
 TURN = re.compile(r"turn:\s*(chat\S*\s*\S+)", re.I)
+SETTING = "setting:review-expert"  # the user's choice of the expert's seat (written only from the page)
+MODES = ("chat", "model")
+EXPERT_STEPS = 6  # model turns the expert's run may take
+ANSWERING = "answering"  # an expert's seat while a model answers it (its response: the run); not a job's 'running'
 SAY = ("ack(item, response='pass | flag · clause: <the node or card it is held to> · turn: chat:<where the user said "
        "it> · <why, in a line>')")
 
@@ -103,6 +115,7 @@ def assign(g: Graph, sid: str, now: float) -> list[str]:
     if not ENABLED:
         return []
     workqueue.ensure(g)
+    told = collect(g, now)
     conv = _conversation(g, sid)
     handed = []
     for r in g.db.execute("SELECT q.id, q.parent FROM k_queue q JOIN k_queue c ON c.id = q.parent"
@@ -110,20 +123,24 @@ def assign(g: Graph, sid: str, now: float) -> list[str]:
                           " ORDER BY q.id", (LANE, CASE, conv)).fetchall():
         if len(handed) >= PER_SESSION:
             break
-        if g.db.execute("SELECT 1 FROM k_queue WHERE parent = ? AND conversation = ?", (r[1], conv)).fetchone():
+        if g.db.execute("SELECT 1 FROM k_queue q JOIN k_queue_conversation c ON c.item = q.id WHERE q.parent = ? AND c.conversation = ?",
+                        (r[1], conv)).fetchone():
             continue  # one seat of a case to a conversation
-        g.db.execute("UPDATE k_queue SET lane = 'session', session = ?, conversation = ?, ready = ? WHERE id = ?",
-                     (sid, conv, now, r[0]))
+        g.db.execute("UPDATE k_queue SET lane = 'session', session = ?, ready = ? WHERE id = ?", (sid, now, r[0]))
+        workqueue.keep_for(g, r[0], conv)
         handed.append(r[0])
-    return [f"REVIEW: {len(handed)} seat(s) of other conversations' review cases are this session's, mandatory "
-            f"({', '.join(map(str, handed))})"] if handed else []
+    return told + ([f"REVIEW: {len(handed)} seat(s) of other conversations' review cases are this session's, mandatory "
+                    f"({', '.join(map(str, handed))})"] if handed else [])
 
 
 def give_back(g: Graph, row: dict[str, Any]) -> bool:
     """A session ends with a seat undone: it goes back to be handed to another conversation. Whether the row was one."""
     if not (row.get("ref") or "").startswith(REF):
         return False
-    g.db.execute("UPDATE k_queue SET lane = ?, session = '', conversation = '', state = 'ready', lease_session = NULL,"
+    from . import workqueue
+
+    workqueue.keep_for(g, row["id"], "")
+    g.db.execute("UPDATE k_queue SET lane = ?, session = '', state = 'ready', lease_session = NULL,"
                  " lease_until = NULL WHERE id = ?", (LANE, row["id"]))
     return True
 
@@ -170,17 +187,168 @@ def judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bo
             g.db.execute("UPDATE k_queue SET state = 'ready' WHERE parent = ? AND ref = ? AND state = 'held'",
                          (case["id"], f"{REF}expert"))
             lines.append("  the other seats have answered: the expert's seat is open")
+            lines += _to_model(g, case, {row["id"]: text}, now)
         return True, lines
     g.db.execute("UPDATE k_queue SET state = 'done', closed = ?, response = ? WHERE id = ?", (now, text[:300], case["id"]))
     if v.group(1).lower() == "flag":
         n = g.get_node(nid)
         if n is not None:
             g.update_node(nid, actor="kernel", attrs={"disputed": f"review case {case['id']}: {text[:200]}"}, validate=False)
-        i = g.db.execute("INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, created, conversation)"
-                         " VALUES ('user', '', 'task', '', ?, ?, ?, 3, 0, ?, ?, ?)",
+        i = g.db.execute("INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, created)"
+                         " VALUES ('user', '', 'task', '', ?, ?, ?, 3, 0, ?, ?)",
                          (f"Review case {case['id']} flagged {_name(g, nid)}: {text[:300]} — correct it by the clause, or "
                           "put the dispute to the user"[:workqueue.MAX_TEXT], f"review case {case['id']}", case["topic"],
-                          now, now, case["text"])).lastrowid
+                          now, now)).lastrowid
+        workqueue.keep_for(g, int(i), case["text"])  # it comes back to the conversation that wrote it
         lines.append(f"  the expert flagged it: {_name(g, nid)} is disputed, its correction queued ({i}) for the conversation "
                      "that wrote it")
     return True, lines
+
+
+# ── the expert's seat: the user's choice (U72) ────────────────────────────
+
+
+class ReviewError(ValueError):
+    """A choice of the expert's seat that is refused, said to the person."""
+
+
+def choice(g: Graph) -> dict[str, Any]:
+    """Who sits in the expert's seat: {mode: chat} unless the user chose a model ({mode: model, key, model, max_cost})."""
+    n = g.get_node(SETTING)
+    a = (n or {}).get("attrs") or {}
+    if n is None or n["type"] != "setting" or n["author"] != "user" or a.get("mode") != "model":
+        return {"mode": "chat"}
+    return {"mode": "model", "key": a.get("key", ""), "model": a.get("model", ""), "max_cost": float(a.get("max_cost") or 0)}
+
+
+def choose(g: Graph, mode: str, *, key: str = "", model: str = "", max_cost: Any = None, mine: Any = (),
+           actor: str = "user") -> dict[str, Any]:
+    """The user's choice of the expert's seat, from the settings page (actor user; never a tool's). `mine`: the user's
+    keys ('provider/label'). A model needs one of them, a model name, and a cost limit in USD (0: only counted)."""
+    from .agents.team import TeamError, check_routes
+
+    if actor != "user":
+        raise ReviewError("only the user chooses who sits in the expert's seat (on the settings page)")
+    if mode not in MODES:
+        raise ReviewError(f"mode: one of {', '.join(MODES)}")
+    attrs: dict[str, Any] = {"mode": mode}
+    if mode == "model":
+        if key not in set(mine):
+            raise ReviewError(f"{key or '(none)'} is not one of your keys")
+        try:
+            cost = float(max_cost)
+        except (TypeError, ValueError):
+            raise ReviewError("a cost limit in USD (0: only counted)") from None
+        if not 0 <= cost <= 1000:
+            raise ReviewError("a cost limit from 0 to 1000 USD")
+        try:
+            route = check_routes([{"key": key, "model": str(model).strip(), "roles": ["lead"]}])[0]
+        except TeamError as e:
+            raise ReviewError(str(e)) from e
+        attrs |= {"key": route["key"], "model": route["model"], "max_cost": cost}
+    from .agents import package
+
+    package.install(g)  # the type 'setting' is the agents vocabulary's
+    if g.get_node(SETTING) is None:
+        g.put_node(SETTING, "setting", actor="user", attrs=attrs)
+    else:
+        g.update_node(SETTING, actor="user", attrs={"key": None, "model": None, "max_cost": None, **attrs})
+    return choice(g)
+
+
+def _goal(g: Graph, case: Any, verdicts: list[str]) -> str:
+    """What the expert's run is told: the node, what it rests on, the other seats' verdicts, and the form of its answer."""
+    nid = case["ref"]
+    n = g.get_node(nid) or {}
+    a = n.get("attrs") or {}
+    basis = [g.get_node(e["dst"]) for e in g.edges(src=nid, type_="basis")][:6]
+    lines = [
+        "You are the expert in a review panel of a research ledger. Nothing is to be run or written: read what follows "
+        "and answer once. A pass is 'nothing found to stop it', never an approval of what the user decides.",
+        f"The node under review, {_name(g, nid)} ({nid}), written as the user's: {n.get('content', '')}",
+        f"Its evidence: {a.get('evidence', '') or '(none)'}",
+        *[f"It rests on {_name(g, b['id'])}: {b['content'][:300]}" for b in basis if b],
+        "The other seats' verdicts (thesis: its grounds; antithesis: substitution, then loss or packing):",
+        *[f"- {v[:400]}" for v in verdicts],
+        FOCUS["expert"][0].replace("(pop shows them)", "(above)"),
+        "Answer with one line and nothing else: 'pass | flag · clause: <a node id or short name it is held to> · "
+        "turn: chat:<where the user said it, as a seat above gives it> · <why, in a line>'.",
+    ]
+    return "\n".join(lines)
+
+
+def _to_model(g: Graph, case: Any, given: dict[int, str], now: float) -> list[str]:
+    """The expert's seat has opened: where the user chose a model, its run begins (the user's approval given ahead).
+    `given`: verdicts acked in this very call (their rows are written after). Lines saying so."""
+    c = choice(g)
+    if c["mode"] != "model":
+        return []
+    seat = g.db.execute("SELECT id FROM k_queue WHERE parent = ? AND ref = ? AND state = 'ready'", (case["id"], f"{REF}expert")).fetchone()
+    if seat is None:
+        return []
+    if c["key"] not in _keys():
+        return [f"  the expert's seat stays a chat seat: the key you chose ({c['key']}) is no longer yours; choose again in the settings"]
+    verdicts = [given.get(r[0]) or r[1] or "" for r in g.db.execute(
+        "SELECT id, response FROM k_queue WHERE parent = ? AND ref != ? ORDER BY id", (case["id"], f"{REF}expert"))]
+    try:
+        run = _begin(g, _goal(g, case, verdicts), c, case["id"])
+    except Exception as e:  # noqa: BLE001 — a key gone, a grant refused: the seat stays a chat seat
+        return [f"  the expert's seat stays a chat seat: the model you chose could not start ({str(e)[:160]})"]
+    g.db.execute("UPDATE k_queue SET state = ?, lane = ?, response = ? WHERE id = ?", (ANSWERING, LANE, run, seat[0]))
+    return [f"  the expert's seat is taken by {c['model']} on {c['key']} (run {run}), as you chose in the settings"]
+
+
+def _keys() -> set[str]:
+    """The keys the store's user has now ('provider/label'), never the keys themselves."""
+    from .agents_api import keystore, owner
+
+    uid, data = owner(graphs.hb())
+    return {k.ref for k in keystore(data).list(uid)}
+
+
+def _begin(g: Graph, goal: str, c: dict[str, Any], case: int) -> str:
+    """One agent on the chosen route, at most EXPERT_STEPS turns and the chosen cost; the runner is told."""
+    from .agents import crew
+    from .agents.team import Team
+    from .agents.workspace import Workspace
+
+    ws = Workspace(graphs.hb())
+    run = Team(ws.g).begin(goal, {"routes": [{"key": c["key"], "model": c["model"], "roles": ["lead"]}], "max_agents": 1,
+                                  "max_spawns": 1, "max_depth": 1, "max_steps": EXPERT_STEPS, "max_cost": c["max_cost"]},
+                           title=f"Review case {case}: the expert's seat", actor="user", review_case=case)
+    crew.mark(ws, run)
+    return run
+
+
+def _outcome(g: Graph, run: str) -> tuple[str, str | None]:
+    """A run's phase and its result's text (None while it has none)."""
+    from .agents.team import Team
+
+    n = g.get_node(run)
+    if n is None:
+        return "gone", None
+    res = Team(g).result(run)
+    return str((n.get("attrs") or {}).get("phase") or ""), (res["content"] if res else None)
+
+
+def collect(g: Graph, now: float) -> list[str]:
+    """The experts' runs that ended: each answer is judged as an ack is; one without its pointers, or a run that ended
+    without one, puts the seat back as a chat seat. Lines saying so."""
+    from . import workqueue
+
+    out = []
+    for r in g.db.execute("SELECT * FROM k_queue WHERE ref = ? AND state = ?", (f"{REF}expert", ANSWERING)).fetchall():
+        row = dict(r)
+        phase, text = _outcome(g, row["response"] or "")
+        if text is None and phase not in ("done", "failed", "cancelled", "gone"):
+            continue  # still at work
+        ok, said = judged(g, row, text or "", now) if text is not None else (False, [])
+        if ok:
+            g.db.execute("UPDATE k_queue SET state = 'done', closed = ?, response = ? WHERE id = ?", (now, (text or "")[:300], row["id"]))
+            out.append(f"REVIEW: case {row['parent']}: the expert ({row['response']}) answered: " + (said[0].strip() if said else ""))
+            out += said[1:]
+        else:
+            g.db.execute("UPDATE k_queue SET state = 'ready', lane = ?, session = '', response = NULL WHERE id = ?", (LANE, row["id"]))
+            workqueue.keep_for(g, row["id"], "")
+            out.append(f"REVIEW: case {row['parent']}: the model's answer did not stand ({phase}); its seat is a chat seat again")
+    return out

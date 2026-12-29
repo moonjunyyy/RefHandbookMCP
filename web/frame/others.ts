@@ -34,3 +34,16 @@ export async function parts<K extends keyof Parts>(app: K): Promise<Parts[K] | n
     return module ? await bring<Parts[K]>(module) : null;
   } catch (e) { console.warn('parts', app, e); return null; }
 }
+
+/** What each app adds to the person's settings page, in the order of the apps: the section the `settings` export of its lent
+ * module (`provides`) draws, or nothing. The settings page draws them under its own and knows none of them: an app that is
+ * not in this site, not for this person, or that lends no settings, adds nothing (docs/frame.md §1.9). */
+export async function settingsLent(): Promise<HTMLElement[]> {
+  const drawn = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
+    try {
+      const lent = await bring<{ settings?: () => Promise<HTMLElement | null> }>(module);
+      return typeof lent.settings === 'function' ? await lent.settings() : null;
+    } catch (e) { console.warn('settings', app, e); return null; }
+  }));
+  return drawn.filter((x): x is HTMLElement => x instanceof HTMLElement);
+}

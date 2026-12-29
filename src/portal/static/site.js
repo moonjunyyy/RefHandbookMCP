@@ -1528,6 +1528,18 @@ async function parts(app) {
     return null;
   }
 }
+async function settingsLent() {
+  const drawn = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
+    try {
+      const lent = await bring(module);
+      return typeof lent.settings === "function" ? await lent.settings() : null;
+    } catch (e) {
+      console.warn("settings", app, e);
+      return null;
+    }
+  }));
+  return drawn.filter((x) => x instanceof HTMLElement);
+}
 function store(app) {
   const uid = frame.uid;
   const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
@@ -2312,6 +2324,7 @@ export {
   section,
   select,
   setLang,
+  settingsLent,
   settle,
   showPending,
   site,
