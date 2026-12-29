@@ -87,9 +87,9 @@ export function wordsField({ value, label, known, forms, put, live = false, rege
     const all = known(), at = input.selectionStart ?? 0, p = places(input.value, regex).find(x => x.at < at && at <= x.end), v = p && all.find(x => x.id === p.id);
     replace(bar,
       p && v && h('div', { class: 'words-forms' }, h('span', { class: 'small muted' }, t('{name} 을(를) 넣는 꼴', { name: v.label })),
-        forms.map(([id, words]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(p.form === id), onclick: () => insert(placeOf(p.id, id, regex), p.at, p.end) }, words))),
+        forms.map(([id, words]) => h('button', { type: 'button', class: 'chip', tabindex: -1, 'aria-pressed': String(p.form === id), onclick: () => insert(placeOf(p.id, id, regex), p.at, p.end) }, words))),
       h('div', { class: 'words-known' }, h('span', { class: 'small muted' }, t('변수 넣기')),
-        all.map(x => h('button', { type: 'button', class: 'chip', 'data-variable': x.id, onclick: () => insert(placeOf(x.id, '', regex)) }, x.label, !!x.sample && h('span', { class: 'muted small' }, x.sample.length > 18 ? `${x.sample.slice(0, 17)}…` : x.sample)))));
+        all.map(x => h('button', { type: 'button', class: 'chip', tabindex: -1, 'data-variable': x.id, onclick: () => insert(placeOf(x.id, '', regex)) }, x.label, !!x.sample && h('span', { class: 'muted small' }, x.sample.length > 18 ? `${x.sample.slice(0, 17)}…` : x.sample)))));
     bar.hidden = !all.length;
     bar.style.left = '0px';
     const r = bar.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 8);
@@ -102,7 +102,16 @@ export function wordsField({ value, label, known, forms, put, live = false, rege
   for (const what of ['keyup', 'click']) input.addEventListener(what, () => { follow(); if (!bar.hidden) offer(); });
   bar.addEventListener('pointerdown', ev => { if ((ev.target as Element).closest('button')) ev.preventDefault(); });  // the cursor stays where it is
   el.addEventListener('focusout', ev => { if (!el.contains(ev.relatedTarget as Node | null)) bar.hidden = true; });
-  el.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !bar.hidden) { ev.preventDefault(); ev.stopPropagation(); bar.hidden = true; input.focus(); bar.hidden = true; } });
+  // Tab goes on to the next field; the arrow down goes into what is offered, the arrows about in it, Escape out of it
+  el.addEventListener('keydown', ev => {
+    if (bar.hidden) return;
+    const all = [...bar.querySelectorAll('button')], at = all.indexOf(document.activeElement as HTMLButtonElement), step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+    if (ev.key === 'Escape') { input.focus(); bar.hidden = true; }
+    else if (at >= 0 && step) (all[at + step] ?? input).focus();
+    else if (at < 0 && ev.key === 'ArrowDown') bar.querySelector<HTMLButtonElement>('[data-variable]')?.focus();
+    else return;
+    ev.preventDefault(); ev.stopPropagation();
+  });
   mark();
   return el;
 }

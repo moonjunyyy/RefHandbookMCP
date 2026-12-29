@@ -41,6 +41,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   // ── its yes leads to a folder named by what was caught ──
   const askId = await page.$eval('.chart-block.is-ask', (e) => e.dataset.step);
   await add(`${askId}.yes`, '이 폴더로');
+  await sleep(150);  // the drawing takes its new height
   step('맞으면 쪽의 + : 폴더가 그 오른쪽에, 같은 줄에 선다', (await mid('.chart-block.is-folder')).l > (await mid('.chart-block.is-ask')).l + 100 && Math.abs((await mid('.chart-block.is-folder')).y - (await mid('.chart-block.is-ask')).y) < 3);
   await page.click('.policy-bar button:has-text("저장")');
   await page.waitForSelector('.toast');
@@ -138,6 +139,13 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.click('.words-forms .chip:has-text("세 자리로")');
   step('넣은 자리에서 꼴을 고른다', (await page.inputValue(into)) === '화면/{해}/{묶음:3}' && /화면\/〈해〉\/〈묶음〉/.test((await texts(page, block(folderId)))[0]), await page.inputValue(into));
   await page.waitForFunction(() => document.querySelector('.found-some .caught')?.textContent === '→ 화면/2024/040');
+  await page.keyboard.press('ArrowDown');
+  const first_ = await page.evaluate(() => document.activeElement.dataset.variable);
+  await page.keyboard.press('ArrowRight');
+  const second_ = await page.evaluate(() => document.activeElement.dataset.variable);
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+  step('자판으로: 아래 화살표로 들어가고 화살표로 옮긴다', first_ === '묶음' && !!second_ && second_ !== first_, `${first_} ${second_}`);
+  await page.click(into);
   await page.keyboard.press('Escape');
   step('Esc 는 변수 막대만 닫고 블록은 그대로 둔다', await page.$eval('.words-bar', (e) => e.hidden) && !!(await page.$(`${block(folderId)}.selected`)));
   await press(makeId);

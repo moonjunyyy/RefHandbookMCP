@@ -43,6 +43,10 @@ grep '^FAIL' between.log
 if node offers.js > offers.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 offers.log
 grep '^FAIL' offers.log
+# flows of blocks, on things that are no app's (blocks.js, docs/blockflow.md)
+if node blocks.js > blocks.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 blocks.log
+grep '^FAIL' blocks.log
 # each part of the front built by itself, and what it all weighs (alone.mjs)
 if node alone.mjs > alone.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 alone.log

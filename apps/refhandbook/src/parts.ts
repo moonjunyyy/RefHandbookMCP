@@ -7,6 +7,7 @@ import { wears } from '/auth/static/site.js';
 export const styles = wears(new URL('./parts.css', import.meta.url));
 
 export { shared } from './shared';
-export { settings } from './review-setting';  // the review panel's expert seat, on the site's settings page
+/** The review panel's expert seat, on the site's settings page: fetched when that page is, not with the site. */
+export const settings = async (): Promise<HTMLElement | null> => (await import('./review-setting')).settings();
 
 declare module '/auth/static/site.js' { interface Parts { refhandbook: typeof import('./parts') } }
