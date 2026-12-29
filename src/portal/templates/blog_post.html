@@ -19,6 +19,7 @@
   {# the words as they were written: blog.js draws them, and without a script they are read as they stand #}
   <div class="note-body post" data-post="{{ at(post.href) }}/"><pre class="written">{{ post.body }}</pre></div>
 </article>
+{% if contact %}<p class="muted small blog-word">{{ t('이 글이 누군가의 권리를 해치면 {address} 로 알려 주세요.', address=contact) }}</p>{% endif %}
 {% if newer or older %}<nav class="blog-more" aria-label="{{ t('다른 글') }}">
   {% if older %}<a href="{{ at(older.href) }}"><span class="muted small">{{ t('앞의 글') }}</span>{{ older.title }}</a>{% endif %}
   {% if newer %}<a href="{{ at(newer.href) }}" class="next"><span class="muted small">{{ t('다음 글') }}</span>{{ newer.title }}</a>{% endif %}

@@ -207,6 +207,7 @@ Name and email are personal data. What the portal does about it:
 - Collects only username and purpose as required; name and email are optional and say what they are for.
 - Shows a consent notice (items, purpose, retention, the right to refuse) and requires agreement
   before a request is accepted. Set `PORTAL_PRIVACY_CONTACT` to name who answers questions about it.
+  (Where a reader of the public posts writes to is `contact` in `[site]`: docs/blocking.md.)
 - Deletes request data as soon as it is decided, or after the TTL. A copy of the store made for an update
   ("The stores") may hold it at most 30 days more.
 - Keeps names out of `gecos`, and rule `{4}` in `deploy/slapd-acl.ldif` makes `cn`, `sn`,

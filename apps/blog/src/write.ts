@@ -6,12 +6,14 @@ import type { AppContext, Json } from '/auth/static/site.js';
 import { size } from '/apps/site/shared/1/filekind.js';
 import type { Big } from '/apps/site/shared/1/post.js';
 import { dropped, pick } from '/apps/site/shared/1/upload.js';
+import { blockNote } from './block';
+import type { Block } from './block';
 import { at, blog, deeds, name, outside, seen, state } from './blog';
 import type { Limits } from './blog';
 import { t } from './i18n';
 
 interface Post { id: string; slug: string; href: string; author: string; title: string; summary: string; tags: string[]; lang: string; version: number; updated: number;
-                 state: 'draft' | 'shown' | 'changed'; body: string; files: { name: string; size: number; type: string }[];
+                 state: 'draft' | 'shown' | 'changed'; blocked: Block | null; body: string; files: { name: string; size: number; type: string }[];
                  address: string; opens: Record<string, string>; limits: Limits }
 
 export async function postPage(ctx: AppContext, id: string): Promise<void> {
@@ -57,7 +59,7 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
     if (fields) {
       for (const [el, v] of [[title, p.title], [summary, p.summary], [slug, p.slug], [tags, p.tags.join(' ')], [lang, p.lang], [words, p.body]] as const) if (el.value !== v) el.value = v;
     }
-    drawHead(); drawFiles(); changed();
+    drawHead(); drawFiles(); changed(); drawBlock();
   }
   async function save(): Promise<void> {
     const sent = kept(), asked = words.value;
@@ -67,13 +69,25 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
   async function publish(): Promise<void> {
     if (dirty()) await save();
     take(await blog.post(`/posts/${id}/publish`));
-    flash('ok', t('공개했습니다.'), { label: t('보기'), run: () => { seen(p.address, p.href); } });
+    if (p.blocked) flash('ok', t('올렸습니다. 관리자가 읽을 수 있고, 풀리면 이대로 공개됩니다.'));
+    else flash('ok', t('공개했습니다.'), { label: t('보기'), run: () => { seen(p.address, p.href); } });
   }
   function drawHead(): void {
     replace(head, h('div', { class: 'blog-tools' },
-      h('p', { class: 'actions' }, button(t('저장'), save, 'secondary'), p.state !== 'shown' ? button(p.state === 'draft' ? t('공개하기') : t('고친 것 공개하기'), publish) : null,
+      h('p', { class: 'actions' }, button(t('저장'), save, 'secondary'), p.state !== 'shown' ? button(p.blocked ? t('고친 것 올리기') : p.state === 'draft' ? t('공개하기') : t('고친 것 공개하기'), publish) : null,
         menuButton(() => [{ title: p.title, items: deeds(p, p.address, gone => { if (gone) { p = { ...p, ...kept() }; go('/blog'); } else void blog.get(`/posts/${id}`).then(x => take(x)); }) }]), said),
-      h('span', null, state(p), ' ', p.state !== 'draft' && outside(at(p.address, p.href), name(p.address, p.href)))));
+      h('span', null, state(p), ' ', p.state !== 'draft' && !p.blocked && outside(at(p.address, p.href), name(p.address, p.href)))));
+  }
+
+  /** Why nobody reads it now, where an administrator blocked it. Drawn again only when that changes: an answer half written stays. */
+  const note = h('div');
+  let noted = '';
+  function drawBlock(): void {
+    const b = p.blocked, now = JSON.stringify(b);
+    if (now === noted) return;
+    noted = now;
+    replace(note, b && blockNote(b, t('밖에서는 이 글을 읽을 수 없습니다. 고친 것을 올리고 답을 남기면 관리자가 읽고 풉니다.'),
+      async text => { take(await blog.post(`/posts/${id}/answer`, { text })); }));
   }
 
   // ── the files beside it ──
@@ -157,7 +171,7 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
     void act(null, async () => attach(await got));
   });
   page.addEventListener('keydown', ev => { if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') { ev.preventDefault(); void act(null, save); } });
-  replace(main(), pageHead(p.title), page);
+  replace(main(), pageHead(p.title), note, page);
   take(p, true);
   ctx.guard(page, dirty);
   await draw();

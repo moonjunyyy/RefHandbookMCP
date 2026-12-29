@@ -232,7 +232,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
 
         blog.install(app, posts or blog.Blog(s.blog_db), origin=s.sso_issuer, address=site.address, name=s.site_title, home=f"{s.public_url}/",
                      signin=f"{s.public_url}{SIGNIN}", stranger=stranger, who=lambda r: who(r, site.public.id),
-                     writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid), prefs=prefs)
+                     writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid), prefs=prefs, contact=s.contact)
     # the last of all: what no address above is, under /apps/, is an app of the shelf's
     shelf.install(app, offered, origin=s.sso_issuer, who=lambda r: who(r, SITE), is_admin=lambda uid: s.admin_group in groups_of(uid),
                   acting=lambda r: who(r, SITE, SITE), groups_of=groups_of)

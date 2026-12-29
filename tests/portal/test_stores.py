@@ -351,7 +351,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],
     "agent-keys": ["add8080c6eaa", "01f05b84ac18"],
-    "blog": ["f1c3a2b9aac2", "dbdb134fc41c"],
+    "blog": ["f1c3a2b9aac2", "dbdb134fc41c", "f0e7b5cbcb61"],
     "shelf": ["0331b70751ce"],
     "acting": ["a46f9afe614e"],
     "acts": ["fd56c91ca699"],
