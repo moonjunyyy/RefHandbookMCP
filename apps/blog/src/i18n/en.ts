@@ -117,6 +117,7 @@ export default {
   '관리자가 풀 때까지': 'until an administrator ends it',
   '{title} 막기': 'Block {title}',
   '무엇 때문에': 'For what',
+  '무엇이 해당하는지 보기': 'See what counts',
   '까닭': 'Reason',
   '올린 사람이 이대로 읽습니다. 무엇이 문제이고 어떻게 고치면 되는지 적어 주세요.': 'The one whose it is reads this as you write it. Say what is wrong and what would mend it.',
   '얼마 동안': 'For how long',

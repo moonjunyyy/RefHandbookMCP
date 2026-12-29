@@ -176,6 +176,7 @@ class Bed:
             router_key = "{CERTS}/www.key"
             ldap_uri = "{self.realm.uri}"
             smb_host = "samba.{self.realm.domain}"
+            contact = "reports@{self.realm.domain}"
             """)
         vault = Path(f"/etc/{self.name}-vault/vault.env")
         if not vault.exists():

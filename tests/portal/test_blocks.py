@@ -17,7 +17,7 @@ def test_a_block_says_why_and_ends_by_itself():
     kept = json.dumps(b)
     assert blocks.standing(kept, now=b["until"] - 1) == b and blocks.standing(kept, now=b["until"]) is None and blocks.standing("") is None
     for bad in ({"kind": "rights"}, {"kind": "rights", "why": "  "}, {"kind": "taste", "why": "x"}, {}, WHY | {"why": "x" * 501},
-                WHY | {"days": 31}, WHY | {"days": 0}, WHY | {"days": True}, WHY | {"days": "7"}):  # for somebody's rights: 30 days at most
+                WHY | {"days": 31}, WHY | {"days": 0}, WHY | {"days": True}, WHY | {"days": "7"}, {"kind": "spam", "why": "x", "days": 0}):  # for somebody's rights: 30 days at most
         with pytest.raises(blocks.BlockError):
             blocks.made(bad, "root")
     assert blocks.standing(blocks.made({"kind": "unlawful", "why": "x", "days": 0}, "root", now=1.0), now=1e12)["until"] == 0
@@ -78,7 +78,7 @@ def test_a_draft_is_not_there_to_be_blocked(client, write):  # noqa: F811
     assert write("PUT", "/posts/none/block", WHY, uid="root2").status_code == 404
 
 
-def test_whom_to_write_to_is_said_where_the_site_says_it(tmp_path, monkeypatch, key, posts):  # noqa: F811
+def test_how_a_post_is_reported_is_said_where_there_is_an_address(tmp_path, monkeypatch, key, posts):  # noqa: F811
     from fastapi.testclient import TestClient
 
     from portal.apps import Store, create_app
@@ -88,8 +88,13 @@ def test_whom_to_write_to_is_said_where_the_site_says_it(tmp_path, monkeypatch, 
     from .test_blog import ISS
     p = posts.new("alice", {"title": "글"})
     posts.publish(p["id"])
-    for contact in ("", "abuse@example.org"):
+    for contact, link in (("", ""), ("abuse@example.org", 'href="mailto:abuse@example.org"'), ("https://sample.test/report", 'href="https://sample.test/report"'), ("전화 1234", "<b>전화 1234</b>")):
         monkeypatch.setenv("PORTAL_CONTACT", contact)
         s = Settings(session_secret="x" * 40, audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE))
         c = TestClient(create_app(s, Store(":memory:"), key.public_key(), posts=posts, groups_of=lambda uid: set()))
-        assert ("abuse@example.org" in c.get("/blog/public/@a/글").text) == bool(contact)
+        # every page of the host leads to the one that says how a post is reported; without an address to write to there is none
+        assert all(('href="/_/report"' in c.get(f"/blog/public{x}").text) == bool(contact) for x in ("/", "/@a", "/@a/글", "/none"))
+        r = c.get("/blog/public/_/report")
+        assert (r.status_code, link in r.text) == ((200, True) if contact else (404, True))
+        if contact:  # what it says is what a block is
+            assert f"길어도 {blocks.DAYS}일" in r.text and f"{blocks.DAYS} days at most" in c.get("/blog/public/_/report", headers={"Accept-Language": "en"}).text

@@ -14,14 +14,14 @@ import { t } from './i18n';
 
 interface Post { id: string; slug: string; href: string; author: string; title: string; summary: string; tags: string[]; lang: string; version: number; updated: number;
                  state: 'draft' | 'shown' | 'changed'; blocked: Block | null; body: string; files: { name: string; size: number; type: string }[];
-                 address: string; opens: Record<string, string>; limits: Limits }
+                 address: string; opens: Record<string, string>; limits: Limits; guide: string }
 
 export async function postPage(ctx: AppContext, id: string): Promise<void> {
   // what draws a post brings the markdown with it: asked for here, where one is drawn, and not by the list
   const [first, { drawPost, sizeIn, resize, widely }] = await Promise.all([blog.get(`/posts/${id}`) as Promise<Post>, import('/apps/site/shared/1/post.js')]);
   let p = first;
   const { limits, opens } = p;
-  const place = { address: p.address, limits, opens };
+  const place = { address: p.address, limits, opens, guide: p.guide };
   const field = (name: 'title' | 'summary' | 'slug', more: Record<string, unknown>) => h('input', { name, autocomplete: 'off', oninput: () => changed(), ...more });
   const title = field('title', { required: true, maxlength: limits.title }), summary = field('summary', { maxlength: limits.summary });
   const slug = field('slug', { required: true, spellcheck: false }), tags = h('input', { name: 'tags', autocomplete: 'off', oninput: () => changed() });
@@ -86,7 +86,7 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
     const b = p.blocked, now = JSON.stringify(b);
     if (now === noted) return;
     noted = now;
-    replace(note, b && blockNote(b, t('밖에서는 이 글을 읽을 수 없습니다. 고친 것을 올리고 답을 남기면 관리자가 읽고 풉니다.'),
+    replace(note, b && blockNote(b, t('밖에서는 이 글을 읽을 수 없습니다. 고친 것을 올리고 답을 남기면 관리자가 읽고 풉니다.'), p.guide,
       async text => { take(await blog.post(`/posts/${id}/answer`, { text })); }));
   }
 

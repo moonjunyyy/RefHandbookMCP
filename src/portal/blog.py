@@ -682,6 +682,7 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
     is told for someone who is not signed in, in a language: the look, and what stands on the public host; `prefs`: a
     person's settings of the site."""
     api = endpoint(origin=origin, user_errors=(blocks.BlockError,))
+    guide = f"{address}/_/report" if contact else ""  # what may be blocked and how it goes, for anyone to read
 
     def writer(request: Request, pid: str = "") -> str:
         """Who asks, if they may write. A post is its writer's and nobody else's; one in nobody's hands is an
@@ -720,7 +721,7 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
             read = await run_in_threadpool(blog.read)
             out |= {"loose": await run_in_threadpool(blog.posts), "others": [{k: p[k] for k in ("id", "href", "author", "title", "at", "blog")}
                                                                              for p in read if p["author"] not in ("", uid)],
-                    "blocked": await run_in_threadpool(blog.blocked), "blocks": blocks.choices()}
+                    "blocked": await run_in_threadpool(blog.blocked), "blocks": blocks.choices() | {"guide": guide}}
         return out
 
     @on("GET", "/reader")
@@ -763,7 +764,7 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
     @on("GET", "/posts/{pid}")
     async def one(request: Request) -> Any:
         writer(request, pid := request.path_params["pid"])
-        return blog.get(pid) | {"address": address, "limits": LIMITS, "opens": opens()}
+        return blog.get(pid) | {"address": address, "limits": LIMITS, "opens": opens(), "guide": guide}
 
     @on("PUT", "/posts/{pid}")
     async def save(request: Request) -> Any:
@@ -859,7 +860,7 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
         frame = stranger(lang)
         worn = tokens_of(frame["look"], dress or {})
         fonts = worn["fonts"] if worn else [f"{frame['look']['fonts']}{x}.css" for kind in ("type", "heading", "mono") for x in (frame["look"][kind] or [{}])[0].get("fonts", [])]
-        return templates.TemplateResponse(request, template, {"lang": lang, "name": name, "home": home, "address": address, "frame": frame,
+        return templates.TemplateResponse(request, template, {"lang": lang, "name": name, "home": home, "address": address, "contact": contact, "frame": frame,
                                                               "worn": json.dumps(worn, ensure_ascii=False) if worn else "",
                                                               "fonts": list(dict.fromkeys(fonts)), **ctx},
                                           status_code=status, headers={"Content-Security-Policy": policy, "Cache-Control": "no-cache",
@@ -908,11 +909,11 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
         if found is None:
             return nothing(request)
         if found["blocked"]:
-            return page(request, "blog_blocked.html", 403, contact=contact)
+            return page(request, "blog_blocked.html", 403)
         near = blog.read(of) if of else [p for p in blog.read() if not p["blog"]]  # its neighbours are of the same blog, the newest first
         i = next(n for n, p in enumerate(near) if p["id"] == found["id"])
         whose = blog.called(of) if of else None
-        return page(request, "blog_post.html", dress=whose["dress"] if isinstance(whose, dict) else None, post=found, contact=contact,
+        return page(request, "blog_post.html", dress=whose["dress"] if isinstance(whose, dict) else None, post=found,
                     newer=near[i - 1] if i else None, older=near[i + 1] if i + 1 < len(near) else None)
 
     def shown_file(request: Request, slug: str, file: str, of: str = "") -> Response:
@@ -922,6 +923,11 @@ def install(app: FastAPI, blog: Blog, *, origin: str, address: str, name: str, h
             to = blog.at(slug, of)
             return leads(f"{to}/{file}") if isinstance(to, str) else nothing(request)
         return file_answer(request, file, data, sha, host=address, keep="max-age=300")
+
+    @app.get(f"{PUBLIC}/_/report", include_in_schema=False)  # `_` begins no post's address
+    def report(request: Request) -> Response:
+        """How somebody reports a post, what may be reported, and what comes of it: said beforehand, where there is an address to write to."""
+        return page(request, "blog_report.html", days=blocks.DAYS, report=True) if contact else nothing(request)
 
     # a blog's own addresses before the root's: `/@name/post` is also a post's file by its shape
     @app.get(f"{PUBLIC}/@{{of}}", include_in_schema=False)

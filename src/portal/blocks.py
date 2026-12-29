@@ -16,10 +16,10 @@ from .i18n import N_, t
 DAY = 86400.0
 DAYS = 30  # the longest a block for somebody's rights stands (정보통신망법 제44조의2 ④), and how long any does unless said otherwise
 TEXT_MAX = 500
-KINDS = {  # for what: the words, and whether it may stand until an administrator ends it
+KINDS = {  # for what: the words, and whether it may stand until an administrator ends it. What falls under each is said to all (blog_report.html)
     "rights": (N_("다른 사람의 권리를 침해한다는 신고"), False),
-    "unlawful": (N_("법이 금지하는 내용"), True),
-    "rules": (N_("이 사이트에 맞지 않는 내용"), True),
+    "unlawful": (N_("누구도 올려서는 안 되는 것"), True),
+    "spam": (N_("광고나 도배"), False),
 }
 
 
