@@ -26,6 +26,8 @@ export interface Hands {
   press(x: number): void;
   /** Whether two presses here look closer: a press waits a moment there for the second. */
   twice?(x: number): boolean;
+  /** It is somewhere else now, or glides there for so many ms. */
+  moved?(ms: number): void;
 }
 
 const CLOSER = 2.5, CLOSEST = 12, SWEEP = 48;
@@ -41,6 +43,7 @@ export function hold(stage: HTMLElement, what: HTMLElement, hands: Hands): Hold 
     what.style.transition = smooth ? 'transform .18s' : '';
     what.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
     stage.classList.toggle('closer', wide() > 1 || high() > 1);
+    hands.moved?.(smooth ? 200 : 0);
   }
   /** Closer or further, what is under (cx, cy) staying there. */
   function zoom(to: number, cx: number, cy: number, smooth = false): void {
@@ -90,7 +93,7 @@ export function hold(stage: HTMLElement, what: HTMLElement, hands: Hands): Hold 
     else if (wide() > 1 || (high() > 1 && ev.pointerType === 'mouse')) { x += dx; y += dy; put(); }
     else if (ev.pointerType !== 'mouse') {
       const far = ev.clientX - from.x, along = high() > 1 && Math.abs(ev.clientY - from.y) > Math.abs(far);  // higher than the window: up and down in it
-      if (along) { y += dy; put(); } else what.style.transform = `translate(${far}px, ${y}px)`;
+      if (along) { y += dy; put(); } else { what.style.transform = `translate(${far}px, ${y}px)`; hands.moved?.(0); }
     }
   });
   const up = (ev: PointerEvent): void => {

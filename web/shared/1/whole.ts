@@ -2,8 +2,9 @@
 // buttons, and a double press looks closer — as imgsort has it, so one hand knows every place that shows pictures (a file's
 // page, show/pictures.ts; the photo folders, apps/photos).
 
-import { empty, h, locale, svg } from '/auth/static/site.js';
+import { empty, h, late, locale, svg } from '/auth/static/site.js';
 import { size } from './filekind';
+import type { Fined } from './fineset';
 import { hold } from './hold';
 import { t } from './i18n';
 
@@ -16,6 +17,9 @@ export interface Act { sign: string; label: string; run: (p: Pic, shut: () => vo
 export const icon = (d: string): SVGSVGElement => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: 'picture-sign' }, svg('path', { d }));
 export const BACK = 'M15 5l-7 7 7 7', NEXT = 'M9 5l7 7-7 7';
 const SHUT = 'M6 6l12 12M18 6L6 18', TAKE = 'M12 4v11M7 11l5 5 5-5M5 20h14';
+export const FINE = 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 4v16M12 8h6.9M12 12h8M12 16h6.9';
+/** Whether pictures are seen otherwise than they are on this device (fine.ts `keep`): what does that is brought at once then, and else only when it is asked for. */
+export const isFined = (what: string): boolean => { try { return !!localStorage.getItem(`fine:${what}`); } catch { return false; } };
 
 export const unseen = (name: string): HTMLElement => empty(/\.hei[cf]$/i.test(name) ? t('이 브라우저는 HEIC 사진을 그리지 못합니다. 내려받아 여세요.') : t('이 그림을 읽지 못했습니다. 내려받아 여세요.'));
 
@@ -30,10 +34,24 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
   const back = act(BACK, t('이전 그림'), () => turn(-1)), next = act(NEXT, t('다음 그림'), () => turn(1));
   back.classList.add('back'); next.classList.add('next');
   const take = h('a', { class: 'whole-act', 'aria-label': t('내려받기'), title: t('내려받기'), download: '' }, icon(TAKE));
+  let fine: Fined | null = null;
+  const finer = act(FINE, t('보기 다듬기'), () => void set(!fine?.shown()));
+  finer.setAttribute('aria-expanded', 'false');
+  /** How the pictures are to look: brought when it is asked for, or was asked for the last time. */
+  async function set(on: boolean): Promise<void> {
+    if (!fine) {
+      const { fined } = await late(() => import('./fineset'));
+      if (!d.isConnected) return;
+      fine ??= fined(stage, 'picture', () => [{ img }], () => (img.hidden ? null : { img, name: all[at].name }), now => finer.setAttribute('aria-expanded', String(now)));
+      if (!fine.el.isConnected) d.append(fine.el);
+    }
+    fine.show(on);
+    if (!on) d.focus();
+  }
   const d = h('dialog', { class: 'whole', 'aria-label': t('크게 보기'), tabindex: '-1', autofocus: true }, stage,
-    h('div', { class: 'whole-head' }, h('p', null, name, about), acts.map(a => act(a.sign, a.label, () => a.run(all[at], () => d.close()))), take, act(SHUT, t('닫기'), () => d.close())), back, next);
+    h('div', { class: 'whole-head' }, h('p', null, name, about), finer, acts.map(a => act(a.sign, a.label, () => a.run(all[at], () => d.close()))), take, act(SHUT, t('닫기'), () => d.close())), back, next);
 
-  const held = hold(stage, img, { side: turn, step: turn, drop: () => d.close(), press: () => d.classList.toggle('bare') });
+  const held = hold(stage, img, { side: turn, step: turn, drop: () => d.close(), press: () => { if (fine?.shown()) void set(false); else d.classList.toggle('bare'); }, moved: ms => fine?.again(ms) });
 
   function show(): void {
     const p = all[at];
@@ -57,6 +75,7 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
   function turn(by: number): boolean { if (!all[at + by]) return false; at += by; show(); return true; }
   coming.addEventListener('load', () => { img.src = coming.src; unsized(); });  // it is here: the small one goes
   img.addEventListener('load', () => {
+    fine?.again();
     if (img.src === all[at].small) return;
     about.textContent += ` · ${img.naturalWidth.toLocaleString(locale())} × ${img.naturalHeight.toLocaleString(locale())}`;
     for (const q of [all[at + 1], all[at - 1]]) if (q) new Image().src = raw(q.path);  // the ones a step away are there when asked for
@@ -65,7 +84,9 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
   img.addEventListener('error', wrong);
   coming.addEventListener('error', () => { if (coming.hasAttribute('src')) wrong(); });
 
+  d.addEventListener('cancel', ev => { if (fine?.shown()) { ev.preventDefault(); void set(false); } });  // a phone's way back takes away what lies on top, as Esc does
   d.addEventListener('keydown', ev => {
+    if ((ev.target as HTMLElement).closest('.room-sheet')) return;
     const keys: Record<string, () => unknown> = { ArrowLeft: () => turn(-1), ArrowRight: () => turn(1), ' ': () => turn(ev.shiftKey ? -1 : 1), '+': () => held.closer(1.5), '=': () => held.closer(1.5),
       '-': () => held.closer(1 / 1.5), 0: () => held.fit(), i: () => d.classList.toggle('bare'), f: () => d.close() };
     const run = keys[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
@@ -76,8 +97,9 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
   d.addEventListener('mouseup', ev => { if (ev.button === 3 || ev.button === 4) { ev.preventDefault(); turn(ev.button === 3 ? -1 : 1); } });
   d.addEventListener('mousedown', ev => { if (ev.button === 3 || ev.button === 4) ev.preventDefault(); });
 
-  d.addEventListener('close', () => { held.off(); d.remove(); if (at !== start) shut?.(all[at].path); });
+  d.addEventListener('close', () => { held.off(); fine?.off(); d.remove(); if (at !== start) shut?.(all[at].path); });
   document.body.append(d);
   d.showModal();
   show();  // it has its size now
+  if (isFined('picture')) void set(false);
 }

@@ -179,7 +179,7 @@ run('viewer', async ({ page, ctx, step, sleep, texts, mock, watch, provoke, BASE
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 150, y: 400, id: 1 }, { x: 240, y: 400, id: 2 }] }); await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 60, y: 400, id: 1 }, { x: 330, y: 400, id: 2 }] }); await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(200);
   const pinched = await small.$eval('dialog.whole img', (i) => Math.round(i.getBoundingClientRect().width));
   step('폰: 쓸어 넘기고, 두 손가락으로 다가간다', swept === '2.png' && home === '1.png' && Math.abs(pinched - 390 * 3) < 30, JSON.stringify([swept, home, pinched]));
-  await small.tap('dialog.whole .whole-head button'); await sleep(200);
+  await small.tap('dialog.whole .whole-head button[aria-label="닫기"]'); await sleep(200);
   await small.tap('.picture-stage img'); await small.waitForSelector('dialog.whole[open]'); await sleep(200); await sweep(200, 300, 205, 620);
   step('폰: 아래로 쓸면 닫힌다', !(await small.$('dialog.whole')));
   await phone.close();

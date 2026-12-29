@@ -13,12 +13,12 @@ const mock = require('./mock');
 const OUT = path.join(__dirname, 'out');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {} } = {}) {
+async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {}, args = [] } = {}) {
   const lines = [], wrong = [];
   let failed = 0, provoked = 0;  // provoked: a status the scenario asks for on purpose, no error while it does
   const step = (what, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? ' — ' + detail : ''}`); if (!ok) failed += 1; };
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ args: ['--no-sandbox', ...args] });
   try {
     const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ko-KR' });
     await mock.install(ctx);

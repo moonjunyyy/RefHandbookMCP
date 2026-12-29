@@ -279,6 +279,20 @@ html:has(dialog.whole[open]) { overflow: hidden; }  /* the window's whole width 
 .whole-act:is(.back, .next) { position: absolute; top: calc(50% - 1.375rem); } .whole-act.back { left: var(--s2); } .whole-act.next { right: var(--s2); }
 .whole-act[hidden], .picture-step[hidden] { display: none; }
 .whole :is(.whole-head, .whole-act) { transition: opacity .15s; } .whole.bare :is(.whole-head, .whole-act) { opacity: 0; pointer-events: none; }
+/* how the pictures are to look (shared/1/fineset.ts): a pane over them that they are drawn on, and the sheet of what can be chosen */
+.fine-pane { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; pointer-events: none; }
+.room-sheet { position: absolute; top: calc(3.75rem + env(safe-area-inset-top)); right: var(--s3); z-index: 2; display: grid; gap: var(--s3); width: min(21rem, calc(100% - 2 * var(--s3))); max-height: calc(100% - 5rem); overflow-y: auto; padding: var(--s4); color: var(--text); background: var(--card); border-radius: var(--panel-radius); box-shadow: var(--shadow-pop); }
+.room-sheet[hidden] { display: none; } .room-sheet > * { margin: 0; } .room-sheet .segs { margin: 0; }
+.fine-head { display: flex; align-items: center; gap: var(--s2); } .fine-shut { flex: none; width: 2rem; height: 2rem; min-height: 0; margin: 0 0 0 auto; padding: 0; font-size: 1.3rem; line-height: 1; color: var(--muted); background: none; border: 0; box-shadow: none; }
+.fine-way { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); align-items: center; gap: var(--s2); margin: 0; } .fine-way > select { width: 100%; margin: 0; }
+.fine-slide { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 2.4rem; align-items: center; gap: var(--s2); margin: 0; font-weight: 400; } .fine-slide > input { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
+.fine-slide > output { font-size: .85rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.fine-row { display: grid; gap: var(--s1); justify-items: start; } .fine-maps { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.fine-map { width: 3.6rem; height: 1.9rem; min-height: 0; margin: 0; padding: 0; font-size: .8rem; font-weight: 400; color: var(--text); background: var(--soft); border: 1px solid var(--line); border-radius: var(--control-radius); box-shadow: none; }
+.fine-map[aria-pressed=true] { outline: 3px solid var(--accent); outline-offset: 1px; }
+.fine-more > summary { cursor: pointer; font-weight: 500; } .fine-more > :not(summary) { margin-top: var(--s3); }
+.fine-as { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--line); } .fine-as button { margin: 0; }
+@media (max-width: 560px) { .room-sheet { inset: auto 0 0; width: 100%; max-height: 52%; border-radius: var(--panel-radius) var(--panel-radius) 0 0; } }  /* at the foot: the picture is seen over it */
 @media (max-width: 560px) { .doc-ground { padding: var(--s2) 0; } }
 .file-about { max-width: 34rem; }
 .file-about .where { user-select: all; }
