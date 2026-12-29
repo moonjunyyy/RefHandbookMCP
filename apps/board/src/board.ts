@@ -74,11 +74,16 @@ export async function boardPage(): Promise<void> {
     toggled: on => { if (on) opened = id; else if (opened === id) opened = ''; remember(); } }, attrs);
   const list = (lines: HTMLElement[]): HTMLElement => folds(lines, view === ALL ? FEW : undefined);
 
+  const project = (p: Json): HTMLElement => line({ id: `p:${p.cn}`, title: p.title, within: p.description ?? '', aside: t('구성원 {n}명', { n: p.members.length }),
+    marks: [!p.listed && tag(t('숨김')), p.requested && tag(t('신청 중'), 'warn')], body: () => lent!.about(p) }, { 'data-project': p.cn });
+
   function draw(): void {
     if (view === REPORTS) { reports(body, found, line).catch(e => replace(body, empty(message(e)))); return; }
     const notices = d.notices.filter(n => found(words(n.title, n.body)));
     const shares = d.shares.filter(s => showing(s.kind) && found(words(s.title, s.about, s.name, s.author, kindName(s.kind))));
-    const open = Array.isArray(projects) ? projects.filter(p => found(words(p.title, p.description, p.cn))) : projects;
+    // whoever administers the site is told of every project; what stands in nobody else's list is under a heading of its own
+    const sorted = Array.isArray(projects) ? projects.filter(p => found(words(p.title, p.description, p.cn))) : null;
+    const open = sorted ? sorted.filter(p => p.listed) : projects, kept = sorted?.filter(p => !p.listed) ?? [];
     const narrowed = !!search.value.trim();
     replace(body,
       showing(NOTICES) && (notices.length || view === NOTICES) && section(t('공지 ({n})', { n: notices.length }),
@@ -89,9 +94,9 @@ export async function boardPage(): Promise<void> {
           : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
       lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(Array.isArray(open) ? t('들어갈 수 있는 프로젝트 ({n})', { n: open.length }) : t('들어갈 수 있는 프로젝트'),
         !Array.isArray(open) ? empty(message(open))
-          : open.length ? list(open.map(p => line({ id: `p:${p.cn}`, title: p.title, within: p.description ?? '', aside: t('구성원 {n}명', { n: p.members.length }),
-                                                     marks: p.requested && tag(t('신청 중'), 'warn'), body: () => lent.about(p) }, { 'data-project': p.cn })))
-            : empty(narrowed ? t('찾는 프로젝트가 없습니다.') : t('들어갈 수 있는 다른 프로젝트가 없습니다.'))));
+          : open.length ? list(open.map(project))
+            : empty(narrowed ? t('찾는 프로젝트가 없습니다.') : t('들어갈 수 있는 다른 프로젝트가 없습니다.'))),
+      lent && showing(PROJECTS) && kept.length > 0 && section([t('관리자에게만 보이는 프로젝트 ({n})', { n: kept.length }), ' ', help(t('목록에서 숨긴 프로젝트입니다. 다른 사람에게는 구성원이 아니면 보이지 않습니다.'))], list(kept.map(project))));
   }
 
   draw();

@@ -57,7 +57,9 @@ looks after the site on a schedule finds there what its use has turned up. An an
 year; one person (with their models) leaves at most 60 a day.
 
 **The projects** are the account service's (`/account/api/v1/projects`): the board lists the ones
-the viewer is not in and that are not archived, each linking to its page, where one joins.
+the viewer is not in and that are not archived, each linking to its page, where one joins. An
+administrator sees every project; those kept off the list stand
+under a heading of their own, *shown to administrators only*, so that the list above reads as others read it.
 
 ## Who does what
 
