@@ -1,7 +1,7 @@
 // The blog (docs/blog.md) in Chromium, both sides of it over its own service: what anyone reads on the public host — the
 // list and its tags, a post with its formulas, a figure one works with (its size, its look, what it may not reach), the
 // other addresses of the host, the header of someone who is not signed in at a phone's width — and what is written on the
-// site: a new post, its reading beside it, files dropped on it, saving, publishing, changing, an address that moved,
+// site: a new post, its reading beside it, files dropped on it, a page of another's look made to fit and its size chosen, saving, publishing, changing, an address that moved,
 // withdrawing, deleting, and one who may not write.
 const { run } = require('../../../web/e2e/kit');
 const host = require('../../../web/e2e/blog-host');
@@ -214,6 +214,39 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '공개');
   await at(r, '/@pen/시험-글-하나');
   step('공개하면 읽힌다: 첫째로, 파일과 함께', (await r.textContent('.post > p')).startsWith('고친 첫 줄') && !!(await r.waitForSelector('.post iframe[data-fits]')) && (await r.$eval('.post figure > img', (x) => x.naturalWidth > 0)));
+  // ── a page that was not written for a post: 1280 px wide, at least as high as its window, with colours of its own ──
+  await page.evaluate(() => {
+    const dt = new DataTransfer(), el = document.querySelector('.blog-write'), t = document.querySelector('.blog-write textarea');
+    dt.items.add(new File(['<!doctype html><style>:root{--accent:#123456}body{margin:0;min-height:100vh;background:#123456}main{width:1280px;height:640px;background:var(--accent)}</style><main></main>'], 'slide.html', { type: 'text/html' }));
+    t.setSelectionRange(t.value.length, t.value.length);
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  const slide = '.blog-read iframe[src$="slide.html?fit"]', within = async (p, sel) => (await (await p.waitForSelector(`${sel}[data-fits]`)).contentFrame()).evaluate(() => ({ wide: innerWidth, high: innerHeight, over: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight,
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), main: Math.round(document.querySelector('main').getBoundingClientRect().height) }));
+  await page.waitForSelector(`${slide}[data-fits]`); await sleep(300);
+  const fitted = await within(page, slide);
+  step('제 모양이 있는 자료는 글줄에 맞춰 놓이고, 폭도 높이도 그 안에 다 들어온다: 색은 제 것 그대로', (await page.inputValue('.blog-write textarea')).includes('![|text](slide.html)') && !fitted.over && fitted.accent === '#123456' && Math.abs(fitted.high - fitted.main) <= 1 && Math.abs(fitted.high - fitted.wide / 2) <= 2, JSON.stringify(fitted));
+  const size = async (kind, width = '', height = '') => {
+    await page.click('.blog-files li:has(a:text-is("slide.html")) button:has-text("크기")');
+    await page.selectOption('dialog select[name=kind]', kind);
+    if (width) await page.fill('dialog input[name=width]', width);
+    await page.fill('dialog input[name=height]', height);
+    if (kind === 'own') await shot('size');
+    await page.click('dialog button[type=submit]');
+    await page.waitForFunction(() => !document.querySelector('dialog')); await sleep(500);
+    return /!\[([^\]]*)\]\(slide\.html\)/.exec(await page.inputValue('.blog-write textarea'))[1];
+  };
+  const wrote = [await size('wide'), await size('text', '', '200'), await size('own', '80%'), await size('own', '500 px', '300'), await size('own', '400')];
+  step('크기는 화면에서 고르고 본문에 적힌다', wrote.join() === ',|text x200,|80%,|500x300,|400', JSON.stringify(wrote));
+  await page.click('.blog-tools button:has-text("고친 것 공개하기")');
+  await page.waitForFunction(() => document.querySelector('.blog-tools .tag').textContent === '공개');
+  await at(r, '/@pen/시험-글-하나');
+  const outer = '.post iframe[src$="slide.html?fit"]';
+  await (await r.waitForSelector(outer)).scrollIntoViewIfNeeded(); await r.waitForSelector(`${outer}[data-fits]`); await sleep(200);
+  const read = await within(r, outer), mid = await r.$eval(outer, (x) => { const a = x.getBoundingClientRect(), b = x.parentElement.getBoundingClientRect(); return Math.abs((a.left + a.right) - (b.left + b.right)); });
+  step('읽는 곳에서도 그 크기로, 가운데에 선다', read.wide === 400 && !read.over && Math.abs(read.high - 200) <= 2 && mid <= 1 && !(await r.textContent('.post')).includes('|400'), JSON.stringify([read, mid]));
+  const plain = async (name, q) => (await host.ask('public', 'GET', `/@pen/${encodeURIComponent('시험-글-하나')}/${name}${q}`)).body.toString();
+  step('파일은 그대로다: 글 안에 설 때만 맞추는 것이 덧붙고, 사이트의 모양을 입은 자료에는 붙지 않는다', !(await plain('slide.html', '')).includes('data-fit') && (await plain('slide.html', '?fit')).includes('data-fit') && (await plain('count.html', '?fit')) === await plain('count.html', ''));
   await page.fill('.blog-write textarea', '아주 다른 글');
   await page.fill('input[name=slug]', '옮긴-글');
   await page.click('.blog-tools button:has-text("저장")');

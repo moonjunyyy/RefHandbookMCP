@@ -603,9 +603,15 @@ def sandboxed(kind: str, host: str) -> str:
     return "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"
 
 
+FIGURE = b"/auth/static/figure.js"
+
+
 def file_answer(request: Request, name: str, data: bytes, sha: str, *, host: str, keep: str) -> Response:
-    """`host`: where it is answered, for a page's policy."""
+    """`host`: where it is answered, for a page's policy. `?fit`: the page stands in a post (web/shared/1/post.ts). One that
+    was not written for that is given what makes it fit there, after its end; the file itself stays as it is."""
     kind, tag = type_of(name), f'"{sha[:32]}"'
+    if "fit" in request.query_params and kind.startswith("text/html") and FIGURE not in data:
+        data, tag = data + b'\n<script src="' + FIGURE + b'" data-fit></script>\n', f'"{sha[:32]}-fit"'
     headers = {"ETag": tag, "Cache-Control": keep, "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN",
                "Accept-Ranges": "bytes"}
     if kind != "application/pdf":  # the browser's own reader of these is stopped by a sandbox

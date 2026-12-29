@@ -381,3 +381,18 @@ def test_the_host_is_the_sites_to_name_and_may_be_left_out(tmp_path):
     assert s.public is None and s.address == "" and s.for_anyone("ko") == []
     assert "blog." not in deploy.rendered(f, named)[f"/etc/nginx/sites-available/{f.domain}.conf"][0]
     facts.cache_clear()
+
+
+def test_a_page_not_written_for_a_post_is_made_to_fit_there_and_its_file_stays(client, write):
+    """The frame of a post asks for it with ?fit (web/shared/1/post.ts); how it fits is tried in apps/blog/e2e/blog.js."""
+    p = write("POST", "/posts", {"title": "글"}).json()
+    plain, dressed = b"<p>1</p>", b'<p>1</p><script src="/auth/static/figure.js"></script>'
+    for name, data in (("a.html", plain), ("b.html", dressed), ("a.svg", b"<svg/>")):
+        write("PUT", f"/posts/{p['id']}/files/{name}", content=data)
+    write("POST", f"/posts/{p['id']}/publish")
+    for get in (lambda n, **k: read(client, f"/@a/글/{n}", **k), lambda n, **k: write("GET", f"/posts/{p['id']}/files/{n}", **k)):
+        alone, framed = get("a.html"), get("a.html?fit")
+        assert alone.content == plain and framed.content == plain + b'\n<script src="/auth/static/figure.js" data-fit></script>\n'
+        assert framed.headers["content-security-policy"] == alone.headers["content-security-policy"]
+        assert framed.headers["etag"] != alone.headers["etag"]
+        assert get("b.html?fit").content == dressed and get("a.svg?fit").content == b"<svg/>"

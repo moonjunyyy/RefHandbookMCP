@@ -12,6 +12,9 @@
 /* a page, a document, an app's own view: as high as it says it is, else as high as a window reads */
 .post figure > iframe { display: block; width: 100%; height: min(44rem, 80vh); border: 0; border-radius: var(--control-radius); background: transparent; }
 .post figure > iframe:not([data-fits]) { background: var(--card); outline: 1px solid var(--line); }
+/* how big its writer has it: never wider than its place, in the middle of it */
+.post [data-wide] { width: min(100%, var(--w)); margin-inline: auto; }
+.post :is(img, video)[data-high] { object-fit: contain; }
 .post figcaption { max-width: var(--column); margin: var(--s2) auto 0; color: var(--muted); font-size: .88rem; line-height: 1.55; text-align: center; }
 .post :is(th, td) { white-space: normal; }
 .post > pre.written { white-space: pre-wrap; border: 0; padding: 0; background: none; font: inherit; }
