@@ -7,7 +7,8 @@ of the stores refused it, on the host, on the day). Here it is refused before it
 
     python3 tests/bed/bed.py try .                 # this tree, installed over what people have by the last release
     python3 tests/bed/bed.py --on 0.24.0 try .     # over what they had by that one
-    python3 tests/bed/bed.py back 0.24.0           # and the way back: the stores taken back, the earlier release installed
+    python3 tests/bed/bed.py round .               # this tree, and back to the last release: its own way back
+    python3 tests/bed/bed.py --on 0.26.0 back 0.24.0   # the way back between releases that are out: the stores taken back, the earlier one installed
     python3 tests/bed/bed.py run -- COMMAND …      # the site up, a command beside it
     python3 tests/bed/bed.py try . -- node tests/bed/pages.js mina /tmp / /calendar /photos      # its pages, as somebody has them
 
