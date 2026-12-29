@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.ExifTags import GPS, IFD, Base
 
-from portal import filecore, names, photoindex, photorules, photowork, photozip, stores, vault
+from portal import blockflow, filecore, names, photoindex, photorules, photowork, photozip, stores, vault
 from portal import photos as photos_
 from portal.config import Settings
 from portal.vault import Registry, create_app
@@ -238,8 +238,8 @@ def test_what_a_policy_can_be_made_of_is_told_and_what_it_cannot_is_refused(clie
     alice = as_user(key)
     lib = made(client, alice)
     d = client.get(f"{API}/{lib['id']}/policy", headers=alice).json()
-    assert [k["id"] for k in d["tables"]["kinds"]] == ["near", "dated", "used"]
-    assert {b["id"]: [e for e, _ in b["exits"]] for b in d["tables"]["blocks"]} == {"ask": ["yes", "no"], "folder": ["then"], "weigh": ["unsure"]}
+    assert [k["id"] for k in d["tables"]["kinds"]] == ["near", "dated", "used", "named"]
+    assert {b["id"]: [e for e, _ in b["exits"]] for b in d["tables"]["blocks"]} == {"ask": ["yes", "no"], "folder": ["then"], "weigh": ["unsure"], "make": ["then"]}
     assert [v for v, _ in next(k for k in d["tables"]["kinds"] if k["id"] == "near")["options"]["by"]["choices"]] == ["look", "time", "place", "number"]
     fields = {f["id"]: f for f in d["tables"]["fields"]}
     assert fields["camera"]["ops"][0]["choices"] == [["Pixel 9", "Pixel 9"]] and {v for v, _ in fields["kind"]["ops"][0]["choices"]} == {"jpg", "png"}
@@ -499,7 +499,7 @@ def test_a_condition_that_already_says_the_folder_becomes_a_rule():
 
 
 def ask(id_, of, yes="", no=""):
-    return {"id": id_, "kind": "ask", "if": {"of": [dict(zip(("field", "op", "value"), c)) for c in of]}, "yes": yes, "no": no}
+    return {"id": id_, "kind": "ask", "if": {"any": False, "of": [dict(zip(("field", "op", "value"), c)) for c in of]}, "yes": yes, "no": no}
 
 
 def to(id_, folder, then=""):
@@ -543,7 +543,7 @@ def test_a_flow_that_cannot_be_is_refused_with_the_block_it_is_about():
                      ({"start": "a", "blocks": [ask("a", [])]}, "a"), ({"start": "a", "blocks": [to("a", "")]}, "a"), ({"start": "a", "blocks": [to("a", "x/{1}")]}, "a"),
                      ({"start": "z", "blocks": [to("a", "x")]}, ""), ({"start": "a", "blocks": [to("a", "x", "z")]}, ""), ({"start": "a", "blocks": [to("a", "x"), to("a", "y")]}, ""),
                      ({"start": "a", "blocks": [{"id": "a", "kind": "loop"}]}, ""), ({"start": "a", "blocks": [{"id": "A!", "kind": "folder", "to": "x"}]}, ""),
-                     ({"start": "b0", "blocks": [to(f"b{i}", "x") for i in range(photorules.MOST_BLOCKS + 1)]}, "")):
+                     ({"start": "b0", "blocks": [to(f"b{i}", "x") for i in range(photorules.KIT.most_blocks + 1)]}, "")):
         with pytest.raises(photorules.PolicyError) as e:
             photorules.policy(d)
         assert e.value.block == block, d
@@ -558,7 +558,7 @@ def test_a_list_of_rules_is_the_flow_that_says_the_same():
     p = photorules.policy({"rules": old})
     assert photorules.policy(p) == p and [b["kind"] for b in p["blocks"]] == ["ask", "folder", "ask", "folder", "weigh", "ask", "folder"]
     assert [[x["folder"] for x in f] for f in photorules.walk(p, s, np.array([4, 5, 6])).folders] == [["20240101_a"], ["화면", "2024", "20240101_a"], ["2022", "20240101_a"]]
-    assert [b["id"] for b in photorules.ordered(p)] == ["b1", "b2", "b3", "b4", "b5"]  # what was off stands by itself
+    assert [b["id"] for b in blockflow.ordered(photorules.KIT, p)] == ["b1", "b2", "b3", "b4", "b5"]  # what was off stands by itself
     assert photorules.policy({"rules": []}) == {"start": "", "blocks": []}
 
 
@@ -567,7 +567,7 @@ def test_a_regular_expression_asks_and_what_it_catches_names_the_folder(monkeypa
     p = photorules.policy({"start": "q", "blocks": [ask("q", [("name", "re", r"^\[(?P<by>[^]]+)\] (?P<title>.+) v(\d+) p\d+")], "f"), to("f", "만화/{by}/{title}/{3}권")]})
     went = photorules.walk(p, s, np.array([4, 6]))
     assert went.folders[0] == [] and went.folders[1][0]["folder"] == "만화/글쓴이/긴 항해/02권" and went.folders[1][0]["new"]
-    assert photorules.groups(r"(a)(?P<b>c)(?:d)") == ["1", "2", "b"]
+    assert blockflow.groups(r"(a)(?P<b>c)(?:d)") == ["1", "2", "b"]
     whole = lambda op, v, field="name": photorules.holds(s, {"of": [{"field": field, "op": op, "value": v}]}).tolist()  # noqa: E731
     assert whole("re", r"^SCREENSHOT") == [False] * 5 + [True, False]  # large and small letters are the same
     assert whole("re", r"^\d{8}_[a]$", "folder") == [True, True] + [False] * 5
@@ -591,6 +591,49 @@ def test_a_regular_expression_asks_and_what_it_catches_names_the_folder(monkeypa
     clock.join()
 
 
+def value(name, op, v=""):
+    return {"field": "value", "what": name, "op": op, "value": v}
+
+
+def test_what_a_photo_says_and_what_was_caught_go_into_every_field_and_find_the_folder_there_is():
+    """What portal/test_blockflow.py holds for anything, with what is a photo's own: its variables, a folder that is there, a rule by a folder's name."""
+    s = shelf(["", "만화/긴 항해/01권", "만화/긴 항해/02권", "만화/\u1112\u1161\u11ab \u1100\u1161\u11bc", "2022"], [("만화/긴 항해/01권", 19000, 0, "x1.jpg"), ("2022", 19000, 0, "x2.jpg"),
+              ("", 19000, 0, "[글쓴이] 긴 항해 v02 p013.jpg"), ("", 19000, 0, "[누구] 새 책 v10 p001.jpg"), ("", 19754, 0, "IMG_2024 (2024).jpg"), ("", 19754, 0, "한 강 3.jpg")])
+    new = np.array([2, 3, 4, 5])
+    first = lambda *blocks, start="q": [x and x[0]["folder"] for x in photorules.walk(photorules.policy({"start": start, "blocks": list(blocks)}), s, new).folders]  # noqa: E731
+    book = ("name", "re", r"^\[(?P<by>[^]]+)\] (?P<title>.+) v(\d+) p\d+")
+    there = {"id": "t", "kind": "ask", "if": {"of": [{"field": "there", "op": "is", "value": "만화/{title}/{3:2}권"}]}, "yes": "f", "no": "g"}
+    assert first(ask("q", [book], "t"), there, to("f", "만화/{title}/{3:2}권"), to("g", "새로/{by}/{title}/{3:n}")) == ["만화/긴 항해/02권", "새로/누구/새 책/10", [], []]
+    # what two of them say, held to each other
+    year = {"id": "q", "kind": "ask", "if": {"of": [{"field": "name", "op": "re", "value": r"(\d{4})"}, value("1", "same", "{yyyy}")]}, "yes": "f", "no": ""}
+    assert first(year, to("f", "맞음/{yyyy}")) == [[], [], "맞음/2024", []]
+    assert first(ask("q", [("name", "re", r"\({yyyy}\)")], "f"), to("f", "{name}/{number}/{width}x{height}/{hh}")) == [[], [], f"IMG_2024 (2024)/2024/{int(s.width[4])}x{int(s.height[4])}/00", []]
+    # a folder named by its letters is the one there is, however these were written down there; one by its own path keeps it
+    known = photorules.walk(photorules.policy({"start": "f", "blocks": [to("f", "만화/{name}")]}), shelf(s.folders, [("2022", 1, 0, "x.jpg"), ("", 1, 0, "한 강.jpg")]), np.array([1])).folders[0][0]
+    assert known["folder"] == s.folders[3] and not known["new"]
+    here = shelf(["", "가/나"], [("가/나", 1, 0, "a.jpg"), ("", 1, 0, "b.jpg")])
+    assert [x and x[0]["folder"] for x in photorules.walk(photorules.policy({"start": "f", "blocks": [to("f", "{folder}/옛것")]}), here, np.array([0, 1])).folders] == ["가/나/옛것", []]
+    # nothing that was caught makes a folder more, or one that is hidden
+    bad = shelf(["", "x"], [("x", 1, 0, "a.jpg"), ("", 1, 0, "a..b.jpg")])
+    made = lambda name, text: photorules.policy({"start": "m", "blocks": [{"id": "m", "kind": "make", "name": name, "how": "text", "text": text, "then": "f"}, to("f", f"가/{{{name}}}")]})  # noqa: E731
+    assert [photorules.walk(made(k, "../../{name}/.b"), bad, np.array([1])).folders[0][0]["folder"] for k in ("v", "folder")] == ["가/a..b .b", "가/a..b/b"]
+
+
+def test_a_rule_goes_by_what_a_folder_is_called():
+    s = shelf(["", "만화/긴_항해", "만화/긴_항해/01권", "만화/짧은 항해", "항해", "가"], [("만화/긴_항해/01권", 1, 0, "a.jpg"), ("항해", 1, 0, "b.jpg"), ("", 1, 0, "[글쓴이] 긴 항해 v02.jpg"), ("", 1, 0, "가나.jpg")])
+    s.target[:] = True
+    of = lambda i, **k: {x["folder"]: x["score"] for x in photorules.walk(photorules.policy({"start": "w", "blocks": [weigh("w", {"kind": "named", **k})]}), s, np.array([i])).folders[0]}  # noqa: E731
+    assert of(2) == {"만화/긴_항해": 1.0, "항해": 1.0, "만화/긴_항해/01권": 0.5}  # the name of the file has theirs in it; one letter is no name
+    assert of(2, way="is", text="긴 항해") == {"만화/긴_항해": 1.0, "만화/긴_항해/01권": 0.5} and of(2, way="has", text="항해") == {"만화/긴_항해": 1.0, "만화/짧은 항해": 1.0, "항해": 1.0, "만화/긴_항해/01권": 0.5}
+    assert of(3) == {} and of(3, way="is", text="{name}") == {}
+    # a rule may go by what was caught above it, and may be for some photos only by that
+    p = photorules.policy({"start": "q", "blocks": [ask("q", [("name", "re", r"\] (?P<title>.+) v(\d+)")], "w"),
+                                                    weigh("w", {"kind": "named", "way": "is", "text": "{title}", "if": {"of": [value("2", "least", "2")]}}, {"kind": "named", "way": "is", "text": "항해", "if": {"of": [value("2", "more", "2")]}})]})
+    assert [x["folder"] for x in photorules.walk(p, s, np.array([2])).folders[0]] == ["만화/긴_항해", "만화/긴_항해/01권"]
+    with pytest.raises(photorules.PolicyError):
+        photorules.policy({"rules": [{"kind": "named", "text": " "}]})
+
+
 def test_the_pages_are_told_how_a_flow_does_where_it_went_and_what_a_condition_catches(client, key):
     alice = as_user(key)
     at = f"{API}/{made(client, alice)['id']}"
@@ -608,6 +651,14 @@ def test_the_pages_are_told_how_a_flow_does_where_it_went_and_what_a_condition_c
     h = client.post(f"{at}/holds", headers=alice, json={"if": flow["blocks"][0]["if"]}).json()
     assert (h["total"], h["of"], len(h["photos"])) == (14, 21, 6) and h["photos"][0]["caught"] == {"1": h["photos"][0]["name"][4]}
     assert client.post(f"{at}/holds", headers=alice, json={"if": {"of": [{"field": "name", "op": "re", "value": "("}]}}).json()["wrong"].startswith("정규식을 읽을 수 없습니다: missing )")
+    # a block below is tried on what comes to it, with what is known there, whatever else is not written yet
+    wip = {"start": "q", "blocks": [flow["blocks"][0], {"id": "f", "kind": "ask", "if": {"of": [value("1", "least", "5")]}, "yes": "g", "no": ""}, to("g", "{1:2}/{kind}"), to("w", "")]}
+    h = client.post(f"{at}/holds", headers=alice, json={"policy": wip, "block": "f"}).json()
+    assert h["of"] == 14 and h["total"] == sum(int(p["name"][4]) >= 5 for p in photos(client, alice, at.rpartition("/")[2], where=flow["blocks"][0]["if"])["photos"])
+    assert client.post(f"{at}/holds", headers=alice, json={"policy": wip, "block": "g"}).json()["photos"][0]["caught"] == {"": "09/jpg"}
+    h = client.post(f"{at}/holds", headers=alice, json={"policy": wip | {"blocks": [ask("q", [("name", "re", "(")], "f"), *wip["blocks"][1:]]}, "block": "g"}).json()
+    assert h["block"] == "q" and h["wrong"]
+    assert client.post(f"{at}/try", headers=alice, json={"policy": flow, "photos": [new]}).json()["went"][0]["got"] == {"1": "1"} and waiting["IMG_900.jpg"]["got"] == {"1": "9"}
 
 
 def test_the_policies_kept_as_rules_go_over_to_flows_with_their_store(tmp_path):
@@ -647,7 +698,7 @@ def test_what_0_22_0_kept_of_photo_folders_comes_back_to_the_letter(tmp_path):
     kept.change(of["none"], policy=photorules.policy({"rules": [{"kind": "used"}]}))
     assert photos_.unsaid(kept.db) == []
     kept.change(of["none"], policy=photorules.policy({"start": "a", "blocks": [ask("a", [("name", "re", "(x)")], "b"), to("b", "{1}")]}))
-    assert vault.FORM.steps[3].changes[0].loses(kept.db) == [("libraries.policy", 1)]  # what `refhandbook stores back` says before it does it
+    assert photos_.unspoken(kept.db) == [] and vault.FORM.steps[3].changes[0].loses(kept.db) == [("libraries.policy", 1)]  # what `refhandbook stores back` says before it does it
     kept.change(of["none"], policy=photorules.policy({"rules": [{"kind": "used"}]}))
     kept.db.close()
     stores.back(path, vault.FORM, 2)
@@ -656,6 +707,41 @@ def test_what_0_22_0_kept_of_photo_folders_comes_back_to_the_letter(tmp_path):
         assert {k: v[0] for k, v in now.items() if k != "none"} == {k: v for k, v in lists.items() if k != "none"} and [r["kind"] for r in now["none"][0]] == ["used"]
         assert {k: bool(v[1]) for k, v in now.items()} == {"new": True, "rules last": True, "off": False, "none": False}  # counted on other folders, or for other rules
         assert was.keys() == stores.content(db).keys()
+
+
+def test_what_0_29_0_kept_comes_back_to_the_letter_and_the_rest_as_far_as_it_could_say(tmp_path):
+    """Braces were letters like any other in a condition; now they hold variables. What is in them is set apart on the way up, and
+    is back on the way down: the installer asks for that on a copy (stores.check)."""
+    path, before = tmp_path / "vault.db", stores.Form("vault", vault.FORM.steps[:4])
+    asks = [("name", "has", "{해}"), ("name", "like", "{*}.jpg"), ("name", "re", r"^(?P<해>\d{4})_{해}_\d{2}")]
+    old = {"plain": {"start": "q", "blocks": [ask("q", [("name", "re", r"^(\d{4})")], "f", "w"), to("f", "{1}/{mm}"), weigh("w", {"kind": "near", "by": "look", "on": True, "how": "some", "if": {"any": False, "of": []}, "within": "0.0"})]},
+           "braces": {"start": "a", "blocks": [ask("a", asks[:1], "f", "b"), ask("b", asks[1:2], "f", "c"), ask("c", asks[2:], "f"), to("f", "{{해}}/}{")]}}
+    with closing(stores.connect(path, before)) as db, db:
+        db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [(k, "alice", k, "x", k, '[""]', "[]", json.dumps(p, ensure_ascii=False, separators=(",", ": ")), '{"n": 70}', "alice", 1.5, "[]") for k, p in old.items()])
+        was = stores.content(db)
+    assert "the same as before" in stores.check(path, vault.FORM)[1]
+    kept = photos_.Kept(stores.connect(path, vault.FORM, isolation_level=None), threading.RLock())
+    of = {x.id: x for x in kept.all()}
+    assert of["plain"].policy == old["plain"] and all(set(x.policy) == {"start", "blocks"} and x.trial == {"n": 70} for x in of.values())
+    now = of["braces"].policy
+    assert [b["if"]["of"][0]["value"] for b in now["blocks"][:3]] == ["{{해}}", "{*}.jpg", r"^(?P<해>\d{4})_\{해\}_\d{2}"] and now["blocks"][3]["to"] == "{{{해}}}/}}{{" and photorules.policy(now) == now
+    s = shelf(["", "x"], [("x", 1, 0, "a.jpg"), ("", 1, 0, "2024_{해}_05.jpg"), ("", 1, 0, "{abc}.jpg"), ("", 1, 0, "2024_{4}_05.jpg")])
+    asked = lambda b: [photorules.holds(s, b["if"]).tolist()[1:]]  # noqa: E731
+    assert [asked(b) for b in now["blocks"][:3]] == [[[True, False, False]], [[False, True, False]], [[True, False, False]]]
+    # a flow that was changed to what that release cannot say
+    new = photorules.policy({"start": "q", "blocks": [
+        ask("q", [("name", "re", r"^(\d{4}) (?P<title>.+)")], "m", "e"), {"id": "m", "kind": "make", "name": "v", "how": "text", "text": "{title}", "then": "k"}, {"id": "k", "kind": "ask", "if": {"of": [value("v", "some")]}, "yes": "f", "no": "g"},
+        to("f", "{v}", "g"), to("g", "{title}", "h"), to("h", "{1:n}", "w"), ask("e", [("name", "ends", "x")], "h", "l"), ask("l", [("name", "has", "{{x}}")], "", "w"),
+        weigh("w", {"kind": "named"}, {"kind": "near", "by": "time"}, {"kind": "used", "if": {"of": [value("name", "has", "x")]}})]})
+    kept.change(of["plain"], policy=new)
+    assert vault.FORM.steps[4].changes[0].loses(kept.db) == [("libraries.policy", 1)]
+    kept.db.close()
+    stores.back(path, vault.FORM, 4)
+    with closing(sqlite3.connect(path)) as db:
+        back = {k: json.loads(p) for k, p in db.execute("SELECT id, policy FROM libraries")}
+        assert back["braces"] == old["braces"] and was.keys() == stores.content(db).keys()
+        b = {x["id"]: x for x in back["plain"]["blocks"]}
+        assert list(b) == ["q", "g", "l", "w"] and (b["q"]["yes"], b["q"]["no"], b["g"]["then"], b["l"]["if"]["of"][0]["value"]) == ("g", "l", "w", "{x}") and [r["kind"] for r in b["w"]["rules"]] == ["near"]
 
 
 def test_a_flow_is_told_to_an_earlier_release_as_far_as_a_list_of_rules_goes():

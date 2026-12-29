@@ -4,10 +4,11 @@
 import { act, button, empty, flash, go, h, link, main, menu, menuButton, num, replace, section, tag, title } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { move } from './browse';
-import { blockOf, ruleWords } from './chart';
-import type { Flow } from './chart';
-import { reads } from './conditions';
-import type { Tables } from './conditions';
+import { blockOf } from '/apps/site/shared/1/blocks.js';
+import type { Flow } from '/apps/site/shared/1/blocks.js';
+import { reads } from '/apps/site/shared/1/conditions.js';
+import { kitOf, ruleWords } from './kit';
+import type { Tables } from './kit';
 import { t } from './i18n';
 import { cell, folderName, head, openPhoto, pageOf, percent, photos, pickFolder, setPicked } from './lib';
 import type { Library, Photo, To } from './lib';
@@ -19,7 +20,7 @@ const FEW = 24;  // photos of a group shown at first
 
 export async function sort(id: string): Promise<void> {
   let lib: Library = await photos.get(`/${id}`);
-  const { tables, policy: flow } = await photos.get(`/${id}/policy`) as { tables: Tables; policy: Flow };
+  const { tables, policy: flow } = await photos.get(`/${id}/policy`) as { tables: Tables; policy: Flow }, kit = kitOf(() => lib, tables);
   const page = h('div', { class: 'sort-page' }), top = h('div'), help = h('div');
   title(`${t('정리')} · ${lib.name}`);
   replace(main(), top, help, page);
@@ -50,7 +51,7 @@ export async function sort(id: string): Promise<void> {
     const b = blockOf(flow, id);
     if (b?.kind === 'weigh') return b.rules[i] && ruleWords(tables, b.rules[i]);
     const way = p.way ?? [], last = way.slice(0, way.findIndex(([x]) => x === id)).filter(([, e]) => e === 'yes').at(-1), ask = last && blockOf(flow, last[0]);
-    return ask?.kind === 'ask' ? reads(tables, ask.if.of[0]) : t('정책에서 정한 폴더');
+    return ask?.kind === 'ask' ? reads(kit, ask.if.of[0]) : t('정책에서 정한 폴더');
   }))].filter(Boolean).join(', ');
 
   function group(g: Group): HTMLElement {

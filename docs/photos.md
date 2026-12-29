@@ -11,8 +11,8 @@ nothing moves until the person says so.
 | `src/portal/photos.py` | the API (`/photos/api/v1`), which folders are looked after, what was moved. Part of the vault service: that one reaches people's storage |
 | `src/portal/photoindex.py` | what is known of a library's photos: a row each, a small picture, a vector. Made from the photos and made again when it is gone |
 | `src/portal/photowork.py` | the process that reads and looks |
-| `src/portal/names.py` | a person's regular expression held to many names, in a process that is over when its time is |
 | `src/portal/photorules.py` | the policy: a flow and a photo in, folders out. Touches no file |
+| `src/portal/blockflow.py`, `variables.py`, `names.py` | what a flow of blocks is, whatever goes down it (docs/blockflow.md) |
 | `web/shared/1/whole.ts` | a picture in the whole window, one after another (the files app's too) |
 | `web/shared/1/hold.ts` | the hand it is held by, and a book's pages are: closer, moved, swept, pressed |
 
@@ -73,12 +73,14 @@ rest works: only the rule by look, the search by a photo and the condition by lo
 ## 3. The policy: a flow the person puts together
 
 Which folder a photo goes to is not one method with settings but a **flow**: blocks with arrows between them, down which each
-photo goes one way, from the start to an end. There are three kinds of block (`BLOCKS`):
+photo goes one way, from the start to an end. What such a flow is, with its variables and conditions, is no matter of photos and
+is told in docs/blockflow.md; here is what a photo adds. There are four kinds of block (`BLOCKS`):
 
 | Block | What it does | Its arrows |
 |---|---|---|
 | `ask` | asks a condition of the photo | `yes`, `no` |
-| `folder` | names this folder. `{yyyy}/{mm}`, `{camera}`, `{kind}` and what a regular expression caught (`{1}`, `{title}`) are filled by the photo; a folder that is not there is made with the move | `then`: more to suggest after it |
+| `make` | makes a variable: a text put together, found in another, replaced, or a sum | `then` |
+| `folder` | names this folder, with variables in it: `만화/{title}/{3:2}권`. One that is there by that name is taken, however its letters are written down; one that is not is made with the move | `then`: more to suggest after it |
 | `weigh` | gives every folder a score by its rules, and suggests the highest first | `unsure`: where a photo goes on to when the first is under the block's `level` (or there is none) |
 
 What a photo is told is what the blocks on its way said, in that order; after an `unsure`, what is said further down comes
@@ -88,10 +90,13 @@ and does nothing. A policy kept as a list of rules (before 0.25.0) is moved over
 named outright asks in its turn, then the rules that score stand in one block (`flow_of`).
 
 **What is asked** (`FIELDS`): the name, the look, when, where, which camera, which kind of file, which shape, how large, which
-folder it is in; all of them or any of them. The same conditions narrow the search. A name or a folder may be held to a
-**regular expression**, Python's. A short one can take longer than anybody waits, and the service is everybody's, so it is held to
-the names in a process of its own that has three seconds (`names.py`). Large and small letters are the same, and a name's letters
-are put together first (a Mac writes 한글 down in its parts).
+folder it is in, whether a folder is there already; all of them or any of them, and any variable against another. The same
+conditions narrow the search. A name or a folder may be held to a **regular expression**, Python's. A short one can take longer
+than anybody waits, and the service is everybody's, so it is held to the names in a process of its own that has three seconds
+(`names.py`). Large and small letters are the same, and a name's letters are put together first (a Mac writes 한글 down in its parts).
+
+**What a photo says of itself** (`OWN`): `yyyy`, `mm`, `dd`, `hh`, `camera`, `kind`, `name` (without its ending), `number` (the last one in
+the name), `folder` (the one it is in, with its way), `width`, `height`.
 
 **What is weighed** is rules, each of which looks at one thing and gives every folder a number from 0 to 1, or says nothing.
 None is above the others: the likeness of two pictures is one rule, a date another.
@@ -101,6 +106,7 @@ None is above the others: the likeness of two pictures is one rule, a date anoth
 | `near` | the folders the nearest of the photos already put away are in, near **by** (`SIGNALS`): look, time taken, place taken, or the number in the file's name (`IMG_0412` beside `IMG_0410`) |
 | `dated` | the folders whose name holds the day, the month or the year of the photo, with some days to spare. `2024-05-01`, `20240501`, `2024년 5월` and `2024/05` are read |
 | `used` | the folders the person put photos into lately |
+| `named` | the folders whose own name goes with a text (`{name}`, `{title}`): is in it, has it in it, or is it. Spaces and signs do not count; a folder in one that fits counts half |
 
 A rule may be only for photos that hold to a condition. How it counts is the person's: **must** (weight 2, and the folders it
 gives 0 are out), **much** 3, **some** 2, **little** 1.
@@ -110,14 +116,16 @@ gives 0 are out), **much** 3, **some** 2, **little** 1.
 A rule that says nothing (a photo without a place, for a rule by place) is not counted against the folder. When a `must`
 puts folders out, the rules by nearness ask again among what is left, so the first and the 2,000th nearest are heard alike.
 
-**The page** (`policy.ts`, `chart.ts`) draws the flow and lays it out by itself: down, and to the right what a "yes" leads to. A
-block is changed beside the drawing; the + on an arrow puts one there; an arrow is drawn from a block's dot. Every change is
-tried at once (below), and each arrow says how many went by it, each block how often it was right. A photo that waits can be
-followed down. Nothing is kept until the person keeps it. The ground — moving about, coming closer, drawing an arrow — is the
-one the agents' flows have (`web/shared/1/flow.ts`).
+**The page** (`policy.ts`) has the site's editor of flows (`web/shared/1/blocks.ts`), and brings it what is a photo's (`kit.ts`):
+how a folder and the rules are filled in. A block that is being written says of the photos that come to it how many it is
+about, and shows a few with what it caught, made or named. Every change is tried at once (below), and each arrow says how many
+went by it, each block how often it was right. A photo that waits can be followed down. Nothing is kept until the person keeps it.
 
-The page draws the editor from the tables (`tables()`), so a new signal, field, kind or block is a line in `photorules.py`,
-with its words in the locale, and nothing in the page.
+The page draws the editor from the tables (`tables()`), so a new signal, field, variable, kind or block is a line in
+`photorules.py`, with its words in the locale, and nothing in the page.
+
+Before 0.30.0 a brace in a condition was a letter like any other. The store's step sets those apart (`worded`), and the way back
+gives the policy as it was, to the letter; of one that was changed since, what 0.29.0 can say (`unworded`).
 
 **How good a policy is** is measured on the person's own folders, as they change it: `trial` takes 400 photos already put
 away, hides each one, asks the policy, and says how often the folder it is in came first and how often among the five shown.
@@ -203,5 +211,5 @@ The address of an open book is the folder's with `&read=1`, so the way back (a p
 ## 6. Tried by
 
 `tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
-`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).

@@ -9,8 +9,9 @@ import { beside } from '/apps/site/shared/1/beside.js';
 import { explorer } from '/apps/site/shared/1/explorer.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { bar as readBar, came, finished, forget, goesOn, open, placeOf, readHref, wayOf } from './book';
-import { NONE, conditions, reads } from './conditions';
-import type { Tables, Where } from './conditions';
+import { NONE, conditions, reads } from '/apps/site/shared/1/conditions.js';
+import type { Kit, Where } from '/apps/site/shared/1/conditions.js';
+import { kitOf } from './kit';
 import { t } from './i18n';
 import { bookish, cell, fileHref, folderName, head, openPhoto, pageOf, pathOf, photos, pickFolder, setPicked, thumb } from './lib';
 import type { Library, Photo } from './lib';
@@ -32,7 +33,7 @@ export async function move(lib: Library, some: { id: number; to: string }[], aft
 
 export async function browse(id: string, ctx: AppContext): Promise<void> {
   let lib: Library = await photos.get(`/${id}`);
-  let tables: Tables | null = null;
+  let kit: Kit | null = null;
   const asked = new URLSearchParams(location.search), reading = asked.has('read');
   let folder = asked.get('folder') ?? '', deep = asked.has('all'), byTime = asked.get('by') === 'time', like: number | null = Number(asked.get('like')) || null, where: Where = NONE;
   let own: { look: string } | { picture: string } | null = null, face = '';  // a photo of the person's own that is searched by
@@ -157,9 +158,9 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     input.click();
   };
   async function ask(): Promise<void> {
-    tables ??= (await photos.get(`/${id}/policy`)).tables;
+    kit ??= kitOf(() => lib, (await photos.get(`/${id}/policy`)).tables);
     let next = where;
-    if (await dialog(t('조건으로 찾기'), conditions(lib, tables!, where, w => { next = w; }), { ok: t('찾기') })) { where = next; again(); }
+    if (await dialog(t('조건으로 찾기'), conditions(kit, where, w => { next = w; }), { ok: t('찾기') })) { where = next; again(); }
   }
 
   // ── where one is ──
@@ -199,7 +200,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     const by = own ? h('img', { src: face, alt: '', class: 'shots-face' }) : like !== null ? h('span', { class: 'shots-face' }, thumb(id, like)) : null;
     const n = here(), on = byLook() || deep ? null : goesOn(lib, folder), plain = !flat();
     replace(bar, by, byLook() ? h('strong', null, t('이 사진과 닮은 순서')) : [choice([['tree', t('폴더')], ['all', t('모두')]], deep ? 'all' : 'tree', v => to({ deep: v === 'all' }), { 'data-row': 'photos-view' }), h('span', { class: 'muted small' }, flat() ? total > 0 && t('{n}장', { n: num(total) }) : n && count(n))],
-      where.of.map((c, i) => h('button', { type: 'button', class: 'chip', title: t('이 조건 빼기'), onclick: () => { where = { ...where, of: where.of.filter((_, j) => j !== i) }; again(); } }, tables && reads(tables, c), ' ×')),
+      where.of.map((c, i) => h('button', { type: 'button', class: 'chip', title: t('이 조건 빼기'), onclick: () => { where = { ...where, of: where.of.filter((_, j) => j !== i) }; again(); } }, kit && reads(kit, c), ' ×')),
       h('span', { class: 'actions' }, byLook() && button(t('폴더로 돌아가기'), () => to({ like: null }), 'link'),
         on && plain && button([t('이어 읽기'), on.folder !== folder && nameOf(on.folder), `${on.at + 1}/${on.of}`].filter(Boolean).join(' · '), () => book(on.folder, null)),
         plain && !!n?.own && (n.book || (all.length > 3 && all.every(p => !p.camera))) && (!on || on.folder !== folder) && button(finished(placeOf(lib, folder)) ? t('다시 읽기') : t('책으로 보기'), () => book(folder, null), on ? 'secondary' : ''),

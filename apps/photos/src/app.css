@@ -95,46 +95,24 @@
 .sort-group-head > .actions { margin: 0 0 0 auto; }
 .sort-group-head button { margin: 0; }
 
-/* the policy, drawn as a flow (chart.ts), and beside it the block that is picked */
+/* the policy (policy.ts): what is done with it over the drawing, the photos to follow down it under it. The drawing and the block
+   beside it are the site's (blocks.css) */
 .policy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); min-height: var(--control-h); margin-bottom: var(--s3); }
 .policy-bar > * { margin: 0; } .policy-bar > .actions { margin-left: auto; } .policy-bar button { margin: 0; }
-.chart.flow-canvas { height: clamp(14rem, var(--high, 30rem), max(26rem, 72vh)); }
-.chart-block { cursor: pointer; } .chart-block:focus { outline: none; }
-.chart-shape { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
-.chart-block.is-ask .chart-shape { fill: var(--accent-soft); } .chart-block.is-folder .chart-shape { fill: var(--soft); stroke: var(--muted); }
-.chart-block:focus-visible .chart-shape { stroke: var(--accent); stroke-dasharray: 4 3; }
-.chart-block.lit .chart-shape { stroke: var(--ok); stroke-width: 2.5; }
-.chart-block.incomplete .chart-shape { stroke: var(--bad); stroke-dasharray: 5 4; }
-.chart-block.selected .chart-shape { stroke: var(--accent); stroke-width: 2.5; }
-.flow-block .chart-line { font-weight: 600; } .chart-block.incomplete .chart-line { fill: var(--muted); font-weight: 400; }
-.chart-folder { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
-.chart-gave { font-variant-numeric: tabular-nums; }
-.chart-block.apart, .chart-edge.apart { opacity: .6; }
-.chart-edge.to-end .flow-edge { stroke-dasharray: 3 4; }
-.chart-edge.taken .flow-edge { stroke: var(--ok); stroke-width: 3; } .chart-edge.selected .flow-label rect, .chart-edge.taken .flow-label rect { stroke: var(--accent); }
-.chart-start .flow-label { cursor: default; } .chart-start .flow-label text { font-weight: 700; }
-.chart-add { cursor: pointer; } .chart-add circle { fill: var(--card); stroke: var(--line); } .chart-add path { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; }
-.chart-add:is(:hover, :focus-visible) { outline: none; } .chart-add:is(:hover, :focus-visible) circle { fill: var(--accent); stroke: var(--accent); } .chart-add:is(:hover, :focus-visible) path { stroke: var(--accent-text); }
 .policy-strip { margin-top: var(--s3); display: grid; gap: var(--s1); } .policy-strip[hidden] { display: none; } .policy-strip > * { margin: 0; }
 .strip { display: flex; flex-wrap: wrap; gap: var(--s1); } .policy-strip .strip > li { padding: 0; border: 0; }
 .strip-one { display: block; width: 3.2rem; height: 3.2rem; min-height: 0; margin: 0; padding: 0; overflow: hidden; background: var(--soft); border: 2px solid transparent; border-radius: var(--control-radius); box-shadow: none; }
 .strip-one[aria-pressed=true] { border-color: var(--ok); } .strip-one img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.policy-panel { min-width: 0; } .policy-panel > * { margin: 0 0 var(--s3); } .policy-panel .conditions { width: auto; }
-.policy-panel .condition { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); } .policy-panel .condition :is(select, input) { flex: 1 1 8rem; min-width: 0; }
-.exits { display: grid; gap: var(--s2); } .goes { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s2); margin: 0; } .goes > span { white-space: nowrap; } .goes select { margin: 0; min-width: 0; width: 100%; }
-.panel-trial { padding-top: var(--s3); border-top: 1px solid var(--line); }
-.policy-panel .condition > input.regex { flex-basis: 100%; }
-input.regex { font-family: var(--mono); font-size: .92em; }
-.found > * { margin: 0 0 var(--s2); } .found-some li { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; gap: var(--s2); padding: var(--s1) 0; }
+.found-some li { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; gap: var(--s2); padding: var(--s1) 0; }
 .found-some img { width: 2.4rem; height: 2.4rem; object-fit: cover; border-radius: var(--control-radius); background: var(--soft); } .found-some li > span { display: grid; } .found-some code { font-size: .85em; }
-.caught { display: flex; flex-wrap: wrap; gap: 0 var(--s2); } .small.bad { color: var(--bad); }
+.caught { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
 .rule { padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .rule:first-child { border-top: 0; padding-top: 0; }
 .rule-head { display: flex; align-items: center; gap: var(--s2); }
 .rule-head > .switch { margin: 0; font-weight: 600; }
 .rule-head > button.more { margin: 0 0 0 auto; }
 .rule-body { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2); }
-.rule-body :is(select, button, .segs) { margin: 0; width: auto; max-width: 100%; }
+.rule-body :is(select, button, .segs) { margin: 0; width: auto; max-width: 100%; } .rule-body > .words { flex: 1 1 100%; } .goes-to { display: grid; gap: var(--s2); justify-items: start; } .goes-to > * { margin: 0; } .goes-to > .words { width: 100%; } .condition > .goes-to { flex: 1 1 100%; }
 .rule-if { flex: 0 1 auto; min-height: var(--control-h); padding: var(--s1) var(--s3); text-align: left; font-weight: 400; color: var(--text); background: var(--soft); border: 0; box-shadow: none; }
 .rule-if:hover { background: var(--tray); color: var(--text); }
 .rule.off .rule-body { opacity: .5; }
@@ -153,12 +131,6 @@ input.regex { font-family: var(--mono); font-size: .92em; }
 .moves > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .moves > li:first-child { border-top: 0; }
 .moves button, .moves .tag { margin: 0; }
-
-.conditions { display: grid; gap: var(--s3); width: min(38rem, 80vw); justify-items: start; }
-.conditions > * { margin: 0; }
-.condition { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); width: 100%; }
-.condition > * { width: auto; max-width: 100%; margin: 0; }
-.condition > input { flex: 1 1 9rem; min-width: 0; }
 
 /* a folder's pictures read as the pages of a book (reader.ts): an opening of one page or two in the same room, or the
    pages one under another; at its foot where in the book one is, and the books beside it */

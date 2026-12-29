@@ -419,7 +419,7 @@ PAGES = WEB / "src" / "pages"
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "acts.ts": 0, "sandbox.ts": 0, "use.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
            "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0, "blog.ts": 0, "block.ts": 0, "write.ts": 0, "look.ts": 0, "offers.ts": 0,
-           "browse.ts": 0, "book.ts": 0, "chart.ts": 0, "reader.ts": 0, "conditions.ts": 0, "folders.ts": 0, "lib.ts": 0, "libraries.ts": 0, "look-worker.ts": 0, "policy.ts": 0, "sort.ts": 0, "review-setting.ts": 0}
+           "browse.ts": 0, "book.ts": 0, "kit.ts": 0, "reader.ts": 0, "folders.ts": 0, "lib.ts": 0, "libraries.ts": 0, "look-worker.ts": 0, "policy.ts": 0, "sort.ts": 0, "review-setting.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 

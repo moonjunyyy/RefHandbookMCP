@@ -1,20 +1,24 @@
-"""0.29.0: folders of a library set many at once, and part of it taken back; a permission group given to one more member and
-taken from another."""
-
-ACCOUNT = "/account/api/v1"
-PHOTOS = "/photos/api/v1/libraries"
+"""0.29.0: many folders set at once, and a policy whose texts have braces in them, which were letters then like any other."""
 
 
 def day(bed):
-    sora, mina = bed.person("sora").sign_in(), bed.person("mina").sign_in()
-    lib = f"{PHOTOS}/{next(x['id'] for x in sora.get(PHOTOS)['libraries'] if x['name'] == '책장')}"
-    was = sora.get(lib)
-    # one press for three folders: two left out of the sorting, one taken as new photos
-    sora.patch(lib, {"leave": [*was["leave"], "묶음", "만화/고양이"], "inbox": [*was["inbox"], "만화/모험"]})
-    # then undone in part: the cat folder and the new photos are as they were, the bundle stays left out
-    sora.patch(lib, {"leave": [*was["leave"], "묶음"], "inbox": was["inbox"]})
-    # the project's group of who sorts the dates out: one more member has it, and the first has it no more
-    at = f"{ACCOUNT}/projects/atlas"
-    role = next(r["id"] for r in mina.get(at)["policy"]["groups"] if r["title"] == "일정 맡은이")
-    mina.put(f"{at}/members/sora/roles/{role}")
-    mina.ask("DELETE", f"{at}/members/jun/roles/{role}")
+    mina, sora = bed.person("mina").sign_in(), bed.person("sora").sign_in()
+    at = "/photos/api/v1/libraries"
+    libs = {x["name"]: x["id"] for x in mina.get(at)["libraries"]}
+    own, team = (f"{at}/{libs[x]}" for x in ("우리 사진", "답사"))
+    some = [f["path"] for f in mina.get(own)["folders"] if f["path"]]
+    mina.patch(own, {"leave": some[:3]})
+    braces(mina, team)
+    shelf = f"{at}/{next(x['id'] for x in sora.get(at)['libraries'] if x['name'] == '책장')}"
+    sora.patch(shelf, {"books": ["만화", "스캔"]})
+
+
+def braces(mina, team):
+    policy = {"start": "a", "blocks": [
+        {"id": "a", "kind": "ask", "if": {"any": True, "of": [{"field": "name", "op": "has", "value": "{원본}"}, {"field": "name", "op": "like", "value": "{*}.jpg"}]}, "yes": "put", "no": "b"},
+        {"id": "b", "kind": "ask", "if": {"of": [{"field": "name", "op": "re", "value": r"^(?P<기기>[a-z]+)_{기기}_(\d{4})"}]}, "yes": "by", "no": "w"},
+        {"id": "put", "kind": "folder", "to": "원본/{yyyy}", "then": "w"},
+        {"id": "by", "kind": "folder", "to": "기기/{기기}/{2}"},
+        {"id": "w", "kind": "weigh", "rules": [{"kind": "dated", "same": "day", "slack": "0:1", "how": "must"}, {"kind": "near", "by": "look", "if": {"of": [{"field": "name", "op": "starts", "value": "{"}]}}], "level": "0.3", "unsure": ""}]}
+    mina.patch(team, {"policy": policy})
+    mina.post(f"{team}/try", {"policy": mina.get(f"{team}/policy")["policy"]})

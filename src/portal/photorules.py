@@ -1,9 +1,11 @@
 """The policy of a person's photo folders: which folder a photo would go to, said as rules they put together themselves
 (docs/photos.md §3).
 
-A policy is a flow: blocks with arrows between them, down which each photo goes one way. A block asks something of the photo
-and sends it on by the answer (`ask`), names a folder (`folder`), or weighs all the folders against each other (`weigh`) and
-sends on the photos it is not sure of. BLOCKS says what each is and where its arrows start from; `walk` sends photos down.
+A policy is a flow of blocks (portal/blockflow.py), down which each photo goes one way. What is everybody's there is a photo's
+too: a block that asks and one that makes a value, the variables, how texts compare. What is said here is what a photo is: what
+can be asked of it (FIELDS), what is known of each from the start (OWN), and two blocks of its own (BLOCKS), one that names a
+folder (`folder`) and one that weighs all the folders against each other (`weigh`) and sends on the photos it is not sure of.
+KIT is all of it; `walk` sends photos down.
 
 What weighs is rules. Each looks at one thing — what is in the picture, when or where it was taken, how its file or the
 folders are named, where the person last put photos — and gives every folder a number from 0 to 1, or says nothing. No rule
@@ -13,8 +15,8 @@ much a rule counts is the person's (HOW), and so is for which photos it is asked
     a folder's score  =  the sum of  weight · what the rule says  over the rules that say something, by their weights;
     a rule that must hold (`must`) also puts out every folder it gives 0; one it says nothing of stays in.
 
-What a rule can be is KINDS, what a photo can be near by is SIGNALS, what can be asked of a photo is FIELDS: tables, as BLOCKS is,
-which the page draws its editor from (`tables`), so a new kind is a line here and nothing in the page.
+What a rule can be is KINDS, what a photo can be near by is SIGNALS: tables, as FIELDS and BLOCKS are, which the page draws its
+editor from (`tables`), so a new kind is a line here and nothing in the page.
 
 Nothing here touches a file: `Shelf` holds what the index knows of the photos (portal/photoindex.py) as columns.
 
@@ -23,25 +25,27 @@ Nothing here touches a file: `Shelf` holds what the index knows of the photos (p
     trial     how often a policy would have been right about photos the person has already put away
     fit       a policy put together from the person's own folders, each rule kept only if it makes it right more often
     flow_of   a list of rules, as a policy was before it was a flow, as the flow that says the same
+    worded    a policy from before there were variables in every text, as it is written now; `unworded` the way back
 """
 
 from __future__ import annotations
 
 import math
 import re
-import unicodedata
 from calendar import monthrange
 from collections import defaultdict
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from fnmatch import fnmatchcase
 from typing import Any
 
 import numpy as np
 
-from . import names
+from . import blockflow, variables
+from .blockflow import Block, Field, Known, Op, Own, Param, Reading, Trip, compare
+from .blockflow import FlowError as PolicyError
 from .i18n import N_, t
+from .variables import composed, natural
 
 DAY = 86400.0
 NEIGHBOURS = 20  # of the likeness: how many of the nearest photos speak
@@ -53,19 +57,10 @@ ASKED = 400  # photos a trial asks about
 SURE = 0.95  # what is called sure: a score from which a trial's first folder was right this often
 GAIN = 0.01  # a rule `fit` keeps makes the policy better by at least this
 MOST_RULES = 20
-MOST_BLOCKS = 60
 FALLEN = 0.3  # how sure a folder named outright is, at the most, when what was weighed before it said too little
 SHOWN = 5  # folders suggested for a photo
 LEAST = 0.01  # a score below which a folder is not worth naming
 PURE, FEW = 0.9, 25  # a condition `fit` may turn into a rule: this much of what holds to it is in one folder, at least so many
-
-
-class PolicyError(ValueError):
-    """A policy or a condition that cannot be read, in the person's words; `block`: the one it is about."""
-
-    def __init__(self, message: str, block: str = ""):
-        super().__init__(message)
-        self.block = block
 
 
 # ── what is known of the photos ───────────────────────────────────────────
@@ -135,7 +130,7 @@ class Shelf:
 
     @property
     def low(self) -> list[str]:
-        return self.keep("low", lambda: [n.lower() for n in self.names])
+        return self.keep("low", lambda: [composed(n).lower() for n in self.names])
 
     @property
     def kind(self) -> list[str]:
@@ -344,7 +339,7 @@ SLACK = {"0:0": N_("딱 맞게"), "0:1": N_("다음 날까지"), "0:3": N_("사�
          "1:1": N_("앞뒤 하루까지"), "7:7": N_("앞뒤 한 주까지"), "31:31": N_("앞뒤 한 달까지")}
 
 
-def _dated(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any]) -> np.ndarray:
+def _dated(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any], known: Known) -> np.ndarray:
     """1 for a folder whose name's days hold the photo's, 0 for another; nan for a folder whose name says no date."""
     def spans() -> tuple[np.ndarray, np.ndarray]:
         lo, hi = np.full(len(shelf.folders), np.nan), np.full(len(shelf.folders), np.nan)
@@ -368,7 +363,7 @@ def _dated(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | No
 EPOCH = date(1970, 1, 1)
 
 
-def _near(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any]) -> np.ndarray:
+def _near(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any], known: Known) -> np.ndarray:
     signal, within = SIGNALS[rule["by"]], float(rule["within"])
     deep = bool((allowed != shelf.target).any())  # some folders are out: the nearest of the others are further down
     key = (rule["by"], within, deep and signal.most > 0)
@@ -380,7 +375,7 @@ def _near(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | Non
 LATELY = {1: N_("하루"), 7: N_("한 주"), 30: N_("한 달")}
 
 
-def _used(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any]) -> np.ndarray:
+def _used(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any], known: Known) -> np.ndarray:
     """The folders the person put photos into lately, the last the most."""
     one = np.array([math.exp(-(shelf.now - shelf.used[f]) / (float(rule["lately"]) * DAY)) if f in shelf.used else 0.0 for f in shelf.folders], np.float32)
     return np.broadcast_to(one if one.max(initial=0) > 0.05 else np.full(len(one), np.nan, np.float32), (len(rows), len(shelf.folders)))
@@ -395,64 +390,13 @@ def _under(folder: str, top: str) -> bool:
     return not top or folder == top or folder.startswith(top + "/")
 
 
-def _text(test: Callable[[str, str], bool]) -> Callable[[Shelf, Any], np.ndarray]:
-    return lambda s, v: np.fromiter((test(n, str(v).lower()) for n in s.low), bool, len(s))
-
-
-def _glob(name: str, pattern: str) -> bool:
-    return fnmatchcase(name, pattern) or fnmatchcase(name.rpartition(".")[0], pattern)
-
-
-def pattern(v: Any) -> re.Pattern[str]:
-    """A regular expression as it is read here (portal/names.py), to see that it can be and what it catches; it is held to
-    names in a process of its own (`_held`)."""
-    try:
-        return names.compiled(str(v))
-    except (re.error, OverflowError, RecursionError) as e:
-        raise PolicyError(t("정규식을 읽을 수 없습니다: {why}", why=e)) from e
-
-
-def composed(text: str) -> str:
-    """A name with its letters put together, as a person types them: some systems write a syllable down in its parts."""
-    return unicodedata.normalize("NFC", text)
-
-
-def _held(shelf: Shelf, field_: str, value: str) -> list[dict[str, str] | None]:
-    """A regular expression held to every photo's name, or to every folder's: what it caught ({"1": …, "title": …}), None where it does not match."""
-    def ask() -> list[dict[str, str] | None]:
-        try:
-            return names.asked(value, [composed(x) for x in (shelf.names if field_ == "name" else shelf.folders)])
-        except TimeoutError as e:
-            raise PolicyError(t("이 정규식은 너무 오래 걸립니다: {value}", value=value)) from e
-    return shelf.keep(("re", field_, value), ask) if len(shelf) else []
-
-
-def _matches(field_: str) -> Callable[[Shelf, Any], np.ndarray]:
-    def test(s: Shelf, v: Any) -> np.ndarray:
-        ok = np.array([x is not None for x in _held(s, field_, str(v))], bool)
-        return ok[s.folder] if field_ == "folder" and len(s) else ok
-    return test
-
-
-def caught(asked: dict[str, Any], shelf: Shelf, row: int) -> dict[str, str]:
-    """What all the regular expressions of some conditions caught in one photo."""
-    out: dict[str, str] = {}
-    for c in asked["of"]:
-        if FIELDS[c["field"]].ops[c["op"]].value == "regex":
-            out |= _held(shelf, c["field"], c["value"])[row if c["field"] == "name" else shelf.folder[row]] or {}
-    return out
-
-
 def _in_folder(s: Shelf, v: Any) -> np.ndarray:
     ok = np.array([_under(f, str(v)) for f in s.folders], bool)
     return ok[s.folder] if len(s) else np.zeros(0, bool)
 
 
 def _when(s: Shelf, v: Any, after: bool) -> np.ndarray:
-    try:
-        at = (date.fromisoformat(str(v)) - EPOCH).days
-    except ValueError as e:
-        raise PolicyError(t("날짜를 읽을 수 없습니다: {value}", value=v)) from e
+    at = (date.fromisoformat(str(v)) - EPOCH).days
     return (s.day >= at) if after else (s.day >= 0) & (s.day <= at)
 
 
@@ -479,27 +423,26 @@ def _like(level: str) -> Callable[[Shelf, Any], np.ndarray]:
     return test
 
 
-@dataclass(frozen=True)
-class Op:
-    label: str  # the condition as it reads: {} is where its value stands
-    value: str  # text · regex · folder · number · date · choice · none
-    test: Callable[[Shelf, Any], np.ndarray]
-    choices: dict[str, str] | None = None  # of a choice: value -> words; None: what the photos have (`values`)
+def _clean(name: str, value: str) -> str:
+    """A variable as it goes into a folder's name: no folder more than was written, but where it is one itself ({folder})."""
+    parts = value.split("/") if name == "folder" else [value]
+    return "/".join(x for p in parts if (x := re.sub(r"[/\\\0]", " ", p).strip(" ").lstrip(". ")))
 
 
-@dataclass(frozen=True)
-class Field:
-    label: str
-    ops: dict[str, Op]
-    values: Callable[[Shelf], Iterable[str]] | None = None
+def _places(s: Shelf) -> dict[str, str]:
+    """The folders there are, with those that only hold others, by their names with the letters put together."""
+    def every() -> dict[str, str]:
+        out = {composed("/".join(p[:i])): "/".join(p[:i]) for f in s.folders if f for p in [f.split("/")] for i in range(1, len(p))}
+        return out | {composed(f): f for f in s.folders if f}
+    return s.keep("places", every)
+
+
+def _there(s: Shelf, folders: list[str]) -> list[bool]:
+    return [composed(f) in _places(s) for f in folders]
 
 
 FIELDS: dict[str, Field] = {
-    "name": Field(N_("파일 이름"), {
-        "has": Op(N_("{} 이(가) 들어 있음"), "text", _text(lambda n, v: v in n)),
-        "starts": Op(N_("{} (으)로 시작"), "text", _text(str.startswith)),
-        "like": Op(N_("{} 꼴 (* 은 아무 글자)"), "text", _text(_glob)),
-        "re": Op(N_("정규식 {} 에 맞음"), "regex", _matches("name"))}),
+    "name": Field(N_("파일 이름"), compare("has", "hasnt", "starts", "ends", "like", "re"), texts=lambda s: s.names),
     "look": Field(N_("모습"), {
         # measured on a library of 42,288: of a folder's own photos 26, 65 and 87 % are so near to another of it, of others' 0.4, 5 and 22 %
         "0.8": Op(N_("{} 의 사진과 아주 닮음"), "folder", _like("0.8")),
@@ -520,36 +463,75 @@ FIELDS: dict[str, Field] = {
     "size": Field(N_("긴 쪽의 픽셀"), {
         "least": Op(N_("{} 이상"), "number", lambda s, v: np.maximum(s.width, s.height) >= float(v)),
         "most": Op(N_("{} 이하"), "number", lambda s, v: (s.width > 0) & (np.maximum(s.width, s.height) <= float(v)))}),
-    "folder": Field(N_("지금 있는 폴더"), {"in": Op(N_("{} 안"), "folder", _in_folder), "re": Op(N_("정규식 {} 에 맞음"), "regex", _matches("folder"))}),
+    "folder": Field(N_("지금 있는 폴더"), {"in": Op(N_("{} 안"), "folder", _in_folder)} | compare("has", "hasnt", "re"),
+                    texts=lambda s: s.keep("folder of each", lambda: [s.folders[f] for f in s.folder])),
+    "there": Field(N_("이미 있는 폴더인지"), {
+        "is": Op(N_("{} 이(가) 있음"), "goes", each=_there, put=_clean),
+        "not": Op(N_("{} 이(가) 아직 없음"), "goes", each=lambda s, v: [not x for x in _there(s, v)], put=_clean)}),
+}
+
+
+def _of_day(how: Callable[[date], str]) -> Callable[[Shelf, Sequence[int]], list[str]]:
+    return lambda s, rows: ["" if (d := int(s.day[r])) < 0 else how(EPOCH + timedelta(days=d)) for r in rows]
+
+
+def _stem(name: str) -> str:
+    return composed(name.rpartition(".")[0] or name)
+
+
+def _numbers(s: Shelf, rows: Sequence[int]) -> list[str]:
+    return [m[2] if (m := NUMBER.search(_stem(s.names[r]))) else "" for r in rows]
+
+
+OWN: dict[str, Own] = {
+    "yyyy": Own(N_("연도"), _of_day(lambda d: f"{d.year:04d}")), "mm": Own(N_("월"), _of_day(lambda d: f"{d.month:02d}")), "dd": Own(N_("일"), _of_day(lambda d: f"{d.day:02d}")),
+    "camera": Own(N_("카메라"), lambda s, rows: [s.camera[r] for r in rows]),
+    "kind": Own(N_("파일 종류"), lambda s, rows: [s.kind[r] for r in rows]),
+    "name": Own(N_("파일 이름"), lambda s, rows: [_stem(s.names[r]) for r in rows]),
+    "number": Own(N_("이름의 번호"), _numbers),
+    "folder": Own(N_("지금 있는 폴더"), lambda s, rows: [s.folders[s.folder[r]] for r in rows]),
+    "hh": Own(N_("찍은 시"), lambda s, rows: ["" if np.isnan(s.taken[r]) else f"{int(s.taken[r] % DAY // 3600):02d}" for r in rows]),
+    "width": Own(N_("가로 픽셀"), lambda s, rows: [str(int(s.width[r])) if s.width[r] else "" for r in rows]),
+    "height": Own(N_("세로 픽셀"), lambda s, rows: [str(int(s.height[r])) if s.height[r] else "" for r in rows]),
 }
 
 
 def holds(shelf: Shelf, asked: dict[str, Any] | None) -> np.ndarray:
     """Which photos hold to the conditions: {any: false, of: [{field, op, value}]}; to none asked, all do."""
-    of = (asked or {}).get("of") or []
-    if not of:
+    if not (asked or {}).get("of"):
         return np.ones(len(shelf), bool)
-    each = [shelf.keep(("holds", c["field"], c["op"], str(c.get("value", ""))), lambda c=c: FIELDS[c["field"]].ops[c["op"]].test(shelf, c.get("value", ""))) for c in of]
-    return np.logical_or.reduce(each) if (asked or {}).get("any") else np.logical_and.reduce(each)
+    return np.array(blockflow.holds(KIT, asked, Known(KIT, shelf, range(len(shelf))))[0], bool)
 
 
 # ── the kinds of rule ─────────────────────────────────────────────────────
 
-PLACES = {"yyyy": N_("연도"), "mm": N_("월"), "dd": N_("일"), "camera": N_("카메라"), "kind": N_("파일 종류")}
+def _filled(known: Known, i: int, folder: str) -> str | None:
+    """The folder a photo goes to, by the name it has there already, however its letters were written down; None when the
+    photo does not say what is to be filled in."""
+    to = known.filled(i, folder, put=_clean)
+    return to and _places(known.things).get(composed(to), to)
 
 
-def _filled(shelf: Shelf, row: int, folder: str, caught: dict[str, str] | None = None) -> str | None:
-    """A folder with places to fill ({yyyy}/{mm}), for one photo; None when the photo does not say what is asked. `caught`:
-    what the regular expressions on its way caught ({1}, {title})."""
-    known: dict[str, str] = {k: re.sub(r"[/\\\0]", " ", v).strip().lstrip(".") for k, v in ((caught or {}) | {"camera": shelf.camera[row]}).items()} | {"kind": shelf.kind[row]}
-    if shelf.day[row] >= 0:
-        d = EPOCH + timedelta(days=int(shelf.day[row]))
-        known |= {"yyyy": f"{d.year:04d}", "mm": f"{d.month:02d}", "dd": f"{d.day:02d}"}
-    out = folder
-    for k in re.findall(r"\{(\w+)\}", folder):
-        if not known.get(k):
-            return None
-        out = out.replace(f"{{{k}}}", known[k])
+BY_NAME = {"in": N_("폴더 이름이 이 글 안에 있음"), "has": N_("폴더 이름 안에 이 글이 있음"), "is": N_("폴더 이름이 이 글과 같음")}
+
+
+def _plain(text: str) -> str:
+    """Letters and numbers alone: 긴 항해, 긴_항해 and [긴항해] are one name."""
+    return re.sub(r"[\W_]+", "", variables.folded(text))
+
+
+def _named(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any], known: Known) -> np.ndarray:
+    """1 for a folder whose own name goes with the text, a half for one that is in such a folder, 0 for another; nan for a photo
+    that does not say what is in the text."""
+    parts = shelf.keep("plain names", lambda: [[_plain(x) for x in f.split("/")] for f in shelf.folders])
+    test = {"in": lambda f, v: len(f) > 1 and f in v, "has": lambda f, v: v in f, "is": lambda f, v: f == v}[rule["way"]]
+    out = np.full((len(rows), len(shelf.folders)), np.nan, np.float32)
+    told: dict[str, np.ndarray] = {}
+    for i in range(len(rows)):
+        if v := _plain(known.filled(i, rule["text"]) or ""):
+            if v not in told:
+                told[v] = np.array([1.0 if test(p[-1], v) else 0.5 if any(test(x, v) for x in p[:-1]) else 0.0 for p in parts], np.float32)
+            out[i] = told[v]
     return out
 
 
@@ -557,8 +539,8 @@ def _filled(shelf: Shelf, row: int, folder: str, caught: dict[str, str] | None =
 class Kind:
     label: str
     about: str
-    options: dict[str, dict[str, Any]]  # name -> {label, choices: {value: words}} or {label, folder: True}
-    says: Callable[[dict[str, Any], Shelf, np.ndarray, "Hide | None", np.ndarray, dict[Any, Any]], np.ndarray] | None  # None: it names the folder itself (put)
+    options: dict[str, dict[str, Any]]  # name -> {label, choices: {value: words}}, {label, folder: True} or {label, text: what a new rule has}
+    says: Callable[[dict[str, Any], Shelf, np.ndarray, "Hide | None", np.ndarray, dict[Any, Any], Known], np.ndarray] | None  # None: it names the folder itself (put)
     tries: tuple[dict[str, Any], ...] = ()  # what `fit` tries of it
     why: Callable[[dict[str, Any]], str] = lambda r: ""
 
@@ -574,39 +556,25 @@ KINDS: dict[str, Kind] = {
                   _dated, tuple({"same": s, "slack": k} for s in SAME for k in (("0:0",) if s == "year" else ("0:0", "0:1", "0:7", "0:31", "31:31"))), lambda r: SAME[r["same"]]),
     "used": Kind(N_("요즘 넣은 폴더"), N_("이 사이트에서 최근에 사진을 옮겨 넣은 폴더를 앞에 둡니다."),
                  {"lately": {"label": N_("최근"), "choices": {str(k): w for k, w in LATELY.items()}}}, _used, (), lambda r: N_("요즘 넣은 폴더")),
-    "put": Kind(N_("조건에 맞으면 이 폴더"), N_("조건에 맞는 사진에 이 폴더를 맨 앞에 제안합니다. 없는 폴더면 옮길 때 만듭니다."),
-                {"to": {"label": N_("폴더"), "folder": True, "places": PLACES}}, None),
+    "named": Kind(N_("이름이 맞는 폴더"), N_("폴더 이름과 글을 견줍니다. 띄어쓰기와 부호는 보지 않고, 맞는 폴더 안의 폴더는 절반으로 칩니다."),
+                  {"way": {"label": N_("맞는 것"), "choices": BY_NAME}, "text": {"label": N_("글"), "text": "{name}"}}, _named, (), lambda r: N_("이름이 맞는 폴더")),
+    "put": Kind(N_("조건에 맞으면 이 폴더"), N_("조건에 맞는 사진에 이 폴더를 맨 앞에 제안합니다. 없는 폴더면 옮길 때 만듭니다."), {"to": {"label": N_("폴더"), "folder": True}}, None),
 }
 HOW: dict[str, tuple[str, float]] = {"must": (N_("꼭 맞아야"), 2.0), "much": (N_("많이"), 3.0), "some": (N_("보통"), 2.0), "little": (N_("조금"), 1.0)}
 
 
 def tables(shelf: Shelf | None = None) -> dict[str, Any]:
-    """The three tables in the reader's language, for the page to draw a policy and its editor from; with a shelf, what its
-    photos have for a choice that is theirs (their cameras, their kinds of file), the most frequent first."""
+    """What a flow of photos is made of (blockflow.tables), and the kinds of rule a `weigh` has, in the reader's language."""
     def said(o: dict[str, Any]) -> dict[str, Any]:
-        out = {"label": t(o["label"])}
-        for k in ("choices", "places"):
-            if k in o:
-                out[k] = [[v, t(w)] for v, w in o[k].items()]
+        out = {"label": t(o["label"])} | {k: o[k] for k in ("text",) if k in o}
+        if "choices" in o:
+            out["choices"] = [[v, t(w)] for v, w in o["choices"].items()]
         if "by" in o:
             out["by"] = {k: [[v, t(w)] for v, w in c.items()] for k, c in o["by"].items()}
-        return out | ({"folder": True} if o.get("folder") else {})
-
-    def values(f: Field) -> list[list[str]]:
-        n: dict[str, int] = defaultdict(int)
-        for v in (f.values(shelf) if shelf is not None and f.values else ()):
-            if v:
-                n[v] += 1
-        return [[v, v] for v, _ in sorted(n.items(), key=lambda x: (-x[1], x[0]))[:60]]
-    return {
+        return out
+    return blockflow.tables(KIT, shelf) | {
         "kinds": [{"id": k, "label": t(x.label), "about": t(x.about), "options": {n: said(o) for n, o in x.options.items()}} for k, x in KINDS.items() if x.says is not None],
-        "how": [[k, t(w)] for k, (w, _) in HOW.items()],
-        "blocks": [{"id": k, "label": t(b.label), "about": t(b.about), "exits": [[e, t(w)] for e, w in b.exits.items()]} for k, b in BLOCKS.items()],
-        "levels": [[k, t(w)] for k, w in LEVELS.items()],
-        "places": [[k, t(w)] for k, w in PLACES.items()],
-        "fields": [{"id": k, "label": t(f.label), "ops": [{"id": o, "label": t(x.label), "value": x.value,
-                    "choices": [[v, t(w)] for v, w in x.choices.items()] if x.choices else values(f) if x.value == "choice" else []} for o, x in f.ops.items()]} for k, f in FIELDS.items()],
-    }
+        "how": [[k, t(w)] for k, (w, _) in HOW.items()]}
 
 
 # ── a policy, read ────────────────────────────────────────────────────────
@@ -622,51 +590,29 @@ def _folder(v: Any) -> str:
 
 
 def conditions(d: Any) -> dict[str, Any]:
-    """Conditions as kept, from what a page sent: only what the tables know."""
-    of = []
-    for c in (d.get("of") if isinstance(d, dict) else None) or []:
-        f = FIELDS.get(str(c.get("field"))) if isinstance(c, dict) else None
-        op = f.ops.get(str(c.get("op"))) if f else None
-        if not op:
-            raise PolicyError(t("모르는 조건입니다."))
-        v = str(c.get("value") if c.get("value") is not None else "").strip()[:200]
-        if op.value in ("text", "regex"):
-            v = str(c.get("value") or "")[:200] if op.value == "regex" else str(c.get("value") or "")[:200].lstrip()  # a space at its end is meant
-        if op.value == "folder":
-            v = _folder(v)
-        elif op.value == "number":
-            if not re.fullmatch(r"\d{1,6}", v):
-                raise PolicyError(t("{field}: 수를 적으세요.", field=t(f.label)))
-        elif op.value == "date":
-            _when(EMPTY, v, True)
-        elif op.value == "choice" and op.choices and v not in op.choices:
-            raise PolicyError(t("모르는 조건입니다."))
-        elif op.value in ("text", "regex", "choice") and not v:
-            raise PolicyError(t("{field}: 값을 적으세요.", field=t(f.label)))
-        elif op.value == "regex":
-            pattern(v)
-        of.append({"field": c["field"], "op": c["op"], "value": "" if op.value == "none" else v})
-    if len(of) > MOST_RULES:
-        raise PolicyError(t("조건은 {n}개까지입니다.", n=MOST_RULES))
-    return {"any": bool(d.get("any")) if isinstance(d, dict) else False, "of": of}
+    """Conditions as kept, from what a page sent (the search's, which stand in no flow)."""
+    return blockflow.conditions(KIT, d)
 
 
-def listed(rules: Any, places: tuple[str, ...] = tuple(PLACES)) -> list[dict[str, Any]]:
+def listed(rules: Any, known: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """Rules as kept, from what a page sent (or an earlier version kept): each with every option of its kind."""
     if not isinstance(rules, list):
         raise PolicyError(t("정책을 읽을 수 없습니다."))
     if len(rules) > MOST_RULES:
         raise PolicyError(t("규칙은 {n}개까지입니다.", n=MOST_RULES))
     out = []
+    reading = Reading(KIT, frozenset(OWN if known is None else known))
     for r in rules:
         kind = KINDS.get(str(r.get("kind"))) if isinstance(r, dict) else None
         if kind is None:
             raise PolicyError(t("모르는 규칙입니다."))
-        one: dict[str, Any] = {"kind": r["kind"], "on": r.get("on") is not False, "how": r.get("how") if r.get("how") in HOW else "some", "if": conditions(r.get("if") or {})}
+        one: dict[str, Any] = {"kind": r["kind"], "on": r.get("on") is not False, "how": r.get("how") if r.get("how") in HOW else "some", "if": blockflow.conditions(KIT, r.get("if") or {}, reading.known)}
         for name, o in kind.options.items():
             v = r.get(name)
-            if o.get("folder"):
-                one[name] = _goes(v, places)
+            if o.get("folder") or "text" in o:
+                one[name] = _goes(reading, v) if o.get("folder") else KIT.type("text")(reading, v if v is not None else o["text"])
+                if not one[name].strip():
+                    raise PolicyError(t("{field}: 값을 적으세요.", field=t(kind.label)))
                 continue
             may = o["by"][one["by"]] if "by" in o else o["choices"]
             got = next((k for k in may if str(k) == str(v) or _number(k) == _number(v) is not None), None)
@@ -677,32 +623,86 @@ def listed(rules: Any, places: tuple[str, ...] = tuple(PLACES)) -> list[dict[str
     return out
 
 
-def _goes(v: Any, places: Iterable[str]) -> str:
-    """A folder photos go to, with places to fill that are among these."""
+def _goes(r: Reading, v: Any) -> str:
+    """A folder photos go to, with places in it that are variables there are."""
     to = _folder(v).strip("/")
     if not to:
         raise PolicyError(t("넣을 폴더를 적으세요."))
-    if bad := [k for k in re.findall(r"\{([^}]*)\}", to) if k not in places]:
-        raise PolicyError(t("{{{name}}} 은(는) 쓸 수 없는 자리입니다.", name=bad[0]))
-    return to
+    return blockflow.placed(r, to)
+
+
+def _rules(r: Reading, v: Any) -> list[dict[str, Any]]:
+    out = listed(v or [], r.known)
+    if any(KINDS[x["kind"]].says is None for x in out):
+        raise PolicyError(t("모르는 규칙입니다."))
+    return out
 
 
 # ── a policy as a flow ────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class Block:
-    label: str
-    about: str
-    exits: dict[str, str]  # exit -> words; each leads to a block, or ('') to the end
+@dataclass
+class Notes:
+    """What the blocks said of some photos: of each the folders it would go to ({folder, score, why: [[block, rule, how much]],
+    new}), those a block was sure enough of and those weighed too lightly, and how sure a folder named further down may be."""
+    most: int
+    here: bool  # the folder a photo is in may be named (a trial's question)
+    hide: Hide | None
+    strong: list[list[dict[str, Any]]]
+    weak: list[list[dict[str, Any]]]
+    trust: list[float]
 
 
-BLOCKS: dict[str, Block] = {
-    "ask": Block(N_("조건으로 나누기"), N_("사진마다 조건을 묻고, 맞으면 한쪽으로, 아니면 다른 쪽으로 보냅니다."), {"yes": N_("맞으면"), "no": N_("아니면")}),
-    "folder": Block(N_("이 폴더로"), N_("여기 온 사진에 이 폴더를 제안합니다. 없는 폴더면 옮길 때 만듭니다. 이어지는 화살표가 있으면 그다음 후보도 함께 찾습니다."), {"then": N_("다음 후보")}),
-    "weigh": Block(N_("견주어 고르기"), N_("폴더마다 점수를 매겨 높은 것부터 제안합니다. 첫 제안이 약하면 다른 쪽으로 보내, 그쪽의 말을 앞에 둘 수 있습니다."), {"unsure": N_("약하면")}),
-}
+def _goes_to(b: dict[str, Any], trip: Trip, some: list[int]) -> list[tuple[str, list[int]]]:
+    s, notes = trip.things, trip.mine
+    known = s.keep("every folder", lambda: set(s.folders))
+    for j in some:
+        to = _filled(trip.known, j, b["to"])
+        if to and (notes.here or to != s.folders[s.folder[trip.rows[j]]]):
+            notes.strong[j].append({"folder": to, "score": notes.trust[j], "why": [[b["id"], 0, 1.0]], "new": to not in known})
+    return [("then", some)]
+
+
+def _would_go(b: dict[str, Any], trip: Trip, some: list[int]) -> list[dict[str, str] | None]:
+    return [{"": to} if (to := _filled(trip.known, j, b["to"])) else None for j in some]
+
+
+def _weighs(b: dict[str, Any], trip: Trip, some: list[int]) -> list[tuple[str, list[int]]]:
+    s, notes = trip.things, trip.mine
+    use = [i for i, r in enumerate(b["rules"]) if r["on"]]
+    score, said = together([b["rules"][i] for i in use], s, np.asarray(trip.rows)[some], notes.hide, known=trip.known.part(some))
+    level = float(b["level"])
+    on, ends = [], []
+    for k, j in enumerate(some):
+        own = s.folders[s.folder[trip.rows[j]]]
+        mine: list[dict[str, Any]] = []
+        for f in np.argsort(-score[k], kind="stable")[:notes.most + 1] if use else ():
+            if score[k, f] < LEAST or len(mine) >= notes.most:
+                break
+            if notes.here or s.folders[f] != own:
+                mine.append({"folder": s.folders[f], "score": round(float(score[k, f]), 4), "new": False,
+                             "why": [[b["id"], i, round(float(x[k, f]), 3)] for i, x in zip(use, said) if x[k, f] > 0]})
+        if b["unsure"] and (not mine or mine[0]["score"] < level):
+            notes.weak[j] = mine + notes.weak[j]
+            notes.trust[j] = min(notes.trust[j], max(level, FALLEN))
+            on.append(j)
+        else:
+            notes.strong[j] += mine
+            ends.append(j)
+    return [("unsure", on), ("", ends)]
+
+
+START: list[dict[str, Any]] = [{"kind": "near", "by": "look"}, {"kind": "near", "by": "time"}]  # what a new library begins with, until it is fitted
 LEVELS = {"0": N_("제안할 폴더가 없을 때"), "0.3": N_("첫 제안이 30% 아래일 때"), "0.5": N_("첫 제안이 50% 아래일 때"), "0.7": N_("첫 제안이 70% 아래일 때")}
+BLOCKS: dict[str, Block] = {
+    "ask": replace(blockflow.ASK, about=N_("사진마다 조건을 묻고, 맞으면 한쪽으로, 아니면 다른 쪽으로 보냅니다. 정규식의 괄호가 잡은 것은 그 아래 블록들에서 변수로 쓸 수 있습니다.")),
+    "folder": Block(N_("이 폴더로"), N_("여기 온 사진에 이 폴더를 제안합니다. 없는 폴더면 옮길 때 만듭니다. 이어지는 화살표가 있으면 그다음 후보도 함께 찾습니다."), {"then": N_("다음 후보")},
+                    {"to": Param(N_("폴더"), "goes", empty=N_("넣을 폴더를 고르세요."))}, _goes_to, _would_go, quick="then", shape="round"),
+    "weigh": Block(N_("견주어 고르기"), N_("폴더마다 점수를 매겨 높은 것부터 제안합니다. 첫 제안이 약하면 다른 쪽으로 보내, 그쪽의 말을 앞에 둘 수 있습니다."), {"unsure": N_("약하면")},
+                   {"rules": Param(N_("규칙"), "rules", plain=[{"kind": "near", "on": True, "how": "some", "if": blockflow.NONE, "by": "look", "within": "0.0"}]), "level": Param(N_("약하다는 것은"), "choice", choices=LEVELS, only={"unsure": ()}, plain="0")}, _weighs, quick="unsure"),
+    "make": blockflow.MAKE,
+}
+KIT = blockflow.Kit(FIELDS, OWN, BLOCKS, {"folder": lambda r, v: _folder(v), "goes": _goes, "rules": _rules}, most=MOST_RULES)
 
 
 def flow_of(rules: list[dict[str, Any]]) -> dict[str, Any]:
@@ -725,11 +725,15 @@ def flow_of(rules: list[dict[str, Any]]) -> dict[str, Any]:
     return {"start": blocks[0]["id"] if on or scored else "", "blocks": blocks}
 
 
+PLACES = ("yyyy", "mm", "dd", "camera", "kind")  # what a photo said of itself in the releases before there were variables in every text
+
+
 def rules_of(p: dict[str, Any]) -> dict[str, Any]:
     """What of a flow a list of rules can say, for a release from before there were flows: down its main way, each condition
-    whose "yes" names a folder, then what weighs. A flow that was such a list is that list again."""
+    whose "yes" names a folder, then what weighs. A flow that was such a list is that list again. (The flow as 0.25.0 kept
+    it: `unworded` comes first.)"""
     by, out, seen = {b["id"]: b for b in p["blocks"]}, [], set()
-    old = lambda b: not any(FIELDS[c["field"]].ops[c["op"]].value == "regex" for c in b["if"]["of"])  # noqa: E731 — it knew no regular expression
+    old = lambda b: not any(blockflow.regex(KIT, c) for c in b["if"]["of"])  # noqa: E731 — it knew no regular expression
 
     def named(b: dict[str, Any], on: bool) -> None:
         to = by.get(b["yes"])
@@ -760,73 +764,80 @@ def as_rules(p: dict[str, Any]) -> bool:
     return plain(p) == plain(flow_of(rules_of(p)["rules"]))
 
 
+def worded(p: dict[str, Any]) -> dict[str, Any]:
+    """A policy as the releases before 0.30.0 wrote it (a flow, or a list of rules), written as it is now: where braces were
+    letters like any other, they are made to stand for themselves."""
+    def where(w: dict[str, Any]) -> dict[str, Any]:
+        return w | {"of": [c | {"value": variables.plainly(c["value"], c["op"] == "re")} if c["field"] == "name" or c["op"] == "re" else c for c in w["of"]]}
+
+    def one(x: dict[str, Any]) -> dict[str, Any]:
+        out = dict(x)
+        if x.get("if"):
+            out["if"] = where(x["if"])
+        if "to" in x:
+            out["to"] = re.sub(r"\{\w+\}|[{}]", lambda m: m[0] if len(m[0]) > 1 else m[0] * 2, x["to"]) if re.search(r"\{\{|\}\}", x["to"]) else x["to"]
+        if "rules" in x:
+            out["rules"] = [one(r) for r in x["rules"]]
+        return out
+    return one(p) if "rules" in p else p | {"blocks": [one(b) for b in p["blocks"]]}
+
+
+def unworded(p: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """And back: what of a flow 0.25.0 to 0.29.x can say, and whether that is all of it. A block they cannot say is left out,
+    and what led to it leads on (of one that asks, to where it sent the others)."""
+    whole = True
+
+    def where(w: dict[str, Any]) -> dict[str, Any] | None:
+        of = []
+        for c in w["of"]:
+            v = c["value"]
+            if c["field"] in (blockflow.VALUE, "there") or (c["field"], c["op"]) in (("name", "hasnt"), ("name", "ends"), ("folder", "has"), ("folder", "hasnt")):
+                return None
+            if c["field"] == "name" or c["op"] == "re":
+                v = variables.literal(v, c["op"] == "re")
+                if v is None:
+                    return None
+            of.append(c | {"value": v})
+        return w | {"of": of}
+    asks = {b["id"]: where(b["if"]) for b in p["blocks"] if b["kind"] == "ask"}
+    caught = {k for w in asks.values() if w for c in w["of"] if c["op"] == "re" for k in blockflow.groups(c["value"])}
+
+    def folder(to: str) -> str | None:
+        out = ""
+        for x in variables.pieces(to):
+            if isinstance(x, str):
+                out += x
+            elif x.form or (x.name not in PLACES and x.name not in caught):
+                return None
+            else:
+                out += f"{{{x.name}}}"
+        return out if len(re.findall(r"\{\w+\}", out)) == len(variables.uses(to)) else None
+    blocks, gone = [], {}
+    for b in p["blocks"]:
+        one = b
+        if b["kind"] == "ask":
+            one = b | {"if": asks[b["id"]]}
+        elif b["kind"] == "folder":
+            one = b | {"to": folder(b["to"])}
+        elif b["kind"] == "weigh":
+            rules = [r | {"if": w} for r in b["rules"] if r["kind"] != "named" and (w := where(r["if"])) is not None]
+            whole &= len(rules) == len(b["rules"])
+            one = b | {"rules": rules}
+        if b["kind"] == "make" or one.get("if", 0) is None or one.get("to", 0) is None:
+            whole, gone[b["id"]] = False, b[list(BLOCKS[b["kind"]].exits)[-1]]
+        else:
+            blocks.append(one)
+
+    def on(i: str) -> str:
+        while i in gone:
+            i = gone[i]
+        return i
+    return {"start": on(p["start"]), "blocks": [b | {e: on(b[e]) for e in BLOCKS[b["kind"]].exits} for b in blocks]}, whole
+
+
 def policy(d: Any) -> dict[str, Any]:
     """A policy as kept, from what a page sent: a flow with every block whole — or a list of rules, as the flow that says the same."""
-    if isinstance(d, dict) and "rules" in d:
-        return flow_of(listed(d["rules"]))
-    blocks = d.get("blocks") if isinstance(d, dict) else None
-    if not isinstance(blocks, list) or not all(isinstance(b, dict) and b.get("kind") in BLOCKS and re.fullmatch(r"[a-z0-9]{1,12}", str(b.get("id"))) for b in blocks):
-        raise PolicyError(t("정책을 읽을 수 없습니다."))
-    if len(blocks) > MOST_BLOCKS:
-        raise PolicyError(t("블록은 {n}개까지입니다.", n=MOST_BLOCKS))
-    known = {b["id"] for b in blocks}
-    if len(known) != len(blocks) or any(b.get(e) and b[e] not in known for b in blocks for e in BLOCKS[b["kind"]].exits) or (d.get("start") and d["start"] not in known):
-        raise PolicyError(t("정책을 읽을 수 없습니다."))
-    out = []
-    asked = {b["id"]: conditions(b.get("if") or {}) for b in blocks if b["kind"] == "ask"}
-    places = {*PLACES, *(k for c in asked.values() for x in c["of"] if FIELDS[x["field"]].ops[x["op"]].value == "regex" for k in groups(x["value"]))}
-    for b in blocks:
-        one: dict[str, Any] = {"id": b["id"], "kind": b["kind"]}
-        if b["kind"] == "ask":
-            one["if"] = asked[b["id"]]
-            if not one["if"]["of"]:
-                raise PolicyError(t("조건을 하나는 적으세요."), b["id"])
-        elif b["kind"] == "folder":
-            try:
-                one["to"] = _goes(b.get("to"), places)
-            except PolicyError as e:
-                raise PolicyError(str(e), b["id"]) from e
-        else:
-            one["rules"] = listed(b.get("rules") or [])
-            if any(KINDS[r["kind"]].says is None for r in one["rules"]):
-                raise PolicyError(t("모르는 규칙입니다."), b["id"])
-            one["level"] = str(b.get("level")) if str(b.get("level")) in LEVELS else "0"
-        out.append(one | {e: str(b.get(e) or "") for e in BLOCKS[b["kind"]].exits})
-    made = {"start": str(d.get("start") or ""), "blocks": out}
-    ordered(made)
-    return made
-
-
-def groups(value: str) -> list[str]:
-    """The names of what a regular expression's brackets catch: 1, 2 … and those that were given one."""
-    p = pattern(value)
-    return [*(str(i) for i in range(1, p.groups + 1)), *p.groupindex]
-
-
-def ordered(p: dict[str, Any]) -> list[dict[str, Any]]:
-    """The blocks a photo can come to, each after all that lead to it. An arrow that leads back is refused: a photo goes one way."""
-    by = {b["id"]: b for b in p["blocks"]}
-    out: list[dict[str, Any]] = []
-    done: dict[str, bool] = {}  # block -> whether all that follows it was seen to; False: we are below it
-
-    def down(i: str) -> None:
-        if not i or done.get(i):
-            return
-        if i in done:
-            raise PolicyError(t("화살표가 왔던 블록으로 돌아갑니다. 사진은 한 방향으로만 지나갑니다."), i)
-        done[i] = False
-        for e in BLOCKS[by[i]["kind"]].exits:
-            down(by[i][e])
-        done[i] = True
-        out.append(by[i])
-    for b in [p["start"], *by]:  # what nothing leads to must be no ring either: it may be joined later
-        down(b)
-    out.reverse()
-    reach = {p["start"]}
-    for b in out:
-        if b["id"] in reach:
-            reach |= {b[e] for e in BLOCKS[b["kind"]].exits}
-    return [b for b in out if b["id"] in reach]
+    return flow_of(listed(d["rules"])) if isinstance(d, dict) and "rules" in d else blockflow.read(KIT, d)
 
 
 def _number(v: Any) -> float | None:
@@ -836,25 +847,22 @@ def _number(v: Any) -> float | None:
         return None
 
 
-START: list[dict[str, Any]] = [{"kind": "near", "by": "look"}, {"kind": "near", "by": "time"}]  # what a new library begins with, until it is fitted
-
-
 # ── a policy, asked ───────────────────────────────────────────────────────
 
 
-def _says(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any]) -> np.ndarray:
+def _says(rule: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None, allowed: np.ndarray, kept: dict[Any, Any], known: Known) -> np.ndarray:
     """What one rule says of every folder for each photo: nan where it says nothing. `kept`: what was found near these photos."""
-    said = np.array(KINDS[rule["kind"]].says(rule, shelf, rows, hide, allowed, kept), np.float32)  # type: ignore[misc]
+    said = np.array(KINDS[rule["kind"]].says(rule, shelf, rows, hide, allowed, kept, known), np.float32)  # type: ignore[misc]
     if rule["if"]["of"]:
-        said[~holds(shelf, rule["if"])[rows]] = np.nan
+        said[~np.array(blockflow.holds(KIT, rule["if"], known)[0], bool)] = np.nan
     return said
 
 
 def together(rules: list[dict[str, Any]], shelf: Shelf, rows: np.ndarray, hide: Hide | None = None, kept: dict[Any, Any] | None = None,
-             told: dict[Any, np.ndarray] | None = None) -> tuple[np.ndarray, list[np.ndarray]]:
+             told: dict[Any, np.ndarray] | None = None, known: Known | None = None) -> tuple[np.ndarray, list[np.ndarray]]:
     """The folders' scores for each photo, -1 for a folder that is out, and what each rule said. The rules that must hold are
     asked first: the others look only at what is in the folders these leave. `told`: answers kept from one call to the next."""
-    kept, told = {} if kept is None else kept, {} if told is None else told
+    kept, told, known = {} if kept is None else kept, {} if told is None else told, known or Known(KIT, shelf, rows)
     allowed = np.broadcast_to(shelf.target, (len(rows), len(shelf.folders))).copy()
     said: list[np.ndarray] = [np.zeros(0)] * len(rules)
     musts: tuple[str, ...] = ()
@@ -864,7 +872,7 @@ def together(rules: list[dict[str, Any]], shelf: Shelf, rows: np.ndarray, hide: 
         if (one, musts) not in told:
             if len(told) >= 80:  # a row a photo, a column a folder: not without end
                 told.clear()
-            told[one, musts] = _says(r, shelf, rows, hide, allowed, kept)
+            told[one, musts] = _says(r, shelf, rows, hide, allowed, kept, known)
         said[i] = told[one, musts]
         if r["how"] == "must":
             allowed &= np.isnan(said[i]) | (said[i] > 0)
@@ -885,11 +893,12 @@ def _word(rule: dict[str, Any]) -> str:
 def _puts(rules: list[dict[str, Any]], shelf: Shelf, rows: np.ndarray) -> list[list[tuple[int, str]]]:
     """The folders these rules name outright for each photo, while a policy is made: (the rule, the folder), in their order."""
     out: list[list[tuple[int, str]]] = [[] for _ in rows]
+    known = Known(KIT, shelf, rows)
     for i, r in enumerate(rules):
         if r["on"] and KINDS[r["kind"]].says is None:
             ok = holds(shelf, r["if"])[rows]
             for j in np.flatnonzero(ok):
-                if to := _filled(shelf, int(rows[j]), r["to"]):
+                if to := _filled(known, int(j), r["to"]):
                     out[j].append((i, to))
     return out
 
@@ -897,81 +906,30 @@ def _puts(rules: list[dict[str, Any]], shelf: Shelf, rows: np.ndarray) -> list[l
 @dataclass
 class Walk:
     """What a flow said of some photos: of each the folders it would go to, best first ({folder, score, why: [[block, rule,
-    how much]], new}), and its way ([block, exit], the last with the exit it did not take when it ended there)."""
+    how much]], new}), its way ([block, exit], the last with the exit it did not take when it ended there), and the variables
+    it came to have."""
     folders: list[list[dict[str, Any]]]
     ways: list[list[list[str]]]
+    known: Known
 
 
 def walk(p: dict[str, Any], shelf: Shelf, rows: np.ndarray, hide: Hide | None = None, most: int = SHOWN, here: bool = False) -> Walk:
     """Sends photos down the flow. `here`: the folder a photo is in may be named (a trial's question), else it is left out."""
-    known = {f: i for i, f in enumerate(shelf.folders)}
     n = len(rows)
-    strong: list[list[dict[str, Any]]] = [[] for _ in range(n)]
-    weak: list[list[dict[str, Any]]] = [[] for _ in range(n)]
-    ways: list[list[list[str]]] = [[] for _ in range(n)]
-    got: list[dict[str, str]] = [{} for _ in range(n)]
-    trust = [1.0] * n
-    at: dict[str, list[int]] = {p["start"]: list(range(n))}
-
-    def on(b: dict[str, Any], exit_: str, some: Iterable[int]) -> None:
-        for j in some:
-            ways[j].append([b["id"], exit_])
-            at.setdefault(b[exit_], []).append(j)
-
-    for b in ordered(p):
-        some = at.get(b["id"])
-        if not some:
-            continue
-        if b["kind"] == "ask":
-            ok = holds(shelf, b["if"])[rows[some]]
-            yes = [j for j, x in zip(some, ok) if x]
-            for j in yes:
-                got[j] = got[j] | caught(b["if"], shelf, int(rows[j]))
-            on(b, "yes", yes)
-            on(b, "no", [j for j, x in zip(some, ok) if not x])
-        elif b["kind"] == "folder":
-            for j in some:
-                to = _filled(shelf, int(rows[j]), b["to"], got[j])
-                if to and (here or to != shelf.folders[shelf.folder[rows[j]]]):
-                    strong[j].append({"folder": to, "score": trust[j], "why": [[b["id"], 0, 1.0]], "new": to not in known})
-            on(b, "then", some)
-        else:
-            use = [i for i, r in enumerate(b["rules"]) if r["on"]]
-            score, said = together([b["rules"][i] for i in use], shelf, rows[some], hide)
-            level = float(b["level"])
-            for k, j in enumerate(some):
-                mine: list[dict[str, Any]] = []
-                for f in np.argsort(-score[k], kind="stable")[:most + 1] if use else ():
-                    if score[k, f] < LEAST or len(mine) >= most:
-                        break
-                    if here or shelf.folders[f] != shelf.folders[shelf.folder[rows[j]]]:
-                        mine.append({"folder": shelf.folders[f], "score": round(float(score[k, f]), 4), "new": False,
-                                     "why": [[b["id"], i, round(float(x[k, f]), 3)] for i, x in zip(use, said) if x[k, f] > 0]})
-                if b["unsure"] and (not mine or mine[0]["score"] < level):
-                    weak[j] = mine + weak[j]
-                    trust[j] = min(trust[j], max(level, FALLEN))
-                    on(b, "unsure", [j])
-                else:
-                    strong[j] += mine
-                    ways[j].append([b["id"], ""])
+    notes = Notes(most, here, hide, [[] for _ in range(n)], [[] for _ in range(n)], [1.0] * n)
+    trip, _ = blockflow.walk(KIT, p, shelf, rows, notes)
     out = []
-    for a_, b_ in zip(strong, weak):
+    for a_, b_ in zip(notes.strong, notes.weak):
         once: dict[str, dict[str, Any]] = {}
         for x in a_ + b_:
             once.setdefault(x["folder"], x)
         out.append(list(once.values())[:most])
-    return Walk(out, ways)
+    return Walk(out, trip.ways, trip.known)
 
 
 def suggest(p: dict[str, Any], shelf: Shelf, rows: np.ndarray, most: int = SHOWN) -> list[list[dict[str, Any]]]:
     """For each photo the folders it would go to, best first."""
     return walk(p, shelf, rows, most=most).folders
-
-
-def natural(text: str) -> tuple[Any, ...]:
-    """What names are put in order by, as a person counts: 2 before 10, whichever way the letters were written down."""
-    parts = re.split(r"(\d+)", unicodedata.normalize("NFC", text).casefold())
-    return tuple(int(x) if i % 2 else x for i, x in enumerate(parts))
 
 
 def way(folder: str) -> tuple[Any, ...]:

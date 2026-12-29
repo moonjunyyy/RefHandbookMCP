@@ -1,5 +1,5 @@
 // The policy drawn as a flow (docs/photos.md §3): what a new library has, blocks put on the arrows, joined, taken out and taken
-// back, a regular expression with what it catches, how the flow does while it is changed, a photo followed down it, and kept.
+// back, a regular expression with what it catches, that put into the texts below and compared (docs/blockflow.md), how the flow does while it is changed, a photo followed down it, and kept.
 const { run } = require('../../../web/e2e/kit');
 const { ask, start } = require('./site');
 
@@ -28,29 +28,35 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   // ── a condition put before it, by a regular expression ──
   await add('.', '조건으로 나누기');
   step('맨 앞의 + : 조건이 들어서고, 있던 블록은 그 아래로', (await kept()).blocks.length === 1 && (await texts(page, '.chart-block')).length === 2 && (await mid('.chart-block.is-ask')).b < (await mid('.chart-block.is-weigh')).t && await page.isVisible('.policy-bar button:has-text("저장")'));
-  await page.selectOption('.policy-panel .condition select[aria-label="어떻게"]', 're');
-  await page.fill('.policy-panel input.regex', '^Screenshot_(?P<해>\\d{4})(\\d\\d)');
+  await page.selectOption('.blocks-panel .condition select[aria-label="어떻게"]', 're');
+  await page.fill('.blocks-panel input.regex', '^Screenshot_(?P<해>\\d{4})(\\d\\d)');
   await page.waitForSelector('.found-some .caught');
-  step('정규식: 쓰는 대로 맞는 사진과 괄호가 잡은 것을 보인다', /^11장 이 맞습니다 \(모두 75장\)/.test((await texts(page, '.found'))[0]) && /\{1\} 2024\{2\} \d\d\{해\} 2024/.test((await texts(page, '.found-some .caught'))[0]), (await texts(page, '.found-some .caught'))[0]);
-  await page.fill('.policy-panel input.regex', '^Screenshot_(');
+  step('정규식: 쓰는 대로 맞는 사진과 괄호가 잡은 것을 보인다', /^11장 이 맞습니다 \(여기 오는 75장 가운데\)/.test((await texts(page, '.found'))[0]) && /해 20242 \d\d$/.test((await texts(page, '.found-some .caught'))[0]), (await texts(page, '.found-some .caught'))[0]);
+  await page.fill('.blocks-panel input.regex', '^Screenshot_(');
   await page.waitForSelector('.found .bad');
   step('못 읽는 정규식은 까닭을 말하고, 그 블록에 표시한다', !!(await page.$('.chart-block.is-ask.incomplete')) && /정규식을 읽을 수 없습니다/.test((await texts(page, '.found'))[0]), (await texts(page, '.found'))[0]);
-  await page.fill('.policy-panel input.regex', '^Screenshot_(?P<해>\\d{4})');
+  await page.fill('.blocks-panel input.regex', '^Screenshot_(?P<해>\\d{4})');
   await page.waitForSelector('.found-some');
 
   // ── its yes leads to a folder named by what was caught ──
   const askId = await page.$eval('.chart-block.is-ask', (e) => e.dataset.step);
   await add(`${askId}.yes`, '이 폴더로');
+  await sleep(150);  // the drawing takes its new height
   step('맞으면 쪽의 + : 폴더가 그 오른쪽에, 같은 줄에 선다', (await mid('.chart-block.is-folder')).l > (await mid('.chart-block.is-ask')).l + 100 && Math.abs((await mid('.chart-block.is-folder')).y - (await mid('.chart-block.is-ask')).y) < 3);
   await page.click('.policy-bar button:has-text("저장")');
   await page.waitForSelector('.toast');
   step('덜 채운 블록이 있으면 저장하지 않고 그 블록을 가리킨다', /폴더를 고르세요/.test((await texts(page, '.toast')).join()) && !!(await page.$('.chart-block.is-folder.selected.incomplete')) && (await kept()).blocks.length === 1);
-  await page.click('.policy-panel button:has-text("폴더 고르기")');
-  await page.fill('dialog .folder-picker input', '화면/');
-  await page.click('dialog .folder-picker .chip:has-text("{해}")');
-  await page.click('dialog button[type=submit]');
-  await page.waitForSelector('dialog', { state: 'detached' });
-  step('폴더 이름에 정규식이 잡은 것을 넣는다', /화면\/〈해〉/.test((await texts(page, '.chart-block.is-folder'))[0]), (await texts(page, '.chart-block.is-folder'))[0]);
+  const into = '.blocks-panel .fill input', chip = (name) => `.words-bar .chip[data-variable="${name}"]`;
+  await page.click(into);
+  await page.keyboard.type('화면/');
+  step('칸에 들어가면 넣을 수 있는 변수가 뜬다: 앞에서 잡은 것이 먼저, 사진의 것이 다음', /^해.*연도.*월/.test((await page.$$eval('.words-known .chip', (e) => e.map((x) => x.dataset.variable === '해' ? '해' : x.textContent))).join(' ')) && await page.$eval(into, (e) => e === document.activeElement), (await texts(page, '.words-known .chip')).join(' '));
+  await page.click(chip('해'));
+  step('폴더 이름에 정규식이 잡은 것을 넣는다', (await page.inputValue(into)) === '화면/{해}' && /화면\/〈해〉/.test((await texts(page, '.chart-block.is-folder'))[0]) && (await texts(page, '.words-behind mark')).join() === '{해}', (await texts(page, '.chart-block.is-folder'))[0]);
+  await page.waitForSelector('.found-some .caught');
+  step('정해지는 폴더를 사진 몇 장으로 보인다', /^11장 의 폴더가 정해집니다 \(여기 오는 11장 가운데\)/.test((await texts(page, '.found'))[0]) && (await texts(page, '.found-some .caught'))[0] === '→ 화면/2024', (await texts(page, '.found-some .caught'))[0]);
+  await counted();
+  await sleep(900);
+  step('세는 동안에도 쓰던 칸에 그대로 있다', await page.$eval(into, (e) => e === document.activeElement && !document.querySelector('.words-bar').hidden));
 
   // ── joined by hand: from the folder's dot on to what weighs ──
   const folderId = await page.$eval('.chart-block.is-folder', (e) => e.dataset.step), weighId = await page.$eval('.chart-block.is-weigh', (e) => e.dataset.step);
@@ -75,23 +81,21 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── what weighs: a rule more, and where the weak ones go ──
   await press(weighId);
-  await page.click('.policy-panel button:has-text("규칙 더하기")');
+  await page.click('.blocks-panel button:has-text("규칙 더하기")');
   await page.click('.menu .menu-item:has-text("이름의 날짜")');
   await page.click('.rule[data-rule="2"] .segs button:has-text("꼭 맞아야")');
   step('견주는 규칙은 블록 안에 줄로 선다', /모습보통찍은 때보통이름의 날짜: 적힌 날짜 안꼭 맞아야/.test((await texts(page, block(weighId)))[0]), (await texts(page, block(weighId)))[0]);
-  await page.selectOption('.policy-panel .exits select', '+folder');
+  await page.selectOption('.blocks-panel .exits select', '+folder');
   await page.waitForFunction(() => document.querySelectorAll('.chart-block.is-folder').length === 2);
-  await page.click('.policy-panel button:has-text("폴더 고르기")');
-  await page.click('dialog .folder-picker .chip:has-text("연도")');
-  await page.click('dialog button[type=submit]');
-  await page.waitForSelector('dialog', { state: 'detached' });
+  await page.click(into);
+  await page.click(chip('yyyy'));
   await press(weighId);
-  await page.selectOption('.policy-panel select[name=level]', '0.5');
+  await page.selectOption('.blocks-panel select[aria-label="약하다는 것은"]', '0.5');
   step('약하면 갈 곳을 고르면 블록이 그 아래에 서고, 화살표가 얼마 아래인지 말한다', (await texts(page, `.chart-edge[data-edge="${weighId}.unsure"] .flow-label`))[0].startsWith('약하면 (<50%)'), (await texts(page, `.chart-edge[data-edge="${weighId}.unsure"] .flow-label`))[0]);
 
   // ── taken out, taken back, kept ──
   await press(folderId);
-  await page.click('.policy-panel button:has-text("블록 빼기")');
+  await page.click('.blocks-panel button:has-text("블록 빼기")');
   step('블록을 빼면 앞뒤가 이어진다', !(await page.$(block(folderId))) && !!(await page.$(`.chart-edge[data-edge="${askId}.yes"] .flow-edge-hit`)));
   await page.click('.policy-bar button:has-text("되돌리기")');
   step('되돌리면 있던 대로', !!(await page.$(block(folderId))) && /화면\/〈해〉/.test((await texts(page, block(folderId)))[0]));
@@ -112,23 +116,93 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.waitForSelector('.chart-block.lit');
   step('정리에서 바로, 그 사진이 간 길로', /photo=\d+/.test(page.url()) && (await page.$$('.strip-one[aria-pressed=true]')).length === 1);
 
+  // ── variables: made, given a form, asked about ──
+  await press(folderId);
+  const wider = async () => (await texts(page, '.found'))[0], what = '.blocks-panel .condition select[aria-label="무엇을"]', how = '.blocks-panel .condition select[aria-label="어떻게"]';
+  await add(`${askId}.yes`, '변수 만들기');
+  const makeId = await page.$eval('.chart-block.is-make', (e) => e.dataset.step), fill = (name) => `.blocks-panel .fill[data-param="${name}"] input`;
+  step('변수 만들기: 아직 덜 채웠다고 블록에 적힌다', /변수의 이름을 적으세요/.test((await texts(page, block(makeId)))[0]) && !!(await page.$(`${block(makeId)}.incomplete`)));
+  await page.fill(fill('name'), '묶음'); await page.press(fill('name'), 'Tab');
+  await page.selectOption('.blocks-panel select[aria-label="만드는 법"]', 'sum');
+  await page.click(fill('sum'));
+  await page.keyboard.type('(');
+  await page.click(chip('해'));
+  await page.keyboard.type(' - 2020) * 10');
+  await page.waitForSelector('.found-some .caught');
+  step('셈한 값이 사진마다 어떤지 보인다', /^11장 에 값이 생깁니다/.test(await wider()) && (await texts(page, '.found-some .caught'))[0] === '묶음 40' && /묶음 = \(〈해〉 - 2020\) \* 10/.test((await texts(page, block(makeId)))[0]), `${(await texts(page, '.found-some .caught'))[0]} | ${(await texts(page, block(makeId)))[0]}`);
+  await press(folderId);
+  await page.click(into);
+  await page.keyboard.press('End');
+  await page.keyboard.type('/');
+  step('위에서 만든 변수도 넣을 것에 있고, 값이 옆에 보인다', /^묶음40$/.test((await texts(page, chip('묶음')))[0] ?? '') || (await sleep(700), await page.click(into), /^묶음40$/.test((await texts(page, chip('묶음')))[0])), (await texts(page, '.words-known .chip')).slice(0, 4).join(' '));
+  await page.click(chip('묶음'));
+  await page.click('.words-forms .chip:has-text("세 자리로")');
+  step('넣은 자리에서 꼴을 고른다', (await page.inputValue(into)) === '화면/{해}/{묶음:3}' && /화면\/〈해〉\/〈묶음〉/.test((await texts(page, block(folderId)))[0]), await page.inputValue(into));
+  await page.waitForFunction(() => document.querySelector('.found-some .caught')?.textContent === '→ 화면/2024/040');
+  await page.keyboard.press('ArrowDown');
+  const first_ = await page.evaluate(() => document.activeElement.dataset.variable);
+  await page.keyboard.press('ArrowRight');
+  const second_ = await page.evaluate(() => document.activeElement.dataset.variable);
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+  step('자판으로: 아래 화살표로 들어가고 화살표로 옮긴다', first_ === '묶음' && !!second_ && second_ !== first_, `${first_} ${second_}`);
+  await page.click(into);
+  await page.keyboard.press('Escape');
+  step('Esc 는 변수 막대만 닫고 블록은 그대로 둔다', await page.$eval('.words-bar', (e) => e.hidden) && !!(await page.$(`${block(folderId)}.selected`)));
+  await press(makeId);
+  await page.fill(fill('name'), '번째'); await page.press(fill('name'), 'Tab');
+  await press(folderId);
+  step('변수의 이름을 바꾸면 쓰던 자리도 따라 바뀐다', (await page.inputValue(into)) === '화면/{해}/{번째:3}', await page.inputValue(into));
+  await add(`${makeId}.then`, '조건으로 나누기');
+  await page.selectOption(what, '=번째');
+  step('조건은 변수를 물을 수 있다: 같음부터 크기, 있고 없음까지', (await page.$$eval(`${how} option`, (e) => e.map((x) => x.value))).join() === 'same,not,has,hasnt,starts,ends,re,more,least,most,less,some,none');
+  await page.selectOption(how, 'more');
+  await page.click('.blocks-panel .condition .words input');
+  await page.click('.condition .words-bar .chip[data-variable="해"]');
+  await page.waitForFunction(() => /^0장 이 맞습니다 \(여기 오는 11장 가운데\)/.test(document.querySelector('.found')?.textContent ?? ''));
+  step('변수끼리 견준다: 40 은 2024 보다 크지 않다', /번째: 〈해〉 보다 큼/.test((await texts(page, '.chart-block.selected'))[0]), await wider());
+  await page.selectOption(how, 'less');
+  await page.waitForFunction(() => /^11장 이 맞습니다/.test(document.querySelector('.found')?.textContent ?? ''));
+  await page.click('.blocks-panel button:has-text("조건 하나 더")');
+  await page.selectOption(`${what} >> nth=1`, 'name');
+  await page.click('.blocks-panel .condition:nth-of-type(3) .words input');
+  await page.click('.condition:nth-of-type(3) .words-bar .chip[data-variable="해"]');
+  await page.waitForFunction(() => /^11장 이 맞습니다/.test(document.querySelector('.found')?.textContent ?? ''));
+  step('들어 있음에도 변수가 든다', /파일 이름: 〈해〉 이\(가\)/.test((await texts(page, '.chart-block.selected'))[0]), (await texts(page, '.chart-block.selected'))[0]);
+  await page.fill('.blocks-panel .condition:nth-of-type(3) .words input', '{없는것}');
+  await page.waitForSelector('.found .bad');
+  step('없는 변수는 칸에서 붉고, 까닭을 말한다', !!(await page.$('.condition:nth-of-type(3) .words-behind mark.none')) && /\{없는것\} \(이\)라는 변수는 없습니다/.test(await wider()), await wider());
+  await page.fill('.blocks-panel .condition:nth-of-type(3) .words input', 'Screenshot');
+  await page.waitForSelector('.found-some');
+  await press(weighId);
+  await page.click('.blocks-panel button:has-text("규칙 더하기")');
+  await page.click('.menu .menu-item:has-text("이름이 맞는 폴더")');
+  step('이름이 맞는 폴더: 사진의 이름으로 시작한다', (await page.inputValue('.rule[data-kind=named] .words input')) === '{name}' && /이름: 〈파일 이름〉/.test((await texts(page, block(weighId)))[0]), (await texts(page, block(weighId)))[0]);
+  await page.click('.policy-bar button:has-text("저장")');
+  await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
+  const more = await kept(), m = more.blocks.find((b) => b.id === makeId), c = more.blocks.find((b) => b.id === m.then);
+  step('저장한 것에 다 있다', m.name === '번째' && m.sum === '({해} - 2020) * 10' && c.if.of[0].what === '번째' && c.if.of[0].value === '{해}' && c.yes === '' && c.no === folderId, JSON.stringify(c));
+  await press(c.id);
+  await page.keyboard.press('Delete');
+  await page.click('.policy-bar button:has-text("저장")');
+  await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
+
   // ── made from the folders ──
   await page.click('.policy-bar button:has-text("내 폴더에 맞춰 짜기")');
   await page.waitForSelector('.policy-bar button:has-text("저장")');
   await sleep(700);
   await counted();
   const fitted = await said();
-  step('내 폴더에 맞춰 짜면 처음보다 잘 맞는다: 그날 첫 사진까지. 저장은 따로', fitted[0] > 85 && fitted[0] + fitted[1] > first[0] + first[1] + 20 && (await kept()).start === askId, `${first} → ${fitted}`);
+  step('내 폴더에 맞춰 짜면 처음보다 잘 맞는다: 그날 첫 사진까지. 저장은 따로', fitted[0] > 85 && fitted[0] + fitted[1] > first[0] + first[1] + 20 && (await kept()).start === askId, `${first} → ${fitted} ${JSON.stringify((await texts(page, '.chart-block')))}`);
   await page.click('.policy-bar button:has-text("되돌리기")');
   await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
 
   // ── by the keys ──
   await page.focus(block(weighId));
   await page.keyboard.press('Enter');
-  step('키로도 고른다', !!(await page.$(`${block(weighId)}.selected`)) && /견주어 고르기/.test((await texts(page, '.policy-panel h3'))[0]));
+  step('키로도 고른다', !!(await page.$(`${block(weighId)}.selected`)) && /견주어 고르기/.test((await texts(page, '.blocks-panel h3'))[0]));
   await page.focus(`.chart-add[data-act="${weighId}.unsure"]`);
   await page.keyboard.press('Enter');
-  step('+ 도 키로 연다', (await page.$$('.menu .menu-item')).length === 3);
+  step('+ 도 키로 연다', (await page.$$('.menu .menu-item')).length === 4);
   await page.keyboard.press('Escape');
 
   // ── a phone, in English ──

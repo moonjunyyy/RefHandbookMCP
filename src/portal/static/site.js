@@ -1355,13 +1355,16 @@ function menu(at, sections, opts = {}) {
   const off = () => {
     document.removeEventListener("pointerdown", outside, true);
     window.removeEventListener("resize", done);
-    window.removeEventListener("scroll", done, true);
+    window.removeEventListener("scroll", scrolled, true);
+  };
+  const scrolled = (ev) => {
+    if (!(ev.target instanceof HTMLInputElement)) done();
   };
   setTimeout(() => {
     if (openMenu === el) {
       document.addEventListener("pointerdown", outside, true);
       window.addEventListener("resize", done);
-      window.addEventListener("scroll", done, true);
+      window.addEventListener("scroll", scrolled, true);
     }
   });
   items2()[0]?.focus();

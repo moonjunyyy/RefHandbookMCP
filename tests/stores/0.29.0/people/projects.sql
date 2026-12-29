@@ -16,7 +16,7 @@ CREATE TABLE grants (
     role TEXT NOT NULL,
     PRIMARY KEY (cn, uid, role)
 );
-INSERT INTO "grants" VALUES('atlas','sora','0743d0d2');
+INSERT INTO "grants" VALUES('atlas','jun','0743d0d2');
 CREATE TABLE invites (
     id         TEXT PRIMARY KEY,
     cn         TEXT NOT NULL,
