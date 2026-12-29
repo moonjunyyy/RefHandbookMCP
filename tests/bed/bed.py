@@ -44,7 +44,7 @@ REPOSITORY = Path(os.environ.get("BED_REPOSITORY", HERE.parents[1]))
 LAYERS = ["realm", *(x["name"] for x in SAID["layer"])]  # the lowest first
 MARK = Path("/var/lib/bed.json")  # the layers it stands on
 PLAIN = {f: Path(f"/etc/{f}.image") for f in ("passwd", "group")}
-ROLES = ("portal", "sso", "apps", "vault", "calendar", "handbook")
+ROLES = ("portal", "sso", "apps", "vault", "calendar", "mail", "handbook")
 PEOPLE, PROJECTS = range(10001, 60000), range(30000, 40000)
 KINDS = (".socket", ".service")
 

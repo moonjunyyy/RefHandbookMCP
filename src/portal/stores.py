@@ -502,6 +502,7 @@ STORES = (
     Kept("apps", "shelf.db", "PORTAL_SHELF_DB", "portal.shelf:FORM"),
     Kept("vault", "vault.db", "PORTAL_VAULT_DB", "portal.vault:FORM"),
     Kept("calendar", "calendar.db", "PORTAL_CALENDAR_DB", "portal.calendar:FORM"),
+    Kept("mail", "mail.db", "PORTAL_MAIL_DB", "portal.mail:FORM"),
     Kept("handbook", "auth.db", "RHB_DATA_DIR", "refhandbook.remote:AUTH_FORM", folder=True),
     Kept("handbook", "board.db", "RHB_DATA_DIR", "refhandbook.board:FORM", folder=True),
     Kept("handbook", "acts.db", "RHB_DATA_DIR", "refhandbook.acts:FORM", folder=True),
@@ -536,6 +537,18 @@ def _units(f: Facts, kept: list[Kept], root: Path) -> tuple[list[str], list[str]
             sockets + one + sorted(x.name for r in many for x in wants.glob(f"{f.unit(r)}@*.service")))
 
 
+def _unknown(f: Facts, version: str, root: Path) -> dict[str, list[Path]]:
+    """The roles no release before `version` has (all they keep began with it or later), and the unit files of theirs that are here:
+    an earlier installer does not know them, and would leave them to fail."""
+    out = {}
+    for role in dict.fromkeys(k.role for k in STORES):
+        if all(release(k.load().steps[0].since) >= release(version) for k in STORES if k.role == role):
+            there = [p for kind in ("socket", "service") if (p := root / "etc/systemd/system" / f"{f.unit(role)}.{kind}").exists()]
+            if there:
+                out[role] = there
+    return out
+
+
 def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[list[str]], int] = lambda c: subprocess.run(c).returncode) -> int:
     p = argparse.ArgumentParser(prog="refhandbook stores", description="The files the site's services keep: their form, their copies, and the way back.")
     p.add_argument("--site", help="the site file (default: $PORTAL_SITE)")
@@ -566,12 +579,24 @@ def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[li
         print(e, file=sys.stderr)
         return 2
     chosen = [(k, k.load(), path) for n, k in names.items() if (not asked or n in asked) and (path := k.place(f, root)).is_file()]
+    unknown_: dict[str, list[Path]] = {}
     if a.action == "back":
         chosen = [(k, form, path) for k, form, path in chosen if _later(form, path, to)]
+        unknown_ = {} if asked else _unknown(f, to, root)
+        for role, files in unknown_.items():
+            print(f"{role:<11} no release before {to} has it: its units go, and what it keeps stays where it is, for when it comes again")
+            if a.yes:
+                sh(["systemctl", "disable", "--now", *(p.name for p in files)])
+                for p in files:
+                    p.unlink()
+                sh(["systemctl", "daemon-reload"])
     acts = {"list": _list, "check": lambda form, path: check(path, form), "copy": _copy,
             "back": lambda form, path: _back(form, path, form.before(to), a.yes), "restore": lambda form, path: _restore(path, a.copy, a.yes)}
     changes = a.action in ("back", "restore")
     if changes and not chosen:
+        if unknown_:
+            print(f"{'Those units went' if a.yes else 'Nothing was changed; --yes does it'}. No store is in a later form than the releases before {to} know.")
+            return 0
         print(f"No store is in a later form than the releases before {to} know." if to else f"no {a.store} here", file=sys.stderr if a.action == "restore" else sys.stdout)
         return int(a.action == "restore")
     units, again = _units(f, [k for k, _, _ in chosen], root)
