@@ -16,13 +16,13 @@ let lab;  // lab's base, groups and grants
 let seq = 0;
 function labView() {
   return { cn: 'lab', gid: 30001, title: '실험실', description: '', join_policy: 'request', listed: true, created: 1, created_by: 'tester', archived: null,
-           members: ['tester', 'bob'], owner: 'tester', role: 'owner', member: true, requested: false, storage: null, storage_ready: false,
+           members: lab.members, owner: 'tester', role: 'owner', member: true, requested: false, storage: null, storage_ready: false,
            rights: [...ALL, 'roles', 'hand_over', 'delete'],
            may: { manage: true, members: true, settings: true, grant: true, roles: true, hand_over: true, leave: false, join: false, archive: true, restore: false, delete: true },
-           policy: lab, catalogue: CATALOGUE, common: COMMON, requests: [], invites: [] };
+           policy: lab, catalogue: CATALOGUE, common: COMMON, requests: lab.requests, invites: [] };
 }
 function reset() {
-  lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {} };
+  lab = { base: [], groups: [{ id: 'admin', title: '관리자', keys: ALL.slice() }], grants: {}, members: ['tester', 'bob'], requests: [] };
 }
 
 module.exports = {
@@ -44,6 +44,17 @@ module.exports = {
       const d = body(req), keys = ALL.filter((k) => (d.keys || []).includes(k));
       if (m[1] === 'new') lab.groups.push({ id: `r${++seq}`, title: d.title, keys });
       else { const g = lab.groups.find((x) => x.id === m[1]); if (!g) return json(route, 403, { error: '그런 권한 그룹이 없습니다.' }); g.keys = keys; if (g.id !== 'admin') g.title = d.title || g.title; }
+      return json(route, 200, labView());
+    }
+    if ((m = /^\/account\/api\/v1\/projects\/lab\/members\/(\w+)$/.exec(p)) && req.method() === 'PUT') {
+      if (m[1] === 'nobody') return json(route, 404, { error: '그런 사용자가 없습니다.' });
+      lab.members = [...new Set([...lab.members, m[1]])];
+      return json(route, 200, labView());
+    }
+    if ((m = /^\/account\/api\/v1\/projects\/lab\/requests\/(\w+)\/approve$/.exec(p))) {
+      const r = lab.requests.find((x) => x.id === m[1]);
+      lab.requests = lab.requests.filter((x) => x !== r);
+      lab.members = [...lab.members, r.uid];
       return json(route, 200, labView());
     }
     if ((m = /^\/account\/api\/v1\/projects\/lab\/members\/(\w+)\/roles\/([\w-]+)$/.exec(p))) {

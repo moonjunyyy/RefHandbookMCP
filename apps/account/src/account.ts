@@ -1,10 +1,11 @@
 // The account portal's pages: one's own account, and (for helpdesk and admins) the users, the
 // account requests and the invitations. The operations are the portal API's (/account/api/v1).
 
-import { account, act, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, person, ref, replace, section, site, tag, values, when } from '/auth/static/site.js';
+import { account, act, button, dialog, empty, flash, flashNext, form, frame, go, h, help, link, main, meta, pageHead, person, ref, replace, section, site, tag, values, when } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
+import { many } from '/apps/site/shared/1/many.js';
 
 interface Me { user: Json; roles: string[]; may: Record<string, boolean>; shells: string[]; requests: boolean; invites: boolean }
 
@@ -175,15 +176,17 @@ export async function user(uid: string): Promise<void> {
         h('dt', null, t('로그인 실패')), h('dd', null, String(u.failed_logins)))),
       section(t('작업'), actions.length ? actions : empty(uid === m.user.uid ? t('자기 계정은 내 계정에서 바꿉니다.') : t('이 계정에 할 수 있는 작업이 없습니다.'))),
       section(t('그룹'),
-        h('ul', { class: 'groups' }, u.groups.map((g: string) => h('li', null, groupTag(g, projects),
-          may.manage_groups && g !== uid && h('button', { class: 'link danger-text', onclick: async (e: Event) => {
-            if (await act(e.target as HTMLButtonElement, () => account().del(`/users/${uid}/groups/${g}`))) reload();
-          } }, t('빼기'))))),
-        may.manage_groups && d.addable_groups.length > 0 && form({ class: 'row' }, async (f, b) => {
-          const g = String(values(f).group);
-          if (await act(b, () => account().put(`/users/${uid}/groups/${g}`, {}))) reload();
-        }, h('select', { name: 'group' }, d.addable_groups.map((g: string) => h('option', null, g))),
-          h('button', { class: 'secondary' }, t('그룹에 넣기'))))));
+        h('ul', { class: 'groups' }, u.groups.map((g: string) => h('li', null, groupTag(g, projects)))),
+        may.manage_groups && u.groups.length + d.addable_groups.length > 1 && h('div', { class: 'actions' }, button(t('그룹 고르기…'), async () => {
+          const at = `/users/${encodeURIComponent(uid)}/groups`, had = new Set<string>(u.groups);
+          const list = many([...new Set<string>([...u.groups, ...d.addable_groups])].sort().map(g => ({ id: g, name: g, fixed: g === uid })), { label: t('그룹'), picked: had });
+          if (!await dialog(t('{uid} 의 그룹', { uid }), list.el, { ok: t('저장') })) return;
+          await act(null, async () => {
+            for (const g of list.picked) if (!had.has(g)) await account().put(`${at}/${g}`, {});
+            for (const g of had) if (!list.picked.has(g)) await account().del(`${at}/${g}`);
+          });
+          reload();
+        }, 'secondary')))));
 }
 
 // ── requests and invitations ────────────────────────────────────────────

@@ -21,12 +21,18 @@ module.exports = {
         may: { view_users: true, create_user: true, review_requests: true, manage_invites: true } });
       if (rest === '/me' || rest === '/me/password') return json(route, 200, {});
       if (rest === '/users') return json(route, 200, USERS.filter((u) => !q.get('q') || JSON.stringify(u).includes(q.get('q'))));
+      const of = /^\/users\/([a-z0-9_-]+)\/groups\/([a-z0-9_-]+)$/.exec(rest);
+      if (of) {
+        const u = USERS.find((x) => x.uid === of[1]);
+        u.groups = req.method() === 'PUT' ? [...u.groups, of[2]] : u.groups.filter((g) => g !== of[2]);
+        return json(route, 200, {});
+      }
       const one = /^\/users\/([a-z0-9_-]+)$/.exec(rest);
       if (one) {
         const u = USERS.find((x) => x.uid === one[1]);
         if (!u) return json(route, 404, { error: { code: 'not_found', message: 'no such user' } });
         return json(route, 200, { user: { ...u, uid_number: 10002, gid_number: 10002, home: `/home/${u.uid}`, login_shell: '/bin/bash', failed_logins: 0 },
-          may: { reset_password: true, unlock: true, set_enabled: true, delete_user: true, manage_groups: true }, addable_groups: ['admin', 'lab'] });
+          may: { reset_password: true, unlock: true, set_enabled: true, delete_user: true, manage_groups: true }, addable_groups: ['admin', 'lab', 'atlas', 'press'].filter((g) => !u.groups.includes(g)) });
       }
       if (rest === '/requests') return json(route, 200, [{ id: 'r1', uid: 'carol', name: '캐롤', mail: 'carol@example.org', created: 1765000000,
         purpose: '실험실의 공유 노트와 캘린더를 쓰려고 신청합니다. 다음 학기 세미나 준비에 씁니다.' }]);

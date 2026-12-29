@@ -5,10 +5,11 @@
 // is every member's, and of the project unit's own features one owner holds all, the base
 // is every member's, and groups the owner makes from the catalogue are given to members.
 
-import { account, act, api as service, dialog, empty, flash, flashNext, form, frame, go, h, help, href, link, main, menuButton, meta, pageHead, parts, person, replace, section, tag, values, when } from '/auth/static/site.js';
+import { account, act, api as service, button, dialog, empty, flash, flashNext, form, frame, go, h, help, href, link, main, menuButton, message, meta, pageHead, parts, person, replace, section, tag, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
+import { many } from '/apps/site/shared/1/many.js';
 
 const api = () => account();
 const P = '/projects';
@@ -131,6 +132,24 @@ export async function project(cn: string): Promise<void> {
   const grants = (policy?.grants ?? {}) as Record<string, string[]>;
   const titleOf = (rid: string) => groups.find(g => g.id === rid)?.title ?? rid;
   const live = !p.archived;
+  /** Who has a permission group: any number of the members, given and taken at once. */
+  async function holders(g: Json): Promise<void> {
+    const had = new Set((p.members as string[]).filter(uid => (grants[uid] ?? []).includes(g.id)));
+    const list = many((p.members as string[]).map(uid => ({ id: uid, name: uid, fixed: uid === p.owner, note: uid === p.owner && tag(t('소유자'), 'ok') })), { label: t('구성원'), picked: had });
+    if (!await dialog(t('{g} 권한을 받을 구성원', { g: g.title }), list.el, { ok: t('저장') })) return;
+    await act(null, async () => {
+      for (const uid of list.picked) if (!had.has(uid)) await api().put(`${path}/members/${uid}/roles/${g.id}`, {});
+      for (const uid of had) if (!list.picked.has(uid)) await api().del(`${path}/members/${uid}/roles/${g.id}`);
+    });
+    reload();
+  }
+  /** Several requests to join, answered at once. */
+  async function letIn(some: Json[]): Promise<void> {
+    const list = many(some.map(r => ({ id: String(r.id), name: r.uid, full: `${r.uid} ${r.note ?? ''}`.trim(), note: r.note && h('span', { class: 'small muted' }, r.note) })), { label: t('가입 신청'), picked: some.map(r => String(r.id)) });
+    if (!await dialog(t('여럿 승인하기'), list.el, { ok: t('승인') }) || !list.picked.size) return;
+    await act(null, async () => { for (const id of list.picked) await api().post(`${path}/requests/${id}/approve`); });
+    reload();
+  }
   const members = h('ul', { class: 'plain members' }, p.members.map((uid: string) => {
     const held = grants[uid] ?? [];
     const give = h('select', { 'aria-label': t('{uid}에게 권한 그룹 주기', { uid }), class: 'small' },
@@ -165,7 +184,9 @@ export async function project(cn: string): Promise<void> {
       head: t('모든 구성원') },
     ...groups.map(g => ({ id: g.id as string, title: g.title as string, held: g.keys as string[],
       save: (keys: string[]) => api().put(`${path}/roles/${g.id}`, { title: g.title, keys }),
-      head: [h('span', null, g.title), edit && g.id !== 'admin' && menuButton(() => [{ items: [
+      head: [h('span', null, g.title), live && (may.grant || edit && g.id !== 'admin') && menuButton(() => [{ items: [
+          ...(may.grant ? [{ label: t('구성원 고르기…'), run: () => holders(g) }] : []),
+          ...(!edit || g.id === 'admin' ? [] : [
           { label: t('이름 바꾸기…'), run: async () => {
             const name = h('input', { name: 'title', value: g.title, maxlength: 64, required: true }) as HTMLInputElement;
             if (!await dialog(t('이름 바꾸기'), h('label', null, t('새 이름'), name), { ok: t('바꾸기') })) return;
@@ -174,7 +195,7 @@ export async function project(cn: string): Promise<void> {
           { label: t('지우기…'), danger: true, run: async () => {
             if (!await dialog(t('권한 그룹 지우기'), h('p', null, t('{g} 을(를) 지웁니다. 받은 구성원에게서도 빠집니다.', { g: g.title })), { ok: t('지우기'), danger: true })) return;
             if (await act(null, () => api().del(`${path}/roles/${g.id}`))) reload();
-          } }] }]),
+          } }])] }]),
         h('small', { class: 'muted' }, who(Object.entries(grants).filter(([, rs]) => rs.includes(g.id)).map(([u]) => u)))] }))] : [];
   const rights = policy && section([t('권한'), help(t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.'))], permissions(catalogue, common, columns, edit, reload),
     edit && form({ class: 'row' }, async (f, b) => {
@@ -231,12 +252,15 @@ export async function project(cn: string): Promise<void> {
         h('div', { class: 'actions' }, door('app', 'calendar', t('캘린더 열기')), p.storage_ready && notes)),
       section(t('구성원 ({n})', { n: p.members.length }), members,
         may.members && !p.archived && form({ class: 'row' }, async (f, b) => {
-          const uid = String(values(f).uid).trim();
-          if (await act(b, () => api().put(`${path}/members/${encodeURIComponent(uid)}`, {}))) reload();
-        }, h('input', { name: 'uid', required: true, placeholder: t('사용자명'), pattern: '[a-z][a-z0-9_-]{1,31}', autocomplete: 'off' }),
+          const some = [...new Set(String(values(f).uid).split(/[\s,]+/).filter(Boolean))], not: string[] = [];
+          await act(b, async () => { for (const uid of some) try { await api().put(`${path}/members/${encodeURIComponent(uid)}`, {}); } catch (e) { not.push(`${uid}: ${message(e)}`); } });
+          if (not.length < some.length) await reload();
+          if (not.length) flash('error', not.join(' · '));
+        }, h('input', { name: 'uid', required: true, placeholder: t('사용자명 (여럿이면 띄어 씁니다)'), pattern: '[a-z][a-z0-9_\\-]{1,31}([\\s,]+[a-z][a-z0-9_\\-]{1,31})*[\\s,]*', autocomplete: 'off' }),
           h('button', { class: 'secondary' }, t('구성원 넣기')))),
       rights,
       may.manage && section(t('가입 신청 ({n})', { n: (p.requests ?? []).length }),
+        (p.requests ?? []).length > 1 && h('div', { class: 'actions' }, button(t('여럿 승인하기…'), () => letIn(p.requests), 'secondary')),
         (p.requests ?? []).length ? (p.requests as Json[]).map(r => h('div', { class: 'item' },
           h('div', { class: 'item-head' }, person(r.uid), h('span', { class: 'muted small' }, when(r.created))),
           r.note && h('p', null, r.note),
