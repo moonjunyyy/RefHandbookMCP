@@ -5,7 +5,6 @@ import { account, act, button, dialog, empty, flash, flashNext, form, frame, go,
 import type { Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
-import { many } from '/apps/site/shared/1/many.js';
 
 interface Me { user: Json; roles: string[]; may: Record<string, boolean>; shells: string[]; requests: boolean; invites: boolean }
 
@@ -178,6 +177,7 @@ export async function user(uid: string): Promise<void> {
       section(t('그룹'),
         h('ul', { class: 'groups' }, u.groups.map((g: string) => h('li', null, groupTag(g, projects)))),
         may.manage_groups && u.groups.length + d.addable_groups.length > 1 && h('div', { class: 'actions' }, button(t('그룹 고르기…'), async () => {
+          const { many } = await import('/apps/site/shared/1/many.js');
           const at = `/users/${encodeURIComponent(uid)}/groups`, had = new Set<string>(u.groups);
           const list = many([...new Set<string>([...u.groups, ...d.addable_groups])].sort().map(g => ({ id: g, name: g, fixed: g === uid })), { label: t('그룹'), picked: had });
           if (!await dialog(t('{uid} 의 그룹', { uid }), list.el, { ok: t('저장') })) return;

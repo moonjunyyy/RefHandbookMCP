@@ -9,7 +9,6 @@ import { account, act, api as service, button, dialog, empty, flash, flashNext, 
 import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
-import { many } from '/apps/site/shared/1/many.js';
 
 const api = () => account();
 const P = '/projects';
@@ -134,6 +133,7 @@ export async function project(cn: string): Promise<void> {
   const live = !p.archived;
   /** Who has a permission group: any number of the members, given and taken at once. */
   async function holders(g: Json): Promise<void> {
+    const { many } = await import('/apps/site/shared/1/many.js');
     const had = new Set((p.members as string[]).filter(uid => (grants[uid] ?? []).includes(g.id)));
     const list = many((p.members as string[]).map(uid => ({ id: uid, name: uid, fixed: uid === p.owner, note: uid === p.owner && tag(t('소유자'), 'ok') })), { label: t('구성원'), picked: had });
     if (!await dialog(t('{g} 권한을 받을 구성원', { g: g.title }), list.el, { ok: t('저장') })) return;
@@ -145,6 +145,7 @@ export async function project(cn: string): Promise<void> {
   }
   /** Several requests to join, answered at once. */
   async function letIn(some: Json[]): Promise<void> {
+    const { many } = await import('/apps/site/shared/1/many.js');
     const list = many(some.map(r => ({ id: String(r.id), name: r.uid, full: `${r.uid} ${r.note ?? ''}`.trim(), note: r.note && h('span', { class: 'small muted' }, r.note) })), { label: t('가입 신청'), picked: some.map(r => String(r.id)) });
     if (!await dialog(t('여럿 승인하기'), list.el, { ok: t('승인') }) || !list.picked.size) return;
     await act(null, async () => { for (const id of list.picked) await api().post(`${path}/requests/${id}/approve`); });
