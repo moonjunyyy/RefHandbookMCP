@@ -508,8 +508,17 @@ async function run() {
 
   // (h) the theme: chosen in the settings, applied at once, kept as the cookie and in the account, survives a reload
   await open(page, `${BASE}/settings`, '.value');
-  step('설정은 모양·홈 배치·일반으로 나뉘고 테마는 미리보기와 함께 있다', (await texts(page, '.settings-controls > section h2')).join() === '모양,홈 배치,일반'
-    && !!(await page.$('section:has(.look-preview) select[name=theme]')));
+  await page.waitForSelector('.settings-controls .review-setting select[name=review-key]');  // what an app lends comes after the page's own
+  const heads = await texts(page, '.settings-controls > section > h2');
+  step('설정은 모양·홈 배치·일반으로 나뉘고 테마는 미리보기와 함께 있으며, 그 아래에 앱이 빌려준 것(MCP: 리뷰 패널의 전문가 자리)이 선다 (frame §1.9)',
+    heads.slice(0, 3).join() === '모양,홈 배치,일반' && heads.length === 4 && heads[3].startsWith('리뷰 패널의 전문가 자리')
+    && !!(await page.$('section:has(.look-preview) select[name=theme]')), JSON.stringify(heads));
+  // the expert's seat: a model on a key, as the mock says; choosing a chat keeps it at once and takes the key's rows away
+  step('전문가 자리는 고른 키와 모델과 비용 한도로 그려진다', (await page.$eval('select[name=review-key]', (x) => x.value)) === 'gemini/main'
+    && (await page.$eval('select[name=review-model]', (x) => x.value)) === 'gemini-flash' && (await page.$eval('#review-cost', (x) => x.value)) === '0.5');
+  await page.click('.review-setting [data-row=review-expert] button:text-is("챗 자리 (기본)")');
+  await page.waitForFunction(() => !document.querySelector('select[name=review-key]'));
+  step('챗 자리를 고르면 곧 저장되고 키의 줄이 없어진다', !(await page.$('#review-cost')));
   const before = await bg(page);
   await page.selectOption('select[name=theme]', 'dark');
   await sleep(300);
