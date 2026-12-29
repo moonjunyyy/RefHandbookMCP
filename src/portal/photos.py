@@ -41,7 +41,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -126,24 +126,33 @@ CREATE TABLE IF NOT EXISTS photo_ways (
 """
 
 
-def _each(db: sqlite3.Connection, form: str, other: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-    for lib, kept in db.execute("SELECT id, policy FROM libraries").fetchall():
+def _each(db: sqlite3.Connection, form: str) -> Iterator[tuple[str, dict[str, Any], tuple[str, str, str, str]]]:
+    """The libraries whose policy is of this form ("rules", "blocks"), with it and what is kept: policy, trial, inbox, leave."""
+    for lib, *kept in db.execute("SELECT id, policy, trial, inbox, leave FROM libraries").fetchall():
         try:
-            d = json.loads(kept)
+            d = json.loads(kept[0])
         except ValueError:
             continue
         if isinstance(d, dict) and form in d:
-            db.execute("UPDATE libraries SET policy = ?, trial = '{}' WHERE id = ?", (json.dumps(other(d), ensure_ascii=False), lib))
+            yield lib, d, tuple(kept)
 
 
 def flowed(db: sqlite3.Connection) -> None:
-    """The policies kept as lists of rules, each as the flow that says the same (photorules.flow_of)."""
-    _each(db, "rules", photorules.policy)
+    """The policies kept as lists of rules, each as the flow that says the same (photorules.flow_of). `was`: the list as it
+    was kept, with how it had done; it goes when the flow is changed (Kept.change)."""
+    for lib, d, kept in _each(db, "rules"):
+        db.execute("UPDATE libraries SET policy = ?, trial = '{}' WHERE id = ?", (json.dumps({**photorules.policy(d), "was": kept}, ensure_ascii=False), lib))
 
 
 def ruled(db: sqlite3.Connection) -> None:
-    """And back: of each flow what a list of rules can say (photorules.rules_of); the rest is in the store's copy."""
-    _each(db, "blocks", photorules.rules_of)
+    """And back: a flow nobody changed is the list it was, to the letter; of another what a list of rules can say
+    (photorules.rules_of), and the rest is in the store's copy."""
+    for lib, d, now in _each(db, "blocks"):
+        if was := d.get("was"):
+            policy, trial = was[0], was[1] if tuple(was[2:]) == now[2:] else "{}"  # it was counted on those folders
+        else:
+            policy, trial = json.dumps(photorules.rules_of(d), ensure_ascii=False), "{}"
+        db.execute("UPDATE libraries SET policy = ?, trial = ? WHERE id = ?", (policy, trial, lib))
 
 
 def to_flow(db: sqlite3.Connection) -> bool:
@@ -185,7 +194,9 @@ class Kept:
         self.db, self.lock = db, lock
 
     def _one(self, r: tuple) -> Library:
-        return Library(*r[:5], *(json.loads(x) for x in r[5:9]), *r[9:11], json.loads(r[11]))
+        lib = Library(*r[:5], *(json.loads(x) for x in r[5:9]), *r[9:11], json.loads(r[11]))
+        lib.policy.pop("was", None)  # for the way back alone (ruled)
+        return lib
 
     def of(self, owners: list[str]) -> list[Library]:
         with self.lock:

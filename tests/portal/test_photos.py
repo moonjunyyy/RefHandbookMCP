@@ -7,6 +7,7 @@ import sqlite3
 import struct
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.ExifTags import GPS, IFD, Base
 
-from portal import names, photoindex, photorules, photowork
+from portal import names, photoindex, photorules, photowork, stores, vault
 from portal import photos as photos_
 from portal.config import Settings
 from portal.vault import Registry, create_app
@@ -559,11 +560,39 @@ def test_the_policies_kept_as_rules_go_over_to_flows_with_their_store(tmp_path):
     assert photos_.to_flow(db)
     photos_.flowed(db)
     kept = dict(db.execute("SELECT id, policy FROM libraries"))
-    assert json.loads(kept["a"]) == photorules.policy(rules) and kept["b"] == "not json" and not photos_.to_flow(db)
+    assert {k: v for k, v in json.loads(kept["a"]).items() if k != "was"} == photorules.policy(rules) and kept["b"] == "not json" and not photos_.to_flow(db)
     assert db.execute("SELECT trial FROM libraries ORDER BY id").fetchall() == [("{}",), ('{"n": 3}',)]
     # and back, for the release before
     photos_.ruled(db)
     assert json.loads(db.execute("SELECT policy FROM libraries WHERE id = 'a'").fetchone()[0]) == rules and photos_.to_flow(db)
+
+
+def test_what_0_22_0_kept_of_photo_folders_comes_back_to_the_letter(tmp_path):
+    """A library as that release writes it: its rules in any order, and how they did on what is put away. The installer asks
+    for the way back on a copy (stores.check) and goes no further where it is not the same."""
+    path, before = tmp_path / "vault.db", stores.Form("vault", vault.FORM.steps[:2])
+    if_ = {"any": False, "of": [{"field": "name", "op": "has", "value": "Screenshot"}]}
+    near, put = {"kind": "near", "on": True, "how": "some", "if": {"any": False, "of": []}, "by": "look", "within": "0.0"}, {"kind": "put", "on": True, "how": "some", "if": if_, "to": "화면"}
+    lists = {"new": [near], "rules last": [near, put], "off": [{**put, "on": False}, near, {**put, "to": "나중", "how": "much"}], "none": []}
+    with closing(stores.connect(path, before)) as db, db:
+        db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       [(k, "alice", k, "x", k, '[""]', "[]", json.dumps({"rules": r}, ensure_ascii=False), '{"asked": 70, "sure": {"score": 0.4}}', "alice", 1.5) for k, r in lists.items()])
+        was = stores.content(db)
+    assert "the same as before" in stores.check(path, vault.FORM)[1]
+
+    kept = photos_.Kept(stores.connect(path, vault.FORM, isolation_level=None), threading.RLock())
+    of = {x.id: x for x in kept.all()}
+    assert all(set(x.policy) == {"start", "blocks"} and x.trial == {} for x in of.values())  # what is for the way back is no part of it
+    kept.change(of["new"], name="새 이름", trial={"asked": 80})
+    kept.change(of["off"], inbox=["들어온 것"])
+    kept.change(of["none"], policy=photorules.policy({"rules": [{"kind": "used"}]}))
+    kept.db.close()
+    stores.back(path, vault.FORM, 2)
+    with closing(sqlite3.connect(path)) as db:
+        now = {r[0]: (json.loads(r[1])["rules"], json.loads(r[2])) for r in db.execute("SELECT id, policy, trial FROM libraries")}
+        assert {k: v[0] for k, v in now.items() if k != "none"} == {k: v for k, v in lists.items() if k != "none"} and [r["kind"] for r in now["none"][0]] == ["used"]
+        assert {k: bool(v[1]) for k, v in now.items()} == {"new": True, "rules last": True, "off": False, "none": False}  # counted on other folders, or for other rules
+        assert was.keys() == stores.content(db).keys()
 
 
 def test_a_flow_is_told_to_an_earlier_release_as_far_as_a_list_of_rules_goes():
