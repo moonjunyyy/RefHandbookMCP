@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, leavings, naming, near, reports, workqueue
+from . import gates, graphs, leavings, naming, near, reports, review, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -197,18 +197,49 @@ def _carry_fork(old: str, new: str) -> None:
 
 def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[dict[str, Any], str]:
     """A session for a conversation, and the words that say so. `before`: the one it named, which is over — the
-    conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again)."""
+    conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again).
+
+    A conversation is the chain of its sessions (handbook-entry-graph U70, A52): the new session carries its label, the
+    first session's id. It goes on only from the chain's last session: a session already gone on from starts a new
+    conversation. Going on, what the conversation read counts (gates.opened, gates._read: unless changed since), its
+    fork goes along, and what it handed on to the shared lane comes back. A new conversation begins from nothing."""
     now = time.time() if now is None else now
     old = sessions.known(g, before, STORE) if before.strip() else None
+    conv, then = "", ""
+    if old is not None:
+        c = sessions.conversation(old)
+        last = sessions.latest(g, STORE, c)
+        if last in (None, old["id"]):
+            conv = c
+        else:
+            then = last
     if old is not None and old["closed"] is None:
         _end(g, old, "ran out")
     s, _ = sessions.open(g, STORE, "chat", now=now)
+    conv = conv or s["id"]
+    g.db.execute("UPDATE k_sessions SET label = ? WHERE id = ?", (conv, s["id"]))
+    s = dict(s, label=conv)
     leavings.begin(g, leavings.folder(graphs.hb().path), s["id"], old["id"] if old else "")
-    if old is not None:
+    back = 0
+    if old is not None and not then:
         _carry_fork(old["id"], s["id"])
-    scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
-    return s, "" if not before.strip() else (f" ({before.strip()} is over: this conversation goes on in {s['id']})" if old
-                                             else f" ({before.strip()!r} is no session of this store: this is a new one)")
+        back = workqueue.take_back(g, conv, s["id"])
+    scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat", "conversation": conv})
+    seats = "".join(f"\n{x}" for x in review.assign(g, s["id"], now))  # other conversations' reviews, mandatory
+    return s, _said_so(before, old, then, s, conv, back) + seats
+
+
+def _said_so(before: str, old: dict[str, Any] | None, then: str, s: dict[str, Any], conv: str, back: int) -> str:
+    """What the SESSION line adds: which conversation this session goes on in, or that it begins one."""
+    if not before.strip():
+        return ""
+    if old is None:
+        return f" ({before.strip()!r} is no session of this store: this is a new one)"
+    if then:
+        return (f" ({before.strip()} is over and the conversation went on from it in {then}: this is a new conversation;"
+                f" to go on with that one, name {then})")
+    return (f" ({before.strip()} is over: this conversation goes on in {s['id']})\nCONVERSATION {conv}: what it read counts"
+            " unless changed since" + (f"; {back} item(s) it handed on are back in this session's lane" if back else ""))
 
 
 def _session(g: Graph, sid: str) -> dict[str, Any]:
@@ -241,6 +272,7 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
 DO = """\
 DO (what you see → what you do; read it here each time, it is not to be remembered)
   the user wrote                          → pop(session, said=<what they said, in a few words>), first, every message
+  a new chat goes on with earlier work    → start(session=<its last session>)
   an item is in hand                      → do that item and nothing else → ack(item, response=<what it came to>)
   it holds more than one piece of work    → ack(…, queue=[<each piece, in order>]), before the first is begun
   something new turns up (a failure, a fix, a check, a job to read back, a file to send)
@@ -410,7 +442,7 @@ def _store_notes() -> list[str]:
 
 
 def start(
-    session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one, and so does one that is over.")] = "",
+    session: Annotated[str, Field(description="The last session of the conversation to go on with (after a break, or in a new chat that continues it): what the conversation read counts unless changed since, and what it handed on comes back. Empty: a new conversation. A session the conversation already went on from begins a new one.")] = "",
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
@@ -622,6 +654,8 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
                                 "one whose condition fits"))
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
         beside = workqueue.hold(g, s["id"], nid, E["id"]) if gated else ""
+        if gated and by.lower().startswith("user"):  # a sample of what is written as the user's is reviewed (review.py)
+            review.wrote(g, s["id"], nid, time.time())
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
     return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + beside + workqueue.queued_note(queued)
 
@@ -689,6 +723,8 @@ def set_field(
             text = atom(value)
             before = near.taken_back(g, nid) if text != n["content"] else []
             g.update_node(nid, actor=ACTOR, content=text, attrs=stamp | ({"label": text} if n["type"] == work.DOCUMENT else {}))
+            if text != n["content"] and (n.get("origin") or "").lower().startswith("user"):
+                review.wrote(g, s["id"], nid, time.time())
             if deps := _dependents(g, nid):  # what rested on the old text is re-judged against the new one
                 said = (" set\nRESTS ON IT: " + "; ".join(deps[:SHOWN]) + (f"; and {len(deps) - SHOWN} more" if len(deps) > SHOWN else "")
                         + "\n  each: still holds, re-derive it, set it stale, or unlink this basis")

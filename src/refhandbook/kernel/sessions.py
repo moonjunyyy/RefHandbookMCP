@@ -80,6 +80,29 @@ def last_chat_use(g: Graph) -> float | None:
     return g.db.execute("SELECT max(max(active, coalesce(closed, 0))) FROM k_sessions WHERE role = 'chat'").fetchone()[0]
 
 
+def conversation(s: dict[str, Any]) -> str:
+    """The conversation a chat session belongs to: its label (the first session of the chain it goes on in), or
+    itself when it begins one."""
+    return (s.get("label") or "").strip() or s["id"]
+
+
+def latest(g: Graph, scope: str, conv: str) -> str | None:
+    """The last chat session of a conversation: the one it goes on from."""
+    r = g.db.execute("SELECT id FROM k_sessions WHERE scope = ? AND role = 'chat' AND (label = ? OR id = ?)"
+                     " ORDER BY seq DESC LIMIT 1", (scope, conv, conv)).fetchone()
+    return r[0] if r else None
+
+
+def members(g: Graph, sid: str) -> list[str]:
+    """The chat sessions of the conversation the session belongs to, itself among them."""
+    s = _row(g, sid)
+    if s is None:
+        return [sid]
+    conv = conversation(s)
+    return [r[0] for r in g.db.execute("SELECT id FROM k_sessions WHERE scope = ? AND role = 'chat' AND (label = ? OR id = ?)",
+                                       (s["scope"], conv, conv))] or [sid]
+
+
 def open(g: Graph, scope: str, role: str = "chat", *, label: str = "", floor: int = 0,  # noqa: A001
          now: float | None = None) -> tuple[dict[str, Any], bool]:
     """(session, resumed). `floor` is the scope's own count of sessions before this table existed."""
