@@ -1,19 +1,22 @@
 """The photo folders: a folder of a person's storage (or a project's) looked after as photos (docs/photos.md).
 
     GET    /photos/api/v1/libraries                      {libraries, places, looks}
-    POST   /photos/api/v1/libraries {place, path, name}   look after a folder of a place
+    POST   /photos/api/v1/libraries {place, path, name, books?}   look after a folder of a place (books: it holds books, not photos)
     GET    …/libraries/<id>                               it, what stands in it, how far the reading is
-    PATCH  …/libraries/<id> {name?, inbox?, leave?, policy?}
+    PATCH  …/libraries/<id> {name?, inbox?, leave?, books?, policy?}
     DELETE …/libraries/<id>                               forget it (the photos stay)
     POST   …/libraries/<id>/look-again                    walk its folders now
     GET    …/libraries/<id>/thumbs?ids=                   small pictures, several in one answer (photoindex.pack)
-    POST   …/libraries/<id>/find {like | look | picture, where, offset, n}   photos: the newest, or the most like one
+    POST   …/libraries/<id>/find {like | look | picture, where, offset, n}   photos: the newest, or the most like one;
+                                 {folder, order: "name"}  one folder's own, as pages: by their names, 2 before 10
     GET    …/libraries/<id>/policy                        its policy, how it does, and what a policy can be made of
     POST   …/libraries/<id>/try {policy}                  how a policy would do on what is already put away
     POST   …/libraries/<id>/fit                           a policy made from the folders as they are
     GET    …/libraries/<id>/suggest?offset=               the photos waiting, by the folder each would go to
     POST   …/libraries/<id>/move {moves: [{id, to}]}      put photos into folders (never over a name taken)
     GET    …/libraries/<id>/moves · POST …/undo {batch}   what was moved lately · take one back
+    PUT    …/libraries/<id>/reading {folder, page, at, of}  where the person is in a book (at -1: nowhere)
+    PUT    …/libraries/<id>/ways {folder, how}            how the person reads the books of a folder
     GET    …/libraries/<id>/work?n=                       small pictures for a device to look at
     POST   …/libraries/<id>/work {model, looks}           what it saw in them
 
@@ -58,6 +61,7 @@ HOURLY = 3600.0  # seconds between two walks nobody asked for
 IDLE = 600.0  # seconds a library's rows are kept at hand after the last question
 FRESH = 5.0  # seconds they are not made again while the worker goes on
 PAGE = 200  # photos of one answer
+PAGES = 1000  # and of a folder that is read
 ROUND = 600  # photos waiting that are asked about at once
 MOVES = 1000  # photos of one move
 PACK = 64  # small pictures of one answer
@@ -65,6 +69,8 @@ WORK = 16  # photos lent to a device at once
 SAME = 0.9  # how like the site's a device's vector of the same picture must be: 8-bit numbers differ a little by machine (0.984 at the least, measured), another picture's by far more
 PICTURE = 400_000  # bytes of a small picture sent to be looked for
 KEPT = 90 * 86400.0  # seconds a move can be taken back
+SHELVED = 5000  # books of a library a person's place is kept in, and folders their way of reading is
+WAYS = {"lay": ("auto", "one", "two", "down"), "way": ("ltr", "rtl"), "fit": ("page", "width"), "cover": (True, False), "halve": (True, False)}  # web/shared/1/reader.ts How
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS libraries (
@@ -94,6 +100,29 @@ CREATE INDEX IF NOT EXISTS photo_moves_library ON photo_moves(library, at);
 """
 
 
+READING = """
+CREATE TABLE IF NOT EXISTS photo_reading (
+    library TEXT NOT NULL,
+    uid     TEXT NOT NULL,
+    folder  TEXT NOT NULL,
+    page    TEXT NOT NULL,
+    at      INTEGER NOT NULL,
+    pages   INTEGER NOT NULL,
+    seen    REAL NOT NULL,
+    PRIMARY KEY (library, uid, folder)
+);
+CREATE TABLE IF NOT EXISTS photo_ways (
+    library TEXT NOT NULL,
+    uid     TEXT NOT NULL,
+    folder  TEXT NOT NULL,
+    how     TEXT NOT NULL,
+    seen    REAL NOT NULL,
+    PRIMARY KEY (library, uid, folder)
+);
+"""
+BOOKS = (("books", "TEXT NOT NULL DEFAULT '[]'"),)  # of `libraries`: the folders whose pictures are the pages of books
+
+
 class PhotoError(ValueError):
     def __init__(self, status: int, message: str, code: str = ""):
         super().__init__(message)
@@ -114,6 +143,7 @@ class Library:
     trial: dict[str, Any]
     by: str
     created: float
+    books: list[str]  # folders of pages: read as a book, not looked at, nothing suggested into them
 
 
 class Kept:
@@ -123,7 +153,7 @@ class Kept:
         self.db, self.lock = db, lock
 
     def _one(self, r: tuple) -> Library:
-        return Library(*r[:5], *(json.loads(x) for x in r[5:9]), *r[9:])
+        return Library(*r[:5], *(json.loads(x) for x in r[5:9]), *r[9:11], json.loads(r[11]))
 
     def of(self, owners: list[str]) -> list[Library]:
         with self.lock:
@@ -134,11 +164,11 @@ class Kept:
         with self.lock:
             return [self._one(r) for r in self.db.execute("SELECT * FROM libraries").fetchall()]
 
-    def add(self, owner: str, name: str, place: str, path: str, by: str) -> Library:
-        lib = Library(uuid.uuid4().hex[:10], owner, name, place, path, [""], [], photorules.policy(photorules.START), {}, by, time.time())
+    def add(self, owner: str, name: str, place: str, path: str, by: str, books: bool = False) -> Library:
+        lib = Library(uuid.uuid4().hex[:10], owner, name, place, path, [] if books else [""], [], photorules.policy(photorules.START), {}, by, time.time(), [""] if books else [])
         with self.lock:
             try:
-                self.db.execute("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?)", (lib.id, owner, name, place, path, *(json.dumps(x, ensure_ascii=False) for x in (lib.inbox, lib.leave, lib.policy, lib.trial)), by, lib.created))
+                self.db.execute("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (lib.id, owner, name, place, path, *(json.dumps(x, ensure_ascii=False) for x in (lib.inbox, lib.leave, lib.policy, lib.trial)), by, lib.created, json.dumps(lib.books)))
             except sqlite3.IntegrityError as e:
                 raise PhotoError(409, t("이미 사진 폴더로 쓰는 폴더입니다.")) from e
         return lib
@@ -152,7 +182,8 @@ class Kept:
     def remove(self, lib: Library) -> None:
         with self.lock:
             self.db.execute("DELETE FROM libraries WHERE id = ?", (lib.id,))
-            self.db.execute("DELETE FROM photo_moves WHERE library = ?", (lib.id,))
+            for table in ("photo_moves", "photo_reading", "photo_ways"):
+                self.db.execute(f"DELETE FROM {table} WHERE library = ?", (lib.id,))
 
     def moved(self, lib: str, batch: str, uid: str, pairs: list[tuple[str, str]]) -> None:
         now = time.time()
@@ -172,6 +203,30 @@ class Kept:
     def undone(self, lib: str, batch: str) -> None:
         with self.lock:
             self.db.execute("UPDATE photo_moves SET undone = 1 WHERE library = ? AND batch = ?", (lib, batch))
+
+    # ── a person's reading
+    def reading(self, lib: str, uid: str) -> dict[str, Any]:
+        """Where the person is in each book, what they read last first; and how they read the books of a folder, likewise."""
+        with self.lock:
+            at = self.db.execute("SELECT folder, page, at, pages, seen FROM photo_reading WHERE library = ? AND uid = ? ORDER BY seen DESC", (lib, uid)).fetchall()
+            ways = self.db.execute("SELECT folder, how FROM photo_ways WHERE library = ? AND uid = ? ORDER BY seen DESC", (lib, uid)).fetchall()
+        return {"reading": [{"folder": f, "page": p, "at": i, "of": n, "seen": s} for f, p, i, n, s in at], "ways": [{"folder": f, "how": json.loads(h)} for f, h in ways]}
+
+    def read(self, lib: str, uid: str, folder: str, page: str, at: int, pages: int) -> None:
+        with self.lock:
+            if at < 0:
+                self.db.execute("DELETE FROM photo_reading WHERE library = ? AND uid = ? AND folder = ?", (lib, uid, folder))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO photo_reading VALUES (?,?,?,?,?,?,?)", (lib, uid, folder, page, at, pages, time.time()))
+                self._last("photo_reading", lib, uid)
+
+    def reads(self, lib: str, uid: str, folder: str, how: dict[str, Any]) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO photo_ways VALUES (?,?,?,?,?)", (lib, uid, folder, json.dumps(how), time.time()))
+            self._last("photo_ways", lib, uid)
+
+    def _last(self, table: str, lib: str, uid: str) -> None:
+        self.db.execute(f"DELETE FROM {table} WHERE library = ? AND uid = ? AND rowid IN (SELECT rowid FROM {table} WHERE library = ? AND uid = ? ORDER BY seen DESC LIMIT -1 OFFSET ?)", (lib, uid, lib, uid, SHELVED))
 
     def used(self, lib: str) -> dict[str, float]:
         with self.lock:
@@ -286,14 +341,14 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         except ValueError:  # not staged, or whoever added it is of the project no more: when someone opens it again
             return None
         said = eye()
-        return {"index": str(index_of(lib).folder), "root": str(root), "top": lib.path, "inbox": lib.inbox, "threads": max(1, threads),
+        return {"index": str(index_of(lib).folder), "root": str(root), "top": lib.path, "inbox": lib.inbox, "books": lib.books, "threads": max(1, threads),
                 "model": str(folder) if said and threads else ""}
 
     hands = Hands(run, due, lambda: [x.id for x in kept.all()])
 
     def shelf(lib: Library) -> photorules.Shelf:
         at, now = index_of(lib), time.monotonic()
-        made = (at.turn, json.dumps([lib.path, lib.inbox, lib.leave]))
+        made = (at.turn, json.dumps([lib.path, lib.inbox, lib.leave, lib.books]))
         with open_lock:
             for k in [k for k, x in shelves.items() if now - x[2] > IDLE and k != lib.id]:
                 del shelves[k]
@@ -302,19 +357,23 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                 shelves[lib.id] = (*had[:2], now, had[3])
                 return had[3]
         used = {label(f, lib.path): w for f, w in kept.used(lib.id).items()}
-        out = at.shelf(lib.path, lib.inbox, lib.leave, used)
+        out = at.shelf(lib.path, lib.inbox, lib.leave, used, books=lib.books)
         with open_lock:
             shelves[lib.id] = (made, now, now, out)
         return out
 
     def said(lib: Library) -> dict[str, Any]:
         return {"id": lib.id, "name": lib.name, "group": lib.uid[1:] if lib.uid.startswith("@") else None, "place": reach.key(lib.place), "path": lib.path,
-                "inbox": lib.inbox, "leave": lib.leave, "created": lib.created}
+                "inbox": lib.inbox, "leave": lib.leave, "books": lib.books, "created": lib.created}
 
     def shown(s: photorules.Shelf, i: int) -> dict[str, Any]:
         return {"id": int(s.ids[i]), "name": s.names[i], "folder": s.folders[s.folder[i]], "width": int(s.width[i]), "height": int(s.height[i]),
                 "taken": None if np.isnan(s.taken[i]) else float(s.taken[i]), "own": bool(s.own[i]), "camera": s.camera[i],
                 "at": None if np.isnan(s.lat[i]) else [round(float(s.lat[i]), 6), round(float(s.lon[i]), 6)]}
+
+    def pages(lib: Library) -> list[str]:
+        """The folders of books as the storage place names them."""
+        return [full(x, lib.path) for x in lib.books]
 
     def folder_name(v: Any) -> str:
         return photorules._folder(v)
@@ -347,6 +406,8 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             order = np.argsort(-np.nan_to_num(s.taken, nan=0), kind="stable")
             of = np.sort(np.unique(s.folder[order], return_index=True)[1])[:4]  # the newest of each folder, four folders
             faces = [*order[of], *np.delete(order[:4 + len(of)], of[of < 4 + len(of)])][:4]
+            if "" in lib.books:  # the covers of the first books
+                faces = [s.covers[f] for f in sorted(s.covers, key=lambda f: photorules.way(s.folders[f]))[:4]]
             out.append({**said(lib), "photos": len(s), "waiting": int(s.waiting.sum()), "faces": [int(s.ids[i]) for i in faces]})
         return {"libraries": out, "places": places, "looks": eye() is not None}
 
@@ -364,7 +425,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         owner = f"@{p['group']}" if p["group"] else uid
         if len(kept.of([owner])) >= MOST:
             raise PhotoError(409, t("사진 폴더는 {n}개까지입니다.", n=MOST))
-        lib = kept.add(owner, str(d.get("name") or "").strip()[:60] or path.rpartition("/")[2] or p["path"].rstrip("/").rpartition("/")[2], p["path"], path, uid)
+        lib = kept.add(owner, str(d.get("name") or "").strip()[:60] or path.rpartition("/")[2] or p["path"].rstrip("/").rpartition("/")[2], p["path"], path, uid, d.get("books") is True)
         asked_by[lib.id] = uid
         hands.ask(lib.id)
         return JSONResponse(said(lib), status_code=201)
@@ -380,14 +441,13 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             hands.ask(lid)
         s = shelf(lib)
         n = np.bincount(s.folder, minlength=len(s.folders)) if len(s) else np.zeros(0, int)
-        cover = {}
-        for i in np.argsort(np.nan_to_num(s.taken, nan=0)):
-            cover[int(s.folder[i])] = int(s.ids[i])
-        m = eye()
-        return {**said(lib), "ro": ro, **at.counts(), "waiting": int(s.waiting.sum()), "walked": walked, "working": hands.busy(lid),
+        cover = {f: int(s.ids[i]) for f, i in s.covers.items()}
+        m = eye() if "" not in lib.books else None
+        return {**said(lib), "ro": ro, **at.counts(pages(lib)), **kept.reading(lib.id, uid), "waiting": int(s.waiting.sum()), "walked": walked, "working": hands.busy(lid),
                 "looks": {"ready": m is not None, "here": bool(m and threads)},
-                "folders": sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, lib.inbox), "target": bool(s.target[i])}
-                                   for i, f in enumerate(s.folders)), key=lambda x: x["path"])}
+                "folders": sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, lib.inbox), "target": bool(s.target[i]),
+                                    "book": any(photoindex.under(f, x) for x in lib.books)}
+                                   for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))}
 
     @app.patch(ONE)
     async def change(request: Request, lid: str):
@@ -398,7 +458,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             new["name"] = str(d["name"] or "").strip()[:60]
             if not new["name"]:
                 raise PhotoError(400, t("이름을 적으세요."))
-        for k in ("inbox", "leave"):
+        for k in ("inbox", "leave", "books"):
             if k in d:
                 if not isinstance(d[k], list) or len(d[k]) > 50:
                     raise PhotoError(400, t("폴더의 목록을 주세요."))
@@ -406,10 +466,12 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         if "policy" in d:
             new["policy"] = photorules.policy(d["policy"])
             new["trial"] = {}
-        moved = set(new.get("inbox", lib.inbox)) != set(lib.inbox)
+        moved = any(set(new.get(k, getattr(lib, k))) != set(getattr(lib, k)) for k in ("inbox", "books"))
+        if moved or set(new.get("leave", lib.leave)) != set(lib.leave):
+            new["trial"] = {}  # it was counted on other folders
         kept.change(lib, **new)
         if moved:
-            hands.ask(lid)  # another folder's photos come in, or go
+            hands.ask(lid)  # another folder's photos come in, or go, or are to be looked at
         return said(lib)
 
     @app.delete(ONE)
@@ -476,8 +538,12 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             asked = np.frombuffer(raw, np.int8) if d.get("look") else look_at(raw)
             if len(asked) != s.look.shape[1] or not asked.any():
                 raise PhotoError(400, t("이 그림을 읽지 못했습니다."))
-        rows, near = photorules.find(s, asked, where, but)
-        at, n = whole(d, "offset", 10 ** 9), whole(d, "n", PAGE, 1, PAGE)
+        folder = folder_name(d["folder"]) if d.get("folder") is not None else None
+        if folder is not None:
+            index_of(lib).opened(full(folder, lib.path))
+        rows, near = photorules.find(s, asked, where, but, folder, d.get("order") == "name")
+        at, most = whole(d, "offset", 10 ** 9), PAGE if folder is None else PAGES
+        n = whole(d, "n", most, 1, most)
         return {"total": len(rows), "photos": [shown(s, i) | ({"near": round(float(near[at + k]), 3)} if len(near) else {}) for k, i in enumerate(rows[at:at + n])]}
 
     # ── the policy
@@ -583,6 +649,27 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             return out
         return await anyio.to_thread.run_sync(go)
 
+    # ── a person's reading
+    @app.put(f"{ONE}/reading")
+    async def reading(request: Request, lid: str):
+        uid = reach.gate(request)
+        lib = library(uid, lid)
+        d = await reach.body_of(request)
+        at = whole(d, "at", 10 ** 6, -1)
+        kept.read(lib.id, uid, folder_name(d.get("folder")), str(d.get("page") or "")[:255], at, whole(d, "of", 10 ** 6, at + 1))
+        return Response(status_code=204)
+
+    @app.put(f"{ONE}/ways")
+    async def ways(request: Request, lid: str):
+        uid = reach.gate(request)
+        lib = library(uid, lid)
+        d = await reach.body_of(request)
+        how = d.get("how")
+        if not isinstance(how, dict) or set(how) != set(WAYS) or not all(type(how[k]) is type(v[0]) and how[k] in v for k, v in WAYS.items()):
+            raise PhotoError(400, "how is {" + ", ".join(WAYS) + "}")
+        kept.reads(lib.id, uid, folder_name(d.get("folder")), how)
+        return Response(status_code=204)
+
     # ── a device's part of the looking
     @app.get(f"{ONE}/work")
     def work(request: Request, lid: str):
@@ -593,9 +680,9 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         if not m:
             raise PhotoError(409, t("모습으로 찾는 모델이 이 사이트에 아직 없습니다."), "no-model")
         at.wears(m["sha256"])
-        ids = at.lend(whole(request.query_params, "n", WORK, 1, WORK), last=True)
+        ids = at.lend(whole(request.query_params, "n", WORK, 1, WORK), last=True, books=pages(lib))
         known = at.any_look() if ids else None
-        return Response(photoindex.pack(at.smalls([*ids, *([known] if known else [])]), known=known, model=m["sha256"], **{k: at.counts()[k] for k in ("photos", "looked")}),
+        return Response(photoindex.pack(at.smalls([*ids, *([known] if known else [])]), known=known, model=m["sha256"], **{k: v for k, v in at.counts(pages(lib)).items() if k in ("photos", "look", "looked")}),
                         media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
     @app.post(f"{ONE}/work")

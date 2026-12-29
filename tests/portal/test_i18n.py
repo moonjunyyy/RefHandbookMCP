@@ -32,7 +32,7 @@ WORDS = re.compile(r"""^import \{[^}]*\bt\b[^}]*\} from '(\.[^']*i18n[^']*)';$""
 
 def _ts_code(text: str) -> str:
     """The code without its comments (// to the end of a line, /* */), strings kept."""
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"(?<!\w)/\*.*?\*/", "", text, flags=re.S)  # not the image/* of a file input
     return "\n".join(re.sub(r"(^|\s)//.*$", "", ln) for ln in text.splitlines())
 
 

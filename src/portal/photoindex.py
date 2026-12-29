@@ -19,6 +19,7 @@ import sqlite3
 import struct
 import threading
 import time
+from collections import deque
 from collections.abc import Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
@@ -27,7 +28,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from .photorules import Shelf
+from .photorules import Shelf, natural, way
 
 SHORT = 256  # px of the short side of a small picture: enough for the model, which is given all of it, and for a grid
 LENT = 120.0  # seconds a device has a photo for before another may look at it
@@ -76,6 +77,13 @@ def label(folder: str, top: str) -> str:
 def full(name: str, top: str) -> str:
     """The folder of the storage place a library's name for it means: the other way round."""
     return name.strip("/") if name.startswith("/") else "/".join(x for x in (top, name) if x)
+
+
+def outside(folders: list[str]) -> tuple[str, list[str]]:
+    """The rows in none of these folders of the storage place, nor under one: a condition on `folder`, and its values. '' is all of it."""
+    if "" in folders:
+        return "0", []
+    return " AND ".join(["NOT (folder = ? OR (folder > ? AND folder < ?))"] * len(folders)) or "1", [x for f in folders for x in (f, f"{f}/", f"{f}0")]  # '0' is the sign after '/'
 
 
 def waits(name: str, inbox: list[str]) -> bool:
@@ -215,11 +223,38 @@ class Index:
             except OSError:
                 continue
 
-    def unread(self, n: int, top: str = "", inbox: list[str] | None = None) -> list[tuple[int, str, float]]:
-        """Photos to read (id, path, mtime): the ones waiting to be put away first, then the newest."""
+    def unread(self, n: int, top: str = "", inbox: list[str] | None = None, ahead: deque[int] | None = None) -> list[tuple[int, str, float]]:
+        """Photos to read (id, path, mtime): the folder that is open on a page (`open`), then `ahead` (each folder's first
+        page: its cover), then the ones waiting to be put away, then the newest."""
+        todo = "SELECT id, path, mtime FROM photos WHERE read = 0 AND wrong = ''"
         with self.lock:
-            self.db.create_function("waits", 1, lambda f: waits(label(f, top), inbox or []), deterministic=True)
-            return self.db.execute("SELECT id, path, mtime FROM photos WHERE read = 0 AND wrong = '' ORDER BY waits(folder) DESC, mtime DESC LIMIT ?", (n,)).fetchall()
+            out = self.db.execute(f"{todo} AND folder = ? ORDER BY name LIMIT ?", (self.said("open"), n)).fetchall()
+            had = {r[0] for r in out}
+            while ahead and len(out) < n:
+                if (i := ahead.popleft()) not in had and (r := self.db.execute(f"{todo} AND id = ?", (i,)).fetchone()):
+                    out.append(r)
+                    had.add(i)
+            if len(out) < n:
+                self.db.create_function("waits", 1, lambda f: waits(label(f, top), inbox or []), deterministic=True)
+                out += [r for r in self.db.execute(f"{todo} ORDER BY waits(folder) DESC, mtime DESC LIMIT ?", (n,)) if r[0] not in had][:n - len(out)]
+        return out
+
+    def covers(self) -> deque[int]:
+        """The first page of each folder, in the folders' order."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, folder, name FROM photos").fetchall()
+        first: dict[str, tuple[Any, int]] = {}
+        for i, folder, name in rows:
+            k = natural(name)
+            if folder not in first or k < first[folder][0]:
+                first[folder] = k, i
+        return deque(first[f][1] for f in sorted(first, key=way))
+
+    def opened(self, folder: str) -> None:
+        """A page shows this folder: what of it is not read yet is read next."""
+        with self.lock:
+            if self.said("open") != folder and self.db.execute("SELECT 1 FROM photos WHERE folder = ? AND read = 0 AND wrong = '' LIMIT 1", (folder,)).fetchone():
+                self.say("open", folder)
 
     def reading(self, pids: list[int]) -> None:
         with self.lock:
@@ -239,13 +274,14 @@ class Index:
                                 (facts.get("taken"), int(facts.get("own", False)), facts.get("lat"), facts.get("lon"), facts.get("camera", "")[:80], facts["width"], facts["height"], pid))
 
     # ── what is in the picture
-    def lend(self, n: int, last: bool = False) -> list[int]:
+    def lend(self, n: int, last: bool = False, books: list[str] | None = None) -> list[int]:
         """Photos to be looked at, for whoever asks: theirs for LENT seconds. The worker takes the newest; a device begins at
-        the other end (`last`), so the two do not meet before the end."""
+        the other end (`last`), so the two do not meet before the end. The pages of `books` (folders of the place) are not looked at."""
         now = time.time()
+        out, of = outside(books or [])
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
-            got = [r[0] for r in self.db.execute(f"SELECT id FROM photos WHERE look IS NULL AND read = 1 AND wrong = '' AND lent < ? ORDER BY id {'ASC' if last else 'DESC'} LIMIT ?", (now, n))]
+            got = [r[0] for r in self.db.execute(f"SELECT id FROM photos WHERE look IS NULL AND read = 1 AND wrong = '' AND lent < ? AND {out} ORDER BY id {'ASC' if last else 'DESC'} LIMIT ?", (now, *of, n))]
             self.db.executemany("UPDATE photos SET lent = ? WHERE id = ?", [(now + LENT, i) for i in got])
             self.db.execute("COMMIT")
         return got
@@ -274,10 +310,13 @@ class Index:
         return row[0] if row else None
 
     # ── what stands where
-    def counts(self) -> dict[str, int]:
+    def counts(self, books: list[str] | None = None) -> dict[str, int]:
+        """How many there are, how many of them were read, are to be looked at (`look`) and were (`looked`), and could not be read."""
+        out, of = outside(books or [])
         with self.lock:
-            n, read, looked, wrong = self.db.execute("SELECT COUNT(*), COALESCE(SUM(read), 0), COUNT(look), COALESCE(SUM(wrong NOT IN ('', ?)), 0) FROM photos", (READING,)).fetchone()
-        return {"photos": n, "read": read, "looked": looked, "wrong": wrong}
+            n, read, wrong = self.db.execute("SELECT COUNT(*), COALESCE(SUM(read), 0), COALESCE(SUM(wrong NOT IN ('', ?)), 0) FROM photos", (READING,)).fetchone()
+            look, looked = self.db.execute(f"SELECT COUNT(*), COUNT(look) FROM photos WHERE read = 1 AND {out}", of).fetchone()
+        return {"photos": n, "read": read, "look": look, "looked": looked, "wrong": wrong}
 
     def paths(self, pids: list[int]) -> dict[int, str]:
         with self.lock:
@@ -291,16 +330,16 @@ class Index:
         with self.lock:
             return self.db.execute("SELECT path, wrong FROM photos WHERE wrong NOT IN ('', ?) ORDER BY path LIMIT ?", (READING, n)).fetchall()
 
-    def shelf(self, top: str = "", inbox: list[str] | None = None, leave: list[str] | None = None, used: dict[str, float] | None = None, dims: int = 384) -> Shelf:
+    def shelf(self, top: str = "", inbox: list[str] | None = None, leave: list[str] | None = None, used: dict[str, float] | None = None, dims: int = 384, books: list[str] | None = None) -> Shelf:
         """The rows as columns, for the rules, the folders by the library's names: what is in an `inbox` folder is waiting,
-        and nothing is suggested into one, into what is under a `leave` folder, or out of the library."""
+        and nothing is suggested into one, into what is under a `leave` folder or one of `books`, or out of the library."""
         with self.lock:
             rows = self.db.execute("SELECT id, folder, name, taken, own, lat, lon, camera, width, height, look, mtime FROM photos ORDER BY id").fetchall()
         folders: dict[str, int] = {}
         at = np.fromiter((folders.setdefault(r[1], len(folders)) for r in rows), np.int64, len(rows))
         names = [label(f, top) for f in folders]
         waiting = np.array([waits(f, inbox or []) for f in names], bool)
-        left = np.array([f.startswith("/") or any(under(f, x) for x in leave or [] if x) for f in names], bool)
+        left = np.array([f.startswith("/") or any(under(f, x) for x in leave or [] if x) or any(under(f, x) for x in books or []) for f in names], bool)
         look = np.zeros((len(rows), dims), np.int8)
         for i, r in enumerate(rows):
             if r[10] and len(r[10]) == dims:

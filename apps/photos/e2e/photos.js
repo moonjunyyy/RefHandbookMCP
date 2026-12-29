@@ -12,15 +12,19 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── the folders there are, and one's photos ──
   await open('/photos', '.library-face img[src]');
-  step('사진 폴더 하나가 새 사진 넷과 장수로 선다', (await page.$$('.library-face img[src]')).length === 4 && /사진 75장/.test((await texts(page, '.library'))[0]) && /정리할 것 14장/.test((await texts(page, '.library'))[0]));
+  step('사진 폴더 하나가 새 사진 넷과 장수로 선다', (await page.$$('.library:first-child .library-face img[src]')).length === 4 && /사진 75장/.test((await texts(page, '.library'))[0]) && /책 47쪽/.test((await texts(page, '.library'))[1]) && /정리할 것 14장/.test((await texts(page, '.library'))[0]));
   await page.click('.library .item-head a');
-  await page.waitForSelector('.shot img[src]');
-  step('그 안의 사진이 새것부터, 폴더는 장수와 함께', (await page.$$('.shot')).length === 75 && (await texts(page, '.folder-list button')).some((x) => /20240501_제주14/.test(x)));
-  await page.click('.folder-list button:has-text("지리산")');
+  await page.waitForSelector('.cover img[src]');
+  step('들어가면 폴더가 제 첫 사진을 얼굴로 선다: 맨 위의 사진은 그 아래에', (await page.$$('.cover')).length === 6 && (await texts(page, '.cover')).some((x) => /20240501_제주14장/.test(x)) && (await page.$$('.shot')).length === 14);
+  await page.click('.shots-bar .segs button:has-text("모두")');
+  await page.waitForFunction(() => document.querySelectorAll('.shot').length === 75);
+  step('모두: 폴더 없이 새것부터 한 번에', !(await page.isVisible('.covers')) && new URL(page.url()).searchParams.has('all'));
+  await page.click('.shots-bar .segs button:has-text("폴더")');
+  await page.click('.cover a:has-text("지리산")');
   await page.waitForFunction(() => document.querySelectorAll('.shot').length === 11);
-  step('폴더를 누르면 그 사진만, 주소가 그것을 말한다', new URL(page.url()).searchParams.get('folder') === '20240712_지리산');
+  step('폴더로 들어가면 그 사진만, 주소와 길이 그것을 말한다', new URL(page.url()).searchParams.get('folder') === '20240712_지리산' && /우리 사진\/20240712_지리산/.test((await texts(page, '.crumbs'))[0]) && (await texts(page, '.tree li.current'))[0].startsWith('20240712_지리산'));
   await page.fill('.beside-side input[type=search]', '음');
-  step('폴더는 이름으로 추린다', (await texts(page, '.folder-list button')).length === 2);
+  step('폴더는 이름으로 추린다', (await texts(page, '.beside-list li')).join() === '음식10');
   await page.fill('.beside-side input[type=search]', '');
 
   // ── a photo large, and the ones like it ──
@@ -50,7 +54,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   step('이 기기가 거들면 숫자만 간다', asked.at(-1).look?.length === 512 && !asked.at(-1).picture && (await kinds(6)).every((f) => f === '20240501_제주' || f === ''), JSON.stringify(Object.keys(asked.at(-1))));
 
   // ── conditions ──
-  await open(at, '.shot img[src]');
+  await open(at, '.cover img[src]');
   await page.click('.shots-bar button:has-text("조건")');
   await page.click('dialog .conditions > button:has-text("조건 더하기")');
   await page.selectOption('dialog .condition select[aria-label="무엇을"]', 'camera');
@@ -58,7 +62,8 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.waitForFunction(() => document.querySelectorAll('.shot').length === 64);
   step('조건으로: 카메라로 찍은 것만, 조건은 줄에 남는다', /카메라: Google Pixel 9/.test((await texts(page, '.shots-bar .chip'))[0]), (await texts(page, '.shots-bar .chip')).join());
   await page.click('.shots-bar .chip');
-  await page.waitForFunction(() => document.querySelectorAll('.shot').length === 75);
+  await page.waitForSelector('.cover img[src]');
+  step('조건을 빼면 보던 폴더로 돌아온다', (await page.$$('.cover')).length === 6);
 
   // ── what waits, put away and taken back ──
   await open(`${at}/sort`, '.sort-group .shot img[src]');
@@ -130,7 +135,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
     step(`${to.split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, wide <= 0 && left.every((x) => /우리 사진|제주|벚꽃|지리산|야경|음식|화면|모음|〈/.test(x)), `${wide}px ${left.slice(0, 6).join(' | ')}`);
   }
   // picked on a phone: what can be done with it stands at the foot, wherever one has scrolled, and no photo moves away from under the finger
-  await small.goto(`${BASE}${at}`, { waitUntil: 'networkidle' });
+  await small.goto(`${BASE}${at}?all=1`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.shot img[src]');
   const stands = () => small.$eval('.shot', (e) => Math.round(e.getBoundingClientRect().top));
   const was = await stands();

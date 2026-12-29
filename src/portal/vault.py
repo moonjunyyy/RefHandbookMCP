@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS storage (
 );
 """
 FORM = stores.Form("vault", (stores.Step("0.11.0", "the folders registered, whose storage is known", (stores.Objects(SCHEMA),)),
-                             stores.Step("0.22.0", "the photo folders, what was moved from their pages", (stores.Objects(photos.SCHEMA),))))
+                             stores.Step("0.22.0", "the photo folders, what was moved from their pages", (stores.Objects(photos.SCHEMA),)),
+                             stores.Step("0.24.0", "which folders of a photo folder hold books, where a person is in them", (stores.Columns("libraries", photos.BOOKS), stores.Objects(photos.READING)))))
 # made again from the notes whenever it is not there: no form, no copy
 INDEX = """
 CREATE TABLE IF NOT EXISTS notes (path TEXT PRIMARY KEY, title TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL);

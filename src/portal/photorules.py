@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from calendar import monthrange
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -93,6 +94,18 @@ class Shelf:
     def examples(self) -> np.ndarray:
         """Which photos stand where the person put them, in a folder that takes more."""
         return self.keep("examples", lambda: ~self.waiting & self.target[self.folder] if len(self) else np.zeros(0, bool))
+
+    @property
+    def covers(self) -> dict[int, int]:
+        """The first page of each folder that holds photos: folder -> row."""
+        def first() -> dict[int, int]:
+            out: dict[int, tuple[Any, int]] = {}
+            for i, (f, name) in enumerate(zip(self.folder.tolist(), self.names)):
+                k = natural(name)
+                if f not in out or k < out[f][0]:
+                    out[f] = k, i
+            return {f: i for f, (_, i) in out.items()}
+        return self.keep("covers", first)
 
     @property
     def norm(self) -> np.ndarray:
@@ -697,13 +710,29 @@ def suggest(p: dict[str, Any], shelf: Shelf, rows: np.ndarray, most: int = SHOWN
     return out
 
 
-def find(shelf: Shelf, asked: np.ndarray | None, where: dict[str, Any] | None, but: int | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """The photos that hold to `where`, the most like `asked` (a vector) first — or, with none, the newest: (rows, how like)."""
+def natural(text: str) -> tuple[Any, ...]:
+    """What names are put in order by, as a person counts: 2 before 10, whichever way the letters were written down."""
+    parts = re.split(r"(\d+)", unicodedata.normalize("NFC", text).casefold())
+    return tuple(int(x) if i % 2 else x for i, x in enumerate(parts))
+
+
+def way(folder: str) -> tuple[Any, ...]:
+    """The order of folders: each before what is in it, the ones beside each other by their names."""
+    return tuple(natural(x) for x in folder.split("/")) if folder else ()
+
+
+def find(shelf: Shelf, asked: np.ndarray | None, where: dict[str, Any] | None, but: int | None = None, folder: str | None = None, by_name: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """The photos that hold to `where`, the most like `asked` (a vector) first — or, with none, the newest, or `by_name` the
+    first page first: (rows, how like). `folder`: the ones in it alone, not in what is under it."""
     among = holds(shelf, where)
+    if folder is not None:
+        among = among & (shelf.folder == (shelf.folders.index(folder) if folder in shelf.folders else -1))
     if but is not None:
         among = among & (shelf.ids != but)
     if asked is None:
         rows = np.flatnonzero(among)
+        if by_name:
+            return np.array(sorted(rows.tolist(), key=lambda i: (way(shelf.folders[shelf.folder[i]]), natural(shelf.names[i]))), np.int64), np.zeros(0, np.float32)
         return rows[np.argsort(-np.nan_to_num(shelf.taken[rows], nan=-np.inf), kind="stable")], np.zeros(0, np.float32)
     sims = np.zeros(len(shelf), np.float32)
 

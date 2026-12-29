@@ -7,7 +7,7 @@ import type { Json } from '/auth/static/site.js';
 import { NONE, conditions, reads } from './conditions';
 import type { Tables, Where } from './conditions';
 import { t } from './i18n';
-import { folderName, head, percent, photos, pickFolder } from './lib';
+import { bookish, folderName, head, percent, photos, pickFolder } from './lib';
 import type { Library } from './lib';
 
 interface Rule { kind: string; on: boolean; how: string; if: Where; [option: string]: Json }
@@ -117,17 +117,19 @@ export async function policy(id: string): Promise<void> {
   // ── the folders ──
   const folders = h('div', { id: 'folders' });
   function drawFolders(): void {
-    const line = (which: 'inbox' | 'leave', label: string, about: string): HTMLElement => h('div', { class: 'value' }, h('span', { class: 'label' }, label, help(about)),
+    const line = (which: 'inbox' | 'leave' | 'books', label: string, about: string): HTMLElement => h('div', { class: 'value' }, h('span', { class: 'label' }, label, help(about)),
       h('div', { class: 'chips' }, lib[which].map(f => h('button', { type: 'button', class: 'chip', title: t('빼기'), onclick: () => set(which, lib[which].filter(x => x !== f)) }, folderName(f), ' ×')), !lib[which].length && h('span', { class: 'muted small' }, t('없음'))),
       button(t('더하기…'), async () => { const f = await pickFolder(lib, label, { any: true }); if (f !== null) await set(which, [...lib[which], f]); }, 'link'));
-    const set = async (which: 'inbox' | 'leave', to: string[]): Promise<void> => { await act(null, async () => { await photos.patch(`/${id}`, { [which]: to }); lib = await photos.get(`/${id}`); }); drawFolders(); replace(top, head(lib)); void count(trial); };
+    const set = async (which: 'inbox' | 'leave' | 'books', to: string[]): Promise<void> => { await act(null, async () => { await photos.patch(`/${id}`, { [which]: to }); lib = await photos.get(`/${id}`); }); drawPage(); drawFolders(); if (!bookish(lib)) void count(trial); };
     const outside = button(t('저장소의 다른 폴더…'), async () => {
       const field = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Camera/Phone' });
       if (!await dialog(t('새 사진이 들어오는 다른 폴더'), h('label', null, t('저장소 맨 위에서부터의 경로'), field), { ok: t('더하기') }) || !field.value.trim()) return;
       await set('inbox', [...lib.inbox, `/${field.value.trim().replace(/^\/+|\/+$/g, '')}`]);
     }, 'link');
+    const books = line('books', t('만화·스캔한 책 폴더'), t('이 폴더 아래의 그림은 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 사진을 제안하지도 않습니다.'));
+    if (bookish(lib)) { replace(folders, books); return; }
     replace(folders, line('inbox', t('새 사진이 들어오는 폴더'), t('여기 있는 사진이 정리에 모입니다. 맨 위는 사진 폴더 바로 아래에 놓인 사진만입니다.')), h('p', { class: 'folders-more' }, outside),
-      line('leave', t('손대지 않을 폴더'), t('이 폴더들에는 사진을 제안하지 않습니다.')));
+      line('leave', t('손대지 않을 폴더'), t('이 폴더들에는 사진을 제안하지 않습니다.')), books);
   }
   async function rename(): Promise<void> {
     const name = h('input', { type: 'text', value: lib.name, maxlength: 60 });
@@ -143,15 +145,19 @@ export async function policy(id: string): Promise<void> {
       m.undone ? tag(t('되돌림')) : !lib.ro && button(t('되돌리기'), async () => { await photos.post(`/${id}/undo`, { batch: m.batch }); await drawMoves(); }, 'link'))), !moves.length && h('li', { class: 'muted small' }, t('옮긴 것이 없습니다.')));
   }
 
-  const top = h('div', null, head(lib));
-  title(`${t('정책')} · ${lib.name}`);
-  replace(main(), top,
-    h('div', { class: 'policy-page' },
-      section(t('규칙'), rules, h('p', { class: 'actions' }, more, fit, help(t('내 폴더에 맞춰 짜기는 정리해 둔 폴더를 보고, 넣었을 때 더 맞는 규칙만 골라 짭니다. 짠 뒤에 고칠 수 있습니다.')))),
-      section(t('얼마나 맞는지'), said)),
-    section(t('폴더'), folders), section(t('옮긴 기록'), lately),
+  const top = h('div'), page = h('div', { class: 'policy-page' });
+  /** A library of books alone has no rules: nothing in it is put away. */
+  function drawPage(): void {
+    replace(top, head(lib));
+    page.hidden = bookish(lib);
+    title(`${bookish(lib) ? t('설정') : t('정책')} · ${lib.name}`);
+  }
+  drawPage();
+  replace(page, section(t('규칙'), rules, h('p', { class: 'actions' }, more, fit, help(t('내 폴더에 맞춰 짜기는 정리해 둔 폴더를 보고, 넣었을 때 더 맞는 규칙만 골라 짭니다. 짠 뒤에 고칠 수 있습니다.')))),
+    section(t('얼마나 맞는지'), said));
+  replace(main(), top, page, section(t('폴더'), folders), section(t('옮긴 기록'), lately),
     h('p', { class: 'actions' }, button(t('이름 바꾸기…'), rename, 'secondary'), button(t('사진 폴더에서 빼기…'), forget, 'danger')));
   drawRules(); drawFolders(); void drawMoves();
-  if (trial.first === undefined) void count(); else drawTrial();
+  if (!bookish(lib)) { if (trial.first === undefined) void count(); else drawTrial(); }
   if (location.hash === '#folders') folders.scrollIntoView();
 }

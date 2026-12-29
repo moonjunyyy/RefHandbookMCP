@@ -89,10 +89,10 @@ def settled(client, h, lid):
     raise AssertionError(d)
 
 
-def made(client, h, path="사진", group=None):
+def made(client, h, path="사진", group=None, **more):
     places = client.get(API, headers=h).json()["places"]
     pid = next(p["id"] for p in places if p["group"] == group)
-    r = client.post(API, headers=h, json={"place": pid, "path": path})
+    r = client.post(API, headers=h, json={"place": pid, "path": path, **more})
     assert r.status_code == 201, r.text
     return settled(client, h, r.json()["id"])
 
@@ -427,3 +427,90 @@ def test_a_condition_that_already_says_the_folder_becomes_a_rule():
     p = photorules.fit(shelf(["", "화면", *(f"무리 {k}" for k in range(8))], rows))
     put = [r for r in p["rules"] if r["kind"] == "put"]
     assert [(r["to"], r["if"]["of"]) for r in put] == [("화면", [{"field": "name", "op": "starts", "value": "screenshot "}])]
+
+
+# ── folders that are walked, and books ──
+
+
+@pytest.fixture
+def books(client, key, site):
+    """alice's books: a series of volumes in a folder of its own, a scanned book of chapters, beside each other."""
+    me = site / "data" / "alice" / "만화"
+    for v, n in (("1권", 11), ("2권", 3), ("10권", 2)):
+        for i in range(n):
+            shot(me / "모험" / v / f"{i + 1}.jpg", RED, size=(300, 420), seed=i)
+    shot(me / "모험" / "표지.png", BLUE, size=(300, 420), seed=90)
+    for c in ("01 머리말", "02 본문"):
+        shot(me / "스캔" / c / "p2.jpg", GREEN, size=(300, 420), seed=1)
+        shot(me / "스캔" / c / "p10.jpg", GREEN, size=(840, 420), seed=2)
+    h = as_user(key, "alice")
+    return client, h, made(client, h, "만화", books=True)["id"]
+
+
+def test_the_pages_of_a_folder_come_by_their_names_as_a_person_counts(books):
+    client, h, lid = books
+    one = client.get(f"{API}/{lid}", headers=h).json()
+    assert [f["path"] for f in one["folders"]] == ["모험", "모험/1권", "모험/2권", "모험/10권", "스캔/01 머리말", "스캔/02 본문"]
+    read = photos(client, h, lid, folder="모험/1권", order="name")["photos"]
+    assert [p["name"] for p in read] == [f"{i}.jpg" for i in range(1, 12)]  # 10 after 9
+    assert next(f for f in one["folders"] if f["path"] == "모험/1권")["cover"] == read[0]["id"]
+    assert [p["name"] for p in photos(client, h, lid, folder="모험", order="name")["photos"]] == ["표지.png"]  # its own, not what its folders hold
+    assert photos(client, h, lid, folder="스캔", order="name")["total"] == 0
+    deep = photos(client, h, lid, where={"of": [{"field": "folder", "op": "in", "value": "스캔"}]}, order="name")["photos"]
+    assert [(p["folder"], p["name"]) for p in deep] == [(f"스캔/{c}", n) for c in ("01 머리말", "02 본문") for n in ("p2.jpg", "p10.jpg")]
+
+
+def test_the_pages_of_books_are_not_looked_at_nor_put_away(books, site):
+    client, h, lid = books
+    one = client.get(f"{API}/{lid}", headers=h).json()
+    assert (one["books"], one["inbox"], one["waiting"], one["look"], one["looked"], one["read"]) == ([""], [], 0, 0, 0, one["photos"])
+    assert not one["looks"]["ready"] and all(f["book"] and not f["target"] for f in one["folders"])
+    assert not unpack(client.get(f"{API}/{lid}/work", headers=h).content)[0]["items"]
+    faces = next(x for x in client.get(API, headers=h).json()["libraries"] if x["id"] == lid)["faces"]
+    assert faces == [f["cover"] for f in one["folders"][:4]]
+    # one folder of them alone is a book: the others are looked at again
+    assert client.patch(f"{API}/{lid}", json={"books": ["모험"]}, headers=h).json()["books"] == ["모험"]
+    settled(client, h, lid)
+    one = client.get(f"{API}/{lid}", headers=h).json()
+    assert (one["look"], one["looked"], one["looks"]["ready"]) == (4, 4, True)
+    assert {f["path"]: f["target"] for f in one["folders"]} == {"모험": False, "모험/1권": False, "모험/2권": False, "모험/10권": False, "스캔/01 머리말": True, "스캔/02 본문": True}
+
+
+def test_the_open_folder_and_the_covers_are_read_before_the_rest(tmp_path):
+    at = photoindex.Index(tmp_path / "x")
+    at.meet({f"{b}/{i}.jpg": (1, float(i + 100 * k)) for k, b in enumerate(("1권", "2권", "10권")) for i in range(1, 12)})
+    names = lambda rows: [p for _, p, _ in rows]  # noqa: E731
+    ahead = at.covers()
+    at.opened("2권")
+    assert names(at.unread(12, ahead=ahead)) == [*(f"2권/{i}.jpg" for i in (1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9)), "1권/1.jpg"]
+    for i, p, _ in at.unread(12):
+        at.learned(i, {"width": 1, "height": 1})
+    assert names(at.unread(3, ahead=ahead))[0] == "10권/1.jpg"
+    at.opened("1권")
+    assert at.said("open") == "1권"
+    at.opened("없는 폴더")
+    assert at.said("open") == "1권"
+
+
+def test_where_a_person_is_in_a_book_and_how_they_read_it_is_theirs(books, key):
+    client, h, lid = books
+    at = f"{API}/{lid}"
+    how = {"lay": "two", "way": "rtl", "fit": "page", "cover": True, "halve": False}
+    assert client.put(f"{at}/reading", json={"folder": "모험/1권", "page": "7.jpg", "at": 6, "of": 11}, headers=h).status_code == 204
+    assert client.put(f"{at}/reading", json={"folder": "모험/2권", "page": "1.jpg", "at": 0, "of": 3}, headers=h).status_code == 204
+    assert client.put(f"{at}/ways", json={"folder": "모험", "how": how}, headers=h).status_code == 204
+    one = client.get(at, headers=h).json()
+    assert [(r["folder"], r["page"], r["at"], r["of"]) for r in one["reading"]] == [("모험/2권", "1.jpg", 0, 3), ("모험/1권", "7.jpg", 6, 11)]  # what was read last first
+    assert one["ways"] == [{"folder": "모험", "how": how}]
+    assert client.put(f"{at}/reading", json={"folder": "모험/2권", "at": -1}, headers=h).status_code == 204
+    assert [r["folder"] for r in client.get(at, headers=h).json()["reading"]] == ["모험/1권"]
+    for wrong in ({"lay": "two"}, how | {"way": "up"}, how | {"cover": 1}, None):
+        assert client.put(f"{at}/ways", json={"folder": "모험", "how": wrong}, headers=h).status_code == 400
+    assert client.put(f"{at}/reading", json={"folder": "모험/1권", "at": 1, "of": 3}, headers=as_user(key, "bob")).status_code == 404
+
+
+def test_two_who_read_the_same_books_each_have_their_own_place(client, key, site):
+    alice, carol = as_user(key, "alice"), as_user(key, "carol")
+    lid = made(client, alice, "shots", group="lab", books=True)["id"]
+    client.put(f"{API}/{lid}/reading", json={"folder": "", "page": "a.jpg", "at": 0, "of": 1}, headers=alice)
+    assert len(client.get(f"{API}/{lid}", headers=alice).json()["reading"]) == 1 and client.get(f"{API}/{lid}", headers=carol).json()["reading"] == []

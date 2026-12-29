@@ -1,7 +1,7 @@
 """The work behind a person's photo folders, in a process of its own (docs/photos.md §2): it walks the folders, reads each
 new photo — when and where it was taken, by what, how large — makes its small picture, and looks at what is in it.
 
-    python -m portal.photowork index '{"index": …, "root": …, "top": …, "inbox": [...], "model": …, "threads": 2}'
+    python -m portal.photowork index '{"index": …, "root": …, "top": …, "inbox": [...], "books": [...], "model": …, "threads": 2}'
     python -m portal.photowork look  '{"model": …}'  < a small picture (jpeg)  > its vector, as kept
 
 The vault service starts it when a library has something new and it ends by itself when nothing is left, so nothing of it — the
@@ -214,10 +214,10 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
     place = filecore.Storage(Path(d["root"]), ro=True)
     n = {"new": 0, "gone": 0, "read": 0, "looked": 0}
     at.stopped()
-    top, inbox = d["top"], d.get("inbox") or []
+    top, inbox, books = d["top"], d.get("inbox") or [], [full(x, d["top"]) for x in d.get("books") or []]
     n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)]))
     at.say("walked", str(int(datetime.now().timestamp())))
-    threads = max(1, int(d.get("threads") or 1))
+    threads, ahead = max(1, int(d.get("threads") or 1)), at.covers()
     eye: Eye | None = None
 
     def one(todo: tuple[int, str, float]) -> tuple[int, dict[str, Any], bytes]:
@@ -233,7 +233,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
     with ThreadPoolExecutor(threads) as pool:
         more = True
         while more and not ended.is_set():
-            todo = at.unread(BATCH, top, inbox)
+            todo = at.unread(BATCH, top, inbox, ahead)
             at.reading([i for i, _, _ in todo])
             for pid, said, picture in pool.map(one, todo):
                 if picture:
@@ -242,7 +242,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
                     p.write_bytes(picture)
                 at.learned(pid, said)
             n["read"] += len(todo)
-            lent = at.lend(BATCH) if d.get("model") else []
+            lent = at.lend(BATCH, books=books) if d.get("model") else []
             if lent:
                 if eye is None:
                     eye = Eye(Path(d["model"]), threads)

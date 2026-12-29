@@ -84,13 +84,13 @@ export async function asking(file: Blob): Promise<{ look: string } | { picture: 
 
 /** The line that says how far the looking is, with the switch for this device; it goes on while it stands in the page. */
 export function helping(lib: Library, done: () => void): HTMLElement | null {
-  if (!lib.looks.ready || lib.looked >= lib.read) return null;
+  if (!lib.looks.ready || lib.looked >= lib.look) return null;
   let looked = lib.looked, mine = 0, since = 0, on = false;
-  const bar = h('progress', { max: lib.read || 1, value: looked }), said = h('span', { class: 'small muted' });
+  const bar = h('progress', { max: lib.look || 1, value: looked }), said = h('span', { class: 'small muted' });
   const draw = (): void => {
     bar.value = looked;
     const rate = mine && performance.now() > since + 1000 ? mine * 1000 / (performance.now() - since) : 0;
-    replace(said, t('모습 살펴보기 {n} / {all}', { n: num(looked) === '-' ? 0 : num(looked), all: num(lib.read) }),
+    replace(said, t('모습 살펴보기 {n} / {all}', { n: num(looked) === '-' ? 0 : num(looked), all: num(lib.look) }),
       mine > 0 && ` · ${t('이 기기가 {n}장', { n: num(mine) })}`, rate > 0 && ` (${t('1초에 {n}장', { n: rate.toLocaleString(undefined, { maximumFractionDigits: 1 }) })})`,
       !lib.looks.here && !on && ` · ${t('이 사이트는 스스로 살펴보지 않습니다. 기기가 거들어야 나아갑니다.')}`);
   };
@@ -119,7 +119,7 @@ export function helping(lib: Library, done: () => void): HTMLElement | null {
         return true;
       };
       while (on && line.isConnected && await one()) await new Promise(r => { window.setTimeout(r, document.hidden ? 250 : 0); });
-      if (on && line.isConnected && looked >= lib.read) done();
+      if (on && line.isConnected && looked >= lib.look) done();
       else if (on && line.isConnected) window.setTimeout(() => { on = false; if (helps() && line.isConnected) void go(); }, 15000);  // the rest is lent to others now
       return;
     } catch (e) {

@@ -1,8 +1,8 @@
 # The photo folders (src/portal/photos.py, apps/photos)
 
 A person says of one folder of their storage, or of a project's, that it is a photo folder. The page `/photos` then shows
-what is in it as photos, finds photos by a photo, and says which folder each new one would go to, by rules the person puts
-together. The photos stay the files they were, in the folders they were in: nothing is copied, nothing is renamed, and
+what is in it as photos, folder by folder, reads a folder of comics or of a scanned book page after page, finds photos by a
+photo, and says which folder each new one would go to, by rules the person puts together. The photos stay the files they were, in the folders they were in: nothing is copied, nothing is renamed, and
 nothing moves until the person says so.
 
 | Where | What |
@@ -13,21 +13,24 @@ nothing moves until the person says so.
 | `src/portal/photowork.py` | the process that reads and looks |
 | `src/portal/photorules.py` | the policy: rules in, folders out. Touches no file |
 | `web/shared/1/whole.ts` | a picture in the whole window, one after another (the files app's too) |
+| `web/shared/1/hold.ts` | the hand it is held by, and a book's pages are: closer, moved, swept, pressed |
 
 The app is off until a person adds it (`/apps`), and has no page, process or file for one who has no photo folder.
 
 ## 1. A library
 
-A library is a folder of a place the files app shows, with three things said of it:
+A library is a folder of a place the files app shows, with four things said of it:
 
 - **inbox**: the folders whose photos wait to be put away. At first the folder's own photos, the ones in none of its folders.
   A folder outside the library may be one too (a phone's uploads).
 - **leave**: folders that are shown but never suggested.
+- **books**: folders whose pictures are the pages of books, with all that is under them (the library itself, when it is chosen
+  as one of books). They are not looked at, and nothing is suggested into them (§5).
 - **policy**: §3.
 
-It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is two tables of
-the vault service's file: `libraries`, and `photo_moves` (what was moved from the pages, for 90 days, so that it can be
-taken back). Removing a library forgets the index and leaves the photos.
+It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is four tables of
+the vault service's file: `libraries`, `photo_moves` (what was moved from the pages, for 90 days, so that it can be
+taken back), and of each person `photo_reading` (the page they are at in each book) and `photo_ways` (how they read). Removing a library forgets the index and leaves the photos.
 
 A move goes through the one file core (`filecore.py`): never over a name that is taken, never through a link, and only
 where the person may write. What could not be moved stays, and the page says which and why.
@@ -41,7 +44,8 @@ ends when nothing is left. For each new photo it
 2. makes a small picture (jpeg, the short side 256 px, upright, sRGB) in `<data>/photos/<library>/small/`;
 3. looks at it: a vector of 384 numbers of 8 bits, for which pictures alike point the same way.
 
-It takes the photos waiting to be put away first, then the newest. It runs behind everything else (nice 19), one library at
+It takes first the folder a page has open, then each folder's first page (its cover), then the photos waiting to be put away,
+then the newest. It runs behind everything else (nice 19), one library at
 a time. A file that ends the process is written down as the one and not opened again until it changes; the page lists the
 files that could not be read. A photo that only moved keeps its row and what was made of it. An index that cannot be read
 (the machine went off) is begun again.
@@ -121,8 +125,32 @@ than 0.9 is sent away. A person's device sees only photos of libraries they may 
 
 How fast, measured: the server 11 photos a second with one core, 20 with two, 40 with four; a browser about 4–5 a second a thread.
 
-## 5. Tried by
+## 5. Folders, and books
+
+**Folders are walked as the tree they are.** A folder shows the folders in it — also one that holds nothing but folders — each
+by its first picture, then its own pictures in the order of their names as a person counts (2 before 10, `natural`). The tree
+stands beside it. Going up, one stands at the folder one came from. **All** (`?all`) is the other way to see the same: everything
+under the folder at once, the newest first; a search is flat as well. The service names only folders that hold photos
+(`folders`, in the tree's order); what stands between is made by the page (`tree.ts`).
+
+**A folder is read as a book** when it is one (`books`), when the person has read it so before, or when they say so in its menu.
+The reader shows
+
+- one page, two beside each other, or the pages one under another; *automatic* is two where the window is wide enough;
+- from the left or from the right: the arrows, a press on the left or right third and a sweep all follow it;
+- the whole page, or as wide as the window, moved down in by the wheel or a finger;
+- the cover alone, a picture of two pages alone, or — where one page is shown at a time — cut in two.
+
+After the last page stands the next book: the next folder of pictures in the tree's order. **Where the person is** is kept as
+they turn the pages, by the page's name, so pages that come in before it do not move it; the folder says it on the cover, and
+*read on* goes to the book read last, or to the one after it. **How they read** is kept with the folder a book is in, so all
+the volumes of a series are read one way; another series begins as its nearest neighbour in the tree is read. Both are the
+person's own: two who read one project's books are each at their own page.
+
+The address of an open book is the folder's with `&read=1`, so the way back (a phone's, too) closes the book and nothing else.
+
+## 6. Tried by
 
 `tests/portal/test_photos.py` (the rules, the index, the worker, the API; a model of a few bytes stands for the real one),
-`apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).

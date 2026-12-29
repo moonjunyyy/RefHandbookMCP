@@ -136,3 +136,64 @@ def make(top: Path) -> None:
             shot = scene is screen
             name = f"Screenshot_{when:%Y%m%d-%H%M%S}.jpg" if shot else f"PXL_{(n := n + 1)}.jpg"
             save(top / ("" if i >= many else folder) / name, scene(rng), when, where, "" if shot else "Pixel 9")
+
+
+# ── books: pages of comics and of a scan, made up as well ──
+
+PAGE = (720, 1040)
+
+
+def comic(rng, n: int, of: int, tint) -> Image.Image:
+    """A page of panels, with its number at the foot: a few shapes in each, a word or two in a balloon."""
+    im = Image.new("RGB", PAGE, (250, 248, 243))
+    d, y, W_, H_ = ImageDraw.Draw(im), 36, *PAGE
+    if n == 1:
+        d.rectangle([0, 0, W_, H_], fill=tint)
+        for r in range(260, 40, -36):
+            d.ellipse([W_ / 2 - r, 430 - r, W_ / 2 + r, 430 + r], fill=tuple(min(255, int(c + (260 - r) * .55)) for c in tint))
+        d.rectangle([80, 780, W_ - 80, 850], fill=(250, 248, 243))
+        d.rectangle([180, 880, W_ - 180, 900], fill=(250, 248, 243))
+        return im
+    while y < H_ - 150:
+        h, x, k = int(rng.integers(200, 330)), 36, int(rng.integers(1, 4))
+        h = min(h, H_ - 70 - y)
+        for i in range(k):
+            w = (W_ - 72 - 14 * (k - 1)) // k
+            shade = int(rng.integers(196, 246))
+            d.rectangle([x, y, x + w, y + h], fill=(shade, shade, shade), outline=(24, 24, 28), width=4)
+            cx, cy, r = x + int(w * rng.uniform(.3, .7)), y + int(h * .72), int(min(w, h) * .2)
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=tint, outline=(24, 24, 28), width=4)
+            d.polygon([(cx - r, y + h - 3), (cx, cy + r - 8), (cx + r, y + h - 3)], fill=(70, 74, 86))
+            d.ellipse([x + 14, y + 12, x + 14 + w * .55, y + 12 + h * .26], fill="white", outline=(24, 24, 28), width=3)
+            for q in range(2):
+                d.line([(x + 14 + w * .12, y + 12 + h * (.09 + .07 * q)), (x + 14 + w * .42, y + 12 + h * (.09 + .07 * q))], fill=(60, 60, 66), width=5)
+            x += w + 14
+        y += h + 14
+    d.text((W_ / 2, H_ - 34), f"{n} / {of}", fill=(60, 60, 66), anchor="mm", font_size=26)
+    return im
+
+
+def text(rng, n: int, w: int = PAGE[0]) -> Image.Image:
+    im = Image.new("RGB", (w, PAGE[1]), (238, 230, 212))
+    d = ImageDraw.Draw(im)
+    for left in range(0, w, PAGE[0]):
+        for k in range(24):
+            d.line([(left + 90, 130 + 33 * k), (left + (620 if k % 6 < 5 else int(rng.integers(220, 500))), 130 + 33 * k)], fill=(74, 66, 58), width=9)
+        d.text((left + 355, PAGE[1] - 60), str(n + left // PAGE[0]), fill=(74, 66, 58), anchor="mm", font_size=28)
+    return im
+
+
+def books(top: Path) -> None:
+    rng = np.random.default_rng(7)
+
+    def put(at: str, im: Image.Image) -> None:
+        (top / at).parent.mkdir(parents=True, exist_ok=True)
+        im.save(top / at, quality=86)
+    for v, (n, tint) in enumerate(((12, (214, 92, 70)), (9, (66, 128, 190)), (7, (92, 158, 104)), (6, (196, 150, 60))), 1):
+        for i in range(1, n + 1):
+            put(f"만화/모험/{v if v < 4 else 10}권/{i}.jpg", comic(rng, i, n, tint))
+    for i in range(1, 6):
+        put(f"만화/고양이/{i}.jpg", comic(rng, i, 5, (150, 110, 170)))
+    for c, name in enumerate(("01 머리말", "02 본문"), 1):
+        for i in range(1, 5):
+            put(f"스캔/오래된 책/{name}/p{i}.jpg", text(rng, 10 * c + 2 * i, PAGE[0] * (2 if i in (2, 3) else 1)))
