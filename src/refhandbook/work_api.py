@@ -59,12 +59,39 @@ _ITEM = re.compile(r"^\s*(?:[-*•·]|\(?\d{1,2}[.)])\s+\S")
 _OPAQUE = re.compile(r"\$\$.*?\$\$|\$[^$\n]*\$|`[^`\n]*`|\([^()\n]*\)", re.S)  # a formula, code, a parenthesis: one token
 _ABBR = re.compile(r"\b(e\.g|i\.e|cf|vs|etc|Fig|Eq|Sec|Thm|Prop|Def|No|al)\.", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?。])\s+(?=\S)")
+_REF_PART = re.compile(r"\b[A-Z]{1,2}\d{1,4}\s*(?:\(\d{1,2}\))+")   # 'H75 (2)', 'H74 (2)(3)': a part of a node, not a list
+_ENUM = re.compile(r"(?:(?<=\s)|^)(?:\((\d{1,2})\)|([①-⑳])|\(([가-하])\))(?=\s)")  # an inline enumerator: (1) ① (가)
+_FILLER = re.compile(r"^(?:(?:네+|예|아|음+|흠+|흐음+|ㅇ+|ㅋ+|ㅎ+|ㄱ+|응|그래|좋아요?|좋습니다|맞습니다|맞아요?|맞어|그렇죠|그렇지|"
+                     r"아하|오케이|ok|okay|yes|right)[\s.,!?…~ㅋㅎ]*)+$", re.I)  # a sentence that says nothing of its own
+_DASH = re.compile(r"\s+—\s+")
+_FINAL = re.compile(r"(?:[다라요죠음함임됨님까냐]|하라|않는다)$")  # a Korean clause that ends in a finite predicate
+
+
+def _enumerated(raw: str) -> list[str]:
+    """The pieces of an inline enumeration ((1) … (2) …, ① … ② …, (가) … (나) …), or [] when there is none: two
+    enumerators of one kind that start the count. A reference to a part of a node (H75 (2)) is not one."""
+    t = _REF_PART.sub("§", raw)
+    marks = [m for m in _ENUM.finditer(t)]
+    keys = [(1, int(m[1])) if m[1] else (2, ord(m[2]) - 0x2460 + 1) if m[2] else (3, ord(m[3]) - ord("가") + 1)
+            for m in marks]
+    if not any(k == (kind, 1) for kind in (1, 2, 3) for k in keys) or len(keys) < 2:
+        return []
+    if not any(a[0] == b[0] and b[1] == a[1] + 1 for a, b in zip(keys, keys[1:])):
+        return []
+    return [p.strip(" ;,—:") for p in _ENUM.sub("\0", t).split("\0") if p.strip(" ;,—:")]
+
+
+def _whole(segment: str) -> bool:
+    """A dash segment that is a statement of its own: it ends in a finite predicate (an aside between dashes does not)."""
+    return bool(_FINAL.search(re.sub(r"[\s§.,!?…:)\]]+$", "", segment)))
 
 
 def statements(text: str) -> list[str]:
-    """The separate statements a text holds: its paragraphs, its list items, three or more clauses joined
-    by semicolons, or three or more sentences. One item when it holds one (a statement and its qualifier
-    are one)."""
+    """The separate pieces of information a text holds (handbook-entry-graph C6: one piece a node, the rest in their
+    own nodes, linked): its paragraphs, its list items or an inline enumeration, three or more clauses joined by
+    semicolons, three or more sentences not counting a bare acknowledgement (네, ㅇㅇ, ok), or three or more statements
+    joined by dashes (a dash segment that ends in a finite predicate; an aside between two dashes is not one). One
+    item when it holds one (a statement and its qualifier are one)."""
     t = text.strip()
     paras = [p.strip() for p in re.split(r"\n\s*\n", t) if p.strip()]
     if len(paras) > 1:
@@ -72,12 +99,20 @@ def statements(text: str) -> list[str]:
     items = [line.strip() for line in t.splitlines() if _ITEM.match(line)]
     if len(items) > 1:
         return items
-    plain = _ABBR.sub(lambda m: m.group(1) + "․", _OPAQUE.sub("§", t))
+    raw = _ABBR.sub(lambda m: m.group(1) + "․", t)
+    listed = _enumerated(raw)
+    if len(listed) > 1:
+        return listed
+    plain = _OPAQUE.sub("§", raw)
     clauses = [c.strip() for c in plain.split(";") if c.strip()]
     if len(clauses) > 2:
         return clauses
-    sents = [s.strip() for s in _SENTENCE.split(plain) if s.strip()]
-    return sents if len(sents) > 2 else [t]
+    sents = [s.strip() for s in _SENTENCE.split(plain) if s.strip() and not _FILLER.match(s.strip())]
+    if len(sents) > 2:
+        return sents
+    joined = [g.strip() for s in sents for c in s.split(";") for g in _DASH.split(c) if g.strip()]
+    whole = [g for g in joined if _whole(g)]
+    return whole if len(whole) > 2 else [t]
 
 
 def atom(text: str, what: str = "text", cap: int = MAX_TEXT) -> str:
@@ -89,7 +124,8 @@ def atom(text: str, what: str = "text", cap: int = MAX_TEXT) -> str:
     if len(parts) > 1:
         shown = " ".join(f"({i}) {p[:50]}{'…' if len(p) > 50 else ''}" for i, p in enumerate(parts[:4], 1))
         raise WorkError(f"REFUSED: one node holds one statement, and this {what} holds {len(parts)}: {shown} "
-                        "Add one node per statement and link them (basis). Nothing was written.")
+                        "Give the first piece as text and the others as parts (one call writes each as its own node, linked to "
+                        "the first), or add one node per piece and link them. Nothing was written.")
     if len(t) > cap:
         raise WorkError(f"REFUSED: {what} is {len(t)} characters (at most {cap}). Say the one thing; what supports it "
                         "goes in evidence as a locator (file:, chat:, a URL) or in a document. Nothing was written.")
@@ -525,11 +561,20 @@ def add(
     state: Annotated[str, Field(description="Its state; empty takes the type's first (what the user states or what follows from it: on, confirmed, established).")] = "",
     by: Annotated[str, Field(description="Whose statement: user · model · entailed(<what it follows from>). Empty: user for a directive, else model.")] = "",
     evidence: Annotated[str, Field(description=f"How it is known, at most {MAX_EVIDENCE} characters: the method and a locator (file:, chat:, a URL); for a model's proposal, 'closure: <what it was checked against>'.")] = "",
+    parts: Annotated[list[str] | None, Field(description="The other pieces of what was said, one piece each: each becomes its own node of the same type, by, state and evidence, linked to the first (on), so the whole is read back by following the links.")] = None,
 ) -> str:
-    """Add one node: one statement of one type, routed from one topic, resting on its basis. Refused when
-    the text holds more than one statement or runs long: write one node per statement and link them.
-    Returns the node's short name in the topic and its id."""
-    return put(G(), session, type, text, topic, basis, state, by, evidence, gated=True)[2]
+    """Add one node: one piece of information of one type, routed from one topic, resting on its basis. Refused
+    when the text holds more than one piece or runs long: give the other pieces as parts, or write one node per
+    piece and link them. Returns the node's short name in the topic and its id (and those of the parts)."""
+    for p in parts or []:
+        atom(p, "part")
+    rid, nid, line = put(G(), session, type, text, topic, basis, state, by, evidence, gated=True)
+    lines = [line]
+    for p in parts or []:
+        r2, n2, l2 = put(G(), session, type, p, topic, None, state, by, evidence, gated=True)
+        link(session, n2, "on", nid)   # the convention for a split-off piece (sys-restatement 4)
+        lines.append(f"{l2} · on {rid}")
+    return "\n".join(lines)
 
 
 def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[str] | None = None, state: str = "",

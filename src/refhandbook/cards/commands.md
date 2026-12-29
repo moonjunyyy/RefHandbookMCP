@@ -10,7 +10,7 @@ KEYS: commands; tools; how do I; which tool; 명령; 도구; 어떻게
 | report it, queue what it opened, take a branch | ack(session, item, response, queue, branch, outcome) |
 | queue work as it turns up | push(session, text or a list, card, priority, lane: session · user · wait · feedback) |
 | see what you have | the HAVE line of every answer; pop(session, peek=True) |
-| add one statement | add(session, type, text, topic, basis, state, by, evidence) |
+| add one statement | add(session, type, text, topic, basis, state, by, evidence, parts) |
 | change one field | set(session, node, field, value) |
 | make or remove one link | link / unlink(session, src, type, dst) |
 | keep a directive open | carry(session, node, why) |
