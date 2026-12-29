@@ -441,6 +441,14 @@ def _store_notes() -> list[str]:
     return [f"STORE: opening skipped {p}. The rest works; the server's log has the trace." for p in graphs.problems()]
 
 
+def board(g: Graph) -> list[str]:
+    """What to do when, what can be done here and what is known: the plans come back, the feedback, DO, SIGNALS, CAN,
+    KNOW and REMEMBER. start shows it, and so does the pop that opens the next session when the user writes again
+    (natural-number-gaussian H419: sessions opened by pop alone worked without these in view), so the entry
+    commands are in front at every message, not only at the conversation's first call."""
+    return [*_due(g), *_feedback(), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g)]
+
+
 def start(
     session: Annotated[str, Field(description="The last session of the conversation to go on with (after a break, or in a new chat that continues it): what the conversation read counts unless changed since, and what it handed on comes back. Empty: a new conversation. A session the conversation already went on from begins a new one.")] = "",
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
@@ -471,7 +479,7 @@ def start(
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
     return "\n".join([f"SESSION {s['id']}{said_so}", *_store_notes(), *upkept, "",
-                      *have, "", *_due(g), *_feedback(), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
+                      *have, "", *board(g), "",
                       "IN HAND (taken for you; ack it when done):", first])
 
 

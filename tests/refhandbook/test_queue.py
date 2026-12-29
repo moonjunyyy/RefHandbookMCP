@@ -260,3 +260,14 @@ def test_an_answer_to_a_conversation_that_is_over_waits_for_it(w):
     out = workqueue.pop(w.s, said="go on")  # the conversation goes on in its next session
     sid = out.split("SESSION ", 1)[1].split()[0]
     assert workqueue.get(g, r["id"])["session"] == sid and workqueue.get(g, r["id"])["lane"] == "session"
+
+
+def test_the_pop_that_opens_the_next_session_shows_what_start_shows(w):
+    work_api.end(w.s)
+    out = workqueue.pop(w.s, said="go on")  # the user wrote again after the reply
+    assert out.startswith("SESSION ")
+    for head in ("DO (what you see", "SIGNALS (", "CAN (", "IN HAND (taken for you"):
+        assert head in out, head
+    sid = out.split("SESSION ", 1)[1].split()[0]
+    again = workqueue.pop(sid, said="and one more thing")  # the session is open: it was entered, no board again
+    assert "DO (what you see" not in again and not again.startswith("SESSION ")
