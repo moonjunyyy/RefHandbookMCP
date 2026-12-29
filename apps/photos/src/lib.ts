@@ -2,12 +2,12 @@
 // grid of photos, a photo as large as the window, and the picking of a folder.
 
 import { api, dialog, h, locale, num, pageHead, replace, tag } from '/auth/static/site.js';
-import type { Child, Json } from '/auth/static/site.js';
+import type { AppContext, Child, Json } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { whole } from '/apps/site/shared/1/whole.js';
 import type { Act } from '/apps/site/shared/1/whole.js';
 import type { How } from './reader';
-import { nodes } from './tree';
+import { nodes, zipOf } from './tree';
 import { t } from './i18n';
 
 export const API = '/photos/api/v1/libraries';
@@ -110,8 +110,10 @@ export const setPicked = (el: Element, on: boolean): void => { el.querySelector(
 export function openPhoto(lib: Library, all: Photo[], p: Photo, acts: Act[] = []): void {
   whole(all.map(x => ({ name: x.name, path: pathOf(lib, x), said: [when(x), x.folder].filter(Boolean).join(' · ') })), Math.max(0, all.indexOf(p)), { raw: path => rawOf(lib, path), acts });
 }
-/** The address of a photo's own bytes, by its way in the storage place. */
-export const rawOf = (lib: Library, path: string): string => `/vault/api/v1/storage/${lib.place}/files/raw?path=${encodeURIComponent(path)}`;
+/** The address of a photo's own bytes, by its way in the storage place: the files app's, or, of a page in a zip, this one's. */
+export const rawOf = (lib: Library, path: string): string => `${zipOf(path) ? `${API}/${lib.id}/page` : `/vault/api/v1/storage/${lib.place}/files/raw`}?path=${encodeURIComponent(path)}`;
+/** The page of the files app that shows a photo; of a page in a zip, the zip. */
+export const fileHref = (lib: Library, path: string, ctx: AppContext): string => { const at = ctx.href('storage', lib.place); return at ? `${at}?path=${encodeURIComponent(zipOf(path) || path)}` : ''; };
 /** Where a photo is in its storage place, as the files app names it. */
 export const pathOf = (lib: Library, p: { folder: string; name: string }): string =>
   [...(p.folder.startsWith('/') ? [p.folder.slice(1)] : [lib.path, p.folder]), p.name].filter(Boolean).join('/');
@@ -126,7 +128,7 @@ export async function pickFolder(lib: Library, title: string, { now = '', make =
   const clean = (): string => field.value.split('/').map(x => x.trim()).filter(Boolean).join('/');
   let chosen: string | null = now || null;
   const draw = (): void => {
-    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), may = any ? [...nodes(lib).values()].filter(n => n.path || n.own).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => words.every(w => f.path.toLowerCase().includes(w)));
+    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), may = any ? [...nodes(lib).values()].filter(n => (n.path || n.own) && !zipOf(n.path)).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => words.every(w => f.path.toLowerCase().includes(w)));
     const exact = may.some(f => f.path === clean());
     chosen = exact ? clean() : make && clean() ? clean() : null;
     replace(list, (exact ? may : fit).slice(0, 200).map(f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },

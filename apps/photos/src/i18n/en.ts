@@ -170,7 +170,8 @@ export default {
   '폴더의 길': 'Where this folder is',
   '한 단계 위로': 'One folder up',
   // libraries.ts, policy.ts: books
-  '그림을 책의 쪽으로 봅니다. 모습을 살펴보거나 정리를 제안하지 않습니다. 한 폴더만 책이면 나중에 그 폴더에서 정합니다.': 'Its pictures are read as pages. They are not looked at, and nothing is suggested for them. If only one folder holds books, say so in that folder later.',
+  '그림을 책의 쪽으로 봅니다. 모습을 살펴보거나 정리를 제안하지 않습니다. 한 폴더만 책이면 나중에 그 폴더에서 정합니다. zip·cbz 로 묶은 책은 정하지 않아도 풀지 않고 책으로 봅니다.': 'Its pictures are read as pages. They are not looked at, and nothing is suggested for them. If only one folder holds books, say so in that folder later. A book kept as a zip or cbz is read as one without being told, and is not unpacked.',
+  'zip 안의 그림은 옮기지 않습니다.': 'Pictures in a zip are not moved.',
   '만화·스캔한 책 폴더': 'Comics and scanned books',
   '만화·스캔한 책을 모은 폴더': 'A folder of comics or scanned books',
   '설정': 'Settings',

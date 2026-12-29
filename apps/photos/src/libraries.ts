@@ -48,7 +48,7 @@ async function choose(places: Json[], first = '', start = ''): Promise<void> {
   const which = places.length > 1 && h('label', null, t('저장소'), h('select', { onchange: (ev: Event) => { at = places.find(p => p.id === (ev.target as HTMLSelectElement).value)!; path = ''; void draw(); } }, places.map(p => h('option', { value: p.id, selected: p === at }, placeName(p)))));
   await draw();
   if (!await dialog(t('사진 폴더 정하기'), h('div', { class: 'folder-picker' }, which, way, list, h('label', null, t('이름'), name),
-    h('p', null, toggle(t('만화·스캔한 책을 모은 폴더'), false, async on => { books = on; }), help(t('그림을 책의 쪽으로 봅니다. 모습을 살펴보거나 정리를 제안하지 않습니다. 한 폴더만 책이면 나중에 그 폴더에서 정합니다.')))), { ok: t('이 폴더로') })) return;
+    h('p', null, toggle(t('만화·스캔한 책을 모은 폴더'), false, async on => { books = on; }), help(t('그림을 책의 쪽으로 봅니다. 모습을 살펴보거나 정리를 제안하지 않습니다. 한 폴더만 책이면 나중에 그 폴더에서 정합니다. zip·cbz 로 묶은 책은 정하지 않아도 풀지 않고 책으로 봅니다.')))), { ok: t('이 폴더로') })) return;
   await act(null, async () => {
     const lib = await photos.post('', { place: at.id, path, name: name.value, books });
     flash('ok', t('사진을 읽기 시작했습니다. 읽는 대로 보입니다.'));

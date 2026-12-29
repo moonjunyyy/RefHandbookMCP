@@ -6,9 +6,9 @@ import type { AppContext } from '/auth/static/site.js';
 import { HOW, read } from './reader';
 import type { Book, How } from './reader';
 import { t } from './i18n';
-import { API, folderName, pageOf, pathOf, photos, rawOf, thumb } from './lib';
+import { API, fileHref, folderName, pageOf, pathOf, photos, rawOf, thumb } from './lib';
 import type { Library, Photo, Place } from './lib';
-import { above, nodeOf, ways } from './tree';
+import { above, nameOf, nodeOf, ways } from './tree';
 
 /** All the pages of a folder, in order. */
 export async function pagesOf(lib: Library, folder: string): Promise<Photo[]> {
@@ -21,7 +21,7 @@ export async function pagesOf(lib: Library, folder: string): Promise<Photo[]> {
 }
 
 /** A book by its name and its series'. */
-const called = (folder: string): string => folder.split('/').slice(-2).join(' / ') || folderName(folder);
+const called = (folder: string): string => folder.split('/').slice(-2).map(nameOf).join(' / ') || folderName(folder);
 /** Where a way of reading is kept: with the series a book is of — the folder it is in — or, where that is the top, with the book. */
 const series = (folder: string): string => above(folder) || folder;
 /** How the books of a folder are read, when that was said of it or of a folder it is in. */
@@ -72,7 +72,7 @@ export async function open(lib: Library, ctx: AppContext, folder: string, start:
     for (const p of pages) ids.set(pathOf(lib, p), p.id);
     const named = was && !finished(was) ? pages.findIndex(p => p.name === was.page) : -1;  // by its name: pages may have come in before it
     return { name: called(of), pages: pages.map(p => ({ name: p.name, path: pathOf(lib, p), width: p.width, height: p.height })), how: howOf(lib, of), key: of,
-      at: start_ ?? (named >= 0 ? named : was && !finished(was) ? was.at : 0), for: above(of) && nodeOf(lib, above(of))!.kids.length > 1 ? above(of).split('/').pop()! : '' };
+      at: start_ ?? (named >= 0 ? named : was && !finished(was) ? was.at : 0), for: above(of) && nodeOf(lib, above(of))!.kids.length > 1 ? nameOf(above(of)) : '' };
   }
   let waits: { folder: string; page: string; at: number; of: number } | null = null, soon = 0, at = 0, now = folder;
   const send = (path: string, d: unknown): void => { void fetch(`${API}/${lib.id}/${path}`, { method: 'PUT', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, body: JSON.stringify(d) }).catch(() => { /* the next page is kept with the next */ }); };
@@ -95,11 +95,11 @@ export async function open(lib: Library, ctx: AppContext, folder: string, start:
       how(how, b) { const of = series(b.key); lib.ways = [{ folder: of, how }, ...lib.ways.filter(w => w.folder !== of)]; send('ways', { folder: of, how }); },
       beside(by, b) {
         const next = besideOf(lib, b.key, by);
-        return next === null ? null : { name: above(next) === above(b.key) ? next.split('/').pop()! : called(next), face: thumb(lib.id, nodeOf(lib, next)!.cover!), open: () => book(next, null) };
+        return next === null ? null : { name: above(next) === above(b.key) ? nameOf(next) : called(next), face: thumb(lib.id, nodeOf(lib, next)!.cover!), open: () => book(next, null) };
       },
       acts: [
-        ...(lib.looks.ready ? [{ sign: '', label: t('비슷한 사진'), run: (p: { path: string }, shut: () => void) => { const id = ids.get(p.path); shut(); if (id) go(`${pageOf(lib.id)}?like=${id}`); } }] : []),
-        { sign: '', label: t('파일에서 보기'), run: (p: { path: string }, shut: () => void) => { const to = ctx.href('storage', lib.place); if (to) { shut(); go(`${to}?path=${encodeURIComponent(p.path)}`); } } },
+        ...(lib.looks.ready && !nodeOf(lib, folder)?.book ? [{ sign: '', label: t('비슷한 사진'), run: (p: { path: string }, shut: () => void) => { const id = ids.get(p.path); shut(); if (id) go(`${pageOf(lib.id)}?like=${id}`); } }] : []),
+        { sign: '', label: t('파일에서 보기'), run: (p: { path: string }, shut: () => void) => { const to = fileHref(lib, p.path, ctx); if (to) { shut(); go(to); } } },
       ],
       shut() {
         flush();

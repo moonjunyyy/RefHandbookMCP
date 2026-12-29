@@ -12,7 +12,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── the folders there are, and one's photos ──
   await open('/photos', '.library-face img[src]');
-  step('사진 폴더 하나가 새 사진 넷과 장수로 선다', (await page.$$('.library:first-child .library-face img[src]')).length === 4 && /사진 75장/.test((await texts(page, '.library'))[0]) && /책 47쪽/.test((await texts(page, '.library'))[1]) && /정리할 것 14장/.test((await texts(page, '.library'))[0]));
+  step('사진 폴더 하나가 새 사진 넷과 장수로 선다', (await page.$$('.library:first-child .library-face img[src]')).length === 4 && /사진 75장/.test((await texts(page, '.library'))[0]) && /책 71쪽/.test((await texts(page, '.library'))[1]) && /정리할 것 14장/.test((await texts(page, '.library'))[0]));
   await page.click('.library .item-head a');
   await page.waitForSelector('.cover img[src]');
   step('들어가면 폴더가 제 첫 사진을 얼굴로 선다: 맨 위의 사진은 그 아래에', (await page.$$('.cover')).length === 6 && (await texts(page, '.cover')).some((x) => /20240501_제주14장/.test(x)) && (await page.$$('.shot')).length === 14);

@@ -8,6 +8,10 @@ export interface Node { path: string; name: string; own: number; all: number; co
 export const above = (path: string): string => (path.startsWith('/') ? '' : path.slice(0, Math.max(0, path.lastIndexOf('/'))));
 /** The folder and all it is in, the outermost first; a folder outside the library ('/…') stands at the top by its whole way. */
 export const ways = (path: string): string[] => (path.startsWith('/') || !path ? [path].filter(Boolean) : path.split('/').map((_, i, all) => all.slice(0, i + 1).join('/')));
+/** The zip a folder is, or is in (portal/photozip.py reads one as a folder of pages); '' when there is none. */
+export const zipOf = (path: string): string => /^(.*?\.(?:zip|cbz))(?:\/|$)/i.exec(path)?.[1] ?? '';
+/** A folder by its own name; a zip without what only says that it is one. */
+export const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/(?<=.)\.(?:zip|cbz)$/i, '');
 const under = (path: string, top: string): boolean => top === '' || path === top || path.startsWith(`${top}/`);
 
 const made = new WeakMap<Library, Map<string, Node>>();
@@ -17,7 +21,7 @@ export function nodes(lib: Library): Map<string, Node> {
   const out = new Map<string, Node>(), node = (path: string): Node => {
     const was = out.get(path);
     if (was) return was;
-    const n: Node = { path, name: path.startsWith('/') ? path : path.split('/').pop()!, own: 0, all: 0, cover: null, book: lib.books.some(b => under(path, b)), waiting: false, kids: [], full: [] };
+    const n: Node = { path, name: path.startsWith('/') ? path : nameOf(path), own: 0, all: 0, cover: null, book: !!zipOf(path) || lib.books.some(b => under(path, b)), waiting: false, kids: [], full: [] };
     out.set(path, n);
     if (path) node(above(path)).kids.push(n);
     return n;

@@ -2,7 +2,9 @@
 camera writes beside them. Nobody's photos are in the repository."""
 from __future__ import annotations
 
+import io
 import math
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -183,6 +185,22 @@ def text(rng, n: int, w: int = PAGE[0]) -> Image.Image:
     return im
 
 
+class Old(zipfile.ZipInfo):
+    """A name as a Korean Windows wrote it, without saying so."""
+
+    def _encodeFilenameFlags(self):  # noqa: N802 — zipfile's name for it
+        return self.filename.encode("cp949"), self.flag_bits & ~0x800
+
+
+def bound(at: Path, pages: dict[str, Image.Image], of: type[zipfile.ZipInfo] = zipfile.ZipInfo) -> None:
+    at.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(at, "w") as z:
+        for name, im in pages.items():
+            kept = io.BytesIO()
+            im.save(kept, "JPEG", quality=86)
+            z.writestr(of(name), kept.getvalue())
+
+
 def books(top: Path) -> None:
     rng = np.random.default_rng(7)
 
@@ -197,3 +215,9 @@ def books(top: Path) -> None:
     for c, name in enumerate(("01 머리말", "02 본문"), 1):
         for i in range(1, 5):
             put(f"스캔/오래된 책/{name}/p{i}.jpg", text(rng, 10 * c + 2 * i, PAGE[0] * (2 if i in (2, 3) else 1)))
+    # volumes kept as they were packed: one in a folder of its own, one by the name comics go by, one of two chapters
+    pale = (96, 150, 160)
+    bound(top / "묶음/탐험/1권.zip", {f"탐험 1권/{i}.jpg": comic(rng, i, 11, pale) for i in range(1, 12)}, Old)
+    bound(top / "묶음/탐험/2권.cbz", {f"{i:03}.jpg": comic(rng, i, 5, pale) for i in range(1, 6)})
+    bound(top / "묶음/탐험/10권.zip", {f"{c}화/{i}.jpg": comic(rng, i, 4, pale) for c in (1, 2) for i in range(1, 5)})
+    (top / "묶음/탐험/받다 만 책.zip").write_bytes((top / "묶음/탐험/2권.cbz").read_bytes()[:-3000])

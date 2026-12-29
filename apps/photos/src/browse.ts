@@ -12,10 +12,10 @@ import { bar as readBar, came, finished, forget, goesOn, open, placeOf, readHref
 import { NONE, conditions, reads } from './conditions';
 import type { Tables, Where } from './conditions';
 import { t } from './i18n';
-import { bookish, cell, folderName, head, openPhoto, pageOf, pathOf, photos, pickFolder, setPicked, thumb } from './lib';
+import { bookish, cell, fileHref, folderName, head, openPhoto, pageOf, pathOf, photos, pickFolder, setPicked, thumb } from './lib';
 import type { Library, Photo } from './lib';
 import { asking, helping, helps, setHelps } from './look';
-import { above, nodeOf, ways } from './tree';
+import { above, nameOf, nodeOf, ways, zipOf } from './tree';
 import type { Node } from './tree';
 
 export const LIKE = 'M4 8h9v9H4zM11 8V5h9v9h-3', MOVE = 'M3 7h6l2 2h10v9H3zM10 13.5h6M13.5 11l2.5 2.5-2.5 2.5', FILE = 'M7 3h7l4 4v14H7zM14 3v4h4';
@@ -68,7 +68,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       total = d.total;
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
-      grid.append(...next.map((p, i) => cell(id, p, { open: show, pick: lib.ro || book ? undefined : pick, picked: picked.has(p.id), marks: book && h('span', { class: 'shot-no' }, from + i + 1) })));
+      grid.append(...next.map((p, i) => cell(id, p, { open: show, pick: lib.ro || book || zipOf(p.folder) ? undefined : pick, picked: picked.has(p.id), marks: book && h('span', { class: 'shot-no' }, from + i + 1) })));
       if (upTo) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
     } catch (e) { if (mine === turn) { replace(note, empty(message(e))); total = 0; } } finally { loading = false; }
@@ -113,7 +113,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const acts = [
     { sign: LIKE, label: t('비슷한 사진'), run: (p: { path: string }, shut: () => void) => { const x = all.find(y => pathOf(lib, y) === p.path); if (x) { shut(); to({ like: x.id, folder: '' }); } } },
     ...(lib.ro ? [] : [{ sign: MOVE, label: t('옮기기…'), run: (p: { path: string }, shut: () => void) => { const x = all.find(y => pathOf(lib, y) === p.path); if (x) { shut(); void moveSome([x]); } } }]),
-    { sign: FILE, label: t('파일에서 보기'), run: (p: { path: string }, shut: () => void) => { const at = ctx.href('storage', lib.place); if (at) { shut(); go(`${at}?path=${encodeURIComponent(p.path)}`); } } },
+    { sign: FILE, label: t('파일에서 보기'), run: (p: { path: string }, shut: () => void) => { const at = fileHref(lib, p.path, ctx); if (at) { shut(); go(at); } } },
   ].filter(a => a.sign !== LIKE || lib.looks.ready);
   const show = (p: Photo): void => { if (asBook()) void book(folder, all.indexOf(p)); else openPhoto(lib, all, p, acts); };
   /** Reads a folder: at a page of it, or where the person was. Its address is the reader's, so the way back closes it. */
@@ -131,6 +131,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const pickNone = (): void => { picked.clear(); for (const el of grid.children) setPicked(el, false); drawBar(); };
 
   async function moveSome(some: Photo[]): Promise<void> {
+    if (some.some(p => zipOf(p.folder))) { flash('error', t('zip 안의 그림은 옮기지 않습니다.')); return; }
     const f = await pickFolder(lib, t('옮길 폴더'), { make: true, ok: t('옮기기') });
     if (f === null) return;
     await act(null, async () => { if (await move(lib, some.map(p => ({ id: p.id, to: f })), () => void fresh())) await fresh(); });
@@ -165,10 +166,10 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   function drawWay(): void {
     const line = ['', ...ways(folder)];
     replace(way, byLook() ? [] : line.map((w, i) => [i > 0 && h('span', { class: 'muted', 'aria-hidden': 'true' }, '/'),
-      h('a', { ...enter(w), 'aria-current': i === line.length - 1 ? 'page' : null }, i === 0 && mark({ name: '', kind: 'dir' }), w === '' ? lib.name : nodeOf(lib, w)?.name ?? w.split('/').pop())]));
-    title(`${folder ? `${folder.split('/').pop()} · ` : ''}${lib.name} · ${t('사진')}`);
+      h('a', { ...enter(w), 'aria-current': i === line.length - 1 ? 'page' : null }, i === 0 && mark({ name: '', kind: 'dir' }), w === '' ? lib.name : nodeOf(lib, w)?.name ?? nameOf(w))]));
+    title(`${folder ? `${nameOf(folder)} · ` : ''}${lib.name} · ${t('사진')}`);
   }
-  const count = (n: Node): string => [n.kids.length > 0 && t('폴더 {n}', { n: num(n.kids.length) }), n.all > 0 && (n.book ? t('{n}쪽', { n: num(n.all) }) : t('{n}장', { n: num(n.all) }))].filter(Boolean).join(' · ');
+  const count = (n: Node): string => [zipOf(n.path) === n.path && n.path.slice(-3).toLowerCase(), n.kids.length > 0 && t('폴더 {n}', { n: num(n.kids.length) }), n.all > 0 && (n.book ? t('{n}쪽', { n: num(n.all) }) : t('{n}장', { n: num(n.all) }))].filter(Boolean).join(' · ');
   function tile(n: Node): HTMLElement {
     const p = n.own ? placeOf(lib, n.path) : undefined, through = n.full.filter(f => finished(placeOf(lib, f.path))).length, read = through === n.full.length;
     return h('li', { class: `cover${n.book ? ' book' : ''}${n.kids.length ? ' many' : ''}`, 'data-folder': n.path },
@@ -200,7 +201,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     replace(bar, by, byLook() ? h('strong', null, t('이 사진과 닮은 순서')) : [choice([['tree', t('폴더')], ['all', t('모두')]], deep ? 'all' : 'tree', v => to({ deep: v === 'all' }), { 'data-row': 'photos-view' }), h('span', { class: 'muted small' }, flat() ? total > 0 && t('{n}장', { n: num(total) }) : n && count(n))],
       where.of.map((c, i) => h('button', { type: 'button', class: 'chip', title: t('이 조건 빼기'), onclick: () => { where = { ...where, of: where.of.filter((_, j) => j !== i) }; again(); } }, tables && reads(tables, c), ' ×')),
       h('span', { class: 'actions' }, byLook() && button(t('폴더로 돌아가기'), () => to({ like: null }), 'link'),
-        on && plain && button([t('이어 읽기'), on.folder !== folder && on.folder.split('/').pop(), `${on.at + 1}/${on.of}`].filter(Boolean).join(' · '), () => book(on.folder, null)),
+        on && plain && button([t('이어 읽기'), on.folder !== folder && nameOf(on.folder), `${on.at + 1}/${on.of}`].filter(Boolean).join(' · '), () => book(on.folder, null)),
         plain && !!n?.own && (n.book || (all.length > 3 && all.every(p => !p.camera))) && (!on || on.folder !== folder) && button(finished(placeOf(lib, folder)) ? t('다시 읽기') : t('책으로 보기'), () => book(folder, null), on ? 'secondary' : ''),
         lib.looks.ready && button(t('사진으로 찾기…'), choose, 'secondary'), !bookish(lib) && button(t('조건…'), ask, 'secondary'),
         menuButton(() => [{ title: folder ? folderName(folder) : '', items: folderItems() }, { items: [{ label: t('폴더 다시 보기'), detail: t('밖에서 넣은 사진 찾기'), run: () => act(null, async () => { await photos.post(`/${id}/look-again`); await fresh(); }) },
@@ -209,7 +210,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   }
   /** What can be done with the folder that is open. */
   function folderItems(): MenuItem[] {
-    const n = here(), inOne = lib.books.find(b => b !== folder && (b === '' || folder.startsWith(`${b}/`)));
+    const n = here(), inOne = zipOf(folder) || lib.books.find(b => b !== folder && (b === '' || folder.startsWith(`${b}/`)));
     return flat() || !n ? [] : [
       ...(n.own ? [{ label: t('책으로 보기'), run: () => void book(folder, null) }] : []),
       ...(placeOf(lib, folder) ? [{ label: t('읽은 자리 지우기'), run: () => act(null, async () => { await photos.put(`/${id}/reading`, { folder, at: -1 }); await fresh(); }) }] : []),
@@ -248,7 +249,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     root.classList.toggle('current', !folder && !byLook());
     if (changed) void tree.refresh();
     void tree.reveal(byLook() ? '' : folder).then(() => side.show());
-    side.name(folder ? folder.split('/').pop()! : '');
+    side.name(nameOf(folder));
   }
   const side = beside(page, h('div', null, find, list), list, t('폴더'));
   const body = h('div', { class: 'photos-body' }, way, bar, tiles, note, grid, end);

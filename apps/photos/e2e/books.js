@@ -6,7 +6,7 @@ const { ask, start } = require('./site');
 const texts = (p, sel) => p.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
 const F = (...x) => `?folder=${encodeURIComponent(x.join('/'))}`;
 
-run('books', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
+run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
   const { books } = await start(), at = `/photos/${books}`;
   const lib = async () => JSON.parse((await ask({ method: 'GET', path: `/photos/api/v1/libraries/${books}`, headers: {}, body: '' })).body);
   const count = () => page.textContent('.reader-count');
@@ -17,7 +17,7 @@ run('books', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── down the tree ──
   await open(at, '.cover img[src]');
-  step('맨 위: 폴더만 있는 폴더도 제 안의 첫 표지로 선다', (await texts(page, '.cover-name')).join() === '만화,스캔' && /폴더 2 · 39쪽/.test((await texts(page, '.cover'))[0]) && !(await page.$('.shot')));
+  step('맨 위: 폴더만 있는 폴더도 제 안의 첫 표지로 선다', (await texts(page, '.cover-name')).join() === '만화,묶음,스캔' && /폴더 2 · 39쪽/.test((await texts(page, '.cover'))[0]) && !(await page.$('.shot')));
   await page.click('.cover a:has-text("만화")');
   await page.click('.cover a:has-text("모험")');
   step('한 단계씩 들어간다: 권은 사람이 세는 차례로', (await texts(page, '.cover-name')).join() === '1권,2권,3권,10권' && (await texts(page, '.crumbs a')).join('/') === '책장/만화/모험', (await texts(page, '.cover-name')).join());
@@ -124,6 +124,46 @@ run('books', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   step('나눠 보면 반쪽씩: 왼쪽 다음에 오른쪽', half.w < half.h && first === 0 && await shift() < -half.w * .9 && await nos() === '2', `${half.w}×${half.h} ${first} ${await shift()}`);
   await page.keyboard.press('Escape');
 
+  // ── volumes kept as they were packed ──
+  const bound = `${at}${F('묶음', '탐험')}`;
+  await open(bound, '.cover img[src]');
+  step('zip·cbz 하나가 책 한 권으로, 다른 권들과 한 차례로 선다', (await texts(page, '.cover-name')).join() === '1권,2권,10권' && (await texts(page, '.cover-open > .small')).join() === 'zip · 11쪽,cbz · 5쪽,zip · 폴더 2 · 8쪽', (await texts(page, '.cover')).join('|'));
+  await shot('zip-tree');
+  await page.click('.shots-bar button.more');
+  await page.click('[role=menu] >> text=읽지 못한 파일');
+  await page.waitForSelector('dialog .faults li');
+  step('받다 만 zip 은 읽지 못한 파일에, 까닭과 함께', /받다 만 책\.zip.*zip 을 열 수 없습니다/.test((await texts(page, '.faults li')).join()), (await texts(page, '.faults li')).join('|'));
+  await page.keyboard.press('Escape');
+  await page.click('.cover a:has-text("1권")');
+  await page.waitForFunction(() => document.querySelectorAll('.shot').length === 11 && document.querySelector('.shot img[src]'));
+  await page.click('.shots-bar button.more');
+  step('zip 안의 쪽도 이름 차례로, 길에는 확장자 없이; 책인지는 묻지 않는다', (await page.$eval('.shot:nth-child(10) .shot-open', (e) => e.title)).startsWith('10.jpg') && (await texts(page, '.crumbs a')).join('/') === '책장/묶음/탐험/1권' && !(await page.$('[role=menu] >> text=만화·스캔한 책 폴더')));
+  await page.keyboard.press('Escape');
+  await page.click('.shot:nth-child(4) .shot-open');
+  await page.waitForSelector('dialog.reader');
+  await drawn();
+  const from4 = await nos();
+  await page.keyboard.press(' ');
+  await drawn();
+  step('zip 의 쪽을 풀지 않고 넘겨 읽는다', / 4|4 |^4$/.test(from4) && await nos() !== from4 && (await page.$$eval('.reader-spread img', (els) => els.every((e) => e.naturalWidth === 720 && /\/page\?path=/.test(e.src)))), `${from4} → ${await nos()}`);
+  await shot('zip-read');
+  await page.keyboard.press('End');
+  await page.keyboard.press(' ');
+  await page.waitForFunction(() => /2권/.test(document.querySelector('.reader-next')?.textContent ?? ''));
+  await page.click('.reader-next');
+  await page.waitForFunction(() => / \/ 5$/.test(document.querySelector('.reader-count').textContent));
+  await page.keyboard.press('End');
+  await page.keyboard.press(' ');
+  step('다음 권으로: 1권.zip → 2권.cbz → 10권.zip 의 1화', /다음10권 \/ 1화/.test((await texts(page, '.reader-next')).join()), (await texts(page, '.reader-next')).join());
+  await sleep(1500);
+  step('zip 도 읽은 자리가 남는다', (await lib()).reading.slice(0, 2).map((r) => `${r.folder} ${r.at + 1}/${r.of}`).join() === '묶음/탐험/2권.cbz 5/5,묶음/탐험/1권.zip 11/11', JSON.stringify((await lib()).reading.slice(0, 2)));
+  await page.keyboard.press('Escape');
+  await open(`${at}${F('묶음', '탐험', '1권.zip')}&read=1`, 'dialog.reader .leaf img');
+  await page.click('dialog.reader [aria-label="보는 방법"]');
+  await page.click('.reader-how button:has-text("파일에서 보기")');
+  await page.waitForFunction(() => !location.pathname.startsWith('/photos'));
+  step('파일에서 보기는 그 zip 으로', new URL(page.url()).searchParams.get('path') === '책장/묶음/탐험/1권.zip', decodeURIComponent(page.url()));
+
   // ── a folder of photos made one of books ──
   const { library } = await start(), photos = `/photos/${library}`;
   await open(`${photos}${F('화면')}`, '.shot img[src]');
@@ -139,12 +179,12 @@ run('books', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   const small = await phone.newPage();
   watch(small);
   await phone.addCookies([{ name: 'lang', value: 'en', url: BASE }]);
-  for (const to of [at, `${at}${F('만화', '모험')}`, `${at}${F('만화', '모험', '3권')}`]) {
+  for (const to of [at, bound, `${at}${F('만화', '모험')}`, `${at}${F('만화', '모험', '3권')}`]) {
     await small.goto(`${BASE}${to}`, { waitUntil: 'networkidle' });
     await small.waitForSelector(':is(.cover, .shot) img[src]');
     const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     const left = await small.$$eval('#main *', (els) => [...new Set(els.flatMap((e) => [...e.childNodes].filter((x) => x.nodeType === 3 && /[가-힣]/.test(x.data)).map((x) => x.data.trim())))]);
-    step(`${decodeURIComponent(to).split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, over <= 0 && left.every((x) => /책장|만화|스캔|모험|머리말|고양이|\d권/.test(x)), `${over}px ${left.slice(0, 6).join(' | ')}`);
+    step(`${decodeURIComponent(to).split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, over <= 0 && left.every((x) => /책장|만화|묶음|스캔|탐험|모험|머리말|고양이|\d[권화]/.test(x)), `${over}px ${left.slice(0, 6).join(' | ')}`);
   }
   await small.tap('.shots-bar button:has-text("Read as a book")');
   await small.waitForSelector('dialog.reader');
