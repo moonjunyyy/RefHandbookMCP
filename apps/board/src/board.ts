@@ -27,7 +27,7 @@ const KIND: Record<string, string> = { preset: n_('프리셋'), layer: n_('기�
 const kindName = (k: string) => t(KIND[k] ?? k);
 
 interface Board { me: { uid: string; admin: boolean }; kinds: string[]; limits: { title: number; about: number; notice: number };
-                  shares: Json[]; notices: Json[]; release?: { version: string; title: string; body: string } | null }
+                  shares: Json[]; notices: Json[]; release?: { version: string; versions: string[]; title: string; body: string; limit: number } | null }
 
 /** The words a search looks in. */
 const words = (...parts: unknown[]) => parts.filter(Boolean).join(' ').toLowerCase();
@@ -112,8 +112,11 @@ export async function boardPage(): Promise<void> {
  * is posted or it is said that it is not to be. */
 function releaseRow(d: Board, reload: () => void): HTMLElement {
   const r = d.release!;
-  return h('div', { class: 'card release' }, h('b', null, t('{version} 공지가 준비되어 있습니다', { version: r.version })),
-    h('div', { class: 'actions' }, button(t('읽고 올리기'), () => noticeDialog(d, { title: r.title, body: r.body, release: r.version }, reload)),
+  const several = (r.versions ?? []).length > 1;  // a deploy that went past versions: their notices gathered into one (U100)
+  return h('div', { class: 'card release' }, h('b', null, several
+    ? t('{low}–{high} 공지 {n}개가 하나로 준비되어 있습니다', { low: r.versions[0], high: r.version, n: r.versions.length })
+    : t('{version} 공지가 준비되어 있습니다', { version: r.version })),
+    h('div', { class: 'actions' }, button(t('읽고 올리기'), () => noticeDialog(d, { title: r.title, body: r.body, release: r.version, limit: r.limit }, reload)),
       button(t('올리지 않기'), async () => { await board.post(`/releases/${r.version}/pass`, {}); reload(); }, 'link')));
 }
 
@@ -143,7 +146,9 @@ function noticeLine(n: Json, d: Board, line: Line, reload: () => void): HTMLElem
 
 async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promise<void> {
   const head = h('input', { name: 'title', required: true, maxlength: d.limits.title, value: n?.title ?? '', autocomplete: 'off' });
-  const text = h('textarea', { id: 'notice-body', name: 'body', required: true, rows: 8, maxlength: d.limits.notice }, n?.body ?? '');
+  // a release's notice may hold a notice for each version it gathers; one already posted keeps what it holds
+  const most = n?.limit ?? Math.max(d.limits.notice, (n?.body ?? '').length);
+  const text = h('textarea', { id: 'notice-body', name: 'body', required: true, rows: 8, maxlength: most }, n?.body ?? '');
   const pin = h('input', { type: 'checkbox', name: 'pinned', checked: !!n?.pinned });
   const ok = await dialog(n?.id ? t('공지 고치기') : t('공지 쓰기'), h('div', null,
     h('label', null, t('제목'), head),

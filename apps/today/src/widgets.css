@@ -1,0 +1,6 @@
+/* The day in a cell of the main page (widgets.ts).
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+.day-piece:empty { display: none; }
+.day-piece h2 { font-size: 1rem; margin: 0; }
+.today-cell { display: grid; gap: var(--s3) var(--s4); }
+@container (min-width: 30rem) { .today-cell { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

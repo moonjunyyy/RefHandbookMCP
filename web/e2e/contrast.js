@@ -9,7 +9,8 @@ const mock = require('./mock');
 const boardMock = mock.of('board');
 
 const MEASURE = (scope) => {
-  const parse = (c) => { const m = /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/.exec(c); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
+  const parse = (c) => { const x = /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/.exec(c); if (x) return [x[1] * 255, x[2] * 255, x[3] * 255, x[4] === undefined ? 1 : +x[4]];  // color-mix()
+    const m = /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/.exec(c); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const blend = (top, under) => top[3] >= 1 ? top : [0, 1, 2].map((i) => Math.round(top[i] * top[3] + under[i] * (1 - top[3]))).concat([1]);
   // an SVG text's backdrop is the shape its group paints before it (a flow block's rect), not a CSS background
@@ -178,6 +179,20 @@ const MEASURE = (scope) => {
   await page.waitForSelector('dialog[open]');
   await measure('event', 'dialog');
   await page.keyboard.press('Escape');
+
+  // a day: what is over, what goes over the day's line, what waits
+  const now = new Date(), midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+  const at = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  mock.of('calendar').addEvent({ summary: '지난 회의', start: at(midnight), end: at((+midnight + +now) / 2), location: '3층' });
+  mock.of('calendar').addEvent({ summary: '긴 회의', start: at(+now - 60000), end: at(+midnight + 86400000) });
+  mock.addCard({ id: 'refhandbook', title: 'MCP', description: '', about: '', tags: [], code: '', icon: '📘', href: '/handbook', optional: true, links: [], widgets: [] });
+  mock.of('refhandbook').approvals().asks = [{ id: 1, text: '어느 쪽으로 할까요?', asked: 1765000000 }, { id: 2, text: '이름은 무엇으로 할까요?', asked: 1765000000 }];
+  mock.put('site', 'prefs', { ...mock.get('site', 'prefs'), apps: ['today', 'calendar', 'todo', 'vault', 'projects', 'refhandbook'] });
+  mock.put('today', 'calendar.week.limit', 1);
+  await visit('/today', '.hour-ev');
+  await page.setViewportSize({ width: 1100, height: 2600 });
+  await measure('today');
+  await page.setViewportSize({ width: 1100, height: 820 });
 
   // the notes: read, with a search's hits; edited
   await visit('/vault', '.note-body .katex');

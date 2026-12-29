@@ -11,7 +11,9 @@ export declare const person: (uid: string) => HTMLElement;
  * that app is not in this site, or not for this person, or its module does not come. Its types are the lender's to say
  * (interface Parts). */
 export declare function parts<K extends keyof Parts>(app: K): Promise<Parts[K] | null>;
-/** What each app adds to the person's settings page, in the order of the apps: the section the `settings` export of its lent
- * module (`provides`) draws, or nothing. The settings page draws them under its own and knows none of them: an app that is
- * not in this site, not for this person, or that lends no settings, adds nothing (docs/frame.md §1.9). */
-export declare function settingsLent(): Promise<HTMLElement[]>;
+/** What each app lends under one name, by the app, in the order of the apps: whoever draws it knows none of them. An app that
+ * is not in this site, not for this person, or that lends nothing by that name is left out; `use` makes of it what is wanted,
+ * and one that fails takes nobody else along (docs/frame.md §1.9). */
+export declare function lent<T, R>(what: string, use: (it: T, app: string) => R | null | Promise<R | null>): Promise<R[]>;
+/** The sections the apps add to the person's settings page (`settings`). */
+export declare const settingsLent: () => Promise<HTMLElement[]>;

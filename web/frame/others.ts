@@ -35,15 +35,17 @@ export async function parts<K extends keyof Parts>(app: K): Promise<Parts[K] | n
   } catch (e) { console.warn('parts', app, e); return null; }
 }
 
-/** What each app adds to the person's settings page, in the order of the apps: the section the `settings` export of its lent
- * module (`provides`) draws, or nothing. The settings page draws them under its own and knows none of them: an app that is
- * not in this site, not for this person, or that lends no settings, adds nothing (docs/frame.md §1.9). */
-export async function settingsLent(): Promise<HTMLElement[]> {
-  const drawn = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
+/** What each app lends under one name, by the app, in the order of the apps: whoever draws it knows none of them. An app that
+ * is not in this site, not for this person, or that lends nothing by that name is left out; `use` makes of it what is wanted,
+ * and one that fails takes nobody else along (docs/frame.md §1.9). */
+export async function lent<T, R>(what: string, use: (it: T, app: string) => R | null | Promise<R | null>): Promise<R[]> {
+  const all = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
     try {
-      const lent = await bring<{ settings?: () => Promise<HTMLElement | null> }>(module);
-      return typeof lent.settings === 'function' ? await lent.settings() : null;
-    } catch (e) { console.warn('settings', app, e); return null; }
+      const it = (await bring<Record<string, T | undefined>>(module))[what];
+      return it ? await use(it, app) : null;
+    } catch (e) { console.warn(what, app, e); return null; }
   }));
-  return drawn.filter((x): x is HTMLElement => x instanceof HTMLElement);
+  return all.filter(x => x !== null) as R[];
 }
+/** The sections the apps add to the person's settings page (`settings`). */
+export const settingsLent = (): Promise<HTMLElement[]> => lent<() => Promise<HTMLElement | null>, HTMLElement>('settings', draw => draw());

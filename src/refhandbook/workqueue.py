@@ -96,6 +96,8 @@ _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, sessi
 _CONVERSATIONS = "CREATE TABLE IF NOT EXISTS k_queue_conversation (item INTEGER PRIMARY KEY, conversation TEXT NOT NULL)"
 OPEN = ("ready", "leased")
 RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
+ANSWER_WEIGHT = 4.0   # the person's answer is taken up before ordinary work
+ANSWERED = f"take in the user's message (card {INTAKE})"  # what an answer given on the site is, to who takes it
 JOB_WEIGHT = 2.0      # what has ended is read back before ordinary work, while it is still of use
 # What a job came to, in words (cap_api sets it: the job's record is the sandbox's, the queue only holds its place).
 job_says: Callable[[str], str] | None = None
@@ -464,6 +466,38 @@ def reply_view(g: Graph, sid: str, now: float) -> str:
     if upkeep:
         out.append(f"UPKEEP: {upkeep} item(s) offer idle cards and statements for disposal; pop(lane='{UPKEEP}') takes one.")
     return "\n".join(out)
+
+
+# ── what only the person can settle, as they see it on the site ──────────
+
+def asks(g: Graph) -> list[dict[str, Any]]:
+    """What the models put to the person and nobody has settled yet, the latest first."""
+    ensure(g)
+    return [{"id": r["id"], "text": r["text"], "asked": r["created"]} for r in
+            _rows(g, "SELECT * FROM k_queue WHERE lane = 'wait' AND state IN ('ready', 'leased') AND kind = 'task' ORDER BY id DESC")]
+
+
+def answer(g: Graph, items: list[int], words: str, now: float | None = None) -> int:
+    """The person's word on what was put to them: it goes to the conversation that asked, in hand if that is still open, else
+    kept for it on the shared lane. No words: they put it away, and nobody is told. How many were settled."""
+    ensure(g)
+    now, words, settled = time.time() if now is None else now, words.strip(), 0
+    for i in items:
+        row = get(g, i)
+        if row is None or row["lane"] != "wait" or row["state"] not in OPEN:
+            continue
+        g.db.execute("UPDATE k_queue SET state = ?, closed = ?, response = ?, lease_session = NULL, lease_until = NULL WHERE id = ?",
+                     ("done" if words else "dropped", now, f"the user: {words}" if words else "put away by the user", i))
+        settled += 1
+        if not words:
+            continue
+        s = sessions.known(g, row["session"], STORE) if row["session"] else None
+        here = s is not None and s["closed"] is None
+        n, _ = put(g, lane="session" if here else "user", session=row["session"] if here else "", why="the user answered on the site",
+                   text=f"{ANSWERED}: {words}\n  to what was put to them: {row['text']}", priority=ANSWER_WEIGHT, now=now)
+        if s is not None and not here:
+            keep_for(g, n, sessions.conversation(s))
+    return settled
 
 
 def _session(g: Graph, sid: str) -> dict[str, Any] | None:

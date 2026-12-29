@@ -45,3 +45,27 @@ input.cron { width: 14em; font-family: var(--mono, monospace); }
   .mount-row > input, .route-row > :is(select, .model-pick, .effort-pick, input) { grid-column: 1 / -1; }
   .mount-row > .muted, .route-row > .muted { display: none; }
 }
+/* what waits for the person: an act and its fields, what a model asked and the box for the answer */
+dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--soft); border-radius: var(--panel-radius); font-size: .88rem;
+        grid-template-columns: max-content 1fr; gap: 3px var(--s4); }
+dl.kv dt { font-family: var(--mono); font-size: .9em; }
+/* what a model would do to a thing of an app's: the app's own words for its fields, a note as it was written */
+dl.kv.said { font-size: inherit; }
+dl.kv.said dt { font-family: inherit; font-size: inherit; color: var(--muted); }
+dl.kv.said dd { white-space: pre-line; }
+/* a long text it would write: the lines that change, by a sign and a tint (a colour alone says nothing to some) */
+.by-lines { margin: var(--s2) 0; }
+.by-lines > pre { margin: var(--s1) 0 0; max-height: 60vh; overflow-y: auto; white-space: pre-wrap; }
+.by-lines :is(ins, del, pre > span) { display: block; text-decoration: none; }
+.by-lines ins { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.by-lines del { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.by-lines mark { color: inherit; background: color-mix(in srgb, var(--ok) 30%, transparent); }
+.by-lines del mark { background: color-mix(in srgb, var(--bad) 26%, transparent); }
+.by-lines .passed, dl.kv .muted { color: color-mix(in srgb, var(--muted) 80%, var(--text)); }  /* the muted ink is too light on this ground */
+.act-many { margin: var(--s2) 0; padding-left: var(--s4); }
+.asked-text { margin: var(--s1) 0 var(--s2); white-space: pre-line; max-width: var(--measure); }
+.asked-say { display: flex; flex-wrap: wrap; align-items: start; gap: var(--s2); }
+.asked-say textarea { flex: 1 1 16rem; margin: 0; min-height: var(--control-h); field-sizing: content; }
+.asked-more { margin: var(--s2) 0; }
+.waits-more { list-style: none; margin: var(--s2) 0 0; padding: 0; }
+.waits-more li { padding: var(--s1) 0; }

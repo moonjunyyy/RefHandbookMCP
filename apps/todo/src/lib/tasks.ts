@@ -15,6 +15,8 @@ import { t } from '../i18n';
 import { askTime, cal, comes, dayKey, fromDay } from './todo';
 import type { Task } from './todo';
 
+const CARRIED = 'application/x-site-task';  // a to-do on its way to a page's hours (the calendar's, in the page of today): its id
+
 /** How a due day reads next to the line: today, tomorrow, overdue (by how much), or the date. */
 export function dueWord(due: string, today = dayKey(new Date())): { text: string; kind: '' | 'warn' | 'bad' } {
   if (!due) return { text: '', kind: '' };
@@ -26,7 +28,6 @@ export function dueWord(due: string, today = dayKey(new Date())): { text: string
   return { text: d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }), kind: '' };
 }
 
-/** The to-do list, drawn into `host`; `filter` keeps only some (the day panel shows the ones due that day). */
 /** Where a to-do falls by its days (the one it is due, the one it is meant for): overdue, today, the next seven days, later, none — or done. */
 type Bucket = 'late' | 'today' | 'week' | 'later' | 'none' | 'done';
 const WEEK = 7;  // the days ahead that count as soon (the main page's 'upcoming' shows as many)
@@ -41,8 +42,11 @@ const BUCKETS: [Bucket, () => string][] = [['late', () => t('지남')], ['today'
                                           ['later', () => t('나중')], ['none', () => t('기한 없음')], ['done', () => t('끝남')]];
 
 /** The to-do list, drawn into `host`; `filter` keeps only some (the day panel shows the ones due that day);
- * `grouped`: by when they are due, under the numbers (overdue, today, done of all) — the main page's widget. */
-export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => boolean; compact?: boolean; due?: string; grouped?: boolean; list?: string } = {}): Promise<() => Promise<void>> {
+ * `grouped`: by when they are due, under the numbers (overdue, today, done of all) — the main page's widget; `seed`: what one
+ * written here is besides its words; `drawn`: told what stands there, and says of it what there is to say (the numbers are
+ * its own then); `changed`: told when the person changed something. */
+export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => boolean; compact?: boolean; due?: string; seed?: Partial<Task>; grouped?: boolean; list?: string;
+    drawn?: (list: Task[]) => void; changed?: () => void } = {}): Promise<() => Promise<void>> {
   const view = opts.list ?? '';                               // '' (mine) · mine · assigned · all · @<project>
   const group = view.startsWith('@') ? view.slice(1) : '';    // a project's list: what is written here is the project's
   const members = new Map<string, string[]>();                // of the projects whose to-dos are shown: whom one may be assigned to
@@ -59,7 +63,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
     const text = input.value.trim();
     if (!text) return;
     input.disabled = true;
-    cal.post('/tasks', { text, ...(opts.due ? { due: opts.due } : {}), ...(group ? { group } : {}) }).then(() => { input.value = ''; return load(); })
+    cal.post('/tasks', { text, ...(opts.due ? { due: opts.due } : {}), ...opts.seed, ...(group ? { group } : {}) }).then(() => { input.value = ''; return load(); }).then(opts.changed)
       .catch((e: Error) => { foot.textContent = e.message; }).finally(() => { input.disabled = false; input.focus(); });
   });
   async function load(): Promise<void> {
@@ -74,6 +78,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   async function change(x: Task, body: Partial<Task>): Promise<void> {
     await cal.patch(`/tasks/${x.id}`, { ...body, ...(body.done ? { today: dayKey(new Date()) } : {}) });
     await load();
+    opts.changed?.();
   }
   function dateOf(x: Task): Promise<void> {
     const d = h('input', { type: 'date', name: 'due', value: x.due });
@@ -88,6 +93,10 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   const today = dayKey(new Date());
   const tomorrow = dayKey(new Date(Date.now() + 86400000));
   const sections = (x: Task): MenuSection[] => [
+    { title: t('할 날'), items: [
+      { label: t('오늘'), run: () => change(x, { day: today }), disabled: x.day === today },
+      { label: t('내일'), run: () => change(x, { day: tomorrow }), disabled: x.day === tomorrow },
+      { label: t('정하지 않음'), run: () => change(x, { day: '' }), disabled: !x.day } ] },
     { title: t('기한일'), items: [
       { label: t('오늘까지'), run: () => change(x, { due: today }), disabled: x.due === today },
       { label: t('내일까지'), run: () => change(x, { due: tomorrow }), disabled: x.due === tomorrow },
@@ -98,15 +107,15 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       ...(members.get(x.group) ?? []).map(m => ({ label: m, run: () => change(x, { assignee: m }), disabled: x.assignee === m })) ] }] : []),
     { items: [
       { label: t('열기'), detail: t('할 일에서'), run: () => go(href('task', x.id)!) },
-      ...(x.done ? [] : [{ label: t('시간 잡기…'), detail: t('캘린더에'), run: async () => { if (await askTime(x)) await load(); } }]),
+      ...(x.done ? [] : [{ label: t('시간 잡기…'), detail: t('캘린더에'), run: async () => { if (await askTime(x)) { await load(); opts.changed?.(); } } }]),
       { label: t('고치기…'), run: () => textOf(x) },
       { label: x.done ? t('다시 할 일로') : t('끝남'), run: () => change(x, { done: !x.done }) },
-      { label: t('지우기'), danger: true, run: async () => { await cal.del(`/tasks/${x.id}`); await load(); } } ] }];
+      { label: t('지우기'), danger: true, run: async () => { await cal.del(`/tasks/${x.id}`); await load(); opts.changed?.(); } } ] }];
   function row(x: Task): HTMLElement {
     const box = h('input', { type: 'checkbox', checked: x.done, 'aria-label': x.text });
     box.addEventListener('change', () => { box.disabled = true; void change(x, { done: box.checked }).catch(() => { box.checked = !box.checked; box.disabled = false; }); });
     const due = dueWord(x.due);
-    const li = h('li', { class: x.done ? 'done' : null, 'data-task': x.id },
+    const li = h('li', { class: x.done ? 'done' : null, 'data-task': x.id, draggable: x.done ? null : 'true', ondragstart: (ev: DragEvent) => ev.dataTransfer?.setData(CARRIED, x.id) },
       h('label', { class: 'check inline' }, box, h('span', { class: 'text' }, x.text)),
       due.text && h('span', { class: `tag small ${due.kind}`.trim() }, due.text),
       x.assignee && h('span', { class: 'tag small' }, `@${x.assignee}`),
@@ -117,6 +126,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   }
   function draw(items: Task[]): void {
     const open = items.filter(x => !x.done);
+    opts.drawn?.(items);
     if (opts.grouped) {
       const now = new Date();
       const by = new Map<Bucket, Task[]>();
@@ -131,7 +141,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       replace(list, items.map(row));
     }
     replace(foot,
-      items.length === 0 ? (opts.filter ? t('이 날까지인 할 일이 없습니다.') : t('할 일이 없습니다. 위에 적으세요.'))
+      opts.drawn ? null : items.length === 0 ? (opts.filter ? t('이 날까지인 할 일이 없습니다.') : t('할 일이 없습니다. 위에 적으세요.'))
         : open.length ? t('{n}개 남음', { n: open.length }) : t('다 끝났습니다.'),
       items.some(x => x.done && (group || !x.group)) && button(t('끝난 것 치우기'), async () => {
         // a project's list is every member's: taking the done ones out takes them from everyone, so it asks
@@ -141,7 +151,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       }, 'link'));
   }
   // what is assigned to me is written on its project's list, not here: this view has no line to write on
-  replace(host, h('div', { class: `tasks-widget${opts.compact ? ' compact' : ''}` }, opts.grouped && summary, view !== 'assigned' && add, list, foot));
+  replace(host, h('div', { class: `tasks-widget${opts.compact ? ' compact' : ''}` }, opts.grouped && !opts.drawn && summary, view !== 'assigned' && add, list, foot));
   await load();
   return load;
 }

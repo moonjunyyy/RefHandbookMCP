@@ -187,7 +187,8 @@ def test_a_new_versions_notice_is_the_administrators_draft_until_it_is_posted_or
     (tmp_path / "1.2.0.md").write_text("# 1.2.0 업데이트\n\n- 하나\n")
     b = Board(tmp_path / "board.db")
     assert b.unannounced("1.1.0") is None  # it has no notice of its own
-    assert b.unannounced("1.2.0") == {"version": "1.2.0", "title": "1.2.0 업데이트", "body": "- 하나"}
+    assert b.unannounced("1.2.0") == {"version": "1.2.0", "versions": ["1.2.0"], "title": "1.2.0 업데이트", "body": "- 하나",
+                                      "limit": board.NOTICE_MAX}
     b.post("root", True, "1.2.0 업데이트", "- 하나", release="1.2.0")
     assert b.unannounced("1.2.0") is None
     (tmp_path / "1.3.0.md").write_text("# 1.3.0\n\n작은 고침\n")
@@ -195,6 +196,29 @@ def test_a_new_versions_notice_is_the_administrators_draft_until_it_is_posted_or
         b.pass_over("1.3.0", "moon", False)
     b.pass_over("1.3.0", "root", True)
     assert b.unannounced("1.3.0") is None and board.release_notice("../1.3.0") is None
+
+
+def test_the_notices_of_versions_a_deploy_went_past_are_gathered_into_the_next_draft(tmp_path, monkeypatch):
+    """site-frame U100: a deploy held back, then the next, does not lose the notice of the version between."""
+    monkeypatch.setattr(board, "RELEASES", tmp_path)
+    for v, line in (("1.2.0", "- 둘"), ("1.3.0", "- 셋"), ("1.4.0", "- 넷"), ("1.10.0", "- 열")):
+        (tmp_path / f"{v}.md").write_text(f"# {v} 업데이트\n\n{line}\n")
+    b = Board(tmp_path / "board.db")
+    b._db.execute("INSERT INTO releases_passed VALUES ('글 1', '글 1', 1.5)")  # a store's word that is no version
+    assert b.unannounced("1.4.0")["versions"] == ["1.4.0"]  # nothing told yet: the running one's alone, not its history
+    b.post("root", True, "1.2.0 업데이트", "- 둘", release="1.2.0")
+    d = b.unannounced("1.4.0")  # 1.3.0 was never deployed alone: it comes with 1.4.0, the newest first
+    assert d["version"] == "1.4.0" and d["versions"] == ["1.3.0", "1.4.0"] and d["limit"] == 2 * board.NOTICE_MAX
+    assert d["body"] == "## 1.4.0 업데이트\n\n- 넷\n\n## 1.3.0 업데이트\n\n- 셋" and "1.3.0" in d["title"] and "1.4.0" in d["title"]
+    long = "가" * (board.NOTICE_MAX + 10)  # what is gathered may be as long as a notice for each version
+    with pytest.raises(BoardError):
+        b.post("root", True, d["title"], long, release="")
+    n = b.post("root", True, d["title"], long, release="1.4.0")
+    assert b.unannounced("1.4.0") is None and b.unannounced("1.3.0") is None  # posting the newest told them both
+    assert b.edit(n.id, True, body=long + "나").body.endswith("나")  # and it can still be mended at its length
+    assert b.unannounced("1.10.0")["versions"] == ["1.10.0"]  # versions in their order, not as words ("1.10" > "1.4")
+    b.pass_over("1.10.0", "root", True)
+    assert b.unannounced("1.10.0") is None
 
 
 def test_a_board_made_before_the_versions_opens(tmp_path):

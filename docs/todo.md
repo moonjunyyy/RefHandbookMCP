@@ -41,6 +41,8 @@ beside them (`?t=<id>`; from below on a phone); each field is kept as it is left
 a view (that day), a column (that state) or before another of its own day (that order); the same is on
 its menu, so nothing needs a mouse. The keys are in `?`.
 
+The to-dos of a day also stand on the page of today, where what is left is put off (docs/today.md).
+
 ## Time on the calendar
 
 `POST /tasks/<id>/block {start, end?, cal?, day?}` takes time for a to-do: an event of the person's own
@@ -76,6 +78,7 @@ to-do, on the event's card, under the note's head. Taken out on one side it is g
 | `GET /tasks[?list=]` | `mine` (the default) · `assigned` · `all` (both) · `every` (mine and every list of my projects) · `@<project>`; open ones in the list's order, then the done, latest first; each with `blocks`, the time taken for it on the calendars the person sees |
 | `POST /tasks` `{text, group?, parent?, …}` · `GET` · `PATCH` · `DELETE /tasks/<id>` | the fields above; a `PATCH` with `done` takes `today` (the person's day); deleting takes what lies under it; at most 1000 on one list |
 | `POST /tasks/<id>/block` `{start, end?, cal?, day?}` | → 201 `{event, task}` |
+| `POST /tasks/several` `{changes?: [{id, …}], remove?: [id]}` | several at once, at most 200: all of it or, when one may not be, none → `{tasks, removed}` |
 | `POST /tasks/clear-done[?group=]` | takes out the done ones of a list; one with something open under it stays → `{removed}` |
 | `GET /tasklists` · `GET /members?group=` | the lists a widget may show; who a project's to-do may be assigned to |
 | `GET /links?of=<address>` | `{links: [{address, kind, …}]}`, as far as this person may see |
@@ -83,7 +86,7 @@ to-do, on the event's card, under the note's head. Taken out on one side it is g
 | `POST /links/moved` `{from, to}` | → `{moved}` |
 
 To-dos are within a model's reach, as events are (docs/calendar.md, "The API"; `portal/things.py`): what is on a project's list takes `share`, and
-what a deletion takes along is said before it is one. `/block`, `/clear-done` and the links answer the person alone.
+what a deletion takes along is said before it is one. `/several`, `/block`, `/clear-done` and the links answer the person alone.
 
 `GET /events` gives each event the to-dos linked to it (`tasks: [{id, text, done}]`).
 

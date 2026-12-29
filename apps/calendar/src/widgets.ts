@@ -8,60 +8,27 @@
 // and the list, or one of them (upcoming). A form that shades days carries its legend.
 // Built by web/ into dist/widgets/calendar.js and declared in the site file as an absolute module path.
 
-import { ago, api, dayKey, dayStrip, failed, fit, guard, h, items, legend, monthGrid, parts, replace, stats, wears } from '/auth/static/site.js';
+import { ago, dayKey, dayStrip, failed, fit, guard, h, href, items, legend, monthGrid, parts, replace, stats, wears } from '/auth/static/site.js';
 import type { Item, ItemGroup, Parts, WidgetContext } from '/auth/static/site.js';
 import { t } from './i18n';
+import { addDays, cal, daysOf, fromServer, hm, midnight, occurrences, onDay } from './lib/time';
+import type { Occurrence } from './lib/time';
 
 export const styles = wears(new URL('./widgets.css', import.meta.url));
 
-const cal = api('/calendar/api/v1');
 type Task = Parameters<Parts['todo']['askTime']>[0];
-interface Calendar { id: string; name: string; color: string }
-interface Occurrence { id: string; cal: string; summary: string; location: string; start: string; end: string; allday: boolean }
-
-/** A time the service gives: a day (all-day) at local midnight, else the instant. */
-function fromServer(s: string): Date {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
-  return new Date(s);
-}
-const utc = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const clock = (d: Date) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 const dayHref = (key: string) => `/calendar?d=${key}`;
 const WEEK = 7;  // a strip's days; the span of 'upcoming' when a place says none
-
-/** The events of [from, to), with their calendars' colours; `only`: those of one calendar, when it is one the
- * person has (a calendar that is gone means all of them). */
-async function occurrences(from: Date, to: Date, only = ''): Promise<{ list: Occurrence[]; colour: (o: Occurrence) => string }> {
-  const [cals, evs] = await Promise.all([cal.get('/calendars'), cal.get(`/events?from=${utc(from)}&to=${utc(to)}`)]);
-  const colours = new Map((cals.calendars as Calendar[]).map(c => [c.id, c.color]));
-  const all = evs.events as Occurrence[];
-  return { list: colours.has(only) ? all.filter(o => o.cal === only) : all, colour: o => colours.get(o.cal) ?? '' };
-}
-
-/** The days an event covers, as day keys (an all-day event ends the day after its last). */
-function daysOf(o: Occurrence): string[] {
-  const s = midnight(fromServer(o.start));
-  const e = fromServer(o.end);
-  const out: string[] = [];
-  for (let d = s; d < e || out.length === 0; d = addDays(d, 1)) { out.push(dayKey(d)); if (out.length > 62) break; }
-  return out;
-}
 
 /** An event as a row: its time (or 종일), its calendar's colour, where; past, now or next against `now`. */
 function row(o: Occurrence, colour: string, now: Date, next: Occurrence | undefined): Item {
   const s = fromServer(o.start), e = fromServer(o.end);
   const state = o.allday ? undefined : e <= now ? 'past' : s <= now ? 'now' : o === next ? 'next' : undefined;
   return { text: o.summary || t('(제목 없음)'), href: dayHref(dayKey(s)), title: o.summary, mark: colour,
-           lead: o.allday ? t('종일') : clock(s),
-           sub: [o.allday ? '' : t('{time}까지', { time: clock(e) }), o.location].filter(Boolean).join(' · '),
+           lead: o.allday ? t('종일') : hm(s),
+           sub: [o.allday ? '' : t('{time}까지', { time: hm(e) }), o.location].filter(Boolean).join(' · '),
            state, aside: state === 'now' ? t('지금') : state === 'next' ? ago(s, now.getTime()) : undefined };
 }
-
-/** A day's events in order: all-day first, then by start. */
-const inOrder = (list: Occurrence[]) => [...list].sort((a, b) => Number(b.allday) - Number(a.allday) || a.start.localeCompare(b.start));
-const onDay = (list: Occurrence[], key: string) => inOrder(list.filter(o => daysOf(o).includes(key)));
 
 /** A day's name in a list: 오늘, 내일, else its weekday and date. */
 function dayTitle(d: Date, today: Date): string {
@@ -99,7 +66,7 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   }) }] : [], t('오늘까지 할 일이 없습니다.'), open.length > room ? { href: dayHref(key), n: open.length - room } : undefined));
   if (todo) draw(tasks);
   replace(host,
-    h('div', { class: 'widget-top' }, h('a', { class: 'widget-date', href: dayHref(key) }, now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' })),
+    h('div', { class: 'widget-top' }, h('a', { class: 'widget-date', href: href('today') ?? dayHref(key) }, now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' })),
       stats([{ n: todays.length, label: t('일정') }, ...(todo ? [{ n: tasks.length - late, label: t('오늘 마감'), tone: tasks.length - late ? 'warn' as const : '' as const }] : []),
              ...(late ? [{ n: late, label: t('지남'), tone: 'bad' as const }] : [])])),
     h('div', { class: 'today-cols' },

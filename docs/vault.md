@@ -77,6 +77,7 @@ vault's folder (`mounts.ROOTS`). That is what the files app (docs/files.md §3) 
 | `GET /vaults/<id>/search?q=` | full text (SQLite FTS5, unicode61) with snippets |
 | `GET /vaults/<id>/links?path=` | `{links: [{path, text}], backlinks: [path]}`; `GET /vaults/<id>/tags` |
 | `GET /vaults/<id>/recent?n=` | the notes last changed |
+| `GET /day?at=2026-12-29T21:30[&vault=]` | the note of a day (`portal/daily.py`): where Obsidian's daily notes of that vault keep it (`.obsidian/daily-notes.json`: `folder`, `format` in Moment's letters, `template`) → `{vault, vaults, path, there, text, sha256?}`; one that is not there comes with what a new one begins with, and is not made |
 
 What a note is linked to besides notes — to-dos and events — is the calendar service's (docs/todo.md
 "Links"): the page shows 이어진 것 under the head, and tells that service when it renames or moves a note.

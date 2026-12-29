@@ -16,6 +16,8 @@ approval page (`approve_url`), the user's channel with no script on it.
     GET    review                     who sits in the review panel's expert seat (review.py): {mode, key?, model?,
                                       max_cost?, key_gone?}
     PUT    review                     {mode: chat | model, key?, model?, max_cost?}: the user's choice, from the settings page
+    GET    waiting                    what waits for the person's word (approvals.py): read here, for the pages that show it beside
+                                      other things; the word itself is given over /approvals/api, which asks who it is once more
     GET    runs                       newest first
     POST   runs                       {goal, title?, grant, save_as?}: started at once (the user's own)
     GET    runs/{run}                 phase, goal, grant, agents, usage, result, shared notes
@@ -67,7 +69,7 @@ from portal.i18n import t
 from portal.uploads import UploadError, Uploads, free, piece
 
 from ..store import Handbook, HandbookError
-from . import costs, cron, crew, flows
+from . import approvals, costs, cron, crew, flows
 from . import providers as P
 from . import keys as K
 from . import places, prove
@@ -312,6 +314,11 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         if n is None or n["type"] != "run":
             raise missing(f"no run {run}")
         return n
+
+    @route("/waiting", ["GET"])
+    async def waiting(request: Request) -> Any:
+        uid = user(request)
+        return await locked(lambda: approvals.waiting(uid, Workspace(stores(uid))))
 
     @route("/runs", ["GET"])
     async def runs_list(request: Request) -> Any:

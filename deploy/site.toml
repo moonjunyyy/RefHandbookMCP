@@ -7,7 +7,7 @@
 apps = [
   "site",
   "account", "projects",
-  "calendar", "todo",
+  "today", "calendar", "todo",
   "vault", "files", "photos",
   "eq-sandbox", "wordgen",
   "smb",

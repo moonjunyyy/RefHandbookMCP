@@ -77,4 +77,10 @@ export default {
   '태그가 없습니다. 노트에 #태그 를 적으면 여기에 모입니다.': 'No tags. Write #tag in a note and it gathers here.',
   '{n}개 더': '{n} more',
   'Home 노트가 없습니다.': 'There is no Home note.',
+  '이 날의 노트에 적고 Enter': 'Write in the day’s note, then Enter',
+  '이 날의 노트에 적을 것': 'What to write in the day’s note',
+  '이 날의 노트': 'The day’s note',
+  '아직 없습니다. 적으면 {path} 가 생깁니다.': 'Not there yet. Writing makes {path}.',
+  '어느 볼트에': 'In which vault',
+  '적기': 'Write',
 } as Record<string, string>;

@@ -1528,18 +1528,19 @@ async function parts(app) {
     return null;
   }
 }
-async function settingsLent() {
-  const drawn = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
+async function lent(what, use) {
+  const all = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
     try {
-      const lent = await bring(module);
-      return typeof lent.settings === "function" ? await lent.settings() : null;
+      const it = (await bring(module))[what];
+      return it ? await use(it, app) : null;
     } catch (e) {
-      console.warn("settings", app, e);
+      console.warn(what, app, e);
       return null;
     }
   }));
-  return drawn.filter((x) => x instanceof HTMLElement);
+  return all.filter((x) => x !== null);
 }
+const settingsLent = () => lent("settings", (draw) => draw());
 function store(app) {
   const uid = frame.uid;
   const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
@@ -2282,6 +2283,7 @@ export {
   lang,
   launcher,
   legend,
+  lent,
   link,
   load,
   loading,
