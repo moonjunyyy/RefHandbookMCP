@@ -26,6 +26,7 @@ export interface Drawer {
   lines?: (v: Json) => Line[];    // in a drawn block
   hint?: (v: Json) => string;     // what is still to be done with it, where the flow may be kept without
   blank?: boolean;                // nothing is a value too
+  bare?: boolean;                 // it says itself what it is: no name over it
 }
 /** What a place's flows are made of: the service's tables, and how the values that are its own are filled in. */
 export interface Kit { tables: Tables; drawers?: Record<string, Drawer>; /** What goes down a flow, or is asked about, in a word. */ thing: string }
@@ -64,8 +65,8 @@ export function filling(kit: Kit, type: string, o: Filling): Child {
 export const regexHelp = (): HTMLElement => help(t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다. 괄호로 묶은 것은 변수가 되어 그 아래 어느 칸에나 넣을 수 있고, (?P<제목>…) 처럼 쓰면 제목이라는 이름이 붙습니다.'));
 
 /** The rows, and what they say now; `changed` whenever a whole condition was written, taken out, or their joining changed (`live`:
- * with each letter). `known`: the variables there are before the first of them. */
-export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, { live = false, known = () => variables(kit.tables) }: { live?: boolean; known?: () => Variable[] } = {}): HTMLElement {
+ * with each letter). `known`: the variables there are before the first of them; `sample`: what one that is caught here holds in an example. */
+export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, { live = false, known = () => variables(kit.tables), sample = () => undefined }: { live?: boolean; known?: () => Variable[]; sample?: (id: string) => string | undefined } = {}): HTMLElement {
   const { tables } = kit;
   let now: Where = structuredClone(start);
   let again: (() => void)[] = [];  // of each row: the variables it may ask about, drawn anew
@@ -73,7 +74,7 @@ export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, 
   const filled = (c: Condition): boolean => { const v = opOf(tables, c).value; return v === 'none' || !!kit.drawers?.[v]?.blank || !!c.value; };
   const say = (): void => changed({ any: now.any, of: now.of.filter(filled) });
   /** What is known to a row: with what the ones above it catch. */
-  const above = (i: number): Variable[] => { const mine = catches(tables, now.of.slice(0, i)), before = known(); return [...mine.map(id => variable(tables, id)), ...before.filter(v => !mine.includes(v.id))]; };
+  const above = (i: number): Variable[] => { const mine = catches(tables, now.of.slice(0, i)), before = known(); return [...mine.map(id => ({ ...variable(tables, id), sample: sample(id) })), ...before.filter(v => !mine.includes(v.id))]; };
   const plain = (o: Op): string => (o.value === 'choice' ? o.choices[0]?.[0] ?? '' : '');
 
   const row = (c: Condition, i: number): HTMLElement => {

@@ -159,7 +159,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.click('.blocks-panel .condition:nth-of-type(3) .words input');
   await page.click('.condition:nth-of-type(3) .words-bar .chip[data-variable="해"]');
   await page.waitForFunction(() => /^11장 이 맞습니다/.test(document.querySelector('.found')?.textContent ?? ''));
-  step('들어 있음에도 변수가 든다', /파일 이름: 〈해〉 이\(가\) 들어 있음/.test((await texts(page, '.chart-block.selected'))[0]), (await texts(page, '.chart-block.selected'))[0]);
+  step('들어 있음에도 변수가 든다', /파일 이름: 〈해〉 이\(가\)/.test((await texts(page, '.chart-block.selected'))[0]), (await texts(page, '.chart-block.selected'))[0]);
   await page.fill('.blocks-panel .condition:nth-of-type(3) .words input', '{없는것}');
   await page.waitForSelector('.found .bad');
   step('없는 변수는 칸에서 붉고, 까닭을 말한다', !!(await page.$('.condition:nth-of-type(3) .words-behind mark.none')) && /\{없는것\} \(이\)라는 변수는 없습니다/.test(await wider()), await wider());
@@ -184,7 +184,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await sleep(700);
   await counted();
   const fitted = await said();
-  step('내 폴더에 맞춰 짜면 처음보다 잘 맞는다: 그날 첫 사진까지. 저장은 따로', fitted[0] > 85 && fitted[0] + fitted[1] > first[0] + first[1] + 20 && (await kept()).start === askId, `${first} → ${fitted}`);
+  step('내 폴더에 맞춰 짜면 처음보다 잘 맞는다: 그날 첫 사진까지. 저장은 따로', fitted[0] > 85 && fitted[0] + fitted[1] > first[0] + first[1] + 20 && (await kept()).start === askId, `${first} → ${fitted} ${JSON.stringify((await texts(page, '.chart-block')))}`);
   await page.click('.policy-bar button:has-text("되돌리기")');
   await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
 

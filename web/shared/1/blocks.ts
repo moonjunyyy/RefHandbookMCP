@@ -149,16 +149,18 @@ export function editor(o: Editing): Editor {
     return h('label', { class: 'goes' }, h('span', null, words), el);
   }
 
-  let turn = 0, soon = 0;
+  let turn = 0, soon = 0, unread = false;  // `unread`: it was written on, and nobody has said yet that it can be read
   /** What the block says of what comes to it, asked when it has been quiet; and once it can be read, the change is told. */
   function look(b: Block, found: HTMLElement, changed = false): void {
     window.clearTimeout(soon);
     const mine = ++turn;
+    unread = changed;
     if (lacks(kit, b)) { replace(found); return; }
     soon = window.setTimeout(async () => {
       try {
         const r = await o.tried!(b, gives(kit, b));
         if (mine !== turn) return;
+        unread = false;
         if (r.known) samples.set(b.id, r.known);
         if (r.wrong) { bad = r.block || b.id; drawn.draw(); replace(found, h('p', { class: 'small bad' }, bad !== b.id && blockOf(flow, bad) ? `${nameOf(kit, blockOf(flow, bad)!)}: ` : '', r.wrong)); return; }
         if (bad === b.id) { bad = ''; drawn.draw(); }
@@ -176,15 +178,18 @@ export function editor(o: Editing): Editor {
       change(() => { b[p.id] = v; if (p.type === 'name') rename(b, was, v); }, typed || typing ? `${b.id}.${p.id}` : '', !typed);
       if (typed) tell();
     };
-    const mine = (): Variable[] => { const own = p.more ? caughtBy(b[p.more] ?? '') : [], all = known(b); return [...own.map(id => variable(tables, id)), ...all.filter(v => !own.includes(v.id))]; };
-    if (p.type === 'where') return conditions(kit, (now as Where).of.length ? now : { any: false, of: [{ field: tables.fields[0].id, op: tables.fields[0].ops[0].id, value: '' }] }, set, { live: true, known: () => known(b) });
+    const mine = (): Variable[] => { const own = p.more ? caughtBy(b[p.more] ?? '') : [], all = known(b); return [...own.map(id => ({ ...variable(tables, id), sample: samples.get(b.id)?.[id] })), ...all.filter(v => !own.includes(v.id))]; };
+    if (p.type === 'where') return conditions(kit, (now as Where).of.length ? now : { any: false, of: [{ field: tables.fields[0].id, op: tables.fields[0].ops[0].id, value: '' }] }, set, { live: true, known: () => known(b), sample: x => samples.get(b.id)?.[x] });
     const field = filling(kit, p.type, { now, label: p.label, known: mine, put: set, live: true, choices: p.choices });
     if (p.type === 'choice') return h('label', { class: 'goes' }, h('span', null, p.label), field);
-    return h('div', { class: 'fill', 'data-param': p.id }, h('span', { class: 'fill-name' }, p.label, p.about && help(p.about), p.type === 'regex' && regexHelp()), field);
+    return h('div', { class: 'fill', 'data-param': p.id }, !kit.drawers?.[p.type]?.bare && h('span', { class: 'fill-name' }, p.label, p.about && help(p.about), p.type === 'regex' && regexHelp()), field);
   }
 
   function drawPanel(): void {
-    const b = picked && 'step' in picked ? blockOf(flow, picked.step) : null;
+    const b = picked && 'step' in picked ? blockOf(flow, picked.step) : null, asks = !!b && kindOf(kit, b).tried && !!o.tried, waited = unread;
+    window.clearTimeout(soon);
+    turn++; unread = false;  // what was asked of the block before is nobody's now
+    if (waited && !asks) o.changed();
     if (picked && 'edge' in picked) {
       const [from, exit] = picked.edge.split('.'), a = blockOf(flow, from);
       if (a) { replace(panel, h('h3', null, t('화살표')), h('p', { class: 'small muted' }, nameOf(kit, a)), h('div', { class: 'exits' }, goesTo(a, exit, `${kindOf(kit, a).exits.find(e => e[0] === exit)![1]} →`))); return; }
@@ -194,9 +199,9 @@ export function editor(o: Editing): Editor {
       return;
     }
     const kind = kindOf(kit, b), found = h('div', { class: 'found', 'aria-live': 'polite' }), exits = kind.exits.map(e => e[0]);
-    const tell = (): void => { if (kind.tried && o.tried) look(b, found, true); else o.changed(); };
+    const tell = (): void => { if (asks) look(b, found, true); else o.changed(); };
     const after = (p: ParamOf): boolean => Object.keys(p.only).some(k => exits.includes(k));  // what is asked because an arrow leads on stands by it
-    if (kind.tried && o.tried) look(b, found); else turn++;
+    if (asks) look(b, found, waited);
     replace(panel, h('h3', null, kind.label, help(kind.about)), params(kit, b).filter(p => !after(p)).map(p => fill(b, p, tell)), found,
       h('div', { class: 'exits' }, kind.exits.map(([e, words]) => goesTo(b, e, `${words} →`)), params(kit, b).filter(after).map(p => fill(b, p, tell))),
       h('p', { class: 'actions' }, flow.start !== b.id && !comes(kit, flow, b.id, flow.start) && button(t('여기서 시작'), () => change(() => { const was = flow.start; flow.start = b.id; if (!leads(b, onOf(kit, b))) lead(b, onOf(kit, b), was); }), 'secondary'), button(t('블록 빼기'), takeOut, 'secondary')),
@@ -218,6 +223,6 @@ export function editor(o: Editing): Editor {
     },
     add: at => menu(at, [{ items: kinds('', '') }]),
     lacking() { const no = flow.blocks.find(b => lacks(kit, b)); if (no) refuse(no.id, true); return no ? lacks(kit, no) : null; },
-    whole: () => !bad && !flow.blocks.some(b => lacks(kit, b)),
+    whole: () => !bad && !unread && !flow.blocks.some(b => lacks(kit, b)),
   };
 }

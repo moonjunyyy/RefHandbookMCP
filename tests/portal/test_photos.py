@@ -658,7 +658,7 @@ def test_the_pages_are_told_how_a_flow_does_where_it_went_and_what_a_condition_c
     assert client.post(f"{at}/holds", headers=alice, json={"policy": wip, "block": "g"}).json()["photos"][0]["caught"] == {"": "09/jpg"}
     h = client.post(f"{at}/holds", headers=alice, json={"policy": wip | {"blocks": [ask("q", [("name", "re", "(")], "f"), *wip["blocks"][1:]]}, "block": "g"}).json()
     assert h["block"] == "q" and h["wrong"]
-    assert client.post(f"{at}/try", headers=alice, json={"policy": flow, "photos": [new]}).json()["went"][0]["known"]["1"] == "1"
+    assert client.post(f"{at}/try", headers=alice, json={"policy": flow, "photos": [new]}).json()["went"][0]["got"] == {"1": "1"} and waiting["IMG_900.jpg"]["got"] == {"1": "9"}
 
 
 def test_the_policies_kept_as_rules_go_over_to_flows_with_their_store(tmp_path):
@@ -715,7 +715,7 @@ def test_what_0_29_0_kept_comes_back_to_the_letter_and_the_rest_as_far_as_it_cou
     path, before = tmp_path / "vault.db", stores.Form("vault", vault.FORM.steps[:4])
     asks = [("name", "has", "{해}"), ("name", "like", "{*}.jpg"), ("name", "re", r"^(?P<해>\d{4})_{해}_\d{2}")]
     old = {"plain": {"start": "q", "blocks": [ask("q", [("name", "re", r"^(\d{4})")], "f", "w"), to("f", "{1}/{mm}"), weigh("w", {"kind": "near", "by": "look", "on": True, "how": "some", "if": {"any": False, "of": []}, "within": "0.0"})]},
-           "braces": {"start": "a", "blocks": [ask("a", asks[:1], "f", "b"), ask("b", asks[1:2], "f", "c"), ask("c", asks[2:], "f"), to("f", "{해}/}{")]}}
+           "braces": {"start": "a", "blocks": [ask("a", asks[:1], "f", "b"), ask("b", asks[1:2], "f", "c"), ask("c", asks[2:], "f"), to("f", "{{해}}/}{")]}}
     with closing(stores.connect(path, before)) as db, db:
         db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [(k, "alice", k, "x", k, '[""]', "[]", json.dumps(p, ensure_ascii=False, separators=(",", ": ")), '{"n": 70}', "alice", 1.5, "[]") for k, p in old.items()])
         was = stores.content(db)
@@ -724,7 +724,7 @@ def test_what_0_29_0_kept_comes_back_to_the_letter_and_the_rest_as_far_as_it_cou
     of = {x.id: x for x in kept.all()}
     assert of["plain"].policy == old["plain"] and all(set(x.policy) == {"start", "blocks"} and x.trial == {"n": 70} for x in of.values())
     now = of["braces"].policy
-    assert [b["if"]["of"][0]["value"] for b in now["blocks"][:3]] == ["{{해}}", "{{*}}.jpg", r"^(?P<해>\d{4})_\{해\}_\d{2}"] and now["blocks"][3]["to"] == "{해}/}}{{" and photorules.policy(now) == now
+    assert [b["if"]["of"][0]["value"] for b in now["blocks"][:3]] == ["{{해}}", "{*}.jpg", r"^(?P<해>\d{4})_\{해\}_\d{2}"] and now["blocks"][3]["to"] == "{{{해}}}/}}{{" and photorules.policy(now) == now
     s = shelf(["", "x"], [("x", 1, 0, "a.jpg"), ("", 1, 0, "2024_{해}_05.jpg"), ("", 1, 0, "{abc}.jpg"), ("", 1, 0, "2024_{4}_05.jpg")])
     asked = lambda b: [photorules.holds(s, b["if"]).tolist()[1:]]  # noqa: E731
     assert [asked(b) for b in now["blocks"][:3]] == [[[True, False, False]], [[False, True, False]], [[True, False, False]]]

@@ -82,10 +82,10 @@ def filled(text: str, of: Callable[[str], str], regex: bool = False, put: Callab
 
 
 def plainly(text: str, regex: bool = False) -> str:
-    """A text in which nothing is a place, written so that nothing is taken for one."""
+    """A text in which nothing is a place, written so that nothing is taken for one: as it is, where nothing would be."""
     if regex:
         return _REGEX.sub(lambda m: m[0] if not m[1] else "\\{" + m[0][1:-1] + "\\}", text)
-    return text.replace("{", "{{").replace("}", "}}")
+    return text if literal(text) == text else text.replace("{", "{{").replace("}", "}}")
 
 
 def literal(text: str, regex: bool = False) -> str | None:
@@ -239,9 +239,12 @@ def _read(sum_: str) -> ast.expr:
 
 def summed(text: str, of: Callable[[str], str]) -> str | None:
     """What a sum of numbers comes to ({3} // 10 * 10 + 1); None when a place holds no number, or it cannot be done."""
-    def value(name: str) -> str:
-        return v if number(v := of(name)) is not None else ""
+    said = filled(text, lambda name: v if number(v := of(name)) is not None else "", put=lambda name, v: f"({v.strip()})")
+    return None if said is None else _sum(said)
 
+
+@lru_cache(maxsize=4096)
+def _sum(said: str) -> str | None:
     def go(x: ast.expr) -> float:
         if isinstance(x, ast.BinOp):
             return _SIGNS[type(x.op)](go(x.left), go(x.right))
@@ -249,9 +252,6 @@ def summed(text: str, of: Callable[[str], str]) -> str | None:
             return -go(x.operand) if isinstance(x.op, ast.USub) else go(x.operand)
         assert isinstance(x, ast.Constant)
         return x.value  # type: ignore[return-value]
-    said = filled(text, value, put=lambda name, v: f"({v.strip()})")
-    if said is None:
-        return None
     try:
         out = go(_read(said))
         return str(int(out)) if out == int(out) else f"{out:.6f}".rstrip("0").rstrip(".")

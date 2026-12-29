@@ -676,7 +676,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             s = shelf(lib)
             rows = np.flatnonzero(np.isin(s.ids, list(ids))) if ids else np.zeros(0, np.int64)
             went = photorules.walk(p, s, rows)
-            return photorules.trial(p, s), [{"id": int(s.ids[i]), "to": to, "way": way, "known": went.known.all(k)} for k, (i, to, way) in enumerate(zip(rows, went.folders, went.ways))]
+            return photorules.trial(p, s), [{"id": int(s.ids[i]), "to": to, "way": way, "got": got} for i, to, way, got in zip(rows, went.folders, went.ways, went.known.got)]
         out, went = await anyio.to_thread.run_sync(go)
         if p == lib.policy:
             kept.change(lib, trial=out)
@@ -725,10 +725,10 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         for k in range(0, len(some), 128):
             part = some[k:k + 128]
             went = photorules.walk(lib.policy, s, part)
-            for i, to, way in zip(part, went.folders, went.ways):
+            for i, to, way, got in zip(part, went.folders, went.ways, went.known.got):
                 first = to[0] if to else {"folder": None, "new": False, "score": 0}
                 g = groups.setdefault(first["folder"] if to else "", {"folder": first["folder"], "new": first["new"], "photos": []})
-                g["photos"].append(shown(s, i) | {"to": to, "way": way, "sure": first["score"] >= sure})
+                g["photos"].append(shown(s, i) | {"to": to, "way": way, "got": got, "sure": first["score"] >= sure})
         order = sorted(groups.values(), key=lambda g: (g["folder"] is None, -sum(p["sure"] for p in g["photos"]), -len(g["photos"])))
         return {"total": len(rows), "offset": at, "groups": order, "sure": lib.trial.get("sure"), "unseen": int((s.norm[some] == 0).sum())}
 

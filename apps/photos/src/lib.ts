@@ -14,7 +14,7 @@ export const API = '/photos/api/v1/libraries';
 export const photos = api(API);
 
 export interface Photo { id: number; name: string; folder: string; width: number; height: number; taken: number | null; own: boolean; camera: string; at: [number, number] | null; near?: number;
-                         to?: To[]; way?: [string, string][]; sure?: boolean }
+                         to?: To[]; way?: [string, string][]; got?: Record<string, string>; sure?: boolean }
 export interface To { folder: string; score: number; why: [string, number, number][]; new: boolean }
 export interface Folder { path: string; n: number; cover: number; waiting: boolean; target: boolean; book: boolean }
 /** Where the person is in a book: the page's name, and which of how many. */

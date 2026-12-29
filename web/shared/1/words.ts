@@ -16,7 +16,7 @@ export const places = (text: string, regex = false): Place[] =>
   [...text.matchAll(regex ? REGEX : TEXT)].filter(m => m[1]).map(m => ({ at: m.index, end: m.index + m[0].length, id: m[1].replace('$', ''), form: m[2] ?? '' }));
 export const placeOf = (id: string, form = '', regex = false): string => `{${regex && /^\d/.test(id) ? '$' : ''}${id}${form && `:${form}`}}`;
 /** A text in which nothing is a place: a folder that is there, by its name. */
-export const plainly = (text: string): string => text.replace(/[{}]/g, c => c + c);
+export const plainly = (text: string): string => (/\{\{|\}\}/.test(text) || places(text).length ? text.replace(/[{}]/g, c => c + c) : text);
 
 /** A text as it reads, its places by the words of what fills them: 만화/〈제목〉. */
 export function wordsOf(text: string, own: [string, string][] = [], regex = false): string {
@@ -63,7 +63,7 @@ export interface Writing {
 }
 
 export function wordsField({ value, label, known, forms, put, live = false, regex = false, placeholder }: Writing): HTMLElement {
-  const behind = h('div', { class: 'words-behind', 'aria-hidden': 'true' }), bar = h('div', { class: 'words-bar', role: 'group', 'aria-label': t('변수 넣기'), hidden: true });
+  const line = h('div'), behind = h('div', { class: 'words-behind', 'aria-hidden': 'true' }, line), bar = h('div', { class: 'words-bar', role: 'group', 'aria-label': t('변수 넣기'), hidden: true });
   const input = h('input', { type: 'text', class: regex ? 'regex' : null, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', value, 'aria-label': label, maxlength: 200, placeholder });
   const el = h('div', { class: `words${regex ? ' regex' : ''}` }, behind, input, bar);
   let given = value;
@@ -73,10 +73,10 @@ export function wordsField({ value, label, known, forms, put, live = false, rege
   function mark(): void {
     const ids = new Set(known().map(v => v.id)), all = places(input.value, regex);
     let end = 0;
-    replace(behind, all.map(p => { const out = [input.value.slice(end, p.at), h('mark', { class: ids.has(p.id) ? null : 'none' }, input.value.slice(p.at, p.end))]; end = p.end; return out; }), input.value.slice(end));
+    replace(line, all.map(p => { const out = [input.value.slice(end, p.at), h('mark', { class: ids.has(p.id) ? null : 'none' }, input.value.slice(p.at, p.end))]; end = p.end; return out; }), input.value.slice(end));
     follow();
   }
-  const follow = (): void => { behind.scrollLeft = input.scrollLeft; };
+  const follow = (): void => { line.style.transform = `translateX(${-input.scrollLeft}px)`; };
 
   function insert(text: string, from = input.selectionStart ?? input.value.length, to = input.selectionEnd ?? input.value.length): void {
     input.setRangeText(text, from, to, 'end');
@@ -91,6 +91,9 @@ export function wordsField({ value, label, known, forms, put, live = false, rege
       h('div', { class: 'words-known' }, h('span', { class: 'small muted' }, t('변수 넣기')),
         all.map(x => h('button', { type: 'button', class: 'chip', 'data-variable': x.id, onclick: () => insert(placeOf(x.id, '', regex)) }, x.label, !!x.sample && h('span', { class: 'muted small' }, x.sample.length > 18 ? `${x.sample.slice(0, 17)}…` : x.sample)))));
     bar.hidden = !all.length;
+    bar.style.left = '0px';
+    const r = bar.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 8);
+    if (over > 0) bar.style.left = `${-Math.min(over, r.left - 8)}px`;  // it is wider than a narrow field, and stays in the window
   }
   input.addEventListener('input', () => { mark(); offer(); if (live) say(); });
   input.addEventListener('change', say);

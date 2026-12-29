@@ -28,7 +28,7 @@ export function kitOf(lib: () => Library, tables: Tables): Kit {
       return at;
     } },
     goes: { fill: goes, words: v => wordsOf(v, tables.own), lines: v => [{ text: wordsOf(v, tables.own), folder: true }] },
-    rules: { fill: rules, hint: v => ((v as Rule[]).some(r => r.on) ? '' : t('규칙을 더하세요')), lines: v => (v as Rule[]).filter(r => r.on).map(r => ({ text: ruleWords(tables, r) + (r.if.of.length ? ' *' : ''), end: tables.how.find(x => x[0] === r.how)![1] })) },
+    rules: { bare: true, fill: rules, hint: v => ((v as Rule[]).some(r => r.on) ? '' : t('규칙을 더하세요')), lines: v => (v as Rule[]).filter(r => r.on).map(r => ({ text: ruleWords(tables, r) + (r.if.of.length ? ' *' : ''), end: tables.how.find(x => x[0] === r.how)![1] })) },
   } };
 
   /** A folder that is there, or one named by what each photo says. */
@@ -42,8 +42,8 @@ export function kitOf(lib: () => Library, tables: Tables): Kit {
   }
 
   function rules(o: Filling): Child {
-    const all = o.now as Rule[];
-    const set = (i: number, what: Partial<Rule>, typing = false): void => { all[i] = { ...all[i], ...what } as Rule; o.put([...all], typing); };
+    let all = o.now as Rule[];
+    const set = (i: number, what: Partial<Rule>, typing = false): void => { all = all.map((r, j) => (j === i ? { ...r, ...what } as Rule : r)); o.put(all, typing); };
     const option = (r: Rule, i: number, name: string, x: Json): Child => {
       const k = tables.kinds.find(y => y.id === r.kind)!, label = `${k.label}: ${x.label}`;
       if ('text' in x) return filling(kit, 'text', { now: r[name], label, known: o.known, live: true, put: v => set(i, { [name]: v }, true) });

@@ -694,8 +694,9 @@ export function menu(at: MenuAt, sections: MenuSection[], opts: { label?: string
   openMenu = el;
   placeAt(el, at);
   const outside = (ev: Event) => { if (!el.contains(ev.target as Node)) { done(); off(); } };
-  const off = () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', done); window.removeEventListener('scroll', done, true); };
-  setTimeout(() => { if (openMenu === el) { document.addEventListener('pointerdown', outside, true); window.addEventListener('resize', done); window.addEventListener('scroll', done, true); } });
+  const off = () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', done); window.removeEventListener('scroll', scrolled, true); };
+  const scrolled = (ev: Event) => { if (!(ev.target instanceof HTMLInputElement)) done(); };  // a field goes back to its first letters as it is left: the page stays
+  setTimeout(() => { if (openMenu === el) { document.addEventListener('pointerdown', outside, true); window.addEventListener('resize', done); window.addEventListener('scroll', scrolled, true); } });
   items()[0]?.focus();
   return el;
 }

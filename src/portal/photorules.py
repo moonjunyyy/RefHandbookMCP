@@ -775,7 +775,7 @@ def worded(p: dict[str, Any]) -> dict[str, Any]:
         if x.get("if"):
             out["if"] = where(x["if"])
         if "to" in x:
-            out["to"] = re.sub(r"\{\w+\}|[{}]", lambda m: m[0] if len(m[0]) > 1 else m[0] * 2, x["to"])
+            out["to"] = re.sub(r"\{\w+\}|[{}]", lambda m: m[0] if len(m[0]) > 1 else m[0] * 2, x["to"]) if re.search(r"\{\{|\}\}", x["to"]) else x["to"]
         if "rules" in x:
             out["rules"] = [one(r) for r in x["rules"]]
         return out

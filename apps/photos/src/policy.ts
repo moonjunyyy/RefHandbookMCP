@@ -15,7 +15,7 @@ import type { Library, Photo, To } from './lib';
 interface Trial { n: number; first?: number; shown?: number; fresh?: { first: number; shown: number }; sure?: { score: number; share: number; right: number } | null;
                   arrows?: Record<string, number>; blocks?: Record<string, [number, number]> }
 const PAUSE = 450;  // ms of quiet before a change is counted
-interface Went { id: number; to: To[]; way: [string, string][] }
+interface Went { id: number; to: To[]; way: [string, string][]; got: Record<string, string> }
 
 export async function policy(id: string, ctx: AppContext): Promise<void> {
   let lib: Library = await photos.get(`/${id}`);
@@ -60,7 +60,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
         if (mine !== turn) return;
         if (dirty()) before ??= trial; else before = null;
         trial = r.trial;
-        for (const x of r.went as Went[]) { const p = waiting.find(y => y.id === x.id); if (p) { p.to = x.to; p.way = x.way; } }
+        for (const x of r.went as Went[]) { const p = waiting.find(y => y.id === x.id); if (p) { p.to = x.to; p.way = x.way; p.got = x.got; } }
         follow(followed);
       } catch (e) {
         if (mine !== turn) return;
@@ -87,15 +87,16 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   function follow(which: number | null): void {
     followed = which;
     const p = waiting.find(x => x.id === which);
-    went = p?.way ? { id: p.id, to: p.to ?? [], way: p.way } : null;
+    went = p?.way ? { id: p.id, to: p.to ?? [], way: p.way, got: p.got ?? {} } : null;
     flow.draw();
   }
   function drawStrip(): void {
-    const p = waiting.find(x => x.id === followed);
+    const p = waiting.find(x => x.id === followed), got = Object.entries(went?.got ?? {}).filter(([k, v]) => v && !/^\d/.test(k));
     strip.hidden = !waiting.length;
     replace(strip, h('span', { class: 'small muted' }, t('사진 한 장으로 따라가 보기')),
       h('ul', { class: 'plain strip' }, waiting.map(x => h('li', null, h('button', { type: 'button', class: 'strip-one', 'aria-pressed': String(x.id === followed), title: x.name, 'aria-label': x.name, onclick: () => follow(x.id === followed ? null : x.id) }, thumb(id, x.id))))),
-      p && h('p', { class: 'small strip-said' }, h('code', null, p.name), ' → ', went?.to.length ? went.to.slice(0, 3).map((to, i) => [i > 0 && ', ', h(i ? 'span' : 'b', { class: i ? 'muted' : null }, folderName(to.folder)), to.new && [' ', tag(t('새 폴더'))]]) : h('span', { class: 'muted' }, t('제안할 폴더가 없습니다'))));
+      p && h('p', { class: 'small strip-said' }, h('code', null, p.name), ' → ', went?.to.length ? went.to.slice(0, 3).map((to, i) => [i > 0 && ', ', h(i ? 'span' : 'b', { class: i ? 'muted' : null }, folderName(to.folder)), to.new && [' ', tag(t('새 폴더'))]]) : h('span', { class: 'muted' }, t('제안할 폴더가 없습니다'))),
+      p && got.length > 0 && h('p', { class: 'small caught' }, got.map(([k, v]) => h('span', null, h('span', { class: 'muted' }, `${k} `), v))));
   }
 
   // ── a block that is being written ──
