@@ -87,12 +87,12 @@ CREATE TABLE tasks (
     created REAL NOT NULL,
     updated REAL NOT NULL
 , grp TEXT NOT NULL DEFAULT '', assignee TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '', day TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', est INTEGER NOT NULL DEFAULT 0, star INTEGER NOT NULL DEFAULT 0, rrule TEXT NOT NULL DEFAULT '', parent TEXT NOT NULL DEFAULT '', done_at REAL NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0, ver INTEGER NOT NULL DEFAULT 0, ical_uid TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '');
-INSERT INTO "tasks" VALUES('0282512ec516','mina','발표 준비',0,'2026-12-20',1.0,1.79852347479873156e+09,1.79854536830041623e+09,'','','mina','','2026-12-30','','스무 장 안쪽으로',120,1,'','',0.0,1,10,'','');
+INSERT INTO "tasks" VALUES('0282512ec516','mina','발표 준비',0,'2026-12-20',1.0,1.79852347479873156e+09,1.79854609448316407e+09,'','','mina','','2026-12-30','','스무 장 안쪽으로',120,1,'','',0.0,1,10,'','');
 INSERT INTO "tasks" VALUES('cfe4a1da2297','mina','그림 고르기',1,'',2.0,1.79852347481640791e+09,1.79852347486795425e+09,'','','mina','','','','',0,0,'','0282512ec516',1.79852347486244583e+09,1,5,'','');
 INSERT INTO "tasks" VALUES('e3164ac719f3','mina','말할 것 적기',0,'',3.0,1.79852347483229923e+09,1.79852347483229923e+09,'','','mina','','','','',0,0,'','0282512ec516',0.0,0,3,'','');
 INSERT INTO "tasks" VALUES('7e80682e8fb2','mina','연습',0,'',4.0,1.79852347484682321e+09,1.79852347484682321e+09,'','','mina','','','','',0,0,'','0282512ec516',0.0,0,4,'','');
 INSERT INTO "tasks" VALUES('68018d9ee99b','mina','약 먹기',0,'',5.0,1.79852347487783956e+09,1.79852347487783956e+09,'','','mina','','2026-12-28','','',0,0,'FREQ=DAILY','',0.0,0,6,'','');
-INSERT INTO "tasks" VALUES('b3f98e26552a','mina','장보기',0,'2026-12-29',6.0,1.79852347489381623e+09,1.79854536831213212e+09,'','','mina','','2026-12-30','','',0,0,'','',0.0,1,11,'','');
+INSERT INTO "tasks" VALUES('b3f98e26552a','mina','장보기',0,'2026-12-29',6.0,1.79852347489381623e+09,1.79854609449391031e+09,'','','mina','','2026-12-30','','',0,0,'','',0.0,1,11,'','');
 INSERT INTO "tasks" VALUES('750c0367a335','mina','세금 신고',1,'',7.0,1.79852347491233038e+09,1.79852347493350696e+09,'','','mina','','','','',0,0,'','',1.79852347492798233e+09,1,9,'','');
 INSERT INTO "tasks" VALUES('536413b07e57','jun','측량기 빌리기',0,'2026-12-09',1.0,1.79852347494432663e+09,1.79852347494432663e+09,'atlas','sora','jun','','','','',0,0,'','',0.0,0,1,'','');
 INSERT INTO "tasks" VALUES('f837fe745f1b','sora','표 그리기',0,'',2.0,1.79852347496098089e+09,1.79852347496098089e+09,'atlas','','sora','doing','','','',0,0,'','',0.0,0,2,'','');

@@ -38,7 +38,7 @@ CREATE TABLE photo_reading (
 );
 INSERT INTO "photo_reading" VALUES('c20deee49c','sora','만화/모험/1권','7.jpg',6,12,1.79852351766762447e+09);
 INSERT INTO "photo_reading" VALUES('c20deee49c','sora','묶음/탐험/2권.cbz','004.jpg',3,5,1.79852353639863085e+09);
-INSERT INTO "photo_reading" VALUES('c20deee49c','sora','만화/고양이','2.jpg',1,5,1.79854536838802981e+09);
+INSERT INTO "photo_reading" VALUES('c20deee49c','sora','만화/고양이','2.jpg',1,5,1.79854609455257391e+09);
 CREATE TABLE photo_ways (
     library TEXT NOT NULL,
     uid     TEXT NOT NULL,
