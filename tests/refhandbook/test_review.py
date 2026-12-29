@@ -96,3 +96,82 @@ def test_a_seat_left_undone_at_the_end_goes_back_to_be_handed_again(w):
     work_api.end(t)
     r = rows("SELECT lane, state, session, conversation FROM k_queue WHERE id = ?", seat)[0]
     assert tuple(r) == ("review", "ready", "", "")
+
+
+# ── the expert's seat: the user's choice (U72) ───────────────────────────
+
+def four_answered(w):
+    """A case whose four seats have answered, each in a conversation of its own."""
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    for _ in range(4):
+        t = new_conversation()
+        seat = [r[0] for r in seats() if r[4] == t][0]
+        workqueue.ack(t, seat, response="pass · clause: H1 · turn: chat:abc 12:00", next=False)
+
+
+def test_only_the_user_chooses_the_expert_and_a_model_needs_one_of_their_keys_and_a_cost_limit(w):
+    g = graphs.G()
+    assert review.choice(g) == {"mode": "chat"}
+    with pytest.raises(review.ReviewError):
+        review.choose(g, "model", key="anthropic/main", model="claude-haiku-5-5", max_cost=1, mine=["anthropic/main"], actor="model")
+    with pytest.raises(review.ReviewError, match="not one of your keys"):
+        review.choose(g, "model", key="openai/x", model="m", max_cost=1, mine=["anthropic/main"])
+    with pytest.raises(review.ReviewError, match="cost limit"):
+        review.choose(g, "model", key="anthropic/main", model="claude-haiku-5-5", mine=["anthropic/main"])
+    c = review.choose(g, "model", key="anthropic/main", model="claude-haiku-5-5", max_cost=0.5, mine=["anthropic/main"])
+    assert c == {"mode": "model", "key": "anthropic/main", "model": "claude-haiku-5-5", "max_cost": 0.5}
+    assert g.node(review.SETTING)["author"] == "user"
+    assert review.choose(g, "chat") == {"mode": "chat"}
+
+
+def test_with_a_model_chosen_the_expert_is_a_run_on_that_route_and_its_answer_closes_the_case(w, monkeypatch):
+    monkeypatch.setattr(review, "_keys", lambda: {"anthropic/main"})
+    review.choose(graphs.G(), "model", key="anthropic/main", model="claude-haiku-5-5", max_cost=0.5, mine=["anthropic/main"])
+    four_answered(w)
+    seat = rows("SELECT id, state, lane, session, response FROM k_queue WHERE ref = 'review:expert'")[0]
+    assert seat[1] == review.ANSWERING and seat[2] == "review" and seat[3] == "" and seat[4].startswith("run:")
+    run = graphs.G().node(seat[4])
+    grant = graphs.G().node(f"{seat[4]}:grant")["attrs"]
+    assert grant["routes"] == [{"key": "anthropic/main", "model": "claude-haiku-5-5", "roles": ["lead"]}]
+    assert grant["max_cost"] == 0.5 and grant["max_steps"] == review.EXPERT_STEPS and grant["max_agents"] == 1
+    assert run["attrs"]["review_case"] == rows("SELECT parent FROM k_queue WHERE id = ?", seat[0])[0][0]  # the case it answers
+    assert "A 는 B 이다" in run["content"] and run["content"].count("pass · clause: H1") == 4  # the four verdicts, the node
+    new_conversation()  # still at work: nothing changes
+    assert rows("SELECT state FROM k_queue WHERE id = ?", seat[0])[0][0] == review.ANSWERING
+    monkeypatch.setattr(review, "_outcome", lambda g, r: ("done", "flag · clause: H1 · turn: chat:abc 12:00 · the model's reading"))
+    new_conversation()
+    assert rows("SELECT state FROM k_queue WHERE id = ?", seat[0])[0][0] == "done"
+    assert rows("SELECT state FROM k_queue WHERE kind = 'review-case'")[0][0] == "done"
+    node = rows("SELECT id FROM k_nodes WHERE content = 'A 는 B 이다'")[0][0]
+    assert "review case" in (graphs.G().get_node(node)["attrs"] or {}).get("disputed", "")
+
+
+def test_an_answer_without_its_pointers_or_a_run_that_fails_gives_the_seat_back_to_a_chat(w, monkeypatch):
+    monkeypatch.setattr(review, "_keys", lambda: {"anthropic/main"})
+    review.choose(graphs.G(), "model", key="anthropic/main", model="claude-haiku-5-5", max_cost=0, mine=["anthropic/main"])
+    four_answered(w)
+    seat = rows("SELECT id FROM k_queue WHERE ref = 'review:expert'")[0][0]
+    monkeypatch.setattr(review, "_outcome", lambda g, r: ("done", "Looks fine to me."))
+    t = new_conversation()
+    assert rows("SELECT session FROM k_queue WHERE id = ?", seat)[0][0] == t  # a chat seat again, handed at once
+    assert rows("SELECT state FROM k_queue WHERE kind = 'review-case'")[0][0] == "open"
+
+
+def test_a_model_that_cannot_start_leaves_the_expert_a_chat_seat(w, monkeypatch):
+    review.choose(graphs.G(), "model", key="anthropic/main", model="claude-haiku-5-5", max_cost=1, mine=["anthropic/main"])
+
+    def refused(*a, **k):
+        raise RuntimeError("container 'default' is not in force")
+
+    monkeypatch.setattr(review, "_keys", lambda: {"anthropic/main"})
+    monkeypatch.setattr(review, "_begin", refused)
+    four_answered(w)
+    assert rows("SELECT state FROM k_queue WHERE ref = 'review:expert'")[0][0] == "ready"
+
+
+def test_a_key_deleted_since_it_was_chosen_leaves_the_expert_a_chat_seat(w, monkeypatch):
+    review.choose(graphs.G(), "model", key="anthropic/main", model="claude-haiku-5-5", max_cost=1, mine=["anthropic/main"])
+    monkeypatch.setattr(review, "_keys", lambda: set())
+    four_answered(w)
+    assert tuple(rows("SELECT state, response FROM k_queue WHERE ref = 'review:expert'")[0]) == ("ready", None)

@@ -178,6 +178,18 @@ into rules too.
   - a note `verified` by its own author (`attr(N, by, A), attr(N, verified_by, A)`) → block, as a
     check rule on every scope within the run.
 
+### The review panel's expert: a model only by the user's choice
+
+The review panel (src/refhandbook/review.py) seats other conversations; its expert's seat is a chat seat unless the
+user chose otherwise on the settings page (the connector lends that section to the site's settings, docs/frame.md §1.9):
+a model on one of their own keys, with a cost limit they type (0: only counted). The choice is the node
+`setting:review-expert` (type `setting`, written by `user` from `PUT /agents/api/v1/review`, never by a tool: `set`
+refuses what is not a statement). Like a schedule it is the user's approval given ahead: when the expert's seat opens,
+one agent runs on that route, at most a few turns and that cost, its goal the case (the node, what it rests on, the
+four verdicts). Its answer is judged as an ack is; an answer without its pointers, a run that ends without one, or a
+key deleted since puts the seat back as a chat seat. A custom key on the site's own inference server costs the user
+nothing; a free tier's provider may train on what is sent, which the settings say.
+
 ## 4. Knowledge: transfer, share, split, clone
 
 Knowledge moves **by reference**. A note exists once in the graph. Transferring it adds edges,

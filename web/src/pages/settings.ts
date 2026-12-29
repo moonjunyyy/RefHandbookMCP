@@ -2,10 +2,11 @@
 // page to open after signing in, and the look (§1.3: the colour, the corners, the type, the text size, the main
 // page's columns, an image under the page — the choices the site file declares; the body's, the headings' and the
 // code's font from the open fonts the site ships, each shown in its own face) — each chosen in place and kept
-// at once, with its default beside it when it is not the default. The apps are added in the store (/apps) and
+// at once, with its default beside it when it is not the default. Under them, what each app lends the page (its own
+// settings, drawn by that app). The apps are added in the store (/apps) and
 // the main page is arranged on the main page: neither is a setting.
 
-import { button, choice, DEFAULTS, editedColors, flash, frame, h, IMAGE, LANGS, lookTokens, main, normalizeHex, onApps, pageHead, prefs, previewFonts, primaryLink, ref, replace, savePrefs, section, select } from '/auth/static/site.js';
+import { button, choice, DEFAULTS, editedColors, flash, frame, h, IMAGE, LANGS, lookTokens, main, normalizeHex, onApps, pageHead, prefs, previewFonts, primaryLink, ref, replace, savePrefs, section, select, settingsLent } from '/auth/static/site.js';
 import type { FontKind, LookChoice, LookKind, LookPrefs, Prefs } from '/auth/static/site.js';
 import { t } from '../i18n/site';
 import { paletteEditor } from '../lib/palette-editor';
@@ -243,4 +244,6 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     frame.version && h('p', { class: 'settings-version small' }, ref('notices', '', t('버전 {version}', { version: frame.version }))));
   for (const field of controls.querySelectorAll('select')) field.id = field.name;
   if (focus) controls.querySelector<HTMLElement>(focus)?.focus();
+  // what the apps add, each its own section under the site's (§1.9): the page names none of them
+  void settingsLent().then(lent => { if (controls.isConnected) controls.append(...lent); });
 }

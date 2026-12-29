@@ -386,3 +386,20 @@ def test_a_file_is_uploaded_into_the_workspace_in_pieces(api):
     assert call(api, "DELETE", f"/files/upload/{up['id']}").json() == {"cancelled": up["id"]}
     assert call(api, "GET", f"/files/upload/{up['id']}").status_code == 404
     assert sorted(n for n, _, _ in ws.ls("keep")) == ["in", "notes (2).md", "notes.md"]
+
+
+def test_the_review_panels_expert_is_chosen_on_the_settings_page_from_ones_own_keys(api):
+    """handbook-entry-graph U72: a chat seat by default; a model of one's own keys, with a cost limit, by one's choice."""
+    assert call(api, "GET", "/review").json() == {"mode": "chat"}
+    r = call(api, "PUT", "/review", {"mode": "model", "key": "anthropic/main", "model": "claude-haiku-5-5"})
+    assert r.status_code == 400 and "cost limit" in r.json()["error"]["message"]  # none is chosen for the user
+    r = call(api, "PUT", "/review", {"mode": "model", "key": "openai/main", "model": "gpt", "max_cost": 1})
+    assert r.status_code == 400 and "not one of your keys" in r.json()["error"]["message"]
+    r = call(api, "PUT", "/review", {"mode": "model", "key": "custom/gpu", "model": "qwen3-32b", "max_cost": 0})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"mode": "model", "key": "custom/gpu", "model": "qwen3-32b", "max_cost": 0.0}
+    assert call(api, "PUT", "/review", {"mode": "chat"}, write_header=False).status_code == 403  # the pages' own writes
+    assert call(api, "GET", "/review", uid="kim").json() == {"mode": "chat"}  # one's choice is one's own
+    call(api, "DELETE", "/keys/custom/gpu")
+    assert call(api, "GET", "/review").json()["key_gone"] is True  # until another is chosen, a chat seat
+    assert call(api, "PUT", "/review", {"mode": "chat"}).json() == {"mode": "chat"}

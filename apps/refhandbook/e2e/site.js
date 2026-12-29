@@ -252,6 +252,9 @@ module.exports = {
 
   /** The answer to a request, or null: it is not for this service. */
   async answer(route, { req, path: p, query: q, uid }) {
+    // who sits in the review panel's expert seat (review.py): a model on a key, so the settings page draws its whole form
+    if (p === '/agents/api/v1/review') return json(route, 200, req.method() === 'PUT' ? body(req)
+      : { mode: 'model', key: 'gemini/main', model: 'gemini-flash', max_cost: 0.5 });
     if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',
       status: 'ok', format: 'anthropic', base_url: '', last_used: 1765000000, used_by: ['daily'], models_listed: true, models: ['claude-x', 'claude-y'], levels: { 'claude-x': ['low', 'medium', 'high', 'xhigh', 'max'] } },
       { ref: 'gemini/main', provider: 'gemini', label: 'main', fingerprint: 'AIza…e5hU', status: 'ok', format: 'gemini', base_url: '', last_used: 1765000000, used_by: [], models_listed: true,
