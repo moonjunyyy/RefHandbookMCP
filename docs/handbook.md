@@ -122,7 +122,7 @@ card capability record, an import) save without a base and replace what is store
 | Tool | Purpose |
 | :- | :- |
 | `lookup` | Symptom to candidate cards, with condition and objective |
-| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended; under NEXT, the first item of the work queue (the intake of the user's message) |
+| `start` | Open the conversation's session: the first call of every conversation. Returns the session every write names, the procedure, the signal cards, and the topics with what is open in each; under DUE, the plans whose awaited job has ended; under NEXT, the first item of the work queue (the intake of the user's message). `start(session=<the conversation's last session>)` goes on with an earlier conversation in a new chat ("Conversations" below); a `REVIEW` line names the review seats handed to the session ("Review" below) |
 | `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused; `push(lane='feedback')` leaves word of what of the service itself stood in the way, and an administrator's `pop(lane='feedback')` takes it up (docs/board.md, "Reports") |
 | `add` | One node: one piece of information of one type, routed from one topic, resting on its basis. Refused when the text holds more than one piece or runs long; `parts` takes the other pieces, each written as its own node of the same type, by, state and evidence and linked (`on`) to the first |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
@@ -307,6 +307,26 @@ goes through. A session not used for 12 hours is over; what it left open is open
 A conversation ends its session before each reply, and the user may write again: `pop(said=…)`, the call every message begins
 with, then opens the next session and says its name, and so does `start` given a session that is over. Nothing else takes a
 session that has ended: its refusal says when it did.
+
+**Conversations.** A conversation is the chain of its sessions (`kernel/sessions.py`): each new session carries
+the id of the chain's first one. `pop(said=…)` goes on in the same chain; a new chat that continues earlier work
+calls `start(session=<its last session>)`. A conversation goes on only from the chain's last session: a session
+already gone on from begins a new conversation, and the answer names the session to name instead. Going on, what
+the conversation read counts (a card unless it changed since, a node unless another conversation wrote it since),
+its fork of `/work` goes along, and what it handed on to the shared lane comes back to its own lane. A new
+conversation begins from nothing.
+
+**Review** (`review.py`). A sample of what is written as the user's is checked by other conversations, like a pull
+request: one in three writes of a user's node (`add`, or its text set) opens a case, with a panel of two thesis
+seats, two antithesis seats and one expert seat. Cases and unassigned seats wait in a lane of their own (`review`)
+that no session draws on. A session that opens is handed up to three seats, mandatory (the `REVIEW` line of
+`start`): never of a case its own conversation wrote, never two seats of one case. A seat answers by its ack:
+`pass` or `flag`, `clause: <a node or a card>` and `turn: chat:<where the user said it>`; an ack that lacks one
+keeps the item, and a seat left undone when its session ends goes back to be handed to another conversation. The
+expert's seat opens when the others have answered; its flag marks the node disputed and queues the correction for
+the conversation that wrote it. A pass is "nothing found to stop it", never an approval: what the user said is
+changed only on their word. Who sits in the expert's seat is the user's choice on the settings page
+(docs/agents.md).
 
 **Names.** Every command takes a node by its id (or the beginning of one that no other begins with), by `<topic>/<short name>`, or
 by its short name where the call has a topic; a topic also by its name (`naming.py`). A name that finds nothing is refused
