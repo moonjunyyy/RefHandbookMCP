@@ -34,7 +34,7 @@ from urllib.parse import quote
 
 import anyio
 
-from .uploads import move_across
+from .uploads import free, move_across
 
 # what a refusal is, for a place that answers with a status: 400 bad, 404 missing, 409 exists
 BAD, MISSING, EXISTS = "bad", "missing", "exists"
@@ -329,6 +329,18 @@ class Files:
         f = os.fdopen(self._open_file(rel, os.O_RDONLY), "rb")
         return f, os.fstat(f.fileno()).st_size
 
+    def stamp(self, rel: str) -> tuple[int, float] | None:
+        """How large a regular file is and when it changed, by which it is known again; None: it is no such file."""
+        try:
+            fd = self._open_file(rel, os.O_RDONLY)
+        except (OSError, self.Error):
+            return None
+        try:
+            st = os.fstat(fd)
+        finally:
+            os.close(fd)
+        return st.st_size, st.st_mtime
+
     def open_put(self, rel: str) -> IO[bytes]:
         """A regular file of the place to read and write as bytes, made (with its missing folders) when there is none."""
         return os.fdopen(self._open_file(rel, os.O_RDWR | os.O_CREAT), "r+b")
@@ -378,16 +390,19 @@ class Files:
             raise self._fail(BAD, "two of them have one name", "")
         return parts
 
-    def zip_paths(self, rels: list[str], out: IO[bytes]) -> int:
+    def zip_paths(self, rels: list[str], out: IO[bytes], apart: bool = False) -> int:
         """Writes several entries to `out` as one zip, each under its own name: a file as itself, a folder with
-        what it holds (a link or a special file is left out, as in zip_dir). Two entries with one name are refused."""
-        parts = self.zip_selection(rels)
-        packed = 0
+        what it holds (a link or a special file is left out, as in zip_dir). Two entries with one name are refused, or
+        told `apart` by a number: entries of many folders, where a camera counts from the beginning in each."""
+        parts = [p for r in rels if (p := self._parts(r))] if apart else self.zip_selection(rels)
+        packed, taken = 0, set()
         with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
             for p in parts:
+                name = free(p[-1], taken.__contains__)
+                taken.add(name)
                 d = self._dir_fd(p[:-1])
                 try:
-                    packed += _zip_entry(z, d, p[-1], "")
+                    packed += _zip_entry(z, d, p[-1], "", name)
                 finally:
                     os.close(d)
         return packed
@@ -544,14 +559,14 @@ def _total(fd: int) -> dict[str, Any]:
     return out
 
 
-def _zip_entry(z: zipfile.ZipFile, fd: int, name: str, prefix: str) -> int:
-    """Packs the entry `name` of the folder `fd` as `prefix + name`: a folder with what it holds, a regular file
-    as itself, anything else (a link, a special file, one gone since it was listed) left out. Files packed."""
+def _zip_entry(z: zipfile.ZipFile, fd: int, name: str, prefix: str, called: str = "") -> int:
+    """Packs the entry `name` of the folder `fd` as `prefix + name` (or as `called`): a folder with what it holds, a regular
+    file as itself, anything else (a link, a special file, one gone since it was listed) left out. Files packed."""
     try:
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
         return 0
-    arc = prefix + name
+    arc = prefix + (called or name)
     if stat.S_ISDIR(st.st_mode):
         try:
             sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)

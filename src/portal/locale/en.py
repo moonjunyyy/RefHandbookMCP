@@ -134,7 +134,9 @@ LANG: dict[str, str] = {
     '이 저장소의 주인이 맞지 않아 붙이지 않았습니다 — 관리자에게 물으세요.': "This storage's owner doesn't match, so it wasn't attached — ask the administrator.",
     '링크나 특수 파일은 열지 않습니다: {path}': "A link or a special file isn't opened: {path}",
     '파일과 폴더만 내려받습니다: {path}': 'Only files and folders are downloaded: {path}',
+    '내려받을 묶음이 없습니다. 다시 골라 내려받으세요.': 'There is nothing to download by that name any more. Pick again and download.',
     '파일과 폴더만 함께 내려받습니다: {path}': 'Only files and folders are downloaded together: {path}',
+    '한 번에 {n}개까지 내려받습니다.': 'Up to {n} are downloaded at once.',
     '… ({size} 바이트 가운데 {shown} 바이트까지 보입니다)': '… (the first {shown} of {size} bytes are shown)',
     # ── flows of blocks (portal/blockflow.py, portal/variables.py), and what the photos' has of its own ──
     '{field}: 고를 수 없는 값입니다.': '{field}: not one of the choices.',

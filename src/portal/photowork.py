@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from . import filecore, photozip
-from .photoindex import LONG, SHORT, Index, full, is_picture, small
+from .photoindex import GONE, LONG, SHORT, Index, full, is_picture, small
 
 BATCH = 32  # photos read before the next are chosen: what a page came to show meanwhile goes first
 EARLY = 1.0  # seconds of a first walk after which what it found is told
@@ -272,7 +272,9 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
         except photozip.Shut as e:
             return pid, {"wrong": str(e)}, b""
         except Exception as e:  # noqa: BLE001 — whatever a file is, the next is read
-            return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?"}, b""
+            parts = path.split("/")
+            there = any(place.stamp("/".join(parts[:k])) for k in range(len(parts), 0, -1))  # it, or the zip it is in
+            return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?" if there else GONE}, b""
 
     with ThreadPoolExecutor(threads) as pool:
         more = True

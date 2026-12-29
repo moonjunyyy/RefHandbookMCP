@@ -20,7 +20,7 @@ import struct
 import threading
 import time
 from collections import deque
-from collections.abc import Container, Iterable, Iterator
+from collections.abc import Callable, Container, Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ LONG = 8  # times that, the long side at most: more is left out, at the ends of 
 LENT = 120.0  # seconds a device has a photo for before another may look at it
 PICTURES = frozenset("jpg jpeg jfif png webp gif bmp tif tiff heic heif avif".split())
 READING = "reading"  # `wrong` while the worker has the file open: it is left at a file that stopped it
+GONE = "gone"  # and when the file was not where it had been: moved while the worker went on, and tried again the next time
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS photos (
@@ -75,6 +76,11 @@ def is_picture(name: str) -> bool:
 
 def under(folder: str, top: str) -> bool:
     return not top or folder == top or folder.startswith(top + "/")
+
+
+def went(path: str, a: str, b: str) -> str:
+    """Where a path is once `a` became `b`: with it, when it is that or under it."""
+    return "/".join(x for x in (b, path[len(a):].strip("/")) if x) if under(path, a) else path
 
 
 def ways(folder: str) -> Iterator[str]:
@@ -262,11 +268,36 @@ class Index:
             self.db.executemany("INSERT INTO zips VALUES (?, ?, ?, ?, ?)", [(p, *v) for p, v in zips.items()])
             self.db.execute("COMMIT")
 
-    def moved(self, pid: int, path: str) -> None:
+    def follow(self, moves: list[tuple[str, str | None]], stays: Callable[[str], bool]) -> int:
+        """Files and folders went from one path of the place to another (None: away): what is known of the photos goes with them.
+        One that is no photo of the library where it is now (`stays` says of a path) is forgotten. How many it was."""
         with self.lock:
-            folder, _, name = path.rpartition("/")
-            self.db.execute("DELETE FROM photos WHERE path = ? AND id != ?", (path, pid))
-            self.db.execute("UPDATE photos SET path = ?, folder = ?, name = ? WHERE id = ?", (path, folder, name, pid))
+            now: dict[int, str | None] = {}
+            zips: list[tuple[str, str | None]] = []
+            for a, b in moves:
+                some = ("", ()) if not a else ("WHERE path = ? OR (path > ? AND path < ?)", (a, f"{a}/", f"{a}0"))
+                now |= {i: None if b is None else went(p, a, b) for i, p in self.db.execute(f"SELECT id, path FROM photos {some[0]}", some[1])}
+                zips += [(p, None if b is None else went(p, a, b)) for p, in self.db.execute(f"SELECT path FROM zips {some[0]}", some[1])]
+            left = [i for i, p in now.items() if p is None or not stays(p)]
+            for i in left:
+                del now[i]
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.db.executemany("DELETE FROM photos WHERE id = ?", [(i,) for i in left])
+                self.db.executemany("DELETE FROM photos WHERE path = ? AND id != ?", [(p, i) for i, p in now.items()])
+                self.db.executemany("UPDATE photos SET path = ?, folder = ?, name = ?, wrong = CASE WHEN read = 0 THEN '' ELSE wrong END WHERE id = ?",
+                                    [(p, p.rpartition("/")[0], p.rpartition("/")[2], i) for i, p in now.items()])
+                for p, q in zips:
+                    self.db.execute(*(("UPDATE OR REPLACE zips SET path = ? WHERE path = ?", (q, p)) if q else ("DELETE FROM zips WHERE path = ?", (p,))))
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            for i in left:
+                self.small_of(i).unlink(missing_ok=True)
+        if now or left or zips:
+            self.changed()
+        return len(now) + len(left)
 
     # ── what each file says
     def small_of(self, pid: int) -> Path:
@@ -341,8 +372,10 @@ class Index:
             self.db.executemany("UPDATE photos SET wrong = ? WHERE id = ?", [(READING, i) for i in pids])
 
     def stopped(self) -> int:
-        """Files a worker was at when it ended before its time: they are not opened again until they change."""
+        """Files a worker was at when it ended before its time: they are not opened again until they change. One that was not
+        found is looked for again."""
         with self.lock:
+            self.db.execute("UPDATE photos SET wrong = '' WHERE wrong = ?", (GONE,))
             return self.db.execute("UPDATE photos SET wrong = 'stopped' WHERE wrong = ?", (READING,)).rowcount
 
     def learned(self, pid: int, facts: dict[str, Any]) -> None:
@@ -410,7 +443,7 @@ class Index:
         """How many there are, how many of them were read, are to be looked at (`look`) and were (`looked`), and could not be read."""
         out, of = self.outside(books or [])
         with self.lock:
-            n, read, wrong = self.db.execute("SELECT COUNT(*), COALESCE(SUM(read), 0), COALESCE(SUM(wrong NOT IN ('', ?)), 0) FROM photos", (READING,)).fetchone()
+            n, read, wrong = self.db.execute("SELECT COUNT(*), COALESCE(SUM(read), 0), COALESCE(SUM(wrong NOT IN ('', ?, ?)), 0) FROM photos", (READING, GONE)).fetchone()
             wrong += self.db.execute("SELECT COUNT(*) FROM zips WHERE wrong != ''").fetchone()[0]
             look, looked = self.db.execute(f"SELECT COUNT(*), COUNT(look) FROM photos WHERE read = 1 AND {out}", of).fetchone()
         return {"photos": n, "read": read, "look": look, "looked": looked, "wrong": wrong}
@@ -425,7 +458,7 @@ class Index:
 
     def faults(self, n: int = 200) -> list[tuple[str, str]]:
         with self.lock:
-            return self.db.execute("SELECT path, wrong FROM zips WHERE wrong != '' UNION ALL SELECT path, wrong FROM photos WHERE wrong NOT IN ('', ?) ORDER BY path LIMIT ?", (READING, n)).fetchall()
+            return self.db.execute("SELECT path, wrong FROM zips WHERE wrong != '' UNION ALL SELECT path, wrong FROM photos WHERE wrong NOT IN ('', ?, ?) ORDER BY path LIMIT ?", (READING, GONE, n)).fetchall()
 
     def shelf(self, top: str = "", inbox: list[str] | None = None, leave: list[str] | None = None, used: dict[str, float] | None = None, dims: int = 384, books: list[str] | None = None) -> Shelf:
         """The rows as columns, for the rules, the folders by the library's names: what is in an `inbox` folder is waiting,

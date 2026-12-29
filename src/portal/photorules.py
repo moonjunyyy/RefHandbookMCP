@@ -840,6 +840,30 @@ def policy(d: Any) -> dict[str, Any]:
     return flow_of(listed(d["rules"])) if isinstance(d, dict) and "rules" in d else blockflow.read(KIT, d)
 
 
+def renamed(p: dict[str, Any], now: Callable[[str], str]) -> dict[str, Any]:
+    """A policy once some folders have other names (`now`: what one is called): wherever it names one, it names it as it is
+    called now. Of a text with variables in it, the folders written out before the first of them."""
+    def goes(v: str) -> str:
+        parts, said = v.split("/"), []
+        for x in parts:
+            if (word := variables.literal(x)) is None:
+                break
+            said.append(word)
+        for k in range(len(said), 0, -1):
+            was = "/".join(said[:k])
+            if (new := now(was)) != was and not new.startswith("/"):
+                return "/".join([variables.plainly(new), *parts[k:]])
+        return v
+
+    def where(w: dict[str, Any]) -> dict[str, Any]:
+        kinds = [FIELDS[c["field"]].ops[c["op"]].value if c["field"] in FIELDS else "" for c in w["of"]]
+        return w | {"of": [c | {"value": now(c["value"]) if k == "folder" else goes(c["value"])} if k in ("folder", "goes") else c for c, k in zip(w["of"], kinds)]}
+
+    def one(x: dict[str, Any]) -> dict[str, Any]:
+        return x | ({"if": where(x["if"])} if x.get("if") else {}) | ({"to": goes(x["to"])} if "to" in x else {}) | ({"rules": [one(r) for r in x["rules"]]} if "rules" in x else {})
+    return p | {"blocks": [one(b) for b in p["blocks"]]}
+
+
 def _number(v: Any) -> float | None:
     try:
         return float(v)

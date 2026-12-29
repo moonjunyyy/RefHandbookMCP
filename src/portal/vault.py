@@ -25,6 +25,7 @@ The explorer (docs/files.md §3): a person's storage and their projects' as plac
     GET    /vault/api/v1/storage                        {places: [{id, path, group, ready, why, status, reason, ro}]}
     GET    /vault/api/v1/storage/<place>/files?path=    a folder's entries, or a file's text (null when not text)
     GET    …/files/download?path=[&path=…]               a file as it is; a folder, or several entries, as one zip
+    POST   …/files/pack {paths}                          more entries than an address holds, or two of one name: {pack}, for …/files/download?pack=
     GET    …/files/raw?path=                             a file to open in the browser (an image, a PDF, a text)
     POST   …/files/mkdir {path} · …/files/move {from, to} | {from: [...], into}
     DELETE …/files?path=[&path=…]                        to the root's .trash/
@@ -89,6 +90,8 @@ LISTED = 20  # notes of a list that does not say how many, and at most
 LISTED_MAX = 100
 MAX_VIEW = 500_000  # bytes of a file's text the files page shows
 REFRESH_EVERY = 2.0  # seconds between two walks of the same vault
+MOST_PACKED = 5000  # entries downloaded together
+PACKS = 200  # such picks kept at once: the oldest goes
 GROUPS_EVERY = 30.0  # seconds a person's groups are kept before NSS is asked again
 WIKILINK = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|[^\[\]]*)?\]\]")
 TAG = re.compile(r"(?<![\w/])#([\w][\w/-]*)")
@@ -792,6 +795,21 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                 return (Place(root, p["ro"], p["group"] is not None), host[len(p["path"]):].strip("/")) if root is not None else None
         return None
 
+    def told(uid: str, host: str, moves: list[tuple[str, str]] = [], gone: list[str] = [], came: list[str] = []) -> None:  # noqa: B006
+        """What a page did to files under a host path (a place, or a vault in one), for whoever else has the same files: the photo
+        folders. Paths are from `host`."""
+        for p in places(uid):
+            if p["ready"] and p["path"] and mounts._under(host, p["path"]):
+                _, _, root = reached(uid, p["path"])
+                if root is not None:
+                    inner = host[len(p["path"]):].strip("/")
+                    at = lambda x: "/".join(y for y in (inner, x) if y)  # noqa: B023, E731
+                    app.state.photos.follow(uid, p["path"], Place(root).stamp, [(at(a), at(b)) for a, b in moves], [at(x) for x in gone], [at(x) for x in came])
+                return
+
+    def host_of(uid: str, pid: str) -> str:
+        return next(p["path"] for p in places(uid) if p["path"] and mounts.key(p["path"]) == pid)
+
     async def body_of(request: Request) -> dict:
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             raise VaultError(415, "send application/json")
@@ -941,6 +959,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         d = await body_of(request)
         src, dst = clean(str(d.get("from") or "")), clean(str(d.get("to") or ""))
         opened(uid, vid).move(src, dst)
+        await anyio.to_thread.run_sync(lambda: told(uid, registry.find(owners(uid), vid).path, moves=[(src, dst)]))
         return {"path": dst}
 
     @app.post(f"{PREFIX}/vaults/{{vid}}/mkdir")
@@ -956,9 +975,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     def refused(e: uploads.UploadError) -> VaultError:
         return VaultError(e.status, e.message)
 
-    def placed(v: Vault, up: uploads.Upload) -> dict:
+    def placed(uid: str, vid: str, v: Vault, up: uploads.Upload) -> dict:
         path = v.place(Path(up.part), up.path)
         sent.done(up)
+        told(uid, registry.find(owners(uid), vid).path, came=[path])
         return {"path": path, "size": up.size, "done": True}
 
     @app.post(f"{PREFIX}/vaults/{{vid}}/upload")
@@ -972,7 +992,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             if target == rel and v.taken(rel):
                 raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel))
             up = sent.begin(f"{uid}/{vid}", target, d.get("size"), lambda i: v.part_of(target, i))
-            return JSONResponse(placed(v, up) if up.size == 0 else up.answer(), status_code=201)
+            return JSONResponse(placed(uid, vid, v, up) if up.size == 0 else up.answer(), status_code=201)
         except uploads.UploadError as e:
             raise refused(e) from e
 
@@ -997,7 +1017,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             raise refused(e) from e
         if now < got.size:
             return {"id": got.id, "offset": now}
-        return await anyio.to_thread.run_sync(placed, v, got)
+        return await anyio.to_thread.run_sync(placed, uid, vid, v, got)
 
     @app.delete(f"{PREFIX}/vaults/{{vid}}/upload/{{up}}")
     def upload_cancel(request: Request, vid: str, up: str):
@@ -1009,8 +1029,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     @app.delete(f"{PREFIX}/vaults/{{vid}}/file")
     def trash(request: Request, vid: str):
-        rel = rel_of(request)
-        return {"path": rel, "trash": opened(gate(request), vid).trash(rel)}
+        uid, rel = gate(request), rel_of(request)
+        at = opened(uid, vid).trash(rel)
+        told(uid, registry.find(owners(uid), vid).path, gone=[rel])
+        return {"path": rel, "trash": at}
 
     # ── index
     @app.get(f"{PREFIX}/vaults/{{vid}}/search")
@@ -1197,6 +1219,30 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         cut = t("… ({size} 바이트 가운데 {shown} 바이트까지 보입니다)", size=size, shown=MAX_VIEW) if len(head) > MAX_VIEW else ""
         return {"path": rel, "kind": "file", "ro": place.ro, "size": size, "text": text + (f"\n{cut}" if cut else "")}
 
+    packs: dict[str, tuple[str, list[str]]] = {}  # what is to be downloaded together: more than an address holds
+
+    def pack_name(some: list[str]) -> str:
+        parents = {r.rpartition("/")[0] for r in some}
+        return (parents.pop().rsplit("/", 1)[-1] if len(parents) == 1 else "") or "storage"
+
+    @app.post(f"{STORE}/{{pid}}/files/pack")
+    async def storage_pack(request: Request, pid: str):
+        """{paths}: entries to download together, however many and from wherever, by the name this answers with
+        (`/download?pack=`). Two of one name are told apart by a number."""
+        uid = gate(request)
+        paths = (await body_of(request)).get("paths")
+        place = place_of(uid, pid)
+        if not isinstance(paths, list) or not paths or len(paths) > MOST_PACKED:
+            raise VaultError(400, t("한 번에 {n}개까지 내려받습니다.", n=MOST_PACKED))
+        some = [place.rel(str(p)) for p in paths]
+        for r in some:
+            if place.kind(r) not in ("dir", "file"):
+                raise VaultError(400, t("파일과 폴더만 함께 내려받습니다: {path}", path=r))
+        while len(packs) >= PACKS:
+            del packs[next(iter(packs))]
+        packs[named := uuid.uuid4().hex] = f"{uid}/{pid}", some
+        return JSONResponse({"pack": named}, status_code=201)
+
     @app.get(f"{STORE}/{{pid}}/files/download")
     def storage_download(request: Request, pid: str):
         """A file as it is; a folder (the root itself when the path is empty), or several entries, as one zip."""
@@ -1204,15 +1250,19 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         place = place_of(uid, pid)
         many = [place.rel(p) for p in request.query_params.getlist("path")]
         headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if named := request.query_params.get("pack"):
+            by, some = packs.get(named, ("", []))
+            if by != f"{uid}/{pid}":
+                raise VaultError(404, t("내려받을 묶음이 없습니다. 다시 골라 내려받으세요."))
+            return StreamingResponse(filecore.piped(lambda out: place.zip_paths(some, out, apart=True)), media_type="application/zip",
+                                     headers={**headers, "Content-Disposition": filecore.attachment(f"{pack_name(some)}.zip")})
         if len(many) > 1:
             place.zip_selection(many)
             for r in many:
                 if place.kind(r) not in ("dir", "file"):
                     raise VaultError(400, t("파일과 폴더만 함께 내려받습니다: {path}", path=r))
-            parents = {r.rpartition("/")[0] for r in many}
-            name = (parents.pop().rsplit("/", 1)[-1] if len(parents) == 1 else "") or "storage"
             return StreamingResponse(filecore.piped(lambda out: place.zip_paths(many, out)), media_type="application/zip",
-                                     headers={**headers, "Content-Disposition": filecore.attachment(name + ".zip")})
+                                     headers={**headers, "Content-Disposition": filecore.attachment(pack_name(many) + ".zip")})
         rel = path_of(request, place)
         kind = place.kind(rel)
         name = rel.rsplit("/", 1)[-1] or "storage"
@@ -1242,8 +1292,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         uid = gate(request)
         place = place_of(uid, pid)
         rel = path_of(request, place)
-        host = next(p["path"] for p in places(uid) if p["path"] and mounts.key(p["path"]) == pid)
-        return {**place.info(rel), "where": "/".join(x for x in (host.rstrip("/"), rel) if x)}
+        return {**place.info(rel), "where": "/".join(x for x in (host_of(uid, pid).rstrip("/"), rel) if x)}
 
     @app.post(f"{STORE}/{{pid}}/files/mkdir")
     async def storage_mkdir(request: Request, pid: str):
@@ -1263,9 +1312,13 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if isinstance(d.get("from"), list):
             srcs = [place.rel(str(x)) for x in d["from"]]
             into = place.rel(str(d.get("into") or ""), top=True)
-            return {"moved": [{"from": a, "path": b} for a, b in zip(srcs, place.move_into(srcs, into))]}
+            moves = list(zip(srcs, place.move_into(srcs, into)))
+            await anyio.to_thread.run_sync(lambda: told(uid, host_of(uid, pid), moves=moves))
+            return {"moved": [{"from": a, "path": b} for a, b in moves]}
         src, dst = place.rel(str(d.get("from") or "")), place.rel(str(d.get("to") or ""))
-        return {"from": src, "path": place.move(src, dst)}
+        now = place.move(src, dst)
+        await anyio.to_thread.run_sync(lambda: told(uid, host_of(uid, pid), moves=[(src, now)]))
+        return {"from": src, "path": now}
 
     @app.delete(f"{STORE}/{{pid}}/files")
     def storage_delete(request: Request, pid: str):
@@ -1277,12 +1330,19 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             raise VaultError(400, t("경로를 주세요."))
         for r in rels:
             place.kind(r)
-        return {"deleted": rels, "trash": [place.discard(r) for r in rels]}
+        gone: list[str] = []
+        try:
+            for r in rels:
+                gone.append(place.discard(r))
+        finally:
+            told(uid, host_of(uid, pid), gone=rels[:len(gone)])
+        return {"deleted": rels, "trash": gone}
 
     # an upload in pieces (portal/uploads.py): the part gathers hidden beside where the file will stand
-    def stored(place: Place, up: uploads.Upload) -> dict:
+    def stored(uid: str, pid: str, place: Place, up: uploads.Upload) -> dict:
         path = place.place(Path(up.part), uploads.free(up.path, place.taken))
         sent.done(up)
+        told(uid, host_of(uid, pid), came=[path])
         return {"path": path, "size": up.size, "done": True}
 
     @app.post(f"{STORE}/{{pid}}/files/upload")
@@ -1297,7 +1357,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             if target == rel and place.taken(rel):
                 raise VaultError(409, t("이미 있는 이름입니다: {path}", path=rel))
             up = sent.begin(f"{uid}/storage/{pid}", target, d.get("size"), lambda i: place.part_of(target, i))
-            return JSONResponse(stored(place, up) if up.size == 0 else up.answer(), status_code=201)
+            return JSONResponse(stored(uid, pid, place, up) if up.size == 0 else up.answer(), status_code=201)
         except uploads.UploadError as e:
             raise refused(e) from e
 
@@ -1322,7 +1382,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             raise refused(e) from e
         if now < got.size:
             return {"id": got.id, "offset": now}
-        return await anyio.to_thread.run_sync(stored, place, got)
+        return await anyio.to_thread.run_sync(stored, uid, pid, place, got)
 
     @app.delete(f"{STORE}/{{pid}}/files/upload/{{up}}")
     def storage_upload_cancel(request: Request, pid: str, up: str):
@@ -1333,7 +1393,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         return {"cancelled": up}
 
     # ── the photo folders, on the same places (portal/photos.py, docs/photos.md)
-    app.state.photos = photos.mount(app, photos.Reach(gate, owners, storage, place_of, body_of, mounts.key), registry.db, registry._lock, data,
+    app.state.photos: photos.Photos = photos.mount(app, photos.Reach(gate, owners, storage, place_of, body_of, mounts.key), registry.db, registry._lock, data,
                                     s.photo_model, s.photo_threads, **({"run": photo_work} if photo_work else {}))
 
     @app.get("/vault/healthz")

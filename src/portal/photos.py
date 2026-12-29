@@ -2,15 +2,18 @@
 
     GET    /photos/api/v1/libraries                      {libraries, places, looks}
     POST   /photos/api/v1/libraries {place, path, name, books?}   look after a folder of a place (books: it holds books, not photos)
-    GET    …/libraries/<id>                               it, what stands in it, how far the reading is
-    PATCH  …/libraries/<id> {name?, inbox?, leave?, books?, policy?}
+    GET    /photos/api/v1/at?place=                       the libraries in a place, and what is said of their folders: for the pages
+                                 of the files, which ask with every folder
+    GET    …/libraries/<id>                               it, what stands in it, how far the reading is ({there: false}: its folder is not)
+    PATCH  …/libraries/<id> {name?, path?, inbox?, leave?, books?, policy?}   path: its folder is this one now
     DELETE …/libraries/<id>                               forget it (the photos stay)
     POST   …/libraries/<id>/look-again                    walk its folders now
     GET    …/libraries/<id>/thumbs?ids=                   small pictures, several in one answer (photoindex.pack)
     GET    …/libraries/<id>/page?path=                    a page as it is, out of the zip it is in (photozip.py); a photo that is a
                                  file is the files app's to give
     POST   …/libraries/<id>/find {like | look | picture, where, offset, n}   photos: the newest, or the most like one;
-                                 {folder, order: "name"}  one folder's own, as pages: by their names, 2 before 10
+                                 {folder, order: "name"}  one folder's own, as pages: by their names, 2 before 10; {name}: as many
+                                 as it takes to have the one of this name ({at}: which it is)
     GET    …/libraries/<id>/policy                        its policy, how it does, and what a policy can be made of
     POST   …/libraries/<id>/try {policy, photos?}         how a policy would do on what is already put away, and the way
                                  of some photos down it
@@ -28,7 +31,10 @@
 It is the vault service's: that one reaches people's storage (portal/vault.py), and what a library may be is what the files
 app may open. A library is its owner's, and an owner is a person or a project (@<group>), as a vault's is. The photos are
 only read here, and moved by the one file core when the person says so. What is made of them (photoindex.py) is
-made by a process of its own that comes when there is something new and goes when there is nothing left (photowork.py)."""
+made by a process of its own that comes when there is something new and goes when there is nothing left (photowork.py).
+
+The same files are the files app's and the notes'. What a page of any of them moves, renames, deletes or puts there is told
+here (`Photos.follow`), so a library has it at once, and what is said of a folder by its name goes with the folder."""
 
 from __future__ import annotations
 
@@ -44,7 +50,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -56,10 +62,12 @@ from fastapi.responses import JSONResponse, Response
 
 from . import blockflow, filecore, photoindex, photorules, photozip
 from .i18n import N_, t
-from .photoindex import Index, full, label
+from .photoindex import Index, full, label, under, went
+from .variables import composed
 
 log = logging.getLogger(__name__)
 
+Stamp = Callable[[str], tuple[int, float] | None]  # of a path of a place: filecore.Files.stamp
 PREFIX = "/photos/api/v1"
 MOST = 20  # libraries of one owner
 AGAIN = 60.0  # seconds a walk of the folders holds good for whoever opens the library
@@ -259,7 +267,43 @@ class Kept:
         with self.lock:
             for k, v in what.items():
                 setattr(lib, k, v)
-                self.db.execute(f"UPDATE libraries SET {k} = ? WHERE id = ?", (v if k == "name" else json.dumps(v, ensure_ascii=False), lib.id))
+                self.db.execute(f"UPDATE libraries SET {k} = ? WHERE id = ?", (v if k in ("name", "path") else json.dumps(v, ensure_ascii=False), lib.id))
+
+    def follow(self, lib: Library, moves: list[tuple[str, str, bool]]) -> None:
+        """Files and folders of the place went from one path to another (True: a folder, or a zip): what is said of a folder of
+        this library by its name — the library's own, what it is for, the policy, where a person is in a book — is said of it still,
+        and a photo that was moved from the pages is taken back from where it is now."""
+        folders = [(a, b) for a, b, many in moves if many]
+
+        def now(path: str) -> str:
+            for a, b in folders:
+                path = went(path, a, b) if under(path, a) else went(composed(path), composed(a), b) if under(composed(path), composed(a)) else path
+            return path
+        top = now(lib.path) if lib.path else ""
+
+        def called(name: str) -> str:
+            return label(now(full(name, lib.path)), top) if name else ""
+
+        def those(names: list[str], outside: bool = False) -> list[str]:
+            out = {x: called(x) for x in names}
+            return list(dict.fromkeys(c for x, c in out.items() if c == x or not (any(p.startswith(".") for p in c.split("/")) or (c.startswith("/") and not outside))))
+        if folders:
+            new = {"path": top, "inbox": those(lib.inbox, True), "leave": those(lib.leave), "books": those(lib.books), "policy": photorules.renamed(lib.policy, called)}
+            if top != lib.path and any(x.id != lib.id and (x.uid, x.place, x.path) == (lib.uid, lib.place, top) for x in self.all()):
+                return  # that folder is another library's already
+            if top != lib.path and lib.name == lib.path.rpartition("/")[2]:
+                new["name"] = top.rpartition("/")[2][:60]
+            with self.lock:
+                for table in ("photo_reading", "photo_ways"):
+                    for f, in self.db.execute(f"SELECT DISTINCT folder FROM {table} WHERE library = ?", (lib.id,)).fetchall():
+                        if (c := called(f)) != f:
+                            self.db.execute(f"UPDATE OR REPLACE {table} SET folder = ? WHERE library = ? AND folder = ?", (c, lib.id, f))
+            self.change(lib, **{k: v for k, v in new.items() if v != getattr(lib, k)})
+        files = {a: b for a, b, _ in moves}
+        with self.lock:
+            for row, a, b in self.db.execute("SELECT rowid, src, dst FROM photo_moves WHERE library = ? AND undone = 0", (lib.id,)).fetchall():
+                if (c := now(a), d := files.get(b) or now(b)) != (a, b):
+                    self.db.execute("UPDATE photo_moves SET src = ?, dst = ? WHERE rowid = ?", (c, d, row))
 
     def remove(self, lib: Library) -> None:
         with self.lock:
@@ -381,8 +425,15 @@ class Reach:
     key: Callable[[str], str]
 
 
+@dataclass
+class Photos:
+    """What the vault service has of the photo folders: whether one is being read, and whom it tells of what its other pages did."""
+    busy: Callable[[str], bool]
+    follow: Callable[..., None]
+
+
 def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: Path, model: str = "", threads: int = 0,
-          run: Callable[[dict[str, Any]], None] = process) -> Hands:
+          run: Callable[[dict[str, Any]], None] = process) -> Photos:
     kept = Kept(db, lock)
     open_lock = threading.RLock()
     indexes: dict[str, Index] = {}
@@ -419,8 +470,11 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         if lib is None:
             return None
         try:
-            root = reach.place_of(asked_by.get(lid, lib.by), reach.key(lib.place)).top
-        except ValueError:  # not staged, or whoever added it is of the project no more: when someone opens it again
+            at = reach.place_of(asked_by.get(lid, lib.by), reach.key(lib.place))
+            if at.kind(lib.path) != "dir":
+                return None
+            root = at.top
+        except ValueError:  # not staged, or whoever added it is of the project no more, or its folder is gone: when someone opens it again
             return None
         said = eye()
         return {"index": str(index_of(lib).folder), "root": str(root), "top": lib.path, "inbox": lib.inbox, "books": lib.books, "threads": max(1, threads),
@@ -443,6 +497,53 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         with open_lock:
             shelves[lib.id] = (made, now, now, out)
         return out
+
+    def anew(lib: Library) -> None:
+        """What a page asks for next is made of the rows as they are now, whatever the worker is at."""
+        index_of(lib).changed()
+        with open_lock:
+            shelves.pop(lib.id, None)
+
+    def holds_(lib: Library) -> Callable[[str], bool]:
+        """Whether a file of the place is a photo of this library: a picture under its top, or in a folder outside new ones come from."""
+        tops = [lib.path, *(full(x, lib.path) for x in lib.inbox if x.startswith("/"))]
+        return lambda path: photoindex.is_picture(path.rpartition("/")[2]) and any(under(path, x) and not any(p.startswith(".") for p in path[len(x):].split("/")) for x in tops)
+
+    def followed(lib: Library, uid: str, stamp: Stamp, moves: list[tuple[str, str]], gone: list[str], came: list[str]) -> None:
+        at, is_zip, had = index_of(lib), photozip.is_zip, holds_(lib)
+        file = {p: stamp(p) for p in [*(b for _, b in moves), *came]}  # None: a folder
+        kept.follow(lib, [(a, b, file[b] is None or (is_zip(a) and is_zip(b))) for a, b in moves])
+        holds = holds_(lib)
+        away = [(p, None) for p in gone if not under(lib.path, p)]  # not its own folder: the rows wait for that to be back
+        n = at.follow([*((a, None if file[b] and is_zip(a) and not is_zip(b) else b) for a, b in moves), *away], holds)
+
+        def inner(p: str) -> str:
+            """A photo there could be in it: what is in a folder, or in a zip, is for the worker to find."""
+            return f"{p}/x.jpg" if file.get(p) is None or is_zip(p) else p
+        new = [b for a, b in moves if holds(inner(b)) and not had(inner(b).replace(b, a, 1))] + [p for p in came if holds(inner(p)) or under(lib.path, p)]
+        at.first({p: file[p] for p in new if inner(p) == p})
+        if n or new:
+            anew(lib)
+        if new or (n and hands.busy(lib.id)):  # it may have walked already, and would put back what it saw
+            asked_by.setdefault(lib.id, uid)
+            hands.ask(lib.id)
+
+    def follow(uid: str, place: str, stamp: Stamp, moves: Iterable[tuple[str, str]] = (), gone: Iterable[str] = (), came: Iterable[str] = ()) -> None:
+        """A page moved, deleted or put files in a place: the libraries there have it now, not after the next walk. The files are where
+        they are, whatever becomes of this: what goes wrong here is set right by that walk."""
+        for lib in kept.all():
+            if lib.place == place:
+                try:
+                    followed(lib, uid, stamp, list(moves), list(gone), list(came))
+                except Exception:  # noqa: BLE001
+                    log.exception("photos: %s did not follow", lib.id)
+
+    def there(uid: str, lib: Library) -> bool:
+        """Whether a library's folder is where it was. A place that cannot be reached now says nothing of it."""
+        try:
+            return place(uid, lib).kind(lib.path) == "dir"
+        except ValueError as e:
+            return getattr(e, "status", 0) != 404
 
     def said(lib: Library) -> dict[str, Any]:
         return {"id": lib.id, "name": lib.name, "group": lib.uid[1:] if lib.uid.startswith("@") else None, "place": reach.key(lib.place), "path": lib.path,
@@ -490,8 +591,13 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             faces = [*order[of], *np.delete(order[:4 + len(of)], of[of < 4 + len(of)])][:4]
             if "" in lib.books:  # the covers of the first books
                 faces = [s.covers[f] for f in sorted(s.covers, key=lambda f: photorules.way(s.folders[f]))[:4]]
-            out.append({**said(lib), "photos": len(s), "waiting": int(s.waiting.sum()), "faces": [int(s.ids[i]) for i in faces]})
+            out.append({**said(lib), "there": there(uid, lib), "photos": len(s), "waiting": int(s.waiting.sum()), "faces": [int(s.ids[i]) for i in faces]})
         return {"libraries": out, "places": places, "looks": eye() is not None}
+
+    @app.get(f"{PREFIX}/at")
+    def at_place(request: Request):
+        uid = reach.gate(request)
+        return {"libraries": [said(lib) for lib in kept.of(reach.owners(uid)) if reach.key(lib.place) == request.query_params.get("place")]}
 
     @app.post(ALL)
     async def add(request: Request):
@@ -531,7 +637,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             return sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, inbox), "target": bool(s.target[i]),
                             "book": photozip.zipped(f) or photoindex.within(f, books)}
                            for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))
-        return {**said(lib), "ro": ro, **at.counts(pages(lib)), **kept.reading(lib.id, uid), "waiting": int(s.waiting.sum()), "walked": walked, "working": hands.busy(lid),
+        return {**said(lib), "ro": ro, "there": there(uid, lib), **at.counts(pages(lib)), **kept.reading(lib.id, uid), "waiting": int(s.waiting.sum()), "walked": walked, "working": hands.busy(lid),
                 "looks": {"ready": m is not None, "here": bool(m and threads)},
                 "folders": s.keep("said", folders)}
 
@@ -543,8 +649,18 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
 
     @app.patch(ONE)
     async def change(request: Request, lid: str):
-        lib = library(reach.gate(request), lid)
+        uid = reach.gate(request)
+        lib = library(uid, lid)
         d = await reach.body_of(request)
+        if "path" in d:  # its folder was moved where no page saw it
+            st = place(uid, lib)
+            path = "/".join(st._parts(str(d["path"] or "")))
+            if st.kind(path) != "dir":
+                raise PhotoError(400, t("폴더가 아닙니다: {path}", path=path))
+            if any(x.id != lid and (x.uid, x.place, x.path) == (lib.uid, lib.place, path) for x in kept.all()):
+                raise PhotoError(409, t("이미 사진 폴더로 쓰는 폴더입니다."))
+            if path != lib.path:
+                await anyio.to_thread.run_sync(resettle, lib, path)
         new: dict[str, Any] = {}
         if "name" in d:
             new["name"] = str(d["name"] or "").strip()[:60]
@@ -565,6 +681,14 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         if moved:
             hands.ask(lid)  # another folder's photos come in, or go, or are to be looked at
         return said(lib)
+
+    def resettle(lib: Library, path: str) -> None:
+        """The library's folder is this one: what is known of the photos, and said of the folders in it, holds for it."""
+        was = lib.path
+        kept.change(lib, path=path, inbox=[label(full(x, was), path) if x.startswith("/") else x for x in lib.inbox])
+        index_of(lib).follow([(was, path)], holds_(lib))
+        anew(lib)
+        hands.ask(lib.id)
 
     @app.delete(ONE)
     def remove(request: Request, lid: str):
@@ -657,7 +781,10 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         rows, near = photorules.find(s, asked, where, but, folder, d.get("order") == "name")
         at, most = whole(d, "offset", 10 ** 9), PAGE if folder is None else PAGES
         n = whole(d, "n", most, 1, most)
-        return {"total": len(rows), "photos": [shown(s, i) | ({"near": round(float(near[at + k]), 3)} if len(near) else {}) for k, i in enumerate(rows[at:at + n])]}
+        name = next((k for k, i in enumerate(rows) if s.names[i] == d["name"]), None) if d.get("name") else None
+        if name is not None:
+            n = min(max(n, name + 1 - at), most)
+        return {"total": len(rows), **({"at": name} if d.get("name") else {}), "photos": [shown(s, i) | ({"near": round(float(near[at + k]), 3)} if len(near) else {}) for k, i in enumerate(rows[at:at + n])]}
 
     # ── the policy
     @app.get(f"{ONE}/policy")
@@ -748,13 +875,8 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                 done.append((src, st.move(src, dst)))
             except ValueError as e:
                 left.append({"path": src, "why": str(e)})
-        at = index_of(lib)
-        ids = at.ids([a for a, _ in done])
-        for a, b in done:
-            if a in ids:
-                at.moved(ids[a], b)
         if done:
-            at.changed()
+            follow(uid, lib.place, st.stamp, done)
             if batch:
                 kept.moved(lib.id, batch, uid, done)
         return {"moved": len(done), "left": left, "batch": batch if done else None}
@@ -789,9 +911,9 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             pairs = kept.batch(lib.id, batch)
             if not pairs:
                 raise PhotoError(404, t("되돌릴 것이 없습니다."))
-            out = put(uid, lib, [(b, a) for a, b in pairs], "")
-            kept.undone(lib.id, batch)
-            return out
+            place(uid, lib).writable()
+            kept.undone(lib.id, batch)  # first: it says where they were put, not where they are now
+            return put(uid, lib, [(b, a) for a, b in pairs], "")
         return await anyio.to_thread.run_sync(go)
 
     # ── a person's reading
@@ -859,7 +981,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             at.changed()
         return {"kept": n}
 
-    return hands
+    return Photos(hands.busy, follow)
 
 
 def default_threads() -> int:

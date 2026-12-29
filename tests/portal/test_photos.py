@@ -1073,3 +1073,174 @@ def test_a_zip_among_photos_is_left_out_of_all_that_sorts_them(client, key, site
     assert r["moved"] == 0 and r["left"][0]["why"] == "zip 안의 그림은 옮기지 않습니다."
     assert client.post(f"{API}/{lid}/find", json={"like": pid}, headers=h).status_code == 409
     assert all(p["id"] != pid for g in client.get(f"{API}/{lid}/suggest", headers=h).json()["groups"] for p in g["photos"])
+
+
+# ── the same files on the files' pages ────────────────────────────────────
+
+STORE = "/vault/api/v1/storage"
+
+
+def place_of(client, h, group=None):
+    return next(p["id"] for p in client.get(API, headers=h).json()["places"] if p["group"] == group)
+
+
+def folders(client, h, lid) -> dict[str, int]:
+    return {f["path"]: f["n"] for f in client.get(f"{API}/{lid}", headers=h).json()["folders"]}
+
+
+def small_pictures(client, h, lid, folder):
+    ids = [p["id"] for p in photos(client, h, lid, folder=folder, order="name")["photos"]]
+    return ids, unpack(client.get(f"{API}/{lid}/thumbs", headers=h, params={"ids": ",".join(map(str, ids))}).content)[1]
+
+
+def test_what_the_files_pages_do_shows_among_the_photos_at_once(client, key, site, monkeypatch):
+    h, lid = as_user(key), (lib := made(client, as_user(key)))["id"]
+    at, pid = f"{STORE}/{place_of(client, h)}/files", place_of(client, h)
+    monkeypatch.setattr(photowork, "index", lambda d, ended: {})  # no walk of the folders comes to its help
+    before, pictures = small_pictures(client, h, lid, "20240501_제주")
+    assert len(before) == 6 == len(pictures)
+    # a folder that is renamed keeps its photos, with what was made of them
+    assert client.post(f"{at}/move", headers=h, json={"from": "사진/20240501_제주", "to": "사진/여행/제주도"}).json()["path"] == "사진/여행/제주도"
+    assert folders(client, h, lid)["여행/제주도"] == 6 and "20240501_제주" not in folders(client, h, lid)
+    assert small_pictures(client, h, lid, "여행/제주도") == (before, pictures)
+    # several moved together, one deleted, and one brought back from the trash
+    some = ["사진/여행/제주도/IMG_100.jpg", "사진/여행/제주도/IMG_101.jpg"]
+    client.post(f"{at}/move", headers=h, json={"from": some, "into": "사진/20240712_산"})
+    assert folders(client, h, lid)["20240712_산"] == 8 and folders(client, h, lid)["여행/제주도"] == 4
+    gone = client.request("DELETE", f"{at}?path=사진/화면&path=사진/여행/제주도/IMG_102.jpg", headers=h).json()
+    now = folders(client, h, lid)
+    assert "화면" not in now and now["여행/제주도"] == 3
+    assert not any((site / "state" / "photos" / lid / "small").rglob(str(before[2]))), "its small picture went with it"
+    client.post(f"{at}/move", headers=h, json={"from": gone["trash"][1], "to": "사진/여행/제주도/IMG_102.jpg"})
+    assert folders(client, h, lid)["여행/제주도"] == 4
+    # one that is no photo any more, and one that is one now
+    client.post(f"{at}/move", headers=h, json={"from": "사진/여행/제주도/IMG_103.jpg", "to": "사진/여행/제주도/IMG_103.txt"})
+    assert folders(client, h, lid)["여행/제주도"] == 3
+    client.post(f"{at}/move", headers=h, json={"from": "사진/여행/제주도/IMG_103.txt", "to": "사진/여행/제주도/IMG_103.jpg"})
+    assert folders(client, h, lid)["여행/제주도"] == 4
+    # sent from the person's computer
+    data = shot(site / "one.jpg", GREEN, "2024:07:12 10:00:00").read_bytes()
+    up = client.post(f"{at}/upload", headers=h, json={"path": "사진/여행/새 사진.jpg", "size": len(data)}).json()
+    assert client.put(f"{at}/upload/{up['id']}?offset=0", headers=h | {"content-type": "application/octet-stream"}, content=data).json()["done"]
+    assert folders(client, h, lid)["여행"] == 1
+    assert client.get(f"/photos/api/v1/at?place={pid}", headers=h).json()["libraries"] == [{k: lib[k] for k in ("id", "name", "group", "place", "path", "inbox", "leave", "books", "created")}]
+    assert client.get("/photos/api/v1/at?place=other", headers=h).json()["libraries"] == []
+
+
+def test_what_is_said_of_a_folder_goes_with_it_when_the_files_pages_rename_it(client, key, site):
+    h, lid = as_user(key), made(client, as_user(key))["id"]
+    at, one = f"{STORE}/{place_of(client, h)}/files", f"{API}/{lid}"
+    policy = {"start": "a", "blocks": [
+        {"id": "a", "kind": "ask", "if": {"of": [{"field": "folder", "op": "in", "value": "20240501_제주"}, {"field": "there", "op": "is", "value": "화면/{yyyy}"}, {"field": "name", "op": "has", "value": "화면"}]}, "yes": "b", "no": "c"},
+        {"id": "b", "kind": "folder", "to": "화면/{yyyy}/{mm}"}, {"id": "c", "kind": "folder", "to": "화면 {yyyy}", "then": "d"}, {"id": "d", "kind": "folder", "to": "20240501_제주"}]}
+    client.patch(one, headers=h, json={"leave": ["20240712_산"], "books": ["화면"], "policy": policy})
+    settled(client, h, lid)
+    client.put(f"{one}/reading", headers=h, json={"folder": "화면", "page": "Screenshot_2.png", "at": 2, "of": 6})
+    for a, b in (("화면", "스캔/{화면}"), ("20240712_산", "산"), ("20240501_제주", "제주")):
+        client.post(f"{at}/move", headers=h, json={"from": f"사진/{a}", "to": f"사진/{b}"})
+    d = settled(client, h, lid)
+    assert (d["leave"], d["books"], [r["folder"] for r in d["reading"]]) == (["산"], ["스캔/{화면}"], ["스캔/{화면}"])
+    a, b, c, e = client.get(f"{one}/policy", headers=h).json()["policy"]["blocks"]
+    assert [x["value"] for x in a["if"]["of"]] == ["제주", "스캔/{{화면}}/{yyyy}", "화면"], "a name that is asked for is no folder"
+    assert (b["to"], c["to"], e["to"]) == ("스캔/{{화면}}/{yyyy}/{mm}", "화면 {yyyy}", "제주")
+    # the library's own folder: it is the library still, by the name of its folder, which it was called by
+    client.post(f"{at}/move", headers=h, json={"from": "사진", "to": "그림/가족"})
+    d = client.get(one, headers=h).json()
+    assert (d["path"], d["name"], d["there"], d["leave"], d["photos"]) == ("그림/가족", "가족", True, ["산"], 21)
+    # and out of it: nothing is said any more of what is not in it
+    client.post(f"{at}/move", headers=h, json={"from": "그림/가족/산", "to": "산"})
+    d = client.get(one, headers=h).json()
+    assert (d["leave"], d["photos"]) == ([], 15)
+
+
+def test_a_photo_that_was_moved_twice_is_taken_back_from_where_it_is(client, key, site):
+    h, lid = as_user(key), made(client, as_user(key))["id"]
+    at, one = f"{STORE}/{place_of(client, h)}/files", f"{API}/{lid}"
+    new = photos(client, h, lid, folder="", order="name")["photos"]
+    batch = client.post(f"{one}/move", headers=h, json={"moves": [{"id": p["id"], "to": "20240501_제주"} for p in new if p["name"] == "IMG_106.jpg"]}).json()["batch"]
+    client.post(f"{at}/move", headers=h, json={"from": "사진/20240501_제주", "to": "사진/제주"})
+    client.post(f"{at}/move", headers=h, json={"from": "사진/제주/IMG_106.jpg", "to": "사진/제주/돌담.jpg"})
+    assert client.post(f"{one}/undo", headers=h, json={"batch": batch}).json() == {"moved": 1, "left": [], "batch": ""}
+    assert (site / "data" / "alice" / "사진" / "IMG_106.jpg").exists() and not (site / "data" / "alice" / "사진" / "제주" / "돌담.jpg").exists()
+    assert client.get(f"{one}/moves", headers=h).json()["moves"][0]["to"] == "제주", "where they were put, not where they went back to"
+
+
+def test_a_library_whose_folder_went_away_says_so_and_is_given_another_with_all_that_is_known(client, key, site):
+    h, lid = as_user(key), made(client, as_user(key))["id"]
+    one, me = f"{API}/{lid}", site / "data" / "alice"
+    client.patch(one, headers=h, json={"leave": ["화면"]})
+    before, pictures = small_pictures(client, h, lid, "화면")
+    (me / "사진").rename(me / "옛 사진")  # over SMB: no page saw it
+    client.post(f"{one}/look-again", headers=h)
+    d = settled(client, h, lid)
+    assert (d["there"], d["photos"], client.get(API, headers=h).json()["libraries"][0]["there"]) == (False, 21, False)
+    assert client.patch(one, headers=h, json={"path": "없는 곳"}).status_code == 404
+    assert client.patch(one, headers=h, json={"path": "옛 사진"}).json()["path"] == "옛 사진"
+    d = settled(client, h, lid)
+    assert (d["there"], d["photos"], d["leave"]) == (True, 21, ["화면"]) and small_pictures(client, h, lid, "화면") == (before, pictures)
+    # deleted on the files' pages, and brought back
+    at = f"{STORE}/{place_of(client, h)}/files"
+    trash = client.request("DELETE", f"{at}?path=옛 사진", headers=h).json()["trash"][0]
+    assert client.get(one, headers=h).json()["there"] is False
+    client.post(f"{at}/move", headers=h, json={"from": trash, "to": "옛 사진"})
+    d = settled(client, h, lid)
+    assert (d["there"], d["photos"]) == (True, 21) and small_pictures(client, h, lid, "화면") == (before, pictures)
+
+
+def test_a_zip_and_a_projects_photos_follow_too(client, key, site):
+    h, me = as_user(key), site / "data" / "alice"
+    with zipfile.ZipFile(me / "사진" / "1권.zip", "w") as z:
+        for i in range(3):
+            z.write(shot(site / "tmp" / f"{i}.jpg", RED, seed=i), f"{i}.jpg")
+    lid, at = made(client, h)["id"], f"{STORE}/{place_of(client, h)}/files"
+    before, pictures = small_pictures(client, h, lid, "1권.zip")
+    client.put(f"{API}/{lid}/reading", headers=h, json={"folder": "1권.zip", "page": "1.jpg", "at": 1, "of": 3})
+    client.post(f"{at}/move", headers=h, json={"from": "사진/1권.zip", "to": "사진/만화/첫째 권.cbz"})
+    assert small_pictures(client, h, lid, "만화/첫째 권.cbz") == (before, pictures) and len(before) == 3
+    assert client.get(f"{API}/{lid}", headers=h).json()["reading"][0]["folder"] == "만화/첫째 권.cbz"
+    client.post(f"{at}/move", headers=h, json={"from": "사진/만화/첫째 권.cbz", "to": "사진/만화/첫째 권.bak"})
+    assert not [f for f in folders(client, h, lid) if f.startswith("만화")]
+    # a member's page, and another member's
+    team, theirs = made(client, h, "shots", "lab")["id"], as_user(key, "carol")
+    client.post(f"{STORE}/{place_of(client, theirs, 'lab')}/files/move", headers=theirs, json={"from": "shots/a.jpg", "to": "shots/전시/a.jpg"})
+    assert folders(client, h, team) == {"전시": 1}
+
+
+def test_a_photo_moved_while_the_worker_reads_is_read_the_next_time(tmp_path):
+    at = photoindex.Index(tmp_path / "x")
+    shot(tmp_path / "all" / "b.jpg", RED)
+    at.first({"a.jpg": (1, 1.0)})  # it was there when the folders were walked
+    job = {"index": str(tmp_path / "x"), "root": str(tmp_path / "all"), "top": "", "threads": 1}
+    walk = photowork.walk
+    try:
+        photowork.walk = lambda *a, **k: {"a.jpg": (1, 1.0)}
+        photowork.index(job, threading.Event())
+    finally:
+        photowork.walk = walk
+    assert at.counts()["wrong"] == 0 and not at.faults()
+    at.follow([("a.jpg", "b.jpg")], photoindex.is_picture)
+    photowork.index(job, threading.Event())
+    assert at.counts() | {"look": 0} == {"photos": 1, "read": 1, "look": 0, "looked": 0, "wrong": 0}
+
+
+def test_a_page_is_told_which_of_a_folder_has_a_name(client, key, site):
+    h, lid = as_user(key), made(client, as_user(key))["id"]
+    d = photos(client, h, lid, folder="20240501_제주", order="name", n=2, name="IMG_104.jpg")
+    assert (d["at"], len(d["photos"]), d["photos"][-1]["name"]) == (4, 5, "IMG_104.jpg")
+    d = photos(client, h, lid, folder="20240501_제주", order="name", n=2, name="없는 것.jpg")
+    assert (d["at"], len(d["photos"])) == (None, 2)
+
+
+def test_many_are_downloaded_together_from_wherever_they_are(client, key, site):
+    h, at = as_user(key), f"{STORE}/{place_of(client, as_user(key))}/files"
+    shot(site / "data" / "alice" / "사진" / "화면" / "IMG_100.jpg", GREEN)
+    some = ["사진/20240501_제주/IMG_100.jpg", "사진/화면/IMG_100.jpg", "사진/notes.txt"]
+    named = client.post(f"{at}/pack", headers=h, json={"paths": some}).json()["pack"]
+    r = client.get(f"{at}/download?pack={named}", headers=h)
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert sorted(z.namelist()) == ["IMG_100 (2).jpg", "IMG_100.jpg", "notes.txt"]
+        assert z.read("IMG_100 (2).jpg") == (site / "data" / "alice" / some[1]).read_bytes()
+    assert client.get(f"{at}/download?pack={named}", headers=as_user(key, "bob")).status_code == 404
+    assert client.get(f"{at}/download?pack=none", headers=h).status_code == 404
+    assert client.post(f"{at}/pack", headers=h, json={"paths": []}).status_code == 400
+    assert client.post(f"{at}/pack", headers=h, json={"paths": ["사진/없다.jpg"]}).status_code == 404
