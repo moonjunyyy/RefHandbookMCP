@@ -148,6 +148,16 @@ run('today', async ({ page, step, sleep, mock, open, texts, shot, ctx, watch, on
   step('칸에는 큰 것(주, 노트)이 없고, 날짜가 쪽으로 간다', !(await pieces()).match(/week|note/) && !!(await page.$(`.widget-top a[href="/today?d=${today}"]`)), await pieces());
   await shot('home');
 
+  // ── in English: what each app brings late has its words
+  const mine = /주간 회의|세미나|병원|출장|3층|워크숍|초록 마무리|전기요금|서버 점검|운동|우유|주간 정리|회의에서|두 가지를|정함|둘째 줄|하루|오늘/g;  // what the person wrote, and the mock's names of the apps
+  const korean = (sel) => page.$eval(sel, (m, own) => (m.innerText.replace(new RegExp(own, 'g'), '').match(/[가-힣]+/g) ?? []).join(' '), mine.source);
+  mock.put('site', 'prefs', { apps, lang: 'en' });
+  await open('/today', '.hours');
+  const left = await korean('main');
+  mock.put('site', 'prefs', { apps, lang: 'en', home: [{ app: 'today', widget: 'day', at: { 4: [1, 1] } }] });
+  await open('/', '.widget .day-piece h2');
+  step('영어로 읽으면 쪽에도 칸에도 한국어가 남지 않는다', !left && !(await korean('.widget')), `${left} / ${await korean('.widget')}`);
+
   // ── an app that is off, and one that fails
   mock.put('site', 'prefs', { apps: ['today', 'calendar'] });
   await open('/today', '.hours');

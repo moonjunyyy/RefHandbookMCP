@@ -1,19 +1,19 @@
 // The connector's pages: the graph and its tree, the approvals, the sandbox, and the agents' runs,
 // presets, keys and files.
 
-import { go, wears } from '/auth/static/site.js';
+import { go, late, wears } from '/auth/static/site.js';
 import { app } from '/apps/site/shared/1/app.js';
 import { t } from './i18n';
 
 export const styles = wears(new URL('./parts.css', import.meta.url), new URL('./app.css', import.meta.url));
 
 // each page is fetched when it is opened: the site reads this file at its start, whoever looks at whatever
-const agents = () => import('./agents'), approvals = () => import('./approvals'), sandbox = () => import('./sandbox');
-const presets = async (name?: string) => (await import('./flows')).presets(name);
+const agents = () => late(() => import('./agents')), approvals = () => late(() => import('./approvals')), sandbox = () => late(() => import('./sandbox'));
+const presets = async (name?: string) => (await late(() => import('./flows'))).presets(name);
 
 export default app(ctx => [
-  [/^\/handbook\/?$/, async () => (await import('./graph')).graph()],
-  [/^\/handbook\/tree\/?$/, async () => (await import('./tree')).tree()],
+  [/^\/handbook\/?$/, async () => (await late(() => import('./graph'))).graph()],
+  [/^\/handbook\/tree\/?$/, async () => (await late(() => import('./tree'))).tree()],
   [/^\/agents\/?$/, async () => (await agents()).runs()],
   [/^\/agents\/runs\/([^/]+)\/?$/, async (id: string) => (await agents()).run(id)],
   [/^\/agents\/presets(?:\/([^/]+))?\/?$/, presets],
@@ -25,7 +25,7 @@ export default app(ctx => [
   [/^\/agents\/keys\/?$/, async () => (await agents()).keys()],
   [/^\/agents\/files(?:\/([0-9a-z]+))?\/?$/, async (id?: string) => (await agents()).files(id)],
   [/^\/approvals\/?$/, async () => (await approvals()).waiting()],
-  [/^\/approvals\/apps\/?$/, async () => (await import('./acts')).entrusted()],
+  [/^\/approvals\/apps\/?$/, async () => (await late(() => import('./acts'))).entrusted()],
   [/^\/approvals\/runs\/([^/]+)\/?$/, async (id: string) => (await approvals()).runAsked(id)],
   [/^\/approvals\/records\/?$/, async () => (await approvals()).records()],
   [/^\/approvals\/records\/([^/]+)\/([^/]+)\/?$/, async (kind: string, name: string) => (await approvals()).record(kind, name)],
@@ -35,7 +35,7 @@ export default app(ctx => [
     go(to.replace(/^\/sandbox\/containers\/?$/, '/sandbox') + location.search);
   }],
   [/^\/sandbox\/?$/, async () => (await sandbox()).containers()],
-  [/^\/sandbox\/use\/?$/, async () => (await import('./use')).use()],
+  [/^\/sandbox\/use\/?$/, async () => (await late(() => import('./use'))).use()],
   [/^\/sandbox\/containers\/([^/]+)\/?$/, async (name: string) => (await sandbox()).container(ctx, name)],
   [/^\/sandbox\/new-container\/?$/, async () => (await sandbox()).container(ctx)],
   [/^\/sandbox\/images\/?$/, async () => (await sandbox()).images()],

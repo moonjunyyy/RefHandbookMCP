@@ -14,3 +14,7 @@ export declare function had(address: string): void;
  * file of a build names what it is made of by their content, so any change in the build is a change in it. */
 export declare function anew(address: string): Promise<boolean>;
 export declare function bring<T>(module: string): Promise<T>;
+/** A part of an app that is fetched when it is wanted: `(await late(() => import('./day'))).hours(…)`. What comes with it may
+ * have words nobody had until now (the app's own, a shared module's): they are here before anything of it is called, which a
+ * plain import() does not see to. */
+export declare function late<T>(load: () => Promise<T>): Promise<T>;
