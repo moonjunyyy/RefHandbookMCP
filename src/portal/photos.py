@@ -7,6 +7,8 @@
     DELETE …/libraries/<id>                               forget it (the photos stay)
     POST   …/libraries/<id>/look-again                    walk its folders now
     GET    …/libraries/<id>/thumbs?ids=                   small pictures, several in one answer (photoindex.pack)
+    GET    …/libraries/<id>/page?path=                    a page as it is, out of the zip it is in (photozip.py); a photo that is a
+                                 file is the files app's to give
     POST   …/libraries/<id>/find {like | look | picture, where, offset, n}   photos: the newest, or the most like one;
                                  {folder, order: "name"}  one folder's own, as pages: by their names, 2 before 10
     GET    …/libraries/<id>/policy                        its policy, how it does, and what a policy can be made of
@@ -51,8 +53,8 @@ import numpy as np
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import filecore, photoindex, photorules
-from .i18n import t
+from . import filecore, photoindex, photorules, photozip
+from .i18n import N_, t
 from .photoindex import Index, full, label
 
 log = logging.getLogger(__name__)
@@ -160,6 +162,9 @@ def to_flow(db: sqlite3.Connection) -> bool:
     return bool(not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_ways'").fetchone() or
                 db.execute("SELECT 1 FROM libraries WHERE json_valid(policy) AND json_type(policy, '$.rules') IS NOT NULL LIMIT 1").fetchone())
 
+
+WHY = {"stopped": N_("읽는 도중에 멈춘 파일입니다."), photozip.LOCKED: N_("암호가 걸린 zip 입니다."), photozip.PACKED: N_("여기서 풀지 못하는 방식으로 압축한 zip 입니다. 보통 방식(Deflate)이나 압축 없이 다시 묶어 주세요."),
+       photozip.BROKEN: N_("zip 을 열 수 없습니다. 파일이 온전한지 확인해 주세요."), photozip.LARGE: N_("너무 커서 읽지 않습니다."), photozip.TORN: N_("zip 안의 이 쪽이 온전하지 않습니다.")}
 
 BOOKS = (("books", "TEXT NOT NULL DEFAULT '[]'"),)  # of `libraries`: the folders whose pictures are the pages of books
 
@@ -489,7 +494,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         return {**said(lib), "ro": ro, **at.counts(pages(lib)), **kept.reading(lib.id, uid), "waiting": int(s.waiting.sum()), "walked": walked, "working": hands.busy(lid),
                 "looks": {"ready": m is not None, "here": bool(m and threads)},
                 "folders": sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, lib.inbox), "target": bool(s.target[i]),
-                                    "book": any(photoindex.under(f, x) for x in lib.books)}
+                                    "book": photozip.zipped(f) or any(photoindex.under(f, x) for x in lib.books)}
                                    for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))}
 
     @app.patch(ONE)
@@ -539,13 +544,31 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
     @app.get(f"{ONE}/faults")
     def faults(request: Request, lid: str):
         lib = library(reach.gate(request), lid)
-        return {"faults": [{"path": p, "why": t("읽는 도중에 멈춘 파일입니다.") if w == "stopped" else w} for p, w in index_of(lib).faults()]}
+        return {"faults": [{"path": p, "why": t(WHY[w]) if w in WHY else w} for p, w in index_of(lib).faults()]}
 
     @app.get(f"{ONE}/thumbs")
     def thumbs(request: Request, lid: str):
         lib = library(reach.gate(request), lid)
         ids = [int(x) for x in request.query_params.get("ids", "").split(",") if x.isdigit()][:PACK]
         return Response(photoindex.pack(index_of(lib).smalls(ids)), media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get(f"{ONE}/page")
+    def page(request: Request, lid: str):
+        uid = reach.gate(request)
+        lib = library(uid, lid)
+        path = request.query_params.get("path", "")
+        if not photozip.zipped(path) or not index_of(lib).ids([path]):
+            raise PhotoError(404, t("그런 쪽이 없습니다."))
+        try:
+            with photozip.Zips(place(uid, lib), photoindex.is_picture) as z:
+                data = z.page(path)
+        except photozip.Shut as e:
+            raise PhotoError(409, t(WHY[str(e)])) from e
+        if data is None:  # in a folder that is named like a zip
+            f, _ = place(uid, lib).open_file(path)
+            with f:
+                data = f.read()
+        return Response(data, headers=filecore.shown(path.rpartition("/")[2]))
 
     # ── finding
     @app.post(f"{ONE}/find")
@@ -663,6 +686,9 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         done, left = [], []
         for src, dst in pairs:
             if src == dst:
+                continue
+            if photozip.split(st, src)[0] or photozip.split(st, dst)[0]:
+                left.append({"path": src, "why": t("zip 안의 그림은 옮기지 않습니다.")})
                 continue
             try:
                 done.append((src, st.move(src, dst)))

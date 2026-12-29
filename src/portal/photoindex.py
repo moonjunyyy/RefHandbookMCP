@@ -29,6 +29,7 @@ from urllib.parse import quote
 import numpy as np
 
 from .photorules import Shelf, natural, way
+from .photozip import LOOSE, zipped
 
 SHORT = 256  # px of the short side of a small picture: enough for the model, which is given all of it, and for a grid
 LENT = 120.0  # seconds a device has a photo for before another may look at it
@@ -56,6 +57,13 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 CREATE INDEX IF NOT EXISTS photos_folder ON photos(folder);
 CREATE INDEX IF NOT EXISTS photos_todo ON photos(read, wrong) WHERE look IS NULL;
+CREATE TABLE IF NOT EXISTS zips (  -- the zips as they were when their pages were written down: one that has not changed is not opened again
+    path    TEXT PRIMARY KEY,
+    size    INTEGER NOT NULL,
+    mtime   REAL NOT NULL,
+    n       INTEGER NOT NULL,          -- its pages
+    wrong   TEXT NOT NULL              -- why it could not be read
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -80,15 +88,17 @@ def full(name: str, top: str) -> str:
 
 
 def outside(folders: list[str]) -> tuple[str, list[str]]:
-    """The rows in none of these folders of the storage place, nor under one: a condition on `folder`, and its values. '' is all of it."""
+    """The rows in none of these folders of the storage place, nor under one, nor in a zip: a condition on `folder`, and its
+    values. '' is all of it."""
     if "" in folders:
         return "0", []
-    return " AND ".join(["NOT (folder = ? OR (folder > ? AND folder < ?))"] * len(folders)) or "1", [x for f in folders for x in (f, f"{f}/", f"{f}0")]  # '0' is the sign after '/'
+    return " AND ".join([LOOSE, *["NOT (folder = ? OR (folder > ? AND folder < ?))"] * len(folders)]), [x for f in folders for x in (f, f"{f}/", f"{f}0")]  # '0' is the sign after '/'
 
 
 def waits(name: str, inbox: list[str]) -> bool:
-    """Whether what is in a folder is still to be put away: '' in the inbox is the top's own photos, not what is under it."""
-    return any(name == x or (x != "" and under(name, x)) for x in inbox)
+    """Whether what is in a folder is still to be put away: '' in the inbox is the top's own photos, not what is under it. A
+    zip is a book, wherever it is."""
+    return not zipped(name) and any(name == x or (x != "" and under(name, x)) for x in inbox)
 
 
 def pack(parts: Iterable[tuple[dict[str, Any], bytes]], **more: Any) -> bytes:
@@ -206,6 +216,27 @@ class Index:
             self.changed()
         return new + changed, len(gone)
 
+    def bound(self, path: str, size: int, mtime: float) -> dict[str, tuple[int, float]] | None:
+        """The pages of a zip as they were written down, {path: (size, mtime)}; None: it is new, or not what it was."""
+        with self.lock:
+            was = self.db.execute("SELECT n FROM zips WHERE path = ? AND size = ? AND mtime = ?", (path, size, mtime)).fetchone()
+            pages = {p: (s, m) for p, s, m in self.db.execute("SELECT path, size, mtime FROM photos WHERE path > ? AND path < ?", (f"{path}/", f"{path}0"))} if was else {}
+            return pages if was and len(pages) == was[0] else None  # fewer: a version that knew no zips was here
+
+    def shut(self, path: str) -> str:
+        """Why a zip could not be read; '' when it could."""
+        with self.lock:
+            row = self.db.execute("SELECT wrong FROM zips WHERE path = ?", (path,)).fetchone()
+        return row[0] if row else ""
+
+    def binds(self, zips: dict[str, tuple[int, float, int, str]]) -> None:
+        """The zips there are now, {path: (size, mtime, its pages, why it could not be read)}, once their pages are written down (`meet`)."""
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("DELETE FROM zips")
+            self.db.executemany("INSERT INTO zips VALUES (?, ?, ?, ?, ?)", [(p, *v) for p, v in zips.items()])
+            self.db.execute("COMMIT")
+
     def moved(self, pid: int, path: str) -> None:
         with self.lock:
             folder, _, name = path.rpartition("/")
@@ -315,6 +346,7 @@ class Index:
         out, of = outside(books or [])
         with self.lock:
             n, read, wrong = self.db.execute("SELECT COUNT(*), COALESCE(SUM(read), 0), COALESCE(SUM(wrong NOT IN ('', ?)), 0) FROM photos", (READING,)).fetchone()
+            wrong += self.db.execute("SELECT COUNT(*) FROM zips WHERE wrong != ''").fetchone()[0]
             look, looked = self.db.execute(f"SELECT COUNT(*), COUNT(look) FROM photos WHERE read = 1 AND {out}", of).fetchone()
         return {"photos": n, "read": read, "look": look, "looked": looked, "wrong": wrong}
 
@@ -328,18 +360,18 @@ class Index:
 
     def faults(self, n: int = 200) -> list[tuple[str, str]]:
         with self.lock:
-            return self.db.execute("SELECT path, wrong FROM photos WHERE wrong NOT IN ('', ?) ORDER BY path LIMIT ?", (READING, n)).fetchall()
+            return self.db.execute("SELECT path, wrong FROM zips WHERE wrong != '' UNION ALL SELECT path, wrong FROM photos WHERE wrong NOT IN ('', ?) ORDER BY path LIMIT ?", (READING, n)).fetchall()
 
     def shelf(self, top: str = "", inbox: list[str] | None = None, leave: list[str] | None = None, used: dict[str, float] | None = None, dims: int = 384, books: list[str] | None = None) -> Shelf:
         """The rows as columns, for the rules, the folders by the library's names: what is in an `inbox` folder is waiting,
-        and nothing is suggested into one, into what is under a `leave` folder or one of `books`, or out of the library."""
+        and nothing is suggested into one, into what is under a `leave` folder or one of `books`, into a zip, or out of the library."""
         with self.lock:
             rows = self.db.execute("SELECT id, folder, name, taken, own, lat, lon, camera, width, height, look, mtime FROM photos ORDER BY id").fetchall()
         folders: dict[str, int] = {}
         at = np.fromiter((folders.setdefault(r[1], len(folders)) for r in rows), np.int64, len(rows))
         names = [label(f, top) for f in folders]
         waiting = np.array([waits(f, inbox or []) for f in names], bool)
-        left = np.array([f.startswith("/") or any(under(f, x) for x in leave or [] if x) or any(under(f, x) for x in books or []) for f in names], bool)
+        left = np.array([f.startswith("/") or zipped(f) or any(under(f, x) for x in leave or [] if x) or any(under(f, x) for x in books or []) for f in names], bool)
         look = np.zeros((len(rows), dims), np.int8)
         for i, r in enumerate(rows):
             if r[10] and len(r[10]) == dims:

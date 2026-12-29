@@ -26,12 +26,13 @@ import stat
 import sys
 import threading
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import filecore
+from . import filecore, photozip
 from .photoindex import SHORT, Index, full, is_picture, small
 
 BATCH = 32  # photos read, then looked at, before the next: what is new shows as it goes
@@ -43,10 +44,11 @@ NAMED = re.compile(r"(?<!\d)((?:19|20)\d\d)[-._]?(0[1-9]|1[0-2])[-._]?(0[1-9]|[1
 # ── the folders ───────────────────────────────────────────────────────────
 
 
-def walk(place: filecore.Storage, tops: list[str]) -> dict[str, tuple[int, float]]:
+def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, float], dict[str, tuple[int, float]]] | None = None) -> dict[str, tuple[int, float]]:
     """Every photo under these folders of a place: {path: (size, mtime)}. A name with a dot first, a link and what is no
-    regular file are left out; a folder that is not there holds nothing."""
+    regular file are left out; a folder that is not there holds nothing. `bound`: the pages of a zip, asked for each there is."""
     found: dict[str, tuple[int, float]] = {}
+    zips: list[tuple[str, int, float]] = []
 
     def down(fd: int, at: str) -> None:
         inner = []
@@ -59,6 +61,8 @@ def walk(place: filecore.Storage, tops: list[str]) -> dict[str, tuple[int, float
                     inner.append(e.name)
                 elif stat.S_ISREG(st.st_mode) and is_picture(e.name):
                     found[f"{at}{e.name}"] = (st.st_size, st.st_mtime)
+                elif bound and stat.S_ISREG(st.st_mode) and photozip.is_zip(e.name):
+                    zips.append((f"{at}{e.name}", st.st_size, st.st_mtime))
         for name in inner:
             try:
                 sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
@@ -80,6 +84,8 @@ def walk(place: filecore.Storage, tops: list[str]) -> dict[str, tuple[int, float
             down(fd, f"{top}/" if top else "")
         finally:
             os.close(fd)
+    for z in zips:
+        found |= bound(*z)  # type: ignore[misc]
     return found
 
 
@@ -215,18 +221,41 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
     n = {"new": 0, "gone": 0, "read": 0, "looked": 0}
     at.stopped()
     top, inbox, books = d["top"], d.get("inbox") or [], [full(x, d["top"]) for x in d.get("books") or []]
-    n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)]))
+    zips: dict[str, tuple[int, float, int, str]] = {}
+
+    def bound(path: str, size: int, mtime: float) -> dict[str, tuple[int, float]]:
+        """The pages of a zip: as they are written down, or, of one that is new, from its own list. They are as old as it is."""
+        why, held = at.shut(path), at.bound(path, size, mtime)
+        if held is None:
+            why, held = "", {}
+            if ended.is_set():
+                return held  # the next one opens it
+            try:
+                with photozip.Zips(place, is_picture) as z:
+                    held = {f"{path}/{name}": (i.file_size, mtime) for name, i in z.pages(path).items()}
+            except photozip.Shut as e:
+                why = str(e)
+            except (OSError, ValueError):  # it could not be reached: tried again the next time
+                why, mtime = photozip.BROKEN, -1.0
+        zips[path] = size, mtime, len(held), why
+        return held
+    n["new"], n["gone"] = at.meet(walk(place, [top, *(full(x, top) for x in inbox)], bound))
+    at.binds(zips)
     at.say("walked", str(int(datetime.now().timestamp())))
     threads, ahead = max(1, int(d.get("threads") or 1)), at.covers()
     eye: Eye | None = None
+    zips_open = photozip.Zips(place, is_picture)  # those a batch is in
 
     def one(todo: tuple[int, str, float]) -> tuple[int, dict[str, Any], bytes]:
         pid, path, mtime = todo
         try:
-            f, _ = place.open_file(path)
+            page = zips_open.page(path) if photozip.zipped(path) else None
+            f = io.BytesIO(page) if page is not None else place.open_file(path)[0]
             with f:
                 said, picture = read(f, path.rpartition("/")[2], mtime)
             return pid, said, picture
+        except photozip.Shut as e:
+            return pid, {"wrong": str(e)}, b""
         except Exception as e:  # noqa: BLE001 — whatever a file is, the next is read
             return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?"}, b""
 
@@ -241,6 +270,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
                     p.parent.mkdir(exist_ok=True, mode=0o700)
                     p.write_bytes(picture)
                 at.learned(pid, said)
+            zips_open.close()
             n["read"] += len(todo)
             lent = at.lend(BATCH, books=books) if d.get("model") else []
             if lent:

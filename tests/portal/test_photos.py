@@ -7,6 +7,8 @@ import sqlite3
 import struct
 import threading
 import time
+import zipfile
+import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.ExifTags import GPS, IFD, Base
 
-from portal import names, photoindex, photorules, photowork, stores, vault
+from portal import names, photoindex, photorules, photowork, photozip, stores, vault
 from portal import photos as photos_
 from portal.config import Settings
 from portal.vault import Registry, create_app
@@ -32,11 +34,16 @@ key = _signing_key
 RED, GREEN, BLUE = (200, 40, 40), (40, 180, 60), (40, 60, 200)
 
 
-def shot(path: Path, colour, taken: str | None = None, camera: str = "", at=None, size=(640, 480), seed=0) -> Path:
-    """A photo: a colour with a little of its own on it, and what a camera writes beside it."""
+def picture(colour, size=(640, 480), seed=0) -> Image.Image:
+    """A colour with a little of its own on it."""
     rng = np.random.default_rng(seed)
     a = np.clip(np.array(colour)[None, None] + rng.normal(0, 6, (size[1] // 16, size[0] // 16, 3)), 0, 255).astype(np.uint8)
-    im = Image.fromarray(a).resize(size, Image.Resampling.BICUBIC)
+    return Image.fromarray(a).resize(size, Image.Resampling.BICUBIC)
+
+
+def shot(path: Path, colour, taken: str | None = None, camera: str = "", at=None, size=(640, 480), seed=0) -> Path:
+    """A photo: such a picture, and what a camera writes beside it."""
+    im = picture(colour, size, seed)
     exif = Image.Exif()
     if camera:
         exif[Base.Model] = camera
@@ -688,3 +695,175 @@ def test_two_who_read_the_same_books_each_have_their_own_place(client, key, site
     lid = made(client, alice, "shots", group="lab", books=True)["id"]
     client.put(f"{API}/{lid}/reading", json={"folder": "", "page": "a.jpg", "at": 0, "of": 1}, headers=alice)
     assert len(client.get(f"{API}/{lid}", headers=alice).json()["reading"]) == 1 and client.get(f"{API}/{lid}", headers=carol).json()["reading"] == []
+
+
+# ── scans kept as a zip ──
+
+
+class Old(zipfile.ZipInfo):
+    """A name as an old Windows wrote it: in its own letters, and without a word of which."""
+
+    letters = "utf-8"
+
+    def _encodeFilenameFlags(self):  # noqa: N802 — zipfile's name for it
+        return self.filename.encode(self.letters), self.flag_bits & ~0x800
+
+
+def bound(at: Path, pages: dict[str, bytes], letters: str = "", how: int = zipfile.ZIP_STORED) -> Path:
+    """A zip as it comes; `letters`: the ones its names are in, unsaid."""
+    at.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(at, "w", how) as z:
+        for name, data in pages.items():
+            info = Old(name) if letters else zipfile.ZipInfo(name)
+            if isinstance(info, Old):
+                info.letters = letters
+            info.compress_type = how
+            z.writestr(info, data)
+    return at
+
+
+def drawn(color, seed=0, size=(300, 420)) -> bytes:
+    kept = io.BytesIO()
+    picture(color, size, seed).save(kept, "JPEG", quality=88)
+    return kept.getvalue()
+
+
+def held(path: Path) -> list[str]:
+    with path.open("rb") as f, photozip.open_zip(f) as z:
+        return list(photozip.pages(z, photoindex.is_picture))
+
+
+def test_a_zip_is_read_by_the_names_a_person_would_give(tmp_path):
+    p = {"a": b"1"}
+    assert held(bound(tmp_path / "a.zip", {"1권/001.jpg": p["a"], "1권/002.jpg": b"2", "1권/Thumbs.db": b"", "__MACOSX/1권/._001.jpg": b""})) == ["001.jpg", "002.jpg"]  # one folder holds it all: it is the zip's own
+    assert held(bound(tmp_path / "b.zip", {"책/1화/1.jpg": b"1", "책/2화/1.png": b"2"})) == ["1화/1.jpg", "2화/1.png"]
+    assert held(bound(tmp_path / "c.zip", {"표지.jpg": b"1", "속/1.jpg": b"2", "../밖.jpg": b"", ".숨김/1.jpg": b"", "읽어 주세요.txt": b""})) == ["표지.jpg", "속/1.jpg"]
+    assert held(bound(tmp_path / "d.zip", {"one\\1.jpg": b"1", "two\\1.jpg": b"2"})) == ["one/1.jpg", "two/1.jpg"]
+    assert held(bound(tmp_path / "e.zip", {"글.txt": b"1"})) == []
+
+
+@pytest.mark.parametrize(("letters", "names"), [("cp949", ["모험/머리말.jpg", "모험/똠방각하.jpg"]), ("euc_kr", ["가/나.jpg", "다/라.jpg"]), ("cp949", ["뷁 똠/펲시콜라 1.jpg"]), ("cp932", ["第01巻/表紙.jpg", "第02巻/あとがき.jpg"]), ("cp932", ["冒険/一.jpg"]), ("utf-8", ["책/ñ.jpg", "둘/é.jpg"])])
+def test_names_in_the_letters_of_another_day_are_read(tmp_path, letters, names):
+    at = bound(tmp_path / "x.zip", dict.fromkeys(names, b"1"), letters)
+    if letters != "utf-8":
+        assert names[0].encode(letters) in at.read_bytes() and names[0].encode() not in at.read_bytes()
+    want = [n.partition("/")[2] for n in names] if len({n.partition("/")[0] for n in names}) == 1 else names
+    assert held(at) == want
+
+
+def test_a_name_that_is_said_once_more_is_read_from_there(tmp_path):
+    """Info-ZIP's own way: the name in old letters, and beside it in ones that all read."""
+    old = "é?.jpg".encode("cp437")
+    at, more = bound(tmp_path / "x.zip", {"#" * 6 + ".jpg": b"1"}), "éñ.jpg".encode()
+    data = at.read_bytes().replace(b"#" * 6 + b".jpg", b"./" * 2 + old)
+    end = data.rindex(b"PK\5\6")
+    entry = data.rindex(b"PK\1\2")
+    extra = struct.pack("<HHBI", 0x7075, 5 + len(more), 1, zlib.crc32(b"./" * 2 + old)) + more
+    data = data[:entry + 30] + struct.pack("<H", len(extra)) + data[entry + 32:end] + extra + data[end:end + 12] + struct.pack("<I", end - entry + len(extra)) + data[end + 16:]
+    at.write_bytes(data)
+    assert held(at) == ["éñ.jpg"]
+
+
+def test_a_zip_that_cannot_be_read_says_why(tmp_path, monkeypatch):
+    whole = bound(tmp_path / "a.zip", {"1.jpg": b"1" * 5000, "2.jpg": b"2"}).read_bytes()
+    for name, data in (("cut", whole[:-40]), ("none", b"PK"), ("empty", b"")):
+        (tmp_path / f"{name}.zip").write_bytes(data)
+        with pytest.raises(photozip.Shut, match=photozip.BROKEN):
+            held(tmp_path / f"{name}.zip")
+    locked = bytearray(whole)
+    for at in [i for i in range(len(locked)) if locked[i:i + 4] == b"PK\1\2"]:
+        locked[at + 8] |= 1
+    (tmp_path / "locked.zip").write_bytes(locked)
+    with pytest.raises(photozip.Shut, match=photozip.LOCKED):
+        held(tmp_path / "locked.zip")
+    for how in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):  # nothing bounds how much of these comes out at a time
+        with pytest.raises(photozip.Shut, match=photozip.PACKED):
+            held(bound(tmp_path / "packed.zip", {"1.jpg": b"1" * 5000}, how=how))
+    torn = bytearray(bound(tmp_path / "b.zip", {"1.jpg": b"1" * 5000, "2.jpg": b"2"}, how=zipfile.ZIP_DEFLATED).read_bytes())
+    entry = torn.index(b"PK\1\2")
+    torn[entry + 24:entry + 28] = struct.pack("<I", 100)  # it says it is smaller than it is
+    (tmp_path / "torn.zip").write_bytes(torn)
+    with (tmp_path / "torn.zip").open("rb") as f, photozip.open_zip(f) as z:
+        with pytest.raises(photozip.Shut, match=photozip.TORN):
+            photozip.out(z, z.getinfo("1.jpg"))
+        assert photozip.out(z, z.getinfo("2.jpg")) == b"2"
+    monkeypatch.setattr(photozip, "PICTURES", 1)
+    with pytest.raises(photozip.Shut, match=photozip.LARGE):
+        held(tmp_path / "a.zip")
+    monkeypatch.setattr(photozip, "PICTURES", 2)
+    assert len(held(tmp_path / "a.zip")) == 2
+    monkeypatch.setattr(photozip, "NAMES", 50)
+    with pytest.raises(photozip.Shut, match=photozip.LARGE):
+        held(tmp_path / "a.zip")
+    monkeypatch.setattr(photozip, "PAGE", 100)
+    monkeypatch.setattr(photozip, "NAMES", 1 << 20)
+    with (tmp_path / "a.zip").open("rb") as f, photozip.open_zip(f) as z:
+        assert photozip.out(z, z.getinfo("2.jpg")) == b"2"
+        with pytest.raises(photozip.Shut, match=photozip.LARGE):
+            photozip.out(z, z.getinfo("1.jpg"))
+
+
+def test_a_zip_of_scans_is_a_book_among_the_folders(client, key, site, monkeypatch):
+    me = site / "data" / "alice" / "만화"
+    first = {f"1권/{i}.jpg": drawn(RED, i) for i in range(1, 12)}
+    bound(me / "모험" / "1권.zip", first, how=zipfile.ZIP_DEFLATED)
+    bound(me / "모험" / "2권.CBZ", {"1화/1.jpg": drawn(BLUE, 1), "2화/1.jpg": drawn(BLUE, 2)})
+    shot(me / "모험" / "10권" / "1.jpg", GREEN, size=(300, 420))
+    (me / "모험" / "망가진.zip").write_bytes(b"PK\3\4 not a zip")
+    (me / "글.zip").write_bytes(bound(site / "x.zip", {"a.txt": b"1"}).read_bytes())
+    h = as_user(key, "alice")
+    lid = made(client, h, "만화", books=True)["id"]
+    one = client.get(f"{API}/{lid}", headers=h).json()
+    assert [(f["path"], f["n"], f["book"], f["target"], f["waiting"]) for f in one["folders"]] == [
+        ("모험/1권.zip", 11, True, False, False), ("모험/2권.CBZ/1화", 1, True, False, False), ("모험/2권.CBZ/2화", 1, True, False, False), ("모험/10권", 1, True, False, False)]
+    assert (one["photos"], one["read"], one["wrong"]) == (14, 14, 1)
+    assert client.get(f"{API}/{lid}/faults", headers=h).json()["faults"] == [{"path": "만화/모험/망가진.zip", "why": "zip 을 열 수 없습니다. 파일이 온전한지 확인해 주세요."}]
+    pages = photos(client, h, lid, folder="모험/1권.zip", order="name")["photos"]
+    assert [p["name"] for p in pages] == [f"{i}.jpg" for i in range(1, 12)] and (pages[0]["width"], pages[0]["height"]) == (300, 420)
+    assert len(unpack(client.get(f"{API}/{lid}/thumbs?ids={pages[0]['id']}", headers=h).content)[0]["items"]) == 1
+    # a page as it is
+    at = f"{API}/{lid}/page"
+    r = client.get(at, params={"path": "만화/모험/1권.zip/7.jpg"}, headers=h)
+    assert r.status_code == 200 and r.content == first["1권/7.jpg"] and r.headers["content-type"] == "image/jpeg" and r.headers["x-content-type-options"] == "nosniff"
+    for no in ("만화/모험/1권.zip/1권/7.jpg", "만화/모험/1권.zip", "만화/모험/10권/1.jpg", "../bob/x.zip/1.jpg", ""):
+        assert client.get(at, params={"path": no}, headers=h).status_code == 404, no
+    assert client.get(at, params={"path": "만화/모험/1권.zip/7.jpg"}, headers=as_user(key, "bob")).status_code == 404
+    # where one is in it is kept as in any book
+    assert client.put(f"{API}/{lid}/reading", json={"folder": "모험/1권.zip", "page": "7.jpg", "at": 6, "of": 11}, headers=h).status_code == 204
+    assert client.get(f"{API}/{lid}", headers=h).json()["reading"][0]["folder"] == "모험/1권.zip"
+    # one that has not changed is not opened again; one that has is
+    opened: list[str] = []
+    was = photozip.open_zip
+    monkeypatch.setattr(photozip, "open_zip", lambda f: opened.append(f.name) or was(f))
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    settled(client, h, lid)
+    assert not opened and client.get(f"{API}/{lid}", headers=h).json()["photos"] == 14
+    photoindex.Index(photoindex.owner_dir(site / "state", lid)).db.execute("DELETE FROM photos WHERE path LIKE '%.zip/%'")  # as a version that knew no zips leaves it
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    settled(client, h, lid)
+    assert len(opened) == 2 and client.get(f"{API}/{lid}", headers=h).json()["photos"] == 14  # its names, then its pages
+    opened.clear()
+    bound(me / "모험" / "1권.zip", {f"{i}.jpg": drawn(RED, i) for i in range(1, 4)})
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    settled(client, h, lid)
+    assert opened and [p["name"] for p in photos(client, h, lid, folder="모험/1권.zip", order="name")["photos"]] == ["1.jpg", "2.jpg", "3.jpg"]
+    (me / "모험" / "1권.zip").rename(me / "1권.zip")
+    assert client.get(at, params={"path": "만화/모험/1권.zip/1.jpg"}, headers=h).status_code == 404  # gone, before it is walked again
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    settled(client, h, lid)
+    assert {p["id"] for p in photos(client, h, lid, folder="1권.zip")["photos"]} and photos(client, h, lid, folder="모험/1권.zip")["total"] == 0
+
+
+def test_a_zip_among_photos_is_left_out_of_all_that_sorts_them(client, key, site):
+    me = site / "data" / "alice" / "shots"
+    bound(me / "묶음.zip", {"1.jpg": drawn(RED, 1), "2.jpg": drawn(BLUE, 2)})
+    h = as_user(key, "alice")
+    lid = made(client, h, "shots")["id"]
+    one = client.get(f"{API}/{lid}", headers=h).json()
+    z = next(f for f in one["folders"] if f["path"] == "묶음.zip")
+    assert (z["book"], z["target"], z["waiting"]) == (True, False, False) and one["look"] == one["looked"] == one["photos"] - 2
+    pid = photos(client, h, lid, folder="묶음.zip")["photos"][0]["id"]
+    r = client.post(f"{API}/{lid}/move", json={"moves": [{"id": pid, "to": "여행"}]}, headers=h).json()
+    assert r["moved"] == 0 and r["left"][0]["why"] == "zip 안의 그림은 옮기지 않습니다."
+    assert client.post(f"{API}/{lid}/find", json={"like": pid}, headers=h).status_code == 409
+    assert all(p["id"] != pid for g in client.get(f"{API}/{lid}/suggest", headers=h).json()["groups"] for p in g["photos"])
