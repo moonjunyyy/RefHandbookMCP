@@ -727,8 +727,8 @@ def push(
         s = _session(g, session)
         sid = s["id"] if s else ""
         ln = (lane or "session").strip().lower()
-        if ln == FEEDBACK and (left := _leave_word(text if isinstance(text, str) else "; ".join(str(x) for x in text))):
-            return left + (f"\n{have_line(g, sid, now)}" if sid else "")
+        if ln == FEEDBACK and (left := [w for w in (_leave_word(str(x)) for x in (text if isinstance(text, list) else [text])) if w]):
+            return "\n".join(left) + (f"\n{have_line(g, sid, now)}" if sid else "")  # a word each piece
         if ln == FEEDBACK:  # a server of one person has no list: a later session takes it
             ln = "user"
         if ln not in LANES:
@@ -739,6 +739,17 @@ def push(
             if len(text) > 1 and ln == "session":
                 lines = _queue_work(g, sid, text, None, "pushed", now)
                 return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)])
+            if len(text) > 1 and not (card or "").strip():  # the shared lanes too: an item a piece, never joined and cut
+                lines = []
+                for piece in text:
+                    if t := str(piece or "").strip()[:MAX_TEXT]:
+                        i, new = put(g, lane=ln, session=sid, text=t, why="pushed", priority=priority,
+                                     topic=(topic or "").strip(), now=now)
+                        if ln == "wait" and sid:
+                            g.db.execute("UPDATE k_queue SET session = ? WHERE id = ?", (sid, i))
+                        lines.append(f"  {i} {t.splitlines()[0][:100]}" + ("" if new else " (already queued)"))
+                if lines:
+                    return "\n".join([f"PUSHED {len(lines)} · {ln}:", *lines] + ([have_line(g, sid, now)] if sid else []))
             text = "; ".join(str(t) for t in text)
         t = (text or "").strip()
         c = (card or "").strip()
