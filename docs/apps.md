@@ -192,7 +192,7 @@ share  = "ask"
 | `pages` | 그 모듈이 그리는 주소. `/` 로 끝나면 그 아래 전부. 빌드가 있는 앱은 적지 않으면 `/apps/<id>/` |
 | `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다. `module` 이 적은 파일이 그 안에 있어야 게시된다 |
 | `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다. 둘 수 있는 양은 아래 "저장소의 양" |
-| `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `handbook`, `apps`). 토큰은 앱의 `id` 앞으로 나온다 |
+| `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `mail`, `handbook`, `apps`). 토큰은 앱의 `id` 앞으로 나온다 |
 | `upstream`, `audience` | 서비스가 사이트의 것이 아니거나, 토큰의 주인이 `id` 와 다를 때 |
 | `default` | `true` 면 새 계정에서 켜진 채로 시작한다 |
 | `optional` | `false` 면 끌 수 없고 앱 가게에 서지 않는다 |
@@ -276,7 +276,7 @@ project = "/projects/{id}"
 person  = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@@"] }   # 이 그룹에만 링크다
 ```
 
-`api` 와 `[ko.kind.<이름>]` 은 모델도 다루는 종류에 적는다(위 "모델이 앱을 다루는 길").
+`api` 와 `[ko.kind.<이름>]` 은 모델도 다루는 종류에 적는다(위 "모델이 앱을 다루는 길"). 읽을 수만 있는 종류는 `only = "read"` 라고 적는다(메일). 그러면 도구가 쓰는 법을 말하지 않고, "앱 맡기기"에는 읽기만 선다.
 
 다른 앱은 이 앱의 주소를 적지 않고 `ref('project', 'lab')` 처럼 종류로 묻는다(`docs/frame.md` §1.9). `{id}` 는 그것의 이름이 들어갈 자리이고, 없어도 된다. 주소는 이 앱의 `pages` 안이어야 하고, 한 종류는 한 앱의 것이다. 둘 다 설치 전에 확인한다. 짧은 이름은 이 저장소의 앱의 것이고, `[source]` 에서 온 앱의 종류에는 앱의 이름이 앞에 붙는다: `lablog` 가 적은 `entry` 는 밖에서 `lablog.entry` 다. 그래서 나중에 온 앱이 남의 이름을 차지하지 못한다.
 

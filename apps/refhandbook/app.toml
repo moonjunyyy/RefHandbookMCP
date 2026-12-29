@@ -28,6 +28,7 @@ waits = { size = "2x1" }
 [kind]
 preset = "/agents/presets/{id}"
 layer  = "/sandbox/units/{id}"                 # 기능 단위
+trust  = "/approvals/apps"                     # 모델에게 앱마다 어디까지 맡길지 정하는 곳
 
 [route]
 "/handbook/api/"                       = { as = "api", body = "" }
