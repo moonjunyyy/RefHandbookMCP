@@ -255,4 +255,8 @@ export default {
   '한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다. 괄호로 묶은 것은 폴더 이름에 {1}, {2} 로, (?P<제목>…) 처럼 이름을 붙이면 {제목} 으로 쓸 수 있습니다.': 'Hangul is [가-힣], a digit \\d. Large and small letters are the same. What brackets catch can stand in a folder name as {1}, {2}, or as {title} when named (?P<title>…).',
   '화살표': 'Arrow',
   '화살표가 왔던 블록으로 돌아갑니다. 사진은 한 방향으로만 지나갑니다.': 'That arrow leads back. A photo goes one way only.',
+  '에 값이 생깁니다 (여기 오는 {n}장 가운데)': 'get a value (of the {n} that come here)',
+  '의 폴더가 정해집니다 (여기 오는 {n}장 가운데)': 'get a folder (of the {n} that come here)',
+  '이 맞습니다 (여기 오는 {n}장 가운데)': 'fit (of the {n} that come here)',
+  '이름: {what}': 'Name: {what}',
 } as Record<string, string>;

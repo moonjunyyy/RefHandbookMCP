@@ -699,7 +699,7 @@ BLOCKS: dict[str, Block] = {
     "folder": Block(N_("이 폴더로"), N_("여기 온 사진에 이 폴더를 제안합니다. 없는 폴더면 옮길 때 만듭니다. 이어지는 화살표가 있으면 그다음 후보도 함께 찾습니다."), {"then": N_("다음 후보")},
                     {"to": Param(N_("폴더"), "goes", empty=N_("넣을 폴더를 고르세요."))}, _goes_to, _would_go, quick="then", shape="round"),
     "weigh": Block(N_("견주어 고르기"), N_("폴더마다 점수를 매겨 높은 것부터 제안합니다. 첫 제안이 약하면 다른 쪽으로 보내, 그쪽의 말을 앞에 둘 수 있습니다."), {"unsure": N_("약하면")},
-                   {"rules": Param(N_("규칙"), "rules", plain=START[:1]), "level": Param(N_("약하다는 것은"), "choice", choices=LEVELS, only={"unsure": ()}, plain="0")}, _weighs, quick="unsure"),
+                   {"rules": Param(N_("규칙"), "rules", plain=[{"kind": "near", "on": True, "how": "some", "if": blockflow.NONE, "by": "look", "within": "0.0"}]), "level": Param(N_("약하다는 것은"), "choice", choices=LEVELS, only={"unsure": ()}, plain="0")}, _weighs, quick="unsure"),
     "make": blockflow.MAKE,
 }
 KIT = blockflow.Kit(FIELDS, OWN, BLOCKS, {"folder": lambda r, v: _folder(v), "goes": _goes, "rules": _rules}, most=MOST_RULES)

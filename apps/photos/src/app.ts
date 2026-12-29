@@ -5,7 +5,7 @@ import { wears } from '/auth/static/site.js';
 import { app } from '/apps/site/shared/1/app.js';
 import { t } from './i18n';
 
-export const styles = wears(new URL('./app.css', import.meta.url));
+export const styles = wears(new URL('/auth/static/blocks.css', location.origin), new URL('./app.css', import.meta.url));
 
 export default app(ctx => [
   [/^\/photos\/?$/, async () => (await import('./libraries')).libraries()],

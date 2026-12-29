@@ -442,7 +442,7 @@ def _makes(b: dict[str, Any], trip: Trip, some: list[int]) -> list[Said | None]:
             end = z
         else:
             if v := "".join([*parts, text[end:]]).strip():
-                said[k] = {b["name"]: v[:variables.LONG]}
+                said[k] = {n: x for n, x in (m[0][2] if m else {}).items() if not n.isdigit()} | {b["name"]: v[:variables.LONG]}
     return said
 
 
@@ -476,7 +476,7 @@ MAKE = Block(N_("변수 만들기"), N_("앞에서 나온 변수로 새 변수�
                  "find": Param(N_("찾을 것 (정규식)"), "regex", N_("괄호가 있으면 첫 괄호가 잡은 것을, 없으면 맞은 데 전부를 씁니다."), only={"how": ("match", "replace")}, empty=N_("찾을 정규식을 적으세요.")),
                  "with": Param(N_("바꿀 말"), "text", N_("비워 두면 찾은 것을 지웁니다."), only={"how": ("replace",)}, more="find"),
                  "sum": Param(N_("셈"), "sum", N_("수와 변수, + - * / // % 와 괄호를 씁니다. // 는 나눈 몫, % 는 나머지입니다."), only={"how": ("sum",)}, empty=N_("셈을 적으세요."))},
-             _make, _makes, lambda kit, b: [str(b.get("name") or ""), *(n for n in (_groups(b.get("find")) if b.get("how") == "match" else ()) if not n.isdigit())])
+             _make, _makes, lambda kit, b: [str(b.get("name") or ""), *(n for n in (_groups(b.get("find")) if b.get("how") in ("match", "replace") else ()) if not n.isdigit())])
 
 
 # ── a flow ────────────────────────────────────────────────────────────────
@@ -617,7 +617,7 @@ def tables(kit: Kit, things: Any = None) -> dict[str, Any]:
         "value": {"id": VALUE, "label": t(ABOUT_VALUE.label), "ops": ops(ABOUT_VALUE)},
         "own": [[k, t(o.label)] for k, o in kit.own.items()],
         "forms": [[k, t(words)] for k, (words, _) in FORMS.items()],
-        "blocks": [{"id": k, "label": t(b.label), "about": t(b.about), "exits": _pairs(b.exits), "side": b.side, "shape": b.shape,
+        "blocks": [{"id": k, "label": t(b.label), "about": t(b.about), "exits": _pairs(b.exits), "side": b.side, "shape": b.shape, "tried": b.shows is not None,
                     "params": [{"id": n, "label": t(p.label), "type": p.type, "about": p.about and t(p.about), "choices": _pairs(p.choices or {}), "only": {x: list(may) for x, may in p.only.items()},
                                 "empty": p.empty and t(p.empty), "plain": p.plain, "more": p.more} for n, p in b.params.items()]} for k, b in kit.blocks.items()],
     }

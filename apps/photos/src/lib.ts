@@ -126,8 +126,8 @@ export const pathOf = (lib: Library, p: { folder: string; name: string }): strin
 
 // ── picking a folder ──────────────────────────────────────────────────────
 
-/** A folder of the library picked by its name, or a new one written (`make`); `places`: the words that may stand for a photo's own year, month … */
-export async function pickFolder(lib: Library, title: string, { now = '', make = false, any = false, ok, places }: { now?: string; make?: boolean; any?: boolean; ok?: string; places?: [string, string][] } = {}): Promise<string | null> {
+/** A folder of the library picked by its name, or a new one written (`make`). */
+export async function pickFolder(lib: Library, title: string, { now = '', make = false, any = false, ok }: { now?: string; make?: boolean; any?: boolean; ok?: string } = {}): Promise<string | null> {
   const field = h('input', { type: 'text', autocomplete: 'off', value: now, placeholder: make ? t('폴더 이름으로 찾거나 새 이름 쓰기') : t('폴더 이름으로 찾기'), 'aria-label': t('폴더') });
   const list = h('ul', { class: 'folder-pick', role: 'listbox', 'aria-label': t('폴더') });
   const said = h('p', { role: 'status', class: 'muted small' });
@@ -144,8 +144,7 @@ export async function pickFolder(lib: Library, title: string, { now = '', make =
   };
   field.addEventListener('input', draw);
   draw();
-  const fill = (word: string): void => { field.setRangeText(`{${word}}`, field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length, 'end'); field.focus(); draw(); };
-  const body = h('div', { class: 'folder-picker' }, field, places && h('div', { class: 'chips' }, h('span', { class: 'muted small' }, t('사진마다 다른 자리')), places.map(([id, label]) => h('button', { type: 'button', class: 'chip', onclick: () => fill(id) }, label))), said, list);
+  const body = h('div', { class: 'folder-picker' }, field, said, list);
   if (!await dialog(title, body, { ok: ok ?? t('고르기') })) return null;
   return chosen;
 }

@@ -114,7 +114,10 @@ def test_what_the_apps_share_is_asked_for_at_its_address():
             assert to in at, f"{app}: no such shared module: {to}"
             for f in _reached([at[to]]):  # with what it stands on
                 used.setdefault(f, set()).add(app)
-    alone = {f: sorted(used.get(f, ())) for p in at.values() if len(used.get(f := p.relative_to(ROOT).as_posix(), ())) < 2}
+    # flows of blocks are made for every place of the site that lets a person say what is to be done with its things
+    # (docs/blockflow.md); the photo folders are the first. apps/photos/e2e/blocks.js holds them to knowing nothing of photos
+    to_come = {f"web/shared/1/{x}.ts" for x in ("blocks", "chart", "conditions", "words")}
+    alone = {f: sorted(used.get(f, ())) for p in at.values() if len(used.get(f := p.relative_to(ROOT).as_posix(), ())) < (1 if f in to_come else 2)}
     assert not alone, f"a shared module only one app uses is that app's: {alone}"
     for p in at.values():
         assert all(f.startswith(f"web/shared/{p.parent.name}/") for f in _reached([p])), f"{p.name}: a shared module has nothing of an app's, nor of another number's"
