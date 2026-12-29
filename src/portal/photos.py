@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import heapq
 import json
 import logging
 import os
@@ -53,7 +54,7 @@ import numpy as np
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import filecore, photoindex, photorules, photozip
+from . import blockflow, filecore, photoindex, photorules, photozip
 from .i18n import N_, t
 from .photoindex import Index, full, label
 
@@ -144,7 +145,8 @@ def flowed(db: sqlite3.Connection) -> None:
     """The policies kept as lists of rules, each as the flow that says the same (photorules.flow_of). `was`: the list as it
     was kept, with how it had done; it goes when the flow is changed (Kept.change)."""
     for lib, d, kept in _each(db, "rules"):
-        db.execute("UPDATE libraries SET policy = ?, trial = '{}' WHERE id = ?", (json.dumps({**photorules.policy(d), "was": kept}, ensure_ascii=False), lib))
+        flow, _ = photorules.unworded(photorules.policy(photorules.worded(d)))  # as 0.25.0 wrote it: the next step is `spelled`
+        db.execute("UPDATE libraries SET policy = ?, trial = '{}' WHERE id = ?", (json.dumps({**flow, "was": kept}, ensure_ascii=False), lib))
 
 
 def ruled(db: sqlite3.Connection) -> None:
@@ -168,6 +170,30 @@ def to_flow(db: sqlite3.Connection) -> bool:
     """Whether a file is older than that: a policy in it is a list, or it has not what came just before."""
     return bool(not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_ways'").fetchone() or
                 db.execute("SELECT 1 FROM libraries WHERE json_valid(policy) AND json_type(policy, '$.rules') IS NOT NULL LIMIT 1").fetchone())
+
+
+def spelled(db: sqlite3.Connection) -> None:
+    """The flows from before a text could hold a variable anywhere, in which braces were letters like any other: written so that
+    they still are (photorules.worded). `before`: the policy to the letter, as `was` above; most are what they were."""
+    for lib, d, kept in _each(db, "blocks"):
+        if (now := photorules.worded(d)) != d:
+            db.execute("UPDATE libraries SET policy = ? WHERE id = ?", (json.dumps(now | {"before": kept[0]}, ensure_ascii=False), lib))
+
+
+def unspelled(db: sqlite3.Connection) -> None:
+    """And back: a flow nobody changed is what it was, to the letter; of another what 0.29.0 can say (photorules.unworded),
+    and the rest is in the store's copy."""
+    for lib, d, _ in _each(db, "blocks"):
+        if before := d.get("before"):
+            db.execute("UPDATE libraries SET policy = ? WHERE id = ?", (before, lib))
+        elif (was := d | photorules.unworded(d)[0]) != d:
+            db.execute("UPDATE libraries SET policy = ?, trial = '{}' WHERE id = ?", (json.dumps(was, ensure_ascii=False), lib))
+
+
+def unspoken(db: sqlite3.Connection) -> list[tuple[str, int]]:
+    """The flows of which 0.29.0 can say only a part."""
+    n = sum("before" not in d and not photorules.unworded(d)[1] for _, d, _ in _each(db, "blocks"))
+    return [("libraries.policy", n)] if n else []
 
 
 WHY = {"stopped": N_("읽는 도중에 멈춘 파일입니다."), photozip.LOCKED: N_("암호가 걸린 zip 입니다."), photozip.PACKED: N_("여기서 풀지 못하는 방식으로 압축한 zip 입니다. 보통 방식(Deflate)이나 압축 없이 다시 묶어 주세요."),
@@ -207,7 +233,8 @@ class Kept:
 
     def _one(self, r: tuple) -> Library:
         lib = Library(*r[:5], *(json.loads(x) for x in r[5:9]), *r[9:11], json.loads(r[11]))
-        lib.policy.pop("was", None)  # for the way back alone (ruled)
+        for k in ("was", "before"):  # for the way back alone (ruled, unspelled)
+            lib.policy.pop(k, None)
         return lib
 
     def of(self, owners: list[str]) -> list[Library]:
@@ -649,7 +676,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             s = shelf(lib)
             rows = np.flatnonzero(np.isin(s.ids, list(ids))) if ids else np.zeros(0, np.int64)
             went = photorules.walk(p, s, rows)
-            return photorules.trial(p, s), [{"id": int(s.ids[i]), "to": to, "way": way} for i, to, way in zip(rows, went.folders, went.ways)]
+            return photorules.trial(p, s), [{"id": int(s.ids[i]), "to": to, "way": way, "known": went.known.all(k)} for k, (i, to, way) in enumerate(zip(rows, went.folders, went.ways))]
         out, went = await anyio.to_thread.run_sync(go)
         if p == lib.policy:
             kept.change(lib, trial=out)
@@ -657,17 +684,22 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
 
     @app.post(f"{ONE}/holds")
     async def holds(request: Request, lid: str):
+        """What a block that is being written says of the photos that come to it (`policy`, `block`), or conditions alone (`if`)
+        of all: how many, of how many, and of a few what it caught or made ("": the folder it names)."""
         lib = library(reach.gate(request), lid)
         d = await reach.body_of(request)
+        flow, block = (d.get("policy"), str(d.get("block"))) if d.get("block") else ({"start": "q", "blocks": [{"id": "q", "kind": "ask", "if": d.get("if") or {}}]}, "q")
 
         def some() -> dict[str, Any]:
-            s, asked = shelf(lib), photorules.conditions(d.get("if") or {})
-            rows, _ = photorules.find(s, None, asked)
-            return {"total": len(rows), "of": len(s), "photos": [shown(s, i) | {"caught": photorules.caught(asked, s, i)} for i in rows[:FEW]]}
+            s = shelf(lib)
+            _, come, said = blockflow.tried(photorules.KIT, flow, block, s)
+            ok = [(i, x) for i, x in zip(come, said) if x is not None]
+            few = heapq.nsmallest(FEW, ok, key=lambda x: -np.nan_to_num(s.taken[x[0]], nan=-np.inf))
+            return {"total": len(ok), "of": len(come), "photos": [shown(s, i) | {"caught": x} for i, x in few]}
         try:
             return await anyio.to_thread.run_sync(some)
         except photorules.PolicyError as e:  # asked while it is being written: not there yet is an answer
-            return {"wrong": str(e)}
+            return {"wrong": str(e), "block": e.block if d.get("block") else ""}
 
     @app.post(f"{ONE}/fit")
     def fit(request: Request, lid: str):
