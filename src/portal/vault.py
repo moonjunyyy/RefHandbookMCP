@@ -18,6 +18,7 @@ behind the site sign-in (docs/vault.md).
     GET    /vault/api/v1/vaults/<id>/search?q=          full text (FTS5), with snippets
     GET    /vault/api/v1/vaults/<id>/links?path=        {links, backlinks}
     GET    /vault/api/v1/vaults/<id>/recent?n=          the notes last changed
+    GET    /vault/api/v1/day?at=&vault=                 the note of a day, where Obsidian's daily notes keep it (portal/daily.py)
     …      /vault/api/v1/notes[/<vault>/<path>]         the notes of all of them, one address a note: within a model's reach (portal/things.py)
     POST   /vault/api/v1/vaults/<id>/create             make the vault's missing folder (it stood in error: 'does not exist')
 
@@ -71,9 +72,9 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import filecore, membership, photos, stores, things, tokens, uploads
+from . import daily, filecore, membership, photos, stores, things, tokens, uploads
 from .config import Settings
-from .i18n import t
+from .i18n import current, t
 from .security import SecurityHeadersMiddleware
 
 AUDIENCE = "vault"
@@ -508,6 +509,24 @@ class Vault:
                 raise
             self.index.execute("COMMIT")
             self._refreshed = time.monotonic()
+
+    def daily(self) -> daily.Daily:
+        """Where this vault keeps the note of a day."""
+        def read(rel: str) -> str | None:
+            try:
+                return self.resolve(rel).read_bytes()[:MAX_TEXT].decode("utf-8", "replace")
+            except (OSError, VaultError):
+                return None
+        return daily.Daily(read)
+
+    def day(self, at: datetime, lang: str) -> dict:
+        """The note of a day: where it is, or would be, what is in it, and what a new one begins with."""
+        kept = self.daily()
+        places = [clean(p) for p in kept.places(at, lang)]
+        rel = next((p for p in places if self.resolve(p).is_file()), "")
+        if rel:
+            return {**self.read(rel), "there": True}
+        return {"path": places[0], "there": False, "text": kept.start(at, note_name(places[0]).rpartition("/")[2], lang)}
 
     @staticmethod
     def _of(folder: str, tag: str) -> tuple[str, list[object]]:
@@ -1050,6 +1069,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         names = {r.id: r.name + (f" (project {r.uid[1:]}: its members see it)" if shared(r) else "") for r in there.values()}
         return {"about": "A note: a markdown file of a vault, the folder Obsidian opens. Its id is <vault>/<path>. [[name]] in the text leads to another note. "
                          "One that is removed goes to the vault's .trash. A note keeps its name and place here: moving one is the person's, on the page."
+                         + "".join(f" The note of a day in {r.name}: {'/'.join(x for x in (d.folder, d.format) if x)}.md, by Moment's tokens."
+                                   for r in there.values() if (d := opened(uid, r.id).daily()).said or (r.id == next(iter(there)) and not shared(r)))
                          + ("" if there else " This person has no vault that can be reached now: they add one on the page of the notes."),
                 "list": "notes",
                 "asks": {"q": {"about": "words in it, all of them"}, "vault": {"about": "in this vault only", "choices": names}, "folder": {"about": "under this folder, as Ideas/2026"},
@@ -1061,6 +1082,20 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                            "append": {"about": "put at its end, on a line of its own", "later": True, "into": "text"}},
                 "shows": {"changed": "when it last was", "snippet": "where the words of q stand", "links": "what it leads to", "backlinks": "the notes that lead to it"},
                 "folders": [{"id": r.id, "name": names[r.id], "path": r.path} for r in there.values()]}
+
+    @app.get(f"{PREFIX}/day")
+    def note_of_day(request: Request):
+        """The person's own first; one whose Obsidian keeps daily notes before one that says nothing of them."""
+        uid, q = gate(request), request.query_params
+        try:
+            at = datetime.fromisoformat(q.get("at", ""))
+        except ValueError as e:
+            raise VaultError(400, t("at 은 그 사람의 때입니다(2026-11-02T21:30).")) from e
+        there = sorted(reachable(uid).values(), key=shared)
+        if not there:
+            return {"vault": None, "vaults": []}
+        rec = next((r for r in there if r.id == q.get("vault")), None) or next((r for r in there if not shared(r) and opened(uid, r.id).daily().said), there[0])
+        return {"vault": rec.id, "vaults": [{"id": r.id, "name": named(r)({})["vault"]} for r in there], **opened(uid, rec.id).day(at, current())}
 
     def named(rec: VaultRecord) -> Callable[[dict], dict[str, str]]:
         """What a person reads for the vault's id."""

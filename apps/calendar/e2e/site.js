@@ -49,6 +49,7 @@ module.exports = {
   rights: (list) => { rights = list || RIGHTS.slice(); },
   addTask: (x) => newTask(x),
   addEvent: (x) => { const e = { id: `e${++seq}`, cal: 'u-1', description: '', location: '', allday: false, rrule: '', exdates: [], status: 'CONFIRMED', created: 1, created_by: 'tester', updated: 1, updated_by: 'tester', seq: 0, assignee: '', ...x }; events.push(e); return e; },
+  dropEvent: (summary) => { events = events.filter((e) => e.summary !== summary); },
   tie: (a, b) => { ties.push([a, b].sort()); },
 
   /** The answer to a request, or null: it is not for this service. */
@@ -97,6 +98,14 @@ module.exports = {
         return json(route, 201, shownTask(newTask({ ...d, text })));
       }
       if (rest === 'tasks/clear-done' && req.method() === 'POST') { const n = tasks.filter((x) => x.done && !x.group).length; tasks = tasks.filter((x) => !x.done || x.group); return json(route, 200, { removed: n }); }
+      if (rest === 'tasks/several' && req.method() === 'POST') {  // all of it or nothing
+        const d = body(req), changes = d.changes || [], gone = d.remove || [], of = (id) => tasks.find((y) => y.id === id);
+        if ([...changes.map((c) => c.id), ...gone].some((id) => !of(id))) return json(route, 404, { error: '그런 할 일이 없습니다.' });
+        for (const { id, ...c } of changes) for (const k of TASK_FIELDS) if (k in c) of(id)[k] = c[k];
+        const n = tasks.length;
+        tasks = tasks.filter((y) => !gone.includes(y.id) && !gone.includes(y.parent));
+        return json(route, 200, { tasks: changes.map((c) => shownTask(of(c.id))), removed: n - tasks.length });
+      }
       if ((m = /^tasks\/(\w+)\/block$/.exec(rest)) && req.method() === 'POST') {
         const x = tasks.find((y) => y.id === m[1]), d = body(req);
         if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });

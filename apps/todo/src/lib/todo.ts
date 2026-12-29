@@ -3,6 +3,7 @@
 // day lib/tasks.ts, and what is linked to a thing lib/linked.ts; what other apps use of all this is parts/todo.ts.
 
 import { api, dialog, h } from '/auth/static/site.js';
+import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from '../i18n';
 
 export const cal = api('/calendar/api/v1');
@@ -45,11 +46,6 @@ export function dayWord(day: string, today = todayKey()): string {
   return d.toLocaleDateString(undefined, { ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), month: 'long', day: 'numeric' });
 }
 
-/** Minutes, as they are said: 45분, 1시간 30분. */
-export function timeWord(minutes: number): string {
-  const hours = Math.floor(minutes / 60), rest = minutes % 60;
-  return hours && rest ? t('{h}시간 {m}분', { h: hours, m: rest }) : hours ? t('{h}시간', { h: hours }) : t('{m}분', { m: rest });
-}
 export const lengthOf = (b: Block) => Math.round((new Date(b.end).getTime() - new Date(b.start).getTime()) / 60000);
 
 /** Take time for a to-do: an event of the person's own at that hour, linked to it. */

@@ -74,6 +74,21 @@ module.exports = {
       if (!uid) return json(route, 401, { error: 'sign in first' });
       const rest = p.slice('/vault/api/v1/'.length);
       if (rest === 'notes' && req.method() === 'OPTIONS') return json(route, 200, { about: '', list: 'notes', asks: {}, fields: {}, shows: {}, folders: vaults.map((v) => ({ id: v.id, name: v.name, path: v.path })) });
+      if (rest === 'day' && req.method() === 'GET') {  // the note of a day (portal/daily.py): Daily/<day>.md, begun with a heading
+        const v = vaults.find((x) => x.id === q.get('vault')) || vaults[0], day = q.get('at').slice(0, 10), rel = `Daily/${day}.md`, f = files.get(rel);
+        if (!v) return json(route, 200, { vault: '', vaults: [] });
+        return json(route, 200, { vault: v.id, vaults: vaults.map((x) => ({ id: x.id, name: x.name })), path: rel, there: !!f, text: f ? f.text : `# ${day}\n\n`, ...(f ? { sha256: sha(f.text) } : {}) });
+      }
+      if (rest === 'notes' && req.method() === 'POST') {
+        const d = body(req);
+        if (files.has(d.path)) return json(route, 409, { error: `이미 있는 이름입니다: ${d.path}` });
+        files.set(d.path, { text: d.text, mtime: Date.now() / 1000 }); return json(route, 201, { id: `${d.vault}/${d.path}`, path: d.path });
+      }
+      if ((m = /^notes\/(\w+)\/(.+)$/.exec(rest)) && req.method() === 'PATCH') {
+        const rel = decodeURIComponent(m[2]), f = files.get(rel), more = body(req).append;
+        if (!f) return json(route, 404, { error: `그런 노트가 없습니다: ${rel}` });
+        f.text = `${f.text.replace(/\n*$/, '\n')}${more}\n`; return json(route, 200, { id: `${m[1]}/${rel}`, path: rel });
+      }
       if (rest === 'storage' && req.method() === 'GET') return json(route, 200, { places: STORAGE });
       if ((m = /^storage\/(\w+)\/files(\/.*)?$/.exec(rest))) {
         const map = stores.get(m[1]);

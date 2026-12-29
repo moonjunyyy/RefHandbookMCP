@@ -1,0 +1,33 @@
+# 오늘 — 하루를 한 쪽에서.
+# 화면은 이 폴더(src/). 담기는 것은 다른 앱이 하루에 대해 빌려주는 조각이고, 이 앱은 어느 앱인지 모른다(docs/today.md)
+id      = "today"
+icon    = "☀️"
+tags    = ["일정"]
+default = true
+storage = true          # 조각마다 고른 것(하루의 한도, 어느 볼트)
+module  = "app.js"
+pages   = ["/today"]
+widgets = "widgets.js"
+build   = "dist"
+
+[kind]                                         # {id} 는 날짜(2026-12-27)
+today = "/today?d={id}"
+
+[widget]
+day = { size = "2x2" }
+
+[ko]
+title       = "오늘"
+description = "잡힌 시간, 할 것, 그날의 노트를 한 쪽에서"
+about       = "하루를 위에서 아래로 봅니다. 잡힌 시간과 할 것이 나란히 서고, 그 아래에 그날의 노트가 있습니다. 모델이 답을 기다리는 것은 맨 위에 서고, 켜 둔 앱의 것만 담깁니다."
+
+[ko.widget]
+day = { title = "하루", description = "기다리는 것, 잡힌 시간, 할 것을 한 칸에 — 큰 칸" }
+
+[en]
+title       = "Today"
+description = "A day's hours, to-dos and note on one page"
+about       = "A day from top to bottom: the hours that are taken beside what there is to do, and the day's note under them. What a model waits on you for comes first. It holds what the apps you have on have for a day."
+
+[en.widget]
+day = { title = "The day", description = "What waits on you, the hours taken and what there is to do, in one big cell" }

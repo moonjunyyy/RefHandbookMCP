@@ -11,6 +11,7 @@ tool of the model's reaches this API: its own channel is /mcp.
     GET    overview                      what waits: {acts, grants, rules, runs} and how many containers, records there are
     POST   grants/{kind}/{name}          {version, decision: approve | reject}: the version that waits
     POST   acts/{id}                     {decision}: what a model asked to do in an app of the site (refhandbook/acts.py)
+    POST   asks                          {ids, answer}: the person's word on what a model put to them; empty: put away
     POST   rules/{id}                    {decision, seen}: `seen` is the approval hash of the text the user read
     GET    runs/{id}                     a run the model asked for: goal, what it proposes, its flow, the keys to pick from
     POST   runs/{id}                     {decision, grant}
@@ -34,7 +35,7 @@ from portal import i18n
 from portal.api import bad, body, endpoint, missing, unauthorized
 from portal.i18n import N_, t
 
-from .. import apps_api
+from .. import apps_api, workqueue
 from ..kernel import proposals
 from ..store import Handbook, HandbookError
 from . import costs, crew
@@ -45,6 +46,7 @@ from .team import Team
 from .workspace import Workspace
 
 PREFIX = "/approvals/api/v1"
+MOST_SAID = 2000  # characters of an answer
 SHOWN = 200_000  # characters of a body or a job's output the pages show (the end of an output, the start of a body)
 KIND_LABELS = {"policy": N_("컨테이너"), "script": N_("스크립트"), "layer": N_("기능 단위"), "egress": N_("외부 접속"),
                "alias": N_("별칭"), "card": N_("카드"), "rule": N_("규칙"), "form": N_("틀")}
@@ -75,6 +77,39 @@ def _line(ws: Workspace, rec: dict[str, Any]) -> dict[str, Any]:
             "retire_at": a.get("retire_at") if rec["state"] in ("deprecated", "proposed") else a.get("retired_at"),
             "replaced_by": a.get("replaced_by"), "reason": a.get("reason") if rec["state"] != "active" else None,
             "description": rec.get("content") or ""}
+
+
+def waiting(uid: str, ws: Workspace) -> dict[str, Any]:
+    """Everything that waits for the person's word: acts in the apps, runs, what widens, rules, and what a model asked them."""
+    caps, team = ws.caps, Team(ws.g)
+    grants = []
+    for r in caps.list():
+        a = r["attrs"]
+        if not a.get("pending"):
+            continue
+        ver, now = caps.version(r, a["pending"]), caps.version(r) if a.get("version") else None
+        grants.append({"kind": a["kind"], "name": a["name"], "version": a["pending"], "current": a.get("version") or None,
+                       "author": ver["author"], "asked": ver["created"], "note": ver["note"],
+                       "widens": caps.kind(a["kind"]).widens(caps, now["spec"] if now else None, ver["spec"]),
+                       "spec": ver["spec"], "now": now["spec"] if now else None, "body": (ver["body"] or "")[:SHOWN]})
+    rules = [{"id": r["id"], "record": ws.caps.find("rule", r["id"]) is not None, "phase": r["phase"], "severity": r["severity"], "message": r["message"], "why": r["why"],
+              "body": r["body"], "approval": r["approval"],
+              "replaces": [{"id": o["id"], "message": o.get("message", ""), "body": o.get("body", "")} for o in r["replaces"]]}
+             for r in proposals.open_proposals(ws.g)]
+    runs = [{"id": r["id"], "title": r["attrs"].get("title", ""), "goal": r["content"], "preset": r["attrs"].get("preset"),
+             "requested": r["attrs"].get("requested"), "by": r.get("origin") or r["author"]}
+            for r in team.runs() if r["attrs"].get("phase") == "requested" and r["state"] == "open"]
+    return {"acts": [_act(a) for a in apps_api.waiting(uid)], "grants": grants, "rules": rules, "runs": runs, "asks": workqueue.asks(ws.g)}
+
+
+def _act(a: dict[str, Any]) -> dict[str, Any]:
+    """An act as a page shows it: what it would do, and what is there now."""
+    act = a["act"]
+    if of := apps_api.shown(act, i18n.current()):  # a thing of an app's: the fields that change, in its words
+        return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what")}, **of}
+    text = lambda v: json.dumps(v, ensure_ascii=False, indent=1)[:SHOWN]  # noqa: E731
+    return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what", "title", "folder", "files", "size", "declaration") if k in act},
+            **({"value": text(act["value"])} if "value" in act else {}), **({"before": text(act["before"])} if act.get("rev") else {})}
 
 
 def _actions(ws: Workspace, rec: dict[str, Any]) -> list[str]:
@@ -185,27 +220,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
     @route("/overview", ["GET"])
     async def overview(request: Request) -> Any:
         def get(uid: str, ws: Workspace) -> Any:
-            caps, team = ws.caps, Team(ws.g)
-            records = caps.list()
-            grants = []
-            for r in records:
-                a = r["attrs"]
-                if not a.get("pending"):
-                    continue
-                ver, now = caps.version(r, a["pending"]), caps.version(r) if a.get("version") else None
-                grants.append({"kind": a["kind"], "name": a["name"], "version": a["pending"], "current": a.get("version") or None,
-                               "author": ver["author"], "asked": ver["created"], "note": ver["note"],
-                               "widens": caps.kind(a["kind"]).widens(caps, now["spec"] if now else None, ver["spec"]),
-                               "spec": ver["spec"], "now": now["spec"] if now else None, "body": (ver["body"] or "")[:SHOWN]})
-            rules = [{"id": r["id"], "record": ws.caps.find("rule", r["id"]) is not None, "phase": r["phase"], "severity": r["severity"], "message": r["message"], "why": r["why"],
-                      "body": r["body"], "approval": r["approval"],
-                      "replaces": [{"id": o["id"], "message": o.get("message", ""), "body": o.get("body", "")} for o in r["replaces"]]}
-                     for r in proposals.open_proposals(ws.g)]
-            runs = [{"id": r["id"], "title": r["attrs"].get("title", ""), "goal": r["content"], "preset": r["attrs"].get("preset"),
-                     "requested": r["attrs"].get("requested"), "by": r.get("origin") or r["author"]}
-                    for r in team.runs() if r["attrs"].get("phase") == "requested" and r["state"] == "open"]
-            return {"uid": uid, "acts": [shown(a) for a in apps_api.waiting(uid)], "grants": grants, "rules": rules, "runs": runs,
-                    "containers": len(ws.policies()), "records": len(records)}
+            return {"uid": uid, **waiting(uid, ws), "containers": len(ws.policies()), "records": len(ws.caps.list())}
         return await on(request, get)
 
     @route("/grants/{kind}/{name}", ["POST"])
@@ -215,15 +230,6 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         if not isinstance(version, int):
             raise bad(t("버전이 숫자가 아닙니다"))
         return await on(request, lambda uid, ws: {"said": (ws.caps.approve if yes else ws.caps.reject)(kind, name, version, actor="user")})
-
-    def shown(a: dict[str, Any]) -> dict[str, Any]:
-        """An act as the page shows it: what it would do, and what is there now."""
-        act = a["act"]
-        if of := apps_api.shown(act, i18n.current()):  # a thing of an app's: the fields that change, in its words
-            return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what")}, **of}
-        text = lambda v: json.dumps(v, ensure_ascii=False, indent=1)[:SHOWN]  # noqa: E731
-        return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what", "title", "folder", "files", "size", "declaration") if k in act},
-                **({"value": text(act["value"])} if "value" in act else {}), **({"before": text(act["before"])} if act.get("rev") else {})}
 
     @route("/acts/{act}", ["POST"])
     async def act_decide(request: Request) -> Any:
@@ -237,6 +243,18 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             with lock:
                 return FileSystem(Workspace(stores(uid)))
         return await anyio.to_thread.run_sync(lambda: apps_api.decide(uid, request.path_params["act"], yes, there, files))
+
+    @route("/asks", ["POST"])
+    async def asks_answer(request: Request) -> Any:
+        d = await body(request)
+        ids, words = d.get("ids"), d.get("answer", "")
+        if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids) or not isinstance(words, str) or len(words) > MOST_SAID:
+            raise bad(t("ids 는 물음의 번호들, answer 는 {n}자까지의 글입니다", n=MOST_SAID))
+
+        def act(uid: str, ws: Workspace) -> Any:
+            with ws.g.tx():
+                return {"settled": workqueue.answer(ws.g, ids, words)}
+        return await on(request, act)
 
     @route("/rules/{rule}", ["POST"])
     async def rule_decide(request: Request) -> Any:

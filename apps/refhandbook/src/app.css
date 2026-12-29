@@ -1,22 +1,5 @@
 /* The connector's pages: the runs, the approvals, the sandbox, the presets' editor, the knowledge graph and its tree.
    In the site's tokens only (theme.css; docs/frame.md §1). */
-dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--soft); border-radius: var(--panel-radius); font-size: .88rem;
-        grid-template-columns: max-content 1fr; gap: 3px var(--s4); }
-dl.kv dt { font-family: var(--mono); font-size: .9em; }
-/* what a model would do to a thing of an app's: the app's own words for its fields, a note as it was written */
-dl.kv.said { font-size: inherit; }
-dl.kv.said dt { font-family: inherit; font-size: inherit; color: var(--muted); }
-dl.kv.said dd { white-space: pre-line; }
-/* a long text it would write: the lines that change, by a sign and a tint (a colour alone says nothing to some) */
-.by-lines { margin: var(--s2) 0; }
-.by-lines > pre { margin: var(--s1) 0 0; max-height: 60vh; overflow-y: auto; white-space: pre-wrap; }
-.by-lines :is(ins, del, pre > span) { display: block; text-decoration: none; }
-.by-lines ins { background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.by-lines del { background: color-mix(in srgb, var(--bad) 12%, transparent); }
-.by-lines mark { color: inherit; background: color-mix(in srgb, var(--ok) 30%, transparent); }
-.by-lines del mark { background: color-mix(in srgb, var(--bad) 26%, transparent); }
-.by-lines .passed { color: var(--muted); }
-.act-many { margin: var(--s2) 0; padding-left: var(--s4); }
 /* a capability record in the list of them (/approvals/records): why it is not in use, and its description cut to two lines */
 .rec-why { color: var(--warn); }
 /* cut between words, at its second line (the site's parts.css says how a text is cut) */

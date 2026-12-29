@@ -22,13 +22,13 @@
 // mouse its menu asks when (docs/todo.md). A day's own to-dos show in its all-day row and its count in the month's cell. What
 // an event is linked to is on its card.
 
-import { act, api, button, choice, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, title, when } from '/auth/static/site.js';
+import { act, button, choice, dayKey, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection, Parts } from '/auth/static/site.js';
 import { t } from './i18n';
+import { addDays, cal, daysOf, fromServer, hm, midnight, minutesOf, monday, stands, toUtc } from './lib/time';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
 import { repeatChoices, repeats } from '/apps/site/shared/1/repeats.js';
 
-const cal = api('/calendar/api/v1');
 type Task = Parameters<Parts['todo']['askTime']>[0];   // a to-do, as the app that lends its list says it
 const TRAY = 'cal.tray';      // whether this browser shows the to-dos beside the grid
 const HIDDEN = 'cal.hidden';  // the calendars this browser keeps off the grid
@@ -47,32 +47,8 @@ const LIST_MAX = 360;      // …up to this many (one events query)
 const SWIPE = 60;          // px a sideways swipe travels before it moves the range
 const WHEEL_PAUSE = 600;   // ms after a sideways wheel moved the range before another may: one range a gesture
 
-// ── time, in the browser's zone ───────────────────────────────────────────
-
 const pad = (n: number) => String(n).padStart(2, '0');
-/** A local date as YYYY-MM-DD. */
-export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-/** A local instant as the service keeps it: UTC, seconds, Z. */
-const toUtc = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-/** What the service gave (an instant or a date) as a local Date. */
-export function fromServer(s: string): Date {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
-  return new Date(s);
-}
 const localInput = (d: Date) => `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;  // for datetime-local
-const hm = (d: Date) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const minutesOf = (d: Date) => d.getHours() * 60 + d.getMinutes();
-
-/** The days an event's occurrence covers, as local keys (an all-day end is exclusive). */
-export function daysOf(o: Json): string[] {
-  const out: string[] = [];
-  const start = fromServer(o.start);
-  const end = fromServer(o.end);
-  const last = o.allday ? new Date(end.getTime() - 1) : new Date(Math.max(end.getTime() - 1, start.getTime()));
-  for (const d = new Date(start.getFullYear(), start.getMonth(), start.getDate()); d <= last; d.setDate(d.getDate() + 1)) out.push(dayKey(d));
-  return out;
-}
 
 /** An event's start and end moved by whole days (and, for a timed one, to a time of day when given). */
 function moved(o: Json, days: number, minutes?: number): { start: string; end: string } {
@@ -338,10 +314,6 @@ export async function calendar(): Promise<void> {
     history.replaceState(null, '', q.toString() ? `/calendar?${q}` : '/calendar');
   }
 
-  /** Monday of the week that holds `d`. */
-  const monday = (d: Date) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
-
-  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const monthKey = () => `${shown[0]}-${pad(shown[1])}`;
   /** Monday of the week a month begins in: the month's first row. */
   const monthRow = (y: number, m: number) => monday(new Date(y, m - 1, 1));
@@ -352,8 +324,8 @@ export async function calendar(): Promise<void> {
   /** What is read: the weeks the month's scroller holds, the week, the day, the list's days, the year. */
   function span(): [Date, Date] {
     if (view === 'week') { const a = monday(anchor); return [a, addDays(a, 7)]; }
-    if (view === 'day') { const a = dayStart(anchor); return [a, addDays(a, 1)]; }
-    if (view === 'list') { const a = dayStart(anchor); return [a, addDays(a, listDays)]; }
+    if (view === 'day') { const a = midnight(anchor); return [a, addDays(a, 1)]; }
+    if (view === 'list') { const a = midnight(anchor); return [a, addDays(a, listDays)]; }
     if (view === 'year') return [new Date(anchor.getFullYear(), 0, 1), new Date(anchor.getFullYear() + 1, 0, 1)];
     return [first, addDays(first, (WEEKS_BEFORE + WEEKS_AFTER) * 7)];
   }
@@ -777,24 +749,7 @@ export async function calendar(): Promise<void> {
     const cols = keys.map(k => {
       const col = h('div', { class: `wk-col${k === today ? ' today' : ''}`, 'data-day': k, style: `height: ${24 * HOUR}px` },
         [...Array(24)].map(() => h('div', { class: 'wk-line', style: `height: ${HOUR}px` })));
-      const timed = (days[k] ?? []).filter(o => !o.allday).map(o => {
-        const s = fromServer(o.start), e = fromServer(o.end);
-        const from = dayKey(s) === k ? minutesOf(s) : 0;
-        const to = dayKey(e) === k ? Math.max(minutesOf(e), from + 15) : 24 * 60;
-        return { o, from, to, lane: 0, lanes: 1 };
-      }).sort((a, b) => a.from - b.from || b.to - a.to);
-      // lanes: an event takes the first lane free at its start; a cluster of overlapping events shares the width
-      const ends: number[] = [];
-      let cluster: typeof timed = [];
-      const close = () => { const n = ends.length; for (const x of cluster) x.lanes = n; cluster = []; ends.length = 0; };
-      for (const x of timed) {
-        if (cluster.length && x.from >= Math.max(...ends)) close();
-        let lane = ends.findIndex(end => end <= x.from);
-        if (lane < 0) { lane = ends.length; ends.push(x.to); } else ends[lane] = x.to;
-        x.lane = lane; cluster.push(x);
-      }
-      close();
-      for (const x of timed) {
+      for (const x of stands((days[k] ?? []).filter(o => !o.allday), k)) {
         const el = chip(x.o);
         el.classList.add('wk-ev');
         el.style.top = `${(x.from / 60) * HOUR}px`;

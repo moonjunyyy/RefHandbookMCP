@@ -178,7 +178,7 @@ function watch(): void {
     if (hiddenAt && Date.now() - hiddenAt > STALE_MS || dayKey(new Date()) !== today) refresh();
     hiddenAt = 0;
   });
-  const midnight = (): void => {  // a page left open overnight: 'today' is another day
+  const midnight = (): void => {  // a page left open overnight: today is another day
     const n = new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
     setTimeout(() => { if (document.visibilityState !== 'hidden') refresh(); midnight(); }, next.getTime() - n.getTime());
   };

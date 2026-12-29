@@ -226,3 +226,37 @@ def test_work_on_no_list_is_told_so(w):
         g.db.execute("UPDATE k_queue SET state = 'done' WHERE session = ?", (w.s,))
     out = work_api.add(w.s, "object", "the chart", "geo", by="user", evidence="given")
     assert "nothing in hand" in out.splitlines()[-1] and "push it" in out.splitlines()[-1]
+
+
+# ── what was put to the person, answered on the site ─────────────────────
+
+def test_the_persons_answer_comes_to_the_session_that_asked_ahead_of_ordinary_work(w):
+    g = graphs.G()
+    workqueue.push(w.s, "the ordinary piece")
+    workqueue.push(w.s, "keep the old table, or drop it?", lane="wait")
+    workqueue.push(w.s, "another thing", lane="wait")
+    [second, first] = workqueue.asks(g)
+    assert first["text"].startswith("keep the old table") and second["id"] > first["id"]
+    with g.tx():
+        assert workqueue.answer(g, [first["id"], 10 ** 6], " keep it ") == 1
+        assert workqueue.answer(g, [first["id"]], "again") == 0  # settled once
+    out = workqueue.pop(w.s)
+    assert "keep it" in out and "to what was put to them: keep the old table" in out and workqueue.INTAKE in out
+    assert workqueue.get(g, first["id"])["response"] == "the user: keep it"
+    with g.tx():
+        assert workqueue.answer(g, [second["id"]], "") == 1  # put away: nobody is told
+    assert workqueue.asks(g) == [] and "another thing" not in workqueue.pop(w.s, peek=True)
+
+
+def test_an_answer_to_a_conversation_that_is_over_waits_for_it(w):
+    g = graphs.G()
+    workqueue.push(w.s, "which of the two?", lane="wait")
+    work_api.end(w.s)
+    [q] = workqueue.asks(g)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "the second")
+    [r] = workqueue._rows(g, "SELECT * FROM k_queue WHERE lane = 'user' AND state = 'ready' AND text LIKE '%the second%'")
+    assert workqueue.kept_for(g, r["id"]) == w.s
+    out = workqueue.pop(w.s, said="go on")  # the conversation goes on in its next session
+    sid = out.split("SESSION ", 1)[1].split()[0]
+    assert workqueue.get(g, r["id"])["session"] == sid and workqueue.get(g, r["id"])["lane"] == "session"

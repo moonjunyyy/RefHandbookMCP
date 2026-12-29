@@ -8,6 +8,7 @@ service = "vault"
 module  = "app.js"
 pages   = ["/vault", "/vault/"]
 widgets = "widgets.js"
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품: 그날의 노트(오늘)
 build   = "dist"
 
 [kind]                                         # 노트의 {id} 는 <볼트>/<길>

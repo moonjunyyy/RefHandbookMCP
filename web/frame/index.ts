@@ -27,10 +27,32 @@ export type { ColorRole, ColorScheme, ThemeColors } from './colors';
 
 export { pageAt, mountPage, drawPage, mayLeave, MOVED } from './app';
 export type { AppContext, AppModule, HostContext, Leave } from './app';
-export { href, ref, person, parts, settingsLent } from './others';
+export { href, ref, person, parts, lent, settingsLent } from './others';
 /** What the apps lend each other, by the lender: each says here what its own are —
  *   declare module '/auth/static/site.js' { interface Parts { todo: typeof import('./todo') } } */
 export interface Parts {}
+
+/** What an app has for a day (`day: DayPiece[]` of what it lends): the page of a day stands them together and knows no app
+ * (docs/today.md). `place`: what comes before the day (it waits for the person), what stands over it, the
+ * day itself, beside it, under it. `draw` draws into a host of the piece's own and
+ * may answer how it is asked again when another piece changed something; a host left empty is not shown. `page`: too much for a
+ * cell of the main page. */
+export interface DayPiece {
+  id: string;
+  place: 'first' | 'top' | 'main' | 'side' | 'foot';
+  page?: boolean;
+  draw(host: HTMLElement, day: DayContext): Promise<void | (() => Promise<unknown>)>;
+}
+export interface DayContext {
+  day: string;                                      // the day, and today: YYYY-MM-DD
+  today: string;
+  small: boolean;                                   // in a cell of the main page
+  go(day: string): void;                            // another day
+  changed(): void;                                  // what others may show is changed: they are asked again
+  says(numbers: import('./widgets').Stat[]): void;  // what the day comes to by this piece
+  get<T>(key: string): Promise<T | null>;           // the person's own choices for this piece
+  put(key: string, value: unknown): void;
+}
 export { store } from './store';
 export type { Store } from './store';
 

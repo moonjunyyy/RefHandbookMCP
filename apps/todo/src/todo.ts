@@ -12,9 +12,10 @@
 import { button, choice, dialog, empty, flash, frame, go, groupHead, h, href, keys, main, menuButton, message, onMenu, pageHead, primaryLink, ref, replace, title } from '/auth/static/site.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
 import { repeatChoices } from '/apps/site/shared/1/repeats.js';
+import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from './i18n';
 import { linked } from './lib/linked';
-import { LENGTHS, askTime, cal, comes, dayKey, dayWord, daysBetween, fromDay, hm, hourOf, lateBy, lengthOf, plus, timeWord, toUtc, todayKey } from './lib/todo';
+import { LENGTHS, askTime, cal, comes, dayKey, dayWord, daysBetween, fromDay, hm, hourOf, lateBy, lengthOf, plus, toUtc, todayKey } from './lib/todo';
 import type { Task } from './lib/todo';
 
 type Look = 'list' | 'board';

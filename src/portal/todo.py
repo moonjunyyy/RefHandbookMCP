@@ -42,6 +42,7 @@ from .i18n import t
 
 HOME = "todo"  # the app whose kind a to-do is (apps/todo/app.toml): what a model may do to one is what its person lets it do there
 MAX_TASKS = 1000  # open or done, on one list (a person's, a project's)
+SEVERAL = 200     # changed by one request
 MAX_NOTE = 4000
 MAX_EST = 60 * 24 * 7  # minutes
 MAX_LINKS = 100  # of one thing
@@ -582,6 +583,31 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
         group = request.query_params.get("group", "")
         return {"removed": store.clear_done_tasks(uid, member_of(uid, group) if group else "")}
 
+    @app.post(f"{prefix}/tasks/several")
+    async def change_several(request: Request):
+        """Several at once: each looked over as if it were alone, and none is changed when one may not be."""
+        uid, data = gate(request), await body_of(request)
+        changes, remove = data.get("changes") or [], data.get("remove") or []
+        if not isinstance(changes, list) or not isinstance(remove, list) or not all(isinstance(c, dict) for c in changes) or not 0 < len(changes) + len(remove) <= SEVERAL:
+            raise CalendarError(400, t("changes 는 id 와 바꿀 칸의, remove 는 id 의 목록이고 합해서 {n}개까지입니다.", n=SEVERAL))
+        looked = []
+        for c in changes:
+            x = owned_task(uid, str(c.get("id")))
+            v = values(c, x, uid, x.group)
+            refuse(task_refusal(uid, x, x.group, v))
+            looked.append((x, v, today_of(c)))
+        gone = [owned_task(uid, str(i)) for i in remove]
+        changed = [kept_as(uid, *one) for one in looked]
+        return {"tasks": shown(uid, changed), "removed": sum(store.delete_task(x.id) for x in gone)}
+
+    def kept_as(uid: str, current: Task, v: dict, today: str) -> Task:
+        """A to-do with its checked fields kept; one that is done now is finished, as its repeat says."""
+        done = v.pop("done", None)
+        if done == 0:
+            v["done"], v["done_at"] = 0, 0
+        x = store.update_task(current.id, uid, **v) if v else current
+        return store.finish_task(current.id, uid, today) if done and not current.done else x
+
     @app.get(f"{prefix}/tasks/{{tid}}")
     async def get_task(request: Request, tid: str):
         uid = kept.gate(request).uid
@@ -599,12 +625,7 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
         was = current.json()
         if (held := kept.settle(request, me, before=was, after=was | {k: x for k, x in read(v).items() if k in was}, rev=str(current.seq), shared=bool(current.group), words=task_words)) is not None:
             return held
-        done = v.pop("done", None)
-        if done == 0:
-            v["done"], v["done_at"] = 0, 0
-        x = store.update_task(tid, uid, **v) if v else current
-        if done and not current.done:
-            x = store.finish_task(tid, uid, today_of(data))
+        x = kept_as(uid, current, v, today_of(data))
         return things.tagged(shown(uid, [x])[0], str(x.seq))
 
     @app.delete(f"{prefix}/tasks/{{tid}}")

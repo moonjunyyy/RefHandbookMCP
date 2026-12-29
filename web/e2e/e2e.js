@@ -284,7 +284,7 @@ async function run() {
   step('할 일 위젯: 홈에서 바로 적고 목록에 선다 (C26)', calendarMock.tasks().length === 2 && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .text')).join() === '초록 고치기'
     && (await texts(page, '.widget[data-widget=tasks] .tasks-foot')).join().includes('1개 남음'), JSON.stringify(await texts(page, '.widget[data-widget=tasks]')));
   await menuOf(page, '.widget[data-widget=tasks] ul.tasks li:not(.done)');
-  step('할 일의 메뉴: 기한·열기·시간 잡기·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘까지","내일까지","날짜 고르기…","기한 없애기","열기","시간 잡기…","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
+  step('할 일의 메뉴: 할 날·기한·열기·시간 잡기·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘","내일","정하지 않음","오늘까지","내일까지","날짜 고르기…","기한 없애기","열기","시간 잡기…","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '내일까지');
   step('기한을 주면 그 표가 선다', calendarMock.tasks().find((x) => x.text === '초록 고치기').due > mock.today() && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .tag')).join() === '내일');
   await page.click('.widget[data-widget=tasks] .tasks-foot button:text-is("끝난 것 치우기")');

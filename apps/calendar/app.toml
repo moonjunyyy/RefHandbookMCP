@@ -8,6 +8,7 @@ service = "calendar"
 module  = "app.js"
 pages   = ["/calendar"]
 widgets = "widgets.js"
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품: 하루의 시간(오늘)
 build   = "dist"
 
 [kind]                                         # day 와 week 의 {id} 는 날짜(2026-12-27)

@@ -324,3 +324,22 @@ def test_a_list_kept_before_this_opens_as_it_was(tmp_path, key):  # noqa: F811
     r = TestClient(app).request("REPORT", "/calendar/dav/alice/tasks/", auth=("alice", password),
                                 content='<sync-collection xmlns="DAV:"><sync-token/><prop><getetag/></prop></sync-collection>')
     assert "/calendar/dav/alice/tasks/t1.ics" in r.text
+
+
+# ── several at once (docs/frame.md R19) ──────────────────────────────────
+
+
+def test_several_are_changed_in_one_request_or_none_is(client, key):
+    h, bob = as_user(key), as_user(key, "bob")
+    a, b, c = (add(client, h, text=x, day=D(0)) for x in "abc")
+    his = add(client, bob, text="his", day=D(0))
+    r = post(client, h, "tasks/several", {"changes": [{"id": a["id"], "day": D(1)}, {"id": b["id"], "day": ""}], "remove": [c["id"]]})
+    assert r.status_code == 200 and r.json()["removed"] == 1 and [(x["text"], x["day"]) for x in r.json()["tasks"]] == [("a", D(1)), ("b", "")]
+    assert {x["text"]: x["day"] for x in listed(client, h)} == {"a": D(1), "b": ""}
+    for bad, status in (({"changes": [{"id": a["id"], "day": D(2)}, {"id": his["id"], "day": D(2)}]}, 404), ({"changes": [{"id": a["id"], "day": D(2)}], "remove": [his["id"]]}, 404),
+                        ({"changes": [{"id": a["id"], "day": D(2)}, {"id": b["id"], "day": "x"}]}, 400), ({}, 400), ({"changes": "a"}, 400), ({"remove": ["x"] * (todo.SEVERAL + 1)}, 400)):
+        assert post(client, h, "tasks/several", bad).status_code == status, bad
+    assert {x["text"]: x["day"] for x in listed(client, h)} == {"a": D(1), "b": ""} and len(listed(client, bob)) == 1
+    daily = add(client, h, text="daily", day=D(0), rrule="FREQ=DAILY")
+    [x] = post(client, h, "tasks/several", {"changes": [{"id": daily["id"], "done": True, "today": D(0)}]}).json()["tasks"]
+    assert (x["done"], x["day"]) == (False, D(1))  # finished as one alone is: it stands again at its next day

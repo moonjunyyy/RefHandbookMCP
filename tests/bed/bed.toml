@@ -72,3 +72,7 @@ rev  = "97f6e4e"
 [[layer]]
 name = "0.29.0"
 rev  = "6ec4da8"
+
+[[layer]]
+name = "0.30.0"
+rev  = "415d9bd"

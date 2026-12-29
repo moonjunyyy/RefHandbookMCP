@@ -30,7 +30,7 @@ const EDGES = () => {
   const sides = [...main.querySelectorAll(SIDES)].filter((e) => seen(e) && css(e).position !== 'fixed' && box(e).width < .5 * wide);
   if (!alone && innerWidth > 560) {
     // a page of columns: the columns together are the page's column; a box in one of them is held to that one
-    const LAYOUTS = '.beside, .todo, .kg, .flow-editor, .cal-place, .grid';
+    const LAYOUTS = '.beside, .todo, .kg, .flow-editor, .cal-place, .today-both, .grid';
     const area = (e) => { const lay = e.parentElement.closest(LAYOUTS); if (!lay || !main.contains(lay)) return [L, R]; let c = e; while (c.parentElement !== lay) c = c.parentElement; return lay.matches('.grid') || c === e ? null : [box(c).left, box(c).right]; };
     for (const lay of main.querySelectorAll(LAYOUTS)) {
       const cols = [...lay.children].filter((c) => seen(c) && css(c).position !== 'fixed');

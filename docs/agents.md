@@ -677,6 +677,11 @@ branches side by side. The rest is read where it stands.
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
     from the suggestion, approve or reject;
+  - `/approvals` shows what waits for the person, with the questions a model put to them (lane `wait`) and a box for the answer.
+    It is also on the page of today and in a cell of the main page (`apps/refhandbook/src/waiting.ts`, docs/today.md).
+    `GET /agents/api/v1/waiting` → `{acts, grants, rules, runs, asks}` reads it; `POST /approvals/api/v1/asks {ids, answer}`
+    answers several or, with no answer, puts them away. An answer goes to the conversation that asked while that is open, else
+    to the user's lane (`workqueue.answer`).
   - `/agents/runs/<id>`: the grant, the live tree with usage (in a flow: the blocks in the order they ran, by title
     and which time round, and under a team block its helpers by role; the conductor is not shown), each with when it worked
     and what it handed in (its first line; `GET runs/<id>/handed/<p>` the whole), the shared notes in the order they were
