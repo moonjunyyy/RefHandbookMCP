@@ -12,6 +12,8 @@ import * as sandbox from './sandbox';
 import { tree } from './tree';
 
 export const styles = wears(new URL('./parts.css', import.meta.url), new URL('./app.css', import.meta.url));
+/** The review panel's expert seat, lent to the site's settings page through parts.ts; fetched when it is drawn. */
+export const settings = async (): Promise<HTMLElement | null> => (await import('./review-setting')).settings();
 
 export default app(ctx => [
   [/^\/handbook\/?$/, async () => (await import('./graph')).graph()],  // the drawing is fetched when it is opened: the largest of the pages
