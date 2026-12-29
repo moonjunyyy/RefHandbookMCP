@@ -1,7 +1,7 @@
 // What every place that shows the calendar shares: its times in the browser's zone (the service keeps UTC), the events of a run
 // of days with their calendars' colours, a day's in order, how they stand beside each other on the hours, and how long they take.
 
-import { api, dayKey } from '/auth/static/site.js';
+import { api, dayKey, locale } from '/auth/static/site.js';
 
 export const cal = api('/calendar/api/v1');
 export interface Calendar { id: string; name: string; color: string }
@@ -15,7 +15,7 @@ export function fromServer(s: string): Date {
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
   return new Date(s);
 }
-export const hm = (d: Date): string => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+export const hm = (d: Date): string => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 export const addDays = (d: Date, n: number): Date => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 export const midnight = (d: Date): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 /** Monday of the week that holds `d`. */

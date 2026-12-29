@@ -728,7 +728,7 @@ export default {
   '{n}개를 답 없이 치웁니다. 모델에게는 알리지 않습니다.': 'Puts {n} away without an answer. The model is not told.',
   '모두 치우기': 'Put all away',
   '물어본 것 모두 치우기…': 'Put every question away…',
-  '물어본 것 {n}개 더': '{n} more questions',
+  '물어본 것 {n}개 더': 'Questions: {n} more',
   '모델이 요청한 실행': 'A run a model asked for',
   '넓어지는 권한': 'A wider permission',
   '제안된 규칙': 'A proposed rule',

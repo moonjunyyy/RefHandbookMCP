@@ -608,6 +608,11 @@ async function bring(module) {
   await Promise.all([speak(), ...(mod.styles ?? []).map((x) => dress(x))]);
   return mod;
 }
+async function late(load2) {
+  const mod = await load2();
+  await speak();
+  return mod;
+}
 const main = () => document.getElementById("main");
 class ApiError extends Error {
   constructor(status, code, message2) {
@@ -988,16 +993,16 @@ function settle(row, name = "") {
     }
     const now = new DOMRect(to.x - at.x + row.scrollLeft, to.y - at.y, to.width, to.height);
     const left = name ? LEFT.get(name) : void 0, there = !!left && left.at.x === now.x && left.at.y === now.y;
-    const late = left && there ? performance.now() - left.since : 0;
-    const from = MARKED.get(row) ?? (left && there ? late < SLIDE ? left.from : void 0 : left?.at);
+    const late2 = left && there ? performance.now() - left.since : 0;
+    const from = MARKED.get(row) ?? (left && there ? late2 < SLIDE ? left.from : void 0 : left?.at);
     const moves = !!from && to.width > 0 && from.width > 0 && (from.x !== now.x || from.y !== now.y);
     MARKED.set(row, now);
-    if (name) LEFT.set(name, { at: now, from: moves ? from : void 0, since: performance.now() - late });
+    if (name) LEFT.set(name, { at: now, from: moves ? from : void 0, since: performance.now() - late2 });
     if (moves && from && !matchMedia("(prefers-reduced-motion: reduce)").matches)
       mark2.animate([
         { transformOrigin: "0 0", transform: `translate(${from.x - now.x}px, ${from.y - now.y}px) scale(${from.width / now.width}, ${from.height / now.height})` },
         { transformOrigin: "0 0", transform: "none" }
-      ], { duration: SLIDE, easing: "cubic-bezier(.3, .7, .3, 1)" }).currentTime = late;
+      ], { duration: SLIDE, easing: "cubic-bezier(.3, .7, .3, 1)" }).currentTime = late2;
     if (row.scrollWidth > row.clientWidth) row.scrollLeft = Math.max(0, now.x - (row.clientWidth - now.width) / 2);
     cut(row);
   };
@@ -2281,6 +2286,7 @@ export {
   keys,
   keysDialog,
   lang,
+  late,
   launcher,
   legend,
   lent,
