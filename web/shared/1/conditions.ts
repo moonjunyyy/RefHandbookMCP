@@ -62,19 +62,21 @@ export function filling(kit: Kit, type: string, o: Filling): Child {
   return h('input', { type: type === 'date' ? 'date' : 'text', autocapitalize: 'off', autocomplete: 'off', inputmode: type === 'number' ? 'numeric' : null, value: o.now, 'aria-label': o.label, maxlength: 200,
     [o.live && type !== 'name' ? 'oninput' : 'onchange']: (ev: Event) => o.put((ev.target as HTMLInputElement).value) });
 }
-export const regexHelp = (): HTMLElement => help(t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다. 괄호로 묶은 것은 변수가 되어 그 아래 어느 칸에나 넣을 수 있고, (?P<제목>…) 처럼 쓰면 제목이라는 이름이 붙습니다.'));
+/** `asks`: whether there are variables here, for what its brackets catch. */
+export const regexHelp = (asks = true): HTMLElement => help(!asks ? t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다.') : t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다. 괄호로 묶은 것은 변수가 되어 그 아래 어느 칸에나 넣을 수 있고, (?P<제목>…) 처럼 쓰면 제목이라는 이름이 붙습니다.'));
 
 /** The rows, and what they say now; `changed` whenever a whole condition was written, taken out, or their joining changed (`live`:
  * with each letter). `known`: the variables there are before the first of them; `sample`: what one that is caught here holds in an example. */
 export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, { live = false, known = () => variables(kit.tables), sample = () => undefined }: { live?: boolean; known?: () => Variable[]; sample?: (id: string) => string | undefined } = {}): HTMLElement {
   const { tables } = kit;
+  const asks = tables.value.ops.length > 0;  // a service with no variables gives nothing to ask of one
   let now: Where = structuredClone(start);
   let again: (() => void)[] = [];  // of each row: the variables it may ask about, drawn anew
   const el = h('div', { class: 'conditions' });
   const filled = (c: Condition): boolean => { const v = opOf(tables, c).value; return v === 'none' || !!kit.drawers?.[v]?.blank || !!c.value; };
   const say = (): void => changed({ any: now.any, of: now.of.filter(filled) });
   /** What is known to a row: with what the ones above it catch. */
-  const above = (i: number): Variable[] => { const mine = catches(tables, now.of.slice(0, i)), before = known(); return [...mine.map(id => ({ ...variable(tables, id), sample: sample(id) })), ...before.filter(v => !mine.includes(v.id))]; };
+  const above = (i: number): Variable[] => { if (!asks) return []; const mine = catches(tables, now.of.slice(0, i)), before = known(); return [...mine.map(id => ({ ...variable(tables, id), sample: sample(id) })), ...before.filter(v => !mine.includes(v.id))]; };
   const plain = (o: Op): string => (o.value === 'choice' ? o.choices[0]?.[0] ?? '' : '');
 
   const row = (c: Condition, i: number): HTMLElement => {
@@ -83,7 +85,7 @@ export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, 
     const offer = (): void => {
       const all = above(i), mine = c.what && !all.some(v => v.id === c.what) ? [variable(tables, c.what)] : [];
       replace(which, h('optgroup', { label: kit.thing }, tables.fields.filter(f => f.id === c.field || f.ops.some(o => o.value !== 'choice' || o.choices.length)).map(f => h('option', { value: f.id, selected: f === field }, f.label))),
-        h('optgroup', { label: tables.value.label }, [...mine, ...all].map(v => h('option', { value: `=${v.id}`, selected: c.field === VARIABLE && v.id === c.what }, v.label))));
+        asks && h('optgroup', { label: tables.value.label }, [...mine, ...all].map(v => h('option', { value: `=${v.id}`, selected: c.field === VARIABLE && v.id === c.what }, v.label))));
     };
     offer();
     again[i] = offer;
@@ -96,7 +98,7 @@ export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, 
     const how = (field.ops.length > 1 || op.label !== '{}') && h('select', { 'aria-label': t('어떻게') }, field.ops.map(o => h('option', { value: o.id, selected: o === op }, o.label.replace('{}', '…').trim())));
     if (how) how.addEventListener('change', () => { const o = field.ops.find(x => x.id === how.value)!; now.of[i] = { ...now.of[i], op: o.id, value: o.value === op.value ? now.of[i].value : plain(o) }; draw(i); say(); });
     const put = (v: string): void => { now.of[i] = { ...now.of[i], value: v }; if (op.value === 'regex') for (const x of again.slice(i + 1)) x(); say(); };
-    return h('div', { class: 'condition', role: 'group' }, which, op.value !== 'none' && filling(kit, op.value, { now: c.value, label, known: () => above(i), put, live, choices: op.choices }), how, op.value === 'regex' && regexHelp(),
+    return h('div', { class: 'condition', role: 'group' }, which, op.value !== 'none' && filling(kit, op.value, { now: c.value, label, known: () => above(i), put, live, choices: op.choices }), how, op.value === 'regex' && regexHelp(asks),
       button(t('빼기'), () => { now.of.splice(i, 1); draw(); say(); }, 'link'));
   };
   const more = (): void => { const f = tables.fields[0]; now = { ...now, of: [...now.of, { field: f.id, op: f.ops[0].id, value: '' }] }; draw(now.of.length - 1); };
