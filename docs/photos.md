@@ -26,7 +26,7 @@ A library is a folder of a place the files app shows, with four things said of i
   A folder outside the library may be one too (a phone's uploads).
 - **leave**: folders that are shown but never suggested.
 - **books**: folders whose pictures are the pages of books, with all that is under them (the library itself, when it is chosen
-  as one of books). They are not looked at, and nothing is suggested into them (§5).
+  as one of books). They are not looked at, and nothing is suggested into them (§5). A zip of scans is one without being named.
 - **policy**: §3.
 
 It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is four tables of
@@ -171,10 +171,27 @@ they turn the pages, by the page's name, so pages that come in before it do not 
 the volumes of a series are read one way; another series begins as its nearest neighbour in the tree is read. Both are the
 person's own: two who read one project's books are each at their own page.
 
+**A zip of scans is a folder of pages** (`photozip.py`): `.zip`, and `.cbz`, which is the same file. It stands in the tree by its
+name without the ending, with `zip` beside the count, always a book. It is not unpacked anywhere and never written to:
+
+- The worker reads its list of names when the zip is new or has changed (its size and time, table `zips` of the index), and
+  gives each picture a row as `<the zip>/<the way in it>`. From there on a page is a photo like any other: its small picture,
+  its place in the order, where a person is.
+- A page in full is taken out of it when it is asked for (`GET …/page?path=`), that page alone.
+- One folder that holds all of it is left out (`1권.zip` of `1권/001.jpg` … is the volume itself); several are its chapters.
+- Names that do not say what letters they are in are read as UTF-8, else as Korean or Japanese Windows wrote them, whichever
+  leaves fewer letters that hardly anyone writes. Chinese ones come out as wrong letters; the pages and their order stand.
+- Not read, and listed with why among the files that could not be: a zip with a password, one packed otherwise than Deflate
+  (or not at all), one that is cut off, one of more than 10,000 pictures (data, not a
+  book) or with a list of names over 32 MB; a page over 200 MB.
+- Nothing is moved into or out of one. *Show in files* leads to the zip.
+
+`.rar`, `.cbr` and `.7z` are not read: each needs a program of its own.
+
 The address of an open book is the folder's with `&read=1`, so the way back (a phone's, too) closes the book and nothing else.
 
 ## 6. Tried by
 
-`tests/portal/test_photos.py` (the rules, the index, the worker, the API; a model of a few bytes stands for the real one),
-`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it), `apps/photos/e2e/chart.js` (the policy's flow), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+`tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/chart.js` (the policy's flow), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).
