@@ -36,7 +36,10 @@ without HTML), pinned or not. Pinned notices come first, then the newest.
 
 A version of the site brings its own notice (`src/refhandbook/releases/<version>.md`, docs/site.md "A
 version"). While nobody has posted it, an administrator finds it above the board as a draft: *read and
-post* opens the notice dialog with it, *do not post* puts it away.
+post* opens the notice dialog with it, *do not post* puts it away. A deploy that went past versions (one held back, then the
+next) does not lose theirs: the draft gathers every version with a notice after the newest one posted or put away,
+up to the running one, newest first, each under its own heading, and may hold 4000 characters for each. Posting it or
+putting it away tells them all. Where nothing was ever told, the draft is the running version's alone.
 
 **A report** is word of what stood in the way of someone using the site (`src/refhandbook/reports.py`).
 It is one list, whoever leaves it:
@@ -101,7 +104,7 @@ the site's origin. Errors are `{error: {code, message}}`, the message in the req
 
 | | |
 |---|---|
-| `GET /` | `{me: {uid, admin}, kinds, limits, version, release, shares, notices}` — what the viewer sees (`release`: the running version's notice not yet posted, for an administrator) |
+| `GET /` | `{me: {uid, admin}, kinds, limits, version, release, shares, notices}` — what the viewer sees (`release`: the notice not yet posted of the running version and of those before it that were never told — `{version, versions, title, body, limit}` — for an administrator) |
 | `GET /mine` | what the viewer could share: `{preset: [...], layer: [...]}`, each `{name, title, why}` (`why`: why it cannot travel, or empty) |
 | `GET /shares/{id}` | one share with its copy (`payload`) |
 | `POST /shares` | `{kind, name, title?, about?}`: share one's own (again: a new version) |

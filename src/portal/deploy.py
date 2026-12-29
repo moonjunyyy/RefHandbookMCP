@@ -314,7 +314,8 @@ def _digest(tree: Path) -> str:
 def _said_version(was: str, now: str, changed: bool) -> list[str]:
     """The version this deploy brings, and what is left to do about it (docs/site.md, "A version")."""
     if was and was != now:
-        return [f"version {was} → {now}: its notice waits on /board for an administrator to read and post"]
+        return [f"version {was} → {now}: its notice waits on /board for an administrator to read and post, with those of the "
+                "versions between that were never told"]
     if was and changed:
         return [f"version {now} as before, and the code changed: a change people meet raises it (pyproject.toml, uv.lock, "
                 f"src/refhandbook/releases/<version>.md)"]

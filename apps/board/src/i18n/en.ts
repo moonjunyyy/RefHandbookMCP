@@ -27,6 +27,7 @@ export default {
   '불편 알리기': 'Report a problem',
   '공지 쓰기': 'Write a notice',
   '{version} 공지가 준비되어 있습니다': 'The notice for {version} is ready',
+  '{low}–{high} 공지 {n}개가 하나로 준비되어 있습니다': 'The notices for {low}–{high} ({n}) are ready as one',
   '읽고 올리기': 'Read and post',
   '올리지 않기': 'Do not post',
   '고치기': 'Edit',
