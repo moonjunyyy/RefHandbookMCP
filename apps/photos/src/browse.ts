@@ -21,7 +21,7 @@ import { t } from './i18n';
 import { bookish, cell, fileHref, filesOf, folderName, fullOf, head, openPhoto, pageOf, pathOf, photos, pickFolder, setPicked, thumb } from './lib';
 import type { Library, Photo } from './lib';
 import { asking, helping, helps, setHelps } from './look';
-import { above, nameOf, nodeOf, ways, zipOf } from './tree';
+import { above, nameOf, nodeOf, under, ways, zipOf } from './tree';
 import type { Node } from './tree';
 
 const LIKE = 'M4 8h9v9H4zM11 8V5h9v9h-3', MOVE = 'M3 7h6l2 2h10v9H3zM10 13.5h6M13.5 11l2.5 2.5-2.5 2.5', FILE = 'M7 3h7l4 4v14H7zM14 3v4h4', AWAY = 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5.5M13.5 11v5.5';
@@ -30,7 +30,7 @@ const PAGE = 120, LIKELY = 200;
 let was = '';  // the folder that was shown last: going up, one sees where one came from
 
 /** Moves photos into a folder, says what became of it, and offers the way back. True when something moved. */
-export async function move(lib: Library, some: { id: number; to: string }[], after: () => void): Promise<boolean> {
+export async function move(lib: Library, some: { id: number; to: string; own?: boolean }[], after: () => void): Promise<boolean> {
   const r = await photos.post(`/${lib.id}/move`, { moves: some });
   if (r.left.length) void dialog(t('{n}장은 그대로 두었습니다', { n: r.left.length }), h('ul', { class: 'plain small' }, r.left.slice(0, 20).map((x: { path: string; why: string }) => h('li', null, h('code', null, x.path.split('/').pop()), ' ', x.why))), { justClose: true });
   if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }), { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
@@ -280,8 +280,11 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
         await fresh();
         flash('ok', on ? t('이 폴더의 그림은 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 정리에서도 뺍니다.') : t('이 폴더의 그림을 사진으로 봅니다.'));
       }) }] : []),
+      ...sorts(n),
       { label: t('여러 폴더 정하기…'), run: () => go(`${pageOf(id, 'policy')}#folders`) }];
   }
+  /** Of a folder of photos: what is in it held to the policy again, where it is. */
+  const sorts = (n: Node | undefined): MenuItem[] => (!n || n.book || lib.ro || lib.leave.some(x => under(n.path, x)) ? [] : [{ label: t('이 폴더 정리하기…'), detail: t('제자리에서 다시'), run: () => go(`${pageOf(id, 'sort')}?${new URLSearchParams({ folder: n.path })}`) }]);
   /** And with the library's own folder: what is put into it, and the way to it. It is moved and deleted where it stands. */
   const topItems = (): MenuItem[] => [
     ...(lib.ro ? [] : [{ label: t('여기에 올리기…'), run: () => tree.send('') }, { label: t('여기에 폴더 올리기…'), run: () => tree.send('', true) }]),
@@ -316,6 +319,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       const x = e.kind === 'file' ? all.find(p => inside(p.folder, p.name) === e.path) : undefined;
       return [
         ...(e.kind === 'dir' && nodeOf(lib, e.path)?.own ? [{ label: t('책으로 보기'), run: () => void book(e.path, null) }] : []),
+        ...(e.kind === 'dir' ? sorts(nodeOf(lib, e.path)) : []),
         ...(x && lib.looks.ready ? [{ label: t('비슷한 사진'), run: () => likeIt(x.id) }] : []),
         ...(files ? [{ label: t('파일에서 보기'), run: () => toFile(storage(e.path), x) }] : [])];
     },

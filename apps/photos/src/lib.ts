@@ -1,7 +1,7 @@
 // What the pages of the photo folders share: the library as the service says it, the small pictures (several in one answer), a
 // grid of photos, a photo as large as the window, and the picking of a folder.
 
-import { api, dialog, h, locale, num, pageHead, replace, tag } from '/auth/static/site.js';
+import { act, api, dialog, go, h, link, locale, menu, meta, num, pageHead, replace, tag } from '/auth/static/site.js';
 import type { AppContext, Child, Json } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { whole } from '/apps/site/shared/1/whole.js';
@@ -15,22 +15,31 @@ export const API = '/photos/api/v1/libraries';
 export const photos = api(API);
 
 export interface Photo { id: number; name: string; folder: string; width: number; height: number; taken: number | null; own: boolean; camera: string; at: [number, number] | null; near?: number;
-                         to?: To[]; way?: [string, string][]; got?: Record<string, string>; sure?: boolean }
+                         to?: To[]; way?: [string, string][]; got?: Record<string, string>; sure?: boolean; here?: number /* how much the folder it is in has of it */ }
 export interface To { folder: string; score: number; why: [string, number, number][]; new: boolean }
 export interface Folder { path: string; n: number; cover: number; waiting: boolean; target: boolean; book: boolean }
 /** Where the person is in a book: the page's name, and which of how many. */
 export interface Place { folder: string; page: string; at: number; of: number; seen: number }
 export interface Library { id: string; name: string; group: string | null; place: string; path: string; inbox: string[]; leave: string[]; books: string[]; ro: boolean; there: boolean;
-                           photos: number; read: number; look: number; looked: number; wrong: number; waiting: number; walked: number; working: boolean; looks: { ready: boolean; here: boolean }; folders: Folder[]; reading: Place[]; ways: { folder: string; how: How }[] }
+                           photos: number; read: number; look: number; looked: number; wrong: number; waiting: number; walked: number; working: boolean; looks: { ready: boolean; here: boolean };
+                           /** What the sorting has besides the photos that wait: those that do not fit where they are, the sets of files that are one and the same; and how many of all that are put away (`judge`) were held to the policy. */
+                           piles: { astray: number; same: number; judged: number; judge: number }; folders: Folder[]; reading: Place[]; ways: { folder: string; how: How }[] }
 
 export { fullOf, labelOf, pageOf } from './paths';
 
 /** A library of books alone: nothing in it is looked at, sorted or suggested. */
 export const bookish = (lib: Library): boolean => lib.books.includes('');
 
-/** The head of a library's pages: its name, and its pages. */
-export const head = (lib: Library): HTMLElement => pageHead(lib.name, bookish(lib) ? [{ href: pageOf(lib.id), label: t('책') }, { href: pageOf(lib.id, 'policy'), label: t('설정') }] : [{ href: pageOf(lib.id), label: t('사진') }, { href: pageOf(lib.id, 'sort'), label: lib.waiting ? t('정리 {n}', { n: num(lib.waiting) }) : t('정리') },
-  { href: pageOf(lib.id, 'policy'), label: t('정책') }]);
+/** The head of a library's pages: its name, its pages, and the way out to the others. */
+export const head = (lib: Library): Child => {
+  const n = lib.waiting + lib.piles.astray;
+  const others = h('button', { type: 'button', class: 'link', 'aria-haspopup': 'menu', onclick: () => void act(null, async () => {
+    const all = (await photos.get('')).libraries as Json[];
+    menu(others, [{ items: all.map(x => ({ label: x.name, detail: x.id === lib.id ? t('지금 여기') : x.books.includes('') ? t('책 {n}쪽', { n: num(x.photos) }) : t('사진 {n}장', { n: num(x.photos) }), run: () => go(pageOf(x.id)) })) }]);
+  }) }, t('다른 사진 폴더로'));
+  return [pageHead(lib.name, bookish(lib) ? [{ href: pageOf(lib.id), label: t('책') }, { href: pageOf(lib.id, 'policy'), label: t('설정') }] : [{ href: pageOf(lib.id), label: t('사진') }, { href: pageOf(lib.id, 'sort'), label: n ? t('정리 {n}', { n: num(n) }) : t('정리') },
+    { href: pageOf(lib.id, 'policy'), label: t('정책') }]), meta(link('/photos', t('사진 폴더 목록')), ' · ', others)];
+};
 
 /** A folder as a person reads it: the top by its own words, one outside the library with the way to it. */
 export const folderName = (path: string): string => path || t('맨 위');

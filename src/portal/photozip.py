@@ -23,6 +23,8 @@ PAGE = 200 << 20  # bytes of one page, once it is out
 TAIL = 65_557  # where a zip says where that list is: its last bytes, with the longest comment there may be
 
 LOCKED, PACKED, BROKEN, LARGE, TORN = "zip-locked", "zip-packed", "zip-broken", "zip-large", "zip-torn"  # why one is not read; the last, of a page (photos.py has the words)
+EMPTY, OTHER = "zip-empty", "zip-other"  # one with no picture in it, and what is no zip but packs pictures too
+OTHERS = (".rar", ".cbr", ".7z", ".cb7", ".alz", ".egg", ".tar", ".cbt")  # those: not read here, and said so
 
 
 class Shut(ValueError):
@@ -31,6 +33,10 @@ class Shut(ValueError):
 
 def is_zip(name: str) -> bool:
     return not name.startswith(".") and name.lower().endswith(ENDS)
+
+
+def is_other(name: str) -> bool:
+    return not name.startswith(".") and name.lower().endswith(OTHERS)
 
 
 def zipped(path: str) -> bool:

@@ -4,11 +4,9 @@
 import { api, late, prefs, tag } from '/auth/static/site.js';
 import type { Lens, Way } from '/apps/site/shared/1/folder.js';
 import { t } from './i18n';
-import { labelOf, pageOf } from './paths';
+import { PICTURE, labelOf, pageOf } from './paths';
 import type { Where } from './paths';
 import { above, under, zipOf } from './tree';
-
-const PICTURE = /\.(?:jpe?g|jfif|png|webp|gif|bmp|tiff?|hei[cf]|avif)$/i;  // portal/photoindex.py PICTURES
 
 const MOST = 5000;  // photos of a folder whose small pictures stand in the list
 

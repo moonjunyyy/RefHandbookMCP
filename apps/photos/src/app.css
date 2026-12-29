@@ -96,6 +96,8 @@
 
 .sort-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-bottom: var(--s3); }
 .sort-head > * { margin: 0; }
+.sort-piles { margin-bottom: var(--s4); } .sort-piles .badge { margin-left: var(--s1); }
+.sort-head > .switch { margin: 0; }
 .sort-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
 .sort-group-head h2 { margin: 0; min-width: 0; }
 .sort-group-head > .tag { margin: 0; }
@@ -142,7 +144,7 @@
 /* a folder's pictures read as the pages of a book (reader.ts): an opening of one page or two in the same room, or the
    pages one under another; at its foot where in the book one is, and the books beside it */
 .reader-room { position: absolute; inset: 0; background: var(--room); }
-.reader-room > [hidden] { display: none; }
+.reader-room > [hidden] { display: none; } .reader-pages { position: absolute; inset: 0; } .reader-pages > [hidden] { display: none; }
 .reader .whole-head { background: linear-gradient(var(--room-veil) 45%, transparent); text-shadow: 0 0 .3em var(--room); }
 .reader-spread { display: flex; flex: none; } .reader-spread.rtl { flex-direction: row-reverse; }
 .leaf { position: relative; flex: none; overflow: hidden; display: grid; place-items: center; background: color-mix(in srgb, var(--room-lit) 35%, transparent) center / contain no-repeat; }
@@ -167,3 +169,17 @@
 .reader-next:hover { color: var(--room-ink); background: var(--room-lit); outline: 2px solid var(--room-ink); }
 .reader-next img { width: 9rem; max-width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--control-radius); } .reader-next > span { display: grid; }
 @media (hover: none) { .reader .whole-act:is(.back, .next) { display: none; } }  /* a finger presses the page itself */
+
+/* the files that are one and the same (same.ts): set by set, the one that is kept and those that go */
+.same-sets { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); align-items: start; }
+.same-set { min-width: 0; padding-top: var(--s2); border-top: 1px solid var(--line); } .same-set > * { margin: 0; } .same-set.left-out { opacity: .6; }
+.same-one { min-width: 0; } .same-one > ul { margin: 0; } .same-one .shot { padding: 0; border: 0; }
+.same-where { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.same-said { padding: 0 var(--s2); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
+.same-said.stays { color: var(--accent-text); background: var(--accent); } .shot > .same-said { position: absolute; left: .25rem; bottom: .25rem; }
+.same-zip { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: var(--control-h); margin: 0; padding: 0 var(--s2); border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.same-zip:hover { background: var(--soft); } .same-zip > span:not(.same-said) { flex: 1; min-width: 0; }
+.same-by { display: flex; align-items: center; gap: var(--s2); } .same-by select { margin: 0; width: auto; }
+.picked-folders { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); } .picked-folders .chip { margin: 0; }
+.folder-picker .many-list { height: min(18rem, 36vh); overflow-y: auto; } .folder-picker label[hidden] { display: none; }
+.goes-to > .actions { margin: 0; gap: var(--s2); } .goes-to > .actions button { margin: 0; }

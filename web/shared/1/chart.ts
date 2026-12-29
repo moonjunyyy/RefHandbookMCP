@@ -155,9 +155,10 @@ export function chart(kit: Kit, now: () => Showing, act: { pick(what: Picked): v
     const cls = `flow-edge-g chart-edge${taken ? ' taken' : ''}${picked && 'edge' in picked && picked.edge === key ? ' selected' : ''}${a.reached ? '' : ' apart'}`;
     if (!b) {  // it ends here: said where one asked, else only a place to go on from
       const x = beside ? f.x + (forks ? 74 : 26) : f.x, y = beside ? f.y : f.y + (forks ? 34 : 18);
-      return svg('g', { class: `${cls} to-end`, 'data-edge': forks ? key : null }, svg('path', { class: 'flow-edge', d: beside ? `M${f.x},${f.y} H${x - 9}` : `M${f.x},${f.y} V${y - 9}` }), forks && wordOn(word, beside ? f.x + 32 : f.x, beside ? f.y - 18 : f.y + 14), plus(key, x, forks && !beside ? y + 6 : y));
+      const said = counted?.arrows?.[key] ? word : say(a.b, exit);  // none ended here: there is nothing to count
+      return svg('g', { class: `${cls} to-end`, 'data-edge': forks ? key : null }, svg('path', { class: 'flow-edge', d: beside ? `M${f.x},${f.y} H${x - 9}` : `M${f.x},${f.y} V${y - 9}` }), forks && wordOn(said, beside ? f.x + Math.max(32, textWidth(said) / 2 + 12) : f.x, beside ? f.y - 18 : f.y + 14), plus(key, x, forks && !beside ? y + 6 : y));
     }
-    const g = path(a, exit, b), w = textWidth(word) + 14, x = beside ? Math.min(g.x + Math.max(0, w / 2 - 28), b.x - 40) : g.x;
+    const g = path(a, exit, b), w = textWidth(word) + 14, x = !beside ? g.x : b.x > f.x ? Math.min(g.x + Math.max(0, w / 2 - 28), (f.x + b.x) / 2) : g.x + Math.max(0, w / 2 - 28);
     return svg('g', { class: cls, 'data-edge': key }, svg('path', { class: 'flow-edge-hit', d: g.d }), svg('path', { class: 'flow-edge', d: g.d, 'marker-end': 'url(#arrow)' }), wordOn(word, x, beside ? g.y - 18 : g.y), plus(key, beside ? f.x + 14 : g.x + w / 2 + 14, beside ? f.y + 16 : g.y));
   }
 
@@ -174,7 +175,7 @@ export function chart(kit: Kit, now: () => Showing, act: { pick(what: Picked): v
 
   const bounds = (): Bounds | null => {
       const all = [...placed.values()];
-      return all.length ? { x0: Math.min(...all.map(p => p.x)) - 24, y0: -62, x1: Math.max(...all.map(p => p.x + W + (kindOf(kit, p.b).side && !leads(p.b, kindOf(kit, p.b).side) ? 90 : 0))) + 24, y1: Math.max(...all.map(p => p.y + p.h)) + 62 } : null;
+      return all.length ? { x0: Math.min(...all.map(p => p.x)) - 24, y0: -62, x1: Math.max(...all.map(p => p.x + W + (kindOf(kit, p.b).side && !leads(p.b, kindOf(kit, p.b).side) ? 110 : 0))) + 24, y1: Math.max(...all.map(p => p.y + p.h)) + 62 } : null;
   };
   const g: Ground = ground({
     bounds, pick: act.pick, port: (id, exit) => port(placed.get(id)!, exit), link: act.link, remove: act.remove,

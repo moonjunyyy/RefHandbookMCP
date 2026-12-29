@@ -30,6 +30,7 @@ Nothing here touches a file: `Shelf` holds what the index knows of the photos (p
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from calendar import monthrange
@@ -41,10 +42,11 @@ from typing import Any
 
 import numpy as np
 
-from . import blockflow, variables
+from . import blockflow, photoeye, variables
 from .blockflow import Block, Field, Known, Op, Own, Param, Reading, Trip, compare
 from .blockflow import FlowError as PolicyError
 from .i18n import N_, t
+from .photoeye import CHUNK, Eye, unit
 from .variables import composed, natural
 
 DAY = 86400.0
@@ -52,7 +54,6 @@ NEIGHBOURS = 20  # of the likeness: how many of the nearest photos speak
 DEEP = 2000  # and how many are kept for when some folders are out (a twentieth of a large library)
 CROWD = 200  # of the time, the place and the number: how many on either side
 SPREAD = 0.06  # of the likeness: how much further (a cosine) a photo may be than the nearest before it hardly counts
-CHUNK = 8192  # rows of vectors taken at once
 ASKED = 400  # photos a trial asks about
 SURE = 0.95  # what is called sure: a score from which a trial's first folder was right this often
 GAIN = 0.01  # a rule `fit` keeps makes the policy better by at least this
@@ -86,6 +87,11 @@ class Shelf:
     look: np.ndarray  # int8, a row of zeros: not looked at yet
     used: dict[str, float] = field(default_factory=dict)  # folder -> when a photo was last put there by hand
     now: float = 0.0
+    paths: list[str] = field(default_factory=list)  # the folders as the storage place names them
+    top: str = ""  # and the library's own
+    turn: int = 0  # of the index, when it was made (portal/photoindex.py)
+    right: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # the person said of these that they are where they belong
+    eye: Eye | None = None  # how the person's folders taught it to look (portal/photoeye.py); None: as the model sees
     _kept: dict[Any, Any] = field(default_factory=dict, repr=False)
 
     def __len__(self) -> int:
@@ -124,6 +130,34 @@ class Shelf:
         return self.keep("norm", lengths)
 
     @property
+    def seen(self) -> np.ndarray:
+        """What each photo is to the eye the folders taught, length 1; zeros for one that was not looked at."""
+        return self.keep("seen", lambda: self.eye.sees(self.look))  # type: ignore[union-attr]
+
+    def untaught(self) -> None:
+        """What was kept of how the eye saw before it was taught anew goes."""
+        for k in [k for k in self._kept if k == "seen" or (isinstance(k, tuple) and k[0] == "only")]:
+            del self._kept[k]
+
+    def without(self, rows: np.ndarray | None) -> Shelf:
+        """The shelf with an eye that was taught by all the photos but these: what is asked about them then is a fair question.
+        None: with none, as the model sees."""
+        if self.eye is None:
+            return self
+        out = replace(self, eye=None if rows is None else photoeye.without(self, rows), _kept=dict(self._kept))
+        out.untaught()
+        return out
+
+    def only(self, top: str) -> Shelf:
+        """The same photos, of which those in the folders under `top` alone are examples, and those folders alone may be named."""
+        def made() -> Shelf:
+            if self.eye is not None:
+                self.seen  # noqa: B018 — worked out once, for all of these
+            into = np.array([f != top and _under(f, top) for f in self.folders], bool)
+            return replace(self, target=self.target & into, _kept={k: v for k, v in self._kept.items() if k not in ("examples", "placed", "deep") and not (isinstance(k, tuple) and k[0] in ("line", "only"))})
+        return self.keep(("only", top), made)
+
+    @property
     def day(self) -> np.ndarray:
         """The day each was taken, a number; -1 when that is not known."""
         return self.keep("day", lambda: np.where(np.isnan(self.taken), -1, np.nan_to_num(self.taken) // DAY).astype(np.int64))
@@ -153,39 +187,54 @@ class Shelf:
 NUMBER = re.compile(r"^(.*?)(\d+)(\D*)$", re.S)
 
 
-def cosines(shelf: Shelf, asked: np.ndarray, each: Callable[[int, np.ndarray], None]) -> None:
-    """The likeness of every photo to each of `asked` (rows of floats, length 1), a chunk of the shelf at a time."""
+def cosines(shelf: Shelf, asked: np.ndarray, each: Callable[[int, np.ndarray], None], taught: bool = False) -> None:
+    """The likeness of every photo to each of `asked` (rows of floats, length 1), a chunk of the shelf at a time. `taught`: as the
+    folders taught it, and as the model sees where they did not."""
+    if taught and shelf.eye is not None:
+        for i in range(0, len(shelf), CHUNK):
+            each(i, asked @ shelf.seen[i:i + CHUNK].T)
+        return
     for i in range(0, len(shelf), CHUNK):
         part = shelf.look[i:i + CHUNK].astype(np.float32)
         length = shelf.norm[i:i + CHUNK]
         each(i, asked @ (part / np.where(length > 0, length, 1)[:, None]).T)
 
 
-def unit(look: np.ndarray) -> np.ndarray:
-    v = look.astype(np.float32)
-    n = np.linalg.norm(v, axis=-1, keepdims=True)
-    return v / np.where(n > 0, n, 1)
-
-
-Hide = Callable[[np.ndarray, slice], np.ndarray]  # (the rows asked about, some of the shelf) -> which of these each may not see
+Hide = Callable[[np.ndarray, "slice | np.ndarray"], np.ndarray]  # (the rows asked about, some of the shelf) -> which of these each may not see
 
 
 def nearest(shelf: Shelf, rows: np.ndarray, k: int, among: np.ndarray, hide: Hide | None = None, asked: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """The k photos of `among` most like each asked about: (their rows, how like, -1 where there are fewer)."""
-    q = unit(shelf.look[rows]) if asked is None else asked
+    q = asked if asked is not None else shelf.seen[rows] if shelf.eye is not None else unit(shelf.look[rows])
     best, at = np.full((len(q), k), -1.0, np.float32), np.zeros((len(q), k), np.int64)
+    if asked is None and among.sum() < len(shelf) / 4:  # a few folders of many: the others are not looked at
+        some = np.flatnonzero(among & (shelf.norm > 0))
+        sims = q @ (shelf.seen[some] if shelf.eye is not None else unit(shelf.look[some])).T
+        if hide is not None:
+            sims[hide(rows, some)] = -1
+        n = min(k, len(some))
+        if n:
+            top = np.argpartition(-sims, n - 1, axis=1)[:, :n]
+            best[:, :n], at[:, :n] = np.take_along_axis(sims, top, 1), some[top]
+        order = np.argsort(-best, axis=1, kind="stable")
+        return np.take_along_axis(at, order, 1), np.take_along_axis(best, order, 1)
 
     def each(i: int, sims: np.ndarray) -> None:
         nonlocal best, at
         part = slice(i, i + sims.shape[1])
-        sims = np.where(among[part] & (shelf.norm[part] > 0), sims, -1)
+        sims[:, ~(among[part] & (shelf.norm[part] > 0))] = -1
         if hide is not None:
             sims[hide(rows, part)] = -1
-        both, where = np.concatenate([best, sims], 1), np.concatenate([at, np.broadcast_to(np.arange(part.start, part.start + sims.shape[1]), sims.shape)], 1)
+        if sims.shape[1] > 2 * k:  # its own nearest first: few of them are among all of them
+            some = np.argpartition(sims, sims.shape[1] - k, axis=1)[:, -k:]
+            sims, where = np.take_along_axis(sims, some, 1), some + part.start
+        else:
+            where = np.broadcast_to(np.arange(part.start, part.start + sims.shape[1]), sims.shape)
+        both, all_ = np.concatenate([best, sims], 1), np.concatenate([at, where], 1)
         top = np.argpartition(-both, min(k, both.shape[1] - 1), axis=1)[:, :k]
-        best, at = np.take_along_axis(both, top, 1), np.take_along_axis(where, top, 1)
+        best, at = np.take_along_axis(both, top, 1), np.take_along_axis(all_, top, 1)
 
-    cosines(shelf, q, each)
+    cosines(shelf, q, each, taught=asked is None)
     order = np.argsort(-best, axis=1, kind="stable")
     return np.take_along_axis(at, order, 1), np.take_along_axis(best, order, 1)
 
@@ -425,7 +474,7 @@ def _like(level: str) -> Callable[[Shelf, Any], np.ndarray]:
 
 def _clean(name: str, value: str) -> str:
     """A variable as it goes into a folder's name: no folder more than was written, but where it is one itself ({folder})."""
-    parts = value.split("/") if name == "folder" else [value]
+    parts = value.split("/") if name in ("folder", "picked") else [value]
     return "/".join(x for p in parts if (x := re.sub(r"[/\\\0]", " ", p).strip(" ").lstrip(". ")))
 
 
@@ -490,6 +539,7 @@ OWN: dict[str, Own] = {
     "name": Own(N_("파일 이름"), lambda s, rows: [_stem(s.names[r]) for r in rows]),
     "number": Own(N_("이름의 번호"), _numbers),
     "folder": Own(N_("지금 있는 폴더"), lambda s, rows: [s.folders[s.folder[r]] for r in rows]),
+    "picked": Own(N_("고른 폴더"), lambda s, rows: [""] * len(rows)),  # what a block that weighs came to (`_weighs`)
     "hh": Own(N_("찍은 시"), lambda s, rows: ["" if np.isnan(s.taken[r]) else f"{int(s.taken[r] % DAY // 3600):02d}" for r in rows]),
     "width": Own(N_("가로 픽셀"), lambda s, rows: [str(int(s.width[r])) if s.width[r] else "" for r in rows]),
     "height": Own(N_("세로 픽셀"), lambda s, rows: [str(int(s.height[r])) if s.height[r] else "" for r in rows]),
@@ -508,8 +558,53 @@ def holds(shelf: Shelf, asked: dict[str, Any] | None) -> np.ndarray:
 def _filled(known: Known, i: int, folder: str) -> str | None:
     """The folder a photo goes to, by the name it has there already, however its letters were written down; None when the
     photo does not say what is to be filled in."""
-    to = known.filled(i, folder, put=_clean)
+    first = variables.pieces(folder)[:1]
+    if first and isinstance(first[0], variables.Place) and first[0].name in ("folder", "picked") and not first[0].form and (rest := folder.partition("}")[2]).startswith("/"):
+        to = _inside(known, i, known.get(i, first[0].name), rest.strip("/"))
+    else:
+        to = known.filled(i, folder, put=_clean)
     return to and _places(known.things).get(composed(to), to)
+
+
+def _inside(known: Known, i: int, at: str, rest: str) -> str | None:
+    """The folder `rest` in the folder `at`: where a photo goes that is sorted within the folder it is in. One that was sorted so
+    before is in such a folder already, and is not sent into another inside that: with {folder}/{yyyy}-{mm} what is in
+    제주/2024-05 stays, and one of May that is in 제주/2024-06 goes to the folder beside it. So sorting again changes nothing."""
+    said = known.filled(i, rest, put=_clean)
+    if not said or not at:
+        return None
+    parts, n = at.split("/"), said.count("/") + 1
+    last = composed("/".join(parts[-n:]))
+    made = last == composed(said) or (shape := _shape_of(known.things, rest)) is not None and shape.fullmatch(last) is not None
+    return "/".join([*(parts[:-n] if made and len(parts) >= n else parts), said])
+
+
+SHAPED = {"yyyy": r"\d{4}", "mm": r"\d\d", "dd": r"\d\d", "hh": r"\d\d", "number": r"\d+", "width": r"\d+", "height": r"\d+"}
+
+
+def _shape_of(s: Shelf, rest: str) -> re.Pattern[str] | None:
+    """What a folder looks like that such a text made, whichever photo it was made for; None when that cannot be told: a name,
+    or what was caught or made on the way, may be anything."""
+    def read() -> re.Pattern[str] | None:
+        out = ""
+        for x in variables.pieces(rest):
+            if isinstance(x, str):
+                out += re.escape(composed(x))
+            elif x.name in SHAPED and not x.form:
+                out += SHAPED[x.name]
+            elif x.name in ("camera", "kind") and not x.form:
+                out += f"(?:{'|'.join(sorted({re.escape(composed(_clean(x.name, v))) for v in (s.camera if x.name == 'camera' else s.kind) if v}, reverse=True)) or '(?!)'})"
+            else:
+                return None
+        return re.compile(out)
+    return s.keep(("shape of", rest), read)
+
+
+def _home(s: Shelf, at: str) -> str:
+    """The folder whose folders a photo is sorted into that is to be sorted within the one it is in: that one, or, where nothing
+    is in it, the one it is in itself — there it was put when it was sorted before."""
+    held = s.keep("holds others", lambda: {x for f in s.folders if f for x in ("/".join(f.split("/")[:k]) for k in range(f.count("/") + 1))})
+    return at if at in held else at.rpartition("/")[0]
 
 
 BY_NAME = {"in": N_("폴더 이름이 이 글 안에 있음"), "has": N_("폴더 이름 안에 이 글이 있음"), "is": N_("폴더 이름이 이 글과 같음")}
@@ -668,11 +763,26 @@ def _would_go(b: dict[str, Any], trip: Trip, some: list[int]) -> list[dict[str, 
 
 
 def _weighs(b: dict[str, Any], trip: Trip, some: list[int]) -> list[tuple[str, list[int]]]:
-    s, notes = trip.things, trip.mine
+    notes = trip.mine
+    if not b["among"]:
+        return _weighed(b, trip, some, trip.things)
+    within: dict[str, list[int]] = {}
+    here = b["among"].strip() == "{folder}"
+    for j in some:
+        within.setdefault(_home(trip.things, trip.known.get(j, "folder")) if here else _filled(trip.known, j, b["among"]) or "", []).append(j)
+    went: dict[str, list[int]] = {}
+    for top, those in within.items():
+        for exit_, x in _weighed(b, trip, those, trip.things.only(top) if top else trip.things):
+            went.setdefault(exit_, []).extend(x)
+    return [(e, sorted(x)) for e, x in went.items()]
+
+
+def _weighed(b: dict[str, Any], trip: Trip, some: list[int], s: Shelf) -> list[tuple[str, list[int]]]:
+    notes = trip.mine
     use = [i for i, r in enumerate(b["rules"]) if r["on"]]
     score, said = together([b["rules"][i] for i in use], s, np.asarray(trip.rows)[some], notes.hide, known=trip.known.part(some))
     level = float(b["level"])
-    on, ends = [], []
+    on, then, ends = [], [], []
     for k, j in enumerate(some):
         own = s.folders[s.folder[trip.rows[j]]]
         mine: list[dict[str, Any]] = []
@@ -686,10 +796,23 @@ def _weighs(b: dict[str, Any], trip: Trip, some: list[int]) -> list[tuple[str, l
             notes.weak[j] = mine + notes.weak[j]
             notes.trust[j] = min(notes.trust[j], max(level, FALLEN))
             on.append(j)
+        elif b["then"] and mine:  # what is said further down of the folder it came to is meant first
+            notes.weak[j] = mine + notes.weak[j]
+            notes.trust[j] = min(notes.trust[j], mine[0]["score"])
+            trip.known.got[j]["picked"] = mine[0]["folder"]
+            then.append(j)
         else:
             notes.strong[j] += mine
             ends.append(j)
-    return [("unsure", on), ("", ends)]
+    return [("then", then), ("unsure", on), ("", ends)]
+
+
+def _picked(b: dict[str, Any], trip: Trip, some: list[int], exit_: str) -> None:
+    """While a block below is being written: the folder a photo is in stands for the one that would be picked for it."""
+    if exit_ == "then":
+        for j in some:
+            if own := trip.known.get(j, "folder"):
+                trip.known.got[j]["picked"] = own
 
 
 START: list[dict[str, Any]] = [{"kind": "near", "by": "look"}, {"kind": "near", "by": "time"}]  # what a new library begins with, until it is fitted
@@ -698,11 +821,11 @@ BLOCKS: dict[str, Block] = {
     "ask": replace(blockflow.ASK, about=N_("사진마다 조건을 묻고, 맞으면 한쪽으로, 아니면 다른 쪽으로 보냅니다. 정규식의 괄호가 잡은 것은 그 아래 블록들에서 변수로 쓸 수 있습니다.")),
     "folder": Block(N_("이 폴더로"), N_("여기 온 사진에 이 폴더를 제안합니다. 없는 폴더면 옮길 때 만듭니다. 이어지는 화살표가 있으면 그다음 후보도 함께 찾습니다."), {"then": N_("다음 후보")},
                     {"to": Param(N_("폴더"), "goes", empty=N_("넣을 폴더를 고르세요."))}, _goes_to, _would_go, quick="then", shape="round"),
-    "weigh": Block(N_("견주어 고르기"), N_("폴더마다 점수를 매겨 높은 것부터 제안합니다. 첫 제안이 약하면 다른 쪽으로 보내, 그쪽의 말을 앞에 둘 수 있습니다."), {"unsure": N_("약하면")},
-                   {"rules": Param(N_("규칙"), "rules", plain=[{"kind": "near", "on": True, "how": "some", "if": blockflow.NONE, "by": "look", "within": "0.0"}]), "level": Param(N_("약하다는 것은"), "choice", choices=LEVELS, only={"unsure": ()}, plain="0")}, _weighs, quick="unsure"),
+    "weigh": Block(N_("견주어 고르기"), N_("폴더마다 점수를 매겨 높은 것부터 제안합니다. 첫 제안이 약하면 다른 쪽으로 보내, 그쪽의 말을 앞에 둘 수 있습니다. 고른 다음으로 이어지면 고른 폴더를 변수로 써서 그 안의 폴더로 나눌 수 있습니다."), {"then": N_("고른 다음"), "unsure": N_("약하면")},
+                   {"among": Param(N_("어느 폴더 안에서"), "among", N_("비워 두면 모든 폴더에서 고릅니다. '지금 있는 폴더'를 넣으면 그 안의 폴더 가운데서 고릅니다.")), "rules": Param(N_("규칙"), "rules", plain=[{"kind": "near", "on": True, "how": "some", "if": blockflow.NONE, "by": "look", "within": "0.0"}]), "level": Param(N_("약하다는 것은"), "choice", choices=LEVELS, only={"unsure": ()}, plain="0")}, _weighs, quick="unsure", skip=_picked, side="then"),
     "make": blockflow.MAKE,
 }
-KIT = blockflow.Kit(FIELDS, OWN, BLOCKS, {"folder": lambda r, v: _folder(v), "goes": _goes, "rules": _rules}, most=MOST_RULES)
+KIT = blockflow.Kit(FIELDS, OWN, BLOCKS, {"folder": lambda r, v: _folder(v), "goes": _goes, "among": lambda r, v: _goes(r, v) if str(v or "").strip() else "", "rules": _rules}, most=MOST_RULES)
 
 
 def flow_of(rules: list[dict[str, Any]]) -> dict[str, Any]:
@@ -717,7 +840,7 @@ def flow_of(rules: list[dict[str, Any]]) -> dict[str, Any]:
         then = f"b{2 * i + 3}" if i + 1 < len(on) else last
         blocks += [{"id": f"b{2 * i + 1}", "kind": "ask", "if": r["if"], "yes": f"b{2 * i + 2}", "no": then}, {"id": f"b{2 * i + 2}", "kind": "folder", "to": r["to"], "then": then}]
     if scored:
-        blocks.append({"id": last, "kind": "weigh", "rules": scored, "level": "0", "unsure": ""})
+        blocks.append({"id": last, "kind": "weigh", "among": "", "rules": scored, "level": "0", "then": "", "unsure": ""})
     for r in named:
         if not r["on"]:
             n = len(blocks)
@@ -761,7 +884,8 @@ def as_rules(p: dict[str, Any]) -> bool:
     def plain(f: dict[str, Any]) -> Any:
         at = {b["id"]: i for i, b in enumerate(f["blocks"])}
         return at.get(f["start"]), [{k: at.get(v) if k in names else v for k, v in b.items()} for b in f["blocks"]]
-    return plain(p) == plain(flow_of(rules_of(p)["rules"]))
+    was, whole = unled(p)
+    return whole and plain(was) == plain(unled(flow_of(rules_of(was)["rules"]))[0])
 
 
 def worded(p: dict[str, Any]) -> dict[str, Any]:
@@ -780,6 +904,41 @@ def worded(p: dict[str, Any]) -> dict[str, Any]:
             out["rules"] = [one(r) for r in x["rules"]]
         return out
     return one(p) if "rules" in p else p | {"blocks": [one(b) for b in p["blocks"]]}
+
+
+def led(p: dict[str, Any]) -> dict[str, Any]:
+    """A policy as 0.30.0 to 0.32.0 kept it, with what a block that weighs can be told since: nothing, in each of its own."""
+    return p | {"blocks": [{"among": "", "then": "", **b} if b["kind"] == "weigh" else b for b in p["blocks"]]}
+
+
+def unled(p: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """And back: what of a flow those releases can say, and whether that is all of it. A block with the folder that was picked in
+    it is left out, and what led to it leads on."""
+    whole, gone, blocks = True, {}, []
+    for b in p["blocks"]:
+        if b["kind"] == "weigh":
+            whole &= not b.get("among") and not b.get("then")
+            b = {k: v for k, v in b.items() if k not in ("among", "then")}
+        if re.search(r"(?<!\{)\{\$?picked\b", json.dumps({k: v for k, v in b.items() if k not in ("rules", "id")}, ensure_ascii=False)):
+            whole, gone[b["id"]] = False, b[list(BLOCKS[b["kind"]].exits)[-1]]
+            continue
+        if b["kind"] == "weigh":
+            rules = [r for r in b["rules"] if not re.search(r"(?<!\{)\{\$?picked\b", json.dumps(r, ensure_ascii=False))]
+            whole &= len(rules) == len(b["rules"])
+            b["rules"] = rules
+        blocks.append(b)
+    return p | _joined(p["start"], blocks, gone), whole
+
+
+def _joined(start: str, blocks: list[dict[str, Any]], gone: dict[str, str]) -> dict[str, Any]:
+    """A flow without some of its blocks: what led to one leads to where it led."""
+    def on(i: str) -> str:
+        seen = set()
+        while i in gone and i not in seen:
+            seen.add(i)
+            i = gone[i]
+        return i
+    return {"start": on(start), "blocks": [b | {e: on(b[e]) for e in BLOCKS[b["kind"]].exits if e in b} for b in blocks]}
 
 
 def unworded(p: dict[str, Any]) -> tuple[dict[str, Any], bool]:
@@ -827,12 +986,7 @@ def unworded(p: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             whole, gone[b["id"]] = False, b[list(BLOCKS[b["kind"]].exits)[-1]]
         else:
             blocks.append(one)
-
-    def on(i: str) -> str:
-        while i in gone:
-            i = gone[i]
-        return i
-    return {"start": on(p["start"]), "blocks": [b | {e: on(b[e]) for e in BLOCKS[b["kind"]].exits} for b in blocks]}, whole
+    return _joined(p["start"], blocks, gone), whole
 
 
 def policy(d: Any) -> dict[str, Any]:
@@ -860,7 +1014,7 @@ def renamed(p: dict[str, Any], now: Callable[[str], str]) -> dict[str, Any]:
         return w | {"of": [c | {"value": now(c["value"]) if k == "folder" else goes(c["value"])} if k in ("folder", "goes") else c for c, k in zip(w["of"], kinds)]}
 
     def one(x: dict[str, Any]) -> dict[str, Any]:
-        return x | ({"if": where(x["if"])} if x.get("if") else {}) | ({"to": goes(x["to"])} if "to" in x else {}) | ({"rules": [one(r) for r in x["rules"]]} if "rules" in x else {})
+        return x | ({"if": where(x["if"])} if x.get("if") else {}) | {k: goes(x[k]) for k in ("to", "among") if x.get(k)} | ({"rules": [one(r) for r in x["rules"]]} if "rules" in x else {})
     return p | {"blocks": [one(b) for b in p["blocks"]]}
 
 
@@ -984,6 +1138,33 @@ def find(shelf: Shelf, asked: np.ndarray | None, where: dict[str, Any] | None, b
     return rows, sims[rows]
 
 
+# ── the photos that were put away, held to the policy again ───────────────
+
+
+def judged(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[tuple[str, float, float]]:
+    """Where the policy would have each of these if it were not where it is yet: the folder that comes first, as the storage
+    place names it ("": none does), how much it had, and how much the one the photo is in had."""
+    paths, kinds, out = dict(zip(shelf.folders, shelf.paths)), {b["id"]: b["kind"] for b in p["blocks"]}, []
+    went = walk(p, shelf, rows, _itself(shelf), here=True)
+    for f, gone, i in zip(went.folders, went.ways, rows):
+        own = shelf.folders[shelf.folder[i]]
+        best = f[0] if f else {"folder": own, "score": 0.0}
+        mine = next((x for x in f if x["folder"] == own), None)
+        # weighed first, and sent on to be divided within what came first: the dividing is what counts, not that it had been weighed too
+        led = mine and mine is not best and kinds[best["why"][0][0]] == "folder" and [mine["why"][0][0], "then"] in gone
+        out.append((paths.get(best["folder"]) or "/".join(x for x in (shelf.top, best["folder"]) if x), float(best["score"]), 0.0 if not mine or led else float(mine["score"])))
+    return out
+
+
+def again(p: dict[str, Any], shelf: Shelf, rows: np.ndarray, inside: str | None = None) -> Walk:
+    """Sends photos down the flow as if they were not where they are, each asked of the others: the first folder may be the one it is
+    in. `inside`: into the folders in this one alone."""
+    out = walk(p, shelf if inside is None else shelf.only(inside), rows, _itself(shelf), here=True)
+    if inside is not None:
+        out.folders = [[x for x in f if x["folder"] != inside and _under(x["folder"], inside)] for f in out.folders]
+    return out
+
+
 # ── how good a policy is, by what is already put away ─────────────────────
 
 
@@ -992,6 +1173,17 @@ def _asked(shelf: Shelf, n: int, seed: int) -> np.ndarray:
     held = np.bincount(shelf.folder[shelf.examples], minlength=len(shelf.folders)) if len(shelf) else np.zeros(0)
     may = np.flatnonzero(shelf.examples & (held[shelf.folder] > 1))
     return np.sort(np.random.default_rng(seed).choice(may, n, replace=False)) if len(may) > n else may
+
+
+TENTH = 10
+
+
+def _fairly(shelf: Shelf, rows: np.ndarray) -> list[tuple[Shelf, np.ndarray]]:
+    """The photos asked about, each with a shelf whose eye it did not teach: together where they are few among all, else a fifth of
+    them at a time, so that enough are left to teach."""
+    if shelf.eye is None:
+        return [(shelf, rows)]
+    return [(shelf.without(x), x) for x in np.array_split(rows, 1 if len(rows) * TENTH < shelf.examples.sum() else 5) if len(x)]
 
 
 def _itself(shelf: Shelf) -> Hide:
@@ -1029,11 +1221,14 @@ def trial(p: dict[str, Any], shelf: Shelf, n: int = ASKED, seed: int = 1) -> dic
     rows = _asked(shelf, n, seed)
     if not len(rows):
         return {"n": 0}
+    fair = _fairly(shelf, rows)
     own = [shelf.folders[f] for f in shelf.folder[rows]]
     out: dict[str, Any] = {"n": len(rows)}
     for name, hide in (("", _itself(shelf)), ("fresh", _its_day(shelf))):
-        went = walk(p, shelf, rows, hide, here=True)
-        rank = np.array([next((i for i, x in enumerate(f) if x["folder"] == mine), 10 ** 6) for f, mine in zip(went.folders, own)])
+        parts = [walk(p, s, some, hide, here=True) for s, some in fair]
+        went = Walk([x for w in parts for x in w.folders], [x for w in parts for x in w.ways], parts[0].known)
+        # a folder in the one it is in says that too, and more: a policy that divides the folders is not wrong because it was not asked yet
+        rank = np.array([next((i for i, x in enumerate(f) if x["folder"] == mine or (mine and x["folder"].startswith(mine + "/"))), 10 ** 6) for f, mine in zip(went.folders, own)])
         got = {"first": _share(rank, 1), "shown": _share(rank, SHOWN)}
         if name:
             out[name] = got
@@ -1093,6 +1288,7 @@ def fit(shelf: Shelf, n: int = ASKED, seed: int = 2) -> dict[str, Any]:
     rows = _asked(shelf, min(n, max(100, 10 ** 6 // max(len(shelf.folders), 1))), seed)
     if len(rows) < 20:
         return flow_of(listed(START))
+    shelf = shelf.without(rows) if len(rows) * TENTH < shelf.examples.sum() else shelf.without(None)
     tries = [listed([{"kind": k, **o}])[0] for k, x in KINDS.items() for o in x.tries]
     hides: tuple[tuple[Hide, dict[Any, Any], dict[Any, np.ndarray]], ...] = ((_itself(shelf), {}, {}), (_its_day(shelf), {}, {}))
 

@@ -81,7 +81,7 @@ export function folders(get: () => Library, changed: (lib: Library) => void): HT
     ready();
   }
   draw();
-  const about = [[words.leave, t('이 폴더로는 사진을 제안하지 않습니다. 사진은 그대로 보입니다.')], [words.books, t('그림을 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 제안하지도 않습니다.')], [words.inbox, t('여기 있는 사진이 정리에 모입니다.')]];
+  const about = [[t('보통 사진'), t('정하지 않은 폴더는 모두 이렇습니다. 든 사진이 서로의 본보기이면서, 자리가 맞는지도 계속 봅니다.')], [words.leave, t('이 폴더로는 사진을 제안하지 않고, 든 사진도 묻지 않습니다. 사진은 그대로 보입니다.')], [words.books, t('그림을 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 제안하지도 않습니다.')], [words.inbox, t('여기 있는 사진은 본보기가 되지 않고, 모두 정리를 기다립니다.')]];
   const el = section([t('폴더'), ' ', help([about.map(([a, b]) => [h('b', null, a), ': ', b, h('br')]), t('폴더에 정한 것은 그 안의 폴더에도 미칩니다.')])], whole, list.el);
   el.id = 'folders';
   return el;

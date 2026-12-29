@@ -114,7 +114,8 @@ class Block:
     run: Callable[[dict[str, Any], "Trip", list[int]], Iterable[tuple[str, list[int]]]]  # which of these leave by which exit ("": here)
     shows: Callable[[dict[str, Any], "Trip", list[int]], list[Said | None]] | None = None  # what it says of each while it is being written; None: not that one
     gives: Callable[["Kit", dict[str, Any]], Iterable[str]] = lambda kit, b: ()  # the variables known below it
-    quick: str = ""  # the exit all take when only the way to another block is asked
+    quick: str = ""  # the exit all take when only the way to another block is asked, unless another of its exits leads there
+    skip: Callable[[dict[str, Any], "Trip", list[int], str], None] | None = None  # and what it is taken to have come to, for those that leave by this exit
     side: str = ""  # the exit drawn to the right
     shape: str = "box"  # box · six (it asks) · round (it settles something)
 
@@ -563,6 +564,9 @@ def walk(kit: Kit, p: dict[str, Any], things: Any, rows: Sequence[int], mine: An
     """Sends things down the flow. `until`: no further than this block, by the quick way: also those that came to it."""
     trip = Trip(kit, things, rows, Known(kit, things, rows), [[] for _ in rows], mine)
     at: dict[str, list[int]] = {p["start"]: list(range(len(rows)))}
+    there = {until} if until else set()  # the blocks that lead to it
+    while more := {b["id"] for b in p["blocks"] if any(b[e] in there for e in kit.blocks[b["kind"]].exits)} - there:
+        there |= more
     for b in ordered(kit, p):
         some = sorted(at.get(b["id"], ()))
         if b["id"] == until:
@@ -570,7 +574,10 @@ def walk(kit: Kit, p: dict[str, Any], things: Any, rows: Sequence[int], mine: An
         if not some:
             continue
         kind = kit.blocks[b["kind"]]
-        for exit_, those in [(kind.quick, some)] if until and kind.quick else kind.run(b, trip, some):
+        way = next((e for e in kind.exits if b[e] in there), kind.quick) if until and kind.quick else ""
+        if way and kind.skip:
+            kind.skip(b, trip, some, way)
+        for exit_, those in [(way, some)] if way else kind.run(b, trip, some):
             for j in those:
                 trip.ways[j].append([b["id"], exit_])
             if exit_:

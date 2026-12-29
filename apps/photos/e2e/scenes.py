@@ -247,3 +247,21 @@ def odd(top: Path) -> None:
         put(f"여행/{name}/1.jpg", 160, 120, (70, 140, 170))
     put("세로로 긴 그림/1.jpg", 80, 2400, (200, 110, 60))
     put("가로로 긴 그림/1.jpg", 2400, 80, (60, 110, 200))
+
+
+def astray(top: Path, beside: Path) -> None:
+    """What a library comes to have with the years (again.js): two photos in a folder that is not theirs, one three times under three
+    names; and beside it folders of folders, one with nothing in it but scans in zips, of which one holds only another zip."""
+    away = top / "20240712_지리산"
+    for p in sorted((top / "20240501_제주").glob("PXL_*.jpg"))[2:4]:
+        p.rename(away / p.name)
+    one = sorted((top / "음식").glob("*.jpg"))[0]
+    for i in (1, 2):
+        (one.parent / f"{one.stem} ({i}).jpg").write_bytes(one.read_bytes())
+    rng = np.random.default_rng(77)
+    for v in (1, 2):
+        bound(beside / "스캔" / f"{v}권.zip", {f"{n:03d}.jpg": text(rng, n) for n in (1, 2, 3)})
+    with zipfile.ZipFile(beside / "스캔" / "모두.zip", "w") as z:
+        z.write(beside / "스캔" / "1권.zip", "1권.zip")
+    (beside / "사진들").mkdir()
+    (beside / "사진들" / "a.jpg").write_bytes(sorted((top / "음식").glob("*.jpg"))[1].read_bytes())

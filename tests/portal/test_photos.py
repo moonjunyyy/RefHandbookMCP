@@ -80,7 +80,7 @@ def app_for(tmp_path, key, site, model=str(MODEL), threads=2, **kw):
     s = Settings(audit_log=str(tmp_path / "a.log"), sso_issuer=ISS, site_file=str(SITE), photo_model=model, photo_threads=threads)
     app = create_app(s, Registry(":memory:"), key.public_key(), roots=f"{site}/data/{{user}}=storage,{site}/project/{{group}}=project",
                      data_dir=str(tmp_path / "state"), groups_of=lambda uid: ["lab"] if uid in ("alice", "carol") else [],
-                     projects_of=lambda uid: {"lab"} if uid in ("alice", "carol") else set(), photo_work=lambda d: photowork.index(d, threading.Event()), **kw)
+                     projects_of=lambda uid: {"lab"} if uid in ("alice", "carol") else set(), photo_work=photowork.index, **kw)
     return TestClient(app)
 
 
@@ -239,7 +239,7 @@ def test_what_a_policy_can_be_made_of_is_told_and_what_it_cannot_is_refused(clie
     lib = made(client, alice)
     d = client.get(f"{API}/{lib['id']}/policy", headers=alice).json()
     assert [k["id"] for k in d["tables"]["kinds"]] == ["near", "dated", "used", "named"]
-    assert {b["id"]: [e for e, _ in b["exits"]] for b in d["tables"]["blocks"]} == {"ask": ["yes", "no"], "folder": ["then"], "weigh": ["unsure"], "make": ["then"]}
+    assert {b["id"]: [e for e, _ in b["exits"]] for b in d["tables"]["blocks"]} == {"ask": ["yes", "no"], "folder": ["then"], "weigh": ["then", "unsure"], "make": ["then"]}
     assert [v for v, _ in next(k for k in d["tables"]["kinds"] if k["id"] == "near")["options"]["by"]["choices"]] == ["look", "time", "place", "number"]
     fields = {f["id"]: f for f in d["tables"]["fields"]}
     assert fields["camera"]["ops"][0]["choices"] == [["Pixel 9", "Pixel 9"]] and {v for v, _ in fields["kind"]["ops"][0]["choices"]} == {"jpg", "png"}
@@ -506,8 +506,8 @@ def to(id_, folder, then=""):
     return {"id": id_, "kind": "folder", "to": folder, "then": then}
 
 
-def weigh(id_, *rules, level="0", unsure=""):
-    return {"id": id_, "kind": "weigh", "rules": list(rules), "level": level, "unsure": unsure}
+def weigh(id_, *rules, level="0", unsure="", **more):
+    return {"id": id_, "kind": "weigh", "rules": list(rules), "level": level, "unsure": unsure, **more}
 
 
 ROWS = [("20240101_a", 19723, 0, "a1.jpg"), ("20240101_a", 19723, 0, "a2.jpg"), ("20240201_b", 19754, 1, "b1.jpg"), ("20240201_b", 19754, 1, "b2.jpg"),
@@ -670,7 +670,7 @@ def test_the_policies_kept_as_rules_go_over_to_flows_with_their_store(tmp_path):
     assert photos_.to_flow(db)
     photos_.flowed(db)
     kept = dict(db.execute("SELECT id, policy FROM libraries"))
-    assert {k: v for k, v in json.loads(kept["a"]).items() if k != "was"} == photorules.policy(rules) and kept["b"] == "not json" and not photos_.to_flow(db)
+    assert {k: v for k, v in json.loads(kept["a"]).items() if k != "was"} == photorules.unled(photorules.policy(rules))[0] and kept["b"] == "not json" and not photos_.to_flow(db)
     assert db.execute("SELECT trial FROM libraries ORDER BY id").fetchall() == [("{}",), ('{"n": 3}',)]
     # and back, for the release before
     photos_.ruled(db)
@@ -722,7 +722,7 @@ def test_what_0_29_0_kept_comes_back_to_the_letter_and_the_rest_as_far_as_it_cou
     assert "the same as before" in stores.check(path, vault.FORM)[1]
     kept = photos_.Kept(stores.connect(path, vault.FORM, isolation_level=None), threading.RLock())
     of = {x.id: x for x in kept.all()}
-    assert of["plain"].policy == old["plain"] and all(set(x.policy) == {"start", "blocks"} and x.trial == {"n": 70} for x in of.values())
+    assert photorules.unled(of["plain"].policy) == (old["plain"], True) and all(set(x.policy) == {"start", "blocks"} and x.trial == {"n": 70} for x in of.values())
     now = of["braces"].policy
     assert [b["if"]["of"][0]["value"] for b in now["blocks"][:3]] == ["{{해}}", "{*}.jpg", r"^(?P<해>\d{4})_\{해\}_\d{2}"] and now["blocks"][3]["to"] == "{{{해}}}/}}{{" and photorules.policy(now) == now
     s = shelf(["", "x"], [("x", 1, 0, "a.jpg"), ("", 1, 0, "2024_{해}_05.jpg"), ("", 1, 0, "{abc}.jpg"), ("", 1, 0, "2024_{4}_05.jpg")])
@@ -867,6 +867,7 @@ def test_a_page_asks_again_for_the_pictures_that_are_still_to_come(client, key, 
     broken = at.ids(["사진/broken.jpg"])["사진/broken.jpg"]
     at.db.execute("UPDATE photos SET read = 0 WHERE id = ?", (ids[1],))
     at.small_of(ids[1]).unlink()
+    at.changed()
     r = client.get(f"{API}/{lib['id']}/thumbs?ids={','.join(map(str, [*ids, broken]))}", headers=alice)
     head, _ = unpack(r.content)
     assert [x["id"] for x in head["items"]] == [ids[0], ids[2]] and head["later"] == [ids[1]] and r.headers["cache-control"] == "no-store" and json.loads(at.said("want")) == [ids[1]]
@@ -1022,8 +1023,8 @@ def test_a_zip_of_scans_is_a_book_among_the_folders(client, key, site, monkeypat
     one = client.get(f"{API}/{lid}", headers=h).json()
     assert [(f["path"], f["n"], f["book"], f["target"], f["waiting"]) for f in one["folders"]] == [
         ("모험/1권.zip", 11, True, False, False), ("모험/2권.CBZ/1화", 1, True, False, False), ("모험/2권.CBZ/2화", 1, True, False, False), ("모험/10권", 1, True, False, False)]
-    assert (one["photos"], one["read"], one["wrong"]) == (14, 14, 1)
-    assert client.get(f"{API}/{lid}/faults", headers=h).json()["faults"] == [{"path": "만화/모험/망가진.zip", "why": "zip 을 열 수 없습니다. 파일이 온전한지 확인해 주세요."}]
+    assert (one["photos"], one["read"], one["wrong"]) == (14, 14, 2)  # one is broken, one holds no picture
+    assert client.get(f"{API}/{lid}/faults", headers=h).json()["faults"] == [{"path": "만화/글.zip", "why": "그림이 들어 있지 않은 zip 입니다. zip 안에 든 zip 은 열지 않습니다."}, {"path": "만화/모험/망가진.zip", "why": "zip 을 열 수 없습니다. 파일이 온전한지 확인해 주세요."}]
     pages = photos(client, h, lid, folder="모험/1권.zip", order="name")["photos"]
     assert [p["name"] for p in pages] == [f"{i}.jpg" for i in range(1, 12)] and (pages[0]["width"], pages[0]["height"]) == (300, 420)
     assert len(unpack(client.get(f"{API}/{lid}/thumbs?ids={pages[0]['id']}", headers=h).content)[0]["items"]) == 1

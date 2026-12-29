@@ -27,16 +27,21 @@ export function kitOf(lib: () => Library, tables: Tables): Kit {
       const at = button(folderName(o.now), async () => { const f = await pickFolder(lib(), t('폴더 고르기'), { now: o.now, any: true }); if (f !== null) { o.put(f); at.textContent = folderName(f); } }, 'secondary');
       return at;
     } },
-    goes: { fill: goes, words: v => wordsOf(v, tables.own), lines: v => [{ text: wordsOf(v, tables.own), folder: true }] },
+    goes: { fill: o => goes(o), words: v => wordsOf(v, tables.own), lines: v => [{ text: wordsOf(v, tables.own), folder: true }] },
+    among: { blank: true, fill: o => goes(o, true), words: v => wordsOf(v, tables.own), lines: v => (v ? [{ text: t('{folder} 안에서', { folder: wordsOf(v, tables.own) }) }] : []) },
     rules: { bare: true, fill: rules, hint: v => ((v as Rule[]).some(r => r.on) ? '' : t('규칙을 더하세요')), lines: v => (v as Rule[]).filter(r => r.on).map(r => ({ text: ruleWords(tables, r) + (r.if.of.length ? ' *' : ''), end: tables.how.find(x => x[0] === r.how)![1] })) },
   } };
 
-  /** A folder that is there, or one named by what each photo says. */
-  function goes(o: Filling): Child {
-    const el = h('div', { class: 'goes-to' });
-    const draw = (now: string): void => el.replaceChildren(
-      wordsField({ value: now, label: o.label, known: o.known, forms: tables.forms, live: o.live, placeholder: '{yyyy}/{mm}', put: o.put }),
-      button(t('폴더 고르기…'), async () => { const f = await pickFolder(lib(), t('넣을 폴더')); if (f) { o.put(plainly(f)); draw(plainly(f)); } }, 'secondary'));
+  /** A folder that is there, or one named by what each photo says: in the one it is in, or in the one a block picked. `among`: the
+   * one whose folders are weighed, or none. */
+  function goes(o: Filling, among = false): Child {
+    const el = h('div', { class: 'goes-to' }), put = (v: string): void => { o.put(v); draw(v); };
+    const inside: [string, string, string][] = among ? [[t('지금 있는 폴더 안에서'), '{folder}', t('안에 폴더가 없으면 그 옆 폴더들에서')], [t('모든 폴더에서'), '', '']]
+      : [[t('지금 있는 폴더 안의 달마다'), '{folder}/{yyyy}-{mm}', t('제주 → 제주/2024-05')], [t('지금 있는 폴더 안의 카메라마다'), '{folder}/{camera}', t('제주 → 제주/Pixel 9')], [t('고른 폴더 안의 달마다'), '{picked}/{yyyy}-{mm}', t('견주어 고른 다음에')], [t('맨 위의 연도와 달마다'), '{yyyy}/{mm}', '2024/05']];
+    const more = h('button', { type: 'button', class: 'secondary', 'aria-haspopup': 'menu', onclick: () => { menu(more, [{ items: inside.map(([label, v, detail]) => ({ label, detail, run: () => put(v) })) }]); } }, t('폴더 안으로…'));
+    const draw = (now: string): void => el.replaceChildren(  // the field last: while one writes in it the variables open below it
+      h('span', { class: 'actions' }, button(t('폴더 고르기…'), async () => { const f = await pickFolder(lib(), among ? t('어느 폴더 안에서') : t('넣을 폴더'), { any: among }); if (f) put(plainly(f)); }, 'secondary'), more),
+      wordsField({ value: now, label: o.label, known: o.known, forms: tables.forms, live: o.live, placeholder: among ? t('모든 폴더') : '{yyyy}/{mm}', put: o.put }));
     draw(o.now);
     return el;
   }

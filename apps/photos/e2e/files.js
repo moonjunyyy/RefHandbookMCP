@@ -62,7 +62,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   // ── what is done to photos is done to the files ──
   await open(at, '.cover img[src]');
   await menuOf('.cover[data-folder="음식"]');
-  step('폴더의 메뉴는 파일 앱의 것과 같다', (await menuItems()).join('|') === '열기|여기에 올리기…|여기에 폴더 올리기…|내려받기|옮기기…|이름 바꾸기·옮기기…|책으로 보기|파일에서 보기|지우기', (await menuItems()).join('|'));
+  step('폴더의 메뉴는 파일 앱의 것과 같다', (await menuItems()).join('|') === '열기|여기에 올리기…|여기에 폴더 올리기…|내려받기|옮기기…|이름 바꾸기·옮기기…|책으로 보기|이 폴더 정리하기…|파일에서 보기|지우기', (await menuItems()).join('|'));
   await page.screenshot({ path: require('path').join(__dirname, '../../../web/e2e/out/files-cover-menu.png') });
   await pick('이름 바꾸기·옮기기…');
   await page.fill('dialog[open] input', '먹은 것');

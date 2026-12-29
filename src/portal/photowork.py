@@ -17,6 +17,7 @@ picture looked at among others would come out a little otherwise each time."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -26,6 +27,7 @@ import stat
 import sys
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -34,9 +36,14 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from . import filecore, photozip
-from .photoindex import GONE, LONG, SHORT, Index, full, is_picture, small
+import numpy as np
 
+from . import filecore, photoeye, photorules, photozip
+from .photoindex import GONE, LONG, READING, SHORT, Index, full, is_picture, small
+
+ENDS = 65536  # bytes of either end of a file, by which most that are as large as another are told apart
+ASKED = 128  # photos held to the policy at once
+AGAIN_FROM = 200  # photos moved since, or a fiftieth of them if that is more, from which all are held to it again
 BATCH = 32  # photos read before the next are chosen: what a page came to show meanwhile goes first
 EARLY = 1.0  # seconds of a first walk after which what it found is told
 LARGEST = 300_000_000  # pixels of a picture that is opened
@@ -48,10 +55,10 @@ NAMED = re.compile(r"(?<!\d)((?:19|20)\d\d)[-._]?(0[1-9]|1[0-2])[-._]?(0[1-9]|[1
 
 
 def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, float], dict[str, tuple[int, float]]] | None = None,
-         tell: Callable[[dict[str, tuple[int, float]]], None] | None = None) -> dict[str, tuple[int, float]]:
+         tell: Callable[[dict[str, tuple[int, float]]], None] | None = None, others: list[str] | None = None) -> dict[str, tuple[int, float]]:
     """Every photo under these folders of a place: {path: (size, mtime)}. A name with a dot first, a link and what is no
     regular file are left out; a folder that is not there holds nothing. `bound`: the pages of a zip, asked for each there is.
-    `tell` hears of what was found every second or so, while it goes on."""
+    `tell` hears of what was found every second or so, while it goes on; `others` is given the archives that are not read here."""
     found: dict[str, tuple[int, float]] = {}
     told, at_ = 0, time.monotonic()
     zips: list[tuple[str, int, float]] = []
@@ -73,6 +80,8 @@ def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, fl
                     found[f"{at}{e.name}"] = (st.st_size, st.st_mtime)
                 elif bound and stat.S_ISREG(st.st_mode) and photozip.is_zip(e.name):
                     zips.append((f"{at}{e.name}", st.st_size, st.st_mtime))
+                elif others is not None and stat.S_ISREG(st.st_mode) and photozip.is_other(e.name):
+                    others.append(f"{at}{e.name}")
         for name in inner:
             try:
                 sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
@@ -94,8 +103,14 @@ def walk(place: filecore.Storage, tops: list[str], bound: Callable[[str, int, fl
             down(fd, f"{top}/" if top else "")
         finally:
             os.close(fd)
-    for z in zips:
+    if tell and zips and len(found) > told:
+        tell(dict(islice(found.items(), told, None)))
+        told, at_ = len(found), time.monotonic()
+    for z in zips:  # a folder may hold nothing but these, and each is to be opened: they are told of as they are
         found |= bound(*z)  # type: ignore[misc]
+        if tell and time.monotonic() - at_ > EARLY and len(found) > told:
+            tell(dict(islice(found.items(), told, None)))
+            told, at_ = len(found), time.monotonic()
     return found
 
 
@@ -233,17 +248,35 @@ class Eye:
         return small(out.reshape(-1, out.shape[-1])[0])  # the first token stands for the whole picture
 
 
-# ── the process ───────────────────────────────────────────────────────────
+# ── a library, from its folders to what does not fit ──────────────────────
 
 
 def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
+    """All there is to do for a library, in its order, until nothing is left or it is told to end (another library's turn: the
+    next run goes on from here): its folders are walked, its photos read, the files that are one and the same found, what is in
+    the pictures looked at, and those that were put away held to the policy."""
     at = Index(Path(d["index"]))
     place = filecore.Storage(Path(d["root"]), ro=True)
-    n = {"new": 0, "gone": 0, "read": 0, "looked": 0}
-    at.stopped()
-    at.cut()
-    top, inbox, books = d["top"], d.get("inbox") or [], [full(x, d["top"]) for x in d.get("books") or []]
+    n = {"new": 0, "gone": 0, "read": 0, "looked": 0, "judged": 0}
+    try:
+        at.stopped()
+        at.cut()
+        if d.get("walk", True) and not walked(at, place, d, n, ended):
+            return n
+        read_all(at, place, d, n, ended)
+        same(at, place, ended)
+        if d.get("policy") and not ended.is_set():
+            judge(at, d, n, ended)
+    finally:
+        at.close()
+    return n
+
+
+def walked(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> bool:
+    """The folders as they are now. False: they went elsewhere meanwhile, and what was seen is not taken."""
+    top, inbox = d["top"], d.get("inbox") or []
     zips: dict[str, tuple[int, float, int, str]] = {}
+    empty, since, begun = not at.counts()["photos"], at.said("stirred"), time.monotonic()
 
     def bound(path: str, size: int, mtime: float) -> dict[str, tuple[int, float]]:
         """The pages of a zip: as they are written down, or, of one that is new, from its own list. They are as old as it is."""
@@ -251,25 +284,32 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
         if held is None:
             why, held = "", {}
             if ended.is_set():
-                return held  # the next one opens it
+                n["again"] = 1  # the next run opens it
+                return held
             try:
                 with photozip.Zips(place, is_picture) as z:
                     held = {f"{path}/{name}": (i.file_size, mtime) for name, i in z.pages(path).items()}
+                why = "" if held else photozip.EMPTY
             except photozip.Shut as e:
                 why = str(e)
             except (OSError, ValueError):  # it could not be reached: tried again the next time
                 why, mtime = photozip.BROKEN, -1.0
         zips[path] = size, mtime, len(held), why
         return held
-    since = at.said("stirred")
-    found = walk(place, [top, *(full(x, top) for x in inbox)], bound, None if at.counts()["photos"] else at.first)
+    others: list[str] = []
+    found = walk(place, [top, *(full(x, top) for x in inbox)], bound, at.first if empty else None, others)
     met = at.meet(found, since) if stands(place, top) else None
     if met is None:  # moved while it was walked: what was seen is not how it is. Whoever moved it on a page has asked for another walk
-        at.close()
-        return n
+        return False
     n["new"], n["gone"] = met
-    at.binds(zips)
+    at.binds(zips | {p: (0, 0.0, 0, photozip.OTHER) for p in others})
     at.say("walked", str(int(datetime.now().timestamp())))
+    at.say("walk took", f"{time.monotonic() - begun:.1f}")
+    return True
+
+
+def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> None:
+    top, inbox, books = d["top"], d.get("inbox") or [], [full(x, d["top"]) for x in d.get("books") or []]
     threads, ahead = max(1, int(d.get("threads") or 1)), at.covers()
     eye: Eye | None = None
     zips_open = photozip.Zips(place, is_picture)  # those a batch is in
@@ -290,7 +330,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
             return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?" if there else GONE}, b""
 
     with ThreadPoolExecutor(threads) as pool:
-        more = True
+        more, told = True, time.monotonic()
         while more and not ended.is_set():
             todo = at.unread(BATCH, top, inbox, ahead)
             at.reading([i for i, _, _ in todo])
@@ -314,18 +354,103 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
                     except Exception as e:  # noqa: BLE001
                         at.learned(pid, {"wrong": f"look: {type(e).__name__}: {e}"})
                 n["looked"] += at.take(looks)
-            if todo or lent:
-                at.changed()
             more = bool(todo or lent)
+            if more and time.monotonic() - told > EARLY or not more and n["read"] + n["looked"]:  # a page has something new to ask for
+                at.changed()
+                told = time.monotonic()
         if ended.is_set():  # what was lent to this process is free again at once
-            at.db.execute("UPDATE photos SET wrong = '' WHERE wrong = 'reading'")
+            at.db.execute("UPDATE photos SET wrong = '' WHERE wrong = ?", (READING,))
             at.give_back([r[0] for r in at.db.execute("SELECT id FROM photos WHERE look IS NULL AND lent > 0")])
-    at.close()
-    return n
+            at.changed()
+
+
+# ── files that are one and the same ───────────────────────────────────────
+
+
+def hashed(f: Any, size: int, whole_: bool) -> str:
+    """What is in a file as one number; or, first, of its two ends alone: most files as large as another are told apart by that."""
+    h = hashlib.blake2b(digest_size=16)
+    if whole_:
+        while part := f.read(1 << 20):
+            h.update(part)
+        return h.hexdigest()
+    h.update(f.read(ENDS))
+    if size > 2 * ENDS:
+        f.seek(size - ENDS)
+    h.update(f.read(ENDS))
+    return ("" if size <= 2 * ENDS else "~") + h.hexdigest()
+
+
+def same(at: Index, place: filecore.Storage, ended: threading.Event) -> None:
+    """Finds the files, and the zips, that are another's copy to the last bit. Only files as large as another are opened."""
+    found = False
+    for whole_ in (False, True):
+        for zips in (False, True):
+            while not ended.is_set() and (some := at.unhashed(BATCH, whole_, zips)):
+                got = []
+                for key, path, size in some:
+                    try:
+                        f, now = place.open_file(path)
+                        with f:
+                            got.append((key, hashed(f, size, whole_) if now == size else f"?{path}"))
+                    except (OSError, ValueError):
+                        got.append((key, f"?{path}"))  # it is not there now: no other's copy
+                at.hashes(got, zips)
+                found = True
+    if found:
+        at.changed()
+
+
+# ── those that were put away, held to the policy ──────────────────────────
+
+
+def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> None:
+    """Asks of every photo that was put away where the policy would have it now, were it not there yet (photorules.judged): what
+    says another folder is shown to the person among what does not fit. What was asked once is asked again when the photo is
+    elsewhere, or the policy is another; and when much was moved since, all of it: each folder is what is in it."""
+    shelf = at.shelf(d["top"], d.get("inbox"), d.get("leave"), d.get("used"), books=d.get("books"), right=d.get("right") or ())
+    rows = np.flatnonzero(shelf.examples & ~shelf.right)
+    if not len(rows):
+        at.say("judged", "")
+        return
+    old = at.judged()
+    folders = np.array([old.get(int(i), "\0") == shelf.paths[f] for i, f in zip(shelf.ids[rows], shelf.folder[rows])], bool)
+    key = hashlib.blake2b(json.dumps([d["policy"], sorted(d.get("leave") or []), sorted(d.get("books") or []), sorted(d.get("inbox") or [])], sort_keys=True).encode(), digest_size=8).hexdigest()
+    was = json.loads(at.said("judged") or "{}")
+    moved = int((~folders).sum())
+    if was.get("key") != key or (was.get("whole") and moved > max(AGAIN_FROM, len(rows) // 50)):
+        at.judge([], True)
+        folders[:] = False
+        eye, said = photoeye.teach(shelf)
+        photoeye.keep(at.folder, eye)
+        was = {"key": key, "taught": said, "eye": uuid.uuid4().hex[:8]}
+        at.say("judged", json.dumps(was))
+        at.changed()
+    shelf.eye = photoeye.kept(at.folder)
+    todo, told = rows[~folders], time.monotonic()
+    threads = max(1, int(d.get("threads") or 1))
+    with ThreadPoolExecutor(threads) as pool:
+        for k in range(0, len(todo), ASKED * threads):
+            if ended.is_set():
+                return
+            parts = [todo[i:i + ASKED] for i in range(k, min(k + ASKED * threads, len(todo)), ASKED)]
+            asked = lambda part: photorules.judged(d["policy"], shelf, part)  # noqa: E731
+            got = [asked(parts[0]), *pool.map(asked, parts[1:])] if not k else list(pool.map(asked, parts))  # the first alone: what is worked out once is there for the others
+            at.judge([(int(shelf.ids[r]), shelf.paths[shelf.folder[r]], *x) for part, xs in zip(parts, got) for r, x in zip(part, xs)])
+            n["judged"] += sum(map(len, parts))
+            if time.monotonic() - told > 5:
+                at.changed()
+                told = time.monotonic()
+    if len(todo) or not was.get("whole"):
+        at.say("judged", json.dumps(was | {"whole": True}))
+        at.changed()
+
+
+# ── the process ───────────────────────────────────────────────────────────
 
 
 def main(argv: list[str]) -> int:
-    what, d = argv[0], json.loads(argv[1])
+    what, d = argv[0], json.loads(argv[1] if len(argv) > 1 else sys.stdin.read())  # what is said of a library may be longer than a command can be
     try:
         os.nice(19 if what == "index" else 5)
     except OSError:

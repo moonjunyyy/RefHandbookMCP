@@ -24,11 +24,12 @@ async function ask(q) {
   });
 }
 
+const all = () => start({ PHOTO_AGAIN: '1' });  // for the measures, which start nothing themselves: with photos that are out of place and files that are the same
 const L = '/photos/_', B = '/photos/_books', O = '/photos/_odd';  // the libraries there are, by names the measures can write down: their own are made up anew each time
 module.exports = {
   start, ask,
   guides: ['photos-policy'],
-  pages: [['/photos', '.library'], [L, '.cover img[src]'], [`${L}?all=1`, '.shot img[src]'], [B, '.cover img[src]'], [`${B}?folder=${encodeURIComponent('만화/모험')}`, '.cover img[src]'], [`${B}?folder=${encodeURIComponent('만화/모험/1권')}`, '.shot img[src]'], [`${L}/sort`, '.sort-group .shot'], [`${L}/policy`, '.trial-line'], [O, '.cover img[src]'], [`${O}/policy`, '.many-one']],
+  pages: [['/photos', '.library'], [L, '.cover img[src]'], [`${L}?all=1`, '.shot img[src]'], [B, '.cover img[src]'], [`${B}?folder=${encodeURIComponent('만화/모험')}`, '.cover img[src]'], [`${B}?folder=${encodeURIComponent('만화/모험/1권')}`, '.shot img[src]'], [`${L}/sort`, '.sort-group .shot'], [`${L}/sort?of=astray`, '.sort-group .shot'], [`${L}/sort?of=same`, '.same-one'], [`${L}/policy`, '.trial-line'], [O, '.cover img[src]'], [`${O}/policy`, '.many-one']],
   /** The answer to a request, or null: it is not for this app. */
   async answer(route, { req, path: p, uid, json }) {
     if (p.startsWith('/apps/photos/model/')) {
@@ -37,9 +38,9 @@ module.exports = {
     }
     const raw = /^\/vault\/api\/v1\/storage\/(\w+)\//.exec(p);
     if (p === '/photos/api/v1/at' && !ready) return json(200, { libraries: [] });  // the files' pages alone: nobody asked for photos
-    if (!p.startsWith('/photos/api/v1/') && !(raw && raw[1] === (await start()).place)) return null;
+    if (!p.startsWith('/photos/api/v1/') && !(raw && raw[1] === (await all()).place)) return null;
     if (!uid) return json(401, { error: 'sign in first' });
-    const url = new URL(req.url()), at = url.pathname.replace('/libraries/_books', `/libraries/${(await start()).books}`).replace('/libraries/_odd', `/libraries/${(await start()).odd}`).replace(/\/libraries\/_(?=\/|$)/, `/libraries/${(await start()).library}`);
+    const url = new URL(req.url()), at = url.pathname.replace('/libraries/_books', `/libraries/${(await all()).books}`).replace('/libraries/_odd', `/libraries/${(await all()).odd}`).replace(/\/libraries\/_(?=\/|$)/, `/libraries/${(await all()).library}`);
     return route.fulfill(await ask({ method: req.method(), path: at + url.search, headers: req.headers(), body: (req.postDataBuffer() ?? Buffer.from('')).toString('base64') }));
   },
 };
