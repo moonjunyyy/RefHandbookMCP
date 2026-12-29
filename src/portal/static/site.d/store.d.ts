@@ -9,6 +9,8 @@ export interface Store {
     get<T>(key: string, held?: Set<string> | null): Promise<T | null>;
     /** Keep a value. False: the account did not take it, and it stays in this browser. */
     put(key: string, value: unknown): Promise<boolean>;
+    /** Forget a value, here and in the account. False: the account still has it. */
+    drop(key: string): Promise<boolean>;
     /** Keep a value once `ms` pass without another for the same key. */
     putSoon(key: string, value: unknown, ms: number, done?: (ok: boolean) => void): void;
     /** Send what waits for its pause of quiet now (a page being left). */

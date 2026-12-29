@@ -28,6 +28,8 @@ export interface Entry {
   mode?: number;    // its rwx bits, where the place says them
   label?: string;   // the name as the tree shows it (a note without its .md)
   blank?: boolean;  // opens outside the page (a raw file, in a new tab)
+  leaf?: boolean;   // a folder with none in it, as the place shows it: a row, nothing to unfold
+  note?: string;    // a word at the row's end: how many are in it
 }
 
 /** A thing that went from one path to another. */
@@ -87,6 +89,8 @@ export interface Explorer {
   head(dir: () => string): HTMLElement;
   /** Open the folders above `path` (and it, when it is a folder) and mark it. */
   reveal(path: string): Promise<void>;
+  /** Open the folders down to `path`; its row, when it has one. What is marked stays marked. */
+  unfold(path: string): Promise<HTMLElement | null>;
   /** List the tree again as it stands (the open folders stay open). */
   refresh(): Promise<void>;
   /** An entry's actions: at its row, and at the head of the page that shows it (`here`: no "open"). */
@@ -143,19 +147,20 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   function mark(): void {
     for (const li of tree.querySelectorAll<HTMLElement>('li.current')) li.classList.remove('current');
-    if (!current) return;
-    const at = tree.querySelector<HTMLElement>(`li[data-path="${CSS.escape(current)}"]`)
-      ?? tree.querySelector<HTMLElement>(`details[data-dir="${CSS.escape(current)}"]`)?.parentElement;
-    at?.classList.add('current');
+    if (current) rowOf(current)?.classList.add('current');
   }
+
+  const rowOf = (path: string): HTMLElement | null => tree.querySelector<HTMLElement>(`li[data-path="${CSS.escape(path)}"]`)
+    ?? tree.querySelector<HTMLElement>(`details[data-dir="${CSS.escape(path)}"]`)?.parentElement ?? null;
 
   function row(e: Entry): HTMLElement {
     const more = menuButton(() => menu(e), t('{name} 의 메뉴', { name: e.name }));
-    if (e.kind === 'dir') {
+    const note = e.note && h('span', { class: 'badge' }, e.note);
+    if (e.kind === 'dir' && !e.leaf) {
       const sub = h('ul', { class: 'tree' });
       const href = src.href(e);
       const d = h('details', { 'data-dir': e.path, open: open.has(e.path) },
-        drag(onMenu(h('summary', null, fileMark(e), href ? anchor(href, e.label ?? e.name) : (e.label ?? e.name)), () => menu(e)), e), sub);
+        drag(onMenu(h('summary', null, fileMark(e), href ? anchor(href, e.label ?? e.name) : (e.label ?? e.name), note), () => menu(e)), e), sub);
       d.addEventListener('toggle', () => {
         if (d.open) open.add(e.path); else open.delete(e.path);
         keep();
@@ -164,10 +169,10 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       if (d.open) void fill(sub, e.path);  // a closed one when it is opened: a vault's thousands of rows are not drawn to be hidden
       return h('li', { class: 'dir' }, d, more);
     }
-    const href = e.kind === 'file' ? src.href(e) : null;
+    const href = e.kind === 'other' ? null : src.href(e);
     const name = e.label ?? e.name;
     return drag(onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path }, fileMark(e),
-      href ? (e.blank ? h('a', { href, target: '_blank', rel: 'noopener' }, name) : anchor(href, name)) : name, more), () => menu(e)), e);
+      href ? (e.blank ? h('a', { href, target: '_blank', rel: 'noopener' }, name) : anchor(href, name)) : name, note, more), () => menu(e)), e);
   }
 
   /** Draw a folder's entries into its list: at once where they are at hand or were listed before, then as the place says. */
@@ -195,8 +200,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     });
   }
 
-  async function reveal(path: string): Promise<void> {
-    current = path;
+  async function unfold(path: string): Promise<HTMLElement | null> {
     let dir = '';
     for (const part of path.split('/').filter(Boolean)) {
       dir = inside(dir, part);
@@ -206,6 +210,12 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       if (!d.open) { open.add(dir); keep(); d.open = true; }
       if (!sub.dataset.filled) await fill(sub, dir);
     }
+    return rowOf(path);
+  }
+
+  async function reveal(path: string): Promise<void> {
+    current = path;
+    await unfold(path);
     mark();
   }
 
@@ -500,5 +510,5 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   takeDrops(tree);
   void fill(tree, '');
-  return { tree, head, reveal, refresh, menu, makeFolder, newFile, move, moveTo, remove, drag, send, takeDrops };
+  return { tree, head, reveal, unfold, refresh, menu, makeFolder, newFile, move, moveTo, remove, drag, send, takeDrops };
 }

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 
 import pytest
 
@@ -54,6 +55,84 @@ def test_the_sandbox_needs_the_site_sign_in_and_writes_come_from_its_pages(clien
     assert client.get(V1 + "/containers").status_code == 401 and call(client, "GET", "/containers", uid="nobody").status_code == 401
     assert call(client, "PUT", "/containers/x", {}, write_header=False).status_code == 403
     assert call(client, "PUT", "/containers/x", {}, origin="https://evil.example").status_code == 403
+
+
+def measured(c, path=""):
+    for _ in range(200):
+        d = call(c, "GET", "/use/folder" + (f"?path={path}" if path else "")).json()
+        if not d["busy"]:
+            return d
+        time.sleep(0.05)
+    raise AssertionError("never measured")
+
+
+def test_how_much_the_workspace_holds_is_said_by_folder_with_when_each_last_changed(client, monkeypatch):
+    from refhandbook.agents import usage
+
+    work = ws_of().work
+    for name, n in (("forks/a/x.bin", 3000), ("forks/b.bin", 1000), ("notes.txt", 10)):
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_bytes(b"x" * n)
+        os.utime(work / name, (1e9, 1e9))  # an old date of whoever packed it
+    os.link(work / "forks/b.bin", work / "again.bin")  # one file under two names is one file's room
+    (work / "out").symlink_to("/usr")
+    first = call(client, "GET", "/use").json()
+    assert first["work"] == {"path": "", "busy": True} and first["filesystem"]["total"] >= first["filesystem"]["free"] > 0  # nobody waits for the walk
+    d = measured(client)
+    by = {x["name"]: x for x in d["names"]}
+    assert set(by) == {"forks", "notes.txt", "again.bin", "out"} and d["files"] == 4 and by["out"]["size"] < 100 and not by["out"]["dir"]
+    assert by["forks"]["dir"] and by["forks"]["size"] + by["again.bin"]["size"] == pytest.approx(4000, abs=40000) and time.time() - by["notes.txt"]["last"] < 60
+    assert d["names"][0]["name"] == "forks" and d["more"] == {"n": 0, "size": 0}
+    assert [x["name"] for x in measured(client, "forks")["names"]] != [] and measured(client, "forks")["path"] == "forks"
+    assert call(client, "GET", "/use/folder?path=out").status_code == 400 and call(client, "GET", "/use/folder?path=../..").status_code == 400
+    assert call(client, "GET", "/use").json()["work"]["size"] == d["size"]  # the last measure, at once
+    monkeypatch.setattr(usage.walk, "NAMED", 1)
+    assert usage.walk.walk(str(work))["more"]["n"] == 3
+
+
+def test_the_file_view_says_how_near_its_place_is_to_its_limit_and_what_is_removed_there_counts_at_once(client):
+    files = lambda method, path="": client.request(method, f"/agents/api/v1/files?path={path}", headers={  # noqa: E731
+        "X-Auth-Token": site_token(client.key, "moon"), "X-Requested-With": "fetch", "Origin": BASE})
+    ws = ws_of()
+    ws.set_policy("default", actor="user", disk_mb=2)
+    (ws.work / "big").write_bytes(b"x" * 1_800_000)
+    first = files("GET").json()["room"]
+    assert first["size"] is None and first["busy"] and first["limit"] == 2 << 20  # nothing is known yet, and it says so
+    measured(client)
+    room = files("GET").json()["room"]
+    assert (room["size"], room["full"], room["container"]) == (1_800_000, "near", "default") and not room["busy"]
+    assert files("DELETE", "big").status_code == 200
+    assert files("GET").json()["room"]["busy"]
+    measured(client)
+    assert files("GET").json()["room"] | {"at": 0} == {**room, "size": 0, "full": "", "at": 0, "by": {k: "" for k in room["by"]}}
+
+
+def test_what_ran_these_days_is_summed_by_container_and_what_runs_now_is_read_where_it_runs(client, tmp_path):
+    ws, now = ws_of(), time.time()
+
+    def ran(jid, state="done", **attrs):
+        ws.g.put_node(jid, "job", actor="kernel", state="queued", content="", attrs={"policy": "default", **attrs})
+        ws.g.db.execute("UPDATE k_nodes SET state = ? WHERE id = ?", (state, jid))
+    ran("job:a", started=now - 100, finished=now - 40, cpu_s=90.0, memory=5 << 20)
+    ran("job:b", started=now - 30, finished=now - 20)               # from before a run's use was written
+    ran("job:c", state="lost", started=now - 5000)                  # nobody knows how long
+    ran("job:d", started=now - 30 * 86400, finished=now - 29 * 86400)  # not of these days
+    whole = call(client, "GET", "/use").json()
+    assert whole["disk"]["container"] == "default" and whole["disk"]["limit"] == call(client, "GET", "/containers").json()["disk"]["limit"]  # the one that ran most
+    [c] = [x for x in whole["containers"] if x["name"] == "default"]
+    assert (c["runs"], round(c["wall_s"]), c["cpu_s"], c["memory"]) == (3, 70, 90.0, 5 << 20) and c["disk_mb"] > 0
+    leaf = tmp_path / "leaf"
+    leaf.mkdir()
+    (leaf / "cpu.stat").write_text("usage_usec 2000000\nuser_usec 1\n")
+    (leaf / "memory.stat").write_text("anon 5\ninactive_file 1000\nactive_file 7\n")
+    (leaf / "memory.current").write_text("5000\n")
+    ran("job:now", state="running", started=now - 10)
+    ran("job:bare", state="running", started=now - 5)
+    (ws.base / "jobs" / "now").mkdir(parents=True)
+    (ws.base / "jobs" / "now" / "spec.json").write_text(json.dumps({"cgroup": str(leaf), "limits": {"memory_mb": 64, "cpus": 2.0}}))
+    a, b = call(client, "GET", "/use/now").json()["runs"]
+    assert a["id"] == "job:now" and a["takes"] == {"cpus": 0.0, "cpu_s": 2.0, "memory": 4000} and a["limits"] == {"memory_mb": 64, "cpus": 2.0}
+    assert b["takes"] == {"cpus": None, "cpu_s": None, "memory": None}  # no cgroup to read: said as unknown, not as nothing
 
 
 def test_a_container_is_an_image_with_units_a_way_out_and_limits(client, shared):

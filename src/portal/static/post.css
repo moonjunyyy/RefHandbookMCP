@@ -1,0 +1,20 @@
+/* post.css — a post (docs/blog.md), where it is read (the public host's pages) and where it is written (apps/blog, beside
+   the field). The words stand in a column as wide as they read well, in the middle; a figure a reader works with takes the
+   page's width. Tokens only. */
+.post { --column: 44rem; display: grid; grid-template-columns: [wide-start] minmax(0, 1fr) [text-start] minmax(0, var(--column)) [text-end] minmax(0, 1fr) [wide-end]; }
+.post.note-body { max-width: none; }
+.post > * { grid-column: text; min-width: 0; }
+.post > figure.wide { grid-column: wide; }
+.post > :is(h2, h3) { scroll-margin-top: calc(var(--head-h, 0px) + var(--s4)); }
+.post figure { margin: var(--s4) 0 var(--s5); }
+.post figure > :is(img, video) { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; border-radius: var(--control-radius); }
+.post figure > audio { display: block; width: 100%; }
+/* a page, a document, an app's own view: as high as it says it is, else as high as a window reads */
+.post figure > iframe { display: block; width: 100%; height: min(44rem, 80vh); border: 0; border-radius: var(--control-radius); background: transparent; }
+.post figure > iframe:not([data-fits]) { background: var(--card); outline: 1px solid var(--line); }
+/* how big its writer has it: never wider than its place, in the middle of it */
+.post [data-wide] { width: min(100%, var(--w)); margin-inline: auto; }
+.post :is(img, video)[data-high] { object-fit: contain; }
+.post figcaption { max-width: var(--column); margin: var(--s2) auto 0; color: var(--muted); font-size: .88rem; line-height: 1.55; text-align: center; }
+.post :is(th, td) { white-space: normal; }
+.post > pre.written { white-space: pre-wrap; border: 0; padding: 0; background: none; font: inherit; }

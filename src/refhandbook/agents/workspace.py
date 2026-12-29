@@ -23,6 +23,7 @@ Layout next to the store (<db> is the store's file, so local and remote stores a
     <db>.sandbox/jobs/<id>/       one job's root mount point, script and captured output
     <db>.sandbox/hostetc/         the host base's /etc (sandbox.prepare_hostetc)
     <db>.sandbox/layerstore/      the user's built layers (agents/layers.py)
+    <db>.sandbox/bells/           what the runner and a waiting call are told by (agents/bell.py)
     <db>.sandbox/queue/<id>       a marker per queued job, so a runner finds work without opening
                                   every store
 """
@@ -54,12 +55,14 @@ from typing import Any
 from portal.filecore import Files
 from portal.uploads import Uploads
 
+from .. import naming
+from . import forks
 from ..kernel import capabilities, capkinds  # noqa: F401 — registers the kernel's kinds
 from ..kernel.graph import Conflict, Graph, KernelError
 from ..kernel.packages import work
 from ..store import Handbook, HandbookError
 from . import capkinds as _sandbox_kinds  # noqa: F401 — registers policy, script, layer
-from . import forms, sandbox
+from . import bell, cores, forms, launcher, sandbox
 from .layers import LayerStore
 
 log = logging.getLogger("refhandbook.workspace")
@@ -189,12 +192,29 @@ class Size:
 
     def __init__(self, path: Path, every: float = 5.0):
         self.path, self.every = path, every
-        self.value: int | None = None
+        self.value: Any = None
         self._lock = threading.Lock()
         self._begun = self._ended = float("-inf")
         self._busy = False
 
-    def last(self, since: float = float("-inf")) -> int | None:
+    def measure(self) -> Any:
+        return _walk(self.path)
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    def due(self) -> None:
+        """The next who asks starts a measure, however short ago the last one was."""
+        with self._lock:
+            self._ended = float("-inf")
+
+    @property
+    def age(self) -> float:
+        """Seconds since the last measure was begun: it says nothing of what was written or removed after."""
+        return time.monotonic() - self._begun
+
+    def last(self, since: float = float("-inf")) -> Any:
         """The last measure, None while there is none begun at `since` (time.monotonic()) or later: one is then begun
         at once."""
         with self._lock:
@@ -208,7 +228,9 @@ class Size:
     def _measure(self) -> None:
         begun, value = time.monotonic(), self.value
         try:
-            value = _walk(self.path)
+            value = self.measure()
+        except Exception as e:  # noqa: BLE001 — a folder that went meanwhile: the last measure stands
+            log.info("%s was not measured: %s", self.path, e)
         finally:
             with self._lock:
                 self.value, self._begun, self._ended, self._busy = value, begun, time.monotonic(), False
@@ -232,16 +254,23 @@ class Workspace(Files):
         self.base = Path(base)
         for d in ("work", "jobs", "queue"):
             (self.base / d).mkdir(parents=True, exist_ok=True)
-        self.work = self.base / "work"
+        self.work, self.bells = self.base / "work", self.base / "bells"
+        self.forks = forks.Forks(self.base)  # each conversation's fork of /work (agents/forks.py)
         self.size = Size(self.work)
         self.owner, self.owner_uid = _owner(hb)
-        self.on_queue = lambda: None  # the in-process runner's wake-up (cap_api)
+        self.on_queue = lambda: None  # sees to it that a runner is there, for a store whose runner is this process (cap_api)
         self.caps = capabilities.Registry(self.g, {"ws": self, "hb": hb})
         self._adopt()
         self._seed()
 
     def kick(self) -> None:
+        """Something is queued: the runner looks now, not when it next would."""
         self.on_queue()
+        bell.ring(self.bells / bell.RUNNER)
+
+    def bell(self, jid: str) -> bell.Bell:
+        """A bell that rings when the job ends. Hang it before the first look at the job."""
+        return bell.Bell(self.bells / bell.name_for(jid))
 
     def layer_store(self) -> LayerStore:
         return LayerStore(self.base / "layerstore", system=system_layers(self.hb), owner=self.owner)
@@ -571,7 +600,8 @@ class Workspace(Files):
     def policy(self, name: str) -> dict[str, Any]:
         n = self.g.get_node(f"policy:{_name(name, 'policy')}")
         if n is None:
-            raise WorkspaceError(f"no policy {name!r} in force; policies: {', '.join(self.policies()) or 'none'}")
+            raise WorkspaceError(f"no policy {name!r} in force.{naming.offer(naming.near(name, self.policies()))} "
+                                 f"policies: {', '.join(self.policies()) or 'none'}")
         return n
 
     def base_policy(self) -> dict[str, Any]:
@@ -609,7 +639,8 @@ class Workspace(Files):
     def script(self, name: str) -> dict[str, Any]:
         n = self.g.get_node(f"script:{_name(name, 'script')}")
         if n is None or n["state"] != "active":
-            raise WorkspaceError(f"no script {name!r} in force; scripts: {', '.join(self.scripts()) or 'none'}")
+            raise WorkspaceError(f"no script {name!r} in force.{naming.offer(naming.near(name, self.scripts()))} "
+                                 f"scripts: {', '.join(self.scripts()) or 'none'}")
         return n
 
     def scripts(self) -> list[str]:
@@ -622,7 +653,7 @@ class Workspace(Files):
     # ── jobs ─────────────────────────────────────────────────────────────
 
     def submit(self, name: str, args: list[str] | None = None, *, actor: str, timeout: float | None = None,
-               inputs: dict[str, str] | None = None) -> str:
+               inputs: dict[str, str] | None = None, **attrs: Any) -> str:
         self.caps.in_force("script", _name(name, "script"))
         s = self.script(name)
         pol = self.policy(s["attrs"]["policy"])
@@ -633,7 +664,7 @@ class Workspace(Files):
         t = self._bound(pol, timeout)
         return self._enqueue(name, actor, {
             "script": name, "blob": s["attrs"]["blob"], "interpreter": s["attrs"]["interpreter"],
-            "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t, "version": s["attrs"].get("version"), **formed})
+            "policy": s["attrs"]["policy"], "args": list(args or []), "timeout": t, "version": s["attrs"].get("version"), **formed, **attrs})
 
     @staticmethod
     def _bound(pol: dict[str, Any], timeout: float | None) -> float:
@@ -688,9 +719,10 @@ class Workspace(Files):
             if given:
                 raise WorkspaceError("inputs are for a script of a form; this one takes args")
             return {}
-        if args:
-            raise WorkspaceError(f"a {spec['form']} script takes its inputs by name (inputs), not args")
         want, given = forms.inputs_of(spec), dict(given or {})
+        if args:
+            raise WorkspaceError(f"a script of a form ({spec['form']}) takes its inputs by name, not args: inputs={{"
+                                 + ", ".join(f"{k!r}: <{d['type']}>" for k, d in want.items() if "from" not in d) + "}")
         miss = sorted(k for k, d in want.items() if k not in given and "from" not in d)
         extra = sorted(set(given) - set(want))
         if miss or extra:
@@ -799,13 +831,28 @@ class Workspace(Files):
             sha = kept["blob"] if kept else None
         return self.g.get_blob(sha).decode(errors="replace") if sha else ""
 
+    def so_far(self, j: dict[str, Any], which: str = "stdout", keep: int = OUTPUT_CAP) -> tuple[str, int]:
+        """(the end of what a job that still runs has said, `keep` bytes at most; how many bytes it has said). A script of
+        a form says nothing on the way: what it leaves is what it declared."""
+        if j["state"] != "running" or j["attrs"].get("form"):
+            return "", 0
+        try:
+            with open(self.base / "jobs" / j["id"][4:] / which, "rb") as f:
+                size = f.seek(0, os.SEEK_END)
+                f.seek(max(0, size - keep))
+                return f.read(keep).decode(errors="replace"), size
+        except OSError:  # it has only just begun, or has just ended
+            return "", 0
+
     def awaiting(self, jid: str) -> list[dict[str, Any]]:
         """The plans that await this job (work package: plan --awaits--> job), in any state."""
         return [self.g.node(e["src"]) for e in self.g.edges(type_=work.AWAITS, dst=jid)]
 
     def ended(self, jid: str) -> list[str]:
-        """What follows a job's end: each plan still awaiting it becomes due, its status saying how the job
-        ended. Returns those plans. Never fails its caller: the job's own record stands whatever the plans do."""
+        """What follows a job's end: whoever waits for it hears it, and each plan still awaiting it becomes due, its
+        status saying how the job ended. Returns those plans. Never fails its caller: the job's own record stands
+        whatever the plans do."""
+        bell.ring_for(self.bells, jid)
         try:
             j = self.job(jid)
             state, v = j["state"], j["attrs"].get("verdict")
@@ -835,10 +882,53 @@ class Workspace(Files):
     def _fail(self, kind: str, message: str, path: str = "") -> Exception:
         return WorkspaceError(message, kind)
 
+    def room(self) -> dict[str, Any]:
+        """Not the filesystem's: a run is stopped at its container's disk limit (agents/usage.py)."""
+        from . import usage
+
+        return usage.disk(self, time.time())
+
     def uploads(self) -> Uploads:
         """The uploads into the workspace (portal/uploads.py): their parts gather beside it, in the store's own
         folder the sandbox does not see, and the last piece moves the whole in."""
         return Uploads(self.base / "uploads")
+
+    # The trunk's own writers (the site's file view, the files tool asked by no conversation, uploads) change /work in
+    # place: each open fork keeps the old version first, so that it goes on seeing its fork point (agents/forks.py).
+
+    def write(self, rel: str, text: str) -> int:
+        self.forks.preserve(rel, copy=True)
+        return super().write(rel, text)
+
+    def remove(self, rel: str) -> None:
+        from . import usage
+
+        self.forks.preserve(rel)
+        super().remove(rel)
+        usage.changed(self)  # what is removed counts at once (topic/disk-in-sight)
+
+    def mkdir(self, rel: str) -> str:
+        self.forks.preserve(rel)
+        return super().mkdir(rel)
+
+    def move(self, src: str, dst: str) -> str:
+        self.forks.preserve(src)
+        self.forks.preserve(dst)
+        return super().move(src, dst)
+
+    def place(self, part: Path, rel: str) -> str:
+        self.forks.preserve(rel)
+        return super().place(part, rel)
+
+    def open_put(self, rel: str) -> Any:
+        self.forks.preserve(rel, copy=True)
+        return super().open_put(rel)
+
+    def move_into(self, srcs: list[str], into: str) -> list[str]:
+        for s in srcs:
+            self.forks.preserve(s)
+            self.forks.preserve(f"{into.rstrip('/')}/{s.rstrip('/').rsplit('/', 1)[-1]}")
+        return super().move_into(srcs, into)
 
 
 # ── the runner ───────────────────────────────────────────────────────────
@@ -849,6 +939,14 @@ def _cap(data: bytes) -> bytes:
         return data
     half = OUTPUT_CAP // 2
     return data[:half] + f"\n… ({len(data) - OUTPUT_CAP} bytes cut) …\n".encode() + data[-half:]
+
+
+OTHERS = 600.0  # seconds after it last asked that a conversation is still counted among those a place is kept for
+
+
+def asker_of(attrs: dict[str, Any]) -> str:
+    """Who asked for a job: a conversation (cap_api.asker), or a run of agents. '' when it was not said."""
+    return attrs.get("asker") or ""
 
 
 class Runner:
@@ -864,11 +962,14 @@ class Runner:
             cgroups = os.environ.get("RHB_CGROUPS", "1") != "0"
         # memory and cpu limits: a delegated cgroup subtree (the runner unit has Delegate=yes);
         # without one, rlimits (RLIMIT_AS for memory; no cpu share)
-        self.cg = sandbox.Cgroups.prepare() if cgroups else None
+        self.cg = sandbox.Cgroups.prepare(cpus=cores.machine().held) if cgroups else None
         self.rid = rid or f"runner:{os.getpid()}:{secrets.token_hex(3)}"
         self.workers = workers
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rhb-job")
+        self.askers: dict[str, float] = {}  # who asked for something, and when last (kept())
         self.held: set[str] = set()  # the jobs it runs: none is claimed that no thread is free for
+        self.bell = bell.Bell(ws.bells / bell.RUNNER)  # rung when something is queued, and when a place comes free
+        self._ticked = float("-inf")
         self.hostetc = ws.base / "hostetc"
         if not self.hostetc.exists():
             sandbox.prepare_hostetc(self.hostetc)
@@ -877,24 +978,26 @@ class Runner:
         if len(self.held) >= self.workers:
             return None
         with self.lock:
-            for marker in sorted((self.ws.base / "queue").iterdir(), key=lambda p: p.stat().st_mtime):
-                jid = f"job:{marker.name}"
-                j = self.ws.g.get_node(jid)
+            best: tuple[int, dict[str, Any], Path] | None = None
+            now, on = time.time(), self._running()
+            waits = [(self.ws.g.get_node(f"job:{m.name}"), m) for m in (self.ws.base / "queue").iterdir()]
+            # as they came, by what each says itself: the files of one message's calls are of one tick of the clock
+            for j, marker in sorted(waits, key=lambda w: (w[0]["attrs"].get("submitted") or 0) if w[0] else 0):
                 if j is None:  # its writer has not committed it yet (a build is queued inside its record's change)
                     if time.time() - marker.stat().st_mtime > UNSEEN:
                         marker.unlink(missing_ok=True)
                     continue
+                jid = j["id"]
                 if j["state"] != "queued":
                     marker.unlink(missing_ok=True)
                     continue
+                asker, own = asker_of(j["attrs"]), 0
                 if j["attrs"].get("build"):  # one layer build at a time per store
-                    running = self.ws.g.db.execute("SELECT count(*) FROM k_nodes WHERE type = 'job' AND state = "
-                                                   "'running' AND json_extract(attrs, '$.build') IS NOT NULL").fetchone()[0]
-                    limit = 1
+                    if any(build for _, _, build in on):
+                        continue
                 else:
-                    running = self.ws.g.db.execute("SELECT count(*) FROM k_nodes WHERE type = 'job' AND state = "
-                                                   "'running' AND json_extract(attrs, '$.policy') = ?",
-                                                   (j["attrs"]["policy"],)).fetchone()[0]
+                    if asker:
+                        self.askers = {who: at for who, at in self.askers.items() if now - at < OTHERS} | {asker: now}
                     try:
                         limit = int(self.ws.policy(j["attrs"]["policy"])["attrs"].get("concurrent", 2))
                     except WorkspaceError as e:  # its policy went out of force while it waited
@@ -902,24 +1005,45 @@ class Runner:
                                               attrs={"error": str(e), "finished": time.time()})
                         marker.unlink(missing_ok=True)
                         continue
-                if running >= limit:
-                    continue
+                    there = [who for policy, who, build in on if policy == j["attrs"]["policy"] and not build]
+                    own = there.count(asker)
+                    if len(there) >= limit or (own and asker and limit - len(there) <= self.kept(limit, asker, now)):
+                        continue
+                if best is None or own < best[0]:  # who has the fewest there goes first; of those, who came first
+                    best = (own, j, marker)
+                    if not own:
+                        break
+            if best is not None:
+                _, j, marker = best
+                jid = j["id"]
                 try:
                     self.ws.g.update_node(jid, actor="kernel", state="running", expect=j["version"],
                                           attrs={"runner": self.rid, "started": time.time(),
                                                  "lease": time.time() + j["attrs"]["timeout"] + 60})
-                except Conflict:
-                    continue
+                except Conflict:  # another runner of the store has it
+                    return self._claim()
                 marker.unlink(missing_ok=True)
                 self.held.add(jid)
                 return self.ws.g.node(jid)
         return None
+
+    def _running(self) -> list[tuple[str, str, bool]]:
+        """What runs now, of the whole store: (container, who asked, is it a layer build)."""
+        return [(a.get("policy") or "", asker_of(a), bool(a.get("build"))) for (raw,) in self.ws.g.db.execute(
+            "SELECT attrs FROM k_nodes WHERE type = 'job' AND state = 'running'") for a in [json.loads(raw)]]
+
+    def kept(self, limit: int, asker: str, now: float) -> int:
+        """How many of a container's places are not for one who has some already: a quarter, while others ask too. So one
+        conversation that sends thirty commands at once leaves the next one's `ls` a place, and one that is alone has
+        them all."""
+        return limit // 4 if any(who != asker and now - at < OTHERS for who, at in self.askers.items()) else 0
 
     def _run(self, j: dict[str, Any]) -> None:
         try:
             self._execute(j)
         finally:
             self.held.discard(j["id"])
+            bell.ring(self.bell.path)
 
     def reap_lost(self) -> int:
         """Running jobs whose lease ran out belong to a runner that died. A queued job whose marker is gone gets
@@ -940,6 +1064,7 @@ class Runner:
     def poll(self) -> int:
         """Start every job that can start now; returns how many."""
         started = 0
+        self.forks_tick()
         while (j := self._claim()) is not None:
             self.pool.submit(self._run, j)
             started += 1
@@ -977,19 +1102,26 @@ class Runner:
 
         return egress.supervisor().close(key) if egress._sup is not None else {}
 
+    def _mounts(self, pol: dict[str, Any]) -> list[tuple[str, str, bool]]:
+        """A policy's mounts as they are now: (source on the host, target inside, may be written)."""
+        from .capkinds import mount_resolve
+
+        out = []
+        for m in pol.get("mounts") or []:
+            src, ro = mount_resolve(self.ws, m["source"])
+            if m["rw"] and ro:  # offered read-only since the policy was granted
+                raise WorkspaceError(f"mount {m['source']}: now offered read-only; "
+                                     "grant the policy again without rw")
+            out.append((src, m["target"], m["rw"]))
+        return out
+
     def _spec(self, j: dict[str, Any], jobdir: Path) -> sandbox.Spec:
-        from .capkinds import mount_resolve, stack
+        from .capkinds import stack
 
         with self.lock:
             pol = self.ws.policy(j["attrs"]["policy"])["attrs"]
             on = stack(self.ws.caps, pol)
-            mounts = []
-            for m in pol.get("mounts") or []:
-                src, ro = mount_resolve(self.ws, m["source"])
-                if m["rw"] and ro:  # offered read-only since the policy was granted
-                    raise WorkspaceError(f"mount {m['source']}: now offered read-only; "
-                                         "grant the policy again without rw")
-                mounts.append((src, m["target"], m["rw"]))
+            mounts = self._mounts(pol)
         formed = bool(j["attrs"].get("form"))
         apart = formed or bool(j["attrs"].get("apart"))
         if apart:
@@ -1034,14 +1166,12 @@ class Runner:
         with self.lock:
             script.write_bytes(self.ws.g.get_blob(j["attrs"]["blob"]))
         interp = j["attrs"]["interpreter"]
-        limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
-                                address_space=self.cg is None)
-        leaf = str(self.cg.leaf(j["id"][4:], limits)) if self.cg is not None else None
         out = self._egress(j["id"][4:], pol)
         env = {**on.env, **out.get("env", {})} | ({"IN": forms.IN, "OUT": forms.OUT} if formed else {})
+        fork = self._fork(j, jobdir) if not apart else {}
         return sandbox.Spec(
             argv=[self._program(on, pol, interp), "/job/script", *j["attrs"]["args"], *argv_more],
-            root=str(jobdir / "root"), work=work_dir, **self._stands(on, pol["commands"]),
+            root=str(jobdir / "root"), work=work_dir, **self._stands(on, pol["commands"]), **fork,
             # a container's root is the run's to write where what it writes may run; it goes with the job
             upper=str(jobdir / "upper") if on.base != sandbox.HOST and pol.get("exec_work") else None,
             binds_ro=[(str(script), "/job/script")] + [(src, dst) for src, dst, rw in mounts if not rw]
@@ -1049,9 +1179,59 @@ class Runner:
             binds_rw=rw_mounts, binds_over=over,
             network=bool(pol["network"]),
             ports=(None if pol.get("ports") in ("any", None) else list(pol["ports"])) if pol["network"] else None,
-            timeout=float(j["attrs"]["timeout"]), bind_ids=ids, limits=limits, cgroup=leaf, env=env,
+            timeout=float(j["attrs"]["timeout"]), bind_ids=ids, env=env, **self._room(j["id"][4:], pol),
             cwd=j["attrs"].get("cwd") or "/work",
             work_exec=bool(pol.get("exec_work")))
+
+    def _fork(self, j: dict[str, Any], jobdir: Path) -> dict[str, Any]:
+        """Spec fields for the fork of /work a command of a conversation sees (agents/forks.py); {} for one asked by no
+        conversation, an agent's (it has its branches), a layer build's, or with forks turned off."""
+        a = j["attrs"]
+        who = asker_of(a)
+        if not forks.ON or not who or a.get("agent") or a.get("build") or a.get("form"):
+            return {}
+        f = self.ws.forks.begin(who, j["id"], jobdir)
+        return {"work_lowers": f["lowers"], "work_upper": f["upper"], "work_workdir": f["workdir"]}
+
+    def alive(self) -> set[str]:
+        """The jobs running now, of the whole store."""
+        with self.lock:
+            return {r[0] for r in self.ws.g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running'")}
+
+    def forks_done(self, done: dict[str, Any]) -> None:
+        """What settling forks came to: the conflicts it left go to the shared lane, for the model to reconcile (U72)."""
+        lines = forks.report(done)
+        if not lines["tasks"]:
+            return
+        from .. import workqueue
+
+        with self.lock, self.ws.g.tx():
+            for text in lines["tasks"]:
+                workqueue.put(self.ws.g, lane="user", kind="task", text=text, why="a fork's merge", priority=2.0)
+
+    def forks_tick(self) -> None:
+        """Idle forks closed as merged, closings that can go on: at most once a minute, never stopping the runner."""
+        now = time.monotonic()
+        if now - self._ticked < 60:
+            return
+        self._ticked = now
+        try:
+            self.forks_done(self.ws.forks.tick(alive=self.alive()))
+        except Exception:  # noqa: BLE001 — a fork's trouble never stops the runner
+            logging.getLogger(__name__).exception("forks")
+
+    def _room(self, key: str, pol: dict[str, Any]) -> dict[str, Any]:
+        """Spec fields for how much a run may use, and where it does: its limits, its cgroup, its processors. Until
+        _leave(key)."""
+        limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
+                                address_space=self.cg is None)
+        leaf = str(self.cg.leaf(key, limits)) if self.cg is not None else None
+        return {"limits": limits, "cgroup": leaf, "cpus": cores.machine().take(key, limits.cpus, lambda: cores.usage(leaf))}
+
+    def _leave(self, key: str) -> None:
+        cores.machine().give(key)
+        if self.cg is not None:
+            sandbox.Cgroups.remove(self.cg.base / key)
 
     def _stands(self, on: Any, commands: list[str]) -> dict[str, Any]:
         """Spec fields for what a sandbox stands on (capkinds.Stack) and the commands it shows of it."""
@@ -1075,10 +1255,10 @@ class Runner:
 
     def _branch_views(self, agent: str, pol: dict[str, Any], rw: list[tuple[str, str]]
                       ) -> tuple[list[tuple[str, str]], dict[str, list[int]], list[tuple[str, str]]]:
-        """The command's read-write mounts with the run's worktrees substituted for their repositories; the run's
-        first command makes them. Then what is shown read-only over them: a repository that could be given no branch.
-        A run whose policy offers no git works in place; why is kept."""
-        from .branches import Branches
+        """The command's read-write mounts with the run's worktrees in place of the repositories it took. Then what is
+        shown read-only over them: the repositories it did not take. A run whose policy offers no git works in place;
+        why is kept."""
+        from .branches import Branches, offers_git
         from .crew import run_dir
 
         if not rw:
@@ -1088,13 +1268,21 @@ class Runner:
         run = a["attrs"].get("run") if a else None
         if not run:
             return rw, {}, []
-        offers = pol["commands"] == ["*"] or {"sh", "git"} <= set(pol["commands"])
-        b = Branches(run_dir(self.ws, run), run)
-        got, ids = b.views(
-            rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),
-            "" if offers else "the policy offers no git (sh and git): the repositories are written in place")
-        over = [(r.root, r.inside) for r in b.closed() if os.path.isdir(r.root)]
-        return got, {**ids, **{dst: [(st := os.stat(src)).st_dev, st.st_ino] for src, dst in over}}, over
+        return Branches(run_dir(self.ws, run), run).views(rw, "" if offers_git(pol) else self.NO_GIT)
+
+    NO_GIT = "the policy offers no git (sh and git): the repositories are written in place"
+
+    def branch(self, run: str, policy: str, paths: list[str]) -> list[str]:
+        """Put the repositories that hold these paths on the run's branch (agents/branches.py): what came of each."""
+        from .branches import Branches, offers_git
+        from .crew import run_dir
+
+        with self.lock:
+            pol = self.ws.policy(policy)["attrs"]
+            rw = [(src, dst) for src, dst, rw in self._mounts(pol) if rw]
+        return Branches(run_dir(self.ws, run), run).take(
+            paths, rw, lambda binds, ids, script, env: self._git(pol, binds, ids, script, env, run),
+            "" if offers_git(pol) else self.NO_GIT)
 
     def end_branches(self, run: str, policy: str, outcome: str, goal: str) -> dict[str, Any] | None:
         """At a run's end: its branches committed, merged when it ended done (agents/branches.py). None when the
@@ -1133,16 +1321,13 @@ class Runner:
         (jobdir / "root").mkdir(parents=True, exist_ok=True)
         (jobdir / "work").mkdir(exist_ok=True)
         (jobdir / "script").write_text(script)
-        limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
-                                address_space=self.cg is None)
-        leaf = str(self.cg.leaf(key, limits)) if self.cg is not None else None
         who = f"agents run {run.split(':', 1)[1]}"
         mail = f"{self.ws.owner}@{socket.getfqdn()}"
         spec = sandbox.Spec(
             argv=[self._program(on, pol, "sh"), "/job/script"], root=str(jobdir / "root"), work=str(jobdir / "work"),
             **self._stands(on, pol["commands"] if pol["commands"] == ["*"] else ["sh", "git"]),
             binds_ro=[(str(jobdir / "script"), "/job/script")], binds_rw=list(binds), network=False,
-            timeout=float(pol["timeout"]), bind_ids=dict(ids), limits=limits, cgroup=leaf,
+            timeout=float(pol["timeout"]), bind_ids=dict(ids), **self._room(key, pol),
             env={**on.env, "GIT_AUTHOR_NAME": who, "GIT_COMMITTER_NAME": who, "GIT_AUTHOR_EMAIL": mail,
                  "GIT_COMMITTER_EMAIL": mail, **env})
         try:
@@ -1152,8 +1337,7 @@ class Runner:
         except subprocess.TimeoutExpired as e:
             raise BranchError(f"git did not finish within the policy's {pol['timeout']} s") from e
         finally:
-            if self.cg is not None:
-                sandbox.Cgroups.remove(self.cg.base / key)
+            self._leave(key)
             shutil.rmtree(jobdir, ignore_errors=True)
         out = p.stdout.decode(errors="replace")
         if p.returncode != 0 and MARK not in out:  # the sandbox did not start, or the script did not get far
@@ -1182,21 +1366,21 @@ class Runner:
             d = layer_dir(name, v)
             if (store.root / "layers" / d).exists():
                 store.remove(d)
-            limits = sandbox.Limits(memory_mb=int(pol["memory_mb"]), cpus=float(pol["cpus"]), tmp_mb=int(pol["tmp_mb"]),
-                                    address_space=self.cg is None)
+            room = self._room(j["id"][4:], pol)
             eg = self._egress(j["id"][4:], pol)
             _, code, out = store.build(
                 d, body, base=image, parents=parents, network=bool(pol["network"]) and image == sandbox.HOST,
                 ports=None if pol.get("ports") in ("any", None) else list(pol["ports"]),
-                description=ver["spec"]["description"], timeout=float(pol["timeout"]), limits=limits,
+                description=ver["spec"]["description"], timeout=float(pol["timeout"]), limits=room.pop("limits"),
                 commands=None if image != sandbox.HOST or pol["commands"] == ["*"] else {
                     c: p[1] for c in pol["commands"] if (p := Stack(sandbox.HOST, [], {}).command(c))},
                 build_env=eg.get("env"), env=ver["spec"].get("env") or {},
-                extra={k: v for k, v in eg.items() if k in ("binds_ro", "egress_port")})
+                extra={**room, **{k: v for k, v in eg.items() if k in ("binds_ro", "egress_port")}})
             result["exit"] = code
             state = "done" if code == 0 else "failed"
         except Exception as e:  # noqa: BLE001 — a runner never dies of one job
             state, result["error"] = "failed", f"{type(e).__name__}: {e}"
+        self._leave(j["id"][4:])
         if (log := self._egress_done(j["id"][4:])):
             result["egress"] = log
         with self.lock:
@@ -1221,20 +1405,22 @@ class Runner:
         jobdir = self.ws.base / "jobs" / j["id"][4:]
         jobdir.mkdir(parents=True, exist_ok=True)
         result: dict[str, Any] = {}
+        forked = False
         try:
             spec = self._spec(j, jobdir)
+            forked = spec.work_upper is not None
             (jobdir / "spec.json").write_text(spec.to_json())
             with self.lock:
                 disk_mb = int(self.ws.policy(j["attrs"]["policy"])["attrs"]["disk_mb"])
-            began, room, own = time.monotonic(), None, Size(jobdir / "upper")
+            began, room, own, peak = time.monotonic(), None, Size(jobdir), 0  # its root's upper, and its fork's
             with open(jobdir / "stdout", "wb") as out, open(jobdir / "stderr", "wb") as err:
-                p = subprocess.Popen(sandbox.command(str(jobdir / "spec.json")), stdout=out, stderr=err,
-                                     stdin=subprocess.DEVNULL, start_new_session=True)
+                p = launcher.start(str(jobdir / "spec.json"), out.fileno(), err.fileno())
                 while True:
                     try:
                         code = p.wait(timeout=0.5)
                         break
                     except subprocess.TimeoutExpired:
+                        peak = max(peak, cores.memory(spec.cgroup) or 0)
                         with self.lock:
                             cancel = self.ws.g.node(j["id"])["attrs"].get("cancel")
                         if cancel and not result.get("cancelled"):
@@ -1245,8 +1431,10 @@ class Runner:
                                 room = max(disk_mb << 20, size)
                         elif (self.ws.size.last() or 0) + (own.last() or 0) > room and not result.get("error"):
                             p.send_signal(signal.SIGTERM)  # the workspace (and the run's own root) is over the policy's disk
-                            result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB"
-            result["exit"] = code
+                            result["error"] = f"stopped: the workspace went over the policy's {disk_mb} MB: remove what is done with (card sys-leavings), then run it again"
+            held = self.ws.size.last()
+            result |= {"exit": code, "cpu_s": cores.usage(spec.cgroup), "memory": peak or cores.memory(spec.cgroup, most=True),
+                       "disk": None if held is None else [held, disk_mb << 20, round(self.ws.size.age, 1)]}
             state = ("cancelled" if result.get("cancelled") else "failed" if result.get("error")
                      else "done" if code == 0 else "failed")
         except Exception as e:  # noqa: BLE001 — a runner never dies of one job
@@ -1264,8 +1452,12 @@ class Runner:
             result["dropped"] = left["dropped"][:20]
             if left["errors"] and state == "done":
                 state, result["error"] = "failed", "the form was not filled: " + "; ".join(left["errors"][:5])
-        if self.cg is not None:
-            sandbox.Cgroups.remove(self.cg.base / j["id"][4:])
+        self._leave(j["id"][4:])
+        if forked or (jobdir / "fork-upper").exists():  # what it wrote becomes its fork's newest layer
+            try:
+                self.forks_done(self.ws.forks.end(asker_of(j["attrs"]), j["id"], jobdir, alive=self.alive() - {j["id"]}))
+            except Exception as e:  # noqa: BLE001 — the job's own result still lands
+                result.setdefault("error", f"its fork: {type(e).__name__}: {e}")
         for attempt in range(5):  # the result must land: a busy store is waited out, not dropped
             try:
                 with self.lock:
@@ -1295,3 +1487,4 @@ class Runner:
 
     def close(self) -> None:
         self.pool.shutdown(wait=True)
+        self.bell.close()

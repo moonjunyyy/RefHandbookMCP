@@ -1,7 +1,7 @@
 # The to-dos, and what is linked to what (src/portal/todo.py)
 
 What a person has to do: on their own list, assigned to them, and on their projects' lists. The page
-is `/todo` (`web/src/pages/todo.ts`), an app of its own (`apps/todo/app.toml`); its API and its rows
+is `/todo` (`apps/todo/src/todo.ts`), an app of its own (`apps/todo/app.toml`); its API and its rows
 are the calendar service's (`/calendar/api/v1`, the same database), because a to-do and the time taken
 for it are looked at together and travel to a phone over the same CalDAV (docs/calendar.md). Two
 widgets for the main page: `tasks` (the list, written and checked in place) and `late` (what is past
@@ -57,8 +57,8 @@ A link says that two things belong together, and has no direction. Each end is a
 - `task:<id>` · `event:<id>` · `note:<vault>/<path>`
 
 One end at least is a to-do or an event; notes link to notes by their own wikilinks, which stay in the
-files. What is linked to a thing is drawn the same wherever it is (`web/src/lib/linked.ts`, which the calendar and the notes
-borrow from this app: `web/parts/todo.ts`, `docs/frame.md` §1.9): beside the
+files. What is linked to a thing is drawn the same wherever it is (`apps/todo/src/lib/linked.ts`, which the calendar and the notes
+borrow from this app: `apps/todo/src/parts.ts`, `docs/frame.md` §1.9): beside the
 to-do, on the event's card, under the note's head. Taken out on one side it is gone on the other.
 
 - **Who sees one**: whoever may see both ends. A note is the vault service's, so a link to one shows to
@@ -82,6 +82,9 @@ to-do, on the event's card, under the note's head. Taken out on one side it is g
 | `POST /links` `{a, b, group?}` · `DELETE /links?a=&b=` | at most 100 of one thing |
 | `POST /links/moved` `{from, to}` | → `{moved}` |
 
+To-dos are within a model's reach, as events are (docs/calendar.md, "The API"; `portal/things.py`): what is on a project's list takes `share`, and
+what a deletion takes along is said before it is one. `/block`, `/clear-done` and the links answer the person alone.
+
 `GET /events` gives each event the to-dos linked to it (`tasks: [{id, text, done}]`).
 
 ## On a phone
@@ -101,7 +104,7 @@ that app's: Apple's Reminders is known to be uneven with accounts other than iCl
 ## Tests
 
 `tests/portal/test_todo.py` (the fields, repeats, links and who sees them, CalDAV both ways),
-`web/e2e/todo.js` (the page, the calendar's side, the note's side, a phone's width).
+`apps/todo/e2e/todo.js` (the page, the calendar's side, the note's side, a phone's width).
 
 ## Not here (on purpose)
 

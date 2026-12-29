@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from . import agents_api, cap_api, entry_api, gates, graphs, render, reports, work_api
+from . import agents_api, apps_api, cap_api, entry_api, gates, graphs, render, reports, work_api
 from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
@@ -59,7 +59,7 @@ def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
             try:
                 return _sent(fn(*args, **kwargs))
             except HandbookError as e:
-                reports.seen(f"{fn.__name__}: {reports.shape_of(str(e))}", at="mcp")
+                reports.seen(f"{fn.__name__}: {reports.shape_of(str(e), fn.__name__)}", at="mcp")
                 raise ToolError(str(e)) from e
             except Exception as e:
                 reports.seen(f"{fn.__name__}: {type(e).__name__}", at="mcp")
@@ -270,7 +270,7 @@ def save_entry(
 ) -> str:
     """Create a card, or update one by id: a situation, the actions to take in it, and the keywords it is
     found by. One card holds one procedure (one situation, at most 10 short steps) or one list or table,
-    and is short: a card that holds more or runs long is refused, to be split. A card is never the record
+    and is short, or it is refused, to be split: at most 280 characters a line, 3200 in all. A card is never the record
     of a conversation: what the user said or decided is a node (add). A card is written in English; the
     user's own words, their terms and the keywords stay in the user's language. An update names the revision
     it was written against (base); it is merged with a later save, or refused as a CONFLICT where both changed
@@ -366,5 +366,7 @@ cap_api.configure(handbook, _CALLS)
 agents_api.configure(handbook, _CALLS)
 for _fn in cap_api.WRITE_TOOLS + agents_api.WRITE_TOOLS:
     tool(APPEND)(_fn)
-for _fn in agents_api.READ_TOOLS:
+for _fn in agents_api.READ_TOOLS + apps_api.READ_TOOLS:
     tool(READ)(_fn)
+for _fn in apps_api.WRITE_TOOLS:
+    tool(DELETE)(_fn)

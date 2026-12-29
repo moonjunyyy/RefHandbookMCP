@@ -60,8 +60,14 @@ const EN = {
   "다시 시도": "Retry",
   "앱": "Apps",
   "설정": "Settings",
+  "내 블로그": "My blog",
+  "글 쓰고 고치기": "Write and edit",
+  "내 블로그 만들기": "Make my blog",
+  "사이트로": "To the site",
   "로그아웃": "Sign out",
   "로그인": "Sign in",
+  "밝게 보기": "Light",
+  "어둡게 보기": "Dark",
   "도움말": "Help",
   "보기": "See it",
   "보내기": "Send",
@@ -159,16 +165,16 @@ const gray = (n) => [n, n, n];
 const mix = (a, b, t2) => a.map((n, i) => Math.round(n + (b[i] - n) * t2));
 function readable(value, surfaces, ratio = 4.5) {
   const source = parseRgb(value);
-  const fits = (color) => surfaces.every((surface) => contrast(luma(color), surface) >= ratio);
-  if (fits(source)) return value;
+  const fits2 = (color) => surfaces.every((surface) => contrast(luma(color), surface) >= ratio);
+  if (fits2(source)) return value;
   for (let step = 1; step <= 255; step++) {
     for (const end of [0, 255]) {
       const candidate = mix(source, gray(end), step / 255);
-      if (fits(candidate)) return hex(candidate);
+      if (fits2(candidate)) return hex(candidate);
     }
   }
   for (let n = 0; n <= 255; n++) {
-    if (fits(gray(n))) return hex(gray(n));
+    if (fits2(gray(n))) return hex(gray(n));
   }
   return void 0;
 }
@@ -228,6 +234,7 @@ const frame = {
   kinds: {},
   parts: {},
   menu: [],
+  open: [],
   sizes: [],
   grid: 1,
   look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: "", groups: {} }
@@ -294,13 +301,20 @@ function lookTokens(look, p) {
   };
   return { light: { ...pal?.light, ...custom("light") }, dark: { ...pal?.dark, ...custom("dark") }, both, fonts };
 }
+const worn = () => {
+  const said2 = document.documentElement.dataset.look;
+  return said2 ? JSON.parse(said2) : null;
+};
+function lookNow() {
+  const own = lookTokens(frame.look, prefs.look ?? {}), page = worn();
+  return page ? { ...page, both: { ...page.both, ...own.both["root-size"] ? { "root-size": own.both["root-size"] } : {} } } : own;
+}
 function applyLook() {
-  const t2 = lookTokens(frame.look, prefs.look ?? {});
   try {
-    localStorage.setItem(LOOK, JSON.stringify(t2));
+    localStorage.setItem(LOOK, JSON.stringify(lookTokens(frame.look, prefs.look ?? {})));
   } catch {
   }
-  putLook(t2);
+  putLook(lookNow());
 }
 function putLook(t2) {
   const el = document.documentElement;
@@ -382,6 +396,24 @@ function remember() {
   document.cookie = `lang=${prefs.lang}; path=/; max-age=31536000; samesite=lax`;
   applyTheme(prefs.theme);
 }
+let installed = null;
+async function stand() {
+  const own = installed ??= { cards: frame.cards, pages: frame.pages ?? [], kinds: frame.kinds, parts: frame.parts };
+  try {
+    const r = await fetch("/apps/site/api/v1/shelf", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!r.ok) return;
+    const on = await r.json();
+    const taken = new Set(own.cards.map((c) => c.id));
+    Object.assign(frame, {
+      cards: [...own.cards, ...on.cards.filter((c) => !taken.has(c.id))],
+      pages: [...own.pages, ...on.pages.filter((p) => !taken.has(p.app))],
+      kinds: { ...on.kinds, ...own.kinds },
+      parts: { ...on.parts, ...own.parts },
+      waits: on.waits
+    });
+  } catch {
+  }
+}
 async function load() {
   try {
     const r = await fetch("/auth/api/v1/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
@@ -392,6 +424,7 @@ async function load() {
   frame.menu ??= [];
   frame.kinds ??= {};
   frame.parts ??= {};
+  frame.open ??= [];
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: "1x1", cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given = frame.look ?? {};
@@ -406,6 +439,7 @@ async function load() {
     fonts: given.fonts ?? "",
     groups: given.groups ?? {}
   };
+  const shelf = frame.uid ? stand() : null;
   DEFAULTS.apps = frame.cards.filter((c) => c.default && c.optional).map((c) => c.id);
   let raw = {};
   try {
@@ -431,11 +465,38 @@ async function load() {
     } catch {
     }
   }
+  await shelf;
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
   await speak();
   remember();
+  if (frame.home) void askReader(location.pathname.startsWith("/apps/") && !location.search && window.top === window);
   return frame;
+}
+const READER = "reader";
+async function askReader(app) {
+  const ask = async (path) => {
+    const r = await fetch(new URL(path, frame.home), { credentials: "include", headers: { Accept: "application/json" } });
+    return r.ok ? await r.json() : null;
+  };
+  try {
+    const there = await ask("/auth/api/v1/reader");
+    if (!there) return;
+    const who = there.uid ? await ask("/blog/api/v1/reader") : null;
+    if (there.uid && !who) return;
+    if (!who && localStorage.getItem(READER) === null) return;
+    if (who) localStorage.setItem(READER, "1");
+    else localStorage.removeItem(READER);
+    if (who && app) {
+      location.replace(new URL(location.pathname + location.hash, frame.home));
+      return;
+    }
+    frame.reader = who ? { uid: who.uid, admin: who.admin, blog: who.blog } : void 0;
+    Object.assign(prefs, fromStored({ ...who?.prefs ?? {} }, frame.cards));
+    remember();
+    document.dispatchEvent(new Event("reader"));
+  } catch {
+  }
 }
 let preferenceWrite = Promise.resolve();
 function savePrefs(update) {
@@ -467,6 +528,48 @@ function ownCard(base = document.baseURI) {
   const m = /\/apps\/([^/]+)\//.exec(new URL(base).pathname);
   return m ? frame.cards.find((c) => c.id === m[1]) : void 0;
 }
+const wears = (...sheets2) => sheets2.map((x) => x.href);
+const sheets = /* @__PURE__ */ new Map();
+const undress = () => {
+  for (const [href2, s] of sheets) if (!s.on.size) {
+    s.el.remove();
+    sheets.delete(href2);
+  }
+};
+let here = {};
+function arrive() {
+  here = {};
+  return here;
+}
+function dress(href2, page = here) {
+  const had2 = sheets.get(href2);
+  if (had2) {
+    had2.on.add(page);
+    return had2.there;
+  }
+  const el = document.createElement("link");
+  const there = new Promise((done) => {
+    el.onload = () => done();
+    el.onerror = () => {
+      el.remove();
+      sheets.delete(href2);
+      done();
+    };
+  });
+  el.rel = "stylesheet";
+  el.href = href2;
+  sheets.set(href2, { el, there, on: /* @__PURE__ */ new Set([page]) });
+  document.head.append(el);
+  return there;
+}
+function depart(page, host) {
+  for (const s of sheets.values()) s.on.delete(page);
+  const next = new MutationObserver(() => {
+    next.disconnect();
+    undress();
+  });
+  next.observe(host, { childList: true });
+}
 class NotBrought extends Error {
   constructor(module, cause) {
     super(t("이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다."));
@@ -475,6 +578,22 @@ class NotBrought extends Error {
   }
   module;
   cause;
+}
+const CAME = /* @__PURE__ */ new Map();
+const WAIT = 600;
+const file = (address, cache) => fetch(address, { cache, credentials: "same-origin" }).then((r) => r.ok ? r.text() : "", () => "");
+function had(address) {
+  if (!CAME.has(address)) void file(address, "force-cache").then((x) => {
+    if (x) CAME.set(address, x);
+  });
+}
+async function anew(address) {
+  const was = CAME.get(address);
+  if (was === void 0) return false;
+  const now = await Promise.race([file(address, "no-cache"), new Promise((r) => {
+    window.setTimeout(r, WAIT, "");
+  })]);
+  return !!now && now !== was;
 }
 async function bring(module) {
   let mod;
@@ -486,7 +605,7 @@ async function bring(module) {
   } catch (e) {
     throw new NotBrought(module, e);
   }
-  await speak();
+  await Promise.all([speak(), ...(mod.styles ?? []).map((x) => dress(x))]);
   return mod;
 }
 const main = () => document.getElementById("main");
@@ -538,7 +657,9 @@ function api(prefix) {
     post: (path, body = {}) => call("POST", prefix + path, body),
     put: (path, body) => call("PUT", prefix + path, body),
     patch: (path, body) => call("PATCH", prefix + path, body),
-    del: (path) => call("DELETE", prefix + path)
+    del: (path) => call("DELETE", prefix + path),
+    options: (path = "") => call("OPTIONS", prefix + path)
+    // what is answered there: a kind of things says itself so (portal/things.py)
   };
 }
 const site = api("/auth/api/v1");
@@ -597,6 +718,7 @@ function chrome() {
     document.body.prepend(top);
   }
   header();
+  if (frame.home) document.addEventListener("reader", header);
   return top;
 }
 let refit = () => void 0;
@@ -651,14 +773,15 @@ function appBar() {
       h("a", { href: "/apps" }, t("앱 가게"))
     );
   };
-  refit = () => {
-    for (const x of items2) x.el.hidden = false;
-    for (let i = items2.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) items2[i].el.hidden = true;
-    fill();
-  };
+  refit = fits(bar, items2.map((x) => x.el), fill);
   fill();
   return bar;
 }
+const fits = (bar, all, fill) => () => {
+  for (const x of all) x.hidden = false;
+  for (let i = all.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) all[i].hidden = true;
+  fill();
+};
 async function editBar() {
   const apps = onApps();
   const order = apps.map((c) => c.id);
@@ -697,7 +820,10 @@ async function editBar() {
 }
 function header() {
   const brand = document.getElementById("brand");
-  if (brand) brand.textContent = frame.title;
+  if (brand) {
+    brand.textContent = frame.title;
+    if (frame.home && brand instanceof HTMLAnchorElement) brand.href = frame.reader ? frame.home : "/";
+  }
   const nav = document.getElementById("nav");
   if (!nav) return;
   const own = frame.cards.filter((c) => !c.optional);
@@ -723,7 +849,13 @@ function header() {
         )
       ))
     ],
-    !frame.uid && h("a", { href: `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t("로그인"))
+    !frame.uid && frame.reader && [h("a", { href: frame.home, class: "back-home" }, h("span", { "aria-hidden": "true" }, "← "), t("사이트로")), openBar(), readerMenu(frame.reader)],
+    !frame.uid && !frame.reader && [
+      openBar(),
+      frame.home && schemeButton(),
+      // from the public host the sign-in is another host's, and no address here is one it could lead back to
+      h("a", { href: frame.home ? `${frame.signin}/login` : `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t("로그인"))
+    ]
   );
   barWidth = -1;
   refit();
@@ -751,6 +883,65 @@ function header() {
   }
 }
 let closing$1 = false;
+function readerMenu(r) {
+  const on = (path) => new URL(path, frame.home).href;
+  return hoverMenu(h(
+    "details",
+    { class: "me" },
+    h("summary", { title: t("내 메뉴") }, h("code", null, r.uid)),
+    h(
+      "div",
+      null,
+      r.blog && h("a", { href: `/@${encodeURIComponent(r.blog)}` }, t("내 블로그")),
+      h("a", { href: on("/blog") }, r.blog ? t("글 쓰고 고치기") : t("내 블로그 만들기")),
+      h("hr"),
+      h("a", { href: on("/") }, t("사이트로")),
+      h("a", { href: on("/settings") }, t("설정")),
+      h("hr"),
+      h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
+    )
+  ));
+}
+function openBar() {
+  if (!frame.open.length) return null;
+  const open = frame.open.map((o) => frame.reader && o.href.startsWith("/apps/") ? { ...o, href: new URL(o.href, frame.home).href } : o);
+  const all = open.map(openLink), rest = h("div", null);
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const bar = h("div", { class: "app-bar" }, all, more);
+  const fill = () => {
+    const off = open.filter((_, i) => all[i].hidden);
+    more.hidden = !off.length;
+    replace(rest, off.map(openLink));
+  };
+  const lay = fits(bar, all, fill);
+  refit = () => {
+    more.hidden = true;
+    lay();
+    if (!more.hidden) {
+      lay();
+    }
+  };
+  fill();
+  return bar;
+}
+const openLink = (o) => h(
+  "a",
+  { href: o.href, "aria-current": new URL(o.href, location.href).origin === location.origin && onIt(o.href) ? "page" : null },
+  o.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, o.icon),
+  o.title
+);
+const onIt = (href2) => href2 === "/" ? !location.pathname.startsWith("/apps/") : current(href2);
+function schemeButton() {
+  const dark = () => (document.documentElement.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+  const el = h("button", { type: "button", class: "link scheme", onclick: () => void savePrefs({ theme: dark() ? "light" : "dark" }).then(say) });
+  const say = () => {
+    el.textContent = dark() ? "☀" : "☾";
+    el.title = dark() ? t("밝게 보기") : t("어둡게 보기");
+    el.setAttribute("aria-label", el.title);
+  };
+  say();
+  return el;
+}
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
@@ -1164,13 +1355,16 @@ function menu(at, sections, opts = {}) {
   const off = () => {
     document.removeEventListener("pointerdown", outside, true);
     window.removeEventListener("resize", done);
-    window.removeEventListener("scroll", done, true);
+    window.removeEventListener("scroll", scrolled, true);
+  };
+  const scrolled = (ev) => {
+    if (!(ev.target instanceof HTMLInputElement)) done();
   };
   setTimeout(() => {
     if (openMenu === el) {
       document.addEventListener("pointerdown", outside, true);
       window.addEventListener("resize", done);
-      window.addEventListener("scroll", done, true);
+      window.addEventListener("scroll", scrolled, true);
     }
   });
   items2()[0]?.focus();
@@ -1334,6 +1528,18 @@ async function parts(app) {
     return null;
   }
 }
+async function settingsLent() {
+  const drawn = await Promise.all(Object.entries(frame.parts).map(async ([app, module]) => {
+    try {
+      const lent = await bring(module);
+      return typeof lent.settings === "function" ? await lent.settings() : null;
+    } catch (e) {
+      console.warn("settings", app, e);
+      return null;
+    }
+  }));
+  return drawn.filter((x) => x instanceof HTMLElement);
+}
 function store(app) {
   const uid = frame.uid;
   const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
@@ -1354,17 +1560,11 @@ function store(app) {
     } catch {
     }
   }
-  const put = (key, value) => {
-    keep(key, value);
+  const change = (key, how) => {
     if (!uid) return Promise.resolve(true);
     const sent = (last.get(key) ?? Promise.resolve(true)).then(async () => {
       try {
-        return (await fetch(at(key), {
-          method: "PUT",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(value)
-        })).ok;
+        return (await fetch(at(key), { credentials: "same-origin", ...how })).ok;
       } catch {
         return false;
       }
@@ -1374,6 +1574,10 @@ function store(app) {
       if (last.get(key) === sent) last.delete(key);
     });
     return sent;
+  };
+  const put = (key, value) => {
+    keep(key, value);
+    return change(key, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
   };
   return {
     uid,
@@ -1399,6 +1603,16 @@ function store(app) {
       } catch {
       }
       return kept(key);
+    },
+    async drop(key) {
+      window.clearTimeout(waiting.get(key)?.timer);
+      waiting.delete(key);
+      const gone = await change(key, { method: "DELETE" });
+      if (gone) try {
+        localStorage.removeItem(name(key));
+      } catch {
+      }
+      return gone;
     },
     putSoon(key, value, ms, done) {
       keep(key, value);
@@ -1430,17 +1644,9 @@ function mayLeave() {
   return !unsaved() || window.confirm(t("저장하지 않은 변경을 버리고 이동할까요?"));
 }
 const MOVED = "page-moved";
-function pageContext(app, path) {
+function pageContext(app, path, host, page = arrive()) {
   const base = `/apps/${app}/`;
-  const sheets = [];
-  const style = (file) => new Promise((done) => {
-    const el = document.createElement("link");
-    el.rel = "stylesheet";
-    el.href = file.startsWith("/") ? file : base + file;
-    el.onload = el.onerror = () => done();
-    sheets.push(el);
-    document.head.append(el);
-  });
+  const style = (file2) => dress(new URL(file2, location.origin + base).href, page);
   const guard2 = (at, dirty) => {
     drafts.push({ at, dirty });
     window.addEventListener("beforeunload", closing);
@@ -1454,7 +1660,7 @@ function pageContext(app, path) {
   return {
     ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style, guard: guard2, move },
     clear: () => {
-      for (const el of sheets.splice(0)) el.remove();
+      depart(page, host);
       drafts = [];
       window.removeEventListener("beforeunload", closing);
     }
@@ -1470,8 +1676,8 @@ function pageAt(path) {
   }
   return best;
 }
-async function drawPage(draw, host, app, path) {
-  const { ctx, clear } = pageContext(app, path);
+async function drawPage(draw, host, app, path, here2) {
+  const { ctx, clear } = pageContext(app, path, host, here2);
   try {
     const leave = await draw(host, ctx) ?? null;
     return () => {
@@ -1487,9 +1693,15 @@ async function drawPage(draw, host, app, path) {
   }
 }
 async function mountPage(host, page, path) {
-  const mod = await bring(page.module);
-  if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
-  return drawPage(mod.default, host, page.app, path);
+  const here2 = arrive();
+  try {
+    const mod = await bring(page.module);
+    if (typeof mod.default !== "function") throw new Error(`${page.module}: no default export`);
+    return await drawPage(mod.default, host, page.app, path, here2);
+  } catch (e) {
+    depart(here2, host);
+    throw e;
+  }
 }
 function launcher(c) {
   const pages = c.links.filter((l, i, all) => l.href && all.findIndex((x) => x.href === l.href) === i);
@@ -2026,6 +2238,7 @@ export {
   activity,
   agents,
   ago,
+  anew,
   api,
   append,
   applyLook,
@@ -2058,6 +2271,7 @@ export {
   guard,
   guide,
   h,
+  had,
   header,
   help,
   href,
@@ -2073,6 +2287,7 @@ export {
   loading,
   locale,
   lookColors,
+  lookNow,
   lookTokens,
   main,
   mayLeave,
@@ -2109,11 +2324,13 @@ export {
   section,
   select,
   setLang,
+  settingsLent,
   settle,
   showPending,
   site,
   sizeOf,
   spanStyle,
+  stand,
   stats,
   store,
   svg,
@@ -2125,6 +2342,7 @@ export {
   unmount,
   values,
   version,
+  wears,
   when,
   widgetList,
   widgetsOf,

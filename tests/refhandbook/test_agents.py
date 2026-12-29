@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sqlite3
 import threading
+import time
 
 import pytest
 
 from refhandbook.agents import crew as C
+from refhandbook.agents import sandbox
 from refhandbook.agents import keys as K
 from refhandbook.agents import providers as P
 from refhandbook.agents.team import TeamError, check_routes, routes_for
@@ -557,6 +560,46 @@ def test_the_web_process_can_write_while_a_run_is_going(tmp_path, ks):
     t.request_run("from the page", actor="user")  # fails "database is locked" if the runner held it
 
 
+def test_agents_go_over_to_the_next_runner_between_two_steps(tmp_path, ks):
+    """An update of the site (portal/deploy.py): the crew that leaves ends the step each agent is in, the next one goes on
+    from there, and no step is taken twice."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    def slow(who):
+        class Slow(P.Fake):
+            async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+                asked.append((who, opts.agent["id"], _turns(history)))
+                await asyncio.sleep(0.05)
+                return await super().step(http, key, model, system, tools, history, opts)
+        return Slow(team_policy)
+    here, there = slow("first"), slow("second")
+    first = _crew(tmp_path, ks, None, adapter_for=lambda k: here)
+    run = _start(first)
+
+    async def go():
+        for _ in range(400):  # until its workers are at work and the lead waits for them
+            await first.tick()
+            if first.waits and len(first.tasks) == 3:
+                break
+            await asyncio.sleep(0.01)
+        second = _crew(tmp_path, ks, None, adapter_for=lambda k: there)
+        first.leaving = True
+        for _ in range(400):
+            await asyncio.gather(first.tick(), second.tick())
+            if not first.tasks and second.g.node(run)["state"] == "closed" and not second.tasks:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*first.tasks.values(), *second.tasks.values(), return_exceptions=True)
+        await first.http.aclose()
+        await second.http.aclose()
+        return second
+    second = asyncio.run(go())
+    assert second.team.result(run)["content"] == "counted: 2 notes"
+    steps = [x[1:] for x in asked]
+    assert {who for who, *_ in asked} == {"first", "second"} and len(steps) == len(set(steps)) == 7  # each agent's each step, once
+
+
 def test_a_killed_runner_resumes_without_replaying_tool_calls(tmp_path, ks):
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = []
@@ -693,13 +736,15 @@ def test_an_agents_sh_runs_in_the_sandbox_in_its_runs_directory(tmp_path, ks, mo
         out.append(_results(history)[-1]["text"])
         return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
 
+    monkeypatch.setattr(C, "JOB_POLL", 30.0)  # the end of a command is heard, not looked for
     crew = _crew(tmp_path, ks, shell)
     crew.runner = Runner(crew.ws, lock=crew.lock)
-    run = _start(crew)
+    run, began = _start(crew), time.monotonic()
     try:
         asyncio.run(_drive(crew, run))
     finally:
         crew.runner.close()
+    assert time.monotonic() - began < 15
     hexid = run.split(":")[1]
     assert out[0].startswith("done, exit 0") and f"/work/runs/{hexid}\nhi\n{hexid}" in out[0], out
     assert out[1] == "hi"
@@ -1245,13 +1290,138 @@ def test_an_agent_is_told_which_repositories_it_may_only_read(tmp_path, ks, monk
     root.mkdir(parents=True)
     monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
     with crew.lock:
-        crew.ws.set_policy("dev", actor="user", mounts=[{"source": str(root), "target": "/W", "rw": True}])
+        crew.ws.set_policy("dev", actor="user", commands=["*"], mounts=[{"source": str(root), "target": "/W", "rw": True}])
     run = _start(crew, policy="dev")
     with B.Branches(C.run_dir(crew.ws, run), run)._locked() as m:
         m.made, m.repos = True, [B.Repo("/x", "a", "/W/a", "a-1", state="closed", why="git said no")]
     asyncio.run(_drive(crew, run))
     brief = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
     assert "Read-only in this run" in brief and "/W/a (git said no)" in brief and "switch to no other" in brief
+
+
+@pytest.mark.skipif(not dict((n, ok) for n, ok, _ in sandbox.check()).get("user namespaces"), reason="user namespaces are not available here")
+def test_a_run_takes_the_repository_it_changes_and_leaves_the_others_as_they_are(tmp_path, ks, monkeypatch):
+    """The whole of it, in a real sandbox: a repository is read-only until the agent takes it, the refusal says how, a folder
+    that is no repository is written in place, and only what was taken had a branch."""
+    import subprocess
+
+    from refhandbook.agents.workspace import Runner
+
+    monkeypatch.setenv("RHB_CGROUPS", "0")
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    got = []
+
+    def work(agent, history, system):
+        t = _turns(history)
+        if t:
+            got.append(_results(history)[-1]["text"])
+        return {"calls": [
+            [("sh", {"cmd": "cat /W/a/f; cat /W/a/made; echo x >> /W/a/f; echo y >> /W/b/f; echo n >> /W/notes/n.md && echo in place"})],
+            [("branch", {"repos": ["/W/a", "/W/notes"]})],
+            [("sh", {"cmd": "cd /W/a && echo x >> f && git status --short; ls; cat /git/*.tree/made; echo z >> /git/*.tree/f; cat /W/b/f"})],
+            [("branch", {"repos": "a"})],
+            [("finish", {"outcome": "done", "text": "ok"})]][t]}
+
+    crew = _crew(tmp_path, ks, work)
+    root = tmp_path / "data" / crew.ws.owner / "w"
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "me", "GIT_AUTHOR_EMAIL": "me@x",
+           "GIT_COMMITTER_NAME": "me", "GIT_COMMITTER_EMAIL": "me@x"}
+
+    def git(where, *args):
+        return subprocess.run(["git", "-C", str(root / where), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    for name in ("a", "b"):
+        (root / name).mkdir(parents=True)
+        (root / name / "f").write_text("first\n")
+        git(name, "init", "-q", "-b", "main")
+        (root / name / ".gitignore").write_text("made\n")
+        git(name, "add", "-A")
+        git(name, "commit", "-qm", "first")
+        (root / name / "made").write_text("built\n")  # not tracked
+    (root / "notes").mkdir()
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    crew.runner = Runner(crew.ws, lock=crew.lock)
+    with crew.lock:
+        crew.ws.set_policy("dev", actor="user", commands=["*"], mounts=[{"source": str(root), "target": "/W", "rw": True}])
+    run = _start(crew, policy="dev")
+    try:
+        asyncio.run(_drive(crew, run))
+    finally:
+        crew.runner.close()
+    assert "first\nbuilt\nin place" in got[0] and got[0].count("Read-only file system") == 2, got[0]
+    assert 'Read-only until this run takes it: branch(repos=["/W/a", "/W/b"]).' in got[0]
+    a, notes = got[1].splitlines()
+    assert a.startswith("/W/a: on this run's branch") and notes.startswith("/W/notes: in no repository")
+    assert "\n M f\n" in got[2] and "\nbuilt\nfirst\n" in got[2] and got[2].count("Read-only file system") == 1, got[2]
+    assert "made" not in got[2].split("--- stderr")[0].split(" M f")[1]  # what is not tracked is not in the worktree
+    assert "repos: the paths" in got[3]
+    assert (root / "a" / "f").read_text() == "first\nx\n" and (root / "b" / "f").read_text() == "first\n"
+    assert (root / "notes" / "n.md").read_text() == "n\n"
+    assert [(x["repo"], x["state"]) for x in crew.g.node(run)["attrs"]["branches"]["repos"]] == [("/W/a", "merged")]
+    for name in ("a", "b"):
+        assert git(name, "branch", "--format=%(refname:short)") == "main"
+    assert not (root / "b" / ".git" / "worktrees").exists()
+
+
+def test_an_agent_keeps_its_lease_while_a_big_repository_is_taken(tmp_path, ks, monkeypatch):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+
+    class Slow:
+        def branch(self, run, policy, paths):
+            time.sleep(0.6)
+            return [f"{p}: taken" for p in paths]
+
+        def end_branches(self, *a):
+            return None
+
+    said = []
+
+    def work(agent, history, system):
+        if not _turns(history):
+            return {"calls": [("branch", {"repos": ["/W/big"]})]}
+        said.append(_results(history)[-1]["text"])
+        return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
+
+    crew = _crew(tmp_path, ks, work)
+    crew.runner = Slow()
+    (tmp_path / "data" / crew.ws.owner).mkdir(parents=True)
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    with crew.lock:
+        crew.ws.set_policy("dev", actor="user", commands=["*"], mounts=[
+            {"source": str(tmp_path / "data" / crew.ws.owner), "target": "/W", "rw": True}])
+    monkeypatch.setattr(C, "LEASE", 0.4)
+    real, kept = crew.team.lease, []
+    monkeypatch.setattr(crew.team, "lease", lambda *a: kept.append(time.monotonic()) or real(*a))
+    asyncio.run(_drive(crew, _start(crew, policy="dev")))
+    assert said == ["/W/big: taken"] and max(b - a for a, b in zip(kept, kept[1:])) < 0.35
+
+
+def test_only_an_agent_with_folders_to_write_by_branches_is_offered_them(tmp_path, ks, monkeypatch):
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    offered = []
+
+    class Listing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            offered.append({x.name for x in tools})
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Listing(lambda agent, history, system: {"calls": [("finish", {"outcome": "done", "text": "ok"})]})
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    (tmp_path / "data" / crew.ws.owner).mkdir(parents=True)
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    folder = {"source": str(tmp_path / "data" / crew.ws.owner), "target": "/W"}
+    briefs = {}
+    for policy, spec in {"none": {"mounts": []}, "read": {"mounts": [{**folder, "rw": False}]},
+                         "write": {"mounts": [{**folder, "rw": True}], "commands": ["*"]},
+                         "nogit": {"mounts": [{**folder, "rw": True}], "commands": ["sh"]}}.items():
+        with crew.lock:
+            crew.ws.set_policy(policy, actor="user", **spec)
+        run = _start(crew, policy=policy)
+        asyncio.run(_drive(crew, run))
+        briefs[policy] = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
+    assert ["branch" in x for x in offered] == [False, False, True, False]
+    assert ["The user's folders you may write" in x for x in briefs.values()] == [False, False, True, True]
+    assert "changes in place, at once" in briefs["nogit"] and "branch" not in briefs["nogit"]
 
 
 def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_of_them(tmp_path, ks, monkeypatch):
@@ -1275,13 +1445,13 @@ def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_
     (root / crew.ws.owner / "w").mkdir(parents=True)
     monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(root / "{user}"))
     with crew.lock:
-        crew.ws.set_policy("dev", actor="user", mounts=[{"source": str(root / crew.ws.owner / "w"), "target": "/W", "rw": True}])
+        crew.ws.set_policy("dev", actor="user", commands=["*"], mounts=[{"source": str(root / crew.ws.owner / "w"), "target": "/W", "rw": True}])
     run = _start(crew, goal="tidy", policy="dev")
     asyncio.run(_drive(crew, run))
     assert Runner.calls == [(run, "dev", "done", "tidy")]
     assert crew.g.node(run)["attrs"]["branches"]["repos"][0]["state"] == "merged"
     first = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
-    assert f"worktree on this run's branch run/{run.split(':')[1]}" in first and "(/W)" in first
+    assert f"on this run's branch run/{run.split(':')[1]}" in first and "you may write are /W." in first and "branch(repos=" in first
 
     def forever(agent, history, system):
         return {"calls": [("recall", {"query": "x"})]}

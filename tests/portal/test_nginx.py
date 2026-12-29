@@ -58,7 +58,8 @@ def web(tmp_path_factory):
     site_file = with_router(tmp)
     f = facts(str(site_file))
     for path, text in {"site/index.html": "<html>the shell", "site/assets/app-AZnjnY-6.js": "1", "site/assets/plain.js": "1",
-                       "site/fonts/a/a-87.woff2": "1", "site/apps/refhandbook.js": "1"}.items():
+                       "site/fonts/a/a-87.woff2": "1", "refhandbook/app.js": "1", "site/shared/1/post.js": "2",
+                       "eq-sandbox/index.html": "<html>the board", "eq-sandbox/app.js": "1"}.items():
         file = tmp / f.apps_root.lstrip("/") / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
@@ -128,3 +129,24 @@ def test_a_services_answer_goes_packed_and_a_calendars_does_not(web):
     assert web("/agents/api/v1/runs")[1]["Content-Encoding"] is None
     _, headers, _ = web("/calendar/dav/alice/", Accept_Encoding="gzip")  # a phone sends the ETag back as If-Match: it stays strong
     assert headers["ETag"] == '"7"' and headers["Content-Encoding"] is None
+
+
+def test_the_public_host_is_the_blog_and_what_is_open_and_nothing_else_of_the_site(web):
+    """blog.<domain> (docs/blog.md): no address of it asks the sign-in, none carries who someone is, and the site's APIs, its
+    pages and its apps' stores are not there — nor does the site's own host answer in its place."""
+    there = lambda path, **h: web(path, **{"Host": "blog.m00nny.kr", "Cookie": "m00nny_sso=someone", "X_Auth_Token": "forged", **h})  # noqa: E731
+    for path in ("/", "/conjugate-planes", "/conjugate-planes/conjugate.html", "/auth/static/site.js", "/auth/api/v1/me", "/feed.xml"):
+        status, _, body = there(path)
+        assert status == 200 and json.loads(body)["path"] == f"/blog/public{path}" and not json.loads(body)["token"], path
+    # another service's paths are only words of the blog's here
+    for path in ("/blog/api/v1/posts", "/agents/api/v1/runs", "/account/api/v1/me", "/auth/login", "/mcp", "/_auth", "/../blog/api/v1/posts", "/%2e%2e/api/v1/posts", "/x/..%2f..%2fapi/v1/posts"):
+        status, _, body = there(path)
+        assert status in (200, 400, 404) and (status != 200 or (json.loads(body)["path"].startswith("/blog/public/") and not json.loads(body)["token"])), (path, status, body[:80])
+    assert there("/apps/site/shared/1/post.js")[2] == b"2" and there("/apps/site/fonts/a/a-87.woff2")[1]["Access-Control-Allow-Origin"] == "*"
+    assert b"the shell" not in there("/apps/site/")[2]
+    if any(a.open for a in web.site.apps):
+        status, headers, body = there("/apps/eq-sandbox/?from=/x/y.board.json")
+        assert status == 200 and body == b"<html>the board" and "frame-ancestors 'self'" in headers["Content-Security-Policy"]
+        assert "connect-src 'self' https://www.m00nny.kr;" in headers["Content-Security-Policy"]  # who reads is asked of the site
+        assert there("/apps/eq-sandbox/api/me")[0] == 404 and there("/apps/eq-sandbox")[1]["Location"] == "/apps/eq-sandbox/"
+    assert json.loads(web("/blog/api/v1/posts")[2])["token"] == "for blog"  # on the site, with who asks

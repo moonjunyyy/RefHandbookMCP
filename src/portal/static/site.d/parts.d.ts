@@ -15,6 +15,7 @@ export declare function api(prefix: string): {
     put: (path: string, body: unknown) => Promise<any>;
     patch: (path: string, body: unknown) => Promise<any>;
     del: (path: string) => Promise<any>;
+    options: (path?: string) => Promise<any>;
 };
 export declare const site: {
     get: (path: string) => Promise<any>;
@@ -22,6 +23,7 @@ export declare const site: {
     put: (path: string, body: unknown) => Promise<any>;
     patch: (path: string, body: unknown) => Promise<any>;
     del: (path: string) => Promise<any>;
+    options: (path?: string) => Promise<any>;
 };
 export declare const agents: {
     get: (path: string) => Promise<any>;
@@ -29,6 +31,7 @@ export declare const agents: {
     put: (path: string, body: unknown) => Promise<any>;
     patch: (path: string, body: unknown) => Promise<any>;
     del: (path: string) => Promise<any>;
+    options: (path?: string) => Promise<any>;
 };
 /** The account portal's API: under the portal's root, which the frame says (/account). */
 export declare const account: () => {
@@ -37,6 +40,7 @@ export declare const account: () => {
     put: (path: string, body: unknown) => Promise<any>;
     patch: (path: string, body: unknown) => Promise<any>;
     del: (path: string) => Promise<any>;
+    options: (path?: string) => Promise<any>;
 };
 export declare function message(e: unknown): string;
 export declare function setHelp(open: (() => void) | null): void;

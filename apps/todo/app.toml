@@ -1,16 +1,17 @@
 # 할 일 — 내 것과 프로젝트의 것.
-# 화면 web/src/apps/todo.ts · 서버는 캘린더 서비스의 것(src/portal/todo.py, /calendar/api/v1/tasks)
+# 화면은 이 폴더(src/) · 서버는 캘린더 서비스의 것(src/portal/todo.py, /calendar/api/v1/tasks)
 id      = "todo"
 icon    = "☑️"
 tags    = ["일정"]
 default = true
-module  = "/apps/site/apps/todo.js"
+module  = "app.js"
 pages   = ["/todo"]
-widgets = "/apps/site/widgets/todo.js"
-provides = "/apps/site/parts/todo.js"   # 다른 앱이 빌려 쓰는 부품
+widgets = "widgets.js"
+provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품
+build   = "dist"
 
 [kind]
-task = "/todo?t={id}"
+task = { href = "/todo?t={id}", api = "/calendar/api/v1/tasks" }   # api: 모델도 다룰 수 있다
 
 [widget]
 tasks = { size = "1x2", was = "calendar/tasks", ask = ["list"] }
@@ -31,6 +32,25 @@ late  = { title = "밀린 것", description = "기한이 지난 할 일 — 늦�
 [ko.ask]
 list = { label = "목록", all = "내 것과 내가 맡은 것" }
 
+[ko.kind.task]
+title = "할 일"
+
+[ko.kind.task.fields]                          # 모델이 하려는 일을 승인 화면이 이 말로 보인다
+text     = "할 일"
+group    = "프로젝트"
+assignee = "담당"
+parent   = "위의 할 일"
+day      = "할 날"
+due      = "기한"
+due_at   = "기한 시각"
+rrule    = "반복"
+est      = "걸리는 시간(분)"
+star     = "중요"
+state    = { label = "상태", doing = "하는 중" }
+done     = "끝냄"
+note     = "메모"
+under    = "함께 지워지는 것"
+
 [en]
 title       = "To-dos"
 description = "What to do, yours and your projects'"
@@ -42,3 +62,22 @@ late  = { title = "Overdue", description = "To-dos past their day — a bar as l
 
 [en.ask]
 list = { label = "List", all = "Mine and assigned to me" }
+
+[en.kind.task]
+title = "to-do"
+
+[en.kind.task.fields]
+text     = "To do"
+group    = "Project"
+assignee = "Assignee"
+parent   = "Under"
+day      = "Day to do it"
+due      = "Due"
+due_at   = "Due at"
+rrule    = "Repeat"
+est      = "Minutes it takes"
+star     = "Important"
+state    = { label = "State", doing = "Doing" }
+done     = "Done"
+note     = "Notes"
+under    = "Deleted with it"

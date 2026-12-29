@@ -1,0 +1,10 @@
+{% extends "blog_base.html" %}
+{% block title %}{{ t('막아 둔 글') }} · {{ name }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="blog-column">
+<div class="page-head"><h1>{{ t('지금은 볼 수 없는 글입니다') }}</h1></div>
+<p>{{ t('사이트의 관리자가 이 글을 막아 두었습니다. 까닭과 기한은 쓴 사람에게 알렸습니다.') }}</p>
+<p class="actions"><a class="button" href="/">{{ t('글 목록 보기') }}</a></p>
+</div>
+{% endblock %}

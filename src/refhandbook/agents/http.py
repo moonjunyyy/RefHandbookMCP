@@ -46,9 +46,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Client:
-    def __init__(self, timeout: float = 900.0, workers: int = 32):
+    def __init__(self, timeout: float = 900.0, workers: int = 32, direct: bool = False):
         self.timeout = timeout
-        self._opener = urllib.request.build_opener(_NoRedirect)
+        # direct: a service of this host, whose address and token are no proxy's to see
+        self._opener = urllib.request.build_opener(_NoRedirect, *([urllib.request.ProxyHandler({})] if direct else []))
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rhb-http")
 
     async def post(self, url: str, json: Any = None, headers: dict[str, str] | None = None) -> Response:

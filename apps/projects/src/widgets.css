@@ -1,0 +1,7 @@
+/* The projects' widget on the main page.
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+/* the person's projects: their members' initials */
+.faces { display: inline-flex; }
+.face { display: inline-grid; place-items: center; width: 1.45rem; height: 1.45rem; margin-left: calc(-1 * var(--s1)); border-radius: 50%;
+        background: var(--accent-soft); color: var(--text); box-shadow: 0 0 0 2px var(--card); font: 600 .62rem/1 var(--sans); text-transform: uppercase; }
+.face:first-child { margin-left: 0; }

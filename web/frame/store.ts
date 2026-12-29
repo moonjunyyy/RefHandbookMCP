@@ -15,6 +15,8 @@ export interface Store {
   get<T>(key: string, held?: Set<string> | null): Promise<T | null>;
   /** Keep a value. False: the account did not take it, and it stays in this browser. */
   put(key: string, value: unknown): Promise<boolean>;
+  /** Forget a value, here and in the account. False: the account still has it. */
+  drop(key: string): Promise<boolean>;
   /** Keep a value once `ms` pass without another for the same key. */
   putSoon(key: string, value: unknown, ms: number, done?: (ok: boolean) => void): void;
   /** Send what waits for its pause of quiet now (a page being left). */
@@ -34,18 +36,19 @@ export function store(app: string): Store {
   function keep(key: string, value: unknown): void {
     try { localStorage.setItem(name(key), JSON.stringify(value)); } catch { /* full, or refused: the account has it */ }
   }
-  const put = (key: string, value: unknown): Promise<boolean> => {
-    keep(key, value);
+  /** Ask the account for a change of `key`, after those asked for before. */
+  const change = (key: string, how: RequestInit): Promise<boolean> => {
     if (!uid) return Promise.resolve(true);
     const sent = (last.get(key) ?? Promise.resolve(true)).then(async () => {
-      try {
-        return (await fetch(at(key), { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-                                       body: JSON.stringify(value) })).ok;
-      } catch { return false; }
+      try { return (await fetch(at(key), { credentials: 'same-origin', ...how })).ok; } catch { return false; }
     });
     last.set(key, sent);
     void sent.finally(() => { if (last.get(key) === sent) last.delete(key); });
     return sent;
+  };
+  const put = (key: string, value: unknown): Promise<boolean> => {
+    keep(key, value);
+    return change(key, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
   };
   return {
     uid, put,
@@ -64,6 +67,13 @@ export function store(app: string): Store {
         if (r.ok) { const value = await r.json() as T; keep(key, value); return value; }
       } catch { /* no answer: the copy here */ }
       return kept<T>(key);
+    },
+    async drop(key: string): Promise<boolean> {
+      window.clearTimeout(waiting.get(key)?.timer);
+      waiting.delete(key);
+      const gone = await change(key, { method: 'DELETE' });
+      if (gone) try { localStorage.removeItem(name(key)); } catch { /* storage may be off */ }
+      return gone;
     },
     putSoon(key, value, ms, done) {
       keep(key, value);

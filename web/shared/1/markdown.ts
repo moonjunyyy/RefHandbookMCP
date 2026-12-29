@@ -107,9 +107,13 @@ function math(md: MarkdownIt): void {
     state.pos = end + fence.length;
     return true;
   });
-  md.renderer.rules.math = (tokens, i) => katex
-    ? katex.renderToString(tokens[i].content, { displayMode: tokens[i].meta.display, throwOnError: false, output: 'html' })
-    : `<code class="math">${md.utils.escapeHtml(tokens[i].content)}</code>`;
+  // a formula and what is written against it stay on one line: 「$x$가」 does not part before the particle
+  const joined = (word: string | undefined, at: RegExp): string => (word && at.test(word) ? '\u2060' : '');
+  md.renderer.rules.math = (tokens, i) => {
+    if (!katex) return `<code class="math">${md.utils.escapeHtml(tokens[i].content)}</code>`;
+    const html = katex.renderToString(tokens[i].content, { displayMode: tokens[i].meta.display, throwOnError: false, output: 'html' });
+    return tokens[i].meta.display ? html : joined(tokens[i - 1]?.content, /\S$/) + html + joined(tokens[i + 1]?.content, /^\S/);
+  };
 }
 
 export function renderer(resolve: Resolve): (text: string) => string {
@@ -122,6 +126,7 @@ export function renderer(resolve: Resolve): (text: string) => string {
   md.renderer.rules.image = (tokens, i, opts, env, self) => {
     const src = tokens[i].attrGet('src') ?? '';
     if (src && !/^(https?:)?\/\//.test(src) && !src.startsWith('/') && !src.startsWith('data:')) tokens[i].attrSet('src', resolve.raw(decodeURIComponent(src)));
+    tokens[i].attrSet('data-said', tokens[i].content);  // the words as they were written: the alt leaves a formula out
     return image(tokens, i, opts, env, self);
   };
   // a link out of the site opens in a new tab, never with a handle on this one

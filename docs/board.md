@@ -3,8 +3,8 @@
 The board is the one place where the site's people meet what others made: the administrators'
 notices, the agents' presets and the sandbox layers people share, and the projects one has not
 joined yet. It is an app of the catalog (`apps/board/app.toml`, on by default so the notices reach
-everyone), a page of the pages app (`/board`, `web/src/pages/board.ts`), a widget for the main page
-(`news`, `web/widgets/board.ts`), and an API of the handbook's (`/board/api/v1`,
+everyone), a page of its own (`/board`, `apps/board/src/board.ts`), a widget for the main page
+(`news`, `apps/board/src/widgets.ts`), and an API of the handbook's (`/board/api/v1`,
 `src/refhandbook/board_api.py`) over one file of the server's (`<data>/board.db`,
 `src/refhandbook/board.py`).
 
@@ -51,12 +51,15 @@ It is one list, whoever leaves it:
 The same word while it is open is the same report met once more; how many people met it, then how often,
 orders the list. A report is read by who left it and by the administrators; an administrator answers it
 (새 제보 · 보는 중 · 답함 · 두기로 함, with a word). A conversation of an administrator's is told how many wait
-(`start`), takes the one met most with `pop(lane='feedback')`, and its `ack` is the answer — so a session that
+(`start`), reads the whole list with `pop(lane='feedback', peek=true)`, takes the one met most with `pop(lane='feedback')`
+(before what else its session holds), and its `ack` is the answer — so a session that
 looks after the site on a schedule finds there what its use has turned up. An answered report is kept half a
 year; one person (with their models) leaves at most 60 a day.
 
 **The projects** are the account service's (`/account/api/v1/projects`): the board lists the ones
-the viewer is not in and that are not archived, each linking to its page, where one joins.
+the viewer is not in and that are not archived, each linking to its page, where one joins. An
+administrator sees every project; those kept off the list stand
+under a heading of their own, *shown to administrators only*, so that the list above reads as others read it.
 
 ## Who does what
 
@@ -134,7 +137,7 @@ A notice opens to its text; a share to what it carries (a preset's blocks drawn 
 block's command, the limits; a layer's base, env and script), its version and how often it was taken, and *take*, which
 asks for the name (one's own: the way to it instead); a report to its words, its answer and who left it. What a copy
 carries is drawn by the app it belongs to, and what a project is by the
-projects app (`web/parts/`, `docs/frame.md` §1.9): without one of them the board goes on without that part. The author's menu shares again or takes down; an administrator's
+projects app (`apps/projects/src/parts.ts`, `docs/frame.md` §1.9): without one of them the board goes on without that part. The author's menu shares again or takes down; an administrator's
 hides (with the reason), shows, takes down; a notice's menu, for an administrator, edits, pins and
 deletes.
 
@@ -146,5 +149,5 @@ shares made last, each opening on the board.
 `tests/refhandbook/test_reports.py` (who reads and answers, what is counted, the conversation's lane, the versions and
 their notices), `tests/refhandbook/test_board.py` (the API through the handbook's server: keys never travel, a
 taker's own keys, a layer's parents, versions, hiding, notices, the limits) and the board's steps of
-`web/e2e/e2e.js` (section m: the page, the dialogs, the menus, the widget, against the mock in
-`web/e2e/mock.js`).
+`apps/board/e2e/board.js` (the page, the dialogs, the menus, the widget, against the mock in
+`apps/board/e2e/site.js`).

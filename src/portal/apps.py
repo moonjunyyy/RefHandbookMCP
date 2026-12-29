@@ -12,7 +12,9 @@ app's static files are nginx's; only this API is served from here.
     DELETE /apps/<app>/api/store/<key>   204
 
 nginx mints the token for the app's own audience (its id), and the token must name the app in the
-path: a token for one app does not open another app's data. A write must say `Content-Type:
+path: a token for one app does not open another app's data. An app that people handed in and that stands without an install
+(portal/shelf.py) keeps its people's things here too; its token is the site's own, as nginx was told of no such app. What people write for anyone to read is served from here too, on a
+host of its own (portal/blog.py). A write must say `Content-Type:
 application/json`, which a cross-site form cannot send and a cross-site script cannot send without a
 CORS preflight this service never answers.
 """
@@ -20,14 +22,20 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import stores, tokens
+from . import blog, i18n, membership, shelf, stores, tokens
+from . import site as site_mod
 from .config import Settings
+from .facts import SIGNIN, facts
 from .security import SecurityHeadersMiddleware
+from .things import DEED
 
+SITE = "site"  # the shell's app: whom the tokens of what is under /apps/ and was not installed are for (web/app.toml)
+NEW = "new"  # the rev of a value that is not there yet
 KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 
 SCHEMA = """
@@ -41,6 +49,10 @@ CREATE TABLE IF NOT EXISTS store (
 );
 """
 FORM = stores.Form("apps", (stores.Step("0.11.0", "what each app keeps for each person", (stores.Objects(SCHEMA),)),))
+
+
+class Changed(Exception):
+    """The value is not the one that was read: its rev now."""
 
 
 class Store:
@@ -60,27 +72,45 @@ class Store:
             row = self.db.execute("SELECT value FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone()
         return row[0] if row else None
 
-    def put(self, app: str, uid: str, key: str, value: str, items: int) -> bool:
-        """False when the user already has `items` other keys in this app."""
+    def read(self, app: str, uid: str, key: str) -> tuple[str | None, str]:
+        """(the value, its rev: another each time it is written)."""
         with self._lock:
-            exists = self.db.execute("SELECT 1 FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone()
+            row = self.db.execute("SELECT value, updated FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone()
+        return (row[0], repr(row[1])) if row else (None, "")
+
+    def put(self, app: str, uid: str, key: str, value: str, items: int, read: str | None = None) -> str | None:
+        """Its new rev; None when the user already has `items` other keys in this app. `read`: the rev this stands in place
+        of (NEW: there is none yet); Changed, with the rev there is, when it is another."""
+        with self._lock:
+            exists = self.db.execute("SELECT updated FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone()
+            there = repr(exists[0]) if exists else NEW
+            if read is not None and read != there:
+                raise Changed(there)
             if not exists:
                 n = self.db.execute("SELECT count(*) FROM store WHERE app=? AND uid=?", (app, uid)).fetchone()[0]
                 if n >= items:
-                    return False
-            self.db.execute("INSERT OR REPLACE INTO store VALUES (?,?,?,?,?)", (app, uid, key, value, time.time()))
-        return True
+                    return None
+            now = time.time()
+            self.db.execute("INSERT OR REPLACE INTO store VALUES (?,?,?,?,?)", (app, uid, key, value, now))
+        return repr(now)
 
-    def delete(self, app: str, uid: str, key: str) -> None:
+    def delete(self, app: str, uid: str, key: str, read: str | None = None) -> None:
+        """`read`: as for put."""
         with self._lock:
+            row = self.db.execute("SELECT updated FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key)).fetchone() if read is not None else None
+            if read is not None and read != (there := repr(row[0]) if row else NEW):
+                raise Changed(there)
             self.db.execute("DELETE FROM store WHERE app=? AND uid=? AND key=?", (app, uid, key))
 
 
-def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None) -> FastAPI:
+def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None, posts: blog.Blog | None = None,
+               groups_of=membership.groups_of, offered: shelf.Shelf | None = None) -> FastAPI:
     s = settings or Settings()
-    apps = {a.id: a.storage for a in s.site().apps if a.storage}  # read at start: a bad site file stops the service
+    site = s.site()  # read at start: a bad site file stops the service
+    apps = {a.id: a.storage for a in site.apps if a.storage}
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.apps_db)
+    offered = offered or shelf.Shelf(s.shelf_db, site, facts(s.site_file) if s.site_file else facts(), _lacks(s))
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -88,23 +118,42 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     def err(status: int, message: str) -> JSONResponse:
         return JSONResponse({"error": message}, status_code=status)
 
-    def who(request: Request, name: str) -> str | None:
-        """The uid, if the token was minted for this very app."""
+    def who(request: Request, name: str, app: str = "") -> str | None:
+        """The uid, if the token was minted for this very audience. `app`: whose things the request is about, where a model
+        that acts for the person is answered too (portal/acting.py), as far as its token goes: one deed in that app."""
         token = request.headers.get("x-auth-token", "")
         try:
-            return tokens.verify(public_key, token, s.sso_issuer, name) if token else None
+            return tokens.verify(public_key, token, s.sso_issuer, name, DEED.get(request.method, "") if app else "", app) if token else None
         except tokens.TokenError:
             return None
 
+    def acts(request: Request, name: str) -> bool:
+        """Whether it is a model that acts for the person who asks, by a token `who` took."""
+        return tokens.deeds(public_key, request.headers.get("x-auth-token", ""), s.sso_issuer, name) is not None
+
+    def room(request: Request, name: str) -> site_mod.Storage | None:
+        """How much a person may keep in an app: an installed one, one of the shelf, one its author or an administrator tries."""
+        return apps.get(name) or offered.storage_of(name, who(request, SITE, name), lambda uid: s.admin_group in groups_of(uid))
+
     def gate(request: Request, name: str, key: str | None = None) -> tuple[str | None, JSONResponse | None]:
-        if name not in apps:
+        if room(request, name) is None:
             return None, err(404, "no such app")
-        uid = who(request, name)
+        uid = who(request, name if name in apps else SITE, name)
         if uid is None:
             return None, err(401, "sign in first")
         if key is not None and not KEY.match(key):
             return None, err(400, "a key is lowercase letters, digits, _ . - (up to 64)")
         return uid, None
+
+    def replaces(request: Request, name: str) -> tuple[str | None, JSONResponse | None]:
+        """Which value a write stands in place of, by its rev: a page may say it, a model that acts for the person has to."""
+        read = NEW if request.headers.get("if-none-match") == "*" else request.headers.get("if-match", "").strip('"') or None
+        if read is None and acts(request, name if name in apps else SITE):
+            return None, err(428, "say which one it replaces: If-Match with the ETag it was read with, or If-None-Match: * for a new one")
+        return read, None
+
+    def changed(e: Changed) -> JSONResponse:
+        return JSONResponse({"error": "it has changed since it was read", "rev": e.args[0]}, 412)
 
     @app.get("/apps/{name}/api/me")
     async def me(request: Request, name: str):
@@ -121,10 +170,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         uid, bad = gate(request, name, key)
         if bad:
             return bad
-        value = store.get(name, uid, key)
+        value, rev = store.read(name, uid, key)
         if value is None:
             return err(404, "no such key")
-        return Response(value, media_type="application/json")
+        return Response(value, media_type="application/json", headers={"ETag": f'"{rev}"'})
 
     @app.put("/apps/{name}/api/store/{key}")
     async def put(request: Request, name: str, key: str):
@@ -133,7 +182,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             return bad
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             return err(415, "send application/json")
-        may = apps[name]
+        may = room(request, name)
         body = await request.body()
         if len(body) > may.octets:
             return err(413, f"a value is at most {may.octets} bytes")
@@ -141,20 +190,59 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
             value = json.dumps(json.loads(body), ensure_ascii=False, separators=(",", ":"))
         except (ValueError, UnicodeDecodeError):
             return err(400, "the body is not JSON")
-        if not store.put(name, uid, key, value, may.items):
+        read, bad = replaces(request, name)
+        if bad:
+            return bad
+        try:
+            rev = store.put(name, uid, key, value, may.items, read)
+        except Changed as e:
+            return changed(e)
+        if rev is None:
             return err(409, f"at most {may.items} keys per app")
-        return Response(status_code=204)
+        return Response(status_code=204, headers={"ETag": f'"{rev}"'})
 
     @app.delete("/apps/{name}/api/store/{key}")
     async def delete(request: Request, name: str, key: str):
         uid, bad = gate(request, name, key)
         if bad:
             return bad
-        store.delete(name, uid, key)
+        read, bad = replaces(request, name)
+        if bad:
+            return bad
+        try:
+            store.delete(name, uid, key, read)
+        except Changed as e:
+            return changed(e)
         return Response(status_code=204)
 
     @app.get("/apps/healthz")
     async def healthz():
         return Response("ok", media_type="text/plain")
 
+    if site.public:  # what people write for anyone to read (portal/blog.py)
+        may = set(site.public.groups)
+
+        def prefs(uid: str) -> dict:
+            """A person's settings of the site, as the frame keeps them (web/frame/frame.ts)."""
+            kept = json.loads(store.get(SITE, uid, "prefs") or "{}")
+            return kept if isinstance(kept, dict) else {}
+
+        def stranger(lang: str) -> dict:
+            return {"lang": lang, "theme": "auto", "look": site.look_in(lang), "open": site.for_anyone(lang, site.public.host)}
+
+        blog.install(app, posts or blog.Blog(s.blog_db), origin=s.sso_issuer, address=site.address, name=s.site_title, home=f"{s.public_url}/",
+                     signin=f"{s.public_url}{SIGNIN}", stranger=stranger, who=lambda r: who(r, site.public.id),
+                     writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid), prefs=prefs, contact=s.contact)
+    # the last of all: what no address above is, under /apps/, is an app of the shelf's
+    shelf.install(app, offered, origin=s.sso_issuer, who=lambda r: who(r, SITE), is_admin=lambda uid: s.admin_group in groups_of(uid),
+                  acting=lambda r: who(r, SITE, SITE), groups_of=groups_of)
+    app.add_middleware(i18n.Language)
     return app
+
+
+def _lacks(s: Settings):  # noqa: ANN202
+    """What the modules of a build ask the site for and it does not have, as the installer asks it (portal/deploy.py)."""
+    from . import deploy
+
+    f = facts(s.site_file) if s.site_file else facts()
+    return lambda app, dist: deploy._lacks(app, dist, f, Path("/"))

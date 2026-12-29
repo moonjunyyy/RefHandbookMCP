@@ -1,0 +1,39 @@
+{% extends "blog_base.html" %}
+{% set heading = blog.title if blog else t('블로그') %}
+{% set root = at(blog.href) if blog else '/' %}
+{% block title %}{% if tag %}#{{ tag }} · {% endif %}{{ heading }} · {{ name }}{% endblock %}
+{% block head %}<meta property="og:title" content="{{ heading }}{% if not blog %} · {{ name }}{% endif %}">
+  <meta property="og:url" content="{{ address }}{{ root }}">{% if blog and blog.about %}
+  <meta name="description" content="{{ blog.about }}">
+  <meta property="og:description" content="{{ blog.about }}">{% endif %}{% if blog and blog.dress.cover %}
+  <meta property="og:image" content="{{ address }}{{ root }}/_/cover">{% endif %}{% endblock %}
+{% block content %}
+{% if blog %}<header class="blog-head">
+  {% if blog.dress.cover %}<img class="cover" src="{{ root }}/_/cover?v={{ blog.dress.cover.sha[:8] }}" alt="">{% endif %}
+  <div class="blog-column{% if blog.dress.list == 'cards' %} wide{% endif %}">
+    {% if blog.dress.face %}<img class="face" src="{{ root }}/_/face?v={{ blog.dress.face.sha[:8] }}" alt="">{% endif %}
+    <div class="page-head"><h1>{{ blog.title }}</h1></div>
+    {% if blog.about %}<p class="about">{{ blog.about }}</p>{% endif %}
+    {% if blog.dress.links %}<p class="links">{% for x in blog.dress.links %}<a href="{{ x.url }}" rel="me noopener">{{ x.label }}</a>{% endfor %}</p>{% endif %}
+    <p class="actions blog-own" data-blog="{{ blog.name }}" hidden><a class="button secondary" href="{{ home }}blog">{{ t('글 쓰고 고치기') }}</a> <a href="{{ home }}blog/look">{{ t('블로그 꾸미기') }}</a></p>
+  </div>
+</header>{% endif %}
+<div class="blog-column{% if blog and blog.dress.list == 'cards' %} wide{% endif %}">
+{% if not blog %}<div class="page-head"><h1>{{ heading }}</h1></div>{% endif %}
+{% if tags %}<nav class="segs" aria-label="{{ t('태그') }}">
+  <a href="{{ root }}"{% if not tag %} aria-current="page"{% endif %}>{{ t('전체') }}</a>
+  {% for x in tags %}<a href="{{ root }}?tag={{ enc(x) }}"{% if x == tag %} aria-current="page"{% endif %}>{{ x }}</a>
+  {% endfor %}</nav>{% endif %}
+{% if posts %}<ol class="blog-list{% if blog and blog.dress.list == 'cards' %} cards{% endif %}">
+  {% for p in posts %}<li>
+    <article>
+      {% if blog and blog.dress.list == 'cards' %}<div class="shot">{% if p.picture %}<img src="{{ at(p.href) }}/{{ enc(p.picture) }}" alt="" loading="lazy">{% else %}<span aria-hidden="true">{{ p.title[:1] }}</span>{% endif %}</div>{% endif %}
+      <h2><a href="{{ at(p.href) }}">{{ p.title }}</a>{% if blog and p.pinned %} <span class="tag">{{ t('고정') }}</span>{% endif %}</h2>
+      {% if p.summary %}<p>{{ p.summary }}</p>{% endif %}
+      <p class="muted small">{% if not blog and p.blog %}<a class="whose" href="{{ at(p.blog.href) }}">{{ p.blog.title }}</a> · {% endif %}<time datetime="{{ iso(p.at) }}">{{ day(p.at, lang) }}</time>{% for x in p.tags %} · {{ x }}{% endfor %}</p>
+    </article>
+  </li>
+  {% endfor %}
+</ol>{% else %}<p class="muted">{{ t('아직 공개된 글이 없습니다.') }}</p>{% endif %}
+</div>
+{% endblock %}

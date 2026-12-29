@@ -14,9 +14,13 @@ from portal.facts import facts, krb5_default_realm
 REPO = Path(__file__).resolve().parents[2]
 
 
+HALF_BUILT = deploy._half_built
+
+
 @pytest.fixture
 def fresh(monkeypatch):
     facts.cache_clear()
+    monkeypatch.setattr(deploy, "_half_built", lambda *_: [])  # what happens to be built in this tree is no part of the tests
     yield monkeypatch
     facts.cache_clear()
 
@@ -113,6 +117,48 @@ def test_a_store_that_cannot_be_moved_stops_the_deploy_before_any_unit(fresh, tm
     assert "the units were not touched and the stores are as they were" in said
 
 
+def test_what_may_say_no_is_asked_before_anything_is_changed(fresh, tmp_path, capsys):
+    """A host that runs already: the packages come and the stores are tried while the version before goes on, whole."""
+    which = shutil.which
+    fresh.setattr(deploy.shutil, "which", lambda cmd: "/usr/bin/uv" if cmd == "uv" else which(cmd))
+    venv = tmp_path / "opt/m00nny-site/.venv/bin"
+    venv.mkdir(parents=True)
+    (venv / "refhandbook").write_text("")
+    was, calls = sorted(tmp_path.rglob("*")), []
+    assert deploy.install(SITE, root=tmp_path, sh=lambda c: calls.append(c) or int("stores" in c)) == 1
+    fetch, check = calls[-2:]
+    assert "--no-install-project" in fetch and "--inexact" in fetch and fetch[fetch.index("--project") + 1] == str(deploy.REPO)
+    assert check[:2] == ["env", f"PYTHONPATH={deploy.REPO / 'src'}"] and check[-4:] == ["stores", "--site", str(SITE), "check"]  # this version's code
+    assert sorted(tmp_path.rglob("*")) == was and not any(c[0] == "systemctl" for c in calls)
+    assert "nothing was touched" in capsys.readouterr().err
+
+
+def test_the_next_runner_starts_beside_the_one_there_is_which_ends_what_it_has_begun(tmp_path):
+    f, units = facts(str(SITE)), tmp_path / "etc/systemd/system"
+    wants = units / "multi-user.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "m00nny-runner@20261201-090000.service").symlink_to("../m00nny-runner@.service")
+
+    def go(fails=False):
+        calls, notes = [], []
+        deploy._hand_over(f, "runner", tmp_path, lambda c: calls.append(c[1:]) or int(fails and c[1] == "start"), notes)
+        return calls, notes
+    calls, notes = go()
+    now = calls[0][1]
+    assert re.fullmatch(r"m00nny-runner@\d{8}-\d{6}\.service", now) and now != "m00nny-runner@20261201-090000.service" and not notes
+    assert calls == [["start", now], ["enable", now], ["disable", "m00nny-runner@20261201-090000.service"],
+                     ["kill", "--kill-whom=main", "--signal=SIGUSR1", "m00nny-runner@20261201-090000.service"]]
+    # one that does not come up takes nothing away
+    calls, notes = go(fails=True)
+    assert [c[0] for c in calls] == ["start", "stop"] and "m00nny-runner@20261201-090000.service goes on" in notes[0]
+    # the runner of the versions before had no instances, and knows no such signal
+    (wants / "m00nny-runner@20261201-090000.service").unlink()
+    (units / "m00nny-runner.service").write_text("[Service]\n")
+    calls, _ = go()
+    assert [c[0] for c in calls] == ["start", "enable", "disable", "kill"] and calls[-1] == ["kill", "--kill-whom=main", "--signal=SIGTERM", "m00nny-runner.service"]
+    assert not (units / "m00nny-runner.service").exists()
+
+
 def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, capsys):
     root = tmp_path / "root"
     old_unit = root / "etc/systemd/system/ldap-portal.service"
@@ -159,8 +205,9 @@ def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, cap
     helpers = {f"m00nny-{h}" for h in deploy.HELPERS}  # root's reconcilers: restarted first, not among the services
     restarts = [c[2] for c in sh.calls if c[:2] == ["systemctl", "restart"] and c[2].endswith(".service")
                 and c[2] not in helpers]
-    assert restarts == [f"m00nny-{r}.service" for r in ("portal", "sso", "apps", "vault", "calendar", "handbook", "runner")]  # one by one
+    assert restarts == [f"m00nny-{r}.service" for r in ("portal", "sso", "apps", "vault", "calendar", "handbook")]  # one by one
     assert not any(c[:2] == ["systemctl", "stop"] for c in sh.calls)  # the sockets are up: nothing stops
+    assert [c[1] for c in sh.calls if c[0] == "systemctl" and c[-1].startswith("m00nny-runner@")] == ["start", "enable"]  # an instance of its own
     # one virtualenv for both packages, from the lock
     assert any(c[:1] == ["env"] and "sync" in c and "--frozen" in c and "--project" in c for c in sh.calls)
     # the handbook moved to the derived names, with its users' data
@@ -205,7 +252,7 @@ def test_behind_a_router_nginx_serves_plain_http_to_it_alone(fresh, tmp_path):
     router = files["/etc/m00nny/router/www.m00nny.kr.conf"][0]
     assert "proxy_pass http://<this host's address as the router reaches it>:80;" in router  # unset: a placeholder
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in router
-    assert "proxy_buffering off;" in router and "server_name www.m00nny.kr m00nny.kr;" in router
+    assert "proxy_buffering off;" in router and "server_name www.m00nny.kr m00nny.kr blog.m00nny.kr;" in router
     assert not any("/router/" in p for p in deploy.rendered(facts(str(SITE)), SITE))  # TLS here: no router side
     assert "/etc/m00nny/site.local.toml" not in files
     s.write_text(SITE.read_text().replace("[site]\n", '[site]\nrouter = "gateway"\n', 1))
@@ -291,6 +338,13 @@ def test_the_directory_side_names_this_sites_admins(fresh, tmp_path, monkeypatch
     assert 'dn.one="ou=Users,dc=example,dc=org"' in ldif and "@@" not in ldif + acl
 
 
+def test_a_dn_of_kdc_conf_is_read_in_quotes_or_without(tmp_path):
+    """krb5's own documents write it in quotes; in the directory's rules it stands in quotes of theirs."""
+    conf = tmp_path / "kdc.conf"
+    conf.write_text('[dbmodules]\n    ldap_kdc_dn = "cn=kdc,dc=example,dc=org"\n    ldap_kadmind_dn = cn=kadmin,dc=example,dc=org\n')
+    assert [deploy._kdc_conf(k, str(conf)) for k in ("ldap_kdc_dn", "ldap_kadmind_dn", "x")] == ["cn=kdc,dc=example,dc=org", "cn=kadmin,dc=example,dc=org", ""]
+
+
 def test_the_installer_takes_paths_from_where_it_is_run(tmp_path):
     """`install.sh --app wordgen dist` means ./dist, not the repository's dist."""
     (tmp_path / "dist").mkdir()
@@ -310,9 +364,12 @@ def test_the_handbook_takes_its_settings_from_the_sites_facts(fresh, tmp_path):
                    "RHB_SSO_PUBLIC_KEY_FILE": f"{f.conf_dir('sso')}/sso-public.pem", "RHB_SSO_ISSUER": f.issuer,
                    "RHB_SSO_AUDIENCE": "refhandbook", "RHB_LOGIN_URL": "/auth/login",
                    "RHB_SANDBOX_MOUNT_STAGE": f"/run/{f.name}-mounts", "RHB_SITE_TITLE": f.realm,
-                   "RHB_ADMIN_GROUP": f.admin_group}
+                   "RHB_ADMIN_GROUP": f.admin_group,
+                   # the hand a model has in the site's apps (refhandbook/acts.py): its key, and whom it asks
+                   "RHB_ACT_KEY_FILE": f"{f.conf_dir('handbook')}/handbook-signing.pem", "RHB_EXCHANGE_URL": f"{f.upstream('sso')}/auth/exchange",
+                   "RHB_APPS_URL": f.upstream("apps"), "RHB_SITE": f.site_file}
     files = deploy.rendered(f, SITE)
-    runner = files[f"/etc/systemd/system/{f.unit('runner')}.service"][0]
+    runner = files[f"/etc/systemd/system/{f.unit('runner')}@.service"][0]
     assert f"User={f.user('handbook')}" in runner and f"StateDirectory={f.unit('handbook')}" in runner
     assert f"ReadWritePaths=-/run/{f.name}-mounts" in runner  # written through, though /run is read-only
     # the root helper stages the offered directories where the handbook's units read them
@@ -320,7 +377,7 @@ def test_the_handbook_takes_its_settings_from_the_sites_facts(fresh, tmp_path):
     assert (f"refhandbook mounts --data-dir /var/lib/{f.unit('handbook')} --service-user {f.user('handbook')} "
             f"--stage /run/{f.name}-mounts") in mounts
     assert "User=" not in mounts and "Protect" not in mounts  # root, in the host's mount namespace
-    assert f"Before={f.unit('handbook')}.service {f.unit('runner')}.service" in mounts
+    assert f"Before={f.unit('handbook')}.service\n" in mounts and f"{f.unit('handbook')}.service {f.name}-mounts.service\n" in runner  # staged first
     assert "OnUnitActiveSec=1min" in files[f"/etc/systemd/system/{f.name}-mounts.timer"][0]
     path = files[f"/etc/systemd/system/{f.name}-mounts.path"][0]  # a saved policy's mounts, staged at once
     assert f"PathChanged=/var/lib/{f.unit('handbook')}/mount-requests" in path and f"Unit={f.name}-mounts.service" in path
@@ -341,17 +398,38 @@ def test_the_pages_take_over_their_paths_once_published_and_not_before(fresh, tm
     dist.mkdir()
     (dist / "index.html").write_text("<p>pages</p>")
     s = site.load(SITE, f)
-    ours = [a for a in s.apps if a.module.startswith("/apps/site/")]
-    (dist / "apps").mkdir()
-    for a in ours[1:]:  # one app's module is not in this build: its paths stay where they were
-        (dist / a.module.removeprefix("/apps/site/")).write_text("")
     assert deploy.install_app(f, SITE, "site", dist, tmp_path) == 0
+    ours = [a for a in s.apps if a.module]
+    for a in ours[1:]:  # one app is not published: its paths stay where they were
+        for x in {a.module, a.provides, *(w.href for w in a.widgets)} - {""}:
+            (tmp_path / a.id).mkdir(exist_ok=True)
+            (tmp_path / a.id / x.removeprefix(f"/apps/{a.id}/")).write_text("")
+        assert deploy.install_app(f, SITE, a.id, tmp_path / a.id, tmp_path) == 0
     after = deploy.rendered(f, SITE, root=tmp_path)
     assert "location = / {" not in after[f"/etc/nginx/sites-available/{f.domain}.conf"][0]
     apps = after[f"/etc/nginx/snippets/{f.name}-apps.conf"][0]
     n = sum(len(a.pages) for a in [s.shell, *ours[1:]])
     assert "location = / {" in apps and apps.count("rewrite ^ /apps/site/index.html last;") == n  # the shell's pages and the apps'
     assert ours[0].id == "account" and "proxy_pass http://127.0.0.1:8080;" in apps.split("location /account/ {")[1].split("}")[0]
+
+
+def test_a_site_built_without_one_of_its_apps_is_not_installed(fresh, tmp_path, capsys):
+    """The site and the apps of this tree are built together: with the site's build there and an app's not, nginx would take the
+    app's address from whoever answered it and send it nowhere (`npm run build` in web/ alone, as it once was enough)."""
+    fresh.setattr(deploy, "_half_built", HALF_BUILT)
+    f, src, root = facts(str(SITE)), tmp_path / "src", tmp_path / "root"
+    apps = [a for a in site.load(SITE, f).apps if a.build and a.module and not a.build.startswith(("../", "/"))]
+    assert "todo" in [a.id for a in apps]
+    assert deploy._half_built(f, SITE, src, root) == []  # nothing is built: a server without its pages
+    (src / "web/dist").mkdir(parents=True)
+    assert deploy._half_built(f, SITE, src, root) == [a.id for a in apps]
+    sh = Recorder()
+    assert deploy.install(SITE, root=root, sh=sh, src=src) == 1 and not sh.calls and not root.exists()
+    assert "todo" in capsys.readouterr().err
+    for a in apps[1:]:
+        (src / a.build).mkdir(parents=True)
+    (root / f.apps_root.lstrip("/") / apps[0].id).mkdir(parents=True)  # published before: it keeps what it has
+    assert deploy._half_built(f, SITE, src, root) == []
 
 
 def test_the_calendar_and_the_vault_have_their_units():

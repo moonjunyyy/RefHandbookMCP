@@ -1,16 +1,17 @@
 # 노트 — Obsidian 볼트를 브라우저에서.
-# 화면 web/src/apps/vault.ts · 서버 src/portal/vault.py
+# 화면은 이 폴더(src/) · 서버 src/portal/vault.py
 id      = "vault"
 icon    = "📝"
 tags    = ["글쓰기", "연구"]
 default = true
 service = "vault"
-module  = "/apps/site/apps/vault.js"
+module  = "app.js"
 pages   = ["/vault", "/vault/"]
-widgets = "/apps/site/widgets/vault.js"
+widgets = "widgets.js"
+build   = "dist"
 
 [kind]                                         # 노트의 {id} 는 <볼트>/<길>
-note  = "/vault/{id}"
+note  = { href = "/vault/{id}", api = "/vault/api/v1/notes" }   # api: 모델도 다룰 수 있다
 vault = "/vault/{id}"
 
 [widget]
@@ -40,6 +41,15 @@ home   = { title = "Home", description = "볼트의 Home 노트를 그대로 —
 vault = { label = "볼트", all = "첫 볼트" }
 form  = { label = "모양", choices = { both = "흐름과 목록", list = "목록만" } }
 
+[ko.kind.note]
+title = "노트"
+
+[ko.kind.note.fields]                          # 모델이 하려는 일을 승인 화면이 이 말로 보인다
+path  = "자리"
+vault = "볼트"
+trash = "지우면 가는 곳"
+text  = "내용"
+
 [en]
 title       = "Notes"
 description = "Your Obsidian vault, in the browser"
@@ -53,3 +63,12 @@ home   = { description = "The vault's Home note as it is — a big cell" }
 [en.ask]
 vault = { label = "Vault", all = "The first vault" }
 form  = { label = "Form", choices = { both = "Activity and list", list = "List only" } }
+
+[en.kind.note]
+title = "note"
+
+[en.kind.note.fields]
+path  = "Path"
+vault = "Vault"
+trash = "Goes to"
+text  = "Text"

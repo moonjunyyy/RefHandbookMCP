@@ -11,6 +11,8 @@
 // Several entries are picked by their boxes (a slide down the boxes picks a run, the head's box all), by a frame drawn
 // with the mouse over the rows, or by a press on a row (Ctrl or ⌘ one more, Shift a run), and are dragged, downloaded,
 // moved or deleted together. How a folder is shown (the order, the hidden names) is the person's, kept with their account.
+//
+// A file has a page of its own, which shows what is in it (viewer.ts).
 
 import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu, menuButton, message, num, onMenu, prefs, replace, savePrefs, section, settle, tag } from '/auth/static/site.js';
 import type { Child, FilesView, Json, MenuItem, MenuSection } from '/auth/static/site.js';
@@ -18,7 +20,10 @@ import { t } from './i18n';
 import { copyText } from './clipboard';
 import { explorer, followed, inside, isHidden, parentOf, quietClick, within as under } from './explorer';
 import type { Entry } from './explorer';
-import { drawnAs, kindWord, mark, modeWord, size, stamp } from './filekind';
+import { kindWord, mark, modeWord, size, stamp } from './filekind';
+import { gauge } from './room';
+import type { Room } from './room';
+import { shown as fileShown } from './viewer';
 
 export interface Place {
   id: string;                     // names the place for the file view (a row and a crumb carry it: where a drag may land)
@@ -26,6 +31,7 @@ export interface Place {
   files: string;                  // the files API: GET ?path= · /info · /raw · /download · /mkdir · /move · DELETE ?path= · /upload
   href(path: string): string;     // the page of a path in the place: its address with ?path=
   trash?: string;                 // where deleted things go; absent: a deletion is for good
+  notes?: Room['notes'];          // what is said of the place's room (room.ts), in the app's words
 }
 
 const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
@@ -406,7 +412,8 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
 
   drawRows();
   // files dropped from the desktop onto the folder go into it (onto a folder's row: into that folder)
-  const page = h('div', { class: 'folder', 'data-dir': path, 'data-explorer': place.id }, pane);
+  const room = d.room && gauge(d.room, { name: place.name, notes: place.notes, again: async () => (await files.get(`?path=${encodeURIComponent(path)}`)).room });
+  const page = h('div', { class: 'folder', 'data-dir': path, 'data-explorer': place.id }, room, pane);
   return ro ? page : view.takeDrops(page);
 
   // ── a file ──
@@ -417,18 +424,17 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     void files.get(`/info?path=${encodeURIComponent(path)}`).then(i => {
       replace(said, kindWord(i), ' · ', size(i.size), ' · ', stamp(i.mtime), ' · ', button(t('정보'), () => about(path), 'link'));
     }).catch(() => undefined);  // the line stands as the listing said it
-    const as = drawnAs(e.name), raw = at('/raw', [path]);
+    const raw = at('/raw', [path]);
+    const { el, tools } = fileShown({ name: e.name, path, size: d.size, text: d.text, raw: p => at('/raw', [p ?? path]), href: place.href, open: redraw,
+      beside: async () => { const v = prefs.files ?? {}; return ordered((await files.get(`?path=${encodeURIComponent(parentOf(path))}`)).entries.filter((x: Json) => v.hidden || !isHidden(x.name)), v); } });
     pageKeys([{ key: 'Alt+ArrowUp', label: t('상위 폴더'), run: () => redraw(parentOf(path)) }]);
     return h('div', { class: 'folder' }, section('',
       h('div', { class: 'folder-head' }, crumbs, h('div', { class: 'actions folder-tools' },
         button(t('내려받기'), () => location.assign(at('/download', [path]))),
         button(t('브라우저에서 열기'), () => { window.open(raw, '_blank', 'noopener'); }, 'secondary'),
+        tools,
         ro && tag(t('읽기 전용')),
         menuButton(() => entryMenu(path, e, true), t('{name} 의 메뉴', { name: e.name })))),
-      said,
-      as === 'img' ? h('img', { class: 'file-shown', src: raw, alt: e.name })
-        : as ? h(as, { class: 'file-shown', src: raw, controls: true })
-        : d.text === null ? empty(t('여기서 보여 줄 수 없는 파일입니다. 내려받거나 브라우저에서 엽니다.'))
-        : h('pre', { class: 'wrap' }, d.text)));
+      said, el));
   }
 }

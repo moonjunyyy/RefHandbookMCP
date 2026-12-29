@@ -1,15 +1,16 @@
 """The approvals' JSON API (/approvals/api/v1; docs/kernel.md "Reviewing the rules", docs/agents.md §9): the user's channel,
 where a model's proposal becomes a rule that blocks, where a capability that widens what the model may do is granted,
 and where a run the model asked for gets its grant. What is written here is written as `user`. The sandbox itself — its
-containers, images, units and jobs — is /sandbox's (agents/containers.py). The pages are the site's pages app's (/approvals…, web/src/pages/approvals.ts), of the same parts as every other.
+containers, images, units and jobs — is /sandbox's (agents/containers.py). The pages are the site's pages app's (/approvals…, apps/refhandbook/src/approvals.ts), of the same parts as every other.
 
 Behind the site sign-in: nginx asks the SSO, which mints an X-Auth-Token for the audience `refhandbook`, and every
 request verifies it (`who`); the route is `fresh`: a session a remembered device opened gives the password once more
 first. A write carries the pages' header and this origin (portal/api.py), as the administration of accounts does. No
 tool of the model's reaches this API: its own channel is /mcp.
 
-    GET    overview                      what waits: {grants, rules, runs} and how many containers, records there are
+    GET    overview                      what waits: {acts, grants, rules, runs} and how many containers, records there are
     POST   grants/{kind}/{name}          {version, decision: approve | reject}: the version that waits
+    POST   acts/{id}                     {decision}: what a model asked to do in an app of the site (refhandbook/acts.py)
     POST   rules/{id}                    {decision, seen}: `seen` is the approval hash of the text the user read
     GET    runs/{id}                     a run the model asked for: goal, what it proposes, its flow, the keys to pick from
     POST   runs/{id}                     {decision, grant}
@@ -20,6 +21,7 @@ tool of the model's reaches this API: its own channel is /mcp.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -28,13 +30,16 @@ from typing import Any
 import anyio
 from starlette.requests import Request
 
+from portal import i18n
 from portal.api import bad, body, endpoint, missing, unauthorized
 from portal.i18n import N_, t
 
+from .. import apps_api
 from ..kernel import proposals
 from ..store import Handbook, HandbookError
 from . import costs, crew
 from . import keys as K
+from .fs import FileSystem
 from .providers import ADAPTERS
 from .team import Team
 from .workspace import Workspace
@@ -199,7 +204,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             runs = [{"id": r["id"], "title": r["attrs"].get("title", ""), "goal": r["content"], "preset": r["attrs"].get("preset"),
                      "requested": r["attrs"].get("requested"), "by": r.get("origin") or r["author"]}
                     for r in team.runs() if r["attrs"].get("phase") == "requested" and r["state"] == "open"]
-            return {"uid": uid, "grants": grants, "rules": rules, "runs": runs,
+            return {"uid": uid, "acts": [shown(a) for a in apps_api.waiting(uid)], "grants": grants, "rules": rules, "runs": runs,
                     "containers": len(ws.policies()), "records": len(records)}
         return await on(request, get)
 
@@ -210,6 +215,28 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
         if not isinstance(version, int):
             raise bad(t("버전이 숫자가 아닙니다"))
         return await on(request, lambda uid, ws: {"said": (ws.caps.approve if yes else ws.caps.reject)(kind, name, version, actor="user")})
+
+    def shown(a: dict[str, Any]) -> dict[str, Any]:
+        """An act as the page shows it: what it would do, and what is there now."""
+        act = a["act"]
+        if of := apps_api.shown(act, i18n.current()):  # a thing of an app's: the fields that change, in its words
+            return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what")}, **of}
+        text = lambda v: json.dumps(v, ensure_ascii=False, indent=1)[:SHOWN]  # noqa: E731
+        return {"id": a["id"], "asked": a["asked"], "why": a["why"], **{k: act[k] for k in ("kind", "app", "deed", "what", "title", "folder", "files", "size", "declaration") if k in act},
+                **({"value": text(act["value"])} if "value" in act else {}), **({"before": text(act["before"])} if act.get("rev") else {})}
+
+    @route("/acts/{act}", ["POST"])
+    async def act_decide(request: Request) -> Any:
+        """The person's word on one: the token their browser came with goes along, and the sign-in gives one for the act."""
+        d, uid = await body(request), who(request)
+        if uid is None:
+            raise unauthorized()
+        yes, there = decision_of(d), request.headers.get("x-auth-token", "")
+
+        def files() -> Any:
+            with lock:
+                return FileSystem(Workspace(stores(uid)))
+        return await anyio.to_thread.run_sync(lambda: apps_api.decide(uid, request.path_params["act"], yes, there, files))
 
     @route("/rules/{rule}", ["POST"])
     async def rule_decide(request: Request) -> Any:

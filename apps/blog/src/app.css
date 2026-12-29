@@ -1,0 +1,37 @@
+/* app.css — writing a post: the list of one's posts, the field with the reading beside it, the files. */
+.blog-mine { list-style: none; margin: 0; padding: 0; }
+.blog-mine > li { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.blog-mine > li:first-child { border-top: 0; }
+.blog-mine .what { flex: 1; min-width: 0; }
+.blog-mine .what > a { font-weight: 600; text-decoration: none; margin-inline-end: var(--s2); }
+.blog-mine .what > p { margin: var(--s1) 0 0; color: var(--muted); }
+.blog-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
+.blog-tools > * { margin: 0; }
+.blog-write { display: grid; gap: var(--s4); }
+.blog-write > *, .blog-write .cols { margin: 0; }
+/* the field, and beside it the text as it is read; a narrow window has the reading under the writing */
+.blog-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); height: max(24rem, 68vh); }
+.blog-pair > textarea { height: 100%; margin: 0; resize: none; }
+.blog-read { height: 100%; overflow: auto; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--bg); }
+.blog-read[data-empty]::before { content: attr(data-none); color: var(--muted); }
+.blog-read > .post > :first-child { margin-top: 0; }
+@media (max-width: 760px) { .blog-pair { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } }
+.blog-read .post { --column: 100%; }
+.blog-write.drop .blog-pair { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--control-radius); }
+.blog-files { list-style: none; margin: 0; padding: 0; }
+.blog-files > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.blog-files > li:first-child { border-top: 0; }
+.blog-files .name { flex: 1; min-width: 10rem; }
+/* what a blog is called, and what stands at its head */
+.blog-make { display: grid; gap: var(--s3); max-width: var(--form); }
+.blog-make > * { margin: 0; }
+.blog-at { display: flex; align-items: baseline; gap: 2px; }
+.blog-at > input { flex: 1; min-width: 0; margin: 0; }
+.blog-links { display: grid; gap: var(--s2); }
+.blog-links .inline-field { display: flex; gap: var(--s2); }
+.blog-links input { margin: 0; min-width: 0; }
+.blog-links input[name=url] { flex: 2; }
+.blog-links input[name=label] { flex: 1; }
+.blog-cover { width: 9rem; height: 3.4rem; object-fit: cover; border-radius: var(--control-radius); }
+.blog-face { width: 3.4rem; height: 3.4rem; object-fit: cover; border-radius: 50%; }
+.blog-sample { font-family: var(--serif); font-size: 1.2rem; }

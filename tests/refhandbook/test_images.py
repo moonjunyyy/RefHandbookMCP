@@ -410,7 +410,10 @@ def test_a_script_runs_in_the_container_and_its_root_goes_with_it(ws):
     for _ in range(2):  # each run starts from the image
         out = cap_api.run("look", wait=30)
         assert MARK.strip() in out and "wrote" in out and "left" not in out.replace("/left", ""), out
-    assert list((ws.base / "jobs").iterdir()) == []
+    deadline = time.monotonic() + 10  # the answer does not wait for its folder to be cleared
+    while (left := list((ws.base / "jobs").iterdir())) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert left == []
     ws.set_policy("box", actor="user", exec_work=False)
     out = cap_api.run("look", wait=30)
     assert "wrote" not in out and "Read-only file system" in out

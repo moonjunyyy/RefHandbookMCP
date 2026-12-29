@@ -14,3 +14,4 @@ node_modules/
 deploy/site.local.toml
 web/dist/
 web/node_modules/
+apps/photos/.model/

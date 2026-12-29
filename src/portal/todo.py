@@ -3,6 +3,7 @@
 
     GET    /calendar/api/v1/tasks[?list=]            mine (default) · assigned · all (both) · every (mine and all of my projects') · @<project>
     POST   /calendar/api/v1/tasks                    {text, group?, parent?, …the fields below}
+                                                     to-dos are within a model's reach too (portal/things.py): OPTIONS, ?try=1, revs
     GET/PATCH/DELETE /calendar/api/v1/tasks/<id>     text, done, state, day, due, due_at, note, est, star, rrule, parent, rank, assignee
     POST   /calendar/api/v1/tasks/<id>/block         {start, end?, cal?, day?}: time taken for it: an event of mine linked to it
     POST   /calendar/api/v1/tasks/clear-done[?group=]
@@ -35,10 +36,11 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import stores
+from . import stores, things
 from .caltime import DATE, CalendarError, fmt, occurrences, parse_rule, parse_when
 from .i18n import t
 
+HOME = "todo"  # the app whose kind a to-do is (apps/todo/app.toml): what a model may do to one is what its person lets it do there
 MAX_TASKS = 1000  # open or done, on one list (a person's, a project's)
 MAX_NOTE = 4000
 MAX_EST = 60 * 24 * 7  # minutes
@@ -372,7 +374,7 @@ def retimed(extra: str, was: str, at: str) -> str:
 # ── the service ───────────────────────────────────────────────────────────
 
 
-def mount(app: FastAPI, store, prefix: str, *, gate, body_of, text_field, visible, owned_event, projects_of, members_of, rights_of) -> None:  # noqa: ANN001
+def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_of, text_field, visible, owned_event, projects_of, members_of, rights_of) -> None:  # noqa: ANN001
     """The routes of the to-dos and the links on the calendar service's app, with its own gate and helpers."""
 
     def refuse(why: str) -> None:
@@ -503,6 +505,41 @@ def mount(app: FastAPI, store, prefix: str, *, gate, body_of, text_field, visibl
         """The person's day, when they say it (their browser knows it); else the server's."""
         return day_field(data, "today") or date.today().isoformat()
 
+    def about_tasks(uid: str) -> dict:
+        """What a to-do is, to a model (portal/things.py)."""
+        groups = sorted(projects_of(uid))
+        member_of: dict[str, list[str]] = {}
+        for g in groups:
+            for m in members_of(g):
+                member_of.setdefault(m, []).append(g)
+        return {"about": "A to-do, on the person's own list or on a project's. It says when twice: due, the day it must be done by, and day, the "
+                         "day they mean to do it. A day is 2026-11-02, an instant UTC, 2026-11-02T09:00:00Z. Give no date they did not.",
+                "list": "tasks",
+                "asks": {"list": {"about": "whose; mine when not said", "choices": {
+                    "mine": "their own", "assigned": "given to them, on their projects' lists", "all": "both", "every": "their own and all of their projects'",
+                    **{f"@{g}": f"the list of project {g}" for g in groups}}}},
+                "fields": {"text": {"about": "what to do, to 200 characters", "required": True}, "note": {"about": f"to {MAX_NOTE} characters"},
+                           "day": {"about": "the day they mean to do it"}, "due": {"about": "the day it must be done by"},
+                           "due_at": {"about": "the instant on that day, when an hour matters"}, "est": {"about": "the minutes it takes"},
+                           "star": {"about": "true: it matters more"}, "state": {"about": "'' or doing"},
+                           "done": {"about": "true: checked off, with what lies under it; one that repeats stands again at its next day"},
+                           "today": {"about": "with done, the person's day today, when it may not be the server's", "later": True, "into": "done"},
+                           "rrule": {"about": "FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT or UNTIL, for a weekly one BYDAY=MO,WE; it needs a day or a due"},
+                           "parent": {"about": "the id of the to-do it lies under, one step deep, on the same list"},
+                           "group": {"about": "the project on whose list it goes: its members see it; their own when not said", "choices": {g: g for g in groups}, "once": True},
+                           "assignee": {"about": "on a project's list, the one member it is given to; empty: nobody",
+                                        "choices": {m: ", ".join(gs) for m, gs in sorted(member_of.items())}}},
+                "shows": {"blocks": "the time taken for it on the calendar"}}
+
+    def read(v: dict) -> dict:
+        """Checked fields as a to-do says them."""
+        return {k: bool(x) if k in ("done", "star") else x for k, x in v.items()}
+
+    def task_words(x: dict) -> dict[str, str]:
+        """What a person reads for the id of the to-do it lies under."""
+        p = store.task(x["parent"]) if x.get("parent") else None
+        return {"parent": p.text} if p else {}
+
     @app.get(f"{prefix}/members")
     async def list_members(request: Request):
         uid = gate(request)
@@ -515,22 +552,29 @@ def mount(app: FastAPI, store, prefix: str, *, gate, body_of, text_field, visibl
         return {"lists": [{"id": "mine", "name": t("내 것만")}, {"id": "assigned", "name": t("내가 맡은 것만")}]
                          + [{"id": f"@{g}", "name": t("프로젝트 {g}", g=g)} for g in sorted(projects_of(uid))]}
 
+    @app.options(f"{prefix}/tasks")
+    async def what_a_task_is(request: Request):
+        return about_tasks(kept.gate(request).uid)
+
     @app.get(f"{prefix}/tasks")
     async def list_tasks(request: Request):
-        uid = gate(request)
+        uid = kept.gate(request).uid
         return {"tasks": shown(uid, listed(uid, request.query_params.get("list", "")))}
 
     @app.post(f"{prefix}/tasks")
     async def add_task(request: Request):
-        uid = gate(request)
-        data = await body_of(request)
+        me = kept.gate(request)
+        uid, data = me.uid, await body_of(request)
+        kept.known(me, data, about_tasks, new=True)
         group = member_of(uid, text_field(data, "group", 64)) if data.get("group") else ""
         v = values(data, None, uid, group)
         refuse(task_refusal(uid, None, group, v))
         if len(store.tasks_on(uid, group)) >= MAX_TASKS:
             raise CalendarError(409, t("할 일은 {n}개까지입니다. 끝난 것을 먼저 치우세요.", n=MAX_TASKS))
+        if (held := kept.settle(request, me, after=read(v) | {"group": group}, shared=bool(group), words=task_words)) is not None:
+            return held
         x = store.add_task(uid, v.pop("text"), v.pop("due", ""), group, v.pop("assignee", ""), **v)
-        return JSONResponse(shown(uid, [x])[0], status_code=201)
+        return things.tagged(shown(uid, [x])[0], str(x.seq), 201)
 
     @app.post(f"{prefix}/tasks/clear-done")
     async def clear_done(request: Request):
@@ -540,28 +584,36 @@ def mount(app: FastAPI, store, prefix: str, *, gate, body_of, text_field, visibl
 
     @app.get(f"{prefix}/tasks/{{tid}}")
     async def get_task(request: Request, tid: str):
-        uid = gate(request)
-        return shown(uid, [owned_task(uid, tid)])[0]
+        uid = kept.gate(request).uid
+        x = owned_task(uid, tid)
+        return things.tagged(shown(uid, [x])[0], str(x.seq))
 
     @app.patch(f"{prefix}/tasks/{{tid}}")
     async def update_task(request: Request, tid: str):
-        uid = gate(request)
+        me = kept.gate(request)
+        uid, data = me.uid, await body_of(request)
         current = owned_task(uid, tid)
-        data = await body_of(request)
+        kept.known(me, data, about_tasks, new=False)
         v = values(data, current, uid, current.group)
         refuse(task_refusal(uid, current, current.group, v))
+        was = current.json()
+        if (held := kept.settle(request, me, before=was, after=was | {k: x for k, x in read(v).items() if k in was}, rev=str(current.seq), shared=bool(current.group), words=task_words)) is not None:
+            return held
         done = v.pop("done", None)
         if done == 0:
             v["done"], v["done_at"] = 0, 0
         x = store.update_task(tid, uid, **v) if v else current
         if done and not current.done:
             x = store.finish_task(tid, uid, today_of(data))
-        return shown(uid, [x])[0]
+        return things.tagged(shown(uid, [x])[0], str(x.seq))
 
     @app.delete(f"{prefix}/tasks/{{tid}}")
     async def delete_task(request: Request, tid: str):
-        uid = gate(request)
-        owned_task(uid, tid)
+        me = kept.gate(request)
+        x = owned_task(me.uid, tid)
+        gone = x.json() | {"under": [y.text for y in store.children(tid)]}  # they go with it
+        if (held := kept.settle(request, me, before=gone, rev=str(x.seq), shared=bool(x.group), words=task_words)) is not None:
+            return held
         store.delete_task(tid)
         return Response(status_code=204)
 

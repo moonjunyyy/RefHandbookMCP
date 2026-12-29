@@ -23,7 +23,7 @@ async function checkAppearance(page) {
         const root = document.documentElement;
         const overflow = root.scrollWidth - root.clientWidth;
         if (overflow > 1) {
-          const nodes = [...document.querySelectorAll('main *')].filter(el => el.getBoundingClientRect().right > innerWidth + 1
+          const nodes = [...document.querySelectorAll('main *')].filter(el => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1
             && !el.closest('.table-wrap,pre,svg,.wk-body'));
           bad.push('horizontal overflow ' + overflow + 'px (' + nodes.slice(0, 4).map(el => el.tagName + '.' + el.className).join(', ') + ')');
         }

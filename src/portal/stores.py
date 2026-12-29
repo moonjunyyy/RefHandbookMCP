@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote
 
-from .facts import Facts, facts
+from .facts import INSTANCES, Facts, facts
 
 log = logging.getLogger(__name__)
 
@@ -149,11 +149,17 @@ class Columns:
 @dataclass(frozen=True)
 class Rows:
     """What the rows hold, moved by a function: `run(db)`. `due(db)`: whether a file with no number still needs it.
-    `tables`: whose rows it may make fewer or more. Its way back is the copy."""
+    `tables`: whose rows it may make fewer or more. `back`: what the release before can read again of what they hold;
+    with none, its way back is the copy. `part`: the columns, and in how many rows, of which it can read only a part."""
     run: Callable[[sqlite3.Connection], None]
     due: Callable[[sqlite3.Connection], bool]
     tables: tuple[str, ...] = ()
-    reversible = False
+    back: Callable[[sqlite3.Connection], None] | None = None
+    part: Callable[[sqlite3.Connection], list[tuple[str, int]]] | None = None
+
+    @property
+    def reversible(self) -> bool:
+        return self.back is not None
 
     def missing(self, db: sqlite3.Connection) -> bool:
         return self.due(db)
@@ -162,10 +168,12 @@ class Rows:
         self.run(db)
 
     def down(self, db: sqlite3.Connection) -> None:
-        raise StoreError("what the rows held before is in the copy only")
+        if self.back is None:
+            raise StoreError("what the rows held before is in the copy only")
+        self.back(db)
 
     def loses(self, db: sqlite3.Connection) -> list[tuple[str, int]]:
-        return []
+        return self.part(db) if self.part else []
 
 
 @dataclass(frozen=True)
@@ -488,11 +496,15 @@ STORES = (
     Kept("portal", "invites.db", "PORTAL_INVITES_DB", "portal.invites:FORM"),
     Kept("portal", "projects.db", "PORTAL_PROJECTS_DB", "portal.projects:FORM"),
     Kept("sso", "devices.db", "PORTAL_SSO_DEVICES_DB", "portal.devices:FORM"),
+    Kept("sso", "acting.db", "PORTAL_ACTING_DB", "portal.acting:FORM"),
     Kept("apps", "store.db", "PORTAL_APPS_DB", "portal.apps:FORM"),
+    Kept("apps", "blog.db", "PORTAL_BLOG_DB", "portal.blog:FORM"),
+    Kept("apps", "shelf.db", "PORTAL_SHELF_DB", "portal.shelf:FORM"),
     Kept("vault", "vault.db", "PORTAL_VAULT_DB", "portal.vault:FORM"),
     Kept("calendar", "calendar.db", "PORTAL_CALENDAR_DB", "portal.calendar:FORM"),
     Kept("handbook", "auth.db", "RHB_DATA_DIR", "refhandbook.remote:AUTH_FORM", folder=True),
     Kept("handbook", "board.db", "RHB_DATA_DIR", "refhandbook.board:FORM", folder=True),
+    Kept("handbook", "acts.db", "RHB_DATA_DIR", "refhandbook.acts:FORM", folder=True),
     Kept("handbook", "agent-keys.db", "RHB_DATA_DIR", "refhandbook.agents.keys:FORM", folder=True, also=("runner",)),
 )
 
@@ -513,10 +525,15 @@ def _as_owner(path: Path) -> Iterator[None]:
         os.setegid(0)
 
 
-def _units(f: Facts, kept: list[Kept]) -> list[str]:
-    """The units that open these stores, the sockets that would start them first."""
+def _units(f: Facts, kept: list[Kept], root: Path) -> tuple[list[str], list[str]]:
+    """The units that open these stores, the sockets that would start them first: to stop them, and to start them again. Of a
+    role with instances every one there is stops, and the one that is enabled starts."""
     roles = dict.fromkeys(r for k in kept for r in (k.role, *k.also))
-    return [f"{f.unit(r)}.socket" for r in roles if f.ports.get(r)] + [f"{f.unit(r)}.service" for r in roles]
+    sockets, wants = [f"{f.unit(r)}.socket" for r in roles if f.ports.get(r)], root / "etc/systemd/system/multi-user.target.wants"
+    many = [r for r in roles if r in INSTANCES]
+    one = [f.service(r) for r in roles if r not in INSTANCES]
+    return (sockets + one + [f"{f.unit(r)}@*.service" for r in many],
+            sockets + one + sorted(x.name for r in many for x in wants.glob(f"{f.unit(r)}@*.service")))
 
 
 def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[list[str]], int] = lambda c: subprocess.run(c).returncode) -> int:
@@ -557,7 +574,7 @@ def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[li
     if changes and not chosen:
         print(f"No store is in a later form than the releases before {to} know." if to else f"no {a.store} here", file=sys.stderr if a.action == "restore" else sys.stdout)
         return int(a.action == "restore")
-    units = _units(f, [k for k, _, _ in chosen])
+    units, again = _units(f, [k for k, _, _ in chosen], root)
     if changes and a.yes:  # nothing may write on, or bring them forward again, meanwhile
         sh(["systemctl", "stop", *units])
     failed = 0
@@ -574,7 +591,7 @@ def main(argv: list[str] | None = None, root: Path = Path("/"), sh: Callable[[li
     elif a.action == "back" and not failed:
         print(f"Stopped: {' '.join(units)}. Install a version before {to} now: its deploy/install.sh starts them.")
     elif changes:  # this version goes on: what did go back it brings forward again
-        sh(["systemctl", "start", *units])
+        sh(["systemctl", "start", *again])
     return failed
 
 

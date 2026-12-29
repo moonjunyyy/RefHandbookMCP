@@ -120,11 +120,24 @@ def candidates(situation: str, rows: list[dict[str, Any]]) -> str:
 def index(groups: dict[str, list[dict[str, Any]]]) -> str:
     if not groups:
         return "The handbook is empty. Add entries with save_entry."
-    out = []
+    out, said = [], set()
     for group, rows in groups.items():
         out.append(f"{group}")
-        out += [f"  [{r['id']}] {r['title']}" + (f" — {r['condition']}" if r["condition"] else "") for r in rows]
+        for r in rows:  # a card that stands under several tags is written once, and named under the others
+            if r["id"] in said:
+                out.append(f"  [{r['id']}]")
+                continue
+            said.add(r["id"])
+            first = (r["condition"] or "").strip().splitlines()
+            out.append(f"  [{r['id']}] {r['title']}" + (f" — {_cut(first[0], CONDITION_SHOWN)}" if first else ""))
     return "\n".join(out)
+
+
+CONDITION_SHOWN = 160  # characters of a card's condition in the list of them all: enough to tell it, open_entry has the rest
+
+
+def _cut(text: str, n: int) -> str:
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
 
 def walk(start: str, hops: list[dict[str, Any]]) -> str:

@@ -19,9 +19,9 @@ from refhandbook.board import RELEASES
 from portal.stores import Columns, Form, Objects, Rows, Step, StoreError
 
 REPO = Path(__file__).resolve().parents[2]
-MADE = REPO / "tests/stores"  # <release>/<store>.sql: as that release's own code made it (make.py)
-NAMES = {Path(k.file).stem if k.role != "apps" else "apps": k for k in stores.STORES}
-OLD = [(r.name, s.stem) for r in sorted(MADE.iterdir()) if r.is_dir() for s in sorted(r.glob("*.sql"))]
+MADE = REPO / "tests/stores"  # <release>/<store>.sql: as that release's own code made it (make.py); <release>/people/: as people left it (docs/bed.md)
+NAMES = {Path(k.file).stem if k.file != "store.db" else k.role: k for k in stores.STORES}
+OLD = [(str(s.parent.relative_to(MADE)), s.stem) for s in sorted(MADE.rglob("*.sql"))]
 
 BASE = Step("1.0", "words", (Objects("CREATE TABLE IF NOT EXISTS words (id INTEGER PRIMARY KEY, text TEXT NOT NULL);"),))
 MARK = Step("1.1", "a mark", (Columns("words", (("mark", "TEXT NOT NULL DEFAULT ''"),)),
@@ -57,13 +57,15 @@ def test_every_store_an_earlier_release_made_comes_up_and_goes_back(tmp_path, re
         had, lacks, objects = form.had(db), form.lacks(db), {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
         columns = {t: ", ".join(c) for t, (c, _) in before.items()}
         rows = {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in columns.items()}
-    assert had == sum(stores.release(s.since) <= stores.release(release) for s in form.steps)  # a step names the release that brought it
+    assert had == sum(stores.release(s.since) <= stores.release(release.partition("/")[0]) for s in form.steps)  # a step names the release that brought it
     said = stores.check(path, form)
     assert path.read_bytes() == bytes_ and not (tmp_path / "copies").exists()  # only read
     assert ("nothing to move" in said[0]) == (not lacks) and (not lacks or "the same as before" in said[1])
     with closing(stores.connect(path, form)) as db:
         assert stores.number_of(db) == form.number and not form.lacks(db)
-        assert {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in columns.items()} == rows
+        now = {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in columns.items()}
+        said_anew = any(isinstance(c, Rows) for s in lacks for c in s.changes)  # what its rows hold was moved: as many are there
+        assert {t: len(r) for t, r in now.items()} == {t: len(r) for t, r in rows.items()} if said_anew else now == rows
     kept = stores.copies(path)
     assert len(kept) == bool(lacks)
     for c in kept:
@@ -250,10 +252,12 @@ def test_a_step_with_no_way_back_names_the_copies(tmp_path):
 
 @pytest.fixture
 def host(tmp_path, monkeypatch):
-    """A host of 0.13.0: every store where its service keeps it."""
+    """A host of 0.13.0: every store it had, where its service keeps it."""
     f = facts()
     monkeypatch.setattr(stores, "facts", lambda site=None: f)
     for name, k in NAMES.items():
+        if not (MADE / "0.13.0" / f"{name}.sql").exists():
+            continue
         path = k.place(f, tmp_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path)) as db:
@@ -269,8 +273,9 @@ def run(host, *args):
 def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, capsys):
     f, k = facts(), NAMES["calendar"]
     path = k.place(f, host)
-    before = {name: held(x.place(f, host)) for name, x in NAMES.items()}
-    assert run(host, "check") == (0, []) and {name: held(x.place(f, host)) for name, x in NAMES.items()} == before
+    here = {name: x for name, x in NAMES.items() if x.place(f, host).exists()}
+    before = {name: held(x.place(f, host)) for name, x in here.items()}
+    assert run(host, "check") == (0, []) and {name: held(x.place(f, host)) for name, x in here.items()} == before
     said = capsys.readouterr().out
     assert re.search(r"calendar +form 1 \(no number\) -> 2: .*\(0\.15\.0\); its \d+ rows kept\ncalendar +and back to form 1: the same as before", said)
     assert re.search(r"requests +form 1, nothing to move", said)
@@ -280,11 +285,11 @@ def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, c
     said = capsys.readouterr().out
     assert "form 2 -> 1" in said and "Nothing was changed" in said and "board" not in said
     assert run(host, "back", "--before", "0.15.0", "--yes") == (
-        0, [["systemctl", "stop", f"{f.unit('calendar')}.socket", f"{f.unit('calendar')}.service"]])
+        0, [["systemctl", "stop", *(f"{f.unit(x)}.{kind}" for kind in ("socket", "service") for x in ("apps", "vault", "calendar"))]])
     assert held(path) == before["calendar"] and "Install a version before 0.15.0 now" in capsys.readouterr().out
     assert run(host, "back", "--before", "0.15.0", "--yes") == (0, [])
     assert run(host, "back", "--before", "0.14.0", "--yes")[1][0][2:] == [
-        f"{f.unit('handbook')}.socket", f"{f.unit('handbook')}.service", f"{f.unit('runner')}.service"]
+        f"{f.unit('handbook')}.socket", f"{f.unit('handbook')}.service", f"{f.unit('runner')}@*.service"]  # every one there is
     copy = stores.copies(path)[0]
     code, calls = run(host, "restore", "calendar", copy.name, "--yes")
     assert code == 0 and [c[1] for c in calls] == ["stop", "start"] and held(path) == held(copy)
@@ -331,6 +336,7 @@ def test_the_list_of_stores_is_where_the_services_keep_them(monkeypatch):
 
 ELSEWHERE = {  # what else opens an SQLite file to write, and why it is not one of these stores
     "portal/vault.py": "a vault's index: made again from the notes",
+    "portal/photoindex.py": "a photo folder's index: made again from the photos",
     "refhandbook/store.py": "a person's handbook: its own copy and migration (kernel/runtime.py)",
     "refhandbook/cli.py": "the copy migrate-check tries that migration on",
 }
@@ -340,11 +346,15 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "projects": ["9710672e8b3e"],
     "devices": ["7bee3fcac59e"],
     "apps": ["ac92e0111664"],
-    "vault": ["536f41e394ea"],
+    "vault": ["536f41e394ea", "d3caff231f94", "31099c805ff6", "e8f372fb26bc", "ee04d0cdc937"],
     "calendar": ["6066b58fb524", "a4c1798be0c3"],
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],
     "agent-keys": ["add8080c6eaa", "01f05b84ac18"],
+    "blog": ["f1c3a2b9aac2", "dbdb134fc41c", "f0e7b5cbcb61"],
+    "shelf": ["0331b70751ce"],
+    "acting": ["a46f9afe614e"],
+    "acts": ["fd56c91ca699"],
 }
 
 

@@ -171,6 +171,8 @@ class Settings:
     smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD", ""))
     mail_from: str = field(default_factory=lambda: _site("mail_from", f"noreply@{_f().domain}"))
     request_notify: str = field(default_factory=lambda: _site("request_notify", ""))
+    # Where somebody outside writes about what stands here for anyone to read (portal/blog.py); none: the pages name nobody.
+    contact: str = field(default_factory=lambda: _site("contact", ""))
     project_gid_min: int = field(default_factory=lambda: int(_env("PROJECT_GID_MIN", "30000")))
     project_gid_max: int = field(default_factory=lambda: int(_env("PROJECT_GID_MAX", "39999")))
     # A project's storage (portal/provision.py, docs/projects.md): the directory the projects' storage roots are
@@ -189,6 +191,12 @@ class Settings:
     # The apps' storage (portal/apps.py): each user's JSON values, per app. How much they may keep is the site file's to say.
     apps_db: str = field(default_factory=lambda: _env(
         "APPS_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/store.db"))
+    # what people write for anyone to read (portal/blog.py), kept by the same service
+    blog_db: str = field(default_factory=lambda: _env(
+        "BLOG_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/blog.db"))
+    # the apps people hand in (portal/shelf.py), kept by it too
+    shelf_db: str = field(default_factory=lambda: _env(
+        "SHELF_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/shelf.db"))
     # the calendar service (portal/calendar.py) and the vault service (portal/vault.py): each its own state
     calendar_db: str = field(default_factory=lambda: _env(
         "CALENDAR_DB", running_dir("STATE_DIRECTORY", _f().state_dir("calendar")) + "/calendar.db"))
@@ -199,6 +207,10 @@ class Settings:
     # reconciler (<name>-vault-mounts) puts each registered directory, idmapped, under PORTAL_VAULT_STAGE
     vault_roots: str = field(default_factory=lambda: _env("VAULT_ROOTS", vault_roots_of()))
     vault_stage: str = field(default_factory=lambda: _env("VAULT_STAGE", ""))
+    # the photo folders (portal/photos.py): the model that says what is in a picture, as the photos app's build published it,
+    # and how many of the host's cores look at pictures (0: only the people's own devices do; docs/photos.md §2)
+    photo_model: str = field(default_factory=lambda: _env("PHOTO_MODEL", f"{_f().apps_root}/photos/model"))
+    photo_threads: int = field(default_factory=lambda: int(_env("PHOTO_THREADS", str(max(1, (os.cpu_count() or 4) // 4)))))
     # Who applicants contact about their personal data (shown in the consent notice).
     privacy_contact: str = field(default_factory=lambda: _env("PRIVACY_CONTACT", ""))
     # gecos is world-readable through NSS (getent passwd), so names are not copied into it by default.
@@ -230,6 +242,12 @@ class Settings:
     # keeps them open for sso_fresh_age seconds (0: as long as the session).
     sso_devices_db: str = field(default_factory=lambda: _env(
         "SSO_DEVICES_DB", running_dir("STATE_DIRECTORY", _f().state_dir("sso")) + "/devices.db"))
+    # A model that acts for a person (portal/acting.py): what each lets it do, the handbook's public key, and the audience
+    # of the handbook's own pages, whose browser tokens prove the person is there.
+    acting_db: str = field(default_factory=lambda: _env(
+        "ACTING_DB", running_dir("STATE_DIRECTORY", _f().state_dir("sso")) + "/acting.db"))
+    actor_key_file: str = field(default_factory=lambda: _env("ACTOR_KEY_FILE", _f().conf_dir("handbook") + "/handbook-public.pem"))
+    actor_pages: str = field(default_factory=lambda: _env("ACTOR_PAGES", "refhandbook"))
     sso_device_days: int = field(default_factory=lambda: int(_env("SSO_DEVICE_DAYS", "30")))
     sso_fresh_age: int = field(default_factory=lambda: int(_env("SSO_FRESH_AGE", "0")))
 

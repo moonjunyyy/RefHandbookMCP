@@ -34,7 +34,7 @@ The philosophy is the one the handbook already follows:
                         │  TLS (the site's nginx, or a router in front)
                         ▼
  ┌──────────────────────────────────────────┐      ┌─────────────────────────────────────────────┐
- │ <name>-handbook.service                   │      │ <name>-runner.service                        │
+ │ <name>-handbook.service                   │      │ <name>-runner@<when>.service                 │
  │  MCP tools, OAuth, /login                 │      │  scheduler (asyncio), one task per agent     │
  │  + agent_run tool (request/status/cancel) │      │  provider adapters: anthropic|openai|gemini  │
  │  + /agents pages: keys, approve, runs     │      │  context compiler (pruning)                  │
@@ -54,10 +54,12 @@ The philosophy is the one the handbook already follows:
   (`RestrictNamespaces=yes`, `@system-service`), which a sandbox launcher cannot run under. The
   runner unit is the only one that may create namespaces, the only one that holds decrypted API
   keys, and the only one that speaks to the providers. Its configuration is in §7.
-- **The two processes share only the store.** A run request is a node. The runner finds open
+- **The two processes share the store, and a bell.** A run request is a node. The runner finds open
   runs that have a grant and takes a lease on each agent (`attrs.lease = runner id + expiry`,
   written by compare-and-swap). If the runner dies, the lease expires and the next runner resumes
-  the agent at its last completed step.
+  the agent at its last completed step. What one waits for of the other it is told by a bell (`bell.py`: a datagram
+  socket in `<store>.sandbox/bells/`): the runner that something is queued, a call that its job has ended. A bell carries
+  nothing and is no promise: whoever hears it reads the store, and both look there every half second or less all the same.
 - **Prerequisite: the store becomes multi-process.** `Handbook` opens SQLite in the default rollback
   journal (`store.py:132`). It needs to move to `journal_mode=WAL` and `busy_timeout`, and the
   runner keeps its write transactions short: it never holds one across an LLM call or a sandbox
@@ -175,6 +177,18 @@ into rules too.
   - no exit packet addressed to `user` → block;
   - a note `verified` by its own author (`attr(N, by, A), attr(N, verified_by, A)`) → block, as a
     check rule on every scope within the run.
+
+### The review panel's expert: a model only by the user's choice
+
+The review panel (src/refhandbook/review.py) seats other conversations; its expert's seat is a chat seat unless the
+user chose otherwise on the settings page (the connector lends that section to the site's settings, docs/frame.md §1.9):
+a model on one of their own keys, with a cost limit they type (0: only counted). The choice is the node
+`setting:review-expert` (type `setting`, written by `user` from `PUT /agents/api/v1/review`, never by a tool: `set`
+refuses what is not a statement). Like a schedule it is the user's approval given ahead: when the expert's seat opens,
+one agent runs on that route, at most a few turns and that cost, its goal the case (the node, what it rests on, the
+four verdicts). Its answer is judged as an ack is; an answer without its pointers, a run that ends without one, or a
+key deleted since puts the seat back as a chat seat. A custom key on the site's own inference server costs the user
+nothing; a free tier's provider may train on what is sent, which the settings say.
 
 ## 4. Knowledge: transfer, share, split, clone
 
@@ -419,9 +433,18 @@ shows the blocks and sets only the limits. `{date}`/`{time}` fill in the input a
 ## 7. The sandbox: Linux primitives only
 
 The sandbox needs no Docker, bubblewrap or gVisor: only the kernel, libc (through `ctypes`) and
-the Python stdlib. The launcher is `refhandbook sandbox-exec`, started by the runner for each tool
+the Python stdlib. The launcher is `python -I -m refhandbook.agents.sandbox SPEC.json`, one process for each tool
 call. It is stateless. Files persist in the agent's workspace, and processes do not outlive the
 call.
+
+**It is kept loaded** (`launcher.py`). An interpreter that starts and reads the code anew costs some 70 ms a command, more
+than all of the sandbox. So the runner starts one process that has read it, and that forks for each command; the fork is
+the command's launcher, and does all of the sequence below as a fresh one would. A command cannot tell which started it
+(`tests/refhandbook/test_launcher.py` compares what it sees). It is not the runner that forks: that one has threads, and
+the keys in its memory. The kept process has one thread, is started by exec, reads the path of a spec and three
+descriptors (stdout, stderr, and one to say the exit code on, which no command inherits), and ends with the runner. No
+command begins before the runner has answered its launcher, so one that was given up is not run twice. Where it cannot be
+had, each command is started by a fresh interpreter, and the runner's log says so.
 
 ```
 runs/<uid>/<run>/
@@ -481,6 +504,10 @@ Launch sequence (the child process, before `execve`):
 - the Landlock ABI;
 - seccomp;
 - cgroup delegation and its controllers;
+- whether the file cache is kept: where the kernel has counted `drop_caches` time and again, what a command reads comes from the
+  disk after every pause (WSL does so by default when idle). On this site's disks the same 250 files took 6.1 s, and 0.01 s
+  when they were still in memory. Limits of input and output are not among what a policy has: the cgroup's `io` does not
+  reach a ZFS dataset, whose reads and writes are made by ZFS's own threads;
 - reflink.
 
 On this development machine (WSL 6.18, Python 3.14.7), userns works, the Landlock ABI is 7, and
@@ -543,6 +570,7 @@ their owner changes them, and until then they follow the server:
 | units | every unit of the server's | `refhandbook layers share [NAME …] --from USER`, or "모두에게 주기" on a unit's page; back with `layers remove NAME` |
 | ways out (`dev`) | where packages, sources and models come from (`GIVEN_EGRESS`); not `web`, any host at all | `RHB_SANDBOX_EGRESS="pypi npm …"`, `none` for none |
 | limits | an hour, 4 GB, two CPUs, 20 GB of `/work`, two at once (`GIVEN_LIMITS`) | `RHB_SANDBOX_LIMITS="memory_mb=8192 …"` |
+| the machine | those limits hold one run, and runs go at once: all of them together stand on half of the machine's processors and take no more (`cores.SHARE`), and hold no more than 0.8 of its memory | `RHB_SANDBOX_CPUS=12` (a number of processors), `all` for every one |
 | running what is built | yes | `RHB_SANDBOX_DEV_EXEC=0` |
 | folders of theirs | none: that is theirs to give, on `/sandbox` | `RHB_SANDBOX_MOUNTS` says where they may pick from |
 
@@ -573,24 +601,37 @@ distributions without AppArmor.
 
 ### Branches (agents/branches.py)
 
-A run works on a branch of its own in every git repository of its policy's read-write mounts, and the branch is merged
-when the run ends done — the person's checkout changes only then, and runs side by side work on branches side by side.
+A person's folder holds many git repositories and folders that are none, and a run changes few of them. So a run takes
+only the repositories it changes: an agent names them (its tool `branch`), each goes on a branch of the run's own, and
+the branch is merged when the run ends done — the person's checkout changes only then, and runs side by side work on
+branches side by side. The rest is read where it stands.
+
+| what an agent sees in a read-write mount | before it is named to `branch` | after |
+|---|---|---|
+| a git repository | the person's checkout, read-only | a worktree on `run/<hex>`, to write, for every agent of the run; the person's checkout beside it at `/git/<slug>.tree`, read-only |
+| a repository with no commit yet | the same, read-only | written in place: there is nothing to branch from |
+| one in which git makes no worktree | the same, read-only | read-only still, and told why |
+| a folder that is no repository | written in place | the same: there is no branch to take, and the answer says so |
 
 - **Which repositories.** The mount itself when it holds a `.git` directory; otherwise the directories under it, down to
   `RHB_RUN_BRANCH_DEPTH` levels (2), that hold one — not descending into a repository, a hidden directory or a symbolic
-  link. A mount that is part of a repository (its `.git` above the mount) is not branched, nor a repository whose `.git`
-  is a file (a submodule, another worktree). Files of a mount outside every repository are written in place, as before.
-- **Before the run's first command** each repository gets a worktree on `run/<hex>` (`RHB_RUN_BRANCH`), made from its
-  HEAD. Every run's worktree stands at the same path for its agents, and git refuses a second one at a path that is
+  link. They are looked for before the run's first command, by reading directories: no git runs and nothing is made. One
+  that lies deeper is found when it is named (until then it is written in place). A mount that is part of a repository
+  (its `.git` above the mount) is not branched, nor a repository whose `.git` is a file (a submodule, another worktree).
+- **Taking one.** `branch(repos=[...])` takes any path in a repository. It gets a worktree on `run/<hex>`
+  (`RHB_RUN_BRANCH`), made from its HEAD at that moment.
+  Every run's worktree stands at the same path for its agents, and git refuses a second one at a path that is
   registered, so it is made at a place of the run's own (`/git/<slug>@<hex>`) and registered at the path the agents see:
-  a run begun beside another, or after one that was never finished, gets its own. The worktree is the runner's (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the
-  repository's place in the mount, and the repository's git directory at `/git/<slug>` (where the worktree's `.git`
-  points), so git works as in any worktree. A worktree holds what git tracks: untracked and ignored files (node_modules,
-  .venv, data) are not in it. The agents are told so in their brief. The person's own commands see the mount as it is.
-- **No branch, no writing.** A repository in which git makes no worktree (`closed`) is shown to the run's agents read-only
-  over its mount (`Spec.binds_over`); their brief, and a command that meets it, say which and why, and nothing is left
-  behind in it. So the person's checkout is changed by a merge and by nothing else. A repository with no commit yet
-  (`empty`) is written in place, as files outside every repository are.
+  a run begun beside another, or after one that was never finished, gets its own. The worktree is the runner's
+  (`agents/<hex>/branches/<n>-<slug>`); an agent's command sees it bound over the repository's place in the mount, and the
+  repository's git directory at `/git/<slug>` (where the worktree's `.git` points), so git works as in any worktree. It
+  holds what git tracks: untracked and ignored files (node_modules, .venv, data) are read from `/git/<slug>.tree`.
+- **How an agent knows.** Its brief says which folders it may write and what `branch` is for, and lists what the run has
+  taken. A command that finds a repository read-only is answered with the call that takes it. The tool is offered only
+  where the policy mounts a folder to write and offers `sh` and `git`. The person's own commands see the mount as it is.
+- **No branch, no writing.** What a run has not taken, or cannot (`closed`), is bound read-only over the mount
+  (`Spec.binds_over`), so the person's checkout is changed by a merge and by nothing else, and nothing is left behind in a
+  repository the run did not name.
 - **At the run's end** the crew hands the run to the runner, outside the store's lock: each worktree's changes are
   committed on the branch (an agent may also commit there itself); a run that ended done has its branch merged into the
   branch the repository has checked out (fast-forward when it can be). A merge that conflicts, or that would overwrite
@@ -631,7 +672,7 @@ when the run ends done — the person's checkout changes only then, and runs sid
     the model's suggestion (limits, a model per role) and returns the approval URL. Nothing runs
     before approval.
   - `agent_keys()`: the registered keys, without key material.
-- **Pages** (behind the site sign-in; `web/src/pages/agents.ts`, `approvals.ts`, `sandbox.ts`):
+- **Pages** (behind the site sign-in; `apps/refhandbook/src/agents.ts`, `approvals.ts`, `sandbox.ts`):
   - `/agents/keys`: register (with the provider's model list as the check) and delete keys;
   - `/agents/runs`: the runs, and a new run (goal and grant, approved as it is made);
   - `/approvals/runs/<id>`: a requested run's grant form (routes, limits, pruning, sandbox policy, effort) prefilled
@@ -640,7 +681,7 @@ when the run ends done — the person's checkout changes only then, and runs sid
     and which time round, and under a team block its helpers by role; the conductor is not shown), each with when it worked
     and what it handed in (its first line; `GET runs/<id>/handed/<p>` the whole), the shared notes in the order they were
     written (the latest fifty), the result, the run's branches
-    (§7 "Branches": each repository merged, left on the branch with what git said, or unchanged), and cancel.
+    (§7 "Branches": each repository it took merged, left on the branch with what git said, or unchanged), and cancel.
     Every write is `user`, with the header and origin check of the site's APIs.
   - `/agents/presets`: presets (a goal and a grant, checked as a grant when saved; 지금 실행; edit;
     delete) and their schedules (cron, five fields or @daily/@weekly…, the server's time; on, off,
@@ -659,6 +700,14 @@ when the run ends done — the person's checkout changes only then, and runs sid
     sandbox does not see, and the last piece renames the whole into `/work` (`Workspace.place`), never over a name;
     an uploaded file has no execute bit. The page is the site's one file view (docs/files.md §1).
     (`agents/api.py` `files*`)
+  - The disk against its limit stands on top of `/sandbox`, `/sandbox/jobs`, `/sandbox/use` and the file view (docs/files.md §1),
+    known at once: the last measure, or the one the last run left (`disk`, written with it). From 80% it is a warning, and the
+    model is told with every command's result (`DISK:`, cap_api) while something can still be removed.
+  - `/sandbox/use`: how much of the sandbox is used (`agents/usage.py`). `/work` by folder with when anything in it last changed, each folder opened in turn; the runs of this moment with the
+    processors and the memory they take (read from their cgroups, `inactive_file` left out: what was read and may go is not
+    what a run needs); each container's runs of the last 7 days; what the images and the units' builds take. A folder is
+    walked by a process of its own (`agents/walk.py`) beside the page, which shows the last measure until the new one is
+    there. A run's processor time and the most memory it held are written with it when it ends (`cpu_s`, `memory`).
   - The model sees presets with `agent_run(action="presets")` and asks for a run from one with
     `agent_run(action="request", preset=…)`: prefilled for the user's approval, never started.
 - **A Lean file for a page of the site** (`agents/prove.py`): `POST /agents/api/v1/lean {text}` → `{report}`. An app
@@ -668,8 +717,7 @@ when the run ends done — the person's checkout changes only then, and runs sid
   (`apart` on a job, `Runner._spec`). The report says which file was checked (its sha256) and how Lean ended, then
   every line that refuses: an error, or a proof left open (`sorry`). A run that Lean did not finish is an error of the
   request, never a report; after 150 s it is cancelled (504).
-- **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`, `refhandbook
-  sandbox-exec` (internal); `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
+- **CLI:** `refhandbook runner` (jobs and runs), `refhandbook sandbox-check`; `python -m refhandbook.agents.keys gen <dir>` makes the X25519 pair
   (the installer, once).
 
 ## 10. Build order

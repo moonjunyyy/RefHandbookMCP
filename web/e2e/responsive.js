@@ -12,13 +12,13 @@ const BASE = mock.ORIGIN;
 // 768), the middle one (820, 1024, 1100), the wide one (1280 to 2560) and a window turned on its side (1080x1920)
 const WINDOWS = [[360, 740], [390, 844], [600, 960], [768, 1024], [820, 1180], [1024, 768], [1100, 820], [1280, 800], [1440, 900],
                  [1920, 1080], [1080, 1920], [2560, 1440]];
-// every page of web/src/main.ts (and the account's), at an address the mock answers
+// every page of the site, at an address the mock answers
 const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], ['/app/calendar', '.store-head'], ['/settings', '.value'],
                ['/account/', 'main h1'], ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'], ['/calendar?v=day', '.wk-body'],
                ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/vault/v1/Wide.md', '.note-body table'],
                ['/board', 'main h1'], ['/handbook', '.kg-canvas[data-nodes]'], ['/projects', 'main h1'], ['/projects/lab', 'main h1'],
                ['/agents/', 'main h1'], ['/agents/runs/run:b1', 'ul.branches'], ['/agents/presets', 'main h1'], ['/agents/flows', 'main h1'],
-               ['/agents/keys', 'main h1'], ['/agents/files', 'main table.files tbody tr'], ['/agents/files?path=runs/r1/report.md', 'main pre']];
+               ['/agents/keys', 'main h1'], ['/agents/files', 'main table.files tbody tr'], ['/agents/files?path=runs/r1/report.md', '.file-view .note-body']];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MEASURE = () => {

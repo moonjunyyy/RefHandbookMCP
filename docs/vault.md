@@ -2,13 +2,16 @@
 
 A vault is a directory of markdown notes — the thing Obsidian opens — in a person's storage. The
 notes app reads and writes it from the browser: the first thing on the page is the note (Home when
-there is one), beside it the tree with a search above and "새 노트" as its last row; the view/edit
+there is one), under its title alone: the heading the note opens with, else its file's name. Beside it a
+side that stays by the reader (docs/frame.md R16): a search, the way to the open note (Home, a line a folder,
+the note; a folder pressed brings the tree to it, and takes what is dropped on it), the tree, and at its foot
+the text's top and bottom. The view/edit
 switch edits in place; wikilinks go to notes, `$…$` is set as mathematics, backlinks are one line
 under the head. The files stay what they are — the same directory, the same `.md`, Obsidian over
 SMB and the browser on one vault at once — so nothing is imported and nothing is exported. The
-service is `<name>-vault` (port 8110, `facts.ROLES`), behind the site sign-in; the pages app draws
-it (`/vault`, `/vault/<vault>/<path>`, `web/src/pages/vault.ts`, markdown and mathematics in
-`web/shared/1/markdown.ts`) and its widgets (`web/widgets/vault.ts`: the notes last changed; Home).
+service is `<name>-vault` (port 8110, `facts.ROLES`), behind the site sign-in; the app draws
+it (`/vault`, `/vault/<vault>/<path>`, `apps/vault/src/vault.ts`, markdown and mathematics in
+`web/shared/1/markdown.ts`) and its widgets (`apps/vault/src/widgets.ts`: the notes last changed; Home).
 
 ## Whose files, and how the service reaches them
 
@@ -87,6 +90,14 @@ sends it back as `If-Match`; the service compares it with the file as it is now 
 written it over SMB meanwhile) and refuses with `412` — the page shows one line and keeps the
 person's text in the editor. A new note is a `PUT` without `If-Match`; one over an existing path
 without a hash is `409`.
+
+**Within a model's reach** (docs/apps.md, "모델이 앱을 다루는 길"; `src/portal/things.py`): `/vault/api/v1/notes`, every
+note at one address, `<vault id>/<path>`, whichever vault it is in. `OPTIONS` says what a note is and which vaults there are,
+`GET ?q=&vault=&folder=&tag=&n=` finds or lists, `GET /<vault>/<path>` is the note with its links and its rev (the sha256 of the
+file), `POST` makes one, `PATCH` takes the whole `text`, or `edits` (`[{old, new}]`, each `old` standing there once), or `append`,
+and `DELETE` puts it into `.trash`. A project's vault takes `share` beside the deed. Nothing else of this service answers a
+model's token: not the registry, nor the tree, the files, a move, an upload. A container that mounts the vault to write is
+another way to the same files, which its person lets or not on `/approvals/apps`.
 
 ## The index
 

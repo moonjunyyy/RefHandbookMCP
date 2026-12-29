@@ -50,8 +50,10 @@ def ask(ws: Workspace, text: str) -> str:
     if len(raw) > MAX_TEXT:
         raise WorkspaceError(f"text: at most {MAX_TEXT} bytes")
     data = base64.encodebytes(raw).decode().strip()
-    return ws.submit_command(COMMAND.format(file=FILE, data=data, none=NO_LEAN), actor="user", timeout=TIMEOUT,
-                             apart=True, asks=hashlib.sha256(raw).hexdigest())
+    jid = ws.submit_command(COMMAND.format(file=FILE, data=data, none=NO_LEAN), actor="user", timeout=TIMEOUT,
+                            apart=True, asks=hashlib.sha256(raw).hexdigest())
+    ws.kick()
+    return jid
 
 
 def report(ws: Workspace, j: dict[str, Any]) -> str:

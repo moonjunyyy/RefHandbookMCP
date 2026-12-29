@@ -1,11 +1,12 @@
 # 계정 — 내 프로필과 비밀번호, 관리자에게는 사용자와 신청과 초대.
-# 화면 web/src/apps/account.ts · 서버 src/portal/app.py
+# 화면은 이 폴더(src/) · 서버 src/portal/app.py
 id       = "account"
 icon     = "👤"
 optional = false                  # 켜고 끄는 앱이 아니다: 이름 메뉴 안에 늘 있다
 service  = "portal"
-module   = "/apps/site/apps/account.js"
+module   = "app.js"
 pages    = ["@@portal_root@@/"]
+build    = "dist"
 
 [link]
 mine     = "@@portal_root@@/"

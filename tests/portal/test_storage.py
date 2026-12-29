@@ -102,6 +102,23 @@ def test_a_folder_is_listed_and_a_file_shown_downloaded_or_opened(client, key, s
     assert client.get(f"{API}/{pid}/files/raw?path=out", headers=alice).status_code == 400
 
 
+
+@pytest.mark.parametrize("asked, status, start, end", [
+    ("", 200, 0, 30), ("bytes=0-9", 206, 0, 10), ("bytes=10-", 206, 10, 30), ("bytes=-5", 206, 25, 30), ("bytes=20-999", 206, 20, 30),
+    ("bytes=-999", 206, 0, 30), ("bytes=30-", 416, 0, 0), ("bytes=-0", 416, 0, 0),
+    ("bytes=0-1,4-5", 200, 0, 30), ("bytes=9-3", 200, 0, 30), ("bytes=-", 200, 0, 30), ("lines=1-2", 200, 0, 30)])
+def test_a_file_is_read_by_the_range_that_is_asked_for(client, key, site, asked, status, start, end):
+    alice = as_user(key)
+    data = bytes(range(30))
+    (site / "data" / "alice" / "film.mp4").write_bytes(data)
+    r = client.get(f"{API}/{places(client, alice)['me']['id']}/files/raw?path=film.mp4", headers={**alice, **({"Range": asked} if asked else {})})
+    assert (r.status_code, r.content) == (status, data[start:end])
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["content-length"] == str(end - start)
+    assert r.headers.get("content-range") == {200: None, 206: f"bytes {start}-{end - 1}/30", 416: "bytes */30"}[status]
+    if status != 416:
+        assert r.headers["content-type"] == "video/mp4" and r.headers["content-disposition"] == "inline"
+
+
 def test_folders_are_made_moved_and_deleted_to_the_roots_trash(client, key, site):
     alice = as_user(key)
     pid = places(client, alice)["me"]["id"]
@@ -216,3 +233,17 @@ def test_root_stages_the_whole_storage_of_those_who_use_it(tmp_path, key, site):
     ro = mounts.plan(tmp_path / "state", tmp_path / "stage", 999, mounts.parse(f"{site}/data/{{user}}=storage:ro"), min_uid=0,
                      getpw=getpw, picks=mounts.vault_picks)
     assert [s.ro for s in ro.stages] == [True] and ro.status["alice"][f"{site}/data/alice"] == "ok"
+
+
+def test_a_place_says_how_near_it_is_to_where_it_holds_no_more(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+
+    from portal import filecore
+
+    mb = 1 << 20
+    assert [filecore.fullness(x, 10 * mb) for x in (None, 0, 8 * mb - 1, 8 * mb, 10 * mb, 10 * mb + 1)] == ["", "", "", "near", "near", "over"]
+    assert filecore.fullness(5, None) == ""
+    # a dataset of 100 blocks, 90 taken; what the filesystem keeps for root (5) is no room of anyone's
+    monkeypatch.setattr(os, "statvfs", lambda at: SimpleNamespace(f_blocks=100, f_bfree=10, f_bavail=5, f_frsize=4096))
+    assert filecore.Storage(tmp_path).room() == {"size": 90 * 4096, "limit": 95 * 4096, "full": "near"}

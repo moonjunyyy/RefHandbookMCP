@@ -3,6 +3,7 @@ is registered — sees only its declared inputs, and leaves only its declared ou
 
 import json
 import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -173,6 +174,12 @@ def test_a_link_left_in_out_is_not_followed(tmp_path):
     assert got["values"] == {} and got["errors"] and "not a regular file" in got["errors"][0]
 
 
+def _in_its_place(monkeypatch, program: str) -> None:
+    """A stand-in for the sandbox: a program told the spec file, as the launcher is."""
+    monkeypatch.setattr(wsmod.launcher, "start", lambda path, out, err: subprocess.Popen(
+        [sys.executable, "-I", "-c", program, path], stdout=out, stderr=err))
+
+
 EMULATOR = r"""
 import json, os, sys
 spec = json.load(open(sys.argv[1]))
@@ -192,7 +199,7 @@ def test_the_runner_keeps_the_declared_outputs_and_the_servers_verdict_and_drops
     out = cap_api.run("suite", inputs={"suite": "repo", "note": "n"}, wait=0, session=w.s, topic="geo",
                       why="does the suite pass")
     jid = out.split()[0]
-    monkeypatch.setattr(wsmod.sandbox, "command", lambda p: [sys.executable, "-I", "-c", EMULATOR, p])
+    _in_its_place(monkeypatch, EMULATOR)
     r = Runner(ws)
     try:
         j = r.run_now(jid)
@@ -271,7 +278,7 @@ def test_a_test_counted_from_its_output_is_judged_by_the_server_and_keeps_its_ou
         "form": "test", "interpreter": "sh", "outputs": {"log": "file", "passed": "integer", "failed": "integer"},
         "stdout": "log", "counts": dict(forms.VERDICT), "condition": "failed == 0 and passed > 0"})
     jid = ws.submit("marks", actor="model")
-    monkeypatch.setattr(wsmod.sandbox, "command", lambda p: [sys.executable, "-I", "-c", COUNTED, p])
+    _in_its_place(monkeypatch, COUNTED)
     r = Runner(ws)
     try:
         a = r.run_now(jid)["attrs"]
@@ -287,7 +294,7 @@ def test_a_run_that_keeps_its_output_as_a_file_shows_that_file_as_its_output(ws,
         "stdout": "log", "counts": dict(forms.VERDICT), "condition": "failed == 0 and passed > 0"})
     jid = ws.submit("marks", actor="model")
     assert ws.output(ws.job(jid)) == ""  # queued: the declared name is on the job, and it is not a blob
-    monkeypatch.setattr(wsmod.sandbox, "command", lambda p: [sys.executable, "-I", "-c", COUNTED, p])
+    _in_its_place(monkeypatch, COUNTED)
     r = Runner(ws)
     try:
         j = r.run_now(jid)

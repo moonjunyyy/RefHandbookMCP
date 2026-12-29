@@ -33,6 +33,9 @@ not "checked"; what waits for a later phase is listed for it (at the reply).
     lease    an item popped and never acked goes back to the queue when its lease runs out: nothing waits on
              a session that ended without saying so.
 
+    near     a statement that was written, with the ones to hold it against (near.py): done when each of them has its
+             word (same, contradicts, narrows, replaces, apart). A session that ends before that leaves it to the topic.
+
 A write is never held up by the queue: what a write needed and its session had not read is queued instead,
 mandatory, ahead of the rest (gates.needs); what the session reads by itself before its turn comes is then done
 (gates.met), and not handed to it a second time."""
@@ -47,7 +50,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, render, reports
+from . import gates, graphs, near, render, reports, review
 from .kernel import sessions
 from .kernel.graph import Graph
 from .kernel.packages.work import AWAITS
@@ -88,6 +91,9 @@ _TABLE = """CREATE TABLE IF NOT EXISTS k_queue (
     created REAL NOT NULL,
     closed REAL)"""
 _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, session)"
+# the conversation an item is kept for (an item a session handed on, a correction for the conversation that wrote a node):
+# a table of its own beside the queue's, so a queue made before it is read as it is
+_CONVERSATIONS = "CREATE TABLE IF NOT EXISTS k_queue_conversation (item INTEGER PRIMARY KEY, conversation TEXT NOT NULL)"
 OPEN = ("ready", "leased")
 RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
 JOB_WEIGHT = 2.0      # what has ended is read back before ordinary work, while it is still of use
@@ -102,6 +108,30 @@ class QueueError(HandbookError):
 def ensure(g: Graph) -> None:
     g.db.execute(_TABLE)
     g.db.execute(_INDEX)
+    g.db.execute(_CONVERSATIONS)
+
+
+def keep_for(g: Graph, item: int, conv: str) -> None:
+    """The conversation an item is kept for: what it hands on comes back to it when it goes on ('' : none)."""
+    if conv:
+        g.db.execute("INSERT OR REPLACE INTO k_queue_conversation VALUES (?, ?)", (item, conv))
+    else:
+        g.db.execute("DELETE FROM k_queue_conversation WHERE item = ?", (item,))
+
+
+def kept_for(g: Graph, item: int) -> str:
+    r = g.db.execute("SELECT conversation FROM k_queue_conversation WHERE item = ?", (item,)).fetchone()
+    return r[0] if r else ""
+
+
+def take_back(g: Graph, conv: str, sid: str) -> int:
+    """A conversation goes on in a new session: what it handed on to the shared lane at an earlier end, not yet taken
+    by another session, is its own again. How many came back."""
+    ensure(g)
+    if not conv:
+        return 0
+    return g.db.execute("UPDATE k_queue SET lane = 'session', session = ? WHERE lane = 'user' AND state IN ('ready', 'running')"
+                        " AND id IN (SELECT item FROM k_queue_conversation WHERE conversation = ?)", (sid, conv)).rowcount
 
 
 def alpha(lane: str) -> float:
@@ -228,10 +258,13 @@ def _touched_topics(g: Graph, sid: str) -> set[str]:
 
 def visible(g: Graph, sid: str, lane: str = "") -> list[dict[str, Any]]:
     """The ready items this session may take: its own, the shared ones (user, upkeep) of the topics it worked in,
-    and every mandatory one meant for it. lane='user' or 'upkeep' takes from that whole lane."""
+    and every mandatory one meant for it. lane='user' or 'upkeep' takes from that whole lane, 'feedback' from the
+    reports it took."""
     own = _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = 'session' AND session = ?", (sid,))
     if lane == "session":
         return own
+    if lane == FEEDBACK:  # the site's reports taken into this session: what was asked for, before its other items
+        return [r for r in own if r["ref"].startswith(REPORT)]
     if lane in SHARED:
         return _rows(g, "SELECT * FROM k_queue WHERE state = 'ready' AND lane = ?", (lane,))
     shared = _rows(g, f"SELECT * FROM k_queue WHERE state = 'ready' AND lane IN ({','.join('?' * len(SHARED))})", SHARED)
@@ -291,14 +324,20 @@ def _first(text: str | None) -> str:
 
 def describe(row: dict[str, Any], now: float) -> str:
     """One line for a listing."""
-    what = row["ref"] if row["kind"] == "card" else _first(row["text"])[:90]
+    what = row["ref"] if row["kind"] == "card" else row["why"] if row["kind"] == near.KIND else _first(row["text"])[:90]
     return f"  {row['id']} [{'mandatory' if row['mandatory'] else f'{weight(row, now):.2f}'}] {row['kind']}: {what}" + (
-        f"  — {row['why'][:80]}" if row["why"] else "")
+        f"  — {row['why'][:80]}" if row["why"] and row["kind"] != near.KIND else "")
 
 
 def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
     """What a popped item says: a card is shown whole (and counts as read), a task with the cards that fit it."""
     out = [_head(row, now)]
+    if row["kind"] == near.KIND:
+        others = near.unpack(row["text"])
+        if (n := g.get_node(row["ref"])) is None:
+            return "\n".join([*out, "the statement is gone: ack this item."])
+        return "\n".join([*out, f"DO         {row['why']}", f"  {' '.join((n['content'] or '').split())}", "AGAINST", *near.lines(g, row["ref"], others),
+                          "", f"DONE → {near.close(row['id'], g, row['ref'], others)}"])
     if row["why"]:
         out.append(f"WHY        {row['why']}")
     if row["text"] and row["kind"] != "card":
@@ -357,7 +396,7 @@ def held(g: Graph, sid: str, now: float) -> dict[str, Any]:
 
 
 def _name(row: dict[str, Any], width: int = 60) -> str:
-    what = row["ref"] if row["kind"] == "card" else _first(row["text"])
+    what = row["ref"] if row["kind"] == "card" else row["why"] if row["kind"] == near.KIND else _first(row["text"])
     if row["kind"] == "card" and _first(row["text"]):
         what += f" — {_first(row['text'])}"
     return f"{row['id']} {what[:width].rstrip()}{'…' if len(what) > width else ''}"
@@ -439,8 +478,8 @@ def _session(g: Graph, sid: str) -> dict[str, Any] | None:
 def _need_session(g: Graph, sid: str) -> dict[str, Any]:
     s = _session(g, sid)
     if s is None:
-        raise QueueError(f"REFUSED: no open session {sid!r}. start opens one: it is the first call of every "
-                         "conversation. Nothing was taken.")
+        raise QueueError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid or '', STORE)}. When the user has written again, "
+                         "pop(session, said=…) opens the next one; so does start. Nothing was taken.")
     return s
 
 
@@ -452,6 +491,8 @@ def take(g: Graph, sid: str, lane: str = "", now: float | None = None) -> str:
     _release(g, now)
     _met(g, sid, now)
     pick = choose(visible(g, sid, lane), now)
+    if pick is None and lane == FEEDBACK:
+        return "No report waits that this session has not taken."
     if pick is None and not lane and (open_ := held(g, sid, now)["now"]):  # before the end, what is not finished is shown again
         return (f"NOT FINISHED: item {open_[0]['id']} was taken and not reported. Do it and ack it, or ack(outcome='dropped') "
                 f"and say why.\n\n{show(g, hb, open_[0], sid, now)}")
@@ -477,17 +518,66 @@ def needs_to_items(g: Graph, sid: str, needs: list[tuple[str | None, str]]) -> l
     return out
 
 
+def hold(g: Graph, sid: str, node: str, topic: str, before: list[str] | None = None) -> str:
+    """A statement was written: the statements near it (near.py) are one mandatory item, and the write's answer says
+    them, so they are judged while the statement is in view. `before`: those it was judged against in its old wording."""
+    if not gates.ENABLED:
+        return ""
+    old = before or []
+    others = [(i, "judged against its old wording") for i in old] + [x for x in near.near(g, node) if x[0] not in old]
+    if not others:
+        return ""
+    ensure(g)
+    g.db.execute("UPDATE k_queue SET state = 'dropped', response = 'reworded since' WHERE kind = ? AND ref = ? AND state IN ('ready', 'leased')",
+                 (near.KIND, node))
+    i, _ = put(g, session=sid, kind=near.KIND, ref=node, text=near.pack(others), mandatory=True, topic=topic,
+               why=f"hold {g.node(node)['attrs'].get('xref') or node} against the {len(others)} near it")
+    return near.told(i, g, node, others)
+
+
+def _judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bool, list[str]]:
+    """The ack of a 'near' item: the links are made; what has no word yet keeps the item."""
+    if g.get_node(row["ref"]) is None:
+        return True, ["  the statement is gone"]
+    made, left = near.judge(g, row["ref"], near.unpack(row["text"]), response, "model")
+    lines = [f"  {x}" for x in made]
+    if left:
+        g.db.execute("UPDATE k_queue SET text = ? WHERE id = ?", (near.pack(left), row["id"]))
+        lines += [f"NOT CLOSED: {len(left)} without a word", *near.lines(g, row["ref"], left),
+                  f"  {near.close(row['id'], g, row['ref'], left)}"]
+    return not left, lines
+
+
 def queued_note(lines: list[str]) -> str:
     if not lines:
         return ""
     return ("\nQUEUED (mandatory: the next pop takes these first; the write above went through):\n" + "\n".join(lines))
 
 
+NOT_THEIRS = "The list of reports is an administrator's to take from; push(lane='feedback') leaves one."
+
+
+def _reports_listed(now: float) -> str:
+    """The whole of the site's open reports, a line each, the one met most first: read, and nothing taken."""
+    list_, uid, admin = reports.here() or (None, "", False)
+    if list_ is None or not admin:
+        return NOT_THEIRS
+    rows = list_.list(uid, True, reports.OPEN)
+    return "\n".join([f"REPORTS ({len(rows)} open): pop(lane='{FEEDBACK}') takes the first; its ack answers it."] + [
+        f"  {x['id']}  {x['source']} · {x['n']}×, {x['people']} people · {_ago(now - x['last'])}"
+        + (f" · at {x['at']}" if x["at"] else "") + (" · in hand" if x["state"] == "doing" else "") + f"\n    {' '.join(x['text'].split())}"
+        for x in rows])
+
+
+def _ago(seconds: float) -> str:
+    return f"{seconds / 86400:.0f} d ago" if seconds >= 172800 else f"{seconds / 3600:.0f} h ago" if seconds >= 5400 else f"{max(seconds, 0) / 60:.0f} min ago"
+
+
 def _reports_in(g: Graph, sid: str, now: float) -> str:
     """The site's open reports as items of this session, the one met most first; '' when they came, else why not."""
     list_, uid, admin = reports.here() or (None, "", False)
     if list_ is None or not admin:
-        return "The list of reports is an administrator's to take from; push(lane='feedback') leaves one."
+        return NOT_THEIRS
     for x in reversed(list_.list(uid, True, reports.OPEN)[:SHOWN]):
         put(g, session=sid, ref=REPORT + x["id"], text=x["text"][:MAX_TEXT], priority=1.0 + math.log1p(x["people"]) + math.log1p(x["n"]) / 4, now=now,
             why=f"feedback · {x['source']} · {x['n']}×, {x['people']} people" + (f" · at {x['at']}" if x["at"] else ""))
@@ -512,19 +602,25 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
     ensure(g)
     now = time.time() if now is None else now
     rows = _rows(g, "SELECT * FROM k_queue WHERE state IN ('ready', 'leased', 'running') AND lane = 'session' AND session = ?", (sid,))
+    own = g.db.execute("SELECT id, label FROM k_sessions WHERE id = ?", (sid,)).fetchone()
+    conv = ((own[1] or "") or own[0]) if own else ""  # what it hands on comes back if the conversation goes on
     handed = []
     for r in rows:
         if r["ref"].startswith(REPORT):  # it stays on the site's list: the next to take from it finds it there
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'back on the list' WHERE id = ?", (now, r["id"]))
+        elif review.give_back(g, r):  # a review seat undone goes back to be handed to another conversation
+            pass
         elif r["kind"] == "job" and g.edges(type_=AWAITS, dst=r["ref"]):  # a plan in a topic keeps its promise
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'a plan awaits it' WHERE id = ?", (now, r["id"]))
         elif r["kind"] == "job":
             g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = CASE state WHEN 'running' THEN 'running' ELSE 'ready' END,"
                          " lease_session = NULL, lease_until = NULL WHERE id = ?", (r["id"],))
+            keep_for(g, r["id"], conv)
             handed.append(describe(r | {"lane": "user"}, now))
-        elif r["kind"] == "task" and not r["mandatory"]:
-            g.db.execute("UPDATE k_queue SET lane = 'user', session = '', state = 'ready', lease_session = NULL,"
+        elif (r["kind"] == "task" and not r["mandatory"]) or r["kind"] == near.KIND:  # a pair not judged goes to the topic's next session
+            g.db.execute("UPDATE k_queue SET lane = 'user', mandatory = 0, session = '', state = 'ready', lease_session = NULL,"
                          " lease_until = NULL WHERE id = ?", (r["id"],))
+            keep_for(g, r["id"], conv)
             handed.append(describe(r | {"lane": "user"}, now))
         else:
             g.db.execute("UPDATE k_queue SET state = 'dropped', closed = ?, response = 'the session ended'"
@@ -540,22 +636,30 @@ def pop(
     session: Annotated[str, Field(description="The session start returned.")],
     said: Annotated[str, Field(description="Only on the first pop after the user wrote: what they said, in a few words. Queues the intake of their message first.")] = "",
     lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates; 'feedback': what stood in people's way (an administrator's).")] = "",
-    peek: Annotated[bool, Field(description="List what is queued, take nothing.")] = False,
+    peek: Annotated[bool, Field(description="List what is queued, take nothing (with lane='feedback': the whole list of reports).")] = False,
 ) -> str:
     """Take the next item: what to do now, with the card that says how. Every user message starts with
-    pop(said=…). Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
+    pop(said=…): where the session was ended before the last reply, it opens the next one and says its name.
+    Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
     g = graphs.G()
     now = time.time()
     with g.tx():
-        s = _need_session(g, session)
+        s, opened = _session(g, session), ""
+        if s is None and said.strip():  # the user wrote again after the reply: the conversation goes on
+            from . import work_api  # (it reads this module's names)
+
+            s, so = work_api.open_session(g, session, now)
+            opened = f"SESSION {s['id']}{so}\n"
+        s = s or _need_session(g, session)
         ensure(g)
         if said.strip():
             put(g, lane="session", session=s["id"], kind="card", ref=INTAKE, text=said.strip()[:MAX_TEXT],
                 mandatory=True, why="the user wrote", now=now)
         if lane == FEEDBACK:
+            if peek:
+                return f"{opened}{_reports_listed(now)}\n{have_line(g, s['id'], now)}"
             if why := _reports_in(g, s["id"], now):
-                return f"{why}\n{have_line(g, s['id'], now)}"
-            lane = ""
+                return f"{opened}{why}\n{have_line(g, s['id'], now)}"
         if peek:
             _release(g, now)
             _met(g, s["id"], now)
@@ -568,8 +672,8 @@ def pop(
             if fade:
                 out.append(f"FADED ({len(fade)}): weight under {FADE:g} of priority — do it, push it again, or "
                            "ack(outcome='dropped') with why")
-            return "\n".join(out)
-        return f"{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
+            return opened + "\n".join(out)
+        return f"{opened}{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
 
 
 def push(
@@ -669,7 +773,16 @@ def ack(
         if oc not in ("done", "dropped", "later"):
             oc = "done"
         lines = []
-        if oc == "later":
+        judged, said = True, []
+        if row["kind"] == near.KIND and oc != "later" and row["state"] in OPEN:  # 'dropped' leaves the pair unsaid: the same answer
+            oc = "done"
+            judged, said = _judged(g, row, response, now)
+        elif (row["ref"] or "").startswith(review.REF) and oc != "later" and row["state"] in OPEN:  # a seat answers by its verdict
+            oc = "done"
+            judged, said = review.judged(g, row, response, now)
+        if not judged:
+            lines += [f"ITEM {row['id']} is still open.", *said]
+        elif oc == "later":
             g.db.execute("UPDATE k_queue SET state = 'ready', lease_session = NULL, lease_until = NULL, response = ?"
                          " WHERE id = ?", ((response or "").strip() or None, row["id"]))
             lines.append(f"ITEM {row['id']} put back.")
@@ -678,6 +791,7 @@ def ack(
                          " lease_until = NULL WHERE id = ?", (oc, now, (response or "").strip() or None, row["id"]))
             lines.append(f"ITEM {row['id']} {oc}.")
             lines += _answer_report(row, oc, (response or "").strip())
+            lines += said
         if oc == "done" and row["kind"] == "card":
             try:
                 steps = [i for i in hb.get_entry(row["ref"])["items"] if i["kind"] == "step"]
@@ -702,7 +816,7 @@ def ack(
                     lines.append(f"  step {n}: the card ends here")
         opened = _queue_work(g, s["id"], queue or [], row["id"], f"opened by {row['id']}", now)
         lines += ["  queued:", *("  " + x for x in opened)] if opened else []
-        if oc == "done":
+        if oc == "done" and row["kind"] != near.KIND:
             lines += _unsaid(g, s["id"], row, response)
         if next:
             lines += ["", take(g, s["id"], "", now)]

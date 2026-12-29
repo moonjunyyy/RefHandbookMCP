@@ -14,8 +14,9 @@ import pytest
 from portal import site
 from portal.site import SiteError
 
-ROOT = Path(__file__).resolve().parents[2]
-WEB = ROOT / "web"
+from . import front
+
+ROOT, WEB = front.ROOT, front.WEB
 IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']""")
 
 
@@ -24,17 +25,16 @@ def _declared() -> dict[str, dict]:
     return {a: tomllib.loads(p.read_text()) for a in apps if (p := ROOT / "apps" / a / "app.toml").is_file()}
 
 
-def _source(module: str) -> Path | None:
-    """The source of a module this build publishes (/apps/site/apps/x.js, …/widgets/x.js, …/parts/x.js)."""
-    m = re.fullmatch(r"/apps/site/((apps|widgets|parts)/[a-z0-9-]+)\.js", module)
-    return WEB / ("src" if m[2] == "apps" else "") / f"{m[1]}.ts" if m else None
+def _source(app: str, module: str) -> Path | None:
+    """The source of a module an app's build publishes (web/app.mjs: app.js, widgets.js, parts.js)."""
+    return front.folders()[app] / "src" / module.replace(".js", ".ts") if app in front.folders() and module else None
 
 
 def _reached(roots: list[Path]) -> set[str]:
     seen, stack = set(), list(roots)
     while stack:
         p = stack.pop()
-        if (name := p.relative_to(WEB).as_posix()) in seen:
+        if (name := p.relative_to(ROOT).as_posix()) in seen:
             continue
         seen.add(name)
         for to in IMPORT.findall(p.read_text()):
@@ -47,7 +47,7 @@ def _reached(roots: list[Path]) -> set[str]:
 
 def _owned() -> dict[str, set[str]]:
     """The files each app of this build draws with, and the shell's own."""
-    out = {a: _reached([s for k in ("module", "widgets", "provides") if (s := _source(d.get(k, "")))]) for a, d in _declared().items()}
+    out = {a: _reached([s for k in ("module", "widgets", "provides") if (s := _source(a, d.get(k, "")))]) for a, d in _declared().items()}
     return {a: files for a, files in out.items() if files} | {"site": _reached([WEB / "src" / "main.ts"])}
 
 
@@ -60,24 +60,67 @@ def test_no_app_is_written_with_anothers_code():
             users.setdefault(f, set()).add(app)
     both = {f: sorted(apps) for f, apps in sorted(users.items()) if len(apps) > 1}
     assert not both, f"used by more than one app: ask the other for it (parts), or share it (web/shared): {both}"
-    apps = [f.relative_to(WEB).as_posix() for top in ("src", "widgets", "parts") for f in (WEB / top).rglob("*.ts") if not f.name.startswith("._")]
-    assert not {f for f in apps if f not in users and "/i18n/en/" not in f}, "no app's: nothing publishes it"
+    apps = [f.relative_to(ROOT).as_posix() for f in front.apps_sources()]
+    assert not {f for f in apps if f not in users and "/i18n/en" not in f}, "no app's: nothing publishes it"
+
+
+def test_an_app_of_its_own_folder_is_all_in_it():
+    """apps/<id>: what it is written in, says, is dressed in and is tried by. What is not its own it asks for at an address;
+    a path out of the folder would bind it to where it stands, and the site to it."""
+    assert front.folders()
+    for app, folder in front.folders().items():
+        for f in [*(folder / "src").rglob("*"), *(folder / "e2e").rglob("*.js")]:
+            if not f.is_file() or not front.ours(f):
+                continue
+            text = f.read_text()
+            out = [to for to in [*IMPORT.findall(text), *re.findall(r"""new URL\(\s*["']([^"']+)["']""", text)]
+                   if to.startswith(".") and not (f.parent / to).resolve().is_relative_to(folder)]
+            assert not out, f"{f.relative_to(ROOT)}: {out} is out of the app's folder"
+        d = _declared()[app]
+        assert d["module"] == "app.js" and d["build"] == "dist", app
+        elsewhere = [p.relative_to(ROOT).as_posix() for p in front.sources() + front.sheets() if folder not in p.parents
+                     and re.search(rf"\bapps/{app}/", p.read_text())]
+        assert not elsewhere, f"{app}'s folder is named by {elsewhere}"
+
+
+def test_the_sites_sheets_dress_no_app_alone():
+    """docs/frame.md §1.8: what one app alone is dressed in is a sheet of its folder, worn by its modules (`styles`) wherever they
+    are drawn. The site's (parts.css and those beside it) hold what several draw with, and the shell's own."""
+    says = re.compile(r"""'[^'\n]*'|"[^"\n]*"|`[^`]*`""")
+    word = re.compile(r"(?<![\w-])[a-z][\w-]*")
+    words = {owner: {w for f in files for lit in says.findall((ROOT / f).read_text()) for w in word.findall(lit)} for owner, files in _owned().items()}
+    words["frame"] = {w for p in [*(WEB / "frame").rglob("*.ts"), *(WEB / "shared").rglob("*.ts"), *(ROOT / "apps/WordGenerator/src").rglob("*.ts*")]
+                      for lit in says.findall(p.read_text()) for w in word.findall(lit)}
+    words["server"] = {w for p in [*(ROOT / "src").rglob("*.html"), *(ROOT / "src").rglob("*.py")] for c in re.findall(r"""class=\\?["']([^"']*)""", p.read_text())
+                       for w in word.findall(c)}
+    elsewhere = {"flow-editor", "flow-canvas", "flow-panel"}  # the equations' too: an app whose repository is not read here
+    alone: dict[str, set[str]] = {}
+    for p in front.STATIC.glob("*.css"):
+        for c in set(re.findall(r"\.([a-z][\w-]*)", re.sub(r"/\*.*?\*/|\{[^{}]*\}|url\([^)]*\)", " ", p.read_text(), flags=re.S))):
+            users = {owner for owner, w in words.items() if c in w}
+            if len(users) == 1 and not users & {"site", "frame", "server"} and c not in elsewhere:
+                alone.setdefault(*users, set()).add(c)
+    assert not alone, f"classes of one app in the site's sheets: {alone}"
 
 
 def test_what_the_apps_share_is_asked_for_at_its_address():
     """web/shared/<n>/<name>.ts is published at /apps/site/shared/<n>/<name>.js (docs/frame.md §1.10): a module the apps
     import from there, as they do the frame, so that it is one instance and they do not change when it does."""
-    at = {f"/apps/site/{p.relative_to(WEB).with_suffix('.js')}": p for p in (WEB / "shared").glob("*/*.ts") if not p.name.startswith("._")}
+    at = {f"/apps/site/{p.relative_to(WEB).with_suffix('.js')}": p for p in (WEB / "shared").glob("*/*.ts") if front.ours(p)}
     used: dict[str, set[str]] = {}
-    for app, files in _owned().items():
-        for to in {x for f in files for x in IMPORT.findall((WEB / f).read_text()) if x.startswith("/apps/")}:
+    public = ["src/portal/static/blog.js"]  # the public host's pages stand on them too, and are no app's (docs/blog.md)
+    for app, files in [*_owned().items(), ("the public host", public)]:
+        for to in {x for f in files for x in IMPORT.findall((ROOT / f).read_text()) if x.startswith("/apps/")}:
             assert to in at, f"{app}: no such shared module: {to}"
             for f in _reached([at[to]]):  # with what it stands on
                 used.setdefault(f, set()).add(app)
-    alone = {f: sorted(used.get(f, ())) for p in at.values() if len(used.get(f := p.relative_to(WEB).as_posix(), ())) < 2}
+    # flows of blocks are made for every place of the site that lets a person say what is to be done with its things
+    # (docs/blockflow.md); the photo folders are the first. web/e2e/blocks.js holds them to knowing nothing of photos
+    to_come = {f"web/shared/1/{x}.ts" for x in ("blocks", "chart", "conditions", "words")}
+    alone = {f: sorted(used.get(f, ())) for p in at.values() if len(used.get(f := p.relative_to(ROOT).as_posix(), ())) < (1 if f in to_come else 2)}
     assert not alone, f"a shared module only one app uses is that app's: {alone}"
     for p in at.values():
-        assert all(f.startswith(f"shared/{p.parent.name}/") for f in _reached([p])), f"{p.name}: a shared module has nothing of an app's, nor of another number's"
+        assert all(f.startswith(f"web/shared/{p.parent.name}/") for f in _reached([p])), f"{p.name}: a shared module has nothing of an app's, nor of another number's"
 
 
 def test_no_app_writes_anothers_address():
@@ -87,7 +130,7 @@ def test_no_app_writes_anothers_address():
     bad = []
     for app, files in _owned().items():
         for f in sorted(files):
-            for n, line in enumerate((WEB / f).read_text().splitlines(), 1):
+            for n, line in enumerate((ROOT / f).read_text().splitlines(), 1):
                 code = re.sub(r"(^|\s)//.*$|\.(get|post|put|patch|del)\(['`][^'`]*", "", line)  # not a remark, nor a call under a service's API
                 for _, path in texts.findall(code):
                     if "/api/" in path or path.startswith(("/apps/", "/auth/")):
@@ -105,7 +148,7 @@ def test_every_kind_asked_for_is_some_apps():
     lent = {a for a, d in _declared().items() if "provides" in d}
     asked = re.compile(r"""(?<![\w.])(?:ctx\.)?(?:ref|href|door)\(\s*'([a-z0-9-]+)'""")
     unknown = []
-    for p in [*(WEB / "src").rglob("*.ts"), *(WEB / "widgets").glob("*.ts"), *(WEB / "parts").glob("*.ts")]:
+    for p in front.apps_sources():
         s = p.read_text()
         unknown += [f"{p.name}: {k}" for k in asked.findall(s) if k not in kinds]
         unknown += [f"{p.name}: parts of {a}" for a in re.findall(r"\bparts\('([a-z0-9-]+)'\)", s) if a not in lent]

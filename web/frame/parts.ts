@@ -6,7 +6,7 @@
 
 import { Child, h, replace } from './dom';
 import { frame, onApps, prefs, savePrefs } from './frame';
-import type { Card } from './frame';
+import type { Card, Open, Reader } from './frame';
 import { lang, locale, t } from './i18n';
 
 export const main = () => document.getElementById('main') as HTMLElement;
@@ -57,6 +57,7 @@ export function api(prefix: string) {
     put: (path: string, body: unknown) => call('PUT', prefix + path, body),
     patch: (path: string, body: unknown) => call('PATCH', prefix + path, body),
     del: (path: string) => call('DELETE', prefix + path),
+    options: (path = '') => call('OPTIONS', prefix + path),   // what is answered there: a kind of things says itself so (portal/things.py)
   };
 }
 
@@ -109,6 +110,7 @@ export function chrome(): HTMLElement {
     document.body.prepend(top);
   }
   header();
+  if (frame.home) document.addEventListener('reader', header);  // the site has said who reads (frame.ts askReader)
   return top;
 }
 
@@ -170,14 +172,17 @@ function appBar(): HTMLElement {
       h('button', { type: 'button', onclick: () => void editBar() }, t('앱 바 편집…')),
       h('a', { href: '/apps' }, t('앱 가게')));
   };
-  refit = () => {  // from the end: the first apps of the person's order stay on the bar
-    for (const x of items) x.el.hidden = false;
-    for (let i = items.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) items[i].el.hidden = true;
-    fill();
-  };
+  refit = fits(bar, items.map(x => x.el), fill);  // from the end: the first apps of the person's order stay on the bar
   fill();
   return bar;
 }
+
+/** Lays a bar out in the width it has: of what stands on it, from the end, what does not fit goes; `fill` puts it under '⋯'. */
+const fits = (bar: HTMLElement, all: HTMLElement[], fill: () => void) => (): void => {
+  for (const x of all) x.hidden = false;
+  for (let i = all.length - 1; i >= 0 && bar.scrollWidth > bar.clientWidth + 1; i--) all[i].hidden = true;
+  fill();
+};
 
 /** Which apps stand on the bar, and in what order: the person's own display (kept in their settings). */
 async function editBar(): Promise<void> {
@@ -208,7 +213,11 @@ async function editBar(): Promise<void> {
  * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
 export function header(): void {
   const brand = document.getElementById('brand');
-  if (brand) brand.textContent = frame.title;
+  if (brand) {
+    brand.textContent = frame.title;
+    // on the public host the name is that host's front, and for someone of the site the way back to it
+    if (frame.home && brand instanceof HTMLAnchorElement) brand.href = frame.reader ? frame.home : '/';
+  }
   const nav = document.getElementById('nav') as HTMLElement | null;
   if (!nav) return;
   const own = frame.cards.filter(c => !c.optional);  // the account: not an app to turn on
@@ -227,7 +236,10 @@ export function header(): void {
           h('hr'),
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
     ],
-    !frame.uid && h('a', { href: `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t('로그인')));
+    !frame.uid && frame.reader && [h('a', { href: frame.home, class: 'back-home' }, h('span', { 'aria-hidden': 'true' }, '← '), t('사이트로')), openBar(), readerMenu(frame.reader)],
+    !frame.uid && !frame.reader && [openBar(), frame.home && schemeButton(),
+      // from the public host the sign-in is another host's, and no address here is one it could lead back to
+      h('a', { href: frame.home ? `${frame.signin}/login` : `${frame.signin}/login?next=${encodeURIComponent(location.pathname)}` }, t('로그인'))]);
   barWidth = -1;
   refit();
   const top = nav.closest('header');
@@ -252,6 +264,49 @@ export function header(): void {
   }
 }
 let closing = false;
+
+/** The person's menu on the public host: their own blog there, and the ways back to the site, where everything else of theirs is. */
+function readerMenu(r: Reader): HTMLElement {
+  const on = (path: string): string => new URL(path, frame.home).href;
+  return hoverMenu(h('details', { class: 'me' },
+    h('summary', { title: t('내 메뉴') }, h('code', null, r.uid)),
+    h('div', null,
+      r.blog && h('a', { href: `/@${encodeURIComponent(r.blog)}` }, t('내 블로그')),
+      h('a', { href: on('/blog') }, r.blog ? t('글 쓰고 고치기') : t('내 블로그 만들기')),
+      h('hr'),
+      h('a', { href: on('/') }, t('사이트로')),
+      h('a', { href: on('/settings') }, t('설정')),
+      h('hr'),
+      h('a', { href: `${frame.signin}/logout` }, t('로그아웃')))));
+}
+
+/** What anyone may open, in the header of a page nobody is signed in on: a bar as the apps' is. */
+function openBar(): HTMLElement | null {
+  if (!frame.open.length) return null;
+  // an app that stands here for anyone is, for someone of the site, the one they have there: with what they keep in it
+  const open = frame.open.map(o => (frame.reader && o.href.startsWith('/apps/') ? { ...o, href: new URL(o.href, frame.home).href } : o));
+  const all = open.map(openLink), rest = h('div', null);
+  const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더보기'), 'aria-label': t('더보기') }, '⋯'), rest));
+  const bar = h('div', { class: 'app-bar' }, all, more);
+  const fill = (): void => { const off = open.filter((_, i) => all[i].hidden); more.hidden = !off.length; replace(rest, off.map(openLink)); };
+  const lay = fits(bar, all, fill);
+  refit = () => { more.hidden = true; lay(); if (!more.hidden) { lay(); } };  // the '⋯' takes room of its own
+  fill();
+  return bar;
+}
+const openLink = (o: Open): HTMLElement => h('a', { href: o.href, 'aria-current': new URL(o.href, location.href).origin === location.origin && onIt(o.href) ? 'page' : null },
+  o.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, o.icon), o.title);
+/** On the public host every address that is no app's is the front's. */
+const onIt = (href: string): boolean => (href === '/' ? !location.pathname.startsWith('/apps/') : current(href));
+
+/** Light or dark, for someone with no settings page: kept in this browser (the person's prefs without an account). */
+function schemeButton(): HTMLElement {
+  const dark = (): boolean => (document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+  const el = h('button', { type: 'button', class: 'link scheme', onclick: () => void savePrefs({ theme: dark() ? 'light' : 'dark' }).then(say) });
+  const say = (): void => { el.textContent = dark() ? '☀' : '☾'; el.title = dark() ? t('밝게 보기') : t('어둡게 보기'); el.setAttribute('aria-label', el.title); };
+  say();
+  return el;
+}
 
 export function title(text: string): void {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
@@ -639,8 +694,9 @@ export function menu(at: MenuAt, sections: MenuSection[], opts: { label?: string
   openMenu = el;
   placeAt(el, at);
   const outside = (ev: Event) => { if (!el.contains(ev.target as Node)) { done(); off(); } };
-  const off = () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', done); window.removeEventListener('scroll', done, true); };
-  setTimeout(() => { if (openMenu === el) { document.addEventListener('pointerdown', outside, true); window.addEventListener('resize', done); window.addEventListener('scroll', done, true); } });
+  const off = () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', done); window.removeEventListener('scroll', scrolled, true); };
+  const scrolled = (ev: Event) => { if (!(ev.target instanceof HTMLInputElement)) done(); };  // a field goes back to its first letters as it is left: the page stays
+  setTimeout(() => { if (openMenu === el) { document.addEventListener('pointerdown', outside, true); window.addEventListener('resize', done); window.addEventListener('scroll', scrolled, true); } });
   items()[0]?.focus();
   return el;
 }

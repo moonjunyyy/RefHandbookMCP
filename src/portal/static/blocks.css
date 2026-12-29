@@ -1,0 +1,53 @@
+/* flows of blocks (docs/blockflow.md; web/shared/1/blocks.ts, chart.ts, conditions.ts, words.ts): worn by the apps that have one.
+   The ground a flow is drawn on, with its arrows, is parts.css (the agents' presets stand on it too) */
+
+/* the drawing */
+.chart.flow-canvas { height: clamp(14rem, var(--high, 30rem), max(26rem, 72vh)); }
+.chart-block { cursor: pointer; } .chart-block:focus { outline: none; }
+.chart-shape { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.chart-block[data-shape="six"] .chart-shape { fill: var(--accent-soft); } .chart-block[data-shape="round"] .chart-shape { fill: var(--soft); stroke: var(--muted); }
+.chart-block:focus-visible .chart-shape { stroke: var(--accent); stroke-dasharray: 4 3; }
+.chart-block.lit .chart-shape { stroke: var(--ok); stroke-width: 2.5; }
+.chart-block.incomplete .chart-shape { stroke: var(--bad); stroke-dasharray: 5 4; }
+.chart-block.selected .chart-shape { stroke: var(--accent); stroke-width: 2.5; }
+.flow-block .chart-line { font-weight: 600; } .chart-block.incomplete .chart-line { fill: var(--muted); font-weight: 400; }
+.chart-folder { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
+.chart-gave { font-variant-numeric: tabular-nums; }
+.chart-block.apart, .chart-edge.apart { opacity: .6; }
+.chart-edge.to-end .flow-edge { stroke-dasharray: 3 4; }
+.chart-edge.taken .flow-edge { stroke: var(--ok); stroke-width: 3; } .chart-edge.selected .flow-label rect, .chart-edge.taken .flow-label rect { stroke: var(--accent); }
+.chart-start .flow-label { cursor: default; } .chart-start .flow-label text { font-weight: 700; }
+.chart-add { cursor: pointer; } .chart-add circle { fill: var(--card); stroke: var(--line); } .chart-add path { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; }
+.chart-add:is(:hover, :focus-visible) { outline: none; } .chart-add:is(:hover, :focus-visible) circle { fill: var(--accent); stroke: var(--accent); } .chart-add:is(:hover, :focus-visible) path { stroke: var(--accent-text); }
+
+/* beside it the block that is picked: what is filled in for it, what it says of what comes to it, where its arrows lead */
+.blocks-panel { min-width: 0; } .blocks-panel > * { margin: 0 0 var(--s3); } .blocks-panel .conditions { width: auto; }
+.blocks-panel .condition { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); } .blocks-panel .condition :is(select, input) { flex: 1 1 8rem; min-width: 0; }
+.exits { display: grid; gap: var(--s2); } .goes { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s2); margin: 0; } .goes > span { white-space: nowrap; } .goes select { margin: 0; min-width: 0; width: 100%; } .blocks-panel > .goes { margin-bottom: var(--s3); }
+.blocks-foot { padding-top: var(--s3); border-top: 1px solid var(--line); }
+.fill { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); } .fill-name { display: inline-flex; align-items: center; gap: var(--s1); font-weight: 500; }
+.fill > :is(input, select) { width: 100%; margin: 0; }
+input.regex { font-family: var(--mono); font-size: .92em; }
+.found > * { margin: 0 0 var(--s2); }
+.small.bad { color: var(--bad); }
+
+/* conditions, a row each */
+.conditions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); width: min(38rem, 80vw); justify-items: start; }
+.conditions > * { margin: 0; }
+.condition { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); width: 100%; }
+.condition > * { width: auto; max-width: 100%; margin: 0; }
+.condition > input { flex: 1 1 9rem; min-width: 0; }
+
+
+/* a text with variables in it: the field over marks of its places, and under it, while one writes, what can be put in */
+.words { position: relative; min-width: 0; margin: 0; } .words > input { position: relative; width: 100%; margin: 0; background: none; }
+.words-behind { position: absolute; inset: 0; overflow: hidden; border: 1px solid transparent; border-radius: var(--control-radius); background: var(--card); color: transparent; white-space: pre; pointer-events: none;
+                padding: 0 var(--s3); font: inherit; font-size: var(--body-size); font-weight: 400; line-height: calc(var(--control-h) - 2px); } .words.regex > .words-behind { font-family: var(--mono); font-size: .92em; }
+.words-behind mark { padding: .12em 0; border-radius: 4px; background: var(--accent-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); color: transparent; }
+.words-behind mark.none { background: none; box-shadow: 0 0 0 1px var(--bad); }
+.words-bar { position: absolute; font-family: var(--sans); top: calc(100% + var(--s1)); left: 0; z-index: 6; display: grid; gap: var(--s2); width: max(100%, min(22rem, 86vw)); max-height: min(20rem, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: var(--s3); background: var(--card); border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--shadow-pop); }
+.words-bar[hidden] { display: none; }
+.words-known, .words-forms { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); } .words-forms { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+.words-bar .small { flex-basis: 100%; } .words-bar .chip { margin: 0; padding: .1rem var(--s2); font-size: .85rem; font-weight: 400; color: var(--text); background: none; box-shadow: none; } .words-bar .chip > .small { flex-basis: auto; }
+.words-bar .chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.condition > .words { flex: 1 1 9rem; } .condition > .words.regex { flex-basis: 100%; }

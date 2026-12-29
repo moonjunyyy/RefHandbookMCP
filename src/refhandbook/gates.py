@@ -67,6 +67,9 @@ _RID = re.compile(r"(?<![A-Za-z0-9_/])(?:([a-z][a-z0-9-]*)/)?([A-Z]{1,2})(\d+)(?
 _TABLE = ("CREATE TABLE IF NOT EXISTS k_session_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL,"
           " kind TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', ref INTEGER, at REAL NOT NULL)")
 _INDEX = "CREATE INDEX IF NOT EXISTS k_session_events_sk ON k_session_events (session, kind, target)"
+# the graph's clock at each event, in a table of its own, so a record made before it is read as it is (no table's form
+# changes outside a store's steps: tests/portal/test_stores.py): what a node read then is held against the writes since
+_CLOCK = "CREATE TABLE IF NOT EXISTS k_session_clock (event INTEGER PRIMARY KEY, clock INTEGER NOT NULL)"
 
 
 # ── the record of what a session read ────────────────────────────────────
@@ -74,12 +77,30 @@ _INDEX = "CREATE INDEX IF NOT EXISTS k_session_events_sk ON k_session_events (se
 def _ensure(g: Graph) -> None:
     g.db.execute(_TABLE)
     g.db.execute(_INDEX)
+    g.db.execute(_CLOCK)
 
 
 def _record(g: Graph, sid: str, kind: str, target: str = "", ref: int | None = None) -> int:
     cur = g.db.execute("INSERT INTO k_session_events (session, kind, target, ref, at) VALUES (?, ?, ?, ?, ?)",
                        (sid, kind, target, ref, time.time()))
+    g.db.execute("INSERT INTO k_session_clock VALUES (?, ?)", (cur.lastrowid, g.clock()))
     return int(cur.lastrowid)
+
+
+def _others(g: Graph, sid: str) -> list[str]:
+    """The earlier sessions of the session's conversation (sessions.members): their reads count for it."""
+    return [m for m in sessions.members(g, sid) if m != sid]
+
+
+def _card_changed(card: str) -> float:
+    """When the card was last changed (its updated_at), as a time; a card whose time cannot be read counts as just changed."""
+    from datetime import datetime
+
+    try:
+        r = graphs.hb().db.execute("SELECT updated_at FROM entries WHERE id = ?", (card,)).fetchone()
+        return datetime.fromisoformat(r[0]).timestamp() if r else float("inf")
+    except Exception:  # noqa: BLE001
+        return float("inf")
 
 
 def _last(g: Graph, sid: str, kind: str) -> int:
@@ -87,15 +108,36 @@ def _last(g: Graph, sid: str, kind: str) -> int:
     return int(r[0] or 0)
 
 
-def opened(g: Graph, sid: str, card: str, after: int = 0) -> bool:
-    """Whether the session opened this card (after the event `after`)."""
-    return g.db.execute("SELECT 1 FROM k_session_events WHERE session = ? AND kind = 'card' AND target = ? AND id > ?",
-                        (sid, card, after)).fetchone() is not None
+def opened(g: Graph, sid: str, card: str, after: int | None = None) -> bool:
+    """Whether the session opened this card (after the event `after`, when given). Without `after`, a card an earlier
+    session of its conversation opened counts too, unless the card changed since."""
+    if g.db.execute("SELECT 1 FROM k_session_events WHERE session = ? AND kind = 'card' AND target = ? AND id > ?",
+                    (sid, card, after or 0)).fetchone() is not None:
+        return True
+    others = _others(g, sid) if after is None else []
+    if not others:
+        return False
+    at = g.db.execute(f"SELECT max(at) FROM k_session_events WHERE kind = 'card' AND target = ? AND session IN ({','.join('?' * len(others))})",
+                      (card, *others)).fetchone()[0]
+    return at is not None and at >= _card_changed(card)
 
 
 def _read(g: Graph, sid: str, node: str) -> bool:
-    return g.db.execute("SELECT 1 FROM k_session_events WHERE session = ? AND kind = 'read' AND target = ?",
-                        (sid, node)).fetchone() is not None
+    """Whether the session read the node; or an earlier session of its conversation did, and no session of another
+    conversation has written the node since (what the conversation wrote itself it knows)."""
+    if g.db.execute("SELECT 1 FROM k_session_events WHERE session = ? AND kind = 'read' AND target = ?",
+                    (sid, node)).fetchone() is not None:
+        return True
+    others = _others(g, sid)
+    if not others:
+        return False
+    clock = g.db.execute("SELECT max(c.clock) FROM k_session_events e JOIN k_session_clock c ON c.event = e.id"
+                         f" WHERE e.kind = 'read' AND e.target = ? AND e.session IN ({','.join('?' * len(others))})",
+                         (node, *others)).fetchone()[0]
+    if clock is None:
+        return False
+    w = g.db.execute("SELECT clock, session FROM k_writes WHERE scope = ? AND key = ?", (STORE, node)).fetchone()
+    return w is None or w[0] <= clock or w[1] in (*others, sid)
 
 
 def note(session: str, kind: str, target: str = "", offers: Iterable[str] = (), reads: Iterable[str] = ()) -> None:
@@ -407,7 +449,7 @@ def needs(g: Graph, s: dict[str, Any], c: dict[str, Any]) -> list[tuple[str | No
     need: list[tuple[str | None, str]] = []
     texts: list[str] = []  # what to do that is not a card to read
 
-    def card(cid: str, why: str, after: int = 0) -> None:
+    def card(cid: str, why: str, after: int | None = None) -> None:
         if cid in have and (cid in EACH or not opened(g, sid, cid, after)):
             need.append((cid, why))
 

@@ -57,6 +57,11 @@ EDGES = (
     (AWAITS, "awaited_by",
      "A plan waits for the target to end (a job): its next action is due when the target is finished."),
     ("replaces", "replaced_by", "The source stands in place of the target; it does not rest on it."),
+    # what two statements held side by side are to each other (near.py): no check rests on these but the ones below
+    ("same", "same_as", "The two say one thing: one of them is kept."),
+    ("contradicts", "contradicted_by", "The two cannot both stand."),
+    ("narrows", "narrowed_by", "The source holds in a part of where the target holds; both stand."),
+    ("apart", "apart_from", "Held side by side and found to share words only."),
     ("member", "member_of", "A configuration contains this premise."),
     ("of", "has_verdict", "A verdict cell judges this claim."),
     ("under", "judges", "A verdict cell is judged under this configuration."),
@@ -165,6 +170,23 @@ RULES = [
        r' attr(Dn, evidence, DE), match(DE, "(?i)^\s*\[?unverified\b"), attr(X, evidence, E),'
        f' match(E, "{key("computed", "followed", "sourced")}").',
        "{R}: evidence {E!r} rests on [unverified] {D}; the conclusion is at most [unverified]", "entry", "warn"),
+    # two statements held side by side (near.py): what was found between them stays an error until it is settled
+    _r("w_used", "derive", "w_used(X) :- node(X, T, _), tclass(T, row), not class(X, finished), not class(X, invalidating)."),
+    _r("w_pair", "derive", """
+        w_pair(E, X, Y, Rel) :- edge(E, ref, X), node(E, entry, _), edge(X, Rel, Y), Rel = contradicts, w_used(X).
+        w_pair(E, X, Y, Rel) :- edge(E, ref, X), node(E, entry, _), edge(X, Rel, Y), Rel = same, w_used(X).
+        w_pair(E, X, Y, Rel) :- edge(E, ref, X), node(E, entry, _), edge(Y, Rel, X), Rel = contradicts, w_used(X), not edge(E, ref, Y).
+    """),
+    _r("w_c_contradicts", "check",
+       "w_c_contradicts(R, D) :- w_pair(Self, X, Y, contradicts), w_used(Y), attr(X, rid, R), attr(Y, xref, D).",
+       "{R}: contradicts {D}, and both are in use: withdraw one (set state), or narrow one; what the user stated "
+       "gives way only to what the user said later", "entry"),
+    _r("w_c_same", "check",
+       "w_c_same(R, D) :- w_pair(Self, X, Y, same), w_used(Y), attr(X, rid, R), attr(Y, xref, D).",
+       "{R}: says what {D} says, and both are in use: keep the first (route it here with ref), withdraw the other", "entry"),
+    _r("w_c_revived", "check",
+       "w_c_revived(R, D, S) :- w_pair(Self, X, Y, same), node(Y, _, S), class(Y, invalidating), attr(X, rid, R), attr(Y, xref, D).",
+       "{R}: says again what {D} said, which is {S}: withdraw it, or say in its evidence what is new since", "entry"),
     _r("w_c_v_unknown", "check", """
         w_c_v_unknown(HC, CN) :- w_verdict(V, H, C, HC, CN), edge(Self, ref, V), node(H, missing, _).
         w_c_v_unknown(HC, CN) :- w_verdict(V, H, C, HC, CN), edge(Self, ref, V), node(C, missing, _).

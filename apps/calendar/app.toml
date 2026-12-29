@@ -1,17 +1,19 @@
 # 캘린더 — 내 일정과 프로젝트의 일정을 한 달력에.
-# 화면 web/src/apps/calendar.ts · 서버 src/portal/calendar.py
+# 화면은 이 폴더(src/) · 서버 src/portal/calendar.py
 id      = "calendar"
 icon    = "📅"
 tags    = ["일정"]
 default = true
 service = "calendar"
-module  = "/apps/site/apps/calendar.js"
+module  = "app.js"
 pages   = ["/calendar"]
-widgets = "/apps/site/widgets/calendar.js"
+widgets = "widgets.js"
+build   = "dist"
 
-[kind]                                         # {id} 는 날짜(2026-12-27)
-day  = "/calendar?v=day&d={id}"
-week = "/calendar?v=week&d={id}"
+[kind]                                         # day 와 week 의 {id} 는 날짜(2026-12-27)
+day   = "/calendar?v=day&d={id}"
+week  = "/calendar?v=week&d={id}"
+event = { href = "/calendar?e={id}", api = "/calendar/api/v1/events" }   # api: 모델도 다룰 수 있다
 
 [widget]
 today    = { size = "2x1", ask = ["calendar"] }
@@ -47,6 +49,21 @@ calendar = { label = "캘린더", all = "모든 캘린더" }
 days     = { label = "기간", choices = { 3 = "3일", 7 = "7일", 14 = "14일" } }
 form     = { label = "모양", choices = { both = "띠와 목록", list = "목록만", strip = "띠만" } }
 
+[ko.kind.event]
+title = "일정"
+
+[ko.kind.event.fields]                         # 모델이 하려는 일을 승인 화면이 이 말로 보인다
+summary     = "제목"
+cal         = "캘린더"
+allday      = "종일"
+start       = "시작"
+end         = "끝"
+rrule       = "반복"
+exdates     = "빠지는 때"
+location    = "장소"
+assignee    = "담당"
+description = "메모"
+
 [en]
 title       = "Calendar"
 description = "Your events and your projects' on one calendar"
@@ -61,3 +78,18 @@ month    = { title = "This month", description = "The month at a glance — how 
 calendar = { label = "Calendar", all = "All calendars" }
 days     = { label = "Range", choices = { 3 = "3 days", 7 = "7 days", 14 = "14 days" } }
 form     = { label = "Form", choices = { both = "Strip and list", list = "List only", strip = "Strip only" } }
+
+[en.kind.event]
+title = "event"
+
+[en.kind.event.fields]
+summary     = "Title"
+cal         = "Calendar"
+allday      = "All day"
+start       = "Start"
+end         = "End"
+rrule       = "Repeat"
+exdates     = "Times left out"
+location    = "Place"
+assignee    = "Assignee"
+description = "Notes"

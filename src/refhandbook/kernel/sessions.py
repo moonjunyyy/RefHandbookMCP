@@ -44,6 +44,18 @@ def _row(g: Graph, sid: str) -> dict[str, Any] | None:
     return dict(r) if r else None
 
 
+def known(g: Graph, sid: str, scope: str) -> dict[str, Any] | None:
+    """A session of this scope by its token, open or over; None when there was never one."""
+    s = _row(g, (sid or "").strip())
+    return s if s is not None and s["scope"] == scope else None
+
+
+def over(g: Graph, sid: str, scope: str) -> str:
+    """' (it ended at 14:30)' for a session that is over; '' for a token that never was one."""
+    s = known(g, sid, scope)
+    return "" if s is None or s["closed"] is None else f" (it ended at {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['closed']))})"
+
+
 def get(g: Graph, sid: str, scope: str | None = None) -> dict[str, Any]:
     s = _row(g, (sid or "").strip())
     if s is None or s["closed"] is not None or (scope is not None and s["scope"] != scope):
@@ -66,6 +78,29 @@ def all_open(g: Graph) -> list[dict[str, Any]]:
 def last_chat_use(g: Graph) -> float | None:
     """When a chat session of the store was last used (opened, read or written with, or closed); None if never."""
     return g.db.execute("SELECT max(max(active, coalesce(closed, 0))) FROM k_sessions WHERE role = 'chat'").fetchone()[0]
+
+
+def conversation(s: dict[str, Any]) -> str:
+    """The conversation a chat session belongs to: its label (the first session of the chain it goes on in), or
+    itself when it begins one."""
+    return (s.get("label") or "").strip() or s["id"]
+
+
+def latest(g: Graph, scope: str, conv: str) -> str | None:
+    """The last chat session of a conversation: the one it goes on from."""
+    r = g.db.execute("SELECT id FROM k_sessions WHERE scope = ? AND role = 'chat' AND (label = ? OR id = ?)"
+                     " ORDER BY seq DESC LIMIT 1", (scope, conv, conv)).fetchone()
+    return r[0] if r else None
+
+
+def members(g: Graph, sid: str) -> list[str]:
+    """The chat sessions of the conversation the session belongs to, itself among them."""
+    s = _row(g, sid)
+    if s is None:
+        return [sid]
+    conv = conversation(s)
+    return [r[0] for r in g.db.execute("SELECT id FROM k_sessions WHERE scope = ? AND role = 'chat' AND (label = ? OR id = ?)",
+                                       (s["scope"], conv, conv))] or [sid]
 
 
 def open(g: Graph, scope: str, role: str = "chat", *, label: str = "", floor: int = 0,  # noqa: A001

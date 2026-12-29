@@ -6,6 +6,7 @@
 // then the worst offenders.
 const { chromium } = require('playwright');
 const mock = require('./mock');
+const boardMock = mock.of('board');
 
 const MEASURE = (scope) => {
   const parse = (c) => { const m = /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/.exec(c); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
@@ -49,7 +50,7 @@ const MEASURE = (scope) => {
     const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     const key = `${el.tagName}.${el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className}`;
     const where = r.bottom > innerHeight - 10 || r.top < 0 ? 'off' : 'on';
-    out.push({ key, text: text.slice(0, 18), ratio: +ratio.toFixed(2), fg: fg.slice(0, 3).join(','), bg: bg.slice(0, 3).join(','), size: cs.fontSize, where, op: cs.opacity, disabled: !!el.disabled });
+    out.push({ key, text: text.slice(0, 18), ratio: +ratio.toFixed(2), fg: fg.slice(0, 3).join(','), bg: bg.slice(0, 3).join(','), size: cs.fontSize, where, op: cs.opacity, disabled: !!el.disabled || !!el.closest('[aria-disabled="true"]') });
   }
   return out;
 };
@@ -216,20 +217,29 @@ const MEASURE = (scope) => {
   await measure('files-places', 'main');
   await visit('/files/aaaa000011112222', 'main table.files tbody tr');
   await measure('files-place', 'main');
+  // a file's page: the bar over a document, a table's cells, a note, a picture on its page and in the whole window
+  for (const [name, seen] of [['report.docx', '.doc-page'], ['budget.xlsx', 'table.cells'], ['trip.md', '.file-view .note-body'], ['sunset.png', '.picture-size:not(:empty)']]) {
+    await visit(`/files/aaaa000011112222?path=Papers/Samples/${name}`, seen);
+    await measure(`file-${name}`, 'main');
+  }
+  await page.click('.picture-stage img');
+  await page.waitForSelector('dialog.whole[open] b:not(:empty)');
+  await measure('picture-whole', 'dialog.whole');
+  await page.keyboard.press('Escape');
   // a run's page with its branches (agents/branches.py): the merged, kept and unchanged tags
   await visit('/agents/runs/run:b1', 'ul.branches');
   await measure('run-branches', 'main');
 
   // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
-  mock.boardAdmin(true);
-  Object.assign(mock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
+  boardMock.boardAdmin(true);
+  Object.assign(boardMock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
   await visit('/board', '.notice');
   await measure('board', 'main');
   await page.click('.notice summary');
   await page.click('[data-share=s1] summary');
   await page.waitForSelector('[data-share=s1] .flow-canvas');
   await measure('board-open', 'main');
-  mock.boardAdmin(false);
+  boardMock.boardAdmin(false);
 
   // disabled controls are allowed to be dim (WCAG exempts them); everything else must reach 4.5:1
   const all = passes.flatMap(([pass, rows]) => rows.filter((r) => r.where === 'on' && !r.disabled).map((r) => ({ ...r, pass })));

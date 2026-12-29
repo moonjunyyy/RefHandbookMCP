@@ -1,6 +1,6 @@
 # Implement: specify before coding
 WHEN: the user asks for an implementation, or a claim is empirical and the user agreed to measure it
-KEYS: implement; code; build it; 구현; 코드로
+KEYS: implement; code; build it; add a feature; make it work; 구현; 코드로; 기능 추가; 만들어 줘; 짜 줘; 개발
 GOAL: every component traces to the node it realizes
 TAGS: skill code
 

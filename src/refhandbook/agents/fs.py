@@ -7,8 +7,8 @@
 
 Everything else that is done with files (finding, moving, deleting, unpacking) is a line of the container's
 shell. The model's `files` tool (cap_api) is this, so a path means one thing wherever it is written:
-/work/notes.md, /Workspace/project/README.md. (A run's agents reach /work alone this way: over a mounted
-repository they work in a branch of their own, which only their shell shows: agents/branches.py.)
+/work/notes.md, /Workspace/project/README.md. (A run's agents reach /work alone this way: what they do in the
+folders of the user's, on a branch where it is a repository, only their shell shows: agents/branches.py.)
 
 What is fixed and what is not. Fixed: a path reaches the workspace (/work) and what the container mounts, and
 nothing else; it is written only where the container may write; no link is followed on the way (portal/filecore);
@@ -25,6 +25,7 @@ from typing import Any
 
 from portal import filecore
 
+from .. import naming
 from .capkinds import mount_resolve, mount_shared
 from .places import Mounted
 from .workspace import Workspace, WorkspaceError
@@ -69,16 +70,23 @@ def shown(name: str, data: bytes) -> str:
 class FileSystem:
     """The files of one container of a store (`container`: a policy's name; empty: the development one)."""
 
-    def __init__(self, ws: Workspace, container: str = ""):
+    def __init__(self, ws: Workspace, container: str = "", asker: str = ""):
         self.ws = ws
         self.container = ws.container(container)
         self.mounts = ws.policy(self.container)["attrs"].get("mounts") or []
+        self.asker = asker  # whose fork of /work this sees (agents/forks.py); '' the trunk itself
+
+    def _work(self) -> Any:
+        """/work as this caller sees it: its fork, or the trunk."""
+        from . import forks
+
+        return self.ws.forks.view(self.asker) if self.asker and forks.ON else self.ws
 
     def at(self, path: str) -> tuple[filecore.Files, str]:
         """(the place a path is in, the path inside it): a mount hides what is above it, as in the container."""
         p = (path or ".").strip()
         if not p.startswith("/"):
-            return self.ws, p
+            return self._work(), p
         parts = [x for x in p.split("/") if x not in ("", ".")]
         if ".." in parts:
             raise WorkspaceError(f"{path!r}: write the path without '..'")
@@ -90,7 +98,7 @@ class FileSystem:
             return (Mounted(Path(root), m["target"], ro or not m.get("rw"), mount_shared(self.ws, m["source"])),
                     p[len(m["target"].rstrip("/")):].lstrip("/"))
         if p == self.ws.ALIAS or p.startswith(self.ws.ALIAS + "/"):
-            return self.ws, p[len(self.ws.ALIAS):].lstrip("/")
+            return self._work(), p[len(self.ws.ALIAS):].lstrip("/")
         raise WorkspaceError(f"{path!r} is not among the files of container {self.container!r}: {self.places()}. "
                              "What is in its image or a unit is read in its shell")
 
@@ -98,11 +106,37 @@ class FileSystem:
         """Where its files are, in words: each path, and whether it may be written."""
         return ", ".join([f"{self.ws.ALIAS} (rw)", *(f"{m['target']} ({'rw' if m.get('rw') else 'ro'})" for m in self.mounts)])
 
+    def _found(self, path: str) -> tuple[filecore.Files, str, str]:
+        """(the place, the path in it, what is there), or the refusal that says how far the path goes and what is there
+        under a name like the one that is not."""
+        place, rel = self.at(path)
+        try:
+            return place, rel, place.kind(rel)
+        except WorkspaceError as e:
+            parts, had = [p for p in rel.split("/") if p not in ("", ".")], []
+            for p in parts:
+                try:
+                    if place.kind("/".join([*had, p])) != "dir":
+                        break
+                except WorkspaceError:
+                    break
+                had.append(p)
+            if len(had) == len(parts):
+                raise
+            names = [n for n, *_ in place.entries("/".join(had) or ".")]
+            raise WorkspaceError(f"{e}. {self.name('/'.join([*self._head(path, rel), *had]))} is there, without {parts[len(had)]!r}."
+                                 f"{naming.offer(naming.near(parts[len(had)], names))}") from e
+
+    @staticmethod
+    def _head(path: str, rel: str) -> list[str]:
+        """What stands before the place's own path in the path as it was written: its mount, or /work."""
+        return [path[:len(path) - len(rel)].rstrip("/")] if path.startswith("/") and rel and path.endswith(rel) else []
+
     # ── the four ─────────────────────────────────────────────────────────
 
     def read(self, path: str, offset: int = 0, limit: int = 0) -> str:
-        place, rel = self.at(path)
-        if place.kind(rel) == "dir":
+        place, rel, kind = self._found(path)
+        if kind == "dir":
             return self._folder(place, rel)
         f, size = place.open_file(rel)
         with f:
@@ -135,8 +169,8 @@ class FileSystem:
 
     def download(self, path: str, offset: int = 0, limit: int = 0) -> dict[str, Any]:
         """{data, offset, size, sha256 (of the whole file), next (None at the end)}."""
-        place, rel = self.at(path)
-        if place.kind(rel) == "dir":
+        place, rel, kind = self._found(path)
+        if kind == "dir":
             raise WorkspaceError(f"{path} is a folder: pack it in the shell (tar -czf /work/x.tar.gz …), then download that")
         f, size = place.open_file(rel)
         with f:

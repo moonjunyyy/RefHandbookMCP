@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import declared
-from .declared import NAME, SiteError
+from .declared import DEEDS, NAME, SiteError
 from .i18n import N_, catalog, t
 
 # A widget's room on the main page's grid (docs/frame.md §4): the one declaration — the frame receives it
@@ -57,8 +57,9 @@ FRAME = 1  # the version of the frame the sign-in serves (/auth/static/site.js, 
 TAGS = (N_("연구"), N_("글쓰기"), N_("AI"), N_("도구"), N_("일정"), N_("자료"))
 MATCHES = ("prefix", "exact", "regex", "priority")  # priority = `^~` (a prefix that wins over regexes)
 AUTH = ("site", "public")
-# limit name → rate; the zone is <site name>_<limit>. api: the pages' own calls (they poll a run, say)
-ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s"}
+# limit name → rate; the zone is <site name>_<limit>. api: the pages' own calls (they poll a run, say); send: a
+# folder sent file by file, counted apart — in the zone of the calls it would leave the person's every page turned away after it
+ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s", "send": "50r/s"}
 
 
 # The person's look (docs/frame.md §1.3): what the settings page offers over theme.css's tokens, declared beside the
@@ -152,6 +153,29 @@ class Kind:
     name: str
     href: str
     groups: tuple[str, ...] = ()  # who can open one (the backend still checks); to anyone else it is its name alone
+    # Where its things are answered, for one that a model may reach (portal/things.py): a path of the site. What one is called
+    # and what its fields are, in the site's own language and in the others, for the person who is shown what is done to it.
+    api: str = ""
+    title: str = ""
+    fields: dict = field(default_factory=dict, compare=False, hash=False)
+    tr: dict = field(default_factory=dict, compare=False, hash=False)
+
+    def text(self, lang: str) -> str:
+        return (self.tr.get(lang) or {}).get("title") or self.title
+
+    def field_words(self, lang: str) -> dict[str, dict[str, str]]:
+        """Its fields in their order: {field: {"label": …, <a value>: its word}}."""
+        said = (self.tr.get(lang) or {}).get("fields", {})
+        return {k: ({"label": w} if isinstance(w, str) else dict(w)) for k, v in self.fields.items() for w in (said.get(k, v),)}
+
+
+@dataclass(frozen=True)
+class Thing:
+    """A kind a model may reach, and the service that answers it: whose route takes its address (load())."""
+    kind: Kind
+    app: str
+    audience: str  # whom a token for it is for
+    upstream: str
 
 
 @dataclass(frozen=True)
@@ -292,7 +316,7 @@ class App:
     tr: dict[str, dict[str, str]] = field(default_factory=dict, compare=False, hash=False)
     # An app hosted by the site itself (portal/apps.py): `static` serves its built files at /apps/<id>/
     # (true: from <apps_root>/<id>, or a directory), `storage` gives each user a JSON store at
-    # /apps/<id>/api/. Their routes are generated; the app's audience is its id.
+    # /apps/<id>/api/. Their routes are generated; with a storage the app's audience is its id.
     static: bool | str = False
     storage: Storage | None = None
     # The app's pages (docs/frame.md §1.8): `module` is the ES module that draws them — a path under the app's own
@@ -319,6 +343,13 @@ class App:
     # parts it lends them (a list, a card, a question), which they reach through the frame and never by its path.
     kinds: tuple[Kind, ...] = ()
     provides: str = ""
+    # What anyone reads, on a host of its own (docs/blog.md): `host` is that host, and the app that has it answers every
+    # address there (one app of the site does); `open`: a hosted app that stands there too, at /apps/<id>/, for whoever
+    # comes, keeping what they make in their browser (in a site with no such host it is as any other app); `opens`: the files it shows, by the end of their name, and the
+    # address that shows one ({file}: where the file is) — a post that holds such a file has it opened by the app.
+    host: str = ""
+    open: bool = False
+    opens: dict[str, str] = field(default_factory=dict, compare=False, hash=False)
     # keys of [site] that only this host gives (site.local.toml: the address of a service on another host, the
     # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
     requires: tuple[str, ...] = ()
@@ -333,6 +364,8 @@ class App:
 class Site:
     apps: tuple[App, ...] = field(default_factory=tuple)
     look: dict = field(default_factory=dict, compare=False, hash=False)  # look.toml, checked (_look)
+    acting: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # [acting]: what a model may do in an app, until its person says (acting.py)
+    things: tuple[Thing, ...] = ()  # the kinds a model may reach, and where each is answered
     absent: dict[str, str] = field(default_factory=dict, compare=False, hash=False)  # an app of the list whose declaration is not where its source says: that place
 
     def look_in(self, lang: str) -> dict:
@@ -363,6 +396,31 @@ class Site:
         return {a.id: a.provides for a in self.apps if a.provides and (not a.groups or set(a.groups) & set(groups))}
 
     @property
+    def public(self) -> App | None:
+        """The app whose public side has a host of its own."""
+        return next((a for a in self.apps if a.host), None)
+
+    @property
+    def address(self) -> str:
+        """Where what anyone reads is; "" where the site has no such side."""
+        return f"https://{self.public.host}" if self.public else ""
+
+    def for_anyone(self, lang: str, here: str = "") -> list[dict]:
+        """What someone who is not signed in may open: the public side, and the apps that stand there. `here`: the host
+        the addresses are for — on the public one they are its own paths, elsewhere they name it."""
+        if not self.public:
+            return []
+        at = "" if here == self.public.host else self.address
+        return [{"id": a.id, "title": a.text("title", lang), "icon": a.icon, "href": f"{at}/" if a.host else f"{at}/apps/{a.id}/",
+                 **({"opens": {end: f"/apps/{a.id}/{to}" for end, to in a.opens.items()}} if a.opens else {})}
+                for a in sorted(self.apps, key=lambda a: not a.host) if a.host or a.open]
+
+    def audience_of(self, app: str) -> str:
+        """Whom a token for what is in this app is for: its own service, or the one that answers its things (the to-dos are
+        the calendar's). "" where no service is."""
+        return next((a.audience for a in self.apps if a.id == app and a.audience), "") or next((x.audience for x in self.things if x.app == app), "")
+
+    @property
     def audiences(self) -> tuple[str, ...]:
         return tuple(sorted({a.audience for a in self.apps if a.audience}))
 
@@ -377,6 +435,20 @@ class Site:
 
         return [replace(a, links=tuple(ln for ln in a.links if ln.shown_to(groups))) for a in self.apps
                 if a.card and (not a.groups or set(a.groups) & set(groups))]
+
+
+def card(a: App, lang: str) -> dict:
+    """An app as the pages are told of it (/auth/api/v1/me, and the shelf's own): its words in `lang`, where it opens (its
+    first link, or its page among the apps), its widgets."""
+    return {"id": a.id, "title": a.text("title", lang), "description": a.text("description", lang),
+            "about": a.text("about", lang), "tags": [t(x) for x in a.tags], "code": [{"label": c.label_in(lang), "value": c.value} for c in a.code],
+            "icon": a.icon, "href": a.links[0].href if a.links else f"/app/{a.id}", "optional": a.optional, "default": a.default,
+            **({"reports": dict(zip(("post", "page"), a.reports))} if a.reports[0] else {}),
+            "links": [{"label": ln.label_in(lang), "href": ln.href} for ln in a.links],
+            "widgets": [{"id": w.id, "title": w.text("title", lang), "description": w.text("description", lang),
+                         "href": w.href, "size": w.size, **({"was": w.was} if w.was else {}),
+                         **({"params": [p.json(lang) for p in w.params]} if w.params else {})}
+                        for w in a.widgets]}
 
 
 def _route(app_id: str, d: dict) -> Route:
@@ -403,11 +475,13 @@ def _route(app_id: str, d: dict) -> Route:
 
 
 def _kind(app_id: str, d: dict) -> Kind:
-    k = Kind(d["name"], d.get("href", ""), tuple(d.get("groups", ())))
+    k = Kind(**{**d, "href": d.get("href", ""), "groups": tuple(d.get("groups", ()))})
     if not all(NAME.match(x) for x in k.name.split(".")) or k.name == "app":  # an app is a kind of the frame's own
         raise SiteError(f"app {app_id}: kind {k.name!r}: lowercase letters, digits and -, and not app")
     if not isinstance(k.href, str) or not k.href.startswith("/") or k.href.count("{id}") > 1 or any(c in k.href.replace("{id}", "") for c in "{}; \n\\"):
         raise SiteError(f"app {app_id}: kind {k.name}: a path of the site, with {{id}} where the id goes")
+    if k.api and (not isinstance(k.api, str) or not k.api.startswith("/") or k.api.endswith("/") or any(c in k.api for c in "{}; \n\\?#")):
+        raise SiteError(f"app {app_id}: kind {k.name}: api is the path its things are answered at, with no / at its end")
     return k
 
 
@@ -511,6 +585,62 @@ def _given(d: dict, f) -> bool:  # noqa: ANN001 — f: portal.facts.Facts
     return all(f.extra.get(k) for k in need)
 
 
+def one(d: dict, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
+    """An app as its declaration says it (declared.app_of), checked by itself. What it may not share with another — its id,
+    its paths, its kinds — is load()'s to look at, or the shelf's (portal/shelf.py)."""
+    from dataclasses import replace
+
+    d = dict(d)
+    routes = tuple(_route(d.get("id", "?"), r) for r in d.pop("route", []))
+    links = tuple(Link(**{**ln, "groups": tuple(ln.get("groups", ()))}) for ln in d.pop("link", []))
+    code = _addresses(d.get("id", "?"), d.pop("code", ""))
+    widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
+    kinds = tuple(_kind(d.get("id", "?"), k) for k in d.pop("kind", []))
+    d["groups"] = tuple(d.get("groups", ()))
+    d["pages"] = tuple(d.get("pages", ()))
+    d["requires"] = tuple(d.get("requires", ()))
+    d["tags"] = tuple(d.get("tags", ()))
+    if set(d["tags"]) - set(TAGS):
+        raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")
+    known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds"}
+    bad = set(d) - known
+    if bad:
+        raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
+    said = d.pop("reports", {})
+    if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
+        raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
+    a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, reports=(said.get("post", ""), said.get("page", "")))
+    if not NAME.match(a.id):
+        raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
+    if a.default and not a.optional:
+        raise SiteError(f"app {a.id}: default is for an optional app (one that is not is always on)")
+    if a.module and not a.pages:
+        if not a.static:
+            raise SiteError(f"app {a.id}: a module draws pages: name their paths")
+        a = replace(a, pages=(f"/apps/{a.id}/",))
+    if a.pages and not (a.module or a.static):
+        raise SiteError(f"app {a.id}: pages need the module that draws them (or a static app that is the shell)")
+    if a.storage:
+        a = replace(a, storage=_storage(a.id, a.storage))
+    _anyones(a)
+    if a.static or a.storage:
+        a = _hosted(a, f)
+    if a.module:
+        a = replace(a, module=_module(a, a.module, "module"))
+    if a.widgets:
+        if len({w.id for w in a.widgets}) < len(a.widgets):
+            raise SiteError(f"app {a.id}: a widget id is declared twice")
+        a = replace(a, widgets=tuple(replace(w, href=_module(a, w.module, f"widget {w.id}: module")) for w in a.widgets))
+    for k in a.kinds:
+        if not any(_takes(p, re.split(r"[?#]", k.href)[0]) for p in a.pages):
+            raise SiteError(f"app {a.id}: kind {k.name} opens at {k.href}, and the app draws no such page")
+    if a.provides:
+        a = replace(a, provides=_module(a, a.provides, "provides"))
+    if a.audience and not NAME.match(a.audience):
+        raise SiteError(f"app {a.id}: audience {a.audience!r}: lowercase letters, digits and -")
+    return a
+
+
 def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.Facts (default: the site's own)
     from .facts import FactError, facts, local_file
 
@@ -522,68 +652,23 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
         data = _filled(data, f)
     except FactError as e:
         raise SiteError(str(e)) from e
-    from dataclasses import replace
-
     apps, seen_ids, seen_paths, seen_kinds, shell = [], set(), set(), {}, ""
     for d in data.get("app", []):
-        d = dict(d)
-        routes = tuple(_route(d.get("id", "?"), r) for r in d.pop("route", []))
-        links = tuple(Link(**{**ln, "groups": tuple(ln.get("groups", ()))}) for ln in d.pop("link", []))
-        code = _addresses(d.get("id", "?"), d.pop("code", ""))
-        widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
-        kinds = tuple(_kind(d.get("id", "?"), k) for k in d.pop("kind", []))
-        d["groups"] = tuple(d.get("groups", ()))
-        d["pages"] = tuple(d.get("pages", ()))
-        d["requires"] = tuple(d.get("requires", ()))
-        d["tags"] = tuple(d.get("tags", ()))
-        if set(d["tags"]) - set(TAGS):
-            raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")
-        known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds"}
-        bad = set(d) - known
-        if bad:
-            raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
-        said = d.pop("reports", {})
-        if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
-            raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
-        a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, reports=(said.get("post", ""), said.get("page", "")))
-        if not NAME.match(a.id):
-            raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
-        if a.default and not a.optional:
-            raise SiteError(f"app {a.id}: default is for an optional app (one that is not is always on)")
-        if a.module and not a.pages:
-            if not a.static:
-                raise SiteError(f"app {a.id}: a module draws pages: name their paths")
-            a = replace(a, pages=(f"/apps/{a.id}/",))
-        if a.pages and not (a.module or a.static):
-            raise SiteError(f"app {a.id}: pages need the module that draws them (or a static app that is the shell)")
+        a = one(d, f)
         if a.pages and not a.module:
             if shell:
                 raise SiteError(f"app {a.id}: the site has one shell, and it is {shell}")
             shell = a.id
-        if a.storage:
-            a = replace(a, storage=_storage(a.id, a.storage))
-        if a.static or a.storage:
-            a = _hosted(a, f)
-        if a.module:
-            a = replace(a, module=_module(a, a.module, "module"))
-        if a.widgets:
-            if len({w.id for w in a.widgets}) < len(a.widgets):
-                raise SiteError(f"app {a.id}: a widget id is declared twice")
-            a = replace(a, widgets=tuple(replace(w, href=_module(a, w.module, f"widget {w.id}: module")) for w in a.widgets))
         for k in a.kinds:
-            if not any(_takes(p, re.split(r"[?#]", k.href)[0]) for p in a.pages):
-                raise SiteError(f"app {a.id}: kind {k.name} opens at {k.href}, and the app draws no such page")
             if k.name in seen_kinds:
                 raise SiteError(f"app {a.id}: kind {k.name} is {seen_kinds[k.name]}'s already")
             seen_kinds[k.name] = a.id
-        if a.provides:
-            a = replace(a, provides=_module(a, a.provides, "provides"))
-        if a.audience and not NAME.match(a.audience):
-            raise SiteError(f"app {a.id}: audience {a.audience!r}: lowercase letters, digits and -")
         apps.append(a)
         if a.id in seen_ids:
             raise SiteError(f"app {a.id} is declared twice")
         seen_ids.add(a.id)
+    if len(sides := [a.id for a in apps if a.host]) > 1:
+        raise SiteError(f"one app has the public host, and {' and '.join(sides)} say so")
     if any(a.module for a in apps) and not shell:
         raise SiteError("apps draw pages, and no static app of the file is the shell that mounts them")
     apps = [_paged(a, shell) for a in apps]
@@ -595,7 +680,32 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             seen_paths.add(key)
             if not (r.upstream or a.upstream) and not any(d in r.nginx for d in ("alias", "return", "rewrite")):
                 raise SiteError(f"app {a.id}: route {r.path} has no upstream (and no alias/return/rewrite of its own)")
-    return Site(tuple(apps), _look(data), absent)
+    return Site(tuple(apps), _look(data), _acting(data.get("acting", {})), _things(apps), absent)
+
+
+def _things(apps: list[App]) -> tuple[Thing, ...]:
+    """Every kind with an api, and the service behind its address: said once, by the route that takes it."""
+    out: list[Thing] = []
+    for a in apps:
+        for k in a.kinds:
+            if not k.api:
+                continue
+            fits = [(b, r) for b in apps for r in b.routes if r.match in ("prefix", "priority") and k.api.startswith(r.path)]
+            b, r = max(fits, key=lambda x: len(x[1].path), default=(None, None))
+            if b is None or not b.audience or r.auth != "site" or not _proxied(b, r):
+                raise SiteError(f"app {a.id}: kind {k.name}: no service with the site's sign-in answers {k.api}")
+            if (own := a.audience or next((x.audience for x in out if x.app == a.id), "")) and own != b.audience:
+                raise SiteError(f"app {a.id}: kind {k.name} is answered by {b.audience}, and the app's tokens are for {own}")
+            out.append(Thing(k, a.id, b.audience, r.upstream or b.upstream))
+    return tuple(out)
+
+
+def _acting(said: dict) -> dict[str, str]:
+    """[acting] of the site file: for each deed, the word it starts with (portal/acting.py). Not said: no."""
+    for deed, say in said.items():
+        if say not in DEEDS.get(deed, ()):
+            raise SiteError(f"[acting]: {deed} = {say!r}; it says " + ", ".join(f"{d} ({' | '.join(x)})" for d, x in DEEDS.items()))
+    return dict(said)
 
 
 def _module(a: App, path: str, what: str) -> str:
@@ -625,6 +735,25 @@ def _paged(a: App, shell: str) -> App:
     return replace(a, routes=(*routes, *a.routes))
 
 
+HOST = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+END = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)*")
+
+
+def _anyones(a: App) -> None:
+    """What an app says of the public side, checked."""
+    if a.host and not HOST.fullmatch(a.host):
+        raise SiteError(f"app {a.id}: host {a.host!r}: the name of a host (blog.example.org)")
+    if a.host and not a.upstream:
+        raise SiteError(f"app {a.id}: a host of its own needs the service that answers there")
+    if a.open is not False and (a.open is not True or not a.static or a.host):
+        raise SiteError(f"app {a.id}: open is true, for an app of built files")
+    if a.opens and not (a.open and isinstance(a.opens, dict) and all(
+            END.fullmatch(k) and isinstance(v, str) and v.count("{file}") == 1 and not any(c in v for c in " \n\\;<>\"'") and not v.startswith("/")
+            for k, v in a.opens.items())):
+        raise SiteError(f"app {a.id}: opens names a file by its end and the address under the app that shows it "
+                        "(\"board.json\" = \"?from={file}\"), for an app that is open")
+
+
 def _storage(app_id: str, d: dict) -> Storage:
     items, size = d["items"], d["size"]
     if not isinstance(items, int) or isinstance(items, bool) or items < 1:
@@ -638,10 +767,11 @@ def _hosted(a: App, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
     """The routes of an app the site hosts, before any of its own."""
     from dataclasses import replace
 
-    if a.audience and a.audience != a.id:
-        raise SiteError(f"app {a.id}: a hosted app's audience is its id ({a.id}), not {a.audience!r}")
-    # a public app (the site's pages) reads the services' own APIs: no token is minted for it
-    audience = "" if a.public and not a.storage else a.id
+    # each user's storage (portal/apps.py) takes a token of the app's own; an app without one may be one that calls a service
+    # under that service's name (the board's is the handbook's), and its files need no token
+    if a.storage and a.audience and a.audience != a.id:
+        raise SiteError(f"app {a.id}: the audience of an app with a storage is its id ({a.id}), not {a.audience!r}")
+    audience = a.id if a.storage else a.audience
     base = f"/apps/{a.id}"
     routes = []
     if a.storage:
@@ -672,14 +802,16 @@ def _audience_regex(r: Route) -> str:
     return f"~^{re.escape(r.path.rstrip('/'))}(/|\\?|$)"
 
 
+def _by_place(site: Site) -> list[tuple[App, Route]]:
+    """Every route in the order nginx would look for its place: a pattern, then the longest path. A map takes the first of its
+    lines that fits, so a path that others lie under (/apps/, the shelf's) comes after them, or their tokens would be its own."""
+    return sorted(((a, r) for a in site.apps for r in a.routes), key=lambda x: (x[1].match != "regex", -len(x[1].path)))
+
+
 def _fresh_map(site: Site) -> list[str]:
     """Which locations need a password given in the session (X-Auth-Fresh), by the same patterns."""
-    out = ["map $request_uri $auth_fresh {", '    default "";']
-    for a in site.apps:
-        for r in a.routes:
-            if r.fresh:
-                out.append(f"    {_audience_regex(r):40} 1;   # {a.id}")
-    return out + ["}"]
+    return ["map $request_uri $auth_fresh {", '    default "";',
+            *(f"    {_audience_regex(r):40} 1;   # {a.id}" for a, r in _by_place(site) if r.fresh), "}"]
 
 
 # How long a browser keeps a file of an app the site hosts: one whose address changes with what is in it (the name a
@@ -699,12 +831,7 @@ def render_map(site: Site, name: str) -> str:
            "# inside the auth subrequest, where $uri is /_auth.",
            *[f"limit_req_zone $binary_remote_addr zone={name}_{z}:10m rate={rate};" for z, rate in ZONES.items()],
            "map $request_uri $auth_audience {", '    default "";']
-    for a in site.apps:
-        if not a.audience:
-            continue
-        for r in a.routes:
-            if r.auth == "site":
-                out.append(f"    {_audience_regex(r):40} {a.audience};   # {a.id}")
+    out += [f"    {_audience_regex(r):40} {a.audience};   # {a.id}" for a, r in _by_place(site) if a.audience and r.auth == "site"]
     out.append("}")
     out += [*_fresh_map(site), KEPT]
     return "\n".join(out) + "\n"
@@ -771,6 +898,34 @@ def body_limit(site: Site) -> str:
 def page_paths(site: Site, live: set[str] | None = None) -> set[str]:
     """The paths the site's shell answers (of the apps `live`: published; None: every one)."""
     return {r.path for a in site.apps if live is None or a.id in live for r in a.routes if r.page}
+
+
+def render_public(site: Site, name: str, f) -> str:  # noqa: ANN001 — f: portal.facts.Facts
+    """The locations of the public host: its app's service for every address, the built files of the pages' parts and of
+    the apps that stand there. No location asks the sign-in, and a token is cleared from all: what is not here is not there."""
+    if not site.public:
+        return ""
+    files = "add_header Cache-Control $asset_cache always;\nadd_header X-Content-Type-Options nosniff always;"
+    out = [Route("/", auth="public", upstream=f"{site.public.upstream}/{site.public.id}/public/", limit="api", burst=80, note="what anyone reads")]
+    if site.shell:
+        base = f"/apps/{site.shell.id}/"
+        # the fonts are asked for by a page that has no origin too (a figure of a post, in its sandbox)
+        out += [Route(f"{base}{part}/", auth="public", note=f"the pages' {part}",
+                      nginx=f"alias {f.apps_root}/{site.shell.id}/{part}/;\n{files}\nadd_header Access-Control-Allow-Origin * always;")
+                for part in ("shared", "fonts")]
+    for a in site.apps:
+        if a.open:
+            root = a.static if isinstance(a.static, str) else f"{f.apps_root}/{a.id}"
+            out += [Route(f"/apps/{a.id}", match="exact", auth="public", nginx=f"return 301 /apps/{a.id}/$is_args$args;"),
+                    Route(f"/apps/{a.id}/api/", auth="public", nginx="return 404;", note="nobody has an account here: what is made stays in the browser"),
+                    Route(f"/apps/{a.id}/", auth="public", note=f"{a.id}, for whoever comes",
+                          nginx=f"alias {root.rstrip('/')}/;\nindex index.html;\n{files}\nadd_header Content-Security-Policy \"{OPEN_CSP.replace('SITE', f.issuer)}\" always;")]
+    return "\n".join(line for r in out for line in _location(site.public, r, name)) + "\n"
+
+
+# An app that stands on the public host runs its own files and reaches no other place than the site (SITE), which tells the
+# frame who is reading (web/frame/frame.ts askReader) and that host nothing else; a post may hold it in a frame.
+OPEN_CSP = "default-src 'self'; connect-src 'self' SITE; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 
 
 def render_locations(site: Site, name: str, live: set[str] | None = None) -> str:

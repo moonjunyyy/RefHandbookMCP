@@ -20,7 +20,7 @@ rendered from deploy/templates: nothing on the host is named by hand. Run it aga
                this site's realm, DNs and current admins, for the directory's admin to merge; and
                {samba.ldif,smb-passdb.conf}: Samba's side of the SMB passwords (docs/smb.md)
     once       /etc/<unit>/<role>.env (secrets and local overrides; never overwritten), the SSO's token
-               key pair, the handbook's agent key pair
+               key pair, the handbook's two (who a model acts for, the agents' keys)
     then       nginx -t, daemon-reload, enable, restart, the sandbox check; and what only an admin can
                do (the Kerberos keytabs), with the exact commands
 
@@ -43,6 +43,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -50,7 +51,7 @@ from pathlib import Path
 from . import declared
 from . import site as site_mod
 from .config import vault_roots_of
-from .facts import ROLES, RUNS_AS, SIGNIN, Facts, facts, local_file
+from .facts import INSTANCES, ROLES, RUNS_AS, SIGNIN, Facts, facts, local_file
 
 REPO = Path(__file__).resolve().parents[2]  # src/portal/deploy.py
 TEMPLATES = REPO / "deploy" / "templates"
@@ -68,7 +69,7 @@ UNREAD = {"handbook": ("env", "ldap-bindpw")}
 ENV_FILES = {"portal": "PORTAL_SESSION_SECRET", "sso": "PORTAL_SSO_SECRET", "handbook": None, "vault": None}
 # Units of services the site no longer runs ({unit} = a derived name): stopped and removed.
 RETIRED = ("dav-homes.service", "dav-homes.timer", "{name}-dav-homes.service", "{name}-dav-homes.timer")
-SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", "ldap_portal.egg-info", "node_modules", "dist"}  # (apps publish their builds with --app)
+SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", "ldap_portal.egg-info", "node_modules", "dist", ".model"}  # (apps publish their builds with --app)
 
 Run = Callable[[list[str]], int]
 
@@ -139,6 +140,8 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
                                        '        proxy_set_header X-Auth-Token "";\n'
                                        f"        proxy_pass {f.upstream('sso')};\n    }}\n")}
     extra |= {k: f.extra.get(k, default) for k, default in ROUTER_KEYS.items()}
+    hosts = f" {site.public.host}" if site.public else ""
+    extra |= {"hosts_sp": hosts, "public_locations": textwrap.indent(site_mod.render_public(site, f.name, f), "    ")}
     extra |= _samba(f)
     extra["vault_roots"] = vault_roots_of(f)  # where a vault may be: the vault's service and root's reconciler read one value
 
@@ -146,13 +149,13 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
         return f.substitute((TEMPLATES / name).read_text(), extra)
 
     out = {
-        **{f"/etc/systemd/system/{f.unit(role)}.service": (t(f"{role}.service"), 0o644) for role in ROLES},
+        **{f"/etc/systemd/system/{f.service(role)}": (t(f"{role}.service"), 0o644) for role in ROLES},
         # a role with a port listens through systemd's socket, held while the service restarts
         **{f"/etc/systemd/system/{f.unit(role)}.socket": (f.substitute((TEMPLATES / "listen.socket").read_text(), {
             **extra, "socket_unit": f.unit(role), "socket_role": role, "socket_port": str(f.ports[role])}), 0o644)
            for role in LISTENING if f.ports.get(role)},
         **{f"/etc/systemd/system/{f.name}-{h}": (t(h), 0o644) for h in HELPERS},
-        f"/etc/nginx/sites-available/{f.domain}.conf": (t("site.conf"), 0o644),
+        f"/etc/nginx/sites-available/{f.domain}.conf": (t("site.conf") + (_public(f, site.public.host, extra) if site.public else ""), 0o644),
         f"/etc/nginx/snippets/{f.name}-proxy.conf": (t("proxy.conf"), 0o644),
         f"/etc/nginx/snippets/{f.name}-apps-map.conf": (site_mod.render_map(site, f.name), 0o644),
         f"/etc/nginx/snippets/{f.name}-apps.conf": (site_mod.render_locations(site, f.name, live), 0o644),
@@ -168,6 +171,12 @@ def rendered(f: Facts, site_file: Path, root: Path = Path("/")) -> dict[str, tup
     if f.router:
         out[f"/etc/{f.name}/router/{f.domain}.conf"] = (t("router.conf"), 0o644)
     return out
+
+
+def _public(f: Facts, host: str, extra: dict[str, str]) -> str:
+    """The server of what anyone reads: a host of its own beside the site's, reached the same way."""
+    plain = "" if f.router else f"server {{\n    listen 80;\n    server_name {host};\n    return 301 https://{host}$request_uri;\n}}\n"  # the router sends http on
+    return "\n" + f.substitute((TEMPLATES / "public.conf").read_text(), {**extra, "public_server": host}) + plain
 
 
 def _audience(site, f: Facts, role: str) -> str:  # noqa: ANN001 — site: portal.site.Site
@@ -254,7 +263,7 @@ def _kdc_conf(key: str, path: str = "/etc/krb5kdc/kdc.conf") -> str:
         for line in Path(path).read_text().splitlines():
             k, _, v = line.partition("=")
             if k.strip() == key:
-                return v.strip()
+                return v.strip().strip('"')  # krb5 reads a value in quotes and one without them alike
     except OSError:
         pass
     return ""
@@ -294,9 +303,9 @@ def _version(tree: Path) -> str:
 
 
 def _digest(tree: Path) -> str:
-    """What a tree's own code is, to tell one deploy from the next: its Python, its pages' build and its site's files."""
+    """What a tree's own code is, to tell one deploy from the next: its Python, its pages' builds and its site's files."""
     h = hashlib.sha256()
-    for top in ("src", "web/dist", "deploy"):
+    for top in ("src", "web/dist", *sorted(d.relative_to(tree) for d in tree.glob("apps/*/dist")), "deploy"):
         for f in sorted(p for p in (tree / top).rglob("*") if p.is_file() and "__pycache__" not in p.parts):
             h.update(str(f.relative_to(tree)).encode() + b"\0" + f.read_bytes())
     return h.hexdigest()
@@ -310,6 +319,28 @@ def _said_version(was: str, now: str, changed: bool) -> list[str]:
         return [f"version {now} as before, and the code changed: a change people meet raises it (pyproject.toml, uv.lock, "
                 f"src/refhandbook/releases/<version>.md)"]
     return [f"version {now}"]
+
+
+def _hand_over(f: Facts, role: str, root: Path, sh: Run, notes: list[str]) -> None:
+    """The next instance of a role whose work outlasts an update beside the one there is: it starts, says that it is at work
+    (Type=notify), and only then the one before is told to take nothing more. That one ends what it has begun, a run of an
+    hour too, and goes by itself; the one started here is what a boot starts. Nobody waits for either."""
+    units, unit = root / "etc/systemd/system", f.unit(role)
+    before = sorted(x.name for x in (units / "multi-user.target.wants").glob(f"{unit}@*.service"))
+    now = f"{unit}@{time.strftime('%Y%m%d-%H%M%S')}.service"
+    if sh(["systemctl", "start", now]) != 0:
+        sh(["systemctl", "stop", "--no-block", now])
+        notes.append(f"{now} did not start (journalctl -u {now}): " + (f"{', '.join(before)} goes on" if before else "nothing runs what is asked for"))
+        return
+    sh(["systemctl", "enable", now])
+    for x in before:
+        sh(["systemctl", "disable", x])
+        sh(["systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR1", x])
+    alone = units / f"{unit}.service"  # as it was before it had instances: told to end, its process alone takes nothing more
+    if alone.exists():  # and waits for what it runs. (`stop` tells the runs too: each update ended them all)
+        sh(["systemctl", "disable", alone.name])
+        sh(["systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", alone.name])
+        alone.unlink()
 
 
 def _sync_code(src: Path, dst: Path) -> None:
@@ -329,9 +360,10 @@ def _sync_code(src: Path, dst: Path) -> None:
         (dst / rel).chmod(0o755)
         keep.add(rel)
         for name in filenames:
-            to = dst / rel / name
-            shutil.copy2(Path(dirpath) / name, to)
-            to.chmod(0o755 if to.stat().st_mode & 0o111 else 0o644)
+            to, new = dst / rel / name, dst / rel / f".{name}.new"
+            shutil.copy2(Path(dirpath) / name, new)
+            new.chmod(0o755 if new.stat().st_mode & 0o111 else 0o644)
+            os.replace(new, to)  # what runs reads its files while they change (the site's frame, a template): the one or the other
             keep.add(rel / name)
     for dirpath, dirnames, filenames in os.walk(dst, topdown=False):  # files the repository no longer has
         rel = Path(dirpath).relative_to(dst)
@@ -407,12 +439,12 @@ def _fill_secret(env: Path, key: str) -> bool:
 
 
 def _key_pair(module: str, directory: Path, private: str, public: str, sh: Run, python: Path, notes: list[str],
-              owner: tuple[int, int] | None) -> None:
+              owner: tuple[int, int] | None, *named: str) -> None:
     """A key pair made once by `python -m <module> ... <directory>` (portal.tokens, the agent keys); the
     private half 0400 (owned by `owner`, else root's), the public half 0644."""
     if not (directory / private).exists():
         verb = "genkey" if module == "portal.tokens" else "gen"
-        if sh([str(python), "-m", module, verb, str(directory)]) == 0:
+        if sh([str(python), "-m", module, verb, str(directory), *named]) == 0:
             notes.append(f"made the key pair {private}, {public} in /{directory.relative_to(directory.anchor)}")
         else:
             notes.append(f"could not make {private} in {directory}: rerun the installer")
@@ -442,6 +474,10 @@ def _secrets(f: Facts, root: Path, sh: Run, real: bool, notes: list[str]) -> Non
     sso_ids = _ids(f.user("sso"))
     _key_pair("portal.tokens", root / "etc" / f.unit("sso"), "sso-signing.pem", "sso-public.pem", sh, python, notes,
               sso_ids if real and sso_ids[0] >= 0 else None)  # the SSO signs; every backend reads the public half
+    # who a model acts for: the handbook signs it, the sign-in checks it (portal/acting.py)
+    book_ids = _ids(f.user("handbook"))
+    _key_pair("portal.tokens", root / "etc" / f.unit("handbook"), "handbook-signing.pem", "handbook-public.pem", sh, python, notes,
+              book_ids if real and book_ids[0] >= 0 else None, "handbook")
     # the runner's credential (LoadCredential reads it as root); the server holds the public half
     _key_pair("refhandbook.agents.keys", root / "etc" / f.unit("handbook"), "agent-keys", "agent-keys.pub", sh,
               python, notes, None)
@@ -469,6 +505,14 @@ def _keytabs(f: Facts, root: Path) -> list[str]:
             todo.append(f"# {why}\nkadmin -p {admin} -q 'ktadd -k /etc/{unit}/{name} {princ}' "
                         f"&& chown root:{unit} /etc/{unit}/{name} && chmod 0440 /etc/{unit}/{name}")
     return todo
+
+
+def _fetch_packages(src: Path, venv: Path, sh: Run) -> None:
+    """What this version needs that the virtualenv has not is brought while the version before runs: a large one takes a
+    while. Nothing is taken out, and the site's own code is not in it. If it fails, _sync_venv does it all, and says so."""
+    if uv := shutil.which("uv"):
+        sh(["env", f"UV_PROJECT_ENVIRONMENT={venv}", "UV_PYTHON_DOWNLOADS=never", uv, "sync", "--frozen", "--no-dev", "--extra", "kerberos",
+            "--inexact", "--no-install-project", "--project", str(src), "--python", sys.executable])
 
 
 def _sync_venv(code: Path, venv: Path, sh: Run) -> int:
@@ -532,32 +576,46 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     print(f"site {f.name}: realm {f.realm}, domain {f.domain}, code {f.code}")
     if _gather(f, site_file, sh) != 0:
         return 1
+    if half := _half_built(f, site_file, src, root):
+        print(f"the site is built and {', '.join(half)} not: build them together (cd {src} && npm ci && npm run build) and run this again; "
+              "nothing was touched", file=sys.stderr)
+        return 1
     _migrate(f, root, sh, notes)
     for role in USERS:
         if _ids(f.user(role))[0] < 0:
             sh(["useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin",
                 f.user(role)])
     code = root / f.code.lstrip("/")
+    venv = code / ".venv"
+    # What takes time, or may say no, comes before anything is changed: from here to the restarts the site is of two versions
+    ahead = (venv / "bin/refhandbook").is_file()
+    if ahead:
+        _fetch_packages(src, venv, sh)
+        if sh(["env", f"PYTHONPATH={src / 'src'}", "PYTHONDONTWRITEBYTECODE=1", str(venv / "bin/python"), "-m", "refhandbook.cli", "stores", "--site", str(site_file), "check"]) != 0:
+            print("a store cannot be brought to this version's form (NO, above): nothing was touched, and the version before "
+                  "goes on. Mend what it says and run this again.", file=sys.stderr)
+            return 1
     was, before = _version(code), _digest(code)
     _sync_code(src, code)
     notes += _said_version(was, _version(code), before != _digest(code))
-    venv = code / ".venv"
     if _sync_venv(code, venv, sh) != 0:
         return 1
-    if sh([str(venv / "bin/refhandbook"), "stores", "--site", str(site_file), "check"]) != 0:
+    if not ahead and sh([str(venv / "bin/refhandbook"), "stores", "--site", str(site_file), "check"]) != 0:
         print("a store cannot be brought to this version's form (NO, above): the units were not touched and the stores "
-              f"are as they were. What runs is still the version before; {f.code} holds this one: mend what it says and run "
-              "this again, or install the version before again.", file=sys.stderr)
+              f"are as they were. {f.code} holds this version: mend what it says and run this again.", file=sys.stderr)
         return 1
     (root / f.apps_root.lstrip("/")).mkdir(parents=True, exist_ok=True)
-    # an app whose build is in the code tree (the site's pages: web/dist) is published first, so the
-    # nginx files below already send its paths to it (and, without a build, leave them where they were)
-    for a in site_mod.load(site_file, f).apps:
-        if a.build and (src / a.build / "index.html").is_file():
-            install_app(f, site_file, a.id, src / a.build, root)
-        elif a.build:
-            notes.append(f"{a.id}: no build at {a.build} (cd {Path(a.build).parent} && npm ci && npm run build); "
-                         "its paths stay with the services until it is published")
+    # an app whose build is in the code tree is published first, so the nginx files below already send its paths to it
+    # (and, without a build, leave them where they were); the shell before the others, which ask it for what they share
+    for a in sorted((a for a in site_mod.load(site_file, f).apps if a.build), key=lambda a: bool(a.module)):
+        if not (src / a.build).is_dir():
+            built = Path(os.path.normpath(src / a.build))
+            notes.append(f"{a.id}: no build at {a.build} (cd {src if built.is_relative_to(src) else built.parent} && npm ci && npm run build); "
+                         "its paths stay as they are until it is published")
+        elif install_app(f, site_file, a.id, src / a.build, root) != 0:
+            notes.append(f"{a.id}: not published (above); what it had stays")
+    if site_mod.load(site_file, f).public and "contact" not in f.extra:
+        notes.append(f"the blog names nobody to write to about a post, so its page on reports is not there: set contact in [site] of {local_file(f.site_file)} (docs/blocking.md)")
     files = rendered(f, site_file, root)
     write_rendered(files, root)
     beside = root / Path(f.site_file).parent.relative_to("/")
@@ -573,7 +631,7 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     if shutil.which("nginx") and sh(["nginx", "-t"]) != 0:
         print("nginx -t failed: nothing restarted", file=sys.stderr)
         return 1
-    units = [f"{f.unit(role)}.service" for role in ROLES]
+    units = [f.service(role) for role in ROLES if role not in INSTANCES]
     sh(["systemctl", "daemon-reload"])
     # the storage roots, then the mounts into them: the handbook's and the vault's units see the staged
     # directories from their start
@@ -593,6 +651,8 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     sh(["systemctl", "enable", *units])
     for u in units:  # one at a time: the rest of the site keeps serving meanwhile
         sh(["systemctl", "restart", u])
+    for role in INSTANCES:
+        _hand_over(f, role, root, sh, notes)
     sh(["systemctl", "reload", "nginx"])
     if sh([str(venv / "bin/refhandbook"), "sandbox-check"]) != 0:
         notes.append(f"the handbook's sandbox is not fully available here (above): {f.unit('runner')} needs user "
@@ -624,23 +684,93 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     return 0
 
 
-def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path = Path("/")) -> int:
-    """Publish an app's built files (its `dist`) at /apps/<id>/: copied into <apps_root>/<id>, replacing
-    what was there. The app must be in the site file with `static = true`."""
+# What a built module asks another for at its address (never bundled: web/modules.mjs), and what a module gives.
+_ASKS = re.compile(r"""\b(?:import|export)\s*(?:\{([^{}]*)\}\s*from\s*|\*\s*(?:as\s+[\w$]+\s+)?from\s*|\(\s*)?["'`](/(?:auth/static|apps)/[^"'`]+\.js)["'`]""")
+_GIVES = re.compile(r"export\s*(?:\{([^{}]*)\}|(?:async\s+)?(?:function\*?|class|const|let|var)\s+([\w$]+))")
+
+
+def _digest_of(build: Path) -> dict[str, str]:
+    return {p.relative_to(build).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in build.rglob("*") if p.is_file()}
+
+
+def _lacks(app_id: str, dist: Path, f: Facts, root: Path) -> list[str]:
+    """What the modules of a build ask the site for and it does not have: the frame, a shared module, another app's, or a
+    name in one. Such a build would open on a page that says its files did not come (web/frame/bring.ts)."""
+    places = {"/auth/static/": root / f.code.lstrip("/") / "src/portal/static", f"/apps/{app_id}/": dist, "/apps/": root / f.apps_root.lstrip("/")}
+    given: dict[str, set[str]] = {}
+    out = set()
+    for p in dist.rglob("*.js"):
+        for names, at in _ASKS.findall(p.read_text(errors="replace")):
+            if at not in given:
+                top = next(x for x in places if at.startswith(x))
+                module = places[top] / at.removeprefix(top)
+                given[at] = {n for many, one in _GIVES.findall(module.read_text(errors="replace"))
+                             for n in ([one] if one else [x.split(" as ")[-1].strip() for x in many.split(",")])} if module.is_file() else set()
+            if not given[at]:
+                out.add(at)
+            else:
+                out |= {f"{name} of {at}" for x in names.split(",") if (name := x.split(" as ")[0].strip()) and name not in given[at]}
+    return sorted(out)
+
+
+def _whole(app, dist: Path) -> str:  # noqa: ANN001 — app: portal.site.App
+    """What a build must have to be this app's, and lacks ('' when it is whole): the modules the site's files name, or — the
+    shell, which has none — the page."""
+    own = f"/apps/{app.id}/"
+    named = [m.removeprefix(own) for m in (app.module, app.provides, *(w.href for w in app.widgets)) if m.startswith(own)]
+    return next((x for x in (named if app.module else ["index.html"]) if not (dist / x).is_file()), "")
+
+
+def _hosted(f: Facts, site_file: Path, app_id: str):  # noqa: ANN202
     app = next((a for a in site_mod.load(site_file, f).apps if a.id == app_id), None)
     if app is None or app.static is not True:
-        print(f"{app_id}: no app with `static = true` in {site_file}", file=sys.stderr)
+        print(f"{app_id}: no app with a build of its own in {site_file}", file=sys.stderr)
+        return None
+    return app
+
+
+def _publications(target: Path) -> list[Path]:
+    """The builds of an app that are kept, in the order they were published; <id> is a symlink onto the one that is served."""
+    return sorted(x for x in target.parent.glob(f".{target.name}.*") if x.is_dir() and x.name[len(target.name) + 2:].isdigit())
+
+
+def _serve(target: Path, build: Path) -> None:
+    """Swap the symlink in one rename: nginx serves the one build or the other, never a half-copied or missing one."""
+    link = target.with_name(f".{target.name}.link")
+    link.unlink(missing_ok=True)
+    link.symlink_to(build.name)
+    os.replace(link, target)
+
+
+def _half_built(f: Facts, site_file: Path, src: Path, root: Path) -> list[str]:
+    """The apps of this tree that would be left with no page: the site is built and they are not, nor was a build of theirs
+    ever published — nginx would send their addresses nowhere. (One published before keeps what it has.)"""
+    apps = [a for a in site_mod.load(site_file, f).apps if a.build]
+    built = {a.id: Path(os.path.normpath(src / a.build)) for a in apps}
+    if not any(built[a.id].is_dir() for a in apps if not a.module):
+        return []
+    return [a.id for a in apps if a.module and built[a.id].is_relative_to(src) and not built[a.id].is_dir()
+            and not (root / f.apps_root.lstrip("/") / a.id).exists()]
+
+
+def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path = Path("/")) -> int:
+    """Publish an app's built files (its `dist`) at /apps/<id>/: copied into a directory of their own under <apps_root>, which
+    <id> then points to. What was served until then is kept (put_back); a build that is served already is left as it is, so
+    that the one kept is the one before a change and not a copy of the same."""
+    if (app := _hosted(f, site_file, app_id)) is None:
         return 1
-    if not (dist / "index.html").is_file():
-        print(f"{dist}: no index.html (build the app first)", file=sys.stderr)
+    if lacks := _whole(app, dist):
+        print(f"{dist}: no {lacks}, which the site's files name (build the app first: npm ci && npm run build)", file=sys.stderr)
         return 1
-    own = f"/apps/{app_id}/"
-    if app.module.startswith(own) and not (dist / app.module.removeprefix(own)).is_file():
-        print(f"{dist}: no {app.module.removeprefix(own)}, the module the site file names for its pages (build the app first)", file=sys.stderr)
+    if lacks := _lacks(app_id, dist, f, root):
+        print(f"{app_id}: not published. The build asks the site for what it does not have: {', '.join(lacks)}. It was built with a newer "
+              "site than the one installed: install the site first (sudo deploy/install.sh)", file=sys.stderr)
         return 1
     target = root / f.apps_root.lstrip("/") / app_id
-    # each publication is a directory of its own; <id> is a symlink swapped onto it in one rename, so
-    # nginx serves the old build or the new one, never a half-copied or missing one
+    served = target.resolve() if target.is_symlink() and target.exists() else None
+    if served and _digest_of(served) == _digest_of(dist):
+        print(f"/apps/{app_id}/ serves this build already")
+        return 0
     new = target.with_name(f".{app_id}.{time.time_ns()}")  # never the name of the build being served
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(dist, new)
@@ -648,15 +778,31 @@ def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path =
         p.chmod(0o755 if p.is_dir() else 0o644)  # nginx's to read, whatever the build left
     if target.exists() and not target.is_symlink():  # the layout before symlinks: kept aside, then dropped
         target.rename(target.with_name(f".{app_id}.before"))
-    link = target.with_name(f".{app_id}.link")
-    link.unlink(missing_ok=True)
-    link.symlink_to(new.name)
-    os.replace(link, target)
-    builds = sorted(x for x in target.parent.glob(f".{app_id}.*") if x.is_dir() and x.name[len(app_id) + 2:].isdigit())
-    for x in [*builds[:-2], target.with_name(f".{app_id}.before")]:  # this build and the one before stay
-        if x != new:
+    _serve(target, new)
+    for x in [*_publications(target), target.with_name(f".{app_id}.before")]:  # this build and the one before stay
+        if x not in (new, served):
             shutil.rmtree(x, ignore_errors=True)
-    print(f"published {dist} at /apps/{app_id}/ ({target})")
+    print(f"published {dist} at /apps/{app_id}/ ({target})" + (f"; `--back {app_id}` puts back what was there" if served else ""))
+    return 0
+
+
+def put_back(f: Facts, site_file: Path, app_id: str, root: Path = Path("/")) -> int:
+    """Serve the publication before the one that is served; asked again, that one. The next install publishes what is built."""
+    if (app := _hosted(f, site_file, app_id)) is None:
+        return 1
+    target = root / f.apps_root.lstrip("/") / app_id
+    served = target.resolve() if target.is_symlink() and target.exists() else None
+    before = next((x for x in reversed(_publications(target)) if x != served), None)
+    if served is None or before is None:
+        print(f"{app_id}: no publication before this one is kept; nothing was changed", file=sys.stderr)
+        return 1
+    if lacks := _whole(app, before):
+        print(f"{app_id}: the publication before has no {lacks}, which the site's files name now: it is of an older declaration. Install "
+              "the version of the site it came with; nothing was changed", file=sys.stderr)
+        return 1
+    _serve(target, before)
+    at = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(before.name.rsplit(".", 1)[1]) / 1e9))
+    print(f"/apps/{app_id}/ serves the build published {at} again; the same command brings back the one it had")
     return 0
 
 
@@ -666,7 +812,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--render-into", metavar="DIR", help="only render every file under DIR (nothing installed)")
     p.add_argument("--check", action="store_true", help="print the derived facts and the services, and exit")
     p.add_argument("--app", nargs=2, metavar=("ID", "DIST"),
-                   help="publish an app's built files at /apps/ID/ (an app of the site file with static = true)")
+                   help="publish an app's built files at /apps/ID/ (an app with a build of its own)")
+    p.add_argument("--back", metavar="ID", help="serve the publication of an app before the one that is served")
     a = p.parse_args(argv)
     site_file = Path(a.site)
     f = facts(str(site_file))
@@ -689,6 +836,11 @@ def main(argv: list[str] | None = None) -> int:
             print("run as root: sudo deploy/install.sh --app ID DIST", file=sys.stderr)
             return 1
         return install_app(f, site_file, a.app[0], Path(a.app[1]))
+    if a.back:
+        if os.geteuid() != 0:
+            print("run as root: sudo deploy/install.sh --back ID", file=sys.stderr)
+            return 1
+        return put_back(f, site_file, a.back)
     if a.render_into:
         write_rendered(rendered(f, site_file), Path(a.render_into))
         print(f"rendered into {a.render_into}")

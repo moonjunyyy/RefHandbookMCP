@@ -1,12 +1,11 @@
-// The site's front, built (docs/frame.md §1.10): `npm run build` makes all of it, `npm run build -- board` one part. A part
+// The site's front, built (docs/frame.md §1.10): `npm run build` makes all of it, `npm run build -- shell` one part. A part
 // is published by itself: building one writes the files that are its own and no other's, so what a change touches is what
-// changes (web/e2e/alone.mjs holds it to that).
+// changes (web/e2e/alone.mjs holds it to that). The apps are not of it: each is built in its folder (apps/<id>, app.mjs).
 //
 //   frame       frame/index.ts       /auth/static/site.js — not minified: it is read as it is served, and it is committed
 //                                    (src/portal/static), so a fresh install has it without a build
-//   shared      shared/<n>/*.ts      /apps/site/shared/<n>/<name>.js, and their types beside them
-//   <an app>    src/apps/<id>.ts     /apps/site/apps/<id>.js; its widgets (widgets/<id>.ts) and what it lends (parts/<id>.ts)
-//                                    with it, so that they share what they have in common
+//   shared      shared/<n>/*.ts      /apps/site/shared/<n>/<name>.js, and their types beside them; what the reader of PDFs asks
+//                                    for by name (its tables of letters, its fonts) under <n>/pdf/
 //   shell       index.html           the page every address of the site is answered with (deploy: --app site web/dist)
 //   fonts       fonts.json           /apps/site/fonts/ (scripts/fonts.mjs)
 //
@@ -14,42 +13,32 @@
 // part does not change because another did. A file named by its content is under an assets/ of its part's own (kept for good
 // by the browser, portal/site.py); the addresses above stay, and are asked for again each time.
 
-import { existsSync, readdirSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { cpSync, readdirSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import { elsewhere, modules, tsc } from './modules.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const OUT = 'dist', BASE = '/apps/site/';
 const names = dir => readdirSync(dir).filter(x => /^[a-z][\w-]*\.ts$/.test(x)).map(x => x.slice(0, -3));
-const elsewhere = id => /^\/(?:auth|apps)\/.*\.js$/.test(id);  // a module another part publishes
 const base = { configFile: false, base: BASE, logLevel: 'warn' };
 
-/** Modules at addresses of their own: `input` names each by its path under dist, what they share goes under `at`/assets. */
-const modules = (at, input) => build({ ...base, build: {
-  outDir: OUT, emptyOutDir: false, target: 'es2022', modulePreload: false,
-  rollupOptions: { external: elsewhere, input, preserveEntrySignatures: 'strict',
-                   output: { entryFileNames: '[name].js', chunkFileNames: `${at}/assets/[name]-[hash].js`, assetFileNames: `${at}/assets/[name]-[hash][extname]` } },
-} });
-
-const SHARED = readdirSync('shared').map(n => `shared/${n}`), APPS = names('src/apps');
+const SHARED = readdirSync('shared').map(n => `shared/${n}`);
 
 const PARTS = {
   frame: async () => {
     await build({ ...base, build: { lib: { entry: 'frame/index.ts', formats: ['es'], fileName: () => 'site.js' },
                                     outDir: '../src/portal/static', emptyOutDir: false, minify: false, target: 'es2022' } });
-    types('tsconfig.frame.json');
+    tsc('tsconfig.frame.json');
   },
   shared: async () => {
     rmSync(`${OUT}/shared`, { recursive: true, force: true });
-    for (const at of SHARED) await modules(at, Object.fromEntries(names(at).map(x => [`${at}/${x}`, `${at}/${x}.ts`])));
-    types('tsconfig.shared.json');
+    for (const at of SHARED) await modules({ base: BASE, at: `${at}/`, input: Object.fromEntries(names(at).map(x => [`${at}/${x}`, `${at}/${x}.ts`])) });
+    const pdf = dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
+    for (const what of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) cpSync(`${pdf}/${what}`, `${OUT}/shared/1/pdf/${what}`, { recursive: true, filter: x => !/quickjs/i.test(x) });  // no script of a document is run
+    tsc('tsconfig.shared.json');
   },
-  ...Object.fromEntries(APPS.map(id => [id, async () => {
-    const own = { [`apps/${id}`]: `src/apps/${id}.ts`, [`widgets/${id}`]: `widgets/${id}.ts`, [`parts/${id}`]: `parts/${id}.ts` };
-    for (const at of [`apps/${id}`, ...Object.keys(own).map(x => `${x}.js`)]) rmSync(`${OUT}/${at}`, { recursive: true, force: true });
-    await modules(`apps/${id}`, Object.fromEntries(Object.entries(own).filter(([, from]) => existsSync(from))));
-  }])),
   shell: async () => {
     rmSync(`${OUT}/assets`, { recursive: true, force: true });
     // what the shell asks of the others before it can draw is named in the page, so it comes with the shell and not after it
@@ -59,8 +48,6 @@ const PARTS = {
   },
   fonts: () => import('./scripts/fonts.mjs'),
 };
-
-const types = config => execFileSync(process.execPath, [fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-p', config], { stdio: 'inherit' });
 
 const asked = process.argv.slice(2), unknown = asked.filter(x => !(x in PARTS));
 if (unknown.length) { console.error(`no such part: ${unknown.join(', ')} (${Object.keys(PARTS).join(' ')})`); process.exit(2); }

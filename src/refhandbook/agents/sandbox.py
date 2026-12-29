@@ -5,6 +5,8 @@ One command runs per launch:
 
     python -I -m refhandbook.agents.sandbox SPEC.json
 
+(the runner has one process kept loaded, whose forks do the same: agents/launcher.py)
+
 The launcher (this module's `launch`) does, in order:
 
   1. join the cgroup leaf the runner made for this call (if any), and set rlimits;
@@ -52,7 +54,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import images
+from . import cores, images
 
 # ── constants ────────────────────────────────────────────────────────────
 
@@ -177,6 +179,7 @@ class Spec:
     timeout: float = 120.0
     limits: Limits = field(default_factory=Limits)
     cgroup: str | None = None  # a cgroup leaf the runner created; the launcher joins it
+    cpus: list[int] | None = None  # the processors it stands on, and is told of (agents/cores.py); None: all there are
     hostname: str = "sandbox"
     # The command view: None shows the host's command directories; a list shows only these commands
     # (host base), each found on the host's PATH and bound at /usr/bin/<name>. The other command
@@ -191,6 +194,11 @@ class Spec:
     # /work and the job's /tmp without noexec: what the command builds there runs (a compiler's output,
     # a build's helper in $TMPDIR). A grant.
     work_exec: bool = False
+    # A fork of /work (agents/forks.py): /work is an overlay of `work_upper` over `work_lowers` (top first, the trunk
+    # last) instead of a bind of `work`. None: /work is `work`, bound read-write.
+    work_lowers: list[str] = field(default_factory=list)
+    work_upper: str | None = None
+    work_workdir: str | None = None
     # Egress through the supervisor (agents/egress.py): with a port, loopback comes up and a relay
     # listens on 127.0.0.1:<port>, passing each connection to the unix socket /run/egress/sock (the
     # caller binds the socket's directory there). The command may connect to that port only.
@@ -480,9 +488,12 @@ class Cgroups:
 
     `prepare()` moves this process into `<own>/supervisor` (cgroup v2 allows processes only in
     leaves once controllers are enabled below), enables memory/pids/cpu for `<own>/sandboxes`, and
-    returns an instance; None when the subtree is not ours to write."""
+    returns an instance; None when the subtree is not ours to write. `<own>/sandboxes` holds all the
+    runs together: to MEMORY of the machine's memory, and to `cpus` processors' worth (agents/cores.py:
+    the part of the machine the runs stand on; None: no limit of its own)."""
 
     CONTROLLERS = ("memory", "pids", "cpu")
+    MEMORY = 0.8  # of the machine's, for all the runs together: each has its own limit, and their sum may be more than there is
 
     def __init__(self, base: Path):
         self.base = base
@@ -496,7 +507,7 @@ class Cgroups:
         return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
 
     @classmethod
-    def prepare(cls, base: str | None = None) -> Cgroups | None:
+    def prepare(cls, base: str | None = None, cpus: float | None = None) -> Cgroups | None:
         own = Path(base) if base else cls.own()
         if own is None or not os.access(own, os.W_OK) or not (own / "cgroup.procs").exists():
             return None
@@ -512,6 +523,10 @@ class Cgroups:
             box.mkdir(exist_ok=True)
             if want:
                 (box / "cgroup.subtree_control").write_text(" ".join("+" + c for c in want))
+            if "memory" in want:
+                (box / "memory.max").write_text(str(int(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * cls.MEMORY)))
+            if "cpu" in want:  # each run has its own limit, and several go at once: together they take no more than this
+                (box / "cpu.max").write_text(f"{int(cpus * 100000)} 100000" if cpus else "max 100000")
         except OSError:
             return None
         return cls(box)
@@ -749,7 +764,7 @@ def _scaffold(spec: Spec, trees: list[str], at: str) -> None:
         if not directory:
             _touch(p)
 
-    for d in ("work", "tmp", "run", "proc", "dev", "root"):
+    for d in ("work", "tmp", "run", "proc", "dev", "root", *(["sys"] if spec.cpus else [])):
         place(d, True)
     for src, dst in [*spec.binds_ro, *spec.binds_rw]:
         if dst.strip("/").split("/", 1)[0] not in ("work", "tmp", "run", "proc", "dev"):  # those are mounts of their own
@@ -789,6 +804,18 @@ def _proc(root: str, image: bool) -> None:
             mount("/dev/null", p, None, MS_BIND)
 
 
+def _processors(root: str, cpus: list[int]) -> None:
+    """/sys, with the one thing in it that is asked for how many processors there are: the C library reads it, and with
+    it nearly everything that does not look at its own affinity. Without it, it counts the machine's in /proc/stat."""
+    _mkdir(f"{root}/sys")
+    mount("tmpfs", f"{root}/sys", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=64k")
+    at = f"{root}/sys/devices/system/cpu"
+    _mkdir(at)
+    for name in ("online", "possible", "present"):
+        _write(f"{at}/{name}", cores.listed(cpus) + "\n")
+    mount_setattr(f"{root}/sys", MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC, recursive=False)
+
+
 def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
     """The new root. Unless the policy lets what is built run (work_exec), everything writable is mounted
     noexec: nothing the command writes can run as code (not by execve, and not by mmap through the
@@ -802,7 +829,10 @@ def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
 
     for d in ("work", "tmp", "run", "proc", "dev", "root"):
         _mkdir(f"{root}/{d}")
-    mount(_check_path(spec.work), f"{root}/work", None, MS_BIND)
+    if spec.work_upper:  # a conversation's fork: its own upper over its layers, its base and the trunk
+        _overlay(f"{root}/work", spec.work_lowers, spec.work_upper, spec.work_workdir)
+    else:
+        mount(_check_path(spec.work), f"{root}/work", None, MS_BIND)
     mount_setattr(f"{root}/work", MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | (0 if spec.work_exec else MOUNT_ATTR_NOEXEC),
                   recursive=False)
     mount("tmpfs", f"{root}/tmp", "tmpfs", MS_NOSUID | MS_NODEV | (0 if spec.work_exec else MS_NOEXEC),
@@ -826,6 +856,8 @@ def build_root(spec: Spec, commands: dict[str, str] | None = None) -> None:
 
     if spec.network:
         _network_files(root)
+    if spec.cpus:
+        _processors(root, spec.cpus)
 
     # /dev: a tmpfs with the harmless host nodes bound in
     mount("tmpfs", f"{root}/dev", "tmpfs", MS_NOSUID, "mode=0755,size=1m")
@@ -1080,6 +1112,8 @@ def launch(spec: Spec) -> int:
     if spec.cgroup:
         _write(os.path.join(spec.cgroup, "cgroup.procs"), str(os.getpid()))
     _rlimits(spec)
+    if spec.cpus:
+        os.sched_setaffinity(0, spec.cpus)
     commands = spec.resolved_commands() if spec.commands is not None and not spec.image else None
     _enter_namespaces(spec)
     # From here, errors in the child are reported on stderr with status 125.
@@ -1173,7 +1207,27 @@ def check() -> list[tuple[str, bool, str]]:
     deleg = own is not None and os.access(own, os.W_OK)
     out.append(("cgroup v2 delegation", deleg,
                 str(own) if deleg else "not delegated: rlimits instead (no memory limit; NPROC is per uid)"))
+    m, there = cores.machine(), len(os.sched_getaffinity(0))
+    out.append(("processors of the runs", True, f"{len(m.cpus)} of {there} ({cores.listed(m.cpus)}); RHB_SANDBOX_CPUS says how many"
+                + ("" if deleg or m.whole else ": seats only, no cgroup holds them to it")))
+    out.append(_cache_kept(Path("/proc/vmstat").read_text(), float(Path("/proc/uptime").read_text().split()[0]),
+                           os.uname().release))
     return out
+
+
+def _cache_kept(vmstat: str, up: float, kernel: str) -> tuple[str, bool, str]:
+    """Does what was read from the disk stay in memory? Not where something writes /proc/sys/vm/drop_caches time and again
+    (the kernel counts it; it is not what it does when memory runs short): then every command after a pause waits for
+    the disk, and no limit or share in here helps it."""
+    said = dict(line.split() for line in vmstat.splitlines() if line.startswith("drop_"))
+    n = max((int(v) for v in said.values()), default=0)
+    if n * 86400 <= 4 * max(up, 86400.0):  # someone tried it by hand
+        return "file cache", True, "kept" + (f" (dropped {n} times since the start)" if n else "")
+    why = ("WSL does it whenever it is idle, unless %USERPROFILE%\\.wslconfig on the Windows side has autoMemoryReclaim=disabled "
+           "under [experimental] (then: wsl --shutdown)" if "wsl" in kernel.lower() or "microsoft" in kernel.lower()
+           else "find what writes /proc/sys/vm/drop_caches")
+    return "file cache", False, (f"dropped whole {n} times in {up / 3600:.0f} h: what is read next comes from the disk again. {why}. "
+                                 "On ZFS a floor stays when zfs_arc_min is raised")
 
 
 def main(argv: list[str] | None = None) -> int:

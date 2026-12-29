@@ -1,0 +1,36 @@
+/* What the to-do app draws wherever it is asked: the list, on its widget and in the calendar and a project; what a thing is
+   linked to, by an event and a note (parts.ts).
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+/* what a thing is linked to: a line each, and what may be linked from here under them */
+ul.linked { list-style: none; margin: 0; padding: 0; }
+ul.linked li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; border-top: 1px solid var(--line); }
+ul.linked li:first-child { border-top: 0; }
+ul.linked li > a { min-width: 0; }
+ul.linked li > .more { margin-left: auto; }
+ul.linked .linked-kind { flex: none; width: 1.3em; text-align: center; }
+ul.linked .linked-kind input { width: auto; margin: 0; vertical-align: middle; }
+.linked-add { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: var(--s1) 0 0; }
+.linked-add button.link { padding: 0; }
+.finder ul.found { list-style: none; margin: var(--s2) 0 0; padding: 0; max-height: 16rem; overflow-y: auto; }
+.finder ul.found label.check { display: flex; align-items: center; gap: var(--s2); margin: 0; min-height: 2.125rem; }
+.finder ul.found input { flex: none; width: auto; margin: 0; }
+.finder .found-text { min-width: 0; }
+.finder input[type=search] { margin: var(--s2) 0 0; }
+/* the to-do list (§7.3): written in place, checked in place; a menu on each line */
+.tasks-widget form.tasks-add { margin: 0 0 var(--s1); }
+.tasks-widget form.tasks-add input { width: 100%; margin: 0; padding: 0 var(--s2); }
+ul.tasks { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
+ul.tasks li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 2px 0; border-top: 1px solid var(--line); }
+ul.tasks li:first-child { border-top: 0; }
+ul.tasks li label.check.inline { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); margin: 0; padding: var(--s1) 0; cursor: pointer; }
+ul.tasks li label.check.inline input { margin: 0; flex: none; }
+ul.tasks li .text { min-width: 0; }  /* a to-do is read whole: its row grows */
+ul.tasks li.done .text { color: var(--muted); text-decoration: line-through; }
+ul.tasks li button.more { visibility: hidden; }
+ul.tasks li:hover button.more, ul.tasks li:focus-within button.more { visibility: visible; }
+ul.tasks.compact li { min-height: 1.625rem; padding: 0; border-top: 0; }
+.tasks-foot { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s1); }
+.tasks-foot button.link { padding: 0; font-size: inherit; }
+/* the calendar's day: a timeline beside the to-dos due when the cell is wide — and the to-do list by its dues */
+.task-groups { display: flex; flex-direction: column; gap: var(--s1); }
+.linked .over { color: var(--muted); text-decoration: line-through; }

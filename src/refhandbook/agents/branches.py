@@ -1,24 +1,29 @@
 """A run's branches (docs/agents.md "Branches").
 
-Every git repository inside a read-write mount of a run's policy is given to the run's agents as a worktree on a
-branch of the run's own (`run/<hex>`, RHB_RUN_BRANCH), made from the repository's HEAD before the run's first
-command. When the run ends done, what the agents changed there is committed on that branch and merged into the
-branch the repository has checked out; the person's checkout changes only at that merge, and runs side by side
-work on branches side by side. A merge that conflicts, or that would overwrite changes the person has not
-committed, is undone (`git merge --abort`) and leaves the branch for them; so does a run that ends cancelled or
-failed (its work committed on the branch, nothing merged). A branch that gained nothing is deleted. Files of a
-mount outside every repository are written in place, as before.
+A person's folder holds many git repositories, and folders that are none. A run changes few of them, so it takes only
+those: an agent names the repositories it will change (its tool `branch`), and each is given to the run as a worktree
+on a branch of the run's own (`run/<hex>`, RHB_RUN_BRANCH), made from the repository's HEAD at that moment, in place of
+the person's checkout for every agent of the run. Until one is taken, the agents read it as it stands and cannot write
+it (state `seen`); no git runs on it, and nothing is left in it. When the run ends done, what the agents changed on the
+branch is committed and merged into the branch the repository has checked out; the person's checkout changes only at
+that merge, and runs side by side work on branches side by side. A merge that conflicts, or that would overwrite
+changes the person has not committed, is undone (`git merge --abort`) and leaves the branch for them; so does a run
+that ends cancelled or failed (its work committed on the branch, nothing merged). A branch that gained nothing is
+deleted.
+
+A folder outside every repository has no branch to take: its files are written in place, at once.
 
 Which repositories: the mount itself when it holds a `.git` directory; otherwise the directories under it, down
 to RHB_RUN_BRANCH_DEPTH levels (2), that hold one — not descending into a repository, a hidden directory or a
-symbolic link. A mount that is a part of a repository (its `.git` above the mount) is not branched, nor a
+symbolic link. They are looked for before the run's first command, by reading directories. One that lies deeper is found
+when an agent names it. A mount that is a part of a repository (its `.git` above the mount) is not branched, nor a
 repository whose `.git` is a file (a submodule, another worktree). A branch holds what git tracks: untracked and
-ignored files (node_modules, .venv, data) are not in the worktree.
+ignored files (node_modules, .venv, data) are not in the worktree, and the person's checkout stays readable beside it
+(`/git/<slug>.tree`) for what is needed of them.
 
-A repository that cannot be given a branch is not the run's to write: its agents see it read-only (state `closed`),
-and are told why, so the person's checkout is changed by a merge and by nothing else. One with no commit yet (state
-`empty`) has nothing to branch from and no branch to disturb: it is written in place, as the files outside every
-repository are.
+A repository that cannot be given a branch is not the run's to write: its agents go on seeing it read-only (state
+`closed`), and are told why, so the person's checkout is changed by a merge and by nothing else. One with no commit yet
+(state `empty`) has nothing to branch from and no branch to disturb: once named, it is written in place.
 
 Where things are. The worktree is the runner's (`<run dir>/branches/<n>-<slug>`, removed when the run ends).
 It is made at a place of the run's own (`/git/<slug>@<hex>`), since git refuses a second worktree at a path that
@@ -49,7 +54,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 GIT = "/git"  # inside the sandbox: each repository's git directory, at /git/<slug>
-TREE = ".tree"  # …and, for the merge only, its own checkout at /git/<slug>.tree
+TREE = ".tree"  # …and its own checkout at /git/<slug>.tree: read-only to the agents, written by the merge
 BRANCH = os.environ.get("RHB_RUN_BRANCH") or "run/{run}"
 DEPTH = int(os.environ.get("RHB_RUN_BRANCH_DEPTH") or 2)
 MARK = "@@rhb"  # the line the sandboxed scripts print before what they say of one repository
@@ -75,7 +80,7 @@ class Repo:
     worktree: str = ""  # the run's checkout (the runner's directory)
     name: str = ""  # the worktree's registration: <git dir>/worktrees/<name>
     base: str = ""  # the commit the branch started from
-    state: str = "open"  # open | closed | empty | merged | kept | unchanged | failed (not finished: base set) | lost
+    state: str = "seen"  # seen (not taken: read-only) | open | closed | empty | merged | kept | unchanged | failed (not finished: base set) | lost
     why: str = ""
     files: int = 0
     into: str = ""  # the branch the repository had checked out at the run's end: what it was merged into, or would be
@@ -96,6 +101,15 @@ class Manifest:
 
 def branch_name(run: str) -> str:
     return BRANCH.format(run=run.split(":", 1)[-1])
+
+
+def offers_git(pol: dict) -> bool:
+    """Whether a policy's commands can make a branch."""
+    return pol["commands"] == ["*"] or {"sh", "git"} <= set(pol["commands"])
+
+
+def _under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
 def _is_repo(path: str) -> bool:
@@ -264,18 +278,18 @@ class Branches:
                         repos=[Repo(**r) for r in d.get("repos", [])])
 
     def listing(self) -> dict:
-        """What the run's page shows: the branch, each repository's place inside, its state, what was said."""
+        """What the run's page shows: the branch, and of each repository the run took, its place inside, its state,
+        what was said."""
         return self._listing(self.load())
 
     @staticmethod
     def _listing(m: Manifest) -> dict:
         return {"branch": m.branch, "why": m.why, "repos": [
             {"repo": r.inside, "state": r.state, "files": r.files, "why": r.why, "into": r.into, "made": bool(r.base)}
-            for r in m.repos]}
+            for r in m.repos if r.state != "seen"]}
 
-    def closed(self) -> list[Repo]:
-        """The repositories the run could give no branch: its agents see them read-only."""
-        return [r for r in self.load().repos if r.state == "closed"]
+    def of(self, *states: str) -> list[Repo]:
+        return [r for r in self.load().repos if r.state in states]
 
     @staticmethod
     def _agent_binds(repos: list[Repo]) -> tuple[Binds, Ids]:
@@ -287,47 +301,111 @@ class Branches:
             ids[f"{GIT}/{r.slug}"] = _ids(os.path.join(r.root, ".git"))
         return binds, ids
 
-    def views(self, mounts: list[tuple[str, str]], launch: Launch, git_ok: str = "") -> tuple[Binds, Ids]:
-        """The command's read-write mounts, with worktrees in place of repositories, and IDs for the branch binds.
-        Before the run's first command, the worktrees are made. `git_ok`: why
-        the run cannot have branches (its policy offers no git), or ''."""
+    def _look(self, m: Manifest, mounts: Binds, git_ok: str) -> None:
+        """Find the mounts' repositories, once for the run. No git: they are only seen."""
+        if m.made:
+            return
+        m.made, m.branch = True, branch_name(self.run)
+        found = [r for src, target in mounts for r in find(src, target)]
+        if found and git_ok:
+            m.why = git_ok
+        else:
+            m.repos = found
+
+    def views(self, mounts: Binds, git_ok: str = "") -> tuple[Binds, Ids, Binds]:
+        """The command's read-write mounts with the run's worktrees in place of the repositories it took; what is shown
+        read-only over them (the repositories it did not take, or could not); the IDs of both. `git_ok`: why the run can
+        take none (its policy offers no git, so it works in place), or ''."""
         with self._locked() as m:
-            if not m.made:
-                m.made, m.branch = True, branch_name(self.run)
-                found = [r for src, target in mounts for r in find(src, target)]
-                if found and git_ok:
-                    m.why = git_ok
-                elif found:
-                    self._make(m, found, launch)
+            self._look(m, mounts, git_ok)
             live = [r for r in m.repos if r.state == "open" and os.path.isdir(r.worktree) and _is_repo(r.root)]
             branch_binds, ids = self._agent_binds(live)
+            over = [(r.root, r.inside) for r in m.repos if r.state in ("seen", "closed")]
+            over += [(r.root, f"{GIT}/{r.slug}{TREE}") for r in live]
+            over = [(root, inside) for root, inside in over if os.path.isdir(root)]
+            ids.update({inside: _ids(root, follow=True) for root, inside in over})
             # A repository at a mount root is replaced in full. Binding its checkout first at the
             # same target would check it against the worktree's inode. Keep parents of nested repos.
             replaced = {(r.src, r.inside) for r in live if not r.rel}
-            return [mount for mount in mounts if mount not in replaced] + branch_binds, ids
+            return [mount for mount in mounts if mount not in replaced] + branch_binds, ids, over
 
-    def _make(self, m: Manifest, found: list[Repo], launch: Launch) -> None:
+    def take(self, paths: list[str], mounts: Binds, launch: Launch, git_ok: str = "") -> list[str]:
+        """Put the repositories that hold these paths (as the agents see them) on the run's branch. What came of each
+        path, in words for the agent that asked."""
+        with self._locked() as m:
+            self._look(m, mounts, git_ok)
+            if m.ended:
+                return ["the run has ended: nothing more is changed"]
+            if m.why:
+                return [m.why]
+            asked = [self._holding(m, mounts, p) for p in paths]
+            want: list[Repo] = []
+            for r in asked:
+                if isinstance(r, Repo) and r.state in ("seen", "closed") and r not in want:
+                    want.append(r)
+            if want:
+                self._make(m, want, launch)
+            return list(dict.fromkeys(r if isinstance(r, str) else self._told(m, r, r in want) for r in asked))
+
+    @staticmethod
+    def _holding(m: Manifest, mounts: Binds, path: str) -> Repo | str:
+        """The repository that holds a path, or why there is none to take."""
+        p = os.path.normpath(path)
+        if r := next((r for r in m.repos if _under(p, r.inside)), None):
+            return r
+        mount = max((x for x in mounts if _under(p, x[1])), key=lambda x: len(x[1]), default=None)
+        if mount is None:
+            return f"{path}: in no folder of the user's that this run may write ({', '.join(t for _, t in mounts) or 'none'})"
+        src, target = mount
+        rel = ""
+        for part in [x for x in p[len(target):].split("/") if x]:  # one that lies deeper than was looked
+            rel = f"{rel}/{part}" if rel else part
+            at = os.path.join(src, rel)
+            if os.path.islink(at) or not os.path.isdir(at):
+                break
+            if _is_repo(at):
+                r = Repo(src, rel, f"{target.rstrip('/')}/{rel}", _slug(at))
+                m.repos.append(r)
+                return r
+        if beneath := [r.inside for r in m.repos if _under(r.inside, p)]:
+            return f"{p}: holds {len(beneath)} repositories; name the ones you will change: {', '.join(beneath)}"
+        return f"{p}: in no repository, so there is no branch to take: it is written in place"
+
+    @staticmethod
+    def _told(m: Manifest, r: Repo, now: bool) -> str:
+        if r.state == "open":
+            return f"{r.inside}: " + (
+                f"on this run's branch {m.branch} now (from {r.base[:12]}), and yours to change. It holds what git tracks; "
+                f"what is untracked is in the user's own checkout, read-only at {GIT}/{r.slug}{TREE}: copy from there what you need."
+                if now else f"on this run's branch {m.branch} already")
+        if r.state == "empty":
+            return f"{r.inside}: no commit yet, so there is nothing to branch from: it is written in place"
+        if r.state == "closed":
+            return f"{r.inside}: no branch could be made, so it stays read-only: {r.why}"
+        return f"{r.inside}: {r.state}"
+
+    def _make(self, m: Manifest, want: list[Repo], launch: Launch) -> None:
         d = self.rdir / "branches"
         d.mkdir(parents=True, exist_ok=True)
         binds: Binds = []
         ids: Ids = {}
-        for i, r in enumerate(found):
-            r.worktree = str(d / f"{i}-{r.slug}")
+        for r in want:
+            r.worktree, r.why = str(d / f"{m.repos.index(r)}-{r.slug}"), ""
             os.makedirs(r.worktree, exist_ok=True)
             binds += [(r.worktree, _place(r, m.branch)), (os.path.join(r.root, ".git"), f"{GIT}/{r.slug}")]
             ids[_place(r, m.branch)] = _ids(r.worktree)
             ids[f"{GIT}/{r.slug}"] = _ids(os.path.join(r.root, ".git"))
         try:
-            code, out = launch(binds, ids, create_script(found, m.branch), {})
+            code, out = launch(binds, ids, create_script(want, m.branch), {})
         except BranchError as e:
             code, out = 1, ""
-            for r in found:
+            for r in want:
                 r.why = str(e)
         got = said(out)
-        for i, r in enumerate(found):
+        for i, r in enumerate(want):
             words, text = got.get(i, ([], ""))
             if words[:1] == ["open"] and len(words) > 1 and re.fullmatch(r"[0-9a-f]{40,64}", words[1]):
-                r.base = words[1]
+                r.state, r.base = "open", words[1]
                 r.name = self._name_of(r.worktree)
                 if not r.name:
                     r.state, r.base, r.why = "closed", "", "the worktree's .git is not what git writes"
@@ -338,7 +416,6 @@ class Branches:
                 r.why = r.why or text or (f"git exited {code}" if code else "git said nothing")
             if r.state != "open":
                 shutil.rmtree(r.worktree, ignore_errors=True)
-        m.repos = found
 
     @staticmethod
     def _name_of(worktree: str) -> str:

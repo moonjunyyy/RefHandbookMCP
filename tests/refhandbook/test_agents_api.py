@@ -157,6 +157,8 @@ def test_the_workspace_read_only(api):
     info = call(api, "GET", "/files/info?path=out").json()
     assert info["where"] == "/work/out" and info["total"] == {"files": 1, "folders": 0, "bytes": 5, "more": False}
     assert call(api, "GET", "/files/raw?path=out/a.txt").headers["content-disposition"] == "inline"
+    some = api.get(f"{V1}/files/raw?path=out/a.txt", headers={"X-Auth-Token": site_token(api.key, "moon"), "Range": "bytes=1-3"})
+    assert (some.status_code, some.text, some.headers["content-range"]) == (206, "ell", "bytes 1-3/5")
     ws.write("out/page.html", "<script>1</script>")
     assert call(api, "GET", "/files/raw?path=out/page.html").headers["content-disposition"].startswith("attachment")  # never a page here
     assert call(api, "GET", "/files?path=../../etc/passwd").status_code == 404
@@ -384,3 +386,20 @@ def test_a_file_is_uploaded_into_the_workspace_in_pieces(api):
     assert call(api, "DELETE", f"/files/upload/{up['id']}").json() == {"cancelled": up["id"]}
     assert call(api, "GET", f"/files/upload/{up['id']}").status_code == 404
     assert sorted(n for n, _, _ in ws.ls("keep")) == ["in", "notes (2).md", "notes.md"]
+
+
+def test_the_review_panels_expert_is_chosen_on_the_settings_page_from_ones_own_keys(api):
+    """handbook-entry-graph U72: a chat seat by default; a model of one's own keys, with a cost limit, by one's choice."""
+    assert call(api, "GET", "/review").json() == {"mode": "chat"}
+    r = call(api, "PUT", "/review", {"mode": "model", "key": "anthropic/main", "model": "claude-haiku-5-5"})
+    assert r.status_code == 400 and "cost limit" in r.json()["error"]["message"]  # none is chosen for the user
+    r = call(api, "PUT", "/review", {"mode": "model", "key": "openai/main", "model": "gpt", "max_cost": 1})
+    assert r.status_code == 400 and "not one of your keys" in r.json()["error"]["message"]
+    r = call(api, "PUT", "/review", {"mode": "model", "key": "custom/gpu", "model": "qwen3-32b", "max_cost": 0})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"mode": "model", "key": "custom/gpu", "model": "qwen3-32b", "max_cost": 0.0}
+    assert call(api, "PUT", "/review", {"mode": "chat"}, write_header=False).status_code == 403  # the pages' own writes
+    assert call(api, "GET", "/review", uid="kim").json() == {"mode": "chat"}  # one's choice is one's own
+    call(api, "DELETE", "/keys/custom/gpu")
+    assert call(api, "GET", "/review").json()["key_gone"] is True  # until another is chosen, a chat seat
+    assert call(api, "PUT", "/review", {"mode": "chat"}).json() == {"mode": "chat"}

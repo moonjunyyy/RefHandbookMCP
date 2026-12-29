@@ -79,7 +79,7 @@ def test_a_hosted_app_gets_its_routes(tmp_path):
     assert "alias /var/www/m00nny/apps/wordgen/;" in out and "proxy_pass http://127.0.0.1:8100;" in out
     bad = tmp_path / "site.toml"
     bad.write_text('[storage]\nitems = 1\nsize = "1k"\n[[app]]\nid = "x"\ntitle = "X"\nstorage = true\naudience = "account"\n')
-    with pytest.raises(site.SiteError, match="audience is its id"):
+    with pytest.raises(site.SiteError, match="audience of an app with a storage is its id"):
         site.load(bad, f)
     bad.write_text('[[app]]\nid = "x"\ntitle = "X"\nstatic = "relative/dir"\n')
     with pytest.raises(site.SiteError, match="absolute"):
@@ -104,8 +104,61 @@ def test_publishing_replaces_the_apps_files(tmp_path):
     (dist / "index.html").write_text("<h1>v2</h1>")
     assert deploy.install_app(f, SITE, "wordgen", dist, root) == 0
     assert (target / "index.html").read_text() == "<h1>v2</h1>" and not (target / "assets/old.js").exists()
-    assert deploy.install_app(f, SITE, "wordgen", dist, root) == 0  # again, at once: the live build is never removed
-    builds = [x.name for x in target.parent.iterdir() if x.name.startswith(".wordgen.")]
-    assert len(builds) == 2 and (target / "index.html").read_text() == "<h1>v2</h1>"  # this one and the one before
-    assert deploy.install_app(f, SITE, "account", dist, root) == 1  # not a hosted app
+    builds = lambda: sorted((x / "index.html").read_text() for x in target.parent.iterdir() if x.name.startswith(".wordgen."))  # noqa: E731
+    assert builds() == ["<h1>v1</h1>", "<h1>v2</h1>"]  # this one and the one before
+    assert deploy.install_app(f, SITE, "wordgen", dist, root) == 0  # the same again (every install does): nothing is published
+    assert builds() == ["<h1>v1</h1>", "<h1>v2</h1>"] and (target / "index.html").read_text() == "<h1>v2</h1>"
+    assert deploy.install_app(f, SITE, "smb", dist, root) == 1  # an app of a card alone: nothing is built of it
     assert deploy.install_app(f, SITE, "wordgen", tmp_path, root) == 1  # no build there
+
+
+def _build(at, text="", **files):
+    at.mkdir(parents=True, exist_ok=True)
+    for name, said in {"app.js": f"export default () => {{}}\n{text}", **{k.replace("__", "/").replace("_js", ".js"): v for k, v in files.items()}}.items():
+        (at / name).parent.mkdir(parents=True, exist_ok=True)
+        (at / name).write_text(said)
+    return at
+
+
+def test_the_publication_before_is_put_back(tmp_path, capsys):
+    """docs/site.md "Building and publishing": one app goes back to what it was, whatever was installed since; what is kept is
+    what was served before the one that is, not the build that was made before it."""
+    f, root = facts(str(SITE)), tmp_path / "root"
+    app = root / "var/www/m00nny/apps/wordgen/app.js"
+    dist = lambda n: _build(tmp_path / f"v{n}", f"// v{n}")  # noqa: E731
+    assert deploy.put_back(f, SITE, "wordgen", root) == 1  # nothing is there yet
+    assert deploy.install_app(f, SITE, "wordgen", dist(1), root) == 0
+    assert deploy.put_back(f, SITE, "wordgen", root) == 1 and "v1" in app.read_text()
+    assert deploy.install_app(f, SITE, "wordgen", dist(2), root) == 0
+    for _ in range(3):  # an install that changed nothing leaves v1 to go back to
+        assert deploy.install_app(f, SITE, "wordgen", dist(2), root) == 0
+    assert deploy.put_back(f, SITE, "wordgen", root) == 0 and "v1" in app.read_text()
+    assert deploy.put_back(f, SITE, "wordgen", root) == 0 and "v2" in app.read_text()
+    assert deploy.put_back(f, SITE, "wordgen", root) == 0 and "v1" in app.read_text()
+    assert deploy.install_app(f, SITE, "wordgen", dist(3), root) == 0  # the mended one; v2, which was put away, is not what comes back
+    assert deploy.put_back(f, SITE, "wordgen", root) == 0 and "v1" in app.read_text()
+    assert deploy.install_app(f, SITE, "wordgen", dist(3), root) == 0
+    (app.parent.parent / next(x.name for x in app.parent.parent.iterdir() if x.name.startswith(".wordgen.") and "v1" in (x / "app.js").read_text()) / "app.js").unlink()
+    assert deploy.put_back(f, SITE, "wordgen", root) == 1 and "v3" in app.read_text()  # one the site's files could not open
+    assert deploy.put_back(f, SITE, "account", root) == 1  # an app with no build of its own
+    assert "older declaration" in capsys.readouterr().err
+
+
+def test_a_build_that_asks_the_site_for_what_it_lacks_is_not_published(tmp_path, capsys):
+    """An app is built by itself, so it can be newer than the site it is put in (docs/frame.md §1.10): the page would say that
+    its files did not come. What it asks for is read off the build."""
+    f, root = facts(str(SITE)), tmp_path / "root"
+    static, shared = root / f.code.lstrip("/") / "src/portal/static", root / "var/www/m00nny/apps/site/shared/1"
+    _build(static, app_js="", site_js="function inner() {}\nexport function plain() {}\nexport {\n  inner as h,\n  other\n};\n")
+    _build(shared, app_js="const e=1;export{e as app};")
+    good = _build(tmp_path / "good", 'import{h as a,plain}from"/auth/static/site.js";import{app as b}from"/apps/site/shared/1/app.js";import("/apps/site/shared/1/app.js");import"./x.js"')
+    assert deploy.install_app(f, SITE, "wordgen", good, root) == 0
+    for asks, said in [('import{h,brandNew as z}from"/auth/static/site.js"', "brandNew of /auth/static/site.js"), ('import{inner}from"/auth/static/site.js"', "inner of"),
+                       ('export{gone}from"/apps/site/shared/1/app.js"', "gone of /apps/site/shared/1/app.js"), ("const m=await import('/apps/site/shared/2/app.js')", "/apps/site/shared/2/app.js")]:
+        assert deploy.install_app(f, SITE, "wordgen", _build(tmp_path / "bad", asks), root) == 1
+        assert said in capsys.readouterr().err
+    assert "brandNew" not in (root / "var/www/m00nny/apps/wordgen/app.js").read_text()
+    # what the build has itself is not asked of the site: the shell's modules import each other at their addresses
+    whole = _build(tmp_path / "whole", index_html="", assets__main_js='import{t}from"/apps/site/shared/1/y.js"', shared__1__y_js="export const t = 1")
+    (whole / "index.html").write_text("<p>")
+    assert deploy.install_app(f, SITE, "site", whole, root) == 0

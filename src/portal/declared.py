@@ -1,7 +1,7 @@
 """What the site's files say, read into the one form portal/site.py checks (docs/apps.md is their guide).
 
     deploy/site.toml        `apps` (which, in the menu's order), [site] (the host's facts), [source] (where an app
-                            comes from, when that is not apps/<id>), [storage] (how much a person may keep in an app)
+                            comes from, when that is not apps/<id>), [storage] (how much a person may keep in an app), [acting] (what a model may do in them until a person says)
     deploy/look.toml        what the settings page offers over the theme: palettes, corners, fonts, sizes
     <the app>/app.toml      one app, in its own folder: how it is drawn and served, then its words by language
 
@@ -36,9 +36,12 @@ ROUTES = {
     "form": {"auth": "public", "limit": "login", "burst": 5, "body": "16k"},  # a form for someone with no account yet
     "open": {"auth": "public"},  # no sign-in: public files, or a service that asks for its own key
 }
+# [acting]: what a model may do in an app until its person says (portal/acting.py): for each deed, the words there are
+NO, ASK, YES = "no", "ask", "yes"
+DEEDS: dict[str, tuple[str, ...]] = {"read": (NO, YES), "write": (NO, ASK, YES), "remove": (NO, ASK, YES), "share": (NO, ASK, YES)}
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
         "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask",
-        "kind", "provides")
+        "kind", "provides", "host", "open", "opens")
 STORAGE = ("items", "size")  # how much a person may keep in an app: how many items, and how large one may be
 FALLBACK = {"serif": "serif-fallback", "mono": "mono-fallback"}  # the fonts after a chosen one, by its group; any other: sans-fallback
 
@@ -122,7 +125,7 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
     """({site, look, app: [...]}, {an app that is not where its source says: that place}). An `[[app]]` written in the
     site file itself is one more app, in the same words as an app.toml."""
     data, apps, absent = _toml(site_file), [], {}
-    _only(str(site_file), data, ("apps", "site", "source", "storage", "app"), "tables")
+    _only(str(site_file), data, ("apps", "site", "source", "storage", "acting", "app"), "tables")
     storage = data.get("storage", {}) | (_toml(local).get("storage", {}) if local and local.exists() else {})
     _only(f"{site_file}: [storage]", storage, STORAGE)
     for app, source in sources(site_file, local).items():
@@ -136,7 +139,8 @@ def read(site_file: Path, local: Path | None = None, fetched: str = "") -> tuple
         apps.append(app_of(d, source.folder(app, fetched), storage, guest=source != Source()))
     apps += [app_of(d, storage=storage) for d in data.get("app", [])]
     look = look_file(site_file)
-    return {"site": data.get("site", {}), "look": look_of(_toml(look)) if look.exists() else {}, "app": apps}, absent
+    acting = data.get("acting", {}) | (_toml(local).get("acting", {}) if local and local.exists() else {})
+    return {"site": data.get("site", {}), "look": look_of(_toml(look)) if look.exists() else {}, "acting": acting, "app": apps}, absent
 
 
 # ── an app ───────────────────────────────────────────────────────────────
@@ -148,7 +152,7 @@ class _Words:
 
     def __init__(self, app: str, d: dict):
         self.app = app
-        self.by = {lang: _only(f"app {app}: [{lang}]", d.pop(lang), (*WORDS, "widget", "ask", "link", "connect"), "words")
+        self.by = {lang: _only(f"app {app}: [{lang}]", d.pop(lang), (*WORDS, "widget", "ask", "link", "connect", "kind"), "words")
                    for lang in LANGS if lang in d}
 
     def of(self, kind: str, names) -> None:  # noqa: ANN001 — names: a container of what is declared
@@ -194,7 +198,7 @@ def app_of(declared: dict, folder: Path | None = None, storage: dict | None = No
     d["link"] = _links(app, d, words)
     d["code"] = _connect(app, d, words)
     d["widget"] = _widgets(app, d, words)
-    d["kind"] = _kinds(app, d, f"{app}." if guest else "")
+    d["kind"] = _kinds(app, d, f"{app}." if guest else "", words)
     d["route"] = [_route(app, path, r) for path, r in _tables(app, d, "route").items()]
     return {k: v for k, v in d.items() if v not in ([], "")}
 
@@ -223,11 +227,21 @@ def _links(app: str, d: dict, words: _Words) -> list[dict]:
     return out
 
 
-def _kinds(app: str, d: dict, whose: str) -> list[dict]:
+def _kinds(app: str, d: dict, whose: str, words: _Words) -> list[dict]:
     """What of the app's has an address the other apps may ask for by its name: `project = "/projects/{id}"`. The short
-    names are the site's own apps'; `entry` of one that comes from elsewhere is `lablog.entry`, so none takes another's."""
-    return [{"name": whose + name} | ({"href": k} if isinstance(k, str) else _only(f"app {app}: kind {name}", k, ("href", "groups")))
-            for name, k in _tables(app, d, "kind").items()]
+    names are the site's own apps'; `entry` of one that comes from elsewhere is `lablog.entry`, so none takes another's.
+    One with an `api` is within a model's reach too (portal/things.py), and is called something: what is done to it is
+    shown to the person in these words."""
+    kinds = _tables(app, d, "kind")
+    words.of("kind", kinds)
+    out = []
+    for name, k in kinds.items():
+        k = {"href": k} if isinstance(k, str) else dict(_only(f"app {app}: kind {name}", k, ("href", "groups", "api")))
+        said, other = words.both("kind", name, ("title", "fields"))
+        if k.get("api") and not (said.get("title") and said.get("fields")):
+            raise SiteError(f"app {app}: kind {name} has an api, and no title and fields in [{DEFAULT}.kind.{name}]")
+        out.append({"name": whose + name} | k | said | ({"tr": other} if other else {}))
+    return out
 
 
 def _connect(app: str, d: dict, words: _Words) -> str | list[dict]:

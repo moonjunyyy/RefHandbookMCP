@@ -8,8 +8,7 @@
 
 /* a widget's head line: what it is about (a day) and its numbers; a run of days beside them when there is room */
 .widget-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); }
-.widget-date { font: 600 .95rem/1.3 var(--serif); color: var(--text); text-decoration: none; }
-a.widget-date:hover { color: var(--accent); }
+
 .widget-top .form { flex: 1 1 8rem; max-width: 16rem; }
 .widget-top .meter { flex: 1 1 100%; }
 
@@ -25,7 +24,7 @@ a.widget-date:hover { color: var(--accent); }
 .item-lead input[type="checkbox"] { margin: 0; vertical-align: middle; }
 .item-mark { flex: none; align-self: center; width: .55em; height: .55em; border-radius: 50%; background: var(--mark, var(--accent)); }
 .item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
-/* one line of whole words (parts.css says the rule beside .rec-desc) */
+/* one line of whole words (parts.css says the rule beside the menu's .detail) */
 .item-text { overflow: hidden; max-height: 1lh; color: var(--text); text-decoration: none; }
 a.item-text:hover { color: var(--accent); text-decoration: underline; }
 .item-sub { overflow: hidden; max-height: 1lh; font-size: .8rem; color: var(--muted); }
@@ -54,6 +53,8 @@ a.stat:hover .stat-label { color: var(--accent); text-decoration: underline; }
 .meter { display: flex; align-items: center; gap: var(--s2); }
 .meter-track { flex: 1; height: .45rem; border-radius: 999px; background: var(--soft); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .meter-bar { display: block; height: 100%; width: calc(var(--v, 0) * 100%); border-radius: 999px; background: var(--accent); }
+.meter[data-tone="warn"] .meter-bar { background: var(--warn); }
+.meter[data-tone="bad"] .meter-bar { background: var(--bad); }
 .meter-label { flex: none; font-variant-numeric: tabular-nums; }
 
 /* a run of days: weekday, date, dots in the colours of what falls on it; the level shades the day */
@@ -73,11 +74,7 @@ a.stat:hover .stat-label { color: var(--accent); text-decoration: underline; }
 
 /* a month: weeks of days, each at its level; today ringed, the picked one filled */
 .month { display: flex; flex-direction: column; gap: var(--s1); }
-/* in a widget its weeks share the height the cell has, down to a line of a day each; what is picked is under it */
-.month-room { flex: 1 1 auto; min-height: 12.5rem; display: flex; flex-direction: column; }
-.month-room > .month, .month-room .month-grid { flex: 1; min-height: 0; }
-.month-room .month-grid { grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); }
-.month-room button.month-day { min-height: 0; padding: 0; }
+
 .month-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
 .month-title { font: 600 .9rem/1.3 var(--sans); }
 button.month-title { background: none; border: 0; box-shadow: none; padding: 0; color: var(--text); cursor: pointer; }
@@ -118,15 +115,3 @@ button.month-day[aria-pressed="true"] { background: var(--accent); color: var(--
 .form-said { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--s2); font-size: .72rem; line-height: 1.4; color: var(--muted); }
 .form-scale { display: inline-flex; align-items: center; gap: calc(var(--s1) / 2); }
 .form-scale i { width: .7rem; height: .7rem; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line); }
-
-/* the calendar's day: a timeline beside the to-dos due when the cell is wide — and the to-do list by its dues */
-.task-groups { display: flex; flex-direction: column; gap: var(--s1); }
-.today-cols { display: grid; gap: var(--s2) var(--s4); }
-@container (min-width: 30rem) { .today-cols { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
-.widget-tasks .item-lead { min-width: 0; }
-.widget-tasks .item[data-done] .item-text { color: var(--muted); text-decoration: line-through; }
-/* the person's projects: their members' initials */
-.faces { display: inline-flex; }
-.face { display: inline-grid; place-items: center; width: 1.45rem; height: 1.45rem; margin-left: calc(-1 * var(--s1)); border-radius: 50%;
-        background: var(--accent-soft); color: var(--text); box-shadow: 0 0 0 2px var(--card); font: 600 .62rem/1 var(--sans); text-transform: uppercase; }
-.face:first-child { margin-left: 0; }

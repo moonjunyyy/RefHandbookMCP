@@ -1,0 +1,14 @@
+/* figure.css — a page that stands in a post as a figure (docs/blog.md): it links the site's style.css, then this. It has
+   no page of its own around it: no ground, no margins, as high as what is in it. figure.js brings the reader's look. */
+html, body { background: transparent; min-height: 0; }
+body { margin: 0; padding: 0; overflow-x: hidden; }
+body::before, body::after { content: none; }
+.fig-bar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0 0 var(--s3); }
+:is(.fig-bar, .fig-knobs)[hidden], :is(.fig-bar, .fig-knobs) [hidden] { display: none; }
+/* what a reader turns: a name, its value, and the slider the width of its place */
+.fig-knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--s3); margin: var(--s3) 0; }
+.fig-knobs label { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--s2); align-items: baseline; margin: 0; padding: var(--s2) var(--s3);
+                   border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--card); font-weight: 600; }
+.fig-knobs output { font: 600 .95em var(--mono); color: var(--accent); }
+.fig-knobs input[type="range"] { grid-column: 1 / -1; width: 100%; min-height: 1.75rem; margin: 0; accent-color: var(--accent); cursor: pointer; }
+@media (pointer: coarse) { .fig-knobs input[type="range"] { min-height: var(--control-h); } }  /* a fingertip */

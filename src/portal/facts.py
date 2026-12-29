@@ -19,6 +19,7 @@ derivation.
     portal_root   /account                where the account portal is served
     title         <realm>                 the site's name as every page shows it (M00NNY.KR)
     admin_group   admin                   the POSIX group of the site's administrators
+    public_host   blog.<realm in lowercase>   the host of what anyone reads (docs/blog.md): no sign-in there, no cookie
     workgroup     M00NNY                  Samba's workgroup: the realm's first label, uppercased (docs/smb.md)
     helpdesk_group helpdesk               the group that may reset passwords and unlock accounts
     router        (none)                  a TLS-terminating proxy in front (IP or CIDR, or a list of
@@ -52,11 +53,14 @@ KRB5_CONF = os.environ.get("KRB5_CONFIG", "/etc/krb5.conf").split(":")[0]
 ROLES = {"portal": 8080, "sso": 8090, "apps": 8100, "vault": 8110, "calendar": 8120, "handbook": 8765, "runner": 0}
 # A role that runs as another role's user, in its directories (the runner works on the handbook's data).
 RUNS_AS = {"runner": "handbook"}
+# A role whose work outlasts an update (a run of an hour): the next one starts beside it, as another instance of its unit,
+# and it goes when it is through (portal/deploy.py _hand_over).
+INSTANCES = ("runner",)
 # Where the site sign-in lives (portal/sso.py): its pages, its check for nginx, its stylesheet.
 SIGNIN = "/auth"
 USED = {"realm", "name", "base_dn", "domain", "users_ou", "groups_ou", "projects_ou", "ldap_uri", "sso_issuer", "http_service",
         "code", "ports", "aliases", "router", "listen", "portal_root", "title", "admin_group", "helpdesk_group",
-        "workgroup"}
+        "workgroup", "public_host"}
 
 
 class FactError(ValueError):
@@ -103,6 +107,7 @@ class Facts:
     helpdesk_group: str = "helpdesk"
     projects_ou: str = ""  # the groups people make themselves (projects), one level under the groups' OU
     workgroup: str = ""  # Samba's workgroup (its domain entry in the directory is named after it)
+    public_host: str = ""  # where what anyone reads is served, apart from the site: no sign-in and no cookie of the site's
 
     def unit(self, role: str) -> str:
         return f"{self.name}-{role}"
@@ -113,6 +118,10 @@ class Facts:
 
     def conf_dir(self, role: str) -> str:
         return f"/etc/{self.unit(role)}"
+
+    def service(self, role: str) -> str:
+        """The unit file of a role. The runner's is one of instances (INSTANCES): while an update hands over there are two."""
+        return f"{self.unit(role)}{'@' if role in INSTANCES else ''}.service"
 
     def state_dir(self, role: str) -> str:
         return f"/var/lib/{self.unit(role)}"
@@ -221,7 +230,8 @@ def facts(site_file: str | None = None) -> Facts:
         router=router, listen=int(given.get("listen", 80)),
         portal_root=get("portal_root", Facts.portal_root).rstrip("/"), title=get("title", realm),
         admin_group=get("admin_group", Facts.admin_group), helpdesk_group=get("helpdesk_group", Facts.helpdesk_group),
-        projects_ou=get("projects_ou", f"ou=Projects,{groups_ou}"), workgroup=get("workgroup", realm.split(".")[0].upper()))
+        projects_ou=get("projects_ou", f"ou=Projects,{groups_ou}"), workgroup=get("workgroup", realm.split(".")[0].upper()),
+        public_host=get("public_host", f"blog.{lower}"))
 
 
 def running_dir(kind: str, fallback: str) -> str:

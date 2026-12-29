@@ -38,11 +38,14 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from typing import Any, Literal
+
+from portal.filecore import fullness
 
 from . import reports, work_api, workqueue
 from .agents.fs import FileSystem, shown
-from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError
+from .agents.workspace import JOB_STATES, Runner, Workspace, WorkspaceError, asker_of
 from .kernel import sessions
 from .kernel.capabilities import DAY, KINDS, CapError
 from .kernel.packages import work
@@ -54,10 +57,13 @@ _spaces: dict[int, Workspace] = {}
 _runners: dict[int, tuple[Runner, threading.Thread]] = {}
 SHOW = 20_000  # characters of output a tool result shows
 MAX_WAIT = 50.0  # seconds a call may wait for its job; nothing else waits for one
+LEAVING = threading.Event()  # the server is about to be replaced (remote.py): a call that waits for a job answers with its promise at once
+LOOK = 0.3  # seconds between two looks at what a bell should have told (agents/bell.py)
 LIVE = tuple(s for s, classes in JOB_STATES.items() if "live" in classes)  # a job not yet ended
 CALL_SHOWN = 160  # characters of a run's call that its plan quotes
 BESIDE = "It goes on beside the work: do the next piece meanwhile"  # how the answer of a job not yet ended ends
 QUEUE_SHOWN = 6000  # characters of a job's output its item in the queue shows
+SO_FAR = 1200     # bytes of what a running job has said that its promise shows
 
 
 def configure(resolve: Callable[[], Handbook], lock: threading.RLock) -> None:
@@ -107,7 +113,8 @@ def _ensure_runner(ws: Workspace) -> None:
     stop = threading.Event()
 
     def loop() -> None:
-        while not stop.wait(0.3):
+        while not stop.is_set():
+            runner.bell.wait(LOOK)
             try:
                 runner.reap_lost()
                 runner.poll()
@@ -157,9 +164,20 @@ def _render(ws: Workspace, j: dict[str, Any], show: int = SHOW) -> str:
             out.append(f"--- {which} ({a.get(which + '_bytes', len(text))} bytes)\n{text[:show]}{cut}")
     out += _formed(j)
     out += _hints(ws, j)
+    out += _full(j)
     if plans := _awaiting(ws, j["id"]):
         out.append(f"PLAN {_names(ws, plans)} awaited this run: record what it shows, then set the plan done.")
     return "\n".join(out)
+
+
+def _full(j: dict[str, Any]) -> list[str]:
+    """That /work is nearly at the limit of the run's container, or over it: who fills it is told while they still can."""
+    used, limit, age = j["attrs"].get("disk") or (None, 0, 0)
+    if not fullness(used, limit):
+        return []
+    return [f"DISK: /work holds {used / (1 << 30):.1f} GB of the {limit / (1 << 30):.0f} at which this container's runs are stopped "
+            f"({used / limit:.0%}, measured {_took(age)} before the run ended). What is doubled or done with goes before anything "
+            "large is made: card sys-leavings."]
 
 
 _NOTED: dict[str, None] = {}  # the jobs whose output was looked through, the last of them (a job is shown more than once)
@@ -173,8 +191,29 @@ def _note_missing(ws: Workspace, j: dict[str, Any]) -> None:
     while len(_NOTED) > 512:
         _NOTED.pop(next(iter(_NOTED)))
     tail = "\n".join(ws.output(j, which)[-65536:] for which in ("stdout", "stderr"))
-    for c in reports.missing_commands(tail.encode()):
+    for c in reports.missing_commands(tail.encode(), _line_of(ws, j)):
         reports.seen(f"no such command in the container: {c}", at="sandbox")
+
+
+def _line_of(ws: Workspace, j: dict[str, Any]) -> str:
+    """The whole of the command line a job ran; '' for a script."""
+    a = j.get("attrs") or {}
+    if not a.get("command"):
+        return ""
+    try:
+        return ws.g.get_blob(a["blob"]).decode(errors="replace")  # the record holds its beginning only
+    except (KeyError, HandbookError):
+        return str(a["command"])
+
+
+def _so_far(ws: Workspace, j: dict[str, Any]) -> list[str]:
+    """The end of what a job that still runs has said."""
+    out = []
+    for which in ("stdout", "stderr"):
+        text, size = ws.so_far(j, which, SO_FAR)
+        if text.strip():
+            out.append(f"--- {which} so far ({size} bytes{f', the last {SO_FAR}' if size > SO_FAR else ''})\n{text.rstrip()}")
+    return out
 
 
 def _formed(j: dict[str, Any]) -> list[str]:
@@ -238,7 +277,11 @@ def _behind(ws: Workspace, j: dict[str, Any]) -> list[str]:
         "json_extract(attrs, '$.policy') = ? AND json_extract(attrs, '$.build') IS NULL AND id != ?", (a["policy"], j["id"]))]
     on = [o for o in others if o["state"] == "running"]
     before = sum(o["state"] == "queued" and (o["attrs"].get("submitted") or 0) < (a.get("submitted") or 0) for o in others)
+    asks = asker_of(a)
     if len(on) < limit:
+        if asks and any(asker_of(o["attrs"]) == asks for o in on) and limit - len(on) <= limit // 4:
+            return [f"WAITS: {len(on)} of the {limit} places of container {a['policy']!r} are taken, and the last {limit // 4} are "
+                    "kept for the user's other conversations: this one has some already."]
         return []
     runs = "; ".join(f"{o['id']} {_short(_call(o['attrs']))} {_flight(o)}" for o in on[:4])
     return [f"WAITS: container {a['policy']!r} runs {limit} at once, over all of the user's conversations: {runs}."
@@ -255,7 +298,7 @@ def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
     """What a job not yet ended gives back at once: how long it has been where it is, and what keeps its promise — the
     item of the queue it comes up as, the plan of a topic that awaits it — or that only a check brings it back."""
     plans, item = _awaiting(ws, j["id"]), workqueue.job_item(ws.g, j["id"])
-    out = [f"{head} {_flight(j)}", *_behind(ws, j)]
+    out = [f"{head} {_flight(j)}", *_behind(ws, j), *_so_far(ws, j)]
     if plans:
         out.append(f"PROMISE: plan {_names(ws, plans)} awaits it: when the job ends the plan turns {work.DUE}, and start "
                    f"lists it under {work_api.DUE_HEADING}.")
@@ -269,10 +312,15 @@ def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
 
 def _plan_text(call: str, why: str) -> str:
     """What a plan that awaits a run says: the run to read back (as code, so its arguments are one token) and
-    what the result is for."""
+    what the result is for. One statement, as long as a node may be: a command is not refused for the words of its plan,
+    so a `why` that says more is cut to what fits."""
     call = call.replace("`", "'").replace("\n", " ")
     call = call if len(call) <= CALL_SHOWN else call[:CALL_SHOWN - 1] + "…"
-    return f"read back the run of `{call}`" + (f": {why.strip()}" if why.strip() else "")
+    head, why = f"read back the run of `{call}`", " ".join(why.split())
+    if len(work_api.statements(f"{head}: {why}")) > 1:
+        why = work_api.statements(why)[0] if len(work_api.statements(why)) > 1 else re.split(r"(?<=[.!?;]) ", why)[0]
+    room = work_api.MAX_TEXT - len(head) - 2
+    return head + (f": {why if len(why) <= room else why[:room - 1] + '…'}" if why else "")
 
 
 def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, why: str, call: str) -> dict[str, Any] | None:
@@ -284,15 +332,15 @@ def _binding(ws: Workspace, session: str, topic: str, basis: list[str] | None, w
     if not (session and topic):
         raise WorkspaceError("REFUSED: the plan that keeps a job's promise needs both session and topic (basis and why "
                              "go with them). Nothing was run or written.")
-    plan = {"session": session, "topic": topic, "basis": list(basis or []), "text": _plan_text(call, why)}
+    plan = {"session": session, "topic": topic, "basis": list(basis or []), "why": " ".join(why.split()), "text": _plan_text(call, why)}
     work_api.put(ws.g, plan["session"], "plan", plan["text"], plan["topic"], plan["basis"], work.AWAITING, "model",
                  dry=True)
     return plan
 
 
 def _bind(ws: Workspace, jid: str, plan: dict[str, Any]) -> str:
-    """Make the plan that awaits a job: '' once it stands, else why not (the job runs on either way). A job that
-    ended meanwhile makes it due at once."""
+    """Make the plan that awaits a job: '' once it stands (or that it holds less than `why` said), else why not (the job
+    runs on either way). A job that ended meanwhile makes it due at once."""
     try:
         with ws.g.tx():
             _, nid, _ = work_api.put(ws.g, plan["session"], "plan", plan["text"], plan["topic"], plan["basis"],
@@ -302,14 +350,17 @@ def _bind(ws: Workspace, jid: str, plan: dict[str, Any]) -> str:
         return f"NOT BOUND: no plan awaits {jid}: {e}"
     if ws.job(jid)["state"] not in LIVE:
         ws.ended(jid)
-    return ""
+    return "" if plan["text"].endswith(plan["why"]) else "The plan holds the first statement of `why`: what else it is for is a node of its own."
 
 
 def _hints(ws: Workspace, j: dict[str, Any]) -> list[str]:
     """What a refusal in the output means, when the policy is why: a program built in /work or /tmp
     that may not run under a policy without exec_work."""
-    pol = j["attrs"].get("policy")
-    if not pol or "Permission denied" not in ws.output(j, "stderr"):
+    pol, err = j["attrs"].get("policy"), ws.output(j, "stderr")
+    if ran := reports.in_back_quotes(_line_of(ws, j)) & set(reports.missing_commands(err.encode())):
+        return [f"HINT: the shell ran {', '.join(f'`{c}`' for c in sorted(ran))}: in double quotes, and in a here-document whose "
+                "word is not quoted, back quotes run what they hold. Quote the word (<<'EOF'), or use single quotes."]
+    if not pol or "Permission denied" not in err:
         return []
     try:
         if ws.policy(pol)["attrs"].get("exec_work"):
@@ -327,13 +378,17 @@ def _hints(ws: Workspace, j: dict[str, Any]) -> list[str]:
 
 
 def _wait(ws: Workspace, jid: str, wait: float) -> dict[str, Any]:
-    deadline = time.monotonic() + min(max(wait, 0.0), MAX_WAIT)
-    while True:
-        j = ws.job(jid)
-        if j["state"] not in LIVE or time.monotonic() >= deadline:
-            return j
-        with _waiting():
-            time.sleep(0.2)
+    if wait <= 0:
+        return ws.job(jid)
+    deadline = time.monotonic() + min(wait, MAX_WAIT)
+    with ws.bell(jid) as bell:
+        while True:
+            j = ws.job(jid)
+            left = deadline - time.monotonic()
+            if j["state"] not in LIVE or left <= 0 or LEAVING.is_set():
+                return j
+            with _waiting():
+                bell.wait(min(left, LOOK))
 
 
 def _sweep(ws: Workspace) -> list[str]:
@@ -474,7 +529,9 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     one), `cwd` where it starts (default /work). What stays: /work and the folders the container mounts
     read-write, by the same paths `files` uses. The rest of its root goes when the command ends.
     Its output comes back if it ends within `wait` seconds (at most 50); otherwise its promise, at once, and it
-    goes on. Name the `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
+    goes on. In a session, /work is that conversation's own fork of it: what its commands write shows to its next
+    commands and to files(session=…), and reaches /work for everyone when the session ends (end merges it). Name the
+    `session` and a `topic` (with `basis`, and `why`: what the result is for) and a plan in that
     topic awaits it, so the result comes back even to a later conversation. With a `session` alone the queue holds
     it: go on with the work, and what has ended comes up as the next item. Several that do not need each other: give
     each `wait=0`, and they run side by side, as many as the container runs at once. `timeout` bounds the run (at
@@ -482,7 +539,7 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
     ws = W()
     _sweep(ws)
     plan = _binding(ws, session, topic, basis, why, "$ " + command.strip())
-    jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout)
+    jid = ws.submit_command(command, actor="model", container=container, cwd=cwd, timeout=timeout, asker=asker(session))
     slept = _SLEEPS.match(command)
     warn = ([f"HINT: a line that begins by sleeping holds one of the places its container runs at once. {BESIDE}; what a job "
              "came to comes up in the queue (pop, ack) once it has ended, or by job(action='check') between two pieces."]
@@ -493,9 +550,19 @@ def shell(command: str, container: str = "", cwd: str = "", wait: float = 20.0, 
 _SLEEPS = re.compile(r"\s*sleep\s+(\d+(?:\.\d+)?)s?\b")
 
 
+# The connection a call came by, as the client was given it when it opened one (remote.Calls); '' where there is none.
+connection: ContextVar[str] = ContextVar("connection", default="")
+
+
+def asker(session: str = "") -> str:
+    """Whose job this is among the user's own: the conversation's, as far as the call lets it be known. Places are shared
+    out by it (Runner.kept), and nothing is granted or refused by it."""
+    return session.strip() or connection.get()
+
+
 def _started(ws: Workspace, jid: str, wait: float, plan: dict[str, Any] | None, warn: list[str] | None = None,
              session: str = "") -> str:
-    _ensure_runner(ws)
+    ws.kick()
     j = _wait(ws, jid, wait)
     said = _bind(ws, jid, plan) if plan and j["state"] in LIVE else ""
     if j["state"] in LIVE and session.strip():
@@ -536,15 +603,17 @@ def run(name: str, args: list[str] | None = None, wait: float = 20.0, timeout: f
     _, _, w = ws.caps.in_force("script", name)
     warn += [w] if w else []
     plan = _binding(ws, session, topic, basis, why, " ".join([name, *(args or [f"{k}={v}" for k, v in (inputs or {}).items()])]))
-    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs), wait, plan, warn, session)
+    return _started(ws, ws.submit(name, args, actor="model", timeout=timeout, inputs=inputs, asker=asker(session)), wait, plan, warn, session)
 
 
 def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str = "",
         which: Literal["stdout", "stderr"] = "stdout", offset: int = 0, session: str = "",
         topic: str = "", basis: list[str] | None = None, why: str = "") -> str:
     """What a command (shell) or a script (run) came to. list: the recent ones. check: one, at once (it never
-    waits): its result if it has ended, else its promise; with `session` and `topic` (`basis`, `why`) it makes the
-    plan that awaits it, if none does. output: its full stdout or stderr from `offset`. cancel: stop it."""
+    waits): its result if it has ended, else its promise and the end of what it has said so far; with `session` and
+    `topic` (`basis`, `why`) it makes the plan that awaits it, if none does. output: its full stdout or stderr from
+    `offset` (while it runs: what there is; a program that writes to a file or a pipe may hold its lines back). cancel:
+    stop it."""
     ws = W()
     if action == "list":
         rows = []
@@ -567,7 +636,10 @@ def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str =
                 workqueue.job_read(ws.g, j["id"], f"read back: {j['state']}")
         return "\n".join([_render(ws, ws.job(j["id"])), *([said] if said else []), *_held(ws, session)])
     if action == "output":
-        text = ws.output(ws.job(id), which)
+        text = ws.output(j := ws.job(id), which)
+        if j["state"] in LIVE:
+            text, size = ws.so_far(j, which)
+            return f"{text[max(0, offset):]}\n… {j['id']} still runs ({_flight(j)}): {size} bytes of {which} so far"
         chunk = text[offset:offset + 200_000]
         more = len(text) - offset - len(chunk)
         return chunk + (f"\n… {more} more characters from offset {offset + len(chunk)}" if more > 0 else "")
@@ -577,16 +649,17 @@ def job(action: Literal["list", "check", "output", "cancel"] = "list", id: str =
 
 
 def files(action: Literal["read", "write", "upload", "download"] = "read", path: str = ".", text: str = "", data: str = "",
-          ref: str = "", offset: int = 0, limit: int = 0, sha256: str = "", container: str = "") -> str:
+          ref: str = "", offset: int = 0, limit: int = 0, sha256: str = "", container: str = "", session: str = "") -> str:
     """The files of a container, by the paths it sees them at: /work/… (a relative path starts there) and the
     folders it mounts, as /Workspace/… . read: a file's text from `offset` (bytes), a picture as a picture, or what
     is in a folder; with `ref`, a stored blob (a file a run left) in place of a path.
     write: the whole file, from `text` or a stored blob (`ref`). upload: a file from bytes: `data` in base64, or
     `ref`; a large one in pieces, each at the `offset` where the last ended, `sha256` (of the whole) with the last.
     download: a file's bytes in base64 from `offset`, with the size and sha256 of the whole. Missing folders are
-    made. Anything else (find, move, delete, unpack) is a line of `shell`. `container` as there."""
+    made. Anything else (find, move, delete, unpack) is a line of `shell`. `container` as there. With the `session`,
+    /work is that conversation's fork of it, as its shell commands see it."""
     ws = W()
-    fs = FileSystem(ws, container)
+    fs = FileSystem(ws, container, asker=asker(session))
     if action == "read":
         return shown(f"blob {ref[:12]}", ws.g.get_blob(ref)) if ref else fs.read(path, offset, limit)
     if action == "download":
@@ -650,6 +723,31 @@ def blob(action: Literal["put", "append", "info"], text: str = "", ref: str = ""
 
 
 READ_TOOLS: list[Callable[..., str]] = []
-WRITE_TOOLS = [_locked(f) for f in (cap, shell, files, job, run, blob)]
+def fork(action: Literal["list", "merge", "discard"] = "list", name: str = "") -> str:
+    """The forks of /work (each conversation's commands see /work through a fork of their own, merged when its session
+    ends): list: the open and the kept ones; merge or discard a kept one by its `name` (end(fork='keep') kept it).
+    A merge takes what does not conflict; what does is left beside the path as <path>.conflict-<fork>, and queued."""
+    ws = W()
+    F = ws.forks
+    if action == "list":
+        rows = [m for n in F.names() if (m := F.meta(n))]
+        if not rows:
+            return "no forks of /work"
+        return "\n".join(f"{m['name']} [{m['state']}{' → ' + m['action'] if m['state'] == 'closing' else ''}] "
+                         f"{len(m['running'])} running · {len(m['layers'])} layer(s) · last used "
+                         f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(m['last']))}" for m in rows)
+    if not name:
+        raise WorkspaceError(f"name the kept fork to {action}")
+    done = F.settle_kept(name, action)
+    from .agents import forks as _forks
+
+    said = _forks.report({name: done} if done else {})
+    with ws.g.tx():
+        for text in said["tasks"]:
+            workqueue.put(ws.g, lane="user", kind="task", text=text, why=f"fork {name} merged", priority=2.0)
+    return "\n".join(said["lines"]) or f"{name}: {action} waits for the commands of other conversations to end"
+
+
+WRITE_TOOLS = [_locked(f) for f in (cap, shell, files, job, run, blob, fork)]
 globals().update({f.__name__: f for f in WRITE_TOOLS})
 TOOLS = {f.__name__: f for f in WRITE_TOOLS}

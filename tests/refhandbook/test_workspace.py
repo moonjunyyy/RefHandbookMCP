@@ -5,8 +5,10 @@ import asyncio
 import base64
 import hashlib
 import os
+import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -113,9 +115,49 @@ def test_a_promise_names_session_and_topic_together_and_a_refusal_runs_nothing(w
         cap_api.run("s", wait=0, session=conv.s, why="the count")
     with pytest.raises(WorkError, match="no topic 'nope'"):
         cap_api.run("s", wait=0, session=conv.s, topic="nope")
-    with pytest.raises(WorkError, match="one node holds one statement"):
-        cap_api.run("s", wait=0, session=conv.s, topic="geo", why="First. Second. Third.")
     assert cap_api.job("list") == "No jobs yet."
+
+
+def test_a_command_is_not_refused_for_the_words_of_its_plan(ws, conv):
+    """A plan is one statement: a `why` that says more is kept to what fits, and the answer says so."""
+    cap_api.cap("add", kind="script", name="s", body="true\n")
+    for why, kept in (("First. Second. Third.", ": First."), ("the count of " + "x" * 600, "…"), ("- one\n- two\n- three", None), ("a; b; c; d", None)):
+        out = cap_api.run("s", wait=0, session=conv.s, topic="geo", why=why)
+        plan = conv.g.node(conv.g.edges(type_=work.AWAITS, dst=out.split()[0])[0]["src"])
+        assert plan["content"].startswith("read back the run of `s`") and len(plan["content"]) <= work_api.MAX_TEXT
+        assert kept is None or plan["content"].endswith(kept)
+        assert "first statement of `why`" in out or plan["content"].endswith(" ".join(why.split()))
+    out = cap_api.shell("printf '%s' " + "y" * 900, wait=0, session=conv.s, topic="geo", why="z" * 300)
+    assert "PROMISE: plan" in out
+
+
+@needs_sandbox
+def test_what_a_running_job_has_said_so_far_is_read_while_it_runs(ws):
+    out = cap_api.shell("echo begun; echo a warning >&2; sleep 6; echo ended", wait=2)
+    jid = out.split()[0]
+    assert "running" in out.splitlines()[0] and "--- stdout so far (6 bytes)\nbegun" in out and "--- stderr so far" in out
+    seen = cap_api.job("output", jid)
+    assert seen.startswith("begun\n") and f"… {jid} still runs" in seen
+    done = _until_ended(jid)
+    assert "ended" in done and "so far" not in done and "still runs" not in cap_api.job("output", jid)
+
+
+@needs_sandbox
+def test_a_word_the_shell_ran_out_of_back_quotes_is_told_from_a_command_that_is_missing(ws):
+    out = cap_api.shell('echo "closes the `sorry` of S4"')
+    assert "HINT: the shell ran `sorry`" in out and "<<'EOF'" in out
+    assert "HINT" not in cap_api.shell("no-such-tool-here")
+
+
+def test_a_path_that_is_not_there_is_refused_with_how_far_it_goes_and_what_is_near(ws):
+    f = fs.FileSystem(ws)
+    f.write("/work/notes/reading.md", b"x")
+    with pytest.raises(WorkspaceError, match=r"/work/notes is there, without 'readings.md'\. Near it: reading.md\."):
+        f.read("/work/notes/readings.md")
+    with pytest.raises(WorkspaceError, match=r"/work is there, without 'note'\. Near it: notes\."):
+        f.read("note/reading.md")
+    with pytest.raises(WorkspaceError, match="is there, without"):
+        f.download("/work/notes/none/deep.md")
 
 
 def test_a_session_named_alone_says_whose_queue_the_answer_ends_with(ws, conv):
@@ -442,6 +484,54 @@ def test_a_job_that_fills_the_workspace_is_stopped(ws, monkeypatch):
     assert "stopped: the workspace went over the policy's 2 MB" in out
 
 
+def _unboxed(monkeypatch, ws, leaf):
+    """Runs of this store on the host itself, where no sandbox can stand inside another: the runner's own part is the real
+    one. `leaf`: a folder in place of the run's cgroup."""
+    made = Runner._spec
+
+    def spec(self, j, jobdir):
+        s = made(self, j, jobdir)
+        s.cgroup = str(leaf)
+        return s
+    monkeypatch.setattr(Runner, "_spec", spec)
+    monkeypatch.setattr(workspace.launcher, "start", lambda path, out, err: subprocess.Popen(
+        ["sh", str(Path(path).parent / "script")], cwd=ws.work, stdout=out, stderr=err, start_new_session=True))
+
+
+def test_a_run_leaves_what_it_took_and_how_near_the_disk_is_to_its_limit(ws, monkeypatch, tmp_path):
+    from refhandbook.agents import usage
+
+    for name, text in {"cpu.stat": "usage_usec 1500000\n", "memory.stat": "anon 1\ninactive_file 100\n", "memory.current": "4196", "memory.peak": "9000"}.items():
+        (tmp_path / name).write_text(text)
+    _unboxed(monkeypatch, ws, tmp_path)
+    ws.set_policy("dev", actor="user", disk_mb=2)
+    r = Runner(ws, cgroups=False)
+
+    def ran(command):
+        return ws.job(r.run_now(ws.submit_command(command, actor="model"))["id"])
+    try:
+        j = ran("sleep 0.7; echo hi")
+        assert "error" not in j["attrs"], j["attrs"]["error"]
+        assert (j["state"], j["attrs"]["cpu_s"], j["attrs"]["memory"]) == ("done", 1.5, 4096) and "DISK" not in cap_api._render(ws, j)
+        assert ran("true")["attrs"]["memory"] == 9000  # over before it was looked at: the most the cgroup ever had
+        (ws.work / "kept").write_bytes(b"x" * 1_800_000)
+        ws.size._ended = float("-inf")  # the next measure is due
+        ws.size.last()
+        while ws.size.busy:
+            time.sleep(0.02)
+        j = ran("true")
+        used, limit, age = j["attrs"]["disk"]
+        assert used >= 1_800_000 and limit == 2 << 20 and age >= 0
+        out = cap_api._render(ws, j)
+        assert "DISK: /work holds 0.0 GB of the 0" in out and "(86%, measured" in out and "sys-leavings" in out
+        # the site knows it before it has measured anything itself, and says it by container
+        monkeypatch.setattr(usage, "_held", usage.OrderedDict())
+        d = usage.disk(ws, time.time())
+        assert (d["size"], d["busy"], d["full"], d["container"], d["limit"], d["by"]["dev"]) == (used, True, "near", "dev", 2 << 20, "near")
+    finally:
+        r.close()
+
+
 @needs_sandbox
 def test_a_script_runs_as_a_job_on_the_users_files(ws):
     cap_api.files("write", "nums.txt", text="3\n1\n2\n")
@@ -511,6 +601,64 @@ def test_the_runner_unit_runs_jobs_queued_by_the_server(tmp_path, monkeypatch):
     assert cli.main(["runner", "--data-dir", str(tmp_path), "--once"]) == 0
     w = Workspace(Handbook(users / "moonny.db"))
     assert w.job(jid)["state"] == "done" and w.output(w.job(jid)) == "hi from the runner\n"
+
+
+@needs_sandbox
+def test_an_update_starts_the_next_runner_beside_the_one_whose_job_goes_on_to_its_end(tmp_path):
+    """What portal/deploy.py does with the runner's unit: the next one says it is at work, the one before is told to take
+    nothing more (SIGUSR1). A job of its own runs on; what is asked for meanwhile the next one does at once."""
+    import signal
+    import socket
+    import subprocess
+    import sys
+
+    users = tmp_path / "users"
+    users.mkdir()
+    w = Workspace(Handbook(users / "moonny.db"))
+    ran = []
+
+    def runner():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.bind(str(tmp_path / f"ready{len(ran)}"))
+            s.settimeout(30)
+            ran.append(subprocess.Popen([sys.executable, "-m", "refhandbook.cli", "runner", "--data-dir", str(tmp_path)],
+                                        env={**os.environ, "NOTIFY_SOCKET": s.getsockname()}, stderr=subprocess.DEVNULL))
+            assert s.recv(100) == b"READY=1"
+        return ran[-1]
+
+    def state(jid, was, seconds=20):
+        end = time.time() + seconds
+        while time.time() < end and w.job(jid)["state"] in was:
+            time.sleep(0.05)
+        return w.job(jid)
+    try:
+        first = runner()
+        long = w.submit_command("sleep 4; echo to the end", actor="model")
+        assert state(long, ["queued"])["state"] == "running"
+        second = runner()
+        first.send_signal(signal.SIGUSR1)
+        time.sleep(0.6)
+        short = w.submit_command("echo at once", actor="model")
+        done = state(short, ["queued", "running"])
+        assert done["state"] == "done" and w.output(done) == "at once\n"
+        assert w.job(long)["state"] == "running" and first.poll() is None  # neither waited for the other
+        done = state(long, ["running"])
+        assert done["state"] == "done" and w.output(done) == "to the end\n" and w.job(short)["attrs"]["runner"] != done["attrs"]["runner"]
+        assert first.wait(10) == 0 and second.poll() is None  # it went by itself: nothing failed, so nothing starts it again
+    finally:
+        for p in ran:
+            p.terminate()
+            p.wait(20)
+
+
+def test_a_call_that_waits_for_a_job_answers_at_once_when_the_server_is_replaced(ws, monkeypatch):
+    jid = ws.submit_command("sleep 60", actor="model")
+    monkeypatch.setattr(cap_api, "LEAVING", threading.Event())
+    threading.Timer(0.3, cap_api.LEAVING.set).start()
+    began = time.monotonic()
+    with cap_api._lock:  # as a call holds it
+        assert cap_api._wait(ws, jid, 50)["state"] == "queued"
+    assert time.monotonic() - began < 2
 
 
 def test_a_job_whose_runner_died_is_lost(ws):

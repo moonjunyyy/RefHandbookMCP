@@ -126,11 +126,12 @@ card capability record, an import) save without a base and replace what is store
 | `pop`, `ack`, `push` | The work queue ("The work queue" below): take the next item with its card, report it done (naming the branches taken), queue anything to do at once. `push` is never refused; `push(lane='feedback')` leaves word of what of the service itself stood in the way, and an administrator's `pop(lane='feedback')` takes it up (docs/board.md, "Reports") |
 | `add` | One node: one statement of one type, routed from one topic, resting on its basis. Refused when the text holds more than one statement or runs long |
 | `set` | Replace one field of one node (text, state, by, evidence; a topic's map, question, reviewed; a document's synced). A state that withdraws a node prints what rests on it |
-| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
+| `link`, `unlink` | One edge between two nodes: `basis` (the only link a check follows), `on`, `replaces`, `same`, `contradicts`, `narrows`, `apart` (what two statements held side by side are to each other: "Near statements" below), `member`, `of`, `under`, `awaits` (a plan waits for a job to end) |
 | `carry` | Keep one open directive open past the session, with the reason |
-| `end` | Close the session. Nothing holds it open: what it pushed and did not do goes to the shared lane, a check error of a topic it worked in is queued there for that topic's next session, and the open directives of those topics are named |
+| `end` | Close the session. Nothing holds it open: what it pushed and did not do goes to the shared lane, a check error of a topic it worked in is queued there for that topic's next session, and the open directives of those topics are named. Its fork of /work is merged (`fork='merge'`, the default), kept apart (`keep`) or discarded (docs/kernel.md "Forks of /work") |
 | `entry_node`, `ref`, `unref`, `bookmark`, `tag` | Topics (entry nodes), their routes and bookmarks, and tags (docs/entry-graph.md); a new topic whose words overlap an existing topic's is refused without `why_new` |
 | `refs`, `open_node` | List a node's links; open one node (a topic: what is open in it, and its check) |
+| `tree` | The graph read as a tree, reading only: one line a node, under the first node it rests on (a topic: its statements; `direction='up'`: what a node rests on, across topics); what else it rests on is marked on its line, a node met again is marked, and `live=true` leaves out what is finished |
 | `open_entry` | The card, plus related entries, and the topics that route to it (`TOPIC`); `rev=N` shows a kept earlier revision |
 | `index` | Contents list grouped by tag, kind, or letter |
 | `query` | One read-only SELECT (SQLite syntax) over the graph laid out as tables: `rows` (the statements by topic, short name, type and state), `nodes`, `links`, `verdicts`, `cards`, `uses` (how often each card was opened, and when). For a question about many nodes at once; it changes nothing and reads no other table of the store |
@@ -139,13 +140,15 @@ card capability record, an import) save without a base and replace what is store
 | `delete_entry` | Remove a card and its relations |
 | `relate`, `unrelate` | Typed edges between cards |
 | `delete_node` | Delete a topic (an entry node) or a tag (docs/entry-graph.md): refused while it still has links, unless forced; only the caller's own nodes |
-| `dispose` | Take cards and statements out of the store (a copy is kept 30 days), keep them with the reason they stay, or restore one ("Upkeep" below). Each target is judged alone: one still in use is refused with what uses it |
+| `dispose` | Take cards and statements out of the store (a copy is kept 30 days), keep them with the reason they stay, or restore one ("Upkeep" below). Each target is judged alone: one still in use is refused with what uses it. Of what the kernel wrote, only a finished plan (done or dropped) may go |
 | `define_relation_type`, `relation_types` | The relation vocabulary |
 | `audit` | CAP 676 assessment checks over the whole handbook |
 | `memo` | The model's quick notes, kept the way a cache is: a key, overwritten without asking, expiring, and stale once a node it was read from has changed. Never a basis: what the user said is a node, a procedure a card |
 | `cap` | Capability records of every kind (script, policy, layer, alias, rule, card): versioned, owned, reviewed on a TTL, deprecated and retired; a widening grant waits for the user (docs/kernel.md "Capabilities") |
 | `blob` | Send a long text once and name it by its hash; `cap` and `files` take the ref |
-| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window; one that goes on is an item of the session's queue, which comes up by itself once it has ended with what it came to — nothing waits for it, no turn ends for it — and, with a topic, a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only |
+| `shell`, `files`, `job` | A command line in the user's sandbox, a container (its result within the call's window; one that goes on is an item of the session's queue, which comes up by itself once it has ended with what it came to — nothing waits for it, no turn ends for it — and, with a topic, a plan that awaits it); reading (a picture is sent as a picture, so that a model sees the screen or the chart it made), writing, uploading and downloading files by the paths the container sees; what a command came to (`job` `check` never waits; of one that still runs it gives the end of what it has said so far, and `output` all of it). No network of its own: a policy's egress profiles (pypi, npm, crates, github, …) reach out through the egress supervisor, HTTPS only, to those hosts only. A conversation's commands, and `files` with its `session`, see /work through the session's fork |
+| `fork` | The forks of /work: list the open and the kept ones; merge or discard a kept one. A merge leaves what conflicts beside the path as `<path>.conflict-<fork>` and queues it (docs/kernel.md "Forks of /work") |
+| `app_read`, `app_write` | The apps of the site the server stands in: which there are, handing in one built in the sandbox, what an app keeps for the person. How far a model may go is the person's choice, app by app (docs/apps.md "모델이 앱을 다루는 길") |
 | `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
@@ -245,6 +248,15 @@ topic's twelve idlest, at most twenty items open. `dispose` takes targets out an
 (`restore` brings one back with the links whose other end is still there), or keeps them with the reason
 (required). A topic never gives a disposed statement's short name to another (`names_top`).
 
+**Leavings** (`leavings.py`). The same for the files: what a work makes in the sandbox's `/work` (a clone, a
+build, a script run once) outlives the conversation, and nobody after it can tell whose it was; by 2026-12-29 it
+held 65 GB, 10 of them anything's only copy. `end` names what stands at the top of `/work` that did not when the conversation began
+(over all the sessions it went on in), and the model removes what is done with before it replies. At most once a day
+`start` puts what nothing has written in for 7 days into that conversation's queue, behind its own work, with the card
+`sys-leavings`: doubled, or made again at will, or a step that is over, goes unasked; the only copy of something is
+moved where it belongs. The server itself removes nothing. How much of it is used, by folder, the person sees at
+`/sandbox/use` (docs/agents.md §9).
+
 **What a write needed** (`gates.py`). The steps of the procedure whose occasion the server can see —
 the card a write's occasion needs (intent, types, correction, evidence …), the topic's reading and frame
 before a statement in it, a directive's lookup, settling a lookup, a reading before a verdict on a
@@ -254,6 +266,18 @@ through and each is queued, mandatory, so the next pop takes it first. They were
 asked for one more read. The queued item holds the same pair (a write, the read it waits for) placed
 before the next step instead of after the work. A write refused for what it holds (two statements, a long
 text, a missing node, a conflict) is still refused, and queues `sys-refusal`. `RHB_GATES=off` queues none.
+
+**Near statements** (`near.py`). A statement that is added or reworded comes back with the ones to hold it
+against, and one mandatory item (kind `near`) that is done only when each of them has its word in the `ack`:
+`same`, `contradicts`, `narrows`, `replaces` or `apart`. The word is the link that is made, so a judged pair is
+not asked about again until one of the two is reworded. Two that contradict each other (or say the same) and
+are both in use are an error of their topics, queued at every `end` until one gives way; so is a statement that
+says again what was withdrawn. Near is by shared letters, three at a time (SQLite's trigram index, bm25): the
+whole text against every statement of the store, the withdrawn ones too, at most five; and, inside the topic,
+each short denial ("…은 없다", "not …") against the statements that speak of what it denies, both ways, at most
+three each. Measured on the ledger of 2026-12-28 (5,000 statements): of 45 pairs where one statement had
+replaced another, the old one is shown for 32; a write shows 2.4 on average, none for one in five, and takes
+80 ms. A contradiction that shares no words is not found, and the judgment itself is the model's.
 
 **Nodes.** A node holds one statement. Its type says what kind (directive, criterion, reading, symbol,
 assumption, unknown, result, object, claim, approximation, parked, plan, document), its state where it
@@ -275,6 +299,13 @@ from its topic under a short name (E3, H2), and a node may be routed from severa
 **Sessions.** One per conversation, on the whole store. A write that meets another session's later change
 of the same node is refused once, with what the node says now (CONFLICT); repeated with that in view, it
 goes through. A session not used for 12 hours is over; what it left open is open in the topics.
+A conversation ends its session before each reply, and the user may write again: `pop(said=…)`, the call every message begins
+with, then opens the next session and says its name, and so does `start` given a session that is over. Nothing else takes a
+session that has ended: its refusal says when it did.
+
+**Names.** Every command takes a node by its id (or the beginning of one that no other begins with), by `<topic>/<short name>`, or
+by its short name where the call has a topic; a topic also by its name (`naming.py`). A name that finds nothing is refused
+with what is near it: the topics that have such a short name, the names spelled alike.
 
 **The cards that come with the server.** `src/refhandbook/cards/*.md` is their only source (`cards.py`):
 one file a card, loaded as `sys-<name>`, each a situation (`WHEN`), keywords (`KEYS`), what to do at once
@@ -343,7 +374,7 @@ deleted after a day; a pending request lasts 10 minutes. Calls to `/mcp` whose `
 public host are refused. Rate limits on the sign-in and the OAuth endpoints are the site's (nginx).
 
 **Running it.** The handbook is two roles of the site, installed with everything else by
-`deploy/install.sh` (docs/site.md): `<name>-handbook` (this server) and `<name>-runner` (the sandbox
+`deploy/install.sh` (docs/site.md): `<name>-handbook` (this server) and `<name>-runner@<when>` (the sandbox
 runner, the only unit that creates namespaces; docs/agents.md). Both run as `<name>-handbook` on
 `/var/lib/<name>-handbook`. Every setting comes from the site's facts, rendered into the unit: the
 site's URL and issuer, the sign-in's key and path, the port, and the audience of the site file's apps

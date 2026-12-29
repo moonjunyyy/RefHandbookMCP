@@ -23,10 +23,13 @@ Environment=PORTAL_SITE=@@site_file@@
 Environment=PORTAL_VAULT_STAGE=/run/@@name@@-vault-mounts
 # where a vault may be, from the site's storage (a person's, each project's); vault.env below may say otherwise
 Environment=PORTAL_VAULT_ROOTS=@@vault_roots@@
+# what is worked out of the photos' vectors (portal/photorules.py): on more cores it is hardly sooner done, and they spin meanwhile
+Environment=OPENBLAS_NUM_THREADS=2
 EnvironmentFile=-/etc/@@unit:vault@@/vault.env
 WorkingDirectory=@@code@@
 ExecStart=@@code@@/.venv/bin/uvicorn portal.vault:create_app --factory \
-          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+          --timeout-graceful-shutdown 10
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -1,0 +1,25 @@
+# 블로그 — 누구나 읽는 글. 쓰는 곳은 사이트 안(/blog), 읽는 곳은 제 주소(blog.<도메인>)다. docs/blog.md
+# 화면은 이 폴더(src/), 서버는 앱 저장소 서비스의 것(src/portal/blog.py)
+id      = "blog"
+icon    = "🖋️"
+tags    = ["글쓰기", "자료"]
+groups  = []                      # 블로그를 가질 수 있는 그룹. 비우면 로그인한 사람 모두
+default = true
+service = "apps"
+module  = "app.js"
+pages   = ["/blog", "/blog/"]
+build   = "dist"
+host    = "@@public_host@@"       # 읽는 곳. 로그인도 사이트의 API 도 없는 따로 선 서버다
+
+[route]
+"/blog/api/" = { as = "api", body = "5m" }
+
+[ko]
+title       = "블로그"
+description = "누구나 읽는 내 블로그"
+about       = "제 이름과 모양을 가진 블로그를 만듭니다. 마크다운으로 글을 쓰고 그림과 문서, 만져 보는 자료(HTML)를 붙입니다. 공개한 글은 로그인하지 않은 사람도 읽고, 고치는 동안에는 전에 공개한 모습이 그대로 보입니다."
+
+[en]
+title       = "Blog"
+description = "A blog of your own, for anyone to read"
+about       = "Make a blog with a name and a look of its own. Write in Markdown and put pictures, documents and pages a reader works with beside it. What you publish is read without signing in; while you change it, readers see it as it was published."

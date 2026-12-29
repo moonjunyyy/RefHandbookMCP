@@ -1,15 +1,16 @@
 # 공개 보드 — 공지, 함께 쓰는 프리셋과 기능 단위, 들어갈 수 있는 프로젝트.
-# 화면 web/src/apps/board.ts · 서버는 MCP 서비스의 것(src/refhandbook/board_api.py)
+# 화면은 이 폴더(src/) · 서버는 MCP 서비스의 것(src/refhandbook/board_api.py)
 id       = "board"
 icon     = "📌"
 tags     = ["AI", "도구"]
 default  = true
 service  = "handbook"
 audience = "refhandbook"
-module   = "/apps/site/apps/board.js"
+module   = "app.js"
 pages    = ["/board"]
 reports  = { post = "/board/api/v1/reports", page = "/board?view=report" }
-widgets  = "/apps/site/widgets/board.js"
+widgets  = "widgets.js"
+build    = "dist"
 
 [kind]
 notices = "/board?view=notice"

@@ -1,0 +1,32 @@
+/* The chat's own style, there while a page of it is (app.ts); everything else is the site's (parts.css), and every colour and
+   length a token of the site's (theme.css). The conversations beside the one open; its head, its turns, the composer under
+   them. The side is the notes' (a quarter of the window, folded under '목록' on a narrow screen); a turn keeps the notes'
+   measure, the person's on the right on the soft ground, the model's as a note renders */
+.chat-side > .actions { margin: 0 0 var(--s2); }
+.chat-list { margin: 0; padding: 0; list-style: none; font-size: .92rem; }
+.chat-list li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); min-width: 0;
+                padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.chat-list li > a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-list li.current > a { font-weight: 600; color: var(--accent); }
+.chat-list li > .meta { flex: none; margin: 0; }
+.chat-talk { display: grid; gap: var(--s3); min-width: 0; }
+.chat-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; }
+.chat-head h1 { margin: 0; min-width: 0; font-size: 1.5rem; }
+.chat-head .actions { display: flex; gap: var(--s3); align-items: center; margin: 0; }
+.chat-head .tag { margin: 0; }  /* its bottom margin would set it 2px above the button's middle (R2), as in .item-head */
+.chat-talk > .reason { margin: 0; }
+.chat-log { display: grid; gap: var(--s4); margin: 0; padding: 0; list-style: none; }
+.chat-turn { min-width: 0; max-width: var(--measure); }
+.chat-turn[data-role=user] { justify-self: end; padding: var(--s2) var(--s3); border-radius: var(--panel-radius); background: var(--soft); }
+.chat-turn[data-role=user] .chat-text { white-space: pre-wrap; }
+.chat-who { margin: 0 0 var(--s1); font-size: .85rem; color: var(--muted); }
+.chat-turn .note-body > :last-child { margin-bottom: 0; }
+.chat-turn[aria-busy=true] .chat-text:empty::after { content: "…"; color: var(--muted); }
+.chat-turn .reason { margin: var(--s1) 0 0; color: var(--bad-text); }
+.chat-turn > .actions { margin: var(--s2) 0 0; }
+form.chat-compose.chat-compose { max-width: none; }  /* as wide as the turns over it, not as a form's fields */
+.chat-compose { position: sticky; bottom: 0; display: grid; gap: var(--s2); padding: var(--s2) 0; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }  /* the turns go under it: the header's ground */
+.chat-compose textarea { width: 100%; min-height: 4.8em; max-height: 40vh; resize: vertical; }
+.chat-compose .actions { justify-content: space-between; margin: 0; }
+.chat-compose .actions > span { display: inline-flex; gap: var(--s2); }
+.chat-compose [hidden] { display: none; }  /* '보내기' and '멈추기' take turns: the button rule's display would show both */

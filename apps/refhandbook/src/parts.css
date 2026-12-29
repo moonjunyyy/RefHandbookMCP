@@ -1,0 +1,47 @@
+/* A flow as it is drawn: in the presets' editor, on a run, and in what is shared of a preset (parts.ts).
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+input.cron { width: 14em; font-family: var(--mono, monospace); }
+.model-pick { display: flex; gap: var(--s1); }
+.model-pick select, .model-pick input { margin: 0; }
+/* how hard an agent thinks, and under it what its model gets where that is another level */
+.effort-pick { display: grid; min-width: 0; }
+.effort-sent:not(:empty) { margin-top: var(--s1); }
+/* the flow designer (flows.ts): its blocks; the ground and the arrows are the site's (parts.css) */
+.flow-canvas.view { height: auto; max-height: clamp(18rem, 60vh, 40rem); cursor: default; }
+.flow-block { cursor: move; }
+.flow-block .flow-title { font-weight: 700; font-size: 14px; }
+.flow-block .flow-goal { fill: var(--muted); font-size: 12px; }
+.flow-block.st-done rect, .flow-block.st-done .port { stroke: var(--ok); }
+.flow-block.st-running rect, .flow-block.st-waiting rect, .flow-block.st-ready rect { stroke: var(--accent); stroke-dasharray: 6 4; }
+.flow-block.st-failed rect, .flow-block.st-cancelled rect { stroke: var(--bad); }
+.flow-block.st-skipped { opacity: .55; }
+.flow-panel .next-actions h3 { margin-top: var(--s4); }
+.next-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s2); align-items: center; margin: var(--s1) 0; }
+.flow-block.incomplete rect { stroke: var(--bad); stroke-dasharray: 5 4; }
+.flow-block.incomplete .flow-goal { fill: var(--bad); }
+.flow-block.st-idle rect { stroke-dasharray: 2 4; }
+.flow-edge-g.selected .flow-label rect, .flow-edge-g.taken .flow-label rect { stroke: var(--accent); }
+.flow-edge-g.taken .flow-edge { stroke: var(--ok); stroke-width: 3; }
+.flow-edge-g.to-end .flow-label rect { stroke: var(--text); }
+.flow-edge-g.to-end .flow-label text { font-weight: 700; }
+/* a preset run from a list: its input, then its buttons, on one row (wrapping on a narrow screen) */
+.share-preview { max-width: 60rem; }
+.share-preview .flow-canvas.view { max-height: 40vh; }
+.share-steps { padding-left: var(--s4); }
+.share-steps li { margin: var(--s2) 0; }
+.share-script { max-height: 40vh; overflow: auto; }
+/* the approvals and the sandbox (approvals.ts, sandbox.ts): what a person decides, what is in force, what ran */
+.item.decided { opacity: .6; }
+/* a mount, a route: its parts in a line while the window has the room, under one another on a narrow one */
+.mount-rows, .route-rows { max-width: var(--form); display: grid; gap: var(--s2); margin: var(--s2) 0; }
+.route-row { display: grid; grid-template-columns: auto minmax(0, 4fr) minmax(0, 4fr) minmax(0, 3fr) auto auto; gap: var(--s2); align-items: center; }
+:is(.mount-row, .route-row) :is(input:not([type=checkbox]), select) { width: 100%; margin: 0; }
+:is(.mount-row, .route-row) label { margin: 0; }
+.route-row > .num { font-variant-numeric: tabular-nums; min-width: 1em; }  /* each row is a grid of its own: the same first column in all */
+.route-roles { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+@media (max-width: 760px) {
+  .route-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .mount-row, .route-row { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+  .mount-row > input, .route-row > :is(select, .model-pick, .effort-pick, input) { grid-column: 1 / -1; }
+  .mount-row > .muted, .route-row > .muted { display: none; }
+}

@@ -1,0 +1,133 @@
+/* The connector's pages: the runs, the approvals, the sandbox, the presets' editor, the knowledge graph and its tree.
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--soft); border-radius: var(--panel-radius); font-size: .88rem;
+        grid-template-columns: max-content 1fr; gap: 3px var(--s4); }
+dl.kv dt { font-family: var(--mono); font-size: .9em; }
+/* what a model would do to a thing of an app's: the app's own words for its fields, a note as it was written */
+dl.kv.said { font-size: inherit; }
+dl.kv.said dt { font-family: inherit; font-size: inherit; color: var(--muted); }
+dl.kv.said dd { white-space: pre-line; }
+/* a long text it would write: the lines that change, by a sign and a tint (a colour alone says nothing to some) */
+.by-lines { margin: var(--s2) 0; }
+.by-lines > pre { margin: var(--s1) 0 0; max-height: 60vh; overflow-y: auto; white-space: pre-wrap; }
+.by-lines :is(ins, del, pre > span) { display: block; text-decoration: none; }
+.by-lines ins { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.by-lines del { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.by-lines mark { color: inherit; background: color-mix(in srgb, var(--ok) 30%, transparent); }
+.by-lines del mark { background: color-mix(in srgb, var(--bad) 26%, transparent); }
+.by-lines .passed { color: var(--muted); }
+.act-many { margin: var(--s2) 0; padding-left: var(--s4); }
+/* a capability record in the list of them (/approvals/records): why it is not in use, and its description cut to two lines */
+.rec-why { color: var(--warn); }
+/* cut between words, at its second line (the site's parts.css says how a text is cut) */
+.rec-desc { color: var(--muted); white-space: normal; max-height: 2lh; overflow: hidden; }
+.clip { display: inline-block; max-width: min(34em, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        vertical-align: bottom; }
+.branches code { overflow-wrap: anywhere; }
+.branches li > p.small { margin: var(--s1) 0 0; }
+/* a line that opens to the rest of what was said: what an agent handed in, a note the agents shared (pages/agents.ts) */
+.told-of > summary { font-size: .92rem; cursor: pointer; }
+.run-note { padding: var(--s1) 0; }
+.run-note > p.small { margin: 0; }
+.run-note .by { font-weight: 600; }
+.told { margin: var(--s1) 0 var(--s2) var(--s3); }
+.told pre { max-height: 60vh; overflow-y: auto; }
+.record-about { white-space: pre-line; max-width: var(--measure); }
+/* fields that come and go with a choice made above them: they stand in the form as its own fields do */
+form .fields-if { display: contents; }
+form .fields-if > :is(label, .cols, fieldset) { margin: 0; }
+.name-set { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
+.name-set label.check { margin: 0; }
+/* a unit a container may pick: its name, what it is for, and the way to it or to its newer build */
+.unit-row { display: grid; grid-template-columns: minmax(9rem, auto) minmax(0, 1fr) auto; gap: var(--s1) var(--s3); align-items: baseline; padding: var(--s1) 0; }
+.unit-row + .unit-row { border-top: 1px solid var(--line); }
+.unit-row label.check { margin: 0; }
+.holds { columns: 18rem; }
+ul.plain.holds > li { border-top: 0; break-inside: avoid; }  /* side by side: a line over one of them would be a line over half the card */
+.holds li { break-inside: avoid; }
+.jobs .command { font-family: var(--mono); font-weight: 500; font-size: .92em; }
+.mount-row { display: grid; grid-template-columns: minmax(0, 2fr) auto minmax(0, 1fr) auto auto auto; gap: var(--s2); align-items: center; }
+@media (max-width: 760px) {
+  .unit-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .unit-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .mount-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+.kg { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--s4); align-items: start; }
+.kg-stage { position: relative; min-height: clamp(16rem, 50vh, 40rem); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--grid-radius); }
+.kg-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.kg-tools { position: absolute; top: var(--s2); right: var(--s2); display: flex; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--grid-radius); }
+.kg-tools button.link { font-size: 1.1rem; line-height: 1; padding: var(--s1) var(--s2); }
+.kg-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin-bottom: var(--s2); color: var(--muted); font-size: .85rem; }
+.kg-key { display: inline-flex; align-items: center; gap: var(--s1); }
+.kg-key .dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: var(--ev); }
+.kg-side { min-width: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.kg-keys { display: inline-flex; gap: var(--s4); align-items: center; }
+.kg-legend [hidden], .kg-tools [hidden] { display: none; }
+.kg-find { width: 100%; margin: 0 0 var(--s2); }
+.kg-topics { list-style: none; margin: 0 0 var(--s3); padding: 0; }
+.kg-topics li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); font-size: .9rem; }
+.kg-topics li:first-child { border-top: 0; }
+.kg-topics button.link { min-width: 0; text-align: start; color: var(--text); }
+.kg-topics button.link:hover { color: var(--accent); }
+.kg-back { margin: 0 0 var(--s2); font-size: .85rem; }
+.kg-side h2 { margin: 0 0 var(--s1); font-size: 1.05rem; }
+.kg-meta { margin: 0 0 var(--s2); color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.kg-text { margin: 0 0 var(--s2); padding: var(--s2); max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; background: var(--soft); border-radius: var(--grid-radius); }
+.kg-links { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s2); margin: 0; color: var(--muted); font-size: .85rem; }
+.kg-links dd { margin: 0; overflow-wrap: break-word; }
+.kg-linked { margin: 0 0 var(--s1); font-size: .85rem; }
+.kg-links .kg-linked { font-size: inherit; }
+.kg-linked ul { margin: var(--s1) 0 var(--s2); max-height: 30vh; overflow: auto; }
+@media (max-width: 760px) { .kg { grid-template-columns: minmax(0, 1fr); } .kg-side { max-height: none !important; } }
+/* the same graph read as a tree (pages/tree.ts): the drawing's card, its side, the site's ul.tree */
+.kg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }
+.kg-bar select { margin: 0; width: auto; min-width: 12em; max-width: 100%; }
+.kg-bar .kg-find { flex: 1 1 12rem; width: auto; max-width: 22rem; margin: 0; }
+/* the outline: one line a statement, all of a height — a mark for how it stands, what it says, and at the end of the
+   line its state and short name. A level is an indent with its line; what is chosen and what is near it are lit */
+.kg-outline { height: var(--room, 60vh); min-height: 0; overflow: auto; padding: var(--s1) 0; scrollbar-gutter: stable; }
+.kg-where { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); padding: var(--s1) var(--s3) var(--s2); }
+.kg-where[hidden] { display: none; }
+.kg-from { font-weight: 600; }
+.kg-line { --step: 1.25rem; display: flex; align-items: center; gap: var(--s2); min-width: 0; height: 2.1rem; padding: 0 var(--s3) 0 calc(var(--s1) + var(--level) * var(--step)); cursor: pointer; outline: none;
+           background: repeating-linear-gradient(to right, transparent 0 calc(var(--step) - 1px), var(--line) calc(var(--step) - 1px) var(--step)) calc(var(--s1) + .5rem - var(--step)) 0 / calc(var(--level) * var(--step)) 100% no-repeat; }
+.kg-line:hover { background-color: var(--soft); }
+.kg-line.near { background-color: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.kg-line.sel { background-color: var(--accent-soft); }
+.kg-line:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.kg-twist { flex: none; width: 1rem; height: 1rem; display: grid; place-items: center; color: var(--muted); }
+.kg-twist:not(.leaf)::before { content: ""; width: .38rem; height: .38rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .12s; }
+.kg-twist.open::before { transform: rotate(45deg); }
+.kg-line:hover > .kg-twist { color: var(--text); }
+/* how it stands: open is full, standing a ring, over a grey ring, fallen a cross */
+.kg-dot { flex: none; width: .62rem; height: .62rem; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ok); }
+.kg-dot.open { background: var(--accent); box-shadow: none; }
+.kg-dot.over { box-shadow: inset 0 0 0 1.5px var(--muted); }
+.kg-dot.fell { border-radius: 0; box-shadow: none; background: linear-gradient(45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%); }
+.kg-kind { flex: none; color: var(--muted); font-size: .8rem; }
+.kg-said { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kg-line.over .kg-said { color: var(--muted); }
+.kg-line mark { background: var(--accent-soft); color: inherit; box-shadow: 0 0 0 1px var(--accent); border-radius: 2px; }
+.kg-n { flex: none; padding: 0 var(--s2); border-radius: 999px; background: var(--tray); color: var(--muted); font-size: .75rem; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.kg-n.live { background: none; color: var(--accent); }
+.kg-end { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); margin-left: auto; color: var(--muted); font-size: .8rem; }
+.kg-end code { min-width: 3.2em; text-align: right; font-size: .78rem; background: none; padding: 0; }
+.kg-near { color: var(--accent); font-weight: 600; }
+.kg-kind-head { position: sticky; top: calc(-1 * var(--s1)); z-index: 1; background-color: var(--card); border-bottom: 1px solid var(--line); font-weight: 600; }
+.kg-kind-head:not(:first-child) { margin-top: var(--s2); }
+.kg-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); margin: 0 0 var(--s2); color: var(--muted); font-size: .85rem; }
+/* the legend's marks switch what is shown */
+.kg-show { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2); border: 0; border-radius: var(--control-radius); background: none; color: var(--text); font: inherit; }
+.kg-show:hover { background: var(--tray); color: var(--text); }
+.kg-show[aria-pressed="false"] { color: var(--unchosen); }
+.kg-show[aria-pressed="false"] .kg-show-word { text-decoration: line-through; }
+.kg-show[aria-pressed="false"] .kg-dot { opacity: .45; }
+@media (max-width: 760px) {
+  .kg-outline { height: 58vh; }
+  .kg-line { --step: .8rem; padding-right: var(--s2); }
+  .kg-end .kg-state { display: none; }
+  .kg-end code { min-width: 0; }
+}
+/* a preset started from its line of the list */
+form.launch { flex-wrap: wrap; margin-top: var(--s2); }
+form.launch input { flex: 1 1 15rem; width: auto; }

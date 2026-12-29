@@ -177,3 +177,22 @@ def test_no_answer_tells_how_the_site_is_built(client, path):
     text = call(client, "GET", path).text
     found = BACKEND_WORDS.search(text)
     assert not found, (path, found and text[max(0, found.start() - 80):found.end() + 40])
+
+
+def test_what_a_model_wants_to_do_in_an_app_waits_here_and_the_answer_carries_the_browsers_own_token(client, monkeypatch, tmp_path):
+    from refhandbook import apps_api
+    from refhandbook.acts import Acts
+
+    acts, asked = Acts(str(tmp_path / "acts.db")), []
+    act = {"kind": "store", "app": "wordgen", "deed": "write", "what": "store:wordgen/words", "title": "words", "value": ["하나"], "before": ["둘"], "rev": '"1"'}
+    aid = acts.put("moon", act, "정리한 단어")
+    acts.put("elsewhere", {**act, "value": "not hers"})
+    monkeypatch.setattr(apps_api, "_acts", acts)
+    [a] = call(client, "GET", "/overview").json()["acts"]
+    assert (a["id"], a["why"], a["value"], a["before"]) == (aid, "정리한 단어", '[\n "하나"\n]', '[\n "둘"\n]')
+    monkeypatch.setattr(apps_api, "decide", lambda uid, aid, yes, there, files: asked.append((uid, aid, yes, there)) or {"state": "done"})
+    assert call(client, "POST", f"/acts/{aid}", {"decision": "approve"}, write_header=False).status_code == 403
+    assert call(client, "POST", f"/acts/{aid}", {"decision": "perhaps"}).status_code == 400 and asked == []
+    assert call(client, "POST", f"/acts/{aid}", {"decision": "approve"}).json() == {"state": "done"}
+    [(uid, which, yes, there)] = asked
+    assert (uid, which, yes) == ("moon", aid, True) and there.count(".") == 2  # the token as it came, for the sign-in to look at

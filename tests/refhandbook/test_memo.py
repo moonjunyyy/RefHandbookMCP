@@ -85,7 +85,7 @@ def test_a_memo_expires_and_one_is_dropped_on_request(rs, g, clock):  # noqa: F8
 
 def test_a_long_text_an_unknown_source_and_a_bad_key_are_refused(rs, g):  # noqa: F811
     for kw, why in (({"key": "k", "text": "x" * 4001}, "a memo holds at most 4000"),
-                    ({"key": "k", "text": "x", "about": ["n:nothing"]}, "no node 'n:nothing' to be about"),
+                    ({"key": "k", "text": "x", "about": ["n:nothing"]}, "no node 'n:nothing'. What a memo is to be about"),
                     ({"key": "has space", "text": "x"}, "bad memo key"),
                     ({"key": "k", "text": "  "}, "a memo needs text")):
         with pytest.raises(HandbookError, match=why):

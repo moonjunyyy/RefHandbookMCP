@@ -7,7 +7,8 @@
 Who is asking is the service's to say (the site sign-in's token, through nginx); this module only
 shapes requests and answers. A request that writes (anything but GET and HEAD) must carry
 `X-Requested-With: fetch` and, if it has an Origin, the site's: a form on another site cannot send that
-header, and with no CORS allowed here no script on another site can either. That stands in for the
+header, and with no CORS allowed here no script on another site can either (the public host's pages may
+read who is reading them, and nothing else: to_reader, docs/blog.md). That stands in for the
 pages' form tokens.
 
 A refusal the user can act on (a bad value, a missing thing) is a 4xx with its message. Anything else
@@ -57,6 +58,14 @@ def unauthorized() -> ApiError:
 
 def answer(data: Any, status: int = 200) -> JSONResponse:
     return JSONResponse(data, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+def to_reader(request: Request, address: str) -> dict[str, str]:
+    """The headers of an answer a page of the public host may read, and no page of another place."""
+    ours = {"Cache-Control": "no-store", "Vary": "Origin, Cookie"}
+    if address and request.headers.get("origin", "") == address:
+        ours |= {"Access-Control-Allow-Origin": address, "Access-Control-Allow-Credentials": "true"}
+    return ours
 
 
 def failure(e: ApiError) -> JSONResponse:

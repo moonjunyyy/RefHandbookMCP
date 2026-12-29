@@ -17,7 +17,7 @@ def load():
 
 def test_the_shipped_file_declares_the_site():
     s = load()
-    assert s.audiences == ("account", "calendar", "eq-sandbox", "refhandbook", "site", "vault", "wordgen")
+    assert s.audiences == ("account", "blog", "calendar", "eq-sandbox", "refhandbook", "site", "vault", "wordgen")
     assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
     assert pages.pages == ("/", "/apps", "/app/", "/settings") and s.shell is pages  # the shell's own; the rest are the apps'
@@ -56,11 +56,9 @@ def test_there_is_one_kind_of_app():
                                if href == p or (p.endswith("/") and p != "/" and href.startswith(p))), None)
     stray = [(a.id, ln.href) for a in s.apps if a is not s.shell for ln in a.links if owner(ln.href) != a.id]
     assert not stray, stray
-    for a in s.apps:  # the module is there to be built: beside the shell, or in the app's own tree (its build gives the name)
-        if a.module.startswith("/apps/site/apps/"):
-            assert (REPO / "web/src/apps" / a.module.removeprefix("/apps/site/apps/").replace(".js", ".ts")).is_file(), a.id
-        elif a.module:
-            assert a.module == f"/apps/{a.id}/app.js" and a.build and a.pages == (f"/apps/{a.id}/",)
+    for a in s.apps:  # every app is a build of its own, in its folder or its repository; none is drawn by the site's
+        if a.module:
+            assert a.module == f"/apps/{a.id}/app.js" and a.build and a.pages
     # what the frame is told: the module and the paths, for whoever may see the app
     assert {"app": "wordgen", "module": "/apps/wordgen/app.js", "paths": ["/apps/wordgen/"]} in s.pages_for()
 
@@ -110,14 +108,14 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     s = load()
     cal = next(a for a in s.apps if a.id == "calendar")
     assert cal.audience == "calendar" and cal.upstream.endswith(":8120") and cal.links[0].href == "/calendar"
-    assert [(w.id, w.href, w.size) for w in cal.widgets] == [("today", "/apps/site/widgets/calendar.js", "2x1"),
-                                                            ("upcoming", "/apps/site/widgets/calendar.js", "1x2"),
-                                                            ("month", "/apps/site/widgets/calendar.js", "2x2")]
+    assert [(w.id, w.href, w.size) for w in cal.widgets] == [("today", "/apps/calendar/widgets.js", "2x1"),
+                                                            ("upcoming", "/apps/calendar/widgets.js", "1x2"),
+                                                            ("month", "/apps/calendar/widgets.js", "2x2")]
     # the to-dos: an app of their own over the calendar service (the pages app's page, no route besides it)
     todo = next(a for a in s.apps if a.id == "todo")
-    assert todo.default and todo.links[0].href == "/todo" and all(r.page for r in todo.routes)
-    assert [(w.id, w.href, w.size, w.was) for w in todo.widgets] == [("tasks", "/apps/site/widgets/todo.js", "1x2", "calendar/tasks"),
-                                                                     ("late", "/apps/site/widgets/todo.js", "1x1", "")]
+    assert todo.default and todo.links[0].href == "/todo" and all(r.page for r in todo.routes if not r.path.startswith("/apps/"))
+    assert [(w.id, w.href, w.size, w.was) for w in todo.widgets] == [("tasks", "/apps/todo/widgets.js", "1x2", "calendar/tasks"),
+                                                                     ("late", "/apps/todo/widgets.js", "1x1", "")]
     routes = {r.path: r for r in cal.routes}
     assert not routes["/calendar/api/"].signin and routes["/calendar/feed/"].auth == "public"
     # CalDAV: public (the service answers its own 401 with Basic), a body for an event, and the discovery redirect
@@ -129,14 +127,14 @@ def test_a_service_app_declares_its_widgets_pages_and_routes():
     vault = next(a for a in s.apps if a.id == "vault")
     assert vault.audience == "vault" and vault.upstream.endswith(":8110")
     assert [(w.id, w.size) for w in vault.widgets] == [("recent", "1x2"), ("tags", "1x2"), ("home", "2x2")]
-    assert {r.path for r in vault.routes if not r.page} == {"/vault/api/"} and next(r for r in vault.routes if not r.page).body == "5m"
+    assert {r.path: r.body for r in vault.routes if not r.page and not r.path.startswith("/apps/")} == {"/vault/api/": "5m"}  # beside its own files
     projects = next(a for a in s.apps if a.id == "projects")
-    assert not projects.audience and all(r.page for r in projects.routes) and projects.widgets[0].href == "/apps/site/widgets/projects.js"
+    assert not projects.audience and all(r.page for r in projects.routes if not r.path.startswith("/apps/")) and projects.widgets[0].href == "/apps/projects/widgets.js"
     assert next(a for a in s.apps if a.id == "account").links[0].href == "/account/"  # the projects link became an app
     board = next(a for a in s.apps if a.id == "board")  # the public board: the handbook's API, the pages app's page
     assert board.audience == "refhandbook" and board.upstream.endswith(":8765") and board.links[0].href == "/board" and board.default
-    assert [(w.id, w.href) for w in board.widgets] == [("news", "/apps/site/widgets/board.js")]
-    assert [(r.path, r.signin) for r in board.routes if not r.page] == [("/board/api/", False)]
+    assert [(w.id, w.href) for w in board.widgets] == [("news", "/apps/board/widgets.js")]
+    assert [(r.path, r.signin) for r in board.routes if not r.page and not r.path.startswith("/apps/")] == [("/board/api/", False)]
 
 
 def _blocks(out):
@@ -350,7 +348,7 @@ def test_the_chat_is_an_app_where_the_host_reaches_an_inference_server(tmp_path)
     f = _host(tmp_path, "gpu", SITE.read_text(), local)
     s = site.load(f, facts(str(f)))
     chat = next(a for a in s.apps if a.id == "inference")
-    assert chat.module == "/apps/site/apps/inference.js" and chat.pages == ("/chat", "/chat/") and chat.storage
+    assert chat.module == "/apps/inference/app.js" and chat.pages == ("/chat", "/chat/") and chat.links[0].href == "/chat" and chat.storage
     assert chat.audience == "inference" and "inference" in s.audiences and chat.icon and chat.text("title", "en") == "Chat"
     out = site.render_locations(s, "m00nny")
     api = _blocks(out)("location /chat/api/")

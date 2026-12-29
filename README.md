@@ -11,14 +11,15 @@ src/portal/               the site: facts (what derives from the realm), the sit
 src/refhandbook/          the handbook: MCP server (OAuth, consent after the site sign-in),
                           cards, the knowledge graph and its work commands, kernel, agents and their sandbox runner
 package.json              one npm workspace: web/ and the apps built here (one install, one lock file)
-web/                      the site's pages (TypeScript, vite): /, /account/…, /agents/… over the APIs
-apps/                     the apps: each folder's app.toml says what one is; those built here have their code beside it
+web/                      the site's shell (TypeScript, vite): the main page, the store, the settings; the frame and what the apps share
+apps/                     the apps: each folder's app.toml says what one is, with its pages, widgets, words, style and tests beside it
 deploy/site.toml          the site file: which apps, and where each comes from (docs/apps.md)
 deploy/look.toml          the palettes, fonts and corners a person may choose
 deploy/templates/         every file the installer renders (units, nginx, env, directory ACLs)
 deploy/install.sh         the installer
 tests/portal, tests/refhandbook
-docs/                     site.md (the site and portal), apps.md (declaring an app), handbook.md, kernel.md, agents.md
+tests/bed/                the site whole on a host made small, with people who are nobody's (docs/bed.md)
+docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), blocking.md (what an administrator holds back), handbook.md, kernel.md, agents.md, bed.md
 ```
 
 ```sh

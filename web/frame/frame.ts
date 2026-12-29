@@ -22,7 +22,8 @@ export interface Widget { id: string; title: string; description: string; href: 
 export interface Address { label: string; value: string }
 export interface Card { reports?: { post: string; page: string };
                         id: string; title: string; description: string; about: string; tags: string[]; code: Address[]; icon: string;
-                        href: string; optional: boolean; default: boolean; links: { label: string; href: string }[]; widgets: Widget[] }
+                        href: string; optional: boolean; default: boolean; links: { label: string; href: string }[]; widgets: Widget[];
+                        by?: string }  // who handed it in, of an app that stands without an install (docs/apps.md)
 /** One choice of the person's look (docs/frame.md §1.3), as the site file declares it: the tokens it redeclares —
  * a palette for each theme, the others once. The first choice of a kind is theme.css's own (nothing redeclared).
  * A font choice also names the open fonts it needs (`fonts`: ids, their stylesheets at `Look.fonts`) and the
@@ -43,9 +44,18 @@ export interface LookPrefs { palette?: string; corner?: string; type?: string; h
 /** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
  * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
 export interface Page { app: string; module: string; paths: string[] }
+/** What anyone may open, whoever they are (docs/blog.md): the public host, and the apps that stand there. `opens`: the
+ * files such an app shows, by the end of their name, and the address that shows one ({file}: where the file is). */
+export interface Open { id: string; title: string; icon: string; href: string; opens?: Record<string, string> }
 export interface Frame { uid: string | null; title: string; signin: string; portal: string; lang: string;
                          theme: string; frame: number; version?: string; cards: Card[]; pages: Page[];
-                         kinds: Record<string, string>; parts: Record<string, string>; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look }
+                         kinds: Record<string, string>; parts: Record<string, string>; menu: { label: string; href: string }[]; sizes: Size[]; grid: number; look: Look;
+                         waits?: number;     // for an administrator: apps handed in that wait for them
+                         open: Open[];       // for someone who is not signed in: all there is for them
+                         home?: string;      // on the public host: where the site itself is
+                         reader?: Reader }   // …and who reads there, when the site knows them (askReader)
+/** Someone signed in on the site who reads a page of the public host: `blog` is the name of their own blog, if they have one. */
+export interface Reader { uid: string; admin: boolean; blog: string | null }
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -78,7 +88,7 @@ export interface Prefs {
  * R13) — filled from the frame once it is loaded; a kept `apps`, an empty one too, is the person's own choice. */
 export const DEFAULTS: Prefs = { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: [], look: {} };
 export const frame: Frame = { uid: null, title: '', signin: '/auth', portal: '/account', lang: 'ko', theme: 'auto', frame: 0,
-                              cards: [], pages: [], kinds: {}, parts: {}, menu: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
+                              cards: [], pages: [], kinds: {}, parts: {}, menu: [], open: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
 
 /** An image under the page: an address of this site or an https one, nothing that could leave the url("…"). */
 export const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
@@ -156,12 +166,19 @@ export function lookTokens(look: Look, p: LookPrefs): LookTokens {
   return { light: { ...pal?.light, ...custom('light') }, dark: { ...pal?.dark, ...custom('dark') }, both, fonts };
 }
 
+/** The look a page wears whoever reads it: a blog's own (docs/blog.md), its tokens said by the page itself. */
+const worn = (): LookTokens | null => { const said = document.documentElement.dataset.look; return said ? JSON.parse(said) as LookTokens : null; };
+/** The tokens in force on this page: the person's, or the page's own — with the person's text size, which is about their eyes. */
+export function lookNow(): LookTokens {
+  const own = lookTokens(frame.look, prefs.look ?? {}), page = worn();
+  return page ? { ...page, both: { ...page.both, ...(own.both['root-size'] ? { 'root-size': own.both['root-size'] } : {}) } } : own;
+}
+
 /** The look onto <html> as custom properties (the CSSOM, which the pages' CSP allows; an inline style outranks the
  * theme's selectors), the palette of the theme in force; and into this browser for the next first paint. */
 export function applyLook(): void {
-  const t = lookTokens(frame.look, prefs.look ?? {});
-  try { localStorage.setItem(LOOK, JSON.stringify(t)); } catch { /* storage may be off */ }
-  putLook(t);
+  try { localStorage.setItem(LOOK, JSON.stringify(lookTokens(frame.look, prefs.look ?? {}))); } catch { /* storage may be off */ }
+  putLook(lookNow());
 }
 function putLook(t: LookTokens): void {
   const el = document.documentElement;
@@ -244,6 +261,21 @@ function remember(): void {
   applyTheme(prefs.theme);
 }
 
+let installed: Pick<Frame, 'cards' | 'pages' | 'kinds' | 'parts'> | null = null;
+/** The apps that stand without an install (portal/shelf.py), put among the site's own: from here on nothing tells them apart. A
+ * name the site has already is the site's. Asked again when what stands has changed. */
+export async function stand(): Promise<void> {
+  const own = installed ??= { cards: frame.cards, pages: frame.pages ?? [], kinds: frame.kinds, parts: frame.parts };
+  try {
+    const r = await fetch('/apps/site/api/v1/shelf', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    if (!r.ok) return;
+    const on = await r.json() as Pick<Frame, 'cards' | 'pages' | 'kinds' | 'parts' | 'waits'>;
+    const taken = new Set(own.cards.map(c => c.id));
+    Object.assign(frame, { cards: [...own.cards, ...on.cards.filter(c => !taken.has(c.id))], pages: [...own.pages, ...on.pages.filter(p => !taken.has(p.app))],
+                           kinds: { ...on.kinds, ...own.kinds }, parts: { ...on.parts, ...own.parts }, waits: on.waits });
+  } catch { /* the shelf is not reachable: the site's own apps are all there */ }
+}
+
 /** The frame and the person's settings, applied: call once, before drawing anything. Never throws for a
  * signed-out person or an unreachable store (what this browser last had, else the defaults). */
 export async function load(): Promise<Frame> {
@@ -254,12 +286,13 @@ export async function load(): Promise<Frame> {
   // an answer from an older sign-in (or a test's) may lack the newer fields: every card is whole here
   frame.cards = (frame.cards ?? []).map(c => ({ description: '', about: '', tags: [], code: [], icon: '', href: '', optional: true, default: false, links: [], widgets: [], ...(c as Partial<Card>) } as Card))
     .map(c => typeof (c.code as unknown) === 'string' ? { ...c, code: (c.code as unknown as string) ? [{ label: '', value: c.code as unknown as string }] : [] } : c);
-  frame.menu ??= []; frame.kinds ??= {}; frame.parts ??= {};
+  frame.menu ??= []; frame.kinds ??= {}; frame.parts ??= {}; frame.open ??= [];
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: '1x1', cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given: Partial<Look> = frame.look ?? {};  // an older sign-in's answer has no look: theme.css as it is
   frame.look = { palette: given.palette ?? [], corner: given.corner ?? [], type: given.type ?? [], heading: given.heading ?? [], mono: given.mono ?? [],
                  size: given.size ?? [], columns: given.columns ?? [], fonts: given.fonts ?? '', groups: given.groups ?? {} };
+  const shelf = frame.uid ? stand() : null;
   DEFAULTS.apps = frame.cards.filter(c => c.default && c.optional).map(c => c.id);  // R13: the site file says which
   let raw: Record<string, unknown> = {};
   try { raw = JSON.parse(localStorage.getItem(LOCAL) ?? '{}'); } catch { /* none kept here */ }
@@ -281,11 +314,39 @@ export async function load(): Promise<Frame> {
       }
     } catch { /* the store is not reachable: what this browser had */ }
   }
+  await shelf;  // asked beside the settings: which of the person's apps there are is known when both have come
   Object.assign(prefs, fromStored(raw, frame.cards));
   setLang(prefs.lang);
   await speak();
   remember();
+  if (frame.home) void askReader(location.pathname.startsWith('/apps/') && !location.search && window.top === window);  // the page does not wait for it
   return frame;
+}
+
+const READER = 'reader';  // this browser has had somebody's settings from the site
+/** Who reads a page of the public host. That host has no cookie of the site's, so the page asks the site, which answers it
+ * alone and with this alone (docs/blog.md): who is signed in, whose blog is theirs, and how they have the site look — put
+ * on here, and taken off again once they have signed out. 'reader' on the document when there is something to show.
+ * `app`: the page is an app that stands here for anyone, opened by its bare address — someone of the site is taken to the
+ * app they have there, with what they keep in it. (An address that says more, or one inside a post, means what is here.) */
+async function askReader(app: boolean): Promise<void> {
+  const ask = async (path: string): Promise<Record<string, unknown> | null> => {
+    const r = await fetch(new URL(path, frame.home), { credentials: 'include', headers: { Accept: 'application/json' } });
+    return r.ok ? await r.json() : null;
+  };
+  try {
+    const there = await ask('/auth/api/v1/reader');
+    if (!there) return;
+    const who = there.uid ? await ask('/blog/api/v1/reader') as unknown as Reader & { prefs: Partial<Prefs> } | null : null;
+    if (there.uid && !who) return;
+    if (!who && localStorage.getItem(READER) === null) return;  // nobody, and nobody before: what the browser keeps is the reader's own
+    if (who) localStorage.setItem(READER, '1'); else localStorage.removeItem(READER);
+    if (who && app) { location.replace(new URL(location.pathname + location.hash, frame.home)); return; }
+    frame.reader = who ? { uid: who.uid, admin: who.admin, blog: who.blog } : undefined;
+    Object.assign(prefs, fromStored({ ...(who?.prefs ?? {}) }, frame.cards));
+    remember();
+    document.dispatchEvent(new Event('reader'));
+  } catch { /* the site is not reachable, or the browser keeps nothing: the page stays as it is */ }
 }
 
 let preferenceWrite: Promise<void> = Promise.resolve();

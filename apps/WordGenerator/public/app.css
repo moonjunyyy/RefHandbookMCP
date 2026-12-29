@@ -3,6 +3,7 @@
 .wordgen .wg-serif { font-family: var(--serif); }
 .wordgen .wg-words { display: block; margin: 0 0 var(--s3); font: 600 clamp(1.25rem, 1rem + 1.6vw, 2rem)/1.55 var(--serif); white-space: pre-line; overflow-wrap: break-word; }
 .wordgen .wg-result p.muted { margin: 0; }
+.wordgen .card > :is(label, .wg-row) { max-width: var(--form); }  /* what is written and chosen is as wide as a form's fields, the lists as the page */
 .wordgen .wg-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: var(--s1) var(--s4); align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .wordgen h2 + .wg-row { border-top: 0; padding-top: 0; }
 .wordgen .wg-row .chips { margin: 0; }

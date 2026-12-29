@@ -13,6 +13,9 @@ approval page (`approve_url`), the user's channel with no script on it.
     GET    keys                       the user's keys, each with its own models
     POST   keys                       {provider, label, secret, format?, base_url?}: checked, sealed
     DELETE keys/{provider}/{label}
+    GET    review                     who sits in the review panel's expert seat (review.py): {mode, key?, model?,
+                                      max_cost?, key_gone?}
+    PUT    review                     {mode: chat | model, key?, model?, max_cost?}: the user's choice, from the settings page
     GET    runs                       newest first
     POST   runs                       {goal, title?, grant, save_as?}: started at once (the user's own)
     GET    runs/{run}                 phase, goal, grant, agents, usage, result, shared notes
@@ -252,6 +255,40 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             await anyio.to_thread.run_sync(lambda: ks.mark(uid, provider, label, status))
             info.status = status
         return answer(_key(info), 201)
+
+    # ── the review panel's expert seat: the user's choice (review.py; handbook-entry-graph U72) ──
+
+    def review_of(uid: str, ws: Workspace) -> dict[str, Any]:
+        from .. import review
+
+        c = review.choice(ws.g)
+        if c["mode"] == "model" and c["key"] not in {k.ref for k in keystore().list(uid)}:
+            c["key_gone"] = True  # the key was deleted: the seat is a chat seat until another is chosen
+        return c
+
+    @route("/review", ["GET"])
+    async def review_get(request: Request) -> Any:
+        uid = user(request)
+        return await locked(lambda: review_of(uid, space(uid)[0]))
+
+    @route("/review", ["PUT"])
+    async def review_put(request: Request) -> Any:
+        from .. import review
+
+        uid = user(request)
+        d = await body(request)
+        mine = [k.ref for k in keystore().list(uid)]
+
+        def act() -> Any:
+            ws = space(uid)[0]
+            try:
+                with ws.g.tx():
+                    review.choose(ws.g, str(d.get("mode", "")), key=str(d.get("key", "")), model=str(d.get("model", "")),
+                                  max_cost=d.get("max_cost"), mine=mine, actor="user")
+            except review.ReviewError as e:
+                raise bad(str(e)) from e
+            return review_of(uid, ws)
+        return await locked(act)
 
     @route("/keys/{provider}/{label}", ["DELETE"])
     async def keys_delete(request: Request) -> Any:
@@ -504,7 +541,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
             try:
                 kind = at.kind(rel)
                 if kind == "dir":
-                    return {"path": rel, "kind": "dir", "ro": ro, "entries": at.listing(rel)}
+                    return {"path": rel, "kind": "dir", "ro": ro, "entries": at.listing(rel), "room": at.room()}
                 if kind == "file":
                     f, size = at.open_file(rel)
                     f.close()
@@ -523,10 +560,12 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
 
     @files_route("/raw", ["GET"])
     async def files_raw(request: Request) -> Any:
-        """A file to open in the browser; one that could run as a page of this site is only ever downloaded."""
+        """A file to open in the browser, or the range of it that is asked for; one that could run as a page of this site is
+        only ever downloaded."""
         rel = rel_of(request)
         f, size = await in_place(request, lambda at: at.open_file(rel))
-        return StreamingResponse(_file_chunks(f), headers={**filecore.shown(rel.rsplit("/", 1)[-1]), "Content-Length": str(size)})
+        status, more, chunks = filecore.part(f, size, request.headers.get("range", ""))
+        return StreamingResponse(chunks, status_code=status, headers={**filecore.shown(rel.rsplit("/", 1)[-1]), **more})
 
     @files_route("/download", ["GET"])
     async def files_download(request: Request) -> Any:

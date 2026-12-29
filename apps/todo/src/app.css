@@ -1,0 +1,72 @@
+/* The to-dos' page (docs/todo.md): what to look at, the lines, and the chosen one beside them.
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+.todo-row.dragging { opacity: .4; }
+.todo { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.todo.open { grid-template-columns: var(--side) minmax(0, 1fr) var(--side); }
+.todo-main { min-width: 0; }
+.todo-nav { display: block; font-size: inherit; }
+.todo-views { display: grid; gap: 0; }
+.todo-views + .todo-views { margin-top: var(--s4); }
+.todo-nav-head { margin: 0; padding: 0 var(--s3); color: var(--muted); font-size: .82rem; }
+.todo-views > button { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s3); border: 0; border-radius: var(--control-radius);
+  background: none; color: var(--text); font: inherit; font-size: var(--body-size); font-weight: 500; text-align: left; cursor: pointer; box-shadow: none; }
+.todo-views > button:hover { background: var(--tray); }
+.todo-views > button[aria-current] { background: var(--tray); font-weight: 600; }
+:is(.todo-views > button, .todo-col, .todo-row).over { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.todo-main form.tasks-add, .todo-side form.tasks-add { margin: 0; }
+.todo-main form.tasks-add input, .todo-side form.tasks-add input { width: 100%; margin: 0; }
+.todo-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--control-h); margin: var(--s2) 0; }
+.todo-said { margin: 0; }
+.todo-look { margin-left: auto; }
+.todo-look .segs { margin: 0; }
+.todo-group { margin: 0 0 var(--s4); }
+.todo-group.late .items-group > span:first-child { color: var(--bad); }
+ul.todo-rows { list-style: none; margin: 0; padding: 0; }
+.todo-row { display: flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2); border-top: 1px solid var(--line); border-radius: 0; }
+.todo-rows > .todo-row:first-child { border-top: 0; }
+.todo-row.under { padding-left: calc(var(--s2) + 1.75rem); }
+.todo-side .todo-row.under { padding-left: 0; }
+.todo-row:hover { background: var(--soft); }
+.todo-row.sel { background: var(--tray); }
+.todo-row > input { flex: none; width: auto; margin: 0; }
+.todo-row > .todo-text { flex: 1; min-width: 0; display: block; padding: var(--s1) 0; border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
+.todo-row.done .text { color: var(--muted); text-decoration: line-through; }
+.todo-tags { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 var(--s2); }
+.todo-tags .tag { margin: 0; }
+.todo-star { color: var(--accent); }
+.todo-row .todo-star { margin-right: var(--s1); }
+.todo-row button.more { visibility: hidden; }
+:is(.todo-row:hover, .todo-row:focus-within, .todo-row.sel) button.more { visibility: visible; }
+@media (hover: none) { .todo-row button.more { visibility: visible; } }
+.todo-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
+.todo-col { min-width: 0; min-height: 8rem; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
+.todo-col > p.small { margin: 0; }
+.todo-col .todo-row { flex-wrap: wrap; padding: var(--s1) 0; }
+.todo-col .todo-row > .todo-tags { order: 4; flex-basis: 100%; justify-content: flex-start; padding-left: 1.75rem; }
+.todo-col .todo-tags:empty { display: none; }
+@media (max-width: 760px) { .todo-board { grid-template-columns: minmax(0, 1fr); } .todo-col { min-height: 0; } }
+.todo-side:empty { display: none; }
+.todo-side { min-width: 0; padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
+.todo-side-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.todo-side-head label { display: flex; align-items: center; gap: var(--s2); margin: 0; }
+.todo-side-head label input { width: auto; margin: 0; }
+.todo-side-head .actions { display: inline-flex; align-items: center; margin: 0; }
+.todo-side textarea.todo-title { width: calc(100% + var(--s4)); min-height: 0; margin: var(--s2) calc(-1 * var(--s2)); padding: var(--s1) var(--s2); border-color: transparent; background: none; font-size: 1.1rem; font-weight: 600; line-height: 1.4; resize: none; overflow: hidden; }
+.todo-side textarea.todo-title:is(:hover, :focus) { border-color: var(--line); }
+.todo-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0 var(--s3); }
+.todo-fields label { font-size: .85rem; }
+.todo-fields .todo-due { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0 var(--s3); }
+.todo-side h3 { margin: var(--s4) 0 var(--s1); font-size: .95rem; }
+.todo-side-foot { margin-top: var(--s5); }
+/* narrower: what to look at is a row over the lines, and the chosen one a sheet over the page's lower edge */
+@media (max-width: 1100px) {
+  .todo, .todo.open { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .todo-nav { display: flex; gap: 0 var(--s1); }
+  .todo-views { display: contents; }
+  .todo-nav-head { display: none; }
+  .todo-views > button { flex: none; white-space: nowrap; }
+  .todo-main { max-width: none; }
+  .todo-side { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; max-height: 72vh; overflow-y: auto; border-width: 1px 0 0; border-radius: var(--panel-radius) var(--panel-radius) 0 0; box-shadow: var(--shadow-pop); }
+  .todo.open { padding-bottom: 72vh; }
+}
+@media (max-width: 560px) { .todo-row { flex-wrap: wrap; } .todo-row > .todo-tags { order: 4; flex-basis: 100%; justify-content: flex-start; padding-left: 1.75rem; } .todo-row > .todo-tags:empty { display: none; } }

@@ -1,0 +1,165 @@
+// The chat (docs/inference.md §5) in Chromium, before the mock site and a mock inference server (site.js): a conversation —
+// sent with Enter, answered as it streams, kept in the person's store with its history and its session; a new one, and back
+// by its name; the settings in the next request; a stop; a server that cannot be reached, said under the turn with a retry;
+// rename and delete from the list's menu; an Enter that ends a composition; the phone's list. Then a long one: what is sent
+// is seen, and its answer; a reader gone back up stays there. Then what is so because the app is built and published by
+// itself: its own style, never off between two of its pages, and gone after them.
+const { run } = require('../../../web/e2e/kit');
+const { state: server } = require('./site');
+
+run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, provoke, mock }) => {
+  const shown = async (sel) => page.$eval(sel, (b) => getComputedStyle(b).display !== 'none');
+  const settled = (n) => page.waitForFunction((k) => document.querySelectorAll('.chat-turn').length === k && !document.querySelector('.chat-turn[aria-busy]')
+    && !!document.querySelector('.chat-compose button[type=submit]:not([hidden])'), n);
+  await open('/chat', '.chat .chat-compose textarea');
+  await page.waitForFunction(() => document.querySelector('.chat-head .tag')?.textContent === 'gemma-test');
+  step('빈 계정의 대화: 목록이 비었다고 말하고, 머리에 추론서버의 모델이 선다',
+    (await texts('.chat-list li')).join() === '아직 대화가 없습니다.' && (await texts('.chat-head h1')).join() === '새 대화'
+      && (await texts('.chat-log li')).join().includes('gemma-test'), JSON.stringify(await texts('.chat-log li')));
+  await page.fill('.chat-compose textarea', '안녕');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(2);
+  await sleep(300);
+  const chats1 = mock.get('inference', 'chats');
+  const id1 = chats1 && chats1.list[0] && chats1.list[0].id;
+  const c1 = id1 && mock.get('inference', `c.${id1}`);
+  const asked1 = server.asked[0] || {};
+  step('Enter 로 보낸 말에 답이 오는 대로 그려지고(마크다운, 수식), 대화가 저장소에 남고 주소가 그 대화다; 답이 끝나면 보내기만 보인다',
+    !!c1 && c1.messages.length === 2 && c1.messages[1].content.startsWith('**받은 말**: 안녕') && new URL(page.url()).pathname === `/chat/${id1}`
+      && (await texts('.chat-list li a')).join() === '안녕' && (await texts('.chat-head h1')).join() === '안녕'
+      && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong')) && !!(await page.$('.chat-turn[data-role=assistant] .note-body li'))
+      && !!(await page.$('.chat-turn[data-role=assistant] .note-body .katex'))
+      && await shown('.chat-compose button[type=submit]') && !(await shown('.chat-compose button:text-is("멈추기")')), JSON.stringify({ c1, url: page.url() }));
+  step('요청은 스트리밍이고, 대화 id 를 session 으로, 처음의 말을 messages 로, 서버의 모델을 model 로 싣는다',
+    asked1.stream === true && asked1.session === id1 && JSON.stringify(asked1.messages) === '[{"role":"user","content":"안녕"}]' && asked1.model === 'gemma-test', JSON.stringify(asked1));
+  await shot('answered');
+  await page.fill('.chat-compose textarea', '둘째 말');
+  await page.click('.chat-compose button[type=submit]');
+  await settled(4);
+  const asked2 = server.asked[1] || { messages: [] };
+  step('다음 요청은 앞의 차례(내 말 · 답)를 그대로 싣는다',
+    asked2.messages.length === 3 && asked2.messages[1].role === 'assistant' && asked2.messages[2].content === '둘째 말' && asked2.session === id1,
+    JSON.stringify(asked2.messages.map((x) => x.role)));
+  await page.click('.chat-side button:text-is("새 대화")');
+  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
+  const emptyLog = (await texts('.chat-log li')).join();
+  await page.click(`.chat-list li a[href="/chat/${id1}"]`);
+  await page.waitForFunction((id) => location.pathname === `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 4, id1);
+  step('새 대화는 빈 대화이고, 목록의 이름이 앞의 대화를 그 차례들과 함께 연다',
+    emptyLog.includes('말을 걸어 보세요') && (await texts('.chat-list li.current a')).join() === '안녕', emptyLog);
+  await page.click('.chat-head button:text-is("설정")');
+  await page.waitForSelector('dialog[open] textarea[name=system]');
+  await page.fill('dialog[open] textarea[name=system]', '짧게 답하세요.');
+  await page.fill('dialog[open] input[name=temperature]', '0.3');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.fill('.chat-compose textarea', '셋째');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(6);
+  const asked3 = server.asked[2] || { messages: [] };
+  step('설정의 시스템 지시와 온도가 다음 요청에 실리고, 비운 칸은 보내지 않는다; 설정은 대화와 새 대화의 기본으로 남는다',
+    asked3.messages[0] && asked3.messages[0].role === 'system' && asked3.messages[0].content === '짧게 답하세요.' && asked3.temperature === 0.3
+      && !('top_p' in asked3) && !('max_tokens' in asked3) && mock.get('inference', 'settings').temperature === 0.3
+      && mock.get('inference', `c.${id1}`).settings.system === '짧게 답하세요.', JSON.stringify(asked3));
+  server.mode = 'slow';
+  await page.fill('.chat-compose textarea', '천천히');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-compose button:text-is("멈추기"):not([hidden])');
+  const busyShown = !!(await page.$('.chat-turn[aria-busy=true]')) && !(await shown('.chat-compose button[type=submit]'));
+  await page.click('.chat-compose button:text-is("멈추기")');
+  await settled(7);
+  const c4 = mock.get('inference', `c.${id1}`);
+  step('답을 받는 동안은 멈추기만 보이고, 멈추기는 요청을 끊고 쓰는 칸을 돌려주며, 보낸 말은 남는다',
+    busyShown && c4.messages[c4.messages.length - 1].content === '천천히' && c4.messages[c4.messages.length - 1].role === 'user', JSON.stringify(c4.messages.slice(-2)));
+  server.mode = 'down';
+  provoke(502);
+  await page.fill('.chat-compose textarea', '닿지 않는 때');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-turn[data-role=user] .reason');
+  const said = (await texts('.chat-turn[data-role=user] .reason')).pop() || '';
+  server.mode = 'ok';
+  await page.click('.chat-turn[data-role=user] button:text-is("다시 시도")');
+  await settled(9);
+  provoke(0);
+  const c5 = mock.get('inference', `c.${id1}`);
+  step('추론서버에 닿지 않으면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
+    said.includes('추론서버에 닿지 않습니다') && c5.messages[c5.messages.length - 1].role === 'assistant'
+      && c5.messages[c5.messages.length - 2].content === '닿지 않는 때' && !c5.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), said);
+  await menuOf(`.chat-list li[data-chat="${id1}"]`);
+  await pick('이름 바꾸기…');
+  await page.waitForSelector('dialog[open] input[name=title]');
+  await page.fill('dialog[open] input[name=title]', '첫 대화');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForFunction(() => document.querySelector('.chat-head h1')?.textContent === '첫 대화');
+  step('목록의 메뉴로 바꾼 이름이 목록 · 머리 · 저장소에 선다',
+    (await texts('.chat-list li a')).includes('첫 대화') && mock.get('inference', `c.${id1}`).title === '첫 대화'
+      && mock.get('inference', 'chats').list.find((x) => x.id === id1).title === '첫 대화');
+  await page.fill('.chat-compose textarea', '조합');
+  const n8 = server.asked.length;
+  await page.$eval('.chat-compose textarea', (el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+  await sleep(300);
+  step('한글을 조합하는 중의 Enter 는 보내지 않는다',
+    server.asked.length === n8 && (await page.$eval('.chat-compose textarea', (el) => el.value)) === '조합');
+  await page.fill('.chat-compose textarea', '');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(300);
+  const shut8 = await page.$eval('.chat-side', (s) => getComputedStyle(s).display === 'none');
+  await page.click('.beside-toggle');
+  const open8 = await page.$eval('.chat-side', (s) => { const r = s.getBoundingClientRect(); return getComputedStyle(s).display !== 'none' && r.top >= document.querySelector('.beside-toggle').getBoundingClientRect().bottom && r.bottom <= innerHeight; });
+  step('폰 폭에서는 대화가 먼저이고, 목록을 누르면 대화 목록이 그 위에 겹쳐 열린다(대화를 내려 둔 채로도)', shut8 && open8, JSON.stringify({ shut8, open8, y: await page.evaluate(() => scrollY) }));
+  await shot('phone');
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await menuOf(`.chat-list li[data-chat="${id1}"]`);
+  await pick('지우기…');
+  await page.waitForSelector('dialog[open] button[type=submit].danger');
+  await page.click('dialog[open] button[type=submit].danger');
+  await page.waitForFunction(() => location.pathname === '/chat');
+  await sleep(300);
+  step('지운 대화는 목록과 저장소에서 빠지고 새 대화로 간다',
+    !mock.get('inference', 'chats').list.some((x) => x.id === id1) && mock.get('inference', `c.${id1}`) === undefined
+      && (await texts('.chat-list li')).join() === '아직 대화가 없습니다.', JSON.stringify(mock.get('inference', 'chats')));
+
+  // a long conversation
+  mock.reset();
+  mock.put('site', 'prefs', {});
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open('/chat', '.chat-compose textarea');
+  const at = () => page.evaluate(() => Math.round(scrollY)), full = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  const to = async (y) => { await page.evaluate((v) => scrollTo(0, v), y); await sleep(120); };
+  const say = async (words, n) => { await page.fill('.chat-compose textarea', words); await page.press('.chat-compose textarea', 'Enter'); return () => settled(n); };
+  for (let i = 1; i <= 5; i++) await (await say(`질문 ${i}\n`.repeat(10), 2 * i))();
+  await sleep(300);
+  await to(0);
+  await (await say('마지막 질문', 12))();
+  await sleep(300);
+  const head = await box('body > header'), last = await box('.chat-turn:last-child'), pen = await box('.chat-compose');
+  step('긴 대화에서 보내면 그 끝으로 가고, 답이 쓰는 칸 위에 다 보인다', Math.abs((await at()) - (await full())) < 2 && last.top > head.bottom && last.bottom <= pen.top + 1, JSON.stringify([await at(), await full(), last, pen]));
+  const ground = await page.$eval('.chat-compose', (e) => { const c = getComputedStyle(e); return [c.backdropFilter, c.backgroundColor]; });
+  step('쓰는 칸 뒤로 글이 비치지 않는다', ground[0] !== 'none' && !/, 0\)|transparent/.test(ground[1]), ground.join(' '));
+  Object.assign(server, { mode: 'slow', slowMs: 900 });
+  const then = await say('천천히', 14);
+  await page.waitForSelector('.chat-turn[aria-busy]');
+  await to(500);
+  await then();
+  await sleep(300);
+  step('답을 기다리며 위로 올려 읽으면 그 자리에 둔다', (await at()) === 500, String(await at()));
+  await shot('long');
+  step('대화의 상자에도 두 끝이 있다', await page.isVisible('.beside-end[aria-label="맨 아래"]'));
+
+  // the app's own style (docs/frame.md §1.8 style): once in the document, on while one of its pages is, gone after the last
+  server.mode = 'ok';
+  const one = new URL(page.url()).pathname;
+  await page.click('.chat-side button:text-is("새 대화")');
+  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
+  let fetched = 0;
+  page.on('request', (r) => { if (/\/apps\/inference\/.*\.css$/.test(r.url())) fetched += 1; });
+  await page.evaluate(() => { window.bare = 0; const look = () => { const c = document.querySelector('.chat-talk'); if (c && getComputedStyle(c).display !== 'grid') window.bare += 1; requestAnimationFrame(look); }; look(); });
+  await page.click(`.chat-list li a[href="${one}"]`);
+  await page.waitForFunction((p) => location.pathname === p && document.querySelectorAll('.chat-turn').length === 14, one);
+  const sheets = () => page.$$eval('head link[rel=stylesheet]', (ls) => ls.map((l) => new URL(l.href).pathname).filter((p) => p.startsWith('/apps/inference/')));
+  step('대화에서 대화로 갈 때 앱의 스타일은 한 번도 벗겨지지 않고 다시 받지도 않는다', (await page.evaluate(() => window.bare)) === 0 && fetched === 0 && (await sheets()).length === 1, JSON.stringify([await page.evaluate(() => window.bare), fetched, await sheets()]));
+  await page.click('header .brand');
+  await page.waitForSelector('.widgets, .empty-home');
+  await sleep(200);
+  step('앱을 떠나면 그 스타일도 떠난다', (await sheets()).length === 0, JSON.stringify(await sheets()));
+});

@@ -135,19 +135,33 @@ class Reports:
 # "sh: 1: foo: not found"): only that form, so a program's words about its own files are not taken for it
 _MISSING = re.compile(rb"^\S+: (?:line )?\d+: ([\w./+-]{1,60}): (?:command not found|not found|No such file or directory)\r?$", re.M)
 _NOT_A_COMMAND = re.compile(r"^(?:\.|/(?!usr/|bin/|sbin/|opt/))|\.\w{1,4}$")  # a path of the person's own, a file by its suffix
+_PATH = re.compile(r"(?<![\w'\"`])(?:~|\.{1,2})?/?(?:[\w.@+-]+/)+[\w.@+-]*|(?<!\S)/[\w.@+-]+|(?<!\S)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,4}(?=[:,; ])")  # a file or a folder
+_WORD = re.compile(r"[^\W\d_]{2,}")
 _IDS = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`|\b(?:job:|n:|S)?[0-9a-f]*\d[\w:.-]*\b")
 
 
-def missing_commands(output: bytes) -> list[str]:
-    """The commands a run's shell said it has not got, each once."""
+def missing_commands(output: bytes, line: str = "") -> list[str]:
+    """The commands a run's shell said it has not got, each once. `line`: what was run — a word the shell took for a
+    command because it stood in back quotes there (`sorry` in a message in double quotes) is no command that is missing."""
     found = (m.group(1).decode("ascii", "replace") for m in _MISSING.finditer(output))
-    return list(dict.fromkeys(c for c in found if not _NOT_A_COMMAND.search(c)))
+    return list(dict.fromkeys(c for c in found if not _NOT_A_COMMAND.search(c) and c not in in_back_quotes(line)))
 
 
-def shape_of(message: str) -> str:
-    """A refusal without what it was about: its first sentence, names in quotes, ids and numbers left out."""
-    first = re.split(r"(?<=[.:]) ", " ".join(message.replace("REFUSED:", "").split()), maxsplit=1)[0]
-    return _IDS.sub("…", first)[:140].rstrip(" .:")
+def in_back_quotes(line: str) -> set[str]:
+    """The first words of what stands in back quotes in a command line: what the shell runs there."""
+    return {m.group(1) for m in re.finditer(r"`\s*([\w./+-]+)[^`\n]*`", line)}
+
+
+def shape_of(message: str, of: str = "") -> str:
+    """A refusal without what it was about: its first words that say something, with names in quotes, ids, numbers and
+    paths left out. `of`: the call it refused, which stands before it already."""
+    text = " ".join(message.replace("REFUSED:", "").split())
+    text = text.removeprefix(f"{of}: ") if of else text
+    shape = lambda s: _IDS.sub("…", _PATH.sub("…", s) if " " in message.strip() else s)  # noqa: E731 — a message, or an address of the site's
+    said, rest = "", re.split(r"(?<=[.:;]) ", text)
+    while rest and len(_WORD.findall(said)) < 2:  # a label alone ("notes.md:") says nothing of what went wrong
+        said = f"{said} {shape(rest.pop(0))}".strip()
+    return said[:140].rstrip(" .:;")
 
 
 # ── what a conversation and the runner reach it by ───────────────────────

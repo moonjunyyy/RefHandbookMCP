@@ -4,8 +4,8 @@ A calendar is a thing of a group (docs/projects.md): a person has their own, and
 theirs has one, and the site shows them together — one month grid, the person's events and their
 projects' on it, each calendar a box to tick above the grid. Phones take it as an iCalendar subscription.
 The service is `<name>-calendar` (its own user, its own state; `facts.ROLES` gives it port 8120),
-behind the site sign-in, and the pages app draws it (`/calendar`, `web/src/pages/calendar.ts`) and
-its widgets (`web/widgets/calendar.ts`: today — with the to-dos due by today under the events —, the
+behind the site sign-in, and the app draws it (`/calendar`, `apps/calendar/src/calendar.ts`) and
+its widgets (`apps/calendar/src/widgets.ts`: today — with the to-dos due by today under the events —, the
 next seven days, and the month). The to-dos are an app of their own over the same service
 (docs/todo.md); here they stand beside the grid when 할 일 in the head is on. The page shows time at its levels (`?v=year|week|day|list&d=…`; the
 month has no `v`): the year (twelve months, each day at the level of its events), the month (a column
@@ -71,6 +71,11 @@ and spans at most 400 days (`MAX_OCCURRENCES`, `MAX_SPAN_DAYS`): bounds, not fea
 | `GET /calendar/feed/<token>.ics` | the feed itself — a public route: the token is the key, read-only, revoked by deleting it |
 | `/tasks`, `/tasklists`, `/members`, `/links` | the to-dos and what is linked to what: docs/todo.md |
 | `GET` · `POST /devices` `{name}` · `DELETE /devices/<id>` | device passwords for CalDAV: `POST` answers the password once (`password`, `username`, `url`); the list never does |
+
+Events are within a model's reach, as far as their person lets it (docs/apps.md, "모델이 앱을 다루는 길"; `portal/things.py`): `OPTIONS /events` says
+what one is, `?try=1` looks a write over and does nothing, and the ETag is `seq`, which a model has to name in `If-Match` and a page may. What is
+on a project's calendar, or goes onto one, takes `share` beside `write` or `remove`. The rest of this API answers the person alone. A new event
+that names no calendar goes on the person's own. `/calendar?e=<id>` opens one: its day, its card.
 
 A write must say `Content-Type: application/json` (as the apps' store: a cross-site form cannot).
 Errors are `{error}` with the status (`400` a bad value, `404` not theirs, `415` not JSON).

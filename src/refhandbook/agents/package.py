@@ -17,7 +17,7 @@ from __future__ import annotations
 from ..kernel.graph import Graph
 
 PKG = "agents"
-VERSION = "2"  # 2: preset, schedule
+VERSION = "3"  # 2: preset, schedule; 3: setting
 
 NOTE_STATES = {"proposed": ["live"], "verified": ["live", "citable"], "disputed": ["live"],
                "retired": ["finished"], "superseded": ["finished"]}
@@ -124,6 +124,9 @@ def install(g: Graph, actor: str = "kernel") -> None:
                       description="A run the user keeps ready: a goal and a grant (routes, limits, pruning).")
         g.define_type("schedule", "node", actor=actor, pkg=PKG,
                       description="When a preset runs by itself: a cron expression, written by the user.")
+        g.define_type("setting", "node", actor=actor, pkg=PKG,
+                      description="A choice of the user's for the connector, written only from its pages (setting:<what>): "
+                                  "who sits in the review panel's expert seat (review.py).")
         g.define_type("spawn_request", "node", actor=actor, pkg=PKG,
                       states={"queued": ["live"], "started": ["finished"], "dropped": ["finished"]},
                       description="A spawn waiting for a free slot.")

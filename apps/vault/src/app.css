@@ -1,0 +1,43 @@
+/* The notes' page (docs/vault.md): the tree beside the note; the note's head, its editor, what leads to it.
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+.vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
+.vault-side .segs { margin: 0; }
+.vault-side ul.tree { margin: 0; padding: 0; font-size: .92rem; }
+.vault-side ul.tree li { margin: 0; padding-block: 2px; }  /* its right is the ⋯ of a row where there is no pointer (parts.css) */
+.vault-side ul.tree li.current > a { font-weight: 600; color: var(--accent); }
+.vault-side ul.tree details > summary { padding: 2px 0; color: var(--text); }
+.vault-side ul.tree ul.tree { padding-left: var(--s3); }
+.vault-side ul.tree.hits li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.vault-side .snippet { margin: 2px 0 0; }
+.vault-side .tree-head { margin: 0 0 var(--s1); }
+.vault-side .tree-head button { padding: var(--s1) var(--s3); }
+.vault-side .tree-head { display: flex; flex-wrap: wrap; gap: var(--s1); }
+/* the vault's head: its name (or the tray of them when there are several) and its ⋯ */
+.vault-head { display: flex; align-items: center; gap: var(--s1); justify-content: space-between; }
+.vault-head .vault-name { font-weight: 600; }
+.vault-head .segs { flex: 0 1 auto; }
+/* a vault that is not ready: its standing, why, what to do (R11) */
+.vault-status { max-width: 35rem; margin-top: var(--s3); }
+.vault-status h2 { margin: 0; }
+.vault-status .reason { margin: var(--s2) 0 0; }
+.vault-status .actions { margin-top: var(--s3); }
+.vault-status .vault-path { margin: var(--s1) 0 0; }
+.note-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
+.note-head h1 { margin: 0; font-size: 1.5rem; }
+.note-head .actions { display: flex; gap: var(--s3); align-items: center; margin: 0; }
+/* the backlinks: a pill that says how many; pressed, the list opens under it */
+.note-head details.backlinks { position: relative; margin: 0; }
+.note-head details.backlinks > summary { width: auto; height: auto; padding: 3px var(--s2); border-radius: 999px; font: 500 .8rem/1.2 var(--sans);
+                                         color: var(--text); border: 1px solid var(--line); background: var(--soft); }
+.note-head details.backlinks > summary:hover { color: var(--accent); border-color: var(--accent); }
+.note-head details.backlinks > ul, .note-head details.backlinks > p { position: absolute; right: 0; z-index: 20; margin: var(--s1) 0 0; padding: var(--s2) var(--s3);
+                                         min-width: 14em; max-width: 32em; font-size: .9rem; background: var(--card); border: 1px solid var(--line);
+                                         border-radius: var(--control-radius); box-shadow: var(--shadow-pop); list-style: none; }
+.note-head details.backlinks > ul li { padding: 3px 0; }
+details.backlinks > summary { cursor: pointer; color: var(--muted); font-size: .88rem; }
+details.backlinks[open] { position: relative; }
+details.backlinks[open] > :not(summary) { position: absolute; right: 0; z-index: 2; min-width: 13.75rem; margin-top: var(--s1); padding: var(--s2) var(--s3);
+                                           background: var(--card); border: 1px solid var(--line); border-radius: var(--control-radius); box-shadow: var(--shadow-pop); }
+.note { min-width: 0; }
+.note h1 a { color: var(--text); text-decoration: none; }
+textarea.editor { width: 100%; min-height: 60vh; font: .95rem/1.55 var(--mono); tab-size: 2; resize: vertical; }

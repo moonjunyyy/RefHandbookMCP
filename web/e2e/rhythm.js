@@ -16,7 +16,8 @@
 //   R11 a table is no wider than its box (one that is scrolls sideways inside it);
 //   R12 running text is the body's size (within 6%; the muted kinds — .small, .muted, .meta — have theirs) — a page does not mix sizes of the same kind of text;
 //   R13 a pill (a tag, a chip) and a control's label stand on one line;
-//   R14 the header's content and the page's stand on one left edge and one right edge.
+//   R14 the header's content and the page's stand on one left edge and one right edge;
+//   R18 a named value of a record's card (a table on a phone) is as high as its name.
 // Three windows: a phone with a finger (390px), a narrow window (768px) and a wide one (1280px). First line of the
 // output: "rhythm: N pages × 3 windows, violations: M"; then each place once, with the windows it holds at.
 const { chromium } = require('playwright');
@@ -137,7 +138,8 @@ const RULES = () => {
     const wrap = el.closest('.table-wrap');
     if (wrap) { if (el.scrollWidth > wrap.clientWidth + 1) out.push(['R11', `${where(el.closest('section, .card') || wrap).slice(0, 30)} ${el.scrollWidth}px in ${wrap.clientWidth}px`]); continue; }
     const c = el.parentElement.closest('.card, section, main');
-    if (c && box(el).right > box(c).right + 1) out.push(['R8', `${where(el)} ${Math.round(box(el).right - box(c).right)}px past ${where(c).slice(0, 30)}`]);
+    const held = el.closest('.cells-wrap') ?? el;  // a file's cells are a sheet of any size, seen through a box that scrolls: the box is what has to stay
+    if (c && box(held).right > box(c).right + 1) out.push(['R8', `${where(el)} ${Math.round(box(held).right - box(c).right)}px past ${where(c).slice(0, 30)}`]);
   }
   // R9 — a list of terms
   for (const dl of document.querySelectorAll('main dl, body > section dl')) {
@@ -191,6 +193,12 @@ const RULES = () => {
     const edge = (el) => { const b = box(el), cs = getComputedStyle(el); return [b.left + px(el, 'paddingLeft'), b.right - px(el, 'paddingRight')]; };
     const [hl, hr] = edge(head), [pl, pr] = edge(page);
     if (Math.abs(hl - pl) > 1.5 || Math.abs(hr - pr) > 1.5) out.push(['R14', `header ${Math.round(hl)}–${Math.round(hr)} · page ${Math.round(pl)}–${Math.round(pr)}`]);
+  }
+  // R18 — a named value's row holds its name: a name of two lines does not reach into the next row
+  for (const td of document.querySelectorAll('main td[data-label]')) {
+    if (!seen(td)) continue;
+    const name = getComputedStyle(td, '::before'), h = parseFloat(name.height);
+    if (name.content !== 'none' && h > box(td).height + 1) out.push(['R18', `${td.dataset.label} ${Math.round(h)}px in a row of ${Math.round(box(td).height)}px`]);
   }
   // R10 — a mark on its line
   for (const m of document.querySelectorAll('details.help > summary')) {

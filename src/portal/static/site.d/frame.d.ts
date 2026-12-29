@@ -58,6 +58,7 @@ export interface Card {
         href: string;
     }[];
     widgets: Widget[];
+    by?: string;
 }
 /** One choice of the person's look (docs/frame.md §1.3), as the site file declares it: the tokens it redeclares —
  * a palette for each theme, the others once. The first choice of a kind is theme.css's own (nothing redeclared).
@@ -111,6 +112,15 @@ export interface Page {
     module: string;
     paths: string[];
 }
+/** What anyone may open, whoever they are (docs/blog.md): the public host, and the apps that stand there. `opens`: the
+ * files such an app shows, by the end of their name, and the address that shows one ({file}: where the file is). */
+export interface Open {
+    id: string;
+    title: string;
+    icon: string;
+    href: string;
+    opens?: Record<string, string>;
+}
 export interface Frame {
     uid: string | null;
     title: string;
@@ -131,6 +141,16 @@ export interface Frame {
     sizes: Size[];
     grid: number;
     look: Look;
+    waits?: number;
+    open: Open[];
+    home?: string;
+    reader?: Reader;
+}
+/** Someone signed in on the site who reads a page of the public host: `blog` is the name of their own blog, if they have one. */
+export interface Reader {
+    uid: string;
+    admin: boolean;
+    blog: string | null;
 }
 export declare const THEMES: readonly ["auto", "light", "dark"];
 export type Theme = (typeof THEMES)[number];
@@ -191,6 +211,8 @@ export interface LookTokens {
  * wins over what a body font says of --serif); and the stylesheets of the open fonts its choices need — a kind
  * not chosen is its first choice, theme.css's own, which names the open font theme.css puts first. */
 export declare function lookTokens(look: Look, p: LookPrefs): LookTokens;
+/** The tokens in force on this page: the person's, or the page's own — with the person's text size, which is about their eyes. */
+export declare function lookNow(): LookTokens;
 /** The look onto <html> as custom properties (the CSSOM, which the pages' CSP allows; an inline style outranks the
  * theme's selectors), the palette of the theme in force; and into this browser for the next first paint. */
 export declare function applyLook(): void;
@@ -203,6 +225,9 @@ export declare function sizeOf(id: string | undefined): Size;
 export declare const prefs: Prefs;
 /** The person's theme onto the document, and into the site cookie theme.js reads before the first paint. */
 export declare function applyTheme(theme: string): void;
+/** The apps that stand without an install (portal/shelf.py), put among the site's own: from here on nothing tells them apart. A
+ * name the site has already is the site's. Asked again when what stands has changed. */
+export declare function stand(): Promise<void>;
 /** The frame and the person's settings, applied: call once, before drawing anything. Never throws for a
  * signed-out person or an unreachable store (what this browser last had, else the defaults). */
 export declare function load(): Promise<Frame>;

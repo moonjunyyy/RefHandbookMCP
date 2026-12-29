@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import gates, graphs, reports, workqueue
+from . import gates, graphs, leavings, naming, near, reports, review, workqueue
 from .kernel import rules, scopes, sessions
 from .kernel.graph import Graph, KernelError
 from .kernel.packages import work
@@ -41,9 +41,11 @@ WINDOW = 30 * 60.0     # "in use": a session was used this recently
 MAX_TEXT = 400         # one statement
 MAX_EVIDENCE = 400     # how it is known: a method and a locator, not the derivation
 MAX_MAP = 2000         # a topic's map: where its things are
+MAX_SYNCED = 80        # what a document was last brought to: a commit, a hash, a date
+ONE = "two sentences at most, two clauses about a semicolon at most, no list and no second paragraph"  # what `statements` takes for one
 SHOWN = 12             # how many lines of one kind a view lists
 DUE_HEADING = "DUE"    # start's list of the plans whose awaited work has ended
-LINKS = (work.BASIS, "on", "replaces", "member", "of", "under", work.AWAITS)
+LINKS = (work.BASIS, "on", "replaces", "same", "contradicts", "narrows", "apart", "member", "of", "under", work.AWAITS)
 G = graphs.G
 
 
@@ -57,12 +59,39 @@ _ITEM = re.compile(r"^\s*(?:[-*•·]|\(?\d{1,2}[.)])\s+\S")
 _OPAQUE = re.compile(r"\$\$.*?\$\$|\$[^$\n]*\$|`[^`\n]*`|\([^()\n]*\)", re.S)  # a formula, code, a parenthesis: one token
 _ABBR = re.compile(r"\b(e\.g|i\.e|cf|vs|etc|Fig|Eq|Sec|Thm|Prop|Def|No|al)\.", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?。])\s+(?=\S)")
+_REF_PART = re.compile(r"\b[A-Z]{1,2}\d{1,4}\s*(?:\(\d{1,2}\))+")   # 'H75 (2)', 'H74 (2)(3)': a part of a node, not a list
+_ENUM = re.compile(r"(?:(?<=\s)|^)(?:\((\d{1,2})\)|([①-⑳])|\(([가-하])\))(?=\s)")  # an inline enumerator: (1) ① (가) — i18n: data
+_FILLER = re.compile(r"^(?:(?:네+|예|아|음+|흠+|흐음+|ㅇ+|ㅋ+|ㅎ+|ㄱ+|응|그래|좋아요?|좋습니다|맞습니다|맞아요?|맞어|그렇죠|그렇지|"  # i18n: data
+                     r"아하|오케이|ok|okay|yes|right)[\s.,!?…~ㅋㅎ]*)+$", re.I)  # a sentence that says nothing of its own — i18n: data
+_DASH = re.compile(r"\s+—\s+")
+_FINAL = re.compile(r"(?:[다라요죠음함임됨님까냐]|하라|않는다)$")  # a Korean clause that ends in a finite predicate — i18n: data
+
+
+def _enumerated(raw: str) -> list[str]:
+    """The pieces of an inline enumeration ((1) … (2) …, ① … ② …, (가) … (나) …), or [] when there is none: two
+    enumerators of one kind that start the count. A reference to a part of a node (H75 (2)) is not one."""
+    t = _REF_PART.sub("§", raw)
+    marks = [m for m in _ENUM.finditer(t)]
+    keys = [(1, int(m[1])) if m[1] else (2, ord(m[2]) - 0x2460 + 1) if m[2] else (3, ord(m[3]) - ord("가") + 1)  # i18n: data
+            for m in marks]
+    if not any(k == (kind, 1) for kind in (1, 2, 3) for k in keys) or len(keys) < 2:
+        return []
+    if not any(a[0] == b[0] and b[1] == a[1] + 1 for a, b in zip(keys, keys[1:])):
+        return []
+    return [p.strip(" ;,—:") for p in _ENUM.sub("\0", t).split("\0") if p.strip(" ;,—:")]
+
+
+def _whole(segment: str) -> bool:
+    """A dash segment that is a statement of its own: it ends in a finite predicate (an aside between dashes does not)."""
+    return bool(_FINAL.search(re.sub(r"[\s§.,!?…:)\]]+$", "", segment)))
 
 
 def statements(text: str) -> list[str]:
-    """The separate statements a text holds: its paragraphs, its list items, three or more clauses joined
-    by semicolons, or three or more sentences. One item when it holds one (a statement and its qualifier
-    are one)."""
+    """The separate pieces of information a text holds (handbook-entry-graph C6: one piece a node, the rest in their
+    own nodes, linked): its paragraphs, its list items or an inline enumeration, three or more clauses joined by
+    semicolons, three or more sentences not counting a bare acknowledgement (네, ㅇㅇ, ok), or three or more statements
+    joined by dashes (a dash segment that ends in a finite predicate; an aside between two dashes is not one). One
+    item when it holds one (a statement and its qualifier are one)."""
     t = text.strip()
     paras = [p.strip() for p in re.split(r"\n\s*\n", t) if p.strip()]
     if len(paras) > 1:
@@ -70,12 +99,20 @@ def statements(text: str) -> list[str]:
     items = [line.strip() for line in t.splitlines() if _ITEM.match(line)]
     if len(items) > 1:
         return items
-    plain = _ABBR.sub(lambda m: m.group(1) + "․", _OPAQUE.sub("§", t))
+    raw = _ABBR.sub(lambda m: m.group(1) + "․", t)
+    listed = _enumerated(raw)
+    if len(listed) > 1:
+        return listed
+    plain = _OPAQUE.sub("§", raw)
     clauses = [c.strip() for c in plain.split(";") if c.strip()]
     if len(clauses) > 2:
         return clauses
-    sents = [s.strip() for s in _SENTENCE.split(plain) if s.strip()]
-    return sents if len(sents) > 2 else [t]
+    sents = [s.strip() for s in _SENTENCE.split(plain) if s.strip() and not _FILLER.match(s.strip())]
+    if len(sents) > 2:
+        return sents
+    joined = [g.strip() for s in sents for c in s.split(";") for g in _DASH.split(c) if g.strip()]
+    whole = [g for g in joined if _whole(g)]
+    return whole if len(whole) > 2 else [t]
 
 
 def atom(text: str, what: str = "text", cap: int = MAX_TEXT) -> str:
@@ -87,7 +124,8 @@ def atom(text: str, what: str = "text", cap: int = MAX_TEXT) -> str:
     if len(parts) > 1:
         shown = " ".join(f"({i}) {p[:50]}{'…' if len(p) > 50 else ''}" for i, p in enumerate(parts[:4], 1))
         raise WorkError(f"REFUSED: one node holds one statement, and this {what} holds {len(parts)}: {shown} "
-                        "Add one node per statement and link them (basis). Nothing was written.")
+                        "Give the first piece as text and the others as parts (one call writes each as its own node, linked to "
+                        "the first), or add one node per piece and link them. Nothing was written.")
     if len(t) > cap:
         raise WorkError(f"REFUSED: {what} is {len(t)} characters (at most {cap}). Say the one thing; what supports it "
                         "goes in evidence as a locator (file:, chat:, a URL) or in a document. Nothing was written.")
@@ -117,9 +155,91 @@ def _snode(sid: str) -> str:
 def _end(g: Graph, s: dict[str, Any], why: str) -> None:
     """Close a session as the kernel (one that ran out, or one whose gate has passed)."""
     sessions.close(g, s["id"])
+    _close_fork(g, s["id"])
     if g.get_node(_snode(s["id"])) is not None:
         g.update_node(_snode(s["id"]), actor="kernel", state="closed", attrs={"closed_as": why}, validate=False)
     g.log("kernel", f"session {s['id']} {why}", STORE)
+
+
+def _close_fork(g: Graph, sid: str, how: str = "merge") -> list[str]:
+    """The session's fork of /work (agents/forks.py) merged, kept or discarded once its commands end: lines for end, and
+    the conflicts a merge left in the shared lane for the model to reconcile (site-frame U72). Never stops end."""
+    from .agents import forks
+
+    try:
+        F = forks.at_store(graphs.hb().path)
+        if F is None or F.name(sid) not in F.names():
+            return []
+        name = F.name(sid)
+        alive = {r[0] for r in g.db.execute("SELECT id FROM k_nodes WHERE type = 'job' AND state = 'running'")}
+        said = forks.report(F.close(sid, how, alive=alive))
+    except Exception as e:  # noqa: BLE001
+        return [f"FORK: not closed ({type(e).__name__}: {e}); it closes as merged when it has been idle"]
+    for text in said["tasks"]:
+        workqueue.put(g, lane="user", kind="task", text=text, why=f"{sid}'s fork merged", priority=2.0)
+    if not said["lines"]:  # its commands still run: it closes when they end
+        return [f"FORK {name}: {how} once its running commands end"]
+    return said["lines"]
+
+
+def _carry_fork(old: str, new: str) -> None:
+    """The conversation goes on in `new`: what its fork has not merged yet (its commands still run) goes along, so the next
+    turn sees what they write (site-frame E110). Never stops the session."""
+    from .agents import forks
+
+    try:
+        F = forks.at_store(graphs.hb().path)
+        if F is not None:
+            F.carry(old, new)
+    except Exception:  # noqa: BLE001,S110 — the fork then merges when its commands end, and the new session begins its own
+        pass
+
+
+def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[dict[str, Any], str]:
+    """A session for a conversation, and the words that say so. `before`: the one it named, which is over — the
+    conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again).
+
+    A conversation is the chain of its sessions (handbook-entry-graph U70, A52): the new session carries its label, the
+    first session's id. It goes on only from the chain's last session: a session already gone on from starts a new
+    conversation. Going on, what the conversation read counts (gates.opened, gates._read: unless changed since), its
+    fork goes along, and what it handed on to the shared lane comes back. A new conversation begins from nothing."""
+    now = time.time() if now is None else now
+    old = sessions.known(g, before, STORE) if before.strip() else None
+    conv, then = "", ""
+    if old is not None:
+        c = sessions.conversation(old)
+        last = sessions.latest(g, STORE, c)
+        if last in (None, old["id"]):
+            conv = c
+        else:
+            then = last
+    if old is not None and old["closed"] is None:
+        _end(g, old, "ran out")
+    s, _ = sessions.open(g, STORE, "chat", now=now)
+    conv = conv or s["id"]
+    g.db.execute("UPDATE k_sessions SET label = ? WHERE id = ?", (conv, s["id"]))
+    s = dict(s, label=conv)
+    leavings.begin(g, leavings.folder(graphs.hb().path), s["id"], old["id"] if old else "")
+    back = 0
+    if old is not None and not then:
+        _carry_fork(old["id"], s["id"])
+        back = workqueue.take_back(g, conv, s["id"])
+    scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat", "conversation": conv})
+    seats = "".join(f"\n{x}" for x in review.assign(g, s["id"], now))  # other conversations' reviews, mandatory
+    return s, _said_so(before, old, then, s, conv, back) + seats
+
+
+def _said_so(before: str, old: dict[str, Any] | None, then: str, s: dict[str, Any], conv: str, back: int) -> str:
+    """What the SESSION line adds: which conversation this session goes on in, or that it begins one."""
+    if not before.strip():
+        return ""
+    if old is None:
+        return f" ({before.strip()!r} is no session of this store: this is a new one)"
+    if then:
+        return (f" ({before.strip()} is over and the conversation went on from it in {then}: this is a new conversation;"
+                f" to go on with that one, name {then})")
+    return (f" ({before.strip()} is over: this conversation goes on in {s['id']})\nCONVERSATION {conv}: what it read counts"
+            " unless changed since" + (f"; {back} item(s) it handed on are back in this session's lane" if back else ""))
 
 
 def _session(g: Graph, sid: str) -> dict[str, Any]:
@@ -127,8 +247,9 @@ def _session(g: Graph, sid: str) -> dict[str, Any]:
     try:
         s = sessions.get(g, sid, STORE)
     except sessions.SessionError:
-        raise WorkError(f"REFUSED: no open session {sid!r}. start opens one: it is the first call of every "
-                        "conversation, and every write names the session it returns. Nothing was written.") from None
+        raise WorkError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid, STORE)}. start opens one: it is the first call of every "
+                        "conversation, and pop(said=…) does when the user has written again; every write names the session "
+                        "they return. Nothing was written.") from None
     now = time.time()
     if now - s["active"] > IDLE:
         _end(g, s, "ran out")
@@ -151,6 +272,7 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
 DO = """\
 DO (what you see → what you do; read it here each time, it is not to be remembered)
   the user wrote                          → pop(session, said=<what they said, in a few words>), first, every message
+  a new chat goes on with earlier work    → start(session=<its last session>)
   an item is in hand                      → do that item and nothing else → ack(item, response=<what it came to>)
   it holds more than one piece of work    → ack(…, queue=[<each piece, in order>]), before the first is begun
   something new turns up (a failure, a fix, a check, a job to read back, a file to send)
@@ -168,7 +290,7 @@ def _feedback() -> list[str]:
     """For an administrator's conversation: how much stands on the site's list of what got in people's way."""
     list_, uid, admin = reports.here() or (None, "", False)
     n = len(list_.list(uid, True, ("open",))) if list_ is not None and admin else 0
-    return [f"FEEDBACK: {n} report(s) wait; pop(lane='{workqueue.FEEDBACK}') takes the one met most, and its ack answers it.", ""] if n else []
+    return [f"FEEDBACK: {n} report(s) wait; pop(lane='{workqueue.FEEDBACK}') takes the one met most, and its ack answers it (peek=True: the list).", ""] if n else []
 
 
 def _signals() -> list[str]:
@@ -320,7 +442,7 @@ def _store_notes() -> list[str]:
 
 
 def start(
-    session: Annotated[str, Field(description="A session to go on with (the same conversation, after a break); empty opens one.")] = "",
+    session: Annotated[str, Field(description="The last session of the conversation to go on with (after a break, or in a new chat that continues it): what the conversation read counts unless changed since, and what it handed on comes back. Empty: a new conversation. A session the conversation already went on from begins a new one.")] = "",
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
@@ -331,22 +453,24 @@ def start(
     from . import upkeep  # upkeep reads this module's names
 
     upkept = upkeep.run_sweep(g, now)  # at most once a day; it never stops a conversation from starting
+    there = leavings.folder(graphs.hb().path)
     with g.tx():
         for old in sessions.open_sessions(g, STORE):
-            if now - old["active"] > IDLE and old["id"] != session.strip():
+            if now - old["active"] > IDLE:
                 _end(g, old, "ran out")
-        if session.strip():
-            s = _session(g, session.strip())
+        before = sessions.known(g, session, STORE)
+        if goes_on := before is not None and before["closed"] is None:
+            s, said_so = _session(g, session.strip()), " (resumed)"
         else:
-            s, _ = sessions.open(g, STORE, "chat", now=now)
-            scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat"})
+            s, said_so = open_session(g, session, now)
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
-        if said.strip() or not session.strip():
+        leavings.ask(g, there, s["id"], now)
+        if said.strip() or not goes_on:
             workqueue.put(g, lane="session", session=s["id"], kind="card", ref=workqueue.INTAKE,
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
-    return "\n".join([f"SESSION {s['id']}" + (" (resumed)" if session.strip() else ""), *_store_notes(), *upkept, "",
+    return "\n".join([f"SESSION {s['id']}{said_so}", *_store_notes(), *upkept, "",
                       *have, "", *_due(g), *_feedback(), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g), "",
                       "IN HAND (taken for you; ack it when done):", first])
 
@@ -355,50 +479,18 @@ def start(
 
 def _topic(g: Graph, ref: str) -> dict[str, Any]:
     """A topic by its id or its name."""
-    ref = (ref or "").strip()
-    n = g.get_node(ref) if ref else None
-    if n is not None and n["type"] == "entry":
-        return n
-    rows = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (ref,)).fetchall()
-    if len(rows) == 1:
-        return g.node(rows[0][0])
-    raise WorkError(f"REFUSED: no topic {ref!r}. start lists the topics (id and name); entry_node(title) makes one. "
-                    "Nothing was written.")
-
-
-def _by_label(g: Graph, E: str, label: str) -> str | None:
-    """The node a topic routes to under this name: the route's label, else the node's own short name when
-    exactly one routed node has it (a route may carry another label than the name the node was added by)."""
-    r = g.db.execute("SELECT dst FROM k_edges WHERE src = ? AND type = 'ref' AND json_extract(attrs, '$.label') = ?",
-                     (E, label)).fetchone()
-    if r:
-        return r[0]
-    own = g.db.execute("SELECT e.dst FROM k_edges e JOIN k_nodes n ON n.id = e.dst WHERE e.src = ? AND e.type = 'ref'"
-                       " AND json_extract(n.attrs, '$.rid') = ?", (E, label)).fetchall()
-    return own[0][0] if len(own) == 1 else None
+    if E := naming.topic(g, ref):
+        return g.node(E)
+    raise WorkError(f"REFUSED: no topic {(ref or '').strip()!r}.{naming.offer(naming.topics_near(g, ref or ''))} start lists the "
+                    "topics (id and name); entry_node(title) makes one. Nothing was written.")
 
 
 def resolve(g: Graph, ref: str, topic: str = "") -> str:
-    """A node by its id, by `<topic>/<short name>`, or by its short name in `topic`."""
-    ref = (ref or "").strip()
-    if ref and g.get_node(ref) is not None:
-        return ref
-    named = g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (ref,)).fetchall()
-    if len(named) == 1:
-        return named[0][0]  # a topic, by its name
-    found = None
-    if "/" in ref:
-        t, label = ref.rsplit("/", 1)
-        try:
-            found = _by_label(g, _topic(g, t)["id"], label)
-        except WorkError:
-            found = None
-    elif topic:
-        found = _by_label(g, topic, ref)
-    if found is None:
-        raise WorkError(f"REFUSED: no node {ref!r}: name it by its id (n:…), by <topic>/<short name>, or by its short "
-                        "name in the topic of this call. Nothing was written.")
-    return found
+    """A node by its id, by `<topic>/<short name>`, or by its short name in `topic` (naming.py)."""
+    if found := naming.find(g, ref, topic):
+        return found
+    raise WorkError(f"REFUSED: {naming.lacking(g, ref)} A node is named by its id (n:…), by <topic>/<short name>, or by its "
+                    "short name in the topic of this call. Nothing was written.")
 
 
 def _name(g: Graph, node: str) -> str:
@@ -495,17 +587,26 @@ def add(
     type: Annotated[str, Field(description="directive (what the user is after: its intent, inferred) · criterion · reading (of a term, or one possible intent) · symbol · "
                                            "assumption · unknown · result (from outside) · object (a definition) · claim · "
                                            "approximation · parked · plan (a next action) · document")],
-    text: Annotated[str, Field(description=f"The one statement, at most {MAX_TEXT} characters. For a document: its title or path.")],
+    text: Annotated[str, Field(description=f"The one statement, at most {MAX_TEXT} characters: {ONE}. For a document: its title or path.")],
     topic: Annotated[str, Field(description="The topic it is routed from: an entry's id or name (start lists them).")],
     basis: Annotated[list[str] | None, Field(description="The nodes it rests on: ids, or short names of this topic (E3), or <topic>/<short name>.")] = None,
     state: Annotated[str, Field(description="Its state; empty takes the type's first (what the user states or what follows from it: on, confirmed, established).")] = "",
     by: Annotated[str, Field(description="Whose statement: user · model · entailed(<what it follows from>). Empty: user for a directive, else model.")] = "",
-    evidence: Annotated[str, Field(description="How it is known: the method and a locator (file:, chat:, a URL); for a model's proposal, 'closure: <what it was checked against>'.")] = "",
+    evidence: Annotated[str, Field(description=f"How it is known, at most {MAX_EVIDENCE} characters: the method and a locator (file:, chat:, a URL); for a model's proposal, 'closure: <what it was checked against>'.")] = "",
+    parts: Annotated[list[str] | None, Field(description="The other pieces of what was said, one piece each: each becomes its own node of the same type, by, state and evidence, linked to the first (on), so the whole is read back by following the links.")] = None,
 ) -> str:
-    """Add one node: one statement of one type, routed from one topic, resting on its basis. Refused when
-    the text holds more than one statement or runs long: write one node per statement and link them.
-    Returns the node's short name in the topic and its id."""
-    return put(G(), session, type, text, topic, basis, state, by, evidence, gated=True)[2]
+    """Add one node: one piece of information of one type, routed from one topic, resting on its basis. Refused
+    when the text holds more than one piece or runs long: give the other pieces as parts, or write one node per
+    piece and link them. Returns the node's short name in the topic and its id (and those of the parts)."""
+    for p in parts or []:
+        atom(p, "part")
+    rid, nid, line = put(G(), session, type, text, topic, basis, state, by, evidence, gated=True)
+    lines = [line]
+    for p in parts or []:
+        r2, n2, l2 = put(G(), session, type, p, topic, None, state, by, evidence, gated=True)
+        link(session, n2, "on", nid)   # the convention for a split-off piece (sys-restatement 4)
+        lines.append(f"{l2} · on {rid}")
+    return "\n".join(lines)
 
 
 def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[str] | None = None, state: str = "",
@@ -552,8 +653,11 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
             needs.append((None, f"{gates.LOOK_UP}{rid} asks: lookup(<its situation>, session), then open the "
                                 "one whose condition fits"))
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
+        beside = workqueue.hold(g, s["id"], nid, E["id"]) if gated else ""
+        if gated and by.lower().startswith("user"):  # a sample of what is written as the user's is reviewed (review.py)
+            review.wrote(g, s["id"], nid, time.time())
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
-    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + workqueue.queued_note(queued)
+    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + beside + workqueue.queued_note(queued)
 
 
 def _dependents(g: Graph, node: str) -> list[str]:
@@ -571,7 +675,8 @@ def _dependents(g: Graph, node: str) -> list[str]:
 def set_field(
     session: Annotated[str, Field(description="The session start returned.")],
     node: Annotated[str, Field(description="The node: its id, or <topic>/<short name>.")],
-    field: Annotated[str, Field(description="text · state · by · evidence; for a document also synced; for a topic: map · question · reviewed.")],
+    field: Annotated[str, Field(description=f"text (one statement, at most {MAX_TEXT} characters: {ONE}) · state · by · evidence (at most {MAX_EVIDENCE}: a method and a "
+                                            f"locator); for a document also synced (the version it was brought to, at most {MAX_SYNCED}); for a topic: map (at most {MAX_MAP}) · question · reviewed.")],
     value: Annotated[str, Field(description="The new value, whole (it replaces the old one; the log keeps the history).")],
 ) -> str:
     """Replace one field of one node. state takes one of the type's states, optionally with a note
@@ -616,7 +721,10 @@ def set_field(
         stamp = {"clock": g.clock()}
         if field == "text":
             text = atom(value)
+            before = near.taken_back(g, nid) if text != n["content"] else []
             g.update_node(nid, actor=ACTOR, content=text, attrs=stamp | ({"label": text} if n["type"] == work.DOCUMENT else {}))
+            if text != n["content"] and (n.get("origin") or "").lower().startswith("user"):
+                review.wrote(g, s["id"], nid, time.time())
             if deps := _dependents(g, nid):  # what rested on the old text is re-judged against the new one
                 said = (" set\nRESTS ON IT: " + "; ".join(deps[:SHOWN]) + (f"; and {len(deps) - SHOWN} more" if len(deps) > SHOWN else "")
                         + "\n  each: still holds, re-derive it, set it stale, or unlink this basis")
@@ -636,7 +744,7 @@ def set_field(
             g.update_node(nid, actor=ACTOR, attrs=stamp | {"evidence": _short(value, "evidence", MAX_EVIDENCE)})
         elif field == "synced" and n["type"] == work.DOCUMENT:
             g.update_node(nid, actor=ACTOR, attrs={"sync_clock": g.clock(), "plan": None,
-                                                   "sha": _short(value, "synced", 80) or None})
+                                                   "sha": _short(value, "synced", MAX_SYNCED) or None})
         else:
             raise WorkError("REFUSED: field is text, state, by or evidence (a document also takes synced). "
                             "Nothing was written.")
@@ -649,7 +757,8 @@ def set_field(
             gates.wrote(g, s["id"], "finished", nid)  # end asks for its check line where the topic's frame has one
         _touch(g, s, nid)
         queued = workqueue.needs_to_items(g, s["id"], needs)
-    return f"{_name(g, nid)} {field}{said or ' set'}" + workqueue.queued_note(queued)
+        beside = workqueue.hold(g, s["id"], nid, next(iter(_topics_of(g, nid)), ""), before) if field == "text" and text != n["content"] else ""
+    return f"{_name(g, nid)} {field}{said or ' set'}" + beside + workqueue.queued_note(queued)
 
 
 set_field = _rereads(set_field)
@@ -671,7 +780,8 @@ def link(
     session: Annotated[str, Field(description="The session start returned.")],
     src: Annotated[str, Field(description="The node the link leaves: its id, or <topic>/<short name>.")],
     type: Annotated[str, Field(description="basis (src rests on dst) · on (a plan or directive works on dst) · "
-                                           "replaces (src stands in place of dst) · member · of · under · "
+                                           "replaces (src stands in place of dst) · same · contradicts · narrows · apart (what the two are to "
+                                           "each other, held side by side) · member · of · under · "
                                            "awaits (a plan waits for dst, a job, to end)")],
     dst: Annotated[str, Field(description="The node the link reaches.")],
 ) -> str:
@@ -695,7 +805,7 @@ def link(
 def unlink(
     session: Annotated[str, Field(description="The session start returned.")],
     src: Annotated[str, Field(description="The node the link leaves.")],
-    type: Annotated[str, Field(description="basis · on · replaces · member · of · under · awaits")],
+    type: Annotated[str, Field(description="basis · on · replaces · same · contradicts · narrows · apart · member · of · under · awaits")],
     dst: Annotated[str, Field(description="The node the link reaches.")],
 ) -> str:
     """Take one link away. Both nodes stay."""
@@ -734,10 +844,13 @@ def carry(
 def end(
     session: Annotated[str, Field(description="The session start returned.")],
     idle: Annotated[str, Field(description="Only when nodes were written and the user asked nothing: why.")] = "",
+    fork: Annotated[str, Field(description="What becomes of this session's fork of /work: merge (into /work for everyone; "
+                                           "the default) · keep (kept apart, merged or discarded later with fork()) · discard.")] = "merge",
 ) -> str:
     """Close the session, before the reply. Nothing holds it open: what it pushed and did not do goes to the
     shared queue, an error in a topic it worked in is queued there for the next session of that topic, and the
-    open directives of those topics are listed (they stay in their topics)."""
+    open directives of those topics are listed (they stay in their topics). Its fork of /work is merged (or kept, or
+    discarded) once its commands have ended; what does not merge is queued to be reconciled, not asked about."""
     g = G()
     with g.tx():
         s = _session(g, session)
@@ -773,6 +886,12 @@ def end(
         out += "\nQUEUED FOR A LATER SESSION (shared lane):\n" + "\n".join(handed[:SHOWN])
     if lines:
         out += "\n" + "\n".join(lines)
+    with g.tx():
+        forked = _close_fork(g, s["id"], fork)
+    if forked:
+        out += "\n" + "\n".join(forked)
+    if left_there := leavings.end(g, leavings.folder(graphs.hb().path), s["id"]):
+        out += "\n" + "\n".join(left_there)
     if notes:
         out += "\nNOTED (nothing is held open by these):\n  " + "\n  ".join(list(dict.fromkeys(notes))[:SHOWN])
     return out

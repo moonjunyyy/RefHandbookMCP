@@ -1,6 +1,6 @@
 // An app's pages (docs/frame.md §1.8). There is one kind of app: the module the site file names draws into the element
-// the site's shell hands it, with the context below, at the paths it declared (me.pages). Whether the module was built
-// with the shell (web/src/apps) or as an app of its own (apps/), the page has the same header, the same parts, the same
+// the site's shell hands it, with the context below, at the paths it declared (me.pages). Wherever the module was built
+// (apps/<id>, or a repository of the app's own), the page has the same header, the same parts, the same
 // ways of moving about and of being left. A widget (widgets.ts) is the same bargain for a cell of the main page.
 
 import { bring } from './bring';
@@ -9,15 +9,16 @@ import { lang, t } from './i18n';
 import { href, parts, ref } from './others';
 import { api, go } from './parts';
 import { Store, store } from './store';
+import { arrive, depart, dress } from './wear';
 
 /** What the site hands any piece of an app, a page or a widget. */
 export interface HostContext { frame: typeof frame; prefs: typeof prefs; t: typeof t; lang: string; theme: string; go: typeof go; api: typeof api;
                                href: typeof href; ref: typeof ref; parts: typeof parts }
 
 /** What a page is drawn with. `app`: the app's id; `card`: its words, when it has a card; `path`: the address asked for
- * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: a stylesheet of the app's own
- * (a file under `base`, or a path), there before the page is drawn and gone when it is left; `guard`: while `at` is on the
- * page and `dirty()`, the person is asked before anything takes them from it; `move`: another address of the app's own,
+ * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: one more
+ * stylesheet, for this page alone (a file under `base`, a path, or an address: what every page of the app is dressed in, its
+ * module says — wear.ts); `guard`: while `at` is on the page and `dirty()`, the person is asked before anything takes them from it; `move`: another address of the app's own,
  * drawn by the app in the same page — false when they were asked and stay. */
 export interface AppContext extends HostContext { app: string; card: Card | null; path: string; base: string; store: Store;
                                                   style: (file: string) => Promise<void>; guard: (at: HTMLElement, dirty: () => boolean) => void;
@@ -25,7 +26,7 @@ export interface AppContext extends HostContext { app: string; card: Card | null
 
 /** What leaving a page does: the shell calls it once, before anything else is drawn in the element. */
 export type Leave = () => void;
-export type AppModule = { default: (host: HTMLElement, ctx: AppContext) => void | Leave | Promise<void | Leave> };
+export type AppModule = { default: (host: HTMLElement, ctx: AppContext) => void | Leave | Promise<void | Leave>; styles?: readonly string[] };
 
 export const hostContext = (): HostContext => ({ frame, prefs, t, lang: lang(), theme: frame.theme, go, api, href, ref, parts });
 
@@ -44,18 +45,10 @@ export function mayLeave(): boolean {
 /** What the document is told when a page moved to another address by itself (ctx.move): the shell keeps where the person is. */
 export const MOVED = 'page-moved';
 
-/** The context of a page, and how what it put in the document's head goes away with it. */
-export function pageContext(app: string, path: string): { ctx: AppContext; clear: Leave } {
+/** The context of a page drawn into `host`, and how what it put in the document goes away with it. */
+export function pageContext(app: string, path: string, host: HTMLElement, page = arrive()): { ctx: AppContext; clear: Leave } {
   const base = `/apps/${app}/`;
-  const sheets: HTMLLinkElement[] = [];
-  const style = (file: string): Promise<void> => new Promise(done => {
-    const el = document.createElement('link');
-    el.rel = 'stylesheet';
-    el.href = file.startsWith('/') ? file : base + file;
-    el.onload = el.onerror = () => done();  // a sheet that does not come leaves the page in the site's own look
-    sheets.push(el);
-    document.head.append(el);
-  });
+  const style = (file: string): Promise<void> => dress(new URL(file, location.origin + base).href, page);
   const guard = (at: HTMLElement, dirty: () => boolean): void => { drafts.push({ at, dirty }); window.addEventListener('beforeunload', closing); };
   const move = (to: string): boolean => {
     if (!mayLeave()) return false;
@@ -64,7 +57,7 @@ export function pageContext(app: string, path: string): { ctx: AppContext; clear
     return true;
   };
   return { ctx: { ...hostContext(), app, card: frame.cards.find(c => c.id === app) ?? null, path, base, store: store(app), style, guard, move },
-           clear: () => { for (const el of sheets.splice(0)) el.remove(); drafts = []; window.removeEventListener('beforeunload', closing); } };
+           clear: () => { depart(page, host); drafts = []; window.removeEventListener('beforeunload', closing); } };
 }
 
 const norm = (x: string) => x.replace(/\/$/, '') || '/';
@@ -80,8 +73,8 @@ export function pageAt(path: string): Page | null {
 }
 
 /** Draw a page with an app's own function, and say how to leave it: what the app does, then what the site put there for it. */
-export async function drawPage(draw: AppModule['default'], host: HTMLElement, app: string, path: string): Promise<Leave> {
-  const { ctx, clear } = pageContext(app, path);
+export async function drawPage(draw: AppModule['default'], host: HTMLElement, app: string, path: string, here?: object): Promise<Leave> {
+  const { ctx, clear } = pageContext(app, path, host, here);
   try {
     const leave = (await draw(host, ctx)) ?? null;
     return () => { try { leave?.(); } finally { clear(); } };
@@ -90,7 +83,10 @@ export async function drawPage(draw: AppModule['default'], host: HTMLElement, ap
 
 /** Draw an app's page into `host`: its module, imported once, with its context. The answer is how to leave it. */
 export async function mountPage(host: HTMLElement, page: Page, path: string): Promise<Leave> {
-  const mod = await bring<AppModule>(page.module);
-  if (typeof mod.default !== 'function') throw new Error(`${page.module}: no default export`);
-  return drawPage(mod.default, host, page.app, path);
+  const here = arrive();
+  try {
+    const mod = await bring<AppModule>(page.module);
+    if (typeof mod.default !== 'function') throw new Error(`${page.module}: no default export`);
+    return await drawPage(mod.default, host, page.app, path, here);
+  } catch (e) { depart(here, host); throw e; }
 }

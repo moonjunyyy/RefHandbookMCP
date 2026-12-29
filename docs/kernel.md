@@ -241,21 +241,58 @@ rule below.
   it over the policy's `disk_mb` is stopped (one that is over it already may not grow it: it is in the
   shell that files are removed). It is measured beside the jobs, by one `du` at a time however many run,
   and no job waits for it: a workspace of a million files takes seconds to walk, minutes on a slow disk.
+- **Processors** (`agents/cores.py`): a run stands on as many processors as its policy's `cpus`, those the other runs use
+  least, and what asks how many there are (`nproc`, `os.cpu_count()`, `make -j$(nproc)`, a test runner's `auto`) is told that
+  number. A share of time alone is not something a program can read: told the machine's 32 while it may use 8, it starts 32
+  workers, which use the share up in the first quarter of every tenth of a second and stand still for the rest (a matrix
+  product took 2.2 s instead of 0.36, everything beside it was up to 70 ms late). All the runs together leave the machine a
+  fifth of its memory.
 - **Side by side**: a job is a process of its own, and a thread of the runner that waits for it. How many
   of one container run at once is its policy's `concurrent`, over all of the user's conversations; the
-  next ones are `queued`, and their promise says what they wait for (`WAITS`). A store runs at most 32
+  next ones are `queued`, and their promise says what they wait for (`WAITS`). A place that comes free goes to the
+  conversation (or run of agents) that has the fewest, and while more than one asks, a quarter of the places (of four or
+  more) is not for one that has some: thirty commands sent at once leave another's `ls` a place. One alone has them all.
+  A store runs at most 32
   (`refhandbook runner --workers`). A tool call holds the server's lock while it reads or writes the
   store and lets go of it while it waits for a job. A client may still send the calls of one message one
-  after the other: those that need not wait for each other are given `wait=0`.
+  after the other: those that need not wait for each other are given `wait=0`. A call that waits has a thread of the server,
+  of which there are 512 (`remote.Calls`; the library's own 40 were for all users together, and one client could take them).
 - **The host never follows a name the sandbox can write**: `files` walks paths on directory
   descriptors with O_NOFOLLOW and opens only regular files (O_NONBLOCK, then fstat).
 
 Open: every user's jobs run as the runner's uid outside the namespaces. `Spec.outside_uid` maps a
 per-user id, but it needs a runner with CAP_SETUID and per-user ownership of the workspaces.
 
+## Forks of /work
+
+Each conversation's commands see `/work` through a fork of their own (`agents/forks.py`; site-frame U94 · U95), so
+two conversations on one sandbox do not write over each other while they work. The fork is the asker's (the session
+named, else the connection: `cap_api.asker`), opened by its first command.
+
+- **Mount** — a command of a fork mounts `/work` as an overlay: its own upper (`<job>/fork-upper`) over the fork's
+  layers (newest first), the fork's base and the trunk (`<db>.sandbox/work`) last. When the command ends its upper
+  becomes the fork's newest layer; the layers fold into one while none of the fork's commands runs. An agent's
+  commands (it has its branches), a layer build's and a form's bind the trunk as before. `RHB_FORKS=0` turns forks off.
+- **Fork point** — what a fork sees of the trunk stays as it was when the fork opened. Before a merge changes the
+  trunk, and before the trunk's own writers do (the site's file view, `files` with no session, uploads: the
+  `Workspace` overrides of the file core), every other open fork keeps the path's old version in its base (a hard
+  link, or a copy for a write in place), or a whiteout where the path is new.
+- **Close** — `end(fork=…)`: merge (the default) into the trunk, keep (renamed `<name>.kept-<stamp>`, settled later
+  with `fork(action='merge' | 'discard', name=…)`) or discard. A fork whose commands still run closes when they end;
+  one idle for two hours closes as merged (`Runner.poll`). A conversation ends its session each turn: what its fork
+  has not merged by then (its commands still run) goes on with it into the next session (`Forks.carry`, site-frame
+  E110), whose commands write the same fork and whose end closes it.
+- **Merge** — only while no other fork has a command running (the trunk is a lower of each). Path by path against
+  the fork's base: what only the fork changed is taken; a text both changed is merged three ways
+  (`git merge-file`); otherwise the side merged first stays at the path and this fork's goes beside it as
+  `<path>.conflict-<fork>`, and a task to reconcile it goes to the shared lane. Nothing is asked of the user: a
+  conflict between conversations is the model's to resolve (site-frame U72).
+- **Files** — `files(session=…)` reads and writes the session's fork (its writes are a layer of it), as its commands
+  see it; without a session, the trunk.
+
 ## The approval page
 
-`/approvals`, pages of the site's own (`web/src/pages/approvals.ts`) over the API `/approvals/api/v1`
+`/approvals`, pages of the site's own (`apps/refhandbook/src/approvals.ts`) over the API `/approvals/api/v1`
 (`agents/approvals.py`), behind the site sign-in (nginx passes the SSO's X-Auth-Token for the audience `refhandbook`,
 and asks for the password again on a remembered device). Two views, and a page of its own for each thing they name:
 
@@ -265,7 +302,7 @@ and asks for the password again on a remembered device). Two views, and a page o
 - **기능 기록** (`/approvals/records`, `/approvals/records/<kind>/<name>`): every capability record, its settings, body, who uses it
   and its history; rename, review, deprecate, remove, restore, a new version.
 
-The sandbox itself has a menu of its own, `/sandbox` (`web/src/pages/sandbox.ts` over `/sandbox/api/v1`,
+The sandbox itself has a menu of its own, `/sandbox` (`apps/refhandbook/src/sandbox.ts` over `/sandbox/api/v1`,
 `agents/containers.py`; the same channel, sign-in and checks). It says the records by what they are — a policy on an image
 is a container, a layer built on one a unit — and asks for nothing a container does not have:
 

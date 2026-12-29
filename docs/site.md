@@ -207,6 +207,7 @@ Name and email are personal data. What the portal does about it:
 - Collects only username and purpose as required; name and email are optional and say what they are for.
 - Shows a consent notice (items, purpose, retention, the right to refuse) and requires agreement
   before a request is accepted. Set `PORTAL_PRIVACY_CONTACT` to name who answers questions about it.
+  (Where a reader of the public posts writes to is `contact` in `[site]`, which also puts up the page on reports: docs/blocking.md.)
 - Deletes request data as soon as it is decided, or after the TTL. A copy of the store made for an update
   ("The stores") may hold it at most 30 days more.
 - Keeps names out of `gecos`, and rule `{4}` in `deploy/slapd-acl.ldif` makes `cn`, `sn`,
@@ -258,9 +259,9 @@ own app, and a `public` route clears any token header. Adding a service: an `app
 name in `apps` of `deploy/site.toml`, then `sudo deploy/install.sh`.
 
 **One kind of app.** An app's pages are drawn by its `module`, an ES module the site's shell mounts at the paths the
-app's `app.toml` names in `pages` (docs/frame.md §1.8): the calendar's is built with the shell (`web/src/apps/`, published
-at `/apps/site/apps/<id>.js`), 글타래's by the app itself (`module = "app.js"`, under `/apps/wordgen/`), and nothing else
-differs. nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
+app's `app.toml` names in `pages` (docs/frame.md §1.8). Every app is built in a folder of its own (`apps/<id>`, or its own
+repository: `module = "app.js"`, published at `/apps/<id>/app.js`); what `web/` holds is the shell, the frame and what the apps
+share (docs/apps.md "앱의 폴더"). nginx answers every page path with the shell; `/auth/api/v1/me` tells it whose page each path is.
 
 **Apps the site hosts.** A browser app (a built `dist/`, such as 글타래) needs no server of its
 own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in, and with
@@ -268,8 +269,9 @@ own: one with a `build` has its files served at `/apps/<id>/` behind the sign-in
 (`portal/apps.py`, the `<site>-apps` unit), so what they save follows their account. Tokens for it
 are minted for the app's id alone, and the store checks the app in the path against them: one app's
 token does not open another's data. The installer publishes the build `build` names in the app's folder
-(`apps/WordGenerator/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the module
-its `app.toml` names. Until a build with its module is published, the app's address stays the document of the build it has.
+(`apps/inference/dist`), or one build alone: `sudo deploy/install.sh --app <id> <dist>` — refused without the modules
+its `app.toml` names, and when it asks the site for what the site does not have (a name of the frame, a shared module): it was
+built with a newer one. Until a build with its module is published, the app's address stays what it was.
 
 How it fits together:
 - nginx asks the SSO (`/auth/check`) before every protected request. A browser is known by the
@@ -315,15 +317,17 @@ pages, as long as the API keeps its version.
 |---|---|
 | `/`, `/apps`, `/app/<id>`, `/settings` | the shell (`web/app.toml`: a build, `pages`, no module): nginx answers each with its `index.html` |
 | `/account/…`, `/agents/…`, `/approvals/…`, `/sandbox/…`, `/projects/…`, `/calendar`, `/vault/…`, `/files/…`, `/board`, `/handbook`, `/apps/<id>/` | the shell too, which mounts the module of the app that names the path |
-| `/apps/site/apps/<id>.js`, `/apps/site/parts/<id>.js` | the modules of the apps whose code is in `web/`, each built by itself (`web/src/apps/`), and what they lend each other |
+| `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | an app's modules — its pages, its widgets on the main page, what it lends the others — with its words and its style beside them (`apps/<id>/src/`, built by `web/app.mjs`) |
 | `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
+| `/apps/<id>/…` of an app nobody installed, `/apps/site/api/v1/{shelf,apps,offers,decisions}` | the apps people hand in, once an administrator took them (`portal/shelf.py`, the `<site>-apps` unit; docs/apps.md "설치 없이 내는 앱"); what is no file of theirs is answered with the shell; `decisions` is a `fresh` route |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
-| `/apps/site/widgets/<app>.js` | the widget modules of the apps the pages app draws (the calendar, the notes, the projects, the board), built with it |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
-| `/approvals/api/v1/…` | what waits for the user and what they settled: grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
-| `/sandbox/api/v1/…` | the sandbox: containers, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
+| `/auth/api/v1/acting`, `/auth/exchange` | how far a person lets a model go in each app, and the token it goes with (`portal/acting.py`, docs/apps.md "모델이 앱을 다루는 길"); the exchange answers the handbook's own key and no cookie |
+| `/approvals/api/v1/…` | what waits for the user and what they settled: acts in the apps, grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
+| `/sandbox/api/v1/…` | the sandbox: containers, how much is used, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
+| `/photos/api/v1/…` | the photo folders, of the same service (`portal/photos.py`, docs/photos.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
 | `/handbook/api/v1/…` | the knowledge graph of the person signed in, read-only: the topics and what joins them, one topic opened into its rows, one node (`refhandbook/graph_api.py`); `/handbook` draws it |
 | `/auth/login`, `/auth/expired`, `/login` (Claude's consent) | server pages: who someone is, and whether Claude may act for them, are decided there |
@@ -345,10 +349,13 @@ Building and publishing the pages:
 npm ci && npm run build                  # web/dist, and the apps built here (apps/*/dist): one npm workspace
 sudo deploy/install.sh                   # publishes web/dist with everything else, or alone:
 sudo deploy/install.sh --app site web/dist
+sudo deploy/install.sh --back inference  # an app as it was before its last change
 ```
 
 Until the pages app is published, its paths stay with the services that answered them before (the
-installer renders nginx from what is published), so an update never leaves a path unanswered.
+installer renders nginx from what is published). The site and the apps of this repository are built together: with the one
+built and another not, the installer stops before it changes anything and says which, so that no address is left with
+nothing to answer it.
 
 Updates do not refuse anyone:
 
@@ -358,10 +365,24 @@ Updates do not refuse anyone:
   services one at a time. (Moving onto the sockets the first time stops each service once: it holds
   the port the socket needs.)
 - A published app is a directory per build, and `/apps/<id>` a symlink swapped onto the new one in a
-  single rename: nginx serves the old build or the new one, never a half-copied one. The previous
-  build is kept.
-- nginx is reloaded, not restarted. The runner resumes its agents after a restart (their leases
-  expire and the next runner takes them).
+  single rename: nginx serves the old build or the new one, never a half-copied one. A build that is
+  served already is not published again, so the one kept beside it is the one from before a change, however often the
+  site was installed since; `--back <id>` serves it, and again brings back the other. The service an app calls, and the
+  site's frame, are not put back with it.
+- nginx is reloaded, not restarted.
+- **What runs, runs on.** The runner's unit has instances, `<name>-runner@<when>`. The installer starts the next one, which
+  says when it is at work (`Type=notify`); from then on it takes what is asked for. Only then is the one before told
+  (SIGUSR1) to take nothing more: a command it has begun it ends, one of an hour too; an agent goes over between two of its
+  steps; then it leaves by itself. While it does there are two (`systemctl list-units '<name>-runner@*'`), which is
+  safe at one store: a job is claimed, and an agent leased, by compare-and-swap. The one that was started last is the one a
+  boot starts. If it does not come up, the one before goes on and the installer says so. (A `systemctl stop` ends what runs.)
+- **An answer under way** has 10 s when its service is replaced (`--timeout-graceful-shutdown`); a call that waits for a job
+  gets the job's promise at once, so that nobody waits at the door for it.
+- **An open window** holds the code it was opened with. As it goes from one page to the next the shell asks for its own
+  document and the app's module by their ETags, and when either is another now, the address is loaded as a document
+  (`web/src/main.ts`, `web/frame/bring.ts` `anew`). A page with something unsaved asks before it is left, as always.
+- **The time of two versions is kept short.** The packages are fetched and the stores tried on this version while the one
+  before runs: what takes long, or says no, comes before the first file is changed. A file of the code is replaced whole.
 
 ### What a browser keeps, and what goes packed
 
@@ -392,12 +413,15 @@ What people meet changed → the version goes up, in the same change:
    the third for a repair, the first when something people relied on goes away.
 2. `src/refhandbook/releases/<version>.md`: what changed, written for the people who use the site — a title (at
    most 80 characters, with the version in it), then at most 4000 of Markdown, in the order they will meet it, saying
-   what to do where a thing they did works differently. No names of files, branches or modules.
+   what to do where a thing they did works differently. No names of files, branches or modules, and nothing about
+   the law: what a change answers to there is said in the docs.
 3. `tests/stores/<the version before>/`: its stores as its own code makes them (`tests/stores/make.py`), for this and
    every later version to be tried on ("The stores", below).
+4. A layer of the test bed for the version before: its commit and what people did with it (docs/bed.md, "Layers"). Then
+   `tests/bed/bed.py try .` installs this one over them, on a host made small, before it is installed on the real one.
 
 After the deploy the board offers it to an administrator as a draft notice (docs/board.md); posting it is theirs.
-`tests/refhandbook/test_reports.py` holds the three together.
+`tests/refhandbook/test_reports.py` and `tests/portal/test_bed.py` hold these together.
 
 ## The stores: copied, then moved
 
@@ -502,9 +526,7 @@ R10–R16).
 
 The module is an ES module the frame imports from the app's own path; its default export draws into
 the cell: `export default (host, ctx) => …`, with `ctx = { frame, prefs, t, lang, theme, go, api,
-card, widget }`. An app the pages app draws (the calendar, the notes, the projects) has no files of
-its own, so its module is the pages app's: `module = "/apps/site/widgets/<app>.js"`, built from
-`web/widgets/<app>.ts` with the app's pages (`web/build.mjs`),
+card, widget }`. It is a file of the app's own build (`widgets = "widgets.js"`, from `apps/<id>/src/widgets.ts`),
 one module per app that reads `ctx.widget.id` for which of its widgets to draw. It calls its own app's API (`/apps/<id>/api/…`) with the site cookie, as the app's
 pages do, and styles itself with the tokens and the parts. Every app also has a *launcher* widget
 (its mark, name and links), the one shown when it declares no module and the one a failing module
@@ -535,7 +557,7 @@ each other language has a catalog, falling back to the Korean.
 
 | where | how | catalog |
 |---|---|---|
-| the pages (`web/`) | `t('…', {values})`, `n_()` in tables, each app's own (`words`, `web/frame/i18n.ts`) | `web/src/i18n/en/<app>.ts`, the shared modules' `web/shared/<n>/i18n/en.ts`, the frame's `web/frame/i18n/en.ts` |
+| the pages (`web/`, `apps/`) | `t('…', {values})`, `n_()` in tables, each app's own (`words`, `web/frame/i18n.ts`) | each app's `src/i18n/en.ts`, the shell's `web/src/i18n/en/site.ts`, the shared modules' `web/shared/<n>/i18n/en.ts`, the frame's `web/frame/i18n/en.ts` |
 | server pages, messages | `t("…", **values)`, `N_()` in tables (`portal/i18n.py`); templates `{{ t('…') }}` | `portal/locale/en.py` |
 
 The language of a request: the person's setting (the site-wide `lang` cookie, which the pages write
@@ -543,6 +565,14 @@ from their settings; `auto` follows the browser), else the browser's Accept-Lang
 `portal.i18n.Language` (ASGI middleware, on the sign-in, the portal and the handbook) decides it
 once per request for everything under it. `tests/portal/test_i18n.py` fails on Korean left outside
 t() and on a text with no English; adding a language is a catalog per side and its code in `LANGS`.
+
+## What anyone reads
+
+Each person's blog is read on a host of its own (`blog.<realm in lowercase>/@name`, or `[site] public_host`), without a
+sign-in, and written on the site at `/blog`. Neither the site's cookie nor any of its APIs is on that host; an app that
+declares `open = true` stands there too. Its pages may ask the site one thing, who is reading: `to_reader` in
+`src/portal/api.py` is the only CORS the site answers. How it is turned on, what a router in front needs, and how a page to work with is put in a
+post: [docs/blog.md](blog.md).
 
 ## Not included (on purpose)
 

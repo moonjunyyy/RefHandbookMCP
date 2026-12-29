@@ -55,12 +55,22 @@ cat: notes.txt: No such file or directory
 /job/script: line 2: rsync: command not found
 """
     assert missing_commands(out) == ["/usr/bin/time", "rsync", "less"]
+    # a word in back quotes inside double quotes is run by the shell: it is no command the container should have had
+    out = b"/job/script: line 1: sorry: command not found\n/job/script: line 2: rsync: command not found\n"
+    assert missing_commands(out, 'git commit -m "closes the `sorry` of S4"\nrsync -a a b') == ["rsync"]
 
 
 def test_a_refusal_is_counted_by_its_shape_not_by_what_it_was_about():
     a, b = (shape_of(f"REFUSED: no topic '{x}'. start lists the topics.") for x in ("geo", "n:3fc0"))
     assert a == b == "no topic …"
     assert shape_of("/board/api/v1/shares/9f3a11") == "/board/api/v1/shares/…"
+    # a label alone says nothing of what went wrong, and what stands after it may be somebody's
+    assert shape_of("query: no such column: foo. One SELECT …", "query") == "no such column"
+    assert shape_of('query: near "FORM": syntax error. One SELECT', "query") == "near …: syntax error"
+    for path in ("/Vault/my diary/secret.md", "/Vault/notes/secret.md", "secret.md", "'/work/x y'"):
+        said = shape_of(f"{path}: not a text (912 bytes): download it, or look at it in the shell")
+        assert "not a text" in said and "secret" not in said and "/work" not in said, said
+    assert shape_of("no script 'x' in force. scripts: mine, yours") == "no script … in force"
 
 
 @pytest.fixture
@@ -104,6 +114,23 @@ def test_a_model_leaves_a_word_and_an_administrators_conversation_takes_the_one_
     work_api.end(s)  # what was taken and not answered is on the list still
     assert [r["source"] for r in kept.list("root", True, ("open",))] == ["model"]
     assert not g.db.execute("SELECT 1 FROM k_queue WHERE lane = 'user' AND ref LIKE 'report:%'").fetchone()
+
+
+def test_the_reports_are_taken_before_the_sessions_own_items_and_the_whole_list_is_read_without_taking(desk):
+    kept, who = desk
+    for i in range(12):
+        reports.seen(f"no such command in the container: tool-{chr(97 + i)}", at="sandbox")
+    s = work_api.start(said="look at the reports").split()[1]  # its intake is mandatory, and in hand
+    workqueue.push(s, "a piece of its own")
+    g = graphs.G()
+    before = g.db.execute("SELECT COUNT(*) FROM k_queue").fetchone()[0]
+    listed = workqueue.pop(s, lane="feedback", peek=True)
+    assert "REPORTS (12 open)" in listed and all(f"tool-{chr(97 + i)}" in listed for i in range(12))
+    assert g.db.execute("SELECT COUNT(*) FROM k_queue").fetchone()[0] == before  # read, not taken
+    workqueue.put(g, session=s, kind="card", ref="sys-types", mandatory=True)
+    assert "report:" in workqueue.pop(s, lane="feedback").split("\n", 1)[0]
+    who["uid"] = "moon"
+    assert "administrator's to take from" in workqueue.pop(s, lane="feedback", peek=True)
 
 
 def test_where_there_is_no_list_a_word_waits_in_the_shared_queue(hb, monkeypatch):

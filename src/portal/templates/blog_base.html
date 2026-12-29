@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="{{ post.lang if post else lang }}"{% if worn %} data-look="{{ worn }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ name }}{% endblock %}</title>
+  <meta property="og:site_name" content="{{ name }}">
+  {% block head %}{% endblock %}
+  {% with of = blog or (post.blog if post else None) %}<link rel="alternate" type="application/atom+xml" title="{{ of.title if of else name }}" href="{{ at(of.href) if of else '' }}/feed.xml">{% endwith %}
+  <script src="/auth/static/theme.js"></script>
+  <link rel="stylesheet" href="/auth/static/style.css">
+  <link rel="stylesheet" href="/auth/static/blog.css">
+  {% for f in fonts %}<link rel="stylesheet" href="{{ f }}" data-look-font>
+  {% endfor %}
+</head>
+<body class="blog">
+<header>
+  <a class="brand" href="/" id="brand">{{ name }}</a>
+  <nav id="nav">{% for a in frame.open %}<a href="{{ a.href }}">{{ a.title }}</a>{% endfor %}</nav>
+</header>
+<main id="main">
+  {% block content %}{% endblock %}
+  {% if contact and not report %}<p class="muted small blog-word"><a href="/_/report">{{ t('글 신고와 막기') }}</a></p>{% endif %}
+</main>
+<script type="module" src="/auth/static/blog.js"></script>
+</body>
+</html>

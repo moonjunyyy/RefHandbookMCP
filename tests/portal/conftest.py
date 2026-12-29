@@ -21,16 +21,18 @@ storage = true
 module = "app.js"
 build = "dist"
 widgets = "widget.js"
+open = true
+opens = { "board.json" = "?from={file}" }
 [widget]
 boards = { size = "1x1" }
 [ko]
-title = "수식 플립플롭"
+title = "수학 샌드박스"
 description = "식의 꼴을 손으로 바꾸는 작업판"
 about = "식의 부분을 끌어 옮깁니다. 작업판은 계정에 남습니다."
 [ko.widget]
 boards = { title = "최근 작업판", description = "최근에 연 작업판으로 바로" }
 [en]
-title = "Equation Flip-Flop"
+title = "Math Sandbox"
 description = "Reshape equations by hand"
 about = "Drag parts of an expression. Boards stay with your account."
 [en.widget]

@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import stat
 import threading
@@ -43,6 +44,7 @@ SHARED_DIR, SHARED_FILE = 0o2770, 0o660  # what the web makes in a project's sto
 COUNTED = 400  # folders of one listing whose entries are counted (each is opened for it)
 WALKED = 50_000  # entries a folder's total is taken over at most: past it the total is said to be at least that
 RUNS_AS_PAGE = ("image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml")  # only downloaded
+RANGE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")  # one range of bytes
 log = logging.getLogger("portal.filecore")
 
 
@@ -51,6 +53,14 @@ def rename_noreplace(src: str, dst: str, src_fd: int, dst_fd: int) -> None:
     from refhandbook.agents.sandbox import rename_noreplace as rename
 
     rename(src, dst, src_fd, dst_fd)
+
+
+NEAR = 0.8  # of its limit: from here on a place is said to be nearly full, to the person and to the model
+
+
+def fullness(used: int | None, limit: float | None) -> str:
+    """How a place stands to its limit: '' (well inside, or not known), near, over."""
+    return "" if used is None or not limit or used < NEAR * limit else "near" if used <= limit else "over"
 
 
 class Files:
@@ -158,6 +168,13 @@ class Files:
             return out
         finally:
             os.close(d)
+
+    def room(self) -> dict[str, Any]:
+        """How near the place is to where it holds no more: {size, limit, full}, of the filesystem it is on (a dataset of its
+        own has its quota for the whole). What is held to another limit says so in its own `room`."""
+        v = os.statvfs(self.top)
+        size, limit = (v.f_blocks - v.f_bfree) * v.f_frsize, (v.f_blocks - v.f_bfree + v.f_bavail) * v.f_frsize
+        return {"size": size, "limit": limit, "full": fullness(size, limit)}
 
     def info(self, rel: str) -> dict[str, Any]:
         """One entry in full: what the listing says of it, and for a folder what is in it all the way down — files,
@@ -601,13 +618,38 @@ def shown(name: str) -> dict[str, str]:
             "Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff"}
 
 
-async def file_chunks(f: IO[bytes]) -> AsyncIterator[bytes]:
-    """An open file's bytes, read off the event loop."""
+async def file_chunks(f: IO[bytes], length: int | None = None) -> AsyncIterator[bytes]:
+    """An open file's bytes from where it stands (`length` of them; None: to its end), read off the event loop."""
     try:
-        while chunk := await anyio.to_thread.run_sync(f.read, STREAM):
+        while (length is None or length > 0) and (chunk := await anyio.to_thread.run_sync(f.read, STREAM if length is None else min(STREAM, length))):
+            if length is not None:
+                length -= len(chunk)
             yield chunk
     finally:
         f.close()
+
+
+def part(f: IO[bytes], size: int, asked: str) -> tuple[int, dict[str, str], AsyncIterator[bytes]]:
+    """An open file as an answer to a request whose Range header says `asked` (RFC 9110 §14): the status, the headers and
+    the bytes. One range is answered with that part — a film is wound in, a document's page read, without the rest of the
+    file; no range, several, or one that is not read as bytes: the whole; one past the end: 416."""
+    whole = {"Accept-Ranges": "bytes", "Content-Length": str(size)}
+    m = RANGE.fullmatch(asked.strip())
+    if not m or not (m[1] or m[2]):
+        return 200, whole, file_chunks(f)
+    start, end = (max(size - int(m[2]), 0), size) if not m[1] else (int(m[1]), min(int(m[2]) + 1, size) if m[2] else size)
+    if m[1] and m[2] and int(m[2]) < start:  # not a range: read as if none was asked
+        return 200, whole, file_chunks(f)
+    if start >= end:
+        f.close()
+        return 416, {"Accept-Ranges": "bytes", "Content-Range": f"bytes */{size}", "Content-Length": "0"}, _nothing()
+    f.seek(start)
+    return 206, {"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end - 1}/{size}", "Content-Length": str(end - start)}, file_chunks(f, end - start)
+
+
+async def _nothing() -> AsyncIterator[bytes]:
+    for chunk in ():
+        yield chunk
 
 
 async def piped(write: Callable[[IO[bytes]], Any]) -> AsyncIterator[bytes]:
