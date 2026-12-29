@@ -7,6 +7,7 @@ import { mark } from '/apps/site/shared/1/filekind.js';
 import { whole } from '/apps/site/shared/1/whole.js';
 import type { Act } from '/apps/site/shared/1/whole.js';
 import type { How } from './reader';
+import { fullOf, pageOf } from './paths';
 import { nodes, zipOf } from './tree';
 import { t } from './i18n';
 
@@ -19,10 +20,10 @@ export interface To { folder: string; score: number; why: [string, number, numbe
 export interface Folder { path: string; n: number; cover: number; waiting: boolean; target: boolean; book: boolean }
 /** Where the person is in a book: the page's name, and which of how many. */
 export interface Place { folder: string; page: string; at: number; of: number; seen: number }
-export interface Library { id: string; name: string; group: string | null; place: string; path: string; inbox: string[]; leave: string[]; books: string[]; ro: boolean;
+export interface Library { id: string; name: string; group: string | null; place: string; path: string; inbox: string[]; leave: string[]; books: string[]; ro: boolean; there: boolean;
                            photos: number; read: number; look: number; looked: number; wrong: number; waiting: number; walked: number; working: boolean; looks: { ready: boolean; here: boolean }; folders: Folder[]; reading: Place[]; ways: { folder: string; how: How }[] }
 
-export const pageOf = (id: string, page = ''): string => `/photos/${id}${page && `/${page}`}`;
+export { fullOf, labelOf, pageOf } from './paths';
 
 /** A library of books alone: nothing in it is looked at, sorted or suggested. */
 export const bookish = (lib: Library): boolean => lib.books.includes('');
@@ -117,24 +118,26 @@ export function openPhoto(lib: Library, all: Photo[], p: Photo, acts: Act[] = []
   whole(all.map(x => ({ name: x.name, path: pathOf(lib, x), width: x.width, height: x.height, small: smallOf(lib.id, x.id), said: [when(x), x.folder].filter(Boolean).join(' · ') })), Math.max(0, all.indexOf(p)), { raw: path => rawOf(lib, path), acts });
 }
 /** The address of a photo's own bytes, by its way in the storage place: the files app's, or, of a page in a zip, this one's. */
-export const rawOf = (lib: Library, path: string): string => `${zipOf(path) ? `${API}/${lib.id}/page` : `/vault/api/v1/storage/${lib.place}/files/raw`}?path=${encodeURIComponent(path)}`;
-/** The page of the files app that shows a photo; of a page in a zip, the zip. */
+export const rawOf = (lib: Library, path: string): string => `${zipOf(path) ? `${API}/${lib.id}/page` : `${filesOf(lib)}/raw`}?path=${encodeURIComponent(path)}`;
+/** The page of the files app that shows a photo, or a folder; of a page in a zip, the zip. */
 export const fileHref = (lib: Library, path: string, ctx: AppContext): string => { const at = ctx.href('storage', lib.place); return at ? `${at}?path=${encodeURIComponent(zipOf(path) || path)}` : ''; };
 /** Where a photo is in its storage place, as the files app names it. */
-export const pathOf = (lib: Library, p: { folder: string; name: string }): string =>
-  [...(p.folder.startsWith('/') ? [p.folder.slice(1)] : [lib.path, p.folder]), p.name].filter(Boolean).join('/');
+export const pathOf = (lib: Library, p: { folder: string; name: string }): string => [fullOf(lib, p.folder), p.name].filter(Boolean).join('/');
+/** The files API of the storage place a library is in: a photo is a file there like any other. */
+export const filesOf = (lib: Library): string => `/vault/api/v1/storage/${lib.place}/files`;
 
 // ── picking a folder ──────────────────────────────────────────────────────
 
-/** A folder of the library picked by its name, or a new one written (`make`). */
-export async function pickFolder(lib: Library, title: string, { now = '', make = false, any = false, ok }: { now?: string; make?: boolean; any?: boolean; ok?: string } = {}): Promise<string | null> {
+/** A folder of the library picked by its name, or a new one written (`make`). `any`: not those photos are suggested into alone;
+ * `top`: the library's own too. */
+export async function pickFolder(lib: Library, title: string, { now = '', make = false, any = false, top = false, ok }: { now?: string; make?: boolean; any?: boolean; top?: boolean; ok?: string } = {}): Promise<string | null> {
   const field = h('input', { type: 'text', autocomplete: 'off', value: now, placeholder: make ? t('폴더 이름으로 찾거나 새 이름 쓰기') : t('폴더 이름으로 찾기'), 'aria-label': t('폴더') });
   const list = h('ul', { class: 'folder-pick', role: 'listbox', 'aria-label': t('폴더') });
   const said = h('p', { role: 'status', class: 'muted small' });
   const clean = (): string => field.value.split('/').map(x => x.trim()).filter(Boolean).join('/');
   let chosen: string | null = now || null;
   const draw = (): void => {
-    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), may = any ? [...nodes(lib).values()].filter(n => (n.path || n.own) && !zipOf(n.path)).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => words.every(w => f.path.toLowerCase().includes(w)));
+    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), may = any ? [...nodes(lib).values()].filter(n => (n.path || n.own || top) && !zipOf(n.path)).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => words.every(w => f.path.toLowerCase().includes(w)));
     const exact = may.some(f => f.path === clean());
     chosen = exact ? clean() : make && clean() ? clean() : null;
     replace(list, (exact ? may : fit).slice(0, 200).map(f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },

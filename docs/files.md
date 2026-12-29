@@ -31,7 +31,8 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 | rename · move | the menu (한 단계 위로, 옮기기… with the folders to pick from, or a path), or a drag: a mouse takes the name (or a picked row anywhere) after 6px, a finger or a pen any of the row after a long press of 450ms; what is picked goes along; the ghost says the name or how many |
 | where a drag lands | a folder's row, the row up, a folder of the path, a folder of the tree. Held over for 700ms a folder opens and the drag goes on in it. Esc lets go of nowhere |
 | delete | the menu, Delete; where it goes (the place's `.trash`, or gone for good in `/work` and from inside a `.trash`) is said in the dialog. 휴지통 열기 is in the folder's ⋯; what is moved out of it is restored |
-| download | the menu; a folder or a pick as a zip |
+| download | the menu; a folder or a pick as a zip. A pick may be longer than an address: its names are told to the place first (`POST /pack`, where it has that), and a deletion goes in turns (`web/shared/1/take.ts`) |
+| what else a file is | another app may lend the page a `Lens`: a word beside a folder's name, ways to the same thing there in the menu and at the head (the photo folders, docs/photos.md §6). The page asks after it is drawn, and stands as it is without |
 | upload | the head ("올리기"), a folder's menu ("여기에 올리기…", "여기에 폴더 올리기…"), or files dropped from the desktop onto a folder (§2) |
 
 A thing of a page takes drags and drops as a folder when it carries `data-dir` (its path) and `data-explorer` (the
@@ -119,7 +120,9 @@ same page as /work (§1).
   status, reason}]}` (`id`: a digest of the root's path); on `/storage/<id>/files`: `GET ?path=` (a folder's entries —
   `{name, kind, size, mtime, mode, items?, target?}` — or a file's text, `null` when it is not text), `GET /info?path=` (one
   entry in full), `GET /download?path=[&path=…]`, `GET /raw?path=` (the file as its type, or the one range a `Range` header asks for), `POST /mkdir {path}`,
-  `POST /move {from, to}` or `{from: [...], into}`, `DELETE ?path=[&path=…]`, and the upload of §2. A place that is not
+  `POST /move {from, to}` or `{from: [...], into}`, `DELETE ?path=[&path=…]`, `POST /pack {paths}` → `{pack}` for `GET /download?pack=`
+  (two of one name are told apart by a number), and the upload of §2. What is moved, deleted or sent is told to the photo folders
+  (docs/photos.md §6). A place that is not
   the person's is not found (404).
 
 The vault's "만들까요?" stands on the same stage: adding a vault whose folder is not there under a reached root is answered

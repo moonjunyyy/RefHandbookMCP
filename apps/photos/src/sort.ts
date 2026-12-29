@@ -1,8 +1,10 @@
 // The photos that wait to be put away, together by the folder the policy suggests first. Nothing moves by itself: in each
 // group the photos that go are the picked ones — all, until some are pressed out — and go when the group's button is pressed.
 
-import { act, button, empty, flash, go, h, link, main, menu, menuButton, num, replace, section, tag, title } from '/auth/static/site.js';
-import type { MenuSection } from '/auth/static/site.js';
+import { act, button, dialog, empty, flash, go, h, link, main, menu, menuButton, num, replace, section, tag, title } from '/auth/static/site.js';
+import type { AppContext, MenuSection } from '/auth/static/site.js';
+import { toTrash } from '/apps/site/shared/1/explorer.js';
+import { remove } from '/apps/site/shared/1/take.js';
 import { move } from './browse';
 import { blockOf } from '/apps/site/shared/1/blocks.js';
 import type { Flow } from '/apps/site/shared/1/blocks.js';
@@ -10,7 +12,7 @@ import { reads } from '/apps/site/shared/1/conditions.js';
 import { kitOf, ruleWords } from './kit';
 import type { Tables } from './kit';
 import { t } from './i18n';
-import { cell, folderName, head, openPhoto, pageOf, percent, photos, pickFolder, setPicked } from './lib';
+import { cell, fileHref, filesOf, folderName, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder, setPicked } from './lib';
 import type { Library, Photo, To } from './lib';
 import { helping } from './look';
 
@@ -18,7 +20,7 @@ interface Group { folder: string | null; new: boolean; photos: Photo[] }
 interface Suggested { total: number; offset: number; groups: Group[]; sure: { score: number; share: number; right: number } | null; unseen: number }
 const FEW = 24;  // photos of a group shown at first
 
-export async function sort(id: string): Promise<void> {
+export async function sort(id: string, ctx: AppContext): Promise<void> {
   let lib: Library = await photos.get(`/${id}`);
   const { tables, policy: flow } = await photos.get(`/${id}/policy`) as { tables: Tables; policy: Flow }, kit = kitOf(() => lib, tables);
   const page = h('div', { class: 'sort-page' }), top = h('div'), help = h('div');
@@ -60,17 +62,27 @@ export async function sort(id: string): Promise<void> {
     const going = (): Photo[] => left.filter(p => !out.has(p.id));
     /** Photos of the group go somewhere, and the rest of it stays as it is. */
     const send = (some: Photo[], to: string): Promise<unknown> => act(null, async () => {
-      if (!await move(lib, some.map(p => ({ id: p.id, to })), () => void draw())) return;
+      if (await move(lib, some.map(p => ({ id: p.id, to })), () => void draw())) gone(some);
+    });
+    const gone = (some: Photo[]): void => {
       const went = new Set(some.map(p => p.id));
       left = left.filter(p => !went.has(p.id));
       for (const el of [...list.children]) if (went.has(Number((el as HTMLElement).dataset.photo))) { el.remove(); shown--; }
-      if (!left.length) { el.remove(); if (!page.querySelector('.sort-group')) await draw(); } else { fill(); drawHead(); }
-    });
+      if (left.length) { fill(); drawHead(); return; }
+      el.remove();
+      if (!page.querySelector('.sort-group')) void draw();
+    };
     const elsewhere = async (some: Photo[]): Promise<void> => { const f = await pickFolder(lib, t('옮길 폴더'), { now: g.folder ?? '', make: true, ok: t('옮기기') }); if (f !== null) await send(some, f); };
     const targets = (p: Photo): MenuSection[] => [
       { title: p.name, items: [...(p.to ?? []).map(to => ({ label: folderName(to.folder), detail: to.new ? t('새 폴더') : [percent(to.score), why(p, to)].filter(Boolean).join(' · '), run: () => void send([p], to.folder) })),
         { label: t('다른 폴더…'), run: () => void elsewhere([p]) }] },
-      { items: [{ label: t('크게 보기'), run: () => openPhoto(lib, left, p) }, { label: t('어떻게 여기로 왔나'), run: () => go(`${pageOf(id, 'policy')}?photo=${p.id}`) }, { label: t('비슷한 사진'), run: () => window.open(`${pageOf(id)}?like=${p.id}`, '_blank', 'noopener') }] }];
+      { items: [{ label: t('크게 보기'), run: () => openPhoto(lib, left, p) }, { label: t('어떻게 여기로 왔나'), run: () => go(`${pageOf(id, 'policy')}?photo=${p.id}`) }, { label: t('비슷한 사진'), run: () => window.open(`${pageOf(id)}?like=${p.id}`, '_blank', 'noopener') },
+        ...(ctx.href('storage', lib.place) ? [{ label: t('파일에서 보기'), detail: t('새 탭'), run: () => { window.open(fileHref(lib, pathOf(lib, p), ctx), '_blank', 'noopener'); } }] : []),
+        ...(lib.ro ? [] : [{ label: t('지우기'), danger: true, detail: '.trash', run: () => drop(p) }])] }];
+    /** One that is not worth a folder. */
+    const drop = async (p: Photo): Promise<void> => {
+      if (await dialog(t('지우기'), h('p', null, toTrash([{ name: p.name, path: p.name, kind: 'file' }], lib.name, '.trash')), { ok: t('지우기'), danger: true })) await act(null, async () => { await remove(filesOf(lib), [pathOf(lib, p)]); gone([p]); });
+    };
     function drawHead(): void {
       const n = going().length;
       replace(head_, h('h2', null, g.folder === null ? t('제안할 폴더가 없는 사진') : folderName(g.folder)), g.new && tag(t('새 폴더')), h('span', { class: 'badge' }, num(left.length)),

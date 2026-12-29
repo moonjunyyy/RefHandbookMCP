@@ -10,7 +10,7 @@ export const styles = wears(new URL('/auth/static/blocks.css', location.origin),
 export default app(ctx => [
   [/^\/photos\/?$/, async () => (await import('./libraries')).libraries()],
   [/^\/photos\/([0-9a-z_]+)\/?$/, async id => (await import('./browse')).browse(id, ctx)],
-  [/^\/photos\/([0-9a-z_]+)\/sort\/?$/, async id => (await import('./sort')).sort(id)],
+  [/^\/photos\/([0-9a-z_]+)\/sort\/?$/, async id => (await import('./sort')).sort(id, ctx)],
   [/^\/photos\/([0-9a-z_]+)\/policy\/?$/, async id => (await import('./policy')).policy(id, ctx)],
 ], () => [{ at: /^\/photos\/[0-9a-z_]+\/policy/, id: 'photos-policy', title: t('정책'), steps: [
       { title: t('순서도로 짭니다'), text: t('사진은 위에서 아래로 지나갑니다. 블록을 누르면 고치고, 화살표의 + 로 새 블록을 넣습니다.'), target: '.chart' },

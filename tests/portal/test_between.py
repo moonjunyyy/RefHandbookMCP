@@ -30,14 +30,14 @@ def _source(app: str, module: str) -> Path | None:
     return front.folders()[app] / "src" / module.replace(".js", ".ts") if app in front.folders() and module else None
 
 
-def _reached(roots: list[Path]) -> set[str]:
+def _reached(roots: list[Path], by: re.Pattern[str] = IMPORT) -> set[str]:
     seen, stack = set(), list(roots)
     while stack:
         p = stack.pop()
         if (name := p.relative_to(ROOT).as_posix()) in seen:
             continue
         seen.add(name)
-        for to in IMPORT.findall(p.read_text()):
+        for to in by.findall(p.read_text()):
             if not to.startswith("."):
                 continue  # another part's, at its address; or a package's
             f = (p.parent / to).resolve()
@@ -49,6 +49,17 @@ def _owned() -> dict[str, set[str]]:
     """The files each app of this build draws with, and the shell's own."""
     out = {a: _reached([s for k in ("module", "widgets", "provides") if (s := _source(a, d.get(k, "")))]) for a, d in _declared().items()}
     return {a: files for a, files in out.items() if files} | {"site": _reached([WEB / "src" / "main.ts"])}
+
+
+def test_the_words_of_a_module_come_with_it():
+    """The frame fetches a module's words as it brings the module (web/frame/bring.ts): of a page that is fetched later still, the
+    words are known by then only if the module itself names them."""
+    at_once = re.compile(r"""^(?:import|export)\b(?:[^;"'(]*\bfrom)?\s*["']([^"']+)["']""", re.M)
+    entries = {(a, m): s for a in _declared() for m in ("app.js", "widgets.js", "parts.js") if (s := _source(a, m)) and s.is_file() and (s.parent / "i18n").is_dir()}
+    assert len(entries) >= 12, sorted(entries)
+    without = [f"{a}: {m}" for (a, m), s in entries.items()
+               if any(f.endswith("/i18n/index.ts") for f in _reached([s])) and not any(f.endswith("/i18n/index.ts") for f in _reached([s], at_once))]
+    assert not without, f"a page of theirs would be drawn in Korean, whatever the person reads: import './i18n' there: {without}"
 
 
 def test_no_app_is_written_with_anothers_code():

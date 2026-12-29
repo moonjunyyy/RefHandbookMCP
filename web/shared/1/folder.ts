@@ -18,12 +18,23 @@ import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu,
 import type { Child, FilesView, Json, MenuItem, MenuSection } from '/auth/static/site.js';
 import { t } from './i18n';
 import { copyText } from './clipboard';
-import { explorer, followed, inside, isHidden, parentOf, quietClick, within as under } from './explorer';
+import { explorer, followed, inside, isHidden, parentOf, quietClick, toTrash, within as under } from './explorer';
 import type { Entry } from './explorer';
 import { kindWord, mark, modeWord, size, stamp } from './filekind';
 import { gauge } from './room';
 import type { Room } from './room';
+import { remove, take } from './take';
 import { shown as fileShown } from './viewer';
+
+/** What another app has of the same files, for the pages of the files (docs/frame.md §1.9): a word beside a folder's name, what
+ * stands for a file of a folder in place of its mark, and the ways an entry is opened there, or what it is made to be there
+ * (`run`). The one marked `first` stands at the head of the entry's own page too. */
+export interface Lens {
+  note?(path: string): Child;
+  faces?(dir: string): Promise<((name: string) => HTMLElement | null) | null>;
+  ways(path: string, kind: string): Way[];
+}
+export interface Way { label: string; detail?: string; href?: string; run?(): unknown; first?: boolean }
 
 export interface Place {
   id: string;                     // names the place for the file view (a row and a crumb carry it: where a drag may land)
@@ -32,6 +43,8 @@ export interface Place {
   href(path: string): string;     // the page of a path in the place: its address with ?path=
   trash?: string;                 // where deleted things go; absent: a deletion is for good
   notes?: Room['notes'];          // what is said of the place's room (room.ts), in the app's words
+  pack?: boolean;                 // it takes the names of what is downloaded together by themselves (POST /pack; take.ts)
+  lens?: Promise<Lens | null>;    // what else the files are, once that is known
 }
 
 const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
@@ -83,6 +96,11 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   const d = await files.get(`?path=${encodeURIComponent(path)}`);
   const ro = d.ro === true;
   const redraw = (p: string) => go(place.href(p));  // the page again, at p (the same page: drawn anew)
+  let lens: Lens | null = null;
+  const ways = (p: string, kind: string): Way[] => lens?.ways(p, kind) ?? [];
+  const goes = (w: Way): void => { if (w.href) go(w.href); else void w.run?.(); };
+  /** The ways out of this page to where the same thing is something else, at its head. */
+  const doors = (kind: string): Child => ways(path, kind).filter(w => w.first).map(w => button(w.label, () => goes(w), 'secondary'));
 
   const entryOf = (p: string, e: Json): Entry =>
     ({ name: p.split('/').pop() ?? '', path: p, kind: e.kind === 'dir' ? 'dir' : e.kind === 'file' ? 'file' : 'other', size: e.size, mode: e.mode });
@@ -98,11 +116,10 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     mkdir: p => files.post('/mkdir', { path: p }),
     move: async (from, to) => (await files.post('/move', { from, to })).path,
     moveAll: async (from, into) => (await files.post('/move', { from, into })).moved,
-    remove: ps => files.del(at('', ps).slice(place.files.length)),
+    remove: ps => remove(place.files, ps),
     removal: es => {
       const one = es.length === 1 ? es[0] : null;
-      if (!gone(es.map(e => e.path))) return one ? [one.path, ' ', h('span', { class: 'muted small' }, t('({trash} 로 옮깁니다)', { trash: place.trash! }))]
-        : t('고른 것을 {place} 의 {trash} 로 옮깁니다.', { place: place.name, trash: place.trash! });
+      if (!gone(es.map(e => e.path))) return toTrash(es, place.name, place.trash!);
       return !one ? t('폴더는 그 안의 것과 함께 지워집니다. 되돌릴 수 없습니다.')
         : one.kind === 'dir' ? t('{name} 폴더와 그 안의 모든 것을 지웁니다. 되돌릴 수 없습니다.', { name: one.path })
         : t('{name} 을(를) 지웁니다. 되돌릴 수 없습니다.', { name: one.path });
@@ -110,6 +127,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     trash: place.trash,
     download: p => at('/download', [p]),
     extra: (e): MenuItem[] => [
+      ...ways(e.path, e.kind).map(w => ({ label: w.label, detail: w.detail, run: () => goes(w) })),
       ...(e.kind === 'file' ? [{ label: t('브라우저에서 열기'), detail: t('새 탭'), run: () => { window.open(at('/raw', [e.path]), '_blank', 'noopener'); } }] : []),
       { label: t('정보…'), run: () => about(e.path) },
     ],
@@ -204,15 +222,17 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     return own;
   }
 
+  const downloadPicked = (): Promise<void> => take(place.files, pickedEntries().map(e => e.path), place.pack);
+
   /** The head of the folder: what to do with it, or, while something is picked, with the pick. */
   function drawHead(): void {
     replace(head, picked.size
       ? [h('strong', { class: 'picked' }, t('{n}개 고름', { n: picked.size })),
-         button(t('내려받기'), () => location.assign(at('/download', pickedEntries().map(e => e.path)))),
+         button(t('내려받기'), downloadPicked),
          !ro && button(t('옮기기…'), () => view.moveTo(pickedEntries()), 'secondary'),
          !ro && button(t('지우기'), () => view.remove(pickedEntries()), 'danger'),
          button(t('고르기 해제'), () => pickOnly([]), 'link')]
-      : [!ro && button(t('새 폴더'), () => view.makeFolder(path), 'secondary'),
+      : [doors('dir'), !ro && button(t('새 폴더'), () => view.makeFolder(path), 'secondary'),
          !ro && button(t('올리기'), () => view.send(path), 'secondary'),
          viewButton, menuButton(folderMenu, t('이 폴더의 메뉴'))]);
   }
@@ -249,18 +269,21 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     shown();
   }
 
+  let face: ((name: string) => HTMLElement | null) | null = null;
+  const markOf = (e: Json): Element => { const own = e.kind === 'file' && face?.(e.name); return own ? h('span', { class: 'file-face' }, own) : mark(e); };
+  const noteOf = (p: string): HTMLElement => h('span', { class: 'file-note', 'data-note': p }, lens?.note?.(p));
   const entryRow = (e: Json) => {
     const p = inside(path, e.name), opens = e.kind === 'dir' || e.kind === 'file';
     const box = h('input', { type: 'checkbox', 'aria-label': t('{name} 고르기', { name: e.name }) });
     box.addEventListener('click', (ev: MouseEvent) => pick(e.name, { more: true, through: ev.shiftKey }));
     boxes.set(e.name, box);
-    const name = opens ? link(place.href(p), mark(e), h('span', null, e.name)) : h('span', null, mark(e), h('span', null, e.name));
+    const name = opens ? link(place.href(p), markOf(e), h('span', null, e.name)) : h('span', null, mark(e), h('span', null, e.name));
     name.classList.add('file-name');
     const words = [held(e), kindWord(e)].filter(Boolean).join(' · ');
     const tr = h('tr', { class: isHidden(e.name) ? 'hidden-name' : null, 'data-name': e.name,
                          ...(e.kind === 'dir' ? { 'data-dir': p, 'data-explorer': place.id } : {}) },
       h('td', { class: 'pick' }, box),
-      h('td', { class: 'wrap' }, name, e.target && h('span', { class: 'muted small' }, ' → ', e.target),
+      h('td', { class: 'wrap' }, name, e.target && h('span', { class: 'muted small' }, ' → ', e.target), e.kind === 'dir' && noteOf(p),
         h('span', { class: 'file-line small muted' }, words, words && ' · ', stamp(e.mtime))),
       h('td', { class: 'kind muted small' }, kindWord(e)),
       h('td', { class: 'num muted small', title: e.kind === 'file' ? `${e.size.toLocaleString()} B` : null }, held(e)),
@@ -281,7 +304,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     if (!picked.has(e.name) || picked.size < 2) return entryMenu(inside(path, e.name), e);
     const es = pickedEntries();
     return [{ title: t('{n}개 고름', { n: es.length }), items: [
-      { label: t('내려받기'), detail: 'zip', run: () => location.assign(at('/download', es.map(x => x.path))) },
+      { label: t('내려받기'), detail: 'zip', run: downloadPicked },
       ...(ro ? [] : [{ label: t('옮기기…'), run: () => view.moveTo(es) }, { label: t('지우기'), danger: true, detail: place.trash ?? '', run: () => view.remove(es) }])] }];
   }
 
@@ -411,6 +434,15 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   ]);
 
   drawRows();
+  void place.lens?.then(x => {
+    if (!(lens = x)) return;
+    drawHead();
+    for (const el of body.querySelectorAll<HTMLElement>('[data-note]')) replace(el, x!.note?.(el.dataset.note!));
+    void x!.faces?.(path).then(f => {
+      face = f;
+      if (f) for (const e of rows) if (e.kind === 'file') trs.get(e.name)?.querySelector('.file-name > .file-mark')?.replaceWith(markOf(e));
+    }).catch(y => console.warn('lens', y));
+  }, e => console.warn('lens', e));
   // files dropped from the desktop onto the folder go into it (onto a folder's row: into that folder)
   const room = d.room && gauge(d.room, { name: place.name, notes: place.notes, again: async () => (await files.get(`?path=${encodeURIComponent(path)}`)).room });
   const page = h('div', { class: 'folder', 'data-dir': path, 'data-explorer': place.id }, room, pane);
@@ -428,8 +460,10 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     const { el, tools } = fileShown({ name: e.name, path, size: d.size, text: d.text, raw: p => at('/raw', [p ?? path]), href: place.href, open: redraw,
       beside: async () => { const v = prefs.files ?? {}; return ordered((await files.get(`?path=${encodeURIComponent(parentOf(path))}`)).entries.filter((x: Json) => v.hidden || !isHidden(x.name)), v); } });
     pageKeys([{ key: 'Alt+ArrowUp', label: t('상위 폴더'), run: () => redraw(parentOf(path)) }]);
+    const door = h('span', { class: 'doors' });
+    void place.lens?.then(x => { lens = x; replace(door, doors('file')); }, x => console.warn('lens', x));
     return h('div', { class: 'folder' }, section('',
-      h('div', { class: 'folder-head' }, crumbs, h('div', { class: 'actions folder-tools' },
+      h('div', { class: 'folder-head' }, crumbs, h('div', { class: 'actions folder-tools' }, door,
         button(t('내려받기'), () => location.assign(at('/download', [path]))),
         button(t('브라우저에서 열기'), () => { window.open(raw, '_blank', 'noopener'); }, 'secondary'),
         tools,

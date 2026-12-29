@@ -36,6 +36,7 @@ module.exports = {
       return fs.existsSync(at) ? route.fulfill({ status: 200, contentType: 'application/octet-stream', body: fs.readFileSync(at) }) : route.fulfill({ status: 404, body: '' });
     }
     const raw = /^\/vault\/api\/v1\/storage\/(\w+)\//.exec(p);
+    if (p === '/photos/api/v1/at' && !ready) return json(200, { libraries: [] });  // the files' pages alone: nobody asked for photos
     if (!p.startsWith('/photos/api/v1/') && !(raw && raw[1] === (await start()).place)) return null;
     if (!uid) return json(401, { error: 'sign in first' });
     const url = new URL(req.url()), at = url.pathname.replace('/libraries/_books', `/libraries/${(await start()).books}`).replace('/libraries/_odd', `/libraries/${(await start()).odd}`).replace(/\/libraries\/_(?=\/|$)/, `/libraries/${(await start()).library}`);

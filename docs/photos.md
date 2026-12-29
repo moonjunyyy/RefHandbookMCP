@@ -2,8 +2,8 @@
 
 A person says of one folder of their storage, or of a project's, that it is a photo folder. The page `/photos` then shows
 what is in it as photos, folder by folder, reads a folder of comics or of a scanned book page after page, finds photos by a
-photo, and says which folder each new one would go to, by rules the person puts together. The photos stay the files they were, in the folders they were in: nothing is copied, nothing is renamed, and
-nothing moves until the person says so.
+photo, and says which folder each new one would go to, by rules the person puts together. The photos stay the files they were, in the folders they were in: nothing is copied, and nothing
+moves until the person says so. They are the files app's too, and the two are two views of one thing (§6).
 
 | Where | What |
 |---|---|
@@ -44,7 +44,7 @@ where the person may write. What could not be moved stays, and the page says whi
 ## 2. Reading and looking
 
 A **worker**, a process of its own, walks the folders when a library is opened (once a minute at most) and once an hour, and
-ends when nothing is left. For each new photo it
+ends when nothing is left. What a page of the site does to the files is known without a walk (§6). For each new photo it
 
 1. reads the file once: when, where and by what it was taken (EXIF; else the date in its name; else the file's own), how large;
 2. makes a small picture (jpeg, the short side 256 px, upright, sRGB) in `<data>/photos/<library>/small/`. Of one longer than eight
@@ -213,3 +213,31 @@ The address of an open book is the folder's with `&read=1`, so the way back (a p
 `tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
 `apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).
+
+## 6. The same files in the files app
+
+A photo is a file of the storage place its library is in, and that place is the files app's (docs/files.md §3). So that a person need not
+think of which of the two they are in:
+
+**From one to the other.** The photos lend the files' pages what a file is here (`apps/photos/src/parts.ts`, `lens.ts`; docs/frame.md
+§1.9), and the folder page draws it (`Lens` of `web/shared/1/folder.ts`) without knowing whose it is: a word beside a folder that is a
+photo folder; a picture's own small one in the place of its mark; a folder in one opens here at that folder, a picture at its place among the others (`?folder=&at=<name>`), a zip as the
+book it is; and a folder that is in none is made one from its menu. The other way every photo and folder has 파일에서 보기 in its menu. The
+address left behind names the photo, so going back is to it. `GET /photos/api/v1/at?place=` says which libraries are in a place, from the
+kept rows alone: it is asked with every folder.
+
+**What can be done.** The tree, the covers and the photos are entries of the site's one file view (`web/shared/1/explorer.ts`), given the
+library's own names for its folders and the storage's API to act with. So the menus, the dragging, the uploads and the trash are those of
+the files app, and a new one there is one here. What is the photos' own: photos moved to another folder go by `POST …/move`, which can
+be taken back from 옮긴 기록 for 90 days; and nothing is put into a zip, nor is what is in one changed (`sealed`). A folder with no photo
+in it is not shown here, so there is no 새 폴더: a folder comes with what is moved or sent into it.
+
+**What is done is known at once.** The vault service tells the photo folders of every move, rename, deletion and upload its pages make, the
+notes' included (`told` in `vault.py`, `Photos.follow`). Rows go with their files, with the small pictures and the vectors (`Index.follow`);
+a new file has its row before it is read; only what is in a folder or a zip that came from outside the library waits for the worker. What is
+said of a folder by its name goes with the folder (`Kept.follow`, `photorules.renamed`): inbox, leave, books, the folders a policy names (in a
+text with variables, those written before the first), a person's place in a book, the list of what was moved — and the library's own folder.
+Nothing of it can fail the act itself: the files are where they are, and the next walk sets right what was missed.
+
+**What no page saw** (SMB, ssh, an agent) is found by the walk, which knows a photo again by its size and time, but not that a folder has
+another name. A library whose own folder is not there says so (`there`), keeps what it knows, and is given its folder again (`PATCH {path}`).

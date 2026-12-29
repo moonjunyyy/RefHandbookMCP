@@ -197,6 +197,7 @@ tr[data-dir] > td .file-name { font-weight: 600; }
 tr.up .file-name { color: var(--muted); font-weight: 500; }
 tr.hidden-name > td:not(.pick, .actions) { opacity: .72; }
 .file-line { display: none; }
+.file-note:not(:empty) { margin-left: var(--s2); } .file-note .tag { margin: 0; } .doors:empty { display: none; }
 .card.section > p.folder-foot { margin: var(--s3) 0 0; }
 .folder-foot button.link { font-size: inherit; }
 @media (max-width: 760px) { table.files :is(th, td).kind { display: none; } }
@@ -208,6 +209,9 @@ tr.hidden-name > td:not(.pick, .actions) { opacity: .72; }
 }
 /* what an entry is, before its name: a folder a filled shape in the site's accent, a file a sheet in the muted ink with its sign */
 .file-mark { flex: none; width: 1.35em; height: 1.35em; fill: none; stroke: var(--muted); stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.3em; }
+/* a picture's own small one in the place of its mark: a little larger, the names stay where they are */
+.file-face { position: relative; flex: none; width: 1.35em; height: 1.35em; }
+.file-face img { position: absolute; inset: -.225em auto auto -.325em; width: 1.8em; height: 1.8em; object-fit: cover; border-radius: var(--grid-radius); } .file-face img:not([src]) { visibility: hidden; }
 .file-mark.is-dir { fill: var(--accent); stroke: var(--accent); }
 .file-mark.is-dir path { fill-opacity: .28; }
 :is(ul.tree.explorer, .drag-ghost, .file-about) .file-mark { margin-right: var(--s1); }
@@ -765,7 +769,7 @@ fieldset > p { margin: 0 0 var(--s2); }
               white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; color: var(--text); background: var(--card); border: 1px solid var(--accent);
               border-radius: var(--control-radius); box-shadow: var(--shadow); }
 body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
-ul.tree.explorer summary.drop, ul.tree.explorer.drop, tr.drop td, .crumbs a.drop, .way .drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
+ul.tree.explorer :is(summary, li).drop, ul.tree.explorer.drop, tr.drop td, .crumbs a.drop, .way .drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 ul.tree.explorer li, ul.tree.explorer summary, table.files tbody tr { -webkit-touch-callout: none; }
 ul.tree.explorer summary a:hover { text-decoration: underline; }
 

@@ -8,6 +8,7 @@ audience = "vault"                             # 저장소에 닿는 서비스�
 module   = "app.js"
 pages    = ["/photos", "/photos/"]
 build    = "dist"
+provides = "parts.js"                          # 파일 앱이 빌려 쓰는 것: 폴더와 그림에서 사진으로 가는 길
 
 [kind]
 photos = "/photos/{id}"

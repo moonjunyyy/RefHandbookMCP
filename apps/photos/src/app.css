@@ -37,7 +37,7 @@
 /* a narrow window has the folders' button and the two ends at the top while it scrolls (.beside-rail): the bar goes with the
    photos, and stands at the foot while some are picked */
 @media (max-width: 760px) {
-  .shots-bar { position: static; }
+  .shots-bar { position: static; } .shots-send { display: none; }  /* it is in the folder's menu */
   .photos-body:has(> .shots-bar.picking) { padding-top: var(--bar); }
   .shots-bar.picking { position: fixed; inset: auto 0 0; z-index: 6; padding: var(--s2) var(--s4) max(var(--s2), env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
 }
@@ -61,6 +61,13 @@
 .read-bar { position: absolute; inset: auto 0 0; height: var(--s1); background: var(--room-veil); } .read-bar > span { display: block; height: 100%; background: var(--accent); }
 .cover-go { position: absolute; top: var(--s1); right: var(--s1); display: grid; place-items: center; width: 2.4rem; height: 2.4rem; font-size: .95rem; color: var(--room-ink); text-decoration: none; background: var(--room-veil); border-radius: 50%; }
 .cover-go:hover { background: var(--accent); color: var(--accent-text); }
+/* its menu, at the other corner: there when the pointer or the focus is, and for a finger */
+.cover > button.more { position: absolute; top: var(--s1); left: var(--s1); width: 2.4rem; height: 2.4rem; min-height: 0; margin: 0; padding: 0; color: var(--room-ink); background: var(--room-veil); border-radius: 50%; opacity: 0; }
+:is(.cover:hover, .cover:focus-within) > button.more { opacity: 1; } .cover > button.more:hover { background: var(--room-lit); }
+@media (hover: none) { .cover > button.more { opacity: 1; } }
+.cover.drop .cover-face { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.shot:has(.shot-pick[aria-checked=true]) .shot-open, body.dragging .shot-open { cursor: grab; }
+.photos-lost > * { margin: 0; } .photos-lost .actions { margin-top: var(--s2); }
 /* a book's pages: upright, with their numbers */
 .shots.pages > .shot { aspect-ratio: 3 / 4; } .shots.pages .shot img { object-fit: contain; }
 .shot-no { position: absolute; right: .25rem; bottom: .25rem; padding: 0 var(--s2); border-radius: 999px; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
