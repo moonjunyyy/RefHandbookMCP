@@ -343,3 +343,14 @@ def test_several_are_changed_in_one_request_or_none_is(client, key):
     daily = add(client, h, text="daily", day=D(0), rrule="FREQ=DAILY")
     [x] = post(client, h, "tasks/several", {"changes": [{"id": daily["id"], "done": True, "today": D(0)}]}).json()["tasks"]
     assert (x["done"], x["day"]) == (False, D(1))  # finished as one alone is: it stands again at its next day
+
+
+def test_several_ask_for_the_right_that_one_alone_asks_for(limited, key):
+    client, _ = limited
+    bob = as_user(key, "bob")
+    x, y = (add(client, bob, text=s, group="lab", day=D(0)) for s in "xy")
+    r = post(client, bob, "tasks/several", {"changes": [{"id": y["id"], "day": D(1)}, {"id": x["id"], "assignee": "bob"}]})
+    assert r.status_code == post(client, bob, f"tasks/{x['id']}", {"assignee": "bob"}, "patch").status_code == 403
+    assert {(t["day"], t["assignee"]) for t in listed(client, bob, "@lab")} == {(D(0), "")}  # and none is changed
+    r = post(client, as_user(key), "tasks/several", {"changes": [{"id": x["id"], "assignee": "bob"}]})
+    assert r.status_code == 200 and r.json()["tasks"][0]["assignee"] == "bob"
