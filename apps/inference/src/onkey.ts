@@ -18,7 +18,11 @@ export interface OnKey { key: string; model: string }
 export interface Offered { ref: string; provider: string; label: string; models: string[] }
 /** One agent of a run as the run's tree has it: its model turns so far, and the agents under it; a chat's block also
  * what it has written so far (`live`), its answer once shown (`reply`) and the tools of its step (`doing`). */
-export interface Agent { steps?: number; children?: Agent[]; block?: string | null; live?: string; reply?: string | null; doing?: string }
+export interface Agent { steps?: number; children?: Agent[]; block?: string | null; live?: string; reply?: string | null; doing?: string;
+                         thinking?: string }
+/** What the chat declares of its runs (app.toml [values]): their model turns, how often the runner writes what is being
+ * written, whether the model is asked to show its thinking. */
+export interface Asks { steps: number; live: number; thinking: boolean }
 /** A file the person attached to a turn: where it is in their sandbox (a path of /work), and what it is. */
 export interface Attached { path: string; name: string; type: string; size: number }
 /** A run as GET /agents/api/v1/runs/{run} answers it, in the part this page reads: `session`, the RefHandbook session
@@ -29,12 +33,7 @@ export interface Run {
 }
 
 export const ENDED = ['done', 'failed', 'cancelled'];
-const GRANT = { max_steps: 24 };  // model turns for the block: the intake of the person's words, the answer, a few looks
-const SAID = 2000;  // characters of the person's turn its session's intake takes in (agents/flows.py MAX_SAID)
-const POLL = [400, 400, 500, 500, 700];  // ms between two looks at a run, the last one kept: what it writes is drawn as it comes
 export const UPLOADS = '/agents/api/v1/files/upload';  // the sandbox's uploads (docs/files.md §2): where an attachment goes
-const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];  // what every provider is shown (agents/providers.py)
-const MAX_PICTURES = 8;  // flows.MAX_PICTURES
 
 const BRIEF = 'You are the assistant of a chat. The user\'s goal holds the conversation so far, oldest first. Answer its '
   + 'last user message, as the assistant of that conversation, in the language that message is written in. Answer first: '
@@ -65,21 +64,24 @@ export function goalOf(turns: { role: string; content: string; files?: Attached[
 }
 
 /** Start the run that answers: one block on `on`, the conversation in its goal, in a RefHandbook session that goes on
- * from `session` (the conversation's last; none, a new one) and takes `said` (the person's turn) in, shown the pictures
- * among `files` (the turn's attachments). Its id. */
-export async function begin(title: string, on: OnKey, goal: string, session: string, said: string, files: Attached[] = []): Promise<string> {
-  const handbook = { ...(session ? { session } : {}), said: said.slice(0, SAID) };
-  const pictures = files.filter(f => PICTURES.includes(f.type)).slice(0, MAX_PICTURES).map(f => `/work/${f.path}`);
+ * from `session` (the conversation's last; none, a new one) and takes `said` (the person's turn: the runner takes in as
+ * much of it as flows.MAX_SAID) in, shown the pictures among `files` (the turn's attachments: the runner says which it
+ * could not show), as `asks` says. Its id. */
+export async function begin(title: string, on: OnKey, goal: string, session: string, said: string, files: Attached[],
+                            asks: Asks): Promise<string> {
+  const handbook = { ...(session ? { session } : {}), said };
+  const pictures = files.filter(f => f.type.startsWith('image/')).map(f => `/work/${f.path}`);
   const flow = { start: 'answer', max_visits: 1, edges: [],
                  steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: false, x: 0, y: 0,
-                           handbook, reply: true, ...(pictures.length ? { pictures } : {}) }] };
-  const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant: GRANT });
+                           handbook, reply: { every: asks.live, thinking: asks.thinking }, ...(pictures.length ? { pictures } : {}) }] };
+  const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant: { max_steps: asks.steps } });
   return String(r.id);
 }
 
-/** The run, looked at until it ends or `signal` is aborted (an AbortError); `seen` hears it at each look. */
-export async function follow(run: string, seen: (r: Run) => void, signal: AbortSignal): Promise<Run> {
-  for (let n = 0; ; n++) {
+/** The run, looked at every `every` seconds until it ends or `signal` is aborted (an AbortError); `seen` hears it at
+ * each look. */
+export async function follow(run: string, seen: (r: Run) => void, signal: AbortSignal, every: number): Promise<Run> {
+  for (;;) {
     if (signal.aborted) throw new DOMException('stopped', 'AbortError');
     const r = (await agents.get(`/runs/${encodeURIComponent(run)}`)) as Run;
     if (signal.aborted) throw new DOMException('stopped', 'AbortError');
@@ -88,7 +90,7 @@ export async function follow(run: string, seen: (r: Run) => void, signal: AbortS
     if (signal.aborted) throw new DOMException('stopped', 'AbortError');
     await new Promise<void>((go, no) => {
       const stopped = (): void => { clearTimeout(at); no(new DOMException('stopped', 'AbortError')); };
-      const at = setTimeout(() => { signal.removeEventListener('abort', stopped); go(); }, POLL[Math.min(n, POLL.length - 1)]);
+      const at = setTimeout(() => { signal.removeEventListener('abort', stopped); go(); }, every * 1000);
       signal.addEventListener('abort', stopped, { once: true });
     });
   }

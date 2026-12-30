@@ -1300,6 +1300,145 @@ def test_a_chat_block_sees_its_pictures_reads_one_and_its_reply_is_the_answer_sh
         flows.check({"steps": [block("answer", "x", pictures=["/etc/passwd"])]}, None)
 
 
+def _at(body, path):
+    for k in path:
+        if not isinstance(body, dict) or k not in body:
+            return None
+        body = body[k]
+    return body
+
+
+class ThoughtsRefused:
+    """A model that refuses to be asked for its thinking (a 400 that names the field, as `says`); records every body."""
+
+    def __init__(self, adapter, says):
+        self.adapter, self.says, self.bodies = adapter, says, []
+
+    async def post(self, url, json, headers):  # noqa: A002 — the request body
+        import copy
+        import json as jsonlib
+
+        from refhandbook.agents.http import Response
+
+        self.bodies.append(copy.deepcopy(json))
+        if _at(json, self.adapter.thoughts_path) is not None:
+            return Response(400, {}, jsonlib.dumps({"error": {"message": self.says}}).encode())
+        return Response(200, {}, jsonlib.dumps(_ok(self.adapter)).encode())
+
+
+def test_each_provider_is_asked_to_show_its_thinking_and_one_that_refuses_is_not_asked_again():
+    """Options.think: Claude adaptive thinking with its summary shown, OpenAI a summary of its reasoning, Gemini its
+    thought summaries (an OpenAI-compatible server sends what it sends: nothing is asked); a 400 naming the field drops
+    it, for that model from now on. Not asked for, nothing is added."""
+    asked = {"anthropic": {"type": "adaptive", "display": "summarized"}, "openai": "auto", "gemini": True}
+    says = {"anthropic": "thinking.type: Input tag 'adaptive' does not match any of the expected tags: 'disabled', 'enabled'",
+            "openai": "Unsupported parameter: 'reasoning.summary' is not supported with this model.",
+            "gemini": 'Invalid JSON payload received. Unknown name "includeThoughts" at \'generation_config.thinking_config\''}
+    for a in (P.Anthropic(), P.OpenAI(), P.Gemini()):
+        http = ThoughtsRefused(a, says[a.name])
+        think = P.Options(think=True)
+        step = asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), think))
+        assert [_at(b, a.thoughts_path) for b in http.bodies] == [asked[a.name], None], a.name
+        assert step.stop in ("end_turn", "completed", "STOP"), a.name
+        asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), think))
+        assert len(http.bodies) == 3 and _at(http.bodies[2], a.thoughts_path) is None  # not asked again
+        asyncio.run(a.step(http, "", "m2", "sys", [], a.user("hi"), P.Options()))
+        assert _at(http.bodies[3], a.thoughts_path) is None  # not asked for
+    assert not P.OpenAIChat().thoughts_path
+
+
+def test_what_a_provider_shows_of_its_thinking_is_the_steps_and_is_heard_as_it_comes():
+    """Step.thinking from an answer whole: Claude's thinking blocks, OpenAI's reasoning summary, Gemini's thought parts,
+    an OpenAI-compatible server's reasoning_content; streamed, each heard as it is written, apart from the text."""
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    whole = {"anthropic": {"content": [{"type": "thinking", "thinking": "생각", "signature": "s"}, {"type": "text", "text": "ok"}],
+                           "usage": {}, "stop_reason": "end_turn"},
+             "openai": {"output": [{"type": "reasoning", "id": "r1", "summary": [{"type": "summary_text", "text": "생각"}]},
+                                   {"type": "message", "content": [{"type": "output_text", "text": "ok"}]}],
+                        "usage": {}, "status": "completed"},
+             "gemini": {"candidates": [{"content": {"role": "model", "parts": [{"text": "생각", "thought": True}, {"text": "ok"}]},
+                                        "finishReason": "STOP"}]},
+             "openai-chat": {"choices": [{"message": {"role": "assistant", "content": "ok", "reasoning_content": "생각"},
+                                          "finish_reason": "stop"}]}}
+
+    class Whole:
+        def __init__(self, name):
+            self.name = name
+
+        async def post(self, url, json, headers):  # noqa: A002
+            return Response(200, {}, jsonlib.dumps(whole[self.name]).encode())
+
+    for a in (P.Anthropic(), P.OpenAI(), P.Gemini(), P.OpenAIChat()):
+        step = asyncio.run(a.step(Whole(a.name), "", "m", "sys", [], a.user("hi"), P.Options(think=True)))
+        assert step.thinking == "생각" and step.text == "ok", a.name
+    streams = {
+        "anthropic": _stream({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+                             {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "생"}},
+                             {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "각"}},
+                             {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+                             {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "ok"}}),
+        "openai": _stream({"type": "response.reasoning_summary_text.delta", "delta": "생"},
+                          {"type": "response.reasoning_summary_part.added", "summary_index": 1},
+                          {"type": "response.reasoning_summary_text.delta", "delta": "각"},
+                          {"type": "response.output_text.delta", "delta": "ok"}),
+        "gemini": _stream({"candidates": [{"content": {"parts": [{"text": "생", "thought": True}]}}]},
+                          {"candidates": [{"content": {"parts": [{"text": "각", "thought": True}]}}]},
+                          {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}),
+        "openai-chat": _stream({"choices": [{"delta": {"reasoning_content": "생"}}]}, {"choices": [{"delta": {"reasoning_content": "각"}}]},
+                               {"choices": [{"delta": {"content": "ok"}}]}, done=True),
+    }
+    for a in (P.Anthropic(), P.OpenAI(), P.Gemini(), P.OpenAIChat()):
+        heard, thought = [], []
+        live = P._Live(heard.append, thought.append)
+        for line in streams[a.name].text.splitlines():
+            a._heard(live, line)
+        assert heard == ["ok"], a.name
+        assert thought == (["생", "생\n\n", "생\n\n각"] if a.name == "openai" else ["생", "생각"]), a.name
+
+
+def test_a_chat_block_says_how_often_it_is_written_and_whether_it_shows_its_thinking(tmp_path, ks):
+    """flows: reply is true or {every, thinking} (the chat's [values]); its agent is asked to show its thinking where
+    thinking says, and the run's tree gives what it showed, step after step."""
+    checked = flows.check({"steps": [block("a", "x", reply={"every": 0.5, "thinking": True})]})
+    assert checked["steps"][0]["reply"] == {"every": 0.5, "thinking": True}
+    assert flows.check({"steps": [block("a", "x", reply=True)]})["steps"][0]["reply"] == {"every": 0.0, "thinking": False}
+    assert "reply" not in flows.check({"steps": [block("a", "x")]})["steps"][0]
+    for bad in ({"every": -1}, {"every": "1"}, {"every": True}, {"every": float("inf")}, {"thinking": "yes"}, {"often": 1}, 3):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("a", "x", reply=bad)]})
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    def policy(agent, history, system):
+        if _turns(history) == 0:
+            return {"thinking": "그림을 본다", "calls": [("reply", {"text": "개"})]}
+        return {"thinking": "핸드북에 적는다", "calls": [("finish", {"outcome": "done", "text": ""})]}
+
+    class Seeing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.think, opts.thought is not None))
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Seeing(policy)
+    crew = _crew(tmp_path, ks, policy, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", reply={"every": 0, "thinking": True})]})
+    asyncio.run(_drive(crew, run))
+    aid = crew.g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
+    assert asked == [(True, True), (True, True)] and node["reply"] == "개"
+    assert node["thinking"] == "그림을 본다\n\n핸드북에 적는다"
+    # not asked: none is shown
+    asked.clear()
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", reply=True)]})
+    asyncio.run(_drive(crew, run))
+    aid = crew.g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
+    assert asked == [(False, True), (False, True)] and node["thinking"] == ""
+
+
 # ── a flow's shape: who runs on what, whose tickets are whose, and that it ends ──
 
 ROUND = {"steps": [block("plan", "plan the work", model="claude-fable-5-1"),

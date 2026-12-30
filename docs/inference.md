@@ -102,20 +102,26 @@
 
 | 단계 | 무엇이 |
 |---|---|
-| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps: 24 } }` — flow 는 블록 하나(`answer`, 팀 아님)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`, `reply: true`, 이번 말의 그림이 있으면 `pictures: [/work/…]`; 그 명령은 "먼저 답하라: 답이 서면 reply 로 내고(쓰는 대로 보인다), 그다음 핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤 finish(그 text 는 비워도 된다)" (`apps/inference/src/onkey.ts`, 2026-12-30 U48). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`; 첨부가 있는 말은 `[attached: /work/… (형식), …]`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
+| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps: <steps> } }` — flow 는 블록 하나(`answer`, 팀 아님)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`(러너가 그 앞 flows.MAX_SAID 자를 받는다), `reply: { every: <live>, thinking: <thinking> }`, 이번 말의 그림(`image/…`)이 있으면 `pictures: [/work/…]`(러너가 보이지 못하는 것은 브리핑에 그렇다고 적는다); 그 명령은 "먼저 답하라: 답이 서면 reply 로 내고(쓰는 대로 보인다), 그다음 핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤 finish(그 text 는 비워도 된다)" (`apps/inference/src/onkey.ts`, 2026-12-30 U48). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`; 첨부가 있는 말은 `[attached: /work/… (형식), …]`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
 | 핸드북 세션 | 러너가 블록의 첫 브리핑에서 세션을 연다(start 와 같이, 리뷰 자리 없이 — docs/agents.md "A block in a RefHandbook session"): 그 대화의 지난 세션에서 이어 가고, 이번 말이 intake 가 된다. 모델은 큐 · 원장 도구(pop · ack · push · add · set · link · query …)를 받고, 블록이 끝나면 러너가 세션을 닫는다. 실행이 연 세션(`GET …/runs/{run}` 의 `session`)은 대화에 `session` 으로 남아 다음 차례가 거기서 잇는다 — 첫 차례는 새 대화다 |
-| 따라가기 | `GET /agents/api/v1/runs/{run}` 을 0.4–0.7초마다. 블록은 대화의 것이라(docs/agents.md "A chat's block") 그 차례들이 스트림으로 오고, 실행 나무의 블록이 `live`(지금까지 쓴 것: 그 차례의 글, reply 를 부르면 reply 의 글) · `reply`(낸 답) · `doing`(그 걸음의 도구들)을 준다. 답 자리에 `live` 가 쓰이는 대로, `reply` 가 서면 그것이 그려지고, 그 아래 진행은 '답을 쓰는 중 · 모델 차례 n' · '<도구들> · 모델 차례 n' · '답했습니다 · 핸드북에 적는 중'. 끝나면(`done`) `reply`, 없으면 `result.text` 가 답이다. 답이 선 뒤에도 실행이 핸드북 일을 마칠 때까지는 다음 말을 보내지 않는다(다음 차례가 그 세션에서 잇는다) |
+| 따라가기 | `GET /agents/api/v1/runs/{run}` 을 `look` 초마다. 블록은 대화의 것이라(docs/agents.md "A chat's block") 그 차례들이 스트림으로 오고, 실행 나무의 블록이 `live`(지금까지 쓴 것: 그 차례의 글, reply 를 부르면 reply 의 글) · `reply`(낸 답) · `doing`(그 걸음의 도구들) · `thinking`(모델이 보인 생각의 요약)을 준다. 답 자리에 `live` 가 쓰이는 대로, `reply` 가 서면 그것이 그려지고, 생각은 답 위에 '생각'으로 접혀 서며(펼치면 오는 대로 늘고, 차례의 `thinking` 으로 남는다), 그 아래 진행은 '답을 쓰는 중 · 모델 차례 n' · '<도구들> · 모델 차례 n' · '답했습니다 · 핸드북에 적는 중'. 끝나면(`done`) `reply`, 없으면 `result.text` 가 답이다. 답이 선 뒤에도 실행이 핸드북 일을 마칠 때까지는 다음 말을 보내지 않는다(다음 차례가 그 세션에서 잇는다) |
 | 멈추기 | `POST …/runs/{run}/cancel`; 그때까지 쓰인 것이 '멈춤'과 함께 남고(없으면 남는 답이 없다) 보낸 말은 남는다 |
 | 떠나기 | 실행은 이어진다. 차례는 `run` 과 `pending` 을 가지고 저장소에 남고, 그 대화를 다시 열면 그 실행을 따라가 답을 받는다 |
 | 실패 | 시작이 거절되면(없는 키 등) 서버의 말이, 실행이 `failed` 로 끝나면 그 까닭이 그 차례 아래에 다시 시도와 함께 선다 |
 
 **첨부**(2026-12-30 U49): 키의 모델이 답하는 대화에서 '첨부…'(쓰는 칸 아래), 붙여넣기(스크린숏), 쓰는 칸에 끌어 놓기로
-파일을 다음 말에 싣는다(한 말에 8개까지; 실린 것은 쓰는 칸 위에 이름과 크기로 서고 ×로 뺀다). 보내면 그 사람의 샌드박스
+파일을 다음 말에 싣는다(한 말에 `files` 개까지; 실린 것은 쓰는 칸 위에 이름과 크기로 서고 ×로 뺀다). 보내면 그 사람의 샌드박스
 `chat/<대화 id>/<때>-<이름>` 에 올라가고(`/agents/api/v1/files/upload`, docs/files.md §2 — 다 올라가지 않으면 보내지 않는다),
-말은 `files: [{ path, name, type, size }]` 를 가진다. 그 말 아래 그림(png · jpeg · gif · webp)은 그림으로, 다른 파일은 이름으로
+말은 `files: [{ path, name, type, size }]` 를 가진다. 그 말 아래 그림(`image/…`)은 그림으로, 다른 파일은 이름으로
 서고 누르면 연다(`files/raw`). 블록은 그 말의 그림을 브리핑과 함께 보고, 모든 첨부는 goal 에 경로로 실려 블록이 read 로 연다
 (그림 파일의 read 는 그림을 보인다). 이 사이트의 모델은 글만 받아 '첨부…'가 없고, 첨부가 있는 말을 그 모델에 보내면 그렇게
 말한다. 편집한 말은 원래 말의 첨부를 지닌다. 대화를 지워도 샌드박스의 파일은 남는다(갈라 낸 대화가 같은 파일을 가리킬 수 있다).
+
+**값**(2026-12-30 U50 · U51): 위의 `steps` · `live` · `look` · `thinking` · `files`, 그리고 대화의 이름이 되는 첫 말의 글자 수
+`title_chars`, 손으로 바꾸는 이름의 길이 `title_max` 는 `apps/inference/app.toml` 의 `[values]` 에 있고(docs/apps.md "모듈이 읽는 값"), 화면은 그것을 이름으로 읽는다.
+코드에는 대신할 값이 없다: 하나라도 없으면 대화가 열리지 않고 없는 이름을 말한다. 러너 쪽의 한도(한 블록의 그림
+flows.MAX_PICTURES, 받아들이는 말 flows.MAX_SAID, 그림 하나의 크기 providers.PICTURE_BYTES)는 실행이 무엇을 청할 수 있는지의
+한도라 러너의 것이다. `files` 가 MAX_PICTURES 를 넘으면 그만큼의 그림을 실은 말의 실행은 거절되고 그 까닭이 선다.
 
 블록은 그 사람의 다른 에이전트와 같다: 핸드북 카드(lookup, open_entry)와 샌드박스를 쓸 수 있고, 실행은 에이전트 페이지의 실행
 목록에 '대화: …' 로 남는다(답의 '실행 보기'가 그 페이지다). 토큰은 실행의 사용량으로 센다 — 세션에서 일하는 만큼(intake, 노드

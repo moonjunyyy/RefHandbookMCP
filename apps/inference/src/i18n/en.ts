@@ -82,6 +82,7 @@ export default {
   '취소': 'Cancel',
   '{name} · 갈래': '{name} · branch',
   '첨부…': 'Attach…',
+  '생각': 'Thinking',
   '첨부한 파일': 'Attached files',
   '{name} 빼기': 'Take out {name}',
   '이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.': 'This site\'s model takes text only — what you attach is seen by a key\'s model.',

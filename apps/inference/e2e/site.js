@@ -86,9 +86,11 @@ module.exports = {
     const phase = r.cancelled ? 'cancelled' : on || age < state.runMs ? 'running' : r.mode === 'failed' ? 'failed' : 'done';
     const asked = [...r.body.goal.matchAll(/<user>\n([\s\S]*?)(?:\n\[attached: [^\n]*\])?\n<\/user>/g)].pop();
     const said = state.answer(asked ? asked[1] : '');
-    // a chat's block (flows: reply): what it has written, its answer once shown, what it is at (agents/team.py tree)
-    const chat = r.mode === 'writing' ? { live: said.slice(0, 14), reply: null, doing: '' }
-      : r.mode === 'replied' ? { live: said, reply: said, doing: 'ack' } : { live: '', reply: null, doing: 'pop' };
+    // a chat's block (flows: reply): what it has written, its answer once shown, what it is at, and what it showed of its
+    // thinking where it was asked to (agents/team.py tree)
+    const thought = r.body.flow.steps[0].reply?.thinking ? { thinking: r.mode === 'writing' ? '**말을** 읽는 중' : '**말을** 읽었다\n\n핸드북에 적는다' } : { thinking: '' };
+    const chat = { ...(r.mode === 'writing' ? { live: said.slice(0, 14), reply: null, doing: '' }
+      : r.mode === 'replied' ? { live: said, reply: said, doing: 'ack' } : { live: '', reply: null, doing: 'pop' }), ...thought };
     return json(200, { id, title: r.body.title, phase, state: ENDED.includes(phase) ? 'closed' : 'open', goal: r.body.goal, flow: r.body.flow, session: r.session,
       error: phase === 'failed' ? 'the provider refused: overloaded' : null, usage: { input: 0, output: 0, cache_read: 0 },
       tree: [{ id: 'a1', conductor: true, steps: 0, children: [{ id: 'a2', block: '답하기', steps: Math.max(1, Math.floor(age / 250)), children: [], ...chat }] }],

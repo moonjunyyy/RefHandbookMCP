@@ -33,6 +33,10 @@
 form.chat-edit.chat-edit { display: grid; gap: var(--s2); max-width: none; margin: 0; }
 .chat-edit .actions { justify-content: flex-end; margin: 0; }
 .chat-turn .note-body > :last-child { margin-bottom: 0; }
+/* what the model showed of its thinking (app.toml [values] thinking): folded over its answer, quiet, opened by the reader */
+.chat-thinking { margin: 0 0 var(--s2); padding-left: var(--s3); border-left: 2px solid var(--line); color: var(--muted); }
+.chat-thinking > summary { font-size: var(--small-size); }
+.chat-thinking > .note-body { margin-top: var(--s1); }
 .chat-turn[aria-busy=true] .chat-text:empty::after { content: "…"; color: var(--muted); }
 .chat-turn .reason { margin: var(--s1) 0 0; color: var(--bad-text); }
 .chat-turn > .actions { margin: var(--s2) 0 0; }

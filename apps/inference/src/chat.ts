@@ -18,13 +18,12 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { begin, blockOf, cancel, fileHref, follow as track, goalOf, offered, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, fileHref, follow as track, goalOf, offered, stepsOf, UPLOADS } from './onkey';
 import type { Attached, OnKey, Offered } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
 const LIST = 'chats';
 const DEFAULTS = 'settings';
-const TITLE_CHARS = 40;
 
 /** How a conversation is answered; an empty field leaves it to the server. `on`: the model on one of the person's keys
  * that answers, null the site's own; not said: the site's where this host reaches it, else the first key's first model.
@@ -35,6 +34,8 @@ interface Settings { system: string; temperature: number | null; top_p: number |
 interface Turn {
   role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string;
   by?: string; run?: string; pending?: boolean; outcome?: string;
+  /** What the model on a key showed of its thinking while it answered (app.toml [values] thinking). */
+  thinking?: string;
   /** What the person attached to it, in their sandbox (onkey.ts). */
   files?: Attached[];
   /** The other versions of the conversation from this turn on, each its turns from one of this turn's role on; `ver` this
@@ -50,14 +51,26 @@ const NONE: Settings = { system: '', temperature: null, top_p: null, max_tokens:
 const keyOf = (id: string) => `c.${id}`;
 const hrefOf = (id: string) => `/chat/${id}`;
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const titleOf = (text: string) => {
+const titleOf = (text: string, n: number) => {
   const line = text.trim().split('\n')[0].trim();
-  return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 1)}…` : line || t('새 대화');
+  return line.length > n ? `${line.slice(0, n - 1)}…` : line || t('새 대화');
 };
 const coarse = () => window.matchMedia('(pointer: coarse)').matches;
-const MAX_FILES = 8;  // attachments of one turn (agents/flows.py MAX_PICTURES)
 const sizeOf = (n: number): string => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-const isPicture = (f: Attached): boolean => /^image\/(png|jpeg|gif|webp)$/.test(f.type);
+const isPicture = (f: Attached): boolean => f.type.startsWith('image/');  // shown as one; the model is shown those it takes
+
+/** What the chat declares for itself (app.toml [values], docs/apps.md): the name of a conversation (the first words, as
+ * many as title_chars; written by hand, as long as title_max), the files of one turn, and of a run on a key its model turns, how often the runner writes
+ * what is being written (live) and this page looks at it (look), in seconds, and whether the model shows its thinking.
+ * Each is read by name; none is written in this code. */
+interface Values extends Asks { title_chars: number; title_max: number; files: number; look: number }
+const KINDS: Record<keyof Values, 'number' | 'boolean'> = { title_chars: 'number', title_max: 'number', files: 'number', steps: 'number',
+                                                             live: 'number', look: 'number', thinking: 'boolean' };
+function valuesOf(ctx: AppContext): Values {
+  const missing = Object.entries(KINDS).filter(([k, kind]) => typeof ctx.values[k] !== kind).map(([k, kind]) => `${k} (${kind})`);
+  if (missing.length) throw new Error(`apps/inference/app.toml [values] has no ${missing.join(', ')}`);
+  return Object.fromEntries(Object.keys(KINDS).map(k => [k, ctx.values[k]])) as unknown as Values;
+}
 
 // ── versions: a conversation is the line of turns shown; where it was written or answered again, the turn that begins the
 // line from there on holds the other lines (Turn.alts), and what is sent is only the line shown ──
@@ -127,6 +140,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   keys([]);
   if (!frame.uid) { signIn(id ? hrefOf(id) : '/chat'); return; }
   const kept = ctx.store;
+  const values = valuesOf(ctx);
   const held = await kept.keys();  // a first visit holds none: nothing is asked for that is not there
   const listed: Listed[] = (await kept.get<{ list: Listed[] }>(LIST, held))?.list ?? [];
   const defaults: Settings = { ...NONE, ...(await kept.get<Settings>(DEFAULTS, held) ?? {}) };
@@ -166,7 +180,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   // ── the side: new, and the list ──
   const list = h('ul', { class: 'chat-list', 'aria-label': t('대화 목록') });
   const rename = async (x: Listed): Promise<void> => {
-    const name = h('input', { type: 'text', name: 'title', required: true, maxlength: 80, value: x.title, autofocus: true }) as HTMLInputElement;
+    const name = h('input', { type: 'text', name: 'title', required: true, maxlength: values.title_max, value: x.title, autofocus: true }) as HTMLInputElement;
     if (!await dialog(t('대화 이름'), h('div', { class: 'fields' }, h('label', null, t('이름'), name)), { ok: t('저장') })) return;
     const text = name.value.trim();
     if (!text) return;
@@ -277,7 +291,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   const take = (files: File[]): void => {
     if (!files.length) return;
     if (!answerer()) { flash('error', t('이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.')); return; }
-    waiting = [...waiting, ...files].slice(0, MAX_FILES);
+    waiting = [...waiting, ...files].slice(0, values.files);
     drawWaiting();
   };
   attach.addEventListener('click', async () => take((await pickFiles()).map(x => x.file)));
@@ -339,6 +353,18 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     if (math?.hasMath(turn.content)) await math.loadMath();
     el.innerHTML = md(turn.content);  // markdown without HTML (markdown-it, html: false)
   }
+  /** What the model showed of its thinking, folded above its answer (opened, it stays open as more comes). */
+  async function drawThinking(item: HTMLElement, turn: Turn): Promise<void> {
+    let box = item.querySelector<HTMLDetailsElement>('.chat-thinking');
+    if (!turn.thinking) { box?.remove(); return; }
+    if (!box) {
+      box = h('details', { class: 'chat-thinking' }, h('summary', null, t('생각')), h('div', { class: 'note-body small' })) as HTMLDetailsElement;
+      item.querySelector('.chat-text')?.before(box);
+    }
+    const md = await renderer();
+    if (math?.hasMath(turn.thinking)) await math.loadMath();
+    (box.lastElementChild as HTMLElement).innerHTML = md(turn.thinking);
+  }
   /** What is done with turn `i`: written again (the person's), answered again (the model's), taken to a new conversation. */
   const turnActs = (turn: Turn, i: number): (MenuItem & { label: string })[] => turn.pending ? [] : [
     ...(turn.role === 'user' ? [{ label: t('편집'), run: () => editTurn(i) }] : []),
@@ -366,6 +392,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       h('p', { class: 'chat-who' }, h('span', null, turn.role === 'user' ? t('나') : turn.by || model || t('모델')), acts), text, files,
       turn.stopped && tag(t('멈춤')), turn.cut && tag(t('길이 한도에서 끊김')),
       turn.outcome === 'partial' && tag(t('일부만')), turn.outcome === 'failed' && tag(t('답하지 못함')));
+    if (turn.thinking) void drawThinking(item, turn);
     if (turn.run) {  // the run that answers: how far it is while it goes on, and its page (what its agent did)
       item.dataset.run = turn.run;
       if (turn.pending) item.setAttribute('aria-busy', 'true');
@@ -484,7 +511,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const turns = c.messages.slice(0, c.messages.indexOf(turn) + 1).filter(x => x === turn || (!x.error && (x.content || x.files?.length) && !x.pending));
     try {
       reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content, files: x.files })), c.settings.system),
-        c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? []);
+        c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? [], values);
     } catch (e) {  // not started: the person's turn says why, and sends again from there
       if (dropTurn(c, reply)) flash('error', message(e)); else turn.error = message(e);
       busyOff();
@@ -505,28 +532,38 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     let ended = false;
     let failed = '';
     const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
-    const textOf = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-text`);
+    const itemOf = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"]`);
     let frameAsked = 0;
-    const show = (text: string): void => {  // what the block has written so far, drawn at most once a frame
-      if (text === reply.content) return;
+    const draw = (): void => {  // what the block has written so far, and thought, drawn at most once a frame
+      if (!frameAsked) frameAsked = requestAnimationFrame(() => {
+        frameAsked = 0;
+        const item = itemOf();
+        const el = item?.querySelector<HTMLElement>('.chat-text');
+        if (el) void drawText(el, reply);
+        if (item) void drawThinking(item, reply);
+      });
+    };
+    const show = (text: string, thinking: string): void => {
+      if (text === reply.content && thinking === (reply.thinking ?? '')) return;
       reply.content = text;
-      if (!frameAsked) frameAsked = requestAnimationFrame(() => { frameAsked = 0; const el = textOf(); if (el) void drawText(el, reply); });
+      if (thinking) reply.thinking = thinking; else delete reply.thinking;
+      draw();
     };
     try {
       const r = await track(run, x => {
         if (x.session) c.session = x.session;  // the conversation's RefHandbook session: the next turn goes on from it
         if (!log.isConnected) { left = true; ctl.abort(); return; }
         const b = blockOf(x.tree);
-        if (b?.reply) show(b.reply);
-        else if (b?.live) show(b.live);
+        show(b?.reply || b?.live || reply.content, b?.thinking ?? reply.thinking ?? '');
         const el = state();
         const n = stepsOf(x.tree);
         if (el) el.textContent = b?.reply ? t('답했습니다 · 핸드북에 적는 중')
           : x.phase !== 'running' ? t('실행을 기다리는 중')
           : b?.doing ? t('{tools} · 모델 차례 {n}', { tools: b.doing, n }) : t('답을 쓰는 중 · 모델 차례 {n}', { n });
-      }, ctl.signal);
+      }, ctl.signal, values.look);
       ended = true;
       const answered = blockOf(r.tree)?.reply || r.result?.text;
+      if (blockOf(r.tree)?.thinking) reply.thinking = blockOf(r.tree)?.thinking;
       if (r.phase === 'done' && answered) {
         reply.content = answered;
         if (r.result?.outcome && r.result.outcome !== 'done') reply.outcome = r.result.outcome;
@@ -623,7 +660,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     if (waiting.length && !answerer()) { flash('error', t('이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.')); return; }
     if (!current) {  // a new conversation is made, and named, by its first message
       const now = Date.now() / 1000;
-      current = { id: newId(), title: titleOf(words || waiting[0].name), created: now, updated: now, settings: { ...defaults }, messages: [] };
+      current = { id: newId(), title: titleOf(words || waiting[0].name, values.title_chars), created: now, updated: now, settings: { ...defaults }, messages: [] };
       heading.textContent = current.title;
       title(`${current.title} · ${t('대화')}`);
       history.replaceState(null, '', hrefOf(current.id));  // the address is the conversation's; the page stays as drawn

@@ -281,7 +281,13 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await page.fill('.chat-compose textarea', '쓰는 중');
   await page.press('.chat-compose textarea', 'Enter');
   await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] .chat-text')?.textContent.includes('받은 말'));
-  const writing = { text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join(), state: (await texts('.chat-turn[data-run][aria-busy] .chat-run-state')).join() };
+  await page.waitForSelector('.chat-turn[data-run][aria-busy] details.chat-thinking');
+  const writing = { text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join(), state: (await texts('.chat-turn[data-run][aria-busy] .chat-run-state')).join(),
+                   folded: await page.$eval('.chat-turn[data-run][aria-busy] details.chat-thinking', (d) => !d.open && d.querySelector('summary').textContent).catch(() => null) };
+  await page.click('.chat-turn[data-run][aria-busy] details.chat-thinking summary');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] details.chat-thinking[open] strong'));
+  writing.thought = (await texts('.chat-turn[data-run][aria-busy] details.chat-thinking .note-body')).join();
+  await shot('thinking');
   await page.click('.chat-compose button:text-is("멈추기")');
   await settled(9);
   server.runMode = 'replied';
@@ -295,10 +301,16 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await settled(11);
   const cK5 = mock.get('inference', `c.${idK}`);
   const runR = server.runs[server.runs.length - 1];
+  const declared = JSON.parse(process.env.SITE_JSON ?? 'null')?.apps?.find((a) => a.app === 'inference')?.values;
   step('키의 블록은 먼저 답하는 대화의 것이다(reply): 쓰는 것이 오는 대로 그려지고, 답이 보이면 실행이 핸드북 일을 하는 동안에도 답으로 선다; 멈추면 받은 데까지 남는다',
     writing.text.includes('받은 말') && /답을 쓰는 중/.test(writing.state) && replied.strong && replied.text.includes('먼저 답')
-      && runR.body.flow.steps[0].reply === true && cK5.messages[8]?.stopped && cK5.messages[10]?.content.startsWith('**받은 말**: 먼저 답') && cK5.messages[10].stopped,
+      && cK5.messages[8]?.stopped && cK5.messages[10]?.content.startsWith('**받은 말**: 먼저 답') && cK5.messages[10].stopped,
     JSON.stringify({ writing, replied, m: cK5.messages.slice(-4).map((x) => [x.role, x.content.slice(0, 20), x.stopped]) }));
+  step('모델이 보인 생각은 답 위에 \'생각\'으로 접혀 서고, 펼치면 마크다운으로 보이며, 차례에 남는다; 실행의 값(모델 차례, 적어 두는 간격, 생각)은 app.toml 의 [values] 다',
+    writing.folded === '생각' && writing.thought.includes('읽는 중') && cK5.messages[10]?.thinking?.includes('핸드북에 적는다')
+      && JSON.stringify(runR.body.flow.steps[0].reply) === JSON.stringify({ every: declared?.live, thinking: declared?.thinking })
+      && runR.body.grant.max_steps === declared?.steps && declared?.thinking === true,
+    JSON.stringify({ writing, reply: runR.body.flow.steps[0].reply, grant: runR.body.grant, declared, kept: cK5.messages[10]?.thinking }));
   // pictures and files attached to a turn: into the sandbox under the conversation, shown under it, the pictures to the block
   server.runMode = 'done';
   const shownAttach = await shown('.chat-compose button:text-is("첨부…")');

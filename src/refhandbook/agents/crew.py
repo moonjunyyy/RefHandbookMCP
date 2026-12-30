@@ -80,8 +80,6 @@ WAIT_MAX = 7200.0
 POLL = 1.0  # seconds between checks while an agent waits for children (no tokens spent)
 JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
-LIVE_EVERY = 0.25  # seconds between two writes of what a chat's block has written so far (its `live`)
-LIVE_CHARS = 60_000  # characters of it, and of its reply, kept
 CONCURRENT_CALLS = 4  # model calls in flight per key
 HB_START = 12000  # characters of what start showed that a block's first brief carries
 
@@ -327,28 +325,42 @@ class Ctx:
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
     handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
-    live: bool = False  # a chat's block (flows: reply): its turns are streamed, its answer shown by the reply tool
+    chat: dict[str, Any] | None = None  # a chat's block (flows: reply): its turns streamed, its answer shown by reply
+    thinking: str = ""  # what its provider has shown of its thinking in the steps before this one (flows: reply)
     pictures: dict[str, list[P.Picture]] = field(default_factory=dict)  # the pictures the step's tool calls gave, by call
 
 
 class _LiveWriter:
-    """What a chat's block has written so far, kept on its agent (`live`) at most every LIVE_EVERY seconds; flush
-    keeps the last of it."""
+    """What a chat's block has written so far in a step (`live`), and what it has shown of its thinking (`thinking`,
+    after that of its steps before, `before`), kept on its agent at most every `every` seconds (flows: reply); flush
+    keeps the last of them."""
 
-    def __init__(self, crew: Crew, aid: str):
-        self.crew, self.aid, self.at, self.pending = crew, aid, 0.0, None
+    def __init__(self, crew: Crew, aid: str, every: float, before: str):
+        self.crew, self.aid, self.every, self.before, self.at = crew, aid, every, before, 0.0
+        self.pending: dict[str, str] = {}
 
     def __call__(self, text: str) -> None:
-        self.pending = text
-        if time.monotonic() - self.at >= LIVE_EVERY:
+        self._hold("live", text)
+
+    def thought(self, text: str) -> None:
+        self._hold("thinking", _joined(self.before, text))
+
+    def _hold(self, name: str, text: str) -> None:
+        self.pending[name] = text
+        if time.monotonic() - self.at >= self.every:
             self.flush()
 
     def flush(self) -> None:
-        if self.pending is None:
+        if not self.pending:
             return
-        text, self.pending, self.at = self.pending, None, time.monotonic()
+        said, self.pending, self.at = self.pending, {}, time.monotonic()
         with self.crew.lock:
-            self.crew.team.update_agent(self.aid, live=text[:LIVE_CHARS])
+            self.crew.team.update_agent(self.aid, **said)
+
+
+def _joined(before: str, now: str) -> str:
+    """The thinking of a chat's block so far: its earlier steps', then this one's."""
+    return f"{before}\n\n{now}" if before and now else before or now
 
 
 class Crew:
@@ -650,7 +662,7 @@ class Crew:
                                      helper_effort=s.get("helper_effort", "") if s.get("team") else "")
                 t.update_agent(child, step=sid, block=s["title"], visit=visit, alone=not s.get("team"), choices=choices,
                                round=visit > 1 and flows.endless(flow), **({"handbook": s["handbook"]} if "handbook" in s else {}),
-                               **({"chat": True} if s.get("reply") else {}), **({"pictures": s["pictures"]} if s.get("pictures") else {}))
+                               **({"chat": s["reply"]} if s.get("reply") else {}), **({"pictures": s["pictures"]} if s.get("pictures") else {}))
                 t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
         except (KernelError, HandbookError) as e:  # there was a place: what refused it stays, so the flow ends
             return self._end(aid, flow, path, f"'{s['title']}' could not start: {e}")
@@ -848,7 +860,8 @@ class Crew:
             await self._relist(ctx)
             await self._load(ctx)
         ctx.alone, ctx.branches = bool(a.get("alone")), self._branches(grant["policy"])
-        ctx.live = bool(a.get("chat"))
+        ctx.chat = a.get("chat") or None
+        ctx.thinking = a.get("thinking") or ""
         with self.lock:
             ctx.handbook = ctx.handbook or self.g.node(aid)["attrs"].get("hb_session", "")
         nudges = 0
@@ -871,17 +884,19 @@ class Crew:
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
                                         "model": n["attrs"].get("model")})
-                if ctx.live:  # a chat's: what it writes is shown as it comes, and what it is doing
+                if ctx.chat:  # a chat's: what it writes is shown as it comes, and what it is doing
                     self.team.update_agent(aid, live="", doing="")
-            writer = _LiveWriter(self, aid) if ctx.live else None
-            opts.live = writer
+            writer = _LiveWriter(self, aid, ctx.chat["every"], ctx.thinking) if ctx.chat else None
+            if writer is not None:
+                opts.live, opts.think, opts.thought = writer, ctx.chat["thinking"], writer.thought
             ctx.adapter.refused.setdefault(model, set()).update(info.get("refused") or [])
             step = await self._call(ctx, model, opts)
             if writer is not None:
                 writer.flush()
-                if step.calls:
-                    with self.lock:
-                        self.team.update_agent(aid, doing=", ".join(c.name for c in step.calls)[:200])
+                ctx.thinking = _joined(ctx.thinking, step.thinking)
+                with self.lock:  # the step's whole thinking, as its provider answered it at the end
+                    self.team.update_agent(aid, **({"doing": ", ".join(c.name for c in step.calls)} if step.calls else {}),
+                                           **({"thinking": ctx.thinking} if ctx.thinking else {}))
             model = grant["routes"][ctx.route]["model"] if ctx.route < len(grant["routes"]) else model
             await self._learn(ctx, model)
             ctx.transcript.append(ctx.seg, "turn", step.native, step.calls)
@@ -1072,7 +1087,7 @@ class Crew:
     async def _call(self, ctx: Ctx, model: str, opts: P.Options) -> P.Step:
         system = system_prompt(ctx.role, ctx.alone)
         tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")
-                 and (ctx.live or x.name != P.LIVE_TOOL)]
+                 and (ctx.chat or x.name != P.LIVE_TOOL)]
         if ctx.handbook:
             tools += [spec for _, _, spec in handbook_tools().values()]
         assert self.http is not None
@@ -1471,10 +1486,10 @@ class Crew:
         return f"digest {nid} recorded; your context restarts from it"
 
     def _t_reply(self, ctx: Ctx, call: P.ToolCall, text: str) -> str:
-        if not ctx.live:
+        if not ctx.chat:
             raise TeamError("reply is a chat's block's (flows: reply)")
         with self.lock:
-            self.team.update_agent(ctx.aid, reply=text[:LIVE_CHARS], live=text[:LIVE_CHARS])
+            self.team.update_agent(ctx.aid, reply=text, live=text)
         return "shown to the user as the chat's answer; do what is left, then finish"
 
     def _t_finish(self, ctx: Ctx, call: P.ToolCall, outcome: str, text: str, refs: list[str] | None = None,

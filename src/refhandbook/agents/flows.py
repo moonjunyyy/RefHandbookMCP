@@ -26,6 +26,7 @@ asked for) reads as a flow of one team block (from_grant), so all of them open i
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from typing import Any
 
@@ -74,11 +75,12 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         levels = {k: check_effort(s.get(k), f"block {title}: ") for k in EFFORT_FIELDS}
         handbook = _handbook(s.get("handbook"), title)
         pictures = _pictures(s.get("pictures"), title)
+        reply = _reply(s.get("reply"), title)
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
                       "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
                       **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {}),
                       **({"handbook": handbook} if handbook is not None else {}),
-                      **({"reply": True} if s.get("reply") else {}), **({"pictures": pictures} if pictures else {})})
+                      **({"reply": reply} if reply is not None else {}), **({"pictures": pictures} if pictures else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -122,7 +124,25 @@ def _handbook(v: Any, title: str) -> dict[str, str] | None:
     return {**({"session": session} if session else {}), **({"said": said[:MAX_SAID]} if said else {})}
 
 
-MAX_PICTURES = 8
+def _reply(v: Any, title: str) -> dict[str, Any] | None:
+    """Whether the block is a chat's (docs/agents.md: its answer shown by the reply tool, its turns streamed), and how:
+    every, the seconds between two writes of what it has written so far (0: at each piece); thinking, whether it is
+    asked to show its thinking. The caller says both (the chat: its app's [values], docs/inference.md §6)."""
+    if v is None or v is False:
+        return None
+    if v is True:
+        v = {}
+    if not isinstance(v, dict) or set(v) - {"every", "thinking"}:
+        raise TeamError(f"block {title}: reply is true, or {{every, thinking}}")
+    every, thinking = v.get("every", 0), v.get("thinking", False)
+    if isinstance(every, bool) or not isinstance(every, (int, float)) or not math.isfinite(every) or every < 0:
+        raise TeamError(f"block {title}: reply's every is the seconds between two writes, 0 or more")
+    if not isinstance(thinking, bool):
+        raise TeamError(f"block {title}: reply's thinking is true or false")
+    return {"every": float(every), "thinking": thinking}
+
+
+MAX_PICTURES = 8  # the runner's bound on what one block is shown with its brief, as MAX_STEPS is on a flow's blocks
 
 
 def _pictures(v: Any, title: str) -> list[str]:
