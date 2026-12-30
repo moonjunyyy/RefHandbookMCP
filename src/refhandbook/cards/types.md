@@ -14,4 +14,4 @@ KEYS: types; states; which type; status; 종류; 상태
 | object | a definition or structure | proposed, established, open, superseded, stale, history |
 | claim | true or false | open, true, false, undecided, supports, contradicts, inconclusive, superseded, refuted, stale |
 | approximation | how it is computed | proposed, on, off, superseded, stale |
-| parked / plan | a byproduct / a next action | parked · queued, running, blocked, done, dropped |
+| parked / plan | a byproduct / a next action | parked, superseded · queued, running, blocked, done, dropped |
