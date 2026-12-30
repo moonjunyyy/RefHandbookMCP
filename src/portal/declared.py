@@ -312,7 +312,7 @@ def _route(app: str, path: str, r: dict) -> dict:
 def look_of(look: dict) -> dict:
     """look.toml in the form site.py checks: a kind's choices in order, the first its default. A font is said once, in
     [font], and `type` (the body) and `heading` name it; each takes it into its own token."""
-    look = dict(_only("look.toml", look, ("columns", "fonts", "palette", "corner", "row", "size", "type", "heading", "mono", "font")))
+    look = dict(_only("look.toml", look, ("columns", "fonts", "palette", "colorset", "corner", "row", "size", "type", "heading", "mono", "font")))
     fonts, token = look.pop("font", {}), {"type": "sans", "heading": "serif", "mono": "mono"}
     named = set()
 
@@ -331,7 +331,7 @@ def look_of(look: dict) -> dict:
 
     out = {k: look[k] for k in ("columns", "fonts") if k in look}
     out["palette"] = [choice("palette", {"id": name} | p) for name, p in look.get("palette", {}).items()]
-    for kind in ("corner", "row", "size", *token):
+    for kind in ("colorset", "corner", "row", "size", *token):
         out[kind] = [choice(kind, c) for c in look.get(kind, [])]
     if idle := sorted(set(fonts) - named):
         raise SiteError(f"look.toml: no list names the fonts {idle}")

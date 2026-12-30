@@ -504,9 +504,15 @@ label.switch input:disabled { opacity: .5; cursor: default; }
 .segs[data-look="palette"] > button { justify-content: flex-start; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s2); border-radius: var(--control-radius); }
 .segs[data-look="palette"] .mark { border-radius: var(--control-radius); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 :is(.value, .head-steps, .head-tools) > .segs { margin-top: 0; }
+.value .segs + small { display: block; margin-top: var(--s3); }  /* what a choice is, said under it */
 .value .inline-field { display: flex; gap: var(--s2); align-items: center; }
 .value .inline-field input { margin: 0; }
 /* a palette's mark in its chip: the accent it brings (set by the page through the CSSOM); theme.css's own takes the token */
+/* the colour set, seen: its six in their order (theme.css) */
+.set-dots { display: inline-flex; align-items: center; align-self: center; gap: .2em; }
+.set-dots i { width: .7em; height: .7em; border-radius: 50%; background: var(--set-1); }
+.set-dots i:nth-child(2) { background: var(--set-2); } .set-dots i:nth-child(3) { background: var(--set-3); } .set-dots i:nth-child(4) { background: var(--set-4); }
+.set-dots i:nth-child(5) { background: var(--set-5); } .set-dots i:nth-child(6) { background: var(--set-6); }
 .swatch { display: inline-block; width: .9em; height: .9em; border-radius: 50%; border: 1px solid var(--line); align-self: center; }
 /* help: one line, shown when asked for */
 details.help { display: inline-flex; margin: 0 0 0 var(--s1); vertical-align: middle; position: relative; top: -.1em; }  /* R10 */

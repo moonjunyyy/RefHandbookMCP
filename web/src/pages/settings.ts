@@ -98,16 +98,24 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     }
     return [dot, c.label];
   };
+  /** The six colours of a set, as the accent in force makes them (theme.css .set-dots): one of the choices, or the set in force. */
+  const dots = (c?: LookChoice) => {
+    const el = h('span', { class: c ? 'set-dots choice' : 'set-dots', 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i')));
+    for (const [k, v] of Object.entries(c?.tokens ?? {})) el.style.setProperty('--' + k, v);
+    return el;
+  };
+  const face = (kind: LookKind, c: LookChoice) => (kind === 'palette' ? swatch(c) : kind === 'colorset' ? [dots(c), c.label] : c.label);
   /** A kind of the look: its choices in a tray (the first is theme.css's own), and the way back to it. */
-  const lookValue = (kind: LookKind, label: string) => {
+  const lookValue = (kind: LookKind, label: string, says?: string) => {
     const choices = frame.look[kind] ?? [];
     if (choices.length < 2) return false;
     const custom = (kind === 'palette' && prefs.look.accent !== undefined) || (kind === 'corner' && prefs.look.radius !== undefined);
     const cur = custom ? '' : choices.find(c => c.id === prefs.look[kind])?.id ?? choices[0].id;
-    return h('div', { class: 'value' }, h('span', { class: 'label' }, label),
-      choice(choices.map(c => [c.id, kind === 'palette' ? swatch(c) : c.label]), cur,
+    const tray = choice(choices.map(c => [c.id, face(kind, c)]), cur,
              v => void keepLook(kind, { [kind]: v === choices[0].id ? undefined : v,
-               ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), { 'aria-label': label, 'data-look': kind }),
+               ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), { 'aria-label': label, 'data-look': kind });
+    return h('div', { class: 'value' }, h('span', { class: 'label' }, label),
+      says ? h('div', null, tray, h('small', { class: 'muted' }, says)) : tray,
       cur !== choices[0].id ? button(t('기본값으로'), () => keepLook(kind, { [kind]: undefined,
         ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), 'link') : h('span'));
   };
@@ -132,7 +140,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     h('div', { class: 'look-sample' },
       h('strong', null, t('모양 미리보기')),
       h('span', { class: 'muted small' }, t('색, 글꼴, 글자 크기와 모서리가 사이트 전체에 적용됩니다.')),
-      h('span', { class: 'look-sample-accent' }, t('강조 색'))));
+      h('span', { class: 'look-sample-accent' }, t('강조 색')), dots()));
   const updatePreview = (change: LookPrefs) => {
     const tokens = lookTokens(frame.look, { ...prefs.look, ...change });
     const scheme = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -215,6 +223,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
         controls.inert = false;
       }
     }),
+    lookValue('colorset', t('색 묶음'), t('나란히 놓인 것을 구별하는 여섯 색입니다. 강조색을 따라 바뀝니다.')),
     lookValue('corner', t('모서리')),
     slider('radius', t('모서리 둥글기'), '%', 100, prefs.look.radius
       ?? Math.round((Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--radius'), 10) || 0) / .24)),

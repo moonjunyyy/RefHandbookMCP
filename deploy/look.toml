@@ -6,6 +6,14 @@ columns = [0, 2, 3, 4, 5, 6, 7, 8]
 # 열린 글꼴이 있는 곳(web/fonts.json 의 이름으로 부른다).
 fonts = "/apps/site/fonts/"
 
+# 색 묶음: 나란히 선 것을 가르는 여섯 색(--set-1 … --set-6). 강조색에서 나므로 색을 바꾸면 따라간다. 얼마나 또렷한지
+# (set-chroma)와 이웃한 색조의 간격(set-turn)을 고른다. 색 하나를 그대로 적어도 된다: set-1 = "light-dark(#…, #…)".
+colorset = [
+  { id = "calm", ko = "차분하게", en = "Calm" },
+  { id = "clear", ko = "또렷하게", en = "Clear", tokens = { set-chroma = "clamp(.1, c * 1.1, .15)" } },
+  { id = "one", ko = "강조색 하나로", en = "The accent alone", tokens = { set-turn = "0" } },
+]
+
 corner = [
   { id = "soft", ko = "둥글게", en = "Soft" },
   { id = "square", ko = "각지게", en = "Square", tokens = { radius = "3px", radius-s = "2px" } },

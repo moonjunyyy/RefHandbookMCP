@@ -34,6 +34,8 @@
 
 선언된 팔레트는 밝음·어두움별 값을 가진다. 설정의 색상 선택기와 HEX 입력은 두 모드의 배경·본문·보조 글자·테두리·버튼·링크·상태색을 각각 편집하고 저장 전 미리 보여준다. 3자리와 6자리 HEX를 정규화한다. 지정한 배경과 버튼 채움은 유지하고, 공통 전경은 대비 4.5 이상이 되도록 조정한다. 한 공통 전경으로 읽을 수 없는 표면 조합은 저장 전에 거부한다.
 
+**색 묶음.** `--set-1` … `--set-6` 은 나란히 선 것을 가르는 여섯 색이다(짝지은 첨자, 한 그림의 여러 선). 앱은 여럿을 가를 색을 스스로 정하지 않고 이것을 차례대로 쓴다. 앞의 셋이 서로 가장 멀다. 색은 theme.css 가 `--accent` 를 색상환에서 돌려 만든다: 간격은 `--set-turn`, 또렷함은 `--set-chroma` 이고, 밝기는 강조색에서 글자색 쪽(검정이나 하양)으로 `--set-shift` 만큼 옮긴 것이다. 같은 밝기라도 색조에 따라 대비가 다르기 때문이고, 사람이 고친 강조색이 겨우 읽히는 정도면 더 옮긴다(`web/frame/colors.ts`). 그래서 팔레트나 강조색을 바꾸면 함께 바뀌고, 강조색이 읽히는 곳이면 여섯도 대비 4.5 이상으로 읽힌다(`web/e2e/appearance.js` 가 팔레트 · 묶음 · 두 모드에, 사람이 넣을 만한 강조색과 직접 고친 배경까지 넣어 잰다). 사람은 설정의 '색 묶음' 에서 고르고 선택지는 `deploy/look.toml` 의 `colorset` 이다. 가르기만 하고 뜻은 없다: 좋고 나쁨은 `--ok/--warn/--bad` 가 말하고, 색이 가르는 것은 글자나 기호로도 갈려 있어야 한다. 여섯보다 많으면 처음부터 다시 쓴다.
+
 둥글기 0–100은 카드 최대 24px, 컨트롤 최대 10px로 변환한다. 부품은 크기에 맞게 제한한 `--panel-radius/--control-radius/--grid-radius`를 사용한다. 글자 크기는 `--root-size`를 따른다.
 
 ### 글꼴 (§1.3)
@@ -269,7 +271,7 @@ interface Prefs {
   seen: string[];
   guides?: string[];
   look: {
-    palette?: string; corner?: string; type?: string; size?: string;
+    palette?: string; colorset?: string; corner?: string; type?: string; size?: string;
     columns?: number; row?: string; image?: string; accent?: string;
     colors?: Partial<Record<'light' | 'dark', Record<string, string>>>;
     radius?: number; imageBlur?: number; imageDim?: number;

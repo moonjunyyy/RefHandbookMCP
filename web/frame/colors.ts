@@ -38,6 +38,9 @@ function readable(value: string, surfaces: number[], ratio = 4.5): string | unde
   return undefined;
 }
 
+/** The contrast an accent has to have for every hue of it, as light as it is, to have 4.5 (measured: a hue may lose a quarter). */
+const SET_ROOM = 6;
+
 export function paletteTokens(colors: Record<ColorRole, string>): Record<string, string> | undefined {
   const { bg, card, soft, line, accent } = colors;
   const tint = hex(mix(parseRgb(card), parseRgb(accent), .08));
@@ -56,9 +59,14 @@ export function paletteTokens(colors: Record<ColorRole, string>): Record<string,
   const bad = inkFor(colors.bad);
   const hover = inkFor(hex(mix(parseRgb(link), parseRgb(text), .22)));
 
+  // the colour set turns the link's colour round the wheel (theme.css), and another hue of it may stand out less: where this one is
+  // just readable, the set is taken further from what it lies on
+  const least = Math.min(...inks.map(surface => contrast(luma(parseRgb(link)), surface)));
+
   const inkOn = (fill: string) => luma(parseRgb(fill)) >= Math.sqrt(.0525) - .05 ? 0 : 255;
   const ink = inkOn(accent);
   return { bg, card, soft, line, text, muted, ok, warn, bad, 'bad-text': hex(gray(inkOn(bad))),
     accent: link, 'accent-hover': hover, 'accent-text': hex(gray(inkOn(link))), 'accent-soft': accentSoft,
-    'accent-fill': accent, 'accent-fill-hover': hex(mix(parseRgb(accent), gray(255 - ink), .14)), 'accent-fill-text': hex(gray(ink)) };
+    'accent-fill': accent, 'accent-fill-hover': hex(mix(parseRgb(accent), gray(255 - ink), .14)), 'accent-fill-text': hex(gray(ink)),
+    'set-shift': least < SET_ROOM ? '16%' : 'var(--set-shift-default)' };
 }
