@@ -65,8 +65,8 @@ SAY = ("ack(item, response='pass | flag · clause: <the node or card it is held 
        "it> (or approvals:<item> for an answer given on the site, as SOURCE gives it) · <why, in a line>')")
 # A node taken in from an answer on the site names its item in the evidence (https://…/approvals (asks) item N, or the
 # intake item that carried it): the answer itself is kept on that item of the queue, and a seat is shown it (SOURCE).
-SITE = re.compile(r"(?:approvals|사이트 답)", re.I)
-ITEM = re.compile(r"(?:\bitem|항목)\s*(\d+)", re.I)
+SITE = re.compile(r"(?:approvals|사이트 답)", re.I)  # i18n: data (words of the ledger's evidence)
+ITEM = re.compile(r"(?:\bitem|항목)\s*(\d+)", re.I)  # i18n: data
 THE_USER = "the user: "  # how workqueue.answer keeps the person's words on the item they answered
 
 
