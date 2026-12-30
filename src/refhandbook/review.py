@@ -12,7 +12,9 @@ wrote, never two seats of one case to one conversation. The expert's seat opens 
 A seat answers by ack with its verdict: 'pass' or 'flag', 'clause: <a node of the topic, a node id or a card>' and
 'turn: chat:<where the user said it>'. An ack that lacks one, or names a clause that is no node or card, keeps the item.
 The expert's flag marks the node disputed and queues its correction for the conversation that wrote it (it comes back
-to it when that conversation goes on). A review is no approval: a pass is 'nothing found to stop it', and what the user
+to it when that conversation goes on). Where the node was taken in from an answer on the site, its evidence names the
+item, and the seat is shown the question and the user's words from the queue (source; turn: approvals:<item>), since
+no conversation holds that turn. A review is no approval: a pass is 'nothing found to stop it', and what the user
 said is changed only on their word. A seat left undone when its session ends goes back to be handed to another.
 
 Who sits in the expert's seat is the user's choice, made on the settings page and nowhere else (U72, U71): a chat seat,
@@ -28,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import time
 from typing import Any
 
 from . import graphs
@@ -41,6 +44,7 @@ CASE = "review-case"
 REF = "review:"   # a seat's ref: review:<role>
 # The panel: its seats, in order; each role's focus, taken in turn by its seats. Tuned as it runs.
 PANEL = (("thesis", 2), ("antithesis", 2), ("expert", 1))
+ROLES = tuple(role for role, _ in PANEL)  # the roles a reviewer's session may name (start review_role)
 FOCUS = {
     "thesis": ("Find the grounds that it says what the user said: the human turn its evidence locates "
                "(conversation_search, kind=conversation), and the clause of the topic it keeps.",),
@@ -52,14 +56,19 @@ FOCUS = {
 }
 VERDICT = re.compile(r"\b(pass|flag)\b", re.I)
 CLAUSE = re.compile(r"clause:\s*([^\s·,;]+)", re.I)
-TURN = re.compile(r"turn:\s*(chat\S*\s*\S+)", re.I)
+TURN = re.compile(r"turn:\s*(chat\S*\s*\S+|approvals:\s*\d+)", re.I)  # a chat turn, or a site answer by its item
 TAIL = " — correct it by the clause, or put the dispute to the user"  # the end of a correction item
 SETTING = "setting:review-expert"  # the user's choice of the expert's seat (written only from the page)
 MODES = ("chat", "model")
 EXPERT_STEPS = 6  # model turns the expert's run may take
 ANSWERING = "answering"  # an expert's seat while a model answers it (its response: the run); not a job's 'running'
 SAY = ("ack(item, response='pass | flag · clause: <the node or card it is held to> · turn: chat:<where the user said "
-       "it> · <why, in a line>')")
+       "it> (or approvals:<item> for an answer given on the site, as SOURCE gives it) · <why, in a line>')")
+# A node taken in from an answer on the site names its item in the evidence (https://…/approvals (asks) item N, or the
+# intake item that carried it): the answer itself is kept on that item of the queue, and a seat is shown it (SOURCE).
+SITE = re.compile(r"(?:approvals|사이트 답)", re.I)  # i18n: data (words of the ledger's evidence)
+ITEM = re.compile(r"(?:\bitem|항목)\s*(\d+)", re.I)  # i18n: data
+THE_USER = "the user: "  # how workqueue.answer keeps the person's words on the item they answered
 
 
 def _conversation(g: Graph, sid: str) -> str:
@@ -109,8 +118,11 @@ def wrote(g: Graph, sid: str, nid: str, now: float) -> int | None:
     return int(case)
 
 
-def assign(g: Graph, sid: str, now: float) -> list[str]:
-    """A session opens: it is handed up to PER_SESSION seats of other conversations' cases, mandatory. Lines saying so."""
+def assign(g: Graph, sid: str, now: float, role: str = "") -> list[str]:
+    """A session opens: it is handed up to PER_SESSION seats of other conversations' cases, mandatory. Lines saying so.
+
+    `role`: a reviewer's session (one of ROLES, handbook-entry-graph U86) is handed that role's seats first; seats of the
+    other roles still fill it up to PER_SESSION, so naming a role spares no session its share (U67)."""
     from . import workqueue
 
     if not ENABLED:
@@ -121,7 +133,7 @@ def assign(g: Graph, sid: str, now: float) -> list[str]:
     handed = []
     for r in g.db.execute("SELECT q.id, q.parent FROM k_queue q JOIN k_queue c ON c.id = q.parent"
                           " WHERE q.lane = ? AND q.state = 'ready' AND c.kind = ? AND c.state = 'open' AND c.text != ?"
-                          " ORDER BY q.id", (LANE, CASE, conv)).fetchall():
+                          " ORDER BY (q.ref = ?) DESC, q.id", (LANE, CASE, conv, f"{REF}{role}" if role else "")).fetchall():
         if len(handed) >= PER_SESSION:
             break
         if g.db.execute("SELECT 1 FROM k_queue q JOIN k_queue_conversation c ON c.item = q.id WHERE q.parent = ? AND c.conversation = ?",
@@ -164,6 +176,48 @@ def _clause_is(g: Graph, nid: str, token: str) -> bool:
         return False
 
 
+def source(g: Graph, nid: str) -> list[str]:
+    """What the user said, for a node written as theirs: the items that carried it (item_links 'wrote', U87), and the
+    item of a site answer its evidence names. A site answer gives the question put and the user's words, read from the
+    queue where workqueue.answer kept them; a chat message's intake gives only the words it was taken in by, which are
+    the model's (its turn is read in the conversation: conversation_search)."""
+    from . import workqueue
+
+    n = g.get_node(nid)
+    ev = (((n or {}).get("attrs") or {}).get("evidence") or "")
+    ids = [int(r[0]) for r in g.db.execute("SELECT item FROM k_queue_about WHERE target = ? AND how = 'wrote' ORDER BY item",
+                                           (nid,))] if _has_about(g) else []
+    if SITE.search(ev):
+        ids += [int(m) for m in ITEM.findall(ev)]
+    out: list[str] = []
+    for i in dict.fromkeys(ids):
+        r = g.db.execute("SELECT id, lane, kind, ref, text, response, why, closed FROM k_queue WHERE id = ?", (i,)).fetchone()
+        if r is None:
+            continue
+        if r["lane"] == "wait" and (r["response"] or "").startswith(THE_USER):
+            asked, words, ask = r["text"] or "", r["response"][len(THE_USER):], i
+        elif (r["text"] or "").startswith(workqueue.ANSWERED + ": "):
+            words, _, asked = r["text"][len(workqueue.ANSWERED) + 2:].partition("\n  to what was put to them: ")
+            answered = workqueue.abouts(g, i, "answers")
+            ask = int(answered[0][len(workqueue.ITEM):]) if answered else i
+        elif r["kind"] == "card" and r["ref"] == workqueue.INTAKE:
+            out.append(f"SOURCE     a message taken in by item {i}, in the model's words: {' '.join((r['text'] or '').split())[:300]}"
+                       " — its turn is read in the conversation")
+            continue
+        else:
+            continue
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["closed"])) if r["closed"] else ""
+        out += [f"SOURCE     the site answer, item {ask}{f' (answered {when})' if when and r['lane'] == 'wait' else ''}"
+                f" — cite it as turn: approvals:{ask}",
+                f"  asked:   {' '.join(asked.split())[:400]}",
+                f"  said:    {' '.join(words.split())[:600]}"]
+    return list(dict.fromkeys(out))
+
+
+def _has_about(g: Graph) -> bool:
+    return g.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'k_queue_about'").fetchone() is not None
+
+
 def judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bool, list[str]]:
     """The ack of a seat: (whether it is answered, lines). A verdict without its pointers keeps the item."""
     from . import workqueue
@@ -172,7 +226,7 @@ def judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bo
     v, c, t = VERDICT.search(text), CLAUSE.search(text), TURN.search(text)
     case = g.db.execute("SELECT * FROM k_queue WHERE id = ?", (row["parent"],)).fetchone()
     nid = case["ref"] if case else ""
-    missing = [w for w, m in (("pass or flag", v), ("clause: <node or card>", c), ("turn: chat:<where>", t)) if not m]
+    missing = [w for w, m in (("pass or flag", v), ("clause: <node or card>", c), ("turn: chat:<where> or approvals:<item>", t)) if not m]
     if not missing and not _clause_is(g, nid, c.group(1)):
         missing = [f"a clause that is a node or a card ({c.group(1)!r} is neither)"]
     if missing:
@@ -284,12 +338,13 @@ def _goal(g: Graph, case: Any, verdicts: list[str]) -> str:
         "and answer once. A pass is 'nothing found to stop it', never an approval of what the user decides.",
         f"The node under review, {_name(g, nid)} ({nid}), written as the user's: {n.get('content', '')}",
         f"Its evidence: {a.get('evidence', '') or '(none)'}",
+        *source(g, nid),
         *[f"It rests on {_name(g, b['id'])}: {b['content'][:300]}" for b in basis if b],
         "The other seats' verdicts (thesis: its grounds; antithesis: substitution, then loss or packing):",
         *[f"- {v[:400]}" for v in verdicts],
         FOCUS["expert"][0].replace("(pop shows them)", "(above)"),
         "Answer with one line and nothing else: 'pass | flag · clause: <a node id or short name it is held to> · "
-        "turn: chat:<where the user said it, as a seat above gives it> · <why, in a line>'.",
+        "turn: chat:<where the user said it, as a seat above gives it> (or approvals:<item>, as SOURCE gives it) · <why, in a line>'.",
     ]
     return "\n".join(lines)
 

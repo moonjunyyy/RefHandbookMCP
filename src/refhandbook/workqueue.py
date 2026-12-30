@@ -94,6 +94,11 @@ _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, sessi
 # the conversation an item is kept for (an item a session handed on, a correction for the conversation that wrote a node):
 # a table of its own beside the queue's, so a queue made before it is read as it is
 _CONVERSATIONS = "CREATE TABLE IF NOT EXISTS k_queue_conversation (item INTEGER PRIMARY KEY, conversation TEXT NOT NULL)"
+# what an item is about, read by query as item_links (U87): 'on' — the nodes, cards or topics it was put for (push on=…);
+# 'answers' — the item an answer given on the site answers (item:<id>); 'wrote' — a node written as the user's from it
+_ABOUT = ("CREATE TABLE IF NOT EXISTS k_queue_about (item INTEGER NOT NULL, target TEXT NOT NULL, how TEXT NOT NULL DEFAULT 'on',"
+          " PRIMARY KEY (item, target, how))")
+ITEM = "item:"  # how an item is named as a link's target
 OPEN = ("ready", "leased")
 RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
 ANSWER_WEIGHT = 4.0   # the person's answer is taken up before ordinary work
@@ -111,6 +116,51 @@ def ensure(g: Graph) -> None:
     g.db.execute(_TABLE)
     g.db.execute(_INDEX)
     g.db.execute(_CONVERSATIONS)
+    g.db.execute(_ABOUT)
+
+
+def about(g: Graph, item: int, targets: list[str], how: str = "on") -> None:
+    """Links of an item to what it is about (k_queue_about): nodes, cards, topics, or another item (item:<id>)."""
+    ensure(g)
+    for t in dict.fromkeys(x for x in targets if x):
+        g.db.execute("INSERT OR IGNORE INTO k_queue_about (item, target, how) VALUES (?, ?, ?)", (int(item), t, how))
+
+
+def abouts(g: Graph, item: int, how: str = "on") -> list[str]:
+    ensure(g)
+    return [r[0] for r in g.db.execute("SELECT target FROM k_queue_about WHERE item = ? AND how = ? ORDER BY rowid",
+                                       (int(item), how))]
+
+
+def intake_of(g: Graph, sid: str) -> int | None:
+    """The item that carried the user's latest message into this session: its intake (pop or start with said), or an
+    answer given on the site that it took up. None when it has none."""
+    ensure(g)
+    r = g.db.execute("SELECT id FROM k_queue WHERE (session = ? OR lease_session = ?) AND parent IS NULL"
+                     " AND ((kind = 'card' AND ref = ?) OR (kind = 'task' AND text LIKE ?)) ORDER BY id DESC LIMIT 1",
+                     (sid, sid, INTAKE, ANSWERED.replace("%", "") + ":%")).fetchone()
+    return int(r[0]) if r else None
+
+
+def _on(g: Graph, refs: list[str] | None, topic: str) -> tuple[list[str], list[str]]:
+    """What push's `on` names, as ids (a node by id or <topic>/<short name> or its short name in `topic`, a card:<id>, a
+    topic by its name, an item:<id>), and the words it could not place."""
+    from . import naming
+
+    got, lost = [], []
+    for x in refs or []:
+        x = str(x or "").strip()
+        if not x:
+            continue
+        if x.startswith((ITEM, "card:")) or g.get_node(x) is not None:
+            got.append(x)
+        elif found := naming.find(g, x, topic):
+            got.append(found)
+        elif r := g.db.execute("SELECT id FROM k_nodes WHERE type = 'entry' AND json_extract(attrs, '$.name') = ?", (x,)).fetchone():
+            got.append(r[0])
+        else:
+            lost.append(x)
+    return got, lost
 
 
 def keep_for(g: Graph, item: int, conv: str) -> None:
@@ -344,6 +394,9 @@ def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
         out.append(f"WHY        {row['why']}")
     if row["text"] and row["kind"] != "card":
         out.append(f"DO         {row['text']}")
+        if (row["ref"] or "").startswith(review.REF) and row["parent"]:  # a seat: what the user said on the site (SOURCE)
+            case = g.db.execute("SELECT ref FROM k_queue WHERE id = ?", (row["parent"],)).fetchone()
+            out += review.source(g, case["ref"]) if case else []
     elif row["text"]:
         out.append(f"FOR        {row['text']}")
     if row["kind"] == "card":
@@ -435,12 +488,14 @@ def have_line(g: Graph, sid: str, now: float | None = None) -> str:
     return f"HAVE ({h['done']} of {h['all']} done)  " + " | ".join(said)
 
 
-def _queue_work(g: Graph, sid: str, texts: list[str], parent: int | None, why: str, now: float) -> list[str]:
-    """Pieces of work queued together, in the order given: a line each."""
+def _queue_work(g: Graph, sid: str, texts: list[str], parent: int | None, why: str, now: float,
+                targets: list[str] | None = None) -> list[str]:
+    """Pieces of work queued together, in the order given: a line each. `targets`: what each is about (push's on)."""
     out = []
     for t in texts:
         if t := str(t or "").strip()[:MAX_TEXT]:
             i, new = put(g, lane="session", session=sid, text=t, why=why, parent=parent, now=now)
+            about(g, i, targets or [])
             out.append(f"  {i} {t.splitlines()[0][:100]}" + ("" if new else " (already queued)"))
     return out
 
@@ -495,6 +550,8 @@ def answer(g: Graph, items: list[int], words: str, now: float | None = None) -> 
         here = s is not None and s["closed"] is None
         n, _ = put(g, lane="session" if here else "user", session=row["session"] if here else "", why="the user answered on the site",
                    text=f"{ANSWERED}: {words}\n  to what was put to them: {row['text']}", priority=ANSWER_WEIGHT, now=now)
+        about(g, n, [f"{ITEM}{i}"], "answers")  # the answer's item names the item it answers, and what that was about
+        about(g, n, abouts(g, i))
         if s is not None and not here:
             keep_for(g, n, sessions.conversation(s))
     return settled
@@ -719,9 +776,11 @@ def push(
     priority: Annotated[float, Field(description="Its weight before it decays; 1 is ordinary.")] = 1.0,
     lane: Annotated[str, Field(description="session (this conversation) · user (shared: a later session) · wait (only the user can settle it: put to them in the reply) · feedback (something of this service itself stood in the way: what you were doing, what happened, what would have helped).")] = "session",
     topic: Annotated[str, Field(description="For a shared item: the topic (id) whose sessions take it.")] = "",
+    on: Annotated[list[str] | None, Field(description="What it is about: the nodes (ids, <topic>/<short name>), cards (card:<id>), topics or items (item:<id>) it was put for — a question put to the user (lane wait) above all, so its answer reaches them. query reads them in item_links.")] = None,
 ) -> str:
     """Queue work as it turns up, in the same message: a failure, a fix, a thing to check, a job to read back, a
-    file to send, the next pieces of what you are on. Never refused: with no open session it goes to the shared lane."""
+    file to send, the next pieces of what you are on. Never refused: with no open session it goes to the shared lane.
+    Name what each item is about with `on`."""
     g = graphs.G()
     now = time.time()
     with g.tx():
@@ -737,10 +796,14 @@ def push(
             ln = "session"
         if ln == "session" and not sid:
             ln = "user"
+        targets, lost = _on(g, on, (topic or "").strip())
+        note = (f"\n  NOT PLACED in on: {', '.join(lost)} — name a node by its id or <topic>/<short name>" if lost else "") + (
+            "\n  NOTE: a question put to the user names what it is about (on=[…] or topic): its answer is read against it"
+            if ln == "wait" and not targets and not (topic or "").strip() else "")
         if isinstance(text, list):
             if len(text) > 1 and ln == "session":
-                lines = _queue_work(g, sid, text, None, "pushed", now)
-                return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)])
+                lines = _queue_work(g, sid, text, None, "pushed", now, targets)
+                return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)]) + note
             if len(text) > 1 and not (card or "").strip():  # the shared lanes too: an item a piece, never joined and cut
                 lines = []
                 for piece in text:
@@ -749,9 +812,10 @@ def push(
                                      topic=(topic or "").strip(), now=now)
                         if ln == "wait" and sid:
                             g.db.execute("UPDATE k_queue SET session = ? WHERE id = ?", (sid, i))
+                        about(g, i, targets)
                         lines.append(f"  {i} {t.splitlines()[0][:100]}" + ("" if new else " (already queued)"))
                 if lines:
-                    return "\n".join([f"PUSHED {len(lines)} · {ln}:", *lines] + ([have_line(g, sid, now)] if sid else []))
+                    return "\n".join([f"PUSHED {len(lines)} · {ln}:", *lines] + ([have_line(g, sid, now)] if sid else [])) + note
             text = "; ".join(str(t) for t in text)
         t = (text or "").strip()
         c = (card or "").strip()
@@ -764,9 +828,10 @@ def push(
                      topic=(topic or "").strip(), now=now)
         if ln == "wait" and sid:
             g.db.execute("UPDATE k_queue SET session = ? WHERE id = ?", (sid, i))
+        about(g, i, targets)
         row = get(g, i)
         line = f"\n{have_line(g, sid, now)}" if sid else ""
-    return f"PUSHED {i}" + ("" if new else " (already queued: the same item)") + f" · {ln} · " + describe(row, now).strip() + line
+    return f"PUSHED {i}" + ("" if new else " (already queued: the same item)") + f" · {ln} · " + describe(row, now).strip() + note + line
 
 
 def _leave_word(text: str) -> str:

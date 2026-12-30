@@ -195,7 +195,7 @@ def _carry_fork(old: str, new: str) -> None:
         pass
 
 
-def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[dict[str, Any], str]:
+def open_session(g: Graph, before: str = "", now: float | None = None, role: str = "") -> tuple[dict[str, Any], str]:
     """A session for a conversation, and the words that say so. `before`: the one it named, which is over — the
     conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again).
 
@@ -225,7 +225,7 @@ def open_session(g: Graph, before: str = "", now: float | None = None) -> tuple[
         _carry_fork(old["id"], s["id"])
         back = workqueue.take_back(g, conv, s["id"])
     scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat", "conversation": conv})
-    seats = "".join(f"\n{x}" for x in review.assign(g, s["id"], now))  # other conversations' reviews, mandatory
+    seats = "".join(f"\n{x}" for x in review.assign(g, s["id"], now, role))  # other conversations' reviews, mandatory
     return s, _said_so(before, old, then, s, conv, back) + seats
 
 
@@ -452,10 +452,14 @@ def board(g: Graph) -> list[str]:
 def start(
     session: Annotated[str, Field(description="The last session of the conversation to go on with (after a break, or in a new chat that continues it): what the conversation read counts unless changed since, and what it handed on comes back. Empty: a new conversation. A session the conversation already went on from begins a new one.")] = "",
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
+    review_role: Annotated[str, Field(description="Only a reviewer's run that the user set up (a scheduled task) names one: thesis, antithesis or expert. That role's review seats are handed first; the other roles' still fill the session's share. Empty in every other conversation.")] = "",
 ) -> str:
     """Open this conversation's session. The first call of every conversation, whatever the message says:
     it returns the session token every write names, what you have (the item in hand, what is queued, the plans
     whose awaited work has ended), what to do when, what can be done here (abilities), and what is known."""
+    role = (review_role or "").strip().lower()
+    if role and role not in review.ROLES:
+        raise WorkError(f"REFUSED: review_role {review_role!r} is none of {', '.join(review.ROLES)} (or empty). Nothing was opened.")
     g = G()
     now = time.time()
     from . import upkeep  # upkeep reads this module's names
@@ -470,7 +474,7 @@ def start(
         if goes_on := before is not None and before["closed"] is None:
             s, said_so = _session(g, session.strip()), " (resumed)"
         else:
-            s, said_so = open_session(g, session, now)
+            s, said_so = open_session(g, session, now, role)
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
         leavings.ask(g, there, s["id"], now)
         if said.strip() or not goes_on:
@@ -663,6 +667,8 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
         beside = workqueue.hold(g, s["id"], nid, E["id"]) if gated else ""
         if gated and by.lower().startswith("user"):  # a sample of what is written as the user's is reviewed (review.py)
+            if (carried := workqueue.intake_of(g, s["id"])) is not None:  # the item that carried the message it came from
+                workqueue.about(g, carried, [nid], "wrote")
             review.wrote(g, s["id"], nid, time.time())
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
     hint = SOURCED_READING if gated and _sourced_reading(type, by, evidence) else ""

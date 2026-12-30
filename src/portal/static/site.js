@@ -222,7 +222,7 @@ function paletteTokens(colors) {
     "set-shift": least < SET_ROOM ? "16%" : "var(--set-shift-default)"
   };
 }
-const LOOK_KINDS = ["palette", "colorset", "corner", "type", "heading", "mono", "size"];
+const LOOK_KINDS = ["palette", "colorset", "corner", "type", "heading", "mono", "size", "row"];
 const FONT_KINDS = ["type", "heading", "mono"];
 const THEMES = ["auto", "light", "dark"];
 const DEFAULTS = { lang: "auto", theme: "auto", start: "/", apps: [], home: [], seen: [], look: {} };
@@ -242,7 +242,7 @@ const frame = {
   open: [],
   sizes: [],
   grid: 1,
-  look: { palette: [], colorset: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: "", groups: {} }
+  look: { palette: [], colorset: [], corner: [], type: [], heading: [], mono: [], size: [], row: [], columns: [], fonts: "", groups: {} }
 };
 const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
 const LOOK = "look";
@@ -283,12 +283,13 @@ function lookTokens(look, p) {
     ...pick("type")?.tokens,
     ...pick("heading")?.tokens,
     ...pick("mono")?.tokens,
-    ...pick("size")?.tokens
+    ...pick("size")?.tokens,
+    ...pick("row")?.tokens
   };
   const fonts = look.fonts ? [...new Set(FONT_KINDS.flatMap((k) => (pick(k) ?? look[k]?.[0])?.fonts ?? []))].map((id) => fontSheet(id, look)) : [];
   if (p.columns && look.columns.includes(p.columns)) {
     const gap = p.columns - 1;
-    both["home-grid"] = "repeat(auto-fill, minmax(min(100%, max(12rem, calc((100% - " + gap + " * var(--gap)) / " + p.columns + "))), 1fr))";
+    both["home-grid"] = "repeat(auto-fill, minmax(min(100%, max(8.5rem, calc((100% - " + gap + " * var(--gap)) / " + p.columns + "))), 1fr))";
   }
   if (inRange(p.radius, 100)) {
     both.radius = Math.round(p.radius * 0.24) + "px";
@@ -442,6 +443,7 @@ async function load() {
     heading: given.heading ?? [],
     mono: given.mono ?? [],
     size: given.size ?? [],
+    row: given.row ?? [],
     columns: given.columns ?? [],
     fonts: given.fonts ?? "",
     groups: given.groups ?? {}

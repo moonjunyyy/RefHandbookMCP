@@ -53,6 +53,20 @@ def test_seats_go_to_other_conversations_one_seat_of_a_case_each(w):
     assert [len(v) for v in held.values()] == [1, 1, 1, 1, 0]  # four seats open; the expert waits
 
 
+def test_a_reviewer_is_handed_its_roles_seats_first_and_still_its_share(w):
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    work_api.add(w.s, "claim", "C 는 D 이다", "geo", by="user")
+    t = token(work_api.start(review_role="antithesis"))
+    assert sorted(r[1] for r in seats() if r[4] == t) == ["review:antithesis", "review:antithesis"]  # one seat a case
+    other = new_conversation()  # an ordinary conversation is handed by order, as before
+    assert sorted(r[1] for r in seats() if r[4] == other) == ["review:thesis", "review:thesis"]
+    e = token(work_api.start(review_role="expert"))  # no expert's seat is open: the others fill its share
+    assert len([r for r in seats() if r[4] == e]) == 2
+    with pytest.raises(work_api.WorkError, match="REFUSED"):
+        work_api.start(review_role="judge")
+
+
 def test_a_verdict_stands_only_on_a_clause_that_is_there_and_the_human_turn(w):
     w.topic()
     work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
@@ -207,3 +221,83 @@ def test_a_key_deleted_since_it_was_chosen_leaves_the_expert_a_chat_seat(w, monk
     monkeypatch.setattr(review, "_keys", lambda: set())
     four_answered(w)
     assert tuple(rows("SELECT state, response FROM k_queue WHERE ref = 'review:expert'")[0]) == ("ready", None)
+
+
+def test_a_seat_on_a_node_from_a_site_answer_is_shown_the_users_words_and_cites_the_item(w):
+    """A node taken in from an answer on the site names the item in its evidence; the answer is kept on that item, so the
+    seat is shown the question and the user's words (SOURCE), and its verdict cites the item (turn: approvals:N)."""
+    g = graphs.G()
+    w.topic()
+    workqueue.push(w.s, "add the box's total CPU limit, and match the visible cores to cpus?", lane="wait")
+    [q] = workqueue.asks(g)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "보이는 코어 수만 맞춰 줘")
+    work_api.add(w.s, "directive", "보이는 코어 수를 정책의 cpus 에 맞춘다", "geo", by="user",
+                 evidence=f"sourced: https://www.m00nny.kr/approvals (asks) item {q['id']} — answers the second part only")
+    out = work_api.start()
+    t = token(out)
+    assert f"SOURCE     the site answer, item {q['id']}" in out
+    assert "said:    보이는 코어 수만 맞춰 줘" in out and "asked:   add the box's total CPU limit" in out
+    seat = [r[0] for r in seats() if r[4] == t][0]
+    out = workqueue.ack(t, seat, response=f"pass · clause: U1 · turn: approvals:{q['id']} · it says what was answered", next=False)
+    assert f"ITEM {seat} done" in out and "held to U1" in out
+
+
+def test_the_intake_item_of_a_site_answer_is_a_source_too_and_other_evidence_has_none(w):
+    g = graphs.G()
+    w.topic()
+    workqueue.push(w.s, "cpuset 으로도 걸까?", lane="wait")
+    [q] = workqueue.asks(g)
+    work_api.end(w.s)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "이미 되어 있으면 됐다")
+    [r] = workqueue._rows(g, "SELECT * FROM k_queue WHERE lane = 'user' AND text LIKE '%이미 되어 있으면%'")
+    s = token(workqueue.pop(w.s, said="go on"))
+    work_api.add(s, "directive", "이미 적용되어 있으면 cpuset 을 따로 걸지 않는다", "geo", by="user",
+                 evidence=f"sourced: https://www.m00nny.kr/approvals (asks) — 사이트 답, 접수 항목 {r['id']}")
+    work_api.add(s, "directive", "표를 그대로 둔다", "geo", by="user", evidence="chat: 2026-12-30 10:02 KST")
+    nodes = [n for (n,) in rows("SELECT ref FROM k_queue WHERE kind = 'review-case' ORDER BY id")]
+    site, chat = (review.source(g, n) for n in nodes)
+    i = next(k for k, x in enumerate(site) if x.startswith(f"SOURCE     the site answer, item {q['id']}"))
+    assert site[i + 1] == "  asked:   cpuset 으로도 걸까?" and site[i + 2] == "  said:    이미 되어 있으면 됐다"
+    # the chat message has no words of the user's on the server: only the intake that carried it, in the model's words
+    assert chat and all("site answer" not in x for x in chat) and "in the model's words: go on" in chat[0]
+
+
+def test_what_an_item_is_about_and_what_was_written_from_it_are_read_by_query(w):
+    """U87: push names what an item is about (on=…); an answer given on the site names the question it answers and
+    inherits what that was about; a node written as the user's names the item that carried the message; and query reads
+    the items, their answers and those links (items, item_links) — never which session holds an item."""
+    from refhandbook import query_api
+
+    g = graphs.G()
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="model")
+    out = workqueue.push(w.s, "keep A, or drop it?", lane="wait", on=["geo/H1", "nowhere/X9"])
+    assert "NOT PLACED in on: nowhere/X9" in out
+    assert "NOTE: a question put to the user names" in workqueue.push(w.s, "and this?", lane="wait")
+    [_, q] = workqueue.asks(g)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "keep it")
+    [carried] = workqueue._rows(g, "SELECT * FROM k_queue WHERE text LIKE '%keep it%' AND lane = 'session'")
+    workqueue.pop(w.s)  # the answer comes into this session's hand
+    work_api.add(w.s, "directive", "A 를 둔다", "geo", by="user", evidence=f"sourced: https://www.m00nny.kr/approvals (asks) item {carried['id']}")
+    u = rows("SELECT id FROM k_nodes WHERE content = 'A 를 둔다'")[0][0]
+    h1 = rows("SELECT id FROM k_nodes WHERE content = 'A 는 B 이다'")[0][0]
+    got = query_api.query(f"SELECT i.id, i.response, l.how FROM item_links l JOIN items i ON i.id = l.item WHERE l.target = '{u}'")
+    assert f"{carried['id']}\t\twrote" in got
+    got = query_api.query(f"SELECT l.how, l.target, i.response FROM item_links l JOIN items i ON i.id = {q['id']}"
+                          f" WHERE l.item = {carried['id']} ORDER BY l.how")
+    assert f"answers\titem:{q['id']}\tthe user: keep it" in got and f"on\t{h1}\tthe user: keep it" in got
+    with pytest.raises(Exception, match="no such column: session"):
+        query_api.query("SELECT session FROM items")
+    with pytest.raises(Exception):
+        query_api.query("SELECT session, lease_session FROM main.k_queue")  # the authorizer: those columns are not read
+
+
+def test_pieces_pushed_together_each_name_what_they_are_about(w):
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="model")
+    workqueue.push(w.s, ["check A", "then B"], on=["geo/H1"])
+    got = rows("SELECT q.text, a.how FROM k_queue q JOIN k_queue_about a ON a.item = q.id WHERE q.text IN ('check A', 'then B')")
+    assert sorted(tuple(r) for r in got) == [("check A", "on"), ("then B", "on")]

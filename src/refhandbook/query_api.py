@@ -61,6 +61,17 @@ TABLES: dict[str, tuple[str, str, str]] = {
     "cards": ("id, kind, title, rev, condition, objective, body, updated, nid",
               "the handbook cards; nid is the card's node (card:<id>)",
               "SELECT id, kind, title, revision, condition, objective, body, updated_at, 'card:' || id FROM main.entries"),
+    "items": ("id, lane, kind, state, ref, topic, text, why, response, parent, created, closed",
+              "the queue's items, open and closed: what was put (text), why, what it came to (response); a question put "
+              "to the user (lane wait) holds their answer given on the site as its response ('the user: …'), and the item "
+              "that carried that answer in holds it in its text. Which session holds an item is not shown",
+              "SELECT id, lane, kind, state, ref, topic, text, why, response, parent, datetime(created, 'unixepoch'), "
+              "datetime(closed, 'unixepoch') FROM main.k_queue"),
+    "item_links": ("item, target, how",
+                   "what an item is about: how 'on' (the nodes, cards, topics it was put for), 'answers' (target item:<id>, "
+                   "the question a site answer answers), 'wrote' (a node written as the user's from the message it carried). "
+                   "The source of a node: SELECT i.* FROM item_links l JOIN items i ON i.id = l.item WHERE l.target = '<nid>'",
+                   "SELECT item, target, how FROM main.k_queue_about"),
     "uses": ("card, times, first, last",
              "how often each card was opened by a conversation that named its session (open_entry, or a pop that showed "
              "it), and when; a card never opened has times 0",
@@ -69,7 +80,9 @@ TABLES: dict[str, tuple[str, str, str]] = {
 }
 PRELUDE = ", ".join(f"{name}({cols}) AS ({select})" for name, (cols, _what, select) in TABLES.items())
 READABLE = {"k_nodes", "k_edges", "k_types", "k_type_class", "k_state_class", "entries"}
-COLUMNS = {"k_session_events": {"kind", "target", "at"}}  # of a table that also holds what is not shown (a session's token)
+COLUMNS = {"k_session_events": {"kind", "target", "at"},  # of a table that also holds what is not shown (a session's token)
+           "k_queue": {"id", "lane", "kind", "state", "ref", "topic", "text", "why", "response", "parent", "created", "closed"},
+           "k_queue_about": {"item", "target", "how"}}
 FUNCTIONS = frozenset("""-> ->> abs avg char coalesce concat concat_ws count date datetime dense_rank first_value
     format glob group_concat hex ifnull iif instr json_array_length json_extract json_type julianday lag last_value
     lead length like lower ltrim max min nullif printf quote rank replace round row_number rtrim sign strftime
@@ -155,6 +168,8 @@ def query(
     links(src, type, dst, label, bookmark, clock): every link (ref, tagged, basis, on, replaces, card relations)
     verdicts(topic, claim, config, verdict, nid) · cards(id, kind, title, rev, condition, objective, body, updated, nid)
     uses(card, times, first, last): how often a card was opened
+    items(id, lane, kind, state, ref, topic, text, why, response, parent, created, closed): the queue's items, with the
+    answers given on the site · item_links(item, target, how): what an item is about, and the nodes written from it
     Example, the unfinished claims of a topic:
     SELECT id, state, head FROM rows WHERE topic = 'geo' AND type = 'claim' AND NOT finished
     The result is tab-separated under a header line, cells cut at `width`, rows at `limit`."""

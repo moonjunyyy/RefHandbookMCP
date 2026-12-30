@@ -10,6 +10,7 @@ import { button, choice, DEFAULTS, editedColors, flash, frame, h, IMAGE, LANGS, 
 import type { FontKind, LookChoice, LookKind, LookPrefs, Prefs } from '/auth/static/site.js';
 import { t } from '../i18n/site';
 import { paletteEditor } from '../lib/palette-editor';
+import { ruler as measure } from '../lib/ruler';
 
 /** The languages to choose from: the browser's, or one of the site's (each named in its own). */
 const languages = (): [string, string][] => [['auto', t('브라우저 언어 따르기')], ...LANGS];
@@ -237,20 +238,26 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     initialImage && slider('imageBlur', t('배경 흐림'), 'px', 30, prefs.look.imageBlur ?? 0),
     initialImage && slider('imageDim', t('배경 어둡기'), '%', 100, prefs.look.imageDim ?? 25),
     h('div', { class: 'settings-footer' },
-      button(t('모양을 기본값으로'), () => save({ theme: DEFAULTS.theme, look: prefs.look.columns ? { columns: prefs.look.columns } : {} }, '#theme', undefined, true), 'secondary')));
+      button(t('모양을 기본값으로'), () => save({ theme: DEFAULTS.theme, look: { ...(prefs.look.columns ? { columns: prefs.look.columns } : {}), ...(prefs.look.row ? { row: prefs.look.row } : {}) } }, '#theme', undefined, true), 'secondary')));
+  // how many the main page has in this window, where that is fewer than were chosen
+  const { el: ruler, columns } = measure(), few = h('p', { class: 'small muted', role: 'status', hidden: true });
+  const room = (): void => { const want = prefs.look.columns ?? 0, n = columns(); few.hidden = want <= n; few.textContent = few.hidden ? '' : t('이 창에는 {n}칸까지 들어갑니다. 창을 넓히면 {want}칸이 됩니다.', { want, n }); };
   const layout = cols.length > 1 && section(t('홈 배치'),
     h('div', { class: 'value' }, h('span', { class: 'label' }, t('홈 칸 수')),
       choice(cols.map(n => [String(n), n ? t('{n}칸', { n }) : t('자동')]), String(cols.includes(prefs.look.columns ?? 0) ? prefs.look.columns ?? 0 : 0),
         v => void keepLook('columns', { columns: Number(v) || undefined }), { 'aria-label': t('홈 칸 수'), 'data-look': 'columns' }),
       prefs.look.columns ? button(t('기본값으로'), () => keepLook('columns', { columns: undefined }), 'link') : h('span')),
+    few, lookValue('row', t('줄 높이')),
     h('a', { href: '/' }, t('홈에서 배치 확인')));
   controls.append(appearance);
-  if (layout) controls.append(layout);
+  if (layout) { layout.id = 'home'; controls.append(layout); }
   controls.append(section(t('일반'),
     value('lang', t('언어'), languages(), () => location.reload()),
     value('start', t('시작 페이지'), starts())));
   replace(main(), pageHead(t('설정')), status, controls,
-    frame.version && h('p', { class: 'settings-version small' }, ref('notices', '', t('버전 {version}', { version: frame.version }))));
+    frame.version && h('p', { class: 'settings-version small' }, ref('notices', '', t('버전 {version}', { version: frame.version }))), ruler);
+  new ResizeObserver(room).observe(ruler);
+  if (!focus && location.hash === '#home') document.getElementById('home')?.scrollIntoView();
   for (const field of controls.querySelectorAll('select')) field.id = field.name;
   if (focus) controls.querySelector<HTMLElement>(focus)?.focus();
   // what the apps add, each its own section under the site's (§1.9): the page names none of them

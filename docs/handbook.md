@@ -327,7 +327,9 @@ keeps the item, and a seat left undone when its session ends goes back to be han
 expert's seat opens when the others have answered; its flag marks the node disputed and queues the correction for
 the conversation that wrote it. A pass is "nothing found to stop it", never an approval: what the user said is
 changed only on their word. Who sits in the expert's seat is the user's choice on the settings page
-(docs/agents.md).
+(docs/agents.md). A reviewer's run that the user set up (a scheduled task) opens with
+`start(review_role=thesis|antithesis|expert)`: that role's seats are handed first and the other roles' still fill
+its share, so naming a role spares no session its seats; the seats of other roles it leaves go back when it ends.
 
 **Names.** Every command takes a node by its id (or the beginning of one that no other begins with), by `<topic>/<short name>`, or
 by its short name where the call has a topic; a topic also by its name (`naming.py`). A name that finds nothing is refused

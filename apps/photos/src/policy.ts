@@ -112,7 +112,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   }
   function drawBar(): void {
     const changed = dirty();
-    replace(bar, changed && button(t('저장'), keep), flow.canBack() && button(t('되돌리기'), flow.back, 'secondary'), changed && h('span', { class: 'small muted', role: 'status' }, t('저장하지 않은 변경이 있습니다.')),
+    replace(bar, changed && button(t('저장'), keep), flow.canBack() && button(t('되돌리기'), flow.back, 'secondary'), flow.byHand() && button(t('자동 정렬'), flow.arrange, 'secondary'), changed && h('span', { class: 'small muted', role: 'status' }, t('저장하지 않은 변경이 있습니다.')),
       !flow.flow().start && button(t('첫 블록 추가…'), b => { flow.add(b); }));
     bar.hidden = !bar.childElementCount;
   }

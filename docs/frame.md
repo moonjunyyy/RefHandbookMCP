@@ -272,7 +272,7 @@ interface Prefs {
   guides?: string[];
   look: {
     palette?: string; colorset?: string; corner?: string; type?: string; size?: string;
-    columns?: number; image?: string; accent?: string;
+    columns?: number; row?: string; image?: string; accent?: string;
     colors?: Partial<Record<'light' | 'dark', Record<string, string>>>;
     radius?: number; imageBlur?: number; imageDim?: number;
   };
@@ -309,7 +309,7 @@ interface Prefs {
 - **배치 초기화 · 폭별 안내.** 배치 메뉴의 `기본 배치로 되돌리기` 는 저장된 배치를 비우고 처음 상태로 돌아가며 이것도 되돌릴 수 있다. 배치는 폭(열 수)마다 따로 저장되므로, 배치를 바꾼 폭에서는 격자 아래에 `.widths-note` 로 그 사실을 알린다.
 - **스크린리더 · 터치 · 움직임 줄이기.** 눈에 보이지 않는 h1(`.sr-only`)과 `#home-hint`(셀의 aria-describedby, aria-keyshortcuts)로 쓰는 법을 알리고, 옮기거나 크기를 바꾸면 `{이름}, {열}열 {행}행…` 을 라이브 영역(`role=status`)으로 읽어 준다. 터치(pointer: coarse)에서는 집어 올릴 때 15ms 진동과 `.lifting` 확대가 있고, 도구 버튼은 늘 보이며 44px 이다. `prefers-reduced-motion` 에서는 애니메이션과 전환을 끈다.
 
-크기는 아이콘과, 가로 1–4 · 세로 1–4 칸의 모든 조합이다. 설정의 열 수는 가능한 최대 요청이며 작은 화면에서는 내용의 최소 폭을 보장하도록 줄어든다. 물리적 폭이 부족한데 요청한 열 수를 강제로 유지하지 않는다. 위젯 고르기는 제목·설명·크기와 실제 모듈 미리보기를 제공한다. 사용 안내는 이 조작을 재생하며 홈의 작업을 대신하지 않는다.
+크기는 아이콘과, 가로 1–4 · 세로 1–4 칸의 모든 조합이다. 설정의 칸 수(`deploy/look.toml` 의 `columns`, 여덟까지)는 고른 그대로 선다. 줄어드는 것은 한 칸이 8.5rem(아이콘 둘이 이름과 함께 나란히 설 폭)보다 좁아질 때뿐이고, 그때는 몇 칸까지 들어가는지를 홈의 격자 아래와 설정이 말한다(`web/src/lib/ruler.ts`). 전에는 한 칸이 12rem 아래로 내려가지 않아, 6칸을 골라도 보통 창에서는 말없이 5칸이었다(2026-12-30). 줄 높이(`row`: 낮게 · 보통 · 높게)는 `--cell` 과 그 높이에 드는 목록의 줄 수 `--cell-items` 를 함께 바꾼다. 격자 아래의 '칸 수와 높이'가 설정의 그 자리로 간다. 위젯 고르기는 제목·설명·크기와 실제 모듈 미리보기를 제공한다. 사용 안내는 이 조작을 재생하며 홈의 작업을 대신하지 않는다.
 
 모듈 계약은 `default(host, ctx)`이고 ctx는 프레임·설정·언어·테마·이동·API·앱·위젯, 그리고 칸의 크기(`ctx.size`: 사람이 준 크기, 없으면 선언 크기)다. 위젯 로딩 실패는 해당 앱 실행기로 대체한다.
 

@@ -49,6 +49,10 @@ grep '^FAIL' sort.log
 if node offers.js > offers.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 offers.log
 grep '^FAIL' offers.log
+# how many columns the main page has and how high a row is (home-room.js, docs/frame.md §4)
+if node home-room.js > home-room.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 home-room.log
+grep '^FAIL' home-room.log
 # flows of blocks, on things that are no app's (blocks.js, docs/blockflow.md)
 if node blocks.js > blocks.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 blocks.log

@@ -2,7 +2,7 @@
 # 토큰(--accent, --radius …)의 뜻은 src/portal/static/theme.css 와 docs/frame.md §1.3.
 
 # 홈의 칸 수. 0 은 들어가는 만큼.
-columns = [0, 2, 3, 4, 5, 6]
+columns = [0, 2, 3, 4, 5, 6, 7, 8]
 # 열린 글꼴이 있는 곳(web/fonts.json 의 이름으로 부른다).
 fonts = "/apps/site/fonts/"
 
@@ -18,6 +18,13 @@ corner = [
   { id = "soft", ko = "둥글게", en = "Soft" },
   { id = "square", ko = "각지게", en = "Square", tokens = { radius = "3px", radius-s = "2px" } },
   { id = "round", ko = "더 둥글게", en = "Round", tokens = { radius = "16px", radius-s = "10px" } },
+]
+
+# 홈의 한 칸이 얼마나 높은지: cell-items 는 그 높이에 드는 목록의 줄 수.
+row = [
+  { id = "normal", ko = "보통", en = "Normal" },
+  { id = "low", ko = "낮게", en = "Low", tokens = { cell = "8rem", cell-items = "3" } },
+  { id = "tall", ko = "높게", en = "Tall", tokens = { cell = "11.5rem", cell-items = "5" } },
 ]
 
 size = [
