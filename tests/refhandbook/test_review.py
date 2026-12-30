@@ -207,3 +207,43 @@ def test_a_key_deleted_since_it_was_chosen_leaves_the_expert_a_chat_seat(w, monk
     monkeypatch.setattr(review, "_keys", lambda: set())
     four_answered(w)
     assert tuple(rows("SELECT state, response FROM k_queue WHERE ref = 'review:expert'")[0]) == ("ready", None)
+
+
+def test_a_seat_on_a_node_from_a_site_answer_is_shown_the_users_words_and_cites_the_item(w):
+    """A node taken in from an answer on the site names the item in its evidence; the answer is kept on that item, so the
+    seat is shown the question and the user's words (SOURCE), and its verdict cites the item (turn: approvals:N)."""
+    g = graphs.G()
+    w.topic()
+    workqueue.push(w.s, "add the box's total CPU limit, and match the visible cores to cpus?", lane="wait")
+    [q] = workqueue.asks(g)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "보이는 코어 수만 맞춰 줘")
+    work_api.add(w.s, "directive", "보이는 코어 수를 정책의 cpus 에 맞춘다", "geo", by="user",
+                 evidence=f"sourced: https://www.m00nny.kr/approvals (asks) item {q['id']} — answers the second part only")
+    out = work_api.start()
+    t = token(out)
+    assert f"SOURCE     the site answer, item {q['id']}" in out
+    assert "said:    보이는 코어 수만 맞춰 줘" in out and "asked:   add the box's total CPU limit" in out
+    seat = [r[0] for r in seats() if r[4] == t][0]
+    out = workqueue.ack(t, seat, response=f"pass · clause: U1 · turn: approvals:{q['id']} · it says what was answered", next=False)
+    assert f"ITEM {seat} done" in out and "held to U1" in out
+
+
+def test_the_intake_item_of_a_site_answer_is_a_source_too_and_other_evidence_has_none(w):
+    g = graphs.G()
+    w.topic()
+    workqueue.push(w.s, "cpuset 으로도 걸까?", lane="wait")
+    [q] = workqueue.asks(g)
+    work_api.end(w.s)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "이미 되어 있으면 됐다")
+    [r] = workqueue._rows(g, "SELECT * FROM k_queue WHERE lane = 'user' AND text LIKE '%이미 되어 있으면%'")
+    s = token(workqueue.pop(w.s, said="go on"))
+    work_api.add(s, "directive", "이미 적용되어 있으면 cpuset 을 따로 걸지 않는다", "geo", by="user",
+                 evidence=f"sourced: https://www.m00nny.kr/approvals (asks) — 사이트 답, 접수 항목 {r['id']}")
+    work_api.add(s, "directive", "표를 그대로 둔다", "geo", by="user", evidence="chat: 2026-12-30 10:02 KST")
+    nodes = {n: e for n, e in rows("SELECT ref, text FROM k_queue WHERE kind = 'review-case'")}
+    said = {n: review.source(g, n) for n in nodes}
+    assert sum(bool(v) for v in said.values()) == 1
+    [lines] = [v for v in said.values() if v]
+    assert f"item {r['id']}" in lines[0] and "said:    이미 되어 있으면 됐다" in lines[2] and "asked:   cpuset 으로도 걸까?" in lines[1]

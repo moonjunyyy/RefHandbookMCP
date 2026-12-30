@@ -344,6 +344,9 @@ def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
         out.append(f"WHY        {row['why']}")
     if row["text"] and row["kind"] != "card":
         out.append(f"DO         {row['text']}")
+        if (row["ref"] or "").startswith(review.REF) and row["parent"]:  # a seat: what the user said on the site (SOURCE)
+            case = g.db.execute("SELECT ref FROM k_queue WHERE id = ?", (row["parent"],)).fetchone()
+            out += review.source(g, case["ref"]) if case else []
     elif row["text"]:
         out.append(f"FOR        {row['text']}")
     if row["kind"] == "card":
