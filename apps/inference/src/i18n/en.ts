@@ -29,7 +29,6 @@ export default {
   '아직 대화가 없습니다.': 'No conversations yet.',
   '모델 확인 중': 'Checking the model',
   '설정…': 'Settings…',
-  '설정': 'Settings',
   '대화 메뉴': 'Conversation menu',
   '메시지': 'Message',
   '보내기': 'Send',

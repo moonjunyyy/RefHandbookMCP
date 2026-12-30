@@ -2,11 +2,8 @@
    In the site's tokens only (theme.css; docs/frame.md §1). The bars are the shared ones (spans.css). */
 .budget { --span-said: 9.5rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .budget > * { margin: 0; min-width: 0; } .budget > :empty { display: none; }
-.budget-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
-.budget-bar > *, .budget-bar > .segs { margin: 0; } .budget-bar > .segs { margin-left: auto; }
-.budget-which { width: auto; max-width: 100%; font-weight: 600; }
-.budget-when { display: flex; align-items: center; gap: var(--s2); } .budget-when > strong { min-width: 7rem; text-align: center; }
-.budget-step { min-width: var(--control-h); padding: 0 var(--s2); }
+main:has(> .budget) .page-head h1 { min-width: 5.6em; }  /* a press of ‹ or › moves nothing beside it */
+select.budget-which { width: auto; max-width: 100%; margin: 0; }
 
 .budget-field { display: flex; align-items: flex-start; gap: var(--s2); }
 .budget-field > textarea { flex: 1; min-width: 0; min-height: var(--control-h); margin: 0; resize: none; overflow: auto; } .budget-field > button { flex: none; }
@@ -32,9 +29,6 @@ ul.budget-asks { display: grid; gap: var(--s3); list-style: none; margin: 0; pad
 .budget-name:hover { text-decoration: underline; } .budget-name:is([aria-pressed="true"], [aria-current]) { font-weight: 600; }
 .budget .span-row.sel { background: var(--tray); }
 
-.budget-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }
-.budget-head > * { margin: 0; } .budget-head > h2 { font-size: 1.05rem; }
-.budget-head > .actions { display: inline-flex; align-items: center; gap: var(--s3); }
 ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); overflow: hidden; }
 .budget-items > li { display: flex; align-items: center; border-top: 1px solid var(--line); } .budget-items > li:first-child { border-top: 0; }
 .budget-items > li:hover { background: var(--soft); } .budget-items > li > .more { flex: none; margin-right: var(--s1); }
@@ -47,7 +41,6 @@ ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var
 .budget-foot { display: grid; gap: var(--s4); } .budget-foot > * { margin: 0; }
 .budget-plan { display: grid; gap: var(--s3); } .budget-plan > label { margin: 0; }
 @media (max-width: 760px) {
-  .budget-bar > .segs { margin-left: 0; }
   .budget-lines > li, .budget-lines:not(.one) > li, .budget-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
   .budget-lines input[type="checkbox"] { grid-column: 1 / -1; justify-self: start; } :is(.budget-lines.one > li, .budget-edit) { border-bottom: 0; } .budget-lines.one > li { padding-bottom: 0; }
   .budget-item { grid-template-columns: minmax(0, 1fr) auto; } .budget-day { grid-column: 1; grid-row: 2; } .budget-cat { grid-column: 2; grid-row: 2; text-align: right; }

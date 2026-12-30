@@ -57,7 +57,7 @@ run('plan', async ({ browser, page, step, sleep, mock, open, texts, shot, on, wa
   await page.hover(`${row('예전부터 하던 것')} .span-track`); await sleep(60);
   step('하는 중인데 시작한 날이 없으면 시작하지 않았다고 하지 않는다', (await bars('예전부터 하던 것')).map((b) => b.as + (b.dot ? '.' : '')).join() === 'plan,over,real.' && (await card()).includes('실제 하는 중 · 시작한 날은 적히지 않음'), await card());
   await page.hover('.todo-nav'); await sleep(200);
-  step('날짜가 없는 것은 그리지 않고 몇 개인지 말한다', !(await page.$(row('언젠가 할 것'))) && (await page.textContent('.todo-body .items-group')).includes('6 · 날짜 없는 1개 빼고'), await page.textContent('.todo-body .items-group'));
+  step('날짜가 없는 것은 그리지 않고 몇 개인지 말한다', !(await page.$(row('언젠가 할 것'))) && (await page.textContent('.todo-body .items-group')).includes('6날짜 없는 1개 빼고'), await page.textContent('.todo-body .items-group'));
   step('제목은 답이다: 끝낸 것이 얼마나 늦었는지', (await page.textContent('.todo-said')) === '끝낸 3개 가운데 1개가 계획보다 늦었고, 보통 3일입니다. 지금 3개가 기한을 넘겼습니다.', await page.textContent('.todo-said'));
   step('색마다 이름이 있다', (await texts('.span-keys li')).join() === '계획,옮긴 만큼,실제,기한을 넘김,시작하지 않고 넘김', (await texts('.span-keys li')).join());
   const words = await page.$$eval('.spans', (els) => els.map((s) => { const at = [...s.querySelectorAll('.span-words > span')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.left - b.left); return at.every((r, i) => !i || r.left >= at[i - 1].right); }));

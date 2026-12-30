@@ -35,7 +35,7 @@ export async function askBlock(title: string, b: Blocks, note: string): Promise<
 
 /** A block, for whom it concerns: for what, why, until when, and what was answered. They may answer: the last word stands. `at`: the site's words on it (guide). */
 export function blockNote(b: Block, note: string, at: string, send: (text: string) => Promise<unknown>): HTMLElement {
-  const el = section([t('관리자가 막아 두었습니다'), ' ', help(note)], h('p', null, h('b', null, b.title), ': ', b.why),
+  const el = section({ name: t('관리자가 막아 두었습니다'), about: note }, h('p', null, h('b', null, b.title), ': ', b.why),
     b.answer && h('p', null, t('남긴 답: {text}', { text: b.answer })),
     meta(until(b), b.answered && [' · ', t('{when}에 답함', { when: when(b.answered) })], at && [' · ', guide(at)]),
     form({ class: 'row' }, async (f, b_) => { await act(b_, () => send(String(values(f).text))); },

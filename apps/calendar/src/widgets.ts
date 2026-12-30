@@ -8,7 +8,7 @@
 // and the list, or one of them (upcoming). A form that shades days carries its legend.
 // Built by web/ into dist/widgets/calendar.js and declared in the site file as an absolute module path.
 
-import { ago, dayKey, dayStrip, failed, fit, guard, h, href, items, legend, monthGrid, parts, replace, stats, wears } from '/auth/static/site.js';
+import { ago, dayKey, dayStrip, failed, fit, guard, h, href, items, legend, locale, monthGrid, parts, replace, stats, wears } from '/auth/static/site.js';
 import type { Item, ItemGroup, Parts, WidgetContext } from '/auth/static/site.js';
 import { t } from './i18n';
 import { addDays, cal, daysOf, fromServer, hm, midnight, occurrences, onDay } from './lib/time';
@@ -33,7 +33,7 @@ function row(o: Occurrence, colour: string, now: Date, next: Occurrence | undefi
 /** A day's name in a list: 오늘, 내일, else its weekday and date. */
 function dayTitle(d: Date, today: Date): string {
   const diff = Math.round((midnight(d).getTime() - midnight(today).getTime()) / 864e5);
-  return diff === 0 ? t('오늘') : diff === 1 ? t('내일') : d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', weekday: 'short' });
+  return diff === 0 ? t('오늘') : diff === 1 ? t('내일') : d.toLocaleDateString(locale(), { month: 'numeric', day: 'numeric', weekday: 'short' });
 }
 
 async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
@@ -66,7 +66,7 @@ async function today(host: HTMLElement, ctx: WidgetContext): Promise<void> {
   }) }] : [], t('오늘까지 할 일이 없습니다.'), open.length > room ? { href: dayHref(key), n: open.length - room } : undefined));
   if (todo) draw(tasks);
   replace(host,
-    h('div', { class: 'widget-top' }, h('a', { class: 'widget-date', href: href('today') ?? dayHref(key) }, now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' })),
+    h('div', { class: 'widget-top' }, h('a', { class: 'widget-date', href: href('today') ?? dayHref(key) }, now.toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'long' })),
       stats([{ n: todays.length, label: t('일정') }, ...(todo ? [{ n: tasks.length - late, label: t('오늘 마감'), tone: tasks.length - late ? 'warn' as const : '' as const }] : []),
              ...(late ? [{ n: late, label: t('지남'), tone: 'bad' as const }] : [])])),
     h('div', { class: 'today-cols' },

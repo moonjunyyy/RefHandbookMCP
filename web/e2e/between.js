@@ -114,14 +114,14 @@ export default async (host, ctx) => {
   step('캘린더 · 노트 · 파일이 없는 프로젝트: 그리로 가는 문이 없다', !(await page.$('main a[href^="/calendar"], main a[href^="/vault"], main a[href^="/files"]')), await page.$$eval('main a', (els) => els.map((a) => a.getAttribute('href')).join(' ')));
   fresh('board');
   mock.without('projects');
-  await open('/board', '.board-tools');
+  await open('/board', '.page-head .head-tools');
   step('프로젝트 앱이 없는 공개 보드: 프로젝트의 갈래가 없다', !(await page.$$eval('.segs button', (els) => els.map((b) => b.textContent))).includes('프로젝트'));
 
   // ── each app published by itself (docs/frame.md §1.10): a window open across a publication, and whose words are fetched
   const late = '**/apps/calendar/app.js', NEWER = `import { notInThisFrame } from '/auth/static/site.js';\nexport default () => notInThisFrame();`;
   const answer = (body) => (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body });
   fresh('calendar', 'board');
-  await open('/board', '.board-tools');
+  await open('/board', '.page-head .head-tools');
   await page.evaluate(() => { window.opened = 'before'; });
   await ctx.route(late, answer(NEWER), { times: 1 });
   await page.click('header nav a[href="/calendar"]');
@@ -138,9 +138,9 @@ export default async (host, ctx) => {
   const goes = async (to, sel) => { await page.evaluate(async (x) => (await import('/auth/static/site.js')).go(x), to); await page.waitForSelector(sel); await sleep(500); };
   const visits = async (published, file, type) => {  // there, away, `published` anew meanwhile, and there again: whether the window is the one that was open
     fresh('calendar', 'board');
-    await open('/board', '.board-tools');
+    await open('/board', '.page-head .head-tools');
     await page.evaluate(() => { window.opened = 'before'; });
-    await goes('/calendar', '.cal-nav'); await goes('/board', '.board-tools');
+    await goes('/calendar', '.cal-nav'); await goes('/board', '.page-head .head-tools');
     const was = await page.evaluate(() => window.opened);
     const now = (r) => r.fulfill({ status: 200, contentType: type, body: `${fs.readFileSync(file, 'utf8')}\n` });
     if (published) await ctx.route(published, now);
@@ -159,7 +159,7 @@ export default async (host, ctx) => {
     fresh('board'); mock.put('site', 'prefs', { apps: ['board', 'calendar'], lang });
     const got = [], hear = (r) => { if (/\/apps\/[\w-]+\/.*\.js$/.test(r.url())) got.push(r.text().catch(() => '')); };
     page.on('response', hear);
-    await open('/board', '.board-tools');
+    await open('/board', '.page-head .head-tools');
     page.off('response', hear);
     return [(await Promise.all(got)).join('\n'), await page.textContent('h1')];
   };

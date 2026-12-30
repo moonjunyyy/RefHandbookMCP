@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { dialog, flash, h, keys, settle } from '/auth/static/site.js';
+import { dialog, flash, h, keys, settle, title } from '/auth/static/site.js';
 import type { Store } from '/auth/static/site.js';
 import { Controls } from './components/Controls';
 import { Dictionary } from './components/Dictionary';
@@ -37,7 +37,7 @@ export default function App({ store, base }: { store: Store; base: string }) {
   const [tab, setTabRaw] = useState<Tab>(() => tabOf(location.search));
   /** Another of the page's views: it stays the same page (the set drawn stays), and the address says which. */
   const setTab = useCallback((t: Tab) => { setTabRaw(t); history.replaceState(null, '', tabHref(t)); }, []);
-  useLayoutEffect(() => { if (row.current) settle(row.current); }, [tab]);
+  useLayoutEffect(() => { title(TABS[tab]); if (row.current) settle(row.current); }, [tab]);
   const [pool, setPool] = useState(false);
   const [keywords, setKeywords] = useState<KeywordItem[]>([]);
   const [sets, setSets] = useState<SavedKeywordSet[]>([]);
@@ -134,12 +134,12 @@ export default function App({ store, base }: { store: Store; base: string }) {
   return (
     <>
       <div className="page-head">
-        <h1>글타래</h1>
+        <div className="head-line"><h1>{TABS[tab]}</h1></div>
         <nav className="tabs" aria-label="글타래 메뉴" ref={row}>
           {keysOf(TABS).map(t => (
             <a key={t} href={tabHref(t)} aria-current={t === tab ? 'page' : undefined}
                onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); setTab(t); }}>
-              {TABS[t]}{t === 'saved' && sets.length > 0 && ` ${num(sets.length)}`}
+              {TABS[t]}{t === 'saved' && sets.length > 0 && <span className="badge">{num(sets.length)}</span>}
             </a>
           ))}
         </nav>
@@ -154,7 +154,7 @@ export default function App({ store, base }: { store: Store; base: string }) {
           <Controls count={count} setCount={setCount} balance={balance} setBalance={setBalance} style={style} setStyle={setStyle}
                     onAddWord={addOwn} onOpenPool={() => setPool(true)} lexicons={lexicons} enabled={enabled} onToggleLexicon={toggleLexicon} />
           <section className="card section">
-            <h2>하나씩 ({num(keywords.length)})</h2>
+            <div className="section-head"><h2>하나씩<span className="badge">{num(keywords.length)}</span></h2></div>
             <ul className="wg-cards">
               {keywords.map(k => (
                 <KeywordCard key={k.id} keyword={k} onToggleLock={id => setKeywords(prev => prev.map(x => (x.id === id ? { ...x, isLocked: !x.isLocked } : x)))}

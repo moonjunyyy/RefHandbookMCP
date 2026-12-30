@@ -2,7 +2,7 @@
 // bars; what each came to stands under them, row by row, as the notes have it. A line at the top writes. Nothing is kept here: every number is
 // the notes' own, and what they say that could not be understood is said, with the way to put it right.
 
-import { button, choice, dialog, empty, flash, fold, folds, frame, go as open, groupHead, h, href, keys, main, menuButton, message, pageHead, primaryLink, ref, replace, section, title } from '/auth/static/site.js';
+import { button, choice, count as badge, dialog, empty, flash, fold, folds, frame, go as open, groupHead, h, href, keys, main, menuButton, message, pageHead, primaryLink, ref, replace, section, sectionHead, title } from '/auth/static/site.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
 import { spanKeys, spans } from '/apps/site/shared/1/spans.js';
 import { columnsWord, entry, fields, roleWord } from './entry';
@@ -34,7 +34,7 @@ export async function book(): Promise<void> {
   if (!one) { begin(); return; }
   let mine: Book = one, view: View, picked: { side: Side; category: string } | null = null, shown = SHOWN, asking = 0;
 
-  const bar = h('div', { class: 'budget-bar' }), told = h('div', { class: 'budget-told' }), bars = h('div', { class: 'budget-bars' }), rows = h('div', { class: 'budget-rows' }), foot = h('div', { class: 'budget-foot' });
+  const head = h('div'), told = h('div', { class: 'budget-told' }), bars = h('div', { class: 'budget-bars' }), rows = h('div', { class: 'budget-rows' }), foot = h('div', { class: 'budget-foot' });
   const names = h('datalist', { id: LIST });
   const where = (): Record<string, unknown> => ({ vault: mine.vault, folder: mine.folder, today: today() });
   const line = entry(where, LIST, async (did, n, day) => {
@@ -43,7 +43,7 @@ export async function book(): Promise<void> {
     await load();
     done(did, n > 1 ? t('{n}건을 적었습니다.', { n: count(n) }) : t('적었습니다.'));
   });
-  replace(main(), pageHead(t('가계부')), h('div', { class: 'budget' }, bar, line.el, names, told, bars, rows, foot));
+  replace(main(), head, h('div', { class: 'budget' }, line.el, names, told, bars, rows, foot));
   keys([{ key: 'n', label: t('적기'), run: () => line.focus() }, { key: 'ArrowLeft', label: t('앞의 달'), run: () => step(-1) }, { key: 'ArrowRight', label: t('다음 달'), run: () => step(1) },
         { key: 'Escape', label: t('모두 보기'), run: () => pick(null), when: () => !!picked }]);
 
@@ -88,20 +88,21 @@ export async function book(): Promise<void> {
 
   function draw(): void {
     replace(names, view.categories.map(c => h('option', { value: c })));
-    drawBar(); drawTold(); drawBars(); drawRows(); drawFoot();
+    drawHead(); drawTold(); drawBars(); drawRows(); drawFoot();
   }
-  function drawBar(): void {
+  function drawHead(): void {
     const NEW = '+';
     const pickBook = all.books.length > 1 || all.vaults.length > 1 ? h('select', { 'aria-label': t('가계부'), class: 'budget-which', onchange: (ev: Event) => {
       const v = (ev.target as HTMLSelectElement).value;
       if (v === NEW) { (ev.target as HTMLSelectElement).value = mine.id; void make(); return; }
       mine = all.books.find(b => b.id === v) ?? mine; span = null; picked = null; again();
-    } }, [...all.books, ...(all.books.some(b => b.id === mine.id) ? [] : [mine])].map(b => h('option', { value: b.id, selected: b.id === mine.id }, b.label)), h('option', { value: NEW }, t('새 가계부…'))) : h('span', { class: 'budget-which' }, mine.label);
+    } }, [...all.books, ...(all.books.some(b => b.id === mine.id) ? [] : [mine])].map(b => h('option', { value: b.id, selected: b.id === mine.id }, b.label)), h('option', { value: NEW }, t('새 가계부…'))) : mine.label !== t('가계부') && h('span', { class: 'small muted' }, mine.label);  // the only one, named as the page is, is not named again
     const when = view.span === 'all' ? t('지금까지 모두') : view.span === 'year' ? t('{y}년', { y: at.slice(0, 4) }) : monthWord(at);
-    const move = (n: number, word: string, sign: string): HTMLElement => h('button', { type: 'button', class: 'secondary budget-step', 'aria-label': word, title: word, onclick: () => step(n) }, sign);
-    replace(bar, pickBook,
-      h('div', { class: 'budget-when' }, view.span !== 'all' && move(-1, view.span === 'year' ? t('앞의 해') : t('앞의 달'), '‹'), h('strong', { 'aria-live': 'polite' }, when), view.span !== 'all' && move(1, view.span === 'year' ? t('다음 해') : t('다음 달'), '›')),
-      choice([['month', t('달')], ['year', t('해')], ['all', t('모두')]], view.span, v => { span = v as Span; again(); }, { 'aria-label': t('얼마 동안'), 'data-row': 'budget-span' }));
+    const move = (n: number, word: string, sign: string): HTMLElement => h('button', { type: 'button', class: 'link', 'aria-label': word, title: word, onclick: () => step(n) }, sign);
+    replace(head, pageHead(when, undefined, undefined, { tools: pickBook, steps: [
+      view.span !== 'all' && [move(-1, view.span === 'year' ? t('앞의 해') : t('앞의 달'), '‹'), move(1, view.span === 'year' ? t('다음 해') : t('다음 달'), '›')],
+      choice([['month', t('달')], ['year', t('해')], ['all', t('모두')]], view.span, v => { span = v as Span; again(); }, { 'aria-label': t('얼마 동안'), 'data-row': 'budget-span' })] }));
+    title(t('가계부'));
   }
 
   /** What the notes say that could not be read, or that may have been meant otherwise. */
@@ -121,7 +122,7 @@ export async function book(): Promise<void> {
       view.elsewhere > 0 && t('이 달의 노트에 있는 {n}건은 날짜가 다른 달이라 그 달에 셉니다.', { n: count(view.elsewhere) }),
       gone > 0 && t('취소된 {n}건은 세지 않았습니다.', { n: count(gone) }),
       view.left > 0 && t('내역이 있어, 계획의 표에 적힌 쓴 돈 {n}건은 더하지 않았습니다.', { n: count(view.left) })].filter(Boolean);
-    replace(told, lines.length > 0 && fold({ title: t('알아보지 못한 것'), aside: h('span', { class: 'badge' }, count(lines.length)), body: () => h('ul', { class: 'budget-asks' }, lines), open: lines.length < 4 && (view.unknown.length > 0 || view.doubts.length > 0) }),
+    replace(told, lines.length > 0 && fold({ title: t('알아보지 못한 것'), marks: badge(lines.length), body: () => h('ul', { class: 'budget-asks' }, lines), open: lines.length < 4 && (view.unknown.length > 0 || view.doubts.length > 0) }),
       quiet.map(x => h('p', { class: 'small muted' }, x)));
   }
 
@@ -145,7 +146,7 @@ export async function book(): Promise<void> {
         view.plan_of === 'any' && view.span === 'month' && h('p', { class: 'small muted' }, t('달이 적히지 않은 계획을 이 달에 견주었습니다.'))]);
     for (const li of bars.querySelectorAll<HTMLElement>('.span-row')) li.classList.toggle('sel', !!picked && li.dataset.span === `${picked.side}:${picked.category}`);
   }
-  const begun = (): HTMLElement => button(view.months.some(x => x.month < at) ? t('지난달 계획을 이어받아 시작') : t('계획부터 적기'), async () => {
+  const begun = (): HTMLElement => button(view.months.some(x => x.month < at) ? t('지난달 계획을 이어받아 시작') : t('계획부터 적기…'), async () => {
     if (view.months.some(x => x.month < at)) await act(() => budget.post('/month', { ...where(), at }), t('{path} 노트를 만들었습니다.', { path: view.note.path }));
     else askPlan('', null, 'out');
   });
@@ -155,7 +156,7 @@ export async function book(): Promise<void> {
     const name = h('input', { type: 'text', value: category, readonly: !!category, required: true, autocomplete: 'off', list: category ? null : LIST });
     const amount = h('input', { type: 'text', inputmode: 'decimal', value: plan === null ? '' : money(plan), autocomplete: 'off' });
     const way = h('select', null, h('option', { value: 'out', selected: side === 'out' }, t('쓸 돈')), h('option', { value: 'in', selected: side === 'in' }, t('들어올 돈')));
-    const asked = dialog(category ? t('{name} 의 계획', { name: category }) : t('계획 더하기'), h('div', { class: 'budget-plan' }, h('label', null, t('분류'), name), h('label', null, t('금액'), amount), !category && h('label', null, t('들고 남'), way)), { ok: t('저장') });
+    const asked = dialog(category ? t('{name} 의 계획', { name: category }) : t('계획 추가'), h('div', { class: 'budget-plan' }, h('label', null, t('분류'), name), h('label', null, t('금액'), amount), !category && h('label', null, t('들고 남'), way)), { ok: t('저장') });
     (category ? amount : name).focus();
     void asked.then(async ok => {
       if (!ok || !name.value.trim()) return;
@@ -168,25 +169,25 @@ export async function book(): Promise<void> {
     const g = picked && view[picked.side].find(x => x.category === picked!.category);
     const list = (g ? g.items : [...view.out, ...view.in].flatMap(x => x.items).sort((a, b) => (b.day || b.month).localeCompare(a.day || a.month) || b.path.localeCompare(a.path) || b.line - a.line));
     const mayPlan = view.plan_of !== 'months' && view.plan_of !== 'sum';
-    const head = h('div', { class: 'budget-head' }, h('h2', null, g ? g.category || t('분류 없음') : t('내역'), ' ', h('span', { class: 'badge' }, count(list.length))),
-      h('span', { class: 'actions' }, g && button(t('모두 보기'), () => pick(null), 'link'), mayPlan && g?.category && button(g.plan === null ? t('계획 적기') : t('계획 고치기'), () => askPlan(g.category, g.plan, picked!.side), 'secondary'), mayPlan && !g && button(t('계획 더하기'), () => askPlan('', null, 'out'), 'secondary')));
-    replace(rows, (list.length > 0 || g || view.out.length + view.in.length > 0) && head, list.length > 0 && h('ul', { class: 'budget-items' }, list.slice(0, shown).map(i => item(i, !g))),
+    const its = sectionHead({ name: g ? g.category || t('분류 없음') : t('내역'), n: list.length,
+      tools: [g && button(t('모두 보기'), () => pick(null), 'link'), mayPlan && g?.category && button(g.plan === null ? t('계획 적기…') : t('계획 편집…'), () => askPlan(g.category, g.plan, picked!.side), 'secondary'), mayPlan && !g && button(t('계획 추가…'), () => askPlan('', null, 'out'), 'secondary')] });
+    replace(rows, (list.length > 0 || g || view.out.length + view.in.length > 0) && its, list.length > 0 && h('ul', { class: 'budget-items' }, list.slice(0, shown).map(i => item(i, !g))),
       list.length > shown && h('p', { class: 'actions' }, button(t('{n}개 더', { n: count(list.length - shown) }), () => { shown += 4 * SHOWN; drawRows(); }, 'secondary')));
   }
   function item(i: Item, whose: boolean): HTMLElement {
     const li = h('li'), note = href('note', `${mine.vault}/${i.path}`);
-    const acts = (): MenuSection[] => [{ title: `${dateWord(i.day)} ${i.what || i.category}`, items: [{ label: t('고치기'), run: edit }, { label: t('지우기'), danger: true, run: () => act(() => budget.post('/off', { ...where(), ...spot(i) }), t('지웠습니다.')) }] },
+    const acts = (): MenuSection[] => [{ title: `${dateWord(i.day)} ${i.what || i.category}`, items: [{ label: t('편집'), run: edit }, { label: t('지우기'), danger: true, run: () => act(() => budget.post('/off', { ...where(), ...spot(i) }), t('지웠습니다.')) }] },
       { items: note ? [{ label: t('노트에서 보기'), detail: i.path, run: () => open(note) }] : [] }];
     function edit(): void {
       const f = fields(i, LIST);
-      const form = h('form', { class: 'budget-edit' }, f.el, h('span', { class: 'actions' }, h('button', { type: 'submit' }, t('저장')), button(t('그만두기'), show, 'secondary')));
+      const form = h('form', { class: 'budget-edit' }, f.el, h('span', { class: 'actions' }, h('button', { type: 'submit' }, t('저장')), button(t('취소'), show, 'secondary')));
       form.addEventListener('submit', ev => { ev.preventDefault(); if (f.ok()) void act(() => budget.patch('/rows', { ...where(), ...spot(i), to: f.value() }), t('고쳤습니다.')); });
       form.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); show(); } });
       replace(li, form);
       f.amount.focus(); f.amount.select();
     }
     function show(): void {
-      replace(li, h('button', { type: 'button', class: 'budget-item', title: t('고치기'), onclick: edit },
+      replace(li, h('button', { type: 'button', class: 'budget-item', title: t('편집'), onclick: edit },
         h('span', { class: 'budget-day' }, dateWord(i.day)), h('span', { class: 'budget-what' }, i.what || h('span', { class: 'muted' }, t('내용 없음'))), whose && h('span', { class: 'budget-cat muted small' }, i.category),
         h('span', { class: `budget-sum${i.side === 'in' ? ' in' : ''}` }, i.side === 'in' && i.amount > 0 ? `+${m(i.amount)}` : m(i.amount))), menuButton(acts));
     }
@@ -200,7 +201,7 @@ export async function book(): Promise<void> {
     const each = past.map(x => row(x.month, monthWord(x.month), x, { currency: view.currency, open: () => go(x.month), more: x.in ? [{ name: t('들어온 돈'), text: m(x.in) }] : [],
       name: h('button', { type: 'button', class: 'budget-name', 'aria-current': view.span === 'month' && x.month === at ? 'true' : null, onclick: () => go(x.month) }, monthWord(x.month)) }));
     replace(foot, past.length > 1 && h('div', { class: 'budget-months' }, groupHead(t('달마다')), spans(each, amounts(highest(past)))),
-      view.tables.length > 0 && folds([fold({ title: t('읽은 표'), aside: h('span', { class: 'badge' }, count(view.tables.length)), body: () => h('ul', { class: 'budget-asks' }, view.tables.map(x => h('li', null,
+      view.tables.length > 0 && folds([fold({ title: t('읽은 표'), marks: badge(view.tables.length), body: () => h('ul', { class: 'budget-asks' }, view.tables.map(x => h('li', null,
         h('div', null, noteLink(x.path), x.over[0] ? ` › ${x.over[0]}` : ''), h('div', { class: 'small muted' }, `${x.kind === 'plan' ? t('계획') : x.side === 'in' ? t('들어온 것') : t('쓴 것')} · ${t('{n}줄', { n: count(x.rows) })} · ${columnsWord(x.columns)}`, x.flipped ? ` · ${t('빼기로 적힌 것이 쓴 돈')}` : '')))) })]),
       h('p', { class: 'small' }, view.span === 'month' && view.note.there ? noteLink(view.note.path, t('{path} 노트 열기', { path: view.note.path.replace(/\.md$/, '') })) : null));
   }
@@ -229,7 +230,7 @@ function starting(all: Books): { el: HTMLElement; value(): { vault: string; fold
 /** Nothing in the notes is a book yet. */
 function begin(): void {
   void budget.get('/books').then((all: Books) => {
-    if (!all.vaults.length) { replace(main(), pageHead(t('가계부')), section('', h('p', null, t('가계부는 볼트의 노트에 적습니다. 먼저 볼트를 더하세요.')), h('p', { class: 'actions' }, href('app', 'vault') && primaryLink(href('app', 'vault')!, t('노트로 가기'))))); return; }
+    if (!all.vaults.length) { replace(main(), pageHead(t('가계부')), section('', h('p', null, t('가계부는 볼트의 노트에 적습니다. 먼저 볼트를 추가하세요.')), h('p', { class: 'actions' }, href('app', 'vault') && primaryLink(href('app', 'vault')!, t('노트로 가기'))))); return; }
     const f = starting(all), form = h('form', null, f.el, h('button', { type: 'submit' }, t('시작')));
     form.addEventListener('submit', ev => {
       ev.preventDefault();

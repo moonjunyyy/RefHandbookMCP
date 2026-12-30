@@ -91,7 +91,7 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   await page.fill('.mail-tools input', '3층'); await page.waitForFunction(() => document.querySelectorAll('.mail-rows li').length === 1);
   step('본문에서도 찾고, 찾는 말이 주소에 남는다', (await texts('.mail-subject')).join() === 'Re: 회의실' && new URL(page.url()).searchParams.get('q') === '3층');
   await open('/mail/rules', '.mail-rule-card');
-  await page.click('button:has-text("받을 것 더하기")');
+  await page.click('button:has-text("받을 것 추가")');
   await page.fill('.mail-rule-card:last-of-type .phrases input', '마감'); await page.keyboard.press('Enter');
   await page.selectOption('.mail-rule-card:last-of-type .condition select >> nth=0', 'subject');
   step('무엇을 볼지 바꾸면 문구는 새로 적는다', (await page.$$('.mail-rule-card:last-of-type .phrases .chip')).length === 0);
@@ -112,7 +112,7 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   await open('/mail', '.mail-state .flash');
   step('메일함이 비밀번호를 받지 않게 되면 멈추고 그 까닭을 말한다. 받아 둔 것은 그대로 있다', (await texts('.mail-state .flash')).join().includes('앱 비밀번호') && (await texts('.mail-subject')).length === 5);
   await page.click('.mail-state a'); await page.waitForSelector('.mail-box');
-  await page.click('.mail-box button:has-text("비밀번호 다시 넣기")');
+  await page.click('.mail-box button:has-text("비밀번호 다시 넣기…")');
   await page.fill('dialog[open] input[type=password]', 'changed-there');
   await page.click('dialog[open] button:has-text("바꾸기")'); await page.waitForFunction(() => !document.querySelector('.mail-box .tag'));
   step('다시 넣으면 이어서 받는다', !(await settled()).boxes[0].state);

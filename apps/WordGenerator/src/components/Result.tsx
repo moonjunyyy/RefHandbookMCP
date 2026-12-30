@@ -45,8 +45,8 @@ export const Result: React.FC<ResultProps> = ({ keywords, format, setFormat, onG
       <div className="actions">
         <button type="button" onClick={onGenerate}>키워드 뽑기</button>
         <button type="button" className="secondary" onClick={onCopy}>복사</button>
-        <button type="button" className="secondary" onClick={onSave}>보관함에 저장</button>
-        <button type="button" className="secondary" onClick={() => setText(formatKeywords(keywords, 'comma'))}>직접 수정</button>
+        <button type="button" className="secondary" onClick={onSave}>보관함에 저장…</button>
+        <button type="button" className="secondary" onClick={() => setText(formatKeywords(keywords, 'comma'))}>편집</button>
         <button type="button" className="secondary" onClick={onDraft}>집필실로</button>
       </div>
     </section>

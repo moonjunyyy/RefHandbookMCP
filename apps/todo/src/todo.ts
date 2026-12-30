@@ -10,7 +10,7 @@
 //
 // Everything is read once (`list=every`) and looked at from there: changing the view asks the server nothing.
 
-import { button, choice, dialog, empty, flash, frame, go, groupHead, h, href, keys, main, menuButton, message, onMenu, pageHead, primaryLink, ref, replace, title } from '/auth/static/site.js';
+import { button, choice, count, dialog, empty, flash, frame, go, groupHead, h, href, keys, locale, main, menuButton, message, onMenu, pageHead, primaryLink, ref, replace, title } from '/auth/static/site.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
 import { repeatChoices } from '/apps/site/shared/1/repeats.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
@@ -99,7 +99,7 @@ export async function todo(): Promise<void> {
   }
   async function remove(x: Task): Promise<void> {
     const n = under(x).length;
-    if ((n || x.group) && !await dialog(t('할 일 지우기'), h('div', null, h('p', null, x.text), n > 0 && h('p', null, t('아래에 있는 {n}개도 함께 지웁니다.', { n })),
+    if (!await dialog(t('할 일 지우기'), h('div', null, h('p', null, x.text), n > 0 && h('p', null, t('아래에 있는 {n}개도 함께 지웁니다.', { n })),
       x.group && h('p', null, t('프로젝트 {g} 의 모든 구성원에게서 없어집니다.', { g: x.group }))), { ok: t('지우기'), danger: true })) return;
     try { await cal.del(`/tasks/${x.id}`); } catch (e) { flash('error', message(e)); }
     if (chosen === x.id) chosen = '';
@@ -119,7 +119,7 @@ export async function todo(): Promise<void> {
       { label: t('정하지 않음'), run: () => change(x, { day: '' }), disabled: !x.day } ] },
     { items: [
       { label: x.star ? t('중요 표시 빼기') : t('중요'), run: () => change(x, { star: !x.star }) },
-      { label: t('지우기'), danger: true, run: () => remove(x) } ] }];
+      { label: t('지우기…'), danger: true, run: () => remove(x) } ] }];
 
   // ── a line
   function tags(x: Task): Child[] {
@@ -166,7 +166,7 @@ export async function todo(): Promise<void> {
   /** A to-do and what lies under it (the open ones, and the done while its parent is open). */
   const lines = (x: Task): HTMLElement[] => [row(x), ...under(x).sort((a, b) => Number(a.done) - Number(b.done) || a.rank - b.rank).map(y => row(y, true))];
   const group = (name: string, list: Task[], tone = ''): Child => list.length > 0 && h('section', { class: `todo-group ${tone}`.trim() },
-    groupHead(name, String(list.length)), h('ul', { class: 'todo-rows' }, list.map(lines)));
+    groupHead(name, list.length), h('ul', { class: 'todo-rows' }, list.map(lines)));
 
   // ── the list, by when they come up
   function drawList(list: Task[]): void {
@@ -176,11 +176,11 @@ export async function todo(): Promise<void> {
       const done = [...list].sort((a, b) => b.done_at - a.done_at || b.updated - a.updated).slice(0, DONE_SHOWN);
       const by = new Map<string, Task[]>();
       for (const x of done) { const k = dayKey(new Date((x.done_at || x.updated) * 1000)); by.set(k, [...(by.get(k) ?? []), x]); }
-      for (const [k, xs] of by) out.push(h('section', { class: 'todo-group' }, groupHead(dayWord(k), String(xs.length)), h('ul', { class: 'todo-rows' }, xs.map(x => row(x)))));
+      for (const [k, xs] of by) out.push(h('section', { class: 'todo-group' }, groupHead(dayWord(k), xs.length), h('ul', { class: 'todo-rows' }, xs.map(x => row(x)))));
     } else if (view === 'ahead') {
       const by = new Map<string, Task[]>();
       for (const x of all) { const n = daysBetween(today, comes(x)), k = n < WEEK ? comes(x) : n < 2 * WEEK ? 'next' : 'later'; by.set(k, [...(by.get(k) ?? []), x]); }
-      for (const [k, xs] of [...by].sort()) out.push(group(k === 'next' ? t('다음 주') : k === 'later' ? t('그 뒤') : `${dayWord(k)} · ${fromDay(k).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`, xs));
+      for (const [k, xs] of [...by].sort()) out.push(group(k === 'next' ? t('다음 주') : k === 'later' ? t('그 뒤') : `${dayWord(k)} · ${fromDay(k).toLocaleDateString(locale(), { month: 'long', day: 'numeric' })}`, xs));
     } else if (view === 'some') {
       out.push(group(t('날짜 없음'), all));
     } else {
@@ -211,7 +211,7 @@ export async function todo(): Promise<void> {
     const scale = { lo, hi, marks: days(lo, hi), now: { at: .5, word: t('오늘') } };
     const words: [As, string][] = [['plan', t('계획')], ['moved', t('옮긴 만큼')], ['real', t('실제')], ['over', t('기한을 넘김')], ['late', t('시작하지 않고 넘김')]];
     const drawn = new Set(all.flatMap(c => c.bars.map(b => b.as)));
-    const part = (name: string, rows: Came[], left = 0): Child => rows.length > 0 && h('section', { class: 'todo-group' }, groupHead(name, left ? t('{n} · 날짜 없는 {left}개 빼고', { n: rows.length, left }) : String(rows.length)),
+    const part = (name: string, rows: Came[], left = 0): Child => rows.length > 0 && h('section', { class: 'todo-group' }, groupHead([name, count(rows.length)], left ? t('날짜 없는 {left}개 빼고', { left }) : undefined),
       spans(rows.map(c => ({ ...c, open: () => choose(c.id), name: h('button', { type: 'button', class: 'todo-text', 'aria-expanded': String(c.id === chosen), onclick: () => choose(c.id === chosen ? '' : c.id) }, c.task.star && h('span', { class: 'todo-star', title: t('중요') }, '★'), h('span', { class: 'text' }, c.title)) })), scale));
     replace(body, spanKeys(words.filter(([as]) => drawn.has(as))), part(t('남은 것'), open, over ? 0 : list.length - open.length), part(over ? t('끝남') : t('끝남 · 최근 {n}일', { n: DONE_PLAN }), ended));
     for (const li of body.querySelectorAll<HTMLElement>('.span-row')) { const x = byId().get(li.dataset.span!)!; onMenu(li, () => menuOf(x), { label: x.text }); }
@@ -227,7 +227,7 @@ export async function todo(): Promise<void> {
       ['doing', t('하는 중'), list.filter(x => top(x) && x.state === 'doing').sort(order), { done: false, state: 'doing' }],
       ['done', t('끝남 · 최근 {n}일', { n: DONE_BOARD }), tasks.filter(x => x.done && top(x) && has(x) && (x.done_at || x.updated) > since).sort((a, b) => b.done_at - a.done_at), { done: true }]];
     replace(body, h('div', { class: 'todo-board' }, columns.map(([id, name, xs, to]) => {
-      const col = h('section', { class: 'todo-col', 'data-col': id }, groupHead(name, String(xs.length)),
+      const col = h('section', { class: 'todo-col', 'data-col': id }, groupHead(name, xs.length),
         h('ul', { class: 'todo-rows' }, xs.map(x => row(x))));
       dropOn(col, x => (id === 'done' ? !x.done : x.done || x.state !== to.state), x => change(x, to));
       return col;
@@ -333,7 +333,7 @@ export async function todo(): Promise<void> {
           onchange: (ev: Event) => void set({ began: beganOn((ev.target as HTMLInputElement).value, x) }) })),
         people ? h('label', null, t('담당'), people) : x.assignee && h('p', { class: 'small' }, t('담당'), ' ', h('code', null, x.assignee))),
       note,
-      !x.parent && [h('h3', null, t('하위 항목'), kids.length > 0 && h('span', { class: 'muted small' }, ` ${kids.filter(y => y.done).length}/${kids.length}`)),
+      !x.parent && [h('h3', null, t('하위 항목'), kids.length > 0 && h('span', { class: 'badge' }, `${kids.filter(y => y.done).length}/${kids.length}`)),
         kids.length > 0 && h('ul', { class: 'todo-rows' }, kids.map(y => row(y, true))), steps],
       x.parent && h('p', { class: 'small' }, t('위에 있는 것'), ' ', button(byId().get(x.parent)?.text ?? '', () => choose(x.parent), 'link')),
       h('h3', null, t('잡은 시간'), taken > 0 && h('span', { class: 'muted small' }, ' ', x.est ? t('{taken} / 예상 {est}', { taken: timeWord(taken), est: timeWord(x.est) }) : timeWord(taken))),
@@ -341,7 +341,7 @@ export async function todo(): Promise<void> {
         ref('event', b.id, b.allday ? dayWord(b.start) : `${dayWord(dayKey(s))} ${hm(s)} – ${hm(e)}`), b.summary !== x.text && h('span', { class: 'muted small' }, b.summary)); })),
       !x.done && h('p', { class: 'linked-add' }, button(t('시간 잡기…'), async () => { if (await askTime(x)) await load(); }, 'link')),
       h('h3', null, t('이어진 것')), notes,
-      h('p', { class: 'actions todo-side-foot' }, button(t('지우기'), () => remove(x), 'danger')));
+      h('p', { class: 'actions todo-side-foot' }, button(t('지우기…'), () => remove(x), 'secondary danger-text')));
     const due = x.moved.filter(m => m.field === 'due');
     if (due.length) side.querySelector('.todo-due')!.append(h('p', { class: 'small muted todo-moved' }, t('처음에는 {day}까지 · {n}번 옮김', { day: dayWord(due[0].was), n: due.length })));
     requestAnimationFrame(grow);
@@ -364,7 +364,7 @@ export async function todo(): Promise<void> {
   function drawSwitch(): void {
     const names: Record<Look, string> = { list: t('목록'), board: t('판'), plan: t('계획과 실제') };
     replace(switcher,
-      view === 'done' && tasks.some(x => x.done && !x.group) && button(t('끝난 것 치우기'), async () => {
+      view === 'done' && tasks.some(x => x.done && !x.group) && button(t('끝난 것 치우기…'), async () => {
         if (!await dialog(t('끝난 것 치우기'), h('p', null, t('내 목록에서 끝난 할 일을 모두 지웁니다.')), { ok: t('치우기'), danger: true })) return;
         await cal.post('/tasks/clear-done'); await load();
       }, 'link'),

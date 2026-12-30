@@ -27,9 +27,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await page.goto(`${BASE}/agents/presets/daily`, { waitUntil: 'networkidle' });
   await page.click('.flow-block[data-step=a]');
   const own = '.flow-panel .effort-pick >> nth=0';
-  step('블럭에는 그 모델이 받는 수준만 나온다', same(await levels(own + ' >> select'), ['', 'low', 'medium', 'high', 'xhigh', 'max']), JSON.stringify(await levels(own + ' >> select')));
+  step('블록에는 그 모델이 받는 수준만 나온다', same(await levels(own + ' >> select'), ['', 'low', 'medium', 'high', 'xhigh', 'max']), JSON.stringify(await levels(own + ' >> select')));
   await page.selectOption(own + ' >> select', 'xhigh');
-  step('정한 수준은 블럭에 적힌다', (await page.$$eval('.flow-block[data-step=a] .flow-level', (e) => e.map((x) => x.textContent))).join() === 'xhigh');
+  step('정한 수준은 블록에 적힌다', (await page.$$eval('.flow-block[data-step=a] .flow-level', (e) => e.map((x) => x.textContent))).join() === 'xhigh');
   await page.selectOption('.flow-panel select >> nth=0', 'gemini/main');
   await page.selectOption('.flow-panel .model-pick select', 'gemini-pro');
   step('모델을 바꾸면 그 모델이 실제로 받을 수준을 말한다', (await said(own + ' >> .effort-sent')) === '이 모델이 받는 수준: high', await said(own + ' >> .effort-sent'));
@@ -40,24 +40,24 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await page.selectOption(own + ' >> select', '');
   await page.click('details.panel summary');
   await page.selectOption('.grant select[name=effort]', 'max');
-  step('정하지 않은 블럭은 실행의 수준을 따르고, 그것도 모델에 맞춘다', (await page.$eval('.flow-panel .effort-pick select', (s) => s.selectedOptions[0].textContent)) === '실행 설정대로 (max)'
+  step('정하지 않은 블록은 실행의 수준을 따르고, 그것도 모델에 맞춘다', (await page.$eval('.flow-panel .effort-pick select', (s) => s.selectedOptions[0].textContent)) === '실행 설정대로 (max)'
     && (await said(own + ' >> .effort-sent')) === '이 모델이 받는 수준: high', await said('.flow-panel .effort-pick'));
   await page.click('.flow-panel label.check input');
   await page.selectOption('.flow-panel .effort-pick >> nth=1 >> select', 'low');
   await page.selectOption(own + ' >> select', 'high');
-  step('팀 블럭은 하위 에이전트의 수준을 따로 갖는다', (await page.$$eval('.flow-level', (e) => e.map((x) => x.textContent))).join() === 'high,low');
+  step('팀 블록은 하위 에이전트의 수준을 따로 갖는다', (await page.$$eval('.flow-level', (e) => e.map((x) => x.textContent))).join() === 'high,low');
   await page.screenshot({ path: 'out/effort-team.png' });
   await page.click('button[value=stay]');
   await page.waitForFunction(() => true);
   await page.waitForTimeout(200);
   const kept = handbookMock.preset('daily');
-  step('저장한 것: 블럭의 수준 · 하위 에이전트의 수준 · 실행의 수준', !!kept && kept.flow.steps[0].effort === 'high' && kept.flow.steps[0].helper_effort === 'low' && kept.grant.effort === 'max', JSON.stringify(kept && [kept.flow.steps[0].effort, kept.flow.steps[0].helper_effort, kept.grant.effort]));
+  step('저장한 것: 블록의 수준 · 하위 에이전트의 수준 · 실행의 수준', !!kept && kept.flow.steps[0].effort === 'high' && kept.flow.steps[0].helper_effort === 'low' && kept.grant.effort === 'max', JSON.stringify(kept && [kept.flow.steps[0].effort, kept.flow.steps[0].helper_effort, kept.grant.effort]));
 
   // a run the model asked for: a level a route
   await page.goto(`${BASE}/approvals/runs/run:ask1`, { waitUntil: 'networkidle' });
   await page.waitForSelector('.route-row .effort-pick');
   await page.selectOption('.route-row .effort-pick select', 'high');
-  await page.click('main button:text-is("경로 더하기")');
+  await page.click('main button:text-is("경로 추가")');
   step('경로마다 수준을 고른다', (await page.$$('.route-row .effort-pick')).length === 2 && (await page.$eval('.route-row .effort-pick select', (s) => s.value)) === 'high');
   await page.selectOption('.grant select[name=effort]', 'low');
   step('실행의 수준을 바꾸면 정하지 않은 경로가 따라간다', (await page.$eval('.route-row:nth-child(2) .effort-pick select', (s) => s.selectedOptions[0].textContent)) === '실행 설정대로 (low)');

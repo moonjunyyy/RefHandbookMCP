@@ -2,7 +2,7 @@
 // what there is to do, the day's note under them. The pieces are the apps' (pieces.ts); here are the day, the ways to others,
 // and where the pieces stand. A page left open past midnight goes on to the new day.
 
-import { button, dayKey, frame, h, keys, locale, main, pageHead, primaryLink, replace } from '/auth/static/site.js';
+import { button, dayKey, frame, h, keys, link, locale, main, pageHead, primaryLink, replace } from '/auth/static/site.js';
 import type { AppContext } from '/auth/static/site.js';
 import { t } from './i18n';
 import { pieces } from './pieces';
@@ -23,9 +23,7 @@ export async function today(ctx: AppContext): Promise<void> {
   const said = dateOf(day).toLocaleDateString(locale(), { ...(day.slice(0, 4) === now.slice(0, 4) ? {} : { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'long' });
   const numbers = h('div', { class: 'today-says' }), place = (name: string): HTMLElement => h('div', { class: `today-${name}` });
   const first = place('first'), top = place('top'), hours = place('main'), side = place('side'), foot = place('foot');
-  replace(main(), pageHead(day === now ? t('오늘') : said, []),
-    h('div', { class: 'today-head' }, h('div', { class: 'today-nav' }, step(-1, t('전날'), '‹'), step(1, t('다음 날'), '›'), day !== now && button(t('오늘로'), () => go(now), 'secondary'),
-      day === now && h('span', { class: 'today-date' }, said)), numbers),
+  replace(main(), pageHead(day === now ? t('오늘') : said, [], undefined, { steps: [step(-1, t('전날'), '‹'), step(1, t('다음 날'), '›'), day === now ? h('span', { class: 'today-date' }, said) : link('/today', t('오늘'))], tools: numbers }),
     first, top, h('div', { class: 'today-both' }, hours, side), foot);
   keys([{ key: 'ArrowLeft', label: t('전날'), run: () => by(-1) }, { key: 'ArrowRight', label: t('다음 날'), run: () => by(1) }, { key: 't', label: t('오늘로'), run: () => go(now) }]);
   await pieces(day, now, { first, top, main: hours, side, foot }, numbers, { small: false, go });

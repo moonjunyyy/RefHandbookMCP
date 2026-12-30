@@ -9,7 +9,7 @@
 // One file, importing no other page: it can become an app of its own without being written again. Its tab beside the
 // tree (pages/tree.ts) reads the same graph as a tree.
 
-import { api, button, empty, h, keys, link, main, message, pageHead, replace, tag, title } from '/auth/static/site.js';
+import { api, button, empty, h, keys, link, main, message, pageHead, replace, tag } from '/auth/static/site.js';
 import { t } from './i18n';
 import { editButton } from './lib/kg-edit';
 import { DENSE, disc, layOut, part, seed, shortName, tiesOf, viewOf } from './lib/kg-map';
@@ -46,16 +46,15 @@ function keepHand(at: Record<string, [number, number]>): void {
 }
 
 export async function graph(): Promise<void> {
-  title(t('지식 그래프'));
   const canvas = h('canvas', { class: 'kg-canvas workspace', role: 'img', 'aria-label': t('지식 그래프'), tabindex: '0' }) as HTMLCanvasElement;
   const side = h('aside', { class: 'kg-side', 'aria-live': 'polite' });
   const legend = h('div', { class: 'kg-legend toggles', role: 'group', 'aria-label': t('함께 그릴 것') });
   const tools = h('div', { class: 'kg-tools', role: 'group', 'aria-label': t('보기 크기') });
   const stage = h('div', { class: 'kg-stage' }, canvas, tools);
-  replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), legend, h('div', { class: 'kg' }, stage, side));
+  replace(main(), pageHead(t('그래프'), undefined, handbookTabs()), legend, h('div', { class: 'kg' }, stage, side));
 
   const seen = await hb.get('/graph') as { nodes: Raw[]; links: RawLink[] };
-  if (!seen.nodes.length) { replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
+  if (!seen.nodes.length) { replace(main(), pageHead(t('그래프'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
 
   const ctx = canvas.getContext('2d')!;
   const still = matchMedia('(prefers-reduced-motion: reduce)');

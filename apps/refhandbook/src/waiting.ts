@@ -4,7 +4,7 @@
 // the word is given over /approvals/api, which asks a remembered device for the password first (docs/agents.md §9): what was
 // typed until then is kept by the tab.
 
-import { act, agents, api, button, dialog, h, link, replace, tag, when } from '/auth/static/site.js';
+import { act, agents, api, button, dialog, h, link, replace, sectionHead, tag, when } from '/auth/static/site.js';
 import type { Child, DayContext, Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { actWaits } from './acts';
@@ -52,7 +52,7 @@ export async function waiting(host: HTMLElement, d: Pick<DayContext, 'says' | 's
     d.says(n ? [{ n, label: t('기다리는 것'), tone: 'warn' }] : []);
     if (!n) { replace(host, none); return; }
     replace(host,
-      !d.small && h('div', { class: 'day-head' }, h('h2', null, t('답을 기다리는 것 {n}개', { n })), h('span', { class: 'day-more small' }, link('/approvals', t('승인에서 보기')))),
+      !d.small && sectionHead({ name: t('답을 기다리는 것'), n, tools: link('/approvals', t('승인에서 보기')) }),
       w.acts.map(actWaits),
       asked(asks, draw, FEW),
       others.length > 0 && h('ul', { class: 'waits-more' }, others.map(([to, name, what]) => h('li', null, link(to, name), ' ', tag(what)))));

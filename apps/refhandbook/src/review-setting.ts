@@ -17,7 +17,7 @@ export async function settings(): Promise<HTMLElement | null> {
     return null;
   }
   const body = h('div', { class: 'review-setting' });
-  const host = section([t('리뷰 패널의 전문가 자리'), help(t('모델이 사용자의 말로 적은 것 가운데 일부를 다른 대화들이 검토합니다. 정 둘과 반 둘이 답한 뒤 전문가가 결정합니다.'))], body);
+  const host = section({ name: t('리뷰 패널의 전문가 자리'), about: t('모델이 사용자의 말로 적은 것 가운데 일부를 다른 대화들이 검토합니다. 정 둘과 반 둘이 답한 뒤 전문가가 결정합니다.') }, body);
   const keep = async (c: Json, b: HTMLButtonElement | null = null) => {
     const saved = await act(b, () => agents.put('/review', c));
     if (saved) { draw(saved); flash('ok', t('저장했습니다.')); }

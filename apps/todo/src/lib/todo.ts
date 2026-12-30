@@ -2,7 +2,7 @@
 // days and its time, and taking time for one on the calendar. The page is pages/todo.ts, the lists of the main page and the
 // day lib/tasks.ts, and what is linked to a thing lib/linked.ts; what other apps use of all this is parts/todo.ts.
 
-import { api, dialog, h } from '/auth/static/site.js';
+import { api, clock, dialog, h, locale } from '/auth/static/site.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from '../i18n';
 
@@ -22,7 +22,7 @@ export const todayKey = () => dayKey(new Date());
 export const plus = (day: string, n: number) => { const d = fromDay(day); d.setDate(d.getDate() + n); return dayKey(d); };
 export const daysBetween = (a: string, b: string) => Math.round((fromDay(b).getTime() - fromDay(a).getTime()) / 864e5);
 export const toUtc = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-export const hm = (d: Date) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+export const hm = clock;
 export const hourOf = (instant: string) => { const d = new Date(instant); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 /** The day a to-do comes up: the day it is meant for, else the day it is due; whichever is first. */
@@ -43,8 +43,8 @@ export function dayWord(day: string, today = todayKey()): string {
   if (n === 1) return t('내일');
   if (n === -1) return t('어제');
   const d = fromDay(day);
-  if (n > 1 && n < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });
-  return d.toLocaleDateString(undefined, { ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), month: 'long', day: 'numeric' });
+  if (n > 1 && n < 7) return d.toLocaleDateString(locale(), { weekday: 'long' });
+  return d.toLocaleDateString(locale(), { ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), month: 'long', day: 'numeric' });
 }
 
 export const lengthOf = (b: Block) => Math.round((new Date(b.end).getTime() - new Date(b.start).getTime()) / 60000);

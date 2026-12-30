@@ -59,8 +59,8 @@ export async function projects(): Promise<void> {
   const mine = list.filter(p => p.member), others = list.filter(p => !p.member);
   replace(main(),
     pageHead(t('프로젝트')),
-    section(t('내 프로젝트 ({n})', { n: mine.length }), mine.length ? table(mine) : empty(t('아직 들어 있는 프로젝트가 없습니다.'))),
-    section(t('다른 프로젝트 ({n})', { n: others.length }), others.length ? table(others) : empty(t('들어갈 수 있는 다른 프로젝트가 없습니다.'))),
+    section({ name: t('내 프로젝트'), n: mine.length }, mine.length ? table(mine) : empty(t('아직 들어 있는 프로젝트가 없습니다.'))),
+    section({ name: t('다른 프로젝트'), n: others.length }, others.length ? table(others) : empty(t('들어갈 수 있는 다른 프로젝트가 없습니다.'))),
     d.may_create && section(t('새 프로젝트'), form({}, async (f, b) => {
       const v = values(f);
       const r = await act(b, () => api().post(P, v));
@@ -166,13 +166,12 @@ export async function project(cn: string): Promise<void> {
         } }, '×'))),
       live && uid !== p.owner && [
         may.grant && groups.some(g => !held.includes(g.id)) && give,
-        may.hand_over && h('button', { class: 'link', onclick: async (e: Event) => {
-          if (!await dialog(t('소유자 넘기기'), h('p', null, t('{uid}에게 이 프로젝트를 넘깁니다. 나는 구성원으로 남고, 받은 권한 그룹은 그대로입니다.', { uid })), { ok: t('넘기기'), danger: true })) return;
-          if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/owner`, { uid }))) reload();
-        } }, t('소유자 넘기기')),
-        may.members && h('button', { class: 'link danger-text', onclick: async (e: Event) => {
-          if (await act(e.target as HTMLButtonElement, () => api().del(`${path}/members/${uid}`))) reload();
-        } }, t('빼기'))]);
+        (may.hand_over || may.members) && menuButton(() => [{ title: uid, items: [
+          ...(may.hand_over ? [{ label: t('소유자 넘기기…'), run: async () => {
+            if (!await dialog(t('소유자 넘기기'), h('p', null, t('{uid}에게 이 프로젝트를 넘깁니다. 나는 구성원으로 남고, 받은 권한 그룹은 그대로입니다.', { uid })), { ok: t('넘기기'), danger: true })) return;
+            if (await act(null, () => api().post(`${path}/owner`, { uid }))) reload();
+          } }] : []),
+          ...(may.members ? [{ label: t('빼기'), run: async () => { if (await act(null, () => api().del(`${path}/members/${uid}`))) reload(); } }] : [])] }], t('{title} 메뉴', { title: uid }))]);
   }));
   // who may do what: the project unit's features (the catalogue) by who holds them, beside what any member does in the
   // apps — the owner edits, the members read
@@ -198,7 +197,7 @@ export async function project(cn: string): Promise<void> {
             if (await act(null, () => api().del(`${path}/roles/${g.id}`))) reload();
           } }])] }]),
         h('small', { class: 'muted' }, who(Object.entries(grants).filter(([, rs]) => rs.includes(g.id)).map(([u]) => u)))] }))] : [];
-  const rights = policy && section([t('권한'), help(t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.'))], permissions(catalogue, common, columns, edit, reload),
+  const rights = policy && section({ name: t('권한'), about: t('프로젝트 기능 가운데 구성원 모두에게 줄 것을 소유자가 고릅니다. 그 밖의 것은 권한 그룹으로 줍니다.') }, permissions(catalogue, common, columns, edit, reload),
     edit && form({ class: 'row' }, async (f, b) => {
       const title = String(values(f).title).trim();
       if (title && await act(b, () => api().put(`${path}/roles/new`, { title, keys: [] }))) reload();
@@ -214,8 +213,9 @@ export async function project(cn: string): Promise<void> {
       if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/withdraw`))) reload();
     } }, t('신청 거두기')),
     may.leave && h('button', { class: 'secondary danger-text', onclick: async (e: Event) => {
+      if (!await dialog(t('프로젝트에서 나가기'), h('p', null, t('{title} 의 파일과 일정, 노트를 볼 수 없게 됩니다. 다시 들어오려면 가입하거나 초대를 받아야 합니다.', { title: p.title })), { ok: t('나가기'), danger: true })) return;
       if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/leave`))) reload();
-    } }, t('나가기')),
+    } }, t('나가기…')),
     !p.member && !may.join && !p.requested && p.join_policy === 'invite' && tag(t('초대로만 가입')),
   ].filter(Boolean);
   // a member's door to what is the project's: its to-do list here, its calendar and its notes a step away
@@ -225,20 +225,20 @@ export async function project(cn: string): Promise<void> {
   // the doors to what is the project's in the other apps: its storage among the files, its vault among the notes (the
   // lists are those apps' own; until they answer, and when they do not, the doors are to the apps; no app, no door)
   const door = (kind: string, id: string, words: string) => { const to = href(kind, id); return to && link(to, words); };
-  const files = h('span', null, door('app', 'files', t('파일 열기'))), notes = h('span', null, door('app', 'vault', t('노트 열기')));
+  const files = h('span', null, door('app', 'files', t('파일에서 보기'))), notes = h('span', null, door('app', 'vault', t('노트에서 보기')));
   if (p.storage_ready && p.member) {
     const [storage, vaults] = [service('/vault/api/v1/storage'), service('/vault/api/v1/vaults')];
     void storage.get('').then((r: Json) => {
       const at = (r.places as Json[]).find(x => x.group === p.cn && x.ready);
-      if (at) replace(files, door('storage', at.id, t('파일 열기')));
+      if (at) replace(files, door('storage', at.id, t('파일에서 보기')));
     }).catch(() => undefined);
     void vaults.get('').then((r: Json) => {
       const at = (r.vaults as Json[]).find(x => x.group === p.cn);
-      if (at) replace(notes, door('vault', at.id, t('노트 열기')));
+      if (at) replace(notes, door('vault', at.id, t('노트에서 보기')));
     }).catch(() => undefined);
   }
   replace(main(),
-    pageHead(p.title), meta(h('code', null, p.cn), ' · gid ', String(p.gid), ' · ', state(p)),
+    pageHead(p.title, undefined, undefined, { up: { href: P, label: t('프로젝트') }, says: [h('code', null, p.cn), ' · gid ', String(p.gid), ' ', state(p)] }),
     h('div', { class: 'grid' },
       section(t('프로젝트'), h('dl', null,
         h('dt', null, t('설명')), h('dd', null, p.description || '-'),
@@ -249,18 +249,17 @@ export async function project(cn: string): Promise<void> {
           p.storage_ready ? p.member && files : tag(t('준비 중'), 'warn'))],
         p.archived && [h('dt', null, t('보관')), h('dd', null, when(p.archived))]),
         h('div', { class: 'actions' }, joining)),
-      p.member && !p.archived && section(lent ? t('할 일') : '', lent && todo,
-        h('div', { class: 'actions' }, door('app', 'calendar', t('캘린더 열기')), p.storage_ready && notes)),
-      section(t('구성원 ({n})', { n: p.members.length }), members,
+      p.member && !p.archived && section({ name: lent ? t('할 일') : t('바로 가기'), tools: [door('app', 'calendar', t('캘린더에서 보기')), p.storage_ready && notes] }, lent && todo),
+      section({ name: t('구성원'), n: p.members.length }, members,
         may.members && !p.archived && form({ class: 'row' }, async (f, b) => {
           const some = [...new Set(String(values(f).uid).split(/[\s,]+/).filter(Boolean))], not: string[] = [];
           await act(b, async () => { for (const uid of some) try { await api().put(`${path}/members/${encodeURIComponent(uid)}`, {}); } catch (e) { not.push(`${uid}: ${message(e)}`); } });
           if (not.length < some.length) await reload();
           if (not.length) flash('error', not.join(' · '));
         }, h('input', { name: 'uid', required: true, placeholder: t('사용자명 (여럿이면 띄어 씁니다)'), pattern: '[a-z][a-z0-9_\\-]{1,31}([\\s,]+[a-z][a-z0-9_\\-]{1,31})*[\\s,]*', autocomplete: 'off' }),
-          h('button', { class: 'secondary' }, t('구성원 넣기')))),
+          h('button', { class: 'secondary' }, t('구성원 추가')))),
       rights,
-      may.manage && section(t('가입 신청 ({n})', { n: (p.requests ?? []).length }),
+      may.manage && section({ name: t('가입 신청'), n: (p.requests ?? []).length },
         (p.requests ?? []).length > 1 && h('div', { class: 'actions' }, button(t('여럿 승인하기…'), () => letIn(p.requests), 'secondary')),
         (p.requests ?? []).length ? (p.requests as Json[]).map(r => h('div', { class: 'item' },
           h('div', { class: 'item-head' }, person(r.uid), h('span', { class: 'muted small' }, when(r.created))),
@@ -273,21 +272,20 @@ export async function project(cn: string): Promise<void> {
               if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/requests/${r.id}/reject`))) reload();
             } }, t('거절'))))) : empty(t('기다리는 신청이 없습니다.'))),
       may.manage && section(t('초대 링크'),
+        (p.invites ?? []).length ? h('div', { class: 'table-wrap' }, h('table', null,
+          h('thead', null, h('tr', null, [t('메모'), t('만든 사람'), t('기한'), ''].map(x => h('th', x ? null : { class: 'actions' }, x)))),
+          h('tbody', null, (p.invites as Json[]).map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, person(i.created_by)),
+            h('td', null, when(i.expires)), h('td', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
+              if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/invites/${i.id}/revoke`))) reload();
+            } }, t('거두기')))))))) : empty(t('살아 있는 링크가 없습니다.')),
         !p.archived && form({ class: 'row' }, async (f, b) => {
           const r = await act(b, () => api().post(`${path}/invites`, values(f)));
-          if (r) replace(main(), pageHead(p.title), section(t('링크를 만들었습니다'),
+          if (r) replace(main(), pageHead(p.title, undefined, undefined, { up: { href: path, label: t('프로젝트로') } }), section(t('링크를 만들었습니다'),
             h('p', null, t('이 링크는 지금 한 번만 보입니다. 받은 사람이 로그인한 채 열면 바로 구성원이 됩니다.')),
             h('p', { class: 'secret' }, h('code', null, r.link)),
             h('div', { class: 'actions' },
-              h('button', { type: 'button', class: 'secondary', onclick: () => copyText(r.link) }, t('복사')),
-              link(path, t('프로젝트로')))));
-        }, h('input', { name: 'note', maxlength: 120, placeholder: t('누구에게 줄 링크인지') }), h('button', { class: 'secondary' }, t('링크 만들기'))),
-        (p.invites ?? []).length ? h('div', { class: 'table-wrap' }, h('table', null,
-          h('thead', null, h('tr', null, [t('메모'), t('만든 사람'), t('기한'), ''].map(x => h('th', null, x)))),
-          h('tbody', null, (p.invites as Json[]).map(i => h('tr', null, h('td', { class: 'wrap' }, i.note || '-'), h('td', null, person(i.created_by)),
-            h('td', null, when(i.expires)), h('td', null, h('button', { class: 'secondary', onclick: async (e: Event) => {
-              if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/invites/${i.id}/revoke`))) reload();
-            } }, t('거두기')))))))) : empty(t('살아 있는 링크가 없습니다.'))),
+              h('button', { type: 'button', class: 'secondary', onclick: () => copyText(r.link) }, t('복사')))));
+        }, h('input', { name: 'note', maxlength: 120, placeholder: t('누구에게 줄 링크인지') }), h('button', { class: 'secondary' }, t('링크 만들기')))),
       (may.settings || may.delete) && section(t('설정'),
         may.settings && !p.archived && form({}, async (f, b) => {
           const v = values(f);
@@ -300,34 +298,29 @@ export async function project(cn: string): Promise<void> {
             h('label', { class: 'check' }, h('input', { name: 'listed', type: 'checkbox', checked: p.listed }), ' ', t('목록에 보이기'))),
           h('div', { class: 'actions' }, h('button', null, t('저장')))),
         h('div', { class: 'actions' },
-          may.archive && h('button', { class: 'danger', onclick: async (e: Event) => {
+          may.archive && h('button', { class: 'secondary', onclick: async (e: Event) => {
             if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/archive`))) reload();
           } }, t('프로젝트 보관')),
           may.restore && h('button', { onclick: async (e: Event) => {
             if (await act(e.target as HTMLButtonElement, () => api().post(`${path}/restore`))) reload();
           } }, t('되살리기')),
           (may.archive || may.restore) && help(t('보관하면 그룹과 구성원은 그대로 남고(파일은 그대로 읽힙니다), 바꾸거나 들어올 수는 없습니다.'))),
-        may.delete && h('details', { class: 'panel' }, h('summary', null, h('span', { class: 'danger-text' }, t('프로젝트 삭제…'))),
-          form({}, async (f, b) => {
-            const c = String(values(f).confirm);
-            if (await act(b, () => api().del(`${path}?confirm=${encodeURIComponent(c)}`))) {
-              flashNext('ok', t('{cn}을(를) 지웠습니다. 그 프로젝트의 파일은 그대로입니다.', { cn }));
-              go(P);
-            }
-          },
-            h('label', null, t('확인하려면 이름을 입력하세요:'), ' ', h('code', null, cn), help(t('그룹과 모든 구성원 소속, 신청과 초대 링크를 지웁니다. 되돌릴 수 없습니다. 파일은 그대로 남습니다.')),
-              h('input', { name: 'confirm', autocomplete: 'off', required: true, pattern: cn })),
-            h('div', { class: 'actions' }, h('button', { class: 'danger' }, t('{cn} 삭제', { cn }))))))),
-    h('p', null, link(P, t('프로젝트 목록으로'))));
+        may.delete && h('div', { class: 'actions' }, button(t('프로젝트 지우기…'), async () => {
+          if (!await dialog(t('{cn} 지우기', { cn }), h('p', null, t('그룹과 모든 구성원 소속, 신청과 초대 링크를 지웁니다. 되돌릴 수 없습니다. 파일은 그대로 남습니다.'), ' ', t('확인하려면 이름을 입력하세요:'), ' ', h('code', null, cn)),
+            { ok: t('지우기'), danger: true, confirmWith: cn })) return;
+          await api().del(`${path}?confirm=${encodeURIComponent(cn)}`);
+          flashNext('ok', t('{cn}을(를) 지웠습니다. 그 프로젝트의 파일은 그대로입니다.', { cn }));
+          go(P);
+        }, 'secondary danger-text')))));
 }
 
 // ── an invitation link ──────────────────────────────────────────────────
 
 export async function join(token: string): Promise<void> {
-  replace(main(), pageHead(t('프로젝트 초대')),
+  replace(main(), pageHead(t('프로젝트 초대'), undefined, undefined, { up: { href: P, label: t('프로젝트') } }),
     section(t('들어가기'), h('p', null, t('계정: '), h('code', null, frame.uid ?? '-')),
       h('div', { class: 'actions' }, h('button', { onclick: async (e: Event) => {
         const r = await act(e.target as HTMLButtonElement, () => api().post(`${P}/join`, { token }));
         if (r) { flashNext('ok', t('{title}에 들어왔습니다.', { title: r.title })); go(`${P}/${r.cn}`); }
-      } }, t('이 프로젝트에 들어가기')), link(P, t('프로젝트 목록')))));
+      } }, t('이 프로젝트에 들어가기')))));
 }

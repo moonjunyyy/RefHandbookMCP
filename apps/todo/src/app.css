@@ -7,7 +7,7 @@
 .todo-nav { display: block; font-size: inherit; }
 .todo-views { display: grid; gap: 0; }
 .todo-views + .todo-views { margin-top: var(--s4); }
-.todo-nav-head { margin: 0; padding: 0 var(--s3); color: var(--muted); font-size: .82rem; }
+.todo-nav-head { margin: 0; padding: 0 var(--s3); color: var(--muted); font-size: var(--small-size); }
 .todo-views > button { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s3); border: 0; border-radius: var(--control-radius);
   background: none; color: var(--text); font: inherit; font-size: var(--body-size); font-weight: 500; text-align: left; cursor: pointer; box-shadow: none; }
 .todo-views > button:hover { background: var(--tray); }
@@ -58,9 +58,9 @@ ul.todo-rows { list-style: none; margin: 0; padding: 0; }
 .todo-side textarea.todo-title { width: calc(100% + var(--s4)); min-height: 0; margin: var(--s2) calc(-1 * var(--s2)); padding: var(--s1) var(--s2); border-color: transparent; background: none; font-size: 1.1rem; font-weight: 600; line-height: 1.4; resize: none; overflow: hidden; }
 .todo-side textarea.todo-title:is(:hover, :focus) { border-color: var(--line); }
 .todo-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0 var(--s3); }
-.todo-fields label { font-size: .85rem; }
+.todo-fields label { font-size: var(--small-size); }
 .todo-fields .todo-due { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0 var(--s3); }
-.todo-side h3 { margin: var(--s4) 0 var(--s1); font-size: .95rem; }
+.todo-side h3 { margin: var(--s4) 0 var(--s1); }
 .todo-side-foot { margin-top: var(--s5); }
 /* narrower: what to look at is a row over the lines, and the chosen one a sheet over the page's lower edge */
 @media (max-width: 1100px) {

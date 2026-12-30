@@ -41,6 +41,9 @@ module.exports = {
     if (!p.startsWith('/photos/api/v1/') && !(raw && raw[1] === (await all()).place)) return null;
     if (!uid) return json(401, { error: 'sign in first' });
     const url = new URL(req.url()), at = url.pathname.replace('/libraries/_books', `/libraries/${(await all()).books}`).replace('/libraries/_odd', `/libraries/${(await all()).odd}`).replace(/\/libraries\/_(?=\/|$)/, `/libraries/${(await all()).library}`);
-    return route.fulfill(await ask({ method: req.method(), path: at + url.search, headers: req.headers(), body: (req.postDataBuffer() ?? Buffer.from('')).toString('base64') }));
+    const said = await ask({ method: req.method(), path: at + url.search, headers: req.headers(), body: (req.postDataBuffer() ?? Buffer.from('')).toString('base64') });
+    // asked by such a name, it answers by it: the page's links, and the tab that is open, are then of that name too
+    const name = /\/libraries\/(_\w*)/.exec(url.pathname)?.[1], own = name && { _: (await all()).library, _books: (await all()).books, _odd: (await all()).odd }[name];
+    return route.fulfill(own && /json/.test(JSON.stringify(said.headers ?? {})) ? { ...said, body: said.body.toString().replaceAll(own, name) } : said);
   },
 };

@@ -127,11 +127,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     if (!listed.length) replace(list, h('li', { class: 'muted' }, t('아직 대화가 없습니다.')));
   }
   drawList();
-  const aside = h('aside', { class: 'chat-side' },
-    h('p', { class: 'actions' }, button(t('새 대화'), () => go('/chat'), 'secondary')), list);
+  const aside = h('aside', { class: 'chat-side' }, list);
 
   // ── the conversation ──
-  const heading = h('h1', null, current?.title ?? t('새 대화'));
+  const heading = h('h2', null, current?.title ?? t('새 대화'));
   const modelTag = tag(t('모델 확인 중'));
   const status = h('p', { class: 'reason', hidden: true });
   const settings = (): Settings => current?.settings ?? defaults;
@@ -140,7 +139,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     ...(current ? [{ label: t('이름 바꾸기…'), run: () => rename(listed.find(x => x.id === current!.id) ?? { id: current!.id, title: current!.title, updated: current!.updated }) },
                    { label: t('지우기…'), danger: true, run: () => remove({ id: current!.id, title: current!.title, updated: current!.updated }) }] : [])] }];
   const head = h('div', { class: 'chat-head' }, heading,
-    h('div', { class: 'actions' }, modelTag, button(t('설정'), () => editSettings(), 'secondary'), menuButton(chatMenu, t('대화 메뉴'))));
+    h('div', { class: 'actions' }, modelTag, button(t('설정…'), () => editSettings(), 'secondary'), menuButton(chatMenu, t('대화 메뉴'))));
   const log = h('ol', { class: 'chat-log', 'aria-label': t('대화') });
   const field = h('textarea', { name: 'message', rows: 3, placeholder: t('메시지'), 'aria-label': t('메시지') }) as HTMLTextAreaElement;
   const send = h('button', { type: 'submit' }, t('보내기')) as HTMLButtonElement;
@@ -335,7 +334,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   const rail = beside(page, aside, list, t('목록'));
   page.append(rail.el, h('section', { class: 'chat-talk' }, head, status, log, compose));
 
-  replace(main(), page);
+  replace(main(), pageHead(t('대화'), undefined, undefined, { tools: button(t('새 대화'), () => go('/chat'), 'secondary') }), page);
   const left = new AbortController();
   window.addEventListener('scroll', () => {
     if (!log.isConnected) left.abort();

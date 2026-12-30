@@ -71,7 +71,7 @@ function finder(label: string, first: string, look: (q: string) => Promise<{ key
 /** Choose a note of one's vaults, or make one, and link it. */
 async function linkNote(one: string, name: string): Promise<boolean> {
   const all = ((await vaults.get('/vaults')).vaults as Json[]).filter(v => v.status === 'ok');
-  if (!all.length) { flash('error', t('노트가 있는 볼트가 없습니다. 노트 앱에서 볼트를 먼저 더하세요.')); return false; }
+  if (!all.length) { flash('error', t('노트가 있는 볼트가 없습니다. 노트 앱에서 볼트를 먼저 추가하세요.')); return false; }
   let v = all[0];
   const f = finder(t('노트 찾기'), '', async q => {
     const r = q ? (await vaults.get(`/vaults/${v.id}/search?q=${encodeURIComponent(q)}`)).hits : (await vaults.get(`/vaults/${v.id}/recent?n=8`)).notes;

@@ -22,7 +22,7 @@
 // mouse its menu asks when (docs/todo.md). A day's own to-dos show in its all-day row and its count in the month's cell. What
 // an event is linked to is on its card.
 
-import { act, button, choice, dayKey, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, title, when } from '/auth/static/site.js';
+import { act, button, choice, count, dayKey, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, locale, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, sectionHead, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection, Parts } from '/auth/static/site.js';
 import { t } from './i18n';
 import { addDays, cal, daysOf, fromServer, hm, midnight, minutesOf, monday, stands, toUtc } from './lib/time';
@@ -128,7 +128,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
     whoRow,
     h('label', null, t('장소'), where),
     h('label', null, t('메모'), note),
-    ev && h('p', { class: 'actions' }, button(t('지우기'), (b: HTMLButtonElement) => { remove = true; b.closest('dialog')?.querySelector<HTMLButtonElement>('button[type=submit]')?.click(); }, 'danger')));
+    ev && h('p', { class: 'actions' }, button(t('지우기…'), (b: HTMLButtonElement) => { remove = true; b.closest('dialog')?.querySelector<HTMLButtonElement>('button[type=submit]')?.click(); }, 'secondary danger-text')));
   const ok = await dialog(ev ? t('일정') : t('새 일정'), body, { ok: t('저장') });
   if (!ok) return false;
   if (remove) {
@@ -204,7 +204,7 @@ async function devices(): Promise<void> {
   await dialog(t('기기 연결'), h('div', { class: 'fields' },
     h('label', null, t('서버 주소'), address), h('p', { class: 'actions' }, copy(address.value)),
     h('label', null, t('사용자명'), user),
-    h('h3', { class: 'small' }, t('기기 비밀번호')), list, add, made), { justClose: true });
+    h('h3', null, t('기기 비밀번호')), list, add, made), { justClose: true });
 }
 
 /** A calendar's name and colour (a new one of the person's or of a project when `c` is not given). */
@@ -274,7 +274,7 @@ export async function calendar(): Promise<void> {
   let trayOn = false;
   try { trayOn = !!todo && localStorage.getItem(TRAY) === '1'; } catch { /* off */ }
   const tray = h('aside', { class: 'cal-tray', 'aria-label': t('할 일') });
-  const head = h('div', { class: 'cal-head' });
+  const head = h('div', { class: 'page-head cal-head' });
   const scale = scaleKept();
   const grid = h('div', { class: 'cal-grid', role: 'grid' });
   const week = h('div', { class: 'wk' });
@@ -365,7 +365,7 @@ export async function calendar(): Promise<void> {
 
   const open = async (o: Json) => { if (await editEvent(calendars, selected || today, o).catch(e => { flash('error', message(e)); return false; })) await refresh(); };
   const after = (p: Promise<unknown>) => p.then(refresh);
-  const dayLabel = (d: Date) => d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' });
+  const dayLabel = (d: Date) => d.toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'short' });
   let ghost: { k: string; minutes: number } | null = null;   // the slot a quick card is open for, shown in its column
   const ghostBlock = (minutes: number) => h('div', { class: 'wk-ghost', 'aria-hidden': 'true', style: `top: ${(minutes / 60) * HOUR}px; height: ${HOUR - 2}px; width: calc(100% - 3px)` });
 
@@ -378,7 +378,7 @@ export async function calendar(): Promise<void> {
       { label: t('다른 캘린더로 옮기기…'), disabled: calendars.length < 2, run: () => after(toCalendar(calendars, o, false)) },
       { label: t('다른 캘린더에 복사…'), disabled: calendars.length < 2, run: () => after(toCalendar(calendars, o, true)) } ] },
     { items: [
-      { label: t('지우기'), danger: true, detail: o.recurring ? t('반복 전체') : undefined, run: async () => {
+      { label: t('지우기…'), danger: true, detail: o.recurring ? t('반복 전체') : undefined, run: async () => {
         if (await dialog(t('일정 지우기'), h('p', null, o.summary), { ok: t('지우기'), danger: true })) { await cal.del(`/events/${o.id}`); await refresh(); }
       } } ] }];
 
@@ -422,14 +422,14 @@ export async function calendar(): Promise<void> {
       h('p', { class: 'peek-when' }, `${dayLabel(start)} ${hm(start)} – ${hm(end)}`),
       which,
       h('p', { class: 'actions' }, h('button', { type: 'submit' }, t('저장')),
-        button(t('자세히'), async () => {
+        button(t('자세히…'), async () => {
           const seed = { summary: summary.value.trim(), cal: which.value };
           card.close();
           if (await editEvent(calendars, k, undefined, minutes, false, seed)) await refresh();
         }, 'secondary')));
     ghost = { k, minutes };
     col.appendChild(ghostBlock(minutes));
-    const card = peek(at, body, { label: t('새 일정'), onClose: () => { ghost = null; week.querySelector('.wk-ghost')?.remove(); } });
+    const card = peek(at, body, { label: t('새 일정…'), onClose: () => { ghost = null; week.querySelector('.wk-ghost')?.remove(); } });
   }
 
   /** An event at a glance, where it is — its line, this card, its dialog: what, when, whose; then its acts. */
@@ -454,19 +454,19 @@ export async function calendar(): Promise<void> {
       o.description && h('p', { class: 'peek-notes' }, o.description),
       joined,
       h('p', { class: 'actions' },
-        button(t('편집'), () => { card.close(); return open(o); }),
-        button(t('지우기'), async () => {
+        button(t('편집…'), () => { card.close(); return open(o); }),
+        button(t('지우기…'), async () => {
           card.close();
           if (await dialog(t('일정 지우기'), h('p', null, o.summary), { ok: t('지우기'), danger: true })) { await cal.del(`/events/${o.id}`); await refresh(); }
-        }, 'danger'),
+        }, 'secondary danger-text'),
         menuButton(() => closing(eventMenu(o)))),
     ], { label: o.summary });
   }
 
   /** A day's actions: a new event on it, the week it is in. */
-  const dayMenu = (k: string, minutes?: number): MenuSection[] => [{ title: fromServer(k).toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' }), items: [
-    { label: t('새 일정'), run: async () => { if (await editEvent(calendars, k, undefined, minutes).catch(e => { flash('error', message(e)); return false; })) await refresh(); } },
-    { label: t('종일 일정'), run: async () => { if (await editEvent(calendars, k, undefined, undefined, true).catch(e => { flash('error', message(e)); return false; })) await refresh(); } },
+  const dayMenu = (k: string, minutes?: number): MenuSection[] => [{ title: fromServer(k).toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'short' }), items: [
+    { label: t('새 일정…'), run: async () => { if (await editEvent(calendars, k, undefined, minutes).catch(e => { flash('error', message(e)); return false; })) await refresh(); } },
+    { label: t('종일 일정…'), run: async () => { if (await editEvent(calendars, k, undefined, undefined, true).catch(e => { flash('error', message(e)); return false; })) await refresh(); } },
     view === 'month' ? { label: t('이 주 보기'), run: () => show('week', k) } : { label: t('이 달 보기'), run: () => show('month', k) } ] }];
 
   /** A calendar's actions, at its name: what it shows, its settings, its own address, and its end. */
@@ -480,7 +480,7 @@ export async function calendar(): Promise<void> {
       { label: t('구독 주소…'), detail: t('이 캘린더만'), run: () => subscription(c) },
       ...(c.kind === 'group' && href('project', c.owner) ? [{ label: t('프로젝트 보기'), run: () => go(href('project', c.owner)!) }] : []) ] },
     { items: [
-      { label: t('지우기'), danger: true, disabled: c.main, detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
+      { label: t('지우기…'), danger: true, disabled: c.main, detail: c.main ? t('기본 캘린더는 남습니다') : t('일정도 함께'), run: async () => {
         if (await dialog(t('캘린더 지우기'), h('p', null, t('{name} 과 그 일정을 모두 지웁니다.', { name: c.name })), { ok: t('지우기'), danger: true, confirmWith: c.name })) {
           await cal.del(`/calendars/${c.id}`); calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh();
         } } } ] }];
@@ -488,15 +488,15 @@ export async function calendar(): Promise<void> {
   const calsMenu = (): MenuSection[] => [{ items: [
     { label: t('새 캘린더…'), run: async () => { if (await editCalendar(projects)) { calendars = (await cal.get('/calendars')).calendars; drawHead(); await refresh(); } } },
     { label: t('모두 보이기'), disabled: off.size === 0, run: () => { off.clear(); keepHidden(off); drawHead(); draw(); } },
-    { label: t('폰에 구독'), detail: t('보이는 것 모두'), run: () => subscription() },
+    { label: t('폰에 구독…'), detail: t('보이는 것 모두'), run: () => subscription() },
     { label: t('기기 연결…'), detail: 'CalDAV', run: () => devices() } ] }];
 
   function titleOf(): string {
     if (view === 'year') return String(anchor.getFullYear());
-    if (view === 'week') { const a = monday(anchor); return `${a.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${addDays(a, 6).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`; }
-    if (view === 'day') return anchor.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' });
-    if (view === 'list') return t('{d} 부터', { d: anchor.toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) });
-    return new Date(shown[0], shown[1] - 1, 1).toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+    if (view === 'week') { const a = monday(anchor); return `${a.toLocaleDateString(locale(), { month: 'short', day: 'numeric' })} – ${addDays(a, 6).toLocaleDateString(locale(), { month: 'short', day: 'numeric' })}`; }
+    if (view === 'day') return anchor.toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'short' });
+    if (view === 'list') return t('{d} 부터', { d: anchor.toLocaleDateString(locale(), { month: 'long', day: 'numeric' }) });
+    return new Date(shown[0], shown[1] - 1, 1).toLocaleDateString(locale(), { year: 'numeric', month: 'long' });
   }
 
   /** The title: where one is in time, and the way up one level (the year is the top). */
@@ -577,13 +577,14 @@ export async function calendar(): Promise<void> {
 
   function drawHead(): void {
     drawTitle();
-    replace(head,
-      h('div', { class: 'cal-nav' },
+    head.dataset.view = view;
+    replace(head, h('div', { class: 'head-line' }, titleBox,
+      h('div', { class: 'head-steps cal-nav' },
         button('‹', () => move(-1), 'link'), button('›', () => move(1), 'link'),
         link(view !== 'month' ? `/calendar?v=${view}&d=${today}` : `/calendar?d=${today}`, t('오늘')),
         choice([['year', t('연')], ['month', t('월')], ['week', t('주')], ['day', t('일')], ['list', t('목록')]], view, v => show(v as View), { 'aria-label': t('보기'), 'data-row': 'cal-view' }),
-        scaleBox(), titleBox),
-      h('div', { class: 'cal-sources-row' },
+        scaleBox()),
+      h('div', { class: 'head-tools cal-sources-row' },
         h('div', { class: 'chips toggles cal-sources', role: 'group', 'aria-label': t('캘린더') }, calendars.map(c =>
           onMenu(h('button', { type: 'button', class: 'chip', 'aria-pressed': off.has(c.id) ? 'false' : 'true', style: c.color ? `--ev: ${c.color}` : null,
                         'data-cal': c.id, title: c.kind === 'group' ? t('프로젝트 {g}', { g: c.owner }) : undefined,
@@ -593,8 +594,8 @@ export async function calendar(): Promise<void> {
           trayOn = !trayOn;
           try { localStorage.setItem(TRAY, trayOn ? '1' : ''); } catch { /* off */ }
           drawHead(); draw();
-        } }, t('할 일'), todos.length > 0 && h('span', { class: 'badge' }, String(todos.length))),
-        menuButton(calsMenu, t('캘린더 더 보기'))));
+        } }, t('할 일'), todos.length > 0 && count(todos.length)),
+        menuButton(calsMenu, t('캘린더 더 보기')))));
   }
 
   const rows = () => [...weeksBox.querySelectorAll<HTMLElement>('.cal-week')];
@@ -624,11 +625,11 @@ export async function calendar(): Promise<void> {
     const evs = days[k] ?? [];
     const other = k.slice(0, 7) !== m;
     const cell = h('div', { class: `cal-day${other ? ' other' : ''}${k === today ? ' today' : ''}${k === selected ? ' selected' : ''}`,
-                           role: 'gridcell', tabindex: other ? -1 : 0, 'aria-label': d.toLocaleDateString(), 'data-day': k,
+                           role: 'gridcell', tabindex: other ? -1 : 0, 'aria-label': d.toLocaleDateString(locale()), 'data-day': k,
                            onclick: () => pick(k),
                            ondblclick: (ev: MouseEvent) => { if (!(ev.target as HTMLElement).closest('.cal-ev')) menu(cell, dayMenu(k)); },
                            onkeydown: (ev: KeyboardEvent) => { if (ev.target === cell && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); pick(k); } } },
-      h('span', { class: `cal-num${d.getDate() === 1 ? ' first' : ''}` }, d.getDate() === 1 ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : String(d.getDate())),
+      h('span', { class: `cal-num${d.getDate() === 1 ? ' first' : ''}` }, d.getDate() === 1 ? d.toLocaleDateString(locale(), { month: 'short', day: 'numeric' }) : String(d.getDate())),
       evs.slice(0, 3).map(o => chip(o)),
       evs.length > 3 && h('span', { class: 'cal-more muted small' }, t('+{n}', { n: evs.length - 3 })),
       todosOn(k).length > 0 && h('span', { class: 'cal-more cal-todos muted small', title: todosOn(k).map(x => x.text).join('\n') }, `☐ ${todosOn(k).length}`));
@@ -647,7 +648,7 @@ export async function calendar(): Promise<void> {
     fitMonth();  // after the week on top is noted: the rows' height may change with the room, and that week stays on top
     const days = perDay();
     const m = monthKey();
-    replace(wds, [...Array(7)].map((_, i) => h('div', { class: 'cal-wd', role: 'columnheader' }, addDays(first, i).toLocaleDateString(undefined, { weekday: 'short' }))));
+    replace(wds, [...Array(7)].map((_, i) => h('div', { class: 'cal-wd', role: 'columnheader' }, addDays(first, i).toLocaleDateString(locale(), { weekday: 'short' }))));
     replace(weeksBox, [wds, ...[...Array(WEEKS_BEFORE + WEEKS_AFTER)].map((_, w) => {
       const start = addDays(first, w * 7);
       return h('div', { class: 'cal-week', role: 'row', 'data-week': dayKey(start) }, [...Array(7)].map((__, i) => dayCell(addDays(start, i), days, m)));
@@ -686,13 +687,12 @@ export async function calendar(): Promise<void> {
     const due = h('div', { class: 'day-tasks' });
     const day = selected;
     replace(panel,
-      h('div', { class: 'section-head' },
-        h('h2', null, Object.assign(button(fromServer(selected).toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' }), () => show('day', day), 'link'), { title: t('이 날 보기') })),
-        h('span', { class: 'actions' }, button(t('+ 일정'), async () => {
+      sectionHead({ name: Object.assign(button(fromServer(selected).toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'long' }), () => show('day', day), 'link'), { title: t('이 날 보기') }),
+        tools: [button(t('새 일정…'), async () => {
           if (await editEvent(calendars, selected).catch(e => { flash('error', message(e)); return false; })) await refresh();
-        }, 'secondary'), menuButton(() => dayMenu(day)))),
-      list.length ? h('div', { class: 'day-list' }, list.map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))) : empty(t('일정 없음')),
-      todo && [h('h3', { class: 'small muted' }, t('이 날의 할 일')), due]);
+        }, 'secondary'), menuButton(() => dayMenu(day))] }),
+      list.length ? h('div', { class: 'day-list' }, list.map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))) : empty(t('일정이 없습니다.')),
+      todo && [h('h3', null, t('이 날의 할 일')), due]);
     void todo?.list(due, { filter: x => x.due === day || x.day === day, due: day, compact: true, list: 'all' }).catch(e => replace(due, h('p', { class: 'flash error' }, message(e))));
   }
 
@@ -727,7 +727,7 @@ export async function calendar(): Promise<void> {
     const free = list.filter(y => !placed(y.x)), taken = list.filter(y => placed(y.x));
     replace(tray, h('h2', null, ref('app', 'todo', t('할 일')), ' ', help(t('시간이나 날에 끌어 놓으세요. 시간에 놓으면 그 시간이 일정으로 잡히고, 날에 놓으면 그 날 할 것이 됩니다.'))),
       free.length > 0 ? rows(free) : empty(t('자리를 정할 할 일이 없습니다.')),
-      taken.length > 0 && [groupHead(t('시간을 잡은 것'), String(taken.length)), rows(taken)]);
+      taken.length > 0 && [groupHead(t('시간을 잡은 것'), taken.length), rows(taken)]);
   }
 
   /** The week: an all-day row, then the hours; a timed event is a block at its minutes, side by side when they overlap. */
@@ -740,7 +740,7 @@ export async function calendar(): Promise<void> {
     const keys = [...Array(n)].map((_, i) => dayKey(addDays(start, i)));
     const headRow = h('div', { class: 'wk-row wk-head' }, h('div', { class: 'wk-corner' }),
       keys.map((k, i) => { const d = addDays(start, i); return onMenu(h('div', { class: `wk-day${k === today ? ' today' : ''}`, 'data-day': k },
-        h('span', { class: 'wk-wd' }, d.toLocaleDateString(undefined, { weekday: 'short' })), ' ', view === 'week' ? h('button', { type: 'button', class: 'wk-num', title: t('이 날 보기'), onclick: () => show('day', k) }, String(d.getDate())) : h('span', { class: 'wk-num' }, String(d.getDate()))), () => dayMenu(k)); }));
+        h('span', { class: 'wk-wd' }, d.toLocaleDateString(locale(), { weekday: 'short' })), ' ', view === 'week' ? h('button', { type: 'button', class: 'wk-num', title: t('이 날 보기'), onclick: () => show('day', k) }, String(d.getDate())) : h('span', { class: 'wk-num' }, String(d.getDate()))), () => dayMenu(k)); }));
     const allRow = h('div', { class: 'wk-row wk-allday' }, h('div', { class: 'wk-corner small muted' }, t('종일')),
       keys.map(k => { const col = h('div', { class: 'wk-allcol', 'data-day': k }, (days[k] ?? []).filter(o => o.allday).map(o => chip(o)), todosOn(k).map(x => todoChip(x, k)));
         dropTarget(col, () => { const o = dragging!; void drop(o, dayDelta(o, k)); }, meantFor(k));
@@ -792,11 +792,11 @@ export async function calendar(): Promise<void> {
     const groups = [...Array(listDays)].map((_, i) => addDays(start, i)).filter(d => days[dayKey(d)]?.length).map(d => {
       const k = dayKey(d);
       return h('section', { class: `cal-list-day${k === today ? ' today' : ''}`, 'data-day': k },
-        groupHead(button(d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' }), () => show('day', k), 'link'), k === today ? t('오늘') : undefined),
+        groupHead(button(d.toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'short' }), () => show('day', k), 'link'), k === today ? t('오늘') : undefined),
         h('div', { class: 'day-list' }, days[k].slice().sort(byTime).map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))));
     });
     const more = listDays < LIST_MAX ? [h('p', { class: 'actions' }, button(t('더 보기'), () => { listDays = Math.min(LIST_MAX, listDays + LIST_DAYS); void refresh(); }, 'secondary'))] : [];
-    replace(list, [...(groups.length ? groups : [empty(t('일정 없음'))]), ...more]);
+    replace(list, [...(groups.length ? groups : [empty(t('일정이 없습니다.'))]), ...more]);
   }
 
   /** The year: its twelve months, each day at the level of its events; a month's name opens the month, a day its day. */

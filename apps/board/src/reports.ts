@@ -2,7 +2,7 @@
 // (불편 알리기, on any page), a model in its work, the service that counts what it sees fail — the open ones first, the ones
 // met most before the rest. Who left one reads it and its answer; an administrator reads all, and answers.
 
-import { act, ago, api, choice, dialog, empty, folds, h, meta, num, person, replace, section, tag, when } from '/auth/static/site.js';
+import { act, ago, api, choice, count, dialog, empty, folds, h, meta, num, person, replace, section, tag, when } from '/auth/static/site.js';
 import type { Child, Fold, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 
@@ -31,7 +31,7 @@ export async function reports(host: HTMLElement, match: (text: string) => boolea
       : empty(which === 'open' ? t('열린 제보가 없습니다.') : t('답한 제보가 없습니다.')));
   };
   draw();
-  replace(host, section(t('제보'), choice([['open', t('열린 것')], ['done', t('답한 것')]], which, v => { which = v; draw(); }, { 'aria-label': t('제보의 상태') }), list));
+  replace(host, section(t('제보'), choice([['open', [t('열린 것'), count(d.reports.filter((r: Json) => OPEN.includes(r.state)).length)]], ['done', [t('답한 것'), count(d.reports.filter((r: Json) => !OPEN.includes(r.state)).length)]]], which, v => { which = v; draw(); }, { 'aria-label': t('제보의 상태') }), list));
 }
 
 function row(r: Json, d: Json, line: Line, again: () => Promise<void>): HTMLElement {

@@ -24,7 +24,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await page.waitForSelector('.cal-day-panel h2');
   const todayKey = await page.$eval('.cal-day.today', (e) => e.dataset.day);
   step('날을 누르면 그 날이 아래 열린다', (await page.$$('.cal-day.selected')).length === 1 && page.url().includes(`?d=${todayKey}`));
-  await page.click('.cal-day-panel button:text-is("+ 일정")');
+  await page.click('.cal-day-panel button:text-is("새 일정…")');
   await page.waitForSelector('dialog[open]');
   await page.fill('dialog input[name=summary]', '치과');
   await page.fill('dialog input[type=datetime-local] >> nth=0', `${todayKey}T10:00`);
@@ -58,18 +58,18 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await page.waitForSelector('.peek');
   const pkFirst = await page.$eval('.peek', (e) => e.textContent);
   const pkNoDialog = !(await page.$('dialog[open]'));
-  await page.click('.peek button:text-is("편집")');
+  await page.click('.peek button:text-is("편집…")');
   await page.waitForSelector('dialog[open]');
   step('일정을 누르면 그 카드가 뜨고(대화상자가 아니다), 편집이 같은 대화상자를 그 값으로 연다 (C51)', pkNoDialog && pkFirst.includes('치과') && !(await page.$('.peek'))
     && (await page.inputValue('dialog input[name=summary]')) === '치과', pkFirst);
-  await page.click('dialog p.actions button:text-is("지우기")');
+  await page.click('dialog p.actions button:text-is("지우기…")');
   await page.waitForSelector('dialog[open] h2:text-is("일정 지우기")');
   await page.click('dialog[open] button[type=submit].danger');
   await sleep(300);
   step('지우기는 두 걸음이고 그 뒤 사라진다', calendarMock.events().length === 1 && !(await texts('.cal-grid .cal-ev')).some((x) => x.includes('치과')));
   await page.click('.cal-sources-row button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('캘린더 줄의 ⋯ 는 새 캘린더·모두 보이기·폰에 구독·기기 연결이다', JSON.stringify(await menuItems()) === '["새 캘린더…","모두 보이기","폰에 구독","기기 연결…"]', JSON.stringify(await menuItems()));
+  step('캘린더 줄의 ⋯ 는 새 캘린더·모두 보이기·폰에 구독·기기 연결이다', JSON.stringify(await menuItems()) === '["새 캘린더…","모두 보이기","폰에 구독…","기기 연결…"]', JSON.stringify(await menuItems()));
   await pick('기기 연결…');
   await page.waitForSelector('dialog[open] form.devices-add');
   step('기기 연결: 서버 주소와 사용자명이 적혀 있다 (C32)', (await page.inputValue('dialog input[readonly] >> nth=0')).endsWith('/calendar/dav/') && (await page.inputValue('dialog input[readonly] >> nth=1')) === 'tester');
@@ -84,20 +84,20 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await sleep(150);
   await page.click('.cal-sources-row button.more');
   await page.waitForSelector('.menu[role=menu]');
-  await pick('폰에 구독');
+  await pick('폰에 구독…');
   await page.waitForSelector('dialog[open]');
   step('구독 주소는 대화상자 하나로 만들어 보인다', (await page.inputValue('dialog input[readonly]')).includes('/calendar/feed/'));
   await page.keyboard.press('Escape');
   await sleep(200);
   // (e1) the event's menu (C25): duplicate, move to another calendar, delete in two steps
   await menuOf('.day-list .cal-ev:has-text("랩 미팅")');
-  step('일정의 우클릭 메뉴: 열기·복제·옮기기·복사·지우기', JSON.stringify(await menuItems()) === '["열기","복제","다른 캘린더로 옮기기…","다른 캘린더에 복사…","지우기"]', JSON.stringify(await menuItems()));
+  step('일정의 우클릭 메뉴: 열기·복제·옮기기·복사·지우기', JSON.stringify(await menuItems()) === '["열기","복제","다른 캘린더로 옮기기…","다른 캘린더에 복사…","지우기…"]', JSON.stringify(await menuItems()));
   await pick('복제');
   step('복제하면 같은 날에 하나 더 생긴다', calendarMock.events().length === 2 && (await page.$$('.day-list .cal-ev')).length === 2, JSON.stringify(calendarMock.events().map((e) => e.summary)));
   await page.hover('.day-list .day-row:nth-child(2)');
   await page.click('.day-list .day-row:nth-child(2) button.more');
   await page.waitForSelector('.menu[role=menu]');
-  await pick('지우기');
+  await pick('지우기…');
   await page.waitForSelector('dialog[open] h2:text-is("일정 지우기")');
   await page.click('dialog[open] button[type=submit].danger');
   await sleep(300);
@@ -111,18 +111,18 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   step('다른 캘린더로 옮기면 그 캘린더의 것이 된다', calendarMock.events()[0].cal === 'u-1' && (await texts('.day-list .cal-ev .muted')).join().includes('내 캘린더'), JSON.stringify(calendarMock.events()[0]));
   // the day's menu, on the grid and in the panel's head
   await menuOf('.cal-day.today .cal-num');
-  step('날의 우클릭 메뉴: 새 일정·종일 일정·이 주 보기', JSON.stringify(await menuItems()) === '["새 일정","종일 일정","이 주 보기"]', JSON.stringify(await menuItems()));
+  step('날의 우클릭 메뉴: 새 일정·종일 일정·이 주 보기', JSON.stringify(await menuItems()) === '["새 일정…","종일 일정…","이 주 보기"]', JSON.stringify(await menuItems()));
   await page.keyboard.press('Escape');
   await page.click('.cal-day-panel .section-head button.more');
   await page.waitForSelector('.menu[role=menu]');
-  await pick('종일 일정');
+  await pick('종일 일정…');
   await page.waitForSelector('dialog[open]');
   step("'종일 일정'은 종일이 켜진 새 일정이다", (await page.isChecked('dialog label.check input')) && (await page.inputValue('dialog input[type=date] >> nth=0')) === todayKey);
   await page.keyboard.press('Escape');
   await sleep(200);
   // (e2) the calendar chip's menu (C25): rename, hide, its own address; a new calendar; deleted with its name typed
   await menuOf('.cal-sources .chip:has-text("lab")');
-  step('프로젝트 캘린더 칩의 메뉴: 숨기기·이것만·이름·색·구독 주소·프로젝트·지우기', JSON.stringify(await menuItems()) === '["숨기기","이것만 보기","이름·색 바꾸기…","구독 주소…","프로젝트 보기","지우기"]'
+  step('프로젝트 캘린더 칩의 메뉴: 숨기기·이것만·이름·색·구독 주소·프로젝트·지우기', JSON.stringify(await menuItems()) === '["숨기기","이것만 보기","이름·색 바꾸기…","구독 주소…","프로젝트 보기","지우기…"]'
     && (await texts('.menu[role=menu] .menu-item .detail')).some((d) => d.includes('프로젝트 lab')), JSON.stringify(await menuItems()));
   await pick('이름·색 바꾸기…');
   await page.waitForSelector('dialog[open] input[name=name]');
@@ -140,7 +140,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await sleep(300);
   step('새 캘린더가 칩으로 선다', (await page.$$('.cal-sources .chip')).length === 3 && calendarMock.calendars().length === 3);
   await menuOf('.cal-sources .chip:has-text("개인")');
-  await pick('지우기');
+  await pick('지우기…');
   await page.waitForSelector('dialog[open] h2:text-is("캘린더 지우기")');
   step('캘린더 지우기는 이름을 받아 적어야 한다', (await page.$eval('dialog[open] button[type=submit]', (b) => b.disabled)));
   await page.fill('dialog[open] input[type=text]', '개인');
@@ -187,7 +187,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await page.keyboard.press('Escape');
   const othersBox = await page.$eval('.cal-day-panel ul.tasks li:has-text("남의 일") input[type=checkbox]', (b) => b.disabled);
   step('담당 권한이 없는 구성원도 남이 만든 프로젝트 할 일을 고치고 체크하고 지운다 — 메뉴에 맡기기만 없다',
-    !othersMenu.includes('담당 없음') && othersMenu.includes('지우기') && othersMenu.includes('고치기…') && othersBox === false, JSON.stringify(othersMenu));
+    !othersMenu.includes('담당 없음') && othersMenu.includes('지우기…') && othersMenu.includes('편집…') && othersBox === false, JSON.stringify(othersMenu));
   calendarMock.rights(null);
   await viaApi('DELETE', `tasks/${calendarMock.tasks().find((x) => x.text === '남의 일').id}`);
   await page.keyboard.press('t');
@@ -255,7 +255,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await page.click(`.wk-col[data-day="${todayKey}"]`, { position: { x: 10, y: 16 * H + H / 9 } });
   await page.waitForSelector('.peek input[name=summary]');
   await page.fill('.peek input[name=summary]', '주간 회의');
-  await page.click('.peek button:text-is("자세히")');
+  await page.click('.peek button:text-is("자세히…")');
   await page.waitForSelector('dialog[open]');
   step('자세히는 적은 제목과 그 칸의 시각을 대화상자로 가져간다 (C50)', (await page.inputValue('dialog input[name=summary]')) === '주간 회의'
     && (await page.inputValue('dialog input[type=datetime-local] >> nth=0')) === `${todayKey}T16:00` && (await page.inputValue('dialog input[type=datetime-local] >> nth=1')) === `${todayKey}T17:00`
@@ -289,7 +289,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
 
   // (e2) the time axis (C41–C46): the month scrolls on, the views are levels, the title goes up, a day goes down, g goes to a date
   const evBefore = calendarMock.events().length;
-  const calTitle = () => page.$eval('.cal-nav h1', (e) => e.textContent.trim());
+  const calTitle = () => page.$eval('.cal-head h1', (e) => e.textContent.trim());
   const monthName = (add) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + add); return d.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long' }); };
   const scrollTo = async (dir, until) => {
     for (let i = 0; i < 400 && (await calTitle()) !== until; i++) {
@@ -312,7 +312,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   const farDay = await page.$eval('.cal-day:not(.other)', (c) => c.dataset.day.slice(0, 8) + '15');
   await page.click(`.cal-day[data-day="${farDay}"]`);
   await page.waitForSelector('.cal-day-panel h2');
-  await page.click('.cal-day-panel button:text-is("+ 일정")');
+  await page.click('.cal-day-panel button:text-is("새 일정…")');
   await page.waitForSelector('dialog[open]');
   await page.fill('dialog input[name=summary]', '먼 일정');
   await page.check('dialog label.check input');
@@ -322,7 +322,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   step('굴려서 나온 주에 쓴 일정이 그 날에 보인다 (C42)', (await texts(`.cal-day[data-day="${farDay}"] .cal-ev .cal-title`)).includes('먼 일정'),
     `${farDay} ${JSON.stringify(await texts(`.cal-day[data-day="${farDay}"]`))} ${JSON.stringify(calendarMock.events().filter((e) => e.rrule).map((e) => [e.summary, e.start, e.rrule]))}`);
   await menuOf(`.cal-day[data-day="${farDay}"] .cal-ev:has-text("먼 일정")`);
-  await pick('지우기');
+  await pick('지우기…');
   await page.waitForSelector('dialog[open] h2:text-is("일정 지우기")');
   await page.click('dialog[open] button[type=submit].danger');
   await sleep(300);
@@ -336,9 +336,9 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await sleep(150);
   step('› 와 ← 는 옆 달의 첫 주를 올린다 (C42)', afterNext === monthName(1) && (await calTitle()) === monthName(0), `${afterNext} ${await calTitle()}`);
   // the title goes up, a day goes down (C43)
-  await page.click('.cal-nav h1 button');
+  await page.click('.cal-head h1 button');
   await page.waitForSelector('.cal-year .month');
-  step('제목은 한 단계 위다: 달 → 연, 열두 달이고 연의 제목은 버튼이 아니다 (C43)', (await page.$$('.cal-year .month')).length === 12 && !(await page.$('.cal-nav h1 button'))
+  step('제목은 한 단계 위다: 달 → 연, 열두 달이고 연의 제목은 버튼이 아니다 (C43)', (await page.$$('.cal-year .month')).length === 12 && !(await page.$('.cal-head h1 button'))
     && (await calTitle()) === String(new Date().getFullYear()) && page.url().includes('v=year'));
   step('연에서 일정 있는 날은 농도가 있다 (C45)', (await page.$$('.cal-year button.month-day[data-level="1"], .cal-year button.month-day[data-level="2"], .cal-year button.month-day[data-level="3"]')).length >= 1);
   await page.click(`.cal-year .month >> nth=${new Date().getMonth()} >> button.month-title`);
@@ -392,7 +392,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   const pkMenu = await texts('.menu[role=menu] .menu-item strong');
   await page.keyboard.press('Escape');
   await sleep(100);
-  step('Esc 는 카드를 닫고 초점을 그 일정에 돌려준다; ⋯ 는 그 일정의 메뉴이고 메뉴를 닫아도 카드는 남는다 (C51)', pkClosed && pkBack.includes('피크 둘') && pkMenu.includes('복제') && pkMenu.includes('지우기')
+  step('Esc 는 카드를 닫고 초점을 그 일정에 돌려준다; ⋯ 는 그 일정의 메뉴이고 메뉴를 닫아도 카드는 남는다 (C51)', pkClosed && pkBack.includes('피크 둘') && pkMenu.includes('복제') && pkMenu.includes('지우기…')
     && !(await page.$('.menu[role=menu]')) && !!(await page.$('.peek')), `${pkBack} / ${pkMenu.join()}`);
   const pkWide = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 780 });
@@ -404,13 +404,13 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   step('좁은 화면에서 카드는 아래 가장자리의 시트다; 프레임이 peek 과 closePeek 을 내보낸다 (C52)', !!pkSheet && pkSheet[0] === 0 && pkSheet[1] === pkSheet[3] && pkSheet[2] === pkSheet[4] && pkExported, JSON.stringify(pkSheet));
   for (const name of ['피크 둘', '피크 하나']) {
     if (!(await page.$(`.peek h2:text-is("${name}")`))) { await page.click(`.wk-col .wk-ev:has-text("${name}")`); await page.waitForSelector(`.peek h2:text-is("${name}")`); }
-    await page.click('.peek button:text-is("지우기")');
+    await page.click('.peek button:text-is("지우기…")');
     await page.waitForSelector('dialog[open] h2:text-is("일정 지우기")');
     await page.click('dialog[open] button[type=submit].danger');
     await page.waitForFunction((n) => ![...document.querySelectorAll('.wk-col .wk-ev')].some((e) => e.textContent.includes(n)), name);
   }
   step('카드의 지우기는 한 번 묻고 지운다 (C51)', !calendarMock.events().some((e) => e.summary.startsWith('피크 ')) && !(await page.$('.peek')) && !(await page.$('dialog[open]')));
-  await page.click('.cal-nav h1 button');
+  await page.click('.cal-head h1 button');
   await page.waitForFunction(() => document.querySelectorAll('.wk-col').length === 7);
   const upWeek = page.url().includes('v=week');
   await page.click(`.wk-day[data-day="${todayKey}"] button.wk-num`);
@@ -483,7 +483,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await open(`/calendar?e=${kept.id}`, '.peek');
   step('일정 하나의 주소는 그 날에 그 일정의 카드를 연다', (await texts('.peek h2')).join() === '격주 모임' && page.url().includes('v=day') === false && (await page.$$('.wk-col')).length === 1, `${await texts('.peek h2')} ${page.url()}`);
   step('반복은 규칙이 말하는 그대로를 사람의 말로 적는다', (await texts('.peek .peek-when')).join().includes('2주마다 월·수'), JSON.stringify(await texts('.peek .peek-when')));
-  await page.click('.peek button:text-is("편집")');
+  await page.click('.peek button:text-is("편집…")');
   await page.waitForSelector('dialog[open] select[name=rrule]');
   await page.click('dialog[open] button[type=submit]');
   await page.waitForSelector('dialog[open]', { state: 'detached' });

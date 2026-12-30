@@ -3,7 +3,7 @@
 // have their own beside it, a list whose rows open the thing in full. The sandbox itself — its containers, images, units and
 // jobs — is pages/sandbox.ts. The same parts as every page of the site: nothing here is drawn elsewhere.
 
-import { act, agents, api, button, choice, empty, flashNext, form, go, h, help, link, main, message, menuButton, meta, pageHead, primaryLink, replace, section, tag, title, when } from '/auth/static/site.js';
+import { act, agents, api, button, choice, count, empty, flashNext, form, go, h, link, main, menuButton, message, pageHead, primaryLink, replace, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { fields, historyHref, HOST, KIND, kindWord, recordHref, recordMenu, STATE, stateTag, usedBy, value, who } from './lib/records';
@@ -34,7 +34,7 @@ const folded = (label: string, text: string): Child => !!text && h('details', nu
 export async function waiting(): Promise<void> {
   const old = /^#policy-(.+)$/.exec(location.hash);  // where a policy's form was before it had a page of its own
   if (old) { go(recordHref('policy', decodeURIComponent(old[1]))); return; }
-  title(t('승인'));
+  title(t('승인할 것'));
   const d = await channel.get('/overview');
   const grant = (g: Json) => waits(
     [link((g.current ? recordHref : historyHref)(g.kind, g.name), h('b', null, `${kindWord(g.kind)} ${g.name}`)), tag(g.current ? `v${g.current} → v${g.version}` : t('새 기록')),
@@ -55,15 +55,14 @@ export async function waiting(): Promise<void> {
     r.goal && r.goal !== r.title && h('p', { class: 'small' }, r.goal),
     h('div', { class: 'actions' }, primaryLink(`/approvals/runs/${seg(r.id)}`, t('키와 한도를 정해 승인'))));
   const n = d.acts.length + d.grants.length + d.rules.length + d.runs.length + d.asks.length;
-  replace(main(), pageHead(t('승인'), undefined, VIEWS()),
-    meta(t('여기서 정하는 것은 모델이 대신할 수 없습니다'), ' ', help(t('모델이 쓴 것 가운데 할 수 있는 일을 넓히는 버전, 막는 규칙이 될 제안, 모델이 요청한 실행이 여기서 기다립니다. 좁히는 변경과 스크립트는 승인 없이 바로 적용됩니다.'))),
+  replace(main(), pageHead(t('승인할 것'), undefined, VIEWS(), { about: [t('여기서 정하는 것은 모델이 대신할 수 없습니다'), '. ', t('모델이 쓴 것 가운데 할 수 있는 일을 넓히는 버전, 막는 규칙이 될 제안, 모델이 요청한 실행이 여기서 기다립니다. 좁히는 변경과 스크립트는 승인 없이 바로 적용됩니다.')] }),
     !n && section('', empty(t('기다리는 것이 없습니다.')),
       h('p', { class: 'actions' }, link('/sandbox', t('컨테이너 {n}개', { n: d.containers })), link('/approvals/records', t('기능 기록 {n}개', { n: d.records })))),
-    d.acts.length > 0 && section(t('앱에서 하려는 일 ({n})', { n: d.acts.length }), d.acts.map(actWaits)),
-    d.asks.length > 0 && section(t('모델이 물어본 것 ({n})', { n: d.asks.length }), asked(d.asks, waiting)),
-    d.runs.length > 0 && section(t('모델이 요청한 실행 ({n})', { n: d.runs.length }), d.runs.map(run)),
-    d.grants.length > 0 && section(t('넓어지는 권한 ({n})', { n: d.grants.length }), d.grants.map(grant)),
-    d.rules.length > 0 && section([t('제안된 규칙 ({n})', { n: d.rules.length }), help(t('제안은 경고로만 돌다가, 여기서 승인하면 막는 규칙이 됩니다.'))], d.rules.map(rule)));
+    d.acts.length > 0 && section({ name: t('앱에서 하려는 일'), n: d.acts.length }, d.acts.map(actWaits)),
+    d.asks.length > 0 && section({ name: t('모델이 물어본 것'), n: d.asks.length }, asked(d.asks, waiting)),
+    d.runs.length > 0 && section({ name: t('모델이 요청한 실행'), n: d.runs.length }, d.runs.map(run)),
+    d.grants.length > 0 && section({ name: t('넓어지는 권한'), n: d.grants.length }, d.grants.map(grant)),
+    d.rules.length > 0 && section({ name: t('제안된 규칙'), n: d.rules.length, about: t('제안은 경고로만 돌다가, 여기서 승인하면 막는 규칙이 됩니다.') }, d.rules.map(rule)));
 }
 
 // ── a run the model asked for ───────────────────────────────────────────────
@@ -82,17 +81,17 @@ export async function runAsked(id: string): Promise<void> {
     if (d.warnings?.length) flashNext('ok', d.warnings.join(' '));
     go(yes ? own : '/approvals');
   };
-  replace(main(), pageHead(r.title || r.id, undefined, VIEWS()),
-    meta(h('code', null, r.id), ' ', tag(t('승인 대기'), 'warn'), ' · ', t('{who} 요청 · {when}', { who: who(r.by), when: when(r.requested) }),
-      r.preset && [' · ', link(`/agents/presets/${seg(r.preset)}`, t('프리셋 {name}', { name: r.preset }))]),
+  replace(main(), pageHead(r.title || r.id, undefined, VIEWS(), { up: { href: '/approvals', label: t('승인할 것') },
+      says: [h('code', null, r.id), ' ', tag(t('승인 대기'), 'warn'), ' ', t('{who} 요청 · {when}', { who: who(r.by), when: when(r.requested) }),
+        r.preset && [' · ', link(`/agents/presets/${seg(r.preset)}`, t('프리셋 {name}', { name: r.preset }))]] }),
     r.error && h('p', { class: 'flash error' }, r.error),
     r.input && section(r.flow ? t('입력') : t('목표'), h('p', null, r.input)),
-    r.flow && section([t('순서도'), help(t('프리셋의 순서도대로 실행합니다. 블럭의 키·모델은 프리셋에서 고칩니다.'))], flowView(r.flow, {}, new Map()),
+    r.flow && section({ name: t('순서도'), about: t('프리셋의 순서도대로 실행합니다. 블록의 키·모델은 프리셋에서 고칩니다.') }, flowView(r.flow, {}, new Map()),
       h('ol', null, r.flow.steps.map((s: Json) => h('li', null, h('b', null, s.title), ' ', h('span', { class: 'muted small' }, `${s.key} · ${s.model}`, s.effort && ` · ${t('사고 수준')} ${s.effort}`,
           s.team && ` · ${t('팀')} · ${t('하위 에이전트')} ${helpersOn(s)}`, s.team && s.helper_effort && ` · ${t('사고 수준')} ${s.helper_effort}`),
         h('div', { class: 'small' }, s.command))))),
     !keys.length ? section('', h('p', { class: 'flash error' }, t('먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키'))), h('p', { class: 'actions' }, button(t('거절'), decide(false), 'secondary')))
-      : section([t('실행 승인'), help(t('모델이 제안한 값으로 채워져 있습니다. 키·모델·한도를 정해 승인하면 시작합니다.'))],
+      : section({ name: t('실행 승인'), about: t('모델이 제안한 값으로 채워져 있습니다. 키·모델·한도를 정해 승인하면 시작합니다.') },
           routes?.el, limits.el,
           r.unbounded.length > 0 && h('p', { class: 'small muted' }, t('Gemini 키({keys})로 도는 경로는 사고를 한도로 제한할 수 없습니다.', { keys: r.unbounded.join(', ') })),
           h('div', { class: 'actions' }, button(t('승인하고 시작'), decide(true)), button(t('거절'), decide(false), 'secondary'))));
@@ -118,7 +117,7 @@ export async function records(): Promise<void> {
     history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
     const list = all.filter(r => (kind === RETIRED ? r.state === RETIRED : r.state !== RETIRED && (!kind || r.kind === kind)) && (!s || `${r.name} ${r.description}`.toLowerCase().includes(s)));
     replace(body, list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'records' },
-      h('thead', null, h('tr', null, [t('이름'), t('종류'), t('상태'), t('마지막 수정'), t('다음')].map(x => h('th', null, x)))),
+      h('thead', null, h('tr', null, [t('이름'), t('종류'), t('상태'), t('바뀐 때'), t('다음')].map(x => h('th', null, x)))),
       h('tbody', null, list.map(r => h('tr', null,
         h('td', { class: 'wrap' }, link((r.state === 'active' || r.state === 'deprecated' ? recordHref : historyHref)(r.kind, r.name), h('b', null, r.name)), r.description && h('div', { class: 'small muted rec-desc' }, r.description), r.reason && h('div', { class: 'small rec-why' }, r.reason)),
         h('td', null, kindWord(r.kind)), h('td', null, stateTag(STATE, r.state), r.pending && link('/approvals', tag(t('v{version} 승인 대기', { version: r.pending }), 'warn'))),
@@ -126,10 +125,9 @@ export async function records(): Promise<void> {
         h('td', { class: 'small muted' }, r.replaced_by ? link(recordHref(r.kind, r.replaced_by), t('대체: {name}', { name: r.replaced_by })) : r.retire_at ? `${r.state === RETIRED ? t('은퇴') : t('은퇴 예정')} ${when(r.retire_at)}`
           : r.review_after ? `${t('검토')} ${when(r.review_after)}` : '')))))) : empty(t('찾는 기록이 없습니다.')));
   }
-  replace(main(), pageHead(t('기능 기록'), undefined, VIEWS()),
-    meta(t('모델과 내가 만든 컨테이너 · 기능 단위 · 스크립트 …'), ' ', help(t('각 기록은 버전이 남고, 검토 기한이 지나면 스스로 점검해 갱신되거나 폐기 예정이 됩니다.'))),
-    section('', search, choice([['', t('전체 {n}', { n: live.length })], ...kinds.map(k => [k, `${kindWord(k)} ${live.filter(r => r.kind === k).length}`] as [string, string]),
-      ...(all.length > live.length ? [[RETIRED, t('은퇴 {n}', { n: all.length - live.length })] as [string, string]] : [])], kind, v => { kind = v; draw(); }, { 'aria-label': t('종류') }), body));
+  replace(main(), pageHead(t('기능 기록'), undefined, VIEWS(), { about: [t('모델과 내가 만든 컨테이너 · 기능 단위 · 스크립트 …'), '. ', t('각 기록은 버전이 남고, 검토 기한이 지나면 스스로 점검해 갱신되거나 폐기 예정이 됩니다.')] }),
+    section('', search, choice([['', [t('전체'), count(live.length)]], ...kinds.map(k => [k, [kindWord(k), count(live.filter(r => r.kind === k).length)]] as [string, Child]),
+      ...(all.length > live.length ? [[RETIRED, [t('은퇴'), count(all.length - live.length)]] as [string, Child]] : [])], kind, v => { kind = v; draw(); }, { 'aria-label': t('종류') }), body));
   draw();
 }
 
@@ -140,19 +138,19 @@ export async function record(kind: string, name: string): Promise<void> {
   const spec = h('textarea', { name: 'spec', rows: 8, spellcheck: 'false' }, JSON.stringify(r.spec, null, 1));
   const text = h('textarea', { name: 'body', rows: 14, spellcheck: 'false' }, r.body);
   const note = h('input', { name: 'note', placeholder: t('무엇을 왜 바꿨는지') });
-  replace(main(), pageHead(r.name, undefined, VIEWS()),
-    meta(link(`/approvals/records?kind=${seg(kind)}`, kindWord(kind)), ' · ', stateTag(STATE, r.state), ' ', h('span', { class: 'muted small' }, `v${r.version ?? '-'} · `, t('만든 이 {author}', { author: who(r.author) }),
-      r.review_after && ` · ${t('검토')} ${when(r.review_after)}`, r.retire_at && ` · ${r.state === 'retired' ? t('은퇴') : t('은퇴 예정')} ${when(r.retire_at)}`), ' ',
-      r.actions.length > 0 && menuButton(() => recordMenu(kind, name, r.actions, redraw), t('{name} 의 메뉴', { name: r.name }))),
+  replace(main(), pageHead(r.name, undefined, VIEWS(), { up: { href: `/approvals/records?kind=${seg(kind)}`, label: kindWord(kind) },
+      says: [stateTag(STATE, r.state), ' ', `v${r.version ?? '-'} · `, t('만든 이 {author}', { author: who(r.author) }),
+        r.review_after && ` · ${t('검토')} ${when(r.review_after)}`, r.retire_at && ` · ${r.state === 'retired' ? t('은퇴') : t('은퇴 예정')} ${when(r.retire_at)}`],
+      tools: r.actions.length > 0 && menuButton(() => recordMenu(kind, name, r.actions, redraw), t('{name} 의 메뉴', { name: r.name })) }),
     r.pending && h('p', { class: 'flash' }, t('v{version} 이 승인을 기다립니다.', { version: r.pending }), ' ', link('/approvals', t('승인 화면으로'))),
     (r.reason || r.replaced_by) && h('p', { class: 'flash' }, r.reason, r.replaced_by && [' ', link(recordHref(kind, r.replaced_by), t('대체: {name}', { name: r.replaced_by }))]),
     r.description && h('p', { class: 'record-about' }, r.description),
-    section(t('설정'), fields(r.spec), recordHref(kind, name) !== historyHref(kind, name) && r.state !== 'retired' && h('p', { class: 'actions' }, link(recordHref(kind, name), t('{kind}의 페이지에서 고치기', { kind: kindWord(kind) })))),
+    section(t('설정'), fields(r.spec), recordHref(kind, name) !== historyHref(kind, name) && r.state !== 'retired' && h('p', { class: 'actions' }, link(recordHref(kind, name), t('{kind}의 페이지에서 편집', { kind: kindWord(kind) })))),
     r.has_body && r.body && section(t('본문'), h('pre', null, r.body)),
-    r.used_by.length > 0 && section(t('이것을 쓰는 것 ({n})', { n: r.used_by.length }), usedBy(r.used_by)),
-    section(t('이력 ({n})', { n: r.history.length }), h('ol', { class: 'history' }, r.history.map((x: Json) => h('li', null, h('b', null, `v${x.version}`), ' ',
+    r.used_by.length > 0 && section({ name: t('이것을 쓰는 것'), n: r.used_by.length }, usedBy(r.used_by)),
+    section({ name: t('이력'), n: r.history.length }, h('ol', { class: 'history' }, r.history.map((x: Json) => h('li', null, h('b', null, `v${x.version}`), ' ',
       h('span', { class: 'muted' }, `${who(x.author)} · ${when(x.created)}`), x.note && ` — ${x.note}`)))),
-    r.actions.includes('edit') && kind !== 'layer' && section('', h('details', { class: 'edit' }, h('summary', null, t('새 버전으로 고치기')), form({}, async (_f, b) => {
+    r.actions.includes('edit') && kind !== 'layer' && section('', h('details', { class: 'edit' }, h('summary', null, t('새 버전으로 편집')), form({}, async (_f, b) => {
       const done = await act(b, async () => {
         let s: Json;
         try { s = JSON.parse(spec.value || '{}'); } catch (e) { throw new Error(t('설정이 올바른 JSON이 아닙니다: {error}', { error: message(e) })); }

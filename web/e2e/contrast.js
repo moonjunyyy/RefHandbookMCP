@@ -76,7 +76,7 @@ const MEASURE = (scope) => {
   // the main page, with every kind of widget; the name menu; editing; the widget dialog
   await visit('/calendar', '.cal-grid');  // an event for today, so the calendar's widget has a row
   await page.click('.cal-day.today');
-  await page.click('.cal-day-panel button:text-is("+ 일정")');
+  await page.click('.cal-day-panel button:text-is("새 일정…")');
   await page.waitForSelector('dialog[open]');
   await page.fill('dialog input[name=summary]', '랩 미팅');
   await page.check('dialog label.check input');
@@ -95,7 +95,7 @@ const MEASURE = (scope) => {
   await page.hover('.widget[data-widget=today]');
   await page.click('.widget[data-widget=today] .widget-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
-  await page.click('.menu[role=menu] .menu-item:has(strong:text-is("설정"))');
+  await page.click('.menu[role=menu] .menu-item:has(strong:text-is("설정…"))');
   await page.waitForSelector('dialog[open] select[name=calendar]');
   await measure('widget-settings', 'dialog');
   await page.keyboard.press('Escape');
@@ -137,7 +137,7 @@ const MEASURE = (scope) => {
   // the store and an app's page (one new app, so the "new" tag shows)
   await visit('/apps', '.catalog .store-card');
   await measure('store');
-  await visit('/app/vault', '.store-head');
+  await visit('/app/vault', '.page-head .app-icon');
   await measure('app');
   await visit('/settings', '.value');
   await measure('settings');
@@ -185,7 +185,7 @@ const MEASURE = (scope) => {
   await page.click('.day-list .cal-ev');
   await page.waitForSelector('.peek');
   await measure('peek', '.peek');
-  await page.click('.peek button:text-is("편집")');
+  await page.click('.peek button:text-is("편집…")');
   await page.waitForSelector('dialog[open]');
   await measure('event', 'dialog');
   await page.keyboard.press('Escape');
@@ -222,12 +222,12 @@ const MEASURE = (scope) => {
   await page.click('.note-head label.switch input');
   await page.waitForSelector('textarea.editor');
   await measure('editor', 'main');
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await measure('vault-menu', '.menu[role=menu]');
   await page.keyboard.press('Escape');
   // a vault that is not ready: the status card; the add dialog
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await page.click('.menu[role=menu] .menu-item:has(strong:text-is("볼트 추가…"))');
   await page.waitForSelector('dialog[open] input[name=sub]');
@@ -237,7 +237,7 @@ const MEASURE = (scope) => {
   await page.waitForSelector('dialog[open] h2:text-is("폴더 만들기")');  // a folder that is not there: asked about first
   await measure('vault-missing', 'dialog[open]');
   await page.click('dialog[open] button:text-is("취소")');
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await page.click('.menu[role=menu] .menu-item:has(strong:text-is("볼트 추가…"))');
   await page.waitForSelector('dialog[open] input[name=sub]');

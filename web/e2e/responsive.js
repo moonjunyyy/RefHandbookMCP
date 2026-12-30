@@ -13,7 +13,7 @@ const BASE = mock.ORIGIN;
 const WINDOWS = [[360, 740], [390, 844], [600, 960], [768, 1024], [820, 1180], [1024, 768], [1100, 820], [1280, 800], [1440, 900],
                  [1920, 1080], [1080, 1920], [2560, 1440]];
 // every page of the site, at an address the mock answers
-const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], ['/app/calendar', '.store-head'], ['/settings', '.value'],
+const PAGES = [['/', '.widgets'], ['/apps', '.catalog .store-card .app-tools'], ['/app/calendar', '.page-head .app-icon'], ['/settings', '.value'],
                ['/account/', 'main h1'], ['/calendar', '.cal-weeks .cal-week'], ['/calendar?v=week', '.wk-body'], ['/calendar?v=day', '.wk-body'],
                ['/vault', '.note-body'], ['/vault/v1/Ideas/Operators.md', '.note-body'], ['/vault/v1/Wide.md', '.note-body table'],
                ['/board', 'main h1'], ['/handbook', '.kg-canvas[data-nodes]'], ['/projects', 'main h1'], ['/projects/lab', 'main h1'],

@@ -6,14 +6,14 @@
 .week-load button:hover, .week-load button[aria-current] { background: var(--tray); }
 .load-room { --tall: 6rem; position: relative; width: 100%; height: calc(var(--tall) + 1.5rem); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
 .week-load[data-none] .load-room { height: 0; overflow: hidden; }
-.load-said { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1.5rem; }
+.load-said { font-size: var(--small-size); color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1.5rem; }
 .load-room > .load-events, .load-room > .load-work { width: min(100%, 2.75rem); height: calc(var(--n) / var(--full) * var(--tall)); }
 .load-events { background: color-mix(in srgb, var(--accent) 70%, var(--card)); }
 .load-work { background: color-mix(in srgb, var(--accent) 32%, var(--card)); }
 .load-room > .load-said + span { border-radius: var(--grid-radius) var(--grid-radius) 0 0; }
 [data-over] .load-said { color: var(--warn); font-weight: 600; }
 .week-load[data-limit] .load-room::after { content: ''; position: absolute; left: calc(-1 * var(--s2)); right: calc(-1 * var(--s2)); bottom: calc(var(--limit) / var(--full) * var(--tall)); border-top: 1px dashed var(--warn); }
-.load-day { font-size: .85rem; color: var(--muted); white-space: nowrap; }
+.load-day { font-size: var(--small-size); color: var(--muted); white-space: nowrap; }
 .load-day b { color: var(--text); }
 .week-load .today .load-day b { color: var(--accent); }
 .load-key { display: inline-block; width: .8em; height: .8em; margin-right: .3em; border-radius: 2px; }
@@ -22,7 +22,7 @@
 .hours > * { position: absolute; top: calc(var(--at) / 60 * var(--tall)); }
 .hour { left: 0; right: 0; border-top: 1px solid var(--line); font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hours > .hour-ev { --wide: calc((100% - 3.25rem) / var(--lanes)); left: calc(3.25rem + var(--lane) * var(--wide)); width: calc(var(--wide) - 3px); height: calc(var(--long) / 60 * var(--tall) - 2px); box-sizing: border-box; overflow: hidden; }
-.hour-ev { padding: 0 var(--s2); border-left: 3px solid var(--ev, var(--accent)); border-radius: var(--grid-radius); color: var(--text); text-decoration: none; line-height: 1.35; font-size: .9rem;
+.hour-ev { padding: 0 var(--s2); border-left: 3px solid var(--ev, var(--accent)); border-radius: var(--grid-radius); color: var(--text); text-decoration: none; line-height: 1.35; font-size: var(--body-size);
            background: color-mix(in srgb, var(--ev, var(--accent)) 16%, var(--card)); }
 .hour-ev:hover { background: color-mix(in srgb, var(--ev, var(--accent)) 26%, var(--card)); }
 .hour-ev b { font-weight: 600; } .hour-ev .small { color: var(--muted); margin-left: var(--s2); }

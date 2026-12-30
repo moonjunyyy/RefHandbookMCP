@@ -6,7 +6,7 @@
 //           for a to-do says how that stands; today, a line where it is now. A to-do let go on an hour takes it.
 // What each says in its heading is the answer it is looked at for: the fullest day, what is on now, what is next.
 
-import { act, ago, dayKey, h, href, link, locale, menuButton, parts, replace, tag } from '/auth/static/site.js';
+import { act, ago, dayKey, h, href, link, locale, menuButton, parts, replace, sectionHead, tag } from '/auth/static/site.js';
 import type { Child, DayContext } from '/auth/static/site.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from './i18n';
@@ -39,10 +39,10 @@ export async function week(host: HTMLElement, d: DayContext): Promise<() => Prom
       : most.length < WEEK ? t('가장 바쁜 날은 {days} · {time}', { days: most.join(', '), time: timeWord(top) }) : t('날마다 {time}', { time: timeWord(top) });
     const than = sum === was ? '' : sum > was ? t('지난주보다 {time} 많음', { time: timeWord(sum - was) }) : t('지난주보다 {time} 적음', { time: timeWord(was - sum) });
     replace(host,
-      h('div', { class: 'day-head' }, h('h2', null, heading), sum > 0 && h('span', { class: 'small muted' }, t('모두 {time}', { time: timeWord(sum) }),
-          work > 0 && [' · ', h('span', { class: 'load-key load-work', 'aria-hidden': 'true' }), t('할 일에 잡은 {time}', { time: timeWord(work) })], here && was > 0 && than && ` · ${than}`),
-        menuButton(() => [{ title: t('하루에 둘 만큼'), items: [0, ...LIMITS].map(n => ({ label: n ? timeWord(n * HOUR) : t('정하지 않음'), disabled: n === limit,
-          run: () => { limit = n; d.put('limit', n); return draw(); } })) }], t('하루에 둘 만큼'))),
+      sectionHead({ name: heading, says: sum > 0 && [t('모두 {time}', { time: timeWord(sum) }),
+          work > 0 && [' · ', h('span', { class: 'load-key load-work', 'aria-hidden': 'true' }), t('할 일에 잡은 {time}', { time: timeWord(work) })], here && was > 0 && than && ` · ${than}`],
+        tools: menuButton(() => [{ title: t('하루에 둘 만큼'), items: [0, ...LIMITS].map(n => ({ label: n ? timeWord(n * HOUR) : t('정하지 않음'), disabled: n === limit,
+          run: () => { limit = n; d.put('limit', n); return draw(); } })) }], t('하루에 둘 만큼')) }),
       h('ol', { class: 'week-load', style: `--full: ${full}; --limit: ${limit * HOUR}`, 'data-limit': limit ? '' : null, 'data-none': top ? null : '' }, now.map(x => h('li', null,
         h('button', { type: 'button', 'data-day': x.key, 'aria-current': x.key === d.day ? 'date' : null, class: x.key === d.today ? 'today' : null, title: long(x.at),
                       'data-over': limit && x.all > limit * HOUR ? '' : null, onclick: () => d.go(x.key),
@@ -58,7 +58,7 @@ export async function week(host: HTMLElement, d: DayContext): Promise<() => Prom
 export async function hours(host: HTMLElement, d: DayContext): Promise<() => Promise<unknown>> {
   const todo = await parts('todo'), start = fromServer(d.day), today = d.day === d.today;
   let timed: Occurrence[] = [], first = 0;
-  const head = h('div', { class: 'day-head' });
+  const head = h('div');
   /** What is on, what is next, or what there was. */
   function say(): void {
     const now = new Date(), on = timed.find(o => fromServer(o.start) <= now && fromServer(o.end) > now), next = timed.find(o => fromServer(o.start) > now);
@@ -68,7 +68,7 @@ export async function hours(host: HTMLElement, d: DayContext): Promise<() => Pro
       : on ? [t('지금 {what}', { what: what(on) }), t('{time}까지', { time: hm(fromServer(on.end)) })]
       : next ? [t('다음은 {what}', { what: what(next) }), `${hm(fromServer(next.start))} · ${ago(fromServer(next.start), now.getTime())}`] : [t('오늘 일정이 끝났습니다'), ''];
     const to = href('day', d.day);
-    replace(head, h('h2', null, words), aside && h('span', { class: 'small muted' }, aside), to && h('span', { class: 'day-more small' }, link(to, t('캘린더에서 보기'))));
+    replace(head, sectionHead({ name: words, says: aside, tools: to && link(to, t('캘린더에서 보기')) }));
   }
   const draw = async (): Promise<void> => {
     const { list, colour } = await occurrences(start, addDays(start, 1)), all = onDay(list, d.day);

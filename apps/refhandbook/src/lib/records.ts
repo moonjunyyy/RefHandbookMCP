@@ -65,8 +65,8 @@ export function recordMenu(kind: string, name: string, actions: string[], redraw
       if (q) await send({ action: 'deprecate', why: q });
     } },
     restore: { label: t('복원'), detail: t('마지막으로 쓰던 버전'), run: () => send({ action: 'restore' }) },
-    remove: { label: t('제거…'), danger: true, run: async () => {
-      const q = await ask(t('제거'), t('바로 은퇴합니다. 이력은 남고 복원할 수 있습니다'), t('사유 (선택)'), { ok: t('제거'), danger: true });
+    remove: { label: t('은퇴시키기…'), danger: true, run: async () => {
+      const q = await ask(t('은퇴시키기'), t('바로 은퇴합니다. 이력은 남고 복원할 수 있습니다'), t('사유 (선택)'), { ok: t('은퇴시키기'), danger: true });
       if (q !== null) await send({ action: 'remove', why: q });
     } },
   };

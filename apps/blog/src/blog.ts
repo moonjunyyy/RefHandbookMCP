@@ -32,7 +32,7 @@ export function deeds(p: Json, address: string, done: (gone: boolean) => void, p
       ...(p.blocked ? [] : [{ label: t('공개된 글 보기'), run: () => seen(address, p.href) }]),
       ...(p.author ? [{ label: p.id === pin ? t('고정 풀기') : t('맨 앞에 고정'), run: async () => { await blog.post(`/posts/${p.id}/pin`, { on: p.id !== pin }); done(false); } }] : []),
       { label: t('공개 거두기'), detail: t('초안으로 돌아갑니다. 글과 파일은 그대로 남습니다.'), run: async () => { await blog.post(`/posts/${p.id}/withdraw`); done(false); } }] : []),
-    { label: t('지우기'), danger: true, run: async () => {
+    { label: t('지우기…'), danger: true, run: async () => {
       if (!await dialog(t('{title} 지우기', { title: p.title }), h('p', null, t('글과 붙인 파일을 지웁니다. 되돌릴 수 없습니다.')), { ok: t('지우기'), danger: true })) return;
       await blog.del(`/posts/${p.id}`);
       done(true);
@@ -56,31 +56,28 @@ async function judged(p: { id: string; title: string }): Promise<void> {
 export async function postsPage(): Promise<void> {
   const d = await blog.get('/posts') as Mine, mine = d.blog;
   const written = (p: Json, more: MenuItem[] = []): HTMLElement => row(p, link(`/blog/${p.id}`, p.title), [state(p), p.id === mine?.pin && [' ', tag(t('고정'))]],
-    [{ label: t('고치기'), run: () => go(`/blog/${p.id}`) }, ...more, ...deeds(p, d.address, again, mine?.pin)], ago(p.updated * 1000));
+    [{ label: t('편집'), run: () => go(`/blog/${p.id}`) }, ...more, ...deeds(p, d.address, again, mine?.pin)], ago(p.updated * 1000));
   const take = async (all: Json[]): Promise<void> => {
     for (const p of [...all].sort((x, y) => (x.at ?? 0) - (y.at ?? 0))) await blog.post(`/posts/${p.id}/take`);
     again();
   };
   // for an administrator: what is read on the blogs' host and is in nobody's blog, and what others have for anyone to read
-  const loose = d.loose?.length ? section([t('아직 누구의 블로그에도 없는 글'), ' ', help(t('사이트와 함께 온 글과, 블로그를 만들지 않은 사람이 전에 쓴 글입니다. 읽는 사람에게는 지금도 보입니다.'))],
-    mine && h('p', { class: 'actions' }, button(t('모두 내 블로그로 가져오기'), () => take(d.loose!), 'secondary')),
+  const loose = d.loose?.length ? section({ name: t('아직 누구의 블로그에도 없는 글'), n: d.loose.length, tools: mine && button(t('모두 내 블로그로 가져오기'), () => take(d.loose!), 'secondary'), about: t('사이트와 함께 온 글과, 블로그를 만들지 않은 사람이 전에 쓴 글입니다. 읽는 사람에게는 지금도 보입니다.') },
     h('ul', { class: 'blog-mine' }, d.loose.map(p => written(p, mine ? [{ label: t('내 블로그로 가져오기'), run: () => take([p]) }] : [])))) : null;
-  const others = d.others?.length ? section(t('다른 사람의 공개된 글'),
+  const others = d.others?.length ? section({ name: t('다른 사람의 공개된 글'), n: d.others.length },
     h('ul', { class: 'blog-mine' }, d.others.map(p => row(p, outside(at(d.address, p.href), p.title), null, [
       { label: t('공개된 글 보기'), run: () => seen(d.address, p.href) },
       { label: t('막기…'), danger: true, detail: t('까닭을 적고, 정한 날까지 아무도 읽지 못하게 합니다.'), run: async () => {
         const said = await askBlock(p.title, d.blocks!, t('밖에서 볼 수 없게 됩니다. 글은 쓴 사람에게 그대로 남고, 쓴 사람은 까닭을 읽고 답할 수 있습니다.'));
         if (said && await act(null, () => blog.put(`/posts/${p.id}/block`, said))) again();
       } }], p.author, p.blog && [' · ', p.blog.title], [' · ', ago(p.at * 1000)])))) : null;
-  const held = d.blocked?.length ? section(t('막아 둔 글'),
+  const held = d.blocked?.length ? section({ name: t('막아 둔 글'), n: d.blocked.length },
     h('ul', { class: 'blog-mine' }, d.blocked!.map(p => row({ ...p, summary: `${p.blocked.title}: ${p.blocked.why}` }, p.title ? h('button', { class: 'link', onclick: () => void judged(p) }, h('b', null, p.title)) : h('b', null, t('쓴 사람이 공개를 거둔 글')), p.blocked.answer && [' ', tag(t('답이 왔음'), 'warn')], [
       ...(p.title ? [{ label: t('읽어 보기'), run: () => judged(p) }] : []),
       { label: t('풀기'), detail: t('쓴 사람이 마지막으로 올린 대로 다시 읽힙니다.'), run: async () => { await blog.del(`/posts/${p.id}/block`); again(); } }],
       p.author, ' · ', until(p.blocked), p.blocked.by && [' · ', t('막은 사람: {who}', { who: p.blocked.by })], p.blocked.answer && [' · ', t('남긴 답: {text}', { text: p.blocked.answer })])))) : null;
-  const own = (mine || d.posts.length > 0) && section('', d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.')));
-  replace(main(), pageHead(mine?.title ?? t('블로그')),
-    mine ? h('div', { class: 'blog-tools' }, h('p', { class: 'actions' }, button(t('새 글'), create), link('/blog/look', t('블로그 꾸미기'))), outside(at(d.address, mine.href), name(d.address, mine.href)))
-      : null,
+  const own = (mine || d.posts.length > 0) && section({ name: t('내 글'), n: d.posts.length, tools: mine && button(t('새 글…'), create, 'secondary') }, d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.')));
+  replace(main(), pageHead(mine?.title ?? t('블로그'), undefined, undefined, mine ? { tools: link('/blog/look', t('블로그 꾸미기')), says: outside(at(d.address, mine.href), name(d.address, mine.href)) } : {}),
     !d.posts.length && loose, own, d.posts.length > 0 && loose,  // the posts there are stand first, whoever's they are
     !mine && makeBlog(d, take), held, others);
 }

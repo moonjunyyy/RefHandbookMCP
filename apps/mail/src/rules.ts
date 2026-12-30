@@ -1,12 +1,12 @@
 // What is received: phrases, as many as one likes, and where they are to be found. A message comes in when one of these holds. They
 // can be tried on the newest mail there is before they are kept: what they would take, and what they would pass by.
 
-import { api, button, empty, flash, frame, go, h, help, href, main, meta, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
+import { api, brief, button, empty, flash, frame, go, h, href, main, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
 import type { AppContext, Child } from '/auth/static/site.js';
 import { conditions } from '/apps/site/shared/1/conditions.js';
 import type { Kit, Where } from '/apps/site/shared/1/conditions.js';
 import { t } from './i18n';
-import { brief, mail, n, who } from './lib';
+import { mail, n, who } from './lib';
 import type { Boxes, Person, Rule, Rules } from './lib';
 import { phrases } from './phrases';
 
@@ -43,11 +43,11 @@ export async function rules(ctx: AppContext): Promise<void> {
   };
   function draw(): void {
     replace(list, all.map(one), !all.length && empty(t('받을 것이 없으면 아무 메일도 받지 않습니다.')),
-      h('p', { class: 'actions' }, all.length < d.most && button(t('받을 것 더하기'), () => { all.push(fresh()); draw(); changed(); list.querySelector<HTMLElement>('.mail-rule-card:last-of-type .phrases input')?.focus(); }, 'secondary')));
+      h('p', { class: 'actions' }, all.length < d.most && button(t('받을 것 추가'), () => { all.push(fresh()); draw(); changed(); list.querySelector<HTMLElement>('.mail-rule-card:last-of-type .phrases input')?.focus(); }, 'secondary')));
   }
 
   const lines = (some: Went[], rule: (id: string) => string): HTMLElement => {
-    const ul = h('ul', { class: 'mail-went' }), fill = (most: number): void => replace(ul, some.slice(0, most).map(x => h('li', null, h('span', { class: 'mail-who' }, who(x.from)), h('span', { class: 'mail-subject' }, x.subject || t('(제목 없음)')), h('span', { class: 'mail-more' }, all.length > 1 && x.rules.map(id => tag(rule(id)))), h('time', { class: 'mail-when' }, brief(x.at)))),
+    const ul = h('ul', { class: 'mail-went' }), fill = (most: number): void => replace(ul, some.slice(0, most).map(x => h('li', null, h('span', { class: 'mail-who' }, who(x.from)), h('span', { class: 'mail-subject' }, x.subject || t('(제목 없음)')), h('span', { class: 'mail-more' }, all.length > 1 && x.rules.map(id => tag(rule(id)))), h('time', { class: 'mail-when' }, brief(new Date(x.at * 1000))))),
       some.length > most && h('li', null, button(t('{n}통 더', { n: n(some.length - most) }), () => fill(some.length), 'link')));
     fill(FEW);
     return ul;
@@ -65,8 +65,7 @@ export async function rules(ctx: AppContext): Promise<void> {
     } catch (e) { replace(trial); throw e; }
   }, 'secondary');
 
-  replace(main(), pageHead(t('받을 것')),
-    meta(t('이 가운데 하나라도 맞는 메일만 이 사이트로 옵니다'), ' ', help(t('문구가 들어 있는지는 이 사이트가 직접 봅니다. 큰 글자와 작은 글자는 같게 보고, 줄이 바뀌어도 이어진 것으로 봅니다. 맞지 않는 메일은 아무것도 남기지 않습니다. 받을 것을 바꾸면 메일함을 처음부터 다시 훑어, 새로 맞는 것을 받고 더는 맞지 않는 것을 지웁니다.'))),
+  replace(main(), pageHead(t('받을 것'), undefined, undefined, { about: [t('이 가운데 하나라도 맞는 메일만 이 사이트로 옵니다'), '. ', t('문구가 들어 있는지는 이 사이트가 직접 봅니다. 큰 글자와 작은 글자는 같게 보고, 줄이 바뀌어도 이어진 것으로 봅니다. 맞지 않는 메일은 아무것도 남기지 않습니다. 받을 것을 바꾸면 메일함을 처음부터 다시 훑어, 새로 맞는 것을 받고 더는 맞지 않는 것을 지웁니다.')] }),
     list, h('div', { class: 'actions mail-do' }, save, tryIt), trial, await models());
   draw(); changed();
   ctx.guard(list, () => said(all) !== kept);

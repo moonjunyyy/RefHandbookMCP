@@ -74,13 +74,13 @@ def public_key(jwk: dict) -> ec.EllipticCurvePublicKey:
 
 
 def label_of(user_agent: str) -> str:
-    """A device's name from its browser's User-Agent: the browser and the system, or '—'."""
+    """A device's name from its browser's User-Agent: the browser and the system, or '-'."""
     ua = user_agent or ""
     browser = next((n for p, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung Internet"),
                                    ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")) if p in ua), "")
     system = next((n for p, n in (("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Windows", "Windows"),
                                   ("Mac OS X", "macOS"), ("CrOS", "ChromeOS"), ("Linux", "Linux")) if p in ua), "")
-    return " · ".join(x for x in (browser, system) if x) or "—"
+    return " · ".join(x for x in (browser, system) if x) or "-"
 
 
 class DeviceStore:

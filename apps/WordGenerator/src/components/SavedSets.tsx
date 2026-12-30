@@ -1,4 +1,5 @@
 import React from 'react';
+import { when } from '/auth/static/site.js';
 import { SavedKeywordSet } from '../types';
 import { formatKeywords } from '../utils/generator';
 import { GENRE_NAMES } from '../data/labels';
@@ -10,8 +11,6 @@ interface SavedSetsProps {
   onCopy: (text: string) => void;
   onBack: () => void;
 }
-
-const when = (ms: number) => new Date(ms).toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 export const SavedSets: React.FC<SavedSetsProps> = ({ sets, onRestore, onDelete, onCopy, onBack }) => (
   <section className="card section">
@@ -28,13 +27,13 @@ export const SavedSets: React.FC<SavedSetsProps> = ({ sets, onRestore, onDelete,
           <div className="item-head">
             <b>{set.title}</b>
             {set.genre && set.genre !== 'all' && <span className="tag">{GENRE_NAMES[set.genre]}</span>}
-            <span className="muted small">{when(set.createdAt)}</span>
+            <span className="muted small">{when(set.createdAt / 1000)}</span>
           </div>
           <p className="wg-serif">{text}</p>
           <p className="actions">
             <button type="button" className="secondary" onClick={() => onRestore(set)}>불러오기</button>
             <button type="button" className="secondary" onClick={() => onCopy(text)}>복사</button>
-            <button type="button" className="link" onClick={() => onDelete(set)}>지우기</button>
+            <button type="button" className="secondary danger-text" onClick={() => onDelete(set)}>지우기…</button>
           </p>
         </div>
       );

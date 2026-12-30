@@ -6,7 +6,7 @@ run('groups', async ({ page, step, open, texts }) => {
   const calls = [];
   page.on('request', (r) => { if (/\/groups\//.test(r.url())) calls.push(`${r.method()} ${r.url().split('/groups/')[1]}`); });
   const had = await texts('.groups li');
-  await page.click('button:has-text("그룹 고르기")');
+  await page.click('button:has-text("그룹 고르기…")');
   await page.waitForSelector('dialog .many-one');
   const picked = () => page.$$eval('dialog .many-one', (els) => els.filter((e) => e.querySelector('input').checked).map((e) => e.dataset.id).join());
   step('가진 그룹이 골라져 있고, 제 그룹은 바꾸지 않는다', await picked() === 'bob,lab,user' && await page.isDisabled('dialog .many-one[data-id=bob] input'), await picked());

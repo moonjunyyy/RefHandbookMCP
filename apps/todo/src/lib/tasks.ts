@@ -9,7 +9,7 @@
 // every member writes, checks off and takes out any to-do; giving one a 담당 is the project's permission
 // task.assign (portal/permissions.py, as the calendar service says it).
 
-import { button, dialog, go, groupHead, h, href, menuButton, meter, onMenu, ref, replace, stats } from '/auth/static/site.js';
+import { button, dialog, go, groupHead, h, href, locale, menuButton, meter, onMenu, ref, replace, stats } from '/auth/static/site.js';
 import type { MenuSection } from '/auth/static/site.js';
 import { t } from '../i18n';
 import { askTime, cal, comes, dayKey, fromDay } from './todo';
@@ -25,7 +25,7 @@ export function dueWord(due: string, today = dayKey(new Date())): { text: string
   const late = Math.round((fromDay(today).getTime() - d.getTime()) / 86400000);
   if (late === -1) return { text: t('내일'), kind: '' };
   if (late > 0) return { text: t('{n}일 지남', { n: late }), kind: 'bad' };
-  return { text: d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }), kind: '' };
+  return { text: d.toLocaleDateString(locale(), { month: 'numeric', day: 'numeric' }), kind: '' };
 }
 
 /** Where a to-do falls by its days (the one it is due, the one it is meant for): overdue, today, the next seven days, later, none — or done. */
@@ -86,7 +86,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
   }
   function textOf(x: Task): Promise<void> {
     const i = h('input', { type: 'text', name: 'text', value: x.text, maxlength: 200 });
-    return dialog(t('할 일 고치기'), h('label', null, t('할 일'), i), { ok: t('적용') }).then(async ok => {
+    return dialog(t('할 일 편집'), h('label', null, t('할 일'), i), { ok: t('적용') }).then(async ok => {
       if (ok && i.value.trim() && i.value.trim() !== x.text) await change(x, { text: i.value.trim() });
     });
   }
@@ -108,9 +108,12 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
     { items: [
       { label: t('열기'), detail: t('할 일에서'), run: () => go(href('task', x.id)!) },
       ...(x.done ? [] : [{ label: t('시간 잡기…'), detail: t('캘린더에'), run: async () => { if (await askTime(x)) { await load(); opts.changed?.(); } } }]),
-      { label: t('고치기…'), run: () => textOf(x) },
+      { label: t('편집…'), run: () => textOf(x) },
       { label: x.done ? t('다시 할 일로') : t('끝남'), run: () => change(x, { done: !x.done }) },
-      { label: t('지우기'), danger: true, run: async () => { await cal.del(`/tasks/${x.id}`); await load(); opts.changed?.(); } } ] }];
+      { label: t('지우기…'), danger: true, run: async () => {
+        if (!await dialog(t('할 일 지우기'), h('div', null, h('p', null, x.text), x.group && h('p', null, t('프로젝트 {g} 의 모든 구성원에게서 없어집니다.', { g: x.group }))), { ok: t('지우기'), danger: true })) return;
+        await cal.del(`/tasks/${x.id}`); await load(); opts.changed?.();
+      } } ] }];
   function row(x: Task): HTMLElement {
     const box = h('input', { type: 'checkbox', checked: x.done, 'aria-label': x.text });
     box.addEventListener('change', () => { box.disabled = true; void change(x, { done: box.checked }).catch(() => { box.checked = !box.checked; box.disabled = false; }); });
@@ -131,7 +134,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
       const now = new Date();
       const by = new Map<Bucket, Task[]>();
       for (const x of items) by.set(bucketOf(x, now), [...(by.get(bucketOf(x, now)) ?? []), x]);
-      replace(list, BUCKETS.filter(([b]) => by.get(b)?.length).map(([b, title]) => [groupHead(title(), String(by.get(b)!.length)),
+      replace(list, BUCKETS.filter(([b]) => by.get(b)?.length).map(([b, title]) => [groupHead(title(), by.get(b)!.length),
                                                                                     h('ul', { class: 'tasks' }, by.get(b)!.map(row))]));
       const late = by.get('late')?.length ?? 0, due = open.filter(x => x.due === today).length;
       replace(summary, stats([{ n: open.length, label: t('남음') }, { n: due, label: t('오늘 마감'), tone: due ? 'warn' : '' },
@@ -143,7 +146,7 @@ export async function taskList(host: HTMLElement, opts: { filter?: (x: Task) => 
     replace(foot,
       opts.drawn ? null : items.length === 0 ? (opts.filter ? t('이 날까지인 할 일이 없습니다.') : t('할 일이 없습니다. 위에 적으세요.'))
         : open.length ? t('{n}개 남음', { n: open.length }) : t('다 끝났습니다.'),
-      items.some(x => x.done && (group || !x.group)) && button(t('끝난 것 치우기'), async () => {
+      items.some(x => x.done && (group || !x.group)) && button(t('끝난 것 치우기…'), async () => {
         // a project's list is every member's: taking the done ones out takes them from everyone, so it asks
         if (group && !await dialog(t('끝난 것 치우기'), h('p', null, t('프로젝트 {g} 의 끝난 할 일을 모든 구성원에게서 치웁니다.', { g: group })), { ok: t('치우기'), danger: true })) return;
         await cal.post(group ? `/tasks/clear-done?group=${encodeURIComponent(group)}` : '/tasks/clear-done');

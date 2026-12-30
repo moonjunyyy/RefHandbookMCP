@@ -253,7 +253,7 @@ export async function home(): Promise<void> {
       const { i, b } = me();
       const { cols, rows } = size, n = units();
       return [
-        { title: `${c.title} · ${p?.title || w.title}`, items: [{ label: t('설정'), run: () => settings(i) }] },
+        { title: `${c.title} · ${p?.title || w.title}`, items: [{ label: t('설정…'), run: () => settings(i) }] },
         { items: [
           { label: t('넓게'), kbd: 'Shift+Alt+→', run: () => grow(i, 1, 0), disabled: !stepped(size, 1, 0) || cols >= n },
           { label: t('좁게'), kbd: 'Shift+Alt+←', run: () => grow(i, -1, 0), disabled: !stepped(size, -1, 0) },
@@ -512,7 +512,7 @@ export async function home(): Promise<void> {
   const closing = button(t('빈자리 채우기'), pack, 'link');
   const foot = h('div', { class: 'home-foot' }, closing,
     h('button', { type: 'button', class: 'link add-widget', 'aria-keyshortcuts': 'w', onclick: () => void pick() },
-      h('span', { class: 'add-mark', 'aria-hidden': 'true' }, '+'), t('위젯 고르기')));
+      h('span', { class: 'add-mark', 'aria-hidden': 'true' }, '+'), t('위젯 고르기…')));
 
   /** The grid has the window's columns (the ruler's), each of them frame.grid units wide; a cell never asks for more
    * units than that: the sizes are the site's, the columns the window's. Every cell stands at its box (laid()). */
@@ -549,9 +549,9 @@ export async function home(): Promise<void> {
 
   /** The grid's own menu: another widget, the gaps, the standard layout — and what the layouts belong to. */
   const gridSections = (): MenuSection[] => [{ title: t('배치는 화면 폭(지금 {n}열)마다 따로 저장됩니다', { n: columns() }), items: [
-    { label: t('위젯 고르기'), kbd: 'w', run: pick },
+    { label: t('위젯 고르기…'), kbd: 'w', run: pick },
     { label: t('빈자리 채우기'), run: pack, disabled: !arranged(placements()) },
-    { label: t('기본 배치로 되돌리기'), run: reset, disabled: !customized(), danger: true }] }];
+    { label: t('기본 배치로'), run: reset, disabled: !customized(), danger: true }] }];
   keys([
     { key: 'w', label: t('위젯 고르기'), run: pick },
     { key: 'm', label: t('배치 메뉴'), run: () => { menu(foot.lastElementChild as HTMLElement, gridSections(), { label: t('홈') }); } },

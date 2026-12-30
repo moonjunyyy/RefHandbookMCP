@@ -141,9 +141,12 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
     stood = stand();
     replace(files, p.files.map(f => h('li', null, h('span', { class: 'name' }, h('a', { href: raw(f.name), target: '_blank', rel: 'noopener' }, f.name)), h('span', { class: 'muted small' }, size(f.size)),
       !words.value.includes(f.name) && tag(t('본문에 없음')),
-      sizeIn(words.value, f.name) && button(t('크기'), () => sized(f.name, sizeIn(words.value, f.name)!), 'link'),
+      sizeIn(words.value, f.name) && button(t('크기…'), () => sized(f.name, sizeIn(words.value, f.name)!), 'link'),
       button(t('넣기'), async () => put([f.name], await foreign(f.name, async () => (await fetch(raw(f.name))).text()) ? [f.name] : []), 'link'),
-      button(t('지우기'), async () => { take(await blog.del(`/posts/${id}/files/${encodeURIComponent(f.name)}`)); }, 'link'))));
+      button(t('지우기…'), async () => {
+        if (!await dialog(t('{name} 지우기', { name: f.name }), h('p', null, words.value.includes(f.name) ? t('본문에 이 파일이 쓰였습니다. 지우면 그 자리가 빕니다. 되돌릴 수 없습니다.') : t('되돌릴 수 없습니다.')), { ok: t('지우기'), danger: true })) return;
+        take(await blog.del(`/posts/${id}/files/${encodeURIComponent(f.name)}`));
+      }, 'link'))));
   }
   words.addEventListener('paste', ev => {
     const got = [...(ev.clipboardData?.files ?? [])];
@@ -158,7 +161,7 @@ export async function postPage(ctx: AppContext, id: string): Promise<void> {
     h('div', { class: 'cols' }, h('label', null, t('주소'), help(t('공개한 뒤에 바꾸면 전의 주소는 새 주소로 이어집니다.')), slug),
       h('label', null, t('태그'), help(t('빈칸으로 나눕니다.')), tags), h('label', null, t('글의 언어'), lang)),
     h('div', { class: 'blog-pair' }, words, read),
-    h('div', null, h('p', { class: 'actions' }, button(t('파일 붙이기'), async () => attach(await pick()), 'secondary'),
+    h('div', null, h('p', { class: 'actions' }, button(t('파일 붙이기…'), async () => attach(await pick()), 'secondary'),
       help(t('그림, PDF, 영상, 만져 보는 자료(HTML)를 이 화면에 끌어다 놓아도 됩니다. 본문에서는 ![설명](파일 이름)으로 놓습니다. 설명은 그림 아래에 보입니다. 크기는 아래 목록의 크기에서 고릅니다.'))), files));
   const over = (ev: DragEvent): boolean => !!ev.dataTransfer?.types.includes('Files');
   page.addEventListener('dragover', ev => { if (over(ev)) { ev.preventDefault(); page.classList.add('drop'); } });

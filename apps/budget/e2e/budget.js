@@ -29,8 +29,8 @@ run('budget', async ({ page, mock, step, sleep, open, texts, menuItems, pick, sh
 
   // ── a category, and what it came to ──
   await page.click('.budget-name:text-is("책")'); await quiet();
-  step('분류를 누르면 그 분류의 내역만 남는다', (await texts('.budget-items .budget-what')).join() === '펜과 공책,조합론 책' && (await texts('.budget-head h2'))[0].startsWith('책'), (await texts('.budget-items .budget-what')).join());
-  await page.click('.budget-head button:has-text("계획 고치기")'); await seen('dialog[open]');
+  step('분류를 누르면 그 분류의 내역만 남는다', (await texts('.budget-items .budget-what')).join() === '펜과 공책,조합론 책' && (await texts('.budget-rows h2'))[0].startsWith('책'), (await texts('.budget-items .budget-what')).join());
+  await page.click('.budget-rows .head-tools button:has-text("계획 편집")'); await seen('dialog[open]');
   await page.fill('dialog[open] [inputmode=decimal]', '6만원'); await page.click('dialog[open] button[type=submit]'); await quiet();
   step('계획을 고치면 노트의 그 칸이 고쳐진다, 표가 쓰던 꼴로', (await note(at)).includes('| 책 | 60,000 |') && (await said('책')) === '500 남음', (await note(at)).split('\n').filter((l) => l.includes('책')).join(' / '));
   await page.mouse.move(2, 2); await sleep(200);
@@ -74,7 +74,7 @@ run('budget', async ({ page, mock, step, sleep, open, texts, menuItems, pick, sh
   await page.fill('.budget-edit [aria-label="분류"]', '책'); await page.fill('.budget-edit [aria-label="금액"]', '2,500'); await page.keyboard.press('Enter'); await quiet();
   step('줄을 눌러 그 자리에서 고치면 노트의 그 줄만 바뀐다', (await note(at)) === after.replace(/\| {2}\| 문구점 \| 2,100 \|/, '| 책 | 문구점 | 2,500 |'), (await note(at)).split('\n').filter((l) => l.includes('문구점')).join());
   await page.click('.budget-items li:has(.budget-what:text-is("문구점")) .more'); await seen('.menu[role=menu]');
-  step('줄의 메뉴에 고치기 · 지우기 · 노트에서 보기가 있다', (await menuItems()).join() === '고치기,지우기,노트에서 보기', (await menuItems()).join());
+  step('줄의 메뉴에 고치기 · 지우기 · 노트에서 보기가 있다', (await menuItems()).join() === '편집,지우기,노트에서 보기', (await menuItems()).join());
   await pick('지우기'); await quiet();
   step('지우면 노트에서도 없어진다', !(await note(at)).includes('문구점') && !(await texts('.budget-what')).includes('문구점'));
 
@@ -108,12 +108,12 @@ run('budget', async ({ page, mock, step, sleep, open, texts, menuItems, pick, sh
 
   // ── other times ──
   await open('/budget', '.budget-items li');
-  await page.click('.budget-step >> nth=0'); await quiet();
-  step('앞의 달로 간다, 주소도', (await texts('.budget-when strong'))[0].includes(`${Number(last.slice(5))}월`) && new URL(page.url()).searchParams.get('at') === last && (await said('식비')) === '41,000 넘음', page.url());
-  await page.click('.budget-bar .segs button:text-is("해")'); await quiet();
+  await page.click('.page-head .head-steps button >> nth=0'); await quiet();
+  step('앞의 달로 간다, 주소도', (await texts('.page-head h1'))[0].includes(`${Number(last.slice(5))}월`) && new URL(page.url()).searchParams.get('at') === last && (await said('식비')) === '41,000 넘음', page.url());
+  await page.click('.page-head .segs button:text-is("해")'); await quiet();
   step('한 해로 보면 달마다의 계획을 더한 것에 견준다, 그 합은 여기서 고치지 않는다', new URL(page.url()).searchParams.get('span') === 'year' && !(await page.$('.budget-head button:has-text("계획")')), (await texts('.budget-of')).join());
   await page.click('.budget-months .budget-name >> nth=-1'); await quiet();
-  step('달마다의 막대에서 그 달로 간다', (await texts('.budget-when strong'))[0].includes(`${M}월`) && !new URL(page.url()).searchParams.get('span'));
+  step('달마다의 막대에서 그 달로 간다', (await texts('.page-head h1'))[0].includes(`${M}월`) && !new URL(page.url()).searchParams.get('span'));
   await page.keyboard.press('ArrowRight'); await quiet();
   await seen('.empty');
   step('노트가 없는 달은 비어 있고, 지난달 계획을 이어받아 시작할 수 있다', (await note(`가계부/${next}.md`)) === null && (await texts('.budget-bars button')).join() === '지난달 계획을 이어받아 시작');

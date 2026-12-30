@@ -59,7 +59,7 @@ export const Controls: React.FC<ControlsProps> = p => {
             <span className="muted small">+{num(stats.bySource[l.id] ?? l.size)}</span>
           </label>
         ))}
-        <p className="actions"><button type="button" className="secondary" onClick={p.onOpenPool}>어휘 추가 &amp; 중복 검사</button></p>
+        <p className="actions"><button type="button" className="secondary" onClick={p.onOpenPool}>어휘 추가…</button></p>
       </Row>
       <Row name="내 단어">
         <form className="inline wg-add" onSubmit={e => { e.preventDefault(); if (word.trim()) { p.onAddWord(word.trim(), category); setWord(''); } }}>

@@ -49,7 +49,7 @@ input.cron { width: 14em; font-family: var(--mono, monospace); }
   .mount-row > .muted { display: none; }
 }
 /* what waits for the person: an act and its fields, what a model asked and the box for the answer */
-dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--soft); border-radius: var(--panel-radius); font-size: .88rem;
+dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--soft); border-radius: var(--panel-radius); font-size: var(--small-size);
         grid-template-columns: max-content 1fr; gap: 3px var(--s4); }
 dl.kv dt { font-family: var(--mono); font-size: .9em; }
 /* what a model would do to a thing of an app's: the app's own words for its fields, a note as it was written */
@@ -72,3 +72,4 @@ dl.kv.said dd { white-space: pre-line; }
 .asked-more { margin: var(--s2) 0; }
 .waits-more { list-style: none; margin: var(--s2) 0 0; padding: 0; }
 .waits-more li { padding: var(--s1) 0; }
+* + .grant { margin-top: var(--s4); }

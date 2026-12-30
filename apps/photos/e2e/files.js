@@ -62,7 +62,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   // ── what is done to photos is done to the files ──
   await open(at, '.cover img[src]');
   await menuOf('.cover[data-folder="음식"]');
-  step('폴더의 메뉴는 파일 앱의 것과 같다', (await menuItems()).join('|') === '열기|여기에 올리기…|여기에 폴더 올리기…|내려받기|옮기기…|이름 바꾸기·옮기기…|책으로 보기|이 폴더 정리하기…|파일에서 보기|지우기', (await menuItems()).join('|'));
+  step('폴더의 메뉴는 파일 앱의 것과 같다', (await menuItems()).join('|') === '열기|여기에 올리기…|여기에 폴더 올리기…|내려받기|옮기기…|이름 바꾸기·옮기기…|책으로 보기|이 폴더 정리하기…|파일에서 보기|지우기…', (await menuItems()).join('|'));
   await page.screenshot({ path: require('path').join(__dirname, '../../../web/e2e/out/files-cover-menu.png') });
   await pick('이름 바꾸기·옮기기…');
   await page.fill('dialog[open] input', '먹은 것');
@@ -183,7 +183,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
     document.dispatchEvent(ev('pointerup'));
   });
   const held_ = await small.$$eval('.menu[role=menu] .menu-item strong', (els) => els.map((e) => e.textContent));
-  step('폰: 사진을 길게 누르면 그 메뉴', held_.join('|') === 'Download|Move…|Up one level|Rename or move…|Photos like it|See in Files|Delete', held_.join('|'));
+  step('폰: 사진을 길게 누르면 그 메뉴', held_.join('|') === 'Download|Move…|Up one level|Rename or move…|Photos like it|See in the files|Delete…', held_.join('|'));
   await small.keyboard.press('Escape');
   await small.goto(`${BASE}${files}?path=${encodeURIComponent('사진/맛집')}`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.folder-tools button:has-text("See in Photos")');

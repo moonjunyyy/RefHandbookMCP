@@ -436,10 +436,10 @@ EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 
 def test_a_page_head_carries_no_explanation():
-    """pageHead(heading, tabs?) — the signature has no place for one; this is the grep behind it."""
+    """What the page is for stands behind the i (`about`), not in the open: a sentence on every page is a page to rename."""
     for p in front.pages():
         for m in re.finditer(r"pageHead\(([^;]*?)\)\s*[,;)]", p.read_text(), re.S):
-            args = m.group(1)
+            args = re.sub(r"\babout: .*", "", m.group(1), flags=re.S)
             assert not re.search(r"\bt\('[^']{40,}'", args), f"{p.name}: pageHead carries a sentence: {args[:80]}"
 
 

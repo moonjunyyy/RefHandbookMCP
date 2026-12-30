@@ -15,7 +15,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const one = (text) => calendarMock.tasks().find((x) => x.text === text);
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
-const groups = (page) => page.$$eval('.todo-group', (els) => els.map((g) => [g.querySelector('.items-group').firstElementChild.textContent.trim(), [...g.querySelectorAll('.todo-row .text')].map((t) => t.textContent)]));
+const groups = (page) => page.$$eval('.todo-group', (els) => els.map((g) => [g.querySelector('.items-group').firstElementChild.firstChild.textContent.trim(), [...g.querySelectorAll('.todo-row .text')].map((t) => t.textContent)]));
 
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -124,9 +124,9 @@ const groups = (page) => page.$$eval('.todo-group', (els) => els.map((g) => [g.q
 
   // ── from the note's side
   await open('/vault/v1/Ideas/Operators.md', '.note-body');
-  await page.waitForFunction(() => /이어진 것 1/.test(document.querySelector('.note-head')?.textContent ?? ''));
-  step('노트의 머리에 이어진 수가 선다', (await texts(page, '.note-head')).join().includes('이어진 것 1'));
-  await page.evaluate(() => [...document.querySelectorAll('.note-head *')].reverse().find((b) => /^이어진 것 1$/.test(b.textContent.trim())).closest('summary, button').click());
+  await page.waitForFunction(() => /이어진 것 ?1/.test(document.querySelector('.note-head')?.textContent ?? ''));
+  step('노트의 머리에 이어진 수가 선다', (await texts(page, '.note-head')).join().includes("이어진 것1"));
+  await page.evaluate(() => [...document.querySelectorAll('.note-head *')].reverse().find((b) => /^이어진 것 ?1$/.test(b.textContent.trim())).closest('summary, button').click());
   await page.waitForSelector('ul.linked li a');
   await page.click('.linked li button.more'); await page.waitForSelector('.menu[role=menu]');
   await page.click('.menu[role=menu] .menu-item:has-text("연결 끊기")'); await sleep(400);

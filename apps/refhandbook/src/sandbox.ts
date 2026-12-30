@@ -3,9 +3,9 @@
 // folders of the person's and limits, and nothing here asks for anything else of it. What is left from before there were
 // images stands under the containers as what is to be moved: nothing new comes there, and it goes when it is empty.
 
-import { act, api, button, empty, form, go, h, help, link, main, menuButton, meta, num, pageHead, replace, section, tag, title, when } from '/auth/static/site.js';
-import type { AppContext, Child, Json } from '/auth/static/site.js';
-import { size } from '/apps/site/shared/1/filekind.js';
+import { act, api, button, empty, form, go, h, help, link, main, menuButton, newLink, pageHead, replace, section, size, tag, title, when } from '/auth/static/site.js';
+import type { AppContext, Child, Json, PageLink } from '/auth/static/site.js';
+import { lastWord } from '/apps/site/shared/1/time.js';
 import { gauge } from '/apps/site/shared/1/room.js';
 import { n_, t } from './i18n';
 import { fields, historyHref, HOST, recordHref, recordMenu, STATE, stateTag, unitRef, usedBy, written } from './lib/records';
@@ -19,7 +19,7 @@ export const roomNotes = (d: Json): Child[] => [[t('한도를 정한 컨테이�
   d.full === 'over' ? t('한도를 넘어 작업이 멈춥니다. 다 쓴 것을 지우세요.') : d.full === 'near' && t('한도에 가깝습니다. 넘으면 작업이 멈춥니다.'),
   !location.pathname.startsWith('/sandbox/use') && link('/sandbox/use', t('무엇이 차지하나'))];
 
-export const VIEWS = (): { href: string; label: string }[] => [
+export const VIEWS = (): PageLink[] => [
   { href: '/sandbox', label: t('컨테이너') }, { href: '/sandbox/use', label: t('사용량') }, { href: '/sandbox/images', label: t('이미지') },
   { href: '/sandbox/units', label: t('기능 단위') }, { href: '/sandbox/jobs', label: t('작업') }];
 
@@ -47,24 +47,23 @@ const sizeOf = (key: string): HTMLElement => h('span', { class: 'muted small', '
 /** A container in short: what it reaches and what it may do. */
 const lets = (c: Json): Child => [
   tag(c.egress.length ? t('외부 접속 {names}', { names: c.egress.join(' ') }) : t('오프라인')), c.exec_work && tag(t('루트 쓰기')),
-  c.mounts.length > 0 && tag(t('폴더 {n}개', { n: c.mounts.length })), tag(`${num(c.timeout)}s · ${num(c.memory_mb)} MB`)];
+  c.mounts.length > 0 && tag(t('폴더 {n}개', { n: c.mounts.length })), tag(`${lastWord(c.timeout)} · ${size(c.memory_mb * 1048576)}`)];
 
 export async function containers(): Promise<void> {
-  title(t('샌드박스'));
+  title(t('컨테이너'));
   const d = await channel.get('/containers');
   const { moving } = d, left = moving.containers.length + moving.units.length;
-  replace(main(), pageHead(t('샌드박스'), undefined, VIEWS()),
-    meta(t('컨테이너는 이미지 위에 기능 단위를 골라 쌓은 것입니다'), ' ', help(t('Claude 의 명령과 스크립트, 에이전트의 작업이 여기서 돕니다. 한 번 허용한 컨테이너 안의 일은 다시 묻지 않습니다. 넓히는 변경을 모델이 제안하면 승인 화면에서 기다립니다.'))),
+  replace(main(), pageHead(t('컨테이너'), undefined, VIEWS(), { about: [t('컨테이너는 이미지 위에 기능 단위를 골라 쌓은 것입니다'), '. ', t('Claude 의 명령과 스크립트, 에이전트의 작업이 여기서 돕니다. 한 번 허용한 컨테이너 안의 일은 다시 묻지 않습니다. 넓히는 변경을 모델이 제안하면 승인 화면에서 기다립니다.')] }),
     disk(d.disk),
     d.waiting.length > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 것:'), ' ', d.waiting.map((w: Json, i: number) => [i > 0 && ', ', link(historyHref(w.kind, w.name), w.name)]), ' · ', link('/approvals', t('승인 화면으로'))),
     !d.offered.images.length ? section('', empty(t('이미지가 없습니다. 서버의 관리자가 하나 들여야 컨테이너를 만들 수 있습니다.')), bringIn())
-      : section(t('컨테이너 ({n})', { n: d.containers.length }), h('p', { class: 'actions' }, link('/sandbox/new-container', t('새 컨테이너'))),
+      : section({ name: t('컨테이너'), n: d.containers.length, tools: newLink('/sandbox/new-container', t('새 컨테이너')) },
         d.containers.map((c: Json) => h('div', { class: 'item' },
           h('div', { class: 'item-head' }, link(recordHref('policy', c.name), h('b', null, c.name)), lets(c), c.record && c.record.state !== 'active' && stateTag(STATE, c.record.state), written(c.record)),
           c.description && h('p', { class: 'small muted' }, c.description),
           h('p', { class: 'small' }, imageRef(c.image), c.units.length > 0 && [' + ', list(c.units, u => unitRef(u))]))),
         !d.containers.length && empty(t('아직 컨테이너가 없습니다.'))),
-    left > 0 && section([t('옮길 것 ({n})', { n: left }), help(t('이미지가 있기 전에 만든 것입니다. 호스트의 명령을 빌려 쓰는 방식이라 컨테이너가 아닙니다. 지금도 돌지만 새로 만들 수는 없고, 옮기거나 지우면 여기서 빠집니다.'))],
+    left > 0 && section({ name: t('옮길 것'), n: left, about: t('이미지가 있기 전에 만든 것입니다. 호스트의 명령을 빌려 쓰는 방식이라 컨테이너가 아닙니다. 지금도 돌지만 새로 만들 수는 없고, 옮기거나 지우면 여기서 빠집니다.') },
       moving.containers.map((c: Json) => h('div', { class: 'item' },
         h('div', { class: 'item-head' }, link(recordHref('policy', c.name), h('b', null, c.name)), tag(t('호스트의 명령을 빌림'), 'warn'), written(c.record)),
         c.description && h('p', { class: 'small muted' }, c.description),
@@ -165,16 +164,16 @@ export async function container(ctx: AppContext, name = ''): Promise<void> {
       c.offered.error ? h('p', { class: 'reason' }, c.offered.error) : !roots.length ? h('p', { class: 'small muted' }, t('이 서버는 폴더를 붙이지 못하게 해 두었습니다'))
         : h('p', { class: 'small muted' }, t('고를 수 있는 곳:'), ' ', roots.map((r, i) => [i > 0 && ', ', h('code', null, r.path), r.ro && ` (${t('읽기 전용')})`])),
       h('datalist', { id: offered }, roots.map(r => h('option', { value: r.path }))),
-      rows, button(t('폴더 더하기'), () => { rows.append(row()); (rows.lastElementChild!.querySelector('input') as HTMLInputElement).focus(); }, 'secondary')),
+      rows, button(t('폴더 추가'), () => { rows.append(row()); (rows.lastElementChild!.querySelector('input') as HTMLInputElement).focus(); }, 'secondary')),
     h('fieldset', null, h('legend', null, t('한도')), h('div', { class: 'fields' }, LIMIT.map(([k, label]) => h('label', null, t(label), field(k, c[k], { inputmode: 'decimal' }))))),
     h('div', { class: 'actions' }, h('button', null, fresh ? t('만들기') : moving && image.value !== HOST ? t('옮기기') : t('저장')), saved));
   ctx.guard(f, () => dirty);
 
-  replace(main(), pageHead(fresh ? t('새 컨테이너') : c.name, undefined, VIEWS()),
-    !fresh && meta(link('/sandbox', moving ? t('옮길 것') : t('컨테이너')), ' · ', c.record && stateTag(STATE, c.record.state), ' ', written(c.record), ' ',
-      c.record && menuButton(() => recordMenu('policy', c.name, c.actions, to => go(to ? recordHref('policy', to) : '/sandbox')), t('{name} 의 메뉴', { name: c.name }))),
+  replace(main(), pageHead(fresh ? t('새 컨테이너') : c.name, undefined, VIEWS(), { up: { href: '/sandbox', label: moving ? t('옮길 것') : t('컨테이너') },
+      says: !fresh && c.record && [stateTag(STATE, c.record.state), ' ', written(c.record)],
+      tools: !fresh && c.record && menuButton(() => recordMenu('policy', c.name, c.actions, to => go(to ? recordHref('policy', to) : '/sandbox')), t('{name} 의 메뉴', { name: c.name })) }),
     fresh && !images.length ? section('', empty(t('이미지가 없습니다. 서버의 관리자가 하나 들여야 컨테이너를 만들 수 있습니다.')), bringIn()) : section('', f),
-    c.used_by.length > 0 && section(t('이 컨테이너를 쓰는 것 ({n})', { n: c.used_by.length }), usedBy(c.used_by)),
+    c.used_by.length > 0 && section({ name: t('이 컨테이너를 쓰는 것'), n: c.used_by.length }, usedBy(c.used_by)),
     !fresh && c.record && section(t('기록'), h('p', { class: 'actions' }, link(historyHref('policy', c.name), t('버전과 이력')))));
 }
 
@@ -183,9 +182,8 @@ export async function container(ctx: AppContext, name = ''): Promise<void> {
 export async function images(): Promise<void> {
   title(t('이미지'));
   const all: Json[] = (await channel.get('/images')).images;
-  replace(main(), pageHead(t('이미지'), undefined, VIEWS()),
-    meta(t('컨테이너의 바닥이 되는 루트 하나'), ' ', help(t('이미지는 같은 이름으로 바뀌지 않습니다. 새 것은 새 이름으로 들어오고, 그 위의 단위는 다시 지어야 합니다.'))),
-    section(t('이미지 ({n})', { n: all.length }), !all.length && empty(t('이미지가 없습니다.')),
+  replace(main(), pageHead(t('이미지'), undefined, VIEWS(), { about: [t('컨테이너의 바닥이 되는 루트 하나'), '. ', t('이미지는 같은 이름으로 바뀌지 않습니다. 새 것은 새 이름으로 들어오고, 그 위의 단위는 다시 지어야 합니다.')] }),
+    section({ name: t('이미지'), n: all.length }, !all.length && empty(t('이미지가 없습니다.')),
       all.map(im => h('div', { class: 'item', id: im.name },
         h('div', { class: 'item-head' }, h('b', null, im.name), im.current && tag(t('새 컨테이너의 기본'), 'ok'), sizeOf(im.name), h('span', { class: 'muted small' }, when(Date.parse(im.created) / 1000))),
         im.description && im.description !== im.name && h('p', { class: 'small muted' }, im.description),
@@ -204,20 +202,19 @@ export async function units(): Promise<void> {
   title(t('기능 단위'));
   const d = await channel.get('/units');
   const on = [...new Set<string>([...d.images, ...d.units.map((u: Json) => (u.image === HOST ? u.to : u.image))])];
-  replace(main(), pageHead(t('기능 단위'), undefined, VIEWS()),
-    meta(t('나눠 지어 둔 도구와 라이브러리의 폴더'), ' ', help(t('컨테이너가 순서 없이 골라 쌓습니다. 같은 경로를 서로 다르게 가진 둘은 함께 고를 수 없고, 한쪽이 다른 쪽을 필요로 한다고 적은 때만 같이 갑니다. 지은 이미지 위에서만 쓸 수 있습니다.'))),
+  replace(main(), pageHead(t('기능 단위'), undefined, VIEWS(), { about: [t('나눠 지어 둔 도구와 라이브러리의 폴더'), '. ', t('컨테이너가 순서 없이 골라 쌓습니다. 같은 경로를 서로 다르게 가진 둘은 함께 고를 수 없고, 한쪽이 다른 쪽을 필요로 한다고 적은 때만 같이 갑니다. 지은 이미지 위에서만 쓸 수 있습니다.')] }),
     d.moving > 0 && h('p', { class: 'flash' }, t('호스트 위에서 지은 것 {n}개는 컨테이너에서 쓸 수 없습니다.', { n: d.moving }), ' ', link('/sandbox', t('옮길 것 보기'))),
-    h('p', { class: 'actions' }, link('/sandbox/new-unit', t('새 기능 단위'))),
-    on.map(image => {
+    on.map((image, i) => {
       const here: Json[] = d.units.filter((u: Json) => (u.image === HOST ? u.to : u.image) === image);
-      return section([imageRef(image), ` (${here.length})`], here.length ? here.map(u => h('div', { class: 'item' },
+      return section({ name: imageRef(image), n: here.length, tools: !i && newLink('/sandbox/new-unit', t('새 기능 단위')) }, here.length ? here.map(u => h('div', { class: 'item' },
         h('div', { class: 'item-head' }, link(recordHref('layer', u.name), h('b', null, u.name)), unitState(u), u.build && sizeOf(`${u.name}@${u.build}`), written(u.record)),
         u.description && h('p', { class: 'small muted' }, u.description),
         u.error && h('p', { class: 'reason' }, u.error.slice(0, 300)),
         (u.containers.length > 0 || u.needs.length > 0) && h('p', { class: 'small' }, u.containers.length > 0 && [t('쓰는 컨테이너'), ' ', list(u.containers.map((x: Json) => x.container), n => policyRef(n))],
           u.needs.length > 0 && [u.containers.length > 0 && ' · ', t('필요한 단위'), ' ', list(u.needs, n => unitRef(n))])))
         : empty(t('이 이미지 위에서 지은 단위가 없습니다.')));
-    }));
+    }),
+    !on.length && section({ name: t('기능 단위'), n: 0, tools: newLink('/sandbox/new-unit', t('새 기능 단위')) }, empty(t('아직 기능 단위가 없습니다.'))));
   void sizes('units');
 }
 
@@ -258,9 +255,9 @@ export async function unit(ctx: AppContext, name = ''): Promise<void> {
     h('div', { class: 'actions' }, h('button', null, fresh ? t('짓기') : t('새 빌드 짓기'))));
   ctx.guard(f, () => dirty);
 
-  replace(main(), pageHead(fresh ? t('새 기능 단위') : u.name, undefined, VIEWS()),
-    !fresh && meta(link(moving ? '/sandbox' : '/sandbox/units', moving ? t('옮길 것') : t('기능 단위')), ' · ', unitState(u), ' ', written(u.record), ' ',
-      u.actions.length > 0 && menuButton(() => recordMenu('layer', u.name, u.actions, to => go(to ? recordHref('layer', to) : '/sandbox/units')), t('{name} 의 메뉴', { name: u.name }))),
+  replace(main(), pageHead(fresh ? t('새 기능 단위') : u.name, undefined, VIEWS(), { up: { href: moving ? '/sandbox' : '/sandbox/units', label: moving ? t('옮길 것') : t('기능 단위') },
+      says: !fresh && [unitState(u), ' ', written(u.record)],
+      tools: u.actions.length > 0 && menuButton(() => recordMenu('layer', u.name, u.actions, to => go(to ? recordHref('layer', to) : '/sandbox/units')), t('{name} 의 메뉴', { name: u.name })) }),
     moving && h('p', { class: 'flash' }, t('호스트 위에서 지은 것이라 컨테이너에서 쓸 수 없습니다. 아래에서 짓는 컨테이너를 고르고 다시 지으면 그 이미지 위의 단위가 됩니다.')),
     u.state === 'building' && h('p', { class: 'flash' }, t('짓는 중입니다.'), ' ', u.job && jobRef(u.job, t('진행 보기'))),
     u.error && h('p', { class: 'flash error' }, u.error),
@@ -270,16 +267,16 @@ export async function unit(ctx: AppContext, name = ''): Promise<void> {
       u.needs.length > 0 && [h('dt', null, t('필요한 단위')), h('dd', null, list(u.needs, n => unitRef(n)))],
       u.shared && [h('dt', null, t('모두에게 준 것')), h('dd', null, unitRef(u.shared))],
       Object.keys(u.env).length > 0 && [h('dt', null, t('환경')), h('dd', null, Object.entries(u.env).map(([k, v]) => h('div', null, h('code', null, `${k}=${v}`))))])),
-    u.holds.length > 0 && section([t('담은 것'), help(t('이미지에 더한 것을 가장 얕은 경로로 보입니다.'))], h('ul', { class: 'plain holds' }, u.holds.map((x: Json) => h('li', null, h('code', null, x.path), ' ', HOW[x.how]?.[0] && tag(t(HOW[x.how][0]), HOW[x.how][1])))),
+    u.holds.length > 0 && section({ name: t('담은 것'), about: t('이미지에 더한 것을 가장 얕은 경로로 보입니다.') }, h('ul', { class: 'plain holds' }, u.holds.map((x: Json) => h('li', null, h('code', null, x.path), ' ', HOW[x.how]?.[0] && tag(t(HOW[x.how][0]), HOW[x.how][1])))),
       u.more && h('p', { class: 'small muted' }, t('더 있습니다.'))),
-    u.builds.length > 0 && section(t('빌드 ({n})', { n: u.builds.length }), h('div', { class: 'table-wrap' }, h('table', { class: 'builds' },
+    u.builds.length > 0 && section({ name: t('빌드'), n: u.builds.length }, h('div', { class: 'table-wrap' }, h('table', { class: 'builds' },
       h('thead', null, h('tr', null, [t('빌드'), t('크기'), t('지은 때'), t('이미지'), t('쓰는 컨테이너')].map(x => h('th', null, x)))),
       h('tbody', null, u.builds.map((b: Json) => h('tr', null, h('td', null, `@${b.build}`), h('td', null, sizeOf(`${u.name}@${b.build}`)), h('td', { class: 'small' }, when(Date.parse(b.created) / 1000)),
         h('td', null, b.image === HOST ? t('호스트') : imageRef(b.image)), h('td', null, b.containers.length ? list(b.containers, (n: string) => policyRef(n)) : '-'))))))),
-    u.to_share && section([t('모두에게 주기'), help(t('지은 것을 필요한 단위와 함께 서버의 것으로 올립니다. 기본 구성을 그대로 쓰는 사용자의 개발 컨테이너에 바로 들어가고, 내 것은 그대로 남습니다. 거두는 것은 서버의 터미널에서 합니다: refhandbook layers remove'))],
+    u.to_share && section({ name: t('모두에게 주기'), about: t('지은 것을 필요한 단위와 함께 서버의 것으로 올립니다. 기본 구성을 그대로 쓰는 사용자의 개발 컨테이너에 바로 들어가고, 내 것은 그대로 남습니다. 거두는 것은 서버의 터미널에서 합니다: refhandbook layers remove') },
       h('div', { class: 'actions' }, button(t('모든 사용자에게 주기'), async () => { await channel.post(`/units/${seg(u.name)}/share`); await unit(ctx, u.name); }, 'secondary'))),
     !u.server && section(fresh ? '' : t('다시 짓기'), builders.length ? f : empty(t('이미지 위에 선 컨테이너가 없어 지을 곳이 없습니다.'))),
-    u.used_by.length > 0 && section(t('이것을 쓰는 것 ({n})', { n: u.used_by.length }), usedBy(u.used_by)),
+    u.used_by.length > 0 && section({ name: t('이것을 쓰는 것'), n: u.used_by.length }, usedBy(u.used_by)),
     !fresh && u.record && section(t('기록'), h('p', { class: 'actions' }, link(historyHref('layer', u.name), t('버전과 이력')))));
   here();
   void sizes('units');
@@ -290,18 +287,15 @@ export async function unit(ctx: AppContext, name = ''): Promise<void> {
 // ── the jobs ────────────────────────────────────────────────────────────────
 
 /** How long a job took, or has been running. */
-const took = (j: Json, now = Date.now() / 1000): string => (j.started ? lasted(Math.max(0, (j.ended ?? now) - j.started)) : '');
-/** How long, as a person reads it. */
-export const lasted = (s: number): string =>
-  s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;
+const took = (j: Json, now = Date.now() / 1000): string => (j.started ? lastWord(Math.max(0, (j.ended ?? now) - j.started)) : '');
 /** What a job ran, in a line: a command as it was typed, the unit it built, or a script and its arguments. */
 export const ran = (j: Json): string => (j.unit ? t('{name} 짓기', { name: j.unit }) : j.command ? `$ ${j.command.split('\n')[0]}` : j.script ?? j.id);
 
 export async function jobs(): Promise<void> {
   title(t('작업'));
   const [{ jobs: all }, held] = await Promise.all([channel.get('/jobs?limit=100') as Promise<{ jobs: Json[] }>, channel.get('/use/disk')]);
-  replace(main(), pageHead(t('작업'), undefined, VIEWS()), meta(t('샌드박스에서 돈 마지막 {n}개', { n: all.length })), disk(held),
-    section('', all.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'jobs' },
+  replace(main(), pageHead(t('작업'), undefined, VIEWS()), disk(held),
+    section({ name: t('마지막 작업'), n: all.length }, all.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'jobs' },
       h('thead', null, h('tr', null, [t('한 일'), t('상태'), t('시작'), t('걸린 시간'), t('종료 코드'), t('컨테이너')].map(x => h('th', null, x)))),
       h('tbody', null, all.map(j => {
         const args = j.args.join(' ');
@@ -322,8 +316,8 @@ export async function job(id: string): Promise<void> {
   title(name);
   const out = (label: string, which: 'stdout' | 'stderr') => !!j[which] && section(label,
     j.cut[which] > 0 && h('p', { class: 'small muted' }, t('앞의 {size} 는 줄였습니다.', { size: size(j.cut[which]) })), h('pre', { class: 'wrap' }, j[which]));
-  replace(main(), pageHead(name, undefined, VIEWS()),
-    meta(h('code', null, j.id), ' ', stateTag(JOB, j.state), j.verdict && tag(j.verdict.passed ? t('통과') : t('불통과'), j.verdict.passed ? 'ok' : 'bad')),
+  replace(main(), pageHead(name, undefined, VIEWS(), { up: { href: '/sandbox/jobs', label: t('작업') },
+      says: [h('code', null, j.id), ' ', stateTag(JOB, j.state), j.verdict && tag(j.verdict.passed ? t('통과') : t('불통과'), j.verdict.passed ? 'ok' : 'bad')] }),
     j.command && j.command.includes('\n') && section(t('명령'), h('pre', { class: 'wrap' }, j.command)),
     section(t('실행'), h('dl', null,
       j.record && [h('dt', null, t('스크립트')), h('dd', null, link(recordHref(j.record.kind, j.record.name), j.record.name))],
@@ -332,7 +326,7 @@ export async function job(id: string): Promise<void> {
       j.container && [h('dt', null, t('컨테이너')), h('dd', null, policyRef(j.container))],
       j.cwd && j.cwd !== '/work' && [h('dt', null, t('폴더')), h('dd', null, h('code', null, j.cwd))],
       h('dt', null, t('시작')), h('dd', null, j.started ? when(j.started) : t('아직 시작하지 않았습니다.'), j.started && ` · ${took(j, j.now)}`),
-      typeof j.cpu_s === 'number' && [h('dt', null, t('CPU 시간')), h('dd', null, lasted(j.cpu_s))],
+      typeof j.cpu_s === 'number' && [h('dt', null, t('CPU 시간')), h('dd', null, lastWord(j.cpu_s))],
       typeof j.memory === 'number' && [h('dt', null, t('최고 메모리')), h('dd', null, size(j.memory))],
       j.exit !== null && j.exit !== undefined && [h('dt', null, t('종료 코드')), h('dd', null, String(j.exit))],
       j.verdict && [h('dt', null, t('통과 조건')), h('dd', null, h('code', null, j.verdict.condition))],

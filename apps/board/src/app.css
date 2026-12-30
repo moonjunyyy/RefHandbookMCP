@@ -7,10 +7,6 @@ dialog:has(.writing) { width: min(70rem, 94vw); max-width: none; }
 .writing-read[data-empty]::before { content: attr(data-none); color: var(--muted); }
 .writing-read > :first-child { margin-top: 0; }
 @media (max-width: 760px) { .writing { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); height: 62vh; } }
-.board-tools { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
-.board-tools input[type="search"] { flex: 1; min-width: min(100%, 16rem); margin: 0; }
-.board-tools .actions { margin: 0; }
-.board-tools ~ .segs + div { margin-top: var(--s4); }
 .release { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); margin: var(--s4) 0; }
 .release .actions { margin: 0; }
 .report-text { margin: var(--s1) 0 0; white-space: pre-line; }

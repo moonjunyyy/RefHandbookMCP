@@ -81,7 +81,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── what weighs: a rule more, and where the weak ones go ──
   await press(weighId);
-  await page.click('.blocks-panel button:has-text("규칙 더하기")');
+  await page.click('.blocks-panel button:has-text("규칙 추가")');
   await page.click('.menu .menu-item:has-text("이름의 날짜")');
   await page.click('.rule[data-rule="2"] .segs button:has-text("꼭 맞아야")');
   step('견주는 규칙은 블록 안에 줄로 선다', /모습보통찍은 때보통이름의 날짜: 적힌 날짜 안꼭 맞아야/.test((await texts(page, block(weighId)))[0]), (await texts(page, block(weighId)))[0]);
@@ -114,7 +114,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   const now = await kept(), a = now.blocks.find((b) => b.id === askId), f = now.blocks.find((b) => b.id === folderId), w = now.blocks.find((b) => b.id === weighId);
   step('저장한 것이 그림과 같다', now.start === askId && a.if.of[0].op === 're' && a.yes === folderId && a.no === weighId && f.to === '화면/{해}' && f.then === weighId && w.rules.length === 3 && w.level === '0.5' && now.blocks.find((b) => b.id === w.unsure).to === '{yyyy}', JSON.stringify(now).slice(0, 300));
   await open(`/photos/${library}/sort`, '.sort-group .shot');
-  step('정리가 이대로 제안한다', (await texts(page, '.sort-group h2')).includes('화면/2024'), (await texts(page, '.sort-group h2')).join(' · '));
+  step('정리가 이대로 제안한다', (await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder))).includes('화면/2024'), (await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder))).join(' · '));
   await page.click('.sort-group[data-folder="화면/2024"] .shot button.more');
   step('까닭: 그 폴더로 보낸 조건', /정규식 \^Screenshot/.test((await texts(page, '.menu'))[0]) || /새 폴더/.test((await texts(page, '.menu'))[0]), (await texts(page, '.menu'))[0].slice(0, 120));
   await page.click('.menu .menu-item:has-text("어떻게 여기로 왔나")');
@@ -167,7 +167,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   step('변수끼리 견준다: 40 은 2024 보다 크지 않다', /번째: 〈해〉 보다 큼/.test((await texts(page, '.chart-block.selected'))[0]), await wider());
   await page.selectOption(how, 'less');
   await page.waitForFunction(() => /^11장 이 맞습니다/.test(document.querySelector('.found')?.textContent ?? ''));
-  await page.click('.blocks-panel button:has-text("조건 하나 더")');
+  await page.click('.blocks-panel button:has-text("조건 추가")');
   await page.selectOption(`${what} >> nth=1`, 'name');
   await page.click('.blocks-panel .condition:nth-of-type(3) .words input');
   await page.click('.condition:nth-of-type(3) .words-bar .chip[data-variable="해"]');
@@ -179,7 +179,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.fill('.blocks-panel .condition:nth-of-type(3) .words input', 'Screenshot');
   await page.waitForSelector('.found-some');
   await press(weighId);
-  await page.click('.blocks-panel button:has-text("규칙 더하기")');
+  await page.click('.blocks-panel button:has-text("규칙 추가")');
   await page.click('.menu .menu-item:has-text("이름이 맞는 폴더")');
   step('이름이 맞는 폴더: 사진의 이름으로 시작한다', (await page.inputValue('.rule[data-kind=named] .words input')) === '{name}' && /이름: 〈파일 이름〉/.test((await texts(page, block(weighId)))[0]), (await texts(page, block(weighId)))[0]);
   await page.click('.policy-bar button:has-text("저장")');
@@ -192,7 +192,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
 
   // ── made from the folders ──
-  await page.click('.policy-bar button:has-text("내 폴더에 맞춰 짜기")');
+  await page.click('main button:has-text("내 폴더에 맞춰 짜기")');
   await page.waitForSelector('.policy-bar button:has-text("저장")');
   await sleep(700);
   await counted();

@@ -56,12 +56,12 @@ export async function tree(): Promise<void> {
   const body = h('div', { class: 'kg-rows workspace', role: 'tree', 'aria-label': t('지식 트리') });
   const bar = h('div', { class: 'kg-bar' }), legend = h('div', { class: 'kg-legend toggles', role: 'group', 'aria-label': t('보일 것') });
   const stage = h('div', { class: 'kg-stage kg-outline' }, where, body);
-  replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), bar, legend, h('div', { class: 'kg' }, stage, side));
+  replace(main(), pageHead(t('트리'), undefined, handbookTabs()), bar, legend, h('div', { class: 'kg' }, stage, side));
 
   const seen = await hb.get('/graph');
   const topics = (seen.nodes as Json[]).filter(n => n.type === 'entry')
     .sort((a, b) => String(a.title).localeCompare(String(b.title)));
-  if (!topics.length) { replace(main(), pageHead(t('지식 그래프'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
+  if (!topics.length) { replace(main(), pageHead(t('트리'), undefined, handbookTabs()), empty(t('아직 그릴 것이 없습니다. 주제를 만들면 여기에 보입니다.'))); return; }
 
   const q = new URLSearchParams(location.search);
   let root = q.get('id') || topics[0].id, dir = q.get('dir') === 'up' ? 'up' : 'down';
@@ -148,7 +148,7 @@ export async function tree(): Promise<void> {
       lines = linesOf(got.rows, dir === 'down');
       const whole = got.root.id === topic || !topic;
       where.hidden = whole && !got.cut;
-      replace(where, !whole && button(t('← 주제로'), () => go(topic, 'down'), 'link'),
+      replace(where, !whole && button(t('주제로'), () => go(topic, 'down'), 'link up'),
         !whole && h('span', { class: 'kg-from' }, dir === 'up' ? t('「{title}」의 근거를 거슬러', { title: got.root.title }) : t('「{title}」에서 나온 것', { title: got.root.title })),
         got.cut > 0 && h('span', { class: 'muted small' }, t('{n}줄 더 있음', { n: got.cut })));
       if (!same) {
@@ -171,7 +171,7 @@ export async function tree(): Promise<void> {
   /** Say a line beside the outline: the way down to it, what it says and how it is known, and the ways to read on from it. */
   async function tell(l: Line | null): Promise<void> {
     const turn = ++asked;
-    if (!l?.row) { replace(side, empty(t('줄을 누르면 여기에 내용이 보입니다'))); return; }
+    if (!l?.row) { replace(side, empty(t('줄을 누르면 여기에 내용이 보입니다.'))); return; }
     const up: Line[] = [];
     for (let p = l.parent; p; p = p.parent) up.unshift(p);
     const r = l.row;

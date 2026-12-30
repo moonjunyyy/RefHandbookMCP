@@ -78,8 +78,8 @@ const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth 
       step('근거에 적힌 작업은 그 출력으로 이어진다', (await page.$eval('.kg-side .kg-text a', (a) => a.getAttribute('href')).catch(() => '')) === '/sandbox/jobs/job%3Aaa11bb22cc');
       // what it says is edited beside the tree (lib/kg-edit.ts; graph_api.edit): the tree is read again and the line stays chosen
       const acts = await page.$$eval('.kg-side .actions button', (b) => b.map((x) => x.textContent));
-      step('행 옆에는 고치기가 있다', JSON.stringify(acts) === JSON.stringify(['여기서 나온 것만', '근거를 거슬러', '고치기']), JSON.stringify(acts));
-      await page.click('.kg-side .actions button:text-is("고치기")');
+      step('행 옆에는 고치기가 있다', JSON.stringify(acts) === JSON.stringify(['여기서 나온 것만', '근거를 거슬러', '편집…']), JSON.stringify(acts));
+      await page.click('.kg-side .actions button:text-is("편집…")');
       await page.waitForSelector('dialog[open] textarea[name=text]');
       const was = await page.$eval('dialog[open] textarea[name=text]', (e) => e.value);
       step('고치기 창은 그 행의 지금 글로 시작한다', was.startsWith('E2 · its chart') && !(await page.$('dialog[open] input[name=title]')), JSON.stringify(was));
@@ -101,7 +101,7 @@ const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth 
       step('거슬러 읽으면 그것이 기대는 것이 아래로 펼쳐진 채 놓인다', JSON.stringify(up) === JSON.stringify([[1, 'geo/E2'], [2, 'geo/E1']]), JSON.stringify(up));
       step('주소가 읽기를 지닌다', new URL(page.url()).searchParams.get('id') === 'n:h1' && new URL(page.url()).searchParams.get('topic') === 'n:geo', page.url());
       const from = await page.$eval('.kg-where', (e) => e.innerText);
-      step('무엇에서 읽는지 말하고, 주제로 돌아가는 길이 있다', from.includes('← 주제로') && from.includes('the chart is smooth') && from.includes('근거를 거슬러'), from);
+      step('무엇에서 읽는지 말하고, 주제로 돌아가는 길이 있다', from.includes('주제로') && from.includes('the chart is smooth') && from.includes('근거를 거슬러'), from);
     }
     step(`창 안에 든다 (${scheme})`, (await wide(page)) <= 0, String(await wide(page)));
     await page.screenshot({ path: `out/tree-${scheme}.png`, fullPage: true });

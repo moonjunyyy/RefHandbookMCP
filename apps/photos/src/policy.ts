@@ -2,7 +2,7 @@
 // rules and the conditions can be is the service's, portal/photorules.py). While it is changed it is counted on the photos already
 // put away, a photo that waits can be followed down it, and nothing is kept until the person keeps it.
 
-import { act, ApiError, button, dialog, flash, go, h, help, keys, main, message, num, replace, section, tag, title } from '/auth/static/site.js';
+import { act, ApiError, button, dialog, flash, go, h, help, keys, main, message, moment, num, replace, section, tag, title } from '/auth/static/site.js';
 import type { AppContext, Json } from '/auth/static/site.js';
 import { editor } from '/apps/site/shared/1/blocks.js';
 import type { Block, Tried } from '/apps/site/shared/1/blocks.js';
@@ -95,7 +95,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     strip.hidden = !waiting.length;
     replace(strip, h('span', { class: 'small muted' }, t('사진 한 장으로 따라가 보기')),
       h('ul', { class: 'plain strip' }, waiting.map(x => h('li', null, h('button', { type: 'button', class: 'strip-one', 'aria-pressed': String(x.id === followed), title: x.name, 'aria-label': x.name, onclick: () => follow(x.id === followed ? null : x.id) }, thumb(id, x.id))))),
-      p && h('p', { class: 'small strip-said' }, h('code', null, p.name), ' → ', went?.to.length ? went.to.slice(0, 3).map((to, i) => [i > 0 && ', ', h(i ? 'span' : 'b', { class: i ? 'muted' : null }, folderName(to.folder)), to.new && [' ', tag(t('새 폴더'))]]) : h('span', { class: 'muted' }, t('제안할 폴더가 없습니다'))),
+      p && h('p', { class: 'small strip-said' }, h('code', null, p.name), ' → ', went?.to.length ? went.to.slice(0, 3).map((to, i) => [i > 0 && ', ', h(i ? 'span' : 'b', { class: i ? 'muted' : null }, folderName(to.folder)), to.new && [' ', tag(t('새 폴더'))]]) : h('span', { class: 'muted' }, t('제안할 폴더가 없습니다.'))),
       p && got.length > 0 && h('p', { class: 'small caught' }, got.map(([k, v]) => h('span', null, h('span', { class: 'muted' }, `${k} `), v))));
   }
 
@@ -112,9 +112,9 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   }
   function drawBar(): void {
     const changed = dirty();
-    replace(bar, changed && button(t('저장'), keep), flow.canBack() && button(t('되돌리기'), flow.back, 'secondary'), changed && h('span', { class: 'small muted', role: 'status' }, t('저장하지 않은 변경이 있습니다')),
-      h('span', { class: 'actions' }, button(t('내 폴더에 맞춰 짜기'), fit, 'secondary'), help(t('정리해 둔 폴더를 보고, 넣었을 때 더 맞는 규칙만 골라 순서도를 새로 짭니다. 저장하기 전에는 바뀌지 않습니다.')),
-        !flow.flow().start && button(t('첫 블록 넣기…'), b => { flow.add(b); })));
+    replace(bar, changed && button(t('저장'), keep), flow.canBack() && button(t('되돌리기'), flow.back, 'secondary'), changed && h('span', { class: 'small muted', role: 'status' }, t('저장하지 않은 변경이 있습니다.')),
+      !flow.flow().start && button(t('첫 블록 추가…'), b => { flow.add(b); }));
+    bar.hidden = !bar.childElementCount;
   }
   async function fit(): Promise<void> {
     const r = await photos.post(`/${id}/fit`, {});
@@ -132,11 +132,11 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   const lately = h('ul', { class: 'plain moves' });
   async function drawMoves(): Promise<void> {
     const { moves } = await photos.get(`/${id}/moves`);
-    replace(lately, moves.map((m: Json) => h('li', null, h('span', null, new Date(m.at * 1000).toLocaleString(), ' · ', t('{n}장', { n: num(m.n) }), ' → ', m.trash ? t('휴지통') : m.folders > 1 ? t('폴더 {n}곳', { n: m.folders }) : folderName(m.to)),
+    replace(lately, moves.map((m: Json) => h('li', null, h('span', null, moment(new Date(m.at * 1000)), ' · ', t('{n}장', { n: num(m.n) }), ' → ', m.trash ? t('휴지통') : m.folders > 1 ? t('폴더 {n}곳', { n: m.folders }) : folderName(m.to)),
       m.undone ? tag(t('되돌림')) : !lib.ro && button(t('되돌리기'), async () => { await photos.post(`/${id}/undo`, { batch: m.batch }); await drawMoves(); }, 'link'))), !moves.length && h('li', { class: 'muted small' }, t('옮긴 것이 없습니다.')));
   }
 
-  const top = h('div'), page = section(t('순서도'), bar, h('div', { class: 'flow-editor' }, h('div', null, flow.el, strip), flow.panel));
+  const top = h('div'), page = section({ name: t('순서도'), about: t('내 폴더에 맞춰 짜기: 정리해 둔 폴더를 보고, 넣었을 때 더 맞는 규칙만 골라 순서도를 새로 짭니다. 저장하기 전에는 바뀌지 않습니다.'), tools: button(t('내 폴더에 맞춰 짜기'), fit, 'secondary') }, bar, h('div', { class: 'flow-editor' }, h('div', null, flow.el, strip), flow.panel));
   /** A library of books alone has no policy: nothing in it is put away. */
   function drawPage(): void {
     replace(top, head(lib));
@@ -146,7 +146,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   drawPage();
   const places = folders(() => lib, next => { lib = next; drawPage(); if (!bookish(lib)) count(true); });
   replace(main(), top, page, places, section(t('옮긴 기록'), lately),
-    h('p', { class: 'actions' }, button(t('이름 바꾸기…'), rename, 'secondary'), button(t('사진 폴더에서 빼기…'), forget, 'danger')));
+    h('p', { class: 'actions' }, button(t('이름 바꾸기…'), rename, 'secondary'), button(t('사진 폴더에서 빼기…'), forget, 'secondary danger-text')));
   void drawMoves();
   ctx.guard(page, dirty);
   if (!bookish(lib)) {

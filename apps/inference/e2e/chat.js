@@ -14,7 +14,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await open('/chat', '.chat .chat-compose textarea');
   await page.waitForFunction(() => document.querySelector('.chat-head .tag')?.textContent === 'gemma-test');
   step('빈 계정의 대화: 목록이 비었다고 말하고, 머리에 추론서버의 모델이 선다',
-    (await texts('.chat-list li')).join() === '아직 대화가 없습니다.' && (await texts('.chat-head h1')).join() === '새 대화'
+    (await texts('.chat-list li')).join() === '아직 대화가 없습니다.' && (await texts('.chat-head h2')).join() === '새 대화'
       && (await texts('.chat-log li')).join().includes('gemma-test'), JSON.stringify(await texts('.chat-log li')));
   await page.fill('.chat-compose textarea', '안녕');
   await page.press('.chat-compose textarea', 'Enter');
@@ -26,7 +26,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   const asked1 = server.asked[0] || {};
   step('Enter 로 보낸 말에 답이 오는 대로 그려지고(마크다운, 수식), 대화가 저장소에 남고 주소가 그 대화다; 답이 끝나면 보내기만 보인다',
     !!c1 && c1.messages.length === 2 && c1.messages[1].content.startsWith('**받은 말**: 안녕') && new URL(page.url()).pathname === `/chat/${id1}`
-      && (await texts('.chat-list li a')).join() === '안녕' && (await texts('.chat-head h1')).join() === '안녕'
+      && (await texts('.chat-list li a')).join() === '안녕' && (await texts('.chat-head h2')).join() === '안녕'
       && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong')) && !!(await page.$('.chat-turn[data-role=assistant] .note-body li'))
       && !!(await page.$('.chat-turn[data-role=assistant] .note-body .katex'))
       && await shown('.chat-compose button[type=submit]') && !(await shown('.chat-compose button:text-is("멈추기")')), JSON.stringify({ c1, url: page.url() }));
@@ -40,14 +40,14 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   step('다음 요청은 앞의 차례(내 말 · 답)를 그대로 싣는다',
     asked2.messages.length === 3 && asked2.messages[1].role === 'assistant' && asked2.messages[2].content === '둘째 말' && asked2.session === id1,
     JSON.stringify(asked2.messages.map((x) => x.role)));
-  await page.click('.chat-side button:text-is("새 대화")');
-  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h2')?.textContent === '새 대화');
   const emptyLog = (await texts('.chat-log li')).join();
   await page.click(`.chat-list li a[href="/chat/${id1}"]`);
   await page.waitForFunction((id) => location.pathname === `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 4, id1);
   step('새 대화는 빈 대화이고, 목록의 이름이 앞의 대화를 그 차례들과 함께 연다',
     emptyLog.includes('말을 걸어 보세요') && (await texts('.chat-list li.current a')).join() === '안녕', emptyLog);
-  await page.click('.chat-head button:text-is("설정")');
+  await page.click('.chat-head button:text-is("설정…")');
   await page.waitForSelector('dialog[open] textarea[name=system]');
   await page.fill('dialog[open] textarea[name=system]', '짧게 답하세요.');
   await page.fill('dialog[open] input[name=temperature]', '0.3');
@@ -90,7 +90,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await page.waitForSelector('dialog[open] input[name=title]');
   await page.fill('dialog[open] input[name=title]', '첫 대화');
   await page.click('dialog[open] button[type=submit]');
-  await page.waitForFunction(() => document.querySelector('.chat-head h1')?.textContent === '첫 대화');
+  await page.waitForFunction(() => document.querySelector('.chat-head h2')?.textContent === '첫 대화');
   step('목록의 메뉴로 바꾼 이름이 목록 · 머리 · 저장소에 선다',
     (await texts('.chat-list li a')).includes('첫 대화') && mock.get('inference', `c.${id1}`).title === '첫 대화'
       && mock.get('inference', 'chats').list.find((x) => x.id === id1).title === '첫 대화');
@@ -149,8 +149,8 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   // the app's own style (docs/frame.md §1.8 style): once in the document, on while one of its pages is, gone after the last
   server.mode = 'ok';
   const one = new URL(page.url()).pathname;
-  await page.click('.chat-side button:text-is("새 대화")');
-  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h1')?.textContent === '새 대화');
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h2')?.textContent === '새 대화');
   let fetched = 0;
   page.on('request', (r) => { if (/\/apps\/inference\/.*\.css$/.test(r.url())) fetched += 1; });
   await page.evaluate(() => { window.bare = 0; const look = () => { const c = document.querySelector('.chat-talk'); if (c && getComputedStyle(c).display !== 'grid') window.bare += 1; requestAnimationFrame(look); }; look(); });

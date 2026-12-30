@@ -1,5 +1,5 @@
 {% extends "sso_base.html" %}
-{% block title %}{{ t('비밀번호 변경') }}{% endblock %}
+{% block title %}{{ t('비밀번호 바꾸기') }}{% endblock %}
 {% block content %}
 <section class="card narrow">
   <h1>{{ t('새 비밀번호 정하기') }}</h1>
@@ -10,7 +10,7 @@
     <label>{{ t('지금(임시) 비밀번호') }} <input name="old" type="password" autocomplete="current-password" required></label>
     <label>{{ t('새 비밀번호') }} <input name="new" type="password" minlength="12" autocomplete="new-password" required></label>
     <label>{{ t('새 비밀번호 확인') }} <input name="confirm" type="password" minlength="12" autocomplete="new-password" required></label>
-    <button>{{ t('비밀번호 변경') }}</button>
+    <button>{{ t('비밀번호 바꾸기') }}</button>
   </form>
 </section>
 {% endblock %}

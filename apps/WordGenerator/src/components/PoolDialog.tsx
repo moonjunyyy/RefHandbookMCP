@@ -53,10 +53,10 @@ export const PoolDialog: React.FC<{ onClose: () => void; onChange: () => void }>
 
   return (
     <dialog ref={sheet} className="wide wg-pool" aria-labelledby="pool-title" onCancel={onClose}>
-      <h2 id="pool-title">어휘 풀 관리 및 중복 방지 등록기</h2>
+      <h2 id="pool-title">어휘 추가</h2>
       <p className="muted small">{num(stats.total)}개 · {partBreakdown(stats)} · 내 단어 {num(stats.customCount)}</p>
       <Choice label="등록 방법" value={tab} onChange={t => { setTab(t); setBatch(null); }}
-              options={keysOf(POOL_TABS).map(t => [t, `${POOL_TABS[t]}${t === 'list' ? ` ${num(own.length)}` : ''}`])} />
+              options={keysOf(POOL_TABS).map(t => [t, POOL_TABS[t], t === 'list' ? own.length : undefined])} />
       {tab === 'single' && (
         <form onSubmit={e => { e.preventDefault(); if (one && wordPoolManager.addWord(one, part, domain).success) { setWord(''); onChange(); } }}>
           <label>단어
@@ -98,7 +98,7 @@ export const PoolDialog: React.FC<{ onClose: () => void; onChange: () => void }>
             </ul>
           )}
           <div className="actions">
-            {own.length > 0 && <button type="button" className="link" onClick={() => void reset()}>모두 지우기</button>}
+            {own.length > 0 && <button type="button" className="secondary danger-text" onClick={() => void reset()}>모두 지우기…</button>}
             <button type="button" className="secondary" onClick={onClose}>닫기</button>
           </div>
         </>

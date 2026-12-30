@@ -2,7 +2,7 @@
 // folders stand as the tree they are, as many as one likes are picked at once, and one press says what they are. What is said of a
 // folder holds for all that is under it.
 
-import { act, button, dialog, flash, h, help, num, replace, section, tag, toggle } from '/auth/static/site.js';
+import { act, button, dialog, flash, h, num, replace, section, tag, toggle } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { many } from '/apps/site/shared/1/many.js';
@@ -68,7 +68,7 @@ export function folders(get: () => Library, changed: (lib: Library) => void): HT
 
   async function outside(): Promise<void> {
     const field = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Camera/Phone' });
-    if (!await dialog(t('새 사진이 들어오는 다른 폴더'), h('label', null, t('저장소 맨 위에서부터의 경로'), field), { ok: t('더하기') }) || !field.value.trim()) return;
+    if (!await dialog(t('새 사진이 들어오는 다른 폴더'), h('label', null, t('저장소 맨 위에서부터의 경로'), field), { ok: t('추가') }) || !field.value.trim()) return;
     await say({ inbox: [...get().inbox, `/${field.value.trim().replace(/^\/+|\/+$/g, '')}`] });
   }
   function draw(): void {
@@ -82,7 +82,7 @@ export function folders(get: () => Library, changed: (lib: Library) => void): HT
   }
   draw();
   const about = [[t('보통 사진'), t('정하지 않은 폴더는 모두 이렇습니다. 든 사진이 서로의 본보기이면서, 자리가 맞는지도 계속 봅니다.')], [words.leave, t('이 폴더로는 사진을 제안하지 않고, 든 사진도 묻지 않습니다. 사진은 그대로 보입니다.')], [words.books, t('그림을 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 제안하지도 않습니다.')], [words.inbox, t('여기 있는 사진은 본보기가 되지 않고, 모두 정리를 기다립니다.')]];
-  const el = section([t('폴더'), ' ', help([about.map(([a, b]) => [h('b', null, a), ': ', b, h('br')]), t('폴더에 정한 것은 그 안의 폴더에도 미칩니다.')])], whole, list.el);
+  const el = section({ name: t('폴더'), about: [about.map(([a, b]) => [h('b', null, a), ': ', b, h('br')]), t('폴더에 정한 것은 그 안의 폴더에도 미칩니다.')] }, whole, list.el);
   el.id = 'folders';
   return el;
 }

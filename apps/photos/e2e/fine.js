@@ -99,7 +99,7 @@ run('fine', async ({ page, step, sleep, open, shot }) => {
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('.fine-as button:has-text("파일로")')]);
   const png = fs.readFileSync(await file.path()), natural = await page.$eval('dialog.whole img', (i) => [i.naturalWidth, i.naturalHeight]);
   step('이 모습을 파일로: 원본 크기의 PNG', /\.png$/.test(file.suggestedFilename()) && png.readUInt32BE(16) === natural[0] && png.readUInt32BE(20) === natural[1], `${file.suggestedFilename()} ${png.readUInt32BE(16)}×${png.readUInt32BE(20)}`);
-  await page.click('.fine-as button:has-text("모두 처음으로")');
+  await page.click('.fine-as button:has-text("모두 기본값으로")');
   await sleep(200);
   step('모두 처음으로: 브라우저가 그린 그대로다', !(await page.$('.fine-pane')) && apart(await dots(page, at), plain) < .5 && !(await page.evaluate(() => localStorage.getItem('fine:picture'))));
   await page.keyboard.press('Escape');

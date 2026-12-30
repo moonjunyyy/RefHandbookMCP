@@ -10,7 +10,7 @@ import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuB
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
 import { t } from '../i18n/site';
 import { setOn } from '../lib/added';
-import { VIEWS } from './offers';
+import { PAGES } from './offers';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
 
 const ALL = '';
@@ -77,8 +77,8 @@ export function catalog(query = '', chip = ALL): HTMLElement {
     const yours = frame.uid ? onApps().filter(shown) : [];
     const others = all.filter(c => !(frame.uid && added(c)) && shown(c));
     const narrowed = !!(search.value.trim() || chip);
-    replace(mine, yours.length > 0 && section(t('내 앱'), h('div', { class: 'my-apps' }, yours.map(tile))));
-    replace(rest, section(frame.uid ? t('추가할 수 있는 앱') : '',
+    replace(mine, yours.length > 0 && section({ name: t('내 앱'), n: yours.length }, h('div', { class: 'my-apps' }, yours.map(tile))));
+    replace(rest, section(frame.uid ? { name: t('추가할 수 있는 앱'), n: others.length } : '',
       others.length ? h('div', { class: 'store' }, others.map(card))
         : h('p', { class: 'empty muted' }, narrowed ? t('찾는 앱이 없습니다.') : all.length ? t('모든 앱을 추가했습니다.') : t('쓸 수 있는 앱이 없습니다.'))));
   }
@@ -89,10 +89,9 @@ export function catalog(query = '', chip = ALL): HTMLElement {
 
 export async function apps(): Promise<void> {
   const params = new URLSearchParams(location.search);
-  title(t('앱'));
-  replace(main(), pageHead(t('앱'), undefined, frame.uid ? VIEWS() : undefined), catalog(params.get('q') ?? '', params.get('tag') ?? ALL),
+  title(frame.uid ? t('모든 앱') : t('앱'));
+  replace(main(), pageHead(frame.uid ? t('모든 앱') : t('앱'), frame.uid ? PAGES() : []), catalog(params.get('q') ?? '', params.get('tag') ?? ALL),
     !frame.uid && h('p', { class: 'actions' }, primaryLink(`${frame.signin}/login?next=/apps`, t('로그인'))));
-  (main().querySelector('input[type=search]') as HTMLInputElement | null)?.focus();
   markSeen();
 }
 
@@ -108,25 +107,22 @@ export async function app(id: string): Promise<void> {
   const c = frame.cards.find(x => x.id === id && x.optional);
   if (!c) {
     title(t('없는 앱'));
-    replace(main(), pageHead(t('없는 앱')), section('', h('p', null, link('/apps', t('앱')))));
+    replace(main(), pageHead(t('없는 앱'), undefined, undefined, { up: { href: '/apps', label: t('모든 앱') } }), section('', h('p', null, t('이 주소의 앱이 없습니다.'))));
     return;
   }
   title(c.title);
-  const head = h('div', { class: 'page-head store-head' });
-  const acts = h('p', { class: 'actions' });
+  const head = h('div'), signed = frame.uid ? PAGES() : [];
 
   function draw(): void {
-    replace(head, mark(c!),
-      h('div', { class: 'store-text' }, h('h1', null, c!.title, fresh(c!) && [' ', tag(t('새 앱'), 'ok')]),
-        c!.description && h('p', { class: 'desc' }, c!.description), c!.tags.length > 0 && h('p', { class: 'tags' }, c!.tags.map(tagged))));
-    replace(acts,
-      !frame.uid ? primaryLink(`${frame.signin}/login?next=/app/${c!.id}`, t('로그인'))
-      : added(c!) ? [c!.href && c!.href.replace(/\/$/, '') !== `/app/${c!.id}` && primaryLink(c!.href, t('열기')), button(t('빼기'), async () => { await setOn(c!, false); draw(); }, 'secondary')]
-      : button(t('추가'), async () => { await setOn(c!, true); draw(); }, 'primary'));
+    replace(head, pageHead([c!.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c!.icon), c!.title, fresh(c!) && [' ', tag(t('새 앱'), 'ok')]], signed, undefined, {
+      up: { href: '/apps', label: t('모든 앱') }, says: [c!.description, ' ', c!.tags.map(tagged)],
+      tools: !frame.uid ? primaryLink(`${frame.signin}/login?next=/app/${c!.id}`, t('로그인'))
+        : added(c!) ? [button(t('빼기'), async () => { await setOn(c!, false); draw(); }, 'secondary'), c!.href && c!.href.replace(/\/$/, '') !== `/app/${c!.id}` && primaryLink(c!.href, t('열기'))]
+        : button(t('추가'), async () => { await setOn(c!, true); draw(); }) }));
   }
   draw();
   const widgets = widgetsOf(c);
-  replace(main(), head, acts,
+  replace(main(), head,
     c.about && h('p', { class: 'about' }, c.about),
     c.by && h('p', { class: 'small muted' }, t('낸 사람'), ' ', person(c.by)),
     c.code.length > 0 && section(t('연결 주소'), h('ul', { class: 'plain addresses' }, c.code.map(address))),  // an app that is addresses is its addresses first

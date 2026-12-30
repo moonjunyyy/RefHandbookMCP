@@ -96,8 +96,8 @@ async function wordgen(page) {
       if(state.bad.length||state.overflow>1)failures.push({width,theme,radius,tab,...state});
     }
     await page.getByRole('link',{name:'키워드 생성기',exact:true}).click();
-    await page.getByRole('button',{name:'어휘 추가 & 중복 검사',exact:true}).click();
-    await page.getByRole('dialog',{name:'어휘 풀 관리 및 중복 방지 등록기'}).waitFor();
+    await page.getByRole('button',{name:'어휘 추가…',exact:true}).click();
+    await page.getByRole('dialog',{name:'어휘 추가'}).waitFor();
     const state=await page.evaluate(measure);inspected++;measurements.push({width,theme,radius,tab:'pool dialog',...state});
     if(state.bad.length||state.overflow>1)failures.push({width,theme,radius,tab:'pool dialog',...state});
     await page.keyboard.press('Escape');
@@ -127,11 +127,11 @@ async function wordgen(page) {
   await page.getByRole('button',{name:'키워드 뽑기',exact:true}).click();
   await page.waitForFunction(was=>[...document.querySelectorAll('.wg-card h3')].map(e=>e.textContent).join()!==was,wgFirst.join());
   assert.ok((await wgWords()).includes(wgFirst[0]));assert.equal((await wgWords()).length,5);
-  await page.getByRole('button',{name:'보관함에 저장',exact:true}).click();
+  await page.getByRole('button',{name:'보관함에 저장…',exact:true}).click();
   await page.locator('dialog[open] input').fill('첫 장');await page.keyboard.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('.wordgen .page-head')?.textContent.includes('보관함 1'));
+  await page.waitForFunction(()=>document.querySelector('.wordgen .page-head')?.textContent.includes('보관함1'));
   await page.waitForTimeout(300);assert.equal(mock.get('wordgen','saved-sets')[0].title,'첫 장');
-  await page.getByRole('link',{name:'보관함 1',exact:true}).click();assert.ok(page.url().endsWith('?tab=saved'));
+  await page.getByRole('link',{name:/^보관함 ?1$/,exact:true}).click();assert.ok(page.url().endsWith('?tab=saved'));
   await page.reload();await page.locator('.wordgen .item').waitFor();
   assert.equal(await page.locator('.wordgen .item b').textContent(),'첫 장');
   // one shell for every app: from this app to another and back, no document is loaded, and the app takes its own away

@@ -41,7 +41,7 @@ const MEASURE = (rules) => {
     if (Math.abs(dy) > rules.centre) out.bad.push({ where: label, what: 'icon·text centre', value: dy });
   }
   // rows of chips, rows of buttons: same height, same centre
-  for (const row of document.querySelectorAll('.chips, .actions, .section-head, .cal-nav, header nav, header .app-bar, .note-head, .pick-row, ul.tasks > li, .vault-head')) {
+  for (const row of document.querySelectorAll('.chips, .actions, .section-head, .cal-nav, header nav, header .app-bar, .note-head, .pick-row, ul.tasks > li, .head-line')) {
     if (!vis(row)) continue;
     const kids = [...row.children].filter((k) => vis(k) && !['DIALOG'].includes(k.tagName));
     if (kids.length < 2) continue;
@@ -109,7 +109,7 @@ const MEASURE = (rules) => {
 
   await visit('/calendar', '.cal-grid');
   await page.click('.cal-day.today .cal-num');
-  await page.click('.cal-day-panel button:text-is("+ 일정")');
+  await page.click('.cal-day-panel button:text-is("새 일정…")');
   await page.waitForSelector('dialog[open]');
   await page.fill('dialog input[name=summary]', '랩 미팅');
   await page.check('dialog label.check input');
@@ -135,7 +135,7 @@ const MEASURE = (rules) => {
   await page.keyboard.press('Escape');
   await visit('/apps', '.catalog .store-card');
   await measure('store');
-  await visit('/app/vault', '.store-head');
+  await visit('/app/vault', '.page-head .app-icon');
   await measure('app');
   await visit('/settings', '.value');
   await measure('settings');

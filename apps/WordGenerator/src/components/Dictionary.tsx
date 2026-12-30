@@ -39,10 +39,10 @@ export const Dictionary: React.FC<DictionaryProps> = ({ lexicons, keywords, onAd
     <section className="card section">
       <div className="wg-find">
         <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="단어 찾기" aria-label="단어 찾기" />
-        <button type="button" className="secondary" onClick={onOpenPool}>어휘 추가 &amp; 중복 검사</button>
+        <button type="button" className="secondary" onClick={onOpenPool}>어휘 추가…</button>
       </div>
       <Choice label="품사" value={part} onChange={setPart}
-              options={[['all', `전체 ${num(stats.total)}`], ...keysOf(WORD_PARTS).map(p => [p, `${WORD_PARTS[p].label} ${num(stats.byPart[p])}`] as [WordPartType, string])]} />
+              options={[['all', '전체', stats.total], ...keysOf(WORD_PARTS).map(p => [p, WORD_PARTS[p].label, stats.byPart[p]] as [WordPartType, string, number])]} />
       {found.length === 0 ? <p className="empty muted">찾는 단어가 없습니다.</p> : (
         <ul className="wg-words-list">
           {found.slice(0, limit).map(x => (

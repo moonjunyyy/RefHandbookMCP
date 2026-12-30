@@ -12,11 +12,11 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   // (m3a) what a model wants to do in the site's apps (src/acts.ts): what it is, before and after, and the three answers
   await open('/approvals', 'main .item');
   const act = (n) => `main section:nth-of-type(1) > .item:nth-of-type(${n})`;
-  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일 (9)' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기|할 일 더하기|일정 고치기|할 일 3개 더하기|할 일 지우기|노트 고치기|노트 더하기', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
+  step('앱에서 하려는 일이 맨 앞에 선다 — 새 앱, 적을 것, 지울 것', (await texts('main section:nth-of-type(1) > h2')).join() === '앱에서 하려는 일9' && (await texts('main section:nth-of-type(1) .item-head b')).join('|') === '앱 내기: 실험 일지|글타래에 적기|글타래에 둔 것 지우기|할 일 추가|일정 편집|할 일 3개 추가|할 일 지우기|노트 편집|노트 추가', JSON.stringify(await texts('main section:nth-of-type(1) .item-head b')));
   step('바뀌기 전과 뒤를 함께 보인다', (await texts(`${act(2)} summary`)).join() === '지금 있는 것,바꿀 것' && (await texts(`${act(2)} details[open] pre`)).join() === '["하나", "둘"]' && (await texts(`${act(3)} summary`)).join() === '지울 것', JSON.stringify([await texts(`${act(2)} summary`), await texts(`${act(3)} summary`)]));
   step('답은 셋이다: 이번만, 앞으로 바로, 거절', (await texts(`${act(2)} > .actions button`)).join() === '이번만,이 앱은 앞으로 바로,거절', JSON.stringify(await texts(`${act(2)} > .actions button`)));
   const rows = (n) => page.$$eval(`${act(n)} dl.kv.said dt`, (xs) => xs.map((x) => `${x.textContent}: ${x.nextElementSibling.textContent}`));
-  const day = (s, hour) => (hour ? new Date(s).toLocaleString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) : new Date(`${s}T00:00:00`).toLocaleDateString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }));
+  const day = (s, hour) => (hour ? new Date(s).toLocaleString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : new Date(`${s}T00:00:00`).toLocaleDateString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }));
   step('새 할 일은 적히는 것 전부를 사람의 말로 — 날짜와 반복도', (await rows(4)).join('|') === `할 일: 보고서 쓰기|기한: ${day('2026-12-31')}|반복: 2주마다 월·수, 모두 5번`, JSON.stringify(await rows(4)));
   step('고치는 일은 바뀌는 칸만 전과 뒤로, 때는 보는 사람의 시간대로', (await rows(5)).join('|') === `시작: ${day('2026-12-30T01:00:00Z', true)} → ${day('2026-12-30T05:00:00Z', true)}|장소: 없음 → 세미나실`, JSON.stringify(await rows(5)));
   step('함께 쓰는 것이면 그렇다고 말하고, 그 일정으로 가는 길이 있다', (await texts(`${act(5)} .tag`)).join() === '함께 쓰는 것' && (await texts(`${act(5)} p.muted`)).join().includes('구성원에게도') && (await page.getAttribute(`${act(5)} .item-head a`, 'href')) === '/calendar?e=e7' && !(await texts(`${act(4)} .tag`)).length, JSON.stringify([await texts(`${act(5)} .tag`), await page.$$eval(`${act(5)} .item-head a`, (xs) => xs.map((x) => x.getAttribute('href')))]));
@@ -72,8 +72,8 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await shot('entrusted');
   appr().decided.length = 0;
   await open('/approvals', 'main .item');
-  step('승인: 다른 페이지와 같은 머리 — 앱의 쪽들과 승인의 보기 셋', (await texts('main .page-head nav.tabs a[aria-current]')).join() === '승인' && (await views()).join() === '기다리는 것,앱 맡기기,기능 기록', JSON.stringify([await texts('main .page-head nav.tabs a'), await views()]));
-  step('승인: 첫 화면은 기다리는 것만 보인다 — 실행 · 넓어지는 권한 · 제안된 규칙', (await texts('main section h2')).map((x) => x.replace(/ ?i?$/, '')).join() .startsWith('모델이 요청한 실행 (1),넓어지는 권한 (1),제안된 규칙 (1)'), JSON.stringify(await texts('main section h2')));
+  step('승인: 다른 페이지와 같은 머리 — 앱의 쪽들과 승인의 보기 셋', (await texts('main .page-head nav.tabs a[aria-current]')).join() === '승인' && (await views()).join() === '승인할 것,앱 맡기기,기능 기록', JSON.stringify([await texts('main .page-head nav.tabs a'), await views()]));
+  step('승인: 첫 화면은 기다리는 것만 보인다 — 실행 · 넓어지는 권한 · 제안된 규칙', (await texts('main section h2')).map((x) => x.split(' i')[0]).join().startsWith('모델이 요청한 실행1,넓어지는 권한1,제안된 규칙1'), JSON.stringify(await texts('main section h2')));
   step('넓어지는 권한은 바뀌는 것만 견주어 보인다', (await texts('main section:nth-of-type(2) > .item > dl.kv dt')).join() === 'egress', JSON.stringify(await texts('main section:nth-of-type(2) dl.kv')));
   await page.click('main section:nth-of-type(2) .item > .actions button:text-is("승인")');
   await page.waitForSelector('main .item.decided');
@@ -93,9 +93,9 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   // (m3b) the sandbox (/sandbox…, pages/sandbox.ts): containers, images, units, jobs, and what is still on the host (site-frame U57–U60)
   await page.click('main a:text-is("컨테이너 3개")');
   await page.waitForSelector('main .item');
-  const heads = () => texts('main section > h2');
+  const heads = () => texts('main section > h2, main section > .section-head > h2');
   step('샌드박스: 컨테이너 · 사용량 · 이미지 · 기능 단위 · 작업이 제 메뉴다', page.url().endsWith('/sandbox') && (await views()).join() === '컨테이너,사용량,이미지,기능 단위,작업' && (await texts('main .page-head nav.tabs a[aria-current]')).join() === '샌드박스', JSON.stringify([page.url(), await views()]));
-  step('호스트 위에 남은 것은 컨테이너와 섞이지 않고 옮길 것에 모인다', (await texts('main section:nth-of-type(1) .item-head > a')).join() === 'build,dev' && (await texts('main section:nth-of-type(2) .item-head > a')).join() === 'sci,sci-python' && (await heads())[1].startsWith('옮길 것 (2)'), JSON.stringify(await texts('main .item-head > a')));
+  step('호스트 위에 남은 것은 컨테이너와 섞이지 않고 옮길 것에 모인다', (await texts('main section:nth-of-type(1) .item-head > a')).join() === 'build,dev' && (await texts('main section:nth-of-type(2) .item-head > a')).join() === 'sci,sci-python' && (await heads())[1].startsWith('옮길 것2'), JSON.stringify(await texts('main .item-head > a')));
   step('승인을 기다리는 것이 있으면 그 화면으로 이어진다', (await texts('main p.flash')).join().includes('dev'), JSON.stringify(await texts('main p.flash')));
   await shot('sandbox-containers');
   // (m3c) the disk against its limit, on top of the sandbox's first page (shared/room.ts), and how much is used (src/use.ts)
@@ -120,7 +120,7 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   step('사용량: 처음 잴 때는 재는 중이라 하고, 재고 나면 그 자리에 선다 — 큰 것부터, 오래 그대로인 것은 표시가 붙는다', (await texts('main table.use tbody td:first-child')).map((x) => x.trim()).join('|') === 'runs|notes.txt 7일 넘게 그대로', JSON.stringify(await texts('main table.use tbody td:first-child')));
   await page.waitForSelector('main table.running');
   step('지금 도는 작업은 쓰는 CPU 와 메모리가 한도와 함께 보인다', (await texts('main table.running .meter-label')).join('|') === '2.6 / 4|1.5 GB / 4 GB', JSON.stringify(await texts('main table.running .meter-label')));
-  step('지난 7일은 컨테이너마다 센다. 한도를 넘은 것은 표시가 붙는다', (await texts('main table.use-days tbody tr:nth-child(1) td')).map((x) => x.trim()).join('|') === 'dev|312|4h 13m|6h 7m|3 GB / 8 GB|39 GB / 64 GB' && (await page.$$eval('main table.use-days td:last-child .meter', (ms) => ms.map((m) => m.dataset.tone ?? ''))).join() === ',bad', JSON.stringify(await texts('main table.use-days tbody td')));
+  step('지난 7일은 컨테이너마다 센다. 한도를 넘은 것은 표시가 붙는다', (await texts('main table.use-days tbody tr:nth-child(1) td')).map((x) => x.trim()).join('|') === 'dev|312|4시간 13분|6시간 7분|3 GB / 8 GB|39 GB / 64 GB' && (await page.$$eval('main table.use-days td:last-child .meter', (ms) => ms.map((m) => m.dataset.tone ?? ''))).join() === ',bad', JSON.stringify(await texts('main table.use-days tbody td')));
   await shot('sandbox-use');
   await page.click('main table.use a:text-is("runs")');
   await page.waitForSelector('main .crumbs');
@@ -141,7 +141,7 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   provoke(0);
   await page.fill('main input[name=timeout]', '300');
   await page.check('main .unit-row input[value=ml-python]');
-  await page.click('main button:text-is("폴더 더하기")');
+  await page.click('main button:text-is("폴더 추가")');
   await page.fill('main .mount-row:last-child [name=source]', '/data/tester/papers');
   await page.fill('main .mount-row:last-child [name=target]', '/Papers');
   await page.click('main .policy-form button:text-is("저장")');
@@ -160,7 +160,7 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.click('main .page-head a:text-is("기능 단위")');
   await page.waitForSelector('main .item');
   await page.waitForFunction(() => [...document.querySelectorAll('main [data-size]')].every((x) => x.textContent));
-  step('기능 단위는 이미지별로 서고, 상태 · 크기 · 쓰는 컨테이너를 말한다', (await texts('main section .item-head > a')).join() === 'tool-text,node,ml-python,lean-438,sys:fonts' && (await texts('main .item:nth-of-type(4) .tag')).join() === '짓는 중' && (await texts('main .item:first-of-type p.small a')).join() === 'dev,sci', JSON.stringify(await texts('main section .item')));
+  step('기능 단위는 이미지별로 서고, 상태 · 크기 · 쓰는 컨테이너를 말한다', (await texts('main section .item-head > a')).join() === 'tool-text,node,ml-python,lean-438,sys:fonts' && (await texts('main .item:has(.item-head b:text-is("lean-438")) .tag')).join() === '짓는 중' && (await texts('main .item:has(.item-head b:text-is("tool-text")) p.small a')).join() === 'dev,sci', JSON.stringify(await texts('main section .item')));
   await shot('sandbox-units');
   await page.click('main .item-head a:has-text("ml-python")');
   await page.waitForSelector('main table.builds');
@@ -196,10 +196,10 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   step('파일의 컨테이너 이름에서 그 컨테이너로 돌아온다', page.url().endsWith('/sandbox/containers/dev'), page.url());
   await page.click('main .used-by a:has-text("fsx")');
   await page.waitForSelector('main ol.history');
-  step('기록은 설정 · 본문 · 이력이 한 페이지다', page.url().endsWith('/approvals/records/script/fsx') && (await texts('main section > h2')).join() === '설정,본문,이력 (2)' && (await texts('main dl.kv a')).join() === 'dev', JSON.stringify(await texts('main section > h2')));
-  await page.click('main .meta button.more');
+  step('기록은 설정 · 본문 · 이력이 한 페이지다', page.url().endsWith('/approvals/records/script/fsx') && (await texts('main section > h2')).join() === '설정,본문,이력2' && (await texts('main dl.kv a')).join() === 'dev', JSON.stringify(await texts('main section > h2')));
+  await page.click('main .page-head button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('기록의 ⋯: 이름 바꾸기 · 점검 · 폐기 예정 · 제거', JSON.stringify(await menuItems()) === '["이름 바꾸기…","지금 점검","폐기 예정으로…","제거…"]', JSON.stringify(await menuItems()));
+  step('기록의 ⋯: 이름 바꾸기 · 점검 · 폐기 예정 · 제거', JSON.stringify(await menuItems()) === '["이름 바꾸기…","지금 점검","폐기 예정으로…","은퇴시키기…"]', JSON.stringify(await menuItems()));
   await pick('폐기 예정으로…');
   await page.fill('dialog[open] input', '새 것이 있다');
   await page.keyboard.press('Enter');
@@ -251,7 +251,7 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   const copyPage = await ctx.newPage();
   await copyPage.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
   await on(copyPage).open('/vault/v1/Home.md', '.note-body');
-  await copyPage.click('.vault-side .vault-head button.more');
+  await copyPage.click('.page-head .head-tools button.more');
   await on(copyPage).pick('경로');
   await copyPage.waitForSelector('dialog[open] textarea');
   step('클립보드가 없어도 경로를 직접 복사할 수 있고 가짜 성공을 표시하지 않는다',
