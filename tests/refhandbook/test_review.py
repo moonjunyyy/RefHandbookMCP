@@ -53,6 +53,20 @@ def test_seats_go_to_other_conversations_one_seat_of_a_case_each(w):
     assert [len(v) for v in held.values()] == [1, 1, 1, 1, 0]  # four seats open; the expert waits
 
 
+def test_a_reviewer_is_handed_its_roles_seats_first_and_still_its_share(w):
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    work_api.add(w.s, "claim", "C 는 D 이다", "geo", by="user")
+    t = token(work_api.start(review_role="antithesis"))
+    assert sorted(r[1] for r in seats() if r[4] == t) == ["review:antithesis", "review:antithesis"]  # one seat a case
+    other = new_conversation()  # an ordinary conversation is handed by order, as before
+    assert sorted(r[1] for r in seats() if r[4] == other) == ["review:thesis", "review:thesis"]
+    e = token(work_api.start(review_role="expert"))  # no expert's seat is open: the others fill its share
+    assert len([r for r in seats() if r[4] == e]) == 2
+    with pytest.raises(work_api.WorkError, match="REFUSED"):
+        work_api.start(review_role="judge")
+
+
 def test_a_verdict_stands_only_on_a_clause_that_is_there_and_the_human_turn(w):
     w.topic()
     work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
