@@ -125,6 +125,14 @@ run('plan', async ({ browser, page, step, sleep, mock, open, texts, shot, on, wa
   const en = (await night.textContent('.todo-main')) ?? '';
   step('영어로 읽는 사람에게는 영어로', en.includes('3 days late') && en.includes('Planned') && !/계획|실제|늦게|오늘/.test(en), en.slice(0, 300));
 
+  // ── where the system says every colour
+  const plain = await browser.newContext({ viewport: { width: 1100, height: 800 }, locale: 'ko-KR', forcedColors: 'active' });
+  await mock.install(plain);
+  const forced = await plain.newPage(); watch(forced);
+  await on(forced).open('/todo?v=all&as=plan', '.span-row');
+  const seen = await forced.$$eval('.span-track > .span', (els) => { const page = getComputedStyle(document.body).backgroundColor; return els.map((e) => { const s = getComputedStyle(e); return parseFloat(s.borderTopWidth) > 0 || s.backgroundImage !== 'none' || s.backgroundColor !== page; }); });
+  step('고대비에서도 막대가 보인다', seen.length > 10 && seen.every(Boolean), JSON.stringify(seen));
+
   // ── a phone
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'ko-KR', hasTouch: true, isMobile: true });
   await mock.install(ctx);

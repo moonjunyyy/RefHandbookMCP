@@ -107,3 +107,9 @@ ul.todo-rows { list-style: none; margin: 0; padding: 0; }
   .span-row, .span-axis { grid-template-columns: minmax(0, 1fr) auto; } .span-row { padding-bottom: var(--s2); }
   .span-track { order: 3; grid-column: 1 / -1; } .span-words { grid-column: 1 / -1; }
 }
+/* where the person's system says every colour, a bar would be of the page's own */
+@media (forced-colors: active) {
+  .span, .span-track { forced-color-adjust: none; } .span-track { --muted: CanvasText; --line: GrayText; }
+  .span { background: GrayText; } .span[data-as="real"] { background: Highlight; } .span[data-as="moved"] { border-color: GrayText; } .span[data-as="late"] { border-color: CanvasText; }
+  .span[data-as="over"] { background: repeating-linear-gradient(135deg, CanvasText 0 .2rem, Canvas .2rem .4rem); }
+}
