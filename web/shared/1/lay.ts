@@ -308,7 +308,7 @@ export function guess(boxes: Box[], wires: Wire[], start: string): Map<string, C
 /** How good a picture is: the less the better. Few crossings first, then all of it large on the page, then short arrows that go down. */
 function worth(l: Laid, wires: Wire[], at: Map<string, Cell>, page: { w: number; h: number }, start: string): number {
   const s = at.get(start);
-  let n = CROSS * 1.5 * l.crossings + 600 * Math.max(.8, l.w / page.w, l.h / page.h) + .12 * (l.w + l.h) + (s ? 120 * s.row + 60 * s.col : 0);
+  let n = CROSS * 1.5 * l.crossings + 600 * Math.max(.8, l.w / page.w, l.h / page.h) + 200 * l.w * l.h / (page.w * page.h) + .1 * (l.w + l.h) + (s ? 120 * s.row + 60 * s.col : 0);
   for (const w of wires) {
     const pts = l.ways.get(w.key);
     if (!pts) continue;
