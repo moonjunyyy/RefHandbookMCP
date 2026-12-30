@@ -673,7 +673,8 @@ def pop(
     peek: Annotated[bool, Field(description="List what is queued, take nothing (with lane='feedback': the whole list of reports).")] = False,
 ) -> str:
     """Take the next item: what to do now, with the card that says how. Every user message starts with
-    pop(said=…): where the session was ended before the last reply, it opens the next one and says its name.
+    pop(said=…): where the session was ended before the last reply, it opens the next one, says its name and
+    shows what start shows (what to do when, signals, abilities, topics, memos).
     Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
     g = graphs.G()
     now = time.time()
@@ -683,7 +684,7 @@ def pop(
             from . import work_api  # (it reads this module's names)
 
             s, so = work_api.open_session(g, session, now)
-            opened = f"SESSION {s['id']}{so}\n"
+            opened = "\n".join([f"SESSION {s['id']}{so}", "", *work_api.board(g), ""]) + "\n"
         s = s or _need_session(g, session)
         ensure(g)
         if said.strip():
@@ -707,7 +708,8 @@ def pop(
                 out.append(f"FADED ({len(fade)}): weight under {FADE:g} of priority — do it, push it again, or "
                            "ack(outcome='dropped') with why")
             return opened + "\n".join(out)
-        return f"{opened}{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
+        hand = "IN HAND (taken for you; ack it when done):\n" if opened else ""
+        return f"{opened}{hand}{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
 
 
 def push(

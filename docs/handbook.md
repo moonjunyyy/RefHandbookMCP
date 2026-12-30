@@ -305,8 +305,9 @@ from its topic under a short name (E3, H2), and a node may be routed from severa
 of the same node is refused once, with what the node says now (CONFLICT); repeated with that in view, it
 goes through. A session not used for 12 hours is over; what it left open is open in the topics.
 A conversation ends its session before each reply, and the user may write again: `pop(said=…)`, the call every message begins
-with, then opens the next session and says its name, and so does `start` given a session that is over. Nothing else takes a
-session that has ended: its refusal says when it did.
+with, then opens the next session, says its name and shows what `start` shows (what to do when, signals, abilities,
+topics, memos), so the entry commands are in front at every message; so does `start` given a session that is over. Nothing
+else takes a session that has ended: its refusal says when it did.
 
 **Conversations.** A conversation is the chain of its sessions (`kernel/sessions.py`): each new session carries
 the id of the chain's first one. `pop(said=…)` goes on in the same chain; a new chat that continues earlier work
