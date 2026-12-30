@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The site's pages (src/) and the frame every page imports at run time (frame/ → /auth/static/site.js): front ends over the services' JSON APIs (docs/site.md, docs/frame.md).",
   "scripts": {
-    "build": "tsc --noEmit && node build.mjs",
+    "build": "node build.mjs",
     "check": "tsc --noEmit"
   },
   "devDependencies": {

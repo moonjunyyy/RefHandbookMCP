@@ -13,6 +13,9 @@
 // What another part publishes is asked for at its address when the page runs, never bundled: one instance for all, and a
 // part does not change because another did. A file named by its content is under an assets/ of its part's own (kept for good
 // by the browser, portal/site.py); the addresses above stay, and are asked for again each time.
+//
+// The types are checked first, whoever calls it; `--unchecked` leaves that out (alone.mjs, which builds the same sources many
+// times over). What was built before is gone before that: a build that fails leaves nothing that looks like one.
 
 import { cpSync, readdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -52,7 +55,8 @@ const PARTS = {
   fonts: () => import('./scripts/fonts.mjs'),
 };
 
-const asked = process.argv.slice(2), unknown = asked.filter(x => !(x in PARTS));
+const args = process.argv.slice(2), asked = args.filter(x => !x.startsWith('--')), unknown = asked.filter(x => !(x in PARTS));
 if (unknown.length) { console.error(`no such part: ${unknown.join(', ')} (${Object.keys(PARTS).join(' ')})`); process.exit(2); }
 if (!asked.length) rmSync(OUT, { recursive: true, force: true });
+if (!args.includes('--unchecked')) tsc('tsconfig.json', '--noEmit');
 for (const part of asked.length ? asked : Object.keys(PARTS)) await PARTS[part]();

@@ -356,8 +356,9 @@ sudo deploy/install.sh --back inference  # an app as it was before its last chan
 
 Until the pages app is published, its paths stay with the services that answered them before (the
 installer renders nginx from what is published). The site and the apps of this repository are built together: with the one
-built and another not, the installer stops before it changes anything and says which, so that no address is left with
-nothing to answer it.
+built and another not, or built at different times so that one asks another for what it does not give, the installer stops
+before it changes anything and says which. A build that fails removes the one before it: npm goes on with the other apps
+after an error, and an old `web/dist` beside new apps is what was installed once (0.38.0).
 
 Updates do not refuse anyone:
 

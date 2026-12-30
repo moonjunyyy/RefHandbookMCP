@@ -34,7 +34,7 @@ const node = (...args) => promisify(execFile)(process.execPath, args);
 /** The parts named, built: the site's one after another, the apps three at a time, as nothing of one is another's. */
 const build = async (...parts) => {
   const site = parts.filter(x => !folders[x]);
-  if (site.length) await node(join(at, 'build.mjs'), ...site);
+  if (site.length) await node(join(at, 'build.mjs'), ...site, '--unchecked');
   const left = parts.filter(x => folders[x]);
   await Promise.all([1, 2, 3].map(async () => { for (let x; (x = left.shift());) await node(join(at, 'app.mjs'), folders[x], '--unchecked'); }));
 };
