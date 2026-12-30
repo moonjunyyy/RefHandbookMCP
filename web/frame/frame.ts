@@ -41,9 +41,12 @@ export type FontKind = (typeof FONT_KINDS)[number];
 export interface LookPrefs { palette?: string; colorset?: string; corner?: string; type?: string; heading?: string; mono?: string; size?: string; row?: string; columns?: number; image?: string;
   accent?: string; colors?: Partial<Record<ColorScheme, ThemeColors>>; radius?: number; imageBlur?: number; imageDim?: number;
 }
+/** A value an app declares for its own module ([values] of its app.toml, docs/apps.md). */
+export type Value = string | number | boolean;
 /** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
- * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
-export interface Page { app: string; module: string; paths: string[] }
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below); the
+ * values it declares for its module. */
+export interface Page { app: string; module: string; paths: string[]; values?: Record<string, Value> }
 /** What anyone may open, whoever they are (docs/blog.md): the public host, and the apps that stand there. `opens`: the
  * files such an app shows, by the end of their name, and the address that shows one ({file}: where the file is). */
 export interface Open { id: string; title: string; icon: string; href: string; opens?: Record<string, string> }

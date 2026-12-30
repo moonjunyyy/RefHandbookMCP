@@ -23,7 +23,7 @@ def said(app: dict) -> dict:
 
     return {"app": app["id"], "folder": str(folders[app["id"]]), "build": str(declared.TREE / app["build"]) if "build" in app else "", "storage": "storage" in app,
             "module": at(module), "widgets": at(next((w["module"] for w in app.get("widget", [])), "")), "provides": at(app.get("provides", "")),
-            "paths": [p.replace("@@portal_root@@", root) for p in pages],
+            "paths": [p.replace("@@portal_root@@", root) for p in pages], "values": app.get("values", {}),
             "kinds": {k["name"]: k["href"].replace("@@portal_root@@", root) for k in app.get("kind", [])}}
 
 

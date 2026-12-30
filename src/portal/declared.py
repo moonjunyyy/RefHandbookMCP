@@ -23,6 +23,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .i18n import DEFAULT, LANGS
 
@@ -41,7 +42,7 @@ NO, ASK, YES = "no", "ask", "yes"
 DEEDS: dict[str, tuple[str, ...]] = {"read": (NO, YES), "write": (NO, ASK, YES), "remove": (NO, ASK, YES), "share": (NO, ASK, YES)}
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
         "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask",
-        "kind", "provides", "host", "open", "opens")
+        "kind", "provides", "host", "open", "opens", "values")
 STORAGE = ("items", "size")  # how much a person may keep in an app: how many items, and how large one may be
 FALLBACK = {"serif": "serif-fallback", "mono": "mono-fallback"}  # the fonts after a chosen one, by its group; any other: sans-fallback
 
@@ -195,12 +196,29 @@ def app_of(declared: dict, folder: Path | None = None, storage: dict | None = No
         d = {"static": True} | d | {"build": str((folder or Path()) / d["build"])}
     if d.get("storage"):
         d["storage"] = _storage(app, d["storage"], storage or {})
+    if "values" in d:
+        d["values"] = _values(app, d["values"])
     d["link"] = _links(app, d, words)
     d["code"] = _connect(app, d, words)
     d["widget"] = _widgets(app, d, words)
     d["kind"] = _kinds(app, d, f"{app}." if guest else "", words)
     d["route"] = [_route(app, path, r) for path, r in _tables(app, d, "route").items()]
     return {k: v for k, v in d.items() if v not in ([], "")}
+
+
+VALUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+def _values(app: str, values: Any) -> dict:
+    """[values]: what the app's own module reads by name (its context's `values`, docs/apps.md) — the numbers and words it
+    would otherwise write in its code: intervals, how many, whether. A name is lowercase letters, digits and _; a value
+    a number, a word or true/false."""
+    if not isinstance(values, dict):
+        raise SiteError(f"app {app}: [values] is a table of names and values")
+    for k, v in values.items():
+        if not VALUE_NAME.match(str(k)) or isinstance(v, (dict, list)) or v is None:
+            raise SiteError(f"app {app}: value {k!r}: a name of lowercase letters, digits and _, with a number, a word or true/false")
+    return dict(values)
 
 
 def _storage(app: str, own: bool | dict, site: dict) -> dict:

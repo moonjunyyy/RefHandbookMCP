@@ -1865,7 +1865,18 @@ function pageContext(app, path, host, page = arrive()) {
     return true;
   };
   return {
-    ctx: { ...hostContext(), app, card: frame.cards.find((c) => c.id === app) ?? null, path, base, store: store(app), style, guard: guard2, move },
+    ctx: {
+      ...hostContext(),
+      app,
+      card: frame.cards.find((c) => c.id === app) ?? null,
+      values: frame.pages.find((p) => p.app === app)?.values ?? {},
+      path,
+      base,
+      store: store(app),
+      style,
+      guard: guard2,
+      move
+    },
     clear: () => {
       depart(page, host);
       drafts = [];

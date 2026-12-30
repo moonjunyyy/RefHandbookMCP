@@ -359,6 +359,9 @@ class App:
     # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
     requires: tuple[str, ...] = ()
     routes: tuple[Route, ...] = ()
+    # [values]: the numbers and words its own module reads by name (its page's `values` in /me, the context's `values`;
+    # declared._values checks them)
+    values: dict = field(default_factory=dict, compare=False, hash=False)
 
     def text(self, name: str, lang: str) -> str:
         """`title`, `description`, `about` or `menu`, in `lang` if the file says it there."""
@@ -388,8 +391,8 @@ class Site:
 
     def pages_for(self, groups: set[str] | frozenset[str] = frozenset()) -> list[dict]:
         """What the shell mounts, for someone in `groups`: each app's module and the paths it draws."""
-        return [{"app": a.id, "module": a.module, "paths": list(a.pages)} for a in self.apps
-                if a.module and (not a.groups or set(a.groups) & set(groups))]
+        return [{"app": a.id, "module": a.module, "paths": list(a.pages), **({"values": dict(a.values)} if a.values else {})}
+                for a in self.apps if a.module and (not a.groups or set(a.groups) & set(groups))]
 
     def kinds_for(self, groups: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
         """Where a thing of each kind opens, for someone in `groups`."""
