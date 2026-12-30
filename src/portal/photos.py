@@ -246,6 +246,23 @@ def unmet(db: sqlite3.Connection) -> list[tuple[str, int]]:
     return [("libraries.policy", n)] if n else []
 
 
+def standing(db: sqlite3.Connection) -> None:
+    """Nobody has moved a block yet: a flow that says nothing of it (`at`) is laid out by its arrows, as it was."""
+
+
+def laid(db: sqlite3.Connection) -> list[tuple[str, int]]:
+    """The flows somebody laid out by hand: 0.38.0 lays every flow out itself."""
+    n = sum(any("at" in b for b in d["blocks"]) for _, d, _ in _each(db, "blocks"))
+    return [("libraries.policy", n)] if n else []
+
+
+def unlaid(db: sqlite3.Connection) -> None:
+    """And back: the flows say what they said, and where their blocks stood is in the store's copy."""
+    for lib, d, _ in _each(db, "blocks"):
+        if any("at" in b for b in d["blocks"]):
+            db.execute("UPDATE libraries SET policy = ? WHERE id = ?", (json.dumps(blockflow.unlaid(d), ensure_ascii=False), lib))
+
+
 def to_lead(db: sqlite3.Connection) -> bool:
     return to_flow(db) or any("then" not in b for _, d, _ in _weighing(db) for b in d["blocks"] if b.get("kind") == "weigh")
 
@@ -833,12 +850,14 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                 new[k] = list(dict.fromkeys(folder_name(x) for x in d[k]))
         if "policy" in d:
             new["policy"] = photorules.policy(d["policy"])
-            new["trial"] = {}
+            told = blockflow.unlaid(new["policy"]) != blockflow.unlaid(lib.policy)  # a block that only stands elsewhere says what it said
+            if told:
+                new["trial"] = {}
         moved = any(set(new.get(k, getattr(lib, k))) != set(getattr(lib, k)) for k in ("inbox", "books"))
         if moved or set(new.get("leave", lib.leave)) != set(lib.leave):
             new["trial"] = {}  # it was counted on other folders
         kept.change(lib, **new)
-        if moved or {"leave", "policy"} & set(new):  # another folder's photos come in, or go, or are to be looked at; or all are held to another policy
+        if moved or "leave" in new or ("policy" in new and told):  # another folder's photos come in, or go, or are to be looked at; or all are held to another policy
             hands.ask(lid, walk=moved, anew=True)
         return said(lib)
 

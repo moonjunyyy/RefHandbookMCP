@@ -5,7 +5,7 @@
 
 import { button, flash, h, help, menu, message, replace } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
-import { blockOf, chart, comes, exitsOf, kindOf, lacks, layout, lead, leads, nameOf, onOf, params } from './chart';
+import { blockOf, byHand, chart, comes, exitsOf, inOrder, kindOf, lacks, lead, leads, nameOf, onOf, params, settle } from './chart';
 import type { Block, Counted, Flow, Picked, Way } from './chart';
 import { catches, conditions, filling, regexHelp, variable, variables } from './conditions';
 import type { Kit, ParamOf, Variable, Where } from './conditions';
@@ -44,6 +44,8 @@ export interface Editor {
   whole(): boolean;
   /** Whether a block or an arrow is picked, and letting go of it. */
   picked(): boolean; drop(): void;
+  /** Whether the blocks stand where the person put them; and laid out by the arrows again. */
+  byHand(): boolean; arrange(): void;
   /** Draws the flow anew, for what is said of it; `panel`: and the block beside it, which nobody is writing in. */
   draw(panel?: boolean): void;
 }
@@ -64,11 +66,13 @@ export function editor(o: Editing): Editor {
     pick(what) { picked = what; draw(); if (what && 'step' in what && innerWidth <= 760) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
     link(from, exit, to) {
       const b = blockOf(flow, from);
-      if (!b || !to || to === from) return;
+      if (!b || to === from) return;
       if (comes(kit, flow, to, from)) { flash('error', t('화살표가 왔던 블록으로 돌아갑니다. 한 방향으로만 지나갑니다.')); return; }
       change(() => lead(b, exit, to));
     },
     remove: takeOut,
+    may: (from, to) => !comes(kit, flow, to, from),
+    place: at => change(() => settle(kit, flow, at), '', false),  // it says what it said
     add: (from, exit, at) => menu({ x: at.right, y: at.bottom }, [{ title: t('여기에 넣을 블록'), items: kinds(from, exit) }]),
   }, { note: o.note, mark: o.mark });
   const kinds = (from: string, exit: string): { label: string; run: () => void }[] => tables.blocks.map(x => ({ label: x.label, run: () => { put(x.id, from, exit); } }));
@@ -79,6 +83,7 @@ export function editor(o: Editing): Editor {
   function change(run: () => void, of = '', then = true): void {
     const was = JSON.stringify(flow);
     run();
+    if (byHand(flow)) settle(kit, flow);
     if (JSON.stringify(flow) === was) return;
     if (!of || past.at(-1)?.of !== of) past.push({ flow: was, of });
     bad = '';
@@ -140,7 +145,7 @@ export function editor(o: Editing): Editor {
 
   // ── what is picked ──
   function goesTo(b: Block, exit: string, words: string): HTMLElement {
-    const now = leads(b, exit), may = [...layout(kit, flow, () => 0).values()].map(p => p.b).filter(x => x !== b && !comes(kit, flow, x.id, b.id));
+    const now = leads(b, exit), may = inOrder(kit, flow).filter(x => x !== b && !comes(kit, flow, x.id, b.id));
     const el = h('select', { onchange: () => {
       const v = el.value;
       if (v.startsWith('+')) { const was = now; const one = put(v.slice(1), b.id, exit); if (!was) picked = { step: one }; } else change(() => lead(b, exit, v));
@@ -195,7 +200,7 @@ export function editor(o: Editing): Editor {
       if (a) { replace(panel, h('h3', null, t('화살표')), h('p', { class: 'small muted' }, nameOf(kit, a)), h('div', { class: 'exits' }, goesTo(a, exit, `${kindOf(kit, a).exits.find(e => e[0] === exit)![1]} →`))); return; }
     }
     if (!b) {
-      replace(panel, o.foot(), h('p', { class: 'small muted' }, t('블록을 누르면 여기서 고칩니다. 화살표의 + 로 그 자리에 블록을 넣고, 블록의 점을 다른 블록으로 끌어 잇습니다.')));
+      replace(panel, o.foot(), h('p', { class: 'small muted' }, t('블록을 누르면 여기서 고칩니다. 누른 뒤 끌면(키보드로는 Alt+방향키) 자리가 바뀝니다. 블록의 점이나 화살표 끝을 다른 블록으로 끌면 이어지고, 점을 빈 곳에 놓거나 화살표의 + 를 누르면 새 블록을 넣습니다.')));
       return;
     }
     const kind = kindOf(kit, b), found = h('div', { class: 'found', 'aria-live': 'polite' }), exits = kind.exits.map(e => e[0]);
@@ -215,6 +220,7 @@ export function editor(o: Editing): Editor {
   }
   return {
     el: drawn.el, panel, flow: () => flow, back, canBack: () => past.length > 0, refuse,
+    byHand: () => byHand(flow), arrange: () => { change(() => { for (const b of flow.blocks) delete b.at; }, '', false); drawn.fit(); },
     picked: () => picked !== null, drop() { picked = null; draw(); }, draw(whole = false) { if (whole) draw(); else { drawn.draw(); o.drawn(); } },
     set(next, isFresh = false) {
       if (isFresh) { flow = structuredClone(next); bad = ''; if (picked && 'step' in picked && !blockOf(flow, picked.step)) picked = null; draw(); return; }

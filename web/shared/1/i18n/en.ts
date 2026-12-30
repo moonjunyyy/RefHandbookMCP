@@ -180,7 +180,7 @@ export default {
   '조건을 잇는 법': 'How the conditions are joined',
   '하나라도 맞을 때': 'Any of them holds',
   '화살표': 'Arrow',
-  '블록을 누르면 여기서 고칩니다. 화살표의 + 로 그 자리에 블록을 넣고, 블록의 점을 다른 블록으로 끌어 잇습니다.': 'Press a block to change it here. The + on an arrow puts a block there; drag the dot of a block onto another to join them.',
+  '블록을 누르면 여기서 고칩니다. 누른 뒤 끌면(키보드로는 Alt+방향키) 자리가 바뀝니다. 블록의 점이나 화살표 끝을 다른 블록으로 끌면 이어지고, 점을 빈 곳에 놓거나 화살표의 + 를 누르면 새 블록을 넣습니다.': 'Press a block to change it here. Press and drag it (or Alt and an arrow key) to move it. Drag the dot of a block, or the end of an arrow, onto another block to join them; let the dot go over empty ground, or press the + on an arrow, to put in a new block.',
   '{name} 을(를) 넣는 꼴': 'How {name} is put in',
   '괄호 {n}': 'Bracket {n}',
   '{h}시간 {m}분': '{h} h {m} min',

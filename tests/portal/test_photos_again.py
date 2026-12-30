@@ -351,3 +351,33 @@ def test_what_0_32_0_kept_comes_back_to_the_letter_and_the_rest_as_far_as_it_cou
         now = {k: json.loads(p) for k, p in db.execute("SELECT id, policy FROM libraries")}
         assert now["names"] == old["names"] and [b["id"] for b in now["weighs"]["blocks"]] == ["w", "x", "g"] and now["weighs"]["blocks"][0] == weigh("w", near)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_right'").fetchone()
+
+
+def test_where_the_blocks_stand_is_kept_with_the_policy_and_an_older_release_does_without(tmp_path):
+    path, flow = tmp_path / "vault.db", {"start": "f", "blocks": [to("f", "{yyyy}", "g"), to("g", "나머지")]}
+    laid = flow | {"blocks": [b | {"at": [0, i]} for i, b in enumerate(flow["blocks"])]}
+    db = stores.connect(path, vault.FORM, isolation_level=None)
+    db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [(k, "alice", k, "x", k, '[""]', "[]", json.dumps(p), "{}", "alice", 1.5, "[]") for k, p in {"laid": laid, "not": flow}.items()])
+    assert photorules.policy(laid) == laid and photos_.laid(db) == [("libraries.policy", 1)]
+    db.close()
+    stores.back(path, vault.FORM, len(vault.FORM.steps) - 1)
+    with closing(sqlite3.connect(path)) as db:
+        assert {k: json.loads(p) for k, p in db.execute("SELECT id, policy FROM libraries")} == {"laid": flow, "not": flow}
+
+
+def test_a_block_that_only_stands_elsewhere_changes_nothing_that_was_counted(client, key, site):  # noqa: F811
+    h = as_user(key)
+    lid = made(client, h)["id"]
+    flow = {"start": "f", "blocks": [to("f", "화면", "w"), weigh("w", {"kind": "near", "by": "look"})]}
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": flow})
+    client.post(f"{API}/{lid}/try", headers=h, json={"policy": flow})
+    settled(client, h, lid)
+    policy = lambda: client.get(f"{API}/{lid}/policy", headers=h).json()  # noqa: E731
+    was = policy()
+    assert was["trial"]["n"]
+    laid = was["policy"] | {"blocks": [b | {"at": [i, 0]} for i, b in enumerate(was["policy"]["blocks"])]}
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": laid})
+    now = policy()
+    assert now["trial"] == was["trial"] and now["policy"] == laid and piles(client, h, lid)["judged"] == piles(client, h, lid)["judge"]
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": laid | {"start": "w"}})
+    assert not policy()["trial"].get("n")

@@ -143,6 +143,17 @@ def test_what_cannot_be_is_refused_in_words_and_says_which_block():
     assert blockflow.read(KIT, {"start": "m", "blocks": [make("m", "v", "text", text="x", find="(", sum="?")]})["blocks"][0] == make("m", "v", "text", text="x", find="", with_="", sum="")
 
 
+def test_where_the_blocks_were_put_is_kept_and_says_nothing():
+    f = {"start": "a", "blocks": [ask("a", ("subject", "has", "봄"), yes="b"), box("b", "봄")]}
+    laid = f | {"blocks": [b | {"at": at} for b, at in zip(f["blocks"], ([0, 1], [3, 0]))]}
+    kept = blockflow.read(KIT, laid)
+    assert [b["at"] for b in kept["blocks"]] == [[0, 1], [3, 0]] and blockflow.read(KIT, kept) == kept
+    assert blockflow.unlaid(kept) == blockflow.read(KIT, f) and "at" not in json.dumps(blockflow.read(KIT, f))
+    for bad in ([0], [0, -1], [0, 200], [0, 1.5], [True, 0], "0,1", None):
+        with pytest.raises(FlowError):
+            blockflow.read(KIT, f | {"blocks": [f["blocks"][0] | {"at": bad}, f["blocks"][1]]})
+
+
 def test_what_does_not_change_is_worked_out_once_and_a_pattern_has_its_time(monkeypatch):
     things = Letters(*MAIL)
     where = blockflow.conditions(KIT, {"of": [dict(zip(("field", "op", "value"), VOL)), {"field": "subject", "op": "has", "value": "호"}]})

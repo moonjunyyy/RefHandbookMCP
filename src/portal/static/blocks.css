@@ -20,6 +20,12 @@
 .chart-add { cursor: pointer; } .chart-add circle { fill: var(--card); stroke: var(--line); } .chart-add path { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; }
 .chart-add:is(:hover, :focus-visible) { outline: none; } .chart-add:is(:hover, :focus-visible) circle { fill: var(--accent); stroke: var(--accent); } .chart-add:is(:hover, :focus-visible) path { stroke: var(--accent-text); }
 
+.port-hit, .flow-end { fill: transparent; } .port-hit { cursor: crosshair; } .flow-end { cursor: grab; }
+.flow-edge-under { fill: none; stroke: var(--soft); stroke-width: 7; }  /* where two cross, one goes over the other */
+.chart-block.aim .chart-shape { stroke: var(--accent); stroke-width: 3; } .chart-block.no-aim { opacity: .4; }
+.chart-block.lifted { cursor: grabbing; opacity: .85; } .chart-block.lifted .chart-shape { stroke: var(--accent); stroke-width: 2.5; }
+.chart-place { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
+
 /* beside it the block that is picked: what is filled in for it, what it says of what comes to it, where its arrows lead */
 .blocks-panel { min-width: 0; } .blocks-panel > * { margin: 0 0 var(--s3); } .blocks-panel .conditions { width: auto; }
 .blocks-panel .condition { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); } .blocks-panel .condition :is(select, input) { flex: 1 1 8rem; min-width: 0; }
