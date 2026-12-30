@@ -255,6 +255,19 @@ def test_an_amount_that_is_another_thing_is_not_asked_about():
     assert not [i for i in r.items if i.kind == "plan"]  # nor what was spent for what is planned
 
 
+@pytest.mark.parametrize("text", [
+    "## 사용\n| 날짜 | 시약 | 양 |\n|---|---|---|\n| 12/1 | 에탄올 | 50 |\n", "## 거래처\n| 이름 | 전화 |\n|---|---|\n| 가 | 021234567 |\n", "## 목표\n| 항목 | 목표 | 실제 |\n|---|---|---|\n| 걸음 | 10000 | 8000 |\n",
+    "## 연구 계획\n| 단계 | 기간 |\n|---|---|\n| 설계 | 3 |\n", "| 과목 | 점수 |\n|---|---|\n| 수학 | 90 |\n", "| 날짜 | 거리 | 시간 |\n|---|---|---|\n| 12/1 | 5.2 | 31:20 |\n", "| 전압 | 전류 |\n|---|---|\n| 1.0 | 0.02 |\n",
+    "## 내역\n| 날짜 | 할 일 | 시간 |\n|---|---|---|\n| 12/1 | 청소 | 2 |\n", "## Plan\n| Step | Days |\n|---|---|\n| Build | 3 |\n", "## Transactions\n| Date | Isolation | Retries |\n|---|---|---|\n| 2026-12-01 | serial | 3 |\n"])
+def test_a_plan_or_a_use_of_something_else_makes_no_book(text):
+    """Notes of a laboratory have plans, targets, uses and records too."""
+    assert money.marks(text, "실험/2026-12.md", TODAY) == set()
+
+
+def test_a_plan_by_items():
+    assert said("## 예산\n| 품목 | 단가 | 수량 | 금액 |\n|---|---|---|---|\n| 렌즈 | 100,000 | 2 | 200,000 |\n| 거울 | 50,000 | 4 | 200,000 |\n", "과제/2026-12.md") == [("plan", [("", "렌즈", "", 200000, "out"), ("", "거울", "", 200000, "out")])]
+
+
 def test_numbers_that_are_not_said_to_be_money_are_not():
     text = "| 날짜 | 체중 |\n|---|---|\n| 12/1 | 70.2 |\n"
     assert money.read(text, "일지/2026-12.md", TODAY)[0].kind == "none" and money.marks(text, "일지/2026-12.md", TODAY) == set()

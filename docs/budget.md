@@ -51,8 +51,8 @@ a table that may be a plan or not; a column that was taken where another would h
 the answer is written into the note, as a heading over the table or as the usual word before the column's own (`금액 (결제 A)`), so that it is
 seen in Obsidian and nothing is remembered elsewhere. `읽은 표` at the foot of the page says how each table was read.
 
-A note is not a book for having numbers in it: they have to say that they are money, by their heading, a currency, or the heading over the
-table. Two currencies are never added; the one most used is the book's, and the others are named beside it.
+A note is not a book for having numbers in it: they have to say that they are money, by the column's heading (금액, 출금), a currency, or what the
+table, its note or its folder is called (예산, 가계부). A plan, a target or a use of something else, as notes of a laboratory have, is none. Two currencies are never added; the one most used is the book's, and the others are named beside it.
 
 ## 3. How it is written
 

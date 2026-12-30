@@ -3,6 +3,12 @@
 # writes into a note, in the language of who asks. `maybe`: words that say it only where nothing says it better.
 # A heading is compared without its spaces, its case and what it has in brackets; 이용금액 is taken for 금액, as it ends in it.
 
+# What a heading, a note or a folder is called where money is kept: numbers under it are money though nothing else says so. A plan or a
+# use of something else has the words below too, and no word of these.
+[table.money]
+ko = ["돈", "예산", "가계부", "지출", "수입", "소비", "비용", "경비", "생활비", "용돈", "결제", "회계", "장부", "살림", "통장", "계좌", "집행", "편성"]
+en = ["Money", "Budget", "Expenses", "Expense", "Spending", "Income", "Costs", "Finance", "Finances", "Ledger", "Bank", "Accounts"]
+
 [table.plan]
 ko = ["계획", "예산", "배정", "한도", "목표"]
 en = ["Plan", "Budget", "Planned", "Budgeted", "Allocated", "Allocation", "Target"]

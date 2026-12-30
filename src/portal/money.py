@@ -435,6 +435,8 @@ def _fit(role: str, i: int, c: Column, known: set[str]) -> float:
 def assign(columns: list[Column], roles: tuple[str, ...], known: set[str]) -> dict[str, int]:
     """Each role to one column at most, and each column to one role, so that all of them together fit the best."""
     fit = {(r, i): s for r in roles for i, c in enumerate(columns) if (s := _fit(r, i, c, known)) > 0}
+    if "what" not in roles:  # in a plan it is planned by whatever it is called: 품목, 내용
+        fit |= {("category", i): s - 1 for i, c in enumerate(columns) if ("category", i) not in fit and (s := _fit("what", i, c, known)) > 1}
     other = {i for i, c in enumerate(columns) if (n := named("other", c.name)) and n > max((named(r, c.name) for r in roles), default=0)}
     fit = {k: v for k, v in fit.items() if k[1] not in other}
     got: dict[str, int] = {}
@@ -543,6 +545,11 @@ def _about(text: str) -> str:
     return _last("table", ("plan", "spent"), text) or ("spent" if _last("side", ("in", "out"), text) else "")
 
 
+def _moneyed(text: str) -> bool:
+    """Whether what is called this is about money."""
+    return bool(_last("table", ("money",), text)) or not {w for lang in words()["table"]["money"].values() for w in lang if len(w) < 2}.isdisjoint(re.findall(r"\w+", nfkc(text)))
+
+
 def look(table: Table, path: str, today: date, known: set[str] = frozenset()) -> Read:  # type: ignore[assignment]
     """What one table is and says."""
     rows = [r.cells for r in table.rows]
@@ -572,11 +579,10 @@ def look(table: Table, path: str, today: date, known: set[str] = frozenset()) ->
     if not held:
         out.kind = "none"
         return out
-    if not any(c.marked or any(named(r, c.name) >= MAYBE for r in NUMBERS) for c in held) and not any(_about(x) for x in table.over[-1:]):
-        # numbers that do not say they are money, under no heading that says it: of a folder of money they may be, elsewhere they are not
-        far = any(_about(x) for x in texts)
-        if not far or all(bare(c.name) for c in held):
-            out.kind = "" if far and "date" in spent else "none"
+    if not any(c.marked or _moneyed(c.name) or any(named(r, c.name) >= MAYBE for r in ("amount", "out", "in")) for c in held):  # numbers that do not say they are money
+        far = any(_moneyed(x) for x in texts)
+        if not far or not any(_about(x) for x in table.over[-1:]) and not any(named(r, c.name) >= HAS for r in ("plan", "real") for c in held) and all(bare(c.name) for c in held):
+            out.kind = "" if far and "date" in spent else "none"  # among notes of money they are asked about, elsewhere they are something else
             return out
     out.kind, out.sure = _kind(table.over, columns, out.when, name, spent, plan)
     if not out.kind:
@@ -829,7 +835,7 @@ def pasted(text: str, today: date, categories: Iterable[str] = (), take: int | N
         body = [Row(i, full_(r).cells, []) for i, r in enumerate(rows) if i > top]
         if take is not None and take < width:
             head.cells[take] = f"{word('column', 'amount', 'ko')} ({head.cells[take]})"  # as it would be said in a note
-        reads = [look(Table(head, [""] * width, body, [word("table", "spent", "ko")]), "", today, known)]
+        reads = [look(Table(head, [""] * width, body, [word("side", "out", "ko")]), "", today, known)]
     use = [r for r in reads if r.kind == "spent"]
     if not use:
         return [line(x, today, categories) for x in text.replace("\r", "").split("\n") if x.strip()], None
