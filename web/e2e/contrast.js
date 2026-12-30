@@ -4,6 +4,7 @@
 // editing, the widget dialog, the store, an app's page, the settings, the calendar with a day open, its week,
 // and the event dialog, the notes read and edited, the board and a share's copy. The first line is the total (run.sh reads it);
 // then the worst offenders.
+// touched: SCHEME light dark
 const { chromium } = require('playwright');
 const mock = require('./mock');
 const boardMock = mock.of('board');

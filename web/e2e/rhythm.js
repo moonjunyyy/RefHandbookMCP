@@ -20,6 +20,7 @@
 //   R18 a named value of a record's card (a table on a phone) is as high as its name.
 // Three windows: a phone with a finger (390px), a narrow window (768px) and a wide one (1280px). First line of the
 // output: "rhythm: N pages × 3 windows, violations: M"; then each place once, with the windows it holds at.
+// touched: by page
 const { chromium } = require('playwright');
 const fs = require('fs');
 const { PAGES, BASE, context } = require('./pages');

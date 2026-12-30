@@ -66,7 +66,7 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 | `src/i18n/index.ts`, `src/i18n/en.ts` | 앱의 말. 한국어가 원문이고 영어는 읽는 사람만 받는다 |
 | `src/*.css` | 앱만의 스타일. 그것을 입는 모듈이 `export const styles = wears(new URL('./app.css', import.meta.url))` 로 말한다(`docs/frame.md` §1.8). 남의 페이지와 홈에 그려지는 것은 `parts.css` · `widgets.css` 로 갈라, 거기서 제 페이지의 것까지 받지 않게 한다. 색과 길이는 사이트의 토큰으로만 적는다 |
 | `src/lib/` | 여러 화면이 함께 쓰는 것이 있으면 |
-| `e2e/*.js` | 화면 시험. `web/e2e/kit.js` 의 `run` 위에 쓰고, `web/e2e/run.sh` 가 찾아 돌린다 |
+| `e2e/*.js` | 화면 시험. `web/e2e/kit.js` 의 `run` 위에 쓰고, `web/e2e/run.sh` 가 찾아, 고친 것이 닿는 것만 돌린다(`docs/tests.md`) |
 | `e2e/site.js` | 시험의 모의 사이트(`web/e2e/mock.js`)가 이 앱의 서비스 대신 할 답과 그 상태(`mock.of('todo')`), 폭 · 배치를 재는 시험이 열어 볼 페이지. 서비스가 다른 앱의 것이면 답은 거기에 있다: 할 일은 캘린더의, 파일은 노트의 서비스다 |
 
 ```sh

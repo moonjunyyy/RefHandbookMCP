@@ -17,10 +17,12 @@
 // measure — and a window cut short must be smaller than the same window at its full height.
 // The sign-in's pages are the server's, rendered by fluid-pages.py into out/ (run.sh). First line of the output:
 // "fluid: N pages × widths, violations: M"; then each violation once with the widths it holds at.
+// touched: by page
 const { chromium } = require('playwright');
 const fs = require('fs');
 
 const { PAGES, BASE, context } = require('./pages');
+const APART = !process.env.ONLY || !PAGES.length;  // what is of no page in particular: once, not with each (tests/touched)
 const MOUSE = Array.from({ length: 81 }, (_, i) => 320 + 20 * i);   // 320 … 1920
 const FINGER = Array.from({ length: 40 }, (_, i) => 320 + 20 * i);  // 320 … 1100
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,7 +120,7 @@ const MEASURE = (finger) => {
       }
     }
     // a switch takes Enter: the sign-in's and a page of the site's own
-    for (const [path, ready] of [['/auth/login', 'section.card form'], ['/vault/v1/Ideas/Operators.md', '.note-body']]) {
+    for (const [path, ready] of APART ? [['/auth/login', 'section.card form'], ['/vault/v1/Ideas/Operators.md', '.note-body']] : []) {
       await page.setViewportSize({ width: 1100, height: 900 });
       await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' });
       await page.waitForSelector(ready);
@@ -168,7 +170,7 @@ const MEASURE = (finger) => {
     await ctx.close();
   }
   // two windows of one measure (min(width, 1.6 × height)) have one scale; a window cut short is a smaller one
-  {
+  if (APART) {
     const ctx = await context(browser, false, 1440);
     const page = await ctx.newPage();
     await page.goto(`${BASE}/account/`, { waitUntil: 'networkidle' });
