@@ -278,8 +278,7 @@ def test_an_answer_to_a_conversation_that_is_over_waits_for_it(w):
 
 def test_the_start_that_opens_the_next_session_shows_the_board_and_pop_opens_none(w):
     work_api.end(w.s)
-    with pytest.raises(HandbookError, match="pop takes the queue's items and opens none"):
-        workqueue.pop(w.s, said="go on")
+    assert workqueue.pop(w.s, said="go on").startswith(f"SESSION {w.s} IS OVER")  # its record, read only
     out = work_api.start(w.s, said="go on")  # the user wrote again after the reply
     assert out.startswith("SESSION ")
     for head in ("DO (what you see", "SIGNALS (", "CAN (", "IN HAND (taken for you"):

@@ -81,7 +81,7 @@ def test_what_a_conversation_handed_on_comes_back_when_it_goes_on(w):
     assert "HANDED ON" in out
     out = work_api.start(w.s, said="go on")
     s2 = token(out)
-    assert "1 item(s) it handed on are back" in out
+    assert "item(s) it handed on are back" in out  # the task and the intake of its message (U96)
     g = graphs.G()
     assert g.db.execute("SELECT count(*) FROM k_queue WHERE session = ? AND text = 'check the second chart'", (s2,)).fetchone()[0] == 1
 

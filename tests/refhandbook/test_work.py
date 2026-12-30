@@ -79,8 +79,8 @@ def test_a_conversation_that_goes_on_after_its_session_ended_gets_the_next_one(w
     """end closes a session before each reply; the user writes again, and start(session, said=…) opens the next one —
     pop takes the queue's items and opens no session."""
     work_api.end(w.s)
-    with pytest.raises(HandbookError, match=rf"no open session '{w.s}' \(it ended at .*start\(session='{w.s}', said=…\) opens the next one"):
-        workqueue.pop(w.s, said="and now the second part")
+    record = workqueue.pop(w.s, said="and now the second part")  # its record may be read; it is not taken over (U76)
+    assert record.startswith(f"SESSION {w.s} IS OVER (it ended at ") and "nothing was taken, queued or opened" in record
     out = work_api.start(w.s, said="and now the second part")
     new = token(out)
     assert new != w.s and out.startswith(f"SESSION {new} ({w.s} is over: this conversation goes on in {new})")
@@ -320,7 +320,8 @@ def test_a_session_that_wrote_nothing_ends_and_only_an_open_directive_is_carried
     with pytest.raises(WorkError, match="only an open directive is carried"):
         work_api.carry(w.s, w.add("object", "the chart", by="user"), "why")
     idle = Work(w.hb)
-    assert idle.end() == f"ENDED {idle.s}: 0 nodes changed"
+    out = idle.end()  # what it did not do stays in the queue for another session (U96), the intake of its message too
+    assert out.startswith(f"ENDED {idle.s}: 0 nodes changed\nHANDED ON (shared lane") and "card: sys-intake" in out
 
 
 def test_what_the_model_writes_cannot_stand_under_the_users_line(w):

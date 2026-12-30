@@ -69,7 +69,7 @@ def test_no_research_module_page_or_rule_is_left_and_no_code_reads_a_ledger_tabl
 
 def test_what_a_conversation_is_given_at_load_is_one_order_and_arrives_whole():
     text = server.INSTRUCTIONS
-    assert text.startswith("start is the first tool call of every conversation")
+    assert text.startswith("start opens a session: the first call of a conversation")
     assert len(text) <= server.MAX_INSTRUCTIONS <= 1000  # a client cuts what is long: nothing after the cut arrives
     assert "research" not in text and "ledger" not in text and " if " not in text.split("\n")[0]
 

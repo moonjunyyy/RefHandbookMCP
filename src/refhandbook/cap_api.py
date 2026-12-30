@@ -304,6 +304,9 @@ def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
                    f"lists it under {work_api.DUE_HEADING}.")
     if item:
         out.append(f"{BESIDE}. Item {item} of the queue is this job: once it has ended, pop and ack hand it to you with what it came to.")
+    elif workqueue.watched(ws.g, j["id"]):
+        out.append(f"{BESIDE}. A job is no item of the queue: once it has ended, its read-back comes up in this conversation's"
+                   " queue, and pop and ack hand it to you with what it came to.")
     else:
         out.append(f"{BESIDE}, and ask after it between one piece and the next: job(action='check', id='{j['id']}')."
                    + ("" if plans else " With session= the queue would hand it to you."))

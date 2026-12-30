@@ -6,11 +6,12 @@ the order leads to, and it stays short (MAX_INSTRUCTIONS, tested). Everything el
 
 MAX_INSTRUCTIONS = 900
 INSTRUCTIONS = """\
-start is the first tool call of every conversation: before anything else, and whatever the message says. \
-It returns what you have (the session, the item in hand, what is queued) and what to do when.
-You have a queue; you do not keep work in mind. The user wrote → start(session=<the last one>, said=…): start opens sessions, pop takes the queue's next item. An item in hand → do it, then \
-ack it with what it came to and the work it opened (queue=[…]); ack hands you the next. Something turns up → \
-push it in the same message. What can be looked up → search beside the work. Nothing left → reply, end.
-A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
-Computation runs in the user's sandbox: shell (a command line in it), files, job (lookup "sandbox")."""
+start opens a session: the first call of a conversation, or of a new chat going on with an earlier one (session=<its id>), \
+whatever the message says; each later message is pop(session, said=…). It returns what you have and what to do when.
+Four things, as account, process, thread, procedure; each starts and ends on its own, and no end ends another:
+account: the user's store, graph, shared queue, review cases (opened by a write, ended when their seats have judged);
+session, a process: one conversation's memory and fork of /work, open across replies until end or 12 h unused;
+job, a thread: a sandbox command from launch to its end, read back as a task;
+task, a procedure call: one atomic queue item, run by its card, from being queued to its ack.
+A session that is over can be read (pop with its id), not taken over. One node holds one statement."""
 assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS

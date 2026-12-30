@@ -9,7 +9,7 @@
     set      one field of one node.
     link     one edge.            unlink  take one edge away.
     carry    keep one open directive past this session, with the reason.
-    end      close the session: what it pushed and did not do is handed on to the shared queue.
+    end      close the session when its process ends: it lets go of what it held; its tasks stay in the queue.
 
 Each command does one thing to the graph, directly: there is no second store behind it. What a node may hold
 is checked where it is written (one statement, short); what a topic's nodes must satisfy is the work
@@ -182,28 +182,15 @@ def _close_fork(g: Graph, sid: str, how: str = "merge") -> list[str]:
     return said["lines"]
 
 
-def _carry_fork(old: str, new: str) -> None:
-    """The conversation goes on in `new`: what its fork has not merged yet (its commands still run) goes along, so the next
-    turn sees what they write (site-frame E110). Never stops the session."""
-    from .agents import forks
-
-    try:
-        F = forks.at_store(graphs.hb().path)
-        if F is not None:
-            F.carry(old, new)
-    except Exception:  # noqa: BLE001,S110 — the fork then merges when its commands end, and the new session begins its own
-        pass
-
-
 def open_session(g: Graph, before: str = "", now: float | None = None, role: str = "",
                  seats: bool = True) -> tuple[dict[str, Any], str]:
     """A session for a conversation, and the words that say so. `before`: the one it named, which is over — the
-    conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again).
+    conversation goes on in the new one (a new chat that goes on with earlier work).
 
     A conversation is the chain of its sessions (handbook-entry-graph U70, A52): the new session carries its label, the
     first session's id. It goes on only from the chain's last session: a session already gone on from starts a new
     conversation. Going on, what the conversation read counts (gates.opened, gates._read: unless changed since), its
-    fork goes along, and what it handed on to the shared lane comes back. A new conversation begins from nothing."""
+    tasks it left in the queue come back first, and its earlier session's record can be read; the fork is this session's own (U99)."""
     now = time.time() if now is None else now
     old = sessions.known(g, before, STORE) if before.strip() else None
     conv, then = "", ""
@@ -223,10 +210,10 @@ def open_session(g: Graph, before: str = "", now: float | None = None, role: str
     leavings.begin(g, leavings.folder(graphs.hb().path), s["id"], old["id"] if old else "")
     back = 0
     if old is not None and not then:
-        _carry_fork(old["id"], s["id"])
-        back = workqueue.take_back(g, conv, s["id"])
+        back = workqueue.take_back(g, conv, s["id"])  # its fork is its own (U99): the earlier one merges at its end
     scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat", "conversation": conv})
-    # other conversations' reviews, mandatory; none for a session an agent's block opens (`seats`, local-inference U40)
+    # other conversations' review seats, mandatory: every session takes its share (U97), a reviewer run its role's first;
+    # none for a session an agent's block opens (`seats`, local-inference U40)
     handed = "".join(f"\n{x}" for x in review.assign(g, s["id"], now, role)) if seats else ""
     return s, _said_so(before, old, then, s, conv, back) + handed
 
@@ -273,11 +260,11 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
 
 DO = """\
 DO (what you see → what you do; read it here each time, it is not to be remembered)
-  the user wrote                          → start(session=<its last session>, said=<what they said, in a few words>), first, every message
+  the user wrote, the session is open     → pop(session, said=<what they said, in a few words>), first, every message
   a new chat goes on with earlier work    → start(session=<its last session>)
   an item is in hand                      → do that item and nothing else → ack(item, response=<what it came to>)
   it holds more than one piece of work    → ack(…, queue=[<each piece, in order>]), before the first is begun
-  something new turns up (a failure, a fix, a check, a job to read back, a file to send)
+  something new turns up (a failure, a fix, a check, a file to send)
                                           → push(session, text) in the same message, then go on
   a step of the card begins IF, and holds → ack(…, branch='<its number>'): only that card is queued
   it rests on what can be looked up       → search beside it, in the same message (card sys-search)
@@ -285,7 +272,7 @@ DO (what you see → what you do; read it here each time, it is not to be rememb
   this service itself stood in the way    → push(session, <what you did, what happened, what would help>, lane='feedback')
   only the user can settle it             → push(session, text, lane='wait'): put to them at the reply
   a call is refused                       → it says what to fix: fix it, call again
-  HAVE has nothing next                   → reply to the user, then end(session)"""
+  HAVE has nothing next                   → reply to the user; the session stays open for the next message"""
 
 
 def _feedback() -> list[str]:
@@ -451,12 +438,12 @@ def board(g: Graph) -> list[str]:
 
 
 def start(
-    session: Annotated[str, Field(description="The last session of the conversation to go on with (after a break, or in a new chat that continues it): what the conversation read counts unless changed since, and what it handed on comes back. Empty: a new conversation. A session the conversation already went on from begins a new one.")] = "",
+    session: Annotated[str, Field(description="The last session of the conversation to go on with (after a break, or in a new chat that continues it): what the conversation read counts unless changed since, and the tasks it left come into the new session. Empty: a new conversation. A session the conversation already went on from begins a new one.")] = "",
     said: Annotated[str, Field(description="What the user said, in a few words: its intake is the first item.")] = "",
     review_role: Annotated[str, Field(description="Only a reviewer's run that the user set up (a scheduled task) names one: thesis, antithesis or expert. That role's review seats are handed first; the other roles' still fill the session's share. Empty in every other conversation.")] = "",
 ) -> str:
-    """Open this conversation's session. The first call of every conversation, whatever the message says:
-    it returns the session token every write names, what you have (the item in hand, what is queued, the plans
+    """Open a session: the memory of one process (a conversation, a run), open across its replies until end or 12 h
+    unused. It starts here and nowhere else. It returns the session token every write names, what you have (the item in hand, what is queued, the plans
     whose awaited work has ended), what to do when, what can be done here (abilities), and what is known."""
     role = (review_role or "").strip().lower()
     if role and role not in review.ROLES:
@@ -880,10 +867,10 @@ def end(
     fork: Annotated[str, Field(description="What becomes of this session's fork of /work: merge (into /work for everyone; "
                                            "the default) · keep (kept apart, merged or discarded later with fork()) · discard.")] = "merge",
 ) -> str:
-    """Close the session, before the reply. Nothing holds it open: what it pushed and did not do goes to the
-    shared queue, an error in a topic it worked in is queued there for the next session of that topic, and the
-    open directives of those topics are listed (they stay in their topics). Its fork of /work is merged (or kept, or
-    discarded) once its commands have ended; what does not merge is queued to be reconciled, not asked about."""
+    """Close the session when its process ends; one unused for 12 h is over by itself. It lets go of what it held and
+    ends nothing else: its unfinished tasks stay in the queue for another session, its jobs go on, a review seat goes
+    back. An error in a topic it worked in is queued there; its fork of /work is merged (or kept, or discarded) once its
+    commands have ended."""
     g = G()
     with g.tx():
         s = _session(g, session)

@@ -1098,7 +1098,7 @@ def test_a_block_that_opens_a_handbook_session_works_in_it_and_the_next_turn_goe
     brief = seen["briefs"][0]
     assert agent["hb_session"] == sid and agent["hb_ended"].startswith(f"ENDED {sid}")
     assert f"session {sid}" in brief and f"SESSION {sid}" in brief and "오소리 이야기" in brief and "REVIEW:" not in brief
-    assert "start is the first tool call" in brief  # the server's orders (instructions.py)
+    assert "start opens a session" in brief  # the server's orders (instructions.py)
     assert {"pop", "ack", "push", "add", "query"} <= seen["tools"][0] and not seen["tools"][0] & {"start", "end", "delete_node"}
     pushed, read = seen["results"][0]
     assert not pushed["error"] and not read["error"] and "n" in read["text"], seen["results"]
