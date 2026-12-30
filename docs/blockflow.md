@@ -10,11 +10,12 @@ what is said here is what any place of the site can have, and knows nothing of p
 | `src/portal/variables.py` | texts with variables in them, the forms a value can take, how two texts compare, sums |
 | `src/portal/names.py` | regular expressions held to texts, in a process of its own that has three seconds |
 | `web/shared/1/blocks.ts` | the editor: the drawing, the block that is picked, taking back |
-| `web/shared/1/chart.ts` | the drawing, laid out by itself |
+| `web/shared/1/chart.ts` | the drawing: blocks, arrows, words on them; blocks moved and joined by hand |
+| `web/shared/1/lay.ts` | where each block stands and which way each arrow goes: figures alone, nothing drawn |
 | `web/shared/1/conditions.ts` | conditions as rows; also by themselves, for a search or for what mail is received (docs/mail.md), where there are no variables |
 | `web/shared/1/words.ts` | the field a text with variables is written in |
 | `src/portal/static/blocks.css` | their sheet, which an app that has a flow wears |
-| `tests/portal/test_blockflow.py`, `web/e2e/blocks.js` | both held to a place that is made up: letters put into boxes |
+| `tests/portal/test_blockflow.py`, `web/e2e/blocks.js` | both held to a place that is made up: letters put into boxes. `web/e2e/drawn.js` judges a drawing |
 
 ## Variables
 
@@ -74,7 +75,8 @@ A field, a signal, a variable or a block more is a line in such a table, with it
 - The things are whatever the kit's functions take, with a length and `keep(key, make)`. A condition without variables is worked
   out for all of them at once and kept; one with variables is asked of those that came to it.
 
-A flow is kept as `{start, blocks: [{id, kind, …what was filled in, …exit: id}]}`. `read` takes it from a page and gives it back
+A flow is kept as `{start, blocks: [{id, kind, …what was filled in, …exit: id, at?: [column, row]}]}`; `at` is there once
+somebody laid the flow out by hand, says nothing to the engine (`unlaid`), and does not make a place count again. `read` takes it from a page and gives it back
 whole, or says what is wrong and in which block. An arrow that leads back is refused; a block nothing leads to is kept.
 
 On the page, an app brings its drawers and hears of changes:
@@ -86,3 +88,29 @@ const flow = editor({ kit: { tables, thing: t('편지'), drawers }, flow: kept, 
 `tried` answers for the block that is being written: which of the things that come to it it is about, and what its variables
 hold in an example. These examples stand beside the variables that are offered. `changed` is called when the flow says something
 else and can be read. A variable that gets another name has it in every text below.
+
+## The drawing
+
+Blocks stand in the cells of a grid; arrows run in the lanes between columns and rows, and through cells nobody stands in. Two
+things hold for every flow, however it was put together or laid out: **no arrow lies on another or goes over a block or over
+another's word**, and all of it is as small as it gets where nobody laid it out. `lay.ts` does it in four steps:
+
+1. **Cells** (`cells`). The first guess is a row for each block under all that lead to it, what a side arrow leads to beside its
+   block. From there, whatever makes the picture better is done until nothing does: a block in another cell, two that change places,
+   a block with all below it moved, the lower part beside the upper as a text goes on in the next column. Better is: fewer crossings,
+   then larger on the page, then shorter arrows with fewer corners that go down. A narrow page has a picture of its own. The search is
+   by the arrows alone, so it does not start again while somebody writes in a block; a block more or less is worked into the picture
+   there is, unless one made anew is much better.
+2. **Ways** (`Grid.find`). For each arrow the cheapest way through the lanes: length, corners, and arrows it would cross.
+3. **Order** (`sort`). In each lane, who runs beside whom so that the fewest cross.
+4. **Widths** (`measure`). Each arrow has a line of its own in its lane, and a lane is as wide as what runs in it and the words at
+   its start. This is why none can lie on another: it is not checked, it cannot be said.
+
+Where two must cross, one goes over the other with a gap in the one below.
+
+**By hand.** A block that is dragged goes along with the pointer, and the others make room where it would stand: into a cell (one that
+stands there takes the cell it came from), between two rows or past an edge (a new one opens). A finger moves the ground, and a
+block only after it was picked. Alt and an arrow key move the block that has the focus. From the first move on every block has its
+`at`, a new one is put under or beside what leads to it, and `arrange()` lets the arrows lay it out again. An arrow is drawn from a
+block's dot to a block (one it cannot lead to is dimmed), or to empty ground, where a new block is asked for; the end of an arrow
+that is there can be taken to another block.

@@ -139,7 +139,8 @@ gives 0 are out), **much** 3, **some** 2, **little** 1.
 A rule that says nothing (a photo without a place, for a rule by place) is not counted against the folder. When a `must`
 puts folders out, the rules by nearness ask again among what is left, so the first and the 2,000th nearest are heard alike.
 
-**The page** (`policy.ts`) has the site's editor of flows (`web/shared/1/blocks.ts`), and brings it what is a photo's (`kit.ts`):
+**The page** (`policy.ts`) has the site's editor of flows (`web/shared/1/blocks.ts`; how it is drawn and laid out by hand is in
+docs/blockflow.md), and brings it what is a photo's (`kit.ts`):
 how a folder and the rules are filled in. A block that is being written says of the photos that come to it how many it is
 about, and shows a few with what it caught, made or named. Every change is tried at once (below), and each arrow says how many
 went by it, each block how often it was right. A photo that waits can be followed down. Nothing is kept until the person keeps it.
