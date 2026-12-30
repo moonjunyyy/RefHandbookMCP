@@ -1,4 +1,5 @@
 """The site's services from the site file (portal/site.py, deploy/site.toml)."""
+import json
 import re
 from pathlib import Path
 
@@ -360,3 +361,11 @@ def test_the_chat_is_an_app_where_the_host_reaches_an_inference_server(tmp_path)
     assert "error_page 401 = @signin;" not in api  # a page's fetch hears its 401 as JSON
     assert "location /apps/inference/api/ {" in out  # the conversations: each person's store
     assert "inference;" in site.render_map(s, "m00nny")
+
+
+def test_the_lock_file_knows_every_app():
+    """`npm ci` (docs/site.md, "Installing") refuses a lock that lacks a workspace: a new app goes into it with `npm install --package-lock-only`."""
+    lock = json.loads((REPO / "package-lock.json").read_text())["packages"]
+    apps = {str(p.parent.relative_to(REPO)): json.loads(p.read_text()) for p in [REPO / "web" / "package.json", *(REPO / "apps").glob("*/package.json")]}
+    said = lambda d: {k: d.get(k, {}) for k in ("dependencies", "devDependencies")}  # noqa: E731
+    assert not [a for a, d in apps.items() if a not in lock or said(lock[a]) != said(d) or f"node_modules/{d['name']}" not in lock]
