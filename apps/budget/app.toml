@@ -1,0 +1,51 @@
+# 가계부 — 노트의 표를 읽어 계획한 돈과 쓴 돈을 견준다. 제 저장소는 없고, 적는 것은 모두 노트의 표에 들어간다.
+# 화면은 이 폴더(src/) · 서버는 노트 서비스의 것(src/portal/budget.py, money.py, tables.py) · docs/budget.md
+id       = "budget"
+icon     = "💰"
+tags     = ["자료"]
+service  = "vault"
+audience = "vault"                             # 노트에 닿는 서비스가 그것이라, 그 서비스의 토큰으로 묻는다
+module   = "app.js"
+pages    = ["/budget"]
+widgets  = "widgets.js"
+build    = "dist"
+
+[kind]
+book = "/budget?book={id}"                     # <볼트>/<폴더>
+
+[widget]
+month = { size = "1x2", ask = ["book"] }
+
+[ask]
+book = { from = { path = "/budget/api/v1/books", list = "books", value = "id", label = "label" } }
+
+[route]
+"/budget/api/" = { as = "api", burst = 40, body = "2m" }
+
+[ko]
+title       = "가계부"
+description = "노트의 표를 읽어 계획한 돈과 쓴 돈을 견주기"
+about       = "볼트의 노트에 적은 예산 표와 쓴 것 표를 알아보고, 분류마다 계획과 실제를 두 막대로 견줍니다. 여기서 적은 것은 그 노트의 표에 들어갑니다. 프로젝트의 볼트에 두면 구성원이 함께 봅니다."
+
+[ko.widget]
+month = { title = "이달의 가계부", description = "분류마다 계획한 돈과 쓴 돈의 두 막대, 많이 쓴 것부터" }
+
+[ko.ask]
+book = { label = "가계부", all = "첫 가계부" }
+
+[ko.kind.book]
+title = "가계부"
+
+[en]
+title       = "Budget"
+description = "Plan against spending, read from your notes"
+about       = "Finds the tables of a plan and of what was spent in the notes of your vault, and holds the two against each other by category. What you write here goes into those tables. In a project's vault its members share it."
+
+[en.widget]
+month = { title = "This month's budget", description = "By category, what was planned and what was spent as two bars, the most spent first" }
+
+[en.ask]
+book = { label = "Book", all = "The first one" }
+
+[en.kind.book]
+title = "book"

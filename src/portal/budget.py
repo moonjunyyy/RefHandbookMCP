@@ -7,7 +7,8 @@ they have, and the sums are made of the notes each time, so that a row changed i
     GET    /budget/api/v1/book?vault=&folder=      what was planned and what was spent: span=month|year|all, at=2026-12
     POST   /budget/api/v1/read                     a line typed, or a statement pasted, read and not written
     POST   /budget/api/v1/rows                     written, each into the table of its month
-    PATCH  /budget/api/v1/rows   DELETE …          a row changed, or taken off
+    PATCH  /budget/api/v1/rows                     a row changed
+    POST   /budget/api/v1/off                      a row taken off
     PUT    /budget/api/v1/plan                     what is planned for a category
     POST   /budget/api/v1/month                    the note of a month, begun as the last one stands
     POST   /budget/api/v1/say                      what a table, or a column of one, is: written into the note as its heading
@@ -41,7 +42,7 @@ NOTE = ".md"
 ROWS = 1000  # written, or read, at once
 PASTE = 400_000  # letters
 TRIES = 4  # a note that Obsidian writes at the same moment is read again
-TIMED = re.compile(r"(?:20\d\d년?(?:[-._ /]?(?:1[0-2]|0?[1-9])월?)?|(?:1[0-2]|0?[1-9])월)")  # a folder that only says when: its book is the one it lies in
+TIMED = re.compile(r"(?:20\d\d년?(?:[-._ /]?(?:1[0-2]|0?[1-9])월?)?|(?:1[0-2]|0?[1-9])월)")  # a folder that only says when: its book is the one it lies in; i18n: data
 KEPT = "CREATE TABLE IF NOT EXISTS money (path TEXT PRIMARY KEY, mtime REAL NOT NULL, by INTEGER NOT NULL, says TEXT NOT NULL)"
 MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 
@@ -259,7 +260,7 @@ def view(b: Book, span: str, at: str) -> dict[str, Any]:
     out["unread"] = [{**_where(n, u.line), "why": u.why, "text": u.text, "counted": u.counted} for n, r in mine for u in r.unread]
     out["unknown"] = [{**_where(n, r.table.head.line), "over": r.table.over[-1:], "broken": r.table.broken, "head": [money.plain(c) for c in r.table.head.cells], "rows": len(r.table.rows)} for n, r in mine if not r.kind]
     out["doubts"] = [{**_where(n, r.table.head.line), "role": r.doubt[0], "columns": [{"n": k, "name": money.plain(r.table.head.cells[k])} for k in r.doubt[1]]} for n, r in mine if r.doubt]
-    out["sums"] = [{**_where(n, line), "said": num(value), "counted": num(real)} for n, r in mine for line, _, value, real, part in added(r) if value not in (real, part)]
+    out["sums"] = [{**_where(n, line), "said": num(value), "counted": num(real)} for n, r in mine if not any(u.why == "amount" for u in r.unread) for line, _, value, real, part in added(r) if value not in (real, part)]
     out["elsewhere"] = sum(bool(r.when.month) and i.month != r.when.month for n, r in mine if span == "month" and r.when.month == at for i in r.items if i.kind == "spent")
     out["tables"] = [{**_where(n, r.table.head.line), "kind": r.kind, "side": r.side, "over": r.table.over[-1:], "rows": len({i.line for i in r.items}), "flipped": r.flipped,
                       "columns": [{"role": role, "name": money.plain(r.table.head.cells[k]) or str(k + 1)} for role, k in sorted(r.columns.items(), key=lambda x: x[1])]} for n, r in mine if r.kind]
@@ -379,7 +380,7 @@ def _cells(r: Read, e: Entry) -> list[str]:
 
 def _lang(r: Read) -> str:
     """The language a table is written in: its headings'."""
-    return "ko" if re.search("[가-힣]", " ".join([*r.table.head.cells, *r.table.over])) else current()
+    return "ko" if re.search("[가-힣]", " ".join([*r.table.head.cells, *r.table.over])) else current()  # i18n: data
 
 
 def _takes(r: Read, side: str) -> bool:
@@ -478,7 +479,7 @@ def _month_as(part: str, month: str, names: list[str]) -> str:
         elif k == "d":
             return part
         elif old.isdigit():
-            two = old[0] == "0" or len(old) == 2 and part[b:b + 1].strip() != "월" and not any((w := money.when_in(x)) and "m" in w[1] and w[1]["m"][1] - w[1]["m"][0] == 1 for x in names)
+            two = old[0] == "0" or len(old) == 2 and part[b:b + 1].strip() != "월" and not any((w := money.when_in(x)) and "m" in w[1] and w[1]["m"][1] - w[1]["m"][0] == 1 for x in names)  # i18n: data
             new = m if two else str(int(m))
         else:
             whole = next(x for x, i in money._MONTHS.items() if i == int(m))
@@ -732,7 +733,7 @@ def say(b: Book, path: str, line: int, was: str, column: int | None, role: str, 
         r = next((r for r in money.read(text, path, b.today) if r.table.head.line == at), None)
         if r is None:
             raise BudgetError(412, t("그 사이 노트가 바뀌었습니다. 다시 열어 보세요."))
-        ko = _lang(r) if re.search("[가-힣]", text) else lang
+        ko = _lang(r) if re.search("[가-힣]", text) else lang  # i18n: data
         if column is None:
             lines = tables.lines_of(text)
             end = "\r" if lines[0].endswith("\r") else ""
@@ -760,8 +761,10 @@ def guess(b: Book) -> Callable[[str], str]:
     return lambda what: whole.get(bare(what)) or (first.get(bare(what.split()[0]), "") if what.split() else "")
 
 
-def reading(b: Book, text: str) -> dict[str, Any]:
-    lines, by = money.pasted(text, b.today, categories(b))
+def reading(b: Book, text: str, take: int | None = None) -> dict[str, Any]:
+    names = categories(b)
+    lines, by = money.pasted(text, b.today, names, take)
+    has = {bare(c) for c in names}
     known, last = guess(b), Counter((i.day, i.value, i.side) for _, _, i in b.items() if i.kind == "spent" and i.day)
     names = defaultdict(list)
     for _, _, i in b.items():
@@ -773,9 +776,9 @@ def reading(b: Book, text: str) -> dict[str, Any]:
         key = (x.day, x.value, x.side)
         same = bool(last[key]) and x.value is not None and any(not w or not bare(x.what) or w in bare(x.what) or bare(x.what) in w for w in names[key])
         rows.append({"day": x.day.isoformat() if x.day else "", "category": category, "guessed": bool(category and not x.category), "what": x.what, "amount": num(x.value), "side": x.side,
-                     "currency": x.currency, "why": x.why, "text": x.text, "there": same})
+                     "currency": x.currency, "why": x.why, "text": x.text, "there": same, "fresh": bool(category) and bare(category) not in has})
     return {"rows": rows, "more": max(0, len(lines) - ROWS), "columns": None if by is None else [{"role": role, "name": money.plain(by.table.head.cells[k]) or str(k + 1)} for role, k in sorted(by.columns.items(), key=lambda x: x[1])],
-            "doubt": None if by is None or by.doubt is None else {"role": by.doubt[0], "columns": [money.plain(by.table.head.cells[k]) or str(k + 1) for k in by.doubt[1]]}}
+            "doubt": None if by is None or by.doubt is None else {"role": by.doubt[0], "columns": [{"n": k, "name": money.plain(by.table.head.cells[k]) or str(k + 1)} for k in by.doubt[1]]}}
 
 
 # ── the service
@@ -831,7 +834,7 @@ def mount(app: FastAPI, reach: Reach) -> None:
     @app.get(f"{PREFIX}/books")
     def books(request: Request):
         uid = reach.gate(request)
-        today = day(request.query_params.get("today"))
+        today = day(request.query_params.get("today") or date.today().isoformat())
         there, out = reach.reachable(uid), []
         for rec in there.values():
             of: dict[str, dict[str, Any]] = {}
@@ -840,9 +843,14 @@ def mount(app: FastAPI, reach: Reach) -> None:
                 b["notes"] += 1
                 b["kinds"] |= {k for k, _ in says if k}
                 b["months"] |= {m for k, m in says if k and m}
-            out += [{"vault": rec.id, "in": reach.called(rec), "shared": reach.shared(rec), "folder": f, "notes": b["notes"], "months": len(b["months"]), "last": max(b["months"], default="")}
+            out += [{"id": f"{rec.id}/{f}", "name": f.rpartition("/")[2] or reach.called(rec), "vault": rec.id, "in": reach.called(rec), "shared": reach.shared(rec), "folder": f, "notes": b["notes"], "months": len(b["months"]), "last": max(b["months"], default="")}
                     for f, b in of.items() if b["kinds"]]
         out.sort(key=lambda b: (b["shared"], -b["months"], b["folder"]))
+        for b in out:  # two that are called the same say whose they are
+            if sum(x["name"] == b["name"] for x in out) > 1:
+                b["label"] = f"{b['name']} · {b['in']}"
+        for b in out:
+            b["label"] = b.get("label", b["name"])
         return {"books": out, "vaults": [{"id": r.id, "name": reach.called(r), "shared": reach.shared(r)} for r in there.values()], "folder": FOLDER.get(current(), FOLDER["en"])}
 
     @app.get(f"{PREFIX}/book")
@@ -856,7 +864,7 @@ def mount(app: FastAPI, reach: Reach) -> None:
 
     @app.post(f"{PREFIX}/read")
     async def read_(request: Request):
-        return await work(request, lambda b, d: reading(b, str(d.get("text") or "")[:PASTE]))
+        return await work(request, lambda b, d: reading(b, str(d.get("text") or "")[:PASTE], d["take"] if isinstance(d.get("take"), int) else None))
 
     @app.post(f"{PREFIX}/rows")
     async def rows(request: Request):
@@ -875,7 +883,7 @@ def mount(app: FastAPI, reach: Reach) -> None:
             return change(b, path_of(b, d.get("path")), int(d.get("line") or 0), str(d.get("was") or ""), to, current()).answer()
         return await work(request, how)
 
-    @app.delete(f"{PREFIX}/rows")
+    @app.post(f"{PREFIX}/off")
     async def off_(request: Request):
         return await work(request, lambda b, d: take_off(b, path_of(b, d.get("path")), int(d.get("line") or 0), str(d.get("was") or "")).answer())
 

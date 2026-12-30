@@ -144,7 +144,7 @@ def test_a_row_is_changed_and_taken_off(desk):
     assert lines[14:16] == ["| 12/4 | 식비 | 점심 | 11,000 |", "| 12/3 | 식비 | 저녁 | 9,500 |"]  # the next had its day from this one, and keeps it
     assert desk.do("PATCH", "rows", **at, to={"day": "2026-12-04", "category": "", "what": "", "amount": 1}, ok=False).status_code == 412
     row = next(i for i in desk.see()["out"][0]["items"] if i["what"] == "점심")
-    undo = desk.do("DELETE", "rows", **{k: row[k] for k in ("path", "line", "was")})["undo"]
+    undo = desk.do("POST", "off", **{k: row[k] for k in ("path", "line", "was")})["undo"]
     assert by(desk.see())["식비"] == (400000, 0)
     desk.do("POST", "undo", undo=undo)
     assert by(desk.see())["식비"] == (400000, 11000)
@@ -218,7 +218,7 @@ def test_what_is_pasted_is_read_before_it_is_written(desk):
 def test_a_book_is_not_a_way_into_the_rest_of_the_vault(desk):
     desk.write("가계부/2026-12.md", OWN)
     for d in ({"path": "Home.md", "line": 0, "was": "# Home"}, {"path": "../x.md", "line": 0, "was": ""}):
-        assert desk.do("DELETE", "rows", **d, ok=False).status_code == 404
+        assert desk.do("POST", "off", **d, ok=False).status_code == 404
         assert desk.do("PATCH", "rows", **d, to={"day": TODAY, "amount": 1}, ok=False).status_code == 404
     assert desk.do("POST", "undo", undo=[{"path": "Home.md", "text": "", "sha256": ""}], ok=False).status_code == 404
     assert desk.do("POST", "month", folder="../..", at="2026-12", ok=False).status_code == 400 and desk.do("POST", "month", folder=".obsidian", at="2026-12", ok=False).status_code == 400
@@ -247,7 +247,7 @@ def test_whatever_form_a_table_has_a_row_goes_in_and_out_of_it(desk, path, text,
     assert sum(g["spent"] for g in after["out"]) == pytest.approx(sum(g["spent"] for g in before["out"]) + value) and after["sums"] == before["sums"]
     now, was = desk.text(path).split("\n"), text.split("\n")
     assert len(set(now) - set(was)) <= 2 + ("합계" in text or "Total" in text)
-    desk.do("DELETE", "rows", **{k: new[k] for k in ("path", "line", "was")})
+    desk.do("POST", "off", **{k: new[k] for k in ("path", "line", "was")})
     left = desk.text(path)
     assert left.replace("\n| | | | |", "") == text.replace("\n| | | | |", "")
 

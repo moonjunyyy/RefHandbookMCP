@@ -48,7 +48,7 @@ The to-dos of a day also stand on the page of today, where what is left is put o
 ## Planned and done
 
 The third look, 계획과 실제 (`?as=plan`): a row a to-do, the bar of its plan over the bar of what came of it, on one scale of days
-(`apps/todo/src/lib/plan.ts`; the drawing is `apps/todo/src/lib/spans.ts`, docs/frame.md §1.7 R21). Beside what the view holds stands what was
+(`apps/todo/src/lib/plan.ts`; the drawing is `web/shared/1/spans.ts`, docs/frame.md §1.7 R21). Beside what the view holds stands what was
 finished in the last 30 days; the line over them says how many of those were later than planned, and by how much.
 
 | Bar | |

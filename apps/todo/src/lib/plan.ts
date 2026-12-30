@@ -1,17 +1,19 @@
-// What was planned for a to-do against what came of it (docs/todo.md, "Planned and done"), as the bars of ./spans.ts, in
+// What was planned for a to-do against what came of it (docs/todo.md, "Planned and done"), as the shared bars (spans), in
 // days from today. The plan is the first one it had, from the day it was meant for to the day it was due, so that putting it off does
 // not make it look kept. What is not known is not drawn: one finished, or being done, without a word of when it was begun is a dot on
 // its last day.
 
 import { locale } from '/auth/static/site.js';
-import { apart } from './spans';
-import type { As, Bar, Fact, Row } from './spans';
+import type { As, Bar, Fact, Row } from '/apps/site/shared/1/spans.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from '../i18n';
 import { dayKey, daysBetween, fromDay, lengthOf } from './todo';
 import type { Task } from './todo';
 
 export interface Came extends Omit<Row, 'name' | 'open'> { task: Task; start: number; end: number; late: number | null }  // late: of one that is done, how many days after its plan
+
+/** Said of an end against the one that was meant, in days. */
+export const apart = (n: number): string => (n > 0 ? t('{n}일 늦게', { n }) : n < 0 ? t('{n}일 일찍', { n: -n }) : t('계획대로'));
 
 const day = (at: number | string): string => dayKey(new Date(typeof at === 'number' ? at * 1000 : at));
 const date = (key: string): string => fromDay(key).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });

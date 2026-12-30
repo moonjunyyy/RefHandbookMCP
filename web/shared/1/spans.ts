@@ -1,11 +1,10 @@
 // What was planned against what came of it: a row a thing, the plan's bar over the bar of what came, all on one scale of numbers —
 // days, an amount. What the numbers mean, and every word, is the caller's. A row's particulars come up over it, under the pointer or with
-// the focus, and at a tap where there is no pointer; they are also what a screen reader is told of the bars. It knows no to-do: the next
-// app that draws a plan against what came of it takes this module to web/shared/1.
+// the focus, and at a tap where there is no pointer; they are also what a screen reader is told of the bars (docs/frame.md §1, R21). The
+// to-dos draw days with it, the books amounts.
 
 import { h, locale, replace } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
-import { t } from '../i18n';
 
 /** plan: as it was first meant · moved: what was put onto it since · real: what came · over: of that, what went past the end ·
  *  late: past the end, and nothing came. */
@@ -79,7 +78,7 @@ export function spans(rows: Row[], scale: Scale): HTMLElement {
   };
   const card = h('div', { class: 'span-card', role: 'tooltip', hidden: true });
   const el = h('div', { class: 'spans' }, h('div', { class: 'span-lines' },
-    h('div', { class: 'span-axis', 'aria-hidden': 'true' }, h('div', { class: 'span-words' }, marks.filter(m => !near(m.at)).map(m => word(m.at, m.word)), now && word(now.at, now.word, 'now'))),
+    (marks.length > 0 || now) && h('div', { class: 'span-axis', 'aria-hidden': 'true' }, h('div', { class: 'span-words' }, marks.filter(m => !near(m.at)).map(m => word(m.at, m.word)), now && word(now.at, now.word, 'now'))),
     list), card);
   el.style.setProperty('--marks', [now && `linear-gradient(var(--muted) 0 0) ${percent(now.at)} 0 / 2px 100% no-repeat`,
     ...marks.map(m => `linear-gradient(var(--line) 0 0) ${percent(m.at)} 0 / 1px 100% no-repeat`)].filter(Boolean).join(', '));
@@ -126,6 +125,3 @@ export function spans(rows: Row[], scale: Scale): HTMLElement {
   }
   return el;
 }
-
-/** Said of an end against the one that was meant, in days. */
-export const apart = (n: number): string => (n > 0 ? t('{n}일 늦게', { n }) : n < 0 ? t('{n}일 일찍', { n: -n }) : t('계획대로'));

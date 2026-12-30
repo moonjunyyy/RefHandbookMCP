@@ -18,8 +18,8 @@ import { t } from './i18n';
 import { linked } from './lib/linked';
 import { came, sums } from './lib/plan';
 import type { Came } from './lib/plan';
-import { days, spanKeys, spans } from './lib/spans';
-import type { As } from './lib/spans';
+import { days, spanKeys, spans } from '/apps/site/shared/1/spans.js';
+import type { As } from '/apps/site/shared/1/spans.js';
 import { LENGTHS, askTime, cal, comes, dayKey, dayWord, daysBetween, fromDay, hm, hourOf, lateBy, lengthOf, plus, toUtc, todayKey } from './lib/todo';
 import type { Task } from './lib/todo';
 

@@ -1,0 +1,54 @@
+/* The books' page (docs/budget.md): what is looked at, the line that writes, the bars by category, and the rows under them.
+   In the site's tokens only (theme.css; docs/frame.md §1). The bars are the shared ones (spans.css). */
+.budget { --span-said: 9.5rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+.budget > * { margin: 0; min-width: 0; } .budget > :empty { display: none; }
+.budget-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.budget-bar > *, .budget-bar > .segs { margin: 0; } .budget-bar > .segs { margin-left: auto; }
+.budget-which { width: auto; max-width: 100%; font-weight: 600; }
+.budget-when { display: flex; align-items: center; gap: var(--s2); } .budget-when > strong { min-width: 7rem; text-align: center; }
+.budget-step { min-width: var(--control-h); padding: 0 var(--s2); }
+
+.budget-field { display: flex; align-items: flex-start; gap: var(--s2); }
+.budget-field > textarea { flex: 1; min-width: 0; min-height: var(--control-h); margin: 0; resize: none; overflow: auto; } .budget-field > button { flex: none; }
+.budget-read:empty { display: none; } .budget-read { margin-top: var(--s2); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
+.budget-read > * { margin: 0 0 var(--s2); } .budget-read > :last-child { margin-bottom: 0; }
+ul.budget-lines { display: grid; gap: var(--s2); max-height: 60vh; overflow: auto; list-style: none; padding: 0; }
+.budget-lines > li, .budget-edit { display: grid; grid-template-columns: 9.5rem minmax(0, 9rem) minmax(0, 1fr) 8rem auto; align-items: center; gap: var(--s1) var(--s2); }
+.budget-lines:not(.one) > li { grid-template-columns: auto 9.5rem minmax(0, 9rem) minmax(0, 1fr) 8rem auto; }
+.budget-lines :is(input, select), .budget-edit :is(input, select) { width: 100%; margin: 0; } .budget-lines input[type="checkbox"] { width: auto; }
+.budget-lines [inputmode="decimal"], .budget-edit [inputmode="decimal"] { text-align: right; font-variant-numeric: tabular-nums; }
+.budget-hint { grid-column: 1 / -1; color: var(--muted); } .budget-hint .bad { color: var(--bad); }
+.budget-put { min-height: var(--control-h); } .budget-every { display: inline-flex; gap: var(--s2); } .budget-every > input { width: 9rem; margin: 0; }
+.budget-edit { flex: 1; padding: var(--s2); } .budget-edit > .actions { grid-column: 1 / -1; margin: 0; }
+
+.budget-told > * { margin: 0 0 var(--s2); } .budget-told > :last-child { margin-bottom: 0; }
+ul.budget-asks { display: grid; gap: var(--s3); list-style: none; margin: 0; padding: 0; }
+.budget-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); margin: 0; } .budget-ask select { width: auto; margin: 0; }
+
+.budget-bars > * { margin: 0 0 var(--s3); } .budget-bars > :last-child { margin-bottom: 0; }
+.budget-whole .span-row { border-top: 0; } .budget-of { display: block; color: var(--muted); font-variant-numeric: tabular-nums; } .budget-whole .span-row:hover .budget-of { color: var(--text); }
+.budget-side + .budget-side { margin-top: var(--s4); }
+.budget-name { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
+.budget-name:hover { text-decoration: underline; } .budget-name:is([aria-pressed="true"], [aria-current]) { font-weight: 600; }
+.budget .span-row.sel { background: var(--tray); }
+
+.budget-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }
+.budget-head > * { margin: 0; } .budget-head > h2 { font-size: 1.05rem; }
+.budget-head > .actions { display: inline-flex; align-items: center; gap: var(--s3); }
+ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); overflow: hidden; }
+.budget-items > li { display: flex; align-items: center; border-top: 1px solid var(--line); } .budget-items > li:first-child { border-top: 0; }
+.budget-items > li:hover { background: var(--soft); } .budget-items > li > .more { flex: none; margin-right: var(--s1); }
+.budget-item { flex: 1; display: grid; grid-template-columns: 6rem minmax(0, 1fr) minmax(0, auto) minmax(7rem, auto); align-items: baseline; gap: 0 var(--s3); min-width: 0; min-height: var(--control-h); padding: var(--s2) var(--s3);
+  border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
+.budget-item:hover { background: none; } .budget-item:focus-visible { outline-offset: -2px; }
+.budget-day { color: var(--muted); font-size: .92em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.budget-sum { grid-column: -2; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; } .budget-sum.in { color: var(--ok); }
+.budget-items > li:hover :is(.budget-day, .budget-cat) { color: var(--text); }
+.budget-foot { display: grid; gap: var(--s4); } .budget-foot > * { margin: 0; }
+.budget-plan { display: grid; gap: var(--s3); } .budget-plan > label { margin: 0; }
+@media (max-width: 760px) {
+  .budget-bar > .segs { margin-left: 0; }
+  .budget-lines > li, .budget-lines:not(.one) > li, .budget-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+  .budget-lines input[type="checkbox"] { grid-column: 1 / -1; justify-self: start; } .budget-edit { border-bottom: 0; }
+  .budget-item { grid-template-columns: minmax(0, 1fr) auto; } .budget-day { grid-column: 1; grid-row: 2; } .budget-cat { grid-column: 2; grid-row: 2; text-align: right; }
+}

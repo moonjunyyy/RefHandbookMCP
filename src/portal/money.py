@@ -143,7 +143,7 @@ def _currencies() -> str:
 @cache
 def _amount() -> re.Pattern[str]:
     cur = _currencies()
-    return re.compile(rf"(?P<open>\()?\s*(?P<s1>[-+△▲])?\s*(?P<c1>{cur})?\s*(?P<s2>[-+△▲])?\s*(?P<n>[\d.,' ]*\d[\d.,' ]*k?|[\d.,' 억만천백]*[억만천백][\d.,' 억만천백]*)\s*(?P<c2>{cur})?\s*(?P<s3>[-+])?\s*(?(open)\))", re.I)
+    return re.compile(rf"(?P<open>\()?\s*(?P<s1>[-+△▲])?\s*(?P<c1>{cur})?\s*(?P<s2>[-+△▲])?\s*(?P<n>[\d.,' ]*\d[\d.,' ]*k?|[\d.,' 억만천백]*[억만천백][\d.,' 억만천백]*)\s*(?P<c2>{cur})?\s*(?P<s3>[-+])?\s*(?(open)\))", re.I)  # i18n: data
 
 
 @cache
@@ -154,7 +154,7 @@ def currency_of(sign: str) -> str:
 def number(s: str) -> Decimal | None:
     """12,000 · 12 000 · 1.234,56 · 12.5 · 12.000 (money has two decimals at most: those are thousands) · 3만 5천 · 12k"""
     s = s.strip().replace("'", ",")
-    if re.search("[억만천백]", s):
+    if re.search("[억만천백]", s):  # i18n: data
         return _korean(s)
     k = 1000 if s[-1:] in "kK" else 1
     s = s.rstrip("kK").strip()
@@ -175,7 +175,7 @@ def number(s: str) -> Decimal | None:
 
 def _korean(s: str) -> Decimal | None:
     total, rest = Decimal(0), s.replace(" ", "")
-    for unit, much in (("억", 10**8), ("만", 10**4)):
+    for unit, much in (("억", 10**8), ("만", 10**4)):  # i18n: data
         head, found, tail = rest.partition(unit)
         if found:
             part = _small(head) if head else Decimal(1)
@@ -188,7 +188,7 @@ def _korean(s: str) -> Decimal | None:
 
 def _small(s: str) -> Decimal | None:
     total = Decimal(0)
-    for unit, much in (("천", 1000), ("백", 100)):
+    for unit, much in (("천", 1000), ("백", 100)):  # i18n: data
         head, found, tail = s.partition(unit)
         if found:
             part = number(head) if head else Decimal(1)
@@ -197,7 +197,7 @@ def _small(s: str) -> Decimal | None:
             total, s = total + part * much, tail
     if not s:
         return total
-    n = number(s) if not re.search("[억만천백]", s) else None
+    n = number(s) if not re.search("[억만천백]", s) else None  # i18n: data
     return total + n if n is not None else None
 
 
@@ -225,19 +225,19 @@ def currency_in(name: str) -> str:
 
 _MONTHS = {m: i % 12 + 1 for i, m in enumerate("january february march april may june july august september october november december".split())}
 _MONTHS |= {k[:3]: v for k, v in _MONTHS.items()} | {"sept": 9}
-_KO, _EN = "월화수목금토일", ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-_WD = r"(?:[\s,]*\(?\s*(?P<w{n}>[월화수목금토일](?:요일)?|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{{0,6}})\.?\s*\)?,?)?"
-_TM = r"(?P<t>[\sT]+(?:오전|오후|am|pm)?\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)?"
+_KO, _EN = "월화수목금토일", ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # i18n: data
+_WD = r"(?:[\s,]*\(?\s*(?P<w{n}>[월화수목금토일](?:요일)?|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{{0,6}})\.?\s*\)?,?)?"  # i18n: data
+_TM = r"(?P<t>[\sT]+(?:오전|오후|am|pm)?\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)?"  # i18n: data
 _FORMS = [(name, re.compile(rf"{_WD.format(n=1)}\s*{body}{_WD.format(n=2)}{_TM}\s*", re.I)) for name, body in (
-    ("ymd", r"(?P<y>\d{4})\s*[-./년]\s*(?P<m>\d{1,2})\s*[-./월]\s*(?P<d>\d{1,2})\s*[일.]?"),
+    ("ymd", r"(?P<y>\d{4})\s*[-./년]\s*(?P<m>\d{1,2})\s*[-./월]\s*(?P<d>\d{1,2})\s*[일.]?"),  # i18n: data
     ("aby", r"(?P<a>\d{1,2})[-./](?P<b>\d{1,2})[-./](?P<y>\d{4})"),
-    ("abc", r"'?(?P<a>\d{1,2})\s*[-./년]\s*(?P<b>\d{1,2})\s*[-./월]\s*(?P<c>\d{1,2})\s*[일.]?"),
+    ("abc", r"'?(?P<a>\d{1,2})\s*[-./년]\s*(?P<b>\d{1,2})\s*[-./월]\s*(?P<c>\d{1,2})\s*[일.]?"),  # i18n: data
     ("whole", r"(?P<y>20\d\d)(?P<m>\d\d)(?P<d>\d\d)(?:\d{4}|\d{6})?"),
-    ("md", r"(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일?"),
+    ("md", r"(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일?"),  # i18n: data
     ("ab", r"(?P<a>\d{1,2})\s*[-/.]\s*(?P<b>\d{1,2})\.?"),
     ("mon", r"(?P<n>[a-z]{3,9})\.?\s+(?P<d>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?P<y>\d{4}))?"),
     ("dmon", r"(?P<d>\d{1,2})(?:st|nd|rd|th)?[\s-]+(?P<n>[a-z]{3,9})\.?(?:,?[\s-]+(?P<y>\d{4}))?"),
-    ("d", r"(?P<d>\d{1,2})\s*일?"))]
+    ("d", r"(?P<d>\d{1,2})\s*일?"))]  # i18n: data
 
 
 @dataclass(frozen=True)
@@ -304,13 +304,13 @@ class When:
 
 
 _IN = [(name, re.compile(p, re.I)) for name, p in (
-    ("ymd", r"(?<!\d)(?P<y>20\d\d)\s*[-._/년]\s*(?P<m>1[0-2]|0?[1-9])\s*[-._/월]\s*(?P<d>3[01]|[12]\d|0?[1-9])(?!\d)"),
+    ("ymd", r"(?<!\d)(?P<y>20\d\d)\s*[-._/년]\s*(?P<m>1[0-2]|0?[1-9])\s*[-._/월]\s*(?P<d>3[01]|[12]\d|0?[1-9])(?!\d)"),  # i18n: data
     ("whole", r"(?<!\d)(?P<y>20\d\d)(?P<m>1[0-2]|0[1-9])(?P<d>3[01]|[12]\d|0[1-9])(?!\d)"),
-    ("ym", r"(?<!\d)(?P<y>20\d\d)\s*[-._/년]?\s*(?P<m>1[0-2]|0?[1-9])(?:\s*월|(?![\d월일]))"),
-    ("yym", r"(?<!\d)(?P<y>\d\d)년\s*(?P<m>1[0-2]|0?[1-9])\s*월"),
+    ("ym", r"(?<!\d)(?P<y>20\d\d)\s*[-._/년]?\s*(?P<m>1[0-2]|0?[1-9])(?:\s*월|(?![\d월일]))"),  # i18n: data
+    ("yym", r"(?<!\d)(?P<y>\d\d)년\s*(?P<m>1[0-2]|0?[1-9])\s*월"),  # i18n: data
     ("mon", rf"\b(?P<n>{'|'.join(sorted(_MONTHS, key=len, reverse=True))})\b\.?,?\s*(?P<y>20\d\d)?"),
-    ("md", r"(?<!\d)(?P<m>1[0-2]|0?[1-9])\s*월\s*(?P<d>3[01]|[12]\d|0?[1-9])\s*일"),
-    ("m", r"(?<!\d)(?P<m>1[0-2]|0?[1-9])\s*월"),
+    ("md", r"(?<!\d)(?P<m>1[0-2]|0?[1-9])\s*월\s*(?P<d>3[01]|[12]\d|0?[1-9])\s*일"),  # i18n: data
+    ("m", r"(?<!\d)(?P<m>1[0-2]|0?[1-9])\s*월"),  # i18n: data
     ("y", r"(?<!\d)(?P<y>20\d\d)(?!\d)"))]
 _YEAR_BEFORE = re.compile(r"(?<!\d)(20\d\d)\s*$")
 
@@ -615,7 +615,7 @@ def _rows(out: Read, columns: list[Column], today: date) -> None:
             out.sums.append((row.line, {r: a.value for r in money if (a := amount(at(r)))}, text))
             continue
         said = [c for c in row.cells if c.strip()]
-        if all(struck(c) for c in said) or any(is_word("row", "cancelled", at(r)) for r in ("state", "side")) or at("state").casefold() in ("y", "예") and named("state", columns[got["state"]].name) and "취소" in bare(columns[got["state"]].name):
+        if all(struck(c) for c in said) or any(is_word("row", "cancelled", at(r)) for r in ("state", "side")) or at("state").casefold() in ("y", "예") and named("state", columns[got["state"]].name) and "취소" in bare(columns[got["state"]].name):  # i18n: data
             out.unread.append(Unread(row.line, "cancelled", text))
             continue
         day, wrong = None, False
@@ -726,14 +726,15 @@ class Line:
 def _loose() -> re.Pattern[str]:
     cur = _currencies()
     n = r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d+)?k?"
-    return re.compile(rf"(?<![\w.,/:-])[-+]?\s?(?:(?P<c1>{cur})\s?)?(?P<n>(?:(?:{n})?\s?[억만천백]\s?)+(?:{n})?|{n})(?:\s?(?P<c2>{cur}))?(?![\w,/:-])", re.I)
+    return re.compile(rf"(?<![\w.,/:-])[-+]?\s?(?:(?P<c1>{cur})\s?)?(?P<n>(?:(?:{n})?\s?[억만천백]\s?)+(?:{n})?|{n})(?:\s?(?P<c2>{cur}))?(?![\w,/:-])", re.I)  # i18n: data
 
 
-_LOOSE_DAY = re.compile(r"(?<![\w.,/-])(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{4}년\s*\d{1,2}월\s*\d{1,2}일|\d{1,2}월\s*\d{1,2}일|\d{1,2}/\d{1,2}|\d{1,2}일)(?:\s*\([월화수목금토일]\))?(?![\w/-])")
+_LOOSE_DAY = re.compile(r"(?<![\w.,/-])(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{4}년\s*\d{1,2}월\s*\d{1,2}일|\d{1,2}월\s*\d{1,2}일|\d{1,2}/\d{1,2}|\d{1,2}일)(?:\s*\([월화수목금토일]\))?(?![\w/-])")  # i18n: data
 
 
 def line(text: str, today: date, categories: Iterable[str] = ()) -> Line:
-    """점심 12,000 · 12/3 스타벅스 5400 식비 · 어제 택시 만원 · +50000 용돈"""
+    """점심 12,000 · 12/3 스타벅스 5400 식비 · 어제 택시 만원 · +50000 용돈. A category that is known is one wherever it stands; one that is
+    not is the word after the amount."""
     rest, out = nfkc(text[:LONG]).strip(), Line(text=text.strip()[:LONG])
     if m := _LOOSE_DAY.search(rest):
         d = day_of(m[0], lone=True)
@@ -752,15 +753,19 @@ def line(text: str, today: date, categories: Iterable[str] = ()) -> Line:
             out.category = known.get(bare(w), w.lstrip("#"))
             rest = re.sub(rf"(?<!\S){re.escape(w)}(?!\S)", " ", rest, count=1, flags=re.I)
             break
-    found = [(m, a) for m in _loose().finditer(rest) if (a := amount(m[0].replace(" ", "") if re.search("[억만천백]", m[0]) else m[0]))]
+    found = [(m, a) for m in _loose().finditer(rest) if (a := amount(m[0].replace(" ", "") if re.search("[억만천백]", m[0]) else m[0]))]  # i18n: data
     if not found:
         out.why = "amount"
     else:
-        m, a = next(((m, a) for m, a in reversed(found) if a.currency or "," in m["n"] or re.search("[억만천백]", m["n"])), found[-1])
+        m, a = next(((m, a) for m, a in reversed(found) if a.currency or "," in m["n"] or re.search("[억만천백]", m["n"])), found[-1])  # i18n: data
         out.value, out.currency = a.value, a.currency
         if m[0].lstrip().startswith("+"):
             out.side = "in"
-        rest = f"{rest[:m.start()]} {rest[m.end():]}"
+        after = rest[m.end():].split()
+        if not out.category and len(after) == 1 and re.search(r"\w", rest[:m.start()]) and not is_word("side", "in", after[0]):  # 점심 12,000 간식: one of its own making
+            out.category, rest = after[0], rest[:m.start()]
+        else:
+            rest = f"{rest[:m.start()]} {rest[m.end():]}"
     for w in rest.split():
         if is_word("side", "in", w) and len(w) > 1:
             out.side = "in"
@@ -794,8 +799,9 @@ def _headed(rows: list[list[str]]) -> int:
     return -1
 
 
-def pasted(text: str, today: date, categories: Iterable[str] = ()) -> tuple[list[Line], Read | None]:
-    """What was typed or pasted, one line or a statement of many, and how its columns were read where it has some."""
+def pasted(text: str, today: date, categories: Iterable[str] = (), take: int | None = None) -> tuple[list[Line], Read | None]:
+    """What was typed or pasted, one line or a statement of many, and how its columns were read where it has some. `take`: the column that is
+    the amount, where its person has said so."""
     categories = [*categories]
     known = {bare(c) for c in categories}
     found = tables.read(text)
@@ -806,6 +812,8 @@ def pasted(text: str, today: date, categories: Iterable[str] = ()) -> tuple[list
         full_ = lambda r: Row(0, [tables.cell(c) for c in r] + [""] * (width - len(r)), [])  # noqa: E731
         head = full_(rows[top] if top >= 0 else [])
         body = [Row(i, full_(r).cells, []) for i, r in enumerate(rows) if i > top]
+        if take is not None and take < width:
+            head.cells[take] = word("column", "amount", "ko")
         reads = [look(Table(head, [""] * width, body, [word("table", "spent", "ko")]), "", today, known)]
     use = [r for r in reads if r.kind == "spent"]
     if not use:
@@ -839,7 +847,7 @@ def dated(rows: list[str], day: date) -> str:
                 put = ""
             elif k in ("w1", "w2"):
                 name = _KO[day.weekday()] if old[0] in _KO else _EN[day.weekday()]
-                put = name + ("요일" if old.endswith("요일") else "") if old[0] in _KO else (name if old.islower() else name.upper() if old.isupper() else name.capitalize())
+                put = name + ("요일" if old.endswith("요일") else "") if old[0] in _KO else (name if old.islower() else name.upper() if old.isupper() else name.capitalize())  # i18n: data
             elif not old.isdigit():
                 full_ = next(m for m, i in _MONTHS.items() if i == day.month)
                 put = full_ if len(old) > 4 else full_[:3]
@@ -847,7 +855,7 @@ def dated(rows: list[str], day: date) -> str:
             elif k == "y":
                 put = str(day.year)[-len(old):]
             else:
-                put = f"{said[k]:02}" if two or old[0] == "0" or len(old) == 2 and int(old) >= 10 and "월" not in s and not _short(rows, order, day) else str(said[k])
+                put = f"{said[k]:02}" if two or old[0] == "0" or len(old) == 2 and int(old) >= 10 and "월" not in s and not _short(rows, order, day) else str(said[k])  # i18n: data
             new = new[:a] + put + new[b:]
         return raw.replace(s, new.strip()) if s in raw else new.strip()
     return day.isoformat()
@@ -864,7 +872,7 @@ def priced(rows: list[str], value: Decimal, currency: str = "") -> str:
     said = [(r, s) for r, s in said if amount(s)]
     even = value == value.to_integral_value() and not any(re.search(r"\d\.\d{2}\b", s) for _, s in said)
     body = f"{abs(value):,.0f}" if even else f"{abs(value):,.2f}"
-    if said and any(abs(amount(s).value) >= 1000 and "," not in s and not re.search("[억만천백]", s) for _, s in said):  # type: ignore[union-attr]
+    if said and any(abs(amount(s).value) >= 1000 and "," not in s and not re.search("[억만천백]", s) for _, s in said):  # type: ignore[union-attr]; i18n: data
         body = body.replace(",", "")
     sign = "-" if value < 0 else ""
     for raw, s in reversed(said):

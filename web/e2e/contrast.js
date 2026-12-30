@@ -279,6 +279,23 @@ const MEASURE = (scope) => {
   await measure('mail-boxes', 'main');
   await page.setViewportSize({ width: 1100, height: 820 });
 
+  // the books: the bars with a category picked and its particulars up, what is pasted and read, what the notes say that was not understood
+  const books = mock.of('budget');
+  await visit('/budget', '.budget-items li');
+  await page.click('.budget-name:text-is("책")');
+  await page.waitForFunction(() => document.querySelectorAll('.budget-items li').length === 2);
+  await page.waitForTimeout(600);  // the rows come into sight, and what scrolls puts the particulars away
+  await page.hover('.span-row[data-span="out:책"] .span-track');
+  await page.waitForSelector('.span-card:not([hidden])');
+  await measure('budget', 'main');
+  await page.mouse.move(2, 2);
+  await page.fill('.budget-field textarea', '날짜\t내용\t금액\n12/1\t점심\t9,000\n12/2\t저녁\t약간');
+  await page.waitForSelector('.budget-put');
+  await measure('budget-paste', 'main');
+  await books.write('가계부/2025-03.md', '# 3월\n\n| 분류 | 금액 |\n|---|---|\n| 식비 | 300,000 |\n');
+  await visit('/budget?at=2025-03', '.budget-asks li');
+  await measure('budget-asks', 'main');
+
   // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
   boardMock.boardAdmin(true);
   Object.assign(boardMock.board().shares[0], { hidden: true, hidden_why: '확인 중' });
