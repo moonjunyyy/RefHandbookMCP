@@ -1,0 +1,15 @@
+/** A moment: `12. 3. 03:10`, with its year when that is not this one. `zone`: the clock it is read on (a camera's own). */
+export declare const moment: (d: Date, zone?: string) => string;
+/** A day in figures: `12. 3.`, with its year when that is not this one. */
+export declare const day: (d: Date) => string;
+/** The hour alone: `03:10`. */
+export declare const clock: (d: Date) => string;
+/** A moment in a list looked through for what is new: today's by its hour, an older one by its day. */
+export declare const brief: (d: Date) => string;
+/** A moment the services say, in seconds; a dash when there is none. */
+export declare const when: (ts: number | null | undefined) => string;
+/** The whole of a moment, for the words that show when the pointer rests on a short one. */
+export declare const whole: (d: Date) => string;
+export declare const num: (n: number | null | undefined) => string;
+/** A size in bytes as a person reads it: `1.4 MB`. */
+export declare function size(n: number): string;

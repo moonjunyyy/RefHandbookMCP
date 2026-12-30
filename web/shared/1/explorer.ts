@@ -370,7 +370,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     if (at) items.push({ label: t('한 단계 위로'), detail: parentOf(at) || t('맨 위'), run: () => moveTo([e], parentOf(at)) });
     items.push({ label: t('이름 바꾸기·옮기기…'), run: () => move(e) });
     items.push(...(src.extra?.(e) ?? []));
-    items.push({ label: t('지우기'), danger: true, detail: src.trash ?? '', run: () => remove([e]) });
+    items.push({ label: t('지우기…'), danger: true, detail: src.trash ?? '', run: () => remove([e]) });
     return [{ title: e.path, items }];
   }
 
@@ -524,8 +524,8 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   const head = (dir: () => string): HTMLElement => h('p', { class: 'tree-head' },
     src.newFile && button(src.newFile.label, () => newFile(dir()), 'secondary'),
-    src.mkdir && button(t('새 폴더'), () => makeFolder(dir()), 'secondary'),
-    src.upload && button(t('올리기'), () => send(dir()), 'secondary'));
+    src.mkdir && button(t('새 폴더…'), () => makeFolder(dir()), 'secondary'),
+    src.upload && button(t('올리기…'), () => send(dir()), 'secondary'));
 
   takeDrops(tree);
   void fill(tree, '');

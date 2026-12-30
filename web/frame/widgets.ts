@@ -14,7 +14,7 @@ import { Child, h, replace } from './dom';
 import { Card, Param, Placement, Size, Widget, cellsOf, isUnit, sizeOf } from './frame';
 import { HostContext, hostContext } from './app';
 import { locale, t } from './i18n';
-import { api, button, message } from './parts';
+import { api, button, count, message } from './parts';
 
 export interface WidgetContext extends HostContext { card: Card; widget: Widget; size: Size; params: Record<string, string> }
 export type WidgetModule = { default: (host: HTMLElement, ctx: WidgetContext) => void | (() => void) | Promise<void | (() => void)>; styles?: readonly string[] };
@@ -274,6 +274,7 @@ const isGroups = (x: Item[] | ItemGroup[]): x is ItemGroup[] => x.length > 0 && 
 
 /** The title a group of rows goes under (a day, a due, a folder), with its count. */
 export function groupHead(title: Child, aside?: Child): HTMLElement {
+  if (typeof aside === 'number') return h('p', { class: 'items-group' }, h('span', null, title, count(aside)));  // how many: beside the name, as everywhere
   return h('p', { class: 'items-group' }, h('span', null, title), aside !== undefined && aside !== null && h('span', { class: 'items-count' }, aside));
 }
 

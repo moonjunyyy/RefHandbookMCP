@@ -1,0 +1,40 @@
+// How a time, a size and a number are written, in one place for every page (docs/frame.md §1.7 R25). There were nine ways of
+// writing a time: a list of files in twenty-four hours, a run in 오전 · 오후 with a nought before the month, the sign-in's pages as
+// 2026-12-30 02:02. A record or a list says a time in figures, `when`; a heading or a sentence says its day in words
+// (12월 30일 수요일), which is its own toLocaleDateString.
+
+import { locale } from './i18n';
+
+const CLOCK = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
+const dayOf = (d: Date, zone?: string, always = false): Intl.DateTimeFormatOptions => {
+  const year = (x: Date) => x.toLocaleDateString('en', { year: 'numeric', timeZone: zone });
+  return { ...(always || year(d) !== year(new Date()) ? { year: 'numeric' } : {}), month: 'numeric', day: 'numeric', timeZone: zone };
+};
+
+/** A moment: `12. 3. 03:10`, with its year when that is not this one. `zone`: the clock it is read on (a camera's own). */
+export const moment = (d: Date, zone?: string): string => d.toLocaleString(locale(), { ...dayOf(d, zone), ...CLOCK });
+
+/** A day in figures: `12. 3.`, with its year when that is not this one. */
+export const day = (d: Date): string => d.toLocaleDateString(locale(), dayOf(d));
+
+/** The hour alone: `03:10`. */
+export const clock = (d: Date): string => d.toLocaleTimeString(locale(), CLOCK);
+
+/** A moment in a list looked through for what is new: today's by its hour, an older one by its day. */
+export const brief = (d: Date): string => (d.toDateString() === new Date().toDateString() ? clock(d) : day(d));
+
+/** A moment the services say, in seconds; a dash when there is none. */
+export const when = (ts: number | null | undefined): string => (ts ? moment(new Date(ts * 1000)) : '-');
+
+/** The whole of a moment, for the words that show when the pointer rests on a short one. */
+export const whole = (d: Date): string => d.toLocaleString(locale(), { dateStyle: 'long', timeStyle: 'medium', hourCycle: 'h23' });
+
+export const num = (n: number | null | undefined): string => (n ? n.toLocaleString(locale()) : '-');
+
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+/** A size in bytes as a person reads it: `1.4 MB`. */
+export function size(n: number): string {
+  let i = 0, v = n;
+  while (v >= 1024 && i < UNITS.length - 1) { v /= 1024; i++; }
+  return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 })} ${UNITS[i]}`;
+}

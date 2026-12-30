@@ -22,7 +22,7 @@ body > header .brand:hover { color: var(--accent); }
 body > header .brand span { font: var(--label-font); font-weight: 400; letter-spacing: calc(1.5 * var(--label-tracking)); text-transform: var(--label-case); color: var(--muted);
               margin-left: var(--s2); }
 body > header nav { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: nowrap; justify-content: flex-end;
-                    gap: var(--s1) var(--s3); align-items: center; font-size: .9rem; }
+                    gap: var(--s1) var(--s3); align-items: center; font-size: var(--body-size); }
 body > header nav .app-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s1) var(--s3); min-width: 0; flex: 0 1 auto; }
 body > header nav .app-bar > * { flex: none; white-space: nowrap; }
 body > header nav [hidden] { display: none !important; }
@@ -51,7 +51,7 @@ body.carrying, body.carrying * { cursor: grabbing !important; user-select: none;
 .bar-edit > .bar-edit-line ~ li { color: var(--muted); }
 .bar-edit > li:hover { background: var(--soft); }
 .bar-edit > li:hover, .bar-edit > li:hover > :is(.grip, .bar-edit-hint) { color: var(--text); }  /* after the line's: quiet letters are too quiet on it */
-.bar-edit-hint { color: var(--muted); font-size: .88rem; }
+.bar-edit-hint { color: var(--muted); font-size: var(--small-size); }
 .bar-edit-line:not(:last-child) > .bar-edit-hint { display: none; }
 body > header nav a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted); text-decoration: none; padding-block: var(--s1); }
 body > header nav a:hover { color: var(--text); }

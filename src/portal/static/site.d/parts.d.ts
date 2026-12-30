@@ -60,22 +60,48 @@ export declare function appPages(path?: string): {
  * pages, the apps catalog, the settings, the page's help) and the way out. Signed out, only the way in. */
 export declare function header(): void;
 export declare function title(text: string): void;
-/** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
- * to be understood is a page to rename (docs/frame.md §5 R3). */
-/** The head of a page: its heading, and its tabs — the pages of its app (appPages) unless the page gives its own; `views`,
- * a second row, are the ways one page shows its thing (the graph and the tree of one graph). */
-export declare function pageHead(heading: Child, tabs?: {
+/** A place one goes to, by its name: a page beside this one, a view of it; `n` of what waits there, its `sign` before the name,
+ * `off` where it does not open now (its page says why). */
+export interface PageLink {
     href: string;
     label: string;
-}[], views?: {
-    href: string;
-    label: string;
-}[]): HTMLElement;
+    n?: number;
+    sign?: Child;
+    off?: boolean;
+}
+/** What stands with a page's name (docs/frame.md §1.7 R22), each at its place on every page: `about`, what the page is for,
+ * behind the i; `steps`, what moves the name itself (the day before, the day after); `tools`, what is done to the whole of the
+ * page, and its ⋯, at the line's end; `up`, the list this is one of; `says`, its id, its state, its numbers. `own`: the pages
+ * are this one thing's (a photo folder's: its photos, its policy), so the name is the thing's and not the open page's. */
+export interface Head {
+    about?: Child;
+    steps?: Child;
+    tools?: Child;
+    up?: PageLink;
+    says?: Child;
+    own?: boolean;
+}
+/** The head of a page, one order everywhere: its name, its pages — those of its app (appPages) unless the page gives its own —,
+ * the `views` of what it shows, and what it says of itself with the way back first. A page that needs a sentence to be
+ * understood is a page to rename (docs/frame.md §5 R3). */
+export declare function pageHead(heading: Child, tabs?: PageLink[], views?: PageLink[], more?: Head): HTMLElement;
 /** Puts the mark of a row (`.tabs`, `.segs`) on the one that is chosen (aria-current, aria-pressed): one mark, which slides
  * there from where it was, since that is what changed. `name`: the row's, when a page draws it anew. Call it again
  * whenever the choice changes; a row that never calls it shows the choice all the same (parts.css). */
 export declare function settle(row: HTMLElement, name?: string): HTMLElement;
-export declare function section(heading: Child, ...body: Child[]): HTMLElement;
+/** A list's or a card's head (docs/frame.md §1.7 R23): its name, `n` how many there are, `about` it behind the i, what it `says`
+ * besides in small letters; and at the line's end its `tools`: the way to where the rest is, what makes a new one, its ⋯. */
+export interface Heading {
+    name: Child;
+    n?: number;
+    about?: Child;
+    says?: Child;
+    tools?: Child;
+}
+export declare function sectionHead(x: Heading): HTMLElement;
+/** How many there are of what it stands after: a small number, never brackets in the name. */
+export declare const count: (n: number) => HTMLElement;
+export declare function section(heading: Child | Heading, ...body: Child[]): HTMLElement;
 export declare function empty(text: string): HTMLElement;
 /** One line of help, shown when asked for: the only place an explanation lives (§5 R3). */
 export declare function help(text: Child): HTMLElement;
@@ -195,8 +221,8 @@ export declare function go(path: string): void;
 /** A move: a link. Every link to a page of the site goes without a reload, the header's and an app's own alike: the
  * shell takes the press (web/src/main.ts), so a plain `a` is as good. */
 export declare function link(href: string, ...children: Child[]): HTMLAnchorElement;
+/** What makes a new one of a list, on a page of its own: it stands in the list's head as the buttons there do. */
+export declare function newLink(href: string, text: string): HTMLAnchorElement;
 /** The first thing to do on a page that has nothing yet: the one link that looks like a button. */
 export declare function primaryLink(href: string, text: string): HTMLAnchorElement;
-export declare const when: (ts: number | null | undefined) => string;
-export declare const num: (n: number | null | undefined) => string;
 export { lang, prefs };

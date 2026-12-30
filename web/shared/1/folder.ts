@@ -14,8 +14,8 @@
 //
 // A file has a page of its own, which shows what is in it (viewer.ts).
 
-import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu, menuButton, message, num, onMenu, prefs, replace, savePrefs, section, settle, tag } from '/auth/static/site.js';
-import type { Child, FilesView, Json, MenuItem, MenuSection } from '/auth/static/site.js';
+import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu, menuButton, message, num, onMenu, prefs, replace, savePrefs, section, tag, whole as fullTime } from '/auth/static/site.js';
+import type { Child, FilesView, Json, MenuItem, MenuSection, PageLink } from '/auth/static/site.js';
 import { t } from './i18n';
 import { copyText } from './clipboard';
 import { explorer, followed, inside, isHidden, parentOf, quietClick, toTrash, within as under } from './explorer';
@@ -51,23 +51,17 @@ const trimmed = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
 /** The path the page's address names. */
 export const pathHere = () => trimmed(new URLSearchParams(location.search).get('path') ?? '');
 
-/** The places beside the one that is open, a tab each (as SMB's list of shares is a step away); none when it is the only
- * one. `off`: a place that does not open now — its page says why. */
-export function placeSwitch(places: { id: string; name: string; off?: boolean }[], at: string, href: (id: string) => string): HTMLElement | null {
-  return places.length < 2 ? null : settle(h('nav', { class: 'tabs place-switch', 'aria-label': t('저장소') }, places.map(p => {
-    const a = link(href(p.id), mark({ name: p.name, kind: 'dir' }), p.name);
-    if (p.off) a.className = 'off';
-    if (p.id === at) a.setAttribute('aria-current', 'true');
-    return a;
-  })), 'places');
-}
+/** The places beside the one that is open, as pages of their head (as SMB's list of shares is a step away); none when it is the
+ * only one. `off`: a place that does not open now — its page says why. */
+export const placesOf = (places: { id: string; name: string; off?: boolean }[], href: (id: string) => string): PageLink[] | undefined =>
+  (places.length < 2 ? undefined : places.map(p => ({ href: href(p.id), label: p.name, sign: mark({ name: p.name, kind: 'dir' }), off: p.off })));
 
 /** The columns a folder is sorted by: what of an entry is compared, and whether the greatest comes first when pressed. */
 const COLUMNS: { id: string; label: () => string; key(e: Json): string | number; down?: boolean; cls: string }[] = [
   { id: 'name', label: () => t('이름'), key: e => e.name, cls: '' },
   { id: 'kind', label: () => t('종류'), key: e => kindWord(e), cls: 'kind' },
   { id: 'size', label: () => t('크기'), key: e => (e.kind === 'dir' ? e.items ?? 0 : e.size), down: true, cls: 'num' },
-  { id: 'mtime', label: () => t('수정한 때'), key: e => e.mtime ?? 0, down: true, cls: 'time' },
+  { id: 'mtime', label: () => t('바뀐 때'), key: e => e.mtime ?? 0, down: true, cls: 'time' },
 ];
 
 const byName = (a: Json, b: Json) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
@@ -129,7 +123,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     extra: (e): MenuItem[] => [
       ...ways(e.path, e.kind).map(w => ({ label: w.label, detail: w.detail, run: () => goes(w) })),
       ...(e.kind === 'file' ? [{ label: t('브라우저에서 열기'), detail: t('새 탭'), run: () => { window.open(at('/raw', [e.path]), '_blank', 'noopener'); } }] : []),
-      { label: t('정보…'), run: () => about(e.path) },
+      { label: t('정보'), run: () => about(e.path) },
     ],
     upload: ro ? undefined : `${place.files}/upload`,
   }, {
@@ -155,7 +149,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
       i.kind === 'file' && row(t('크기'), `${size(i.size)} (${i.size.toLocaleString()} B)`),
       total && row(t('안에 든 것'), total),
       i.target && row(t('가리키는 곳'), h('code', null, i.target)),
-      row(t('수정한 때'), new Date(i.mtime * 1000).toLocaleString()),
+      row(t('바뀐 때'), fullTime(new Date(i.mtime * 1000))),
       row(t('권한'), h('code', null, modeWord(i.mode))),
       row(t('위치'), h('code', { class: 'where' }, i.where), ' ', button(t('복사'), () => copyText(i.where), 'link'))), { justClose: true });
   }
@@ -217,7 +211,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   /** What the folder's own ⋯ holds: its menu, and the way into the trash. */
   function folderMenu(): MenuSection[] {
     const own: MenuSection[] = path ? entryMenu(path, { kind: 'dir' }, true)
-      : [{ items: [{ label: t('내려받기'), detail: 'zip', run: () => location.assign(at('/download', [''])) }, { label: t('정보…'), run: () => about('') }] }];
+      : [{ items: [{ label: t('내려받기'), detail: 'zip', run: () => location.assign(at('/download', [''])) }, { label: t('정보'), run: () => about('') }] }];
     if (place.trash && !under(place.trash, path)) own.push({ items: [{ label: t('휴지통 열기'), detail: place.trash, run: () => go(place.href(place.trash!)) }] });
     return own;
   }
@@ -230,10 +224,10 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
       ? [h('strong', { class: 'picked' }, t('{n}개 고름', { n: picked.size })),
          button(t('내려받기'), downloadPicked),
          !ro && button(t('옮기기…'), () => view.moveTo(pickedEntries()), 'secondary'),
-         !ro && button(t('지우기'), () => view.remove(pickedEntries()), 'danger'),
+         !ro && button(t('지우기…'), () => view.remove(pickedEntries()), 'secondary danger-text'),
          button(t('고르기 해제'), () => pickOnly([]), 'link')]
-      : [doors('dir'), !ro && button(t('새 폴더'), () => view.makeFolder(path), 'secondary'),
-         !ro && button(t('올리기'), () => view.send(path), 'secondary'),
+      : [doors('dir'), !ro && button(t('새 폴더…'), () => view.makeFolder(path), 'secondary'),
+         !ro && button(t('올리기…'), () => view.send(path), 'secondary'),
          viewButton, menuButton(folderMenu, t('이 폴더의 메뉴'))]);
   }
 
@@ -305,7 +299,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     const es = pickedEntries();
     return [{ title: t('{n}개 고름', { n: es.length }), items: [
       { label: t('내려받기'), detail: 'zip', run: downloadPicked },
-      ...(ro ? [] : [{ label: t('옮기기…'), run: () => view.moveTo(es) }, { label: t('지우기'), danger: true, detail: place.trash ?? '', run: () => view.remove(es) }])] }];
+      ...(ro ? [] : [{ label: t('옮기기…'), run: () => view.moveTo(es) }, { label: t('지우기…'), danger: true, detail: place.trash ?? '', run: () => view.remove(es) }])] }];
   }
 
   const headCell = (c: (typeof COLUMNS)[number]) => {

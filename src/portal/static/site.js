@@ -61,7 +61,7 @@ const EN = {
   "앱": "Apps",
   "설정": "Settings",
   "내 블로그": "My blog",
-  "글 쓰고 고치기": "Write and edit",
+  "글 쓰기와 편집": "Write and edit",
   "내 블로그 만들기": "Make my blog",
   "사이트로": "To the site",
   "로그아웃": "Sign out",
@@ -69,10 +69,11 @@ const EN = {
   "밝게 보기": "Light",
   "어둡게 보기": "Dark",
   "도움말": "Help",
-  "보기": "See it",
+  "보기": "View",
   "보내기": "Send",
   "내용": "Text",
   "불편 알리기": "Report a problem",
+  "불편 알리기…": "Report a problem…",
   "무엇을 하려다 어디서 막혔나요?": "What were you doing, and where did it stop you?",
   "화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.": "The page’s address {at} goes with it. Only you and the administrators see it.",
   "알렸습니다. 답은 보드의 제보에 남습니다.": "Reported. The answer will be under Reports on the board.",
@@ -81,7 +82,6 @@ const EN = {
   "이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다.": "The files of this page did not come. Reload to fetch them again.",
   "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
-  "저장": "Save",
   "취소": "Cancel",
   "열기": "Open",
   "메뉴": "Menu",
@@ -100,7 +100,6 @@ const EN = {
   "많음": "Many",
   "오늘": "Today",
   "가장 많은 날 {n}": "Busiest day {n}",
-  "더보기": "More",
   "앱 바 편집…": "Edit the app bar…",
   "앱 가게": "App store",
   "⋯ 안에 둘 앱": "Apps kept in ⋯",
@@ -922,7 +921,7 @@ function appBar() {
     return { card: c, el };
   });
   const rest = h("div", null);
-  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더 보기"), "aria-label": t("더 보기") }, "⋯"), rest));
   const bar = h("div", { class: "app-bar" }, items2.map((x) => x.el), more);
   const fill = () => {
     const shown = new Set(items2.filter((x) => !x.el.hidden).map((x) => x.card.id));
@@ -1005,7 +1004,7 @@ function header() {
           own.flatMap((c) => [h("a", { href: c.href }, c.title), ...c.links.filter((l) => l.href !== c.href).map((l) => h("a", { href: l.href }, l.label))]),
           h("a", { href: "/apps" }, t("앱")),
           h("a", { href: "/settings" }, t("설정")),
-          heard() && h("button", { type: "button", onclick: () => void report() }, t("불편 알리기")),
+          heard() && h("button", { type: "button", onclick: () => void report() }, t("불편 알리기…")),
           pageHelp && h("button", { type: "button", onclick: () => pageHelp?.() }, t("사용 안내")),
           h("hr"),
           h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
@@ -1056,7 +1055,7 @@ function readerMenu(r) {
       "div",
       null,
       r.blog && h("a", { href: `/@${encodeURIComponent(r.blog)}` }, t("내 블로그")),
-      h("a", { href: on("/blog") }, r.blog ? t("글 쓰고 고치기") : t("내 블로그 만들기")),
+      h("a", { href: on("/blog") }, r.blog ? t("글 쓰기와 편집") : t("내 블로그 만들기")),
       h("hr"),
       h("a", { href: on("/") }, t("사이트로")),
       h("a", { href: on("/settings") }, t("설정")),
@@ -1069,7 +1068,7 @@ function openBar() {
   if (!frame.open.length) return null;
   const open = frame.open.map((o) => frame.reader && o.href.startsWith("/apps/") ? { ...o, href: new URL(o.href, frame.home).href } : o);
   const all = open.map(openLink), rest = h("div", null);
-  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더 보기"), "aria-label": t("더 보기") }, "⋯"), rest));
   const bar = h("div", { class: "app-bar" }, all, more);
   const fill = () => {
     const off = open.filter((_, i) => all[i].hidden);
@@ -1108,20 +1107,28 @@ function schemeButton() {
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
-function pageHead(heading, tabs, views) {
+function pageHead(heading, tabs, views, more = {}) {
   if (typeof heading === "string") title(heading);
+  const at = more.up?.href;
   return h(
     "div",
-    { class: "page-head" },
-    h("h1", null, heading),
-    pagesRow("tabs", tabs ?? appPages()),
-    views && pagesRow("segs", views)
+    { class: "page-head", "data-own": more.own ? "" : null },
+    h(
+      "div",
+      { class: "head-line" },
+      h("h1", null, heading, more.about && [" ", help(more.about)]),
+      more.steps && h("div", { class: "head-steps" }, more.steps),
+      more.tools && h("div", { class: "head-tools" }, more.tools)
+    ),
+    pagesRow("tabs", tabs ?? appPages(), at),
+    views && pagesRow("segs", views, at),
+    (more.up || more.says) && meta(more.up && h("a", { class: "up", href: more.up.href }, more.up.label), more.up && more.says && " · ", more.says)
   );
 }
-function pagesRow(kind, pages) {
+function pagesRow(kind, pages, at) {
   if (pages.length < 2) return null;
   const all = pages.map((x) => x.href);
-  return settle(h("nav", { class: kind }, pages.map((p) => h("a", { href: p.href, "aria-current": tabCurrent(p.href, all) ? "page" : null }, p.label))), all.join(" "));
+  return settle(h("nav", { class: kind }, pages.map((p) => h("a", { href: p.href, class: p.off ? "off" : null, "aria-current": tabCurrent(p.href, all, at) ? "page" : null }, p.sign, p.label, p.n !== void 0 && count(p.n)))), all.join(" "));
 }
 function cut(row) {
   const left = row.scrollLeft > 1, right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
@@ -1168,15 +1175,20 @@ function settle(row, name = "") {
   else requestAnimationFrame(place);
   return row;
 }
-function tabCurrent(href2, all) {
-  const path = location.pathname.replace(/\/$/, "");
-  const norm2 = (x) => x.replace(/\/$/, "");
-  const under = all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/"));
-  const best = under.sort((a, b) => norm2(b).length - norm2(a).length)[0];
+function tabCurrent(href2, all, at) {
+  const norm2 = (x) => x.replace(/[?#].*$/, "").replace(/\/$/, "");
+  const over = (path) => all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/")).sort((a, b) => norm2(b).length - norm2(a).length)[0];
+  const here2 = norm2(location.pathname), best = all.find((x) => norm2(x) === here2) ?? (at && over(norm2(at))) ?? over(here2);
   return best !== void 0 && norm2(best) === norm2(href2);
 }
+const isHeading = (x) => !!x && typeof x === "object" && !Array.isArray(x) && !(x instanceof Node) && "name" in x;
+function sectionHead(x) {
+  const name = h("h2", null, x.name, x.n !== void 0 && count(x.n), x.about && [" ", help(x.about)]);
+  return x.tools || x.says ? h("div", { class: "section-head" }, name, x.says && h("span", { class: "small muted" }, x.says), x.tools && h("div", { class: "head-tools" }, x.tools)) : name;
+}
+const count = (n) => h("span", { class: "badge" }, n.toLocaleString(locale()));
 function section(heading, ...body) {
-  return h("section", { class: "card section" }, heading && h("h2", null, heading), ...body);
+  return h("section", { class: "card section" }, isHeading(heading) ? sectionHead(heading) : heading && h("h2", null, heading), ...body);
 }
 function empty(text) {
   return h("p", { class: "empty muted" }, text);
@@ -1666,13 +1678,37 @@ function go(path) {
 function link(href2, ...children) {
   return h("a", { href: href2 }, ...children);
 }
+function newLink(href2, text) {
+  const a = link(href2, text);
+  a.className = "button secondary";
+  return a;
+}
 function primaryLink(href2, text) {
   const a = link(href2, text);
   a.className = "primary";
   return a;
 }
-const when = (ts) => ts ? new Date(ts * 1e3).toLocaleString(locale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-";
+const CLOCK = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+const dayOf = (d, zone, always = false) => {
+  const year = (x) => x.toLocaleDateString("en", { year: "numeric", timeZone: zone });
+  return { ...always || year(d) !== year(/* @__PURE__ */ new Date()) ? { year: "numeric" } : {}, month: "numeric", day: "numeric", timeZone: zone };
+};
+const moment = (d, zone) => d.toLocaleString(locale(), { ...dayOf(d, zone), ...CLOCK });
+const day = (d) => d.toLocaleDateString(locale(), dayOf(d));
+const clock = (d) => d.toLocaleTimeString(locale(), CLOCK);
+const brief = (d) => d.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? clock(d) : day(d);
+const when = (ts) => ts ? moment(new Date(ts * 1e3)) : "-";
+const whole = (d) => d.toLocaleString(locale(), { dateStyle: "long", timeStyle: "medium", hourCycle: "h23" });
 const num = (n) => n ? n.toLocaleString(locale()) : "-";
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
+function size(n) {
+  let i = 0, v = n;
+  while (v >= 1024 && i < UNITS.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 })} ${UNITS[i]}`;
+}
 function href(kind, id = "") {
   if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
   return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
@@ -1943,9 +1979,9 @@ function unmount(cell) {
     console.warn("widget cleanup", e);
   }
 }
-async function mount(cell, c, w, size = sizeOf(w.size), p) {
+async function mount(cell, c, w, size2 = sizeOf(w.size), p) {
   unmount(cell);
-  const unit = isUnit(size);
+  const unit = isUnit(size2);
   cell.classList.toggle("unit", unit);
   if (unit) {
     replace(cell, tile(c, w.id === LAUNCHER ? c.title : p?.title || w.title));
@@ -1997,7 +2033,7 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
         }
         const mod = await bring(w.href);
         if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
-        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
+        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size2), params });
         if (typeof stop !== "function") return;
         if (m.gone) stop();
         else m.stop = stop;
@@ -2109,7 +2145,7 @@ function ago(when2, now = Date.now()) {
   const ms = (when2 instanceof Date ? when2.getTime() : when2) - now;
   const units = [["year", 31536e6], ["month", 2592e6], ["week", 6048e5], ["day", 864e5], ["hour", 36e5], ["minute", 6e4]];
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
-  for (const [unit, size] of units) if (Math.abs(ms) >= size) return rtf.format(Math.round(ms / size), unit);
+  for (const [unit, size2] of units) if (Math.abs(ms) >= size2) return rtf.format(Math.round(ms / size2), unit);
   return t("방금");
 }
 function mark(el, colour) {
@@ -2133,6 +2169,7 @@ function itemRow(i) {
 }
 const isGroups = (x) => x.length > 0 && "items" in x[0];
 function groupHead(title2, aside) {
+  if (typeof aside === "number") return h("p", { class: "items-group" }, h("span", null, title2, count(aside)));
   return h("p", { class: "items-group" }, h("span", null, title2), aside !== void 0 && aside !== null && h("span", { class: "items-count" }, aside));
 }
 function items(list, none, more) {
@@ -2308,7 +2345,7 @@ function guide(id, title2, steps, _host) {
     let index = 0;
     const heading = h("h2", { id: "guide-heading" });
     const text = h("p", { id: "guide-text" });
-    const count = h("p", { class: "muted small", "aria-live": "polite" });
+    const count2 = h("p", { class: "muted small", "aria-live": "polite" });
     const error = h("p", { class: "guide-error", role: "alert" });
     const back = h("button", { type: "button", class: "secondary", onclick: () => {
       index--;
@@ -2339,7 +2376,7 @@ function guide(id, title2, steps, _host) {
       const step = steps[index];
       heading.textContent = `${title2} · ${step.title}`;
       text.textContent = step.text;
-      count.textContent = `${index + 1} / ${steps.length}`;
+      count2.textContent = `${index + 1} / ${steps.length}`;
       back.disabled = index === 0;
       next.textContent = index < steps.length - 1 ? t("다음") : t("시작하기");
       target = step.target ? document.querySelector(step.target) : null;
@@ -2350,7 +2387,7 @@ function guide(id, title2, steps, _host) {
     sheet = h(
       "dialog",
       { class: "site-guide", "aria-labelledby": "guide-heading", "aria-describedby": "guide-text" },
-      count,
+      count2,
       heading,
       text,
       error,
@@ -2408,13 +2445,17 @@ export {
   applyLook,
   applyTheme,
   bars,
+  brief,
   button,
   cellsOf,
   choice,
   choicesOf,
   chrome,
+  clock,
   closeMenu,
   closePeek,
+  count,
+  day,
   dayKey,
   dayStrip,
   dialog,
@@ -2463,10 +2504,12 @@ export {
   message,
   meta,
   meter,
+  moment,
   monthGrid,
   mount,
   mountPage,
   n_,
+  newLink,
   normalizeHex,
   num,
   onApps,
@@ -2489,12 +2532,14 @@ export {
   resolveLang,
   savePrefs,
   section,
+  sectionHead,
   select,
   setLang,
   settingsLent,
   settle,
   showPending,
   site,
+  size,
   sizeOf,
   sortable,
   spanStyle,
@@ -2512,6 +2557,7 @@ export {
   version,
   wears,
   when,
+  whole,
   widgetList,
   widgetsOf,
   words

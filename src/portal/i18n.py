@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextvars
 import importlib
+import time
 from functools import cache
 from typing import Any
 
@@ -72,6 +73,15 @@ def t(text: str, /, **values: Any) -> str:
     """`text` (Korean) in the request's language, with its {values} filled in."""
     out = catalog(current()).get(text, text)
     return out.format(**values) if values else out
+
+
+def moment(at: float) -> str:
+    """A moment as every page writes one (web/frame/say.ts): 12. 3. 03:10, with its year when that is not this one."""
+    d, now = time.localtime(at), time.localtime()
+    clock, year = f"{d.tm_hour:02}:{d.tm_min:02}", d.tm_year != now.tm_year
+    if current() == "ko":
+        return f"{f'{d.tm_year}. ' if year else ''}{d.tm_mon}. {d.tm_mday}. {clock}"
+    return f"{d.tm_mon}/{d.tm_mday}{f'/{d.tm_year}' if year else ''}, {clock}"
 
 
 def N_(text: str) -> str:  # noqa: N802 — gettext's name for it
