@@ -80,11 +80,12 @@ export interface Look {
     heading: LookChoice[];
     mono: LookChoice[];
     size: LookChoice[];
+    row: LookChoice[];
     columns: number[];
     fonts: string;
     groups: Record<string, string>;
 }
-export declare const LOOK_KINDS: readonly ["palette", "corner", "type", "heading", "mono", "size"];
+export declare const LOOK_KINDS: readonly ["palette", "corner", "type", "heading", "mono", "size", "row"];
 export type LookKind = (typeof LOOK_KINDS)[number];
 /** The look's fonts: the body's (--sans), the headings' (--serif), the code's (--mono). */
 export declare const FONT_KINDS: readonly ["type", "heading", "mono"];
@@ -97,6 +98,7 @@ export interface LookPrefs {
     heading?: string;
     mono?: string;
     size?: string;
+    row?: string;
     columns?: number;
     image?: string;
     accent?: string;

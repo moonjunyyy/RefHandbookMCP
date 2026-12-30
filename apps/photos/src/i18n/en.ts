@@ -129,6 +129,7 @@ export default {
   '규칙이 없으면 제안도 없습니다.': 'No rules, no suggestions.',
   '규칙 추가': 'Add a rule',
   '내 폴더에 맞춰 짜기': 'Make one from my folders',
+  '자동 정렬': 'Arrange',
   '새 사진이 들어오는 다른 폴더': 'Another folder new photos come to',
   '저장소 맨 위에서부터의 경로': 'Its path from the top of the storage',
   '추가': 'Add',

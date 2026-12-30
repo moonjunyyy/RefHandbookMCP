@@ -1,6 +1,7 @@
 // The policy drawn as a flow (docs/photos.md §3): what a new library has, blocks put on the arrows, joined, taken out and taken
 // back, a regular expression with what it catches, that put into the texts below and compared (docs/blockflow.md), how the flow does while it is changed, a photo followed down it, and kept.
 const { run } = require('../../../web/e2e/kit');
+const { clear, judged, seen } = require('../../../web/e2e/drawn');
 const { ask, start } = require('./site');
 
 const texts = (p, sel) => p.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
@@ -191,6 +192,25 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.click('.policy-bar button:has-text("저장")');
   await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
 
+  // ── laid out by hand ──
+  const look = async (p) => judged(await seen(p, { blocks: await p.$$eval('.chart-block', (all) => all.map((e) => ({ id: e.dataset.step }))) }));
+  await sleep(900); await counted();
+  const from = await mid(`${block(weighId)} .chart-shape`), over = await mid(`${block(folderId)} .chart-shape`), counts = [];
+  page.on('request', (q) => { if (/\/try$/.test(q.url())) counts.push(q.url()); });
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + 30, from.y + 10, { steps: 3 }); await page.mouse.move(over.x, over.y, { steps: 6 }); await page.mouse.up();
+  await sleep(700);
+  step('블록을 끌어 자리를 바꾼다: 다시 세지 않고, 저장할 것이 된다', Math.abs((await mid(`${block(weighId)} .chart-shape`)).y - (await mid(`${block(folderId)} .chart-shape`)).y) > 20 && !counts.length && !!(await page.$('.policy-bar button:has-text("자동 정렬")')) && clear(await look(page)), `${counts.length} ${JSON.stringify(await look(page))}`);
+  await page.click('.policy-bar button:has-text("저장")');
+  await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
+  const stood = (await kept()).blocks.map((b) => `${b.id} ${b.at}`).join(' · ');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.trial-line b');
+  step('놓은 자리는 저장되고, 다시 열어도 그대로다', !/undefined/.test(stood) && !!(await page.$('.policy-bar button:has-text("자동 정렬")')), stood);
+  await page.click('.policy-bar button:has-text("자동 정렬")');
+  await page.click('.policy-bar button:has-text("저장")');
+  await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
+  step('자동 정렬로 되돌려 저장하면 자리는 남지 않는다', (await kept()).blocks.every((b) => !('at' in b)) && clear(await look(page)));
+
   // ── made from the folders ──
   await page.click('main button:has-text("내 폴더에 맞춰 짜기")');
   await page.waitForSelector('.policy-bar button:has-text("저장")');
@@ -198,6 +218,8 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await counted();
   const fitted = await said();
   step('내 폴더에 맞춰 짜면 처음보다 잘 맞는다: 그날 첫 사진까지. 저장은 따로', fitted[0] > 85 && fitted[0] + fitted[1] > first[0] + first[1] + 20 && (await kept()).start === askId, `${first} → ${fitted} ${JSON.stringify((await texts(page, '.chart-block')))}`);
+  step('짜 준 순서도도 화살표가 겹치지 않는다', clear(await look(page)), JSON.stringify(await look(page)));
+  await page.screenshot({ path: 'out/chart-fitted.png' });
   await page.click('.policy-bar button:has-text("되돌리기")');
   await page.waitForFunction(() => !document.querySelector('.policy-bar button')?.textContent.startsWith('저장'));
 
@@ -219,10 +241,27 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await small.goto(`${BASE}${at}`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.trial-line b');
   const inside = await small.evaluate(() => { const c = document.querySelector('.flow-canvas').getBoundingClientRect(); return [...document.querySelectorAll('.chart-block')].every((b) => { const r = b.getBoundingClientRect(); return r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom; }) && document.documentElement.scrollWidth <= innerWidth; });
+  await small.screenshot({ path: 'out/chart-phone.png' });
   await small.$eval(block(askId), (e) => e.scrollIntoView({ block: 'center' }));
   await small.tap(block(askId));
   await small.waitForSelector('.found-some');
   const left = await small.$$eval('#main *', (els) => [...new Set(els.flatMap((e) => [...e.childNodes].filter((x) => x.nodeType === 3 && /[가-힣]/.test(x.data)).map((x) => x.data.trim())))]);
   step('폰에서도 다 보이고 눌러 고치며, 영어로 읽힌다', inside && left.every((x) => /우리 사진|제주|벚꽃|지리산|야경|음식|화면|해|가-힣/.test(x)), left.slice(0, 6).join(' | '));
+  const cdp = await phone.newCDPSession(small), finger = async (sel, by) => {  // drawn up or down by a finger, a little aside
+    const r = await small.$eval(`${sel} .chart-shape`, (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+    for (let i = 0; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [{ x: r.x + i * 3, y: r.y + i * by }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(100);
+  };
+  await small.$eval('.flow-canvas', (e) => e.scrollIntoView({ block: 'center' }));
+  const lies = () => small.$eval('.flow-canvas > g', (e) => e.getAttribute('transform')), lay = await lies(), hand = '.policy-bar button:has-text("Arrange")';
+  await finger(block(weighId), 12);
+  const panned = (await lies()) !== lay && !(await small.$(hand));
+  await small.$eval('.flow-canvas', (e) => e.scrollIntoView({ block: 'center' }));
+  await small.tap(block(weighId));
+  await small.waitForSelector(`${block(weighId)}.selected`);
+  await small.$eval('.flow-canvas', (e) => e.scrollIntoView({ block: 'center' }));
+  await finger(block(weighId), -20);
+  step('손가락으로는 고르지 않은 블록 위에서도 화면이 움직이고, 고른 블록은 옮겨진다', panned && !!(await small.$(hand)) && clear(await look(small)), `${panned} ${JSON.stringify(await look(small))}`);
   await phone.close();
 });

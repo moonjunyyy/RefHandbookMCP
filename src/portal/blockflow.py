@@ -494,6 +494,8 @@ def read(kit: Kit, d: Any, only: set[str] | None = None) -> dict[str, Any]:
         raise FlowError(t("순서도를 읽을 수 없습니다."))
     if len(blocks) > kit.most_blocks:
         raise FlowError(t("블록은 {n}개까지입니다.", n=kit.most_blocks))
+    if any("at" in b and not (isinstance(b["at"], list) and len(b["at"]) == 2 and all(type(n) is int and 0 <= n < 200 for n in b["at"])) for b in blocks):
+        raise FlowError(t("순서도를 읽을 수 없습니다."))
     ids = {b["id"] for b in blocks}
     if len(ids) != len(blocks) or any(b.get(e) and b[e] not in ids for b in blocks for e in kit.blocks[b["kind"]].exits) or (d.get("start") and d["start"] not in ids):
         raise FlowError(t("순서도를 읽을 수 없습니다."))
@@ -515,11 +517,16 @@ def read(kit: Kit, d: Any, only: set[str] | None = None) -> dict[str, Any]:
                 raise FlowError(str(e), b["id"]) from e
             if p.empty and (not one[name] or (p.type == "where" and not one[name]["of"])):
                 raise FlowError(t(p.empty), b["id"])
-        out.append(one | {e: str(b.get(e) or "") if only is None or b.get(e) in only else "" for e in kind.exits})
+        out.append(one | {e: str(b.get(e) or "") if only is None or b.get(e) in only else "" for e in kind.exits} | ({"at": b["at"]} if "at" in b else {}))
     start = str(d.get("start") or "")
     made = {"start": start if only is None or start in only else "", "blocks": out}
     ordered(kit, made)
     return made
+
+
+def unlaid(p: dict[str, Any]) -> dict[str, Any]:
+    """A flow without where its blocks stand (`at`: column and row, where the person laid them out): what it says."""
+    return p | {"blocks": [{k: v for k, v in b.items() if k != "at"} for b in p.get("blocks", ())]}
 
 
 def ordered(kit: Kit, p: dict[str, Any]) -> list[dict[str, Any]]:

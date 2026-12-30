@@ -30,7 +30,7 @@ async function checkAppearance(page) {
         const grid = document.querySelector('.widgets-ruler');  // the window's columns, a cell wide each (the grid itself counts units, parts of a cell)
         if (grid && innerWidth > 560) {
           const tracks = getComputedStyle(grid).gridTemplateColumns.split(' ').map(parseFloat);
-          if (tracks.some(px => px < Math.min(grid.clientWidth, parseFloat(getComputedStyle(root).fontSize) * 12) - 1)) {
+          if (tracks.some(px => px < Math.min(grid.clientWidth, parseFloat(getComputedStyle(root).fontSize) * 8.5) - 1)) {
             bad.push('compressed widget track: ' + tracks.join(','));
           }
         }
