@@ -43,7 +43,7 @@ export function came(x: Task, today: string): Came | null {
   if (over) bar(last ? 'over' : 'late', past, past + over);
   if (last && !begun) bar('real', at(last) + .5, at(last) + .5);
 
-  const gap = done && to ? daysBetween(to, done) : null, left = now ? daysBetween(today, now) : 0, moves = x.moved.length;
+  const gap = done && to ? daysBetween(to, done) : null, left = now ? daysBetween(today, now) : 0, moves = new Set(x.moved.map(m => m.at)).size;  // both of its days at once are one
   const unsaid = t('시작한 날은 적히지 않음');
   const real = begun ? (done ? run(begun, done) : t('{day}부터', { day: date(begun) })) : done ? `${t('{day}에 끝남', { day: date(done) })} · ${unsaid}` : last ? `${t('하는 중')} · ${unsaid}` : t('아직 시작하지 않음');
   const differ = [meant && begun && t('시작 {how}', { how: apart(daysBetween(from, begun)) }), gap !== null && t('끝 {how}', { how: apart(gap) })].filter(Boolean).join(' · ');

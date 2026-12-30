@@ -29,7 +29,7 @@ run('plan', async ({ browser, page, step, sleep, mock, open, texts, shot, on, wa
   add('초록 보내기', { day: day(-10), due: day(-6), began: utc(-9), ...done(-7) });
   add('그림 다시 그리기', { day: day(-12), due: day(-8), began: utc(-11), ...done(-5) });
   add('전기요금', { due: day(-2), ...done(-2) });
-  add('발표 자료', { day: day(-9), due: day(3), began: utc(-4), state: 'doing', moved: [{ field: 'due', was: day(-6), at: secs(-7), by: 'tester' }, { field: 'due', was: day(-1), at: secs(-2), by: 'tester' }] });
+  add('발표 자료', { day: day(-5), due: day(3), began: utc(-4), state: 'doing', moved: [{ field: 'day', was: day(-9), at: secs(-7), by: 'tester' }, { field: 'due', was: day(-6), at: secs(-7), by: 'tester' }, { field: 'due', was: day(-1), at: secs(-2), by: 'tester' }] });
   add('실험 기록 정리', { day: day(-9), due: day(-2), began: utc(-7), state: 'doing', star: true });
   add('보험 서류', { due: day(-3) });
   add('여행 예약', { day: day(2), due: day(9) });
@@ -74,7 +74,7 @@ run('plan', async ({ browser, page, step, sleep, mock, open, texts, shot, on, wa
   await shot('card');
   await page.hover(`${row('발표 자료')} .span-track`); await sleep(60);
   c = await card();
-  step('다른 줄로 가면 그 줄의 것이 되고, 옮긴 수와 지금의 기한이 있다', !c.includes('그림') && c.includes(`2번 · 지금은 ${said(3)}까지`), c);
+  step('다른 줄로 가면 그 줄의 것이 되고, 두 날을 함께 옮긴 것은 한 번이며 지금의 기한이 있다', !c.includes('그림') && c.includes(`2번 · 지금은 ${said(3)}까지`), c);
   const at = await page.$eval('.span-card:not([hidden])', (b) => { const q = b.getBoundingClientRect(); return [q.left >= 0, q.right <= innerWidth, q.bottom <= innerHeight, q.top >= 0].every(Boolean); });
   step('화면 밖으로 나가지 않는다', at);
   await page.keyboard.press('Escape');
