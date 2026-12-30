@@ -1,5 +1,6 @@
 """What a note's tables say of money (portal/money.py, portal/tables.py): nobody tells the site which table is which, so what it takes
 them for is measured over the ways people and banks write them."""
+import random
 from datetime import date
 from decimal import Decimal
 
@@ -147,6 +148,36 @@ def test_a_statement_is_read_as_it_is_pasted(text):
     assert [(f"{x.day:%m-%d}", x.what, int(x.value), x.side) for x in rows] == [("12-01", "스타벅스", 5400, "out"), ("12-02", "쿠팡", 32000, "out")]
 
 
+# Statements in the columns that banks and cards give theirs (their headings as people know them; the rows are made up): what has to come out is
+# the day of the purchase, whom it was paid to, what it came to, and which way it went.
+STATEMENTS = [
+("KB", "거래일시\t적요\t보낸분/받는분\t송금메모\t출금액(원)\t입금액(원)\t잔액(원)\t거래점\t구분\n2026.12.03 09:11:02\t체크카드\t스타벅스강남\t\t5,400\t0\t994,600\t국민\t\n2026.12.25 10:00:00\t급여\t주식회사가나\t12월 급여\t0\t3,000,000\t3,994,600\t국민\t", [("12-03","스타벅스",5400,"out"),("12-25","주식회사가나",3000000,"in")]),
+("Shinhan bank","거래일자\t거래시간\t적요\t출금(원)\t입금(원)\t내용\t잔액(원)\t거래점\n2026-12-03\t09:11:02\t신한체크\t5,400\t0\t스타벅스\t994,600\t강남\n2026-12-25\t10:00:00\t급여\t0\t3,000,000\t가나\t3,994,600\t본점",[("12-03","스타벅스",5400,"out"),("12-25","가나",3000000,"in")]),
+("Woori","거래일시\t적요\t기재내용\t찾으신금액\t맡기신금액\t거래후 잔액\t취급점\n2026.12.03 09:11\t체크우리\t스타벅스\t5,400\t0\t994,600\t강남\n2026.12.25 10:00\t급여\t가나\t0\t3,000,000\t3,994,600\t본점",[("12-03","스타벅스",5400,"out"),("12-25","가나",3000000,"in")]),
+("Kakao","거래일시\t구분\t거래금액\t거래 후 잔액\t거래구분\t내용\t메모\n2026.12.03 09:11:02\t출금\t-5,400\t994,600\t체크카드결제\t스타벅스\t\n2026.12.04 09:11:02\t출금\t-1,500\t993,100\t체크카드결제\t버스\t\n2026.12.25 10:00:00\t입금\t3,000,000\t3,993,100\t일반입금\t가나\t12월",[("12-03","스타벅스",5400,"out"),("12-04","버스",1500,"out"),("12-25","가나",3000000,"in")]),
+("Toss","거래 일시\t적요\t거래 유형\t거래 기관\t계좌번호\t거래 금액\t거래 후 잔액\t메모\n2026.12.03 09:11:02\t스타벅스\t체크카드결제\t\t\t-5,400\t994,600\t\n2026.12.04 09:11:02\t버스\t체크카드결제\t\t\t-1,500\t993,100\t\n2026.12.25 10:00:00\t가나\t입금\t국민은행\t123-45-678\t3,000,000\t3,993,100\t",[("12-03","스타벅스",5400,"out"),("12-04","버스",1500,"out"),("12-25","가나",3000000,"in")]),
+("Hyundai card","이용일\t이용카드\t이용가맹점\t이용금액\t할부개월\t적립/할인율(%)\t예상적립/할인\t결제원금\t결제 후 잔액\t수수료(이자)\n2026년 12월 03일\t본인 M\t스타벅스\t5,400\t\t0.5\t27\t5,400\t0\t0\n2026년 12월 11일\t본인 M\t쿠팡\t120,000\t3\t0.5\t600\t40,000\t80,000\t0",[("12-03","스타벅스",5400,"out"),("12-11","쿠팡",120000,"out")]),
+("Samsung card","카드번호\t본인가족구분\t승인일자\t승인시각\t가맹점명\t승인금액(원)\t일시불할부구분\t할부개월\t승인번호\t취소여부\t적립포인트\t결제일\n1234\t본인\t2026.12.03\t09:11\t스타벅스\t5,400\t일시불\t0\t30012345\t-\t27\t2027.01.13\n1234\t본인\t2026.12.05\t10:11\t책방\t32,000\t일시불\t0\t30012346\t취소\t0\t2027.01.13",[("12-03","스타벅스",5400,"out")]),
+("Shinhan card","거래일자\t이용카드\t가맹점명\t금액\t이용구분\t할부개월수\t매입상태\n2026.12.03 09:11\t신용123\t스타벅스\t5,400\t일시불\t\t전표매입\n2026.12.05 10:11\t신용123\t책방\t32,000\t할부\t3\t전표매입",[("12-03","스타벅스",5400,"out"),("12-05","책방",32000,"out")]),
+("Chase","Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n12/03/2026,12/04/2026,STARBUCKS,Food & Drink,Sale,-5.40,\n12/05/2026,12/06/2026,METRO,Travel,Sale,-2.75,\n12/15/2026,12/15/2026,Payment Thank You,,Payment,100.00,",[("12-03","STARBUCKS",5.4,"out"),("12-05","METRO",2.75,"out"),("12-15","Payment",100,"in")]),
+("BofA","Date,Description,Amount,Running Bal.\n12/03/2026,STARBUCKS,\"-5.40\",\"994.60\"\n12/05/2026,METRO,\"-2.75\",\"991.85\"",[("12-03","STARBUCKS",5.4,"out"),("12-05","METRO",2.75,"out")]),
+("Amex","Date,Description,Card Member,Account #,Amount\n12/03/2026,STARBUCKS,J DOE,-41001,5.40\n12/05/2026,METRO,J DOE,-41001,2.75",[("12-03","STARBUCKS",5.4,"out"),("12-05","METRO",2.75,"out")]),
+("Wells Fargo, no headings","\"12/03/2026\",\"-5.40\",\"*\",\"\",\"STARBUCKS\"\n\"12/05/2026\",\"-2.75\",\"*\",\"\",\"METRO\"",[("12-03","STARBUCKS",5.4,"out"),("12-05","METRO",2.75,"out")]),
+("Revolut","Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance\nCARD_PAYMENT,Current,2026-12-03 09:11:02,2026-12-04 01:00:00,Starbucks,-5.40,0.00,EUR,COMPLETED,94.60\nCARD_PAYMENT,Current,2026-12-05 09:11:02,2026-12-06 01:00:00,Metro,-2.75,0.00,EUR,COMPLETED,91.85",[("12-03","Starbucks",5.4,"out"),("12-05","Metro",2.75,"out")]),
+("Monzo","Date,Time,Type,Name,Emoji,Category,Amount,Currency,Notes and #tags,Address,Receipt,Description,Money Out,Money In\n03/12/2026,09:11:02,Card payment,Starbucks,x,Eating out,-5.40,GBP,,1 High St,,STARBUCKS,-5.40,\n25/12/2026,09:11:02,Faster payment,Gana Ltd,,Income,3000.00,GBP,,,,GANA,,3000.00\n26/12/2026,09:11:02,Card payment,Metro,x,Transport,-2.75,GBP,,1 High St,,METRO,-2.75,",[("12-03","tarbucks",5.4,"out"),("12-25","ana",3000,"in"),("12-26","etro",2.75,"out")]),
+("a sheet by hand","날짜\t무엇\t얼마\t누가\n12/3\t김밥\t4500\t나\n12/4\t우유\t2800\t너",[("12-03","김밥",4500,"out"),("12-04","우유",2800,"out")]),
+("a sheet by hand 2","순번\t일시\t사용내역\t단가\t수량\t합계\t비고\n1\t12월 3일\t볼펜\t1,000\t10\t10,000\t\n2\t12월 4일\t공책\t2,000\t5\t10,000\t",[("12-03","볼펜",10000,"out"),("12-04","공책",10000,"out")]),
+("a lab's","집행일\t비목\t세부내역\t거래처\t공급가액\t부가세\t집행금액\t증빙\n2026-12-03\t재료비\t렌즈\t옵틱스\t100,000\t10,000\t110,000\t세금계산서\n2026-12-09\t여비\t대전 출장\t코레일\t47,000\t0\t47,000\t카드",[("12-03","렌즈",110000,"out"),("12-09","대전 출장",47000,"out")]),
+]
+
+
+@pytest.mark.parametrize("name,text,want", STATEMENTS, ids=[x[0] for x in STATEMENTS])
+def test_the_columns_of_banks_are_known(name, text, want):
+    rows, by = money.pasted(text, TODAY)
+    got = [(f"{x.day:%m-%d}" if x.day else "", x.what, float(x.value), x.side) for x in rows if not x.why]
+    assert [(d, v, s) for d, _, v, s in got] == [(d, v, s) for d, _, v, s in want] and all(w[1].lower() in g[1].lower() for g, w in zip(got, want, strict=True)) and by.doubt is None, (got, by.columns)
+
+
 # ── written back
 
 @pytest.mark.parametrize("rows,want", [
@@ -175,7 +206,7 @@ def test_a_cell_may_hold_a_bar_and_a_row_keeps_the_form_of_its_table():
 
 
 def test_the_words_given_do_not_say_two_things_at_once():
-    """A heading named outright is one column's in a table of one kind, but for the few that the other columns tell apart."""
+    """A heading named outright is one column's in a table of one kind."""
     both = {}
     for kind, roles in money.ROLES.items():
         for lang in ("ko", "en"):
@@ -184,7 +215,34 @@ def test_the_words_given_do_not_say_two_things_at_once():
                 for w in money.words()["column"][role][lang]:
                     seen.setdefault(money.bare(w), set()).add(role)
             both |= {(kind, w): r for w, r in seen.items() if len(r) > 1}
-    assert {w for _, w in both} == {"type"}
+    assert not both
+
+
+def test_in_any_order_under_any_of_the_usual_names_a_table_is_read_the_same():
+    """The words of given/money-tables.toml, the forms of a day and of an amount, and the order of the columns, drawn at random (from a seed)."""
+    draw, column = random.Random(11), money.words()["column"]
+    days = [lambda d: f"2026-12-{d:02}", lambda d: f"12/{d}", lambda d: f"12월 {d}일", lambda d: f"2026.12.{d:02}.", lambda d: f"{d}일", lambda d: f"26.12.{d:02}", lambda d: f"Dec {d}", lambda d: f"2026-12-{d:02} 09:11"]
+    amounts = [lambda v: f"{v:,}", lambda v: f"{v:,}원", lambda v: f"₩{v:,}", str, lambda v: f"-{v:,}"]
+    rows = [(3, "식비", "스타벅스", 5400), (4, "교통", "버스", 1500), (9, "식비", "김밥천국", 8000), (14, "집", "월세", 550000), (21, "식비", "장보기 마트", 63200)]
+    beside = [("잔액", ["1,000,000", "998,500", "990,500", "440,500", "377,300"]), ("승인번호", ["30012345", "30012346", "30012347", "30012348", "30012349"]), ("카드", ["신한", "신한", "국민", "국민", "신한"]), ("비고", ["", "", "메모", "", ""])]
+    for _ in range(800):
+        day, amount, lang, sorted_ = draw.choice(days), draw.choice(amounts), draw.choice(("ko", "en")), draw.random() < .8
+        cells = {"date": [day(r[0]) for r in rows], "what": [r[2] for r in rows], "amount": [amount(r[3]) for r in rows]} | ({"category": [r[1] for r in rows]} if sorted_ else {})
+        head = {r: draw.choice(column[r][lang] + (column[r]["maybe"] if r in ("date", "amount") else [])) for r in cells}
+        if draw.random() < .5:
+            head["other"], cells["other"] = draw.choice(beside)
+        elif draw.random() < .3:
+            head = dict.fromkeys(head, "")
+        order = draw.sample([*cells], len(cells))
+        text = "\n".join([draw.choice(("## 쓴 것\n", "", "## 12월\n", "지출 내역\n")), f"| {' | '.join(head[r] for r in order)} |", "|" + "---|" * len(order), *(f"| {' | '.join(cells[r][i] for r in order)} |" for i in range(len(rows)))])
+        assert said(text) == [("spent", [(f"12-{d:02}", c if sorted_ else "", w, v, "out") for d, c, w, v in rows])], text
+
+
+def test_an_amount_that_is_another_thing_is_not_asked_about():
+    r, = money.read("## 쓴 것\n| 날짜 | 가맹점 | 할인금액 | 이용금액 | 누적금액 |\n|---|---|---|---|---|\n| 12/1 | 김밥 | 100 | 3,000 | 9,000 |\n", "가계부/2026-12.md", TODAY)
+    assert r.columns["amount"] == 3 and r.doubt is None
+    r, = money.read("## 쓴 것\n| 날짜 | 결제수단 | 금액 |\n|---|---|---|\n| 12/1 | 신한카드 | 3,000 |\n", "가계부/2026-12.md", TODAY)
+    assert set(r.columns) == {"date", "amount"}  # a heading that says what it is, is not taken for the words
 
 
 def test_numbers_that_are_not_said_to_be_money_are_not():

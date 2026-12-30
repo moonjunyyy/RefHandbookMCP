@@ -138,6 +138,18 @@ def test_a_month_is_begun_as_its_person_has_them(desk):
     assert "| 2027-01-04 | Bus | 1.50 |" in desk.text("Budget/January 2027.md")
 
 
+def test_a_column_that_was_known_by_its_cells_says_what_it_is_when_it_is_empty(desk):
+    desk.write("돈/2026-12.md", "## 쓴 돈\n| 어느 때 | 무어 | 얼마나 |\n|---|---|---|\n| 12/3 | 김밥 | 3,000 |\n")
+    desk.add(("2027-01-04", "", "떡국", 9000), folder="돈")
+    assert "| 날짜 (어느 때) | 내용 (무어) | 금액 (얼마나) |\n|---|---|---|\n| 2027-01-04 | 떡국 | 9,000 |" in desk.text("돈/2027-01.md")
+
+
+def test_an_amount_out_that_is_written_below_nothing(desk):
+    desk.write("통장/2026-12.md", "| Date | Description | Money Out | Money In |\n|---|---|---|---|\n| 03/12/2026 | Tea | -5.40 | |\n| 25/12/2026 | Pay | | 900.00 |\n")
+    desk.add(("2026-12-26", "", "Bus", 2.75), folder="통장")
+    assert "| 26/12/2026 | Bus | -2.75 |  |" in desk.text("통장/2026-12.md") and desk.see("통장")["out"][0]["spent"] == 8.15
+
+
 def test_a_row_is_changed_and_taken_off(desk):
     desk.write("가계부/2026-12.md", OWN)
     row = next(i for i in desk.see()["out"][0]["items"] if i["what"] == "점심 | 커피")
@@ -163,6 +175,19 @@ def test_what_changed_since_is_not_undone(desk):
     undo = desk.add(("2026-12-08", "식비", "빵", 5000))["undo"]
     desk.write("가계부/2026-12.md", desk.text("가계부/2026-12.md") + "\n덧붙임\n")
     assert desk.do("POST", "undo", undo=undo, ok=False).status_code == 412 and "덧붙임" in desk.text("가계부/2026-12.md")
+    undo = desk.do("POST", "month", at="2027-01")["undo"]
+    desk.write("가계부/2027-01.md", desk.text("가계부/2027-01.md") + "\n그 사이 적은 것\n")
+    assert desk.do("POST", "undo", undo=undo, ok=False).status_code == 412 and (desk.root / "가계부/2027-01.md").exists()
+
+
+def test_of_two_rows_alike_none_is_guessed_at(desk):
+    desk.write("가계부/2026-12.md", "## 쓴 것\n| 날짜 | 내용 | 금액 |\n|---|---|---|\n| 12/3 | 커피 | 4,500 |\n| 12/3 | 커피 | 4,500 |\n")
+    row = desk.see()["out"][0]["items"][0]
+    desk.write("가계부/2026-12.md", "머리말\n\n" + desk.text("가계부/2026-12.md"))
+    assert desk.do("POST", "off", **{k: row[k] for k in ("path", "was")}, line=90, ok=False).status_code == 412
+    desk.write("가계부/2026-12.md", desk.text("가계부/2026-12.md").replace("| 12/3 | 커피 | 4,500 |\n", "", 1))
+    desk.do("POST", "off", **{k: row[k] for k in ("path", "line", "was")})  # one only: found where it is now
+    assert "커피" not in desk.text("가계부/2026-12.md")
 
 
 def test_a_plan_of_a_year_and_one_that_names_no_time(desk):

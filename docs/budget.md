@@ -35,7 +35,7 @@ The site itself writes a note a month with two tables, the plan (분류, 금액)
    with an hour or a weekday beside it. Which of `3/12` is the month is told by the whole column and by the month the note is of.
 2. **What the headings say.** `이용일자` ends in 일자, `가맹점명` has 가맹점 in it. What is in brackets is left out, but for a currency.
 3. **Both together, over the whole table.** Each part (day, category, words, amount, out, in, which way, state) goes to one column so that
-   all of them fit the best. So 항목 is the words where there is a 분류 beside it, and the category where there is none; columns stand in
+   all of them fit the best. So 항목 is the words where there is a 분류 beside it, and the category where there is none (unless hardly two of them are the same); columns stand in
    any order, and a table with no headings at all is read by its cells. A column whose heading says something else (잔액, 승인번호, 단가) is never
    taken for the amount.
 4. **A plan, or what was spent.** What the heading or the line right over it says; else its columns (one called 예산 is a plan, one of days is

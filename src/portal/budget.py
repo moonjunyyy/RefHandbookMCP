@@ -268,7 +268,7 @@ def view(b: Book, span: str, at: str) -> dict[str, Any]:
     out["doubts"] = [{**_where(n, r.table.head.line), "role": r.doubt[0], "columns": [{"n": k, "name": money.plain(r.table.head.cells[k])} for k in r.doubt[1]]} for n, r in mine if r.doubt]
     out["sums"] = [{**_where(n, line), "said": num(value), "counted": num(real)} for n, r in mine if not any(u.why == "amount" for u in r.unread) for line, _, value, real, part in added(r) if value not in (real, part)]
     out["elsewhere"] = sum(bool(r.when.month) and i.month != r.when.month for n, r in mine if span == "month" and r.when.month == at for i in r.items if i.kind == "spent")
-    out["tables"] = [{**_where(n, r.table.head.line), "kind": r.kind, "side": r.side, "over": r.table.over[-1:], "rows": len({i.line for i in r.items}), "flipped": r.flipped,
+    out["tables"] = [{**_where(n, r.table.head.line), "kind": r.kind, "side": r.side, "over": r.table.over[-1:], "rows": len({i.line for i in r.items}), "flipped": "amount" in r.below,
                       "columns": [{"role": role, "name": money.plain(r.table.head.cells[k]) or str(k + 1)} for role, k in sorted(r.columns.items(), key=lambda x: x[1])]} for n, r in mine if r.kind]
     out["categories"] = categories(b)
     out["months"] = months(b, main)
@@ -379,9 +379,13 @@ def _cells(r: Read, e: Entry) -> list[str]:
         said = next((s for s in reversed(_column(r, "side")) if money.side_of(money.plain(s)) == e.side), "")
         put("side", said or word("side", e.side, _lang(r)))
     role = e.side if e.side in r.columns else "amount" if "amount" in r.columns else next(x for x in ("out", "in") if x in r.columns)
-    value = -e.value if role == "amount" and r.flipped and e.side == "out" else e.value
-    put(role, money.priced(_column(r, role), value, e.currency))
+    put(role, money.priced(_column(r, role), _signed(r, role, e), e.currency))
     return out
+
+
+def _signed(r: Read, role: str, e: Entry) -> Decimal:
+    """The amount with the sign this column gives it."""
+    return -e.value if role in r.below and (role != "amount" or e.side == "out") else e.value
 
 
 def _lang(r: Read) -> str:
@@ -391,7 +395,7 @@ def _lang(r: Read) -> str:
 
 def _takes(r: Read, side: str) -> bool:
     """Whether what is written into this table can be told to be of this side."""
-    return r.side == side or side in r.columns or "side" in r.columns or r.flipped and "amount" in r.columns
+    return r.side == side or side in r.columns or "side" in r.columns or "amount" in r.below
 
 
 def _target(b: Book, month: str, side: str) -> tuple[Noted, Read] | None:
@@ -655,7 +659,7 @@ def change(b: Book, path: str, line: int, was: str, to: Entry, lang: str) -> Edi
                 same = role != to.side and not money.plain(had) or role == to.side and old and (old.value, old.side) == (to.value, to.side)
             if role in ("state",) or same or role == "side" and money.side_of(money.plain(had)) == to.side:
                 continue
-            cells[k] = money.priced([had, *_column(r, role)][::-1] if had else _column(r, role), -to.value if role == "amount" and r.flipped and to.side == "out" else to.value, to.currency) if role in ("amount", to.side) else new[k]
+            cells[k] = money.priced([had, *_column(r, role)][::-1] if had else _column(r, role), _signed(r, role, to), to.currency) if role in ("amount", to.side) else new[k]
         return _sums(tables.change(text, r.table, row, cells), path, b.today, r)
     done.edit(path, how)
     return done

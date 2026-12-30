@@ -30,6 +30,7 @@ from .tables import Row, Table
 GIVEN = Path(__file__).parent / "given" / "money-tables.toml"
 MOST = Decimal(10) ** 15  # past this a number is no amount
 KEPT = 20_000  # cells remembered: the same day, amount and category stand in a table many times over
+FEW = 8  # rows from which on it tells that no two of them are called the same
 LONG = 500  # letters of a line that may be one thing spent
 EXACT, ENDS, HAS, MAYBE, HINT = 6.0, 4.5, 4.0, 3.0, 1.5  # how much a heading says of what its column is
 NUMBERS = ("amount", "out", "in", "plan", "real")
@@ -271,11 +272,11 @@ def _valid(y: int | None, m: int | None, d: int) -> bool:
 
 @lru_cache(KEPT)
 def day_of(text: str, order: str = "md", lone: bool = False, year: int | None = None) -> Day | None:
-    """`order`: which of 3/4 is the month. `lone`: a number alone is a day of the month. `year`: the one that is about, which tells
+    """`order`: which of 3/4 is the month. `lone`: a number alone is a day of the month (3일 is one anywhere). `year`: the one that is about, which tells
     26/12/03 from 12/03/26."""
     s = nfkc(text).strip()
     for name, form in _FORMS:
-        if name == "d" and not lone or not (m := form.fullmatch(s)):
+        if name == "d" and not lone and "일" not in s or not (m := form.fullmatch(s)):  # i18n: data
             continue
         at = {k: m.span(k) for k in m.groupdict() if m[k] is not None}
         got = {k: int(m[k]) for k in at if k in "ymdabc"}
@@ -431,6 +432,8 @@ def _fit(role: str, i: int, c: Column, known: set[str]) -> float:
         return 0
     different = len({bare(s) for s in c.said}) / (len(c.said) or 1)
     if role == "category":
+        if c.name and name < MAYBE and not known:  # a heading nobody knows: words, it may be, but not what they are sorted by
+            return 0
         same = sum(bare(s) in known for s in c.said) / (len(c.said) or 1)
         return name + .5 + 2 * same + .8 * (1 - different) - .02 * i
     said = [bare(w) for w in words()["column"][role]["ko"] + words()["column"][role]["en"]]
@@ -501,7 +504,7 @@ class Read:
     sure: bool = False  # it says itself that it is one of the two
     when: When = field(default_factory=When)
     side: str = "out"
-    flipped: bool = False  # what went out is written below nothing
+    below: frozenset[str] = frozenset()  # the columns of amounts that are written below nothing: of one for both ways, what went out
     items: list[Item] = field(default_factory=list)
     unread: list[Unread] = field(default_factory=list)
     sums: list[tuple[int, dict[str, Decimal], str]] = field(default_factory=list)  # the rows that add up the others: line, role -> value
@@ -567,6 +570,10 @@ def look(table: Table, path: str, today: date, known: set[str] = frozenset()) ->
         else:
             for r in ways:
                 spent.pop(r)
+    if "category" not in spent and "what" in spent:  # 항목, alone: what they are sorted by, unless hardly two are the same
+        c = columns[spent["what"]]
+        if named("what", c.name) == MAYBE and named("category", c.name) == MAYBE and (len(c.said) < FEW or len({bare(s) for s in c.said}) <= .7 * len(c.said) or any(bare(s) in known for s in c.said)):
+            spent["category"] = spent.pop("what")
     name = path.removesuffix(".md").rpartition("/")[2]
     texts = [*path.removesuffix(".md").split("/"), *table.over]
     held = [columns[got[r]] for got in (spent, plan) for r in NUMBERS if r in got]
@@ -615,9 +622,9 @@ def _rows(out: Read, columns: list[Column], today: date) -> None:
     lone = "date" in got and named("date", columns[got["date"]].name) > 0
     money = [r for r in NUMBERS if r in got]
     of = {r: currency_in(columns[got[r]].name) for r in money} | {"": next((c for x in reversed(out.table.over) if (c := currency_in(x))), "")}
-    if out.kind == "spent" and "amount" in got:
-        seen = [a.value for s in columns[got["amount"]].said if (a := amount(s))]
-        out.flipped = sum(v < 0 for v in seen) > len(seen) / 2
+    if out.kind == "spent":
+        seen = {r: [a.value for s in columns[got[r]].said if (a := amount(s)) and a.value] for r in money}
+        out.below = frozenset(r for r, vs in seen.items() if sum(v < 0 for v in vs) > len(vs) / 2)
     last: date | None = None
     for row in out.table.rows:
         cells = [plain(c) for c in row.cells] + [""] * (out.table.width - len(row.cells))
@@ -675,13 +682,14 @@ def _rows(out: Read, columns: list[Column], today: date) -> None:
             out.unread.append(Unread(row.line, "day", text, counted=True))
         if "amount" in some:
             v = some["amount"]
-            if out.flipped:
+            if "amount" in out.below:
                 out.items.append(make("spent", Amount(abs(v.value), v.currency), "amount", "out" if v.value < 0 else "in"))
             else:
                 out.items.append(make("spent", v, "amount"))
         for r in ("out", "in"):
             if r in some and (some[r].value or len(some) == 1):
-                out.items.append(make("spent", some[r], r, r))
+                v = some[r]
+                out.items.append(make("spent", Amount(-v.value, v.currency) if r in out.below else v, r, r))
 
 
 def read(text: str, path: str, today: date) -> list[Read]:
