@@ -29,6 +29,8 @@ waits = { size = "2x1" }
 preset = "/agents/presets/{id}"
 layer  = "/sandbox/units/{id}"                 # 기능 단위
 trust  = "/approvals/apps"                     # 모델에게 앱마다 어디까지 맡길지 정하는 곳
+run    = "/agents/runs/{id}"                   # 에이전트의 실행 하나 (대화가 키로 답한 차례의 것)
+api-keys = "/agents/keys"                      # 에이전트에 등록한 API 키들
 
 [route]
 "/handbook/api/"                       = { as = "api", body = "" }

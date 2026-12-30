@@ -9,7 +9,7 @@
 // send it again: what was written is never lost. The conversations, their settings and the settings a new one starts
 // with are the person's own, in the app's store.
 
-import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, message, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
+import { ago, button, dialog, flash, frame, go, h, help, href, keys, link, main, menuButton, message, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { t } from './i18n';
@@ -195,7 +195,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const on = answerer();
     if (on === null && siteWhy) replace(status, siteWhy, ' ', button(t('다시 시도'), () => look(), 'link'));
     else if (on === undefined && mine === null) replace(status, t('이 사이트의 모델도, 에이전트의 API 키도 닿지 않습니다.'), ' ', button(t('다시 시도'), () => look(), 'link'));
-    else if (on === undefined) replace(status, t('답할 모델이 없습니다 — 에이전트에 API 키를 등록하면 그 모델로 답합니다.'), ' ', link('/agents/keys', t('API 키')));
+    else if (on === undefined) {
+      const at = href('api-keys');  // the agents' page of keys (refhandbook's kind), where that app is in the site
+      replace(status, t('답할 모델이 없습니다 — 에이전트에 API 키를 등록하면 그 모델로 답합니다.'), ' ', at && link(at, t('API 키')));
+    }
     else return;
     status.hidden = false;
   }
@@ -264,8 +267,9 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     if (turn.run) {  // the run that answers: how far it is while it goes on, and its page (what its agent did)
       item.dataset.run = turn.run;
       if (turn.pending) item.setAttribute('aria-busy', 'true');
+      const at = href('run', turn.run);  // the run's page (refhandbook's kind)
       item.append(h('p', { class: 'chat-run small muted' }, turn.pending && h('span', { class: 'chat-run-state' }, t('실행을 기다리는 중')),
-        turn.pending && ' · ', link(`/agents/runs/${encodeURIComponent(turn.run)}`, t('실행 보기'))));
+        turn.pending && at && ' · ', at && link(at, t('실행 보기'))));
     }
     if (turn.error) {
       item.append(h('p', { class: 'reason' }, turn.error),
