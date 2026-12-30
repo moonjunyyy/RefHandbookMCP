@@ -113,6 +113,8 @@ export default {
   '공통 강조색': 'Shared accent color',
   '적용': 'Apply',
   '모서리': 'Corners',
+  '색 묶음': 'Colour set',
+  '나란히 놓인 것을 구별하는 여섯 색입니다. 강조색을 따라 바뀝니다.': 'Six colours that tell apart things side by side. They follow the accent colour.',
   '모서리 둥글기': 'Corner roundness',
   '본문 글꼴': 'Body font',
   '제목 글꼴': 'Heading font',

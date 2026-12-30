@@ -75,6 +75,7 @@ export interface LookChoice {
 }
 export interface Look {
     palette: LookChoice[];
+    colorset: LookChoice[];
     corner: LookChoice[];
     type: LookChoice[];
     heading: LookChoice[];
@@ -84,7 +85,7 @@ export interface Look {
     fonts: string;
     groups: Record<string, string>;
 }
-export declare const LOOK_KINDS: readonly ["palette", "corner", "type", "heading", "mono", "size"];
+export declare const LOOK_KINDS: readonly ["palette", "colorset", "corner", "type", "heading", "mono", "size"];
 export type LookKind = (typeof LOOK_KINDS)[number];
 /** The look's fonts: the body's (--sans), the headings' (--serif), the code's (--mono). */
 export declare const FONT_KINDS: readonly ["type", "heading", "mono"];
@@ -92,6 +93,7 @@ export type FontKind = (typeof FONT_KINDS)[number];
 /** What the person picked: a choice of each kind (its id), the main page's columns (0: as many as fit), an image. */
 export interface LookPrefs {
     palette?: string;
+    colorset?: string;
     corner?: string;
     type?: string;
     heading?: string;

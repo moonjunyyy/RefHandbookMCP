@@ -180,6 +180,7 @@ function readable(value, surfaces, ratio = 4.5) {
   }
   return void 0;
 }
+const SET_ROOM = 6;
 function paletteTokens(colors) {
   const { bg, card, soft, line, accent } = colors;
   const tint = hex(mix(parseRgb(card), parseRgb(accent), 0.08));
@@ -197,6 +198,7 @@ function paletteTokens(colors) {
   const warn = inkFor(colors.warn);
   const bad = inkFor(colors.bad);
   const hover = inkFor(hex(mix(parseRgb(link2), parseRgb(text), 0.22)));
+  const least = Math.min(...inks.map((surface) => contrast(luma(parseRgb(link2)), surface)));
   const inkOn = (fill) => luma(parseRgb(fill)) >= Math.sqrt(0.0525) - 0.05 ? 0 : 255;
   const ink = inkOn(accent);
   return {
@@ -216,10 +218,11 @@ function paletteTokens(colors) {
     "accent-soft": accentSoft,
     "accent-fill": accent,
     "accent-fill-hover": hex(mix(parseRgb(accent), gray(255 - ink), 0.14)),
-    "accent-fill-text": hex(gray(ink))
+    "accent-fill-text": hex(gray(ink)),
+    "set-shift": least < SET_ROOM ? "16%" : "var(--set-shift-default)"
   };
 }
-const LOOK_KINDS = ["palette", "corner", "type", "heading", "mono", "size"];
+const LOOK_KINDS = ["palette", "colorset", "corner", "type", "heading", "mono", "size"];
 const FONT_KINDS = ["type", "heading", "mono"];
 const THEMES = ["auto", "light", "dark"];
 const DEFAULTS = { lang: "auto", theme: "auto", start: "/", apps: [], home: [], seen: [], look: {} };
@@ -239,7 +242,7 @@ const frame = {
   open: [],
   sizes: [],
   grid: 1,
-  look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: "", groups: {} }
+  look: { palette: [], colorset: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: "", groups: {} }
 };
 const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
 const LOOK = "look";
@@ -275,6 +278,7 @@ function lookTokens(look, p) {
   const pick = (k) => look[k]?.find((c) => c.id === p[k]);
   const pal = pick("palette");
   const both = {
+    ...pick("colorset")?.tokens,
     ...pick("corner")?.tokens,
     ...pick("type")?.tokens,
     ...pick("heading")?.tokens,
@@ -432,6 +436,7 @@ async function load() {
   const given = frame.look ?? {};
   frame.look = {
     palette: given.palette ?? [],
+    colorset: given.colorset ?? [],
     corner: given.corner ?? [],
     type: given.type ?? [],
     heading: given.heading ?? [],

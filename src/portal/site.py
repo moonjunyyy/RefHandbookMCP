@@ -66,7 +66,7 @@ ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s", "send": "50r/s"}
 # site file (look.toml) and carried to the frame (/auth/api/v1/me `look`). A choice redeclares tokens — a palette
 # for the light and the dark theme, the others once — and the first choice of a kind is theme.css's own. The
 # frame writes nothing but these tokens; the parts take them (parts.css), as they take every token.
-LOOK_KINDS = ("palette", "corner", "type", "heading", "mono", "size")
+LOOK_KINDS = ("palette", "colorset", "corner", "type", "heading", "mono", "size")
 # the look's fonts (docs/frame.md §1.3): the body's (--sans), the headings' (--serif) and the code's (--mono). A choice
 # of these may name the open fonts it needs (ids of web/fonts.json, served at look.toml's `fonts`) and the group it is listed under.
 FONT_KINDS = ("type", "heading", "mono")
