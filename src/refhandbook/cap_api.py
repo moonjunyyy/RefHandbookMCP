@@ -469,11 +469,11 @@ def cap(action: Literal["kinds", "list", "show", "add", "update", "deprecate", "
         sig = ws.g.db.execute("SELECT value FROM k_meta WHERE key = 'cap:signals'").fetchone()
         tail = [f"{sig[0]} record(s) have failed a review so far (cap action=review shows what is due)"] if sig else []
         return "\n".join(head + [_line(r) for r in recs] + tail) or "No records yet. cap(action='kinds') lists the kinds."
+    if action == "review" and not name:
+        return "\n".join([f"SWEEP {e}" for e in caps.sweep(force=True)] or ["nothing was due"])
     if not kind:
         raise CapError(f"{action} needs kind (one of {', '.join(sorted(KINDS))})")
     if action == "review":
-        if not name:
-            return "\n".join([f"SWEEP {e}" for e in caps.sweep(force=True)] or ["nothing was due"])
         return "\n".join(head + [caps.review_now(kind, name, actor="model")])
     if not name:
         raise CapError(f"{action} needs name")
