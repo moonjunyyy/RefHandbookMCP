@@ -9,6 +9,9 @@ body > header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap:
 /* a page with the header has its scroll bar whether it is long or short, so its column stands at one place on both; a page
    inside another (a board in a post) has neither. Where the bar lies over the page, as on a phone, this takes no room */
 html:has(> body > header) { overflow-y: scroll; }
+/* while its bar is fitted (parts.ts fits) more stands on it than it has room for: the page grows no wider by that, which on a
+   phone would lay out anew what is fixed to the window (a sheet that is open went back to its top) */
+body > header { overflow-x: clip; }
 @media (max-width: 560px) { body > header { position: relative; } }
 /* one row at every width (docs/frame.md §1.6): the site's name keeps its one line and never shrinks; the apps' bar takes
    what is left and puts what does not fit under its '⋯' (parts.ts appBar), so a narrower window moves apps under it one
@@ -29,9 +32,27 @@ body > header nav details.me { flex: none; min-width: 0; }
 body > header nav details.me > summary code { display: inline-block; max-width: clamp(6ch, 3ch + 7vw, 18ch); overflow: hidden;
                                               text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 @media (max-width: 560px) { body > header nav details.nav-more > div { right: 0; left: auto; } }
-.bar-edit { display: grid; gap: var(--s1); margin: 0; padding: 0; min-width: min(20rem, 80vw); }
-.bar-edit li { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
-.bar-edit-move { display: inline-flex; gap: var(--s1); }
+/* a list put in order by carrying its rows (sort.ts, docs/frame.md §1.7 R20): what a row is taken by, the others giving way,
+   and the row itself over them. Here and not in parts.css: the bar's editor below opens on every page */
+button.grip { flex: none; display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border: 0; border-radius: var(--control-radius);
+              background: none; color: var(--muted); cursor: grab; touch-action: none; }
+button.grip::before { content: ""; width: .6rem; height: 1rem; background: radial-gradient(circle at center, currentColor .09rem, transparent .11rem) 0 0 / .3rem .333rem; }
+button.grip:hover { background: none; color: var(--accent); }
+.sorting > * { transition: transform .16s cubic-bezier(.3, .7, .3, 1); }
+.sorting > .carried { position: relative; z-index: 1; transition: none; border-radius: var(--control-radius); background: var(--card); box-shadow: var(--shadow-pop); }
+body.carrying, body.carrying * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+@media (prefers-reduced-motion: reduce) { .sorting > * { transition: none; } }
+@media (pointer: coarse) { button.grip { width: var(--control-h); height: var(--control-h); } }
+/* the bar's editor: the apps in their order, and the line under which they are kept in '⋯' (parts.ts editBar) */
+.bar-edit { list-style: none; display: grid; margin: 0; padding: 0; min-width: min(20rem, 80vw); }
+.bar-edit > li { display: flex; align-items: center; gap: var(--s2); padding: var(--s1); border-radius: var(--control-radius); cursor: grab; user-select: none; -webkit-user-select: none; }
+.bar-edit > li .app-icon { width: 1.5em; text-align: center; }
+.bar-edit > .bar-edit-line { margin-top: var(--s1); border-top: 1px solid var(--line); border-radius: 0; }
+.bar-edit > .bar-edit-line ~ li { color: var(--muted); }
+.bar-edit > li:hover { background: var(--soft); }
+.bar-edit > li:hover, .bar-edit > li:hover > :is(.grip, .bar-edit-hint) { color: var(--text); }  /* after the line's: quiet letters are too quiet on it */
+.bar-edit-hint { color: var(--muted); font-size: .88rem; }
+.bar-edit-line:not(:last-child) > .bar-edit-hint { display: none; }
 body > header nav a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted); text-decoration: none; padding-block: var(--s1); }
 body > header nav a:hover { color: var(--text); }
 body > header nav code { color: var(--text); font-weight: 600; }

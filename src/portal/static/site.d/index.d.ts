@@ -9,6 +9,7 @@ export { NotBrought, anew, had, late } from './bring';
 export { wears } from './wear';
 export { main, api, site, agents, account, ApiError, message, chrome, header, title, pageHead, section, empty, help, tag, flash, flashNext, showPending, act, report, button, toggle, select, choice, settle, form, dialog, go, link, primaryLink, when, num, meta, menu, onMenu, menuButton, closeMenu, fold, folds, peek, closePeek, keys, keysDialog } from './parts';
 export type { Fold, Json, MenuItem, MenuSection, MenuAt, Key } from './parts';
+export { grip, sortable } from './sort';
 export { launcher, LAUNCHER, widgetsOf, mount, unmount, refresh, loading, failed, guard, paramsOf, choicesOf, widgetList, openWord, spanStyle, fit, dayKey, ago, items, groupHead, stats, meter, dayStrip, monthGrid, bars, activity, legend } from './widgets';
 export type { WidgetContext, WidgetModule, Item, ItemGroup, Stat, Day, Month, Bar, None } from './widgets';
 export { COLOR_ROLES, normalizeHex } from './colors';

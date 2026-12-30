@@ -99,6 +99,16 @@ const MEASURE = (scope) => {
   await page.waitForSelector('dialog[open] select[name=calendar]');
   await measure('widget-settings', 'dialog');
   await page.keyboard.press('Escape');
+  // the bar's editor, some of the apps under its line, one of those pointed at
+  await page.hover('header details.nav-more > summary');
+  await page.click('header details.nav-more button:text-is("앱 바 편집…")');
+  await page.press('dialog[open] .bar-edit-line .grip', 'Home');
+  await page.press('dialog[open] .bar-edit-line .grip', 'ArrowDown');
+  await page.hover('dialog[open] .bar-edit > li:last-child');
+  await page.waitForTimeout(300);
+  await measure('bar-edit', 'dialog');
+  await page.press('dialog[open] .bar-edit-line .grip', 'End');
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(100);
   await menuAt('.widget[data-widget=tasks] ul.tasks li');
   await measure('task-menu', '.menu[role=menu]');

@@ -1,7 +1,7 @@
 // What a run is given besides its blocks (a preset, a run): the limits, the pruning levels, the sandbox
 // policy and effort; and the parts a block's key, model and effort are picked with.
 
-import { h, help, link } from '/auth/static/site.js';
+import { grip, h, help, link, sortable } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 
@@ -109,10 +109,10 @@ export function grantForm(opts: Options, initial?: Json, flow = false):
   return { el, grant, effort: () => effort };
 }
 
-/** The routes of a run with no flow of its own: a key, a model of it, how hard its agents think and the roles it serves, in order of preference (the
- * first route of a role is where its agents start; the next ones are where they go when a key is refused or a provider
- * keeps failing). It starts from what was proposed — routes, or a model (and a level) per role — else one route for
- * every role. `run` is the level of a route that sets none. */
+/** The routes of a run with no flow of its own: a key, a model of it, how hard its agents think and the roles it serves, in
+ * order of preference, each carried to its turn by its grip (the first route of a role is where its agents start; the next
+ * ones are where they go when a key is refused or a provider keeps failing). It starts from what was proposed — routes, or
+ * a model (and a level) per role — else one route for every role. `run` is the level of a route that sets none. */
 export function routesForm(keys: Key[], opts: Options, proposal: Json, run: () => string): { el: HTMLElement; routes: () => Json[]; draw: () => void } {
   const byRef = new Map(keys.map(k => [k.ref, k]));
   const list: { key: string; model: string; roles: Set<string>; effort: string }[] = [];
@@ -125,11 +125,11 @@ export function routesForm(keys: Key[], opts: Options, proposal: Json, run: () =
   }
   if (list.length && !list.some(r => r.roles.has('lead'))) list[0].roles.add('lead');
   if (!list.length) list.push({ key: keys[0]?.ref ?? '', model: keys[0]?.models[0] ?? '', roles: new Set(opts.roles), effort: '' });
-  const rows = h('div', { class: 'route-rows' });
+  const rows = sortable(h('div', { class: 'route-rows' }), (from, to) => { list.splice(to, 0, ...list.splice(from, 1)); draw(); });
   const more = h('button', { type: 'button', class: 'secondary', onclick: () => { list.push({ key: keys[0]?.ref ?? '', model: '', roles: new Set(), effort: '' }); draw(); } }, t('경로 더하기'));
   function draw(): void {
     rows.replaceChildren(...list.map((r, i) => h('div', { class: 'route-row' },
-      h('span', { class: 'muted num' }, String(i + 1)),
+      h('span', { class: 'route-turn' }, list.length > 1 && grip(t('{n}번째 경로', { n: i + 1 })), h('span', { class: 'muted num' }, String(i + 1))),
       h('select', { 'aria-label': t('키'), onchange: (e: Event) => { r.key = (e.target as HTMLSelectElement).value; r.model = ''; draw(); } },
         !byRef.has(r.key) && h('option', { value: r.key, selected: true }, r.key || '—'), keys.map(k => h('option', { value: k.ref, selected: k.ref === r.key }, keyLabel(k)))),
       modelPicker(byRef.get(r.key)?.models ?? [], r.model, m => { if (m !== r.model) { r.model = m; if (rows.isConnected) draw(); } }),

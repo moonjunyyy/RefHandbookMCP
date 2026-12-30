@@ -385,6 +385,7 @@ export default {
   '따로 정하지 않은 에이전트가 이 수준으로 생각합니다. 모델마다 받는 수준이 달라, 없는 수준은 그 모델이 받는 가장 가까운 수준으로 갑니다.': 'Agents with no level of their own think at this one. Each model takes levels of its own: one it does not have is sent as the nearest it takes.',
   '경로 더하기': 'Add a route',
   '이 경로 빼기': 'Take this route out',
+  '{n}번째 경로': 'Route {n}',
   '라우팅': 'Routing',
   '역할마다 위에서부터 첫 경로로 시작하고, 키가 거부되거나 제공자가 계속 실패하면 같은 역할의 다음 경로로 넘어갑니다. 워커에는 싼 모델이나 낮은 사고 수준을 두면 비용이 줄어듭니다.': 'Each role starts on its first route from the top, and moves to its next when a key is refused or a provider keeps failing. A cheap model or a low effort for the workers lowers the cost.',
   // pages/graph.ts

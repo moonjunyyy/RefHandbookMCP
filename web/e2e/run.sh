@@ -39,6 +39,10 @@ if node procedure.js; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 if node between.js > between.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 between.log
 grep '^FAIL' between.log
+# a list put in order by carrying its rows, on the apps' bar (sort.js, docs/frame.md §1.7 R20)
+if node sort.js > sort.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+head -1 sort.log
+grep '^FAIL' sort.log
 # apps that stand without an install: handed in, tried, taken (offers.js)
 if node offers.js > offers.log 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
 head -1 offers.log

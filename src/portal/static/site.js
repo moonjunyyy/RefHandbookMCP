@@ -103,8 +103,11 @@ const EN = {
   "더보기": "More",
   "앱 바 편집…": "Edit the app bar…",
   "앱 가게": "App store",
-  "{app} 앞으로": "Move {app} up",
-  "{app} 뒤로": "Move {app} down",
+  "⋯ 안에 둘 앱": "Apps kept in ⋯",
+  "여기 아래로 끌어 내리세요": "Drag apps below this line",
+  "끌어서 옮기기 (키보드는 ↑ ↓)": "Drag to move (↑ ↓ by keyboard)",
+  "{name} 옮기기": "Move {name}",
+  "{all}개 가운데 {n}번째": "{n} of {all}",
   "앱 바 편집": "The app bar"
 };
 const LANGS = [["ko", "한국어"], ["en", "English"]];
@@ -613,6 +616,160 @@ async function late(load2) {
   await speak();
   return mod;
 }
+const grip = (name) => h("button", { type: "button", class: "grip", title: t("끌어서 옮기기 (키보드는 ↑ ↓)"), "aria-label": t("{name} 옮기기", { name }), "aria-keyshortcuts": "ArrowUp ArrowDown Home End" });
+const OWN = "a, button, input, select, textarea, label, summary, [contenteditable]";
+const SLIDE$1 = { duration: 160, easing: "cubic-bezier(.3, .7, .3, 1)" };
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function scroller(el) {
+  for (let x = el.parentElement; x; x = x.parentElement) {
+    if (x.scrollHeight > x.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(x).overflowY)) return x;
+    if (x.tagName === "DIALOG") return null;
+  }
+  return document.scrollingElement;
+}
+function sortable(list, moved) {
+  const rows = () => [...list.children].filter((x) => x instanceof HTMLElement && !!x.querySelector(".grip"));
+  const grips = () => rows().map((r) => r.querySelector(".grip"));
+  let carrying = false;
+  function put(from, to, held) {
+    const all = rows(), was = all.map((r) => r.getBoundingClientRect().top);
+    for (const r of all) r.style.transform = "";
+    if (from !== to) {
+      const view = scroller(list), at = view?.scrollTop ?? 0;
+      list.insertBefore(all[from], to > from ? all[to].nextSibling : all[to]);
+      if (view) view.scrollTop = at;
+      const order = all.map((_, i) => i);
+      order.splice(to, 0, ...order.splice(from, 1));
+      was.splice(0, was.length, ...order.map((i) => was[i]));
+      moved(from, to);
+    }
+    const now = rows();
+    if (!still() && now.length === was.length) now.forEach((r, i) => {
+      const by = was[i] - r.getBoundingClientRect().top;
+      if (Math.abs(by) >= 1) r.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], SLIDE$1);
+    });
+    if (!held) return;
+    const g = grips()[to];
+    if (!g) return;
+    g.setAttribute("aria-label", `${g.dataset.name ??= g.getAttribute("aria-label") ?? ""} · ${t("{all}개 가운데 {n}번째", { all: now.length, n: to + 1 })}`);
+    g.focus({ preventScroll: true });
+    now[to]?.scrollIntoView({ block: "nearest" });
+  }
+  function carry(row, ev, y) {
+    const all = rows(), from = all.indexOf(row), n = all.length;
+    if (from < 0 || n < 2) return;
+    for (const r of all) for (const a of r.getAnimations()) a.cancel();
+    const top = () => list.getBoundingClientRect().top, t0 = top();
+    const at = all.map((r) => {
+      const b = r.getBoundingClientRect();
+      return { y: b.top - t0, h: b.height };
+    });
+    const me = at[from], last = at[n - 1], taken = ev.clientY - t0 - me.y;
+    const step = from + 1 < n ? at[from + 1].y - me.y : me.y + me.h - at[from - 1].y - at[from - 1].h;
+    const view = scroller(list);
+    let to = from, id = 0;
+    carrying = true;
+    getSelection()?.removeAllRanges();
+    document.body.classList.add("carrying");
+    list.classList.add("sorting");
+    row.classList.add("carried");
+    const draw = () => {
+      const now = Math.max(at[0].y, Math.min(y - top() - taken, last.y + last.h - me.h));
+      row.style.transform = `translateY(${now - me.y}px)`;
+      let turn = from;
+      while (turn + 1 < n && now + me.h > at[turn + 1].y + at[turn + 1].h / 2) turn++;
+      while (turn > 0 && turn <= from && now < at[turn - 1].y + at[turn - 1].h / 2) turn--;
+      if (turn === to) return;
+      to = turn;
+      all.forEach((r, i) => {
+        if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-step}px)` : i < from && i >= to ? `translateY(${step}px)` : "";
+      });
+    };
+    const edge = () => {
+      const b = view === document.scrollingElement ? { top: 0, bottom: innerHeight } : view.getBoundingClientRect();
+      const by = y < b.top + 48 ? y - b.top - 48 : y > b.bottom - 48 ? y - b.bottom + 48 : 0;
+      if (by) {
+        view.scrollTop += Math.max(-14, Math.min(by / 4, 14));
+        draw();
+      }
+      id = requestAnimationFrame(edge);
+    };
+    const end = (keep) => {
+      cancelAnimationFrame(id);
+      for (const [k, f, c] of on) removeEventListener(k, f, c);
+      carrying = false;
+      document.body.classList.remove("carrying");
+      const seen = all.map((r) => r.getBoundingClientRect().top);
+      list.classList.remove("sorting");
+      row.classList.remove("carried");
+      if (all.some((r) => r.parentElement !== list)) return;
+      all.forEach((r, i) => {
+        r.style.transform = "";
+        const by = seen[i] - r.getBoundingClientRect().top;
+        r.style.transform = by ? `translateY(${by}px)` : "";
+      });
+      put(from, keep ? to : from, false);
+      if (ev.target instanceof Element && ev.target.closest(".grip")) grips()[keep ? to : from]?.focus({ preventScroll: true });
+    };
+    const move = (e) => {
+      if (e.pointerId === ev.pointerId) {
+        y = e.clientY;
+        draw();
+      }
+    };
+    const up = (e) => {
+      if (e.pointerId === ev.pointerId) end(e.type === "pointerup");
+    };
+    const key = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        end(false);
+      }
+    };
+    const hold = (e) => e.preventDefault();
+    const on = [["pointermove", move, false], ["pointerup", up, false], ["pointercancel", up, false], ["keydown", key, true], ["contextmenu", hold, true]];
+    for (const [k, f, c] of on) addEventListener(k, f, c);
+    if (view) id = requestAnimationFrame(edge);
+    draw();
+  }
+  list.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || !ev.isPrimary || carrying) return;
+    const on = ev.target, row = rows().find((r) => r.contains(on)), by = on.closest(".grip"), own = on.closest(OWN);
+    if (!row || !by && own && row.contains(own)) return;
+    const finger = ev.pointerType !== "mouse", far = by ? 3 : finger ? 10 : 5;
+    const begin = (y) => {
+      off();
+      if (finger) navigator.vibrate?.(15);
+      carry(row, ev, y);
+    };
+    const go2 = (e) => {
+      if (e.pointerId !== ev.pointerId || Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < far) return;
+      if (by || !finger) begin(e.clientY);
+      else off();
+    };
+    const timer = finger && !by ? window.setTimeout(() => begin(ev.clientY), 320) : 0;
+    const off = () => {
+      clearTimeout(timer);
+      for (const k of ["pointerup", "pointercancel"]) removeEventListener(k, off);
+      removeEventListener("pointermove", go2);
+    };
+    addEventListener("pointermove", go2);
+    for (const k of ["pointerup", "pointercancel"]) addEventListener(k, off);
+  });
+  list.addEventListener("touchmove", (ev) => {
+    if (carrying) ev.preventDefault();
+  }, { passive: false });
+  list.addEventListener("keydown", (ev) => {
+    const from = grips().indexOf(ev.target), end = grips().length - 1;
+    const to = { ArrowUp: from - 1, ArrowDown: from + 1, Home: 0, End: end }[ev.key];
+    if (from < 0 || to === void 0 || carrying || ev.ctrlKey || ev.metaKey) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (to >= 0 && to <= end && to !== from) put(from, to, true);
+  });
+  return list;
+}
 const main = () => document.getElementById("main");
 class ApiError extends Error {
   constructor(status, code, message2) {
@@ -788,40 +945,41 @@ const fits = (bar, all, fill) => () => {
   fill();
 };
 async function editBar() {
-  const apps = onApps();
-  const order = apps.map((c) => c.id);
-  const on = new Set(prefs.bar ?? order);
-  const list = h("ul", { class: "plain bar-edit" });
-  const move = (i, by) => {
-    const j = i + by;
-    if (j < 0 || j >= order.length) return;
-    [order[i], order[j]] = [order[j], order[i]];
-    draw();
+  const row = (c) => h(
+    "li",
+    { "data-app": c.id },
+    grip(c.title),
+    h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon),
+    h("span", { class: "bar-edit-name" }, c.title)
+  );
+  const line = h("li", { class: "bar-edit-line" }, grip(t("⋯ 안에 둘 앱")), h("strong", null, t("⋯ 안에 둘 앱")), h("span", { class: "bar-edit-hint" }, t("여기 아래로 끌어 내리세요")));
+  const draw = () => {
+    const apps = onApps(), on = (c) => !prefs.bar || prefs.bar.includes(c.id);
+    replace(list, apps.filter(on).map(row), line, apps.filter((c) => !on(c)).map(row));
   };
-  const draw = () => replace(list, order.map((id, i) => {
-    const c = apps.find((x) => x.id === id);
-    const box = h("input", { type: "checkbox", name: id, checked: on.has(id) });
-    box.addEventListener("change", () => {
-      if (box.checked) on.add(id);
-      else on.delete(id);
-    });
-    return h(
-      "li",
-      { "data-app": id },
-      h("label", { class: "check" }, box, " ", c.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon), c.title),
-      h(
-        "span",
-        { class: "bar-edit-move" },
-        h("button", { type: "button", class: "link", disabled: i === 0, "aria-label": t("{app} 앞으로", { app: c.title }), onclick: () => move(i, -1) }, "↑"),
-        h("button", { type: "button", class: "link", disabled: i === order.length - 1, "aria-label": t("{app} 뒤로", { app: c.title }), onclick: () => move(i, 1) }, "↓")
-      )
-    );
-  }));
+  const keep = async () => {
+    const shown = onApps().map((c) => c.id), all = [...list.children], at = all.indexOf(line);
+    const ids = (some) => some.map((x) => x.dataset.app);
+    const bar = at < all.length - 1 ? ids(all.slice(0, at)) : void 0;
+    await savePrefs(() => ({ apps: [...ids(all.filter((x) => x !== line)), ...prefs.apps.filter((id) => !shown.includes(id))], bar }));
+    header();
+  };
+  let wait = 0;
+  const now = async () => {
+    clearTimeout(wait);
+    wait = 0;
+    if (await act(null, async () => {
+      await keep();
+      return true;
+    }) === void 0) draw();
+  };
+  const list = sortable(h("ul", { class: "bar-edit" }), () => {
+    clearTimeout(wait);
+    wait = window.setTimeout(() => void now(), 150);
+  });
   draw();
-  if (!await dialog(t("앱 바 편집"), list, { ok: t("저장") })) return;
-  const others = prefs.apps.filter((id) => !order.includes(id));
-  await savePrefs({ apps: [...order, ...others], bar: order.filter((id) => on.has(id)) });
-  header();
+  await dialog(t("앱 바 편집"), list, { justClose: true });
+  if (wait) await now();
 }
 function header() {
   const brand = document.getElementById("brand");
@@ -2273,6 +2431,7 @@ export {
   form,
   frame,
   go,
+  grip,
   groupHead,
   guard,
   guide,
@@ -2337,6 +2496,7 @@ export {
   showPending,
   site,
   sizeOf,
+  sortable,
   spanStyle,
   stand,
   stats,

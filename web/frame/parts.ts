@@ -8,6 +8,7 @@ import { Child, h, replace } from './dom';
 import { frame, onApps, prefs, savePrefs } from './frame';
 import type { Card, Open, Reader } from './frame';
 import { lang, locale, t } from './i18n';
+import { grip, sortable } from './sort';
 
 export const main = () => document.getElementById('main') as HTMLElement;
 
@@ -184,28 +185,31 @@ const fits = (bar: HTMLElement, all: HTMLElement[], fill: () => void) => (): voi
   fill();
 };
 
-/** Which apps stand on the bar, and in what order: the person's own display (kept in their settings). */
+/** Which apps stand on the bar, and in what order: the person's own display (kept in their settings). One list, put in
+ * order by carrying its rows (sort.ts): what is over the line stands on the bar, what is under it in '⋯', and the line is
+ * carried too. What is let go is kept at once, and the bar behind the sheet shows it. */
 async function editBar(): Promise<void> {
-  const apps = onApps();
-  const order = apps.map(c => c.id);
-  const on = new Set(prefs.bar ?? order);
-  const list = h('ul', { class: 'plain bar-edit' });
-  const move = (i: number, by: number) => { const j = i + by; if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]]; draw(); };
-  const draw = () => replace(list, order.map((id, i) => {
-    const c = apps.find(x => x.id === id)!;
-    const box = h('input', { type: 'checkbox', name: id, checked: on.has(id) }) as HTMLInputElement;
-    box.addEventListener('change', () => { if (box.checked) on.add(id); else on.delete(id); });
-    return h('li', { 'data-app': id },
-      h('label', { class: 'check' }, box, ' ', c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title),
-      h('span', { class: 'bar-edit-move' },
-        h('button', { type: 'button', class: 'link', disabled: i === 0, 'aria-label': t('{app} 앞으로', { app: c.title }), onclick: () => move(i, -1) }, '↑'),
-        h('button', { type: 'button', class: 'link', disabled: i === order.length - 1, 'aria-label': t('{app} 뒤로', { app: c.title }), onclick: () => move(i, 1) }, '↓')));
-  }));
+  const row = (c: Card): HTMLElement => h('li', { 'data-app': c.id }, grip(c.title),
+    h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), h('span', { class: 'bar-edit-name' }, c.title));
+  const line = h('li', { class: 'bar-edit-line' }, grip(t('⋯ 안에 둘 앱')), h('strong', null, t('⋯ 안에 둘 앱')), h('span', { class: 'bar-edit-hint' }, t('여기 아래로 끌어 내리세요')));
+  const draw = (): void => {
+    const apps = onApps(), on = (c: Card): boolean => !prefs.bar || prefs.bar.includes(c.id);
+    replace(list, apps.filter(on).map(row), line, apps.filter(c => !on(c)).map(row));
+  };
+  const keep = async (): Promise<void> => {
+    const shown = onApps().map(c => c.id), all = [...list.children] as HTMLElement[], at = all.indexOf(line);
+    const ids = (some: HTMLElement[]): string[] => some.map(x => x.dataset.app!);
+    // with nothing in '⋯' every app they have on stands on the bar, one they turn on later too
+    const bar = at < all.length - 1 ? ids(all.slice(0, at)) : undefined;
+    await savePrefs(() => ({ apps: [...ids(all.filter(x => x !== line)), ...prefs.apps.filter(id => !shown.includes(id))], bar }));
+    header();
+  };
+  let wait = 0;
+  const now = async (): Promise<void> => { clearTimeout(wait); wait = 0; if (await act(null, async () => { await keep(); return true; }) === undefined) draw(); };
+  const list = sortable(h('ul', { class: 'bar-edit' }), () => { clearTimeout(wait); wait = window.setTimeout(() => void now(), 150); });  // a key held down is kept once
   draw();
-  if (!await dialog(t('앱 바 편집'), list, { ok: t('저장') })) return;
-  const others = prefs.apps.filter(id => !order.includes(id));  // ids that are not apps to show (kept as they were)
-  await savePrefs({ apps: [...order, ...others], bar: order.filter(id => on.has(id)) });
-  header();
+  await dialog(t('앱 바 편집'), list, { justClose: true });
+  if (wait) await now();
 }
 
 /** The header: the site's name (home), the apps' bar — an app with one page is a link, an app with more opens

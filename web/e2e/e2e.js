@@ -779,8 +779,8 @@ async function run() {
     JSON.stringify([hiddenAgents, await texts(mp, 'header details.nav-more[open] > div a.sub')]));
   await mp.tap('header details.nav-more[open] button:text-is("앱 바 편집…")');
   await mp.waitForSelector('dialog[open] .bar-edit');
-  await mp.uncheck('dialog[open] .bar-edit li[data-app=x1] input[type=checkbox]');
-  await mp.click('dialog[open] .bar-edit li[data-app=vault] .bar-edit-move button:first-child');
+  await mp.press('dialog[open] .bar-edit li[data-app=x1] .grip', 'End');  // by keyboard here; carried by hand: sort.js
+  await mp.press('dialog[open] .bar-edit li[data-app=vault] .grip', 'ArrowUp');
   await mp.click('dialog[open] button[type=submit]');
   await mp.waitForFunction(() => !document.querySelector('dialog[open]'));
   await sleep(300);

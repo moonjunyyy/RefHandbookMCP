@@ -151,6 +151,17 @@ def test_every_hosted_app_takes_the_chrome_from_the_frame():
     assert "chrome.css" in (STATIC / "parts.css").read_text()  # the site's pages draw the same header
 
 
+def test_a_list_is_put_in_order_by_carrying_its_rows():
+    """docs/frame.md §1.7 R20: a turn is changed in one go. No row has buttons that send it a place up or down, and nothing trades two
+    neighbours of a list: where people order things, the list is sortable() (web/frame/sort.ts)."""
+    files = [p for p in [*(WEB / "frame").rglob("*.ts"), *(WEB / "src").rglob("*.ts"), *(WEB / "shared").rglob("*.ts"), *APPS.glob("*/src/**/*.ts")] if _ours(p) and "i18n" not in p.parts]
+    trade = re.compile(r"\[(\w+)\[[^\]]+\], \1\[[^\]]+\]\] = \[\1\[")
+    step = re.compile(r"(?:button|'button')\b.*'[↑↓▲▼←→]'\)")
+    wrong = [f"{p.relative_to(ROOT)}:{n}" for p in files for n, line in enumerate(p.read_text().splitlines(), 1) if trade.search(line) or step.search(line)]
+    assert not wrong, wrong
+    assert "sortable(" in (WEB / "frame" / "parts.ts").read_text() and "sortable(" in (APPS / "refhandbook" / "src" / "grant.ts").read_text()
+
+
 def test_the_page_help_has_one_place():
     """A guide's replay is an item of the person's menu in the site header, wherever guide() is called from:
     the frame puts it there, nothing hangs a help button on a page's element."""

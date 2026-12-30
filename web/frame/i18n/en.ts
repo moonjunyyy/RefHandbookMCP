@@ -57,7 +57,10 @@ export const EN: Record<string, string> = {
   '더보기': 'More',
   '앱 바 편집…': 'Edit the app bar…',
   '앱 가게': 'App store',
-  '{app} 앞으로': 'Move {app} up',
-  '{app} 뒤로': 'Move {app} down',
+  '⋯ 안에 둘 앱': 'Apps kept in ⋯',
+  '여기 아래로 끌어 내리세요': 'Drag apps below this line',
+  '끌어서 옮기기 (키보드는 ↑ ↓)': 'Drag to move (↑ ↓ by keyboard)',
+  '{name} 옮기기': 'Move {name}',
+  '{all}개 가운데 {n}번째': '{n} of {all}',
   '앱 바 편집': 'The app bar',
 };
