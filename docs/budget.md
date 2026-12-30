@@ -20,6 +20,7 @@ its books. The page lists the books there are and opens the one looked at last; 
 
 What a table is about in time is read from its note's folders and name, then from the headings over it, the nearest having the last word:
 a note a month, a note a year with a heading a month, or one that goes on over the years are all read. A row is of the month its day is in.
+What says no year (`12월`, `12/3`) is of the last one before the note was written, whenever it is read.
 
 **A plan** is of a month, of a year, or names neither. Held against a month: that month's; where it has none, the one that names no time.
 Held against a year: the year's; else its months' added up. Against all there is: the one that names no time; else all of them. The page
@@ -72,7 +73,7 @@ already (its day, its amount, its words) is not written again unless it is picke
 
 ## 4. The API (`/budget/api/v1`)
 
-Every request names `vault`, `folder` and `today` (the person's day: the service does not know where they are).
+Every request but the first names `vault`, `folder` and `today` (the person's day: the service does not know where they are).
 
 | | |
 |---|---|

@@ -24,7 +24,7 @@ import threading
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from weakref import WeakKeyDictionary
@@ -83,7 +83,12 @@ _kept: WeakKeyDictionary[Any, dict[str, tuple[Any, ...]]] = WeakKeyDictionary()
 _lock = threading.Lock()
 
 
-def noted(v: Any, today: date) -> dict[str, set[tuple[str, str]]]:
+def written(at: float) -> date:
+    """The day a note was last written: a day in it without a year is the last one before that, whenever it is read."""
+    return datetime.fromtimestamp(at).date()
+
+
+def noted(v: Any) -> dict[str, set[tuple[str, str]]]:
     """The notes with tables of money, and what each has: (plan · spent · "", month). Kept beside the vault's index and made again for a
     note that changed, so that a vault of thousands is read once."""
     v.refresh()
@@ -99,7 +104,7 @@ def noted(v: Any, today: date) -> dict[str, set[tuple[str, str]]]:
             said[p] = v.read(p)["text"]
         except ValueError:
             continue
-    new = [(p, now[p], money.READER, "\n".join(sorted(f"{k} {m}" for k, m in money.marks(said.get(p, ""), p, today)))) for p in due]
+    new = [(p, now[p], money.READER, "\n".join(sorted(f"{k} {m}" for k, m in money.marks(said.get(p, ""), p, written(now[p]))))) for p in due]
     with v._lock:
         v.index.execute("BEGIN")
         v.index.executemany("INSERT OR REPLACE INTO money VALUES (?,?,?,?)", new)
@@ -117,15 +122,16 @@ class Noted:
     reads: list[Read]
 
 
-def note(v: Any, path: str, today: date) -> Noted:
+def note(v: Any, path: str) -> Noted:
     x = v.read(path)
+    at = written(x["mtime"])
     with _lock:
         mine = _kept.setdefault(v, {})
-        if (had := mine.get(path)) and had[0] == (x["sha256"], today):
+        if (had := mine.get(path)) and had[0] == (x["sha256"], at):
             return had[1]
-    out = Noted(path, x["sha256"], x["text"], money.read(x["text"], path, today))
+    out = Noted(path, x["sha256"], x["text"], money.read(x["text"], path, at))
     with _lock:
-        mine[path] = ((x["sha256"], today), out)
+        mine[path] = ((x["sha256"], at), out)
     return out
 
 
@@ -154,10 +160,10 @@ class Book:
 
 def book(v: Any, folder: str, today: date, shared: bool = False) -> Book:
     out = Book(v, folder, today, shared)
-    for p in sorted(noted(v, today)):
+    for p in sorted(noted(v)):
         if folder_of(p) == folder:
             try:
-                out.notes.append(note(v, p, today))
+                out.notes.append(note(v, p))
             except ValueError:  # gone, or no more to be read, since the index saw it
                 continue
     return out
@@ -566,16 +572,16 @@ def write(b: Book, entries: list[Entry], lang: str) -> Edits:
             made = b.v.taken(path)
             if not made:
                 done.make(path, begun(b, month, lang))
-            b.notes = [*(n for n in b.notes if n.path != path), note(b.v, path, b.today)]
+            b.notes = [*(n for n in b.notes if n.path != path), note(b.v, path)]
             if (at := _target(b, month, side)) is None:
                 done.edit(path, lambda text, s=side: _join(text, _new("spent", s, lang)))
-                b.notes = [*(n for n in b.notes if n.path != path), note(b.v, path, b.today)]
+                b.notes = [*(n for n in b.notes if n.path != path), note(b.v, path)]
                 at = _target(b, month, side)
             if at is None:
                 raise BudgetError(409, t("{path} 노트에 적을 표를 만들지 못했습니다. 노트를 열어 보세요.", path=path))
         n, r = at
         done.edit(n.path, lambda text, r=r, n=n, mine=mine: _sums(_put(text, n.path, b.today, r, mine), n.path, b.today, _again(text, n.path, b.today, r)))
-        b.notes = [note(b.v, x.path, b.today) if x.path == n.path else x for x in b.notes]
+        b.notes = [note(b.v, x.path) if x.path == n.path else x for x in b.notes]
     return done
 
 
@@ -684,7 +690,7 @@ def plan(b: Book, span: str, at: str, category: str, value: Decimal | None, side
         path = place(b, at)
         if not b.v.taken(path):
             done.make(path, begun(b, at, lang))
-        fresh = note(b.v, path, b.today)
+        fresh = note(b.v, path)
         where = [(fresh, r) for r in fresh.reads if r.kind == "plan" and r.side == side]
         if where and any(bare(i.category) == bare(category) for i in where[0][1].items):  # it came with the last month's plan
             more = plan(book(b.v, b.folder, b.today, b.shared), span, at, category, value, side, lang)
@@ -701,7 +707,7 @@ def plan(b: Book, span: str, at: str, category: str, value: Decimal | None, side
                 end = "\r" if lines[0].endswith("\r") else ""
                 return "\n".join([*lines[:up], *(x + end for x in new.split("\n")), *lines[up:]])
             done.edit(path, table)
-            fresh = note(b.v, path, b.today)
+            fresh = note(b.v, path)
             where = [(fresh, r) for r in fresh.reads if r.kind == "plan" and r.side == side]
     n, like = where[0]
 
@@ -836,11 +842,10 @@ def mount(app: FastAPI, reach: Reach) -> None:
     @app.get(f"{PREFIX}/books")
     def books(request: Request):
         uid = reach.gate(request)
-        today = day(request.query_params.get("today") or date.today().isoformat())
         there, out = reach.reachable(uid), []
         for rec in there.values():
             of: dict[str, dict[str, Any]] = {}
-            for path, says in noted(reach.opened(uid, rec.id), today).items():
+            for path, says in noted(reach.opened(uid, rec.id)).items():
                 b = of.setdefault(folder_of(path), {"months": set(), "notes": 0, "kinds": set()})
                 b["notes"] += 1
                 b["kinds"] |= {k for k, _ in says if k}

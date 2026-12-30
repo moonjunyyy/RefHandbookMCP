@@ -1,6 +1,7 @@
 """The books (portal/budget.py): what the notes of a vault say of money, held together, and written back into them. The notes are the
 only store, so each test looks at the file itself besides the answer."""
-from datetime import date
+import os
+from datetime import date, datetime
 
 import pytest
 
@@ -9,6 +10,7 @@ from .test_vault import ISS, JSON, as_user, client, home, key, register  # noqa:
 from portal import money, tables, tokens
 
 API, TODAY = "/budget/api/v1", "2026-12-30"
+WRITTEN = datetime(2026, 12, 30, 12).timestamp()  # what is said without a year is of the last one before the note was written
 
 
 @pytest.fixture
@@ -25,6 +27,7 @@ class Desk:
     def write(self, path, text):
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
         (self.root / path).write_bytes(text.encode())
+        os.utime(self.root / path, (WRITTEN, WRITTEN))
 
     def text(self, path):
         return (self.root / path).read_bytes().decode()
@@ -182,6 +185,13 @@ def test_sums_beside_a_plan_give_way_to_the_rows(desk):
     desk.write("과제/2026-12.md", both + "\n## 내역\n| 날짜 | 비목 | 금액 |\n|---|---|---|\n| 12/3 | 재료비 | 700 |\n")
     v = desk.see("과제")
     assert by(v) == {"재료비": (3000, 700)} and v["left"] == 1
+
+
+def test_a_note_without_a_year_stays_in_the_year_it_was_written(desk):
+    desk.write("가계부/11월.md", "## 쓴 것\n| 날짜 | 내용 | 금액 |\n|---|---|---|\n| 3일 | 빵 | 4,000 |\n| 4일 | 자 | 몰라 |\n")
+    later = {"today": "2028-02-01"}
+    assert by(desk.see(at="2026-11", **later)) == {"": (None, 4000)} and [u["why"] for u in desk.see(at="2026-11", **later)["unread"]] == ["amount"]
+    assert desk.see(at="2027-11", **later)["out"] == desk.see(at="2027-11", **later)["unread"] == []
 
 
 def test_two_currencies_are_not_added(desk):

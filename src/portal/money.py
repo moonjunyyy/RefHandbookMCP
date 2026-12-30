@@ -552,7 +552,10 @@ def look(table: Table, path: str, today: date, known: set[str] = frozenset()) ->
     """What one table is and says."""
     rows = [r.cells for r in table.rows]
     columns = _columns(table.head.cells, rows)
-    out = Read(table, when=when_of(path, table.over))
+    when = when_of(path, table.over)
+    if when.m and when.y is None:  # 12월: the last one there was when the note was written
+        when = When(full(Day(None, when.m, 1, "", ()), when, today).year, when.m, when.d)  # type: ignore[union-attr]
+    out = Read(table, when=when)
     if table.broken or not columns:
         out.kind = "" if any(_about(x) for x in table.over[-1:]) else "none"
         return out
@@ -643,8 +646,6 @@ def _rows(out: Read, columns: list[Column], today: date) -> None:
         if day is None and about.d and about.m and not wrong:
             day = full(Day(about.y, about.m, about.d, "", ()), about, today)
         month = f"{day:%Y-%m}" if day else about.month or (str(about.y) if about.y else "")
-        if not day and not about.y and about.m:
-            month = f"{full(Day(None, about.m, 1, '', ()), about, today):%Y-%m}"
         category, what = at("category").lstrip("#"), at("what")
         if out.kind == "spent" and "category" not in got and (tag := re.search(r"(?:^|\s)#([\w/-]+)\s*$", what)):
             category, what = tag[1], what[:tag.start()].strip()
@@ -684,7 +685,7 @@ def _rows(out: Read, columns: list[Column], today: date) -> None:
 
 
 def read(text: str, path: str, today: date) -> list[Read]:
-    """The tables of a note, in the order they stand."""
+    """The tables of a note, in the order they stand. `today`: the day it was written, for what it says without a year, and for 오늘 in it."""
     found = tables.read(text)
     first = [look(x, path, today) for x in found]
     known = {bare(i.category) for r in first if r.kind == "plan" for i in r.items if i.category}

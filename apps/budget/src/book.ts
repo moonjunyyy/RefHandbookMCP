@@ -22,7 +22,7 @@ export async function book(): Promise<void> {
   const q = new URLSearchParams(location.search);
   let at = /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get('at') ?? '') ? q.get('at')! : today().slice(0, 7);
   let span = (['month', 'year', 'all'] as const).find(s => s === q.get('span')) ?? null as Span | null;
-  let all: Books = await budget.get(`/books?today=${today()}`);
+  let all: Books = await budget.get('/books');
   let last = '';
   try { last = localStorage.getItem(LAST) ?? ''; } catch { /* off */ }
   const want = q.get('book') ?? '';
@@ -211,7 +211,7 @@ export async function book(): Promise<void> {
     const f = starting(all);
     if (!await dialog(t('새 가계부'), f.el, { ok: t('만들기') })) return;
     try { await budget.post('/month', { ...f.value(), today: today(), at: today().slice(0, 7) }); } catch (e) { flash('error', message(e)); return; }
-    all = await budget.get(`/books?today=${today()}`);
+    all = await budget.get('/books');
     const v = f.value(), made = all.books.find(b => b.vault === v.vault && b.folder === v.folder);
     if (made) { mine = made; at = today().slice(0, 7); span = null; picked = null; }
     await load();
@@ -228,7 +228,7 @@ function starting(all: Books): { el: HTMLElement; value(): { vault: string; fold
 
 /** Nothing in the notes is a book yet. */
 function begin(): void {
-  void budget.get(`/books?today=${today()}`).then((all: Books) => {
+  void budget.get('/books').then((all: Books) => {
     if (!all.vaults.length) { replace(main(), pageHead(t('가계부')), section('', h('p', null, t('가계부는 볼트의 노트에 적습니다. 먼저 볼트를 더하세요.')), h('p', { class: 'actions' }, href('app', 'vault') && primaryLink(href('app', 'vault')!, t('노트로 가기'))))); return; }
     const f = starting(all), form = h('form', null, f.el, h('button', { type: 'submit' }, t('시작')));
     form.addEventListener('submit', ev => {

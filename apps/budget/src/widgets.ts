@@ -13,7 +13,7 @@ const share = (g: Group): number => (g.plan ? g.spent / g.plan : g.spent ? 1 : 0
 
 export default function widget(host: HTMLElement, ctx: WidgetContext): Promise<() => void> {
   return guard(host, async () => {
-    const all: Books = await budget.get(`/books?today=${today()}`), one = all.books.find(b => b.id === ctx.params?.book) ?? all.books[0];
+    const all: Books = await budget.get('/books'), one = all.books.find(b => b.id === ctx.params?.book) ?? all.books[0];
     if (!one) { replace(host, items([], { text: t('아직 가계부가 없습니다.'), href: '/budget', label: t('시작하기') })); return; }
     const at = today().slice(0, 7), to = one.id === all.books[0].id ? '/budget' : `/budget?book=${encodeURIComponent(one.id)}`;
     const v: View = await budget.get(`/book?${new URLSearchParams({ vault: one.vault, folder: one.folder, at, span: 'month', today: today() })}`);
