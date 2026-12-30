@@ -44,6 +44,7 @@ CASE = "review-case"
 REF = "review:"   # a seat's ref: review:<role>
 # The panel: its seats, in order; each role's focus, taken in turn by its seats. Tuned as it runs.
 PANEL = (("thesis", 2), ("antithesis", 2), ("expert", 1))
+ROLES = tuple(role for role, _ in PANEL)  # the roles a reviewer's session may name (start review_role)
 FOCUS = {
     "thesis": ("Find the grounds that it says what the user said: the human turn its evidence locates "
                "(conversation_search, kind=conversation), and the clause of the topic it keeps.",),
@@ -117,8 +118,11 @@ def wrote(g: Graph, sid: str, nid: str, now: float) -> int | None:
     return int(case)
 
 
-def assign(g: Graph, sid: str, now: float) -> list[str]:
-    """A session opens: it is handed up to PER_SESSION seats of other conversations' cases, mandatory. Lines saying so."""
+def assign(g: Graph, sid: str, now: float, role: str = "") -> list[str]:
+    """A session opens: it is handed up to PER_SESSION seats of other conversations' cases, mandatory. Lines saying so.
+
+    `role`: a reviewer's session (one of ROLES, handbook-entry-graph U86) is handed that role's seats first; seats of the
+    other roles still fill it up to PER_SESSION, so naming a role spares no session its share (U67)."""
     from . import workqueue
 
     if not ENABLED:
@@ -129,7 +133,7 @@ def assign(g: Graph, sid: str, now: float) -> list[str]:
     handed = []
     for r in g.db.execute("SELECT q.id, q.parent FROM k_queue q JOIN k_queue c ON c.id = q.parent"
                           " WHERE q.lane = ? AND q.state = 'ready' AND c.kind = ? AND c.state = 'open' AND c.text != ?"
-                          " ORDER BY q.id", (LANE, CASE, conv)).fetchall():
+                          " ORDER BY (q.ref = ?) DESC, q.id", (LANE, CASE, conv, f"{REF}{role}" if role else "")).fetchall():
         if len(handed) >= PER_SESSION:
             break
         if g.db.execute("SELECT 1 FROM k_queue q JOIN k_queue_conversation c ON c.item = q.id WHERE q.parent = ? AND c.conversation = ?",
