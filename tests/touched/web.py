@@ -20,6 +20,9 @@ from tree import Suite, Tree, short
 ASKS = re.compile(r"""require\(['"](\.[^'"]+)['"]\)|from ['"](\.[^'"]+)['"]""")
 
 
+DRAWN = re.compile(r"""(?<= value=")[^"]*(?=")|[\w-]{24,}""")  # what a page of the sign-in draws anew each time: its tokens, what a form hands back
+
+
 def scripts(root: Path) -> list[Path]:
     """Those that are run by themselves: nothing asks for them, and they are no app's word to the mock site (site.js)."""
     every = [p for at in (root / "web/e2e", *sorted((root / "apps").glob("*/e2e"))) for p in sorted(at.glob("*.*js")) if p.name != "site.js"]
@@ -68,7 +71,7 @@ def suites(root: Path, tree: Tree) -> tuple[list[Suite], dict[str, str]]:
     env = environment(root)
     pages = json.loads(subprocess.run(["node", "-e", "console.log(JSON.stringify(require('./pages').PAGES.map(([p]) => p)))"], cwd=root / "web/e2e", env=os.environ | env, check=True, capture_output=True, text=True).stdout)
     out, given = [], {"what the site's files declare": short(env["SITE_JSON"].replace(str(root), "")),  # whichever folder the tree is in, and whoever signed in
-                      **{str(p.relative_to(root)): short(re.sub(r"[\w-]{24,}", "", p.read_text())) for p in sorted((root / "web/e2e/out").glob("sso-*.html"))}}
+                      **{str(p.relative_to(root)): short(DRAWN.sub("", p.read_text())) for p in sorted((root / "web/e2e/out").glob("sso-*.html"))}}
     for p in scripts(root):
         name, said = str(p.relative_to(root)), re.findall(r"^// touched: (.*)$", "\n".join(p.read_text().splitlines()[:40]), re.M)
         every: list[tuple[str, dict[str, str]]] = [(name, {})]
