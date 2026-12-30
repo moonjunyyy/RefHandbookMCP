@@ -89,6 +89,37 @@ def test_the_expert_opens_after_the_others_and_its_flag_disputes_the_node_for_th
     assert rows("SELECT count(*) FROM k_queue WHERE session = ? AND text LIKE 'Review case % flagged%'", back)[0][0] == 1
 
 
+def test_a_second_flag_on_a_disputed_node_joins_its_open_correction_with_both_clauses(w):
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    work_api.add(w.s, "claim", "C 는 D 이다", "geo", by="model")  # H2: the clause of the second flag
+    node = rows("SELECT ref FROM k_queue WHERE kind = 'review-case'")[0][0]
+    g = graphs.G()
+    with g.tx():  # a second case on the same node, as a later sampled write opens one
+        review.wrote(g, w.s, node, 0.0)
+
+    first, second = [r[0] for r in rows("SELECT id FROM k_queue WHERE kind = 'review-case' ORDER BY id")]
+    clause, said = {first: "H1", second: "H2"}, {}
+    for _ in range(30):  # conversations come and answer what they are handed: pass, and the expert flags
+        if not rows("SELECT 1 FROM k_queue WHERE kind = 'review-case' AND state = 'open'"):
+            break
+        t = new_conversation()
+        for seat, ref, case in rows("SELECT id, ref, parent FROM k_queue WHERE session = ? AND ref LIKE 'review:%'"
+                                    " AND state IN ('ready', 'leased')", t):
+            verdict = "flag" if ref == "review:expert" else "pass"
+            out = workqueue.ack(t, seat, response=f"{verdict} · clause: {clause[case]} · turn: chat:abc 12:00 · off",
+                                next=False)
+            assert f"ITEM {seat} done" in out, out
+            if verdict == "flag":
+                said[case] = out
+    assert "is disputed" in said[first] and "joins its open correction" in said[second]
+    fixes = rows("SELECT text FROM k_queue WHERE text LIKE 'Review case% flagged%'")
+    assert len(fixes) == 1 and "clause: H1" in fixes[0][0] and "clause: H2" in fixes[0][0]
+    assert fixes[0][0].startswith(f"Review cases {first}, {second} flagged") and fixes[0][0].endswith(review.TAIL)
+    assert len(fixes[0][0]) <= workqueue.MAX_TEXT
+    assert (graphs.G().get_node(node)["attrs"] or {})["disputed"].count("review case") == 2
+
+
 def test_a_seat_left_undone_at_the_end_goes_back_to_be_handed_again(w):
     w.topic()
     work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
