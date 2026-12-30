@@ -122,6 +122,22 @@ def test_a_forks_layers_fold_into_one_when_none_of_its_commands_runs(F):
         assert f.read() == b"second\n"
 
 
+def test_a_fold_drops_a_whiteout_that_hides_nothing_below_and_keeps_one_over_the_trunk(F):
+    # a folder only the fork's layers hold: its removed file must not stay as a bare device in the folded layer
+    put(F.trunk / "t.txt", "trunk\n")
+    command(F, "S", "s1", {"d/a.txt": "a\n", "d/b.txt": "b\n"})
+    command(F, "S", "s2", {"d/a.txt": None, "t.txt": None})
+    m = F.meta("S")
+    assert len(m["layers"]) == 1
+    layer = F._dir("S") / "layers" / m["layers"][0]
+    assert sorted(os.listdir(layer / "d")) == ["b.txt"]
+    assert is_whiteout(str(layer / "t.txt"))
+    v = View(F, "S")
+    assert not v.taken("d/a.txt") and not v.taken("t.txt") and v.taken("d/b.txt")
+    F.close("S")
+    assert trunk(F, "t.txt") is None and trunk(F, "d/b.txt") == "b\n" and trunk(F, "d/a.txt") is None
+
+
 def test_a_merge_waits_while_another_forks_command_runs_and_goes_on_when_it_ends(F):
     a = F.begin("A", "job:a1", F.sandbox / "jobs" / "a1")  # A's command runs: the trunk is a lower of it
     command(F, "B", "b1", {"b.txt": "b\n"}, alive={"job:a1"})
