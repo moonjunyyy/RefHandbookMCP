@@ -16,3 +16,5 @@ web/dist/
 web/node_modules/
 apps/photos/.model/
 web/.larger/
+# what the runs of the tests touched (tests/touched)
+.touched/

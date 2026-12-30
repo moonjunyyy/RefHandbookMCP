@@ -152,7 +152,7 @@ Run the portal on a host only admins can log in to: anyone with root there holds
 ### Tests
 
 ```sh
-uv run pytest tests/portal       # or: uv run pytest   (both suites)
+uv run python tests/touched portal   # those that what changed reaches (docs/tests.md); uv run pytest tests/portal: all
 ```
 
 The tests run the real app (routes, permissions, CSRF, throttling, rollback, first-login password

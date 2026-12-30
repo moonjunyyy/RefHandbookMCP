@@ -18,13 +18,14 @@ deploy/look.toml          the palettes, fonts and corners a person may choose
 deploy/templates/         every file the installer renders (units, nginx, env, directory ACLs)
 deploy/install.sh         the installer
 tests/portal, tests/refhandbook
+tests/touched/            which tests a change reaches (docs/tests.md)
 tests/bed/                the site whole on a host made small, with people who are nobody's (docs/bed.md)
-docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), blocking.md (what an administrator holds back), handbook.md, kernel.md, agents.md, bed.md
+docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), blocking.md (what an administrator holds back), handbook.md, kernel.md, agents.md, bed.md, tests.md
 ```
 
 ```sh
 sudo deploy/install.sh --check     # what it derives, before touching anything
 sudo deploy/install.sh             # install or update everything
-uv run pytest                      # both suites
+uv run python tests/touched        # the tests that what changed reaches (docs/tests.md); uv run pytest: all of them
 npm ci && npm run build            # the pages and the apps built here (published by the installer)
 ```
