@@ -27,6 +27,7 @@ import { setOn } from '../lib/added';
 import { t } from '../i18n/site';
 import { arrange, fill, reading, settle } from '../lib/arrange';
 import type { Box } from '../lib/arrange';
+import { ruler as measure } from '../lib/ruler';
 
 /** The cells as the person has them: their own arrangement, else each app's launcher as turned on. */
 function placements(): Placement[] {
@@ -90,15 +91,11 @@ export async function home(): Promise<void> {
     return;
   }
   const grid = h('div', { class: 'widgets' });
-  // the grid's columns are asked of a ruler beside it (the same columns with nothing in them): a cell wider than the
-  // grid makes columns of its own, so the grid itself cannot say how many the window gives it
-  const ruler = h('div', { class: 'widgets-ruler', 'aria-hidden': 'true' });
+  const { el: ruler, columns } = measure();
   /** The live region for what is done to the arrangement (a screen reader hears it; nothing is shown), and the note under the grid. */
   const said = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   let saying = 0;
   const widthsNote = h('p', { class: 'widths-note muted small', hidden: true });
-  const columns = (): number => getComputedStyle(ruler).gridTemplateColumns.split(' ').filter(s => s.endsWith('px')).length || 1;
-
   /** The unit columns the window gives: the ruler's columns, each frame.grid units wide. */
   const units = (): number => columns() * frame.grid;
   /** A cell at its box: where it starts and how far it reaches, in units. */
@@ -510,7 +507,7 @@ export async function home(): Promise<void> {
 
   // what is done to the grid as a whole is under it (what a cell does is in its ⋯)
   const closing = button(t('빈자리 채우기'), pack, 'link');
-  const foot = h('div', { class: 'home-foot' }, closing,
+  const foot = h('div', { class: 'home-foot' }, closing, h('a', { class: 'link', href: '/settings#home' }, t('칸 수와 높이')),
     h('button', { type: 'button', class: 'link add-widget', 'aria-keyshortcuts': 'w', onclick: () => void pick() },
       h('span', { class: 'add-mark', 'aria-hidden': 'true' }, '+'), t('위젯 고르기…')));
 
@@ -540,17 +537,20 @@ export async function home(): Promise<void> {
       els.forEach((el, k) => stand(el, boxes[k]));
       if (read.length !== grid.children.length || read.some((el, k) => grid.children[k] !== el)) replace(grid, read);
     });
-    // a layout made by hand is kept for the count of columns the window gives: where there is one, say so (elsewhere the cells arrange themselves)
-    widthsNote.hidden = !arranged(placements());
-    widthsNote.textContent = t('이 배치는 지금 화면 폭({n}열)에만 적용됩니다. 폭이 달라지면 따로 배치합니다.', { n: columns() });
+    // a layout made by hand is kept for the count of columns the window gives: where there is one, say so (elsewhere the cells
+    // arrange themselves); and where the window has room for fewer than were chosen, why there are not so many
+    const at = columns(), want = prefs.look.columns ?? 0, own = arranged(placements());
+    widthsNote.hidden = !own && want <= at;
+    replace(widthsNote, want > at && t('{want}칸을 골랐지만 이 창에는 {n}칸까지 들어갑니다.', { want, n: at }), want > at && own && ' ', own && t('이 배치는 지금 화면 폭({n}칸)에만 적용됩니다. 폭이 달라지면 따로 배치합니다.', { n: at }));
   }
   /** A window that gives another count of columns has places of its own: the grid is drawn again for it. */
   const fitColumns = (): void => { if (units() !== drawn) draw(); };
 
   /** The grid's own menu: another widget, the gaps, the standard layout — and what the layouts belong to. */
-  const gridSections = (): MenuSection[] => [{ title: t('배치는 화면 폭(지금 {n}열)마다 따로 저장됩니다', { n: columns() }), items: [
+  const gridSections = (): MenuSection[] => [{ title: t('배치는 화면 폭(지금 {n}칸)마다 따로 저장됩니다', { n: columns() }), items: [
     { label: t('위젯 고르기…'), kbd: 'w', run: pick },
     { label: t('빈자리 채우기'), run: pack, disabled: !arranged(placements()) },
+    { label: t('칸 수와 높이'), run: () => go('/settings#home') },
     { label: t('기본 배치로'), run: reset, disabled: !customized(), danger: true }] }];
   keys([
     { key: 'w', label: t('위젯 고르기'), run: pick },

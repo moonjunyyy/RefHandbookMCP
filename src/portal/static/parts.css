@@ -634,11 +634,13 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 .launcher.tile > a { display: flex; flex-direction: column; align-items: center; gap: var(--s1); min-width: 0; text-align: center; color: inherit; text-decoration: none; }
 .launcher.tile > a:hover, .launcher.tile > a:focus-visible { color: var(--accent); }
 .tile-name { font-size: var(--small-size); font-weight: 600; line-height: 1.25; max-height: 2lh; overflow: hidden; }
+/* in a low row (the look's `row`) the mark is smaller, so that its name has its line */
+.launcher.tile .app-icon.big { --mark-side: min(var(--icon-big), calc(.4 * var(--cell) - 1.65rem)); width: var(--mark-side); height: var(--mark-side); font-size: calc(.55 * var(--mark-side)); }
 /* under the grid, in its middle: what is done to it as a whole */
 .home-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); margin-top: var(--s4); }
-.home-foot button { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s4); border-radius: 999px; color: var(--muted); text-decoration: none; }
+.home-foot :is(button, a) { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s4); border-radius: 999px; color: var(--muted); text-decoration: none; }
 .home-foot button[hidden] { display: none; }
-.home-foot button:hover, .home-foot button:focus-visible { color: var(--accent); background: var(--accent-soft); }
+.home-foot :is(button, a):is(:hover, :focus-visible) { color: var(--accent); background: var(--accent-soft); }
 .add-mark { font: 400 1.2em/1 var(--sans); }
 /* the app catalog: a search, then a row per app with its switch */
 .catalog { display: grid; gap: var(--s2); margin-top: var(--s3); }
