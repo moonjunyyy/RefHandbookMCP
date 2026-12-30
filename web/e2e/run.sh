@@ -15,6 +15,8 @@ export WORDGEN_ROOT=${WORDGEN_ROOT:-$(cd ../../apps/WordGenerator/dist && pwd)} 
 export EQ_ROOT=${EQ_ROOT:-$(cd ../../../equation-sandbox/dist 2>/dev/null && pwd)}   # the equations' build (their own repository)
 # what the site's files declare, as /me carries it (portal/declared.py reads them — the mock takes the same declaration)
 export SITE_JSON=${SITE_JSON:-$(PYTHONPATH=../../src python3 site-json.py)}
+# the types first, as `npm run build` has them: build.mjs alone builds what tsc refuses (0.38.0 went out with a word given twice)
+(cd ../.. && npm run -s check -w web) || { echo "web: its types do not hold; npm run build would stop here"; exit 1; }
 rm -rf out
 node e2e.js > e2e.log 2>&1
 grep -v '^ok' e2e.log

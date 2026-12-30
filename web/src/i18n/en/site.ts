@@ -99,7 +99,6 @@ export default {
   '배경 이미지를 불러올 수 없습니다. 주소를 확인하세요.': 'Could not load the background image. Check the address.',
   '이 프리셋은 직접 편집한 배경색과 함께 쓰기 어렵습니다. 테마별 색상에서 배경을 조정하세요.': 'This preset conflicts with your custom backgrounds. Adjust them in Edit colors by theme.',
   '설정을 저장하지 못했습니다. 다시 시도하세요.': 'Could not save your settings. Try again.',
-  '기본값으로': 'Default',
   '배경 이미지 주소': 'Background image address',
   'https:// 로 시작하는 주소나 이 사이트의 /… 주소를 적으세요.': 'Give an address starting with https:// or one of this site (/…).',
   '모양 미리보기': 'Appearance preview',
