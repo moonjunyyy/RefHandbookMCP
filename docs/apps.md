@@ -104,6 +104,8 @@ export default async (host, ctx) => {
 };
 ```
 
+페이지와 목록의 머리, 몇 개인지, 때와 크기는 부품이 그린다: `pageHead(이름, 쪽들, 보기, {tools, up, says})`, `section({name, n, tools}, …)`, `when(초)`, `size(바이트)`. 그러면 이 사이트의 다른 앱과 같은 자리에 같은 모습으로 선다(`frame.md` §1.7 R22–R30).
+
 폴더는 컴퓨터에서 고르거나 끌어다 놓고, 모델이 샌드박스에서 지은 것이면 그 경로를 적는다. `/apps/offers?from=/work/lablog` 는 그 폴더를 읽어 둔 화면을 연다.
 
 **적을 수 있는 칸**은 `id` `icon` `tags` `module` `build` `widgets` `[widget]` `[ask]` `[kind]` `provides` `storage` 와 언어마다의 말이다. `[route]`, `groups`, `pages`, 서비스처럼 nginx 나 로그인이 알아야 하는 것은 설치하는 앱의 것이라 거절한다. 저장소는 사이트가 주는 만큼까지이고, 파일은 하나에 4 MB, 한 판에 32 MB와 400개, 한 사람이 앱 30개까지다. 사이트에 없는 모듈이나 이름을 부르는 판은 내는 자리에서 무엇이 없는지 말한다.

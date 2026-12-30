@@ -74,7 +74,7 @@ grep '^BAD' responsive.log | head -20
 # other (edges.js, §1.7 R17), and the rules of arrangement on every
 # page (rhythm.js, §1.7); the sign-in's pages are the server's, rendered first (fluid-pages.py)
 python3 fluid-pages.py > /dev/null
-for s in fluid rhythm edges links; do
+for s in fluid rhythm edges alike links; do
   node $s.js > $s.log 2>&1
   line=$(head -1 $s.log)
   echo "$line"

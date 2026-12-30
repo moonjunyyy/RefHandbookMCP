@@ -21,6 +21,7 @@ async function context(browser, finger, width) {
   });
   mock.reset();
   mock.put('site', 'prefs', { apps: APPS });
+  mock.without('agents');  // the site has one card for them, MCP: with a second the pages under /agents would show its tabs, which nobody sees
   mock.addCard({ id: 'refhandbook', title: 'MCP', description: '', about: '', tags: [], code: '', icon: '📘', href: '/handbook', optional: true, widgets: [],
     links: [['지식 그래프', '/handbook'], ['승인', '/approvals'], ['샌드박스', '/sandbox'], ['샌드박스 파일', '/agents/files'], ['에이전트 실행', '/agents/'], ['프리셋', '/agents/presets'], ['API 키', '/agents/keys']].map(([label, href]) => ({ label, href })) });
   mock.addCard({ id: 'budget', title: '가계부', description: '', about: '', tags: [], code: '', icon: '💰', href: '/budget', optional: true, links: [{ label: '가계부', href: '/budget' }], widgets: [] });
