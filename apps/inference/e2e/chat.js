@@ -152,6 +152,9 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && (await texts('.chat-turn[data-role=assistant] .chat-who')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
       && !!(await page.$(`.chat-turn[data-run="${run1.id}"] a[href="/agents/runs/${encodeURIComponent(run1.id)}"]`))
       && !(await page.$eval('.chat-head select.chat-model', (s) => s.disabled)), JSON.stringify({ progress, m: cK.messages }));
+  step('키로 답하는 실행의 블록은 핸드북 세션을 연다: 첫 차례는 새 대화로 내 말을 intake 에 싣고, 실행이 연 세션이 그 대화에 남는다',
+    JSON.stringify(block.handbook) === '{"said":"핸드북에서 찾아 줘"}' && cK.session === run1.session && /^S\d+-[0-9a-f]{6}$/.test(cK.session || ''),
+    JSON.stringify({ handbook: block.handbook, session: cK.session }));
   step('고른 모델은 그 대화의 설정과 새 대화의 기본으로 남는다',
     cK.settings.on?.key === 'gemini/main' && cK.settings.on.model === 'gemini-pro' && mock.get('inference', 'settings').on?.model === 'gemini-pro', JSON.stringify(cK.settings));
   await shot('on-a-key');
@@ -164,6 +167,9 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await sleep(200);
   const run2 = server.runs[1] || {};
   const cK2 = mock.get('inference', `c.${idK}`);
+  step('다음 차례는 그 대화의 세션에서 이어 간다(실행의 블록이 앞 세션과 이번 말을 싣는다)',
+    run2.body?.flow?.steps?.[0]?.handbook?.session === run1.session && run2.body.flow.steps[0].handbook.said === '오래 걸리는 것',
+    JSON.stringify(run2.body?.flow?.steps?.[0]?.handbook));
   step('키의 답을 멈추면 그 실행을 취소하고 쓰는 칸을 돌려주며, 보낸 말은 남는다',
     run2.cancelled === true && cK2.messages.length === 3 && cK2.messages[2].content === '오래 걸리는 것' && await shown('.chat-compose button[type=submit]'), JSON.stringify(cK2.messages.slice(-1)));
   await page.fill('.chat-compose textarea', '떠났다 돌아오기');
@@ -200,6 +206,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   const cK4 = mock.get('inference', `c.${idK}`);
   step('실행을 시작하지 못하면(서버의 말) 또는 실행이 실패하면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
     refused.includes('not a key you registered') && failedSaid.includes('the provider refused: overloaded') && cK4.messages[6]?.content.startsWith('**받은 말**: 없는 키로')
+      && cK4.session === server.runs[server.runs.length - 1].session
       && !cK4.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), JSON.stringify({ refused, failedSaid }));
   server.mode = 'absent';
   mock.put('inference', 'settings', {});

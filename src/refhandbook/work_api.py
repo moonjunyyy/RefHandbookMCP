@@ -195,7 +195,8 @@ def _carry_fork(old: str, new: str) -> None:
         pass
 
 
-def open_session(g: Graph, before: str = "", now: float | None = None, role: str = "") -> tuple[dict[str, Any], str]:
+def open_session(g: Graph, before: str = "", now: float | None = None, role: str = "",
+                 seats: bool = True) -> tuple[dict[str, Any], str]:
     """A session for a conversation, and the words that say so. `before`: the one it named, which is over — the
     conversation goes on in the new one (a conversation ends its session before each reply, and the user may write again).
 
@@ -225,8 +226,9 @@ def open_session(g: Graph, before: str = "", now: float | None = None, role: str
         _carry_fork(old["id"], s["id"])
         back = workqueue.take_back(g, conv, s["id"])
     scopes.open_scope(g, _snode(s["id"]), "session", actor=ACTOR, attrs={"n": s["seq"], "role": "chat", "conversation": conv})
-    seats = "".join(f"\n{x}" for x in review.assign(g, s["id"], now, role))  # other conversations' reviews, mandatory
-    return s, _said_so(before, old, then, s, conv, back) + seats
+    # other conversations' reviews, mandatory; none for a session an agent's block opens (`seats`, local-inference U40)
+    handed = "".join(f"\n{x}" for x in review.assign(g, s["id"], now, role)) if seats else ""
+    return s, _said_so(before, old, then, s, conv, back) + handed
 
 
 def _said_so(before: str, old: dict[str, Any] | None, then: str, s: dict[str, Any], conv: str, back: int) -> str:
@@ -460,6 +462,12 @@ def start(
     role = (review_role or "").strip().lower()
     if role and role not in review.ROLES:
         raise WorkError(f"REFUSED: review_role {review_role!r} is none of {', '.join(review.ROLES)} (or empty). Nothing was opened.")
+    return opened(session, said, role)[1]
+
+
+def opened(session: str = "", said: str = "", role: str = "", seats: bool = True) -> tuple[str, str]:
+    """What start does, for whoever opens a session: its id, and what start shows. `seats`: whether the session takes its
+    share of other conversations' review seats; an agent's block that opens one (agents/crew.py) takes none."""
     g = G()
     now = time.time()
     from . import upkeep  # upkeep reads this module's names
@@ -474,7 +482,7 @@ def start(
         if goes_on := before is not None and before["closed"] is None:
             s, said_so = _session(g, session.strip()), " (resumed)"
         else:
-            s, said_so = open_session(g, session, now, role)
+            s, said_so = open_session(g, session, now, role, seats)
         sessions.ack(g, s["id"])  # what start shows is the store as it is now: later changes by others are news
         leavings.ask(g, there, s["id"], now)
         if said.strip() or not goes_on:
@@ -482,9 +490,9 @@ def start(
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
-    return "\n".join([f"SESSION {s['id']}{said_so}", *_store_notes(), *upkept, "",
-                      *have, "", *board(g), "",
-                      "IN HAND (taken for you; ack it when done):", first])
+    return s["id"], "\n".join([f"SESSION {s['id']}{said_so}", *_store_notes(), *upkept, "",
+                               *have, "", *board(g), "",
+                               "IN HAND (taken for you; ack it when done):", first])
 
 
 # ── naming and finding ───────────────────────────────────────────────────

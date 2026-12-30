@@ -33,6 +33,8 @@ was killed) gets "interrupted" results on resume: tool calls are never replayed.
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import json
 import logging
 import os
@@ -47,6 +49,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
+from .. import graphs
+from ..instructions import INSTRUCTIONS
 from ..kernel.graph import KernelError
 from ..kernel.scopes import ScopeRefused
 from ..store import HandbookError
@@ -74,6 +80,7 @@ POLL = 1.0  # seconds between checks while an agent waits for children (no token
 JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
 CONCURRENT_CALLS = 4  # model calls in flight per key
+HB_START = 12000  # characters of what start showed that a block's first brief carries
 
 
 def run_dir(ws: Workspace, run: str) -> Path:
@@ -250,6 +257,49 @@ class AgentFailed(Exception):
     pass
 
 
+# ── a block that works in a RefHandbook session (flows: handbook; docs/agents.md "A block in a RefHandbook session") ──
+
+# The handbook's tools a block's agent is given, as the server gives them to a conversation; start and end are the runner's
+# (it opens the session at the agent's first brief and ends it when the agent ends), and deleting is left to the user's own.
+HB_TOOLS = ("pop", "ack", "push", "add", "set", "link", "unlink", "carry", "refs", "open_node", "tree", "query",
+            "entry_node", "ref", "unref", "tag", "bookmark", "memo")
+HB_READS = {"refs", "open_node", "tree", "query"}
+HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open for you in session {session}, as it is for any "
+            "conversation with the user. The orders it gives every conversation:\n{orders}\n"
+            "Here the runner has called start for you (with the user's words, when there are any), and the sandbox's tools are "
+            "sh, read, write and ls. Begin with what is in hand. Every handbook tool names your session; it is filled in when you "
+            "leave it out. Do not end the session: it ends when you finish, and your finish text is what the user reads.")
+
+
+def _plain(schema: Any) -> Any:
+    """A tool's JSON schema as every provider takes it: an optional value as its own type, without titles or defaults."""
+    if isinstance(schema, list):
+        return [_plain(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    some = [x for x in schema.get("anyOf") or [] if x != {"type": "null"}]
+    if len(some) == 1:
+        schema = {**{k: v for k, v in schema.items() if k != "anyOf"}, **some[0]}
+    return {k: _plain(v) for k, v in schema.items() if k not in ("title", "default")}
+
+
+@functools.cache
+def handbook_tools() -> dict[str, tuple[Callable[..., Any], Any, P.ToolSpec]]:
+    """name → (function, its argument model, its tool for the provider): the server's own functions and descriptions."""
+    from mcp.server.mcpserver.utilities.func_metadata import func_metadata
+
+    from .. import entry_api, memo_api, query_api, work_api
+
+    fns = {f.__name__: f for f in [*work_api.WRITE_TOOLS, *entry_api.READ_TOOLS, *entry_api.WRITE_TOOLS,
+                                   *query_api.READ_TOOLS, *memo_api.WRITE_TOOLS]}
+    out = {}
+    for name in HB_TOOLS:
+        fn = fns[name]
+        meta = func_metadata(fn)
+        out[name] = (fn, meta, P.ToolSpec(name, (inspect.getdoc(fn) or name)[:1500], _plain(meta.arg_model.model_json_schema())))
+    return out
+
+
 @dataclass
 class Ctx:
     aid: str
@@ -266,6 +316,7 @@ class Ctx:
     finished: bool = False
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
+    handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
 
 
 class Crew:
@@ -478,6 +529,8 @@ class Crew:
                 n = self.g.get_node(aid)
                 if n is not None and n["state"] == "open":
                     self.team.release(aid, self.rid)
+                elif n is not None and n["attrs"].get("hb_session") and not n["attrs"].get("hb_ended"):
+                    self._end_handbook(aid, n["attrs"]["hb_session"])
 
     # ── a flow's conductor (agents/flows.py): the root of a run with a flow, which calls no model ──
 
@@ -564,7 +617,7 @@ class Crew:
                                      helpers=flows.helpers(s), effort=s.get("effort", ""),
                                      helper_effort=s.get("helper_effort", "") if s.get("team") else "")
                 t.update_agent(child, step=sid, block=s["title"], visit=visit, alone=not s.get("team"), choices=choices,
-                               round=visit > 1 and flows.endless(flow))
+                               round=visit > 1 and flows.endless(flow), **({"handbook": s["handbook"]} if "handbook" in s else {}))
                 t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
         except (KernelError, HandbookError) as e:  # there was a place: what refused it stays, so the flow ends
             return self._end(aid, flow, path, f"'{s['title']}' could not start: {e}")
@@ -677,6 +730,8 @@ class Crew:
                 parts.append("On the run's branch so far: " + ", ".join(r.inside for r in on) + ".")
             if shut := self._shut(run):
                 parts.append(shut)
+        if a.get("hb_session"):
+            parts.append(HB_BRIEF.format(session=a["hb_session"], orders=INSTRUCTIONS))
         on = a.get("helpers")
         if on and not on.get("any"):
             parts.append(f"The agents you spawn run on {on['model']} (the user's choice: leave spawn's model out).")
@@ -760,6 +815,8 @@ class Crew:
             await self._relist(ctx)
             await self._load(ctx)
         ctx.alone, ctx.branches = bool(a.get("alone")), self._branches(grant["policy"])
+        with self.lock:
+            ctx.handbook = ctx.handbook or self.g.node(aid)["attrs"].get("hb_session", "")
         nudges = 0
         while not self.leaving:  # between two steps: all of the last one is written down
             await asyncio.sleep(0)  # one step at a time per agent: no agent holds the loop
@@ -833,7 +890,8 @@ class Crew:
         lines = ctx.transcript.lines(ctx.seg)
         if not lines:
             with self.lock:
-                brief = self._brief(ctx.aid)
+                shown = self._open_handbook(ctx)
+                brief = self._brief(ctx.aid, shown)
             self._say(ctx, brief)
             return
         for x in lines:
@@ -956,6 +1014,8 @@ class Crew:
     async def _call(self, ctx: Ctx, model: str, opts: P.Options) -> P.Step:
         system = system_prompt(ctx.role, ctx.alone)
         tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")]
+        if ctx.handbook:
+            tools += [spec for _, _, spec in handbook_tools().values()]
         assert self.http is not None
         while True:
             err = ""
@@ -1016,6 +1076,8 @@ class Crew:
     async def _dispatch(self, ctx: Ctx, call: P.ToolCall) -> tuple[str, bool]:
         if call.error:
             return call.error, True
+        if ctx.handbook and call.name in HB_TOOLS:
+            return self._handbook_call(ctx, call)
         fn = getattr(self, f"_t_{call.name}", None)
         if fn is None:
             return f"no tool {call.name!r}", True
@@ -1028,6 +1090,61 @@ class Crew:
             return f"bad arguments for {call.name}: {e}", True
         except (KernelError, HandbookError, ValueError, OSError) as e:
             return _cut(str(e)), True
+
+    # ── a RefHandbook session ────────────────────────────────────────────
+
+    def _open_handbook(self, ctx: Ctx) -> str:
+        """A block that works in a RefHandbook session (flows: handbook) has it opened now, as start opens one for a
+        conversation: going on from the run's last session, else the one the block names, with the user's words for its
+        intake, and no review seats. What start showed, for the first brief; "" for any other agent."""
+        from .. import work_api
+
+        a = self.g.node(ctx.aid)["attrs"]
+        given = a.get("handbook")
+        if given is None or a.get("hb_session"):
+            return ""
+        before = self.g.node(ctx.run)["attrs"].get("session") or given.get("session", "")
+        try:
+            with graphs.within(self.ws.hb):
+                sid, shown = work_api.opened(before, given.get("said", ""), seats=False)
+        except (KernelError, HandbookError) as e:
+            return f"RefHandbook: no session could be opened for you ({e}); work without it."
+        self.team.update_agent(ctx.aid, hb_session=sid)
+        self.g.update_node(ctx.run, actor=K, attrs={"session": sid})
+        ctx.handbook = sid
+        return "What start showed:\n" + _cut(shown, HB_START)
+
+    def _handbook_call(self, ctx: Ctx, call: P.ToolCall) -> tuple[str, bool]:
+        """One of the handbook's tools, run as the server runs it for a conversation: on this store, in the agent's session."""
+        fn, meta, _ = handbook_tools()[call.name]
+        args = dict(call.args or {})
+        if "session" in meta.arg_model.model_fields and not str(args.get("session") or "").strip():
+            args["session"] = ctx.handbook
+        try:
+            given = meta.arg_model.model_validate(args).model_dump_one_level()
+        except ValidationError as e:
+            return f"bad arguments for {call.name}: {e}", True
+        try:
+            with self.lock, graphs.within(self.ws.hb):
+                if call.name not in HB_READS and (why := graphs.blocked()):
+                    raise HandbookError(why)
+                return _cut(str(fn(**given))), False
+        except (KernelError, HandbookError, ValueError) as e:
+            return _cut(str(e)), True
+
+    def _end_handbook(self, aid: str, sid: str) -> None:
+        """The agent has ended: so has the session it worked in (what it pushed and did not do goes to the shared lane)."""
+        from .. import work_api
+
+        try:
+            with graphs.within(self.ws.hb):
+                said = work_api.end(sid)
+        except (KernelError, HandbookError) as e:
+            said = f"not ended: {e}"
+        try:
+            self.team.update_agent(aid, hb_ended=said[:2000])
+        except (KernelError, HandbookError):
+            log.warning("crew %s: %s ended its session %s: %s", self.uid, aid, sid, said[:200])
 
     def _path(self, ctx: Ctx, path: str) -> str:
         path = (path or ".").strip()

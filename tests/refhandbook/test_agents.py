@@ -1020,6 +1020,79 @@ def test_a_loop_stops_at_its_visits_and_a_missing_choice_ends_it(tmp_path, ks):
     assert [x["step"] for x in path] == ["write", "review", "publish"]
 
 
+# ── a block in a RefHandbook session (flows: handbook; docs/agents.md) ──
+
+def test_a_blocks_handbook_is_true_or_the_session_to_go_on_from_with_the_users_words():
+    from refhandbook.agents import flows
+
+    one = lambda hb: flows.check({"steps": [block("a", "answer", handbook=hb)]})["steps"][0]  # noqa: E731
+    assert "handbook" not in one(None) and "handbook" not in one(False) and one(True)["handbook"] == {}
+    said = one({"session": " S12-ab34cd ", "said": " 안녕 " + "x" * 3000})["handbook"]
+    assert said["session"] == "S12-ab34cd" and said["said"].startswith("안녕 x") and len(said["said"]) == flows.MAX_SAID
+    assert flows.check(flows.check({"steps": [block("a", "answer", handbook={"session": "S1-abcdef"})]}))["steps"][0]["handbook"] \
+        == {"session": "S1-abcdef"}  # what is kept checks the same again
+    for bad in ({"session": "nope"}, {"who": "me"}, "yes", 3):
+        with pytest.raises(TeamError, match="handbook"):
+            one(bad)
+
+
+def test_the_handbook_tools_are_said_as_every_provider_takes_them():
+    """The server's own functions and argument models (mcp's func_metadata), each argument with a type: Gemini's subset
+    has no anyOf, so one of several types is said as the first."""
+    tools = C.handbook_tools()
+    assert set(tools) == set(C.HB_TOOLS) and not set(tools) & {t.name for t in C.TOOLS}
+    for name, (_, _, spec) in tools.items():
+        g = P.gemini_schema(spec.schema)
+        assert spec.schema["type"] == "object" and "$defs" not in spec.schema, name
+        assert g["type"] == "OBJECT" and all("type" in v for v in g["properties"].values()), (name, g)
+    assert P.gemini_schema(tools["push"][2].schema)["properties"]["text"]["type"] == "STRING"
+
+
+def test_a_block_that_opens_a_handbook_session_works_in_it_and_the_next_turn_goes_on_from_it(tmp_path, ks):
+    """The runner opens the block's session at its first brief as start does (no review seats), gives its agent the
+    handbook's tools with the session filled in, ends the session when the agent ends, and keeps it on the run: a run that
+    names it goes on in the same conversation (the site's chat, docs/inference.md §6)."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {"briefs": [], "results": [], "tools": []}
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t == 0:
+            seen["briefs"].append(history[0]["text"])
+            return {"calls": [("push", {"text": "look at the otters again"}), ("query", {"q": "SELECT count(*) AS n FROM nodes"})]}
+        seen["results"].append(_results(history)[-2:])
+        return {"calls": [("finish", {"outcome": "done", "text": "answered"})]}
+
+    class Seeing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            seen["tools"].append({x.name for x in tools})
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Seeing(policy)
+    crew = _crew(tmp_path, ks, policy, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", handbook={"said": "오소리 이야기"})]})
+    asyncio.run(_drive(crew, run))
+    g = crew.g
+    sid = g.node(run)["attrs"]["session"]
+    agent = g.node(g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"])["attrs"]
+    brief = seen["briefs"][0]
+    assert agent["hb_session"] == sid and agent["hb_ended"].startswith(f"ENDED {sid}")
+    assert f"session {sid}" in brief and f"SESSION {sid}" in brief and "오소리 이야기" in brief and "REVIEW:" not in brief
+    assert "start is the first tool call" in brief  # the server's orders (instructions.py)
+    assert {"pop", "ack", "push", "add", "query"} <= seen["tools"][0] and not seen["tools"][0] & {"start", "end", "delete_node"}
+    pushed, read = seen["results"][0]
+    assert not pushed["error"] and not read["error"] and "n" in read["text"], seen["results"]
+    assert crew.team.result(run)["content"].endswith("answered")
+    # the next turn names the session: it goes on in the same conversation, in a new session
+    run2 = crew.team.begin("x", {}, flow={"steps": [block("answer", "answer the last message",
+                                                          handbook={"session": sid, "said": "또 오소리"})]})
+    C.mark(crew.ws, run2)
+    crew.http = None
+    asyncio.run(_drive(crew, run2))
+    sid2 = g.node(run2)["attrs"]["session"]
+    assert sid2 != sid and f"({sid} is over: this conversation goes on in {sid2})" in seen["briefs"][1]
+
+
 # ── a flow's shape: who runs on what, whose tickets are whose, and that it ends ──
 
 ROUND = {"steps": [block("plan", "plan the work", model="claude-fable-5-1"),

@@ -72,9 +72,11 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         if not command:
             raise TeamError(f"block {title}: a command (what it is told to do)")
         levels = {k: check_effort(s.get(k), f"block {title}: ") for k in EFFORT_FIELDS}
+        handbook = _handbook(s.get("handbook"), title)
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
                       "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
-                      **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {})})
+                      **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {}),
+                      **({"handbook": handbook} if handbook is not None else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -96,6 +98,26 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
     if not 1 <= visits <= MAX_VISITS:
         raise TeamError(f"max_visits: 1–{MAX_VISITS}")
     return {"steps": steps, "edges": edges, "start": start, "max_visits": visits}
+
+
+SESSION_ID = re.compile(r"^S\d+-[0-9a-f]{6}$")  # kernel/sessions.open
+MAX_SAID = 2000
+
+
+def _handbook(v: Any, title: str) -> dict[str, str] | None:
+    """Whether the block's agent works in a RefHandbook session (agents/crew.py: the runner opens it as start does, and ends
+    it when the agent ends): not said or false, none; true, a new conversation; {session, said}, going on from that
+    conversation's last session, with the user's words for its intake (the site's chat, docs/inference.md §6)."""
+    if v is None or v is False:
+        return None
+    if v is True:
+        return {}
+    if not isinstance(v, dict) or set(v) - {"session", "said"}:
+        raise TeamError(f"block {title}: handbook is true, or {{session, said}}")
+    session, said = str(v.get("session") or "").strip(), str(v.get("said") or "").strip()
+    if session and not SESSION_ID.match(session):
+        raise TeamError(f"block {title}: handbook's session is a session's id (S12-ab34cd), or nothing")
+    return {**({"session": session} if session else {}), **({"said": said[:MAX_SAID]} if said else {})}
 
 
 def _helpers(s: dict[str, Any], title: str, keys: set[str] | None) -> dict[str, str]:

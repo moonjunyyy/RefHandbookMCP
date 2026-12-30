@@ -31,7 +31,8 @@ interface Turn {
   role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string;
   by?: string; run?: string; pending?: boolean; outcome?: string;
 }
-interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[] }
+/** `session`: the RefHandbook session its last turn on a key worked in, which the next goes on from (onkey.ts). */
+interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[]; session?: string }
 interface Listed { id: string; title: string; updated: number }
 
 const NONE: Settings = { system: '', temperature: null, top_p: null, max_tokens: null };
@@ -376,7 +377,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     drawLog();
     const turns = c.messages.slice(0, c.messages.indexOf(turn) + 1).filter(x => x === turn || (!x.error && x.content && !x.pending));
     try {
-      reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content })), c.settings.system));
+      reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content })), c.settings.system),
+        c.session ?? '', turn.content);
     } catch (e) {  // not started: the person's turn says why, and sends again from there
       c.messages.splice(c.messages.indexOf(reply), 1);
       turn.error = message(e);
@@ -400,6 +402,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
     try {
       const r = await track(run, x => {
+        if (x.session) c.session = x.session;  // the conversation's RefHandbook session: the next turn goes on from it
         if (!log.isConnected) { left = true; ctl.abort(); return; }
         const el = state();
         if (el) el.textContent = x.phase === 'running' ? t('답을 쓰는 중 · 모델 차례 {n}', { n: stepsOf(x.tree) }) : t('실행을 기다리는 중');

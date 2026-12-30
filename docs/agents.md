@@ -430,6 +430,19 @@ migrated so when the store is opened, and a run's `recipe` (to start it again) i
 Claude asking for a run from a preset (`agent_run(preset=...)`) gets the preset's flow; its approval
 shows the blocks and sets only the limits. `{date}`/`{time}` fill in the input and the commands.
 
+**A block in a RefHandbook session** (2026-12-30, local-inference U44). A block may say `handbook`: `true`, or
+`{session, said}` (`flows._handbook`). Its agent then works in the user's RefHandbook as a conversation of theirs does:
+
+| when | what the runner does (agents/crew.py) |
+|---|---|
+| the agent's first brief | opens a session as `start` does (`work_api.opened`): going on from the run's last session, else the block's `session` (an earlier conversation's last, which is over), with `said` (the user's words) for its intake. It takes none of the other conversations' review seats (U40). The brief carries the server's orders (`instructions.py`, the text a conversation is given) and what start showed |
+| each step | the agent has the handbook's tools beside its own: pop, ack, push, add, set, link, unlink, carry, refs, open_node, tree, query, entry_node, ref, unref, tag, bookmark, memo — the server's functions, run on the run's store (`graphs.within`) under the crew's lock, with the session filled in when the agent leaves it out. Not start, end or delete_node |
+| the agent ends (finished, failed, cancelled) | ends the session (`hb_ended` on the agent): what it pushed and did not do goes to the shared lane, as at any conversation's end |
+
+The agent keeps the session (`hb_session`) and the run the last one (`session`, on the run's page and in
+`GET runs/{run}`), so the next run can go on from it: the site's chat does so turn by turn (docs/inference.md §6).
+The flow editor does not draw the field yet; a preset saved there keeps none.
+
 ## 7. The sandbox: Linux primitives only
 
 The sandbox needs no Docker, bubblewrap or gVisor: only the kernel, libc (through `ctypes`) and

@@ -67,6 +67,18 @@ def test_a_reviewer_is_handed_its_roles_seats_first_and_still_its_share(w):
         work_api.start(review_role="judge")
 
 
+def test_a_session_an_agents_block_opens_takes_no_seats(w):
+    """local-inference U40: the runner opens a block's session as start does (agents/crew.py), and hands it none of the
+    other conversations' review seats; they stay for the next conversation."""
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    sid, shown = work_api.opened(said="오소리 이야기", seats=False)
+    assert shown.startswith(f"SESSION {sid}") and "REVIEW:" not in shown and "오소리 이야기" in shown
+    assert not [r for r in seats() if r[4] == sid]
+    other = new_conversation()
+    assert [r[1] for r in seats() if r[4] == other] == ["review:thesis"]
+
+
 def test_a_verdict_stands_only_on_a_clause_that_is_there_and_the_human_turn(w):
     w.topic()
     work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")

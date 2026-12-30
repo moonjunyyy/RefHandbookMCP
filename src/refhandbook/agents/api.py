@@ -369,6 +369,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                     "error": a.get("error"), "stuck": a.get("stuck"), "grant": grant,
                     "warnings": costs.limit_warnings(grant, keystore().list(uid), costs.Prices(data_dir)),
                     "flow": a.get("flow"), "flow_path": ra.get("flow_path") or [], "flow_end": ra.get("flow_end"),
+                    "session": a.get("session"),  # the RefHandbook session its last block that opened one worked in
                     "proposal": a.get("proposal") if a.get("phase") == "requested" else None,
                     "approve_url": approve_url(run) if a.get("phase") == "requested" else None,
                     "usage": t.run_usage(run), "tree": t.tree(run),

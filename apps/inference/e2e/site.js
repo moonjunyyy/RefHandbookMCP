@@ -7,7 +7,8 @@
 //   state.asked    every request's body
 //   state.runMode  how a run started now goes: done (after `runMs`) · slow (on until it is cancelled) · failed (the runner
 //                  says why) · refused (its start is refused, as for a key the person does not have)
-//   state.runs     every run started: {id, body, began, mode, cancelled}
+//   state.runs     every run started: {id, body, began, mode, cancelled, session} — session: the RefHandbook session its
+//                  block works in (agents/crew.py opens one for a block whose flow says handbook)
 const state = {};
 const RUN = /^\/agents\/api\/v1\/runs\/(run:chat\d+)(\/cancel)?$/;
 
@@ -46,7 +47,7 @@ module.exports = {
     if (!uid) return json(401, { error: { code: 'unauthorized', message: 'sign in first' } });
     if (state.runMode === 'refused') return json(400, { error: { code: 'invalid', message: 'block 답하기: gemini/old is not a key you registered' } });
     const id = `run:chat${state.runs.length + 1}`;
-    state.runs.push({ id, body: b, began: Date.now(), mode: state.runMode, cancelled: false });
+    state.runs.push({ id, body: b, began: Date.now(), mode: state.runMode, cancelled: false, session: `S${101 + state.runs.length}-c0ffee` });
     return json(201, { id, title: b.title, phase: 'approved', state: 'open', agents: 0, tokens: 0, requested_by: 'user', requested: Date.now() / 1000 });
   },
 
@@ -60,7 +61,7 @@ module.exports = {
     const age = Date.now() - r.began;
     const phase = r.cancelled ? 'cancelled' : r.mode === 'slow' || age < state.runMs ? 'running' : r.mode === 'failed' ? 'failed' : 'done';
     const asked = [...r.body.goal.matchAll(/<user>\n([\s\S]*?)\n<\/user>/g)].pop();
-    return json(200, { id, title: r.body.title, phase, state: ENDED.includes(phase) ? 'closed' : 'open', goal: r.body.goal, flow: r.body.flow,
+    return json(200, { id, title: r.body.title, phase, state: ENDED.includes(phase) ? 'closed' : 'open', goal: r.body.goal, flow: r.body.flow, session: r.session,
       error: phase === 'failed' ? 'the provider refused: overloaded' : null, usage: { input: 0, output: 0, cache_read: 0 },
       tree: [{ id: 'a1', conductor: true, steps: 0, children: [{ id: 'a2', block: '답하기', steps: Math.max(1, Math.floor(age / 250)), children: [] }] }],
       result: phase === 'done' ? { outcome: 'done', text: state.answer(asked ? asked[1] : ''), notes: [] } : null, board: [] });

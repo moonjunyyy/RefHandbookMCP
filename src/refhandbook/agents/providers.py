@@ -547,9 +547,13 @@ _GEMINI_SCHEMA_KEYS = {"type", "description", "properties", "required", "items",
 
 
 def gemini_schema(s: Any) -> Any:
-    """JSON Schema → the OpenAPI subset generateContent accepts (upper-case types, no extras)."""
+    """JSON Schema → the OpenAPI subset generateContent accepts (upper-case types, no extras). A value of one of several
+    types (anyOf: a text or a list of them) is said as the first, the one that subset can say."""
     if not isinstance(s, dict):
         return s
+    some = [x for x in s.get("anyOf") or [] if isinstance(x, dict) and x.get("type") != "null"]
+    if some and "type" not in s:
+        s = {**{k: v for k, v in s.items() if k != "anyOf"}, **some[0]}
     out: dict[str, Any] = {}
     for k, v in s.items():
         if k not in _GEMINI_SCHEMA_KEYS:

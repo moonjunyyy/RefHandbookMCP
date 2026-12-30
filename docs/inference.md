@@ -65,7 +65,7 @@
 | 키 | 값 |
 |---|---|
 | `chats` | `{ list: [{ id, title, updated }] }` — 최근 것부터 |
-| `c.<id>` | `{ id, title, created, updated, settings, messages: [{ role, content, at, stopped?, cut?, error?, by?, run?, pending?, outcome? }] }` — `by` 답을 쓴 모델, `run` 키로 답한 실행, `pending` 그 실행이 아직 도는 중, `outcome` 실행이 답보다 덜 넘겼을 때(`partial` · `failed`) |
+| `c.<id>` | `{ id, title, created, updated, settings, session?, messages: [{ role, content, at, stopped?, cut?, error?, by?, run?, pending?, outcome? }] }` — `by` 답을 쓴 모델, `run` 키로 답한 실행, `pending` 그 실행이 아직 도는 중, `outcome` 실행이 답보다 덜 넘겼을 때(`partial` · `failed`); `session` 그 대화의 마지막 키 차례가 일한 RefHandbook 세션(§6) |
 | `settings` | 새 대화가 받는 설정 `{ system, temperature, top_p, max_tokens, on? }` — `on`: `{ key, model }` 고른 키의 모델, `null` 이 사이트의 모델, 없으면 고르지 않음 |
 
 페이지는 먼저 계정이 가진 키의 목록을 읽고(`store.keys()`, docs/frame.md §1.8) 거기 있는 키만 묻는다 — 첫 방문에 없는 키를
@@ -82,7 +82,7 @@
 - `apps/inference/e2e/chat.js`(모의 사이트, `site.js` 의 모의 추론서버): 빈 계정의 /chat, 보내기와 그려진 답(마크다운), 대화가 저장소에 남고 주소가
   `/chat/<id>`, 다음 요청에 앞의 차례와 `session`, 새 대화와 목록의 링크, 설정이 요청에 실림, 멈추기, 서버가 닿지 않을 때의
   까닭과 다시 시도, 이름 바꾸기와 지우기, 한글 조합 중의 Enter, 폰 폭의 '목록', 긴 대화에서 보낸 자리로 따라가기, 대화 사이를 오갈 때 앱의 스타일이 벗겨지지 않음;
-  키로(`site.js` 의 모의 실행, 키는 refhandbook 의 모의 것): 고르개의 묶음과 기본, 고른 키 · 모델의 블록 하나인 실행(goal 에 시스템 지시와 차례),
+  키로(`site.js` 의 모의 실행, 키는 refhandbook 의 모의 것): 고르개의 묶음과 기본, 고른 키 · 모델의 블록 하나인 실행(goal 에 시스템 지시와 차례, 블록에 핸드북 세션: 첫 차례는 새 대화, 다음 차례는 그 대화의 세션에서),
   도는 동안의 진행과 잠긴 고르개, 넘긴 글이 답으로 · `by` · `run`, 고른 것이 대화와 기본에 남음, 멈추기가 실행을 취소함, 떠나도 실행이
   이어지고 다시 열면 따라가 답을 받음, 시작이 거절될 때와 실행이 실패할 때의 까닭과 다시 시도, 추론서버가 없는 호스트의 고르개와 기본 —
   그리고 `web/e2e` 의 모든 페이지의 폭 · 배치 · 링크 검사에 /chat 이 든다.
@@ -94,21 +94,24 @@
 
 | 단계 | 무엇이 |
 |---|---|
-| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps: 16 } }` — flow 는 블록 하나(`answer`, 팀 아님)에 고른 키 · 모델, 그 명령은 "goal 의 대화에서 마지막 말에 그 말의 언어로 답하고, 답을 finish 의 text 로" (`apps/inference/src/onkey.ts`). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
+| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps: 24 } }` — flow 는 블록 하나(`answer`, 팀 아님)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`, 그 명령은 "핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤, 마지막 말에 그 말의 언어로 답하고 답을 finish 의 text 로" (`apps/inference/src/onkey.ts`). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
+| 핸드북 세션 | 러너가 블록의 첫 브리핑에서 세션을 연다(start 와 같이, 리뷰 자리 없이 — docs/agents.md "A block in a RefHandbook session"): 그 대화의 지난 세션에서 이어 가고, 이번 말이 intake 가 된다. 모델은 큐 · 원장 도구(pop · ack · push · add · set · link · query …)를 받고, 블록이 끝나면 러너가 세션을 닫는다. 실행이 연 세션(`GET …/runs/{run}` 의 `session`)은 대화에 `session` 으로 남아 다음 차례가 거기서 잇는다 — 첫 차례는 새 대화다 |
 | 따라가기 | `GET /agents/api/v1/runs/{run}` 을 0.7–2초마다: 도는 동안 답 자리에 '실행을 기다리는 중' · '답을 쓰는 중 · 모델 차례 n'(실행 나무의 steps 합), 끝나면(`done`) `result.text` 가 답이다 — 마크다운으로, 한 번에 온다 |
 | 멈추기 | `POST …/runs/{run}/cancel`; 받은 것이 없으니 답은 남지 않고 보낸 말은 남는다 |
 | 떠나기 | 실행은 이어진다. 차례는 `run` 과 `pending` 을 가지고 저장소에 남고, 그 대화를 다시 열면 그 실행을 따라가 답을 받는다 |
 | 실패 | 시작이 거절되면(없는 키 등) 서버의 말이, 실행이 `failed` 로 끝나면 그 까닭이 그 차례 아래에 다시 시도와 함께 선다 |
 
-블록은 그 사람의 다른 에이전트와 같다: 핸드북(lookup, open_entry)과 샌드박스를 쓸 수 있고, 실행은 에이전트 페이지의 실행
-목록에 '대화: …' 로 남는다(답의 '실행 보기'가 그 페이지다). 토큰은 실행의 사용량으로 센다.
+블록은 그 사람의 다른 에이전트와 같다: 핸드북 카드(lookup, open_entry)와 샌드박스를 쓸 수 있고, 실행은 에이전트 페이지의 실행
+목록에 '대화: …' 로 남는다(답의 '실행 보기'가 그 페이지다). 토큰은 실행의 사용량으로 센다 — 세션에서 일하는 만큼(intake, 노드
+쓰기) 차례마다 모델 호출이 늘어난다.
 
 ## 7. 하지 않은 것
 
 - 실제 nginx 와 추론서버 사이의 연결(검사는 모의 업스트림이다) — 배포 뒤 확인한다.
 - 대화마다 어댑터 · prompt 고르기: 서버에는 `adapter` 확장이 있지만 화면에는 아직 없다.
 - 키로 답할 때: 토큰 스트리밍(답은 실행이 끝나야 온다), 온도 · top_p · 최대 토큰, 이미지 만들기(Gemini 이미지 모델) 도구,
-  핸드북 큐(start · pop)와 그 지시, 대화마다 비용 한도 — 모두 아직이다. 실제 러너 · 제공자와의 연결도 모의 실행으로만 시험했다.
+  대화마다 비용 한도 — 모두 아직이다. 실제 러너 · 제공자와의 연결도 모의 실행으로만 시험했다(러너의 세션 열기 · 도구 · 닫기는
+  가짜 제공자로 tests/refhandbook/test_agents.py 에서 시험했다).
 
 ## 8. 공지 초안 (다음 판)
 

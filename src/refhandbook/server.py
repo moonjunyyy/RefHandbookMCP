@@ -17,19 +17,9 @@ from . import agents_api, apps_api, cap_api, entry_api, gates, graphs, render, r
 from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
-# What a conversation is given when the server is loaded. A client shows only its first few thousand
-# characters, and a model follows what comes first: so it is one order, then what the order leads to, and
-# it stays short (MAX_INSTRUCTIONS, tested). Everything else arrives as the result of start.
-MAX_INSTRUCTIONS = 900
-INSTRUCTIONS = """\
-start is the first tool call of every conversation: before anything else, and whatever the message says. \
-It returns what you have (the session, the item in hand, what is queued) and what to do when.
-You have a queue; you do not keep work in mind. The user wrote → pop(said=…). An item in hand → do it, then \
-ack it with what it came to and the work it opened (queue=[…]); ack hands you the next. Something turns up → \
-push it in the same message. What can be looked up → search beside the work. Nothing left → reply, end.
-A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
-Computation runs in the user's sandbox: shell (a command line in it), files, job (lookup "sandbox")."""
-assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS
+# What a conversation is given when the server is loaded: instructions.py, the same text an agent's block that opens a
+# session is told (agents/crew.py). Everything else arrives as the result of start.
+from .instructions import INSTRUCTIONS, MAX_INSTRUCTIONS  # noqa: E402,F401 — tests read them here
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)

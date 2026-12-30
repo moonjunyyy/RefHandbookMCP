@@ -1,8 +1,10 @@
 // Answering on the person's own keys (docs/inference.md §6). The web process holds no key it could open — a key is sealed
 // for the runner (agents/keys.py) — so a turn is a run of the agents (/agents/api/v1, docs/agents.md §9): a flow of one
 // block on that key's model, given the conversation so far and told to answer its last message. The runner calls the
-// provider; the page follows the run and shows what the block handed in. The block works as any of the person's agents
-// does: it may look in their handbook and use their sandbox, and the run is on the agents' page beside the others.
+// provider; the page follows the run and shows what the block handed in. The block works in the person's RefHandbook as
+// a conversation of theirs does: the runner opens its session, going on from the conversation's last one with the
+// person's words for its intake, and ends it with the turn (flows: handbook). It uses their sandbox too, and the run is
+// on the agents' page beside the others.
 
 import { agents } from '/auth/static/site.js';
 import { t } from './i18n';
@@ -13,21 +15,23 @@ export interface OnKey { key: string; model: string }
 export interface Offered { ref: string; provider: string; label: string; models: string[] }
 /** One agent of a run as the run's tree has it: its model turns so far, and the agents under it. */
 interface Agent { steps?: number; children?: Agent[] }
-/** A run as GET /agents/api/v1/runs/{run} answers it, in the part this page reads. */
+/** A run as GET /agents/api/v1/runs/{run} answers it, in the part this page reads: `session`, the RefHandbook session
+ * its block worked in, which the conversation's next turn goes on from. */
 export interface Run {
-  id: string; phase: string; error?: string | null; tree?: Agent[];
+  id: string; phase: string; error?: string | null; tree?: Agent[]; session?: string | null;
   result?: { outcome: string; text: string } | null;
 }
 
 export const ENDED = ['done', 'failed', 'cancelled'];
-const GRANT = { max_steps: 16 };  // model turns for the block: an answer, and a few looks in the handbook or the sandbox
+const GRANT = { max_steps: 24 };  // model turns for the block: the intake of the person's words, the answer, a few looks
+const SAID = 2000;  // characters of the person's turn its session's intake takes in (agents/flows.py MAX_SAID)
 const POLL = [700, 700, 1000, 1000, 1500, 2000];  // ms between two looks at a run, the last one kept
 
 const BRIEF = 'You are the assistant of a chat. The user\'s goal holds the conversation so far, oldest first. Answer its '
-  + 'last user message, as the assistant of that conversation, in the language that message is written in. Use your tools '
-  + 'only where the answer needs them: the handbook (lookup, open_entry) and the sandbox are the user\'s own. Then call '
-  + 'finish with outcome "done" and your answer as its text: that text is the reply the user reads, in Markdown, with $…$ '
-  + 'for math.';
+  + 'last user message, as the assistant of that conversation, in the language that message is written in. You work in '
+  + 'the user\'s RefHandbook session, as every conversation of theirs does: take their message in as its intake item '
+  + 'says, and do what is in hand, before you answer. Use the sandbox only where the answer needs it. Then call finish '
+  + 'with outcome "done" and your answer as its text: that text is the reply the user reads, in Markdown, with $…$ for math.';
 
 /** The person's keys that serve a model; null where the agents are not on this site or cannot be reached. */
 export async function offered(): Promise<Offered[] | null> {
@@ -46,10 +50,12 @@ export function goalOf(turns: { role: string; content: string }[], system: strin
   return (system ? `The user's instruction for this conversation:\n${system}\n\n` : '') + `The conversation so far:\n${said}`;
 }
 
-/** Start the run that answers: one block on `on`, the conversation in its goal. Its id. */
-export async function begin(title: string, on: OnKey, goal: string): Promise<string> {
+/** Start the run that answers: one block on `on`, the conversation in its goal, in a RefHandbook session that goes on
+ * from `session` (the conversation's last; none, a new one) and takes `said` (the person's turn) in. Its id. */
+export async function begin(title: string, on: OnKey, goal: string, session: string, said: string): Promise<string> {
+  const handbook = { ...(session ? { session } : {}), said: said.slice(0, SAID) };
   const flow = { start: 'answer', max_visits: 1, edges: [],
-                 steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: false, x: 0, y: 0 }] };
+                 steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: false, x: 0, y: 0, handbook }] };
   const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant: GRANT });
   return String(r.id);
 }
