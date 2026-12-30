@@ -27,7 +27,7 @@ export function connect(there: Boxes, done: () => void = () => go('/mail/rules')
     server.hidden = which.value !== OTHER;
     host.required = !server.hidden;
     login.placeholder = address.value.trim();
-    replace(about, s ? h('p', { class: 'small' }, s.about, ' ', h('a', { href: s.password, target: '_blank', rel: 'noopener noreferrer' }, t('앱 비밀번호 만들러 가기 ↗')))
+    replace(about, s ? h('p', { class: 'small' }, s.about, ' ', h('a', { href: s.password, target: '_blank', rel: 'noopener noreferrer' }, t('앱 비밀번호 만들러 가기')))
       : which.value === OTHER && h('p', { class: 'small' }, t('메일 서비스의 도움말에서 IMAP 서버 주소를 찾아 적으세요. 앱 비밀번호를 만들 수 있으면 그것을 넣으세요.')));
   }
   address.addEventListener('input', draw);
@@ -49,6 +49,6 @@ export function connect(there: Boxes, done: () => void = () => go('/mail/rules')
 /** Another password for a mailbox that is connected. */
 export async function password(b: Box, services: Service[], after: () => void): Promise<void> {
   const s = services.find(x => x.host === b.host), field = h('input', { type: 'password', autocomplete: 'new-password', 'aria-label': t('앱 비밀번호') });
-  if (await dialog(t('비밀번호 바꾸기'), [h('p', { class: 'small' }, b.address), h('label', null, t('앱 비밀번호'), field), s && h('p', { class: 'small' }, h('a', { href: s.password, target: '_blank', rel: 'noopener noreferrer' }, t('앱 비밀번호 만들러 가기 ↗')))], { ok: t('바꾸기') }))
+  if (await dialog(t('비밀번호 바꾸기'), [h('p', { class: 'small' }, b.address), h('label', null, t('앱 비밀번호'), field), s && h('p', { class: 'small' }, h('a', { href: s.password, target: '_blank', rel: 'noopener noreferrer' }, t('앱 비밀번호 만들러 가기')))], { ok: t('바꾸기') }))
     await act(null, async () => { await mail.patch(`/boxes/${b.id}`, { password: field.value }); after(); });
 }

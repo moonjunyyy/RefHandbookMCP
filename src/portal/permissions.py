@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 # (app, its name, ((key, what it allows), ...)) — the order the page shows them in
 APPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
     ("project", N_("프로젝트"), (
-        ("members", N_("구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크")),
+        ("members", N_("구성원 추가와 빼기 · 가입 신청 답하기 · 초대 링크")),
         ("settings", N_("제목 · 설명 · 가입 방식 · 목록 · 보관")),
         ("grant", N_("구성원에게 권한 그룹 주고 거두기")))),
     ("calendar", N_("일정"), (
@@ -48,8 +48,8 @@ DEFAULT_BASE: tuple[str, ...] = ()
 # (app, its name, what every member does in it, a line each) — the apps' own functions, not permissions: the page's
 # table says "누구나" beside them
 COMMON: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("calendar", N_("일정"), (N_("일정 만들기 · 고치기 · 지우기"), N_("프로젝트 캘린더 만들기 · 고치기 · 지우기"))),
-    ("tasks", N_("할 일"), (N_("할 일 만들기 · 고치기 · 지우기 · 끝내기"), N_("끝난 할 일 치우기"))),
+    ("calendar", N_("일정"), (N_("일정 만들기 · 편집 · 지우기"), N_("프로젝트 캘린더 만들기 · 편집 · 지우기"))),
+    ("tasks", N_("할 일"), (N_("할 일 만들기 · 편집 · 지우기 · 끝내기"), N_("끝난 할 일 치우기"))),
     ("vault", N_("노트"), (N_("프로젝트 볼트 등록 · 이름 바꾸기 · 빼기"), N_("노트 읽고 쓰기"))),
 )
 ADMIN = "admin"

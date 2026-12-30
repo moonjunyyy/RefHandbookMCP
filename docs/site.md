@@ -328,6 +328,7 @@ pages, as long as the API keeps its version.
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
 | `/mail/api/v1/…` | the mail that was received (`portal/mail.py`, docs/mail.md) |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
+| `/budget/api/v1/…` | the books, read from the notes, of the same service (`portal/budget.py`, docs/budget.md) |
 | `/photos/api/v1/…` | the photo folders, of the same service (`portal/photos.py`, docs/photos.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
 | `/handbook/api/v1/…` | the knowledge graph of the person signed in, read-only: the topics and what joins them, one topic opened into its rows, one node (`refhandbook/graph_api.py`); `/handbook` draws it |

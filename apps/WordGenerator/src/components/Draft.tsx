@@ -53,7 +53,7 @@ export const Draft: React.FC<{ keywords: KeywordItem[]; store: Store; onSaveFail
   return (
     <>
       <section className="card section">
-        <h2>키워드 {num(used.size)} / {num(keywords.length)}</h2>
+        <div className="section-head"><h2>키워드<span className="badge">{num(used.size)}/{num(keywords.length)}</span></h2></div>
         <p className="tags">
           {keywords.map(k => <span key={k.id} className={`tag${used.has(k.id) ? ' ok' : ''}`} title={used.has(k.id) ? '본문에 썼습니다' : '아직 쓰지 않았습니다'}>{used.has(k.id) && '✓ '}{k.korean}</span>)}
         </p>

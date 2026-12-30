@@ -15,7 +15,7 @@
     <div class="page-head"><h1>{{ blog.title }}</h1></div>
     {% if blog.about %}<p class="about">{{ blog.about }}</p>{% endif %}
     {% if blog.dress.links %}<p class="links">{% for x in blog.dress.links %}<a href="{{ x.url }}" rel="me noopener">{{ x.label }}</a>{% endfor %}</p>{% endif %}
-    <p class="actions blog-own" data-blog="{{ blog.name }}" hidden><a class="button secondary" href="{{ home }}blog">{{ t('글 쓰고 고치기') }}</a> <a href="{{ home }}blog/look">{{ t('블로그 꾸미기') }}</a></p>
+    <p class="actions blog-own" data-blog="{{ blog.name }}" hidden><a class="button secondary" href="{{ home }}blog">{{ t('글 쓰기와 편집') }}</a> <a href="{{ home }}blog/look">{{ t('블로그 꾸미기') }}</a></p>
   </div>
 </header>{% endif %}
 <div class="blog-column{% if blog and blog.dress.list == 'cards' %} wide{% endif %}">

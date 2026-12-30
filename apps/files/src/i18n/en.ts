@@ -4,9 +4,6 @@ export default {
   // pages/files.ts
   '프로젝트 {group}': 'Project {group}',
   '내 저장소': 'My storage',
-  '이 사이트는 프로젝트 저장소를 웹에 열지 않습니다': 'This site doesn\'t open project storage on the web',
-  '구성원 목록이 아직 시스템에 반영되지 않았습니다': 'The system doesn\'t list you as a member yet',
-  '저장소가 아직 없습니다': 'It has no storage yet',
   '준비됨': 'Ready',
   '준비 중': 'Preparing',
   '오류': 'Error',
@@ -22,4 +19,7 @@ export default {
   '없는 저장소': 'No such storage',
   '이 주소의 저장소가 없습니다.': 'There is no storage at this address.',
   '저장소 목록': 'Storage list',
+  '구성원 목록이 아직 시스템에 반영되지 않았습니다.': 'The system doesn\'t list you as a member yet.',
+  '저장소가 아직 없습니다.': 'It has no storage yet.',
+  '이 사이트는 프로젝트 저장소를 웹에 열지 않습니다.': 'This site doesn\'t open project storage on the web.',
 } as Record<string, string>;

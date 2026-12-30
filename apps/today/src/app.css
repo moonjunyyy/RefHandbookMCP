@@ -1,9 +1,6 @@
 /* The page of today: where the pieces of a day stand (page.ts). What is in them is dressed by who lends them.
    In the site's tokens only (theme.css; docs/frame.md §1). */
-.today-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
-.today-nav { display: flex; align-items: center; gap: var(--s2); }
-.today-nav > button.link { font-size: 1.3rem; padding: 0 var(--s2); }
-.today-date { font-family: var(--serif); font-size: 1.1rem; }
+.today-date { color: var(--muted); }
 .today-both { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--s4); align-items: start; }
 .today-both > div:not(:has(.day-piece:not(:empty))) { display: none; }
 .today-both:has(> div:not(:has(.day-piece:not(:empty)))) { grid-template-columns: minmax(0, 1fr); }

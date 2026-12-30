@@ -29,7 +29,7 @@ export function kitOf(lib: () => Library, tables: Tables): Kit {
     } },
     goes: { fill: o => goes(o), words: v => wordsOf(v, tables.own), lines: v => [{ text: wordsOf(v, tables.own), folder: true }] },
     among: { blank: true, fill: o => goes(o, true), words: v => wordsOf(v, tables.own), lines: v => (v ? [{ text: t('{folder} 안에서', { folder: wordsOf(v, tables.own) }) }] : []) },
-    rules: { bare: true, fill: rules, hint: v => ((v as Rule[]).some(r => r.on) ? '' : t('규칙을 더하세요')), lines: v => (v as Rule[]).filter(r => r.on).map(r => ({ text: ruleWords(tables, r) + (r.if.of.length ? ' *' : ''), end: tables.how.find(x => x[0] === r.how)![1] })) },
+    rules: { bare: true, fill: rules, hint: v => ((v as Rule[]).some(r => r.on) ? '' : t('규칙을 추가하세요')), lines: v => (v as Rule[]).filter(r => r.on).map(r => ({ text: ruleWords(tables, r) + (r.if.of.length ? ' *' : ''), end: tables.how.find(x => x[0] === r.how)![1] })) },
   } };
 
   /** A folder that is there, or one named by what each photo says: in the one it is in, or in the one a block picked. `among`: the
@@ -58,12 +58,12 @@ export function kitOf(lib: () => Library, tables: Tables): Kit {
     };
     const when = async (i: number): Promise<void> => { let next = all[i].if; if (await dialog(t('이 규칙을 쓸 사진'), conditions(kit, next, w => { next = w; }, { known: o.known }), { ok: t('저장') })) set(i, { if: next }); };
     const fresh = (k: Tables['kinds'][number]): Rule => ({ kind: k.id, on: true, how: 'some', if: NONE, ...Object.fromEntries(Object.entries(k.options).map(([n, x]) => [n, 'text' in x ? x.text : (x.by ? x.by[k.options.by.choices[0][0]] : x.choices)[0]?.[0]])) });
-    const more = h('button', { type: 'button', class: 'secondary', 'aria-haspopup': 'menu', onclick: () => { menu(more, [{ items: tables.kinds.map(k => ({ label: k.label, detail: '', run: () => o.put([...all, fresh(k)]) })) }]); } }, t('규칙 더하기'));
+    const more = h('button', { type: 'button', class: 'secondary', 'aria-haspopup': 'menu', onclick: () => { menu(more, [{ items: tables.kinds.map(k => ({ label: k.label, detail: '', run: () => o.put([...all, fresh(k)]) })) }]); } }, t('규칙 추가'));
     return [h('div', { class: 'rules' }, all.map((r, i) => {
       const k = tables.kinds.find(x => x.id === r.kind)!;
       return h('article', { class: `rule${r.on ? '' : ' off'}`, 'data-rule': i, 'data-kind': r.kind },
         h('div', { class: 'rule-head' }, toggle(k.label, r.on, async on => set(i, { on })), help(k.about),
-          menuButton(() => [{ items: [{ label: r.if.of.length ? t('조건 고치기…') : t('어떤 사진에만 쓰기…'), run: () => when(i) }, { label: t('빼기'), danger: true, run: () => o.put(all.filter((_, j) => j !== i)) }] }], t('{rule} 규칙의 메뉴', { rule: ruleWords(tables, r) }))),
+          menuButton(() => [{ items: [{ label: r.if.of.length ? t('조건 편집…') : t('어떤 사진에만 쓰기…'), run: () => when(i) }, { label: t('빼기'), danger: true, run: () => o.put(all.filter((_, j) => j !== i)) }] }], t('{rule} 규칙의 메뉴', { rule: ruleWords(tables, r) }))),
         h('div', { class: 'rule-body' }, r.if.of.length > 0 && h('button', { type: 'button', class: 'rule-if', onclick: () => when(i) }, r.if.of.map((c, j) => [j > 0 && h('span', { class: 'muted' }, r.if.any ? t(' 또는 ') : t(' 그리고 ')), reads(kit, c)])),
           Object.entries(k.options).map(([name, x]) => option(r, i, name, x)),
           choice(tables.how, r.how, v => set(i, { how: v }), { 'aria-label': t('{rule}: 얼마나 중요한지', { rule: k.label }), 'data-row': `how-${i}` })));

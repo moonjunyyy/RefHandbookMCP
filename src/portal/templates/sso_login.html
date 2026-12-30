@@ -20,7 +20,7 @@
     {% endif %}
     <button>{{ t('확인') if reauth else t('로그인') }}</button>
   </form>
-  <p class="muted small"><a href="{{ signin }}/expired">{{ t('임시·만료 비밀번호 변경') }}</a>{% if not reauth %} · <a href="/account/request">{{ t('계정이 없나요? 사용 신청') }}</a>{% endif %}</p>
+  <p class="muted small"><a href="{{ signin }}/expired">{{ t('임시·만료 비밀번호 바꾸기') }}</a>{% if not reauth %} · <a href="/account/request">{{ t('계정이 없나요? 사용 신청') }}</a>{% endif %}</p>
 </section>
 {% if restore %}<script type="module" src="{{ signin }}/static/device.js"></script>{% endif %}
 {% endblock %}

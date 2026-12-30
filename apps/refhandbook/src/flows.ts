@@ -9,7 +9,7 @@
 // simple case), so this one editor saves, runs and schedules them all; a past run opens here too
 // (?from=<run>), to start again as it was or changed. The backend checks a flow and says what is wrong.
 
-import { act, agents, empty, flash, flashNext, form, go, h, help, link, main, meta, pageHead, replace, section, svg, tag, values, when } from '/auth/static/site.js';
+import { act, agents, empty, flash, flashNext, form, go, h, help, link, main, newLink, pageHead, replace, section, svg, tag, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { arrowDefs, clip, ground, wordOn } from '/apps/site/shared/1/flow.js';
 import { n_, t } from './i18n';
@@ -199,9 +199,8 @@ export async function presets(name?: string): Promise<void> {
   const mine = new Set(keys.map(k => k.ref));
   replace(main(),
     pageHead(t('프리셋')),
-    section(t('프리셋 ({n})', { n: list.length }),
-      h('div', { class: 'actions' }, link('/agents/presets/new', t('새 프리셋'))),
-      list.length ? list.map(p => presetItem(p, mine)) : empty(t('아직 프리셋이 없습니다. 새 프리셋으로 블럭 하나부터 시작하세요.'))));
+    section({ name: t('프리셋'), n: list.length, tools: newLink('/agents/presets/new', t('새 프리셋')) },
+      list.length ? list.map(p => presetItem(p, mine)) : empty(t('아직 프리셋이 없습니다. 새 프리셋으로 블록 하나부터 시작하세요.'))));
 }
 
 /** One preset: what it runs, what it lacks, its schedules; run it with an input, or open it. */
@@ -213,9 +212,9 @@ export function presetItem(p: Json, mine: Set<string>): HTMLElement {
   return h('div', { class: 'item' },
     h('div', { class: 'item-head' }, link(`/agents/presets/${p.name}`, h('b', null, p.title)), h('code', null, p.name),
       h('span', { class: 'muted small' }, f.steps.length === 1 ? f.steps[0].model + (f.steps[0].team ? ' · ' + t('팀') : '')
-        : t('블럭 {n}개', { n: f.steps.length }) + ' · ' + f.steps.map(s => s.title).join(' → ')),
+        : t('블록 {n}개', { n: f.steps.length }) + ' · ' + f.steps.map(s => s.title).join(' → ')),
       on.length > 0 && tag(t('예약 {n} · 다음 {when}', { n: on.length, when: when(Math.min(...on.map((s: Json) => s.next_at || Infinity))) }), 'ok'),
-      todo > 0 && tag(t('블럭 {n}개 고칠 것 (키·모델·명령)', { n: todo }), 'warn')),
+      todo > 0 && tag(t('블록 {n}개 고칠 것 (키·모델·명령)', { n: todo }), 'warn')),
     form({ class: 'row launch' }, async (_f, b) => {
       const body = input.value.trim() ? { goal: input.value } : undefined;
       const r = await act(b, () => body ? agents.post('/runs', { ...body, title: p.title, flow: p.flow, grant: p.grant })
@@ -300,7 +299,7 @@ async function editor(name: string | null): Promise<void> {
   function drawShapes(): void {  // the blocks and arrows (the panel keeps its focus while one types in it)
     const round = flow.steps.length > 0 && endless(flow);
     noEnd.classList.toggle('hidden', !round);
-    replace(noEnd, round && t('이 순서도에는 끝이 없습니다. 한 바퀴 돌아 다시 온 블럭이 더 할 일이 없다고 보면 거기서 실행을 끝냅니다. 끝낼 블럭을 정하려면 그 블럭의 다음 동작에 「끝」을 더하세요.'));
+    replace(noEnd, round && t('이 순서도에는 끝이 없습니다. 한 바퀴 돌아 다시 온 블록이 더 할 일이 없다고 보면 거기서 실행을 끝냅니다. 끝낼 블록을 정하려면 그 블록의 다음 동작에 「끝」을 더하세요.'));
     const byId = new Map(flow.steps.map(s => [s.id, s]));
     replace(world,
       flow.edges.map((e, i) => {
@@ -321,8 +320,8 @@ async function editor(name: string | null): Promise<void> {
   function nextActions(s: Step): HTMLElement {
     const out = outsOf(flow, s.id);
     const others = flow.steps.filter(o => o.id !== s.id && !out.some(e => e.to === o.id));
-    const pick = h('select', null, h('option', { value: '' }, t('다음 블럭 고르기…')),
-      others.map(o => h('option', { value: o.id }, o.title)), h('option', { value: '+' }, '+ ' + t('새 블럭')),
+    const pick = h('select', null, h('option', { value: '' }, t('다음 블록 고르기…')),
+      others.map(o => h('option', { value: o.id }, o.title)), h('option', { value: '+' }, '+ ' + t('새 블록')),
       !out.some(e => e.to === '') && h('option', { value: '.' }, t('끝 (실행을 마친다)')));
     pick.addEventListener('change', () => {
       let to = pick.value;
@@ -336,9 +335,9 @@ async function editor(name: string | null): Promise<void> {
     });
     return h('div', { class: 'next-actions' },
       h('h3', null, t('다음 동작'), help(out.length > 1
-        ? t('이 블럭의 모델이 끝날 때 결과를 보고 아래 이름 중 하나를 고릅니다. 명령에 언제 무엇을 고를지 적어 두세요.')
+        ? t('이 블록의 모델이 끝날 때 결과를 보고 아래 이름 중 하나를 고릅니다. 명령에 언제 무엇을 고를지 적어 두세요.')
         : out.length === 1 && out[0].to ? t('끝나면 언제나 {next}(으)로 결과를 넘깁니다.', { next: titleOf(flow, out[0].to) })
-          : t('여기서 끝납니다. 이 블럭의 결과가 실행의 결과가 됩니다.'))),
+          : t('여기서 끝납니다. 이 블록의 결과가 실행의 결과가 됩니다.'))),
       out.map(e => h('div', { class: 'next-row' },
         h('input', { value: e.label, placeholder: titleOf(flow, e.to), maxlength: 60, 'aria-label': t('이름'),
                      oninput: (ev: Event) => { e.label = (ev.target as HTMLInputElement).value; changed(); drawShapes(); } }),
@@ -361,7 +360,7 @@ async function editor(name: string | null): Promise<void> {
       s.helper_model = v === ANY ? ANY : v ? byRef.get(v)?.models[0] ?? '' : undefined;
       changed(); draw();
     } },
-      h('option', { value: '', selected: at === '' }, t('이 블럭과 같은 모델')),
+      h('option', { value: '', selected: at === '' }, t('이 블록과 같은 모델')),
       s.helper_key && !hk && h('option', { value: s.helper_key, selected: true }, t('{key} (등록되지 않은 키)', { key: s.helper_key })),
       keys.map(x => h('option', { value: x.ref, selected: x.ref === at }, keyLabel(x))),
       h('option', { value: ANY, selected: at === ANY }, t('에이전트가 이 순서도의 모델에서 고름')));
@@ -377,7 +376,7 @@ async function editor(name: string | null): Promise<void> {
     if (sel?.kind === 'edge') {
       const e = flow.edges.find(x => edgeId(x) === sel!.id);
       if (!e) { sel = null; return drawPanel(); }
-      replace(panel, h('h3', null, t('화살표'), help(t('앞 블럭의 결과 글과 노트가 다음 블럭의 명령 뒤에 붙어 넘어갑니다.'))),
+      replace(panel, h('h3', null, t('화살표'), help(t('앞 블록의 결과 글과 노트가 다음 블록의 명령 뒤에 붙어 넘어갑니다.'))),
         h('p', { class: 'small' }, `${titleOf(flow, e.from)} → ${titleOf(flow, e.to)}`),
         field(t('이름'), t('모델이 고를 때 쓰는 이름'), h('input', { value: e.label, placeholder: titleOf(flow, e.to), maxlength: 60,
           oninput: (ev: Event) => { e.label = (ev.target as HTMLInputElement).value; changed(); drawShapes(); } })),
@@ -386,14 +385,14 @@ async function editor(name: string | null): Promise<void> {
     }
     const s = sel?.kind === 'step' ? step(sel.id) : null;
     if (!s) {
-      replace(panel, h('h3', null, t('블럭'), help([t('블럭을 누르면 여기서 키·모델·명령과 다음 동작을 정합니다. 블럭 오른쪽의 점을 다른 블럭으로 끌어도 화살표가 생깁니다. 빈 곳을 끌면 화면이 움직이고, 휠로 확대합니다. 선택한 것은 Delete 키로 지웁니다.'), ' ',
-        t('▶ 표시가 시작 블럭입니다. 실행의 입력은 시작 블럭이 받고, 화살표가 없는 블럭이나 「끝」으로 가는 화살표에서 끝납니다.')])),
-        empty(t('블럭을 누르세요.')));
+      replace(panel, h('h3', null, t('블록'), help([t('블록을 누르면 여기서 키·모델·명령과 다음 동작을 정합니다. 블록 오른쪽의 점을 다른 블록으로 끌어도 화살표가 생깁니다. 빈 곳을 끌면 화면이 움직이고, 휠로 확대합니다. 선택한 것은 Delete 키로 지웁니다.'), ' ',
+        t('▶ 표시가 시작 블록입니다. 실행의 입력은 시작 블록이 받고, 화살표가 없는 블록이나 「끝」으로 가는 화살표에서 끝납니다.')])),
+        empty(t('블록을 누르세요.')));
       return;
     }
     const k = byRef.get(s.key);
     replace(panel,
-      h('h3', null, t('블럭')),
+      h('h3', null, t('블록')),
       field(t('이름'), '', h('input', { value: s.title, maxlength: 80, oninput: (e: Event) => {
         s.title = (e.target as HTMLInputElement).value; changed(); drawShapes(); } })),
       keys.length
@@ -409,17 +408,17 @@ async function editor(name: string | null): Promise<void> {
         if (m !== s.model) { s.model = m; changed(); draw(); } })),  // the levels to choose from are the model's
       k && field(t('사고 수준'), '', effortPicker(opts, s.effort ?? '', v => { s.effort = v || undefined; changed(); drawShapes(); }, k.levels?.[s.model], gf.effort())),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.team, onchange: (e: Event) => {
-        s.team = (e.target as HTMLInputElement).checked; changed(); draw(); } }), t('팀으로 실행'), help(t('켜면 이 블럭의 에이전트가 일을 나눠 하위 에이전트에게 맡기고 결과를 모읍니다. 끄면 혼자 합니다. 블럭과 블럭은 누가 부르는 것이 아니라 화살표를 따라 차례로 열립니다.'))),
-      s.team && field(t('하위 에이전트의 모델'), t('이 블럭이 부르는 에이전트'), helperPicker(s)),
+        s.team = (e.target as HTMLInputElement).checked; changed(); draw(); } }), t('팀으로 실행'), help(t('켜면 이 블록의 에이전트가 일을 나눠 하위 에이전트에게 맡기고 결과를 모읍니다. 끄면 혼자 합니다. 블록과 블록은 누가 부르는 것이 아니라 화살표를 따라 차례로 열립니다.'))),
+      s.team && field(t('하위 에이전트의 모델'), t('이 블록이 부르는 에이전트'), helperPicker(s)),
       s.team && field(t('하위 에이전트의 사고 수준'), '', effortPicker(opts, s.helper_effort ?? '', v => { s.helper_effort = v || undefined; changed(); drawShapes(); }, helperLevels(s), gf.effort())),
-      field(t('명령'), s.id === flow.start ? t('시작 블럭: 명령과 함께 실행의 입력을 받습니다.') : t('앞 블럭의 결과가 이 명령 뒤에 붙어 전달됩니다.'),
-        h('textarea', { rows: 7, 'aria-label': t('이 블럭이 할 일'), oninput: (e: Event) => {
+      field(t('명령'), s.id === flow.start ? t('시작 블록: 명령과 함께 실행의 입력을 받습니다.') : t('앞 블록의 결과가 이 명령 뒤에 붙어 전달됩니다.'),
+        h('textarea', { rows: 7, 'aria-label': t('이 블록이 할 일'), oninput: (e: Event) => {
           s.command = (e.target as HTMLTextAreaElement).value; changed(); drawShapes(); } }, s.command)),
       nextActions(s),
       h('div', { class: 'actions' },
         s.id !== flow.start && h('button', { type: 'button', class: 'secondary', onclick: () => {
           flow.start = s.id; changed(); draw(); } }, t('여기서 시작')),
-        h('button', { type: 'button', class: 'secondary', onclick: removeSelected }, t('블럭 지우기'))));
+        h('button', { type: 'button', class: 'secondary', onclick: removeSelected }, t('블록 지우기'))));
   }
 
   function removeSelected(): void {
@@ -446,7 +445,7 @@ async function editor(name: string | null): Promise<void> {
     let y = at ? at.y + (after ? 0 : GAP_Y) : 60;
     while (flow.steps.some(o => Math.abs(o.x - x) < W && Math.abs(o.y - y) < H + 10)) y += GAP_Y;
     const base = (at && byRef.get(at.key)) ?? keys[0];
-    const s: Step = { id: `s${n}`, title: t('블럭 {n}', { n }), key: at?.key || base?.ref || '', model: at?.model || base?.models[0] || '',
+    const s: Step = { id: `s${n}`, title: t('블록 {n}', { n }), key: at?.key || base?.ref || '', model: at?.model || base?.models[0] || '',
                       command: '', team: false, x, y };
     flow.steps.push(s);
     if (!flow.start) flow.start = s.id;
@@ -460,14 +459,14 @@ async function editor(name: string | null): Promise<void> {
   // ── saving, running, scheduling ──
   /** What is missing, said here before the server is asked (and the block that lacks it chosen). */
   function problems(): string | null {
-    if (!flow.steps.length) return t('블럭이 하나도 없습니다.');
+    if (!flow.steps.length) return t('블록이 하나도 없습니다.');
     for (const s of flow.steps) {
       const what = lacks(s);
-      if (what) { sel = { kind: 'step', id: s.id }; draw(); return t('블럭 「{title}」: {what}', { title: s.title, what: t(what) }); }
+      if (what) { sel = { kind: 'step', id: s.id }; draw(); return t('블록 「{title}」: {what}', { title: s.title, what: t(what) }); }
       const out = outsOf(flow, s.id).map(e => nameOf(flow, e).toLowerCase());
       if (new Set(out).size !== out.length) {
         sel = { kind: 'step', id: s.id }; draw();
-        return t('블럭 「{title}」의 다음 동작 이름이 겹칩니다. 서로 다른 이름을 붙이세요.', { title: s.title });
+        return t('블록 「{title}」의 다음 동작 이름이 겹칩니다. 서로 다른 이름을 붙이세요.', { title: s.title });
       }
     }
     return null;
@@ -507,7 +506,7 @@ async function editor(name: string | null): Promise<void> {
       h('label', null, t('이름'), ' ', h('span', { class: 'muted small' }, name ? '' : t('영문 소문자·숫자·.-_ (저장할 때만)')),
         h('input', { name: 'name', pattern: '[a-z0-9][a-z0-9._\\-]*', value: preset?.name ?? '', readonly: !!name })),
       h('label', null, t('제목'), h('input', { name: 'title', value: start?.title ?? '', oninput: changed }))),
-    h('label', null, t('입력'), ' ', h('span', { class: 'muted small' }, t('실행마다 시작 블럭에 주는 내용 (없어도 됩니다).'), ' ',
+    h('label', null, t('입력'), ' ', h('span', { class: 'muted small' }, t('실행마다 시작 블록에 주는 내용 (없어도 됩니다).'), ' ',
       t('입력과 명령의 {date}·{time}은 실행한 때로 바뀝니다')),
       h('textarea', { name: 'goal', rows: 2, oninput: changed }, start?.input ?? '')),
     h('div', { class: 'actions' },
@@ -521,28 +520,28 @@ async function editor(name: string | null): Promise<void> {
     const p = name ? ((await agents.get('/presets')) as Json[]).find(x => x.name === name) : null;
     if (!p) { replace(schedules, empty(t('저장하면 여기서 예약할 수 있습니다.'))); return; }
     const s = scheduling(p.name, p.schedules, drawSchedules);
-    replace(schedules, h('p', { class: 'small' }, help(cronHelp())), s.add, s.list);
+    replace(schedules, s.add, s.list);
   }
 
   replace(main(),
-    pageHead(preset ? preset.title : past ? t('지난 실행으로 새 실행') : t('새 프리셋')), meta(link('/agents/presets', t('프리셋 목록')),
-      help(t('블럭마다 키·모델·명령을 정하고, 끝난 뒤 어디로 갈지를 다음 동작(화살표)으로 잇습니다.'))),
-    !keys.length && h('p', { class: 'flash error' }, t('블럭에 쓸 API 키가 없습니다. 먼저 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
+    pageHead(preset ? preset.title : past ? t('지난 실행으로 새 실행') : t('새 프리셋'), undefined, undefined, { up: { href: '/agents/presets', label: t('프리셋') }, says: preset && h('code', null, preset.name),
+      about: t('블록마다 키·모델·명령을 정하고, 끝난 뒤 어디로 갈지를 다음 동작(화살표)으로 잇습니다.') }),
+    !keys.length && h('p', { class: 'flash error' }, t('블록에 쓸 API 키가 없습니다. 먼저 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
     section(t('순서도'), head),
     section(t('흐름'),
       h('div', { class: 'actions' },
-        h('button', { type: 'button', onclick: () => addStep() }, t('블럭 추가')),
+        h('button', { type: 'button', onclick: () => addStep() }, t('블록 추가')),
         h('button', { type: 'button', class: 'secondary', onclick: () => { arrange(flow); changed(); draw(); fit(); } }, t('자동 정렬')),
         h('button', { type: 'button', class: 'secondary', onclick: () => fit() }, t('전체 보기')),
         !preset && !past && h('button', { type: 'button', class: 'secondary', onclick: () => {
-          if (flow.steps.some(s => s.command.trim()) && !confirm(t('지금 블럭을 지우고 작성·검토 예시로 바꿀까요?'))) return;
+          if (flow.steps.some(s => s.command.trim()) && !confirm(t('지금 블록을 지우고 작성·검토 예시로 바꿀까요?'))) return;
           flow = starter(keys, true); sel = null; changed(); draw(); fit();
         } }, t('예시: 작성 → 검토 반복')),
-        h('label', { class: 'inline-field' }, t('한 블럭 최대 반복 (회)'), ' ', visits)),
+        h('label', { class: 'inline-field' }, t('한 블록 최대 반복 (회)'), ' ', visits)),
       noEnd,
       h('div', { class: 'flow-editor' }, canvas, panel)),
-    section(t('예약'), schedules),
-    h('details', { class: 'panel' }, h('summary', null, t('한도 · 실행 환경'), help(t('라우팅은 블럭의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 컨테이너를 정합니다.'))), gf.el));
+    section({ name: t('예약'), about: cronHelp() }, schedules),
+    h('details', { class: 'panel' }, h('summary', null, t('한도 · 실행 환경'), help(t('라우팅은 블록의 키·모델로 정해집니다. 여기서는 턴·토큰 한도와 컨테이너를 정합니다.'))), gf.el));
   gf.el.addEventListener('input', changed);
   gf.el.addEventListener('change', () => { changed(); drawPanel(); });  // a block that sets no level has the run's
   draw();

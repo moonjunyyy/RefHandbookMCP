@@ -1,0 +1,9 @@
+BEGIN TRANSACTION;
+CREATE TABLE acts (id TEXT PRIMARY KEY, uid TEXT NOT NULL, act TEXT NOT NULL, state TEXT NOT NULL,
+                                 why TEXT NOT NULL DEFAULT '', asked REAL NOT NULL, decided REAL, said TEXT NOT NULL DEFAULT '');
+INSERT INTO "acts" VALUES('act:d11edc02','mina','{"kind": "note", "app": "vault", "deed": "write", "what": "note:1a4060a248/집.md", "rev": "a1426a59ed51472d86fe0c0ee029e3b4b9168c1df3aadef155bd59ac3613dcb9", "changes": [{"before": {"vault": "1a4060a248", "path": "집.md"}, "after": {"vault": "1a4060a248", "path": "집.md"}, "words": {"before": {"vault": "노트"}, "after": {"vault": "노트"}}, "texts": {"text": {"lines": [["@", 1], [" ", ""], [" ", "[[일/지도]] 와 [[사람/소라|소라]] 로 간다. #처음"], ["+", "- 겨울에 다시"]], "more": 0}}}], "value": [{"append": "- 겨울에 다시"}], "note": "어제 한 말"}','done','어제 한 말',1798523496.387964,1798523508.4672542,'note:1a4060a248/집.md is changed: rev 42ed06fc0a4f4e772795a14659ca1c10347d60db191689ea51d9209dd111fc06');
+INSERT INTO "acts" VALUES('act:5022510e','mina','{"kind": "note", "app": "vault", "deed": "write", "what": "note", "rev": "", "changes": [{"before": null, "after": {"vault": "1a4060a248", "path": "일/옮길 것.md"}, "words": {"before": {}, "after": {"vault": "노트"}}, "texts": {"text": {"lines": [["+", "# 옮길 것"], ["+", ""], ["+", "[[표]]"]], "more": 0}}}], "value": [{"path": "일/옮길 것.md", "vault": "1a4060a248", "text": "# 옮길 것\n\n[[표]]\n"}], "new": true, "note": "정리"}','refused','정리',1798523496.4008489,1798523508.4797781,'the user said no');
+INSERT INTO "acts" VALUES('act:5486d8f6','mina','{"kind": "task", "app": "todo", "deed": "write", "what": "task", "rev": "", "changes": [{"before": null, "after": {"text": "표 옮겨 적기", "group": ""}, "words": {"before": {}, "after": {}}, "texts": {}}], "value": [{"text": "표 옮겨 적기"}], "new": true, "note": "회의에서 정한 일"}','waits','회의에서 정한 일',1798523496.4138112,NULL,'');
+CREATE INDEX acts_uid ON acts(uid, state);
+COMMIT;
+PRAGMA user_version = 1;

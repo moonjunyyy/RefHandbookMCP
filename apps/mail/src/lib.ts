@@ -1,6 +1,6 @@
 // What the mail's pages share: the service, its shapes, and a few words made of them (portal/mail.py says what each is).
 
-import { api, dayKey, locale, num } from '/auth/static/site.js';
+import { api, num } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import type { Tables, Where } from '/apps/site/shared/1/conditions.js';
 
@@ -22,14 +22,6 @@ export interface Message { id: string; box: string; address: string; subject: st
 export const who = (p: Person): string => p.name || p.address;
 /** A count that may be none. */
 export const n = (x: number): string => (x ? num(x) : '0');
-/** When, as short as it tells it: today the hour, this year the day, else the year too. */
-export function brief(at: number, now = new Date()): string {
-  const d = new Date(at * 1000);
-  if (dayKey(d) === dayKey(now)) return d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-  return d.toLocaleDateString(locale(), d.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' });
-}
-export const bytes = (x: number): string => (x < 1024 ? `${x} B` : x < 1 << 20 ? `${Math.round(x / 1024)} KB` : `${(x / (1 << 20)).toFixed(1)} MB`);
-
 const SOON = 3000, LATER = 60_000;  // ms before the service is asked again: while a mailbox is gone through, and while there is nothing but what may come
 /** Asks again and again while `el` stands on the page. `drawn` draws the answer, and says whether more is to come soon. */
 export function follow(el: HTMLElement, ask: () => Promise<Json>, drawn: (d: Json) => boolean, soon = true): void {

@@ -1,12 +1,12 @@
 // The agents' pages over /agents/api/v1: runs (start one from a preset, follow one), API keys, the
 // workspace's files (the presets, each a flow, are flows.ts's). Approving a run the model asked for is the approval page's.
 
-import { act, agents, empty, flashNext, form, go, h, help, link, main, meta, num, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
+import { act, agents, clock, dialog, empty, flashNext, form, go, h, link, main, menuButton, meta, newLink, num, pageHead, replace, section, tag, title, values, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { flowProgress, flowView, presetItem, stateWord } from './flows';
 import { Key, providerName, roleName } from './grant';
-import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
+import { folderPage, pathHere, placesOf } from '/apps/site/shared/1/folder.js';
 import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from './lib/refs';
 import { roomNotes } from './sandbox';
 
@@ -25,23 +25,20 @@ export async function runs(): Promise<void> {
   const waiting = list.filter(r => r.phase === 'requested').length;
   const mine = new Set(keys.map(k => k.ref));
   replace(main(),
-    pageHead(t('에이전트')),
+    pageHead(t('에이전트 실행')),
     !keys.length && h('p', { class: 'flash error' }, t('실행하려면 먼저 API 키를 등록하세요.'), ' ', link('/agents/keys', t('API 키 등록'))),
     waiting > 0 && h('p', { class: 'flash' }, t('승인을 기다리는 요청이 {n}건 있습니다.', { n: waiting }), ' ', link('/approvals', t('승인 화면으로'))),
-    section(t('새 실행'),
-      h('div', { class: 'actions' },
-        link('/agents/presets/new', t('새로 만들어 실행')),
-        link('/agents/presets', t('프리셋 관리'))),
+    section({ name: t('새 실행'), tools: [link('/agents/presets', t('프리셋 보기')), newLink('/agents/presets/new', t('새로 만들어 실행'))] },
       presets.length ? presets.map(p => presetItem(p, mine))
         : empty(t('저장한 프리셋이 없습니다. 새로 만들어 실행하고, 이름을 적어 두면 여기서 바로 다시 씁니다.'))),
-    section(t('실행 ({n})', { n: list.length }), list.length ? h('div', { class: 'table-wrap' }, h('table', null,
-      h('thead', null, h('tr', null, [t('실행'), t('상태'), t('에이전트'), t('토큰'), t('요청'), t('시작'), ''].map(x => h('th', null, x)))),
+    section({ name: t('실행'), n: list.length }, list.length ? h('div', { class: 'table-wrap' }, h('table', null,
+      h('thead', null, h('tr', null, [t('실행'), t('상태'), t('에이전트'), t('토큰'), t('요청'), t('시작'), ''].map(x => h('th', x ? null : { class: 'actions' }, x)))),
       h('tbody', null, list.map(r => h('tr', null,
         h('td', { class: 'wrap' }, link(`/agents/runs/${r.id}`, r.title || r.id),
           r.preset && [' · ', link(`/agents/presets/${r.preset}`, h('span', { class: 'muted small' }, r.preset))]),
         h('td', null, phase(r.phase)), h('td', { class: 'num' }, String(r.agents)), h('td', { class: 'num' }, num(r.tokens)),
         h('td', null, r.requested_by === 'model' ? 'Claude' : t('나')), h('td', null, when(r.requested)),
-        h('td', null, r.phase === 'requested' ? link(`/approvals/runs/${encodeURIComponent(r.id)}`, t('승인하기'))
+        h('td', { class: 'actions' }, r.phase === 'requested' ? link(`/approvals/runs/${encodeURIComponent(r.id)}`, t('승인하기'))
           : link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('다시')))))))) : empty(t('아직 실행이 없습니다.'))));
 }
 
@@ -75,7 +72,7 @@ function fold(key: string, line: Child, rest: () => Child | Promise<Child>): HTM
   return d;
 }
 
-const clock = (ts: number): string => new Date(ts * 1000).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
+const hour = (ts: number): string => clock(new Date(ts * 1000));
 
 /** What an agent handed in when it ended: its first line, and the whole of it when opened. */
 function handedIn(run: string, n: Json, who: Map<string, string>): Child {
@@ -102,7 +99,7 @@ function tree(run: string, all: Json[], who = names(all)): Child {
       ? [h('b', null, n.block), ' ', h('code', null, id), n.visit > 1 && [' ', tag(t('{k}번째', { k: n.visit }))], n.team && [' ', tag(t('팀'))]]
       : [h('b', null, id), ' ', tag(roleName(n.role))], ' ',
       tag(stateWord(st), ['done', 'running'].includes(st) ? 'ok' : ['cancelled', 'failed'].includes(st) ? 'bad' : 'warn'),
-      h('span', { class: 'muted small' }, ` ${n.model}${thinks(n)} · `, n.began && `${when(n.began)}–${n.ended ? clock(n.ended) : ''} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
+      h('span', { class: 'muted small' }, ` ${n.model}${thinks(n)} · `, n.began && `${when(n.began)}–${n.ended ? hour(n.ended) : ''} · `, t('{n}턴', { n: n.steps }), ' · ', t('{n} 토큰', { n: num((n.usage.input ?? 0) + (n.usage.output ?? 0)) }),
         spent(n.usage)),
       !n.block && h('div', { class: 'small' }, n.goal), handedIn(run, n, who), tree(run, n.children, who));  // a block's goal is its command, in the flow
   }));
@@ -128,7 +125,7 @@ const agentRef = (who: Map<string, string>, id: string): Child => {
 function noteLine(n: Json, who: Map<string, string>): HTMLElement {
   const text = n.text.trim(), first = n.title || text.split('\n')[0];
   const checked = n.state === 'verified' ? tag(t('검증됨'), 'ok') : n.state === 'disputed' ? tag(t('이의 있음'), 'bad') : null;
-  const line = [h('span', { class: 'small' }, h('span', { class: 'muted' }, n.at && `${clock(n.at)} `), agentRef(who, n.by), ' '), first];
+  const line = [h('span', { class: 'small' }, h('span', { class: 'muted' }, n.at && `${hour(n.at)} `), agentRef(who, n.by), ' '), first];
   const on = (n.on ?? []) as Json[];  // what it was written from, so that a finding can be followed back
   const more = [checked && h('p', { class: 'small' }, checked, ' ', n.verified_by && agentRef(who, n.verified_by)), h('pre', { class: 'wrap' }, text),
     on.length > 0 && h('ul', { class: 'plain small' }, on.map(x => h('li', null, t('근거'), ' ', x.by && agentRef(who, x.by), ' ', x.title)))];
@@ -139,7 +136,7 @@ function noteLine(n: Json, who: Map<string, string>): HTMLElement {
 function sharedNotes(r: Json): Child {
   if (!r.board.length) return false;
   const who = names(r.tree), all = r.board_all ?? r.board.length;
-  return section([t('공유된 노트'), help(t('에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 서고, 앞의 이름이 쓴 에이전트입니다. 이름을 누르면 그 에이전트의 줄로 갑니다.'))],
+  return section({ name: t('공유된 노트'), about: t('에이전트들이 일하면서 서로 보라고 올린 노트입니다. 쓴 차례대로 서고, 앞의 이름이 쓴 에이전트입니다. 이름을 누르면 그 에이전트의 줄로 갑니다.') },
     all > r.board.length && meta(t('모두 {all}개 가운데 최근 {n}개', { all, n: r.board.length })), r.board.map((n: Json) => noteLine(n, who)));
 }
 
@@ -189,7 +186,7 @@ function repositories(r: Json): Child {
     return [];
   });
   const open = all.filter(x => x.state === 'open'), same = all.filter(x => x.state === 'unchanged').length;
-  return section([t('고친 저장소'), help(t('에이전트는 고칠 저장소만 이 실행의 브랜치로 열어 거기서 고칩니다. 나머지 저장소는 읽기만 합니다. 실행이 완료로 끝나면 저장소가 열어 둔 브랜치에 합쳐지고, 취소되거나 실패하면 합치지 않고 남습니다. 깃 저장소가 아닌 폴더는 그 자리에서 바로 고칩니다.'))],
+  return section({ name: t('고친 저장소'), about: t('에이전트는 고칠 저장소만 이 실행의 브랜치로 열어 거기서 고칩니다. 나머지 저장소는 읽기만 합니다. 실행이 완료로 끝나면 저장소가 열어 둔 브랜치에 합쳐지고, 취소되거나 실패하면 합치지 않고 남습니다. 깃 저장소가 아닌 폴더는 그 자리에서 바로 고칩니다.') },
     b.why && meta(b.why.startsWith('the policy offers no git') ? t('이 컨테이너에는 git이 없어, 저장소를 바로 고칩니다.') : b.why),
     live && open.length > 0 && h('p', null, t('고친 것은 브랜치'), ' ', h('code', null, b.branch), t('에 따로 쌓이고 있습니다. 완료로 끝나면 합쳐집니다.')),
     rows.length > 0 && h('ul', { class: 'plain branches' }, rows),
@@ -238,14 +235,14 @@ async function drawRun(id: string, background = false): Promise<void> {
   const root = h('div');
   const g = r.grant;
   replace(root,
-    pageHead(r.title || r.id), meta(h('code', null, r.id), ' ', phase(r.phase),
-      ' · ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') }), r.preset && [' · ', t('프리셋'), ' ', presetRef(r.preset)]),
+    pageHead(r.title || r.id, undefined, undefined, { up: { href: '/agents/', label: t('에이전트 실행') }, says: [h('code', null, r.id), ' ', phase(r.phase),
+      ' ', t('요청 {who}', { who: r.requested_by === 'model' ? 'Claude' : t('나') }), r.preset && [' · ', t('프리셋'), ' ', presetRef(r.preset)]] }),
     r.approve_url && h('p', { class: 'flash' }, t('Claude가 요청한 실행입니다. 승인 화면에서 키·모델·한도를 정해 승인하면 시작합니다.'), ' ',
       h('a', { href: r.approve_url }, t('승인 화면으로'))),
     h('div', { role: 'status', class: 'muted small', 'data-run-update': '' }),
     r.error && r.error !== r.flow_end && h('p', { class: 'flash error' }, r.error),  // where a flow stopped is said at the flow
     r.stuck && h('p', { class: 'flash error' }, t('이 실행을 진행하지 못하고 있습니다: {reason}', { reason: r.stuck })),
-    r.flow ? section(t('입력'), r.input ? h('p', null, r.input) : empty(t('없음 (블럭의 명령만으로 실행)')))
+    r.flow ? section(t('입력'), r.input ? h('p', null, r.input) : empty(t('없음 (블록의 명령만으로 실행)')))
       : section(t('목표'), h('p', null, r.goal)),
     g && section(t('허가'),
       !r.flow && h('ol', null, g.routes.map((x: Json) => h('li', null, h('b', null, keyRef(x.key)), ` ${x.model} `,
@@ -257,16 +254,16 @@ async function drawRun(id: string, background = false): Promise<void> {
         Number(g.max_cost) ? ` · ${t('비용 한도 {cost}', { cost: `$${Number(g.max_cost)}` })}` : ''),
       (r.warnings ?? []).map((w: string) => h('p', { class: 'flash' }, w))),
     r.flow && flowSection(r),
-    section([t('에이전트'), r.flow && [' ', help(t('순서도가 연 블럭들이 돈 차례대로 서고, 팀 블럭 아래에는 그 블럭이 부른 하위 에이전트가 섭니다.'))]],
+    section({ name: t('에이전트'), about: r.flow && t('순서도가 연 블록들이 돈 차례대로 서고, 팀 블록 아래에는 그 블록이 부른 하위 에이전트가 섭니다.') },
       meta(t('입력 {input} · 출력 {output} · 캐시 {cache} 토큰',
         { input: num(r.usage.input), output: num(r.usage.output), cache: num(r.usage.cache_read) }), spent(r.usage)),
       tree(r.id, r.tree) ?? empty(r.phase === 'requested' ? t('승인되면 시작합니다.') : t('아직 시작하지 않았습니다.')),
       r.state === 'open' && h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
         if (await act(e.target as HTMLButtonElement, () => agents.post(`/runs/${r.id}/cancel`))) void run(id);
       } }, t('실행 취소')))),
-    section([t('다시 쓰기'), help(t('이 실행의 순서도·입력·한도를 그대로 씁니다. 처음 순서도가 없던 실행은 블럭 하나(팀)로 엽니다.'))],
+    section({ name: t('다시 쓰기'), about: t('이 실행의 순서도·입력·한도를 그대로 씁니다. 처음 순서도가 없던 실행은 블록 하나(팀)로 엽니다.') },
       h('div', { class: 'actions' },
-        link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('열어서 고치고 실행')),
+        link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('열어서 편집하고 실행')),
         h('button', { class: 'secondary', disabled: !r.grant, onclick: async (e: Event) => {
           const rc = r.recipe;
           const again = await act(e.target as HTMLButtonElement,
@@ -295,6 +292,8 @@ async function drawRun(id: string, background = false): Promise<void> {
 
 // ── keys ────────────────────────────────────────────────────────────────
 
+/** What the last look at a key came to. */
+const KEPT: Record<string, string> = { ok: n_('쓸 수 있음'), unchecked: n_('확인 안 함') };
 const FORMAT: Record<string, string> = {
   anthropic: 'Anthropic Messages', openai: 'OpenAI Responses',
   'openai-chat': 'OpenAI Chat Completions (vLLM, Ollama, OpenRouter …)', gemini: 'Gemini generateContent',
@@ -324,21 +323,22 @@ export async function keys(): Promise<void> {
   const provider = h('select', { name: 'provider', onchange: () => custom.classList.toggle('hidden', provider.value !== 'custom') },
     (opts.providers as string[]).map(p => h('option', { value: p }, p === 'custom' ? t('Custom (표준 형식 서버)') : providerName(p))));
   replace(main(),
-    pageHead(t('API 키')),
-    section(t('등록된 키 ({n})', { n: list.length }), list.length ? list.map(k => h('div', { class: 'item', id: k.ref },
+    pageHead(t('API 키'), undefined, undefined, { up: { href: '/agents/', label: t('에이전트 실행') } }),
+    section({ name: t('등록된 키'), n: list.length }, list.length ? list.map(k => h('div', { class: 'item', id: k.ref },
       h('div', { class: 'item-head' }, h('b', null, k.ref), tag(providerName(k.provider)), h('code', null, k.fingerprint),
-        tag(k.status, k.status === 'ok' ? 'ok' : k.status === 'unchecked' ? 'warn' : 'bad'),
-        h('span', { class: 'muted small' }, `${FORMAT[k.format] ?? k.format}${k.base_url ? ' · ' + k.base_url : ''} · ${t('마지막 사용 {when}', { when: when(k.last_used) })}`)),
+        tag(KEPT[k.status] ? t(KEPT[k.status]) : k.status, k.status === 'ok' ? 'ok' : k.status === 'unchecked' ? 'warn' : 'bad'),
+        h('span', { class: 'muted small' }, `${FORMAT[k.format] ?? k.format}${k.base_url ? ' · ' + k.base_url : ''} · ${t('마지막 사용 {when}', { when: when(k.last_used) })}`),
+        menuButton(() => [{ items: [{ label: t('지우기…'), danger: true, run: async () => {
+          if (!await dialog(t('{key} 키 지우기', { key: k.ref }), h('p', null, k.used_by.length ? t('이 키를 쓰는 프리셋({names})은 블록의 키를 다시 고를 때까지 실행되지 않습니다.', { names: k.used_by.join(', ') })
+            : t('이 키를 쓰는 프리셋은 없습니다.')), { ok: t('지우기'), danger: true })) return;
+          await agents.del(`/keys/${k.provider}/${k.label}`);
+          void keys();
+        } }] }], t('{key} 메뉴', { key: k.ref }))),
       k.used_by.length > 0 && h('p', { class: 'small' }, t('쓰는 프리셋:'), ' ',
         k.used_by.map((n: string, i: number) => [i ? ', ' : '', link(`/agents/presets/${n}`, n)])),
       h('details', null, h('summary', null, k.models_listed ? t('모델 {n}개', { n: k.models.length }) : t('모델 {n}개 (제공자 목록 없음: 추천 목록)', { n: k.models.length })),
-        modelsOf(k)),
-      h('div', { class: 'actions' }, h('button', { class: 'secondary', onclick: async (e: Event) => {
-        const users = k.used_by.length ? '\n' + t('이 키를 쓰는 프리셋({names})은 블럭의 키를 다시 고를 때까지 실행되지 않습니다.', { names: k.used_by.join(', ') }) : '';
-        if (!confirm(t('{key} 키를 지울까요?', { key: k.ref }) + users)) return;
-        if (await act(e.target as HTMLButtonElement, () => agents.del(`/keys/${k.provider}/${k.label}`))) void keys();
-      } }, t('삭제'))))) : empty(t('등록한 키가 없습니다.'))),
-    section([t('키 등록'), help(t('등록할 때 제공자의 모델 목록을 한 번 불러와 키를 확인합니다. 그 목록이 이 키의 모델 선택지가 됩니다.'))],
+        modelsOf(k)))) : empty(t('등록한 키가 없습니다.'))),
+    section({ name: t('키 등록'), about: t('등록할 때 제공자의 모델 목록을 한 번 불러와 키를 확인합니다. 그 목록이 이 키의 모델 선택지가 됩니다.') },
       form({ autocomplete: 'off' }, async (f, b) => {
         const k = await act(b, () => agents.post('/keys', values(f)));
         if (k) void keys();
@@ -363,11 +363,10 @@ const filesHref = (place: string, p = '') => `/agents/files${place === WORK ? ''
 export async function files(pid = WORK): Promise<void> {
   const places: Json[] = (await agents.get('/places')).places;
   const p = places.find(x => x.id === pid);
-  title(t('파일'));
-  const switcher = placeSwitch(places.map(x => ({ id: x.id, name: x.name, off: x.status !== 'ok' })), pid, id => filesHref(id));
+  const beside = placesOf(places.map(x => ({ id: x.id, name: x.name, off: x.status !== 'ok' })), id => filesHref(id));
   if (!p || p.status !== 'ok') {  // no policy mounts it, or root has not staged it (yet): why, and the way back
-    replace(main(), pageHead(t('파일')), switcher,
-      section(p ? p.name : t('없는 폴더'),
+    replace(main(), pageHead(p ? p.name : t('없는 폴더'), undefined, beside),
+      section('',
         h('p', { class: 'reason' }, !p ? t('이 주소의 폴더를 붙인 컨테이너가 없습니다.')
           : p.status === 'pending' ? t('준비 중입니다 — 컨테이너를 저장하면 1분 안에 붙습니다.') : p.reason),
         p && meta(h('code', null, p.source), ' · ', policiesOf(p)),
@@ -384,15 +383,14 @@ export async function files(pid = WORK): Promise<void> {
     trash: mounted ? '.trash' : undefined,
     notes: mounted ? undefined : roomNotes,
   }, path);
-  title(`${path ? path.split('/').pop() + ' · ' : ''}${p.name} · ${t('파일')}`);
-  replace(main(), pageHead(t('파일')), switcher,
-    mounted ? meta(h('code', null, p.source), p.targets.length > 1 && [' → ', h('code', null, p.targets.join(' '))], ' · ', policiesOf(p),
-        p.ro && [' ', tag(t('읽기 전용'))], ' ',
-        help(t('컨테이너가 붙인 내 폴더입니다. 컨테이너가 쓸 수 없으면 여기서도 읽기만 합니다. 지운 것은 그 폴더의 .trash 로 갑니다.')))
-      : meta(t('샌드박스의 작업 공간'), ' ', help([t('스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ',
-        t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
-        t('올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')])),
+  const named = () => title(`${path ? path.split('/').pop() + ' · ' : ''}${p.name} · ${t('파일')}`);
+  replace(main(), pageHead(p.name, undefined, beside, mounted
+      ? { about: t('컨테이너가 붙인 내 폴더입니다. 컨테이너가 쓸 수 없으면 여기서도 읽기만 합니다. 지운 것은 그 폴더의 .trash 로 갑니다.'),
+        says: [h('code', null, p.source), p.targets.length > 1 && [' → ', h('code', null, p.targets.join(' '))], ' · ', policiesOf(p), p.ro && [' ', tag(t('읽기 전용'))]] }
+      : { about: [t('스크립트와 에이전트가 쓰는 작업 공간입니다.'), ' ', t('에이전트 실행은 각자 이 폴더에서 일합니다:'), ' ', h('code', null, '/work/runs/<run>'), ' ',
+        t('올린 파일에는 실행 권한이 없습니다 — 실행하려면 샌드박스에서 chmod +x 하세요.')] }),
     page);
+  named();
 }
 
 /** The policies that mount a place, each a link to where it is set. */

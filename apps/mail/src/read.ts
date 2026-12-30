@@ -1,9 +1,9 @@
 // One message, read: whose it is, what it says as a page or as plain letters, and its files, each fetched from the mailbox as it is asked for.
 
-import { button, choice, h, help, meta, replace, tag, when } from '/auth/static/site.js';
+import { button, choice, h, help, meta, replace, size, tag, when } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
 import { t } from './i18n';
-import { bytes, mail, who } from './lib';
+import { mail, who } from './lib';
 import type { FileOf, Message, Person } from './lib';
 import { paper } from './paper';
 
@@ -52,15 +52,15 @@ export async function read(id: string, back: () => void): Promise<{ el: HTMLElem
   };
   const files = m.files.filter(f => !(f.cid && f.type.startsWith('image/') && m.page.includes(f.cid)));
   const el = h('article', { class: 'mail-one card', 'data-id': m.id },
-    h('p', { class: 'mail-back' }, button(t('← 목록'), back, 'link')),
+    h('p', { class: 'mail-back' }, button(t('목록'), back, 'link up')),
     h('h2', { tabindex: '-1' }, m.subject || t('(제목 없음)')),
     h('dl', { class: 'mail-head' }, h('dt', null, t('보낸 사람')), h('dd', null, person(m.from)), m.to.length > 0 && [h('dt', null, t('받는 사람')),
       h('dd', null, m.to.length > 3 ? h('details', null, h('summary', null, t('{name} 외 {n}명', { name: who(m.to[0]), n: m.to.length - 1 })), m.to.map(p => h('div', null, person(p)))) : m.to.map((p, i) => [i > 0 && ', ', person(p)]))],
       h('dt', null, t('때')), h('dd', null, when(m.at))),
     h('div', { class: 'mail-bar' }, m.page && choice([['page', t('원래 모양')], ['text', t('글만')]], first, v => { keep(v); draw(v); }, { 'aria-label': t('보는 법') }),
       h('span', { class: 'mail-tags' }, m.rules.map(r => tag(r.name))),
-      m.there && h('a', { href: m.there, target: '_blank', rel: 'noopener noreferrer' }, t('메일함에서 열기 ↗'))),
-    files.length > 0 && h('ul', { class: 'mail-files' }, files.map(f => h('li', null, h('a', { href: fileAt(m, f), download: f.name || 'file' }, f.name || t('이름 없는 파일')), ' ', h('span', { class: 'muted small' }, bytes(f.size))))),
+      m.there && h('a', { href: m.there, target: '_blank', rel: 'noopener noreferrer' }, t('메일함에서 열기'))),
+    files.length > 0 && h('ul', { class: 'mail-files' }, files.map(f => h('li', null, h('a', { href: fileAt(m, f), download: f.name || 'file' }, f.name || t('이름 없는 파일')), ' ', h('span', { class: 'muted small' }, size(f.size))))),
     said, m.cut && meta(t('긴 메일이라 앞부분만 두었습니다. 나머지는 메일함에 있습니다.')));
   draw(first);
   return { el, message: m, clear: () => { for (const u of made) URL.revokeObjectURL(u); } };

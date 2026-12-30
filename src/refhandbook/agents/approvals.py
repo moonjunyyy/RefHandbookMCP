@@ -165,7 +165,7 @@ def change_record(ws: Workspace, kind: str, name: str, d: dict[str, Any]) -> str
         return t("{what}: 폐기 예정으로 표시했습니다. 유예 기간 동안 경고와 함께 동작합니다.", what=who)
     if what == "remove":
         caps.remove(kind, name, actor="user", why=why)
-        return t("{what}: 제거했습니다. 이력은 남아 있어 복원할 수 있습니다.", what=who)
+        return t("{what}: 은퇴시켰습니다. 이력은 남아 있어 복원할 수 있습니다.", what=who)
     if what == "restore":
         caps.restore(kind, name, actor="user")
         if kind == "policy":

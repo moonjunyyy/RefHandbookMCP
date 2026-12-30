@@ -80,7 +80,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
       h('label', { for: name }, label),
       select(name, choices, prefs[name], v => save({ [name]: v }, '#' + name, after)),
       prefs[name] !== DEFAULTS[name]
-        ? button(t('기본값'), () => save({ [name]: DEFAULTS[name] }, '#' + name, after), 'link')
+        ? button(t('기본값으로'), () => save({ [name]: DEFAULTS[name] }, '#' + name, after), 'link')
         : h('span'));
   const lookChange = (change: LookPrefs): Partial<Prefs> => {
     const look = { ...prefs.look, ...change };
@@ -107,7 +107,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
       choice(choices.map(c => [c.id, kind === 'palette' ? swatch(c) : c.label]), cur,
              v => void keepLook(kind, { [kind]: v === choices[0].id ? undefined : v,
                ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), { 'aria-label': label, 'data-look': kind }),
-      cur !== choices[0].id ? button(t('기본값'), () => keepLook(kind, { [kind]: undefined,
+      cur !== choices[0].id ? button(t('기본값으로'), () => keepLook(kind, { [kind]: undefined,
         ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), 'link') : h('span'));
   };
   const cols = frame.look.columns ?? [];
@@ -139,7 +139,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     for (const [key, value] of Object.entries({ ...palette, ...tokens.both })) preview.style.setProperty('--' + key, value);
   };
   const resetCustom = (key: keyof LookPrefs, id: string) =>
-    prefs.look[key] !== undefined ? button(t('기본값'), () => save(lookChange({ [key]: undefined }), '#' + id), 'link') : h('span');
+    prefs.look[key] !== undefined ? button(t('기본값으로'), () => save(lookChange({ [key]: undefined }), '#' + id), 'link') : h('span');
   const dark = document.documentElement.dataset.theme === 'dark'
     || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   const preset = frame.look.palette.find(c => c.id === prefs.look.palette);
@@ -196,7 +196,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
         groups.map(g => h('div', { class: 'font-group' },
           groups.length > 1 && h('p', { class: 'font-group-title small muted' }, frame.look.groups[g] ?? g),
           choices.map((c, i) => [c, i] as const).filter(([c]) => (c.group ?? '') === g).map(([c, i]) => row(c, i))))),
-      cur !== choices[0].id ? button(t('기본값'), () => keepLook(kind, { [kind]: undefined }), 'link') : h('span'));
+      cur !== choices[0].id ? button(t('기본값으로'), () => keepLook(kind, { [kind]: undefined }), 'link') : h('span'));
   };
   const appearance = section(t('모양'), preview,
     value('theme', t('테마'), themes()),
@@ -224,16 +224,16 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     h('div', { class: 'value' }, h('label', { for: 'image' }, t('배경 이미지')),
       h('div', null, h('div', { class: 'inline-field' }, image, button(t('적용'), putImage, 'secondary')),
         h('small', { id: 'image-help', class: 'muted' }, t('이 사이트의 경로 또는 HTTPS 이미지 주소'))),
-      initialImage ? button(t('기본값'), () => save(lookChange({ image: undefined }), '#image'), 'link') : h('span')),
+      initialImage ? button(t('기본값으로'), () => save(lookChange({ image: undefined }), '#image'), 'link') : h('span')),
     initialImage && slider('imageBlur', t('배경 흐림'), 'px', 30, prefs.look.imageBlur ?? 0),
     initialImage && slider('imageDim', t('배경 어둡기'), '%', 100, prefs.look.imageDim ?? 25),
     h('div', { class: 'settings-footer' },
-      button(t('모양 초기화'), () => save({ theme: DEFAULTS.theme, look: prefs.look.columns ? { columns: prefs.look.columns } : {} }, '#theme', undefined, true), 'secondary')));
+      button(t('모양을 기본값으로'), () => save({ theme: DEFAULTS.theme, look: prefs.look.columns ? { columns: prefs.look.columns } : {} }, '#theme', undefined, true), 'secondary')));
   const layout = cols.length > 1 && section(t('홈 배치'),
     h('div', { class: 'value' }, h('span', { class: 'label' }, t('홈 칸 수')),
       choice(cols.map(n => [String(n), n ? t('{n}칸', { n }) : t('자동')]), String(cols.includes(prefs.look.columns ?? 0) ? prefs.look.columns ?? 0 : 0),
         v => void keepLook('columns', { columns: Number(v) || undefined }), { 'aria-label': t('홈 칸 수'), 'data-look': 'columns' }),
-      prefs.look.columns ? button(t('기본값'), () => keepLook('columns', { columns: undefined }), 'link') : h('span')),
+      prefs.look.columns ? button(t('기본값으로'), () => keepLook('columns', { columns: undefined }), 'link') : h('span')),
     h('a', { href: '/' }, t('홈에서 배치 확인')));
   controls.append(appearance);
   if (layout) controls.append(layout);

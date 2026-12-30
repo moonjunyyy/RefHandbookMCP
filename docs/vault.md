@@ -109,6 +109,8 @@ Wikilinks are Obsidian's (`[[note]]`, `[[note#heading]]`, `[[note|alias]]`, `![[
 resolved as Obsidian does: the path as written, then with `.md`, then any note of that name
 anywhere in the vault; tags are `#word`. The index is a cache: deleting it costs one walk.
 
+The budget app keeps one table more there, `money`: which notes have tables of money, and of which months (docs/budget.md).
+
 ## Units, settings
 
 | | |

@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 
 from . import stores
-from .i18n import t
+from .i18n import moment, t
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS invites (
@@ -47,7 +47,7 @@ class Invite:
 
     @property
     def expires_text(self) -> str:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.expires))
+        return moment(self.expires)
 
 
 class InviteStore:

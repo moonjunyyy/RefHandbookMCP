@@ -71,7 +71,7 @@ const press = async (page, id) => { const [x, y] = await point(page, id); await 
   const said = await side(page);
   step('옆에 그 주제를 말한다', said.includes('로그 차트') && said.includes('행 3개'), said.replace(/\s+/g, ' ').slice(0, 120));
   // the topic is edited beside the drawing (lib/kg-edit.ts; graph_api.edit): its title and question; the drawing takes the title
-  await page.click('.kg-side .actions button:text-is("고치기")');
+  await page.click('.kg-side .actions button:text-is("편집…")');
   await page.waitForSelector('dialog[open] input[name=title]');
   step('주제의 고치기 창: 제목과 질문, 지금 제목으로 시작한다', await page.$eval('dialog[open] input[name=title]', (e) => e.value) === '로그 차트'
     && !!(await page.$('dialog[open] textarea[name=question]')) && !(await page.$('dialog[open] textarea[name=text]')));

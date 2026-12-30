@@ -6,7 +6,7 @@
 // An act on an app's own things (an event, a to-do, a note; src/portal/things.py) comes in the words that app gives its fields:
 // which of them change, before and after, a long text by its lines. This page knows none of the kinds: one more needs nothing here.
 
-import { api, empty, frame, h, help, locale, main, meta, num, pageHead, ref, replace, section, select, tag, title, when } from '/auth/static/site.js';
+import { api, empty, frame, h, locale, main, pageHead, ref, replace, section, select, size, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { repeats } from '/apps/site/shared/1/repeats.js';
 import { t } from './i18n';
@@ -24,7 +24,6 @@ interface Said { deeds: Record<Deed, Say[]>; usual: Record<Deed, Say>; apps: Rec
 const SAY: Record<Say, () => string> = { no: () => t('끔'), ask: () => t('물어보고'), yes: () => t('바로') };
 const say = (deed: Deed, s: Say): string => (deed === 'read' && s === 'yes' ? t('켬') : SAY[s]());
 
-const bytes = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${num(Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 const named = (id: string): string => frame.cards.find(c => c.id === id)?.title ?? id;
 const folded = (label: string, text: string): Child => !!text && h('details', null, h('summary', null, label), h('pre', null, text));
 
@@ -42,7 +41,7 @@ function read(v: unknown): Child {
   if (v === true) return t('예');
   if (Array.isArray(v)) return v.map((x, i) => [i > 0 && ', ', read(x)]);
   const s = String(v), day = { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' } as const;
-  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)) return new Date(s).toLocaleString(locale(), { ...day, hour: '2-digit', minute: '2-digit' });
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)) return new Date(s).toLocaleString(locale(), { ...day, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   if (/^\d{4}-\d\d-\d\d$/.test(s)) return new Date(`${s}T00:00:00`).toLocaleDateString(locale(), day);
   return s.startsWith('FREQ=') ? repeats(s) : s;
 }
@@ -93,7 +92,7 @@ function thingWaits(a: Json): HTMLElement {
   const id = String(a.what).slice(String(a.what).indexOf(':') + 1), [deed] = String(a.deed).split(' ');
   const gone = deed === 'remove', shared = String(a.deed).includes('share'), all = a.changes as Change[], thing = a.thing;
   return waits(
-    [h('b', null, gone ? t('{thing} 지우기', { thing }) : !a.new ? t('{thing} 고치기', { thing }) : all.length > 1 ? t('{thing} {n}개 더하기', { thing, n: all.length }) : t('{thing} 더하기', { thing })),
+    [h('b', null, gone ? t('{thing} 지우기', { thing }) : !a.new ? t('{thing} 편집', { thing }) : all.length > 1 ? t('{thing} {n}개 추가', { thing, n: all.length }) : t('{thing} 추가', { thing })),
      a.new ? named(a.app) !== thing && ref('app', a.app, named(a.app)) : ref(a.kind, id, all[0].title), shared && tag(t('함께 쓰는 것'), 'warn'), h('span', { class: 'muted small' }, when(a.asked))],
     [a.why && h('p', { class: 'small' }, a.why), changed(all, !!a.new, gone), shared && h('p', { class: 'small muted' }, t('프로젝트의 것이라 구성원에게도 보입니다.'))],
     t('이번만'),
@@ -110,7 +109,7 @@ export function actWaits(a: Json): HTMLElement {
   return waits(
     [h('b', null, head), h('code', null, isApp ? own : own.slice(own.indexOf('/') + 1)), h('span', { class: 'muted small' }, when(a.asked))],
     [a.why && h('p', { class: 'small' }, a.why),
-     isApp && !gone && [h('p', { class: 'small muted' }, h('code', null, a.folder), ' · ', t('파일 {n}개, {size}', { n: a.files, size: bytes(a.size) }), ' · ', t('승인하면 관리자에게 갑니다.')), folded('app.toml', a.declaration)],
+     isApp && !gone && [h('p', { class: 'small muted' }, h('code', null, a.folder), ' · ', t('파일 {n}개, {size}', { n: a.files, size: size(a.size) }), ' · ', t('승인하면 관리자에게 갑니다.')), folded('app.toml', a.declaration)],
      !isApp && [a.before !== undefined && folded(gone ? t('지울 것') : t('지금 있는 것'), a.before), !gone && h('details', { open: true }, h('summary', null, a.before === undefined ? t('새로 적을 것') : t('바꿀 것')), h('pre', null, a.value))]],
     t('이번만'),
     async yes => { await channel.post(`/acts/${seg(a.id)}`, { decision: yes ? 'approve' : 'reject' }); return { told: yes && isApp && !gone ? t('관리자가 승인하면 모두의 앱 목록에 섭니다.') : '' }; },
@@ -140,7 +139,7 @@ async function byFolder(kinds: { title: string; api: string }[]): Promise<Child>
     el.setAttribute('aria-label', `${box} · ${m.target}`);
     return el;
   };
-  return section([t('폴더로 닿는 길'), ' ', help(t('컨테이너에 붙은 폴더 안의 것은 모델이 그 컨테이너의 명령으로도 읽고 씁니다. 위에서 고른 것과 따로이고, 쓰기이면 하나하나 묻지 않습니다. 고른 것은 다음 명령부터 적용됩니다. 폴더를 떼는 것은 컨테이너의 화면에서 합니다.'))],
+  return section({ name: t('폴더로 닿는 길'), about: t('컨테이너에 붙은 폴더 안의 것은 모델이 그 컨테이너의 명령으로도 읽고 씁니다. 위에서 고른 것과 따로이고, 쓰기이면 하나하나 묻지 않습니다. 고른 것은 다음 명령부터 적용됩니다. 폴더를 떼는 것은 컨테이너의 화면에서 합니다.') },
     h('div', { class: 'table-wrap' }, h('table', { class: 'by-folder' },
       h('thead', null, h('tr', null, h('th', null, t('폴더')), h('th', null, t('컨테이너')), h('th', null, t('명령으로')))),
       h('tbody', null, rows.map(([box, m, in_]) => h('tr', { 'data-mount': `${box}:${m.target}` },
@@ -163,11 +162,10 @@ export async function entrusted(): Promise<void> {
   // what others see is a question only where an app has things of its projects'; a store is the person's alone
   const row = (app: string, mark: Child, name: string, about: string, shares = false, only: string | undefined = undefined) => h('tr', { 'data-app': app },
     h('td', { class: 'wrap' }, h('b', null, mark, ' ', name), h('div', { class: 'small muted' }, about)),
-    deeds.map(d => ((only ? d !== only : d === 'share' && !shares) ? h('td', { class: 'muted' }, '–') : cell(app, name, d))));
+    deeds.map(d => ((only ? d !== only : d === 'share' && !shares) ? h('td', { class: 'muted' }, '-') : cell(app, name, d))));
   const things = (a: Json): { title: string; api: string; only?: string }[] => Object.values(a.things ?? {});
   const all: Json[] = there.apps, opened = all.filter(a => a.keeps || things(a).length), shut = all.filter(a => !opened.includes(a)).map(a => a.title);
-  replace(main(), pageHead(t('앱 맡기기'), undefined, VIEWS()),
-    meta(t('모델이 내 이름으로 어디까지 할 수 있는지 앱마다 고릅니다'), ' ', help(t('MCP 로 이어진 모델(Claude 등)에게만 적용됩니다. 물어보고: 모델이 하려는 일이 승인 화면에 서고, 누르기 전에는 아무 일도 없습니다. 바로: 묻지 않고 합니다. 끔: 할 수 없습니다. 함께 쓰는 것: 프로젝트의 일정이나 할 일처럼 남에게도 보이는 것을 쓰거나 지울 때는 이것까지 허락되어야 합니다. 이 화면에서만 바뀌고, 모델은 바꿀 수 없습니다.'))),
+  replace(main(), pageHead(t('앱 맡기기'), undefined, VIEWS(), { about: [t('모델이 내 이름으로 어디까지 할 수 있는지 앱마다 고릅니다'), '. ', t('MCP 로 이어진 모델(Claude 등)에게만 적용됩니다. 물어보고: 모델이 하려는 일이 승인 화면에 서고, 누르기 전에는 아무 일도 없습니다. 바로: 묻지 않고 합니다. 끔: 할 수 없습니다. 함께 쓰는 것: 프로젝트의 일정이나 할 일처럼 남에게도 보이는 것을 쓰거나 지울 때는 이것까지 허락되어야 합니다. 이 화면에서만 바뀌고, 모델은 바꿀 수 없습니다.')] }),
     section('', h('div', { class: 'table-wrap' }, h('table', { class: 'entrusted' },
       h('thead', null, h('tr', null, h('th', null, t('앱')), deeds.map(d => h('th', null, DEED[d])))),
       h('tbody', null, row(LIST, '🧩', t('앱 목록'), t('어떤 앱이 있는지 보고, 지은 앱을 내 이름으로 냅니다. 모두에게 서는 것은 관리자의 승인 뒤입니다.')),

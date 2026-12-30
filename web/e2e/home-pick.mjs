@@ -119,7 +119,7 @@ try {
   await page.goto(mock.ORIGIN + '/');
   await page.waitForSelector(cell);
   // saving the settings changes that widget only (the mid-dialog removal guard is not driven here)
-  await menu(0, '설정');
+  await menu(0, '설정…');
   await page.waitForSelector('dialog[open] select[name=days]');
   step("설정에 '기본값으로' 가 있다", !!(await page.$('dialog[open] button:text-is("기본값으로")')));
   await page.selectOption('dialog[open] select[name=days]', '3');
@@ -133,7 +133,7 @@ try {
   await page.goto(mock.ORIGIN + '/');
   await page.waitForSelector(cell);
   await page.route('**/calendar/api/v1/calendars', (route) => route.fulfill({ status: 500, body: 'no', contentType: 'text/plain' }));
-  await menu(0, '설정');
+  await menu(0, '설정…');
   await page.waitForSelector('dialog[open] select[name=days]');
   step('목록을 읽지 못해도 설정 창은 열리고 다른 칸은 그대로다', (await page.$$('dialog[open] select[name=calendar] option')).length === 1 && !!(await page.$('dialog[open] select[name=days]')));
   await page.keyboard.press('Escape');

@@ -86,25 +86,24 @@ export async function boardPage(): Promise<void> {
     const open = sorted ? sorted.filter(p => p.listed) : projects, kept = sorted?.filter(p => !p.listed) ?? [];
     const narrowed = !!search.value.trim();
     replace(body,
-      showing(NOTICES) && (notices.length || view === NOTICES) && section(t('공지 ({n})', { n: notices.length }),
+      showing(NOTICES) && (notices.length || view === NOTICES) && section({ name: t('공지'), n: notices.length },
         notices.length ? list(notices.map(n => noticeLine(n, d, line, reload)))
           : empty(narrowed ? t('찾는 공지가 없습니다.') : t('공지가 없습니다.'))),
-      (view === ALL || d.kinds.includes(view)) && section(`${view === ALL ? t('공유') : kindName(view)} (${shares.length})`,
+      (view === ALL || d.kinds.includes(view)) && section({ name: view === ALL ? t('공유') : kindName(view), n: shares.length },
         shares.length ? list(shares.map(s => shareLine(s, d, line, reload)))
           : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
-      lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section(Array.isArray(open) ? t('들어갈 수 있는 프로젝트 ({n})', { n: open.length }) : t('들어갈 수 있는 프로젝트'),
+      lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section({ name: t('들어갈 수 있는 프로젝트'), n: Array.isArray(open) ? open.length : undefined },
         !Array.isArray(open) ? empty(message(open))
           : open.length ? list(open.map(project))
             : empty(narrowed ? t('찾는 프로젝트가 없습니다.') : t('들어갈 수 있는 다른 프로젝트가 없습니다.'))),
-      lent && showing(PROJECTS) && kept.length > 0 && section([t('관리자에게만 보이는 프로젝트 ({n})', { n: kept.length }), ' ', help(t('목록에서 숨긴 프로젝트입니다. 다른 사람에게는 구성원이 아니면 보이지 않습니다.'))], list(kept.map(project))));
+      lent && showing(PROJECTS) && kept.length > 0 && section({ name: t('관리자에게만 보이는 프로젝트'), n: kept.length, about: t('목록에서 숨긴 프로젝트입니다. 다른 사람에게는 구성원이 아니면 보이지 않습니다.') }, list(kept.map(project))));
   }
 
   draw();
-  replace(main(), pageHead(t('공개 보드')),
-    h('div', { class: 'board-tools' }, search,
-      h('div', { class: 'actions' }, button(t('공유하기'), () => shareDialog(d, reload)), button(t('불편 알리기'), async () => { await report(); if (view === REPORTS) draw(); }, 'secondary'),
-        d.me.admin && button(t('공지 쓰기'), () => noticeDialog(d, null, reload), 'secondary'))),
-    d.release && releaseRow(d, reload), kinds, body);
+  replace(main(), pageHead(t('공개 보드'), undefined, undefined, { tools: [
+      d.me.admin && button(t('공지 쓰기…'), () => noticeDialog(d, null, reload), 'secondary'), button(t('불편 알리기…'), async () => { await report(); if (view === REPORTS) draw(); }, 'secondary'),
+      button(t('공유하기…'), () => shareDialog(d, reload))] }),
+    d.release && releaseRow(d, reload), search, kinds, body);
   if (opened) body.querySelector('details[open]')?.closest('.fold')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -116,7 +115,7 @@ function releaseRow(d: Board, reload: () => void): HTMLElement {
   return h('div', { class: 'card release' }, h('b', null, several
     ? t('{low}–{high} 공지 {n}개가 하나로 준비되어 있습니다', { low: r.versions[0], high: r.version, n: r.versions.length })
     : t('{version} 공지가 준비되어 있습니다', { version: r.version })),
-    h('div', { class: 'actions' }, button(t('읽고 올리기'), () => noticeDialog(d, { title: r.title, body: r.body, release: r.version, limit: r.limit }, reload)),
+    h('div', { class: 'actions' }, button(t('읽고 올리기…'), () => noticeDialog(d, { title: r.title, body: r.body, release: r.version, limit: r.limit }, reload)),
       button(t('올리지 않기'), async () => { await board.post(`/releases/${r.version}/pass`, {}); reload(); }, 'link')));
 }
 
@@ -132,9 +131,9 @@ async function noticeText(n: Json): Promise<Child[]> {
 
 function noticeLine(n: Json, d: Board, line: Line, reload: () => void): HTMLElement {
   const menu = (): MenuSection[] => [{ title: n.title, items: [
-    { label: t('고치기'), run: () => noticeDialog(d, n, reload) },
+    { label: t('편집…'), run: () => noticeDialog(d, n, reload) },
     { label: n.pinned ? t('고정 풀기') : t('맨 위에 고정'), run: async () => { await board.patch(`/notices/${n.id}`, { pinned: !n.pinned }); reload(); } },
-    { label: t('지우기'), danger: true, run: async () => {
+    { label: t('지우기…'), danger: true, run: async () => {
       if (await dialog(t('{title} 지우기', { title: n.title }), h('p', null, t('공지를 지웁니다. 되돌릴 수 없습니다.')), { ok: t('지우기'), danger: true })) {
         await board.del(`/notices/${n.id}`);
         reload();
@@ -150,7 +149,7 @@ async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promi
   const most = n?.limit ?? Math.max(d.limits.notice, (n?.body ?? '').length);
   const text = h('textarea', { id: 'notice-body', name: 'body', required: true, rows: 8, maxlength: most }, n?.body ?? '');
   const pin = h('input', { type: 'checkbox', name: 'pinned', checked: !!n?.pinned });
-  const ok = await dialog(n?.id ? t('공지 고치기') : t('공지 쓰기'), h('div', null,
+  const ok = await dialog(n?.id ? t('공지 편집') : t('공지 쓰기'), h('div', null,
     h('label', null, t('제목'), head),
     h('label', { for: 'notice-body' }, t('내용'), help(t('마크다운으로 씁니다. HTML 은 글자 그대로 보입니다.'))), writing(text),
     h('label', { class: 'check' }, pin, ' ', t('맨 위에 고정'))), { ok: n?.id ? t('저장') : t('올리기') });
@@ -166,10 +165,10 @@ async function noticeDialog(d: Board, n: Json | null, reload: () => void): Promi
 function shareLine(s: Json, d: Board, line: Line, reload: () => void): HTMLElement {
   const mine = s.author === d.me.uid;
   const menu = (): MenuSection[] => [{ title: s.title, items: [
-    ...(mine ? [{ label: t('다시 공유'), detail: t('지금의 내 {kind}로 새 판을 올립니다', { kind: kindName(s.kind) }), run: () => shareDialog(d, reload, s) }] : []),
+    ...(mine ? [{ label: t('다시 공유…'), detail: t('지금의 내 {kind}로 새 판을 올립니다', { kind: kindName(s.kind) }), run: () => shareDialog(d, reload, s) }] : []),
     ...(d.me.admin ? [s.hidden ? { label: t('다시 보이기'), run: async () => { await board.post(`/shares/${s.id}/show`); reload(); } }
-                               : { label: t('숨기기'), run: () => hideDialog(s, d, reload) }] : []),
-    { label: t('내리기'), danger: true, run: async () => {
+                               : { label: t('숨기기…'), run: () => hideDialog(s, d, reload) }] : []),
+    { label: t('내리기…'), danger: true, run: async () => {
       if (await dialog(t('{title} 내리기', { title: s.title }), h('p', null, t('보드에서 지웁니다. 이미 가져간 사람의 것은 그대로 남습니다.')),
                        { ok: t('내리기'), danger: true })) {
         await board.del(`/shares/${s.id}`);
@@ -185,7 +184,7 @@ function shareLine(s: Json, d: Board, line: Line, reload: () => void): HTMLEleme
       s.hidden && h('p', { class: 'reason' }, t('숨김: {why}', { why: s.hidden_why })),
       lent?.shared(full.kind, full.payload),
       meta(person(s.author), ' · ', t('판 {n}', { n: s.version }), ' · ', t('{n}번 가져감', { n: s.imports }), ' · ', when(s.updated)),
-      h('p', { class: 'actions' }, mine ? own && link(own, t('내 {kind} 열기', { kind: kindName(s.kind) })) : button(t('가져오기'), () => takeDialog(full, reload)))];
+      h('p', { class: 'actions' }, mine ? own && link(own, t('내 {kind} 열기', { kind: kindName(s.kind) })) : button(t('가져오기…'), () => takeDialog(full, reload)))];
   };
   return line({ id: s.id, title: s.title, within: s.about ?? '', body, menu: mine || d.me.admin ? menu : undefined,
                 marks: [mine && tag(t('내 공유'), 'ok'), s.hidden && tag(t('숨겨 둠'), 'bad')],
@@ -198,7 +197,7 @@ async function takeDialog(s: Json, reload: () => void): Promise<void> {
   const providers = [...new Set(((s.payload?.flow?.steps ?? []) as Json[]).map(x => x.provider))].join(', ');
   const ok = await dialog(t('{title} 가져오기', { title: s.title }), h('div', null,
     h('label', null, t('내 {kind}의 이름', { kind: kindName(s.kind) }), name),
-    help(s.kind === 'preset' ? t('블럭마다 내 {providers} 키로 돌아갑니다 — 키는 공유되지 않습니다.', { providers })
+    help(s.kind === 'preset' ? t('블록마다 내 {providers} 키로 돌아갑니다 — 키는 공유되지 않습니다.', { providers })
       : t('같은 이미지 위의 내 컨테이너에서 다시 짓습니다.'))), { ok: t('가져오기') });
   if (!ok) return;
   const r = await act(null, () => board.post(`/shares/${s.id}/import`, { as: name.value.trim() }));

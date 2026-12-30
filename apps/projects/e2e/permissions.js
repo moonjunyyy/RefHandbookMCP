@@ -22,7 +22,7 @@ run('permissions', async ({ page, step, open, texts, shot, sleep, mock }) => {
   step('바뀐 열을 저장 한 번이 모두 저장한다: 새 그룹의 한 칸과, 앱의 머리 칸이 고른 모든 구성원의 셋',
     JSON.stringify(projectsMock.lab().groups.find((g) => g.id === rid).keys) === '["event.assign"]' && JSON.stringify(projectsMock.lab().base) === '["members","settings","grant"]', JSON.stringify(projectsMock.lab()));
   await page.click(`table.rights th[data-perm="${rid}"] button.more`);
-  await page.click('.menu [role=menuitem]:has-text("이름 바꾸기")');
+  await page.click('.menu [role=menuitem]:has-text("이름 바꾸기…")');
   await page.fill('dialog input[name=title]', '담당 정하는 이');
   await page.click('dialog button[type=submit]');
   await page.waitForFunction((r) => (document.querySelector(`table.rights th[data-perm="${r}"]`)?.textContent || '').startsWith('담당 정하는 이'), rid);

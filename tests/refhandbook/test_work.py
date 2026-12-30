@@ -334,6 +334,15 @@ def test_what_the_model_writes_cannot_stand_under_the_users_line(w):
     assert "A2: the model proposes it without 'closure:" in entry_api.open_node("geo")
 
 
+def test_a_sourced_reading_of_a_file_written_as_the_models_assumption_is_told_to_be_a_result(w):
+    out = work_api.add(w.s, "assumption", "the reconciler mounts the vault idmapped", "geo", by="model",
+                       evidence="sourced: file:/work/site/src/portal/sso.py:47-58")
+    assert "is a result, not a premise" in out and "type result" in out
+    for type, by, ev in (("result", "model", "sourced: file:/x.py:1"), ("assumption", "user", "sourced: file:/x.py:1"),
+                         ("assumption", "model", "closure: U1"), ("assumption", "model", "sourced: chat:abc")):
+        assert "not a premise" not in work_api.add(w.s, type, f"a {type} by {by}", "geo", by=by, evidence=ev)
+
+
 def test_the_commands_are_described_in_a_few_lines_each():
     for fn in work_api.WRITE_TOOLS:
         assert len(fn.__doc__) < 520, fn.__name__

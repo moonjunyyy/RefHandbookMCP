@@ -139,7 +139,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     const fixed = lib.ro || !!zipOf(p.folder);
     openPhoto(lib, all, p, [
       ...(lib.looks.ready ? [{ sign: LIKE, label: t('비슷한 사진'), run: one(x => to({ like: x.id, folder: '' })) }] : []),
-      ...(fixed ? [] : [{ sign: MOVE, label: t('옮기기…'), run: one(x => void tree.moveTo([photoOf(x)])) }, { sign: AWAY, label: t('지우기'), run: one(x => void tree.remove([photoOf(x)])) }]),
+      ...(fixed ? [] : [{ sign: MOVE, label: t('옮기기…'), run: one(x => void tree.moveTo([photoOf(x)])) }, { sign: AWAY, label: t('지우기…'), run: one(x => void tree.remove([photoOf(x)])) }]),
       ...(files ? [{ sign: FILE, label: t('파일에서 보기'), run: one(x => toFile(pathOf(lib, x), x)) }] : [])]);
   };
   /** Reads a folder: at a page of it, or where the person was. Its address is the reader's, so the way back closes it. */
@@ -167,7 +167,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     const some = pickedPhotos();
     return !picked.has(p.id) || some.length < 2 ? tree.menu(photoOf(p)) : [{ title: t('{n}장 고름', { n: some.length }), items: [
       { label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), some.map(x => pathOf(lib, x)), true) },
-      ...(lib.ro ? [] : [{ label: t('옮기기…'), run: () => tree.moveTo(some.map(photoOf)) }, { label: t('지우기'), danger: true, detail: TRASH, run: () => tree.remove(some.map(photoOf)) }])] }];
+      ...(lib.ro ? [] : [{ label: t('옮기기…'), run: () => tree.moveTo(some.map(photoOf)) }, { label: t('지우기…'), danger: true, detail: TRASH, run: () => tree.remove(some.map(photoOf)) }])] }];
   };
   /** Photos go to another folder as they do from the sorting: what stays is said, and all of it is taken back at once. */
   async function shift(from: string[], into: string): Promise<Move[]> {
@@ -251,7 +251,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     if (picked.size) {
       const some = pickedPhotos();
       replace(bar, h('strong', { class: 'picked' }, t('{n}장 고름', { n: picked.size })), !lib.ro && button(t('옮기기…'), () => tree.moveTo(some.map(photoOf))),
-        button(t('내려받기'), () => take(filesOf(lib), some.map(p => pathOf(lib, p)), true), 'secondary'), !lib.ro && button(t('지우기'), () => tree.remove(some.map(photoOf)), 'danger'),
+        button(t('내려받기'), () => take(filesOf(lib), some.map(p => pathOf(lib, p)), true), 'secondary'), !lib.ro && button(t('지우기…'), () => tree.remove(some.map(photoOf)), 'secondary danger-text'),
         some.length === 1 && lib.looks.ready && button(t('비슷한 사진'), () => likeIt(some[0].id), 'secondary'), button(t('고르기 해제'), pickNone, 'link'));
       return;
     }

@@ -2,7 +2,7 @@
 // with a sign of what is in it), its kind in words, its size and its time (lib/folder.ts, lib/explorer.ts). The kinds
 // are the table below and nothing else: a new one is a row of it.
 
-import { h, locale, svg } from '/auth/static/site.js';
+import { h, moment, size, svg, whole } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 
 export interface Named { name: string; kind: string; mode?: number }
@@ -54,22 +54,13 @@ export function mark(e: Named | 'up'): SVGSVGElement {
     paths.filter(Boolean).map(d => svg('path', { d })));
 }
 
-const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
-/** A size as a person reads it (1.4 MB). */
-export function size(n: number): string {
-  let i = 0, v = n;
-  while (v >= 1024 && i < UNITS.length - 1) { v /= 1024; i++; }
-  return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 })} ${UNITS[i]}`;
-}
+export { size };
 
-/** When a thing changed: the day and the hour, the year in place of the hour when it is not this one. */
+/** When a thing changed, with the whole of it where the pointer rests. */
 export function stamp(ts: number | undefined): HTMLElement | string {
   if (!ts) return '';
-  const d = new Date(ts * 1000), now = new Date();
-  const text = d.getFullYear() === now.getFullYear()
-    ? d.toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-    : d.toLocaleDateString(locale(), { year: 'numeric', month: 'numeric', day: 'numeric' });
-  return h('time', { datetime: d.toISOString(), title: d.toLocaleString(locale()) }, text);
+  const d = new Date(ts * 1000);
+  return h('time', { datetime: d.toISOString(), title: whole(d) }, moment(d));
 }
 
 /** The rwx bits as ls writes them, and their number. */

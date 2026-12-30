@@ -89,8 +89,8 @@ try {
     await page.locator('body').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('m');
     await page.waitForSelector('.menu[role=menu]');
-    const reset = page.locator('.menu[role=menu] .menu-item:has(strong:text-is("기본 배치로 되돌리기"))');
-    step("메뉴(m)에 '기본 배치로 되돌리기'가 있고 켜져 있다", (await reset.count()) === 1 && (await reset.isEnabled()));
+    const reset = page.locator('.menu[role=menu] .menu-item:has(strong:text-is("기본 배치로"))');
+    step("메뉴(m)에 '기본 배치로'가 있고 켜져 있다", (await reset.count()) === 1 && (await reset.isEnabled()));
     await reset.click();
     await sleep(600);
     step('초기화하면 저장된 배치가 비고 표준 배치로 돌아간다', !prefsHome() || prefsHome().length === 0, JSON.stringify(prefsHome()));
@@ -112,7 +112,7 @@ try {
     await page.locator('body').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('m');
     await page.waitForSelector('.menu[role=menu]');
-    step('손대지 않았으면 초기화 항목은 꺼져 있다', await page.locator('.menu[role=menu] .menu-item:has(strong:text-is("기본 배치로 되돌리기"))').isDisabled());
+    step('손대지 않았으면 초기화 항목은 꺼져 있다', await page.locator('.menu[role=menu] .menu-item:has(strong:text-is("기본 배치로"))').isDisabled());
     await ctx.close();
   }
   // --- touch: tools are always shown and sized to a finger ---

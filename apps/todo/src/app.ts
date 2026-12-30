@@ -4,7 +4,7 @@ import { late, wears } from '/auth/static/site.js';
 import { app } from '/apps/site/shared/1/app.js';
 import { t } from './i18n';
 
-export const styles = wears(new URL('./parts.css', import.meta.url), new URL('./app.css', import.meta.url));
+export const styles = wears(new URL('/auth/static/spans.css', location.origin), new URL('./parts.css', import.meta.url), new URL('./app.css', import.meta.url));
 
 export default app(() => [
   [/^\/todo\/?$/, async () => (await late(() => import('./todo'))).todo()],

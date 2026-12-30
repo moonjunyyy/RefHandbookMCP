@@ -45,7 +45,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   const own = Buffer.from((await ask({ file: 'PXL_1013.jpg' })).body);
   const asked = [];
   page.on('request', (r) => { if (r.url().endsWith('/find') && r.method() === 'POST') asked.push(JSON.parse(r.postData())); });
-  const bring = async () => { const had = asked.length; const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click('.shots-bar button:has-text("사진으로 찾기")')]); await c.setFiles({ name: 'mine.jpg', mimeType: 'image/jpeg', buffer: own }); for (let i = 0; i < 100 && asked.length === had; i++) await sleep(100); await page.waitForFunction(() => /이 사진과 닮은 순서/.test(document.querySelector('.shots-bar').textContent) && document.querySelectorAll('.shot').length > 40); await sleep(300); };
+  const bring = async () => { const had = asked.length; const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click('.shots-bar button:has-text("사진으로 찾기…")')]); await c.setFiles({ name: 'mine.jpg', mimeType: 'image/jpeg', buffer: own }); for (let i = 0; i < 100 && asked.length === had; i++) await sleep(100); await page.waitForFunction(() => /이 사진과 닮은 순서/.test(document.querySelector('.shots-bar').textContent) && document.querySelectorAll('.shot').length > 40); await sleep(300); };
   await bring();
   step('내 사진으로 찾으면 그 사진이 맨 앞, 사이트에는 작은 그림만 간다', (await kinds(6)).every((f) => f === '20240501_제주' || f === '') && asked.at(-1).picture?.length < 60000 && !asked.at(-1).look, (await kinds(6)).join(' '));
   await page.click('.shots-bar button.more');
@@ -55,8 +55,8 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── conditions ──
   await open(at, '.cover img[src]');
-  await page.click('.shots-bar button:has-text("조건")');
-  await page.click('dialog .conditions > button:has-text("조건 더하기")');
+  await page.click('.shots-bar button:has-text("조건…")');
+  await page.click('dialog .conditions > button:has-text("조건 추가")');
   await page.selectOption('dialog .condition select[aria-label="무엇을"]', 'camera');
   await page.click('dialog button[type=submit]');
   await page.waitForFunction(() => document.querySelectorAll('.shot').length === 64);
@@ -67,11 +67,11 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── what waits, put away and taken back ──
   await open(`${at}/sort`, '.sort-group .shot img[src]');
-  const groups = await texts(page, '.sort-group h2');
+  const groups = await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder));
   step('기다리는 사진이 갈 폴더끼리 모인다', groups.includes('20240501_제주') && groups.includes('20240712_지리산') && groups.includes('20240406_벚꽃'), groups.join(' · '));
   const jeju = '.sort-group[data-folder="20240501_제주"]';
   await page.click(`${jeju} .shot .shot-open`);
-  step('누른 사진은 빠진다', /4장 옮기기/.test((await texts(page, `${jeju} .sort-group-head`))[0]) && (await page.$$(`${jeju} .left-out`)).length === 1);
+  step('누른 사진은 빠진다', /4장 옮기기/.test((await texts(page, `${jeju} .section-head`))[0]) && (await page.$$(`${jeju} .left-out`)).length === 1);
   await page.click(`${jeju} .shot:nth-child(2) button.more`);
   step('사진마다 다른 후보와 까닭', (await page.$$('.menu .menu-item')).length >= 3 && /모습|찍은 때/.test((await texts(page, '.menu'))[0]), (await texts(page, '.menu'))[0].slice(0, 80));
   await page.keyboard.press('Escape');
@@ -82,7 +82,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.waitForFunction((s) => document.querySelectorAll(`${s} .shot`).length === 5, jeju);
   step('되돌리면 제자리', (await api('GET', '')).waiting === 14);
   // to a folder of a new name
-  const food = await page.$('.sort-group h2:text-is("음식")') ? '.sort-group[data-folder="음식"]' : '.sort-group:last-of-type';
+  const food = await page.$('.sort-group[data-folder="음식"]') ? '.sort-group[data-folder="음식"]' : '.sort-group:last-of-type';
   const n = (await page.$$(`${food} .shot`)).length;
   await page.click(`${food} button:has-text("다른 폴더로…")`);
   await page.fill('dialog .folder-picker input', '모음/새로');
@@ -95,7 +95,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   // ── the policy: a word of it here, the whole in chart.js ──
   await api('PATCH', '', { policy: { rules: [{ kind: 'put', to: '화면/{yyyy}', if: { of: [{ field: 'name', op: 'has', value: 'Screenshot' }] } }, { kind: 'near', by: 'look' }, { kind: 'near', by: 'time' }] } });
   await open(`${at}/sort`, '.sort-group .shot');
-  step('정해 둔 폴더가 정리에서 앞선다', (await texts(page, '.sort-group h2')).includes('화면/2024'), (await texts(page, '.sort-group h2')).join(' · '));
+  step('정해 둔 폴더가 정리에서 앞선다', (await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder))).includes('화면/2024'), (await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder))).join(' · '));
 
   // ── a phone, and the other language ──
   const phone = await ctx.browser().newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, locale: 'en-US' });

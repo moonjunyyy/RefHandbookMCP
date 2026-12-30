@@ -58,7 +58,7 @@ const RUN = { id: 'run:f1', title: '연구', phase: 'done', state: 'closed', req
   await page.click('.flow-block[data-step=s2]');
   const helper = '.flow-panel select[aria-label="하위 에이전트의 모델"]';
   const under = () => page.$eval('.flow-block[data-step=s2]', (g) => [...g.querySelectorAll('.flow-meta')].map((x) => x.textContent));
-  step('팀 블럭은 하위 에이전트가 무엇으로 도는지 그림에 적는다: 정하지 않으면 그 블럭과 같다', same(await under(), ['claude-y', '└ 팀 · 같은 모델']) && (await page.$eval(helper, (s) => s.selectedOptions[0].textContent)) === '이 블럭과 같은 모델', JSON.stringify(await under()));
+  step('팀 블록은 하위 에이전트가 무엇으로 도는지 그림에 적는다: 정하지 않으면 그 블록과 같다', same(await under(), ['claude-y', '└ 팀 · 같은 모델']) && (await page.$eval(helper, (s) => s.selectedOptions[0].textContent)) === '이 블록과 같은 모델', JSON.stringify(await under()));
   await page.screenshot({ path: 'out/flow-team.png', fullPage: true });
   await page.selectOption(helper, 'gemini/main');
   await page.selectOption('.flow-panel .model-pick >> nth=1 >> select', 'gemini-pro');
@@ -81,9 +81,9 @@ const RUN = { id: 'run:f1', title: '연구', phase: 'done', state: 'closed', req
   // the run: the blocks in the order they ran, those a team block called under it, and no conductor
   await page.goto(`${BASE}/agents/runs/run:f1`, { waitUntil: 'networkidle' });
   const top = await page.$$eval('main > div > section > ul.tree > li, main section > ul.tree > li', (e) => [...new Set(e)].map((x) => x.querySelector('b').textContent + (x.textContent.includes('2번째') ? ' 2' : '')));
-  step('실행의 에이전트: 블럭들이 돈 차례대로, 순서도 자신은 보이지 않는다', same(top, ['Leader', 'Worker', 'Reviewer', 'Leader 2']), JSON.stringify(top));
+  step('실행의 에이전트: 블록들이 돈 차례대로, 순서도 자신은 보이지 않는다', same(top, ['Leader', 'Worker', 'Reviewer', 'Leader 2']), JSON.stringify(top));
   const kids = await page.$$eval('ul.tree ul.tree > li', (e) => e.map((x) => `${x.querySelector('b').textContent} ${x.querySelector('.tag').textContent}`));
-  step('팀 블럭이 부른 에이전트는 그 아래에 역할과 함께 선다', same(kids, ['a4 워커', 'a5 검증']), JSON.stringify(kids));
+  step('팀 블록이 부른 에이전트는 그 아래에 역할과 함께 선다', same(kids, ['a4 워커', 'a5 검증']), JSON.stringify(kids));
   // what each handed in: on its row, the whole of it when opened — and still open once the page is drawn again
   let asked = 0;
   await page.route(api('runs/run:f1/handed/p3'), (r) => { asked++; return r.fulfill({ json: { id: 'p3', from: 'run:f1:a3', at: 1, outcome: 'done', text: '# 결과 3\n\n커밋 4건, 빌드 녹색', notes: [{ id: 'run:f1:n2', title: 'W1 끝', text: 'W1 끝' }] } }); });

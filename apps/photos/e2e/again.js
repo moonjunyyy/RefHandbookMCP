@@ -53,8 +53,8 @@ run('again', async ({ page, step, sleep, open, texts, menuItems, menuOf, pick, s
   await page.click('.sort-group button:has-text("1장 옮기기")');
   await page.waitForFunction(() => document.querySelectorAll('.sort-group .shot').length === 1);
   await page.click('.sort-group button:has-text("모두 고르기")');
-  await page.click('.sort-group .actions button:has-text("지금 폴더가 맞음")');
-  await page.waitForSelector('.empty:has-text("자리가 맞지 않는 사진이 없습니다")');
+  await page.click('.sort-group .head-tools button:has-text("지금 폴더가 맞음")');
+  await page.waitForSelector('.empty:has-text("자리가 맞지 않는 사진이 없습니다.")');
   step('하나는 옮기고 하나는 지금 폴더가 맞다고 한다: 다시 묻지 않는다', (await api('GET', `/${library}`)).piles.astray === 0);
   await page.click('.toast button:has-text("되돌리기")');
   await rested();
@@ -68,9 +68,9 @@ run('again', async ({ page, step, sleep, open, texts, menuItems, menuOf, pick, s
   await menuOf('.cover[data-folder="20240501_제주"]');
   await pick('이 폴더 정리하기…');
   await page.waitForSelector('.sort-group');
-  const groups = await texts('.sort-group h2'), n = (await page.$$('.sort-group .shot')).length;
+  const groups = await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder)), n = (await page.$$('.sort-group .shot')).length;
   step('폴더의 메뉴에서: 그 안의 하위 폴더로 나눈다', groups.join() === '20240501_제주/2024-05' && /다시 정리합니다/.test((await texts('.sort-head'))[0]), `${groups.join()} (${n})`);
-  await page.click('.sort-group .actions button:has-text("장 옮기기")');
+  await page.click('.sort-group .head-tools button:has-text("장 옮기기")');
   await page.waitForSelector('.empty:has-text("모두 지금 자리가 맞습니다")');
   step('한 번 더 해도 그대로다', !(await page.$('.sort-group')) && (await api('GET', `/${library}`)).folders.some((f) => f.path === '20240501_제주/2024-05'));
   await api('PATCH', `/${library}`, { policy });
@@ -78,13 +78,13 @@ run('again', async ({ page, step, sleep, open, texts, menuItems, menuOf, pick, s
   // ── in the policy: among which folders, and into the one picked ──
   await open(`${at}/policy`, '.chart-block');
   await page.click('.chart-block.is-weigh');
-  await page.click('.blocks-panel [data-param="among"] button:has-text("폴더 안으로")');
+  await page.click('.blocks-panel [data-param="among"] button:has-text("폴더 안으로…")');
   await page.waitForSelector('[role=menu]');
   await pick('지금 있는 폴더 안에서');
   step('견줄 폴더의 범위를 정하면 블록이 그것을 말한다', /〈지금 있는 폴더〉 안에서/.test((await texts('.chart-block.is-weigh'))[0]), (await texts('.chart-block.is-weigh'))[0]);
   await page.selectOption('.blocks-panel .exits label:has-text("고른 다음") select', '+folder');
   await page.waitForSelector('.chart-block.is-folder.selected');
-  await page.click('.blocks-panel button:has-text("폴더 안으로")');
+  await page.click('.blocks-panel button:has-text("폴더 안으로…")');
   await page.waitForSelector('[role=menu]');
   await pick('고른 폴더 안의 달마다');
   step('고른 다음에 그 폴더 안을 달로 나눈다', /〈고른 폴더〉\/〈연도〉-〈월〉/.test((await texts('.chart-block.is-folder'))[0]), (await texts('.chart-block.is-folder'))[0]);
@@ -104,7 +104,7 @@ run('again', async ({ page, step, sleep, open, texts, menuItems, menuOf, pick, s
   const kept = (await texts('.same-one:nth-child(2) .same-where'))[0];
   await page.click('.same button:has-text("나머지 2개 지우기")');
   await page.click('dialog button:has-text("지우기")');
-  await page.waitForSelector('.empty:has-text("똑같은 파일이 없습니다")');
+  await page.waitForSelector('.empty:has-text("똑같은 파일이 없습니다.")');
   const left = (await api('POST', `/${library}/find`, { n: 200 })).photos.filter((p) => /^IMG_copy|^same/.test(p.name));
   step('한 번에 지우고 하나만 남는다', (await api('GET', `/${library}`)).piles.same === 0, `${kept} · ${left.map((p) => p.name).join()}`);
   await page.click('.toast button:has-text("되돌리기")');

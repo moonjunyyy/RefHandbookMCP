@@ -2,7 +2,7 @@
 // and of the site's look what it takes for itself — the colour, the corners, the fonts. Whoever reads it sees it so; a
 // blog that takes nothing is seen as its reader has the site.
 
-import { act, button, choice, flash, form, frame, h, help, link, lookTokens, main, normalizeHex, pageHead, prefs, previewFonts, replace, section, select } from '/auth/static/site.js';
+import { act, button, choice, flash, form, frame, h, help, lookTokens, main, normalizeHex, pageHead, prefs, previewFonts, replace, section, select } from '/auth/static/site.js';
 import type { FontKind, LookChoice, LookPrefs } from '/auth/static/site.js';
 import { pick } from '/apps/site/shared/1/upload.js';
 import { at, blog, called, name, postsPage } from './blog';
@@ -39,7 +39,7 @@ export async function lookPage(): Promise<void> {
         h('input', { name: 'url', inputmode: 'url', placeholder: 'https://…', 'aria-label': t('링크 주소'), maxlength: 300, value: x.url }), button(t('빼기'), () => { el.remove(); more(); }, 'link'));
       return el;
     };
-    const add = button(t('링크 더하기'), () => { links.append(line({ label: '', url: '' })); more(); links.querySelector<HTMLElement>('.inline-field:last-child input')?.focus(); }, 'link');
+    const add = button(t('링크 추가'), () => { links.append(line({ label: '', url: '' })); more(); links.querySelector<HTMLElement>('.inline-field:last-child input')?.focus(); }, 'secondary');
     const more = (): void => { add.hidden = links.children.length >= d.limits.links; };
     links.append(...b.links.map(line));
     more();
@@ -60,7 +60,7 @@ export async function lookPage(): Promise<void> {
       draw();
     };
     return h('div', { class: 'value', 'data-picture': which }, h('span', { class: 'label' }, label, help(about)),
-      h('div', { class: 'inline-field' }, has && h('img', { class: `blog-${which}`, src: `${at(d.address, b.href)}/_/${which}?v=${has}`, alt: '' }), button(has ? t('바꾸기') : t('그림 고르기'), change, 'secondary')),
+      h('div', { class: 'inline-field' }, has && h('img', { class: `blog-${which}`, src: `${at(d.address, b.href)}/_/${which}?v=${has}`, alt: '' }), button(has ? t('바꾸기…') : t('그림 고르기…'), change, 'secondary')),
       has ? button(t('빼기'), async () => { b = await blog.del(`/blog/pictures/${which}`) as BlogOf; draw(); }, 'link') : h('span'));
   };
 
@@ -74,7 +74,7 @@ export async function lookPage(): Promise<void> {
     wear(b.look);
     previewFonts((['type', 'heading', 'mono'] as const).flatMap(k => frame.look[k].find(c => c.id === b.look[k])?.fonts ?? []));
     const first = (k: 'palette' | 'corner' | FontKind): string => frame.look[k][0]?.id ?? '';
-    const back = (on: boolean, change: Partial<LookPrefs>): HTMLElement => (on ? button(t('기본값'), () => keepLook(change), 'link') : h('span'));
+    const back = (on: boolean, change: Partial<LookPrefs>): HTMLElement => (on ? button(t('기본값으로'), () => keepLook(change), 'link') : h('span'));
     const swatch = (c: LookChoice): (HTMLElement | string)[] => {
       const dot = h('span', { class: 'swatch', 'aria-hidden': 'true' });
       if (c.light?.accent && c.dark?.accent) { dot.style.setProperty('--swatch-light', c.light.accent); dot.style.setProperty('--swatch-dark', c.dark.accent); }
@@ -99,7 +99,7 @@ export async function lookPage(): Promise<void> {
       h('p', { class: 'actions' },
         has && button(t('내 사이트 모양 가져오기'), () => act(null, () => { const own = Object.fromEntries(OWN.filter(k => theirs[k]).map(k => [k, theirs[k]])) as LookPrefs, made = tones(theirs);
           return keep(() => (theirs.colors ? { look: { ...own, accent: own.accent ?? made.light.accent }, tones: made } : { look: own, tones: own.accent ? made : undefined })); }), 'secondary'),
-        Object.keys(b.look).length > 0 && button(t('모양 비우기'), () => act(null, () => keep(() => ({ look: {} }))), 'link'),
+        Object.keys(b.look).length > 0 && button(t('모양을 기본값으로'), () => act(null, () => keep(() => ({ look: {} }))), 'link'),
         help(t('비워 두면 읽는 사람이 쓰는 사이트의 모양 그대로 보입니다. 밝고 어두움과 글자 크기는 언제나 읽는 사람의 것입니다.'))),
       tray('palette', t('색')),
       h('div', { class: 'value' }, h('label', { for: 'accent' }, t('강조 색')), h('div', { class: 'inline-field look-color' }, colour), back(!!b.look.accent, { accent: undefined })),
@@ -113,5 +113,5 @@ export async function lookPage(): Promise<void> {
     if (focus) body.querySelector<HTMLElement>(focus)?.focus();
   }
   draw();
-  replace(main(), pageHead(t('블로그 꾸미기')), h('div', { class: 'blog-tools' }, link('/blog', t('글 목록')), h('a', { href: at(d.address, b.href), target: '_blank', rel: 'noopener' }, name(d.address, b.href))), body);
+  replace(main(), pageHead(t('블로그 꾸미기'), undefined, undefined, { up: { href: '/blog', label: t('글 목록') }, says: h('a', { href: at(d.address, b.href), target: '_blank', rel: 'noopener' }, name(d.address, b.href)) }), body);
 }

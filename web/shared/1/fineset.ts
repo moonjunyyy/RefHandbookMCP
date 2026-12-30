@@ -52,7 +52,7 @@ export function fined(over: HTMLElement, what: string, shown: () => Shown[], now
     for (const e of ['pointerdown', 'keydown']) hold.addEventListener(e, bare(true));
     for (const e of ['pointerup', 'pointerleave', 'pointercancel', 'keyup', 'blur']) hold.addEventListener(e, bare(false));
     if (as.contains(document.activeElement)) return;
-    replace(as, hold, button(t('모두 처음으로'), () => { fine = { ...PLAIN }; keep(what, fine); wear(); draw(); }, 'secondary'),
+    replace(as, hold, button(t('모두 기본값으로'), () => { fine = { ...PLAIN }; keep(what, fine); wear(); draw(); }, 'secondary'),
       button(t('이 모습을 파일로'), async () => {
         const it = now();
         if (!it) return;

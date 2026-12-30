@@ -1,0 +1,107 @@
+# The words by which a table of money in a note is known (portal/money.py, docs/budget.md §2). A column is known by its heading and
+# by what stands in it together, so a list needs only the usual words, not every one. The first of a list is what the site itself
+# writes into a note, in the language of who asks. `maybe`: words that say it only where nothing says it better.
+# A heading is compared without its spaces, its case and what it has in brackets; 이용금액 is taken for 금액, as it ends in it.
+
+# What a heading, a note or a folder is called where money is kept: numbers under it are money though nothing else says so. A plan or a
+# use of something else has the words below too, and no word of these.
+[table.money]
+ko = ["돈", "예산", "가계부", "지출", "수입", "소비", "비용", "경비", "생활비", "용돈", "결제", "회계", "장부", "살림", "통장", "계좌", "집행", "편성"]
+en = ["Money", "Budget", "Expenses", "Expense", "Spending", "Income", "Costs", "Finance", "Finances"]
+
+[table.plan]
+ko = ["계획", "예산", "배정", "한도", "목표"]
+en = ["Plan", "Budget", "Planned", "Budgeted", "Allocated", "Allocation", "Target"]
+
+[table.spent]
+ko = ["쓴 것", "쓴 돈", "쓴 내역", "지출", "사용", "내역", "집행", "소비", "결제", "거래", "실제", "가계부"]
+en = ["Spent", "Spending", "Expenses", "Expense", "Actual", "Transactions", "Purchases", "Costs", "Statement"]
+
+[side.in]
+ko = ["수입", "들어온 것", "들어온 돈", "입금", "소득", "입"]
+en = ["Income", "Received", "Earnings", "Deposit", "Deposits", "Credit", "In"]
+
+[side.out]
+ko = ["지출", "쓴 것", "쓴 돈", "나간 돈", "출금", "출"]
+en = ["Spending", "Expense", "Expenses", "Withdrawal", "Debit", "Out"]
+
+[row.sum]
+ko = ["합계", "총계", "소계", "총합", "누계", "계", "합"]
+en = ["Total", "Subtotal", "Grand total", "Sum"]
+
+[row.cancelled]
+ko = ["취소", "승인취소", "취소됨", "거래취소", "매출취소"]
+en = ["Cancelled", "Canceled", "Voided", "Void", "Reversed"]
+
+[row.today]
+ko = ["오늘"]
+en = ["Today"]
+
+[row.yesterday]
+ko = ["어제"]
+en = ["Yesterday"]
+
+[column.date]
+ko    = ["날짜", "일자", "일시", "날", "거래일", "이용일", "승인일", "사용일", "매출일", "집행일", "언제"]
+en    = ["Date", "Day", "When"]
+maybe = ["일", "결제일", "posted", "time"]
+
+[column.category]
+ko    = ["분류", "카테고리", "비목", "세목"]
+en    = ["Category"]
+maybe = ["항목", "구분", "용도", "종류", "이름", "type", "group", "item", "name", "kind"]
+
+[column.what]
+ko    = ["내용", "내역", "가맹점", "이용처", "사용처", "품목", "상호", "보낸분/받는분", "의뢰인/수취인"]
+en    = ["What", "Description", "Merchant", "Payee", "Details", "Store", "Item"]
+maybe = ["적요", "거래처", "받는분", "보낸분", "수취인", "항목", "이름", "제목", "어디서", "무엇", "name", "narration", "reference"]
+
+[column.amount]
+ko    = ["금액", "가격", "비용", "액수"]
+en    = ["Amount", "Cost", "Price"]
+maybe = ["원", "값", "돈", "합계", "지출", "사용", "total", "value", "sum", "paid"]
+
+[column.out]
+ko    = ["출금", "지출", "찾으신금액", "나간돈", "출금액", "지출액"]
+en    = ["Withdrawal", "Withdrawals", "Debit", "Paid out", "Money out"]
+maybe = ["Out"]
+
+[column.in]
+ko    = ["입금", "수입", "맡기신금액", "들어온돈", "입금액", "수입액"]
+en    = ["Deposit", "Deposits", "Credit", "Paid in", "Money in"]
+maybe = ["In"]
+
+[column.plan]
+ko    = ["계획", "예산", "배정", "한도", "목표", "배정액", "예산액"]
+en    = ["Plan", "Budget", "Planned", "Budgeted", "Allocated", "Limit", "Target"]
+maybe = ["금액", "amount"]
+
+[column.real]
+ko    = ["실제", "쓴 것", "쓴 돈", "지출", "집행", "사용", "집행액", "사용액", "지출액", "실적"]
+en    = ["Actual", "Spent", "Used", "Real"]
+maybe = []
+
+[column.side]
+ko    = ["구분", "수입지출", "입출금", "입출"]
+en    = ["In/out", "Direction", "Type"]
+maybe = ["종류", "거래구분"]
+
+[column.state]
+ko    = ["상태", "취소여부", "승인구분", "취소"]
+en    = ["Status", "State"]
+maybe = []
+
+# what a table of money may hold besides, and is none of the above: named, so that its numbers are not taken for the amount
+[column.other]
+ko    = ["비고", "메모", "잔액", "남은 돈", "남은 예산", "남은 금액", "잔여", "잔여 예산", "누적금액", "할인", "할인금액", "할인액", "차액", "차이", "수량", "개수", "단가", "부가세", "세액", "공급가액", "봉사료", "승인번호", "카드번호", "계좌번호", "계좌", "카드", "결제수단", "할부", "할부개월", "포인트", "수수료", "누적", "비율", "집행률", "번호", "순번", "증빙", "영수증", "결제예정일", "거래점"]
+en    = ["Note", "Notes", "Memo", "Balance", "Remaining", "Remaining budget", "Left", "Difference", "Diff", "Qty", "Quantity", "Unit price", "Tax", "VAT", "Fee", "Account", "Card", "Method", "Points", "No", "Number", "ID", "Percent", "Share", "Receipt"]
+maybe = []
+
+# how an amount says its currency. A number that says none is of the book's own
+[currency]
+KRW = ["₩", "원", "won", "krw"]
+USD = ["$", "us$", "usd", "달러", "불", "dollar", "dollars"]
+EUR = ["€", "eur", "유로", "euro", "euros"]
+JPY = ["¥", "jpy", "엔", "円", "yen"]
+CNY = ["cny", "rmb", "위안", "元", "yuan"]
+GBP = ["£", "gbp", "파운드", "pound", "pounds"]

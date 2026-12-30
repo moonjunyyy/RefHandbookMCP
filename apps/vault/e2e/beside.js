@@ -42,7 +42,7 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
   step('… 목록만 굴러가고 글은 그 자리다', (await at()) === y0 && (await page.$eval('.beside-list', (e) => e.scrollTop)) > 300);
   await page.screenshot({ path: 'out/beside-wide.png' });
   await page.click('.vault-side li[data-path="Note 60.md"] > a').catch(() => {});
-  await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === 'Note 60');
+  await page.waitForFunction(() => document.querySelector('.note-head h2')?.textContent === 'Note 60');
   await page.waitForTimeout(200);
   const row = await box('.vault-side li.current > a'), list = await box('.beside-list');
   step('다른 노트를 고르면 그 노트의 처음부터 보이고, 목록은 고른 줄을 보인 채다', (await at()) === 0 && row.top >= list.top && row.bottom <= list.bottom, JSON.stringify([await at(), row, list]));
@@ -55,7 +55,7 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
   const toDeep = (name) => page.goto(`${BASE}/vault/v1/${encodeURI(`${deep}/${name}.md`)}`, { waitUntil: 'networkidle' });
   const way = () => page.$$eval('.way li > :is(a, button)', (xs) => xs.map((x) => ({ text: x.textContent.trim(), left: Math.round(x.querySelector('span').getBoundingClientRect().left), top: Math.round(x.getBoundingClientRect().top), here: x.hasAttribute('aria-current') })));
   await toDeep('Chain Eq D28 Round-trip Holonomy');
-  const h1 = await page.$$eval('.note h1', (xs) => xs.map((x) => x.textContent));
+  const h1 = await page.$$eval('.note h2.note-title, .note h1', (xs) => xs.map((x) => x.textContent));
   step('글 위에는 노트의 제목만, 한 번 선다', h1.length === 1 && h1[0] === '사슬 방정식 D28' && await page.title().then((x) => x.startsWith('Chain Eq D28')), JSON.stringify(h1));
   await down(3000);
   const steps = await way();
@@ -82,7 +82,7 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
   await page.click('.beside-end[aria-label="맨 위"]'); await page.waitForTimeout(120);
   step('맨 위로 간다', (await at()) === 0 && (await ends()) === 'true,false');
   await page.click(`.vault-side li[data-path="${deep}/Chain Eq D29 Round-trip Holonomy.md"] > a`);
-  await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === '사슬 방정식 D29');
+  await page.waitForFunction(() => document.querySelector('.note-head h2')?.textContent === '사슬 방정식 D29');
   await page.waitForTimeout(150);
   const kept = await page.$eval('.beside-list', (e) => e.scrollTop);
   await page.keyboard.press('End'); await page.waitForTimeout(300);
@@ -91,11 +91,11 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
   step('목록에서 고른 뒤의 Home · End 키는 목록이 아니라 글을 움직인다', Math.abs(low - (await full())) < 2 && (await at()) === 0 && (await page.$eval('.beside-list', (e) => e.scrollTop)) === kept, JSON.stringify([low, await full(), await at(), kept]));
   await down(3000);
   await page.click('.way a:has-text("Home")');
-  await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === 'Home');
+  await page.waitForFunction(() => document.querySelector('.note-head h2')?.textContent === 'Home');
   await page.waitForTimeout(150);
   step('글을 내린 채로 Home 으로 가고, 그 처음부터 보인다', (await at()) === 0 && (await way()).map((x) => x.text).join() === 'Home' && new URL(page.url()).pathname === '/vault/v1/Home.md');
   await toDeep('untitled');
-  step('제목으로 시작하지 않는 노트는 파일 이름으로 부르고, 뒤의 제목은 글에 남는다', (await page.$eval('.note-head h1', (e) => e.textContent)) === 'untitled' && (await page.$eval('.note-body h1', (e) => e.textContent)) === '뒤에 오는 제목');
+  step('제목으로 시작하지 않는 노트는 파일 이름으로 부르고, 뒤의 제목은 글에 남는다', (await page.$eval('.note-head h2', (e) => e.textContent)) === 'untitled' && (await page.$eval('.note-body h1', (e) => e.textContent)) === '뒤에 오는 제목');
   step('굴릴 것이 없는 글에는 두 끝이 없다', !(await page.isVisible('.beside-ends')));
 
   // a phone: a bar of buttons over the text; the list opens over it and closes where the reader was
@@ -121,7 +121,7 @@ const step = (name, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}
     await page.screenshot({ path: `out/beside-${name}-shut.png` });
     await page.click('.beside-toggle');
     await page.click('.vault-side li[data-path="Note 03.md"] > a');
-    await page.waitForFunction(() => document.querySelector('.note-head h1')?.textContent === 'Note 3');
+    await page.waitForFunction(() => document.querySelector('.note-head h2')?.textContent === 'Note 3');
     await page.waitForTimeout(150);
     step(`${name}: 고르면 닫히고 그 노트의 처음이 보인다`, !(await page.isVisible('.vault-side')) && (await at()) === 0);
     await page.click('.beside-end[aria-label="맨 아래"]'); await page.waitForTimeout(120);

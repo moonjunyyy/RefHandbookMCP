@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pressed = (page) => page.$$eval('.cal-nav > :not(h1)', (els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
 const box = (page, sel) => page.$eval(sel, (b) => ({ scroll: b.scrollHeight, client: b.clientHeight, bar: b.offsetWidth - b.clientWidth,
   bottom: Math.round(b.getBoundingClientRect().bottom), window: window.innerHeight }));
-const title = (page) => page.$eval('.cal-nav h1', (e) => e.textContent.trim());
+const title = (page) => page.$eval('.cal-head h1', (e) => e.textContent.trim());
 
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });

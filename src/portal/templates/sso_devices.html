@@ -1,24 +1,24 @@
 {% extends "sso_base.html" %}
 {% block title %}{{ t('기억된 기기') }}{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{{ t('기억된 기기') }}</h1></div>
+<div class="page-head"><div class="head-line"><h1>{{ t('기억된 기기') }}</h1></div><p class="meta"><a class="up" href="/account/">{{ t('내 계정') }}</a></p></div>
 <section class="card section">
   {% if rows %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>{{ t('기기') }}</th><th>{{ t('기억한 때') }}</th><th>{{ t('마지막 사용') }}</th><th>{{ t('끝나는 때') }}</th><th></th></tr></thead>
+    <thead><tr><th>{{ t('기기') }}</th><th>{{ t('기억한 때') }}</th><th>{{ t('마지막 사용') }}</th><th>{{ t('끝나는 때') }}</th><th class="actions"></th></tr></thead>
     <tbody>
     {% for d in rows %}
       <tr>
         <td>{{ d.label }}{% if d.id == mine %} <span class="tag ok">{{ t('이 기기') }}</span>{% endif %}</td>
         <td>{{ d.created }}</td><td>{{ d.used }}</td><td>{{ d.until }}</td>
-        <td><form method="post" action="{{ signin }}/devices"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ d.id }}"><button class="secondary">{{ t('해제') }}</button></form></td>
+        <td class="actions"><form method="post" action="{{ signin }}/devices"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ d.id }}"><button class="secondary">{{ t('해제') }}</button></form></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
-  <form method="post" action="{{ signin }}/devices" class="actions"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="all"><button class="danger">{{ t('모든 기기 해제') }}</button></form>
-  {% else %}<p class="muted">{{ t('기억된 기기가 없습니다.') }}</p>{% endif %}
+  <form method="post" action="{{ signin }}/devices" class="actions"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="all"><button class="secondary">{{ t('모든 기기 해제') }}</button></form>
+  {% else %}<p class="empty muted">{{ t('기억된 기기가 없습니다.') }}</p>{% endif %}
 </section>
 {% endblock %}

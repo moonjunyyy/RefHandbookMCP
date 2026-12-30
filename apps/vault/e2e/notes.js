@@ -14,17 +14,17 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   const bodyAt = Date.now() - t0;
   step('본문이 백링크 응답(1.5s 지연)을 기다리지 않는다 (C31)', bodyAt < 1200 && !(await page.$('details.backlinks:not(.joined)')), `${bodyAt}ms`);
   await page.waitForSelector('details.backlinks:not(.joined)', { timeout: 4000 });
-  step('백링크는 그 뒤에 채워진다', (await texts('details.backlinks:not(.joined) summary'))[0] === '백링크 1');
+  step('백링크는 그 뒤에 채워진다', (await texts('details.backlinks:not(.joined) summary'))[0] === '백링크1');
   notesMock.slowLinks(0);
   step('수식이 있는 노트가 KaTeX 청크를 가져왔다', fetched.some((u) => /katex/i.test(u)), fetched.filter((u) => /assets/.test(u)).join(' '));
-  step('노트의 첫 요소는 Home 노트다', (await texts('.note h1')).join() === 'Home');
+  step('노트의 첫 요소는 Home 노트다', (await texts('.note h2.note-title')).join() === 'Home');
   step('위키링크가 노트로 가고 없는 노트는 표시된다', (await page.$eval('.note-body a.wikilink', (a) => a.getAttribute('href'))) === '/vault/v1/Ideas/Operators.md'
     && (await texts('.note-body a.wikilink'))[1] === 'the algebras'
     && !(await page.$('.note-body a.wikilink.missing')));
   step('수식이 그려진다', (await page.$$('.note-body .katex')).length >= 2 && !!(await page.$('.note-body .katex-display')));
   step('트리에 폴더와 노트가 있고 머리에 새 노트와 볼트의 ⋯ 가 있다', (await texts('.vault-side ul.tree summary')).includes('Ideas') && (await texts('.vault-side ul.tree a')).includes('Home')
-    && (await texts('.vault-side .tree-head button')).includes('새 노트') && !!(await page.$('.vault-side .vault-head button.more')));
-  step('백링크가 ⓘ 한 줄이다', (await texts('details.backlinks:not(.joined) summary'))[0] === '백링크 1');
+    && (await texts('.vault-side .tree-head button')).includes('새 노트…') && !!(await page.$('.page-head .head-tools button.more')));
+  step('백링크가 ⓘ 한 줄이다', (await texts('details.backlinks:not(.joined) summary'))[0] === '백링크1');
   await page.fill('.vault-side input[type=search]', 'bracket');
   await page.waitForSelector('.tree.hits');
   step('검색 결과가 트리 자리에 온다', (await texts('.tree.hits li a')).join() === 'Lie algebras');
@@ -57,7 +57,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
     (await page.isChecked('.note-head label.switch input')) && (await page.inputValue('textarea.editor')) === attemptedDraft);
   page.once('dialog', dialog => dialog.accept());
   await open('/vault/v1/Ideas/Operators.md', '.note-body');
-  step('주소로 노트를 연다', (await texts('.note-head h1'))[0] === 'Operators' && (await texts('.vault-side li.current a'))[0] === 'Operators');
+  step('주소로 노트를 연다', (await texts('.note-head h2'))[0] === 'Operators' && (await texts('.vault-side li.current a'))[0] === 'Operators');
   step('없는 위키링크는 이동 링크가 아니라 표시 텍스트다',
     (await texts('.note-body span.wikilink.missing'))[0] === 'Missing note'
     && !(await page.$('.note-body a.wikilink.missing')));
@@ -77,7 +77,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   await page5.click(`${closed} > summary`, { position: { x: 4, y: 8 } });
   step('열면 그 자리에 선다', !!(await page5.waitForSelector(`${closed} li[data-path="Ideas/Operators.md"]`, { timeout: 2000 })));
   await page5.click('.vault-side ul.tree li[data-path="Lie algebras.md"] a');
-  await page5.waitForSelector('.note-head h1:text-is("Lie algebras")');
+  await page5.waitForSelector('.note-head h2:text-is("Lie algebras")');
   step('노트를 바꿔도 트리는 다시 만들어지지 않는다 (C31)', (await page5.$eval('.vault-side ul.tree', (u) => u.dataset.mark)) === 'kept' && (await on(page5).texts('.vault-side li.current a'))[0] === 'Lie algebras');
   await page5.keyboard.press('/');
   step('/ 가 찾기에 초점을 둔다 (C33)', await page5.$eval('.vault-side input[type=search]', (e) => e === document.activeElement));
@@ -99,20 +99,20 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   step('Enter 로 확인하면 보기로 돌아온다 (C33)', !(await page5.$('textarea.editor')));
   await page5.close();
   // (f1) the vault's menu (C27): rename, its path, retry (off when ready), take off, add
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('볼트의 ⋯: 이름·경로·다시 시도·빼기·추가', JSON.stringify(await menuItems()) === '["이름 바꾸기…","경로","다시 시도","볼트 빼기","볼트 추가…"]'
+  step('볼트의 ⋯: 이름·경로·다시 시도·빼기·추가', JSON.stringify(await menuItems()) === '["이름 바꾸기…","경로","다시 시도","볼트 빼기…","볼트 추가…"]'
     && (await page.$eval('.menu[role=menu] .menu-item:has(strong:text-is("다시 시도"))', (b) => b.disabled)), JSON.stringify(await menuItems()));
   await pick('이름 바꾸기…');
   await page.waitForSelector('dialog[open] input[name=name]');
   await page.fill('dialog input[name=name]', 'Lab notes');
   await page.click('dialog button:text-is("저장")');
-  await page.waitForSelector('.vault-head .vault-name:text-is("Lab notes")');
+  await page.waitForSelector('.page-head h1:text-is("Lab notes")');
   step('볼트 이름을 바꾸면 제자리에 보이고 저장된다', notesMock.vaults()[0].name === 'Lab notes');
   // (f2) the note's menu: rename or move; a tree row's menu opens another note
   await page.click('.note-head button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('노트의 ⋯: 옮기기, 한 단계 위로, 이름 바꾸기·옮기기, 파일 열기, 지우기', JSON.stringify(await menuItems()) === '["옮기기…","한 단계 위로","이름 바꾸기·옮기기…","파일 열기","지우기"]', JSON.stringify(await menuItems()));
+  step('노트의 ⋯: 옮기기, 한 단계 위로, 이름 바꾸기·옮기기, 파일 열기, 지우기', JSON.stringify(await menuItems()) === '["옮기기…","한 단계 위로","이름 바꾸기·옮기기…","파일 열기","지우기…"]', JSON.stringify(await menuItems()));
   await pick('이름 바꾸기·옮기기…');
   await page.waitForSelector('dialog[open] input[type=text]');
   await page.fill('dialog input[type=text]', 'Ideas/Ops');
@@ -123,19 +123,19 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   step('노트를 옮기면 새 주소로 열린다', page.url().endsWith('/vault/v1/Ideas/Ops.md') && notesMock.files().has('Ideas/Ops.md') && !notesMock.files().has('Ideas/Operators.md'));
   await menuOf('.vault-side ul.tree li[data-path="Lie algebras.md"]');
   await pick('열기');
-  await page.waitForSelector('.note-head h1:text-is("Lie algebras")');
+  await page.waitForSelector('.note-head h2:text-is("Lie algebras")');
   step('트리 행의 메뉴로 노트를 연다', (await texts('.vault-side li.current a'))[0] === 'Lie algebras');
   // (f2b) the tree is the site's one file view (lib/explorer.ts): a folder is made from its head; a folder's row has its menu —
   // a note or a folder made in it, renamed or moved with what it holds, deleted whole (portal-projects U44, U45)
-  step('트리 머리에 새 노트 · 새 폴더 · 올리기가 있다', (await texts('.vault-side .tree-head button')).join() === '새 노트,새 폴더,올리기');
-  await page.click('.vault-side .tree-head button:text-is("새 폴더")');
+  step('트리 머리에 새 노트 · 새 폴더 · 올리기가 있다', (await texts('.vault-side .tree-head button')).join() === '새 노트…,새 폴더…,올리기…');
+  await page.click('.vault-side .tree-head button:text-is("새 폴더…")');
   await page.fill('dialog[open] input', 'Drafts');
   await page.keyboard.press('Enter');
   await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts"]');
   step('새 폴더가 만들어져 빈 채로 트리에 서고 열린 노트는 그대로다', notesMock.folders().has('Drafts') && (await texts('.vault-side ul.tree summary')).includes('Drafts')
-    && (await texts('.note-head h1'))[0] === 'Lie algebras' && (await texts('.vault-side li.current a'))[0] === 'Lie algebras');
+    && (await texts('.note-head h2'))[0] === 'Lie algebras' && (await texts('.vault-side li.current a'))[0] === 'Lie algebras');
   await menuOf('.vault-side ul.tree details[data-dir="Drafts"] > summary');
-  step('폴더 줄의 메뉴: 여기에 새 노트·새 폴더, 옮기기, 이름 바꾸기·옮기기, 지우기 (맨 위의 것엔 한 단계 위로가 없다)', JSON.stringify(await menuItems()) === '["여기에 새 노트…","여기에 새 폴더…","여기에 올리기…","여기에 폴더 올리기…","옮기기…","이름 바꾸기·옮기기…","지우기"]', JSON.stringify(await menuItems()));
+  step('폴더 줄의 메뉴: 여기에 새 노트·새 폴더, 옮기기, 이름 바꾸기·옮기기, 지우기 (맨 위의 것엔 한 단계 위로가 없다)', JSON.stringify(await menuItems()) === '["여기에 새 노트…","여기에 새 폴더…","여기에 올리기…","여기에 폴더 올리기…","옮기기…","이름 바꾸기·옮기기…","지우기…"]', JSON.stringify(await menuItems()));
   await pick('여기에 새 폴더…');
   step('폴더 안의 새 폴더는 그 폴더의 경로로 시작한다', (await page.inputValue('dialog[open] input')) === 'Drafts/');
   await page.fill('dialog[open] input', 'Drafts/2026');
@@ -148,7 +148,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   await page.waitForSelector('.vault-side ul.tree details[data-dir="Drafts/Ideas"]');
   step('폴더를 옮기면 그 안의 노트가 함께 간다', notesMock.files().has('Drafts/Ideas/Ops.md') && !notesMock.files().has('Ideas/Ops.md') && !(await page.$('.vault-side ul.tree details[data-dir="Ideas"]')));
   await menuOf('.vault-side ul.tree details[data-dir="Drafts/2026"] > summary');
-  await pick('지우기');
+  await pick('지우기…');
   await page.click('dialog[open] button.danger');
   await sleep(400);
   step('폴더를 지우면 트리에서 빠진다', !notesMock.folders().has('Drafts/2026') && !(await page.$('.vault-side ul.tree details[data-dir="Drafts/2026"]')));
@@ -158,7 +158,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   await page.keyboard.press('Enter');
   await page.waitForSelector('.vault-side ul.tree details[data-dir="Ideas"]');
   await menuOf('.vault-side ul.tree details[data-dir="Drafts"] > summary');
-  await pick('지우기');
+  await pick('지우기…');
   await page.click('dialog[open] button.danger');
   await sleep(400);
   step('트리가 처음대로 돌아왔다', notesMock.files().has('Ideas/Ops.md') && notesMock.folders().size === 0 && !(await page.$('.vault-side ul.tree details[data-dir="Drafts"]')));
@@ -199,7 +199,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   // with one place the dialog is still a list — the case in which it used to be the same fixed text as before
   notesMock.places([{ path: '/data/tester', group: null, ready: true, why: '' }]);
   await page.reload({ waitUntil: 'networkidle' });
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await pick('볼트 추가…');
   await page.waitForSelector('dialog[open] input[name=sub]');
@@ -208,7 +208,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   await page.keyboard.press('Escape');
   notesMock.places(null);
   await page.reload({ waitUntil: 'networkidle' });
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await pick('볼트 추가…');
   await page.waitForSelector('dialog[open] input[name=sub]');
@@ -221,7 +221,7 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   await page.waitForSelector('.toast.error');
   provoke(0);
   step('안 되는 경로는 이유 한 줄로 거절된다', (await texts('.toast.error'))[0].includes('..'));
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await pick('볼트 추가…');
   await page.waitForSelector('dialog[open] input[name=sub]');
@@ -232,31 +232,31 @@ run('notes', async ({ page, step, open, texts, menuOf, menuItems, pick, shot, sl
   step('없는 폴더를 지정하면 만들까요 하고 묻는다', (await texts('dialog[open] p')).join().includes('만들까요') && (await texts('dialog[open] code')).join() === '/data/tester/Obsidian/Nowhere'
     && notesMock.vaults().length === 1, JSON.stringify(await texts('dialog[open]')));
   await page.click('dialog[open] button:text-is("만들고 추가")');
-  await page.waitForSelector('.vault-head .segs');
+  await page.waitForSelector('.page-head .tabs');
   provoke(0);
   step('만들면 폴더가 생기고 볼트가 칩으로 선다', notesMock.vaults().length === 2 && notesMock.vaults()[1].path === '/data/tester/Obsidian/Nowhere' && notesMock.vaults()[1].status === 'ok');
   // the folder went (over SMB, say): the card says so, and offers to make it again
   Object.assign(notesMock.vaults()[1], { status: 'error', missing: true, reason: '그 폴더가 없습니다. 폴더를 만들거나, 경로를 고쳐 다시 등록하세요.' });
   await open('/vault/v2', '.vault-status');
   step('준비 안 된 볼트는 상태 카드다: 상태·경로·이유·다음 행동(없는 폴더는 만들기부터)', (await texts('.vault-status .tag')).join() === '오류' && (await texts('.vault-status .reason'))[0].includes('폴더가 없습니다')
-    && JSON.stringify(await texts('.vault-status .actions button')) === '["폴더 만들기","다시 시도","이름 바꾸기","볼트 빼기","다른 볼트 추가"]', JSON.stringify(await texts('.vault-status')));
-  await page.click('.vault-status button:text-is("폴더 만들기")');
+    && JSON.stringify(await texts('.vault-status .actions button')) === '["폴더 만들기…","다시 시도","이름 바꾸기…","볼트 빼기…","다른 볼트 추가…"]', JSON.stringify(await texts('.vault-status')));
+  await page.click('.vault-status button:text-is("폴더 만들기…")');
   await page.waitForSelector('dialog[open] h2:text-is("폴더 만들기")');
   await page.click('dialog[open] button[type=submit]');
   await page.waitForSelector('.note-body');
   step('카드의 폴더 만들기로 폴더가 생기고 볼트가 열린다', notesMock.vaults()[1].status === 'ok' && notesMock.vaults()[1].missing === false);
   Object.assign(notesMock.vaults()[1], { status: 'error', missing: false, reason: '내 것이 아닌 폴더입니다. 내 저장소 안의 폴더를 등록하세요.' });
   await open('/vault/v2', '.vault-status');
-  step('있는 폴더의 오류에는 만들기가 없다', JSON.stringify(await texts('.vault-status .actions button')) === '["다시 시도","이름 바꾸기","볼트 빼기","다른 볼트 추가"]', JSON.stringify(await texts('.vault-status .actions button')));
+  step('있는 폴더의 오류에는 만들기가 없다', JSON.stringify(await texts('.vault-status .actions button')) === '["다시 시도","이름 바꾸기…","볼트 빼기…","다른 볼트 추가…"]', JSON.stringify(await texts('.vault-status .actions button')));
   await page.click('.vault-status button:text-is("다시 시도")');
   await page.waitForSelector('.note-body');
-  step('폴더를 고친 뒤 다시 시도하면 열린다', notesMock.vaults()[1].status === 'ok' && (await texts('.note-head h1'))[0] === 'Home');
-  await page.click('.vault-side .vault-head button.more');
+  step('폴더를 고친 뒤 다시 시도하면 열린다', notesMock.vaults()[1].status === 'ok' && (await texts('.note-head h2'))[0] === 'Home');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
-  await pick('볼트 빼기');
+  await pick('볼트 빼기…');
   await page.waitForSelector('dialog[open] h2:text-is("볼트 빼기")');
   await page.click('dialog[open] button[type=submit].danger');
-  await page.waitForSelector('.vault-head .vault-name');
-  step('볼트를 빼면 목록에서 빠지고 다른 볼트가 열린다', notesMock.vaults().length === 1 && (await texts('.vault-head .vault-name')).join() === 'Lab notes');
+  await page.waitForSelector('.page-head h1:text-is("Lab notes")');
+  step('볼트를 빼면 목록에서 빠지고 다른 볼트가 열린다', notesMock.vaults().length === 1 && (await texts('.page-head h1')).join() === 'Lab notes');
   await shot('f-vault');
 }, { width: 1100, height: 820, apps: ['vault', 'calendar', 'todo'] });

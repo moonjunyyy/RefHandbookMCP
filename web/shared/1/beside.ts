@@ -60,6 +60,15 @@ export function beside(page: HTMLElement, side: HTMLElement, list: HTMLElement, 
   return { el, open: () => set(true), show, name: say };
 }
 
+/** What stands over the list and the text on their page — its name, its pages — leaves the list that much less of the window, for
+ * as long as it is in sight (`--over`): else a long list beside a short text makes a page that scrolls. */
+function under(box: HTMLElement): void {
+  const rail = box.closest<HTMLElement>('.beside-rail'), page = rail?.parentElement, main = page?.closest('main');
+  if (!rail || !page || !main) return;
+  const from = main.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(main).paddingTop), stays = Number.parseFloat(getComputedStyle(rail).top) || 0;
+  rail.style.setProperty('--over', `${Math.max(0, Math.round(page.getBoundingClientRect().top - Math.max(from, stays)))}px`);
+}
+
 /** To the top and to the bottom of the page: what the Home and End keys do, for whoever has none at hand. The one the
  * reader is at says so; a page that does not scroll shows neither. */
 function ends(): HTMLElement {
@@ -73,6 +82,7 @@ function ends(): HTMLElement {
   const at = (): void => {
     if (!box.isConnected) { if (shown) { left.abort(); size.disconnect(); } return; }  // the page was left
     shown = true;
+    under(box);
     const end = root.scrollHeight - window.innerHeight;
     box.hidden = end < 2;
     up.setAttribute('aria-disabled', String(window.scrollY < 2));

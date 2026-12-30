@@ -2,7 +2,7 @@
 // them, a press on another picture of a set for that set, and one button puts all the others into the trash of their storage, from
 // where they are taken back at once. Nothing here is gone through one by one.
 
-import { act, button, choice, dialog, empty, flash, h, help, num, replace } from '/auth/static/site.js';
+import { act, button, choice, count, dialog, empty, flash, h, help, num, replace } from '/auth/static/site.js';
 import { mark, size } from '/apps/site/shared/1/filekind.js';
 import { t } from './i18n';
 import { cell, folderName, photos, when } from './lib';
@@ -22,9 +22,9 @@ export async function same(lib: Library, after: () => Promise<void>): Promise<HT
   function drawTop(): void {
     const n = d.files - [...but].reduce((sum, k) => sum + (d.sets.find(s => nameOf(s) === k)?.length ?? 1) - 1, 0);
     replace(top, h('p', null, t('똑같은 파일이 하나씩만 남으면 {n}개가 줄고 {size} 가 빕니다.', { n: num(d.files), size: size(d.bytes) }), ' ', help(t('이름과 날짜가 달라도 내용이 마지막 한 바이트까지 같은 파일만 여기에 나옵니다. 크기를 줄이거나 다시 저장한 사진은 같은 파일이 아닙니다.'))),
-      d.photos > 0 && d.zips > 0 && choice([['photos', t('사진 {n}', { n: num(d.photos) })], ['zips', t('zip {n}', { n: num(d.zips) })]], of, v => { of = v as typeof of; mine.clear(); but.clear(); void act(null, start); }, { 'data-row': 'same-of' }),
+      d.photos > 0 && d.zips > 0 && choice([['photos', [t('사진'), count(d.photos)]], ['zips', ['zip', count(d.zips)]]], of, v => { of = v as typeof of; mine.clear(); but.clear(); void act(null, start); }, { 'data-row': 'same-of' }),
       h('label', { class: 'same-by' }, h('span', { class: 'small muted' }, t('남길 것')), h('select', { onchange: (ev: Event) => { by = (ev.target as HTMLSelectElement).value; mine.clear(); void act(null, start); } }, d.keep.map(([k, words]) => h('option', { value: k, selected: k === by }, words)))),
-      !lib.ro && n > 0 && button(t('나머지 {n}개 지우기…', { n: num(n) }), clear, 'danger'));
+      !lib.ro && n > 0 && button(t('나머지 {n}개 지우기…', { n: num(n) }), clear, 'secondary danger-text'));
   }
   function one(set: Twin[]): HTMLElement {
     const key = nameOf(set), box = h('section', { class: 'same-set' });

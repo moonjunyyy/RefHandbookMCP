@@ -48,6 +48,6 @@ input.regex { font-family: var(--mono); font-size: .92em; }
 .words-bar { position: absolute; font-family: var(--sans); top: calc(100% + var(--s1)); left: 0; z-index: 6; display: grid; gap: var(--s2); width: max(100%, min(22rem, 86vw)); max-height: min(20rem, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: var(--s3); background: var(--card); border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--shadow-pop); }
 .words-bar[hidden] { display: none; }
 .words-known, .words-forms { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); } .words-forms { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
-.words-bar .small { flex-basis: 100%; } .words-bar .chip { margin: 0; padding: .1rem var(--s2); font-size: .85rem; font-weight: 400; color: var(--text); background: none; box-shadow: none; } .words-bar .chip > .small { flex-basis: auto; }
+.words-bar .small { flex-basis: 100%; } .words-bar .chip { margin: 0; padding: .1rem var(--s2); font-size: var(--small-size); font-weight: 400; color: var(--text); background: none; box-shadow: none; } .words-bar .chip > .small { flex-basis: auto; }
 .words-bar .chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .condition > .words { flex: 1 1 9rem; } .condition > .words.regex { flex-basis: 100%; }

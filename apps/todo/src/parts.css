@@ -19,7 +19,7 @@ ul.linked .linked-kind input { width: auto; margin: 0; vertical-align: middle; }
 /* the to-do list (§7.3): written in place, checked in place; a menu on each line */
 .tasks-widget form.tasks-add { margin: 0 0 var(--s1); }
 .tasks-widget form.tasks-add input { width: 100%; margin: 0; padding: 0 var(--s2); }
-ul.tasks { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
+ul.tasks { list-style: none; margin: 0; padding: 0; font-size: var(--body-size); }
 .card.section ul.tasks { font-size: inherit; }  /* on a page, the page's own size */
 ul.tasks li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 2px 0; border-top: 1px solid var(--line); }
 ul.tasks li:first-child { border-top: 0; }

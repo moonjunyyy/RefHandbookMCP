@@ -3,7 +3,7 @@
 // and the same; and, asked for from its menu, a folder sorted again. Nothing moves by itself: photos stand together by where they
 // would go, in each group the ones that go are the picked ones — all, until some are pressed out — and one press is for all of them.
 
-import { act, button, choice, dialog, empty, flash, go, h, help, link, main, menu, menuButton, num, replace, section, tag, title, toggle } from '/auth/static/site.js';
+import { act, button, choice, dialog, empty, flash, go, h, help, link, main, menu, menuButton, num, replace, section, sectionHead, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Child, MenuSection } from '/auth/static/site.js';
 import { toTrash } from '/apps/site/shared/1/explorer.js';
 import { remove } from '/apps/site/shared/1/take.js';
@@ -89,7 +89,7 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
   }))].filter(Boolean).join(', ');
 
   function group(g: Group): HTMLElement {
-    const out = new Set<number>(), list = h('ul', { class: 'shots small-shots' }), head_ = h('div', { class: 'sort-group-head' }), again = pile !== 'new';
+    const out = new Set<number>(), list = h('ul', { class: 'shots small-shots' }), head_ = h('div'), again = pile !== 'new';
     let left = [...g.photos], shown = 0;
     const going = (): Photo[] => left.filter(p => !out.has(p.id));
     /** Photos of the group go somewhere, and the rest of it stays as it is. Where the person says another folder than the policy, that is right from then on. */
@@ -117,19 +117,19 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
         { label: t('다른 폴더…'), run: () => void elsewhere([p]) }, ...(again ? [{ label: t('지금 폴더가 맞음'), detail: folderName(p.folder), run: () => void right([p]) }] : [])] },
       { items: [{ label: t('크게 보기'), run: () => openPhoto(lib, left, p) }, { label: t('어떻게 여기로 왔나'), run: () => go(`${pageOf(id, 'policy')}?photo=${p.id}`) }, { label: t('비슷한 사진'), run: () => window.open(`${pageOf(id)}?like=${p.id}`, '_blank', 'noopener') },
         ...(ctx.href('storage', lib.place) ? [{ label: t('파일에서 보기'), detail: t('새 탭'), run: () => { window.open(fileHref(lib, pathOf(lib, p), ctx), '_blank', 'noopener'); } }] : []),
-        ...(lib.ro ? [] : [{ label: t('지우기'), danger: true, detail: '.trash', run: () => drop(p) }])] }];
+        ...(lib.ro ? [] : [{ label: t('지우기…'), danger: true, detail: '.trash', run: () => drop(p) }])] }];
     /** One that is not worth a folder. */
     const drop = async (p: Photo): Promise<void> => {
       if (await dialog(t('지우기'), h('p', null, toTrash([{ name: p.name, path: p.name, kind: 'file' }], lib.name, '.trash')), { ok: t('지우기'), danger: true })) await act(null, async () => { await remove(filesOf(lib), [pathOf(lib, p)]); gone([p]); });
     };
     function drawHead(): void {
       const n = going().length;
-      replace(head_, h('h2', null, g.from !== undefined && h('span', { class: 'muted' }, folderName(g.from), ' → '), g.folder === null ? t('제안할 폴더가 없는 사진') : folderName(g.folder)), g.new && tag(t('새 폴더')), h('span', { class: 'badge' }, num(Math.max(left.length, (g.n ?? 0) - g.photos.length + left.length))),
-        !lib.ro && h('span', { class: 'actions' },
-          g.folder !== null && n > 0 && button(t('{n}장 옮기기', { n }), () => send(going(), g.folder!)),
+      replace(head_, sectionHead({ name: [g.from !== undefined && h('span', { class: 'muted' }, folderName(g.from), ' → '), g.folder === null ? t('제안할 폴더가 없는 사진') : folderName(g.folder), g.new && [' ', tag(t('새 폴더'))]],
+        n: Math.max(left.length, (g.n ?? 0) - g.photos.length + left.length),
+        tools: !lib.ro && [g.folder !== null && n > 0 && button(t('{n}장 옮기기', { n }), () => send(going(), g.folder!)),
           again && n > 0 && button(t('지금 폴더가 맞음'), () => right(going()), 'secondary'),
           n > 0 && button(t('다른 폴더로…'), () => elsewhere(going()), g.folder === null ? '' : 'secondary'),
-          button(out.size ? t('모두 고르기') : t('모두 빼기'), () => { if (out.size) out.clear(); else for (const p of left) out.add(p.id); for (const x of list.children) mark(x as HTMLElement); drawHead(); }, 'link')));
+          button(out.size ? t('모두 고르기') : t('모두 빼기'), () => { if (out.size) out.clear(); else for (const p of left) out.add(p.id); for (const x of list.children) mark(x as HTMLElement); drawHead(); }, 'link')] }));
     }
     const mark = (x: HTMLElement): void => { const on = !out.has(Number(x.dataset.photo)); setPicked(x, on); x.classList.toggle('left-out', !on); };
     const flip = (p: Photo): void => { if (!out.delete(p.id)) out.add(p.id); for (const x of list.children) if (Number((x as HTMLElement).dataset.photo) === p.id) mark(x as HTMLElement); drawHead(); };

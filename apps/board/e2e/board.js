@@ -27,16 +27,16 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await page.click('.segs button:text-is("기능 단위")');
   step('기능 단위 칩: 프리셋 공유는 빠지고 공지도 빠지며 주소에 남는다', !(await page.$('[data-share=s1]')) && !(await page.$('.notice')) && page.url().includes('view=layer'), page.url());
   await page.click('.segs button:text-is("전체")');
-  await page.fill('.board-tools input[type=search]', '두 시간');
+  await page.fill('main > input[type=search]', '두 시간');
   step('제목에 없고 본문에 있는 말로 찾으면, 그 말이 든 데가 줄에 보인다', (await texts('.notice .fold-hint b')).join() === '두 시간' && !(await page.$('[data-share]')), (await texts('.fold-hint')).join(' | '));
-  await page.fill('.board-tools input[type=search]', '없는말');
+  await page.fill('main > input[type=search]', '없는말');
   step('검색이 공지와 공유를 함께 거른다', !(await page.$('.notice')) && !(await page.$('[data-share]')) && page.url().includes('q='));
-  await page.fill('.board-tools input[type=search]', '');
+  await page.fill('main > input[type=search]', '');
   await unfold('[data-share=s1]', '.flow-canvas');
   await shot('m-share');
-  step('공유를 펴면 블럭 그림·명령·한도와 판이 보이고 키는 없다', (await texts('[data-share=s1] .share-steps pre')).join() === '오늘의 보고를 쓴다'
+  step('공유를 펴면 블록 그림·명령·한도와 판이 보이고 키는 없다', (await texts('[data-share=s1] .share-steps pre')).join() === '오늘의 보고를 쓴다'
     && (await texts('[data-share=s1] .share-preview dt code')).includes('max_turns') && (await shareLine('[data-share=s1]')).join().includes('판 1') && !(await shareLine('[data-share=s1]')).join().includes('anthropic/'));
-  await page.click('[data-share=s1] .fold-body button:text-is("가져오기")');
+  await page.click('[data-share=s1] .fold-body button:text-is("가져오기…")');
   await page.waitForSelector('dialog[open] input[name=as]');
   step('가져올 이름은 공유의 이름이 기본이고, 내 키로 돈다고 말한다', (await page.inputValue('dialog[open] input[name=as]')) === 'daily'
     && (await texts('dialog[open]')).join().includes('anthropic'));
@@ -45,7 +45,7 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await page.waitForSelector('.toast.error');
   step('이미 있는 이름이면 까닭을 말한다', (await texts('.toast.error')).join().includes('이미 있는'), (await texts('.toast.error')).join());
   provoke(0);
-  await page.click('[data-share=s1] .fold-body button:text-is("가져오기")');
+  await page.click('[data-share=s1] .fold-body button:text-is("가져오기…")');
   await page.waitForSelector('dialog[open] input[name=as]');
   await page.fill('dialog[open] input[name=as]', 'morning');
   await page.click('dialog[open] button[type=submit]');
@@ -53,7 +53,7 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await page.waitForFunction(() => document.querySelector('[data-share=s1] .fold-body')?.textContent.includes('1번 가져감'), null, { timeout: 5000 }).catch(() => {});
   step('다른 이름이면 내 프리셋이 되고, 알림에 열기가 있으며 펴 둔 그 자리에서 가져간 수가 오른다', boardMock.board().mine.preset.some((x) => x.name === 'morning')
     && (await texts('.toast.ok button')).join() === '열기' && (await shareLine('[data-share=s1]')).join().includes('1번 가져감'), (await shareLine('[data-share=s1]')).join());
-  await page.click('.board-tools button:text-is("공유하기")');
+  await page.click('.page-head .head-tools button:text-is("공유하기…")');
   await page.waitForSelector('dialog[open] select[name=kind]');
   await page.selectOption('dialog[open] select[name=kind]', 'layer');
   step('공유할 수 없는 기능 단위는 고를 수 없고 까닭이 보인다', JSON.stringify(await texts('dialog[open] select[name=name] option')) === '["a hello tool (greeter)"]'
@@ -65,19 +65,19 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await page.waitForSelector(mineSel);
   await unfold(mineSel, '.flow-canvas');
   step('내 프리셋을 공유하면 내 공유가 맨 앞에 서고, 내 것에는 가져오기 대신 그것으로 가는 길이 있다', (await texts(`${mineSel} .desc`)).join() === '내 아침 보고' && (await page.$eval('.share', (e) => !!e.querySelector('.tag.ok')))
-    && !(await page.$(`${mineSel} button:text-is("가져오기")`)) && (await texts(`${mineSel} .fold-body .actions a`)).join() === '내 프리셋 열기');
+    && !(await page.$(`${mineSel} button:text-is("가져오기…")`)) && (await texts(`${mineSel} .fold-body .actions a`)).join() === '내 프리셋 열기');
   await page.click(`${mineSel} button.more`);
   await page.waitForSelector('.menu[role=menu]');
-  step('내 공유의 메뉴: 다시 공유·내리기 (관리자가 아니면 숨기기는 없다)', JSON.stringify(await menuItems()) === '["다시 공유","내리기"]', JSON.stringify(await menuItems()));
-  await pick('다시 공유');
+  step('내 공유의 메뉴: 다시 공유·내리기 (관리자가 아니면 숨기기는 없다)', JSON.stringify(await menuItems()) === '["다시 공유…","내리기…"]', JSON.stringify(await menuItems()));
+  await pick('다시 공유…');
   await page.waitForSelector('dialog[open] select[name=kind][disabled]');
   await page.click('dialog[open] button[type=submit]');
   await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes('판 2'), mineSel);
   step('다시 공유하면 같은 줄의 판이 오른다', (await page.$$(mineSel)).length === 1 && (await shareLine(':has(.tag.ok)')).join().includes('판 2') && (await texts(`${mineSel} .tag.ok`)).join() === '내 공유');
-  step('관리자가 아니면 공지 쓰기가 없다', !(await page.$('.board-tools button:text-is("공지 쓰기")')) && !(await page.$('.notice button.more')));
+  step('관리자가 아니면 공지 쓰기가 없다', !(await page.$('.page-head .head-tools button:text-is("공지 쓰기…")')) && !(await page.$('.notice button.more')));
   boardMock.boardAdmin(true);
   await open('/board', '.notice');
-  await page.click('.board-tools button:text-is("공지 쓰기")');
+  await page.click('.page-head .head-tools button:text-is("공지 쓰기…")');
   await page.waitForSelector('dialog[open] textarea[name=body]');
   await page.fill('dialog[open] input[name=title]', '새 기능');
   await page.fill('dialog[open] textarea[name=body]', '**공개 보드**가 열렸습니다.\n\n- 프리셋\n- 기능 단위');
@@ -96,7 +96,7 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   step('관리자가 쓴 공지가 고정 공지 다음에 서고, 펴면 마크다운으로 그려진다', JSON.stringify(await texts('.notice .fold-title')) === '["점검 안내","새 기능"]', JSON.stringify(await texts('.notice .fold-title')));
 // a version's notice waits for the administrator, and what stands in people's way is one list
   step('새 버전의 공지가, 배포가 건너뛴 판의 것과 하나로, 관리자를 기다린다', (await texts('.release b')).join() === '0.11.1–0.12.0 공지 2개가 하나로 준비되어 있습니다');
-  await page.click('.release button:text-is("읽고 올리기")');
+  await page.click('.release button:text-is("읽고 올리기…")');
   await page.waitForSelector('dialog[open] .writing-read li');
   step('읽고 올리기는 모은 판들의 글로 시작하고, 판마다 4000자를 받는다', (await page.$eval('dialog[open] input[name=title]', (i) => i.value)) === '0.11.1–0.12.0 업데이트 안내' && (await page.$eval('dialog[open] h2', (h) => h.textContent)) === '공지 쓰기'
     && (await page.$eval('dialog[open] textarea[name=body]', (x) => x.maxLength)) === 8000);
@@ -104,7 +104,7 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await page.click('.release button:text-is("올리지 않기")');
   await page.waitForFunction(() => !document.querySelector('.release'));
   await page.hover('header details.me summary');
-  await page.click('header details.me button:text-is("불편 알리기")');
+  await page.click('header details.me button:text-is("불편 알리기…")');
   await page.waitForSelector('dialog[open] textarea[name=report]');
   await page.fill('dialog[open] textarea[name=report]', '공유 카드의 메뉴가 안 열린다');
   step('불편 알리기: 어느 쪽에서나 이름 메뉴에 있고, 보던 쪽의 주소가 함께 간다', (await texts('dialog[open]')).join().includes('/board'));
@@ -133,8 +133,8 @@ run('board', async ({ page, step, open, texts, menuItems, pick, shot, sleep, pro
   await open('/board', '.notice');
     await page.click('[data-share=s1] button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('관리자의 남의 공유 메뉴: 숨기기·내리기', JSON.stringify(await menuItems()) === '["숨기기","내리기"]', JSON.stringify(await menuItems()));
-  await pick('숨기기');
+  step('관리자의 남의 공유 메뉴: 숨기기·내리기', JSON.stringify(await menuItems()) === '["숨기기…","내리기…"]', JSON.stringify(await menuItems()));
+  await pick('숨기기…');
   await page.waitForSelector('dialog[open] input[name=why]');
   await page.fill('dialog[open] input[name=why]', '확인 중');
   await page.click('dialog[open] button[type=submit]');

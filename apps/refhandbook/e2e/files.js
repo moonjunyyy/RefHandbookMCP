@@ -21,7 +21,7 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   const tools = () => texts('main .folder-tools > *');
   const rowSel = (name) => `main table.files tbody tr[data-name="${name}"]`;
   step('파일: 폴더의 항목(폴더 먼저)과 머리의 새 폴더 · 올리기 · 보기', JSON.stringify(await rowsOf()) === '["runs/","notes.txt"]'
-       && (await tools()).join() === '새 폴더,올리기,보기,⋯', JSON.stringify([await rowsOf(), await tools()]));
+       && (await tools()).join() === '새 폴더…,올리기…,보기,⋯', JSON.stringify([await rowsOf(), await tools()]));
   // a folder and a file are told apart by their marks and their words, and each says what it is, how large and when (portal-projects U58)
   step('폴더와 파일은 표식과 종류로 갈리고, 줄마다 종류 · 크기 · 수정한 때가 있다', !!(await page.$(`${rowSel('runs')} svg.is-dir`)) && !!(await page.$(`${rowSel('notes.txt')} svg.is-text`))
        && (await texts(`${rowSel('runs')} td.kind, ${rowSel('runs')} td.num`)).join() === '폴더,1개' && (await texts(`${rowSel('notes.txt')} td.kind, ${rowSel('notes.txt')} td.num`)).join() === 'TXT 글,18 B'
@@ -66,7 +66,7 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   await page.evaluate(() => fetch('/agents/api/v1/files/move', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, body: JSON.stringify({ from: 'runs/notes.txt', to: 'notes.txt' }) }));
   await open('/agents/files', 'main table');
   await menuOf('main table tbody tr:has-text("notes.txt")');
-  step('파일 줄의 오른쪽 클릭: 열기 · 내려받기 · 옮기기 · 브라우저에서 열기 · 정보 · 지우기', JSON.stringify(await menuItems()) === '["열기","내려받기","옮기기…","이름 바꾸기·옮기기…","브라우저에서 열기","정보…","지우기"]', JSON.stringify(await menuItems()));
+  step('파일 줄의 오른쪽 클릭: 열기 · 내려받기 · 옮기기 · 브라우저에서 열기 · 정보 · 지우기', JSON.stringify(await menuItems()) === '["열기","내려받기","옮기기…","이름 바꾸기·옮기기…","브라우저에서 열기","정보","지우기…"]', JSON.stringify(await menuItems()));
   let dl = page.waitForEvent('download');
   await pick('내려받기');
   step('파일 내려받기는 그 이름으로 저장된다', (await dl).suggestedFilename() === 'notes.txt');
@@ -75,7 +75,7 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   await page.waitForSelector('.menu[role=menu]');
   await pick('내려받기');
   step('폴더 내려받기는 zip 이다 (⋯ 메뉴)', (await dl).suggestedFilename() === 'runs.zip');
-  await page.click('main .folder-tools button:text-is("새 폴더")');
+  await page.click('main .folder-tools button:text-is("새 폴더…")');
   await page.fill('dialog[open] input', 'keep');
   await page.keyboard.press('Enter');
   await page.waitForSelector('main table tbody tr[data-name="keep"]');
@@ -109,15 +109,15 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   step('열린 파일: 내려받기 · 브라우저에서 열기 · ⋯, 그리고 그 글', (await texts('main .folder-tools button')).join() === '내려받기,브라우저에서 열기,⋯' && (await texts('main pre')).join() === 'remember the milk');
   await page.click('main .folder-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
-  step('열린 파일의 메뉴엔 열기가 없다', JSON.stringify(await menuItems()) === '["내려받기","옮기기…","한 단계 위로","이름 바꾸기·옮기기…","브라우저에서 열기","정보…","지우기"]', JSON.stringify(await menuItems()));
-  await pick('지우기');
+  step('열린 파일의 메뉴엔 열기가 없다', JSON.stringify(await menuItems()) === '["내려받기","옮기기…","한 단계 위로","이름 바꾸기·옮기기…","브라우저에서 열기","정보","지우기…"]', JSON.stringify(await menuItems()));
+  await pick('지우기…');
   step('지우기는 되돌릴 수 없다고 묻는다', (await texts('dialog[open] p')).join().includes('되돌릴 수 없습니다') && !!(await page.$('dialog[open] button.danger')));
   await page.click('dialog[open] button.danger');
   await page.waitForSelector('main p.empty');
   step('열린 파일을 지우면 그 폴더로 돌아간다', !handbookMock.work().has('keep/notes.txt') && page.url().endsWith('/agents/files?path=keep'), page.url());
   await open('/agents/files', 'main table');
   await menuOf('main table tbody tr[data-name="runs"]');
-  await pick('지우기');
+  await pick('지우기…');
   step('폴더를 지울 땐 그 안의 모든 것이라고 말한다', (await texts('dialog[open] p')).join().includes('폴더와 그 안의 모든 것'));
   await page.click('dialog[open] button.danger');
   await page.waitForFunction(() => !document.querySelector('main table') || ![...document.querySelectorAll('main table tbody tr')].some((r) => r.dataset.name === 'runs'));
@@ -128,13 +128,13 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   handbookMock.work().set('keep', null);
   await open('/agents/files', 'main section');
   let chooser = page.waitForEvent('filechooser');
-  await page.click('main .folder-tools button:text-is("올리기")');
+  await page.click('main .folder-tools button:text-is("올리기…")');
   await (await chooser).setFiles([{ name: 'hello.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('0123456789abcdefXYZ') }]);
   await page.waitForSelector('main table tbody tr:has-text("hello.bin")');
   step('올리기: 고른 파일이 조각으로 가서 이 폴더에 선다', handbookMock.work().get('hello.bin') === '0123456789abcdefXYZ', JSON.stringify(handbookMock.work().get('hello.bin')));
   provoke(409);  // the taken name's answer: the scenario provokes it
   chooser = page.waitForEvent('filechooser');
-  await page.click('main .folder-tools button:text-is("올리기")');
+  await page.click('main .folder-tools button:text-is("올리기…")');
   await (await chooser).setFiles([{ name: 'hello.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('again') }]);
   await page.waitForSelector('dialog[open]');
   step('같은 이름이 있으면 덮어쓰지 않는다고 묻는다', (await texts('dialog[open] p')).join().includes('덮어쓰지 않습니다'), JSON.stringify(await texts('dialog[open] p')));
@@ -159,14 +159,14 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   const headActs = tools;
   await page.click('main table tbody tr[data-name="notes.txt"] td.pick input');
   await page.click('main table tbody tr[data-name="runs"] td.pick input', { modifiers: ['Shift'] });
-  step('고르면 머리가 고른 것의 동작으로 바뀐다 (Shift 로 이어 고름)', JSON.stringify(await headActs()) === '["2개 고름","내려받기","옮기기…","지우기","고르기 해제"]'
+  step('고르면 머리가 고른 것의 동작으로 바뀐다 (Shift 로 이어 고름)', JSON.stringify(await headActs()) === '["2개 고름","내려받기","옮기기…","지우기…","고르기 해제"]'
        && (await page.$$('main table tbody tr.picked')).length === 2 && (await page.$eval('main table thead input', (e) => e.indeterminate)), JSON.stringify(await headActs()));
   dl = page.waitForEvent('download');
   await page.click('main .folder-tools button:text-is("내려받기")');
   step('고른 것은 한 zip 으로 내려받는다', (await dl).suggestedFilename() === 'work.zip');
   await page.keyboard.press('Escape');
   await sleep(150);
-  step('Esc 가 고른 것을 풀고 머리를 돌려놓는다', (await headActs()).join() === '새 폴더,올리기,보기,⋯' && (await page.$$('main table tbody tr.picked')).length === 0, JSON.stringify(await headActs()));
+  step('Esc 가 고른 것을 풀고 머리를 돌려놓는다', (await headActs()).join() === '새 폴더…,올리기…,보기,⋯' && (await page.$$('main table tbody tr.picked')).length === 0, JSON.stringify(await headActs()));
   await page.click('main table tbody tr:has-text("notes.txt") td.pick input');
   await page.click('main table tbody tr[data-name="runs"] td.pick input');
   await page.click('main .folder-tools button:text-is("옮기기…")');
@@ -231,29 +231,29 @@ run('files', async ({ page, step, open, texts, box, menuOf, menuItems, pick, sho
   step('보기를 누르면 숨긴 이름도 서고, 감추면 다시 빠진다', (await rowsOf()).includes('.env') && !!(await page.$('tr.hidden-name')) && mock.get('site', 'prefs').files?.hidden === true, JSON.stringify(await rowsOf()));
   await page.click('main .folder-tools button:text-is("보기")');
   await page.waitForSelector('.menu[role=menu]');
-  step('보기 메뉴: 정렬 넷과 숨긴 항목', JSON.stringify(await menuItems()) === '["이름","종류","크기","수정한 때","숨긴 항목 감추기"]', JSON.stringify(await menuItems()));
+  step('보기 메뉴: 정렬 넷과 숨긴 항목', JSON.stringify(await menuItems()) === '["이름","종류","크기","바뀐 때","숨긴 항목 감추기"]', JSON.stringify(await menuItems()));
   await pick('이름');
   await page.keyboard.press('.');
   await sleep(150);
   step('이름순으로, 점(.) 키가 숨긴 항목을 켜고 끈다', (await rowsOf()).join() === 'runs/,big.bin,notes.txt,tool', JSON.stringify(await rowsOf()));
   await menuOf(rowSel('runs'));
-  await pick('정보…');
+  await pick('정보');
   await page.waitForSelector('dialog[open] .file-about');
   const about = (await texts('dialog[open] .file-about')).join();
   step('정보: 종류 · 안에 든 것 · 권한 · 위치', about.includes('파일 2개') && about.includes('rwxr-xr-x (755)') && about.includes('/work/runs'), about);
   await page.keyboard.press('Escape');
   // the directories the policies mount stand beside the workspace, one chip each (portal-projects U57)
-  step('마운트된 폴더가 /work 옆에 있다', (await texts('main .place-switch a')).join() === '/work,/Vault,/Workspace', JSON.stringify(await texts('main .place-switch a')));
-  await page.click('main .place-switch a:has-text("/Workspace")');
+  step('마운트된 폴더가 /work 옆에 있다', (await texts('main .page-head nav.segs a')).join() === '/work,/Vault,/Workspace', JSON.stringify(await texts('main .page-head nav.segs a')));
+  await page.click('main .page-head nav.segs a:has-text("/Workspace")');
   await page.waitForSelector(rowSel('README.md'));
   step('마운트된 폴더도 같은 폴더 페이지로 열린다 — 어느 컨테이너가 붙였는지와 함께', page.url().endsWith('/agents/files/cccc000011112222') && (await rowsOf()).join() === 'NNG-lean/,OnlineViL/,RefHandbookMCP/,src/,README.md' && (await texts('main .meta')).join().includes('컨테이너 dev'), JSON.stringify([page.url(), await rowsOf(), await texts('main .meta')]));
   await menuOf(rowSel('README.md'));
-  await pick('지우기');
+  await pick('지우기…');
   step('거기서 지우면 그 폴더의 .trash 로 간다고 묻는다', (await texts('dialog[open] p')).join().includes('.trash 로 옮깁니다'), JSON.stringify(await texts('dialog[open] p')));
   await page.keyboard.press('Escape');
-  await page.click('main .place-switch a:has-text("/Vault")');
+  await page.click('main .page-head nav.segs a:has-text("/Vault")');
   await page.waitForSelector(rowSel('Papers'));
   await menuOf(rowSel('index.md'));
-  step('쓰기를 허용하지 않은 마운트는 읽기만 한다: 만들기 · 옮기기 · 지우기가 없다', (await tools()).join() === '보기,⋯' && JSON.stringify(await menuItems()) === '["열기","내려받기","브라우저에서 열기","정보…"]' && (await texts('main .meta')).join().includes('읽기 전용'), JSON.stringify([await tools(), await menuItems()]));
+  step('쓰기를 허용하지 않은 마운트는 읽기만 한다: 만들기 · 옮기기 · 지우기가 없다', (await tools()).join() === '보기,⋯' && JSON.stringify(await menuItems()) === '["열기","내려받기","브라우저에서 열기","정보"]' && (await texts('main .meta')).join().includes('읽기 전용'), JSON.stringify([await tools(), await menuItems()]));
   await page.keyboard.press('Escape');
-}, { width: 1100, height: 820, apps: ['refhandbook'] });
+}, { width: 1100, height: 900, apps: ['refhandbook'] });

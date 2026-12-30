@@ -57,4 +57,5 @@ until then is kept by the tab.
 
 ## Not here yet
 
-Planned against done, and how a week changed over months: both need what the person measures or keeps (모음), which has no app yet.
+How a week changed over months: it needs what the person measures or keeps (모음), which has no app yet. Planned against done stands on
+the to-dos' page (docs/todo.md).

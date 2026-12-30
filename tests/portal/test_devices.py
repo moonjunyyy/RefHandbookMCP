@@ -112,7 +112,7 @@ def test_a_store_with_no_file_has_no_devices_and_makes_none_until_one_is_remembe
 def test_a_device_is_named_by_its_browser_and_system():
     assert label_of("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36") == "Chrome · Windows"
     assert label_of("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1") == "Safari · iPhone"
-    assert label_of("") == "—"
+    assert label_of("") == "-"
 
 
 # ── the sign-in ───────────────────────────────────────────────────────────

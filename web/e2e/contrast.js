@@ -35,7 +35,7 @@ const MEASURE = (scope) => {
   const out = [];
   for (const el of root.querySelectorAll('*')) {
     if (el.tagName === 'INPUT' && ['checkbox', 'radio', 'range'].includes(el.type)) continue;  // no text of its own
-    if (!['BUTTON', 'SPAN', 'P', 'SUMMARY', 'H1', 'H2', 'H3', 'LABEL', 'A', 'LI', 'TD', 'TH', 'KBD', 'SMALL', 'B', 'STRONG', 'EM', 'text', 'INPUT', 'OUTPUT', 'OPTION', 'SELECT', 'TEXTAREA', 'CODE', 'DIV', 'TIME'].includes(el.tagName)) continue;  // a DIV counts when it has text of its own (the grid heads)
+    if (!['BUTTON', 'SPAN', 'P', 'SUMMARY', 'H1', 'H2', 'H3', 'LABEL', 'A', 'LI', 'TD', 'TH', 'KBD', 'SMALL', 'B', 'STRONG', 'EM', 'text', 'INPUT', 'OUTPUT', 'OPTION', 'SELECT', 'TEXTAREA', 'CODE', 'DIV', 'TIME', 'DT', 'DD'].includes(el.tagName)) continue;  // a DIV counts when it has text of its own (the grid heads)
     const text = (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? el.value || el.placeholder : el.tagName === 'SELECT' ? el.value : el.textContent || '').trim();
     if (!text) continue;
     const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
@@ -76,7 +76,7 @@ const MEASURE = (scope) => {
   // the main page, with every kind of widget; the name menu; editing; the widget dialog
   await visit('/calendar', '.cal-grid');  // an event for today, so the calendar's widget has a row
   await page.click('.cal-day.today');
-  await page.click('.cal-day-panel button:text-is("+ 일정")');
+  await page.click('.cal-day-panel button:text-is("새 일정…")');
   await page.waitForSelector('dialog[open]');
   await page.fill('dialog input[name=summary]', '랩 미팅');
   await page.check('dialog label.check input');
@@ -95,9 +95,19 @@ const MEASURE = (scope) => {
   await page.hover('.widget[data-widget=today]');
   await page.click('.widget[data-widget=today] .widget-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
-  await page.click('.menu[role=menu] .menu-item:has(strong:text-is("설정"))');
+  await page.click('.menu[role=menu] .menu-item:has(strong:text-is("설정…"))');
   await page.waitForSelector('dialog[open] select[name=calendar]');
   await measure('widget-settings', 'dialog');
+  await page.keyboard.press('Escape');
+  // the bar's editor, some of the apps under its line, one of those pointed at
+  await page.hover('header details.nav-more > summary');
+  await page.click('header details.nav-more button:text-is("앱 바 편집…")');
+  await page.press('dialog[open] .bar-edit-line .grip', 'Home');
+  await page.press('dialog[open] .bar-edit-line .grip', 'ArrowDown');
+  await page.hover('dialog[open] .bar-edit > li:last-child');
+  await page.waitForTimeout(300);
+  await measure('bar-edit', 'dialog');
+  await page.press('dialog[open] .bar-edit-line .grip', 'End');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(100);
   await menuAt('.widget[data-widget=tasks] ul.tasks li');
@@ -127,7 +137,7 @@ const MEASURE = (scope) => {
   // the store and an app's page (one new app, so the "new" tag shows)
   await visit('/apps', '.catalog .store-card');
   await measure('store');
-  await visit('/app/vault', '.store-head');
+  await visit('/app/vault', '.page-head .app-icon');
   await measure('app');
   await visit('/settings', '.value');
   await measure('settings');
@@ -175,7 +185,7 @@ const MEASURE = (scope) => {
   await page.click('.day-list .cal-ev');
   await page.waitForSelector('.peek');
   await measure('peek', '.peek');
-  await page.click('.peek button:text-is("편집")');
+  await page.click('.peek button:text-is("편집…")');
   await page.waitForSelector('dialog[open]');
   await measure('event', 'dialog');
   await page.keyboard.press('Escape');
@@ -194,6 +204,15 @@ const MEASURE = (scope) => {
   await measure('today');
   await page.setViewportSize({ width: 1100, height: 820 });
 
+  // the to-dos as bars, one row under the pointer with its particulars
+  mock.of('calendar').addTask({ text: '늦게 끝낸 것', due: '2026-01-02', done: true, done_at: +now / 1000, updated: +now / 1000 });
+  mock.of('calendar').addTask({ text: '오늘까지인 것', due: mock.today() });
+  await visit('/todo?v=all&as=plan', '.span-row');
+  await page.hover('.span-row:has(.bad) .span-track');
+  await measure('plan', 'main');
+  await page.hover('.span-row:not(:has(.bad)) .span-track');
+  await measure('plan-row', 'main');
+
   // the notes: read, with a search's hits; edited
   await visit('/vault', '.note-body .katex');
   await measure('notes');
@@ -203,12 +222,12 @@ const MEASURE = (scope) => {
   await page.click('.note-head label.switch input');
   await page.waitForSelector('textarea.editor');
   await measure('editor', 'main');
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await measure('vault-menu', '.menu[role=menu]');
   await page.keyboard.press('Escape');
   // a vault that is not ready: the status card; the add dialog
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await page.click('.menu[role=menu] .menu-item:has(strong:text-is("볼트 추가…"))');
   await page.waitForSelector('dialog[open] input[name=sub]');
@@ -218,7 +237,7 @@ const MEASURE = (scope) => {
   await page.waitForSelector('dialog[open] h2:text-is("폴더 만들기")');  // a folder that is not there: asked about first
   await measure('vault-missing', 'dialog[open]');
   await page.click('dialog[open] button:text-is("취소")');
-  await page.click('.vault-side .vault-head button.more');
+  await page.click('.page-head .head-tools button.more');
   await page.waitForSelector('.menu[role=menu]');
   await page.click('.menu[role=menu] .menu-item:has(strong:text-is("볼트 추가…"))');
   await page.waitForSelector('dialog[open] input[name=sub]');
@@ -259,6 +278,24 @@ const MEASURE = (scope) => {
   await visit('/mail/boxes', '.mail-box');
   await measure('mail-boxes', 'main');
   await page.setViewportSize({ width: 1100, height: 820 });
+
+  // the books: the bars with a category picked and its particulars up, what is pasted and read, what the notes say that was not understood
+  const books = mock.of('budget');
+  await visit('/budget', '.budget-items li');
+  await page.click('.budget-name:text-is("책")');
+  await page.waitForFunction(() => document.querySelectorAll('.budget-items li').length === 2);
+  await page.waitForTimeout(600);  // the rows come into sight, and what scrolls puts the particulars away
+  await page.hover('.span-row[data-span="out:책"] .span-track', { position: { x: 40, y: 6 } });
+  await page.hover('.span-row[data-span="out:책"] .span-track', { position: { x: 60, y: 9 } });
+  await page.waitForSelector('.span-card:not([hidden])');
+  await measure('budget', 'main');
+  await page.mouse.move(2, 2);
+  await page.fill('.budget-field textarea', '날짜\t내용\t금액\n12/1\t점심\t9,000\n12/2\t저녁\t약간');
+  await page.waitForSelector('.budget-put');
+  await measure('budget-paste', 'main');
+  await books.write('가계부/2025-03.md', '# 3월\n\n| 분류 | 금액 |\n|---|---|\n| 식비 | 300,000 |\n');
+  await visit('/budget?at=2025-03', '.budget-asks li');
+  await measure('budget-asks', 'main');
 
   // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
   boardMock.boardAdmin(true);

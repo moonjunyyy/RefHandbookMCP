@@ -10,7 +10,7 @@
 // page is the thing to do: add one — a folder inside the storage the site offers, chosen from its roots.
 // A vault that is not ready is a card: its standing, why, and what to do next (R11).
 
-import { api, ApiError, button, choice, dialog, empty, flash, frame, go, h, help, href, keys, main, menuButton, message, onMenu, pageHead, parts, primaryLink, replace, tag, title, toggle } from '/auth/static/site.js';
+import { api, ApiError, button, clock, count, dialog, empty, flash, frame, go, h, help, href, keys, main, menuButton, message, onMenu, pageHead, parts, primaryLink, replace, sectionHead, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { beside } from '/apps/site/shared/1/beside.js';
@@ -112,7 +112,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   const roots: Json[] = listed.places ?? (listed.roots ?? []).map((path: string) => ({ path }));  // the places a vault may be, with whose each is
   if (!have.length) {  // nothing yet: adding one is the page
     replace(main(), pageHead(t('노트')),
-      h('p', { class: 'actions' }, button(t('볼트 추가'), async () => { if (await addVault(roots)) await vault(ctx); }),
+      h('p', { class: 'actions' }, button(t('볼트 추가…'), async () => { if (await addVault(roots)) await vault(ctx); }),
         help(t('볼트는 내 저장소 안의 폴더입니다 — Obsidian 이 여는 그 폴더. 하나 등록하면 여기서 읽고 씁니다.'))));
     return;
   }
@@ -132,29 +132,25 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       { label: t('경로'), detail: current.path, run: () => copyText(current.path) },
       ...(current.group && href('project', current.group) ? [{ label: t('프로젝트 보기'), run: () => go(href('project', current.group)!) }] : []),
       { label: t('다시 시도'), detail: t('폴더를 고친 뒤'), disabled: current.status === 'ok', run: async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(ctx, current.id); } },
-      { label: t('볼트 빼기'), danger: true, detail: t('파일은 남습니다'), run: async () => { if (await removeVault(current)) { try { localStorage.removeItem(LAST); } catch { /* off */ } await vault(ctx); } } } ] },
+      { label: t('볼트 빼기…'), danger: true, detail: t('파일은 남습니다'), run: async () => { if (await removeVault(current)) { try { localStorage.removeItem(LAST); } catch { /* off */ } await vault(ctx); } } } ] },
     { items: [{ label: t('볼트 추가…'), run: async () => { if (await addVault(roots)) await vault(ctx, current.id, opened?.path ?? ''); } }] }];
 
-  function vaultHead(): HTMLElement {
-    return h('div', { class: 'vault-head' },
-      have.length > 1 ? choice(have.map(x => [x.id, nameOf(x)] as [string, string]), current.id, id => go(`/vault/${id}`), { 'aria-label': t('볼트') })
-        : h('span', { class: 'vault-name' }, nameOf(current)),
-      menuButton(vaultMenu, t('볼트 설정')));
-  }
+  // its name, the other vaults a page each beside it, what is done to it
+  const vaultHead = (): HTMLElement => pageHead(nameOf(current), have.map(x => ({ href: `/vault/${x.id}`, label: nameOf(x) })), undefined, { tools: menuButton(vaultMenu, t('볼트 설정')) });
 
   if (current.status !== 'ok') {  // not ready: the card says where it stands and what to do (R11)
     const [word, kind] = STATUS[current.status] ?? STATUS.error;
-    replace(main(), pageHead(t('노트')), vaultHead(),
+    replace(main(), vaultHead(),
       h('div', { class: 'card vault-status' },
-        h('div', { class: 'item-head' }, h('h2', null, current.name), tag(t(word), kind)),
+        sectionHead({ name: [current.name, ' ', tag(t(word), kind)] }),
         h('p', { class: 'vault-path' }, h('code', null, current.path)),
         h('p', { class: 'reason' }, current.reason || t('볼트를 준비하는 중입니다. 잠시 뒤 다시 여세요.')),
         h('p', { class: 'actions' },
-          current.missing && button(t('폴더 만들기'), async () => { if (await makeFolder(current)) await vault(ctx, current.id); }),
+          current.missing && button(t('폴더 만들기…'), async () => { if (await makeFolder(current)) await vault(ctx, current.id); }),
           button(t('다시 시도'), async () => { await vaults.post(`/vaults/${current.id}/retry`); await vault(ctx, current.id); }, current.missing ? 'secondary' : undefined),
-          button(t('이름 바꾸기'), async () => { if (await renameVault(current)) await vault(ctx, current.id); }, 'secondary'),
-          button(t('볼트 빼기'), async () => { if (await removeVault(current)) { try { localStorage.removeItem(LAST); } catch { /* off */ } await vault(ctx); } }, 'secondary'),
-          button(t('다른 볼트 추가'), async () => { if (await addVault(roots)) await vault(ctx); }, 'link'))));
+          button(t('이름 바꾸기…'), async () => { if (await renameVault(current)) await vault(ctx, current.id); }, 'secondary'),
+          button(t('볼트 빼기…'), async () => { if (await removeVault(current)) { try { localStorage.removeItem(LAST); } catch { /* off */ } await vault(ctx); } }, 'secondary'),
+          button(t('다른 볼트 추가…'), async () => { if (await addVault(roots)) await vault(ctx); }, 'link'))));
     return;
   }
 
@@ -208,7 +204,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
     remove: async ps => { for (const p of ps) await v.del(`/file?path=${encodeURIComponent(p)}`); },
     removal: es => [es.length === 1 ? [es[0].path, ' '] : null, h('span', { class: 'muted small' }, t('(.trash 로 옮깁니다)'))],
     trash: '.trash',
-    newFile: { label: t('새 노트'), here: t('여기에 새 노트…'), make: async q => {
+    newFile: { label: t('새 노트…'), here: t('여기에 새 노트…'), make: async q => {
       const p = /\.\w+$/.test(q) ? q : `${q}.md`;
       await v.put(`/file?path=${encodeURIComponent(p)}`, { text: `# ${p.split('/').pop()!.replace(/\.md$/, '')}\n\n` });
       return p;
@@ -282,7 +278,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   function drawTree(): void {
     replace(found, files.tree);
   }
-  replace(aside, vaultHead(), search, files.head(() => folder), way, found);
+  replace(aside, search, files.head(() => folder), way, found);
   drawTree();
   // ?q=… opens the page on a search (the main page's tags widget leads here with a tag)
   const asked = new URLSearchParams(location.search).get('q');
@@ -293,19 +289,19 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
     v.get(`/links?path=${encodeURIComponent(path)}`).then(r => {
       if (opened?.path !== path) return;  // another note meanwhile
       const list: string[] = r.backlinks;
-      replace(slot, h('details', { class: 'help backlinks' }, h('summary', null, t('백링크 {n}', { n: list.length })),
+      replace(slot, h('details', { class: 'help backlinks' }, h('summary', null, t('백링크'), count(list.length)),
         list.length ? h('ul', { class: 'plain' }, list.map(p => h('li', null, h('a', { href: noteHref(current.id, p) }, p.replace(/\.md$/, ''))))) : empty(t('없음'))));
     }).catch(() => { /* the links are a convenience: the note stands without them */ });
   }
   /** The to-dos and events linked to the note (docs/todo.md), as the backlinks are: they come after it. */
   function joined(slot: HTMLElement, path: string): void {
-    const list = h('div'), count = h('summary', null, t('이어진 것'));
-    const said = () => { const n = list.querySelectorAll('.linked li').length; replace(count, n ? t('이어진 것 {n}', { n }) : t('이어진 것')); };
+    const list = h('div'), name = h('summary', null, t('이어진 것'));
+    const said = () => { const n = list.querySelectorAll('.linked li').length; replace(name, t('이어진 것'), n > 0 && count(n)); };
     void parts('todo').then(async todo => {
       await todo?.linked(list, `note:${current.id}/${path}`, { add: ['task'], name: path.replace(/\.md$/, ''), group: current.group ?? '', changed: said });
       if (!todo || opened?.path !== path) return;
       said();
-      replace(slot, h('details', { class: 'help backlinks joined' }, count, list));
+      replace(slot, h('details', { class: 'help backlinks joined' }, name, list));
     }).catch(() => { /* no calendar here */ });
   }
 
@@ -323,7 +319,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
 
   async function drawNote(): Promise<void> {
     if (!opened) {
-      replace(article, empty(t('노트가 없습니다.')), h('p', { class: 'actions' }, button(t('새 노트'), () => files.newFile(folder))));
+      replace(article, empty(t('노트가 없습니다.')), h('p', { class: 'actions' }, button(t('새 노트…'), () => files.newFile(folder))));
       return;
     }
     const o = opened;
@@ -333,7 +329,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       else if (!await leaveEditor()) editorToggle.querySelector('input')!.checked = true;
     });
     // its title alone: where it is, the path beside it says
-    const heading = h('h1', null, o.path.split('/').pop()!.replace(/\.md$/, ''));
+    const heading = h('h2', { class: 'note-title' }, o.path.split('/').pop()!.replace(/\.md$/, ''));
     const head = onMenu(h('div', { class: 'note-head' },
       heading,
       h('span', { class: 'actions' },
@@ -364,10 +360,10 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       const r = await fetchPut(`/file?path=${encodeURIComponent(o.path)}`, { text: submitted }, o.sha256);
       o.text = submitted; o.sha256 = r.sha256;
       if (ta.value !== submitted) { replace(saved, t('아직 저장하지 않은 변경이 있습니다.')); return; }
-      replace(saved, t('저장됨 {time}', { time: new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }));
+      replace(saved, t('저장됨 {time}', { time: clock(new Date()) }));
     });
     ta.addEventListener('keydown', ev => { if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') { ev.preventDefault(); save.click(); } });
-    replace(article, head, ta, h('p', { class: 'actions' }, save, ' ', saved, ' ', button(t('지우기'), () => files.remove([noteEntry(o.path)]), 'danger')));
+    replace(article, head, ta, h('p', { class: 'actions' }, save, ' ', saved, ' ', button(t('지우기…'), () => files.remove([noteEntry(o.path)]), 'secondary danger-text')));
     ta.focus();
   }
 
@@ -422,7 +418,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   const page = h('div', { class: 'vault', onclick: within });
   rail = beside(page, aside, found, t('목록'), nameOf(current));
   page.append(rail.el, article);
-  replace(main(), page);
+  replace(main(), vaultHead(), page);
   ctx.guard(page, dirty);
   await open(path);
 }

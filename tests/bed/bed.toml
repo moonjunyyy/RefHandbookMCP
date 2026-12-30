@@ -29,8 +29,8 @@ by    = ["mina", "jun", "sora", "theo"]
 at    = ["/account/api/v1/me", "/account/api/v1/projects", "/calendar/api/v1/calendars", "/calendar/api/v1/events?from=2026-01-01&to=2027-01-01",
          "/calendar/api/v1/tasks?list=every", "/vault/api/v1/vaults", "/vault/api/v1/storage", "/photos/api/v1/libraries", "/blog/api/v1/posts",
          "/board/api/v1/", "/board/api/v1/reports", "/apps/site/api/store/prefs", "/apps/wordgen/api/store", "/apps/site/api/v1/offers", "/auth/api/v1/acting",
-         "/approvals/api/v1/overview"]
-moves = ["limits", "tables", "version", "release", "at", "seen", "used", "last"]
+         "/approvals/api/v1/overview", "/mail/api/v1/boxes", "/mail/api/v1/rules", "/mail/api/v1/messages"]
+moves = ["limits", "tables", "version", "release", "at", "seen", "used", "last", "catalogue", "common"]  # the last two: what the site calls its own functions
 [seen.each]
 "/calendar/api/v1/calendars calendars" = "/calendar/api/v1/events?from=2026-01-01&to=2027-01-01&cal={id}"
 "/vault/api/v1/vaults vaults"          = "/vault/api/v1/vaults/{id}/tree"
@@ -88,3 +88,19 @@ rev  = "a1f201c"
 [[layer]]
 name = "0.33.0"
 rev  = "607f04c"
+
+[[layer]]
+name = "0.34.0"
+rev  = "34a8922"
+
+[[layer]]
+name = "0.35.0"
+rev  = "e86cd00"
+
+[[layer]]
+name = "0.36.0"
+rev  = "fca749b"
+
+[[layer]]
+name = "0.37.0"
+rev  = "65bcf52"

@@ -1,11 +1,11 @@
 // What was received, the newest first, looked through by words and by the rule that let it in; and the message that is open beside
 // it (where there is no room for both, in its place). While a mailbox is being read the list fills by itself.
 
-import { button, choice, empty, flash, frame, h, keys, link, main, message, pageHead, primaryLink, replace, section, title } from '/auth/static/site.js';
+import { brief, button, choice, empty, flash, frame, h, keys, link, main, message, pageHead, primaryLink, replace, section, title } from '/auth/static/site.js';
 import type { AppContext, Child } from '/auth/static/site.js';
 import { connect } from './connect';
 import { t } from './i18n';
-import { brief, follow, mail, n, who } from './lib';
+import { follow, mail, n, who } from './lib';
 import type { Box, Boxes, Listed, Short } from './lib';
 import { read } from './read';
 
@@ -36,7 +36,7 @@ export async function list(id: string, ctx: AppContext): Promise<void> {
       h('span', { class: 'mail-who' }, unread(m) && h('span', { class: 'mail-unread', title: t('안 읽음') }, h('span', { class: 'mail-new', 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, t('안 읽음'))), who(m.from)),
       h('span', { class: 'mail-line' }, h('span', { class: 'mail-subject' }, m.star && '★ ', m.subject || t('(제목 없음)')), ' ', h('span', { class: 'mail-begins' }, m.begins)),
       h('span', { class: 'mail-more' }, m.files > 0 && h('span', { class: 'badge' }, t('첨부 {n}', { n: m.files })), !rule && d.rules.length > 1 && names.length > 0 && h('span', { class: 'mail-rule' }, names.join(', '))),
-      h('time', { class: 'mail-when', datetime: new Date(m.at * 1000).toISOString() }, brief(m.at)));
+      h('time', { class: 'mail-when', datetime: new Date(m.at * 1000).toISOString() }, brief(new Date(m.at * 1000))));
     a.addEventListener('click', ev => { if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return; ev.preventDefault(); ev.stopPropagation(); void show(m.id); });
     return h('li', { class: unread(m) ? 'unread' : null, 'data-id': m.id }, a);
   };
@@ -47,7 +47,7 @@ export async function list(id: string, ctx: AppContext): Promise<void> {
     replace(foot, !all.length ? h('span', { class: 'empty muted' }, q || rule || box ? t('찾는 메일이 없습니다.') : there.boxes.some(b => b.reading) ? t('메일함을 훑고 있습니다. 맞는 메일이 나오는 대로 섭니다.') : t('아직 맞는 메일이 없습니다.')) : d.more && button(t('더 보기'), more, 'secondary'));
   }
   function state(): void {
-    const wrong = (b: Box): Child => h('p', { class: `flash ${b.stopped ? 'error' : 'info'}` }, h('b', null, b.address), ' ', b.why, ' ', link(b.state === 'rule' ? '/mail/rules' : '/mail/boxes', b.state === 'rule' ? t('받을 것 고치기') : t('메일함 보기')));
+    const wrong = (b: Box): Child => h('p', { class: `flash ${b.stopped ? 'error' : 'info'}` }, h('b', null, b.address), ' ', b.why, ' ', link(b.state === 'rule' ? '/mail/rules' : '/mail/boxes', b.state === 'rule' ? t('받을 것 편집') : t('메일함 보기')));
     const busy = there.boxes.filter(b => b.reading && b.through < 1);
     replace(said, there.boxes.filter(b => b.why).map(wrong), busy.length > 0 && h('p', { class: 'small muted', role: 'status' }, t('메일함을 훑는 중입니다: {share}', { share: busy.map(b => (there.boxes.length > 1 ? `${b.address} ` : '') + `${Math.floor(b.through * 100)}%`).join(', ') })));
   }
@@ -85,7 +85,7 @@ export async function list(id: string, ctx: AppContext): Promise<void> {
       if (!first) got.el.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
       if (page.getBoundingClientRect().top < 0) page.scrollIntoView({ block: 'start' });
       rows.querySelector(`[data-id="${mid}"]`)?.scrollIntoView({ block: 'nearest' });
-    } catch (e) { if (open === mid) replace(one, h('div', { class: 'card' }, h('p', { class: 'mail-back' }, button(t('← 목록'), () => { void show(''); }, 'link')), empty(message(e)))); }
+    } catch (e) { if (open === mid) replace(one, h('div', { class: 'card' }, h('p', { class: 'mail-back' }, button(t('목록'), () => { void show(''); }, 'link up')), empty(message(e)))); }
   }
   const step = (by: number): void => { const i = all.findIndex(x => x.id === open), to = all[i < 0 ? 0 : i + by]; if (to) void show(to.id); };
 

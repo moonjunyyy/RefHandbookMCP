@@ -61,7 +61,7 @@ const EN = {
   "앱": "Apps",
   "설정": "Settings",
   "내 블로그": "My blog",
-  "글 쓰고 고치기": "Write and edit",
+  "글 쓰기와 편집": "Write and edit",
   "내 블로그 만들기": "Make my blog",
   "사이트로": "To the site",
   "로그아웃": "Sign out",
@@ -69,10 +69,11 @@ const EN = {
   "밝게 보기": "Light",
   "어둡게 보기": "Dark",
   "도움말": "Help",
-  "보기": "See it",
+  "보기": "View",
   "보내기": "Send",
   "내용": "Text",
   "불편 알리기": "Report a problem",
+  "불편 알리기…": "Report a problem…",
   "무엇을 하려다 어디서 막혔나요?": "What were you doing, and where did it stop you?",
   "화면의 주소 {at} 이 함께 가고, 나와 관리자만 봅니다.": "The page’s address {at} goes with it. Only you and the administrators see it.",
   "알렸습니다. 답은 보드의 제보에 남습니다.": "Reported. The answer will be under Reports on the board.",
@@ -81,7 +82,6 @@ const EN = {
   "이 화면의 파일이 오지 않았습니다. 새로 고침하면 다시 받습니다.": "The files of this page did not come. Reload to fetch them again.",
   "쓰던 글을 버릴까요?": "Throw away what you were writing?",
   "확인": "OK",
-  "저장": "Save",
   "취소": "Cancel",
   "열기": "Open",
   "메뉴": "Menu",
@@ -100,11 +100,13 @@ const EN = {
   "많음": "Many",
   "오늘": "Today",
   "가장 많은 날 {n}": "Busiest day {n}",
-  "더보기": "More",
   "앱 바 편집…": "Edit the app bar…",
   "앱 가게": "App store",
-  "{app} 앞으로": "Move {app} up",
-  "{app} 뒤로": "Move {app} down",
+  "⋯ 안에 둘 앱": "Apps kept in ⋯",
+  "여기 아래로 끌어 내리세요": "Drag apps below this line",
+  "끌어서 옮기기 (키보드는 ↑ ↓)": "Drag to move (↑ ↓ by keyboard)",
+  "{name} 옮기기": "Move {name}",
+  "{all}개 가운데 {n}번째": "{n} of {all}",
   "앱 바 편집": "The app bar"
 };
 const LANGS = [["ko", "한국어"], ["en", "English"]];
@@ -613,6 +615,160 @@ async function late(load2) {
   await speak();
   return mod;
 }
+const grip = (name) => h("button", { type: "button", class: "grip", title: t("끌어서 옮기기 (키보드는 ↑ ↓)"), "aria-label": t("{name} 옮기기", { name }), "aria-keyshortcuts": "ArrowUp ArrowDown Home End" });
+const OWN = "a, button, input, select, textarea, label, summary, [contenteditable]";
+const SLIDE$1 = { duration: 160, easing: "cubic-bezier(.3, .7, .3, 1)" };
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function scroller(el) {
+  for (let x = el.parentElement; x; x = x.parentElement) {
+    if (x.scrollHeight > x.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(x).overflowY)) return x;
+    if (x.tagName === "DIALOG") return null;
+  }
+  return document.scrollingElement;
+}
+function sortable(list, moved) {
+  const rows = () => [...list.children].filter((x) => x instanceof HTMLElement && !!x.querySelector(".grip"));
+  const grips = () => rows().map((r) => r.querySelector(".grip"));
+  let carrying = false;
+  function put(from, to, held) {
+    const all = rows(), was = all.map((r) => r.getBoundingClientRect().top);
+    for (const r of all) r.style.transform = "";
+    if (from !== to) {
+      const view = scroller(list), at = view?.scrollTop ?? 0;
+      list.insertBefore(all[from], to > from ? all[to].nextSibling : all[to]);
+      if (view) view.scrollTop = at;
+      const order = all.map((_, i) => i);
+      order.splice(to, 0, ...order.splice(from, 1));
+      was.splice(0, was.length, ...order.map((i) => was[i]));
+      moved(from, to);
+    }
+    const now = rows();
+    if (!still() && now.length === was.length) now.forEach((r, i) => {
+      const by = was[i] - r.getBoundingClientRect().top;
+      if (Math.abs(by) >= 1) r.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], SLIDE$1);
+    });
+    if (!held) return;
+    const g = grips()[to];
+    if (!g) return;
+    g.setAttribute("aria-label", `${g.dataset.name ??= g.getAttribute("aria-label") ?? ""} · ${t("{all}개 가운데 {n}번째", { all: now.length, n: to + 1 })}`);
+    g.focus({ preventScroll: true });
+    now[to]?.scrollIntoView({ block: "nearest" });
+  }
+  function carry(row, ev, y) {
+    const all = rows(), from = all.indexOf(row), n = all.length;
+    if (from < 0 || n < 2) return;
+    for (const r of all) for (const a of r.getAnimations()) a.cancel();
+    const top = () => list.getBoundingClientRect().top, t0 = top();
+    const at = all.map((r) => {
+      const b = r.getBoundingClientRect();
+      return { y: b.top - t0, h: b.height };
+    });
+    const me = at[from], last = at[n - 1], taken = ev.clientY - t0 - me.y;
+    const step = from + 1 < n ? at[from + 1].y - me.y : me.y + me.h - at[from - 1].y - at[from - 1].h;
+    const view = scroller(list);
+    let to = from, id = 0;
+    carrying = true;
+    getSelection()?.removeAllRanges();
+    document.body.classList.add("carrying");
+    list.classList.add("sorting");
+    row.classList.add("carried");
+    const draw = () => {
+      const now = Math.max(at[0].y, Math.min(y - top() - taken, last.y + last.h - me.h));
+      row.style.transform = `translateY(${now - me.y}px)`;
+      let turn = from;
+      while (turn + 1 < n && now + me.h > at[turn + 1].y + at[turn + 1].h / 2) turn++;
+      while (turn > 0 && turn <= from && now < at[turn - 1].y + at[turn - 1].h / 2) turn--;
+      if (turn === to) return;
+      to = turn;
+      all.forEach((r, i) => {
+        if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-step}px)` : i < from && i >= to ? `translateY(${step}px)` : "";
+      });
+    };
+    const edge = () => {
+      const b = view === document.scrollingElement ? { top: 0, bottom: innerHeight } : view.getBoundingClientRect();
+      const by = y < b.top + 48 ? y - b.top - 48 : y > b.bottom - 48 ? y - b.bottom + 48 : 0;
+      if (by) {
+        view.scrollTop += Math.max(-14, Math.min(by / 4, 14));
+        draw();
+      }
+      id = requestAnimationFrame(edge);
+    };
+    const end = (keep) => {
+      cancelAnimationFrame(id);
+      for (const [k, f, c] of on) removeEventListener(k, f, c);
+      carrying = false;
+      document.body.classList.remove("carrying");
+      const seen = all.map((r) => r.getBoundingClientRect().top);
+      list.classList.remove("sorting");
+      row.classList.remove("carried");
+      if (all.some((r) => r.parentElement !== list)) return;
+      all.forEach((r, i) => {
+        r.style.transform = "";
+        const by = seen[i] - r.getBoundingClientRect().top;
+        r.style.transform = by ? `translateY(${by}px)` : "";
+      });
+      put(from, keep ? to : from, false);
+      if (ev.target instanceof Element && ev.target.closest(".grip")) grips()[keep ? to : from]?.focus({ preventScroll: true });
+    };
+    const move = (e) => {
+      if (e.pointerId === ev.pointerId) {
+        y = e.clientY;
+        draw();
+      }
+    };
+    const up = (e) => {
+      if (e.pointerId === ev.pointerId) end(e.type === "pointerup");
+    };
+    const key = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        end(false);
+      }
+    };
+    const hold = (e) => e.preventDefault();
+    const on = [["pointermove", move, false], ["pointerup", up, false], ["pointercancel", up, false], ["keydown", key, true], ["contextmenu", hold, true]];
+    for (const [k, f, c] of on) addEventListener(k, f, c);
+    if (view) id = requestAnimationFrame(edge);
+    draw();
+  }
+  list.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || !ev.isPrimary || carrying) return;
+    const on = ev.target, row = rows().find((r) => r.contains(on)), by = on.closest(".grip"), own = on.closest(OWN);
+    if (!row || !by && own && row.contains(own)) return;
+    const finger = ev.pointerType !== "mouse", far = by ? 3 : finger ? 10 : 5;
+    const begin = (y) => {
+      off();
+      if (finger) navigator.vibrate?.(15);
+      carry(row, ev, y);
+    };
+    const go2 = (e) => {
+      if (e.pointerId !== ev.pointerId || Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < far) return;
+      if (by || !finger) begin(e.clientY);
+      else off();
+    };
+    const timer = finger && !by ? window.setTimeout(() => begin(ev.clientY), 320) : 0;
+    const off = () => {
+      clearTimeout(timer);
+      for (const k of ["pointerup", "pointercancel"]) removeEventListener(k, off);
+      removeEventListener("pointermove", go2);
+    };
+    addEventListener("pointermove", go2);
+    for (const k of ["pointerup", "pointercancel"]) addEventListener(k, off);
+  });
+  list.addEventListener("touchmove", (ev) => {
+    if (carrying) ev.preventDefault();
+  }, { passive: false });
+  list.addEventListener("keydown", (ev) => {
+    const from = grips().indexOf(ev.target), end = grips().length - 1;
+    const to = { ArrowUp: from - 1, ArrowDown: from + 1, Home: 0, End: end }[ev.key];
+    if (from < 0 || to === void 0 || carrying || ev.ctrlKey || ev.metaKey) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (to >= 0 && to <= end && to !== from) put(from, to, true);
+  });
+  return list;
+}
 const main = () => document.getElementById("main");
 class ApiError extends Error {
   constructor(status, code, message2) {
@@ -765,7 +921,7 @@ function appBar() {
     return { card: c, el };
   });
   const rest = h("div", null);
-  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더 보기"), "aria-label": t("더 보기") }, "⋯"), rest));
   const bar = h("div", { class: "app-bar" }, items2.map((x) => x.el), more);
   const fill = () => {
     const shown = new Set(items2.filter((x) => !x.el.hidden).map((x) => x.card.id));
@@ -788,40 +944,41 @@ const fits = (bar, all, fill) => () => {
   fill();
 };
 async function editBar() {
-  const apps = onApps();
-  const order = apps.map((c) => c.id);
-  const on = new Set(prefs.bar ?? order);
-  const list = h("ul", { class: "plain bar-edit" });
-  const move = (i, by) => {
-    const j = i + by;
-    if (j < 0 || j >= order.length) return;
-    [order[i], order[j]] = [order[j], order[i]];
-    draw();
+  const row = (c) => h(
+    "li",
+    { "data-app": c.id },
+    grip(c.title),
+    h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon),
+    h("span", { class: "bar-edit-name" }, c.title)
+  );
+  const line = h("li", { class: "bar-edit-line" }, grip(t("⋯ 안에 둘 앱")), h("strong", null, t("⋯ 안에 둘 앱")), h("span", { class: "bar-edit-hint" }, t("여기 아래로 끌어 내리세요")));
+  const draw = () => {
+    const apps = onApps(), on = (c) => !prefs.bar || prefs.bar.includes(c.id);
+    replace(list, apps.filter(on).map(row), line, apps.filter((c) => !on(c)).map(row));
   };
-  const draw = () => replace(list, order.map((id, i) => {
-    const c = apps.find((x) => x.id === id);
-    const box = h("input", { type: "checkbox", name: id, checked: on.has(id) });
-    box.addEventListener("change", () => {
-      if (box.checked) on.add(id);
-      else on.delete(id);
-    });
-    return h(
-      "li",
-      { "data-app": id },
-      h("label", { class: "check" }, box, " ", c.icon && h("span", { class: "app-icon", "aria-hidden": "true" }, c.icon), c.title),
-      h(
-        "span",
-        { class: "bar-edit-move" },
-        h("button", { type: "button", class: "link", disabled: i === 0, "aria-label": t("{app} 앞으로", { app: c.title }), onclick: () => move(i, -1) }, "↑"),
-        h("button", { type: "button", class: "link", disabled: i === order.length - 1, "aria-label": t("{app} 뒤로", { app: c.title }), onclick: () => move(i, 1) }, "↓")
-      )
-    );
-  }));
+  const keep = async () => {
+    const shown = onApps().map((c) => c.id), all = [...list.children], at = all.indexOf(line);
+    const ids = (some) => some.map((x) => x.dataset.app);
+    const bar = at < all.length - 1 ? ids(all.slice(0, at)) : void 0;
+    await savePrefs(() => ({ apps: [...ids(all.filter((x) => x !== line)), ...prefs.apps.filter((id) => !shown.includes(id))], bar }));
+    header();
+  };
+  let wait = 0;
+  const now = async () => {
+    clearTimeout(wait);
+    wait = 0;
+    if (await act(null, async () => {
+      await keep();
+      return true;
+    }) === void 0) draw();
+  };
+  const list = sortable(h("ul", { class: "bar-edit" }), () => {
+    clearTimeout(wait);
+    wait = window.setTimeout(() => void now(), 150);
+  });
   draw();
-  if (!await dialog(t("앱 바 편집"), list, { ok: t("저장") })) return;
-  const others = prefs.apps.filter((id) => !order.includes(id));
-  await savePrefs({ apps: [...order, ...others], bar: order.filter((id) => on.has(id)) });
-  header();
+  await dialog(t("앱 바 편집"), list, { justClose: true });
+  if (wait) await now();
 }
 function header() {
   const brand = document.getElementById("brand");
@@ -847,7 +1004,7 @@ function header() {
           own.flatMap((c) => [h("a", { href: c.href }, c.title), ...c.links.filter((l) => l.href !== c.href).map((l) => h("a", { href: l.href }, l.label))]),
           h("a", { href: "/apps" }, t("앱")),
           h("a", { href: "/settings" }, t("설정")),
-          heard() && h("button", { type: "button", onclick: () => void report() }, t("불편 알리기")),
+          heard() && h("button", { type: "button", onclick: () => void report() }, t("불편 알리기…")),
           pageHelp && h("button", { type: "button", onclick: () => pageHelp?.() }, t("사용 안내")),
           h("hr"),
           h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
@@ -898,7 +1055,7 @@ function readerMenu(r) {
       "div",
       null,
       r.blog && h("a", { href: `/@${encodeURIComponent(r.blog)}` }, t("내 블로그")),
-      h("a", { href: on("/blog") }, r.blog ? t("글 쓰고 고치기") : t("내 블로그 만들기")),
+      h("a", { href: on("/blog") }, r.blog ? t("글 쓰기와 편집") : t("내 블로그 만들기")),
       h("hr"),
       h("a", { href: on("/") }, t("사이트로")),
       h("a", { href: on("/settings") }, t("설정")),
@@ -911,7 +1068,7 @@ function openBar() {
   if (!frame.open.length) return null;
   const open = frame.open.map((o) => frame.reader && o.href.startsWith("/apps/") ? { ...o, href: new URL(o.href, frame.home).href } : o);
   const all = open.map(openLink), rest = h("div", null);
-  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더보기"), "aria-label": t("더보기") }, "⋯"), rest));
+  const more = hoverMenu(h("details", { class: "nav-more" }, h("summary", { title: t("더 보기"), "aria-label": t("더 보기") }, "⋯"), rest));
   const bar = h("div", { class: "app-bar" }, all, more);
   const fill = () => {
     const off = open.filter((_, i) => all[i].hidden);
@@ -950,20 +1107,28 @@ function schemeButton() {
 function title(text) {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
-function pageHead(heading, tabs, views) {
+function pageHead(heading, tabs, views, more = {}) {
   if (typeof heading === "string") title(heading);
+  const at = more.up?.href;
   return h(
     "div",
-    { class: "page-head" },
-    h("h1", null, heading),
-    pagesRow("tabs", tabs ?? appPages()),
-    views && pagesRow("segs", views)
+    { class: "page-head", "data-own": more.own ? "" : null },
+    h(
+      "div",
+      { class: "head-line" },
+      h("h1", null, heading, more.about && [" ", help(more.about)]),
+      more.steps && h("div", { class: "head-steps" }, more.steps),
+      more.tools && h("div", { class: "head-tools" }, more.tools)
+    ),
+    pagesRow("tabs", tabs ?? appPages(), at),
+    views && pagesRow("segs", views, at),
+    (more.up || more.says) && meta(more.up && h("a", { class: "up", href: more.up.href }, more.up.label), more.up && more.says && " · ", more.says)
   );
 }
-function pagesRow(kind, pages) {
+function pagesRow(kind, pages, at) {
   if (pages.length < 2) return null;
   const all = pages.map((x) => x.href);
-  return settle(h("nav", { class: kind }, pages.map((p) => h("a", { href: p.href, "aria-current": tabCurrent(p.href, all) ? "page" : null }, p.label))), all.join(" "));
+  return settle(h("nav", { class: kind }, pages.map((p) => h("a", { href: p.href, class: p.off ? "off" : null, "aria-current": tabCurrent(p.href, all, at) ? "page" : null }, p.sign, p.label, p.n !== void 0 && count(p.n)))), all.join(" "));
 }
 function cut(row) {
   const left = row.scrollLeft > 1, right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
@@ -1010,15 +1175,20 @@ function settle(row, name = "") {
   else requestAnimationFrame(place);
   return row;
 }
-function tabCurrent(href2, all) {
-  const path = location.pathname.replace(/\/$/, "");
-  const norm2 = (x) => x.replace(/\/$/, "");
-  const under = all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/"));
-  const best = under.sort((a, b) => norm2(b).length - norm2(a).length)[0];
+function tabCurrent(href2, all, at) {
+  const norm2 = (x) => x.replace(/[?#].*$/, "").replace(/\/$/, "");
+  const over = (path) => all.filter((x) => path === norm2(x) || path.startsWith(norm2(x) + "/")).sort((a, b) => norm2(b).length - norm2(a).length)[0];
+  const here2 = norm2(location.pathname), best = all.find((x) => norm2(x) === here2) ?? (at && over(norm2(at))) ?? over(here2);
   return best !== void 0 && norm2(best) === norm2(href2);
 }
+const isHeading = (x) => !!x && typeof x === "object" && !Array.isArray(x) && !(x instanceof Node) && "name" in x;
+function sectionHead(x) {
+  const name = h("h2", null, x.name, x.n !== void 0 && count(x.n), x.about && [" ", help(x.about)]);
+  return x.tools || x.says ? h("div", { class: "section-head" }, name, x.says && h("span", { class: "small muted" }, x.says), x.tools && h("div", { class: "head-tools" }, x.tools)) : name;
+}
+const count = (n) => h("span", { class: "badge" }, n.toLocaleString(locale()));
 function section(heading, ...body) {
-  return h("section", { class: "card section" }, heading && h("h2", null, heading), ...body);
+  return h("section", { class: "card section" }, isHeading(heading) ? sectionHead(heading) : heading && h("h2", null, heading), ...body);
 }
 function empty(text) {
   return h("p", { class: "empty muted" }, text);
@@ -1508,13 +1678,37 @@ function go(path) {
 function link(href2, ...children) {
   return h("a", { href: href2 }, ...children);
 }
+function newLink(href2, text) {
+  const a = link(href2, text);
+  a.className = "button secondary";
+  return a;
+}
 function primaryLink(href2, text) {
   const a = link(href2, text);
   a.className = "primary";
   return a;
 }
-const when = (ts) => ts ? new Date(ts * 1e3).toLocaleString(locale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-";
+const CLOCK = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+const dayOf = (d, zone, always = false) => {
+  const year = (x) => x.toLocaleDateString("en", { year: "numeric", timeZone: zone });
+  return { ...always || year(d) !== year(/* @__PURE__ */ new Date()) ? { year: "numeric" } : {}, month: "numeric", day: "numeric", timeZone: zone };
+};
+const moment = (d, zone) => d.toLocaleString(locale(), { ...dayOf(d, zone), ...CLOCK });
+const day = (d) => d.toLocaleDateString(locale(), dayOf(d));
+const clock = (d) => d.toLocaleTimeString(locale(), CLOCK);
+const brief = (d) => d.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? clock(d) : day(d);
+const when = (ts) => ts ? moment(new Date(ts * 1e3)) : "-";
+const whole = (d) => d.toLocaleString(locale(), { dateStyle: "long", timeStyle: "medium", hourCycle: "h23" });
 const num = (n) => n ? n.toLocaleString(locale()) : "-";
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
+function size(n) {
+  let i = 0, v = n;
+  while (v >= 1024 && i < UNITS.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 })} ${UNITS[i]}`;
+}
 function href(kind, id = "") {
   if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
   return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
@@ -1785,9 +1979,9 @@ function unmount(cell) {
     console.warn("widget cleanup", e);
   }
 }
-async function mount(cell, c, w, size = sizeOf(w.size), p) {
+async function mount(cell, c, w, size2 = sizeOf(w.size), p) {
   unmount(cell);
-  const unit = isUnit(size);
+  const unit = isUnit(size2);
   cell.classList.toggle("unit", unit);
   if (unit) {
     replace(cell, tile(c, w.id === LAUNCHER ? c.title : p?.title || w.title));
@@ -1839,7 +2033,7 @@ async function mount(cell, c, w, size = sizeOf(w.size), p) {
         }
         const mod = await bring(w.href);
         if (typeof mod.default !== "function") throw new Error(`${w.href}: no default export`);
-        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size), params });
+        const stop = await mod.default(body, { ...hostContext(), card: c, widget: w, size: cellsOf(size2), params });
         if (typeof stop !== "function") return;
         if (m.gone) stop();
         else m.stop = stop;
@@ -1951,7 +2145,7 @@ function ago(when2, now = Date.now()) {
   const ms = (when2 instanceof Date ? when2.getTime() : when2) - now;
   const units = [["year", 31536e6], ["month", 2592e6], ["week", 6048e5], ["day", 864e5], ["hour", 36e5], ["minute", 6e4]];
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
-  for (const [unit, size] of units) if (Math.abs(ms) >= size) return rtf.format(Math.round(ms / size), unit);
+  for (const [unit, size2] of units) if (Math.abs(ms) >= size2) return rtf.format(Math.round(ms / size2), unit);
   return t("방금");
 }
 function mark(el, colour) {
@@ -1975,6 +2169,7 @@ function itemRow(i) {
 }
 const isGroups = (x) => x.length > 0 && "items" in x[0];
 function groupHead(title2, aside) {
+  if (typeof aside === "number") return h("p", { class: "items-group" }, h("span", null, title2, count(aside)));
   return h("p", { class: "items-group" }, h("span", null, title2), aside !== void 0 && aside !== null && h("span", { class: "items-count" }, aside));
 }
 function items(list, none, more) {
@@ -2150,7 +2345,7 @@ function guide(id, title2, steps, _host) {
     let index = 0;
     const heading = h("h2", { id: "guide-heading" });
     const text = h("p", { id: "guide-text" });
-    const count = h("p", { class: "muted small", "aria-live": "polite" });
+    const count2 = h("p", { class: "muted small", "aria-live": "polite" });
     const error = h("p", { class: "guide-error", role: "alert" });
     const back = h("button", { type: "button", class: "secondary", onclick: () => {
       index--;
@@ -2181,7 +2376,7 @@ function guide(id, title2, steps, _host) {
       const step = steps[index];
       heading.textContent = `${title2} · ${step.title}`;
       text.textContent = step.text;
-      count.textContent = `${index + 1} / ${steps.length}`;
+      count2.textContent = `${index + 1} / ${steps.length}`;
       back.disabled = index === 0;
       next.textContent = index < steps.length - 1 ? t("다음") : t("시작하기");
       target = step.target ? document.querySelector(step.target) : null;
@@ -2192,7 +2387,7 @@ function guide(id, title2, steps, _host) {
     sheet = h(
       "dialog",
       { class: "site-guide", "aria-labelledby": "guide-heading", "aria-describedby": "guide-text" },
-      count,
+      count2,
       heading,
       text,
       error,
@@ -2250,13 +2445,17 @@ export {
   applyLook,
   applyTheme,
   bars,
+  brief,
   button,
   cellsOf,
   choice,
   choicesOf,
   chrome,
+  clock,
   closeMenu,
   closePeek,
+  count,
+  day,
   dayKey,
   dayStrip,
   dialog,
@@ -2273,6 +2472,7 @@ export {
   form,
   frame,
   go,
+  grip,
   groupHead,
   guard,
   guide,
@@ -2304,10 +2504,12 @@ export {
   message,
   meta,
   meter,
+  moment,
   monthGrid,
   mount,
   mountPage,
   n_,
+  newLink,
   normalizeHex,
   num,
   onApps,
@@ -2330,13 +2532,16 @@ export {
   resolveLang,
   savePrefs,
   section,
+  sectionHead,
   select,
   setLang,
   settingsLent,
   settle,
   showPending,
   site,
+  size,
   sizeOf,
+  sortable,
   spanStyle,
   stand,
   stats,
@@ -2352,6 +2557,7 @@ export {
   version,
   wears,
   when,
+  whole,
   widgetList,
   widgetsOf,
   words

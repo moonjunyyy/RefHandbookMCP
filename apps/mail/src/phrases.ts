@@ -11,11 +11,11 @@ export const cut = (text: string): string[] => [...new Set(text.split(/[\n\r,]/)
 export function phrases(o: Filling): HTMLElement {
   let all = String(o.now ?? '').split('\n').filter(Boolean);
   const chips = h('span', { class: 'phrases-in' });
-  const input = h('input', { type: 'text', 'aria-label': t('{name}: 문구 더하기', { name: o.label }), maxlength: 2000, autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'done' });
+  const input = h('input', { type: 'text', 'aria-label': t('{name}: 문구 추가', { name: o.label }), maxlength: 2000, autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'done' });
   const el = h('div', { class: 'phrases' }, chips, input);
   const draw = (): void => {
     replace(chips, all.map(p => h('button', { type: 'button', class: 'chip', 'data-phrase': p, 'aria-label': t('{name} 빼기', { name: p }), onclick: () => { all = all.filter(x => x !== p); draw(); say(); input.focus(); } }, p, h('span', { 'aria-hidden': 'true' }, '×'))));
-    input.placeholder = all.length ? t('문구 더하기') : t('세미나, 마감, 회의실 …');
+    input.placeholder = all.length ? t('문구 추가') : t('세미나, 마감, 회의실 …');
   };
   const say = (): void => o.put(all.join('\n'));
   /** What is written becomes pieces: all of it, or all but what comes after its last comma. */

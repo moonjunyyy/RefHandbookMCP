@@ -4,7 +4,7 @@ const mock = require('./mock');
 
 async function checkAppearance(page) {
   const routes = [
-    ['/', '.widgets'], ['/apps', '.catalog'], ['/app/vault', '.store-head'],
+    ['/', '.widgets'], ['/apps', '.catalog'], ['/app/vault', '.page-head .app-icon'],
     ['/settings', '.settings-controls'], ['/calendar', '.cal-day'],
     ['/calendar?v=week', '.wk-body'], ['/vault', '.note-body'],
     ['/agents/files', 'main table'], ['/agents/runs/run:b1', 'ul.branches'],

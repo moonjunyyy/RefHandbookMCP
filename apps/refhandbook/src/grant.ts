@@ -1,7 +1,7 @@
 // What a run is given besides its blocks (a preset, a run): the limits, the pruning levels, the sandbox
 // policy and effort; and the parts a block's key, model and effort are picked with.
 
-import { h, help, link } from '/auth/static/site.js';
+import { grip, h, help, link, sortable } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 
@@ -13,7 +13,7 @@ export interface Options { roles: string[]; context: string[]; handoff: string[]
 const ROLE = { lead: n_('리드'), worker: n_('워커'), verifier: n_('검증') } as Record<string, string>;
 const LEVEL: Record<string, string> = {
   full: n_('전체'), trim: n_('오래된 출력 정리'), digest: n_('주기적 요약'), minimal: n_('최소'),
-  refs: n_('id만'), all: n_('모두 보관'), verified: n_('검증된 것만'), exits: n_('결과만'), purge: n_('결과 외 삭제'),
+  refs: n_('id만'), all: n_('모두 보관'), verified: n_('검증된 것만'), exits: n_('결과만'), purge: n_('결과 외 지우기'),
 };
 const PROVIDER: Record<string, string> = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', custom: 'Custom' };
 const LIMITS: [string, string][] = [['max_agents', n_('동시 에이전트')], ['max_spawns', n_('총 에이전트 수')],
@@ -90,7 +90,7 @@ export function grantForm(opts: Options, initial?: Json, flow = false):
   const el = h('div', { class: 'grant' },
     h('h3', null, t('한도')),
     h('div', { class: 'fields' }, LIMITS.map(([k, label], i) => h('label', null, flow && k === 'max_spawns'
-      ? [t('하위 에이전트 총 수'), ' ', help(t('팀 블럭이 실행하는 동안 부를 수 있는 에이전트를 모두 센 수입니다. 블럭의 에이전트는 여기 들지 않습니다. 블럭마다 최대 반복만큼은 언제나 열립니다.'))]
+      ? [t('하위 에이전트 총 수'), ' ', help(t('팀 블록이 실행하는 동안 부를 수 있는 에이전트를 모두 센 수입니다. 블록의 에이전트는 여기 들지 않습니다. 블록마다 최대 반복만큼은 언제나 열립니다.'))]
       : t(label), limitInputs[i]))),
     h('h3', null, t('정리 · 실행 환경')),
     h('div', { class: 'fields' },
@@ -109,10 +109,10 @@ export function grantForm(opts: Options, initial?: Json, flow = false):
   return { el, grant, effort: () => effort };
 }
 
-/** The routes of a run with no flow of its own: a key, a model of it, how hard its agents think and the roles it serves, in order of preference (the
- * first route of a role is where its agents start; the next ones are where they go when a key is refused or a provider
- * keeps failing). It starts from what was proposed — routes, or a model (and a level) per role — else one route for
- * every role. `run` is the level of a route that sets none. */
+/** The routes of a run with no flow of its own: a key, a model of it, how hard its agents think and the roles it serves, in
+ * order of preference, each carried to its turn by its grip (the first route of a role is where its agents start; the next
+ * ones are where they go when a key is refused or a provider keeps failing). It starts from what was proposed — routes, or
+ * a model (and a level) per role — else one route for every role. `run` is the level of a route that sets none. */
 export function routesForm(keys: Key[], opts: Options, proposal: Json, run: () => string): { el: HTMLElement; routes: () => Json[]; draw: () => void } {
   const byRef = new Map(keys.map(k => [k.ref, k]));
   const list: { key: string; model: string; roles: Set<string>; effort: string }[] = [];
@@ -125,18 +125,18 @@ export function routesForm(keys: Key[], opts: Options, proposal: Json, run: () =
   }
   if (list.length && !list.some(r => r.roles.has('lead'))) list[0].roles.add('lead');
   if (!list.length) list.push({ key: keys[0]?.ref ?? '', model: keys[0]?.models[0] ?? '', roles: new Set(opts.roles), effort: '' });
-  const rows = h('div', { class: 'route-rows' });
-  const more = h('button', { type: 'button', class: 'secondary', onclick: () => { list.push({ key: keys[0]?.ref ?? '', model: '', roles: new Set(), effort: '' }); draw(); } }, t('경로 더하기'));
+  const rows = sortable(h('div', { class: 'route-rows' }), (from, to) => { list.splice(to, 0, ...list.splice(from, 1)); draw(); });
+  const more = h('button', { type: 'button', class: 'secondary', onclick: () => { list.push({ key: keys[0]?.ref ?? '', model: '', roles: new Set(), effort: '' }); draw(); } }, t('경로 추가'));
   function draw(): void {
     rows.replaceChildren(...list.map((r, i) => h('div', { class: 'route-row' },
-      h('span', { class: 'muted num' }, String(i + 1)),
+      h('span', { class: 'route-turn' }, list.length > 1 && grip(t('{n}번째 경로', { n: i + 1 })), h('span', { class: 'muted num' }, String(i + 1))),
       h('select', { 'aria-label': t('키'), onchange: (e: Event) => { r.key = (e.target as HTMLSelectElement).value; r.model = ''; draw(); } },
-        !byRef.has(r.key) && h('option', { value: r.key, selected: true }, r.key || '—'), keys.map(k => h('option', { value: k.ref, selected: k.ref === r.key }, keyLabel(k)))),
+        !byRef.has(r.key) && h('option', { value: r.key, selected: true }, r.key || '-'), keys.map(k => h('option', { value: k.ref, selected: k.ref === r.key }, keyLabel(k)))),
       modelPicker(byRef.get(r.key)?.models ?? [], r.model, m => { if (m !== r.model) { r.model = m; if (rows.isConnected) draw(); } }),
       effortPicker(opts, r.effort, v => { r.effort = v; }, byRef.get(r.key)?.levels?.[r.model], run()),
       h('div', { class: 'route-roles' }, opts.roles.map(role => h('label', { class: 'check' },
         h('input', { type: 'checkbox', checked: r.roles.has(role), onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) r.roles.add(role); else r.roles.delete(role); } }), ' ', roleName(role)))),
-      h('button', { type: 'button', class: 'link', 'aria-label': t('이 경로 빼기'), disabled: list.length < 2, onclick: () => { list.splice(i, 1); draw(); } }, '✕'))));
+      h('button', { type: 'button', class: 'link', 'aria-label': t('이 경로 빼기'), disabled: list.length < 2, onclick: () => { list.splice(i, 1); draw(); } }, t('빼기')))));
     more.hidden = list.length >= opts.max_routes;
   }
   draw();

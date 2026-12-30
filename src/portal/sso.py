@@ -339,8 +339,7 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         uid = session_user(request)
         if uid is None:
             return redirect(f"{SIGNIN}/login?next={SIGNIN}/devices")
-        day = lambda x: time.strftime("%Y-%m-%d %H:%M", time.localtime(x))  # noqa: E731
-        rows = [dict(d, created=day(d["created"]), used=day(d["used"]), until=day(d["until"]))
+        rows = [dict(d, **{k: i18n.moment(d[k]) for k in ("created", "used", "until")})
                 for d in await run_in_threadpool(devices.of, uid)]
         return render(request, "sso_devices.html", current=uid, rows=rows, mine=devices.id_of(device_of(request)))
 

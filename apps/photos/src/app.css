@@ -45,7 +45,7 @@
 .shots-face img { width: 100%; height: 100%; object-fit: cover; }
 .shots-end { height: 1px; }
 /* the folders of a folder: each by its first picture, a book's upright as its cover stands */
-.photos-body > .crumbs { margin: 0 0 var(--s1); }
+.photos-body > .crumbs { margin-block: 0 var(--s1); }
 .covers { --cover: clamp(7.5rem, 6rem + 4vw, 10.5rem); list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--cover), 45%), 1fr)); gap: var(--s4) var(--s3); margin: var(--s2) 0 var(--s4); padding: 0; }
 .cover { position: relative; min-width: 0; }
 .cover-open { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; color: var(--text); text-decoration: none; }
@@ -59,7 +59,7 @@
 .cover-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; max-width: 100%; font-weight: 600; line-height: 1.35; }  /* a name without a space in it is no wider than its picture */
 .cover-read { position: absolute; left: var(--s1); bottom: var(--s1); padding: 0 var(--s2); border-radius: 999px; font-size: .75rem; font-weight: 600; color: var(--room-ink); background: var(--room-veil); }
 .read-bar { position: absolute; inset: auto 0 0; height: var(--s1); background: var(--room-veil); } .read-bar > span { display: block; height: 100%; background: var(--accent); }
-.cover-go { position: absolute; top: var(--s1); right: var(--s1); display: grid; place-items: center; width: 2.4rem; height: 2.4rem; font-size: .95rem; color: var(--room-ink); text-decoration: none; background: var(--room-veil); border-radius: 50%; }
+.cover-go { position: absolute; top: var(--s1); right: var(--s1); display: grid; place-items: center; width: 2.4rem; height: 2.4rem; font-size: var(--body-size); color: var(--room-ink); text-decoration: none; background: var(--room-veil); border-radius: 50%; }
 .cover-go:hover { background: var(--accent); color: var(--accent-text); }
 /* its menu, at the other corner: there when the pointer or the focus is, and for a finger */
 .cover > button.more { position: absolute; top: var(--s1); left: var(--s1); width: 2.4rem; height: 2.4rem; min-height: 0; margin: 0; padding: 0; color: var(--room-ink); background: var(--room-veil); border-radius: 50%; opacity: 0; }
@@ -98,11 +98,6 @@
 .sort-head > * { margin: 0; }
 .sort-piles { margin-bottom: var(--s4); } .sort-piles .badge { margin-left: var(--s1); }
 .sort-head > .switch { margin: 0; }
-.sort-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
-.sort-group-head h2 { margin: 0; min-width: 0; }
-.sort-group-head > .tag { margin: 0; }
-.sort-group-head > .actions { margin: 0 0 0 auto; }
-.sort-group-head button { margin: 0; }
 
 /* the policy (policy.ts): what is done with it over the drawing, the photos to follow down it under it. The drawing and the block
    beside it are the site's (blocks.css) */
@@ -113,7 +108,7 @@
 .strip-one { display: block; width: 3.2rem; height: 3.2rem; min-height: 0; margin: 0; padding: 0; overflow: hidden; background: var(--soft); border: 2px solid transparent; border-radius: var(--control-radius); box-shadow: none; }
 .strip-one[aria-pressed=true] { border-color: var(--ok); } .strip-one img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .found-some li { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; gap: var(--s2); padding: var(--s1) 0; }
-.found-some img { width: 2.4rem; height: 2.4rem; object-fit: cover; border-radius: var(--control-radius); background: var(--soft); } .found-some li > span { display: grid; } .found-some code { font-size: .85em; }
+.found-some img { width: 2.4rem; height: 2.4rem; object-fit: cover; border-radius: var(--control-radius); background: var(--soft); } .found-some li > span { display: grid; } .found-some code { font-size: var(--small-size); }
 .caught { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
 .rule { padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .rule:first-child { border-top: 0; padding-top: 0; }

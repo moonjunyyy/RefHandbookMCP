@@ -1,0 +1,40 @@
+/* What was planned against what came of it, a row a thing (web/shared/1/spans.ts, docs/frame.md §1 R21): the plan's bar over the other.
+   What went past the end is striped besides being red: it stands right at the end of a bar whose colour is the person's own. An app that
+   draws them wears this sheet; how wide the words at the end of a line are is its to say (--span-said). */
+.span-lines { container: spans / inline-size; }
+.span-lines ul { list-style: none; margin: 0; padding: 0; }
+.span-row, .span-axis { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) var(--span-said, 6rem); align-items: center; gap: 0 var(--s3); padding: 0 var(--s2); }
+.span-row { min-height: var(--control-h); border-top: 1px solid var(--line); }
+.span-row:hover { background: var(--soft); }
+.span-name { min-width: 0; padding: var(--s1) 0; }
+.span-said { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; } .span-row:is(:hover, .sel) .span-said { color: var(--text); } .span-row .span-said.bad { color: var(--bad); }
+.span-track { position: relative; align-self: stretch; min-height: 1.75rem; background: var(--marks); cursor: default; }
+.span { background: color-mix(in srgb, var(--muted) 80%, var(--card)); border-radius: var(--grid-radius); }
+.span-track > .span { position: absolute; top: calc(50% - .6rem); left: calc(var(--from) * 100%); width: calc((var(--to) - var(--from)) * 100%); min-width: .3rem; height: .5rem; }
+.span-track > .span:is([data-as="real"], [data-as="over"], [data-as="late"]) { top: calc(50% + .1rem); }
+.span[data-as="moved"] { background: none; border: 1px dashed var(--muted); }
+.span[data-as="real"] { background: var(--accent); }
+.span[data-as="over"] { background: repeating-linear-gradient(135deg, var(--bad) 0 .2rem, color-mix(in srgb, var(--bad) 25%, var(--card)) .2rem .4rem); }
+.span[data-as="late"] { background: none; border: 1px solid var(--bad); }
+.span-track > .span.moment { top: calc(50% + .05rem); width: .6rem; height: .6rem; margin-left: -.3rem; border-radius: 50%; box-shadow: 0 0 0 2px var(--card); }
+.span-track[data-more~="lo"]::before, .span-track[data-more~="hi"]::after { position: absolute; top: 50%; transform: translateY(-55%); color: var(--muted); line-height: 1; }
+.span-track[data-more~="lo"]::before { content: "‹"; right: calc(100% + .1rem); } .span-track[data-more~="hi"]::after { content: "›"; left: calc(100% + .1rem); }
+.span-axis { font-size: .75rem; color: var(--muted); } .span-words { position: relative; grid-column: 2; height: 1.4rem; }
+.span-words > span { position: absolute; left: calc(var(--at) * 100%); transform: translateX(-50%); white-space: nowrap; } .span-words > .now { color: var(--text); font-weight: 600; }
+.span-words > [data-end="lo"] { transform: none; } .span-words > [data-end="hi"] { left: auto; right: 0; transform: none; }
+.span-keys { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); list-style: none; margin: 0; padding: 0; font-size: var(--small-size); color: var(--muted); }
+.span-keys li { display: inline-flex; align-items: center; gap: var(--s2); } :is(.span-keys, .span-card) .span { flex: none; display: inline-block; width: 1.25rem; height: .5rem; }
+.span-card { position: fixed; z-index: 60; width: max-content; max-width: min(24rem, 92vw); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); box-shadow: var(--shadow-pop); font-size: var(--small-size); }
+.span-card.through { pointer-events: none; }
+.span-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s3); margin: var(--s2) 0 0; }
+.span-card dt { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin: 0; color: var(--muted); font-weight: 400; } .span-card dd { margin: 0; }
+@container spans (max-width: 36rem) {
+  .span-row, .span-axis { grid-template-columns: minmax(0, 1fr) auto; } .span-row { padding-bottom: var(--s2); }
+  .span-track { order: 3; grid-column: 1 / -1; } .span-words { grid-column: 1 / -1; }
+}
+/* where the person's system says every colour, a bar would be of the page's own */
+@media (forced-colors: active) {
+  .span, .span-track { forced-color-adjust: none; } .span-track { --muted: CanvasText; --line: GrayText; }
+  .span { background: GrayText; } .span[data-as="real"] { background: Highlight; } .span[data-as="moved"] { border-color: GrayText; } .span[data-as="late"] { border-color: CanvasText; }
+  .span[data-as="over"] { background: repeating-linear-gradient(135deg, CanvasText 0 .2rem, Canvas .2rem .4rem); }
+}

@@ -345,11 +345,12 @@ def lost(was: Any, now: Any, at: str = "") -> Iterator[str]:
         for k in was:
             if k not in SAID["seen"]["moves"]:
                 yield from lost(was[k], now.get(k), f"{at} › {k}" if at else k)
-    elif isinstance(was, list) and isinstance(now, list) and all(isinstance(x, dict) and "id" in x for x in (*was, *now)):
-        of = lambda x: (x["id"], str(x.get("start")))  # noqa: E731 — one that repeats stands once for each of its times
+    elif isinstance(was, list) and isinstance(now, list) and all(isinstance(x, dict) and ("id" in x or "cn" in x) for x in (*was, *now)):
+        name = lambda x: x["id"] if "id" in x else x["cn"]  # noqa: E731 — a project is called by its group's
+        of = lambda x: (name(x), str(x.get("start")))  # noqa: E731 — one that repeats stands once for each of its times
         by = {of(x): x for x in now}
         for x in was:
-            yield from lost(x, by.get(of(x)), f"{at} › {x['id']}")
+            yield from lost(x, by.get(of(x)), f"{at} › {name(x)}")
     elif was != now and was not in (None, "", [], {}):
         yield f"{at}: {json.dumps(was, ensure_ascii=False)[:160]} → {json.dumps(now, ensure_ascii=False)[:160]}"
 

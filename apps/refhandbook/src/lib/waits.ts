@@ -1,11 +1,11 @@
 // What the approvals' pages share: their views, and a thing that waits with the answers to it.
 
 import { button, h, replace, tag } from '/auth/static/site.js';
-import type { Child, Json } from '/auth/static/site.js';
+import type { Child, Json, PageLink } from '/auth/static/site.js';
 import { t } from '../i18n';
 
-export const VIEWS = (): { href: string; label: string }[] => [
-  { href: '/approvals', label: t('기다리는 것') }, { href: '/approvals/apps', label: t('앱 맡기기') }, { href: '/approvals/records', label: t('기능 기록') }];
+export const VIEWS = (): PageLink[] => [
+  { href: '/approvals', label: t('승인할 것') }, { href: '/approvals/apps', label: t('앱 맡기기') }, { href: '/approvals/records', label: t('기능 기록') }];
 
 /** One thing that waits: what it is and what deciding it does, and the answers. Decided, it says so where it stood. `more`: a
  * third answer beside yes and no, which is a yes to more than this one. */

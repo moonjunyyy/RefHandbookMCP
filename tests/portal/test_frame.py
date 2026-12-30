@@ -151,6 +151,17 @@ def test_every_hosted_app_takes_the_chrome_from_the_frame():
     assert "chrome.css" in (STATIC / "parts.css").read_text()  # the site's pages draw the same header
 
 
+def test_a_list_is_put_in_order_by_carrying_its_rows():
+    """docs/frame.md §1.7 R20: a turn is changed in one go. No row has buttons that send it a place up or down, and nothing trades two
+    neighbours of a list: where people order things, the list is sortable() (web/frame/sort.ts)."""
+    files = [p for p in [*(WEB / "frame").rglob("*.ts"), *(WEB / "src").rglob("*.ts"), *(WEB / "shared").rglob("*.ts"), *APPS.glob("*/src/**/*.ts")] if _ours(p) and "i18n" not in p.parts]
+    trade = re.compile(r"\[(\w+)\[[^\]]+\], \1\[[^\]]+\]\] = \[\1\[")
+    step = re.compile(r"(?:button|'button')\b.*'[↑↓▲▼←→]'\)")
+    wrong = [f"{p.relative_to(ROOT)}:{n}" for p in files for n, line in enumerate(p.read_text().splitlines(), 1) if trade.search(line) or step.search(line)]
+    assert not wrong, wrong
+    assert "sortable(" in (WEB / "frame" / "parts.ts").read_text() and "sortable(" in (APPS / "refhandbook" / "src" / "grant.ts").read_text()
+
+
 def test_the_page_help_has_one_place():
     """A guide's replay is an item of the person's menu in the site header, wherever guide() is called from:
     the frame puts it there, nothing hangs a help button on a page's element."""
@@ -419,16 +430,16 @@ PAGES = WEB / "src" / "pages"
 # others may only lose them. Raise a number here only with a reason in the same commit.
 RATCHET = {"account.ts": 0, "agents.ts": 0, "flows.ts": 0, "projects.ts": 0, "approvals.ts": 0, "acts.ts": 0, "sandbox.ts": 0, "use.ts": 0, "schedule.ts": 0, "grant.ts": 0, "graph.ts": 0,
            "home.ts": 0, "apps.ts": 0, "settings.ts": 0, "shared.ts": 0, "files.ts": 0, "calendar.ts": 0, "vault.ts": 0, "board.ts": 0, "reports.ts": 0, "tree.ts": 0, "todo.ts": 0, "chat.ts": 0, "blog.ts": 0, "block.ts": 0, "write.ts": 0, "look.ts": 0, "offers.ts": 0,
-           "browse.ts": 0, "book.ts": 0, "kit.ts": 0, "reader.ts": 0, "folders.ts": 0, "lib.ts": 0, "libraries.ts": 0, "lens.ts": 0, "make.ts": 0, "paths.ts": 0, "look-worker.ts": 0, "policy.ts": 0, "same.ts": 0, "sort.ts": 0, "review-setting.ts": 0, "list.ts": 0, "read.ts": 0, "paper.ts": 0, "rules.ts": 0, "phrases.ts": 0, "boxes.ts": 0, "connect.ts": 0,
+           "browse.ts": 0, "book.ts": 0, "kit.ts": 0, "reader.ts": 0, "folders.ts": 0, "lib.ts": 0, "libraries.ts": 0, "lens.ts": 0, "make.ts": 0, "paths.ts": 0, "look-worker.ts": 0, "policy.ts": 0, "same.ts": 0, "sort.ts": 0, "review-setting.ts": 0, "list.ts": 0, "read.ts": 0, "paper.ts": 0, "rules.ts": 0, "phrases.ts": 0, "boxes.ts": 0, "connect.ts": 0, "entry.ts": 0,
            "day.ts": 0, "page.ts": 0, "pieces.ts": 0, "waiting.ts": 0}
 EXPLANATION = re.compile(r"h\('p',\s*\{\s*class:\s*'(?:muted small|muted)'")
 
 
 def test_a_page_head_carries_no_explanation():
-    """pageHead(heading, tabs?) — the signature has no place for one; this is the grep behind it."""
+    """What the page is for stands behind the i (`about`), not in the open: a sentence on every page is a page to rename."""
     for p in front.pages():
         for m in re.finditer(r"pageHead\(([^;]*?)\)\s*[,;)]", p.read_text(), re.S):
-            args = m.group(1)
+            args = re.sub(r"\babout: .*", "", m.group(1), flags=re.S)
             assert not re.search(r"\bt\('[^']{40,}'", args), f"{p.name}: pageHead carries a sentence: {args[:80]}"
 
 

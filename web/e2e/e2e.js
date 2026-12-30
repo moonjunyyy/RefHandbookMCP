@@ -108,13 +108,13 @@ async function run() {
   await page.fill('.catalog input[type=search]', '');
   await sleep(100);
   await shot(page, 'b-store');
-  await open(page, `${BASE}/app/calendar`, '.store-head');
-  step('앱 페이지: 이름·한 줄·행동 하나(추가)·소개·위젯(cols×rows)·링크', (await texts(page, '.store-head h1'))[0] === '캘린더' && !(await page.$('main label.switch'))
-    && (await texts(page, 'main p.actions button')).join() === '추가' && (await texts(page, 'main .about'))[0].startsWith('내 캘린더와')
+  await open(page, `${BASE}/app/calendar`, '.page-head .app-icon');
+  step('앱 페이지: 이름·한 줄·행동 하나(추가)·소개·위젯(cols×rows)·링크', (await texts(page, '.page-head h1'))[0].endsWith('캘린더') && !(await page.$('main label.switch'))
+    && (await texts(page, '.page-head .head-tools button')).join() === '추가' && (await texts(page, 'main .about'))[0].startsWith('내 캘린더와')
     && (await texts(page, 'main ul.plain li')).join('|').includes('오늘 2×1') && !(await page.$('main a.primary')), (await texts(page, 'main ul.plain li')).join('|'));
-  await page.click('main p.actions button');
+  await page.click('.page-head .head-tools button');
   await sleep(300);
-  step("앱 페이지에서 추가하면 '열기'가 첫 행동이고 '빼기'가 옆에 선다", (await texts(page, 'main a.primary')).join() === '열기' && (await texts(page, 'main p.actions button')).join() === '빼기'
+  step("앱 페이지에서 추가하면 '열기'가 첫 행동이고 '빼기'가 옆에 선다", (await texts(page, 'main a.primary')).join() === '열기' && (await texts(page, '.page-head .head-tools button')).join() === '빼기'
     && mock.get('site', 'prefs').apps.includes('calendar'));
   await shot(page, 'b-app');
 
@@ -143,8 +143,8 @@ async function run() {
   // (c) the widget module: eq-sandbox's recent boards, from its own store
   mock.put('eq-sandbox', 'boards', [{ id: 'b1', title: '작업판 1', updated: Date.now() - 1000 }, { id: 'b2', title: '작업판 2', updated: Date.now() }]);
   await open(page, `${BASE}/`, '.widgets');
-  step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 격자 안에는 위젯뿐이며, 그 아래 가운데에 '위젯 고르기'가 있다 (C29, U70)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집")'))
-    && (await page.$eval('.widgets', (g) => [...g.children].every((c) => c.matches('.widget')))) && (await texts(page, '.home-foot button:not([hidden])')).join() === '+위젯 고르기' && (await page.$eval('main', (m) => [...m.children].find((c) => !c.matches('.sr-only')).matches('.widgets'))));
+  step("편집 모드가 없다: 격자 위에 도구 줄이 없고, 격자 안에는 위젯뿐이며, 그 아래 가운데에 '위젯 고르기'가 있다 (C29, U70)", !(await page.$('main .section-head')) && !(await page.$('main button:text-is("편집…")'))
+    && (await page.$eval('.widgets', (g) => [...g.children].every((c) => c.matches('.widget')))) && (await texts(page, '.home-foot button:not([hidden])')).join() === '+위젯 고르기…' && (await page.$eval('main', (m) => [...m.children].find((c) => !c.matches('.sr-only')).matches('.widgets'))));
   await page.keyboard.press('w');
   await page.waitForSelector('dialog[open] .pick-list');
   const rows = await page.$$eval('dialog .pick-row', (els) => els.map((e) => ({ app: e.dataset.app, w: e.dataset.widget, title: e.querySelector('.pick-title').textContent, desc: e.querySelector('.pick-desc').textContent, size: e.querySelector('.tag.size').textContent, h: e.getBoundingClientRect().height, on: e.querySelector('input').checked })));
@@ -208,6 +208,7 @@ async function run() {
   };
   const stands = () => page.$$eval('.widgets > .widget', (cs) => cs.map((c) => `${c.dataset.app}/${c.dataset.widget} ${c.style.gridColumn} ${c.style.gridRow}`).join('; '));
   const wasAt = await stands();
+  await page.waitForSelector('.flash.toast', { state: 'detached' });  // it stands over the row's top
   await carryTo();
   const carried1 = await page.evaluate(() => { const c = document.querySelector('.widget.carried').getBoundingClientRect(), o = document.querySelector('.widget-drop');
     return { drop: `${o.style.gridColumn} ${o.style.gridRow}`, x: Math.round(c.x), picked: getSelection().toString(), others: [...document.querySelectorAll('.widgets > .widget:not(.carried)')].map((e) => `${e.dataset.app} ${e.style.gridRow}`).join() }; });
@@ -231,7 +232,7 @@ async function run() {
   await page.focus(eqL);
   await page.keyboard.press('Shift+F10');
   await page.waitForSelector('.menu[role=menu]');
-  step('칸의 메뉴가 키보드로 열리고 설정·한 걸음 크게와 작게·네 방향·빼기다', JSON.stringify(await menuItems(page)) === '["설정","넓게","좁게","길게","짧게","아이콘으로","왼쪽으로","오른쪽으로","위로","아래로","빈자리 채우기","빼기"]' && (await page.evaluate(() => document.activeElement.classList.contains('menu-item'))), JSON.stringify(await menuItems(page)));
+  step('칸의 메뉴가 키보드로 열리고 설정·한 걸음 크게와 작게·네 방향·빼기다', JSON.stringify(await menuItems(page)) === '["설정…","넓게","좁게","길게","짧게","아이콘으로","왼쪽으로","오른쪽으로","위로","아래로","빈자리 채우기","빼기"]' && (await page.evaluate(() => document.activeElement.classList.contains('menu-item'))), JSON.stringify(await menuItems(page)));
   await page.keyboard.press('Escape');
   await sleep(100);
   step('Esc 로 닫히고 초점이 칸으로 돌아온다', !(await page.$('.menu[role=menu]')) && (await page.evaluate(() => document.activeElement.classList.contains('widget'))));
@@ -284,10 +285,10 @@ async function run() {
   step('할 일 위젯: 홈에서 바로 적고 목록에 선다 (C26)', calendarMock.tasks().length === 2 && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .text')).join() === '초록 고치기'
     && (await texts(page, '.widget[data-widget=tasks] .tasks-foot')).join().includes('1개 남음'), JSON.stringify(await texts(page, '.widget[data-widget=tasks]')));
   await menuOf(page, '.widget[data-widget=tasks] ul.tasks li:not(.done)');
-  step('할 일의 메뉴: 할 날·기한·열기·시간 잡기·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘","내일","정하지 않음","오늘까지","내일까지","날짜 고르기…","기한 없애기","열기","시간 잡기…","고치기…","끝남","지우기"]', JSON.stringify(await menuItems(page)));
+  step('할 일의 메뉴: 할 날·기한·열기·시간 잡기·고치기·끝남·지우기', JSON.stringify(await menuItems(page)) === '["오늘","내일","정하지 않음","오늘까지","내일까지","날짜 고르기…","기한 없애기","열기","시간 잡기…","편집…","끝남","지우기…"]', JSON.stringify(await menuItems(page)));
   await pickItem(page, '내일까지');
   step('기한을 주면 그 표가 선다', calendarMock.tasks().find((x) => x.text === '초록 고치기').due > mock.today() && (await texts(page, '.widget[data-widget=tasks] ul.tasks li:not(.done) .tag')).join() === '내일');
-  await page.click('.widget[data-widget=tasks] .tasks-foot button:text-is("끝난 것 치우기")');
+  await page.click('.widget[data-widget=tasks] .tasks-foot button:text-is("끝난 것 치우기…")');
   await sleep(300);
   step('끝난 것 치우기는 끝난 줄만 지운다', calendarMock.tasks().length === 1 && (await page.$$('.widget[data-widget=tasks] ul.tasks li')).length === 1);
   await page.waitForSelector('.widget[data-widget=today] .today-cols');
@@ -337,7 +338,7 @@ async function run() {
   let w9 = await w9cells();
   step('설정을 둔 적 없는 칸은 전과 같다: 7일, 모든 캘린더, 머리는 위젯의 이름 (C58)', w9.length === 1 && w9[0].days === 7 && w9[0].text.includes('설정 하나') && w9[0].text.includes('설정 둘')
     && w9[0].head.endsWith('다가오는 일'), JSON.stringify(w9));
-  await w9menu(0, '설정');
+  await w9menu(0, '설정…');
   await page.waitForSelector('dialog[open] select[name=days]');
   const w9form = await page.$eval('dialog[open]', (d) => ({ title: d.querySelector('input[name=title]').placeholder, size: !!d.querySelector('select[name=size]'),
     days: [...d.querySelectorAll('select[name=days] option')].map((o) => o.value), day: d.querySelector('select[name=days]').value,
@@ -359,7 +360,7 @@ async function run() {
   const w9plain = !(await page.$('dialog[open] .pick-row[data-app=todo][data-widget=tasks] button:text-is("하나 더")'));
   await page.keyboard.press('Escape');
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 2 && [...document.querySelectorAll(sel)].every((e) => e.querySelector('.day-strip')), w9cell);
-  await w9menu(1, '설정');
+  await w9menu(1, '설정…');
   await page.waitForSelector('dialog[open] input[name=title]');
   await page.fill('dialog[open] input[name=title]', '이번 주 전체');
   await page.click('dialog[open] button:text-is("저장")');
@@ -419,7 +420,7 @@ async function run() {
   const w10back = await w10span();
   step('큰 크기: 칸은 격자의 열 수를 넘지 않는다 — 좁아지면 있는 열을 다 쓰고 옆으로 넘치지 않으며, 넓어지면 제 크기다 (C64)', w10.sizes === 17 && w10wide[0] === `1 / span ${Math.min(8, w10wide[1])}` && w10wide[2]
     && w10narrow[1] < 8 && w10narrow[0] === `1 / span ${w10narrow[1]}` && w10narrow[2] && w10back[0] === w10wide[0], JSON.stringify([w10wide, w10narrow, w10back]));
-  await w9menu(0, '설정');
+  await w9menu(0, '설정…');
   await page.waitForSelector('dialog[open] select[name=form]');
   const w10forms = await page.$$eval('dialog[open] select[name=form] option', (os) => os.map((o) => o.textContent));
   await page.selectOption('dialog[open] select[name=form]', 'list');
@@ -524,7 +525,7 @@ async function run() {
   await sleep(300);
   step('테마를 고르면 바로 바뀐다', (await theme(page)) === 'dark' && (await bg(page)) !== before, `${before} → ${await bg(page)}`);
   step('테마가 계정에 저장된다', mock.get('site', 'prefs').theme === 'dark');
-  step("값이 기본이 아니면 '기본값'이 그 옆에 선다", (await texts(page, '.value button')).includes('기본값'));
+  step("값이 기본이 아니면 '기본값'이 그 옆에 선다", (await texts(page, '.value button')).includes('기본값으로'));
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('.value');
   step('새로고침 뒤에도 어둡다(쿠키 → 첫 칠)', (await theme(page)) === 'dark' && (await page.evaluate(() => document.cookie.includes('theme=dark'))));
@@ -668,7 +669,7 @@ async function run() {
   await sleep(300);
   step("'기본값'은 theme.css 의 제 색으로 돌린다", (await prop('--accent')) === ownAccent && !('palette' in mock.get('site', 'prefs').look), `${await prop('--accent')} vs ${ownAccent}`);
   // Exercise the reset through the real control, preserving the independent home layout.
-  await page.click('button:text-is("모양 초기화")');
+  await page.click('button:text-is("모양을 기본값으로")');
   await page.waitForFunction(() => document.querySelector('select[name=theme]').value === 'auto');
   step('모양 초기화는 테마와 모양을 되돌리고 홈 칸 수는 유지한다', (await prop('--radius')) === ownRadius
     && Math.abs(await letterPx() - ownRoot) < .02 && JSON.stringify(await linked()) === JSON.stringify(defaults)
@@ -779,8 +780,8 @@ async function run() {
     JSON.stringify([hiddenAgents, await texts(mp, 'header details.nav-more[open] > div a.sub')]));
   await mp.tap('header details.nav-more[open] button:text-is("앱 바 편집…")');
   await mp.waitForSelector('dialog[open] .bar-edit');
-  await mp.uncheck('dialog[open] .bar-edit li[data-app=x1] input[type=checkbox]');
-  await mp.click('dialog[open] .bar-edit li[data-app=vault] .bar-edit-move button:first-child');
+  await mp.press('dialog[open] .bar-edit li[data-app=x1] .grip', 'End');  // by keyboard here; carried by hand: sort.js
+  await mp.press('dialog[open] .bar-edit li[data-app=vault] .grip', 'ArrowUp');
   await mp.click('dialog[open] button[type=submit]');
   await mp.waitForFunction(() => !document.querySelector('dialog[open]'));
   await sleep(300);

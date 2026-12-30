@@ -3,7 +3,7 @@
 /* a member a line: who, what they were given, and what may be done about them at its end */
 .members { margin-bottom: var(--s3); }
 .members > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-height: var(--control-h); }
-.members select { width: auto; margin: 0 0 0 auto; }
+.members select { width: auto; margin: 0; } .members > li > :is(select, button.more) { margin-left: auto; } .members > li > select + button.more { margin-left: 0; }
 .members .tag { margin: 0; }
 .perm { margin-bottom: var(--s4); }
 .perm > .table-wrap { width: fit-content; max-width: 100%; margin-top: 0; box-shadow: none; }
@@ -14,7 +14,7 @@ table.rights thead th small { display: block; font-weight: 400; }
 table.rights tr.of, table.rights tr.of:hover > td { background: var(--soft); }
 table.rights tr.of th { font: inherit; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--text); }
 table.rights input { display: inline-block; width: auto; margin: 0; vertical-align: middle; }
-table.rights td.anyone { font-size: .85em; }
+table.rights td.anyone { font-size: var(--small-size); }
 @media (max-width: 560px) {  /* a row is a card of named values (parts.css), its boxes at the start of their line */
   .perm > .table-wrap { width: auto; }
   table.rights td:not(:first-child) { text-align: left; min-width: 0; }

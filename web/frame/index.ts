@@ -16,9 +16,11 @@ export type { Catalogs } from './i18n';
 export { NotBrought, anew, had, late } from './bring';
 export { wears } from './wear';
 export { main, api, site, agents, account, ApiError, message, chrome, header, title, pageHead, section, empty, help, tag,
-         flash, flashNext, showPending, act, report, button, toggle, select, choice, settle, form, dialog, go, link, primaryLink, when, num, meta,
+         flash, flashNext, showPending, act, report, button, toggle, select, choice, settle, form, dialog, go, link, newLink, primaryLink, meta, sectionHead, count,
          menu, onMenu, menuButton, closeMenu, fold, folds, peek, closePeek, keys, keysDialog } from './parts';
-export type { Fold, Json, MenuItem, MenuSection, MenuAt, Key } from './parts';
+export type { Fold, Head, Heading, Json, MenuItem, MenuSection, MenuAt, Key, PageLink } from './parts';
+export { brief, clock, day, moment, num, size, when, whole } from './say';
+export { grip, sortable } from './sort';
 export { launcher, LAUNCHER, widgetsOf, mount, unmount, refresh, loading, failed, guard, paramsOf, choicesOf, widgetList, openWord, spanStyle, fit, dayKey, ago, items, groupHead, stats, meter, dayStrip, monthGrid, bars, activity, legend } from './widgets';
 export type { WidgetContext, WidgetModule, Item, ItemGroup, Stat, Day, Month, Bar, None } from './widgets';
 

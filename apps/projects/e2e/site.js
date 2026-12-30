@@ -4,11 +4,11 @@ const { json, body } = require('../../../web/e2e/serve');
 
 // a project's permissions (portal/permissions.py): what every member does (the apps' own), the catalogue of the
 // project unit's features, and lab as its owner (the tester) sees it
-const COMMON = [{ app: 'calendar', name: '일정', what: ['일정 만들기 · 고치기 · 지우기', '프로젝트 캘린더 만들기 · 고치기 · 지우기'] },
-                { app: 'tasks', name: '할 일', what: ['할 일 만들기 · 고치기 · 지우기 · 끝내기', '끝난 할 일 치우기'] },
+const COMMON = [{ app: 'calendar', name: '일정', what: ['일정 만들기 · 편집 · 지우기', '프로젝트 캘린더 만들기 · 편집 · 지우기'] },
+                { app: 'tasks', name: '할 일', what: ['할 일 만들기 · 편집 · 지우기 · 끝내기', '끝난 할 일 치우기'] },
                 { app: 'vault', name: '노트', what: ['프로젝트 볼트 등록 · 이름 바꾸기 · 빼기', '노트 읽고 쓰기'] }];
 const CATALOGUE = [
-  { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 넣고 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
+  { app: 'project', name: '프로젝트', keys: [{ key: 'members', name: '구성원 추가와 빼기 · 가입 신청 답하기 · 초대 링크' }, { key: 'settings', name: '제목 · 설명 · 가입 방식 · 목록 · 보관' }, { key: 'grant', name: '구성원에게 권한 그룹 주고 거두기' }] },
   { app: 'calendar', name: '일정', keys: [{ key: 'event.assign', name: '일정의 담당 정하기' }] },
   { app: 'tasks', name: '할 일', keys: [{ key: 'task.assign', name: '할 일의 담당 정하기' }] }];
 const ALL = CATALOGUE.flatMap((a) => a.keys.map((k) => k.key));

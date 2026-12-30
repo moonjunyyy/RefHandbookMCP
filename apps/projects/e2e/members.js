@@ -27,7 +27,7 @@ run('members', async ({ page, step, open, texts, sleep, mock, provoke }) => {
   step('고른 것만 승인한다', lab().requests.map((r) => r.uid).join() === 'dave' && lab().members.includes('carol') && lab().members.includes('erin') && !lab().members.includes('dave'), lab().members.join());
 
   await page.click('table.rights th[data-perm=admin] button.more');
-  await page.click('.menu [role=menuitem]:has-text("구성원 고르기")');
+  await page.click('.menu [role=menuitem]:has-text("구성원 고르기…")');
   await page.waitForSelector('dialog .many-one');
   await page.check('dialog .many-head > input[type=checkbox]');
   step('소유자는 고르지 않는다: 이미 모두 가졌다', await page.isDisabled('dialog .many-one[data-id=tester] input') && !(await page.isChecked('dialog .many-one[data-id=tester] input')));

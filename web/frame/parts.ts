@@ -8,6 +8,7 @@ import { Child, h, replace } from './dom';
 import { frame, onApps, prefs, savePrefs } from './frame';
 import type { Card, Open, Reader } from './frame';
 import { lang, locale, t } from './i18n';
+import { grip, sortable } from './sort';
 
 export const main = () => document.getElementById('main') as HTMLElement;
 
@@ -161,7 +162,7 @@ function appBar(): HTMLElement {
     return { card: c, el };
   });
   const rest = h('div', null);
-  const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더보기'), 'aria-label': t('더보기') }, '⋯'), rest));
+  const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더 보기'), 'aria-label': t('더 보기') }, '⋯'), rest));
   const bar = h('div', { class: 'app-bar' }, items.map(x => x.el), more);
   const fill = () => {
     const shown = new Set(items.filter(x => !x.el.hidden).map(x => x.card.id));
@@ -184,28 +185,31 @@ const fits = (bar: HTMLElement, all: HTMLElement[], fill: () => void) => (): voi
   fill();
 };
 
-/** Which apps stand on the bar, and in what order: the person's own display (kept in their settings). */
+/** Which apps stand on the bar, and in what order: the person's own display (kept in their settings). One list, put in
+ * order by carrying its rows (sort.ts): what is over the line stands on the bar, what is under it in '⋯', and the line is
+ * carried too. What is let go is kept at once, and the bar behind the sheet shows it. */
 async function editBar(): Promise<void> {
-  const apps = onApps();
-  const order = apps.map(c => c.id);
-  const on = new Set(prefs.bar ?? order);
-  const list = h('ul', { class: 'plain bar-edit' });
-  const move = (i: number, by: number) => { const j = i + by; if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]]; draw(); };
-  const draw = () => replace(list, order.map((id, i) => {
-    const c = apps.find(x => x.id === id)!;
-    const box = h('input', { type: 'checkbox', name: id, checked: on.has(id) }) as HTMLInputElement;
-    box.addEventListener('change', () => { if (box.checked) on.add(id); else on.delete(id); });
-    return h('li', { 'data-app': id },
-      h('label', { class: 'check' }, box, ' ', c.icon && h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), c.title),
-      h('span', { class: 'bar-edit-move' },
-        h('button', { type: 'button', class: 'link', disabled: i === 0, 'aria-label': t('{app} 앞으로', { app: c.title }), onclick: () => move(i, -1) }, '↑'),
-        h('button', { type: 'button', class: 'link', disabled: i === order.length - 1, 'aria-label': t('{app} 뒤로', { app: c.title }), onclick: () => move(i, 1) }, '↓')));
-  }));
+  const row = (c: Card): HTMLElement => h('li', { 'data-app': c.id }, grip(c.title),
+    h('span', { class: 'app-icon', 'aria-hidden': 'true' }, c.icon), h('span', { class: 'bar-edit-name' }, c.title));
+  const line = h('li', { class: 'bar-edit-line' }, grip(t('⋯ 안에 둘 앱')), h('strong', null, t('⋯ 안에 둘 앱')), h('span', { class: 'bar-edit-hint' }, t('여기 아래로 끌어 내리세요')));
+  const draw = (): void => {
+    const apps = onApps(), on = (c: Card): boolean => !prefs.bar || prefs.bar.includes(c.id);
+    replace(list, apps.filter(on).map(row), line, apps.filter(c => !on(c)).map(row));
+  };
+  const keep = async (): Promise<void> => {
+    const shown = onApps().map(c => c.id), all = [...list.children] as HTMLElement[], at = all.indexOf(line);
+    const ids = (some: HTMLElement[]): string[] => some.map(x => x.dataset.app!);
+    // with nothing in '⋯' every app they have on stands on the bar, one they turn on later too
+    const bar = at < all.length - 1 ? ids(all.slice(0, at)) : undefined;
+    await savePrefs(() => ({ apps: [...ids(all.filter(x => x !== line)), ...prefs.apps.filter(id => !shown.includes(id))], bar }));
+    header();
+  };
+  let wait = 0;
+  const now = async (): Promise<void> => { clearTimeout(wait); wait = 0; if (await act(null, async () => { await keep(); return true; }) === undefined) draw(); };
+  const list = sortable(h('ul', { class: 'bar-edit' }), () => { clearTimeout(wait); wait = window.setTimeout(() => void now(), 150); });  // a key held down is kept once
   draw();
-  if (!await dialog(t('앱 바 편집'), list, { ok: t('저장') })) return;
-  const others = prefs.apps.filter(id => !order.includes(id));  // ids that are not apps to show (kept as they were)
-  await savePrefs({ apps: [...order, ...others], bar: order.filter(id => on.has(id)) });
-  header();
+  await dialog(t('앱 바 편집'), list, { justClose: true });
+  if (wait) await now();
 }
 
 /** The header: the site's name (home), the apps' bar — an app with one page is a link, an app with more opens
@@ -231,7 +235,7 @@ export function header(): void {
           own.flatMap(c => [h('a', { href: c.href }, c.title), ...c.links.filter(l => l.href !== c.href).map(l => h('a', { href: l.href }, l.label))]),
           h('a', { href: '/apps' }, t('앱')),
           h('a', { href: '/settings' }, t('설정')),
-          heard() && h('button', { type: 'button', onclick: () => void report() }, t('불편 알리기')),
+          heard() && h('button', { type: 'button', onclick: () => void report() }, t('불편 알리기…')),
           pageHelp && h('button', { type: 'button', onclick: () => pageHelp?.() }, t('사용 안내')),
           h('hr'),
           h('a', { href: `${frame.signin}/logout` }, t('로그아웃'))))),
@@ -272,7 +276,7 @@ function readerMenu(r: Reader): HTMLElement {
     h('summary', { title: t('내 메뉴') }, h('code', null, r.uid)),
     h('div', null,
       r.blog && h('a', { href: `/@${encodeURIComponent(r.blog)}` }, t('내 블로그')),
-      h('a', { href: on('/blog') }, r.blog ? t('글 쓰고 고치기') : t('내 블로그 만들기')),
+      h('a', { href: on('/blog') }, r.blog ? t('글 쓰기와 편집') : t('내 블로그 만들기')),
       h('hr'),
       h('a', { href: on('/') }, t('사이트로')),
       h('a', { href: on('/settings') }, t('설정')),
@@ -286,7 +290,7 @@ function openBar(): HTMLElement | null {
   // an app that stands here for anyone is, for someone of the site, the one they have there: with what they keep in it
   const open = frame.open.map(o => (frame.reader && o.href.startsWith('/apps/') ? { ...o, href: new URL(o.href, frame.home).href } : o));
   const all = open.map(openLink), rest = h('div', null);
-  const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더보기'), 'aria-label': t('더보기') }, '⋯'), rest));
+  const more = hoverMenu(h('details', { class: 'nav-more' }, h('summary', { title: t('더 보기'), 'aria-label': t('더 보기') }, '⋯'), rest));
   const bar = h('div', { class: 'app-bar' }, all, more);
   const fill = (): void => { const off = open.filter((_, i) => all[i].hidden); more.hidden = !off.length; replace(rest, off.map(openLink)); };
   const lay = fits(bar, all, fill);
@@ -312,24 +316,37 @@ export function title(text: string): void {
   document.title = text ? `${text} · ${frame.title}` : frame.title;
 }
 
-/** The head of a page: its name, and its tabs when it has them. Nothing else: a page that needs a sentence
- * to be understood is a page to rename (docs/frame.md §5 R3). */
-/** The head of a page: its heading, and its tabs — the pages of its app (appPages) unless the page gives its own; `views`,
- * a second row, are the ways one page shows its thing (the graph and the tree of one graph). */
-export function pageHead(heading: Child, tabs?: { href: string; label: string }[], views?: { href: string; label: string }[]): HTMLElement {
+/** A place one goes to, by its name: a page beside this one, a view of it; `n` of what waits there, its `sign` before the name,
+ * `off` where it does not open now (its page says why). */
+export interface PageLink { href: string; label: string; n?: number; sign?: Child; off?: boolean }
+
+/** What stands with a page's name (docs/frame.md §1.7 R22), each at its place on every page: `about`, what the page is for,
+ * behind the i; `steps`, what moves the name itself (the day before, the day after); `tools`, what is done to the whole of the
+ * page, and its ⋯, at the line's end; `up`, the list this is one of; `says`, its id, its state, its numbers. `own`: the pages
+ * are this one thing's (a photo folder's: its photos, its policy), so the name is the thing's and not the open page's. */
+export interface Head { about?: Child; steps?: Child; tools?: Child; up?: PageLink; says?: Child; own?: boolean }
+
+/** The head of a page, one order everywhere: its name, its pages — those of its app (appPages) unless the page gives its own —,
+ * the `views` of what it shows, and what it says of itself with the way back first. A page that needs a sentence to be
+ * understood is a page to rename (docs/frame.md §5 R3). */
+export function pageHead(heading: Child, tabs?: PageLink[], views?: PageLink[], more: Head = {}): HTMLElement {
   if (typeof heading === 'string') title(heading);
-  return h('div', { class: 'page-head' },
-    h('h1', null, heading),
-    pagesRow('tabs', tabs ?? appPages()), views && pagesRow('segs', views));
+  const at = more.up?.href;
+  return h('div', { class: 'page-head', 'data-own': more.own ? '' : null },
+    h('div', { class: 'head-line' }, h('h1', null, heading, more.about && [' ', help(more.about)]), more.steps && h('div', { class: 'head-steps' }, more.steps),
+      more.tools && h('div', { class: 'head-tools' }, more.tools)),
+    pagesRow('tabs', tabs ?? appPages(), at), views && pagesRow('segs', views, at),
+    (more.up || more.says) && meta(more.up && h('a', { class: 'up', href: more.up.href }, more.up.label), more.up && more.says && ' · ', more.says));
 }
 
 /** A row of pages, the current one marked: an app's (`tabs`: words on a line, the current one underlined) or the views of
- * one page of it (`segs`: one tray, the current one raised). None when there is one or none. */
-function pagesRow(kind: 'tabs' | 'segs', pages: { href: string; label: string }[]): HTMLElement | null {
+ * one page of it (`segs`: one tray, the current one raised). None when there is one or none. `at`: the list a page is one of,
+ * where its own address does not say it. */
+function pagesRow(kind: 'tabs' | 'segs', pages: PageLink[], at?: string): HTMLElement | null {
   if (pages.length < 2) return null;
   const all = pages.map(x => x.href);
   return settle(h('nav', { class: kind }, pages.map(p =>
-    h('a', { href: p.href, 'aria-current': tabCurrent(p.href, all) ? 'page' : null }, p.label))), all.join(' '));
+    h('a', { href: p.href, class: p.off ? 'off' : null, 'aria-current': tabCurrent(p.href, all, at) ? 'page' : null }, p.sign, p.label, p.n !== undefined && count(p.n)))), all.join(' '));
 }
 
 /** Which ends of a row that is wider than its place are cut (`data-cut`): parts.css fades them, so it reads as going on. */
@@ -374,17 +391,30 @@ export function settle(row: HTMLElement, name = ''): HTMLElement {
   return row;
 }
 
-/** Whether a tab is the current page's: its own path, or the longest tab path the page is under. */
-function tabCurrent(href: string, all: string[]): boolean {
-  const path = location.pathname.replace(/\/$/, '');
-  const norm = (x: string) => x.replace(/\/$/, '');
-  const under = all.filter(x => path === norm(x) || path.startsWith(norm(x) + '/'));
-  const best = under.sort((a, b) => norm(b).length - norm(a).length)[0];
+/** Whether a tab is the current page's: its own path, or the longest tab path the page is under — of a page of a list, `at`, the
+ * list's own where that is one of them. */
+function tabCurrent(href: string, all: string[], at?: string): boolean {
+  const norm = (x: string) => x.replace(/[?#].*$/, '').replace(/\/$/, '');
+  const over = (path: string) => all.filter(x => path === norm(x) || path.startsWith(norm(x) + '/')).sort((a, b) => norm(b).length - norm(a).length)[0];
+  const here = norm(location.pathname), best = all.find(x => norm(x) === here) ?? (at && over(norm(at))) ?? over(here);
   return best !== undefined && norm(best) === norm(href);
 }
 
-export function section(heading: Child, ...body: Child[]): HTMLElement {
-  return h('section', { class: 'card section' }, heading && h('h2', null, heading), ...body);
+/** A list's or a card's head (docs/frame.md §1.7 R23): its name, `n` how many there are, `about` it behind the i, what it `says`
+ * besides in small letters; and at the line's end its `tools`: the way to where the rest is, what makes a new one, its ⋯. */
+export interface Heading { name: Child; n?: number; about?: Child; says?: Child; tools?: Child }
+const isHeading = (x: Child | Heading): x is Heading => !!x && typeof x === 'object' && !Array.isArray(x) && !(x instanceof Node) && 'name' in x;
+
+export function sectionHead(x: Heading): HTMLElement {
+  const name = h('h2', null, x.name, x.n !== undefined && count(x.n), x.about && [' ', help(x.about)]);
+  return x.tools || x.says ? h('div', { class: 'section-head' }, name, x.says && h('span', { class: 'small muted' }, x.says), x.tools && h('div', { class: 'head-tools' }, x.tools)) : name;
+}
+
+/** How many there are of what it stands after: a small number, never brackets in the name. */
+export const count = (n: number): HTMLElement => h('span', { class: 'badge' }, n.toLocaleString(locale()));
+
+export function section(heading: Child | Heading, ...body: Child[]): HTMLElement {
+  return h('section', { class: 'card section' }, isHeading(heading) ? sectionHead(heading) : heading && h('h2', null, heading), ...body);
 }
 
 export function empty(text: string): HTMLElement {
@@ -836,15 +866,18 @@ export function link(href: string, ...children: Child[]): HTMLAnchorElement {
   return h('a', { href }, ...children);
 }
 
+/** What makes a new one of a list, on a page of its own: it stands in the list's head as the buttons there do. */
+export function newLink(href: string, text: string): HTMLAnchorElement {
+  const a = link(href, text);
+  a.className = 'button secondary';
+  return a;
+}
+
 /** The first thing to do on a page that has nothing yet: the one link that looks like a button. */
 export function primaryLink(href: string, text: string): HTMLAnchorElement {
   const a = link(href, text);
   a.className = 'primary';
   return a;
 }
-
-export const when = (ts: number | null | undefined): string =>
-  ts ? new Date(ts * 1000).toLocaleString(locale(), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-';
-export const num = (n: number | null | undefined): string => (n ? n.toLocaleString(locale()) : '-');
 
 export { lang, prefs };

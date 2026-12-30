@@ -43,6 +43,9 @@
   /* the body's letters, and every control's (docs/frame.md §1.7 R7): one size, so a button is never smaller than the words
      beside it; with a finger 16px, under which a phone zooms into the field it types in */
   --body-size: .9375rem;
+  /* a word beside another (a count, a time, what a thing says of itself, a line under a name) and a tag: one size each,
+     whatever they stand in (R27) */
+  --small-size: calc(.85 * var(--body-size)); --tag-size: calc(.82 * var(--body-size));
   /* the height of a control a person presses or types in (buttons, fields, choices, switches, the header's menus): its
      letters' 2.4 times, so it grows as they do; with a finger at least a fingertip's (below) */
   --control-h: calc(2.4 * var(--body-size));

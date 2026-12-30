@@ -49,7 +49,7 @@ run('today', async ({ page, step, sleep, mock, open, texts, shot, ctx, watch, on
   step('가장 바쁜 날을 말한다: 겹친 시간은 한 번만 센다', (await heading('calendar.week')).includes('9시간') && (await page.textContent(`.week-load [data-day="${today}"] .load-said`)) === '3시간', `${await heading('calendar.week')} / ${await page.textContent(`.week-load [data-day="${today}"] .load-said`)}`);
   const at = await page.$$eval('.hours .hour-ev', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return { t: e.querySelector('b').textContent, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width) }; }));
   step('겹치는 둘은 나란히, 겹치지 않는 것은 온 폭', at[0].x < at[1].x && at[0].x + at[0].w <= at[1].x && at[2].w > at[0].w * 1.8, JSON.stringify(at));
-  step('할 것: 밀린 것과 오늘 것, 프로젝트에서 맡은 것까지. 나중 것은 없다', (await heading('todo.tasks')) === '할 것 4개' && !(await texts('[data-piece="todo.tasks"] .text')).includes('다음 달 일'), JSON.stringify(await texts('[data-piece="todo.tasks"] .text')));
+  step('할 것: 밀린 것과 오늘 것, 프로젝트에서 맡은 것까지. 나중 것은 없다', (await heading('todo.tasks')) === '할 것4' && !(await texts('[data-piece="todo.tasks"] .text')).includes('다음 달 일'), JSON.stringify(await texts('[data-piece="todo.tasks"] .text')));
   step('머리의 수는 조각들이 말한 것이다', JSON.stringify(await texts('.today-says .stat')) === JSON.stringify(['기다리는 것6', '일정4', '할 것4']) || (await texts('.today-says .stat')).map((s) => s.replace(/\s/g, '')).sort().join() === ['6기다리는것', '4일정', '4할것'].sort().join(), JSON.stringify(await texts('.today-says .stat')));
   await shot('full');
 
@@ -62,7 +62,7 @@ run('today', async ({ page, step, sleep, mock, open, texts, shot, ctx, watch, on
   await open('/today', '.hours');
 
   // ── how much a day holds
-  await page.click('[data-piece="calendar.week"] .day-head button'); await page.waitForSelector('.menu[role=menu]');
+  await page.click('[data-piece="calendar.week"] .section-head button'); await page.waitForSelector('.menu[role=menu]');
   await page.click('.menu[role=menu] .menu-item:has(strong:text-is("8시간"))'); await sleep(200);
   step('하루에 둘 만큼을 정하면 넘는 날이 드러난다', (await page.$$eval('.week-load [data-over]', (els) => els.map((e) => e.dataset.day).join())) === other && mock.get('today', 'calendar.week.limit') === 8);
 
@@ -74,15 +74,15 @@ run('today', async ({ page, step, sleep, mock, open, texts, shot, ctx, watch, on
   await page.click('[data-ask="2"] button:has-text("답하기")'); await sleep(250);
   step('답하면 그 물음으로 가고 자리에서 사라진다', JSON.stringify(acts.decided.at(-1)) === JSON.stringify(['asks', { ids: [2], answer: '첫째로 하세요' }]) && !(await page.$('[data-ask="2"]')), JSON.stringify(acts.decided.at(-1)));
   await page.click('[data-ask="1"] button:has-text("치우기")'); await sleep(250);
-  step('답 없이 치울 수 있다', JSON.stringify(acts.decided.at(-1)) === JSON.stringify(['asks', { ids: [1], answer: '' }]) && (await heading('refhandbook.waits')) === '답을 기다리는 것 4개', await heading('refhandbook.waits'));
+  step('답 없이 치울 수 있다', JSON.stringify(acts.decided.at(-1)) === JSON.stringify(['asks', { ids: [1], answer: '' }]) && (await heading('refhandbook.waits')) === '답을 기다리는 것4', await heading('refhandbook.waits'));
   await page.click('button:has-text("물어본 것 모두 치우기")'); await page.waitForSelector('dialog[open]');
   await page.click('dialog[open] button:has-text("모두 치우기")'); await sleep(300);
-  step('남은 것을 한 번에 치운다. 다른 기다리는 것은 남는다', JSON.stringify(acts.decided.at(-1)[1].ids) === '[3,4,5]' && (await heading('refhandbook.waits')) === '답을 기다리는 것 1개' && !!(await page.$('.waits-more a[href="/approvals/runs/run%3Aask1"]')), await heading('refhandbook.waits'));
+  step('남은 것을 한 번에 치운다. 다른 기다리는 것은 남는다', JSON.stringify(acts.decided.at(-1)[1].ids) === '[3,4,5]' && (await heading('refhandbook.waits')) === '답을 기다리는 것1' && !!(await page.$('.waits-more a[href="/approvals/runs/run%3Aask1"]')), await heading('refhandbook.waits'));
 
   acts.asks = [{ id: 8, text: '이름은 무엇으로 할까요?', asked: Date.now() / 1000 }, { id: 9, text: '둘째 물음', asked: Date.now() / 1000 }];
   await open('/approvals', '[data-ask="9"]');
   await page.fill('[data-ask="8"] textarea', '오늘'); await page.click('[data-ask="8"] button:has-text("답하기")'); await sleep(300);
-  step('승인 화면에서도 답한다: 물은 것이 모두 펴져 있다', JSON.stringify(acts.decided.at(-1)) === JSON.stringify(['asks', { ids: [8], answer: '오늘' }]) && !(await page.$('[data-ask="8"]')) && !!(await page.$('[data-ask="9"]')) && (await texts('main h2')).includes('모델이 물어본 것 (1)'), JSON.stringify(await texts('main h2')));
+  step('승인 화면에서도 답한다: 물은 것이 모두 펴져 있다', JSON.stringify(acts.decided.at(-1)) === JSON.stringify(['asks', { ids: [8], answer: '오늘' }]) && !(await page.$('[data-ask="8"]')) && !!(await page.$('[data-ask="9"]')) && (await texts('main h2')).includes('모델이 물어본 것1'), JSON.stringify(await texts('main h2')));
   acts.asks = [];
   await open('/today', '.hours');
 
@@ -101,9 +101,9 @@ run('today', async ({ page, step, sleep, mock, open, texts, shot, ctx, watch, on
 
   // ── finished, written, put off
   await page.check(`[data-task="${one('전기요금').id}"] input`); await sleep(300);
-  step('끝내면 수가 줄고 그 자리에 끝난 것으로 남는다', (await heading('todo.tasks')) === '할 것 3개' && one('전기요금').done, await heading('todo.tasks'));
+  step('끝내면 수가 줄고 그 자리에 끝난 것으로 남는다', (await heading('todo.tasks')) === '할 것3' && one('전기요금').done, await heading('todo.tasks'));
   await page.fill('[data-piece="todo.tasks"] input[name=task]', '우유'); await page.keyboard.press('Enter'); await sleep(300);
-  step('여기 적은 것은 오늘 할 것이다. 기한은 지어내지 않는다', one('우유')?.day === today && !one('우유')?.due && (await heading('todo.tasks')) === '할 것 4개', JSON.stringify(one('우유')));
+  step('여기 적은 것은 오늘 할 것이다. 기한은 지어내지 않는다', one('우유')?.day === today && !one('우유')?.due && (await heading('todo.tasks')) === '할 것4', JSON.stringify(one('우유')));
   const later = async (where, but = []) => {
     await page.click('button:has-text("남은 것 넘기기")'); await page.waitForSelector('dialog[open]');
     await page.click(`dialog[open] .segs button:text-is("${where}")`);
@@ -115,12 +115,12 @@ run('today', async ({ page, step, sleep, mock, open, texts, shot, ctx, watch, on
   step('남은 것을 한 번에 내일로 넘긴다. 뺀 것은 남고 기한은 그대로다', ['초록 마무리', '서버 점검', '운동'].every((x) => one(x).day === day(1)) && one('우유').day === today && one('서버 점검').due === today, JSON.stringify(cal.tasks().map((x) => [x.text, x.day, x.due])));
   step('기한이 된 것은 넘겨도 여기 남는다고 말한다', (await page.textContent('.toast')).includes('1개는 기한이 되어') && !!(await page.$(`[data-piece="todo.tasks"] [data-task="${one('서버 점검').id}"]`)), await page.textContent('.toast'));
   await page.click('.toast button:text-is("되돌리기")'); await sleep(350);
-  step('되돌리면 저마다 있던 날로 돌아온다', one('초록 마무리').day === today && one('서버 점검').day === '' && one('운동').day === today && (await heading('todo.tasks')) === '할 것 4개', JSON.stringify(cal.tasks().map((x) => [x.text, x.day])));
+  step('되돌리면 저마다 있던 날로 돌아온다', one('초록 마무리').day === today && one('서버 점검').day === '' && one('운동').day === today && (await heading('todo.tasks')) === '할 것4', JSON.stringify(cal.tasks().map((x) => [x.text, x.day])));
   await later('언젠가');
   step('언젠가로 넘기면 날짜가 없어진다. 반복하는 것은 날짜가 있어야 해서 남는다', one('우유').day === '' && one('운동').day === today, JSON.stringify(cal.tasks().map((x) => [x.text, x.day])));
 
   // ── the note of the day
-  step('노트는 아직 없고 어디에 생길지 말한다', (await page.textContent('[data-piece="vault.note"] .day-head')).includes(`Daily/${today}.md`) && !vault.files().has(`Daily/${today}.md`));
+  step('노트는 아직 없고 어디에 생길지 말한다', (await page.textContent('[data-piece="vault.note"] .section-head')).includes(`Daily/${today}.md`) && !vault.files().has(`Daily/${today}.md`));
   await page.fill('[data-piece="vault.note"] textarea', '회의에서 **두 가지**를 정함'); await page.keyboard.press('Enter'); await sleep(400);
   step('적으면 그날의 노트가 볼트의 시작글로 생긴다', vault.files().get(`Daily/${today}.md`)?.text === `# ${today}\n\n회의에서 **두 가지**를 정함\n`, JSON.stringify(vault.files().get(`Daily/${today}.md`)?.text));
   await page.fill('[data-piece="vault.note"] textarea', '둘째 줄'); await page.click('[data-piece="vault.note"] button:text-is("적기")'); await sleep(400);

@@ -14,7 +14,7 @@
     <h1>{{ post.title }}</h1>
     {% if post.summary %}<p class="lead">{{ post.summary }}</p>{% endif %}
     <p class="muted small"><time datetime="{{ iso(post.at) }}">{{ day(post.at, lang) }}</time>{% if post.edited - post.at > 86400 %} · {{ t('{day} 고침', day=day(post.edited, lang)) }}{% endif %}{% for x in post.tags %} · <a href="{{ at(post.blog.href) if post.blog else '/' }}?tag={{ enc(x) }}">{{ x }}</a>{% endfor %}</p>
-    <p class="actions blog-own" data-blog="{{ post.blog.name if post.blog }}" hidden><a class="button secondary" href="{{ home }}blog/{{ post.id }}">{{ t('고치기') }}</a></p>
+    <p class="actions blog-own" data-blog="{{ post.blog.name if post.blog }}" hidden><a class="button secondary" href="{{ home }}blog/{{ post.id }}">{{ t('편집') }}</a></p>
   </header>
   {# the words as they were written: blog.js draws them, and without a script they are read as they stand #}
   <div class="note-body post" data-post="{{ at(post.href) }}/"><pre class="written">{{ post.body }}</pre></div>

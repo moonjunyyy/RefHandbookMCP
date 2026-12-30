@@ -1,7 +1,7 @@
 // What the pages of the photo folders share: the library as the service says it, the small pictures (several in one answer), a
 // grid of photos, a photo as large as the window, and the picking of a folder.
 
-import { act, api, dialog, go, h, link, locale, menu, meta, num, pageHead, replace, tag } from '/auth/static/site.js';
+import { act, api, dialog, go, h, menu, moment, num, pageHead, replace, tag } from '/auth/static/site.js';
 import type { AppContext, Child, Json } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { whole } from '/apps/site/shared/1/whole.js';
@@ -37,15 +37,15 @@ export const head = (lib: Library): Child => {
     const all = (await photos.get('')).libraries as Json[];
     menu(others, [{ items: all.map(x => ({ label: x.name, detail: x.id === lib.id ? t('지금 여기') : x.books.includes('') ? t('책 {n}쪽', { n: num(x.photos) }) : t('사진 {n}장', { n: num(x.photos) }), run: () => go(pageOf(x.id)) })) }]);
   }) }, t('다른 사진 폴더로'));
-  return [pageHead(lib.name, bookish(lib) ? [{ href: pageOf(lib.id), label: t('책') }, { href: pageOf(lib.id, 'policy'), label: t('설정') }] : [{ href: pageOf(lib.id), label: t('사진') }, { href: pageOf(lib.id, 'sort'), label: n ? t('정리 {n}', { n: num(n) }) : t('정리') },
-    { href: pageOf(lib.id, 'policy'), label: t('정책') }]), meta(link('/photos', t('사진 폴더 목록')), ' · ', others)];
+  return [pageHead(lib.name, bookish(lib) ? [{ href: pageOf(lib.id), label: t('책') }, { href: pageOf(lib.id, 'policy'), label: t('설정') }] : [{ href: pageOf(lib.id), label: t('사진') }, { href: pageOf(lib.id, 'sort'), label: t('정리'), n: n || undefined },
+    { href: pageOf(lib.id, 'policy'), label: t('정책') }], undefined, { own: true, up: { href: '/photos', label: t('사진 폴더 목록') }, says: others })];
 };
 
 /** A folder as a person reads it: the top by its own words, one outside the library with the way to it. */
 export const folderName = (path: string): string => path || t('맨 위');
 
 /** The time a photo was taken, on the camera's own clock. */
-export const when = (p: { taken: number | null }, hours = true): string => (p.taken === null ? '' : new Date(p.taken * 1000).toLocaleString(locale(), { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', ...(hours ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}) }));
+export const when = (p: { taken: number | null }): string => (p.taken === null ? '' : moment(new Date(p.taken * 1000), 'UTC'));
 
 export const percent = (x: number): string => `${Math.round(x * 100)}%`;
 

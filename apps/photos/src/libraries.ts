@@ -1,6 +1,6 @@
 // The photo folders there are: the person's and their projects', each with the newest photos of a few of its folders; and the making of one.
 
-import { act, button, dialog, empty, flash, frame, go, h, help, link, main, num, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
+import { act, button, dialog, empty, flash, frame, go, h, link, main, num, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
 import type { AppContext, Child, Json } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { isHidden } from '/apps/site/shared/1/explorer.js';
@@ -22,13 +22,12 @@ export async function libraries(): Promise<void> {
   const open = (d.places as Json[]).filter(p => p.ready && p.status === 'ok' && !p.ro);
   const add = open.length > 0 && button(t('사진 폴더 정하기…'), () => choose(open), d.libraries.length ? 'secondary' : '');
   const asked = new URLSearchParams(location.search);
-  replace(main(), pageHead(t('사진')),
+  replace(main(), pageHead(t('사진'), undefined, undefined, { tools: add, about: t('사진은 있던 자리에 그대로 있습니다. 옮기는 것은 정리에서 누를 때뿐이고, 사진 폴더에서 빼도 사진은 지워지지 않습니다.') }),
     d.libraries.length ? h('ul', { class: 'libraries' }, d.libraries.map((lib: Json) => h('li', { class: `card library${lib.books.includes('') ? ' book' : ''}` },
       h('a', { href: pageOf(lib.id), class: 'library-face', 'aria-hidden': 'true', tabindex: '-1', onclick: (ev: MouseEvent) => { if (!ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); go(pageOf(lib.id)); } } }, lib.faces.map((id: number) => thumb(lib.id, id))),
       h('div', { class: 'item-head' }, link(pageOf(lib.id), lib.name), lib.group && tag(t('프로젝트 {group}', { group: lib.group })), !lib.there && tag(t('폴더 없음'), 'bad')),
       h('p', { class: 'desc' }, lib.books.includes('') ? t('책 {n}쪽', { n: num(lib.photos) === '-' ? 0 : num(lib.photos) }) : t('사진 {n}장', { n: num(lib.photos) === '-' ? 0 : num(lib.photos) }), lib.working && ` · ${t('읽는 중')}`, lib.waiting > 0 && [' · ', link(pageOf(lib.id, 'sort'), t('정리할 것 {n}장', { n: num(lib.waiting) }))]))))
-      : section('', empty(t('아직 사진 폴더가 없습니다. 사진이나 스캔한 책(zip)이 든 폴더를 정하면 그 안의 것을 한눈에 봅니다.'))),
-    h('p', { class: 'actions' }, add, help(t('사진은 있던 자리에 그대로 있습니다. 옮기는 것은 정리에서 누를 때뿐이고, 사진 폴더에서 빼도 사진은 지워지지 않습니다.'))));
+      : section('', empty(t('아직 사진 폴더가 없습니다. 사진이나 스캔한 책(zip)이 든 폴더를 정하면 그 안의 것을 한눈에 봅니다.'))));
   if (asked.get('place')) { history.replaceState(null, '', '/photos'); await choose(open, asked.get('place')!, asked.get('path') ?? ''); }
 }
 

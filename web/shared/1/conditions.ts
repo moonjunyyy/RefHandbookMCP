@@ -105,7 +105,7 @@ export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, 
   const draw = (focus = -1): void => {
     again = [];
     replace(el, now.of.length > 1 && choice([['all', t('모두 맞을 때')], ['any', t('하나라도 맞을 때')]], now.any ? 'any' : 'all', v => { now.any = v === 'any'; say(); }, { 'aria-label': t('조건을 잇는 법') }),
-      now.of.map(row), button(now.of.length ? t('조건 하나 더') : t('조건 더하기'), more, 'link'));
+      now.of.map(row), button(t('조건 추가'), more, 'secondary'));
     if (focus >= 0) el.querySelectorAll('.condition')[focus]?.querySelector<HTMLElement>('input, select')?.focus();
   };
   draw();

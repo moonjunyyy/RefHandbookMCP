@@ -274,7 +274,7 @@ module.exports = {
       flow: { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', key: 'anthropic/main', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] } }]);
     if (req.method() === 'GET' && p === '/agents/api/v1/runs') return json(route, 200, [
       { id: 'run:a1', title: '아침 보고', preset: 'daily', phase: 'done', agents: 1, tokens: 12000, requested_by: 'me', requested: 1765000000 },
-      { id: 'run:a2', title: '긴 조사 — 여러 블럭을 거치는 실행', preset: '', phase: 'requested', agents: 3, tokens: 0, requested_by: 'model', requested: 1765003600 }]);
+      { id: 'run:a2', title: '긴 조사 — 여러 블록을 거치는 실행', preset: '', phase: 'requested', agents: 3, tokens: 0, requested_by: 'model', requested: 1765003600 }]);
     if (/\/agents\/api\/v1\/runs\/run:a[12]$/.test(decodeURIComponent(p)) && req.method() === 'GET') {  // the list's runs, bare
       const id = decodeURIComponent(p).split('/').pop(), asked = id === 'run:a2';
       return json(route, 200, { id, title: asked ? '긴 조사' : '아침 보고', phase: asked ? 'requested' : 'done', state: 'closed', requested_by: asked ? 'model' : 'user', goal: '오늘의 보고', input: '', preset: asked ? null : 'daily',
