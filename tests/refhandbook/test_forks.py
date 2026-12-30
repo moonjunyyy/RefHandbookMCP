@@ -302,7 +302,7 @@ def test_a_fork_with_nothing_running_merges_at_the_turns_end_and_nothing_is_carr
     assert trunk(F, "x.txt") == "x\n" and F.carry("S1", "S2") is None and F.name("S2") == "S2"
 
 
-def test_the_conversation_going_on_in_a_new_session_carries_its_fork(store, monkeypatch):
+def test_a_new_session_of_the_conversation_has_a_fork_of_its_own(store, monkeypatch):
     from refhandbook import work_api, workqueue
 
     from .conftest import token
@@ -311,5 +311,5 @@ def test_the_conversation_going_on_in_a_new_session_carries_its_fork(store, monk
     monkeypatch.setattr(forks.Forks, "carry", lambda self, old, new: carried.append((old, new)))
     s = token(work_api.start())
     work_api.end(s)
-    went_on = token(workqueue.pop(s, said="and now?"))
-    assert went_on != s and carried == [(s, went_on)]
+    went_on = token(work_api.start(s, said="and now?"))
+    assert went_on != s and carried == []  # the fork is the session's (U99): the earlier one merges at its end

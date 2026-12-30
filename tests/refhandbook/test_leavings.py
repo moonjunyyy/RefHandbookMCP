@@ -47,7 +47,7 @@ def test_a_conversation_that_goes_on_in_another_session_is_still_told_of_what_it
     s = token(work_api.start())
     made(there, "clone")
     work_api.end(s)
-    went_on = token(workqueue.pop(s, said="and now?"))
+    went_on = token(work_api.start(s, said="and now?"))
     assert went_on != s and "clone" in work_api.end(went_on)
     assert "LEFT IN" not in work_api.end(token(work_api.start()))  # another conversation: it stood there when that one began
 

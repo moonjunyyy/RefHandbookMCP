@@ -1,5 +1,5 @@
 # Intake: a user's message, taken in as items
-WHEN: the user wrote a message: pop(session, said=…) queues this card first
+WHEN: the user wrote a message: pop(session, said=…) queues this card first (start(session, said=…) when a new chat begins)
 KEYS: intake; a new message; the user wrote; take in the message; 접수; 새 메시지; 사용자의 말
 GOAL: every part of the message is a node or a queued item, so nothing of it is left to memory
 
