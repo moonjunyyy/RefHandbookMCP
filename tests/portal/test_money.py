@@ -258,10 +258,25 @@ def test_an_amount_that_is_another_thing_is_not_asked_about():
 @pytest.mark.parametrize("text", [
     "## 사용\n| 날짜 | 시약 | 양 |\n|---|---|---|\n| 12/1 | 에탄올 | 50 |\n", "## 거래처\n| 이름 | 전화 |\n|---|---|\n| 가 | 021234567 |\n", "## 목표\n| 항목 | 목표 | 실제 |\n|---|---|---|\n| 걸음 | 10000 | 8000 |\n",
     "## 연구 계획\n| 단계 | 기간 |\n|---|---|\n| 설계 | 3 |\n", "| 과목 | 점수 |\n|---|---|\n| 수학 | 90 |\n", "| 날짜 | 거리 | 시간 |\n|---|---|---|\n| 12/1 | 5.2 | 31:20 |\n", "| 전압 | 전류 |\n|---|---|\n| 1.0 | 0.02 |\n",
+    "## A.2 곱\n| $m$ | 2 | 3 | 4 |\n|---|---|---|---|\n| $e_m$ | $-1$ | $0$ | $-2$ |\n", "| Sector | Order in $U$ | Result |\n|---|---|---|\n| Scalar | 0 | flat |\n| Vector | 1 | bent |\n",
+    "## duplicates, run 2\n| group | same bytes | kept in place | held out |\n|---|---|---|---|\n| a | 37 | 1 | 4 |\n", "# Ledger of the claims\n## K: action plan\n| id | content | status | turn |\n|---|---|---|---|\n| K1 | read it | open | 26 |\n| K2 | write it | open | 27 |\n",
     "## 내역\n| 날짜 | 할 일 | 시간 |\n|---|---|---|\n| 12/1 | 청소 | 2 |\n", "## Plan\n| Step | Days |\n|---|---|\n| Build | 3 |\n", "## Transactions\n| Date | Isolation | Retries |\n|---|---|---|\n| 2026-12-01 | serial | 3 |\n"])
 def test_a_plan_or_a_use_of_something_else_makes_no_book(text):
     """Notes of a laboratory have plans, targets, uses and records too."""
     assert money.marks(text, "실험/2026-12.md", TODAY) == set()
+
+
+def test_a_dollar_that_is_escaped_is_a_dollar_and_two_of_them_are_mathematics():
+    """An editor that draws mathematics has its dollars escaped."""
+    assert said("## Spent\n| Date | What | Amount |\n|---|---|---|\n| 12/1 | Lunch | \\$12.50 |\n", "Budget/2026-12.md") == [("spent", [("12-01", "", "Lunch", 12.5, "out")])]
+    assert money.amount("$-1$") is None and money.amount("$5 USD") == money.Amount(money.Decimal(5), "USD")
+
+
+def test_in_and_out_are_columns_by_themselves_and_no_words_of_a_line():
+    t = "## What we spent in December\n| Date | What | In | Out |\n|---|---|---|---|\n| 12/1 | Lunch |  | 12 |\n| 12/2 | Pay | 900 |  |\n"
+    assert [(x[2], x[4]) for x in said(t, "Budget/2026-12.md")[0][1]] == [("Lunch", "out"), ("Pay", "in")]
+    t = "## What we spent in December\n| Date | What | Amount |\n|---|---|---|\n| 12/1 | Lunch | 12 |\n"
+    assert [(x[2], x[4]) for x in said(t, "Budget/2026-12.md")[0][1]] == [("Lunch", "out")]
 
 
 def test_a_plan_by_items():

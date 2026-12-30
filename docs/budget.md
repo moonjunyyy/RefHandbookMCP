@@ -52,7 +52,7 @@ the answer is written into the note, as a heading over the table or as the usual
 seen in Obsidian and nothing is remembered elsewhere. `읽은 표` at the foot of the page says how each table was read.
 
 A note is not a book for having numbers in it: they have to say that they are money, by the column's heading (금액, 출금), a currency, or what the
-table, its note or its folder is called (예산, 가계부). A plan, a target or a use of something else, as notes of a laboratory have, is none. Two currencies are never added; the one most used is the book's, and the others are named beside it.
+table, its note or its folder is called (예산, 가계부). A plan, a target or a use of something else, as notes of a laboratory have, is none, and `$-1$` is mathematics. Two currencies are never added; the one most used is the book's, and the others are named beside it.
 
 ## 3. How it is written
 

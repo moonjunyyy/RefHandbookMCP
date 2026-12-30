@@ -7,7 +7,7 @@
 # use of something else has the words below too, and no word of these.
 [table.money]
 ko = ["돈", "예산", "가계부", "지출", "수입", "소비", "비용", "경비", "생활비", "용돈", "결제", "회계", "장부", "살림", "통장", "계좌", "집행", "편성"]
-en = ["Money", "Budget", "Expenses", "Expense", "Spending", "Income", "Costs", "Finance", "Finances", "Ledger", "Bank", "Accounts"]
+en = ["Money", "Budget", "Expenses", "Expense", "Spending", "Income", "Costs", "Finance", "Finances"]
 
 [table.plan]
 ko = ["계획", "예산", "배정", "한도", "목표"]
@@ -63,13 +63,13 @@ maybe = ["원", "값", "돈", "합계", "지출", "사용", "total", "value", "s
 
 [column.out]
 ko    = ["출금", "지출", "찾으신금액", "나간돈", "출금액", "지출액"]
-en    = ["Withdrawal", "Withdrawals", "Debit", "Paid out", "Money out", "Out"]
-maybe = []
+en    = ["Withdrawal", "Withdrawals", "Debit", "Paid out", "Money out"]
+maybe = ["Out"]
 
 [column.in]
 ko    = ["입금", "수입", "맡기신금액", "들어온돈", "입금액", "수입액"]
-en    = ["Deposit", "Deposits", "Credit", "Paid in", "Money in", "In"]
-maybe = []
+en    = ["Deposit", "Deposits", "Credit", "Paid in", "Money in"]
+maybe = ["In"]
 
 [column.plan]
 ko    = ["계획", "예산", "배정", "한도", "목표", "배정액", "예산액"]

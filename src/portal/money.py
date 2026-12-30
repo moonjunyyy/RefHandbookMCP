@@ -130,7 +130,7 @@ def _last(part: str, names: tuple[str, ...], text: str) -> str:
         for lang in words()[part][name].values():
             for w in lang:
                 k = nfkc(w).casefold()
-                if len(k) < 2:
+                if len(k) < 2 or k.isascii() and len(k) < 4 and k != s.strip():  # In and Out are in any line of English
                     continue
                 i = max((m.start() for m in re.finditer(rf"\b{re.escape(k)}\b", s)), default=-1) if k.isascii() else s.rfind(k)
                 if i >= 0 and (i + len(k), len(k)) > at:
@@ -214,7 +214,7 @@ def _small(s: str) -> Decimal | None:
 @lru_cache(KEPT)
 def amount(text: str) -> Amount | None:
     m = _amount().fullmatch(nfkc(text).strip())
-    if not m or (m["c1"] and m["c2"] and currency_of(m["c1"]) != currency_of(m["c2"])):
+    if not m or (m["c1"] and m["c2"] and (m["c1"] == m["c2"] or currency_of(m["c1"]) != currency_of(m["c2"]))):  # $-1$ is mathematics
         return None
     n = number(m["n"])
     if n is None:
