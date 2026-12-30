@@ -164,14 +164,14 @@ def test_an_amount_is_written_as_its_column_writes_them(rows, want):
 def test_a_cell_may_hold_a_bar_and_a_row_keeps_the_form_of_its_table():
     text = "| a | b |\n|---|---|\n| 1 | 2 |"
     t, = tables.read(text)
-    new = tables.put(text, t, 3, [["x | y", "3"]])
+    new = tables.put(text, t, {3: [["x | y", "3"]]})
     assert new == text + "\n| x \\| y | 3 |" and tables.read(new)[0].rows[1].cells == ["x \\| y", "3"]
     even = "| 분류 | 금액    |\n| ---- | ------: |\n| 식비 | 400,000 |\n"
     t, = tables.read(even)
-    assert tables.put(even, t, 3, [["교통", "80,000"]]).split("\n")[3] == "| 교통 |  80,000 |"  # lined up as it was
+    assert tables.put(even, t, {3: [["교통", "80,000"]]}).split("\n")[3] == "| 교통 |  80,000 |"  # lined up as it was
     bare = "a | b\n--|--\n1 | 2\n"
     t, = tables.read(bare)
-    assert tables.put(bare, t, 3, [["3", "4"]]).split("\n")[3].strip() == "3 | 4"
+    assert tables.put(bare, t, {3: [["3", "4"]]}).split("\n")[3].strip() == "3 | 4"
 
 
 def test_the_words_given_do_not_say_two_things_at_once():

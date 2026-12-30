@@ -84,7 +84,7 @@ export function spans(rows: Row[], scale: Scale): HTMLElement {
     ...marks.map(m => `linear-gradient(var(--line) 0 0) ${percent(m.at)} 0 / 1px 100% no-repeat`)].filter(Boolean).join(', '));
 
   // ── a row's particulars
-  let over: HTMLElement | null = null, going: ReturnType<typeof setTimeout> | undefined;
+  let over: HTMLElement | null = null, sent: HTMLElement | null = null, going: ReturnType<typeof setTimeout> | undefined;  // sent: the row whose particulars were sent away, until the pointer has left it
   function hide(): void {
     clearTimeout(going);
     over = shown = null; card.hidden = true;
@@ -108,14 +108,15 @@ export function spans(rows: Row[], scale: Scale): HTMLElement {
     document.addEventListener('pointerdown', away, true);
     addEventListener('scroll', hide, true);
   }
-  const key = (ev: KeyboardEvent): void => { if (!el.isConnected) hide(); else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); hide(); } };
+  const key = (ev: KeyboardEvent): void => { if (!el.isConnected) hide(); else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); sent = over; hide(); } };
   const away = (ev: Event): void => { if (!(ev.target instanceof Node && (card.contains(ev.target) || over?.contains(ev.target)))) hide(); };
   const soon = (): void => { clearTimeout(going); going = setTimeout(hide, 120); };  // time to go onto it
   card.addEventListener('pointerenter', () => clearTimeout(going));
   card.addEventListener('pointerleave', soon);
   for (const [li, r] of lines) {
     li.addEventListener('pointerenter', ev => { if (ev.pointerType !== 'touch') show(li, ev.clientX); });
-    li.addEventListener('pointerleave', ev => { if (ev.pointerType !== 'touch') soon(); });
+    li.addEventListener('pointermove', ev => { if (ev.pointerType !== 'touch' && !over && sent !== li) show(li, ev.clientX); });  // the page was scrolled under it
+    li.addEventListener('pointerleave', ev => { if (ev.pointerType !== 'touch') { sent = null; soon(); } });
     li.addEventListener('focusin', ev => { if ((ev.target as Element).matches(':focus-visible')) show(li, undefined, true); });
     li.addEventListener('focusout', soon);
     li.querySelector('.span-track')!.addEventListener('click', ev => {

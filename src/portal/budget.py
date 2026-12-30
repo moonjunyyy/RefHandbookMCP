@@ -422,26 +422,28 @@ def _sums(text: str, path: str, today: date, before: Read) -> str:
 
 def _put(text: str, path: str, today: date, like: Read, entries: list[Entry]) -> str:
     """With these in the table: by their days where it is by days, into the empty rows left at its end, before the row that adds it up."""
-    for e in sorted(entries, key=lambda e: e.day):
-        r = _again(text, path, today, like)
-        rows, cells = r.table.rows, _cells(r, e)
-        days = {i.line: i.day for i in r.items if i.day}
-        seen = [days[x.line] for x in rows if x.line in days]
-        falling = len(set(seen)) > 1 and all(a >= b for a, b in zip(seen, seen[1:], strict=False))
-        rising = all(a <= b for a, b in zip(seen, seen[1:], strict=False))
-        sums = {line for line, _, _ in r.sums}
-        full = [x for x in rows if any(money.plain(c) for c in x.cells) and x.line not in sums]
-        empty = next((x for x in rows if not any(money.plain(c) for c in x.cells) and (not full or x.line > full[-1].line)), None)
-        at = full[-1].line + 1 if full else r.table.head.line + 2
+    r = _again(text, path, today, like)
+    top, rows, sums = r.table.head.line + 2, r.table.rows, {line for line, _, _ in r.sums}
+    full = [x for x in rows if any(money.plain(c) for c in x.cells) and x.line not in sums]
+    empty = [x for x in rows if not any(money.plain(c) for c in x.cells) and (not full or x.line > full[-1].line)]
+    days = {i.line: i.day for i in r.items if i.day}
+    seen = [(x.line, days[x.line]) for x in full if x.line in days]
+    falling = len({d for _, d in seen}) > 1 and all(a[1] >= b[1] for a, b in zip(seen, seen[1:], strict=False))
+    rising = all(a[1] <= b[1] for a, b in zip(seen, seen[1:], strict=False))
+    end = full[-1].line + 1 if full else top
+    new: dict[int, list[list[str]]] = defaultdict(list)
+    for e in sorted(entries, key=lambda e: e.day, reverse=falling):
+        cells = _cells(r, e)
         if falling:
-            at = next((x.line for x in full if x.line in days and days[x.line] <= e.day), at)
-        elif rising and seen and e.day < seen[-1]:
-            at = max((x.line + 1 for x in full if x.line in days and days[x.line] <= e.day), default=r.table.head.line + 2)
-        elif empty is not None:
-            text = tables.change(text, r.table, empty, dict(enumerate(cells)))
-            continue
-        text = tables.put(text, r.table, at, [cells])
-    return text
+            new[next((line for line, d in seen if d <= e.day), end)].append(cells)
+        elif rising and seen and e.day < seen[-1][1]:
+            new[max((line + 1 for line, d in seen if d <= e.day), default=top)].append(cells)
+        elif empty:
+            at = empty.pop(0)
+            text, end = tables.change(text, r.table, at, dict(enumerate(cells))), at.line + 1
+        else:
+            new[end].append(cells)
+    return tables.put(text, r.table, new) if new else text
 
 
 def _table(names: list[tuple[str, str]], rows: list[list[str]] = []) -> str:  # noqa: B006
@@ -714,7 +716,7 @@ def plan(b: Book, span: str, at: str, category: str, value: Decimal | None, side
         empty = next((x for x in r.table.rows if not any(money.plain(c) for c in x.cells)), None)
         if empty is not None:
             return _sums(tables.change(text, r.table, empty, dict(enumerate(cells))), n.path, b.today, r)
-        return _sums(tables.put(text, r.table, full[-1].line + 1 if full else r.table.head.line + 2, [cells]), n.path, b.today, r)
+        return _sums(tables.put(text, r.table, {full[-1].line + 1 if full else r.table.head.line + 2: [cells]}), n.path, b.today, r)
     done.edit(n.path, add)
     return done
 

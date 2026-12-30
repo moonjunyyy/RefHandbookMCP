@@ -168,15 +168,18 @@ def line_of(lines: list[str], table: Table, cells: list[str]) -> str:
     return lead + ("|" if open_ or not parts[0].strip() else "") + body + ("|" if shut or not parts[-1].strip() else "").rstrip() + ("\r" if like.endswith("\r") else "")
 
 
-def put(text: str, table: Table, at: int, rows: list[list[str]]) -> str:
-    """With new rows before the line `at` of the text."""
+def put(text: str, table: Table, new: dict[int, list[list[str]]]) -> str:
+    """With new rows in it, by the line of the text they are to stand before."""
     lines = lines_of(text)
-    new = [line_of(lines, table, r) for r in rows]
-    if at >= len(lines):  # the text ends with the table, with no line's end after it
-        end = "\r" if lines[0].endswith("\r") else ""
-        lines[-1] = lines[-1].rstrip("\r") + end
-        new[-1] = new[-1].rstrip("\r")
-    return "\n".join([*lines[:at], *new, *lines[at:]])
+    said = {at: [line_of(lines, table, r) for r in rows] for at, rows in new.items()}
+    end = len(lines)
+    for at in sorted(said, reverse=True):
+        rows = said[at]
+        if at >= end:  # the text ends with the table, with no line's end after it
+            lines[-1] = lines[-1].rstrip("\r") + ("\r" if lines[0].endswith("\r") else "")
+            rows[-1] = rows[-1].rstrip("\r")
+        lines[at:at] = rows
+    return "\n".join(lines)
 
 
 def change(text: str, table: Table, row: Row, cells: dict[int, str]) -> str:

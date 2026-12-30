@@ -21,7 +21,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import tables
@@ -29,6 +29,7 @@ from .tables import Row, Table
 
 GIVEN = Path(__file__).parent / "given" / "money-tables.toml"
 MOST = Decimal(10) ** 15  # past this a number is no amount
+KEPT = 20_000  # cells remembered: the same day, amount and category stand in a table many times over
 LONG = 500  # letters of a line that may be one thing spent
 EXACT, ENDS, HAS, MAYBE, HINT = 6.0, 4.5, 4.0, 3.0, 1.5  # how much a heading says of what its column is
 NUMBERS = ("amount", "out", "in", "plan", "real")
@@ -59,6 +60,7 @@ def nfkc(s: str) -> str:
     return unicodedata.normalize("NFKC", s).replace("\u2212", "-").replace("\u2013", "-").replace("\u00a0", " ")
 
 
+@lru_cache(KEPT)
 def plain(cell: str) -> str:
     """The words of a cell without their markdown."""
     s = _LINK.sub(lambda m: m[2] or m[1].rpartition("/")[2], cell)
@@ -72,6 +74,7 @@ def struck(cell: str) -> bool:
     return bool(re.fullmatch(r"~~[^~]+~~", cell.strip()))
 
 
+@lru_cache(KEPT)
 def bare(name: str) -> str:
     """A name as it is compared: without case, blanks, marks, and what it has in brackets."""
     s = re.sub(r"[(\[{][^()\[\]{}]*[)\]}]", "", nfkc(name)).casefold()
@@ -99,7 +102,7 @@ def _says(name: str, said: Iterable[str]) -> float:
     return best
 
 
-@cache
+@lru_cache(KEPT)
 def named(role: str, name: str) -> float:
     """How much a column's heading says that it is this."""
     w = words()["column"][role]
@@ -108,11 +111,17 @@ def named(role: str, name: str) -> float:
     return max(strong, MAYBE if weak == EXACT else HINT if weak else 0.0)
 
 
+@cache
+def _bares(part: str, name: str) -> frozenset[str]:
+    return frozenset(bare(w) for lang in words()[part][name].values() for w in lang)
+
+
 def is_word(part: str, name: str, value: str) -> bool:
-    said, at = words()[part][name], bare(value)
-    return bool(at) and any(at == bare(w) for lang in said.values() for w in lang)
+    at = bare(value)
+    return bool(at) and at in _bares(part, name)
 
 
+@lru_cache(KEPT)
 def _last(part: str, names: tuple[str, ...], text: str) -> str:
     """Which of these a line of words is about: the one said last, as 지출 계획 is a plan and 예산 집행 is not."""
     s, at, best = nfkc(text).casefold(), (-1, 0), ""
@@ -201,6 +210,7 @@ def _small(s: str) -> Decimal | None:
     return total + n if n is not None else None
 
 
+@lru_cache(KEPT)
 def amount(text: str) -> Amount | None:
     m = _amount().fullmatch(nfkc(text).strip())
     if not m or (m["c1"] and m["c2"] and currency_of(m["c1"]) != currency_of(m["c2"])):
@@ -259,6 +269,7 @@ def _valid(y: int | None, m: int | None, d: int) -> bool:
         return False
 
 
+@lru_cache(KEPT)
 def day_of(text: str, order: str = "md", lone: bool = False, year: int | None = None) -> Day | None:
     """`order`: which of 3/4 is the month. `lone`: a number alone is a day of the month. `year`: the one that is about, which tells
     26/12/03 from 12/03/26."""
@@ -391,7 +402,7 @@ def side_of(s: str) -> str:
     return next((x for x in ("in", "out") if is_word("side", x, s)), "")
 
 
-@cache
+@lru_cache(KEPT)
 def _meant(name: str) -> bool:
     """Whether a heading says what its column is."""
     return any(named(r, name) >= MAYBE for r in words()["column"])

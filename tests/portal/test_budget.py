@@ -252,6 +252,18 @@ def test_whatever_form_a_table_has_a_row_goes_in_and_out_of_it(desk, path, text,
     assert left.replace("\n| | | | |", "") == text.replace("\n| | | | |", "")
 
 
+@pytest.mark.parametrize("text,want", [
+    ("| 날짜 | 내용 | 금액 |\n|---|---|---|\n| 12/3 | 가 | 1 |\n| 12/9 | 다 | 1 |\n| | | |\n| | | |\n| 합계 | | 2 |\n", "가 a b 다 c d e 합계"),
+    ("| 날짜 | 내용 | 금액 |\n|---|---|---|\n| 12/9 | 다 | 1 |\n| 12/3 | 가 | 1 |\n", "e d c 다 b a 가"),
+    ("| 날짜 | 내용 | 금액 |\n|---|---|---|\n| 12/9 | 다 | 1 |\n| 12/3 | 가 | 1 |\n| 12/5 | 나 | 1 |\n", "다 가 나 a b c d e"),
+    ("| 날짜 | 내용 | 금액 |\n|---|---|---|\n", "a b c d e")])
+def test_many_at_once_stand_each_in_its_place(desk, text, want):
+    desk.write("가계부/2026-12.md", "## 쓴 것\n" + text)
+    desk.add(*[(f"2026-12-{d:02}", "", w, 1) for w, d in (("e", 20), ("a", 4), ("c", 9), ("b", 8), ("d", 11))])
+    names = [c for line in desk.text("가계부/2026-12.md").split("\n")[3:] for c in line.split("|")[1:3] if c.strip() and "/" not in c and "-12-" not in c]
+    assert " ".join(x.strip() for x in names) == want and sum(g["spent"] for g in desk.see()["out"]) == 5 + text.count("| 1 |")
+
+
 def test_a_note_that_obsidian_writes_meanwhile_is_read_again(desk, monkeypatch):
     desk.write("가계부/2026-12.md", OWN)
     from portal import vault

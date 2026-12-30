@@ -285,7 +285,8 @@ const MEASURE = (scope) => {
   await page.click('.budget-name:text-is("책")');
   await page.waitForFunction(() => document.querySelectorAll('.budget-items li').length === 2);
   await page.waitForTimeout(600);  // the rows come into sight, and what scrolls puts the particulars away
-  await page.hover('.span-row[data-span="out:책"] .span-track');
+  await page.hover('.span-row[data-span="out:책"] .span-track', { position: { x: 40, y: 6 } });
+  await page.hover('.span-row[data-span="out:책"] .span-track', { position: { x: 60, y: 9 } });
   await page.waitForSelector('.span-card:not([hidden])');
   await measure('budget', 'main');
   await page.mouse.move(2, 2);
