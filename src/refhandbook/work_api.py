@@ -665,7 +665,19 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         if gated and by.lower().startswith("user"):  # a sample of what is written as the user's is reviewed (review.py)
             review.wrote(g, s["id"], nid, time.time())
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
-    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + beside + workqueue.queued_note(queued)
+    hint = SOURCED_READING if gated and _sourced_reading(type, by, evidence) else ""
+    return rid, nid, f"{rid} {nid} · {type} [{status}]{rests}" + beside + hint + workqueue.queued_note(queued)
+
+
+SOURCED_READING = ("\n  NOTE: the model's reading of a file, sourced ('sourced: … file:'), is a result, not a premise: as an "
+                   "assumption it waits for an adoption it will not get, and what rests on it rests on a proposal. "
+                   "Write it as type result (and a premise of the model's own beside it, if there is one).")
+
+
+def _sourced_reading(type: str, by: str, evidence: str) -> bool:
+    """An assumption the model writes with 'sourced: … file:' evidence: a reading of code or a file, not a premise."""
+    e = (evidence or "").lower()
+    return type == "assumption" and (by or "").lower().startswith("model") and "sourced" in e and "file:" in e
 
 
 def _dependents(g: Graph, node: str) -> list[str]:
