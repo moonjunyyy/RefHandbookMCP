@@ -994,7 +994,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
     async def holds(request: Request, lid: str):
         """What a block that is being written says of the photos that come to it (`policy`, `block`), or conditions alone (`if`)
         of all: how many, of how many, and of a few what it caught or made ("": the folder it names). `known`: what the variables
-        there are hold for the first of them."""
+        there are hold for the first of them. `near`: how many have what they are to start or end with, but elsewhere, and one of them."""
         lib = library(reach.gate(request), lid)
         d = await reach.body_of(request)
         flow, block = (d.get("policy"), str(d.get("block"))) if d.get("block") else ({"start": "q", "blocks": [{"id": "q", "kind": "ask", "if": d.get("if") or {}}]}, "q")
@@ -1005,7 +1005,9 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             ok = [(i, x) for i, x in zip(come, said) if x is not None]
             few = heapq.nsmallest(FEW, ok, key=lambda x: -np.nan_to_num(s.taken[x[0]], nan=-np.inf))
             one = few[0] if few else (come[0], {}) if come else None
-            return {"total": len(ok), "of": len(come), "photos": [shown(s, i) | {"caught": x} for i, x in few], "known": trip.known.all(one[0]) | one[1] if one else {}}
+            near = blockflow.nearly(photorules.KIT, flow, block, s, said)
+            return {"total": len(ok), "of": len(come), "photos": [shown(s, i) | {"caught": x} for i, x in few], "known": trip.known.all(one[0]) | one[1] if one else {},
+                    "near": {"n": near[0], "text": near[1]} if near[0] else None}
         try:
             return await anyio.to_thread.run_sync(some)
         except photorules.PolicyError as e:  # asked while it is being written: not there yet is an answer

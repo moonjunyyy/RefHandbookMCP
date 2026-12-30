@@ -30,6 +30,11 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await add('.', '조건으로 나누기');
   step('맨 앞의 + : 조건이 들어서고, 있던 블록은 그 아래로', (await kept()).blocks.length === 1 && (await texts(page, '.chart-block')).length === 2 && (await mid('.chart-block.is-ask')).b < (await mid('.chart-block.is-weigh')).t && await page.isVisible('.policy-bar button:has-text("저장")'));
   await page.selectOption('.blocks-panel .condition select[aria-label="어떻게"]', 're');
+  await page.selectOption('.blocks-panel .condition select[aria-label="어떻게"]', 'starts');
+  await page.fill('.blocks-panel .condition .words input', '2024');
+  await page.waitForSelector('.found-near');
+  step('시작하는 것은 없고 다른 데 들어 있으면, 그렇다고 보기 하나와 함께 말한다', /^이 글자가 있지만 그 자리\(맨 앞이나 맨 끝\)가 아닌 사진 [\d,]+장: \S*2024/.test((await texts(page, '.found-near'))[0]), (await texts(page, '.found'))[0].slice(0, 160));
+  await page.selectOption('.blocks-panel .condition select[aria-label="어떻게"]', 're');
   await page.fill('.blocks-panel input.regex', '^Screenshot_(?P<해>\\d{4})(\\d\\d)');
   await page.waitForSelector('.found-some .caught');
   step('정규식: 쓰는 대로 맞는 사진과 괄호가 잡은 것을 보인다', /^11장 이 맞습니다 \(여기 오는 75장 가운데\)/.test((await texts(page, '.found'))[0]) && /해 20242 \d\d$/.test((await texts(page, '.found-some .caught'))[0]), (await texts(page, '.found-some .caught'))[0]);

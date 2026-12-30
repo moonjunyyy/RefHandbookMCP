@@ -45,7 +45,9 @@ either where there is no title; `none` asks for that.
 
 **Comparing** (`variables.CHECKS`): two numbers compare as numbers (002 is 2), anything else as a person puts names in order
 (9권 before 10권, 2024-5-1 before 2024-05-12). Large and small letters are the same, and so are the two ways a syllable can be
-written down.
+written down. What nobody can see makes no difference either: a sign that draws nothing (some programs put one before a name), a
+blank at an end, a blank of another kind, several for one. A name that has what it is to start or end with, but elsewhere, is
+still no match; how many there are, and one of them, is said under the block (`nearly`).
 
 **Making** (the block `make`): a text put together; what is found in a text by a regular expression (the first bracket that
 caught, or all that matched); a text with what is found in it replaced; a sum of numbers with `+ - * / // %` and brackets, which

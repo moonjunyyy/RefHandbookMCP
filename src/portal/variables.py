@@ -140,9 +140,23 @@ def number(text: str) -> float | None:
     return float(m[1]) if m else None
 
 
+_MUTE = "\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"  # signs that draw nothing: which way a line runs, where it may break, a file's mark
+_UNSEEN, _ODD = re.compile(f"[{_MUTE}]"), re.compile(rf"[{_MUTE}]|[^\S ]")
+_BLANK = re.compile(r"\s")
+
+
+def seen(text: str) -> str:
+    """A text as it looks on a page: without the signs that draw nothing, and any blank a space. Programs put both into the names
+    of files (macOS a narrow blank before PM, a browser a sign before Hangul), and nobody can tell by looking."""
+    out = composed(text)
+    return _BLANK.sub(" ", _UNSEEN.sub("", out)) if _ODD.search(out) else out
+
+
 def folded(text: str) -> str:
-    """Large letters and small ones are the same, whichever way they were written down."""
-    return composed(text).casefold()
+    """Large letters and small ones are the same, whichever way they were written down, and what looks alike is alike: several
+    blanks are one."""
+    out = seen(text).casefold()
+    return re.sub(" {2,}", " ", out) if "  " in out else out
 
 
 def natural(text: str) -> tuple[Any, ...]:
@@ -153,20 +167,20 @@ def natural(text: str) -> tuple[Any, ...]:
 
 def same(a: str, b: str) -> bool:
     x, y = number(a), number(b)
-    return x == y if x is not None and y is not None else folded(a.strip()) == folded(b.strip())
+    return x == y if x is not None and y is not None else folded(a).strip() == folded(b).strip()
 
 
 def _order(test: Callable[[Any, Any], bool]) -> Callable[[str, str], bool]:
     """Numbers as numbers, anything else as a person puts names in order (so 2024-5-1 is before 2024-05-12)."""
     def go(a: str, b: str) -> bool:
         x, y = number(a), number(b)
-        return test(x, y) if x is not None and y is not None else test(natural(a.strip()), natural(b.strip()))
+        return test(x, y) if x is not None and y is not None else test(natural(seen(a).strip()), natural(seen(b).strip()))
     return go
 
 
 def _glob(text: str, pattern: str) -> bool:
     """With the ending of a file's name, or without."""
-    p, a = _globbed(folded(pattern)), folded(text)
+    p, a = _globbed(folded(pattern)), folded(text).strip()
     return bool(p.fullmatch(a) or p.fullmatch(a.rpartition(".")[0]))
 
 
@@ -195,8 +209,8 @@ CHECKS: dict[str, Check] = {
     "not": Check(N_("{} 와(과) 다름"), lambda a, b: not same(a, b)),
     "has": Check(N_("{} 이(가) 들어 있음"), lambda a, b: folded(b) in folded(a)),
     "hasnt": Check(N_("{} 이(가) 들어 있지 않음"), lambda a, b: folded(b) not in folded(a)),
-    "starts": Check(N_("{} (으)로 시작"), lambda a, b: folded(a).startswith(folded(b))),
-    "ends": Check(N_("{} (으)로 끝남"), lambda a, b: folded(a).endswith(folded(b))),
+    "starts": Check(N_("{} (으)로 시작"), lambda a, b: folded(a).lstrip().startswith(folded(b))),
+    "ends": Check(N_("{} (으)로 끝남"), lambda a, b: folded(a).rstrip().endswith(folded(b).rstrip())),
     "like": Check(N_("{} 꼴 (* 은 아무 글자)"), _glob, put=lambda name, v: globbed(v)),
     "re": Check(N_("정규식 {} 에 맞음"), takes="regex"),
     "more": Check(N_("{} 보다 큼"), _order(operator.gt)),
@@ -212,7 +226,8 @@ def checked(name: str, texts: Iterable[str], other: str) -> list[bool]:
     """One text held to many: what does not change is worked out once."""
     if name in ("has", "hasnt", "starts", "ends"):
         b = folded(other)
-        test = {"has": lambda a: b in a, "hasnt": lambda a: b not in a, "starts": lambda a: a.startswith(b), "ends": lambda a: a.endswith(b)}[name]
+        last = b.rstrip()  # a blank before the first letter, or after the last, is not seen
+        test = {"has": lambda a: b in a, "hasnt": lambda a: b not in a, "starts": lambda a: a.lstrip().startswith(b), "ends": lambda a: a.rstrip().endswith(last)}[name]
         return [test(folded(a)) for a in texts]
     test_ = CHECKS[name].test
     assert test_ is not None

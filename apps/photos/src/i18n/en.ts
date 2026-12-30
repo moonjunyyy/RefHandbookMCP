@@ -242,6 +242,7 @@ export default {
   '에 값이 생깁니다 (여기 오는 {n}장 가운데)': 'get a value (of the {n} that come here)',
   '의 폴더가 정해집니다 (여기 오는 {n}장 가운데)': 'get a folder (of the {n} that come here)',
   '이 맞습니다 (여기 오는 {n}장 가운데)': 'fit (of the {n} that come here)',
+  '이 글자가 있지만 그 자리(맨 앞이나 맨 끝)가 아닌 사진 {n}장:': '{n} have these letters, but not in that place (the very start or end):',
   '이름: {what}': 'Name: {what}',
   '어떻게 여기로 왔나': 'How it came here',
   // browse.ts, lens.ts, make.ts, libraries.ts: the same files in the files app

@@ -331,7 +331,7 @@ def _compared(check: str, texts: Sequence[str], values: Sequence[str | None]) ->
         at = [i for i in n if values[i] and texts[i]]
         out: list[bool] = [False] * len(texts)
         got: list[Said] = [{}] * len(texts)
-        for i, m in zip(at, found([(values[i] or "", variables.composed(texts[i])) for i in at])):
+        for i, m in zip(at, found([(variables.seen(values[i] or ""), variables.seen(texts[i]).strip()) for i in at])):
             if m:
                 out[i], got[i] = True, m[0][2]
         return out, got
@@ -609,6 +609,25 @@ def tried(kit: Kit, d: Any, id_: str, things: Any) -> tuple[Trip, list[int], lis
     b = next(b for b in p["blocks"] if b["id"] == id_)
     shows = kit.blocks[b["kind"]].shows
     return trip, some, shows(b, trip, some) if shows else [{}] * len(some)
+
+
+EDGES = {"starts": "has", "ends": "has"}
+
+
+def nearly(kit: Kit, d: Any, id_: str, things: Any, said: list[Said | None]) -> tuple[int, str]:
+    """Of those a block that asks does not hold for (`tried`), the ones it would hold for if what a text is to start or end with
+    might stand anywhere in it: how many, and the first of those texts. It tells why a condition that looks right catches nothing."""
+    where = next(b for b in d["blocks"] if b.get("id") == id_).get("if")
+    edge = next((c for c in (where or NONE)["of"] if isinstance(c, dict) and c.get("op") in EDGES), None)
+    if not edge:
+        return 0, ""
+    loose = where | {"of": [c | {"op": EDGES.get(c["op"], c["op"])} for c in where["of"]]}
+    trip, come, now = tried(kit, d | {"blocks": [b | {"if": loose} if b.get("id") == id_ else b for b in d["blocks"]]}, id_, things)
+    near = [(i, x) for i, was, x in zip(come, said, now) if was is None and x is not None]
+    if not near:
+        return 0, ""
+    i, caught = near[0]
+    return len(near), (caught.get(edge["what"]) or trip.known.get(i, edge["what"])) if edge["field"] == VALUE else kit.fields[edge["field"]].texts(things)[i]  # type: ignore[misc]
 
 
 # ── for the page ──────────────────────────────────────────────────────────
