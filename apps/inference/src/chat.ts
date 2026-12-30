@@ -226,15 +226,18 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const s = settings();
     const num = (name: string, value: number | null, attrs: Record<string, unknown>) =>
       h('input', { type: 'number', name, value: value ?? '', placeholder: t('서버 기본'), inputmode: 'decimal', ...attrs }) as HTMLInputElement;
-    const system = h('textarea', { name: 'system', rows: 4, placeholder: t('예: 짧고 정확하게 답하세요.') }, s.system) as HTMLTextAreaElement;
+    // the instruction is a text of its own, often long: the frame's long field (parts.css textarea.long) — as wide as the
+    // dialog, which widens for it, and as high as what is written; the numbers share the row under it
+    const system = h('textarea', { name: 'system', class: 'long', placeholder: t('예: 짧고 정확하게 답하세요.') }, s.system) as HTMLTextAreaElement;
     const temperature = num('temperature', s.temperature, { min: 0, max: 2, step: 0.05 });
     const topP = num('top_p', s.top_p, { min: 0, max: 1, step: 0.05 });
     const maxTokens = num('max_tokens', s.max_tokens, { min: 1, step: 1, inputmode: 'numeric' });
-    const body = h('div', { class: 'fields' },
+    const body = h('div', null,
       h('label', null, t('시스템 지시'), system),
-      h('label', null, t('온도'), temperature),
-      h('label', null, 'top_p', topP),
-      h('label', null, t('최대 토큰'), maxTokens),
+      h('div', { class: 'fields' },
+        h('label', null, t('온도'), temperature),
+        h('label', null, 'top_p', topP),
+        h('label', null, t('최대 토큰'), maxTokens)),
       h('p', { class: 'small' }, t('비운 칸은 추론서버의 기본값을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.')),
       h('p', { class: 'small' }, t('온도 · top_p · 최대 토큰은 이 사이트의 모델에만 쓰입니다. 키의 모델에는 시스템 지시만 갑니다.')));
     if (!await dialog(t('대화 설정'), body, { ok: t('저장') })) return;
