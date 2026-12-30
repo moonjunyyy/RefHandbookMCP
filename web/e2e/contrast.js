@@ -35,7 +35,7 @@ const MEASURE = (scope) => {
   const out = [];
   for (const el of root.querySelectorAll('*')) {
     if (el.tagName === 'INPUT' && ['checkbox', 'radio', 'range'].includes(el.type)) continue;  // no text of its own
-    if (!['BUTTON', 'SPAN', 'P', 'SUMMARY', 'H1', 'H2', 'H3', 'LABEL', 'A', 'LI', 'TD', 'TH', 'KBD', 'SMALL', 'B', 'STRONG', 'EM', 'text', 'INPUT', 'OUTPUT', 'OPTION', 'SELECT', 'TEXTAREA', 'CODE', 'DIV', 'TIME'].includes(el.tagName)) continue;  // a DIV counts when it has text of its own (the grid heads)
+    if (!['BUTTON', 'SPAN', 'P', 'SUMMARY', 'H1', 'H2', 'H3', 'LABEL', 'A', 'LI', 'TD', 'TH', 'KBD', 'SMALL', 'B', 'STRONG', 'EM', 'text', 'INPUT', 'OUTPUT', 'OPTION', 'SELECT', 'TEXTAREA', 'CODE', 'DIV', 'TIME', 'DT', 'DD'].includes(el.tagName)) continue;  // a DIV counts when it has text of its own (the grid heads)
     const text = (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? el.value || el.placeholder : el.tagName === 'SELECT' ? el.value : el.textContent || '').trim();
     if (!text) continue;
     const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
@@ -203,6 +203,15 @@ const MEASURE = (scope) => {
   await page.setViewportSize({ width: 1100, height: 2600 });
   await measure('today');
   await page.setViewportSize({ width: 1100, height: 820 });
+
+  // the to-dos as bars, one row under the pointer with its particulars
+  mock.of('calendar').addTask({ text: '늦게 끝낸 것', due: '2026-01-02', done: true, done_at: +now / 1000, updated: +now / 1000 });
+  mock.of('calendar').addTask({ text: '오늘까지인 것', due: mock.today() });
+  await visit('/todo?v=all&as=plan', '.span-row');
+  await page.hover('.span-row:has(.bad) .span-track');
+  await measure('plan', 'main');
+  await page.hover('.span-row:not(:has(.bad)) .span-track');
+  await measure('plan-row', 'main');
 
   // the notes: read, with a search's hits; edited
   await visit('/vault', '.note-body .katex');

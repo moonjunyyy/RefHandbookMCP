@@ -54,7 +54,7 @@ dl.kv { margin: var(--s2) 0; padding: var(--s2) var(--s3); background: var(--sof
 dl.kv dt { font-family: var(--mono); font-size: .9em; }
 /* what a model would do to a thing of an app's: the app's own words for its fields, a note as it was written */
 dl.kv.said { font-size: inherit; }
-dl.kv.said dt { font-family: inherit; font-size: inherit; color: var(--muted); }
+dl.kv.said dt { font-family: inherit; font-size: inherit; color: var(--unchosen); }
 dl.kv.said dd { white-space: pre-line; }
 /* a long text it would write: the lines that change, by a sign and a tint (a colour alone says nothing to some) */
 .by-lines { margin: var(--s2) 0; }
