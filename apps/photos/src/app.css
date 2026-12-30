@@ -37,7 +37,7 @@
 /* a narrow window has the folders' button and the two ends at the top while it scrolls (.beside-rail): the bar goes with the
    photos, and stands at the foot while some are picked */
 @media (max-width: 760px) {
-  .shots-bar { position: static; }
+  .shots-bar { position: static; } .shots-send { display: none; }  /* it is in the folder's menu */
   .photos-body:has(> .shots-bar.picking) { padding-top: var(--bar); }
   .shots-bar.picking { position: fixed; inset: auto 0 0; z-index: 6; padding: var(--s2) var(--s4) max(var(--s2), env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
 }
@@ -61,12 +61,19 @@
 .read-bar { position: absolute; inset: auto 0 0; height: var(--s1); background: var(--room-veil); } .read-bar > span { display: block; height: 100%; background: var(--accent); }
 .cover-go { position: absolute; top: var(--s1); right: var(--s1); display: grid; place-items: center; width: 2.4rem; height: 2.4rem; font-size: .95rem; color: var(--room-ink); text-decoration: none; background: var(--room-veil); border-radius: 50%; }
 .cover-go:hover { background: var(--accent); color: var(--accent-text); }
+/* its menu, at the other corner: there when the pointer or the focus is, and for a finger */
+.cover > button.more { position: absolute; top: var(--s1); left: var(--s1); width: 2.4rem; height: 2.4rem; min-height: 0; margin: 0; padding: 0; color: var(--room-ink); background: var(--room-veil); border-radius: 50%; opacity: 0; }
+:is(.cover:hover, .cover:focus-within) > button.more { opacity: 1; } .cover > button.more:hover { background: var(--room-lit); }
+@media (hover: none) { .cover > button.more { opacity: 1; } }
+.cover.drop .cover-face { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.shot:has(.shot-pick[aria-checked=true]) .shot-open, body.dragging .shot-open { cursor: grab; }
+.photos-lost > * { margin: 0; } .photos-lost .actions { margin-top: var(--s2); }
 /* a book's pages: upright, with their numbers */
 .shots.pages > .shot { aspect-ratio: 3 / 4; } .shots.pages .shot img { object-fit: contain; }
 .shot-no { position: absolute; right: .25rem; bottom: .25rem; padding: 0 var(--s2); border-radius: 999px; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
 .shot.came { outline: 3px solid var(--accent); outline-offset: -3px; }
 .library.book .library-face img { aspect-ratio: 3 / 4; }
-.tree-top { margin: var(--s2) 0 0; font-weight: 500; } .tree-top a { display: flex; align-items: center; gap: var(--s1); color: inherit; text-decoration: none; } .tree-top.current { font-weight: 600; color: var(--accent); }
+.tree-top { margin: var(--s2) 0 0; font-weight: 500; } .tree-top a { display: flex; align-items: center; gap: var(--s1); color: inherit; text-decoration: none; } .tree-top.current { font-weight: 600; color: var(--accent); } .tree-top.drop { background: var(--accent-soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 .tree-top + .tree { margin-top: 0; padding-left: var(--s3); }
 .beside-list .badge { margin-left: var(--s1); } .photos-page .tree li > a { color: inherit; text-decoration: none; } .photos-page .tree li > a:hover { text-decoration: underline; } .photos-page .tree li.current > a { font-weight: 600; color: var(--accent); }
 .photos-page .tree details { margin: 0; }
@@ -89,6 +96,8 @@
 
 .sort-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-bottom: var(--s3); }
 .sort-head > * { margin: 0; }
+.sort-piles { margin-bottom: var(--s4); } .sort-piles .badge { margin-left: var(--s1); }
+.sort-head > .switch { margin: 0; }
 .sort-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
 .sort-group-head h2 { margin: 0; min-width: 0; }
 .sort-group-head > .tag { margin: 0; }
@@ -135,7 +144,7 @@
 /* a folder's pictures read as the pages of a book (reader.ts): an opening of one page or two in the same room, or the
    pages one under another; at its foot where in the book one is, and the books beside it */
 .reader-room { position: absolute; inset: 0; background: var(--room); }
-.reader-room > [hidden] { display: none; }
+.reader-room > [hidden] { display: none; } .reader-pages { position: absolute; inset: 0; } .reader-pages > [hidden] { display: none; }
 .reader .whole-head { background: linear-gradient(var(--room-veil) 45%, transparent); text-shadow: 0 0 .3em var(--room); }
 .reader-spread { display: flex; flex: none; } .reader-spread.rtl { flex-direction: row-reverse; }
 .leaf { position: relative; flex: none; overflow: hidden; display: grid; place-items: center; background: color-mix(in srgb, var(--room-lit) 35%, transparent) center / contain no-repeat; }
@@ -160,3 +169,17 @@
 .reader-next:hover { color: var(--room-ink); background: var(--room-lit); outline: 2px solid var(--room-ink); }
 .reader-next img { width: 9rem; max-width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--control-radius); } .reader-next > span { display: grid; }
 @media (hover: none) { .reader .whole-act:is(.back, .next) { display: none; } }  /* a finger presses the page itself */
+
+/* the files that are one and the same (same.ts): set by set, the one that is kept and those that go */
+.same-sets { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); align-items: start; }
+.same-set { min-width: 0; padding-top: var(--s2); border-top: 1px solid var(--line); } .same-set > * { margin: 0; } .same-set.left-out { opacity: .6; }
+.same-one { min-width: 0; } .same-one > ul { margin: 0; } .same-one .shot { padding: 0; border: 0; }
+.same-where { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.same-said { padding: 0 var(--s2); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
+.same-said.stays { color: var(--accent-text); background: var(--accent); } .shot > .same-said { position: absolute; left: .25rem; bottom: .25rem; }
+.same-zip { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: var(--control-h); margin: 0; padding: 0 var(--s2); border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.same-zip:hover { background: var(--soft); } .same-zip > span:not(.same-said) { flex: 1; min-width: 0; }
+.same-by { display: flex; align-items: center; gap: var(--s2); } .same-by select { margin: 0; width: auto; }
+.picked-folders { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); } .picked-folders .chip { margin: 0; }
+.folder-picker .many-list { height: min(18rem, 36vh); overflow-y: auto; } .folder-picker label[hidden] { display: none; }
+.goes-to > .actions { margin: 0; gap: var(--s2); } .goes-to > .actions button { margin: 0; }

@@ -65,13 +65,13 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   step('점을 끌어 다른 블록에 잇는다', !!(await page.$(`.chart-edge[data-edge="${folderId}.then"] .flow-label`)));
   const back = await mid(`${block(weighId)} [data-port=unsure]`), up = await mid(block(askId));
   await page.mouse.move(back.x, back.y); await page.mouse.down(); await page.mouse.move(up.x, up.y, { steps: 6 }); await page.mouse.up();
-  step('되돌아가는 화살표는 잇지 않는다', !(await page.$(`.chart-edge[data-edge="${weighId}.unsure"]`)) && /한 방향으로만/.test((await texts(page, '.toast')).join()));
+  step('되돌아가는 화살표는 잇지 않는다', !(await page.$(`.chart-edge[data-edge="${weighId}.unsure"] .flow-edge-hit`)) && /한 방향으로만/.test((await texts(page, '.toast')).join()));
   await counted();
   await sleep(700);
   await counted();
   const arrows = await texts(page, '.chart-edge .flow-label');
   step('화살표마다 몇 할이 지나갔는지', arrows.some((x) => /^맞으면 15%$/.test(x)) && arrows.some((x) => /^아니면 85%$/.test(x)) && arrows.some((x) => /^다음 후보 15%$/.test(x)), arrows.join(' | '));
-  step('저장하지 않은 채로, 저장한 것보다 얼마나 달라졌는지', /[−+]\d/.test((await texts(page, '.trial-said'))[0]) && (await kept()).blocks.length === 1, (await texts(page, '.trial-said'))[0]);
+  step('사진이 든 폴더의 하위 폴더로 나누는 것은 틀린 것으로 세지 않는다', Math.abs((await said())[0] - first[0]) < 3 && (await kept()).blocks.length === 1, `${first} → ${await texts(page, '.trial-said')}`);
 
   // ── one photo followed ──
   await page.keyboard.press('Escape');
@@ -85,13 +85,18 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.click('.menu .menu-item:has-text("이름의 날짜")');
   await page.click('.rule[data-rule="2"] .segs button:has-text("꼭 맞아야")');
   step('견주는 규칙은 블록 안에 줄로 선다', /모습보통찍은 때보통이름의 날짜: 적힌 날짜 안꼭 맞아야/.test((await texts(page, block(weighId)))[0]), (await texts(page, block(weighId)))[0]);
-  await page.selectOption('.blocks-panel .exits select', '+folder');
+  await page.selectOption('.blocks-panel .exits label:has-text("약하면") select', '+folder');
   await page.waitForFunction(() => document.querySelectorAll('.chart-block.is-folder').length === 2);
   await page.click(into);
   await page.click(chip('yyyy'));
   await press(weighId);
   await page.selectOption('.blocks-panel select[aria-label="약하다는 것은"]', '0.5');
   step('약하면 갈 곳을 고르면 블록이 그 아래에 서고, 화살표가 얼마 아래인지 말한다', (await texts(page, `.chart-edge[data-edge="${weighId}.unsure"] .flow-label`))[0].startsWith('약하면 (<50%)'), (await texts(page, `.chart-edge[data-edge="${weighId}.unsure"] .flow-label`))[0]);
+
+  await counted();
+  await sleep(700);
+  await counted();
+  step('저장하지 않은 채로, 저장한 것보다 얼마나 달라졌는지', (await texts(page, '.trial-said')).some((x) => /[−+]\d/.test(x)) && (await kept()).blocks.length === 1, (await texts(page, '.trial-said')).join(' | '));
 
   // ── taken out, taken back, kept ──
   await press(folderId);

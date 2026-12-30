@@ -10,6 +10,7 @@ module  = "app.js"
 pages   = ["/handbook", "/handbook/tree", "/agents/", "/approvals", "/approvals/", "/sandbox", "/sandbox/"]
 connect = "https://@@domain@@/mcp"
 provides = "parts.js"   # 다른 앱이 빌려 쓰는 부품
+widgets = "widgets.js"
 build   = "dist"
 
 [link]
@@ -21,9 +22,13 @@ runs      = "/agents/"
 presets   = "/agents/presets"
 keys      = "/agents/keys"
 
+[widget]
+waits = { size = "2x1" }
+
 [kind]
 preset = "/agents/presets/{id}"
 layer  = "/sandbox/units/{id}"                 # 기능 단위
+trust  = "/approvals/apps"                     # 모델에게 앱마다 어디까지 맡길지 정하는 곳
 
 [route]
 "/handbook/api/"                       = { as = "api", body = "" }
@@ -54,6 +59,9 @@ runs      = "에이전트 실행"
 presets   = "프리셋"
 keys      = "API 키"
 
+[ko.widget]
+waits = { title = "기다리는 것", description = "모델이 하려는 일과 물어본 것 — 홈에서 바로 답하기" }
+
 [en]
 description = "Graph, approvals, sandbox and agents for Claude"
 about       = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, set up its sandbox and run agent teams."
@@ -66,3 +74,6 @@ files     = "Sandbox files"
 runs      = "Agent runs"
 presets   = "Presets"
 keys      = "API keys"
+
+[en.widget]
+waits = { title = "Waiting on you", description = "What a model wants to do and what it asked — answered on the main page" }

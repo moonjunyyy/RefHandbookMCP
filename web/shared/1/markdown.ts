@@ -27,6 +27,8 @@ export interface Resolve {
   note: (target: string) => string | null;
   /** The address of an attachment, as a note embeds it. */
   raw: (path: string) => string;
+  /** A line of the text is a line of what is read, as Obsidian shows a note. */
+  lines?: boolean;
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
@@ -117,7 +119,7 @@ function math(md: MarkdownIt): void {
 }
 
 export function renderer(resolve: Resolve): (text: string) => string {
-  const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: resolve.lines ?? false });
   wikilinks(md, resolve);
   tags(md);
   math(md);

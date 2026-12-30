@@ -2,9 +2,10 @@
 // open, or one under another; from left to right or from right to left; and at its end the next one. Whoever opens it says
 // where the person was, how this book is read, and keeps both (book.ts).
 
-import { button, choice, h, replace, toggle } from '/auth/static/site.js';
+import { button, choice, h, late, replace, toggle } from '/auth/static/site.js';
+import type { Fined } from '/apps/site/shared/1/fineset.js';
 import { hold } from '/apps/site/shared/1/hold.js';
-import { BACK, NEXT, icon, unseen } from '/apps/site/shared/1/whole.js';
+import { BACK, FINE, NEXT, icon, isFined, unseen } from '/apps/site/shared/1/whole.js';
 import type { Act } from '/apps/site/shared/1/whole.js';
 import { t } from './i18n';
 
@@ -58,10 +59,26 @@ export function read(first: Book, desk: Desk): void {
   const sheet = h('div', { class: 'reader-how', hidden: true });
   const gear = act(GEAR, t('보는 방법'), () => settings(sheet.hidden));
   gear.setAttribute('aria-expanded', 'false');
+  let fine: Fined | null = null;
+  const finer = act(FINE, t('보기 다듬기'), () => { settings(false); void refine(!fine?.shown()); });
+  finer.setAttribute('aria-expanded', 'false');
+  /** How the pages are to look (web/shared/1/fineset.ts): brought when it is asked for, or was asked for the last time. */
+  async function refine(on: boolean): Promise<void> {
+    if (!fine) {
+      const { fined } = await late(() => import('/apps/site/shared/1/fineset.js'));
+      if (!d.isConnected) return;
+      const seen = (): { img: HTMLImageElement; in: Element | null }[] => { const at = (under() ? down : stage).getBoundingClientRect(); return [...(under() ? down : spread).querySelectorAll<HTMLImageElement>('.leaf img')].filter(img => { const r = img.getBoundingClientRect(); return r.bottom > at.top && r.top < at.bottom && r.right > at.left && r.left < at.right; }).map(img => ({ img, in: img.closest('.leaf') })); };
+      fine ??= fined(pages, 'book', seen, () => { const img = pics.get(at); return img?.isConnected ? { img, name: book.pages[at].name } : null; }, now_ => finer.setAttribute('aria-expanded', String(now_)));
+      if (!fine.el.isConnected) all.append(fine.el);
+    }
+    fine.show(on);
+    if (!on) d.focus();
+  }
   const left = act(BACK, '', () => side(-1)), right = act(NEXT, '', () => side(1));
   left.classList.add('back'); right.classList.add('next');
-  const all = h('div', { class: 'reader-room' }, stage, down,  // what fills the screen: a dialog itself may not
-    h('div', { class: 'whole-head' }, h('p', null, name, about), gear, document.fullscreenEnabled && act(FULL, t('전체 화면'), () => void (document.fullscreenElement ? document.exitFullscreen() : all.requestFullscreen())), act(SHUT, t('닫기'), () => d.close())),
+  const pages = h('div', { class: 'reader-pages' }, stage, down);
+  const all = h('div', { class: 'reader-room' }, pages,  // what fills the screen: a dialog itself may not
+    h('div', { class: 'whole-head' }, h('p', null, name, about), finer, gear, document.fullscreenEnabled && act(FULL, t('전체 화면'), () => void (document.fullscreenElement ? document.exitFullscreen() : all.requestFullscreen())), act(SHUT, t('닫기'), () => d.close())),
     left, right, h('div', { class: 'reader-foot' }, before, slider, count, after), sheet);
   const d = h('dialog', { class: 'whole reader', 'aria-label': t('책 읽기'), tabindex: '-1', autofocus: true }, all);
 
@@ -71,8 +88,9 @@ export function read(first: Book, desk: Desk): void {
   const third = (x: number): -1 | 0 | 1 => (x < innerWidth / 3 ? -1 : x > innerWidth * 2 / 3 ? 1 : 0);
   const held = hold(stage, spread, {
     side: by => { d.classList.add('bare'); return side(by); }, step: by => { if (open[now] || by < 0) turn(by); }, drop: () => d.close(),
-    press: x => { const by = held.near() ? 0 : third(x); if (!sheet.hidden) settings(false); else if (!by) d.classList.toggle('bare'); else { d.classList.add('bare'); side(by); } },
+    press: x => { const by = held.near() ? 0 : third(x); if (!sheet.hidden) settings(false); else if (fine?.shown()) void refine(false); else if (!by) d.classList.toggle('bare'); else { d.classList.add('bare'); side(by); } },
     twice: x => third(x) === 0 || !sheet.hidden,
+    moved: ms => fine?.again(ms),
   });
 
   // ── the pages ──
@@ -83,6 +101,7 @@ export function read(first: Book, desk: Desk): void {
     const p = book.pages[i], img = h('img', { alt: p.name, draggable: 'false' });
     img.addEventListener('load', () => {
       if (pics.get(i) !== img) return;  // let go of, or of the book before
+      fine?.again();
       const news = Math.abs(img.naturalWidth / img.naturalHeight - p.width / p.height) > .02 || !p.width;  // what the site knew of it was not so, or nothing
       p.width = img.naturalWidth; p.height = img.naturalHeight;
       if (news) { if (under()) (img.closest('.leaf') as HTMLElement | null)?.style.setProperty('--ratio', String(ratio({ page: i }))); else lay(); }
@@ -184,7 +203,7 @@ export function read(first: Book, desk: Desk): void {
     say();
   }
   let asked = 0;
-  down.addEventListener('scroll', () => { asked ||= requestAnimationFrame(() => {
+  down.addEventListener('scroll', () => { fine?.again(); asked ||= requestAnimationFrame(() => {
     asked = 0;
     if (!under()) return;
     const all = down.children, line = down.scrollTop + down.clientHeight * .4;
@@ -193,7 +212,7 @@ export function read(first: Book, desk: Desk): void {
     if (down.scrollTop + down.clientHeight > (all[book.pages.length - 1] as HTMLElement).offsetTop + (all[book.pages.length - 1] as HTMLElement).offsetHeight - 4) lo = book.pages.length - 1;
     if (lo !== at) { at = lo; desk.at(at, book); say(); }
   }); }, { passive: true });
-  down.addEventListener('click', ev => { if (!(ev.target as Element).closest('button, a')) { if (!sheet.hidden) settings(false); else d.classList.toggle('bare'); } });
+  down.addEventListener('click', ev => { if (!(ev.target as Element).closest('button, a')) { if (!sheet.hidden) settings(false); else if (fine?.shown()) void refine(false); else d.classList.toggle('bare'); } });
 
   // ── the book, and how it is read ──
   function set(change: Partial<How>): void { book.how = { ...book.how, ...change }; desk.how(book.how, book); arrange(); settings(true); }
@@ -217,6 +236,7 @@ export function read(first: Book, desk: Desk): void {
   }
   function settings(on: boolean): void {
     sheet.hidden = !on;
+    if (on && fine?.shown()) fine.show(false);
     gear.setAttribute('aria-expanded', String(on));
     if (!on) return;
     const had = sheet.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-row]')?.dataset.row ?? 'switch' : '';
@@ -239,9 +259,10 @@ export function read(first: Book, desk: Desk): void {
   slider.addEventListener('change', () => d.focus());
   d.addEventListener('keydown', ev => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'Escape' && fine?.shown()) { ev.preventDefault(); void refine(false); return; }
     if (ev.key === 'Escape' && !sheet.hidden) { ev.preventDefault(); off(); return; }
     const el = ev.target as HTMLElement, k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-    if (el.closest('.reader-how')) return;
+    if (el.closest('.reader-how, .room-sheet')) return;
     if ((k === ' ' || k === 'Enter') && el.closest('button, a')) return;
     const page = (by: 1 | -1): void => { if (under()) down.scrollBy({ top: by * down.clientHeight * .85, behavior: 'smooth' }); else if (!held.scroll(by)) turn(by); };
     const line = (by: 1 | -1): void => { if (under()) down.scrollBy({ top: by * 80 }); else if (!held.scroll(by / 4)) turn(by); };
@@ -252,15 +273,16 @@ export function read(first: Book, desk: Desk): void {
     keys[k]();
   });
   const off = (): void => { settings(false); gear.focus(); };
-  d.addEventListener('cancel', ev => { if (!sheet.hidden) { ev.preventDefault(); off(); } });  // a phone's way back takes away what lies on top, as Esc does
+  d.addEventListener('cancel', ev => { if (fine?.shown()) { ev.preventDefault(); void refine(false); } else if (!sheet.hidden) { ev.preventDefault(); off(); } });  // a phone's way back takes away what lies on top, as Esc does
   d.addEventListener('mouseup', ev => { if (ev.button === 3 || ev.button === 4) { ev.preventDefault(); if (under()) to(at + (ev.button === 3 ? -1 : 1)); else turn(ev.button === 3 ? -1 : 1); } });
   d.addEventListener('mousedown', ev => { if (ev.button === 3 || ev.button === 4) ev.preventDefault(); });
   const resized = (): void => { if (under()) to(at); else if (open.length) lay(); };
   window.addEventListener('resize', resized);
-  d.addEventListener('close', () => { window.removeEventListener('resize', resized); held.off(); seen?.disconnect(); const left_ = [...pics.values()]; pics.clear(); for (const img of left_) img.removeAttribute('src'); d.remove(); desk.shut(); });
+  d.addEventListener('close', () => { window.removeEventListener('resize', resized); held.off(); fine?.off(); seen?.disconnect(); const left_ = [...pics.values()]; pics.clear(); for (const img of left_) img.removeAttribute('src'); d.remove(); desk.shut(); });
 
   document.body.append(d);
   d.showModal();
   show(first);
   d.focus();  // the keys are the book's, not of what a browser takes for the first thing in it
+  if (isFined('book')) void refine(false);
 }

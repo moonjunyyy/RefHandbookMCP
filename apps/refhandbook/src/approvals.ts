@@ -12,6 +12,7 @@ import { flowView } from './flows';
 import { grantForm, helpersOn, routesForm } from './grant';
 import type { Key, Options } from './grant';
 import { VIEWS, waits } from './lib/waits';
+import { asked } from './waiting';
 
 const channel = api('/approvals/api/v1');
 
@@ -53,12 +54,13 @@ export async function waiting(): Promise<void> {
       h('span', { class: 'muted small' }, t('{who} 요청 · {when}', { who: who(r.by), when: when(r.requested) }))),
     r.goal && r.goal !== r.title && h('p', { class: 'small' }, r.goal),
     h('div', { class: 'actions' }, primaryLink(`/approvals/runs/${seg(r.id)}`, t('키와 한도를 정해 승인'))));
-  const n = d.acts.length + d.grants.length + d.rules.length + d.runs.length;
+  const n = d.acts.length + d.grants.length + d.rules.length + d.runs.length + d.asks.length;
   replace(main(), pageHead(t('승인'), undefined, VIEWS()),
     meta(t('여기서 정하는 것은 모델이 대신할 수 없습니다'), ' ', help(t('모델이 쓴 것 가운데 할 수 있는 일을 넓히는 버전, 막는 규칙이 될 제안, 모델이 요청한 실행이 여기서 기다립니다. 좁히는 변경과 스크립트는 승인 없이 바로 적용됩니다.'))),
     !n && section('', empty(t('기다리는 것이 없습니다.')),
       h('p', { class: 'actions' }, link('/sandbox', t('컨테이너 {n}개', { n: d.containers })), link('/approvals/records', t('기능 기록 {n}개', { n: d.records })))),
     d.acts.length > 0 && section(t('앱에서 하려는 일 ({n})', { n: d.acts.length }), d.acts.map(actWaits)),
+    d.asks.length > 0 && section(t('모델이 물어본 것 ({n})', { n: d.asks.length }), asked(d.asks, waiting)),
     d.runs.length > 0 && section(t('모델이 요청한 실행 ({n})', { n: d.runs.length }), d.runs.map(run)),
     d.grants.length > 0 && section(t('넓어지는 권한 ({n})', { n: d.grants.length }), d.grants.map(grant)),
     d.rules.length > 0 && section([t('제안된 규칙 ({n})', { n: d.rules.length }), help(t('제안은 경고로만 돌다가, 여기서 승인하면 막는 규칙이 됩니다.'))], d.rules.map(rule)));

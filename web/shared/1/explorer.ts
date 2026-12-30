@@ -56,7 +56,7 @@ export interface Source {
   list(dir: string): Entry[] | Promise<Entry[]>;    // a folder's entries; at once (an array) where the whole tree is at hand
   href(e: Entry): string | null;                    // the page an entry opens on, or null
   inApp?: boolean;                                  // its links go through the pages app (go); else the page handles them itself
-  mkdir(path: string): Promise<unknown>;
+  mkdir?(path: string): Promise<unknown>;           // absent: a folder comes with what is put into it
   move(from: string, to: string): Promise<string>;  // the path it has now
   moveAll?(from: string[], into: string): Promise<Move[]>;  // several into a folder, all or none (else one after another)
   remove(paths: string[]): Promise<unknown>;
@@ -67,7 +67,11 @@ export interface Source {
   download?(path: string): string;                  // the address a file, or a folder as a zip, is downloaded from
   extra?(e: Entry): MenuItem[];                     // the place's own items for an entry
   ro?: boolean;                                     // nothing in it is changed from here
+  sealed?(path: string): '' | 'in' | 'all';         // nothing is put into it (a zip); 'all': nor is it itself changed (what is in one)
+  into?(es: Entry[]): Promise<string | null>;       // the place's own way to pick the folder these move to
+  typed?(from: string, to: string): string;         // a path as it was written for `from`, as the place means it
   upload?: string;                                  // where the place takes files sent in pieces (lib/upload.ts), if it does
+  sentTo?(dir: string): string;                     // and a folder as that names it, where it is another place's
 }
 
 export interface Hooks {
@@ -80,7 +84,8 @@ export interface Hooks {
 }
 
 /** How a row is dragged: `handle` — where a mouse takes hold of it (elsewhere on the row the page may do another thing);
- * `along` — everything that goes with it (what is picked, when it is one of them). A finger holds it anywhere, long. */
+ * a button may be one; `along` — everything that goes with it (what is picked, when it is one of them). A finger holds it
+ * anywhere, long. */
 export interface Grip { handle?: string; along?(e: Entry): Entry[] }
 
 export interface Explorer {
@@ -130,6 +135,10 @@ export function quietClick(): void {
   window.setTimeout(() => document.removeEventListener('click', quiet, true), 0);
 }
 
+/** What deleting entries does, where what is deleted goes to the place's trash (`trash`; `place`: its name). */
+export const toTrash = (es: Entry[], place: string, trash: string): Child => (es.length === 1 ? [es[0].path, ' ', h('span', { class: 'muted small' }, t('({trash} 로 옮깁니다)', { trash }))]
+  : t('고른 것을 {place} 의 {trash} 로 옮깁니다.', { place, trash }));
+
 // what a place listed last, by folder: a page drawn again shows its tree at once and checks it behind
 const listed = new Map<string, Map<string, Entry[]>>();
 
@@ -171,7 +180,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     }
     const href = e.kind === 'other' ? null : src.href(e);
     const name = e.label ?? e.name;
-    return drag(onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path }, fileMark(e),
+    return drag(onMenu(h('li', { class: e.blank || !href ? 'muted' : null, 'data-path': e.path, 'data-dir': e.kind === 'dir' ? e.path : null }, fileMark(e),
       href ? (e.blank ? h('a', { href, target: '_blank', rel: 'noopener' }, name) : anchor(href, name)) : name, note, more), () => menu(e)), e);
   }
 
@@ -242,9 +251,11 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
   }
 
   async function makeFolder(dir: string): Promise<void> {
+    const make = src.mkdir;
+    if (!make) return;
     const q = await ask(t('새 폴더'), t('이름 (폴더/이름)'), dir ? `${dir}/` : '', t('만들기'));
     if (!q || q === dir) return;
-    await change(async () => { await src.mkdir(q); return { kind: 'made', path: q, file: false }; });
+    await change(async () => { await make(q); return { kind: 'made', path: q, file: false }; });
   }
 
   async function newFile(dir: string): Promise<void> {
@@ -258,15 +269,16 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
   async function move(e: Entry): Promise<void> {
     let q = await ask(t('이름 바꾸기·옮기기'), t('새 경로 (폴더/이름)'), e.path, t('옮기기'));
     if (!q) return;
+    if (src.typed) q = src.typed(e.path, q);
     if (src.fit) q = src.fit(e.path, q);
     if (q === e.path) return;
     const to = q;
     await change(async () => ({ kind: 'moved', moves: [{ from: e.path, path: await src.move(e.path, to) }] }));
   }
 
-  /** Not a folder to move these to: where all of them are, or (one of them a folder) itself and what is under it. */
+  /** Not a folder to move these to: where all of them are, or (one of them a folder) itself and what is under it, or one that takes nothing. */
   const barred = (es: Entry[], dir: string): boolean =>
-    es.every(e => dir === parentOf(e.path)) || es.some(e => e.kind === 'dir' && within(e.path, dir));
+    es.every(e => dir === parentOf(e.path)) || es.some(e => e.kind === 'dir' && within(e.path, dir)) || !!src.sealed?.(dir);
 
   /** Move entries into a folder, those already in it left where they are: one call where the place takes several. */
   const moveInto = (es: Entry[], dir: string): Promise<void> => change(async () => {
@@ -315,7 +327,11 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   async function moveTo(es: Entry[], dir?: string): Promise<void> {
     let to = dir;
-    if (to === undefined) {
+    if (to === undefined && src.into) {
+      const p = await src.into(es);
+      if (p === null) return;
+      to = p;
+    } else if (to === undefined) {
       const f = folders(es);
       if (!await dialog(t('옮기기'), f.body, { ok: t('옮기기') })) return;
       const p = f.picked();
@@ -337,18 +353,18 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
   }
 
   function menu(e: Entry, here = false): MenuSection[] {
-    const href = src.href(e);
+    const href = src.href(e), sealed = src.sealed?.(e.path) ?? '';
     const whole = e.kind !== 'other';
     const items: MenuItem[] = [];
     if (!here && whole && href) items.push({ label: t('열기'), run: () => { if (e.blank) window.open(href, '_blank', 'noopener'); else go(href); } });
-    if (e.kind === 'dir' && !src.ro) {
+    if (e.kind === 'dir' && !src.ro && !sealed) {
       if (src.newFile) items.push({ label: src.newFile.here, run: () => newFile(e.path) });
-      items.push({ label: t('여기에 새 폴더…'), run: () => makeFolder(e.path) });
+      if (src.mkdir) items.push({ label: t('여기에 새 폴더…'), run: () => makeFolder(e.path) });
       if (src.upload) items.push({ label: t('여기에 올리기…'), run: () => send(e.path) },
                                  { label: t('여기에 폴더 올리기…'), run: () => send(e.path, true) });
     }
-    if (src.download && whole) items.push({ label: t('내려받기'), detail: e.kind === 'dir' ? 'zip' : '', run: () => location.assign(src.download!(e.path)) });
-    if (src.ro) { items.push(...(src.extra?.(e) ?? [])); return [{ title: e.path, items }]; }  // nothing changes in it
+    if (src.download && whole && sealed !== 'all') items.push({ label: t('내려받기'), detail: e.kind === 'dir' && !sealed ? 'zip' : '', run: () => location.assign(src.download!(e.path)) });
+    if (src.ro || sealed === 'all') { items.push(...(src.extra?.(e) ?? [])); return [{ title: e.path, items }]; }  // nothing changes in it
     const at = parentOf(e.path);
     items.push({ label: t('옮기기…'), run: () => moveTo([e]) });
     if (at) items.push({ label: t('한 단계 위로'), detail: parentOf(at) || t('맨 위'), run: () => moveTo([e], parentOf(at)) });
@@ -383,15 +399,16 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
   }
 
   function drag<T extends HTMLElement>(el: T, e: Entry, grip: Grip = {}): T {
-    if (src.ro) return el;
+    if (src.ro || src.sealed?.(e.path) === 'all') return el;
     el.addEventListener('dragstart', ev => ev.preventDefault());  // the browser's own drag of a link is not this one
     el.addEventListener('pointerdown', down => {
       const on = down.target instanceof Element ? down.target : null;
-      if (down.button !== 0 || on?.closest('button, input, td.pick')) return;
+      const held = grip.handle && on?.closest(grip.handle);
+      if (down.button !== 0 || (!held && on?.closest('button, input, td.pick'))) return;
       const touch = down.pointerType !== 'mouse';
       const es = grip.along?.(e) ?? [e];
       // a mouse takes a row by its handle, or anywhere once it is picked
-      if (!touch && grip.handle && !on?.closest(grip.handle) && !el.classList.contains('picked')) return;
+      if (!touch && grip.handle && !held && !el.classList.contains('picked')) return;
       let ghost: HTMLElement | null = null, moved = false, over: Element | null = null, hold = 0;
       const place = (x: number, y: number): void => {
         if (!ghost) return;
@@ -469,13 +486,15 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
     if (!base) return;
     const items = given ?? await pick(folder);
     if (!items.length) return;
-    await change(async () => ({ kind: 'added', paths: (await upload(base, dir, items)).map(s => s.path) }));
+    const into = src.sentTo?.(dir) ?? dir;
+    await change(async () => ({ kind: 'added', paths: (await upload(base, into, items)).map(s => inside(dir, s.path.slice(into.length).replace(/^\//, ''))) }));
   }
 
   const carries = (ev: DragEvent): boolean => !!ev.dataTransfer?.types.includes('Files');
   /** The folder a drop onto `target` goes into, under `root`: the nearest data-dir, else the top of the tree. */
   function dropInto(target: EventTarget | null, root: HTMLElement): { dir: string; el: Element } | null {
     const at = target instanceof Element ? target.closest<HTMLElement>('[data-dir]') : null;
+    if (at && src.sealed?.(at.dataset.dir ?? '')) return null;
     if (at && root.contains(at)) return { dir: at.dataset.dir ?? '', el: at.matches('details') ? at.querySelector(':scope > summary') ?? at : at };
     return root === tree ? { dir: '', el: tree } : null;
   }
@@ -505,7 +524,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
 
   const head = (dir: () => string): HTMLElement => h('p', { class: 'tree-head' },
     src.newFile && button(src.newFile.label, () => newFile(dir()), 'secondary'),
-    button(t('새 폴더'), () => makeFolder(dir()), 'secondary'),
+    src.mkdir && button(t('새 폴더'), () => makeFolder(dir()), 'secondary'),
     src.upload && button(t('올리기'), () => send(dir()), 'secondary'));
 
   takeDrops(tree);

@@ -3,7 +3,7 @@
 // own storage, then each project's; a place that cannot be opened yet says why. A place opens on the site's one folder
 // page (lib/folder.ts), as the sandbox's places do.
 
-import { api, button, empty, frame, h, help, link, main, meta, pageHead, primaryLink, ref, replace, section, tag, title } from '/auth/static/site.js';
+import { api, button, empty, frame, h, help, link, main, meta, pageHead, parts, primaryLink, ref, replace, section, tag, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { folderPage, pathHere, placeSwitch } from '/apps/site/shared/1/folder.js';
@@ -74,6 +74,8 @@ export async function place(pid: string): Promise<void> {
     files: `/vault/api/v1/storage/${encodeURIComponent(pid)}/files`,
     href: x => placeHref(pid, x),
     trash: '.trash',
+    pack: true,
+    lens: parts('photos').then(photos => photos?.files(pid, { ro: !!p.ro }) ?? null),
   }, path);
   title(`${path ? path.split('/').pop() + ' · ' : ''}${nameOf(p)} · ${t('파일')}`);
   replace(main(), pageHead(t('파일')),

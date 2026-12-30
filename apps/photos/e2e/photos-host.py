@@ -28,13 +28,15 @@ photos = top / "data" / UID / "사진"
 scenes.make(photos)
 (photos / "비어 있는 폴더").mkdir()
 scenes.books(top / "data" / UID / "책장")
+if os.environ.get("PHOTO_AGAIN"):  # again.js
+    scenes.astray(photos, top / "data" / UID / "묶음")
 scenes.odd(top / "data" / UID / "모음")
 (top / "project" / "chain").mkdir(parents=True)
 key, home = Ed25519PrivateKey.generate(), "https://www.m00nny.kr"
 threads = int(os.environ.get("PHOTO_THREADS", "2"))
 s = Settings(audit_log="/dev/null", sso_issuer=home, site_file=str(ROOT / "deploy" / "site.toml"), photo_model=os.environ.get("PHOTO_MODEL") or str(ROOT / "tests" / "photo-model"), photo_threads=threads)
 app = create_app(s, Registry(":memory:"), key.public_key(), roots=f"{top}/data/{{user}}=storage,{top}/project/{{group}}=project", data_dir=str(top / "state"),
-                 groups_of=lambda uid: ["chain"], projects_of=lambda uid: {"chain"}, photo_work=lambda d: photowork.index(d, threading.Event()))
+                 groups_of=lambda uid: ["chain"], projects_of=lambda uid: {"chain"}, photo_work=photowork.index)
 client = TestClient(app, base_url=home)
 
 

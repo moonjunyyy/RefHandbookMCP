@@ -53,6 +53,7 @@ FOCUS = {
 VERDICT = re.compile(r"\b(pass|flag)\b", re.I)
 CLAUSE = re.compile(r"clause:\s*([^\s·,;]+)", re.I)
 TURN = re.compile(r"turn:\s*(chat\S*\s*\S+)", re.I)
+TAIL = " — correct it by the clause, or put the dispute to the user"  # the end of a correction item
 SETTING = "setting:review-expert"  # the user's choice of the expert's seat (written only from the page)
 MODES = ("chat", "model")
 EXPERT_STEPS = 6  # model turns the expert's run may take
@@ -192,15 +193,31 @@ def judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bo
     g.db.execute("UPDATE k_queue SET state = 'done', closed = ?, response = ? WHERE id = ?", (now, text[:300], case["id"]))
     if v.group(1).lower() == "flag":
         n = g.get_node(nid)
+        name = _name(g, nid)
+        before = ((n or {}).get("attrs") or {}).get("disputed") or ""
         if n is not None:
-            g.update_node(nid, actor="kernel", attrs={"disputed": f"review case {case['id']}: {text[:200]}"}, validate=False)
+            said = f"review case {case['id']}: {text[:200]}"
+            g.update_node(nid, actor="kernel", attrs={"disputed": f"{before} ‖ {said}"[-600:] if before else said},
+                          validate=False)
+        opened = g.db.execute("SELECT id, text FROM k_queue WHERE kind = 'task' AND state IN ('ready', 'leased')"
+                              " AND why LIKE 'review case %' AND text LIKE ? ORDER BY id LIMIT 1",
+                              (f"Review case% flagged {name}: %",)).fetchone()
+        if opened is not None:  # one dispute a node: the second flag joins the correction that is open, both clauses in it
+            body = opened["text"][:-len(TAIL)] if opened["text"].endswith(TAIL) else opened["text"]
+            head = body.replace("Review case ", "Review cases ", 1).replace(" flagged ", f", {case['id']} flagged ", 1)
+            more = f" ‖ case {case['id']}: {text}"[:max(0, workqueue.MAX_TEXT - len(head) - len(TAIL))]
+            g.db.execute("UPDATE k_queue SET text = ?, why = ? WHERE id = ?",
+                         ((head + more + TAIL)[:workqueue.MAX_TEXT],
+                          f"review case {case['id']} (and earlier)", opened["id"]))
+            lines.append(f"  the expert flagged it: {name} was disputed already; this flag joins its open correction "
+                         f"({opened['id']})")
+            return True, lines
         i = g.db.execute("INSERT INTO k_queue (lane, session, kind, ref, text, why, topic, priority, mandatory, ready, created)"
                          " VALUES ('user', '', 'task', '', ?, ?, ?, 3, 0, ?, ?)",
-                         (f"Review case {case['id']} flagged {_name(g, nid)}: {text[:300]} — correct it by the clause, or "
-                          "put the dispute to the user"[:workqueue.MAX_TEXT], f"review case {case['id']}", case["topic"],
-                          now, now)).lastrowid
+                         ((f"Review case {case['id']} flagged {name}: {text[:300]}" + TAIL)[:workqueue.MAX_TEXT],
+                          f"review case {case['id']}", case["topic"], now, now)).lastrowid
         workqueue.keep_for(g, int(i), case["text"])  # it comes back to the conversation that wrote it
-        lines.append(f"  the expert flagged it: {_name(g, nid)} is disputed, its correction queued ({i}) for the conversation "
+        lines.append(f"  the expert flagged it: {name} is disputed, its correction queued ({i}) for the conversation "
                      "that wrote it")
     return True, lines
 

@@ -196,3 +196,24 @@ def test_what_a_model_wants_to_do_in_an_app_waits_here_and_the_answer_carries_th
     assert call(client, "POST", f"/acts/{aid}", {"decision": "approve"}).json() == {"state": "done"}
     [(uid, which, yes, there)] = asked
     assert (uid, which, yes) == ("moon", aid, True) and there.count(".") == 2  # the token as it came, for the sign-in to look at
+
+
+def test_what_a_model_asked_is_seen_beside_other_things_and_answered_only_here(client):
+    from refhandbook import workqueue
+
+    g = ws_of().g
+    with g.tx():
+        workqueue.ensure(g)
+        for text in ("keep it?", "a second", "a third"):
+            workqueue.put(g, lane="wait", text=text)
+    seen = client.get("/agents/api/v1/waiting", headers={"X-Auth-Token": site_token(client.key, "moon")}).json()
+    asks = seen["asks"]
+    assert [a["text"] for a in asks] == ["a third", "a second", "keep it?"] and seen == {k: call(client, "GET", "/overview").json()[k] for k in seen}
+    assert client.get("/agents/api/v1/waiting").status_code == 401
+    say = lambda **d: call(client, "POST", "/asks", d)  # noqa: E731
+    assert call(client, "POST", "/asks", {"ids": [asks[2]["id"]], "answer": "yes"}, write_header=False).status_code == 403
+    for bad in ({}, {"ids": []}, {"ids": ["1"]}, {"ids": [True]}, {"ids": [1], "answer": 3}, {"ids": [1], "answer": "x" * 2001}):
+        assert say(**bad).status_code == 400, bad
+    assert say(ids=[asks[2]["id"]], answer="yes").json() == {"settled": 1} and say(ids=[a["id"] for a in asks[:2]]).json() == {"settled": 2}
+    assert call(client, "GET", "/overview").json()["asks"] == []
+    assert g.db.execute("SELECT COUNT(*) FROM k_queue WHERE lane = 'user' AND text LIKE '%yes%'").fetchone()[0] == 1

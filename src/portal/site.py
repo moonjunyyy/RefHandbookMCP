@@ -156,6 +156,7 @@ class Kind:
     # Where its things are answered, for one that a model may reach (portal/things.py): a path of the site. What one is called
     # and what its fields are, in the site's own language and in the others, for the person who is shown what is done to it.
     api: str = ""
+    only: str = ""  # "read": there is nothing to be done to one but to read it
     title: str = ""
     fields: dict = field(default_factory=dict, compare=False, hash=False)
     tr: dict = field(default_factory=dict, compare=False, hash=False)
@@ -482,6 +483,8 @@ def _kind(app_id: str, d: dict) -> Kind:
         raise SiteError(f"app {app_id}: kind {k.name}: a path of the site, with {{id}} where the id goes")
     if k.api and (not isinstance(k.api, str) or not k.api.startswith("/") or k.api.endswith("/") or any(c in k.api for c in "{}; \n\\?#")):
         raise SiteError(f"app {app_id}: kind {k.name}: api is the path its things are answered at, with no / at its end")
+    if k.only not in ("", "read"):
+        raise SiteError(f"app {app_id}: kind {k.name}: only is \"read\", or not said")
     return k
 
 

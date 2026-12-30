@@ -59,6 +59,7 @@ function resetApprovals() {
   appr = {
     grants: [{ kind: 'policy', name: 'dev', version: 3, current: 2, author: 'model', asked: AT, note: '외부 접속 하나 더', widens: ['the egress npm'], now: { image: IMAGE, egress: ['pypi'] }, spec: { image: IMAGE, egress: ['pypi', 'npm'] }, body: '' }],
     rules: [{ id: 'rv_basis', record: true, phase: 'check', severity: 'refuse', message: '근거 없는 주장', why: '같은 지적이 두 번 있었다', body: 'rv_basis(R) :- w_row(Self, X, R, claim).', approval: 'abcdef123456', replaces: [] }],
+    asks: [],
     runs: [{ id: 'run:ask1', title: '주간 정리', goal: '지난주 노트를 정리한다', preset: null, requested: AT, by: 'model' }],
     containers: [containerOf('build', { description: '기능 단위를 짓는 곳', egress: ['github', 'pypi'], exec_work: true }),
       containerOf('dev', { description: '개발', egress: ['pypi'], exec_work: true, units: ['tool-text@1', 'node@2'],
@@ -114,7 +115,13 @@ function approvals(route, req, rest, uid) {
   const no = (status, message) => json(route, status, { error: { code: status === 404 ? 'not_found' : 'invalid', message } });
   const m = rest.split('/').map(decodeURIComponent), get = req.method() === 'GET';
   if (!get && req.headers()['x-requested-with'] !== 'fetch') return no(403, 'not a page of this site');
-  if (rest === 'overview') return json(route, 200, { uid, acts: appr.acts, grants: appr.grants, rules: appr.rules, runs: appr.runs, containers: appr.containers.length, records: appr.records.filter((r) => r.state !== 'retired').length });
+  if (rest === 'overview') return json(route, 200, { uid, acts: appr.acts, grants: appr.grants, rules: appr.rules, runs: appr.runs, asks: appr.asks, containers: appr.containers.length, records: appr.records.filter((r) => r.state !== 'retired').length });
+  if (rest === 'asks' && !get) {
+    const d = body(req);
+    appr.decided.push(['asks', d]);
+    appr.asks = appr.asks.filter((x) => !d.ids.includes(x.id));
+    return json(route, 200, { answered: d.ids });
+  }
   if (m[0] === 'acts' && !get) {
     if (!appr.acts.some((a) => a.id === m[1])) return no(400, 'it was decided already');
     appr.decided.push([m.join('/'), body(req)]);
@@ -253,6 +260,7 @@ module.exports = {
   /** The answer to a request, or null: it is not for this service. */
   async answer(route, { req, path: p, query: q, uid }) {
     // who sits in the review panel's expert seat (review.py): a model on a key, so the settings page draws its whole form
+    if (p === '/agents/api/v1/waiting') return json(route, 200, { acts: appr.acts, grants: appr.grants, rules: appr.rules, runs: appr.runs, asks: appr.asks });
     if (p === '/agents/api/v1/review') return json(route, 200, req.method() === 'PUT' ? body(req)
       : { mode: 'model', key: 'gemini/main', model: 'gemini-flash', max_cost: 0.5 });
     if (req.method() === 'GET' && p === '/agents/api/v1/keys') return json(route, 200, [{ ref: 'anthropic/main', provider: 'anthropic', label: 'main', fingerprint: 'sk-…3f2a',

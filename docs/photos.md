@@ -2,8 +2,9 @@
 
 A person says of one folder of their storage, or of a project's, that it is a photo folder. The page `/photos` then shows
 what is in it as photos, folder by folder, reads a folder of comics or of a scanned book page after page, finds photos by a
-photo, and says which folder each new one would go to, by rules the person puts together. The photos stay the files they were, in the folders they were in: nothing is copied, nothing is renamed, and
-nothing moves until the person says so.
+photo, and says which folder each new one would go to, and which of those put away are in the wrong one, by rules the person puts
+together. The photos stay the files they were, in the folders they were in: nothing is copied, and nothing
+moves until the person says so. They are the files app's too, and the two are two views of one thing (§6).
 
 | Where | What |
 |---|---|
@@ -12,19 +13,23 @@ nothing moves until the person says so.
 | `src/portal/photoindex.py` | what is known of a library's photos: a row each, a small picture, a vector. Made from the photos and made again when it is gone |
 | `src/portal/photowork.py` | the process that reads and looks |
 | `src/portal/photorules.py` | the policy: a flow and a photo in, folders out. Touches no file |
+| `src/portal/photoeye.py` | how a person's folders teach the site to look at their photos (§3) |
 | `src/portal/blockflow.py`, `variables.py`, `names.py` | what a flow of blocks is, whatever goes down it (docs/blockflow.md) |
 | `web/shared/1/whole.ts` | a picture in the whole window, one after another (the files app's too) |
 | `web/shared/1/hold.ts` | the hand it is held by, and a book's pages are: closer, moved, swept, pressed |
+| `web/shared/1/fine.ts`, `finer.ts`, `fineset.ts` | how it looks there, worked out by the person's own device (§7) |
 
 The app is off until a person adds it (`/apps`), and has no page, process or file for one who has no photo folder.
 
 ## 1. A library
 
-A library is a folder of a place the files app shows, with four things said of it:
+A library is a folder of a place the files app shows. **Any folder in it is two things at once**: what is in it is the example of what
+belongs there, and is itself asked again and again whether it does (§3). Nothing need be said for that. What can be said is an
+exception to it:
 
-- **inbox**: the folders whose photos wait to be put away. At first the folder's own photos, the ones in none of its folders.
-  A folder outside the library may be one too (a phone's uploads).
-- **leave**: folders that are shown but never suggested.
+- **inbox**: the folders whose photos are no examples and all wait to be put away. At first the folder's own photos, the ones in none
+  of its folders. A folder outside the library may be one too (a phone's uploads).
+- **leave**: folders that are shown, never suggested, and not asked about.
 - **books**: folders whose pictures are the pages of books, with all that is under them (the library itself, when it is chosen
   as one of books). They are not looked at, and nothing is suggested into them (§5). A zip of scans is one without being named.
 - **policy**: §3.
@@ -34,8 +39,12 @@ settings (`apps/photos/src/folders.ts`) show the folders as the tree they are, a
 press (`web/shared/1/many.ts`; docs/frame.md §1.7 R19); one request carries the lists, and taking it back is one more. A list
 holds up to 5000 folders (`FOLDERS`), and a folder is held to a list by walking up its own way, not down the list.
 
-It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is four tables of
-the vault service's file: `libraries`, `photo_moves` (what was moved from the pages, for 90 days, so that it can be
+**Several folders become libraries at once** (`POST /libraries {place, paths}`): the page picks them with boxes, from any level of a
+storage, and each is one of its own by its folder's name. An owner may have 200. Every page of a library has the way to the list of them
+and to the others under its name.
+
+It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is five tables of
+the vault service's file: `libraries`, `photo_right` (the photos the person said are where they belong), `photo_moves` (what was moved from the pages, for 90 days, so that it can be
 taken back), and of each person `photo_reading` (the page they are at in each book) and `photo_ways` (how they read). Removing a library forgets the index and leaves the photos.
 
 A move goes through the one file core (`filecore.py`): never over a name that is taken, never through a link, and only
@@ -43,8 +52,10 @@ where the person may write. What could not be moved stays, and the page says whi
 
 ## 2. Reading and looking
 
-A **worker**, a process of its own, walks the folders when a library is opened (once a minute at most) and once an hour, and
-ends when nothing is left. For each new photo it
+A **worker**, a process of its own, walks the folders when a library is opened (once a minute at most, and no more often than twenty
+times as long as the walk took) and once an hour, and ends when nothing is left. There is one at a time, and the libraries **take
+turns** (`Hands`): one that was worked on for 20 seconds while another waits is told to end, and goes on where it was when its turn
+comes again. So a folder of forty zips is read at once, whatever is still to be done for one of 400,000 photos. What a page of the site does to the files is known without a walk (§6). For each new photo it
 
 1. reads the file once: when, where and by what it was taken (EXIF; else the date in its name; else the file's own), how large;
 2. makes a small picture (jpeg, the short side 256 px, upright, sRGB) in `<data>/photos/<library>/small/`. Of one longer than eight
@@ -57,9 +68,15 @@ then each folder's first page (its cover), then the photos waiting to be put awa
 a run, not for each batch: sorted anew for every 32 photos, a library of 60,000 took three times as long to read. Looking takes ten
 times as long as reading, so it begins when every photo has been read. The first walk of a library tells what it has found every
 second, so its folders show while it goes on; and a page that stays open asks how far it is (`/now`), not for the library again. It
-runs behind everything else (nice 19), one library at a time. A file that ends the process is written down as the one and not opened again until it changes; the page lists the
+runs behind everything else (nice 19). When all is read and looked at it finds the files that are one and the same (§5), and holds what
+was put away to the policy (§3). A file that ends the process is written down as the one and not opened again until it changes; the page lists the
 files that could not be read. A photo that only moved keeps its row and what was made of it. An index that cannot be read
 (the machine went off) is begun again.
+
+**A library of 400,000.** What the service holds of a library at hand is its rows as columns (`Shelf`). It is not made again when a few
+rows change, which they do every second while the worker goes on: each row has the turn it changed in, and those that changed since are
+put in place (`Index._since`; 0.24 s instead of 1.3). The page of all libraries asks each index four small questions (`glance`) and makes no
+shelf, and counts are kept until something changed.
 
 The **model** is DINOv2-small with 8-bit weights (24 MB, Apache 2.0), a file of the app's build: `model.mjs` fetches it once,
 holds it to the digest in `model.json`, and keeps it in `apps/photos/.model/`. Without it — a build with no way out — the
@@ -81,10 +98,11 @@ is told in docs/blockflow.md; here is what a photo adds. There are four kinds of
 | `ask` | asks a condition of the photo | `yes`, `no` |
 | `make` | makes a variable: a text put together, found in another, replaced, or a sum | `then` |
 | `folder` | names this folder, with variables in it: `만화/{title}/{3:2}권`. One that is there by that name is taken, however its letters are written down; one that is not is made with the move | `then`: more to suggest after it |
-| `weigh` | gives every folder a score by its rules, and suggests the highest first | `unsure`: where a photo goes on to when the first is under the block's `level` (or there is none) |
+| `weigh` | gives every folder a score by its rules, and suggests the highest first. `among`: only those in some folder; with `{folder}`, those in the one the photo is in, or, where that has none, those beside it | `unsure`: where a photo goes on to when the first is under the block's `level` (or there is none). `then`: where it goes on to with the folder that was picked, as the variable `picked` |
 
 What a photo is told is what the blocks on its way said, in that order; after an `unsure`, what is said further down comes
-first and what was weighed too lightly after it, and a folder named there is no surer than what sent the photo to it. An arrow
+first and what was weighed too lightly after it, and a folder named there is no surer than what sent the photo to it. After a `then` it
+is the same: `견주어 고르기` → `{picked}/{yyyy}-{mm}` puts a photo into the month's folder of the subject it looks like. An arrow
 that leads nowhere is an end. One that leads back is refused, so a photo passes a block once. A block nothing leads to is kept
 and does nothing. A policy kept as a list of rules (before 0.25.0) is moved over by the store's step: each folder that was
 named outright asks in its turn, then the rules that score stand in one block (`flow_of`).
@@ -96,7 +114,12 @@ than anybody waits, and the service is everybody's, so it is held to the names i
 (`names.py`). Large and small letters are the same, and a name's letters are put together first (a Mac writes 한글 down in its parts).
 
 **What a photo says of itself** (`OWN`): `yyyy`, `mm`, `dd`, `hh`, `camera`, `kind`, `name` (without its ending), `number` (the last one in
-the name), `folder` (the one it is in, with its way), `width`, `height`.
+the name), `folder` (the one it is in, with its way), `picked` (the one a block that weighs came to), `width`, `height`.
+
+**Into the folder it is in.** `{folder}/{yyyy}-{mm}` divides a folder: what is in `제주` goes to `제주/2024-05`. A policy is asked
+of photos again when they have been sorted by it, so there it has to say the same: a photo in `제주/2024-05` stays, and one of May
+in `제주/2024-06` goes to the folder beside it, not into another inside (`_inside`). What such a text makes is known by its shape: the last
+folders of the way are taken off first when they look like it (four digits for a year, a camera there is, the words as they stand).
 
 **What is weighed** is rules, each of which looks at one thing and gives every folder a number from 0 to 1, or says nothing.
 None is above the others: the likeness of two pictures is one rule, a date another.
@@ -146,6 +169,48 @@ What came of it on one library (42,288 photos in 544 folders, most named by a da
 | look much, month or the next must hold, time a little, day a little | 88 % | 96 % | 74 % | 94 % |
 
 A library of other habits gives other numbers; that is what the trial on the page is for.
+
+### What was put away, asked again
+
+A policy is run over the folders as a mailbox's rules are over the mail that is in it: in place, as often as one likes. There are no
+rounds. Of every photo in an ordinary folder the worker asks the policy where it would put it, had it not been put anywhere yet, the photo
+itself taken out of what the rules see (`photorules.judged`), and keeps the folder that came first, how much that had of it, and how much
+the one it is in had (`judged` in the index). A photo is asked again when it is in another folder; all of them are when the policy or
+what is said of the folders changed, or more than one in fifty moved (200 at the least): each folder is what is in it.
+
+It is **out of place** (`STRAY`) when another folder came first with three times what its own has, and with as much as that folder has of
+its own photos, one with another — 0.7 at the most, 0.3 at the least. So a folder whose photos are hard to tell asks for less than one
+whose photos are all alike (after Northcutt, Jiang and Chuang, *Confident Learning*, 2021). A folder that a block names outright counts
+as it was named; what was weighed before a `then` does not speak against what it led to. One in a folder of three photos or fewer is not
+named by likeness: nothing there says what belongs.
+
+The page **정리** has four piles: what waits; what is out of place, together by from where to where; the files that are one and the same
+(§5); and a folder sorted again, from the folder's menu, everywhere or only into the folders in it. In each group one press moves all that
+are picked, or says of them **지금 폴더가 맞음**: that is kept (`photo_right`), goes with the folder when it is renamed, ends when the
+photo is moved, and the photo is not asked about again. So it is for a photo the person put into another folder than the policy said.
+
+### What the folders teach
+
+What the model sees in a picture is 384 numbers made to tell any two pictures of the world apart. A person's folders differ in a few of
+them, and within a folder photos differ in others that say nothing of where they belong. So before the photos are judged, the folders
+teach the eye (`photoeye.py`): the directions in which photos of one folder scatter are pressed together, and the 96 are kept in which the
+folders lie furthest apart (Fisher's linear discriminant, the classes being the folders). There is no training in rounds: it is worked out
+at once, 1.8 s for 400,000 photos, by the folders as they stand; and once photos were put right it is worked out anew, from purer ones. It is
+used by the rule by look, there alone, and only where photos it was not taught by find their folder by it more often. The search by a photo
+stays with what the model sees. A trial asks of an eye that was not taught by the photos it asks about.
+
+Tried on two public sets, a quarter of the photos asked, and with one photo in twenty put into another folder on purpose:
+
+| | Folders | First folder right: the model | taught | Misplaced ones found | of what was named, misplaced |
+|---|---|---|---|---|---|
+| Caltech 101 (8,677 photos) | 101 | 93.4 % | 97.1 % | 95 % | 87 % |
+| Oxford flowers (8,189) | 102 | 99.8 % | 99.8 % | 99 % | 96 % |
+
+(Some folders of the first hold the same things under two names, faces and faces cut close, so some of what it names there is no mistake of its own.)
+Judging all of 400,000 photos takes six and a half minutes with four cores, behind everything else.
+
+Before 0.33.0 a `weigh` knew neither `among` nor `then`. The store's step adds them, saying nothing (`led`), and the way back gives
+the policy as it was, to the letter, or what 0.32.0 can say of one that was changed (`unled`).
 
 ## 4. A device's part
 
@@ -199,17 +264,75 @@ name without the ending, with `zip` beside the count, always a book. It is not u
 - One folder that holds all of it is left out (`1권.zip` of `1권/001.jpg` … is the volume itself); several are its chapters.
 - Names that do not say what letters they are in are read as UTF-8, else as Korean or Japanese Windows wrote them, whichever
   leaves fewer letters that hardly anyone writes. Chinese ones come out as wrong letters; the pages and their order stand.
-- Not read, and listed with why among the files that could not be: a zip with a password, one packed otherwise than Deflate
+- Not read, and listed with why among the files that could not be: a zip with no picture in it (one that holds zips, say), a zip with a password, one packed otherwise than Deflate
   (or not at all), one that is cut off, one of more than 10,000 pictures (data, not a
   book) or with a list of names over 32 MB; a page over 200 MB.
 - Nothing is moved into or out of one. *Show in files* leads to the zip.
 
-`.rar`, `.cbr` and `.7z` are not read: each needs a program of its own.
+`.rar`, `.cbr` and `.7z` are not read, each needs a program of its own; they are listed there too, so a folder of them does not look empty for no reason.
 
 The address of an open book is the folder's with `&read=1`, so the way back (a phone's, too) closes the book and nothing else.
 
-## 6. Tried by
+### Files that are one and the same
+
+Two files of a library that are the same to the last bit, whatever they are called, are found by the worker (`same` in `photowork.py`), and so
+are two zips. Only files as large as another are opened, first the 64 KB at either end, and to the end only those that are alike there (BLAKE2).
+The page shows them in sets with the one that would be kept: by one rule for all (one in a sorted folder, the oldest, the one with the
+shortest way), or another by a press on it. One press sends all the others to the trash of the storage (`Storage.discard`), a thousand at a
+time, each looked at once more first: one that is not what it was stays. It is a move like any other, and taken back like one. Photos that are
+nearly alike are no matter of this: the search by a photo finds those.
+
+## 6. The same files in the files app
+
+A photo is a file of the storage place its library is in, and that place is the files app's (docs/files.md §3). So that a person need not
+think of which of the two they are in:
+
+**From one to the other.** The photos lend the files' pages what a file is here (`apps/photos/src/parts.ts`, `lens.ts`; docs/frame.md
+§1.9), and the folder page draws it (`Lens` of `web/shared/1/folder.ts`) without knowing whose it is: a word beside a folder that is a
+photo folder; a picture's own small one in the place of its mark; a folder in one opens here at that folder, a picture at its place
+among the others (`?folder=&at=<name>`), a zip as the book it is; and a folder that is in none is made one from its menu. The other way
+every photo and folder has 파일에서 보기 in its menu. The address left behind names the photo, so going back is to it. `GET /photos/api/v1/at?place=` says which libraries are in a place, from the
+kept rows alone: it is asked with every folder.
+
+**What can be done.** The tree, the covers and the photos are entries of the site's one file view (`web/shared/1/explorer.ts`), given the
+library's own names for its folders and the storage's API to act with. So the menus, the dragging, the uploads and the trash are those of
+the files app, and a new one there is one here. What is the photos' own: photos moved to another folder go by `POST …/move`, which can
+be taken back from 옮긴 기록 for 90 days; and nothing is put into a zip, nor is what is in one changed (`sealed`). A folder with no photo
+in it is not shown here, so there is no 새 폴더: a folder comes with what is moved or sent into it.
+
+**What is done is known at once.** The vault service tells the photo folders of every move, rename, deletion and upload its pages make, the
+notes' included (`told` in `vault.py`, `Photos.follow`). Rows go with their files, with the small pictures and the vectors (`Index.follow`);
+a new file has its row before it is read; only what is in a folder or a zip that came from outside the library waits for the worker. What is
+said of a folder by its name goes with the folder (`Kept.follow`, `photorules.renamed`): inbox, leave, books, the folders a policy names (in a
+text with variables, those written before the first), a person's place in a book, the list of what was moved — and the library's own folder.
+Nothing of it can fail the act itself: the files are where they are, and the next walk sets right what was missed. A walk that was under
+way when they were moved has seen what is so no more, or nothing where the library's folder was: what it comes back with is not taken
+(`Index.stir`, `meet`), and there is another.
+
+**What no page saw** (SMB, ssh, an agent) is found by the walk, which knows a photo again by its size and time, but not that a folder has
+another name. A library whose own folder is not there says so (`there`), keeps what it knows, and is given its folder again (`PATCH {path}`).
+
+## 7. How a picture looks
+
+In the whole window and in the reader of books **보기 다듬기** has what is seen worked out by the graphics of the device it is seen on
+(WebGL 2, `web/shared/1/fine.ts`). The file stays as it is, nothing is sent, and the site does nothing for it. With nothing chosen none of it is
+there. What was chosen holds for the next pictures, on this device, apart for pictures and for books.
+
+- **Larger and smaller**: nearest, bilinear, bicubic (Catmull-Rom), Lanczos (3). Made larger in the colours as they are written down, smaller
+  in the light itself, from the level of the picture that is at most twice as fine.
+- **Light**: light, shadows, contrast, colour, warmth, sharpness, and from its darkest to its lightest.
+- **Colour maps** of its brightness or of one colour: grey, negative, viridis, magma, inferno, cividis, turbo, ice.
+- **For scans**, folded away: the paper white, with the shade of a fold or a lamp taken off it; warm or dark at night.
+- **AI**, where the browser has WebGPU (`finer.ts`): what is seen larger than it is, is drawn by a small network, a piece of 176 px at a time, the
+  middle first. They are Real-ESRGAN's compact ones (BSD 3-Clause, its text beside them), one for photos (with how much noise is to go) and one for drawings and
+  comics: 1.2 and 0.6 million numbers, 2.4 MB each for the first two and 1.2 MB. The build fetches them (`web/larger.json`, `web/scripts/larger.mjs`)
+  and goes without where it cannot. What it draws is likely, not what was there, and the page says so.
+- The original while a button is pressed, and a PNG of the whole picture as it looks.
+
+## 8. Tried by
 
 `tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
-`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+`tests/portal/test_photos_again.py` (what was put away asked again, what the folders teach, a shelf brought up to date held to one made anew, files that are the same, turns),
+`apps/photos/e2e/again.js` (the piles, several folders at once, the way to the others), `apps/photos/e2e/fine.js` (how a picture looks, by its dots on the screen; the networks on WebGPU worked out by a processor),
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/files.js` (the photos and the files' pages over one storage, both ways), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).

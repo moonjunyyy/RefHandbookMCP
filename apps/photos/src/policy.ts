@@ -132,7 +132,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   const lately = h('ul', { class: 'plain moves' });
   async function drawMoves(): Promise<void> {
     const { moves } = await photos.get(`/${id}/moves`);
-    replace(lately, moves.map((m: Json) => h('li', null, h('span', null, new Date(m.at * 1000).toLocaleString(), ' · ', t('{n}장', { n: num(m.n) }), ' → ', m.folders > 1 ? t('폴더 {n}곳', { n: m.folders }) : folderName(m.to)),
+    replace(lately, moves.map((m: Json) => h('li', null, h('span', null, new Date(m.at * 1000).toLocaleString(), ' · ', t('{n}장', { n: num(m.n) }), ' → ', m.trash ? t('휴지통') : m.folders > 1 ? t('폴더 {n}곳', { n: m.folders }) : folderName(m.to)),
       m.undone ? tag(t('되돌림')) : !lib.ro && button(t('되돌리기'), async () => { await photos.post(`/${id}/undo`, { batch: m.batch }); await drawMoves(); }, 'link'))), !moves.length && h('li', { class: 'muted small' }, t('옮긴 것이 없습니다.')));
   }
 

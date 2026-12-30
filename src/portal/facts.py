@@ -33,6 +33,7 @@ the unit, its system user, /etc/<unit>, /var/lib/<unit> and /var/log/<unit>.
     portal    <name>-portal    :8080     the account portal
     sso       <name>-sso       :8090     the site sign-in, at SIGNIN (/auth)
     apps      <name>-apps      :8100     each user's storage for the hosted apps
+    mail      <name>-mail      :8130     the mailboxes people connect, read
     handbook  <name>-handbook  :8765     the reference handbook (MCP)
     runner    <name>-runner              the handbook's sandbox runner: the handbook's user and data
 
@@ -50,7 +51,7 @@ from functools import cache
 from pathlib import Path
 
 KRB5_CONF = os.environ.get("KRB5_CONFIG", "/etc/krb5.conf").split(":")[0]
-ROLES = {"portal": 8080, "sso": 8090, "apps": 8100, "vault": 8110, "calendar": 8120, "handbook": 8765, "runner": 0}
+ROLES = {"portal": 8080, "sso": 8090, "apps": 8100, "vault": 8110, "calendar": 8120, "mail": 8130, "handbook": 8765, "runner": 0}
 # A role that runs as another role's user, in its directories (the runner works on the handbook's data).
 RUNS_AS = {"runner": "handbook"}
 # A role whose work outlasts an update (a run of an hour): the next one starts beside it, as another instance of its unit,

@@ -20,6 +20,7 @@ ul.linked .linked-kind input { width: auto; margin: 0; vertical-align: middle; }
 .tasks-widget form.tasks-add { margin: 0 0 var(--s1); }
 .tasks-widget form.tasks-add input { width: 100%; margin: 0; padding: 0 var(--s2); }
 ul.tasks { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
+.card.section ul.tasks { font-size: inherit; }  /* on a page, the page's own size */
 ul.tasks li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 2px 0; border-top: 1px solid var(--line); }
 ul.tasks li:first-child { border-top: 0; }
 ul.tasks li label.check.inline { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); margin: 0; padding: var(--s1) 0; cursor: pointer; }
@@ -34,3 +35,4 @@ ul.tasks.compact li { min-height: 1.625rem; padding: 0; border-top: 0; }
 /* the calendar's day: a timeline beside the to-dos due when the cell is wide — and the to-do list by its dues */
 .task-groups { display: flex; flex-direction: column; gap: var(--s1); }
 .linked .over { color: var(--muted); text-decoration: line-through; }
+.carry { display: grid; gap: var(--s3); }  /* what is left of a day, and where it goes (day.ts) */

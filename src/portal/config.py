@@ -211,6 +211,13 @@ class Settings:
     # and how many of the host's cores look at pictures (0: only the people's own devices do; docs/photos.md §2)
     photo_model: str = field(default_factory=lambda: _env("PHOTO_MODEL", f"{_f().apps_root}/photos/model"))
     photo_threads: int = field(default_factory=lambda: int(_env("PHOTO_THREADS", str(max(1, (os.cpu_count() or 4) // 4)))))
+    # the mail service (portal/mail.py): what came of the mailboxes people connect, the secret their passwords are sealed with
+    # (mail.env, made by the installer), how many minutes there are between two looks into one, and the names of the mail servers
+    # that may be on this network (a comma list; none: a server is reached outside alone)
+    mail_db: str = field(default_factory=lambda: _env("MAIL_DB", running_dir("STATE_DIRECTORY", _f().state_dir("mail")) + "/mail.db"))
+    mail_secret: str = field(default_factory=lambda: _secret("MAIL_SECRET"))
+    mail_every: int = field(default_factory=lambda: max(1, int(_site("mail_every", "10"))))
+    mail_hosts: tuple[str, ...] = field(default_factory=lambda: tuple(x.strip().lower() for x in _site("mail_hosts", "").split(",") if x.strip()))
     # Who applicants contact about their personal data (shown in the consent notice).
     privacy_contact: str = field(default_factory=lambda: _env("PRIVACY_CONTACT", ""))
     # gecos is world-readable through NSS (getent passwd), so names are not copied into it by default.

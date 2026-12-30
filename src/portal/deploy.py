@@ -66,7 +66,7 @@ LEFTOVER_USERS = ("refhandbook",)
 UNREAD = {"handbook": ("env", "ldap-bindpw")}
 # Per-role env files (deploy/templates/<role>.env): made once, never overwritten; a secret where the
 # role needs one (the services refuse one shorter than 32).
-ENV_FILES = {"portal": "PORTAL_SESSION_SECRET", "sso": "PORTAL_SSO_SECRET", "handbook": None, "vault": None}
+ENV_FILES = {"portal": "PORTAL_SESSION_SECRET", "sso": "PORTAL_SSO_SECRET", "handbook": None, "vault": None, "mail": "PORTAL_MAIL_SECRET"}
 # Units of services the site no longer runs ({unit} = a derived name): stopped and removed.
 RETIRED = ("dav-homes.service", "dav-homes.timer", "{name}-dav-homes.service", "{name}-dav-homes.timer")
 SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", "ldap_portal.egg-info", "node_modules", "dist", ".model"}  # (apps publish their builds with --app)
@@ -314,7 +314,8 @@ def _digest(tree: Path) -> str:
 def _said_version(was: str, now: str, changed: bool) -> list[str]:
     """The version this deploy brings, and what is left to do about it (docs/site.md, "A version")."""
     if was and was != now:
-        return [f"version {was} → {now}: its notice waits on /board for an administrator to read and post"]
+        return [f"version {was} → {now}: its notice waits on /board for an administrator to read and post, with those of the "
+                "versions between that were never told"]
     if was and changed:
         return [f"version {now} as before, and the code changed: a change people meet raises it (pyproject.toml, uv.lock, "
                 f"src/refhandbook/releases/<version>.md)"]

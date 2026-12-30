@@ -270,6 +270,24 @@ def run(host, *args):
     return stores.main(list(args), root=host, sh=lambda c: calls.append(c) or 0), calls
 
 
+def test_the_way_back_takes_the_units_of_a_service_the_release_before_has_not(host, capsys):
+    """The mail came with 0.34.0: an earlier installer knows none of its units. What it keeps stays."""
+    f, units = facts(), host / "etc/systemd/system"
+    units.mkdir(parents=True)
+    mine = [units / f"{f.unit('mail')}.{x}" for x in ("socket", "service")]
+    for u in (*mine, units / f"{f.unit('calendar')}.service"):
+        u.write_text("[Unit]\n")
+    kept = NAMES["mail"].place(f, host)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    stores.connect(kept, NAMES["mail"].load()).close()
+    assert run(host, "back", "--before", "0.34.0") == (0, []) and all(u.exists() for u in mine)
+    assert "mail        no release before 0.34.0 has it" in capsys.readouterr().out
+    assert run(host, "back", "--before", "0.35.0", "--yes") == (0, []) and all(u.exists() for u in mine)  # that one has it
+    code, calls = run(host, "back", "--before", "0.34.0", "--yes")
+    assert code == 0 and ["systemctl", "disable", "--now", *(u.name for u in mine)] in calls and not any(u.exists() for u in mine)
+    assert kept.is_file() and (units / f"{f.unit('calendar')}.service").exists()
+
+
 def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, capsys):
     f, k = facts(), NAMES["calendar"]
     path = k.place(f, host)
@@ -340,14 +358,18 @@ ELSEWHERE = {  # what else opens an SQLite file to write, and why it is not one 
     "refhandbook/store.py": "a person's handbook: its own copy and migration (kernel/runtime.py)",
     "refhandbook/cli.py": "the copy migrate-check tries that migration on",
 }
+WIDENED = {  # of those, what is given a column where it is, because making it again takes long; an earlier release passes over the column
+    "portal/photoindex.py": "400,000 photos are hours of reading",
+}
 FORMS = {  # each step that is out, as it was written: a file that has had it is never asked again
     "requests": ["2583f9dc7d84"],
     "invites": ["7c989ad82680"],
     "projects": ["9710672e8b3e"],
     "devices": ["7bee3fcac59e"],
     "apps": ["ac92e0111664"],
-    "vault": ["536f41e394ea", "d3caff231f94", "31099c805ff6", "e8f372fb26bc", "ee04d0cdc937"],
+    "vault": ["536f41e394ea", "d3caff231f94", "31099c805ff6", "e8f372fb26bc", "ee04d0cdc937", "cdfe79d993d8"],
     "calendar": ["6066b58fb524", "a4c1798be0c3"],
+    "mail": ["144ba26dfb3f"],
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],
     "agent-keys": ["add8080c6eaa", "01f05b84ac18"],
@@ -391,7 +413,7 @@ def test_nothing_changes_a_stores_form_but_a_step():
         if name == "portal/stores.py":
             continue
         for n in ast.walk(ast.parse(file.read_text())):
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.search(r"\bALTER\s+TABLE\s+\w|\bDROP\s+COLUMN\b", n.value):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.search(r"\bALTER\s+TABLE\s+\w|\bDROP\s+COLUMN\b", n.value) and name not in WIDENED:
                 wrong.append(f"{name}:{n.lineno} changes a table")
             if isinstance(n, ast.Call) and ast.unparse(n.func) == "sqlite3.connect" and "mode=ro" not in ast.unparse(n) and name not in ELSEWHERE:
                 wrong.append(f"{name}:{n.lineno} opens a file to write, past stores.connect")

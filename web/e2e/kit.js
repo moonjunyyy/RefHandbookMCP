@@ -13,12 +13,12 @@ const mock = require('./mock');
 const OUT = path.join(__dirname, 'out');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {} } = {}) {
+async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {}, args = [] } = {}) {
   const lines = [], wrong = [];
   let failed = 0, provoked = 0;  // provoked: a status the scenario asks for on purpose, no error while it does
   const step = (what, ok, detail) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? ' — ' + detail : ''}`); if (!ok) failed += 1; };
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ args: ['--no-sandbox', ...args] });
   try {
     const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ko-KR' });
     await mock.install(ctx);
@@ -42,7 +42,7 @@ async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {
     watch(page);
     await scenario({ browser, ctx, page, step, sleep, mock, watch, on, ...on(page), BASE: mock.ORIGIN, provoke: (status) => { provoked = status; } });
     step('페이지 오류도 콘솔 오류도 없다', wrong.length === 0, wrong.join(' | ').slice(0, 400));
-  } catch (e) { step('예외', false, String(e.stack || e).slice(0, 700)); }
+  } catch (e) { step('예외', false, `${String(e.stack || e).slice(0, 700)}${wrong.length ? ` · on the page: ${wrong.join(' | ').slice(0, 700)}` : ''}`); }
   await browser.close();
   console.log(`${name}: ${lines.length} steps, failed: ${failed}`);
   console.log(lines.join('\n'));

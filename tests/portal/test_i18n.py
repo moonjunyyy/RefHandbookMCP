@@ -159,3 +159,12 @@ def test_the_server_pages_speak_it(monkeypatch):
     finally:
         i18n._current.reset(token)
     assert i18n.t("테스트 {n}개", n=3) == "테스트 3개"
+
+
+def test_what_is_fetched_later_comes_with_its_words():
+    """An app's entry (app.ts, parts.ts, widgets.ts) that fetches a part when it is wanted does it through the frame's late(), or has
+    the app's words itself: a plain import() draws before the words of what came are here, in Korean whoever reads."""
+    plain = re.compile(r"(?<!typeof )(?<!late\(\(\) => )import\('\./")
+    left = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "apps").glob("*/src/*.ts")) if p.name in ("app.ts", "parts.ts", "widgets.ts")
+            and plain.search(_ts_code(p.read_text())) and "from './i18n'" not in p.read_text()]
+    assert not left, f"fetched without their words: {left}"

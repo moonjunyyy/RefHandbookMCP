@@ -21,6 +21,7 @@ by its commands, past all of this: that is its person's to let or not too, and t
 The pages use the same addresses, and need not say a rev. Who acts for a person (a token with `act`, portal/acting.py) has to,
 sends no field that is not one, and goes as far as the token's deeds: `write` or `remove`, and with it `share` where others
 see what is done. Which it takes is the service's to say, for it alone knows whose a thing is; the handbook learns it from ?try.
+A kind that is there to be read (`only = "read"` in its declaration: a person's mail) answers the first three, and has no `fields`.
 Everything else a service has stays closed to such a token: a route opens by asking its gate here, and by nothing else.
 """
 

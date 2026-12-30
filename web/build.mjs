@@ -5,7 +5,8 @@
 //   frame       frame/index.ts       /auth/static/site.js — not minified: it is read as it is served, and it is committed
 //                                    (src/portal/static), so a fresh install has it without a build
 //   shared      shared/<n>/*.ts      /apps/site/shared/<n>/<name>.js, and their types beside them; what the reader of PDFs asks
-//                                    for by name (its tables of letters, its fonts) under <n>/pdf/
+//                                    for by name (its tables of letters, its fonts) under <n>/pdf/; the networks that draw
+//                                    pictures larger (larger.json, scripts/larger.mjs)
 //   shell       index.html           the page every address of the site is answered with (deploy: --app site web/dist)
 //   fonts       fonts.json           /apps/site/fonts/ (scripts/fonts.mjs)
 //
@@ -18,6 +19,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { elsewhere, modules, tsc } from './modules.mjs';
+import { larger } from './scripts/larger.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const OUT = 'dist', BASE = '/apps/site/';
@@ -37,6 +39,7 @@ const PARTS = {
     for (const at of SHARED) await modules({ base: BASE, at: `${at}/`, input: Object.fromEntries(names(at).map(x => [`${at}/${x}`, `${at}/${x}.ts`])) });
     const pdf = dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
     for (const what of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) cpSync(`${pdf}/${what}`, `${OUT}/shared/1/pdf/${what}`, { recursive: true, filter: x => !/quickjs/i.test(x) });  // no script of a document is run
+    await larger(`${OUT}/shared/1`);
     tsc('tsconfig.shared.json');
   },
   shell: async () => {

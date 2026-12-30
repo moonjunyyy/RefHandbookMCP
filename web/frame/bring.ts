@@ -38,3 +38,12 @@ export async function bring<T>(module: string): Promise<T> {
   await Promise.all([speak(), ...((mod as { styles?: readonly string[] }).styles ?? []).map(x => dress(x))]);
   return mod;
 }
+
+/** A part of an app that is fetched when it is wanted: `(await late(() => import('./day'))).hours(…)`. What comes with it may
+ * have words nobody had until now (the app's own, a shared module's): they are here before anything of it is called, which a
+ * plain import() does not see to. */
+export async function late<T>(load: () => Promise<T>): Promise<T> {
+  const mod = await load();
+  await speak();
+  return mod;
+}

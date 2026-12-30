@@ -7,7 +7,8 @@ of the stores refused it, on the host, on the day). Here it is refused before it
 
     python3 tests/bed/bed.py try .                 # this tree, installed over what people have by the last release
     python3 tests/bed/bed.py --on 0.24.0 try .     # over what they had by that one
-    python3 tests/bed/bed.py back 0.24.0           # and the way back: the stores taken back, the earlier release installed
+    python3 tests/bed/bed.py round .               # this tree, and back to the last release: its own way back
+    python3 tests/bed/bed.py --on 0.26.0 back 0.24.0   # the way back between releases that are out: the stores taken back, the earlier one installed
     python3 tests/bed/bed.py run -- COMMAND …      # the site up, a command beside it
     python3 tests/bed/bed.py try . -- node tests/bed/pages.js mina /tmp / /calendar /photos      # its pages, as somebody has them
 
@@ -30,7 +31,7 @@ the realm is made and stand in no file of the repository.
 
 What a sandbox cannot give is left out, and said in `bed.toml` (`[absent]`): the root helpers that hand folders to other ids, the
 mounts with ids mapped, and the runner with its nested namespaces. So the bed says nothing about those, nor about a key at a
-model provider (`agent-keys.db`, the runs), a remembered device (`devices.db`) or mail. The equations' app is a repository of
+model provider (`agent-keys.db`, the runs), a remembered device (`devices.db`), or mail (none is sent, and there is no mailbox to connect: ports below 1024 cannot be had here). The equations' app is a repository of
 its own and stands here as its declaration alone.
 
 ## Layers

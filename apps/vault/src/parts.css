@@ -1,0 +1,4 @@
+/* The note of a day on another's page (parts.ts).
+   In the site's tokens only (theme.css; docs/frame.md §1). */
+.day-line { align-items: flex-start; margin-top: var(--s3); }
+.day-line textarea { flex: 1; min-width: 0; min-height: var(--control-h); margin: 0; field-sizing: content; }

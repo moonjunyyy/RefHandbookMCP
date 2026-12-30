@@ -426,12 +426,15 @@ class Thing:
                     + (" (" + " · ".join(f"{c}" + (f" = {w}" if w != c else "") for c, w in f["choices"].items()) + ")" if f.get("choices") else "") for k, f in what.items()]
         ask = "&".join(f"{k}=…" for k, a in d["asks"].items() if a.get("required")) or f"{next(iter(d['asks']), '')}=…"
         return [d["about"], f"A list: app_read('{self.name}?{ask}'), asked by", *lines(d["asks"]),
-                f"One, with its rev: app_read('{self.name}:<id>'). Its fields (* a new one has to say):", *lines(d["fields"]),
+                f"One, with its rev: app_read('{self.name}:<id>')." + (" Its fields (* a new one has to say):" if d["fields"] else ""), *lines(d["fields"]),
                 *(f"  ({k}: {w}; it is read only)" for k, w in d["shows"].items()),
+                *(["It is read and nothing else: no app_write takes one."] if self.thing.kind.only else []),
                 *(f"As files: {f['name']} is {f['path']} on the host. A container that mounts it to write is the person's leave to work there by commands too." for f in d.get("folders", [])),
-                f"app_write('{self.name}', value={{…}}) makes one, or several with a list of them; '{self.name}:<id>' with its rev and the fields that change changes it, with remove takes it out."]
+                *([] if self.thing.kind.only else [f"app_write('{self.name}', value={{…}}) makes one, or several with a list of them; '{self.name}:<id>' with its rev and the fields that change changes it, with remove takes it out."])]
 
     def plan(self, hand: Hand, uid: str, rest: str, *, value: Any, folder: str, rev: str, remove: bool, files: Callable[[], Any]) -> dict[str, Any]:
+        if self.thing.kind.only:
+            raise ActError(f"{self.name}: it is read and nothing else; app_read('{self.name}') says how")
         given = value if isinstance(value, list) and not rest else [value]
         if folder or rest.startswith("?") or (remove and (not rest or value is not None)) or (not remove and not (given and all(isinstance(v, dict) and v for v in given))):
             raise ActError(f"app_write('{self.name}', value={{…}}) makes one (a list of them: several), app_write('{self.name}:<id>', value={{what changes}}, rev=…) "

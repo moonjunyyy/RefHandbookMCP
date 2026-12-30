@@ -6,7 +6,9 @@ let board;
 function resetBoard() {
   const flow = { start: 'a', max_visits: 3, edges: [], steps: [{ id: 'a', title: '보고', provider: 'anthropic', model: 'claude-x', command: '오늘의 보고를 쓴다', team: false, x: 0, y: 0 }] };
   board = { admin: false, seq: 1,
-    release: { version: '0.12.0', title: '0.12.0 업데이트 안내', body: '## 홈\n\n- 위젯은 아무 데나 잡고 끕니다.' },
+    // the draft as board.unannounced gives it: here 0.11.1 was never told, a deploy went past it (site-frame U100)
+    release: { version: '0.12.0', versions: ['0.11.1', '0.12.0'], title: '0.11.1–0.12.0 업데이트 안내', limit: 8000,
+               body: '## 0.12.0 업데이트 안내\n\n- 위젯은 아무 데나 잡고 끕니다.\n\n## 0.11.1 업데이트 안내\n\n- 고침' },
     reports: [{ id: 'ra', source: 'service', text: 'no such command in the container: /usr/bin/time', at: 'sandbox', state: 'open', answer: '', n: 12, first: 1.7e9, last: 1.7e9, who: ['tester', 'bora'] },
               { id: 'rb', source: 'model', text: '조회가 칸을 120자에서 자른다', at: '', state: 'open', answer: '', n: 1, first: 1.7e9, last: 1.7e9, who: ['bora'] },
               { id: 'rc', source: 'person', text: '도움말이 세로로 길게 선다', at: '/sandbox', state: 'done', answer: '0.12.0 에서 고쳤습니다.', n: 1, first: 1.7e9, last: 1.7e9, who: ['tester'] }],

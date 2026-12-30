@@ -5,6 +5,7 @@ Run in its container, with the system's Python.
     bed.py run [-- COMMAND …]          the host up, a command run in it, the host down again (none: its units are said)
     bed.py try TREE [-- COMMAND …]     a tree of the site installed over what people have, the installer's own way; then what each
                                        of them is answered is held against what they were answered before
+    bed.py round TREE                  that, and back to the release it was put over: the tree's own way back
     bed.py back NAME [-- COMMAND …]    the same the other way: the stores taken back and an earlier release installed (docs/site.md)
     bed.py stores FOLDER               the services' stores as they are, one .sql each, for the suite that runs without all this
     bed.py recipe                      the script that makes the container's own unit, bed-host (host.sh)
@@ -43,7 +44,7 @@ REPOSITORY = Path(os.environ.get("BED_REPOSITORY", HERE.parents[1]))
 LAYERS = ["realm", *(x["name"] for x in SAID["layer"])]  # the lowest first
 MARK = Path("/var/lib/bed.json")  # the layers it stands on
 PLAIN = {f: Path(f"/etc/{f}.image") for f in ("passwd", "group")}
-ROLES = ("portal", "sso", "apps", "vault", "calendar", "handbook")
+ROLES = ("portal", "sso", "apps", "vault", "calendar", "mail", "handbook")
 PEOPLE, PROJECTS = range(10001, 60000), range(30000, 40000)
 KINDS = (".socket", ".service")
 
@@ -358,7 +359,7 @@ def main() -> int:
     p.add_argument("--on", default=LAYERS[-1], choices=LAYERS, metavar="NAME")
     p.add_argument("--store", type=Path, default=Path("/work/bed"))
     sub = p.add_subparsers(dest="what", required=True)
-    for name, what in (("layers", ""), ("run", ""), ("try", "tree"), ("back", "name"), ("stores", "folder"), ("recipe", ""), ("nss", "")):
+    for name, what in (("layers", ""), ("run", ""), ("try", "tree"), ("round", "tree"), ("back", "name"), ("stores", "folder"), ("recipe", ""), ("nss", "")):
         one = sub.add_parser(name)
         if what:
             one.add_argument("of", metavar=what.upper())
@@ -384,6 +385,24 @@ def main() -> int:
             bed.stand(a.on)
             with bed.up():
                 return bed.beside(a.command or ["systemctl", "status"])
+        case "round":  # this tree over the last release, and back to that: a release's own way back, before it is out
+            bed.stand(a.on)
+            with bed.up():
+                was, worst = bed.seen(), 0
+
+                def there() -> str:
+                    with bed.tree(Path(a.of).resolve()) as tree:
+                        return bed.install(tree)
+                try:
+                    for how, run in (("there", there), ("and back", lambda: bed.back(a.on))):
+                        print(run())
+                        other = list(lost(was, bed.seen()))
+                        print(f"{how}: what {len(SAID['seen']['by'])} people have, in {len(was)} answers of the site: {len(other)} said otherwise", *other, sep="\n  ", flush=True)
+                        worst |= bool(other)
+                except Stopped as e:
+                    print(e)
+                    return 1
+                return worst
         case "try" | "back":
             bed.stand(a.on)
             with bed.up():

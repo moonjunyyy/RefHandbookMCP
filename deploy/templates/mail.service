@@ -1,0 +1,38 @@
+# @@generated@@
+# The mail (portal/mail.py): the mailboxes people connect, read over IMAP, of which only what their rules name is kept. Its own
+# user, with one secret: the one their passwords are sealed with (mail.env). It is the service that goes out to servers people
+# name; it reaches those outside this host alone, unless mail_hosts in [site] says otherwise.
+[Unit]
+# its port is @@unit:mail@@.socket's (systemd hands the socket over as fd 3), so a restart refuses no one
+Requires=@@unit:mail@@.socket
+After=@@unit:mail@@.socket
+Description=@@name@@ mail
+After=network-online.target nss-user-lookup.target
+Wants=network-online.target
+
+[Service]
+User=@@unit:mail@@
+Group=@@unit:mail@@
+ConfigurationDirectory=@@unit:mail@@
+ConfigurationDirectoryMode=0755
+StateDirectory=@@unit:mail@@
+StateDirectoryMode=0700
+Environment=PORTAL_SITE=@@site_file@@
+EnvironmentFile=/etc/@@unit:mail@@/mail.env
+WorkingDirectory=@@code@@
+ExecStart=@@code@@/.venv/bin/uvicorn portal.mail:create_app --factory \
+          --fd 3 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+          --timeout-graceful-shutdown 10
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

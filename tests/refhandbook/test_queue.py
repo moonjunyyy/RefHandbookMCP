@@ -115,6 +115,19 @@ def test_push_is_never_refused_and_without_a_session_goes_to_the_shared_lane(w):
     assert out.startswith("PUSHED") and "· wait ·" in out
 
 
+def test_a_list_pushed_to_a_shared_lane_is_an_item_a_piece_in_the_order_given(w):
+    long = "x" * (workqueue.MAX_TEXT - 5)
+    out = workqueue.push(w.s, ["first fix", long, "third fix"], lane="user")
+    assert out.startswith("PUSHED 3 · user:")
+    ids = [int(line.split()[0]) for line in out.splitlines()[1:4]]
+    g = graphs.G()
+    texts = [g.db.execute("SELECT text, lane FROM k_queue WHERE id = ?", (i,)).fetchone() for i in ids]
+    assert [t[0] for t in texts] == ["first fix", long, "third fix"] and {t[1] for t in texts} == {"user"}
+    out = workqueue.push(w.s, ["keep it?", "or drop it?"], lane="wait")
+    assert out.startswith("PUSHED 2 · wait:")
+    assert workqueue.push(w.s, ["only one"], lane="user").startswith("PUSHED ")
+
+
 def test_a_wait_item_is_never_popped_but_put_to_the_user_in_the_reply(w):
     workqueue.push(w.s, "which metric: diagonal or full?", lane="wait")
     g = graphs.G()
@@ -226,3 +239,48 @@ def test_work_on_no_list_is_told_so(w):
         g.db.execute("UPDATE k_queue SET state = 'done' WHERE session = ?", (w.s,))
     out = work_api.add(w.s, "object", "the chart", "geo", by="user", evidence="given")
     assert "nothing in hand" in out.splitlines()[-1] and "push it" in out.splitlines()[-1]
+
+
+# ── what was put to the person, answered on the site ─────────────────────
+
+def test_the_persons_answer_comes_to_the_session_that_asked_ahead_of_ordinary_work(w):
+    g = graphs.G()
+    workqueue.push(w.s, "the ordinary piece")
+    workqueue.push(w.s, "keep the old table, or drop it?", lane="wait")
+    workqueue.push(w.s, "another thing", lane="wait")
+    [second, first] = workqueue.asks(g)
+    assert first["text"].startswith("keep the old table") and second["id"] > first["id"]
+    with g.tx():
+        assert workqueue.answer(g, [first["id"], 10 ** 6], " keep it ") == 1
+        assert workqueue.answer(g, [first["id"]], "again") == 0  # settled once
+    out = workqueue.pop(w.s)
+    assert "keep it" in out and "to what was put to them: keep the old table" in out and workqueue.INTAKE in out
+    assert workqueue.get(g, first["id"])["response"] == "the user: keep it"
+    with g.tx():
+        assert workqueue.answer(g, [second["id"]], "") == 1  # put away: nobody is told
+    assert workqueue.asks(g) == [] and "another thing" not in workqueue.pop(w.s, peek=True)
+
+
+def test_an_answer_to_a_conversation_that_is_over_waits_for_it(w):
+    g = graphs.G()
+    workqueue.push(w.s, "which of the two?", lane="wait")
+    work_api.end(w.s)
+    [q] = workqueue.asks(g)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "the second")
+    [r] = workqueue._rows(g, "SELECT * FROM k_queue WHERE lane = 'user' AND state = 'ready' AND text LIKE '%the second%'")
+    assert workqueue.kept_for(g, r["id"]) == w.s
+    out = workqueue.pop(w.s, said="go on")  # the conversation goes on in its next session
+    sid = out.split("SESSION ", 1)[1].split()[0]
+    assert workqueue.get(g, r["id"])["session"] == sid and workqueue.get(g, r["id"])["lane"] == "session"
+
+
+def test_the_pop_that_opens_the_next_session_shows_what_start_shows(w):
+    work_api.end(w.s)
+    out = workqueue.pop(w.s, said="go on")  # the user wrote again after the reply
+    assert out.startswith("SESSION ")
+    for head in ("DO (what you see", "SIGNALS (", "CAN (", "IN HAND (taken for you"):
+        assert head in out, head
+    sid = out.split("SESSION ", 1)[1].split()[0]
+    again = workqueue.pop(sid, said="and one more thing")  # the session is open: it was entered, no board again
+    assert "DO (what you see" not in again and not again.startswith("SESSION ")

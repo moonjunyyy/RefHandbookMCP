@@ -11,7 +11,7 @@ what is said here is what any place of the site can have, and knows nothing of p
 | `src/portal/names.py` | regular expressions held to texts, in a process of its own that has three seconds |
 | `web/shared/1/blocks.ts` | the editor: the drawing, the block that is picked, taking back |
 | `web/shared/1/chart.ts` | the drawing, laid out by itself |
-| `web/shared/1/conditions.ts` | conditions as rows; also by themselves, for a search |
+| `web/shared/1/conditions.ts` | conditions as rows; also by themselves, for a search or for what mail is received (docs/mail.md), where there are no variables |
 | `web/shared/1/words.ts` | the field a text with variables is written in |
 | `src/portal/static/blocks.css` | their sheet, which an app that has a flow wears |
 | `tests/portal/test_blockflow.py`, `web/e2e/blocks.js` | both held to a place that is made up: letters put into boxes |
@@ -69,7 +69,8 @@ A field, a signal, a variable or a block more is a line in such a table, with it
   leads on; `empty` is what is said while it is not filled in.
 - `Block.run` gets the things that came to it and says which leave by which exit. `shows` says what it makes of each, which the
   page asks while the block is being written; `gives` names the variables below it; `quick` is the exit all take when only the way
-  to another block is asked, for a block that costs much.
+  to another block is asked, for a block that costs much (or the first of its exits that leads there), and `skip` says what it is taken to
+  have come to then.
 - The things are whatever the kit's functions take, with a length and `keep(key, make)`. A condition without variables is worked
   out for all of them at once and kept; one with variables is asked of those that came to it.
 

@@ -96,6 +96,8 @@ _INDEX = "CREATE INDEX IF NOT EXISTS k_queue_open ON k_queue (state, lane, sessi
 _CONVERSATIONS = "CREATE TABLE IF NOT EXISTS k_queue_conversation (item INTEGER PRIMARY KEY, conversation TEXT NOT NULL)"
 OPEN = ("ready", "leased")
 RUNNING = "running"   # a job's item while the job goes on: not to be taken, only said
+ANSWER_WEIGHT = 4.0   # the person's answer is taken up before ordinary work
+ANSWERED = f"take in the user's message (card {INTAKE})"  # what an answer given on the site is, to who takes it
 JOB_WEIGHT = 2.0      # what has ended is read back before ordinary work, while it is still of use
 # What a job came to, in words (cap_api sets it: the job's record is the sandbox's, the queue only holds its place).
 job_says: Callable[[str], str] | None = None
@@ -466,6 +468,38 @@ def reply_view(g: Graph, sid: str, now: float) -> str:
     return "\n".join(out)
 
 
+# ── what only the person can settle, as they see it on the site ──────────
+
+def asks(g: Graph) -> list[dict[str, Any]]:
+    """What the models put to the person and nobody has settled yet, the latest first."""
+    ensure(g)
+    return [{"id": r["id"], "text": r["text"], "asked": r["created"]} for r in
+            _rows(g, "SELECT * FROM k_queue WHERE lane = 'wait' AND state IN ('ready', 'leased') AND kind = 'task' ORDER BY id DESC")]
+
+
+def answer(g: Graph, items: list[int], words: str, now: float | None = None) -> int:
+    """The person's word on what was put to them: it goes to the conversation that asked, in hand if that is still open, else
+    kept for it on the shared lane. No words: they put it away, and nobody is told. How many were settled."""
+    ensure(g)
+    now, words, settled = time.time() if now is None else now, words.strip(), 0
+    for i in items:
+        row = get(g, i)
+        if row is None or row["lane"] != "wait" or row["state"] not in OPEN:
+            continue
+        g.db.execute("UPDATE k_queue SET state = ?, closed = ?, response = ?, lease_session = NULL, lease_until = NULL WHERE id = ?",
+                     ("done" if words else "dropped", now, f"the user: {words}" if words else "put away by the user", i))
+        settled += 1
+        if not words:
+            continue
+        s = sessions.known(g, row["session"], STORE) if row["session"] else None
+        here = s is not None and s["closed"] is None
+        n, _ = put(g, lane="session" if here else "user", session=row["session"] if here else "", why="the user answered on the site",
+                   text=f"{ANSWERED}: {words}\n  to what was put to them: {row['text']}", priority=ANSWER_WEIGHT, now=now)
+        if s is not None and not here:
+            keep_for(g, n, sessions.conversation(s))
+    return settled
+
+
 def _session(g: Graph, sid: str) -> dict[str, Any] | None:
     try:
         s = sessions.get(g, (sid or "").strip(), STORE)
@@ -639,7 +673,8 @@ def pop(
     peek: Annotated[bool, Field(description="List what is queued, take nothing (with lane='feedback': the whole list of reports).")] = False,
 ) -> str:
     """Take the next item: what to do now, with the card that says how. Every user message starts with
-    pop(said=…): where the session was ended before the last reply, it opens the next one and says its name.
+    pop(said=…): where the session was ended before the last reply, it opens the next one, says its name and
+    shows what start shows (what to do when, signals, abilities, topics, memos).
     Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
     g = graphs.G()
     now = time.time()
@@ -649,7 +684,7 @@ def pop(
             from . import work_api  # (it reads this module's names)
 
             s, so = work_api.open_session(g, session, now)
-            opened = f"SESSION {s['id']}{so}\n"
+            opened = "\n".join([f"SESSION {s['id']}{so}", "", *work_api.board(g), ""]) + "\n"
         s = s or _need_session(g, session)
         ensure(g)
         if said.strip():
@@ -673,7 +708,8 @@ def pop(
                 out.append(f"FADED ({len(fade)}): weight under {FADE:g} of priority — do it, push it again, or "
                            "ack(outcome='dropped') with why")
             return opened + "\n".join(out)
-        return f"{opened}{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
+        hand = "IN HAND (taken for you; ack it when done):\n" if opened else ""
+        return f"{opened}{hand}{take(g, s['id'], lane, now)}\n{have_line(g, s['id'], now)}"
 
 
 def push(
@@ -693,8 +729,8 @@ def push(
         s = _session(g, session)
         sid = s["id"] if s else ""
         ln = (lane or "session").strip().lower()
-        if ln == FEEDBACK and (left := _leave_word(text if isinstance(text, str) else "; ".join(str(x) for x in text))):
-            return left + (f"\n{have_line(g, sid, now)}" if sid else "")
+        if ln == FEEDBACK and (left := [w for w in (_leave_word(str(x)) for x in (text if isinstance(text, list) else [text])) if w]):
+            return "\n".join(left) + (f"\n{have_line(g, sid, now)}" if sid else "")  # a word each piece
         if ln == FEEDBACK:  # a server of one person has no list: a later session takes it
             ln = "user"
         if ln not in LANES:
@@ -705,6 +741,17 @@ def push(
             if len(text) > 1 and ln == "session":
                 lines = _queue_work(g, sid, text, None, "pushed", now)
                 return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)])
+            if len(text) > 1 and not (card or "").strip():  # the shared lanes too: an item a piece, never joined and cut
+                lines = []
+                for piece in text:
+                    if t := str(piece or "").strip()[:MAX_TEXT]:
+                        i, new = put(g, lane=ln, session=sid, text=t, why="pushed", priority=priority,
+                                     topic=(topic or "").strip(), now=now)
+                        if ln == "wait" and sid:
+                            g.db.execute("UPDATE k_queue SET session = ? WHERE id = ?", (sid, i))
+                        lines.append(f"  {i} {t.splitlines()[0][:100]}" + ("" if new else " (already queued)"))
+                if lines:
+                    return "\n".join([f"PUSHED {len(lines)} · {ln}:", *lines] + ([have_line(g, sid, now)] if sid else []))
             text = "; ".join(str(t) for t in text)
         t = (text or "").strip()
         c = (card or "").strip()
