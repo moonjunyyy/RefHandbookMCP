@@ -73,7 +73,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from refhandbook.agents import mounts, sandbox
 
-from . import daily, filecore, membership, photos, stores, things, tokens, uploads
+from . import budget, daily, filecore, membership, photos, stores, things, tokens, uploads
 from .config import Settings
 from .i18n import current, t
 from .security import SecurityHeadersMiddleware
@@ -1432,6 +1432,9 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     # ── the photo folders, on the same places (portal/photos.py, docs/photos.md)
     app.state.photos: photos.Photos = photos.mount(app, photos.Reach(gate, owners, storage, place_of, body_of, mounts.key), registry.db, registry._lock, data,
                                     s.photo_model, s.photo_threads, **({"run": photo_work} if photo_work else {}))
+
+    # ── the books: what the notes' tables say of money (portal/budget.py, docs/budget.md)
+    budget.mount(app, budget.Reach(gate, reachable, opened, lambda rec: named(rec)({})["vault"], shared, body_of))
 
     @app.get("/vault/healthz")
     async def healthz():
