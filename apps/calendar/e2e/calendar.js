@@ -26,6 +26,16 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   step('날을 누르면 그 날이 아래 열린다', (await page.$$('.cal-day.selected')).length === 1 && page.url().includes(`?d=${todayKey}`));
   await page.click('.cal-day-panel button:text-is("새 일정…")');
   await page.waitForSelector('dialog[open]');
+  // the event's dialog stands as wide as a dialog is, nothing in it runs past its edge, and only the times of the kind chosen
+  // show (docs/frame.md R32): it had folded to 306px, its times past the edge and the all-day dates shown beside them
+  const ed = await page.$eval('dialog[open]', (d) => {
+    const r = d.getBoundingClientRect(), cs = getComputedStyle(d), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const edge = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth) + 1;
+    const shown = [...d.querySelectorAll('input, select, textarea')].filter((e) => e.getClientRects().length);
+    return { width: Math.round(r.width), full: Math.round(Math.min(32.5 * rem, 0.92 * innerWidth)), over: shown.filter((e) => e.getBoundingClientRect().right > edge).map((e) => e.name || e.type), times: shown.filter((e) => /^(datetime-local|date)$/.test(e.type)).map((e) => e.type) };
+  });
+  step('일정 창은 창의 너비만큼 서고, 창 밖으로 나가는 칸이 없으며, 고른 종류의 시각만 보인다 (R32)', ed.width >= ed.full - 1 && !ed.over.length && JSON.stringify(ed.times) === '["datetime-local","datetime-local"]', JSON.stringify(ed));
+  await shot('event');
   await page.fill('dialog input[name=summary]', '치과');
   await page.fill('dialog input[type=datetime-local] >> nth=0', `${todayKey}T10:00`);
   await page.fill('dialog input[type=datetime-local] >> nth=1', `${todayKey}T11:00`);

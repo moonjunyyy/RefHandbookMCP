@@ -571,6 +571,10 @@ dialog { border: 1px solid var(--line); border-radius: var(--panel-radius); padd
 dialog::backdrop { background: var(--scrim); }
 dialog h2 { margin-top: 0; }
 dialog .actions { justify-content: flex-end; margin-top: var(--s4); }
+/* a grid of fields does not fold (frame R32): a dialog is as wide as what it holds, and an auto-fit grid holds least in one
+   column, so a dialog with one stands as wide as a dialog is (:where keeps the long field's width above it); a hidden grid is hidden */
+dialog:where(:not(.whole)):has(.fields, .cols) { width: min(32.5rem, 92vw); }
+:is(.cols, .fields)[hidden] { display: none; }
 /* a paragraph and more is written in a field as wide as it is read, which grows with it; markdown has its reading beside it (lib/writing.ts) */
 dialog:has(textarea.long) { width: min(44rem, 94vw); max-width: none; }
 textarea.long { field-sizing: content; width: 100%; min-height: calc(5lh + 2 * var(--s2)); max-height: 56vh; }

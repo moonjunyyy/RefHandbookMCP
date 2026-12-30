@@ -120,14 +120,17 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   allday.addEventListener('change', swap);
   swap();
   let remove = false;
-  // the memo is a text: a row of its own under the grid of short values (docs/frame.md §1.7 R31)
-  const body = h('div', null, h('div', { class: 'fields' },
+  // the title and the memo are texts, each a row of its own (docs/frame.md §1.7 R31); the pair of times stands beside the grid
+  // of short values, not in a cell of it, where it would run past the dialog's edge (R32)
+  const body = h('div', null,
     h('label', null, t('제목'), summary),
     h('label', { class: 'check' }, allday, t('종일')),
     timed, dated,
-    h('div', { class: 'cols' }, h('label', null, t('캘린더'), which), h('label', null, t('반복'), repeat)),
-    whoRow,
-    h('label', null, t('장소'), where)),
+    h('div', { class: 'fields' },
+      h('label', null, t('캘린더'), which),
+      h('label', null, t('반복'), repeat),
+      whoRow,
+      h('label', null, t('장소'), where)),
     h('label', null, t('메모'), note),
     ev && h('p', { class: 'actions' }, button(t('지우기…'), (b: HTMLButtonElement) => { remove = true; b.closest('dialog')?.querySelector<HTMLButtonElement>('button[type=submit]')?.click(); }, 'secondary danger-text')));
   const ok = await dialog(ev ? t('일정') : t('새 일정'), body, { ok: t('저장') });

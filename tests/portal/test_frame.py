@@ -483,6 +483,21 @@ def test_a_text_field_is_never_a_cell_of_a_fields_grid():
     assert not bad, "a textarea in a .fields grid — give it a row of its own (class 'long' for a paragraph and more): " + ", ".join(bad)
 
 
+
+def test_a_pair_never_sits_in_a_cell_of_a_fields_grid():
+    """docs/frame.md §1.7 R32: a pair (.cols, 15rem a field) set in a cell of .fields (6.875rem) runs past the dialog's edge;
+    it stands beside the grid. The calendar's event had its times in one (2026-12-30)."""
+    bad = []
+    for p in front.sources():
+        text = p.read_text()
+        held = set(re.findall(r"const (\w+) = h\('div',\s*\{\s*class:\s*'cols'", text))
+        for m in FIELDS.finditer(text):
+            call = _call(text, m.start())
+            if re.search(r"class:\s*'cols'", call) or any(re.search(rf"\b{name}\b", call) for name in held):
+                bad.append(f"{p.relative_to(ROOT)}:{text[:m.start()].count(chr(10)) + 1}")
+    assert not bad, "a .cols pair in a .fields grid — set it beside the grid: " + ", ".join(bad)
+
+
 def test_explanations_only_go_down():
     counts = {p.name: len(EXPLANATION.findall(p.read_text())) for p in front.pages()}
     assert set(counts) == set(RATCHET), f"a page is missing from the ratchet: {sorted(set(counts) ^ set(RATCHET))}"
