@@ -31,7 +31,7 @@ uv run refhandbook show rebase-conflict
 uv run refhandbook show sys-correction         # a card that comes with the server (loaded automatically)
 uv run refhandbook work list                   # the graph's commands, callable with JSON arguments
 uv run refhandbook work start                  # a session: its token, the procedure, what is open
-uv run pytest tests/refhandbook
+uv run python tests/touched refhandbook        # the tests that what changed reaches (docs/tests.md)
 ```
 
 `refhandbook export` and `refhandbook import` move a handbook through JSON, so it can be reviewed and
