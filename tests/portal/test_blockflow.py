@@ -83,6 +83,26 @@ def test_how_two_texts_compare():
     assert ok("hasnt", "abc", "d") and ok("ends", "scan.JPG", ".jpg")
 
 
+@pytest.mark.parametrize("unseen", [" ", "\u00a0", "\u200b", "\u200e", "\ufeff", "\u202a", " \u200e "])
+def test_what_nobody_can_see_in_a_name_changes_no_answer(unseen):
+    name = f"{unseen}영수증 1{unseen}"
+    for check, value in (("starts", "영수증"), ("ends", "1"), ("same", "영수증 1"), ("like", "영수증*"), ("has", "영수증 1"), ("starts", "영수증 1")):
+        assert variables.checked(check, [name], value) == [True], check
+    assert blockflow._compared("re", [name], [r"^영수증 (\d)$"]) == ([True], [{"1": "1"}])
+    assert variables.checked("has", ["Shot 3.21\u202fPM.png", "영수증  1.jpg"], "3.21 PM") == [True, False] and variables.checked("has", ["영수증  1.jpg"], "영수증 1") == [True]
+    assert variables.checked("starts", ["[스캔] 영수증"], "영수증") == [False]
+
+
+def test_what_is_there_but_elsewhere_is_told():
+    f = lambda *of, **k: {"start": "a", "blocks": [ask("a", *of, **k), box("b", "")]}  # noqa: E731
+
+    def near(flow, id_="a"):
+        return blockflow.nearly(KIT, flow, id_, MAIL, blockflow.tried(KIT, flow, id_, MAIL)[2])
+    assert near(f(("subject", "starts", "봄호"))) == (2, "[Vol.02] 봄호 원고") and near(f(("subject", "ends", "원고"))) == (0, "")
+    assert near(f(("subject", "starts", "Re:"))) == near(f(("subject", "has", "봄호"))) == near(f(("subject", "starts", "없는 말"))) == (0, "")
+    assert near(f(("subject", "re", r"^\[(?P<머리>[^\]]+)"), ("value", "starts", "02", "머리"))) == (1, "Vol.02")
+
+
 def test_a_sum_is_a_sum_and_nothing_else():
     go = lambda text, **k: variables.summed(text, lambda n: k.get(n, ""))  # noqa: E731
     assert go("({v} - 1) // 10 * 10 + 1", v="0027") == "21" and go("{v} / 4", v="10") == "2.5" and go("-{v} % 7", v="3") == "4" and go("{v}", v="1.50") == "1.5"

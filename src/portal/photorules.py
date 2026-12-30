@@ -47,7 +47,7 @@ from .blockflow import Block, Field, Known, Op, Own, Param, Reading, Trip, compa
 from .blockflow import FlowError as PolicyError
 from .i18n import N_, t
 from .photoeye import CHUNK, Eye, unit
-from .variables import composed, natural
+from .variables import composed, natural, seen
 
 DAY = 86400.0
 NEIGHBOURS = 20  # of the likeness: how many of the nearest photos speak
@@ -525,7 +525,7 @@ def _of_day(how: Callable[[date], str]) -> Callable[[Shelf, Sequence[int]], list
 
 
 def _stem(name: str) -> str:
-    return composed(name.rpartition(".")[0] or name)
+    return seen(name.rpartition(".")[0] or name).strip()
 
 
 def _numbers(s: Shelf, rows: Sequence[int]) -> list[str]:

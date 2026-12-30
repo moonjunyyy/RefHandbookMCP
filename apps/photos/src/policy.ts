@@ -108,6 +108,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     const said_ = (p: typeof some[number]): HTMLElement[] => (b.kind === 'folder' ? [h('span', null, '→ ', p.caught[''])] : gives.filter(k => p.caught[k]).map(k => h('span', null, h('span', { class: 'muted' }, `${k} `), p.caught[k])));
     return { known: r.known, el: [
       h('p', { class: 'small' }, h('b', null, t('{n}장', { n })), ' ', b.kind === 'ask' ? t('이 맞습니다 (여기 오는 {n}장 가운데)', of) : b.kind === 'make' ? t('에 값이 생깁니다 (여기 오는 {n}장 가운데)', of) : t('의 폴더가 정해집니다 (여기 오는 {n}장 가운데)', of)),
+      r.near && h('p', { class: 'small muted found-near' }, t('이 글자가 있지만 그 자리(맨 앞이나 맨 끝)가 아닌 사진 {n}장:', { n: num(r.near.n) }), ' ', h('code', null, r.near.text)),
       some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, thumb(id, p.id), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
   }
   function drawBar(): void {

@@ -381,3 +381,13 @@ def test_a_block_that_only_stands_elsewhere_changes_nothing_that_was_counted(cli
     assert now["trial"] == was["trial"] and now["policy"] == laid and piles(client, h, lid)["judged"] == piles(client, h, lid)["judge"]
     client.patch(f"{API}/{lid}", headers=h, json={"policy": laid | {"start": "w"}})
     assert not policy()["trial"].get("n")
+
+
+def test_a_name_that_begins_with_what_is_not_seen_begins_with_what_is(client, key, site):  # noqa: F811
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    for i, name in enumerate(("\u200e영수증 1.jpg", " 영수증 2.jpg", "영수증 3.jpg", "[스캔] 영수증 4.jpg")):
+        shot(me / "새로" / name, RED, f"2024:05:0{i + 1} 10:00:00", seed=200 + i)
+    lid = made(client, h)["id"]
+    asked = lambda op: client.post(f"{API}/{lid}/holds", headers=h, json={"if": {"of": [{"field": "name", "op": op, "value": "영수증"}]}}).json()  # noqa: E731
+    assert (asked("starts")["total"], asked("starts")["near"]) == (3, {"n": 1, "text": "[스캔] 영수증 4.jpg"})
+    assert (asked("has")["total"], asked("has")["near"]) == (4, None)
