@@ -1,24 +1,36 @@
-// The chat (/chat, /chat/<id>): the person's conversations with the language model the site runs on another host
-// (docs/inference.md). Beside the one open, the list of them — newest first, each name its link, each row's menu
-// (rename, delete) — under '새 대화'. The one open: its head (its name, the model, its settings and its menu), its turns
-// (the person's as written, the model's as the notes render markdown, without HTML) and the composer under them. An
-// answer is drawn as it comes (server-sent events); '멈추기' or Esc ends it, and what came stays, marked. A turn that
-// could not be answered says why beside a way to send it again: what was written is never lost. The conversations,
-// their settings and the settings a new one starts with are the person's own, in the app's store.
+// The chat (/chat, /chat/<id>): the person's conversations with a language model — the one the site runs on another host,
+// where this host reaches it (docs/inference.md), or one on the person's own API keys, answered by a run of the agents
+// (onkey.ts, §6). Beside the one open, the list of them — newest first, each name its link, each row's menu (rename,
+// delete) — under '새 대화'. The one open: its head (its name, the model that answers, its settings and its menu), its
+// turns (the person's as written, the model's as the notes render markdown, without HTML) and the composer under them.
+// The site's model's answer is drawn as it comes (server-sent events); a key's comes whole when its run ends, the run's
+// progress shown till then, and the run goes on if the page is left (the conversation, opened again, follows it).
+// '멈추기' or Esc ends either, and what came stays, marked. A turn that could not be answered says why beside a way to
+// send it again: what was written is never lost. The conversations, their settings and the settings a new one starts
+// with are the person's own, in the app's store.
 
-import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
+import { ago, button, dialog, flash, frame, go, h, help, keys, link, main, menuButton, message, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { t } from './i18n';
+import { begin, cancel, follow as track, goalOf, offered, stepsOf } from './onkey';
+import type { OnKey, Offered } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
 const LIST = 'chats';
 const DEFAULTS = 'settings';
 const TITLE_CHARS = 40;
 
-/** How a conversation is answered; an empty field leaves it to the server. */
-interface Settings { system: string; temperature: number | null; top_p: number | null; max_tokens: number | null }
-interface Turn { role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string }
+/** How a conversation is answered; an empty field leaves it to the server. `on`: the model on one of the person's keys
+ * that answers, null the site's own; not said: the site's where this host reaches it, else the first key's first model.
+ * Temperature, top_p and max_tokens go to the site's model only. */
+interface Settings { system: string; temperature: number | null; top_p: number | null; max_tokens: number | null; on?: OnKey | null }
+/** A turn. An answer says the model that wrote it (`by`), and on a key the run that did (`run`): `pending` while it goes
+ * on; `outcome` where the run handed in less than an answer (partial, failed). */
+interface Turn {
+  role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string;
+  by?: string; run?: string; pending?: boolean; outcome?: string;
+}
 interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[] }
 interface Listed { id: string; title: string; updated: number }
 
@@ -78,7 +90,11 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     }
   }
   title(current ? `${current.title} · ${t('대화')}` : t('대화'));
-  let model = '';
+  let model = '';  // the site's model, as its server says
+  let siteHere = false;  // whether this host has a route to the site's server (app.toml: only where it is given)
+  let siteWhy = '';  // why the site's server did not answer, where it is here
+  let mine: Offered[] | null = null;  // the person's keys with their models; null: the agents are not reached
+  let looked = false;
   let busy: AbortController | null = null;
 
   // ── saving: the list and the conversation, each a key of the person's store ──
@@ -131,19 +147,74 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
 
   // ── the conversation ──
   const heading = h('h2', null, current?.title ?? t('새 대화'));
-  const modelTag = tag(t('모델 확인 중'));
   const status = h('p', { class: 'reason', hidden: true });
   const settings = (): Settings => current?.settings ?? defaults;
+  /** Who answers: a model on one of the person's keys, null the site's own, undefined nobody (Settings.on). */
+  const answerer = (): OnKey | null | undefined => {
+    const on = settings().on;
+    if (on) return on;
+    if (siteHere) return null;
+    const first = mine?.[0];
+    return first ? { key: first.ref, model: first.models[0] } : undefined;
+  };
+  const nameOf = (on: OnKey | null | undefined): string => (on ? on.model : on === null ? model : '');
+
+  // the model that answers, among the site's and the person's keys' (each key a group of its models)
+  const picker = h('select', { name: 'model', class: 'chat-model', 'aria-label': t('답하는 모델'), disabled: true },
+    h('option', null, t('모델 확인 중'))) as HTMLSelectElement;
+  let choices: (OnKey | null)[] = [];
+  function drawPicker(): void {
+    const on = answerer();
+    choices = [];
+    const option = (c: OnKey | null, label: string) => {
+      choices.push(c);
+      const same = c === null ? on === null : !!on && on.key === c.key && on.model === c.model;
+      return h('option', { value: String(choices.length - 1), selected: same }, label);
+    };
+    const groups: HTMLElement[] = [];
+    if (siteHere) groups.push(h('optgroup', { label: t('이 사이트') }, option(null, model || t('연결 안 됨'))));
+    for (const k of mine ?? []) groups.push(h('optgroup', { label: `${k.provider} · ${k.label}` }, k.models.map(m => option({ key: k.ref, model: m }, m))));
+    if (on && !(mine ?? []).some(k => k.ref === on.key && k.models.includes(on.model))) {
+      groups.push(h('optgroup', { label: t('없는 키') }, option(on, `${on.model} (${on.key})`)));
+    }
+    replace(picker, ...(groups.length ? groups : [h('option', { value: '' }, t('답할 모델 없음'))]));
+    picker.disabled = !choices.length || !!busy;
+  }
+  async function pick(c: OnKey | null): Promise<void> {
+    defaults.on = c;  // as the settings are: the conversation's, and what a new one starts with
+    if (!await kept.put(DEFAULTS, defaults)) flash('error', t('설정을 계정에 남기지 못했습니다 — 이 브라우저에만 있습니다.'));
+    if (current) { current.settings = { ...current.settings, on: c }; await save(current); }
+    drawStatus();
+    if (!current?.messages.length) drawLog();
+  }
+  picker.addEventListener('change', () => { const c = choices[Number(picker.value)]; if (c !== undefined) void pick(c); });
+  /** Under the head: why the one that answers cannot, or that nobody can. */
+  function drawStatus(): void {
+    status.hidden = true;
+    if (!looked) return;
+    const on = answerer();
+    if (on === null && siteWhy) replace(status, siteWhy, ' ', button(t('다시 시도'), () => look(), 'link'));
+    else if (on === undefined && mine === null) replace(status, t('이 사이트의 모델도, 에이전트의 API 키도 닿지 않습니다.'), ' ', button(t('다시 시도'), () => look(), 'link'));
+    else if (on === undefined) replace(status, t('답할 모델이 없습니다 — 에이전트에 API 키를 등록하면 그 모델로 답합니다.'), ' ', link('/agents/keys', t('API 키')));
+    else return;
+    status.hidden = false;
+  }
   const chatMenu = (): MenuSection[] => [{ title: current?.title ?? t('새 대화'), items: [
     { label: t('설정…'), run: () => editSettings() },
     ...(current ? [{ label: t('이름 바꾸기…'), run: () => rename(listed.find(x => x.id === current!.id) ?? { id: current!.id, title: current!.title, updated: current!.updated }) },
                    { label: t('지우기…'), danger: true, run: () => remove({ id: current!.id, title: current!.title, updated: current!.updated }) }] : [])] }];
   const head = h('div', { class: 'chat-head' }, heading,
-    h('div', { class: 'actions' }, modelTag, button(t('설정…'), () => editSettings(), 'secondary'), menuButton(chatMenu, t('대화 메뉴'))));
+    h('div', { class: 'actions' }, picker, button(t('설정…'), () => editSettings(), 'secondary'), menuButton(chatMenu, t('대화 메뉴'))));
   const log = h('ol', { class: 'chat-log', 'aria-label': t('대화') });
   const field = h('textarea', { name: 'message', rows: 3, placeholder: t('메시지'), 'aria-label': t('메시지') }) as HTMLTextAreaElement;
   const send = h('button', { type: 'submit' }, t('보내기')) as HTMLButtonElement;
   const stop = h('button', { type: 'button', class: 'secondary', hidden: true }, t('멈추기')) as HTMLButtonElement;
+  const busyOn = (): AbortController => {
+    const ctl = new AbortController();
+    busy = ctl; send.hidden = true; stop.hidden = false; picker.disabled = true;
+    return ctl;
+  };
+  const busyOff = (): void => { busy = null; send.hidden = false; stop.hidden = true; picker.disabled = !choices.length; };
   const compose = h('form', { class: 'chat-compose' }, field,
     h('div', { class: 'actions' }, help(coarse() ? t('보내기로 보냅니다.') : t('Enter 로 보내고, Shift+Enter 로 줄을 바꿉니다.')), h('span', null, stop, send)));
 
@@ -160,10 +231,11 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       h('label', null, t('온도'), temperature),
       h('label', null, 'top_p', topP),
       h('label', null, t('최대 토큰'), maxTokens),
-      h('p', { class: 'small' }, t('비운 칸은 추론서버의 기본값을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.')));
+      h('p', { class: 'small' }, t('비운 칸은 추론서버의 기본값을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.')),
+      h('p', { class: 'small' }, t('온도 · top_p · 최대 토큰은 이 사이트의 모델에만 쓰입니다. 키의 모델에는 시스템 지시만 갑니다.')));
     if (!await dialog(t('대화 설정'), body, { ok: t('저장') })) return;
     const read = (x: HTMLInputElement): number | null => (x.value.trim() === '' || !Number.isFinite(Number(x.value)) ? null : Number(x.value));
-    const next: Settings = { system: system.value.trim(), temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens) };
+    const next: Settings = { ...s, system: system.value.trim(), temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens) };
     Object.assign(defaults, next);
     if (!await kept.put(DEFAULTS, defaults)) flash('error', t('설정을 계정에 남기지 못했습니다 — 이 브라우저에만 있습니다.'));
     if (current) { current.settings = { ...next }; await save(current); }
@@ -186,8 +258,15 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const text = h('div', { class: turn.role === 'assistant' ? 'chat-text note-body' : 'chat-text' });
     void drawText(text, turn);
     const item = h('li', { class: 'chat-turn', 'data-role': turn.role },
-      h('p', { class: 'chat-who' }, turn.role === 'user' ? t('나') : model || t('모델')), text,
-      turn.stopped && tag(t('멈춤')), turn.cut && tag(t('길이 한도에서 끊김')));
+      h('p', { class: 'chat-who' }, turn.role === 'user' ? t('나') : turn.by || model || t('모델')), text,
+      turn.stopped && tag(t('멈춤')), turn.cut && tag(t('길이 한도에서 끊김')),
+      turn.outcome === 'partial' && tag(t('일부만')), turn.outcome === 'failed' && tag(t('답하지 못함')));
+    if (turn.run) {  // the run that answers: how far it is while it goes on, and its page (what its agent did)
+      item.dataset.run = turn.run;
+      if (turn.pending) item.setAttribute('aria-busy', 'true');
+      item.append(h('p', { class: 'chat-run small muted' }, turn.pending && h('span', { class: 'chat-run-state' }, t('실행을 기다리는 중')),
+        turn.pending && ' · ', link(`/agents/runs/${encodeURIComponent(turn.run)}`, t('실행 보기'))));
+    }
     if (turn.error) {
       item.append(h('p', { class: 'reason' }, turn.error),
         h('p', { class: 'actions' }, button(t('다시 시도'), () => ask(turn), 'secondary')));
@@ -197,7 +276,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   function drawLog(): void {
     const turns = current?.messages ?? [];
     replace(log, ...turns.map(turnItem));
-    if (!turns.length) replace(log, h('li', { class: 'chat-empty muted' }, model ? t('{model} 에게 말을 걸어 보세요.', { model }) : t('말을 걸어 보세요.')));
+    const who = nameOf(answerer());
+    if (!turns.length) replace(log, h('li', { class: 'chat-empty muted' }, who ? t('{model} 에게 말을 걸어 보세요.', { model: who }) : t('말을 걸어 보세요.')));
   }
   drawLog();
 
@@ -220,21 +300,28 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const c = current;
     if (!c || busy) return;
     delete turn.error;
+    const on = answerer();
+    if (on === undefined) {
+      turn.error = t('답할 모델이 없습니다.');
+      await save(c);
+      drawLog();
+      return;
+    }
     const at = c.messages.indexOf(turn);
     c.messages.splice(at + 1, c.messages.length);  // a retry answers that turn anew: what followed it goes
-    const reply: Turn = { role: 'assistant', content: '', at: Date.now() / 1000 };
+    const reply: Turn = { role: 'assistant', content: '', at: Date.now() / 1000, ...(nameOf(on) ? { by: nameOf(on) } : {}) };
     c.messages.push(reply);
+    if (on) { await askOnKey(c, turn, reply, on); return; }
     drawLog();
     const item = log.lastElementChild as HTMLElement;
     item.setAttribute('aria-busy', 'true');
     const text = item.querySelector('.chat-text') as HTMLElement;
     let frameAsked = 0;
     const redraw = () => { if (!frameAsked) frameAsked = requestAnimationFrame(() => { frameAsked = 0; void drawText(text, reply); }); };
-    busy = new AbortController();
-    send.hidden = true; stop.hidden = false;
+    const ctl = busyOn();
     let failed = '';
     try {
-      const r = await fetch(`${API}/chat/completions`, { method: 'POST', credentials: 'same-origin', signal: busy.signal,
+      const r = await fetch(`${API}/chat/completions`, { method: 'POST', credentials: 'same-origin', signal: ctl.signal,
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(request(c, turn)) });
       if (!r.ok || !r.body) throw new Error(await refusal(r));
       const reader = r.body.getReader();
@@ -244,7 +331,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       while (!done) {
         const next = await reader.read();
         if (next.done) break;
-        if (!log.isConnected) { busy.abort(); break; }  // the page was left: what came is kept below
+        if (!log.isConnected) { ctl.abort(); break; }  // the page was left: what came is kept below
         buffer += decoder.decode(next.value, { stream: true });
         let end: number;
         while ((end = buffer.indexOf('\n')) >= 0) {
@@ -264,8 +351,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       if ((e as Error).name === 'AbortError') reply.stopped = true;
       else failed = e instanceof TypeError ? t('추론서버에 닿지 않습니다.') : (e as Error).message;
     } finally {
-      busy = null;
-      send.hidden = false; stop.hidden = true;
+      busyOff();
       if (failed && !reply.content) {  // nothing came: the person's turn says why, and sends again from there
         c.messages.splice(c.messages.indexOf(reply), 1);
         turn.error = failed;
@@ -277,6 +363,67 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       await save(c);
       if (log.isConnected) drawLog();
     }
+  }
+
+  /** Answer `turn` on a key: the run that does (onkey.ts) is started, kept with the conversation, and followed. */
+  async function askOnKey(c: Chat, turn: Turn, reply: Turn, on: OnKey): Promise<void> {
+    reply.pending = true;
+    const ctl = busyOn();
+    drawLog();
+    const turns = c.messages.slice(0, c.messages.indexOf(turn) + 1).filter(x => x === turn || (!x.error && x.content && !x.pending));
+    try {
+      reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content })), c.settings.system));
+    } catch (e) {  // not started: the person's turn says why, and sends again from there
+      c.messages.splice(c.messages.indexOf(reply), 1);
+      turn.error = message(e);
+      busyOff();
+      await save(c);
+      if (log.isConnected) drawLog();
+      return;
+    }
+    await save(c);  // the run goes on if the page is left: the conversation, opened again, follows it
+    if (log.isConnected) drawLog();
+    await followRun(c, reply, ctl);
+  }
+
+  /** Follow the run that answers `reply` until it ends: what it hands in is the reply. '멈추기' cancels it; a page left
+   * leaves it going, and the reply waiting for it. */
+  async function followRun(c: Chat, reply: Turn, ctl: AbortController): Promise<void> {
+    const run = reply.run as string;
+    let left = false;
+    let ended = false;
+    let failed = '';
+    const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
+    try {
+      const r = await track(run, x => {
+        if (!log.isConnected) { left = true; ctl.abort(); return; }
+        const el = state();
+        if (el) el.textContent = x.phase === 'running' ? t('답을 쓰는 중 · 모델 차례 {n}', { n: stepsOf(x.tree) }) : t('실행을 기다리는 중');
+      }, ctl.signal);
+      ended = true;
+      if (r.phase === 'done' && r.result?.text) {
+        reply.content = r.result.text;
+        if (r.result.outcome && r.result.outcome !== 'done') reply.outcome = r.result.outcome;
+      } else if (r.phase === 'cancelled') reply.stopped = true;
+      else failed = r.error ? t('실행이 실패했습니다: {why}', { why: r.error }) : t('실행이 답 없이 끝났습니다.');
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') failed = message(e);
+      else if (!left) {
+        reply.stopped = true;
+        try { await cancel(run); } catch { /* it ends at its limits */ }
+      }
+    }
+    if (left && !ended) return;  // the run goes on; the reply waits for it in the store
+    busyOff();
+    delete reply.pending;
+    const turn = c.messages[c.messages.indexOf(reply) - 1];
+    if (failed && !reply.content) {
+      c.messages.splice(c.messages.indexOf(reply), 1);
+      if (turn) turn.error = failed;
+    } else if (failed) flash('error', failed);
+    if (!reply.content && reply.stopped) c.messages.splice(c.messages.indexOf(reply), 1);
+    await save(c);
+    if (log.isConnected) drawLog();
   }
 
   async function submit(): Promise<void> {
@@ -307,21 +454,26 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   });
   stop.addEventListener('click', () => busy?.abort());
 
-  // the model the server serves: said in the head, or why it cannot be reached
-  const look = async (): Promise<void> => {
-    status.hidden = true;
+  // who can answer: the site's server, where this host has a route to it (a page of the app answers in its place where it
+  // has none), and the person's keys
+  const probe = async (): Promise<{ here: boolean; model: string; why: string }> => {
     try {
       const r = await fetch(`${API}/models`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-      if (!r.ok) throw new Error(await refusal(r));
-      model = (await r.json())?.data?.[0]?.id ?? '';
-      modelTag.textContent = model || t('모델');
-      if (!current?.messages.length) drawLog();
+      if (r.status === 404 || (r.ok && !(r.headers.get('content-type') ?? '').includes('json'))) return { here: false, model: '', why: '' };
+      if (!r.ok) return { here: true, model: '', why: await refusal(r) };
+      return { here: true, model: (await r.json())?.data?.[0]?.id ?? '', why: '' };
     } catch (e) {
-      modelTag.textContent = t('연결 안 됨');
-      replace(status, e instanceof TypeError ? t('추론서버에 닿지 않습니다.') : (e as Error).message, ' ',
-        button(t('다시 시도'), () => look(), 'link'));
-      status.hidden = false;
+      return { here: true, model: '', why: e instanceof TypeError ? t('추론서버에 닿지 않습니다.') : (e as Error).message };
     }
+  };
+  const look = async (): Promise<void> => {
+    const [site, keyed] = await Promise.all([probe(), offered()]);
+    siteHere = site.here; model = site.model; siteWhy = site.why;
+    mine = keyed;
+    looked = true;
+    drawPicker();
+    drawStatus();
+    if (!current?.messages.length) drawLog();
   };
 
   keys([
@@ -342,5 +494,9 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   }, { passive: true, signal: left.signal });
   rail.show();
   void look();
+  // an answer on a key that was still being written when the page was left: followed on; one never started, dropped
+  const last = current?.messages[current.messages.length - 1];
+  if (current && last?.pending && last.run) void followRun(current, last, busyOn());
+  else if (current && last?.pending) { current.messages.pop(); drawLog(); }
   if (!coarse()) field.focus();
 }

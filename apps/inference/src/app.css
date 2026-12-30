@@ -12,7 +12,7 @@
 .chat-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; }
 .chat-head h2 { margin: 0; min-width: 0; }
 .chat-head .actions { display: flex; gap: var(--s3); align-items: center; margin: 0; }
-.chat-head .tag { margin: 0; }  /* its bottom margin would set it 2px above the button's middle (R2), as in .item-head */
+.chat-head .chat-model { width: auto; max-width: 16em; margin: 0; }  /* the model that answers: as wide as its name, beside the buttons */
 .chat-talk > .reason { margin: 0; }
 .chat-log { display: grid; gap: var(--s4); margin: 0; padding: 0; list-style: none; }
 .chat-turn { min-width: 0; max-width: var(--measure); }
@@ -23,6 +23,7 @@
 .chat-turn[aria-busy=true] .chat-text:empty::after { content: "…"; color: var(--muted); }
 .chat-turn .reason { margin: var(--s1) 0 0; color: var(--bad-text); }
 .chat-turn > .actions { margin: var(--s2) 0 0; }
+.chat-turn > .chat-run { margin: var(--s1) 0 0; }  /* the run that answered on a key: how far it is, and its page */
 form.chat-compose.chat-compose { max-width: none; }  /* as wide as the turns over it, not as a form's fields */
 .chat-compose { position: sticky; bottom: 0; display: grid; gap: var(--s2); padding: var(--s2) 0; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }  /* the turns go under it: the header's ground */
 .chat-compose textarea { width: 100%; min-height: 4.8em; max-height: 40vh; resize: vertical; }

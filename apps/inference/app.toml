@@ -1,18 +1,20 @@
-# 대화 — 사이트가 띄운 언어 모델과의 대화.
-# 화면은 이 폴더(src/), 서버는 다른 호스트의 추론 서버(docs/inference.md)
+# 대화 — 사이트가 띄운 언어 모델, 또는 내 API 키의 모델과의 대화.
+# 화면은 이 폴더(src/). 답하는 쪽은 다른 호스트의 추론 서버(이 호스트가 그 넷을 줄 때만), 또는 에이전트의 실행
+# (/agents/api/v1 — 키는 러너만 연다) (docs/inference.md)
 id       = "inference"
 icon     = "💬"
 tags     = ["AI"]
 storage  = true                    # 사람마다의 대화와 그 설정
-upstream = "@@inference_upstream@@/"
-requires = ["inference_upstream", "inference_ca", "inference_cert", "inference_key"]
 module   = "app.js"
 pages    = ["/chat", "/chat/"]
 build    = "dist"
 
-# OpenAI 와 같은 꼴의 API(/v1/). 이 호스트의 인증서로 TLS 를 맺고, 답은 쓰이는 대로 흘려보낸다
+# OpenAI 와 같은 꼴의 API(/v1/). 이 호스트의 인증서로 TLS 를 맺고, 답은 쓰이는 대로 흘려보낸다.
+# 추론서버가 없는 호스트에는 이 라우트만 없다: 대화는 내 키로 답한다
 [route."/chat/api/"]
 as = "api"
+upstream = "@@inference_upstream@@/"
+requires = ["inference_upstream", "inference_ca", "inference_cert", "inference_key"]
 body = "1m"
 stream = true
 nginx = """
@@ -27,10 +29,10 @@ proxy_ssl_protocols TLSv1.2 TLSv1.3;
 
 [ko]
 title       = "대화"
-description = "이 사이트의 언어 모델과 나누는 대화"
-about       = "사이트가 띄운 언어 모델과 이야기합니다. 답은 쓰이는 대로 보이고 언제든 멈출 수 있습니다. 대화와 그 설정은 계정에 남아 다른 기기에서도 이어 씁니다."
+description = "사이트의 언어 모델이나 내 API 키의 모델과 나누는 대화"
+about       = "사이트가 띄운 언어 모델이나, 에이전트에 등록한 내 API 키의 모델(Claude, Gemini, …)과 이야기합니다. 키의 모델은 내 핸드북을 찾아 쓸 수 있습니다. 언제든 멈출 수 있고, 대화는 계정에 남아 다른 기기에서도 이어 씁니다."
 
 [en]
 title       = "Chat"
-description = "Talk with this site's language model"
-about       = "Talk with the language model this site runs. Answers appear as they are written, and you can stop one at any time. Conversations and their settings stay with your account, to go on with on another device."
+description = "Talk with the site's model or your own keys"
+about       = "Talk with the model this site runs, or with one on an API key you gave the agents (Claude, Gemini, …), which can look in your handbook. Stop an answer at any time. Conversations stay with your account, to go on with on any device."

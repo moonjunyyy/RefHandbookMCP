@@ -1,7 +1,9 @@
 // The chat (docs/inference.md §5) in Chromium, before the mock site and a mock inference server (site.js): a conversation —
 // sent with Enter, answered as it streams, kept in the person's store with its history and its session; a new one, and back
 // by its name; the settings in the next request; a stop; a server that cannot be reached, said under the turn with a retry;
-// rename and delete from the list's menu; an Enter that ends a composition; the phone's list. Then a long one: what is sent
+// rename and delete from the list's menu; an Enter that ends a composition; the phone's list. Then on a key: the model
+// picked in the head, a turn answered by a run of the agents and followed, stopped, left and come back to, refused, failed;
+// a host with no inference server. Then a long one: what is sent
 // is seen, and its answer; a reader gone back up stays there. Then what is so because the app is built and published by
 // itself: its own style, never off between two of its pages, and gone after them.
 const { run } = require('../../../web/e2e/kit');
@@ -12,7 +14,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   const settled = (n) => page.waitForFunction((k) => document.querySelectorAll('.chat-turn').length === k && !document.querySelector('.chat-turn[aria-busy]')
     && !!document.querySelector('.chat-compose button[type=submit]:not([hidden])'), n);
   await open('/chat', '.chat .chat-compose textarea');
-  await page.waitForFunction(() => document.querySelector('.chat-head .tag')?.textContent === 'gemma-test');
+  await page.waitForFunction(() => document.querySelector('.chat-head select.chat-model')?.selectedOptions[0]?.textContent === 'gemma-test');
   step('빈 계정의 대화: 목록이 비었다고 말하고, 머리에 추론서버의 모델이 선다',
     (await texts('.chat-list li')).join() === '아직 대화가 없습니다.' && (await texts('.chat-head h2')).join() === '새 대화'
       && (await texts('.chat-log li')).join().includes('gemma-test'), JSON.stringify(await texts('.chat-log li')));
@@ -118,6 +120,95 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   step('지운 대화는 목록과 저장소에서 빠지고 새 대화로 간다',
     !mock.get('inference', 'chats').list.some((x) => x.id === id1) && mock.get('inference', `c.${id1}`) === undefined
       && (await texts('.chat-list li')).join() === '아직 대화가 없습니다.', JSON.stringify(mock.get('inference', 'chats')));
+
+  // on a key (docs/inference.md §6): a run of the agents with one block on the key's model, followed till it hands in
+  const model = () => page.$eval('.chat-head select.chat-model', (s) => s.selectedOptions[0]?.textContent);
+  await page.waitForFunction(() => document.querySelectorAll('.chat-head select.chat-model optgroup').length === 3);
+  const groups = await page.$$eval('.chat-head select.chat-model optgroup', (gs) => gs.map((g) => [g.label, [...g.children].map((o) => o.textContent)]));
+  step('머리의 고르개에 이 사이트의 모델과 내 키마다 그 모델들이 서고, 고른 것이 없으면 이 사이트의 것이 답한다',
+    JSON.stringify(groups) === JSON.stringify([['이 사이트', ['gemma-test']], ['anthropic · main', ['claude-x', 'claude-y']], ['gemini · main', ['gemini-flash', 'gemini-pro', 'gemini-tiny']]])
+      && (await model()) === 'gemma-test', JSON.stringify(groups));
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemini-pro' });
+  await page.waitForFunction(() => document.querySelector('.chat-log li')?.textContent.includes('gemini-pro'));
+  const asked0 = server.asked.length;
+  await page.fill('.chat-compose textarea', '핸드북에서 찾아 줘');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-turn[data-run][aria-busy] .chat-run-state');
+  const progress = (await texts('.chat-turn[data-run] .chat-run-state')).join();
+  const pickerBusy = await page.$eval('.chat-head select.chat-model', (s) => s.disabled);
+  await settled(2);
+  await sleep(200);
+  const run1 = server.runs[0] || { body: { flow: { steps: [{}] }, goal: '' } };
+  const idK = new URL(page.url()).pathname.split('/').pop();
+  const cK = mock.get('inference', `c.${idK}`) || { messages: [{}, {}], settings: {} };
+  const block = run1.body.flow.steps[0];
+  step('키의 모델로 보낸 말은 그 키 · 모델의 블록 하나인 실행이 되고(대화의 시스템 지시와 차례는 goal 에), 추론서버에는 가지 않는다',
+    server.asked.length === asked0 && run1.body.flow.steps.length === 1 && block.key === 'gemini/main' && block.model === 'gemini-pro' && block.team === false
+      && run1.body.goal.startsWith("The user's instruction for this conversation:\n짧게 답하세요.") && run1.body.goal.endsWith('<user>\n핸드북에서 찾아 줘\n</user>')
+      && run1.body.title === '대화: 핸드북에서 찾아 줘', JSON.stringify(run1.body));
+  step('실행이 도는 동안 답 자리에 그 진행이 서고 고르개는 잠긴다; 끝나면 넘긴 글이 답으로 그려지고(마크다운), 쓴 모델과 실행이 그 차례에 남는다',
+    /실행을 기다리는 중|답을 쓰는 중/.test(progress) && pickerBusy && cK.messages[1].content.startsWith('**받은 말**: 핸드북에서 찾아 줘')
+      && cK.messages[1].by === 'gemini-pro' && cK.messages[1].run === run1.id && !cK.messages[1].pending
+      && (await texts('.chat-turn[data-role=assistant] .chat-who')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
+      && !!(await page.$(`.chat-turn[data-run="${run1.id}"] a[href="/agents/runs/${encodeURIComponent(run1.id)}"]`))
+      && !(await page.$eval('.chat-head select.chat-model', (s) => s.disabled)), JSON.stringify({ progress, m: cK.messages }));
+  step('고른 모델은 그 대화의 설정과 새 대화의 기본으로 남는다',
+    cK.settings.on?.key === 'gemini/main' && cK.settings.on.model === 'gemini-pro' && mock.get('inference', 'settings').on?.model === 'gemini-pro', JSON.stringify(cK.settings));
+  await shot('on-a-key');
+  server.runMode = 'slow';
+  await page.fill('.chat-compose textarea', '오래 걸리는 것');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-turn[data-run][aria-busy] .chat-run-state');
+  await page.click('.chat-compose button:text-is("멈추기")');
+  await settled(3);
+  await sleep(200);
+  const run2 = server.runs[1] || {};
+  const cK2 = mock.get('inference', `c.${idK}`);
+  step('키의 답을 멈추면 그 실행을 취소하고 쓰는 칸을 돌려주며, 보낸 말은 남는다',
+    run2.cancelled === true && cK2.messages.length === 3 && cK2.messages[2].content === '오래 걸리는 것' && await shown('.chat-compose button[type=submit]'), JSON.stringify(cK2.messages.slice(-1)));
+  await page.fill('.chat-compose textarea', '떠났다 돌아오기');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-turn[data-run][aria-busy] .chat-run-state');
+  await sleep(300);
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelector('.chat-head h2')?.textContent === '새 대화');
+  await sleep(2500);  // the page that was left looks at the run once more, and lets it go
+  const run3 = server.runs[2] || {};
+  const left3 = mock.get('inference', `c.${idK}`).messages.slice(-1)[0];
+  run3.mode = 'done';
+  await page.click(`.chat-list li a[href="/chat/${idK}"]`);
+  await settled(5);
+  await sleep(200);
+  const cK3 = mock.get('inference', `c.${idK}`);
+  step('실행이 도는 중에 페이지를 떠나도 실행은 이어지고(취소하지 않는다) 답은 그것을 기다린다; 그 대화를 다시 열면 실행을 따라가 답을 받는다',
+    left3.pending === true && left3.run === run3.id && !run3.cancelled && cK3.messages[4].content.startsWith('**받은 말**: 떠났다 돌아오기') && !cK3.messages[4].pending,
+    JSON.stringify({ left3, run3: { ...run3, body: undefined }, last: cK3.messages[4] }));
+  server.runMode = 'refused';
+  provoke(400);
+  await page.fill('.chat-compose textarea', '없는 키로');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-turn[data-role=user] .reason');
+  const refused = (await texts('.chat-turn[data-role=user] .reason')).pop() || '';
+  provoke(0);
+  server.runMode = 'failed';
+  await page.click('.chat-turn[data-role=user] button:text-is("다시 시도")');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-role=user]:last-of-type .reason')?.textContent.includes('실행이 실패했습니다'));
+  const failedSaid = (await texts('.chat-turn[data-role=user] .reason')).pop() || '';
+  server.runMode = 'done';
+  await page.click('.chat-turn[data-role=user] button:text-is("다시 시도")');
+  await settled(7);
+  const cK4 = mock.get('inference', `c.${idK}`);
+  step('실행을 시작하지 못하면(서버의 말) 또는 실행이 실패하면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
+    refused.includes('not a key you registered') && failedSaid.includes('the provider refused: overloaded') && cK4.messages[6]?.content.startsWith('**받은 말**: 없는 키로')
+      && !cK4.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), JSON.stringify({ refused, failedSaid }));
+  server.mode = 'absent';
+  mock.put('inference', 'settings', {});
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => location.pathname === '/chat' && document.querySelectorAll('.chat-head select.chat-model optgroup').length === 2);
+  const absent = await page.$$eval('.chat-head select.chat-model optgroup', (gs) => gs.map((g) => g.label));
+  step('추론서버가 없는 호스트에서는 고르개에 내 키들만 있고, 고른 것이 없으면 첫 키의 첫 모델이 답한다; 까닭을 말할 것은 없다',
+    JSON.stringify(absent) === JSON.stringify(['anthropic · main', 'gemini · main']) && (await model()) === 'claude-x'
+      && (await texts('.chat-log li')).join().includes('claude-x') && !(await shown('.chat-talk > .reason')), JSON.stringify(absent));
 
   // a long conversation
   mock.reset();

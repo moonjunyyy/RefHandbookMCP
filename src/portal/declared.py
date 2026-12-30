@@ -293,7 +293,7 @@ def _ask(app: str, name: str, ask: dict, words: _Words) -> dict:
 
 def _route(app: str, path: str, r: dict) -> dict:
     """One path nginx answers: `as` a kind of route, or `to` another path."""
-    r = dict(_only(f"app {app}: route {path}", r, ("as", "to", "match", "auth", "upstream", "limit", "burst", "body", "stream", "signin", "fresh", "nginx")))
+    r = dict(_only(f"app {app}: route {path}", r, ("as", "to", "match", "auth", "upstream", "limit", "burst", "body", "stream", "signin", "fresh", "nginx", "requires")))
     kind, to = r.pop("as", ""), r.pop("to", "")
     if kind and kind not in ROUTES:
         raise SiteError(f"app {app}: route {path}: as is one of {', '.join(ROUTES)}")
