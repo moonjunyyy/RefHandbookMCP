@@ -272,7 +272,9 @@ HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open fo
 
 
 def _plain(schema: Any) -> Any:
-    """A tool's JSON schema as every provider takes it: an optional value as its own type, without titles or defaults."""
+    """A tool's JSON schema as every provider takes it: an optional value as its own type, without titles or defaults.
+    The names under `properties` are the arguments', not keywords: an argument called `title` (entry_node's) stays, or
+    `required` would name what is not there — Gemini refuses the whole request for it (400, 2026-12-30)."""
     if isinstance(schema, list):
         return [_plain(x) for x in schema]
     if not isinstance(schema, dict):
@@ -280,7 +282,8 @@ def _plain(schema: Any) -> Any:
     some = [x for x in schema.get("anyOf") or [] if x != {"type": "null"}]
     if len(some) == 1:
         schema = {**{k: v for k, v in schema.items() if k != "anyOf"}, **some[0]}
-    return {k: _plain(v) for k, v in schema.items() if k not in ("title", "default")}
+    return {k: ({name: _plain(sub) for name, sub in v.items()} if k in ("properties", "$defs") and isinstance(v, dict) else _plain(v))
+            for k, v in schema.items() if k not in ("title", "default")}
 
 
 @functools.cache
