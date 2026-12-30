@@ -115,6 +115,19 @@ def test_push_is_never_refused_and_without_a_session_goes_to_the_shared_lane(w):
     assert out.startswith("PUSHED") and "· wait ·" in out
 
 
+def test_a_list_pushed_to_a_shared_lane_is_an_item_a_piece_in_the_order_given(w):
+    long = "x" * (workqueue.MAX_TEXT - 5)
+    out = workqueue.push(w.s, ["first fix", long, "third fix"], lane="user")
+    assert out.startswith("PUSHED 3 · user:")
+    ids = [int(line.split()[0]) for line in out.splitlines()[1:4]]
+    g = graphs.G()
+    texts = [g.db.execute("SELECT text, lane FROM k_queue WHERE id = ?", (i,)).fetchone() for i in ids]
+    assert [t[0] for t in texts] == ["first fix", long, "third fix"] and {t[1] for t in texts} == {"user"}
+    out = workqueue.push(w.s, ["keep it?", "or drop it?"], lane="wait")
+    assert out.startswith("PUSHED 2 · wait:")
+    assert workqueue.push(w.s, ["only one"], lane="user").startswith("PUSHED ")
+
+
 def test_a_wait_item_is_never_popped_but_put_to_the_user_in_the_reply(w):
     workqueue.push(w.s, "which metric: diagonal or full?", lane="wait")
     g = graphs.G()
