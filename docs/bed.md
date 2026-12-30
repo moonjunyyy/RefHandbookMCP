@@ -31,7 +31,7 @@ the realm is made and stand in no file of the repository.
 
 What a sandbox cannot give is left out, and said in `bed.toml` (`[absent]`): the root helpers that hand folders to other ids, the
 mounts with ids mapped, and the runner with its nested namespaces. So the bed says nothing about those, nor about a key at a
-model provider (`agent-keys.db`, the runs), a remembered device (`devices.db`) or mail. The equations' app is a repository of
+model provider (`agent-keys.db`, the runs), a remembered device (`devices.db`), or mail (none is sent, and there is no mailbox to connect: ports below 1024 cannot be had here). The equations' app is a repository of
 its own and stands here as its declaration alone.
 
 ## Layers

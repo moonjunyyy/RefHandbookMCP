@@ -1,0 +1,56 @@
+# 메일 — 이어 둔 메일함에서 내가 정한 문구가 든 메일만 받아 읽는다. 보내거나 바꾸는 일은 없다.
+# 화면은 이 폴더(src/) · 서버 src/portal/mail.py · docs/mail.md
+id      = "mail"
+icon    = "✉️"
+tags    = ["일정", "자료"]
+service = "mail"
+module  = "app.js"
+pages   = ["/mail", "/mail/"]
+widgets = "widgets.js"
+build   = "dist"
+
+[link]
+mail  = "/mail"
+rules = "/mail/rules"
+boxes = "/mail/boxes"
+
+[widget]
+received = { size = "1x2" }
+
+[kind]
+mail = { href = "/mail/m/{id}", api = "/mail/api/v1/messages", only = "read" }   # 모델도 읽을 수 있다. 읽기만 한다
+
+[route]
+"/mail/api/" = { as = "api", burst = 40, body = "256k" }
+
+[ko]
+title       = "메일"
+description = "내가 정한 문구가 든 메일만 받아 읽기"
+about       = "Gmail 이나 IMAP 을 쓰는 메일함을 잇고, 받을 것을 문구로 정합니다. 거기 맞는 메일만 이 사이트로 옵니다. 읽기만 하므로 메일함에서는 아무것도 보내거나 지우거나 읽음으로 바꾸지 않습니다."
+
+[ko.link]
+mail  = "메일"
+rules = "받을 것"
+boxes = "메일함"
+
+[ko.widget]
+received = { title = "받은 메일", description = "정한 문구에 맞아 들어온 메일, 새것부터" }
+
+[ko.kind.mail]
+title = "메일"
+
+[en]
+title       = "Mail"
+description = "Only the mail with the phrases you name"
+about       = "Connect a Gmail or IMAP mailbox and say by phrases what to receive. Only the mail that fits comes to this site. It is read and nothing else: in the mailbox nothing is sent, deleted or marked as read."
+
+[en.link]
+mail  = "Mail"
+rules = "What to receive"
+boxes = "Mailboxes"
+
+[en.widget]
+received = { title = "Received mail", description = "The mail your phrases let in, the newest first" }
+
+[en.kind.mail]
+title = "mail"

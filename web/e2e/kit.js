@@ -42,7 +42,7 @@ async function run(name, scenario, { width = 1280, height = 860, apps, prefs = {
     watch(page);
     await scenario({ browser, ctx, page, step, sleep, mock, watch, on, ...on(page), BASE: mock.ORIGIN, provoke: (status) => { provoked = status; } });
     step('페이지 오류도 콘솔 오류도 없다', wrong.length === 0, wrong.join(' | ').slice(0, 400));
-  } catch (e) { step('예외', false, String(e.stack || e).slice(0, 700)); }
+  } catch (e) { step('예외', false, `${String(e.stack || e).slice(0, 700)}${wrong.length ? ` · on the page: ${wrong.join(' | ').slice(0, 700)}` : ''}`); }
   await browser.close();
   console.log(`${name}: ${lines.length} steps, failed: ${failed}`);
   console.log(lines.join('\n'));

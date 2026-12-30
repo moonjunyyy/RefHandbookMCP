@@ -11,7 +11,7 @@ what is said here is what any place of the site can have, and knows nothing of p
 | `src/portal/names.py` | regular expressions held to texts, in a process of its own that has three seconds |
 | `web/shared/1/blocks.ts` | the editor: the drawing, the block that is picked, taking back |
 | `web/shared/1/chart.ts` | the drawing, laid out by itself |
-| `web/shared/1/conditions.ts` | conditions as rows; also by themselves, for a search |
+| `web/shared/1/conditions.ts` | conditions as rows; also by themselves, for a search or for what mail is received (docs/mail.md), where there are no variables |
 | `web/shared/1/words.ts` | the field a text with variables is written in |
 | `src/portal/static/blocks.css` | their sheet, which an app that has a flow wears |
 | `tests/portal/test_blockflow.py`, `web/e2e/blocks.js` | both held to a place that is made up: letters put into boxes |

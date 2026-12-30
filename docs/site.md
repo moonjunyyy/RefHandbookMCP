@@ -326,6 +326,7 @@ pages, as long as the API keeps its version.
 | `/approvals/api/v1/…` | what waits for the user and what they settled: acts in the apps, grants, rules, asked runs, records (`refhandbook/agents/approvals.py`); a `fresh` route |
 | `/sandbox/api/v1/…` | the sandbox: containers, how much is used, images, units, jobs (`refhandbook/agents/containers.py`); a `fresh` route |
 | `/calendar/api/v1/…`, `/calendar/feed/<token>.ics` | the calendar (`portal/calendar.py`, docs/calendar.md); the feed is public, the token is its key |
+| `/mail/api/v1/…` | the mail that was received (`portal/mail.py`, docs/mail.md) |
 | `/vault/api/v1/…` | the notes (`portal/vault.py`, docs/vault.md) |
 | `/photos/api/v1/…` | the photo folders, of the same service (`portal/photos.py`, docs/photos.md) |
 | `/board/api/v1/…` | the public board: notices, shared presets and layers (`refhandbook/board_api.py`, docs/board.md) |
@@ -359,7 +360,7 @@ nothing to answer it.
 
 Updates do not refuse anyone:
 
-- Each service that listens (portal, sso, apps, vault, calendar, handbook) takes its port from a socket unit,
+- Each service that listens (portal, sso, apps, vault, calendar, mail, handbook) takes its port from a socket unit,
   `<name>-<role>.socket`, which systemd keeps open while the service restarts; connections that
   arrive meanwhile wait in its queue and are answered by the new process. The installer restarts the
   services one at a time. (Moving onto the sockets the first time stops each service once: it holds
@@ -444,7 +445,8 @@ keeps something new, the file goes from one form to the next by code, never by h
    sudo .venv/bin/refhandbook stores --site /etc/<name>/site.toml back --before 0.15.0 --yes   # stops those services, copies, takes back
    ```
 
-   then the earlier version's `deploy/install.sh`. `restore <store> <copy> --yes` puts a whole copy back instead
+   then the earlier version's `deploy/install.sh`. A service that no release before that one has (the mail, before 0.34.0) loses its
+   units here, for the earlier installer would not know them; what it keeps stays, for when it comes again. `restore <store> <copy> --yes` puts a whole copy back instead
    (what was written after it is in the copy it makes first).
 
 The newest five copies of a store stay, none longer than 30 days; older ones go when the store is next opened. `stores

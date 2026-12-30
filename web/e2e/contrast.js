@@ -245,6 +245,21 @@ const MEASURE = (scope) => {
   await visit('/agents/runs/run:b1', 'ul.branches');
   await measure('run-branches', 'main');
 
+  // the mail: a message open beside the list, what is received and what a try of it says, the mailboxes
+  await visit('/mail/m/00000000000000aa', '.mail-paper');
+  await page.setViewportSize({ width: 1300, height: 820 });
+  await page.click('.mail-rows li:nth-child(4) a');
+  await page.waitForSelector('.mail-files');
+  await measure('mail', 'main');
+  await visit('/mail/rules', '.mail-rule-card');
+  await page.click('.mail-do button.secondary');
+  await page.waitForSelector('.mail-cols');
+  await page.setViewportSize({ width: 1100, height: 1600 });
+  await measure('mail-rules', 'main');
+  await visit('/mail/boxes', '.mail-box');
+  await measure('mail-boxes', 'main');
+  await page.setViewportSize({ width: 1100, height: 820 });
+
   // the public board: its lines, a hidden share as an administrator sees it, then a notice and the share open
   boardMock.boardAdmin(true);
   Object.assign(boardMock.board().shares[0], { hidden: true, hidden_why: '확인 중' });

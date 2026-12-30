@@ -231,14 +231,14 @@ def _kinds(app: str, d: dict, whose: str, words: _Words) -> list[dict]:
     """What of the app's has an address the other apps may ask for by its name: `project = "/projects/{id}"`. The short
     names are the site's own apps'; `entry` of one that comes from elsewhere is `lablog.entry`, so none takes another's.
     One with an `api` is within a model's reach too (portal/things.py), and is called something: what is done to it is
-    shown to the person in these words."""
+    shown to the person in these words. Of one that is `only = "read"` nothing is, and it needs no word for its fields."""
     kinds = _tables(app, d, "kind")
     words.of("kind", kinds)
     out = []
     for name, k in kinds.items():
-        k = {"href": k} if isinstance(k, str) else dict(_only(f"app {app}: kind {name}", k, ("href", "groups", "api")))
+        k = {"href": k} if isinstance(k, str) else dict(_only(f"app {app}: kind {name}", k, ("href", "groups", "api", "only")))
         said, other = words.both("kind", name, ("title", "fields"))
-        if k.get("api") and not (said.get("title") and said.get("fields")):
+        if k.get("api") and not (said.get("title") and (said.get("fields") or k.get("only"))):
             raise SiteError(f"app {app}: kind {name} has an api, and no title and fields in [{DEFAULT}.kind.{name}]")
         out.append({"name": whose + name} | k | said | ({"tr": other} if other else {}))
     return out

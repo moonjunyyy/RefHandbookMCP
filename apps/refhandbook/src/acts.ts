@@ -161,17 +161,18 @@ export async function entrusted(): Promise<void> {
     return h('td', null, el);
   };
   // what others see is a question only where an app has things of its projects'; a store is the person's alone
-  const row = (app: string, mark: Child, name: string, about: string, shares = false) => h('tr', { 'data-app': app },
+  const row = (app: string, mark: Child, name: string, about: string, shares = false, only: string | undefined = undefined) => h('tr', { 'data-app': app },
     h('td', { class: 'wrap' }, h('b', null, mark, ' ', name), h('div', { class: 'small muted' }, about)),
-    deeds.map(d => (d === 'share' && !shares ? h('td', { class: 'muted' }, '–') : cell(app, name, d))));
-  const things = (a: Json): { title: string; api: string }[] => Object.values(a.things ?? {});
+    deeds.map(d => ((only ? d !== only : d === 'share' && !shares) ? h('td', { class: 'muted' }, '–') : cell(app, name, d))));
+  const things = (a: Json): { title: string; api: string; only?: string }[] => Object.values(a.things ?? {});
   const all: Json[] = there.apps, opened = all.filter(a => a.keeps || things(a).length), shut = all.filter(a => !opened.includes(a)).map(a => a.title);
   replace(main(), pageHead(t('앱 맡기기'), undefined, VIEWS()),
     meta(t('모델이 내 이름으로 어디까지 할 수 있는지 앱마다 고릅니다'), ' ', help(t('MCP 로 이어진 모델(Claude 등)에게만 적용됩니다. 물어보고: 모델이 하려는 일이 승인 화면에 서고, 누르기 전에는 아무 일도 없습니다. 바로: 묻지 않고 합니다. 끔: 할 수 없습니다. 함께 쓰는 것: 프로젝트의 일정이나 할 일처럼 남에게도 보이는 것을 쓰거나 지울 때는 이것까지 허락되어야 합니다. 이 화면에서만 바뀌고, 모델은 바꿀 수 없습니다.'))),
     section('', h('div', { class: 'table-wrap' }, h('table', { class: 'entrusted' },
       h('thead', null, h('tr', null, h('th', null, t('앱')), deeds.map(d => h('th', null, DEED[d])))),
       h('tbody', null, row(LIST, '🧩', t('앱 목록'), t('어떤 앱이 있는지 보고, 지은 앱을 내 이름으로 냅니다. 모두에게 서는 것은 관리자의 승인 뒤입니다.')),
-        opened.map(a => row(a.id, a.icon || a.title.slice(0, 1), a.title, things(a).length ? a.description || things(a).map(x => x.title).join(', ') : t('이 앱이 나를 위해 둔 것'), things(a).length > 0))))),
+        opened.map(a => row(a.id, a.icon || a.title.slice(0, 1), a.title, things(a).length ? a.description || things(a).map(x => x.title).join(', ') : t('이 앱이 나를 위해 둔 것'), things(a).length > 0,
+          !a.keeps && things(a).every(x => x.only) ? things(a)[0].only : undefined))))),
       !opened.length && empty(t('모델에게 맡길 것이 있는 앱이 없습니다.'))),
     shut.length > 0 && h('p', { class: 'small muted' }, t('아직 이 길로 열리지 않은 앱: {names}', { names: shut.join(', ') })));
   const table = main().querySelector('.section'), more = await byFolder(all.flatMap(things));
