@@ -134,6 +134,14 @@ def test_one_line_is_one_thing_spent(text, want):
     assert (f"{x.day:%m-%d}", x.category, x.what, float(x.value), x.side) == want
 
 
+def test_the_column_of_the_amount_may_be_said():
+    text = "날짜\t가게\t결제 A\t결제 B\n12/1\t김밥\t3,000\t2,000"
+    rows, by = money.pasted(text, TODAY)
+    assert by.doubt and [int(x.value) for x in rows] == [2000]
+    rows, by = money.pasted(text, TODAY, take=2)
+    assert by.doubt is None and [int(x.value) for x in rows] == [3000] and by.table.head.cells[2] == "금액 (결제 A)"
+
+
 def test_a_line_without_an_amount_says_so():
     assert money.line("아메리카노", TODAY).why == "amount"
 

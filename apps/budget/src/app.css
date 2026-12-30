@@ -49,6 +49,6 @@ ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var
 @media (max-width: 760px) {
   .budget-bar > .segs { margin-left: 0; }
   .budget-lines > li, .budget-lines:not(.one) > li, .budget-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
-  .budget-lines input[type="checkbox"] { grid-column: 1 / -1; justify-self: start; } .budget-edit { border-bottom: 0; }
+  .budget-lines input[type="checkbox"] { grid-column: 1 / -1; justify-self: start; } :is(.budget-lines.one > li, .budget-edit) { border-bottom: 0; } .budget-lines.one > li { padding-bottom: 0; }
   .budget-item { grid-template-columns: minmax(0, 1fr) auto; } .budget-day { grid-column: 1; grid-row: 2; } .budget-cat { grid-column: 2; grid-row: 2; text-align: right; }
 }

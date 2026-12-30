@@ -804,11 +804,14 @@ def _grid(text: str) -> list[list[str]]:
 
 
 def _headed(rows: list[list[str]]) -> int:
-    """Which row is the headings: the first of the top ones that names two columns; -1: none does."""
+    """Which row is the headings: the first of the top ones that names two columns, or that has only words where the next has a day and an
+    amount; -1: none does."""
+    is_ = lambda c: amount(c) is not None or day_of(c) is not None  # noqa: E731
     for i, r in enumerate(rows[:15]):
         if sum(any(named(role, c) >= MAYBE for role in ("date", "category", "what", *NUMBERS, "other")) for c in r if c) >= 2 and not any(amount(c) for c in r if c):
             return i
-    return -1
+    return next((i for i, (r, after) in enumerate(zip(rows[:15], rows[1:], strict=False)) if len([c for c in r if c]) > 1 and len(r) == len(after) and not any(is_(c) for c in r if c)
+                 and any(day_of(c) for c in after) and any(amount(c) for c in after)), -1)
 
 
 def pasted(text: str, today: date, categories: Iterable[str] = (), take: int | None = None) -> tuple[list[Line], Read | None]:
@@ -825,7 +828,7 @@ def pasted(text: str, today: date, categories: Iterable[str] = (), take: int | N
         head = full_(rows[top] if top >= 0 else [])
         body = [Row(i, full_(r).cells, []) for i, r in enumerate(rows) if i > top]
         if take is not None and take < width:
-            head.cells[take] = word("column", "amount", "ko")
+            head.cells[take] = f"{word('column', 'amount', 'ko')} ({head.cells[take]})"  # as it would be said in a note
         reads = [look(Table(head, [""] * width, body, [word("table", "spent", "ko")]), "", today, known)]
     use = [r for r in reads if r.kind == "spent"]
     if not use:

@@ -2,7 +2,6 @@
 // under the field as it was understood, where each part can be put right before it goes into the note.
 
 import { button, flash, h, message, replace } from '/auth/static/site.js';
-import type { Child } from '/auth/static/site.js';
 import { t } from './i18n';
 import { budget, count, money, today } from './lib';
 import type { Line, Reading, Side, Undo } from './lib';
@@ -102,4 +101,3 @@ export function entry(where: () => Record<string, unknown>, list: string, writte
   });
   return { el, focus: () => field.focus() };
 }
-export type { Child };

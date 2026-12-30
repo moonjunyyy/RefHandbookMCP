@@ -11,7 +11,7 @@ export type Side = 'out' | 'in';
 export type Span = 'month' | 'year' | 'all';
 export interface Where { path: string; line: number; was: string }
 export interface Item extends Where { day: string; month: string; what: string; category: string; amount: number; side: Side }
-export interface Group { category: string; plan: number | null; spent: number; at: Where | null; items: Item[] }
+export interface Group { category: string; plan: number | null; spent: number; items: Item[] }
 export interface Column { n: number; name: string }
 export interface Table extends Where { kind: 'plan' | 'spent'; side: Side; over: string[]; rows: number; flipped: boolean; columns: { role: string; name: string }[] }
 export interface View {

@@ -243,12 +243,11 @@ def view(b: Book, span: str, at: str) -> dict[str, Any]:
                 o[i.side] += i.value
             o["n"] += 1
             return None
-        return groups[i.side].setdefault(bare(i.category), {"category": i.category, "plan": None, "spent": Decimal(0), "at": None, "items": []})
+        return groups[i.side].setdefault(bare(i.category), {"category": i.category, "plan": None, "spent": Decimal(0), "items": []})
 
-    for n, r, i in plan:
+    for _, _, i in plan:
         if g := of(i):
             g["plan"] = (g["plan"] or Decimal(0)) + i.value
-            g["at"] = _where(n, i.line) if g["at"] is None and plan_of != "months" and plan_of != "sum" else g["at"]
     for n, _, i in paid:
         if g := of(i):
             g["spent"] += i.value
