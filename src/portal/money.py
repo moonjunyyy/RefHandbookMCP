@@ -403,17 +403,9 @@ def side_of(s: str) -> str:
     return next((x for x in ("in", "out") if is_word("side", x, s)), "")
 
 
-@lru_cache(KEPT)
-def _meant(name: str) -> bool:
-    """Whether a heading says what its column is."""
-    return any(named(r, name) >= MAYBE for r in words()["column"])
-
-
 def _fit(role: str, i: int, c: Column, known: set[str]) -> float:
-    """How well a column would be this: 0 where it cannot be. One whose heading says something else is not guessed at."""
+    """How well a column would be this: 0 where it cannot be."""
     name = named(role, c.name)
-    if not name and _meant(c.name):
-        return 0
     if role == "date":
         return name + 3 * c.days - .1 * i if c.days >= .6 or not c.said and name else 0
     if role in NUMBERS:

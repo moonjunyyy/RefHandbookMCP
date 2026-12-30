@@ -243,6 +243,8 @@ def test_an_amount_that_is_another_thing_is_not_asked_about():
     assert r.columns["amount"] == 3 and r.doubt is None
     r, = money.read("## 쓴 것\n| 날짜 | 결제수단 | 금액 |\n|---|---|---|\n| 12/1 | 신한카드 | 3,000 |\n", "가계부/2026-12.md", TODAY)
     assert set(r.columns) == {"date", "amount"}  # a heading that says what it is, is not taken for the words
+    r, = money.read("## 계획\n| 분류 | 쓴 돈 |\n|---|---|\n| 식비 | 3,000 |\n", "가계부/2026-12.md", TODAY)
+    assert not [i for i in r.items if i.kind == "plan"]  # nor what was spent for what is planned
 
 
 def test_numbers_that_are_not_said_to_be_money_are_not():
