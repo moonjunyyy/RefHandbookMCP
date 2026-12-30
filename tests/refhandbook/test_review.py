@@ -242,8 +242,40 @@ def test_the_intake_item_of_a_site_answer_is_a_source_too_and_other_evidence_has
     work_api.add(s, "directive", "이미 적용되어 있으면 cpuset 을 따로 걸지 않는다", "geo", by="user",
                  evidence=f"sourced: https://www.m00nny.kr/approvals (asks) — 사이트 답, 접수 항목 {r['id']}")
     work_api.add(s, "directive", "표를 그대로 둔다", "geo", by="user", evidence="chat: 2026-12-30 10:02 KST")
-    nodes = {n: e for n, e in rows("SELECT ref, text FROM k_queue WHERE kind = 'review-case'")}
-    said = {n: review.source(g, n) for n in nodes}
-    assert sum(bool(v) for v in said.values()) == 1
-    [lines] = [v for v in said.values() if v]
-    assert f"item {r['id']}" in lines[0] and "said:    이미 되어 있으면 됐다" in lines[2] and "asked:   cpuset 으로도 걸까?" in lines[1]
+    nodes = [n for (n,) in rows("SELECT ref FROM k_queue WHERE kind = 'review-case' ORDER BY id")]
+    site, chat = (review.source(g, n) for n in nodes)
+    i = next(k for k, x in enumerate(site) if x.startswith(f"SOURCE     the site answer, item {q['id']}"))
+    assert site[i + 1] == "  asked:   cpuset 으로도 걸까?" and site[i + 2] == "  said:    이미 되어 있으면 됐다"
+    # the chat message has no words of the user's on the server: only the intake that carried it, in the model's words
+    assert chat and all("site answer" not in x for x in chat) and "in the model's words: go on" in chat[0]
+
+
+def test_what_an_item_is_about_and_what_was_written_from_it_are_read_by_query(w):
+    """U87: push names what an item is about (on=…); an answer given on the site names the question it answers and
+    inherits what that was about; a node written as the user's names the item that carried the message; and query reads
+    the items, their answers and those links (items, item_links) — never which session holds an item."""
+    from refhandbook import query_api
+
+    g = graphs.G()
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="model")
+    out = workqueue.push(w.s, "keep A, or drop it?", lane="wait", on=["geo/H1", "nowhere/X9"])
+    assert "NOT PLACED in on: nowhere/X9" in out
+    assert "NOTE: a question put to the user names" in workqueue.push(w.s, "and this?", lane="wait")
+    [_, q] = workqueue.asks(g)
+    with g.tx():
+        workqueue.answer(g, [q["id"]], "keep it")
+    [carried] = workqueue._rows(g, "SELECT * FROM k_queue WHERE text LIKE '%keep it%' AND lane = 'session'")
+    workqueue.pop(w.s)  # the answer comes into this session's hand
+    work_api.add(w.s, "directive", "A 를 둔다", "geo", by="user", evidence=f"sourced: https://www.m00nny.kr/approvals (asks) item {carried['id']}")
+    u = rows("SELECT id FROM k_nodes WHERE content = 'A 를 둔다'")[0][0]
+    h1 = rows("SELECT id FROM k_nodes WHERE content = 'A 는 B 이다'")[0][0]
+    got = query_api.query(f"SELECT i.id, i.response, l.how FROM item_links l JOIN items i ON i.id = l.item WHERE l.target = '{u}'")
+    assert f"{carried['id']}\t\twrote" in got
+    got = query_api.query(f"SELECT l.how, l.target, i.response FROM item_links l JOIN items i ON i.id = {q['id']}"
+                          f" WHERE l.item = {carried['id']} ORDER BY l.how")
+    assert f"answers\titem:{q['id']}\tthe user: keep it" in got and f"on\t{h1}\tthe user: keep it" in got
+    with pytest.raises(Exception, match="no such column: session"):
+        query_api.query("SELECT session FROM items")
+    with pytest.raises(Exception):
+        query_api.query("SELECT session, lease_session FROM main.k_queue")  # the authorizer: those columns are not read

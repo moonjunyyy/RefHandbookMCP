@@ -663,6 +663,8 @@ def put(g: Graph, session: str, type: str, text: str, topic: str, basis: list[st
         queued = workqueue.needs_to_items(g, s["id"], needs) if gated else []
         beside = workqueue.hold(g, s["id"], nid, E["id"]) if gated else ""
         if gated and by.lower().startswith("user"):  # a sample of what is written as the user's is reviewed (review.py)
+            if (carried := workqueue.intake_of(g, s["id"])) is not None:  # the item that carried the message it came from
+                workqueue.about(g, carried, [nid], "wrote")
             review.wrote(g, s["id"], nid, time.time())
     rests = f" · rests on {', '.join(_name(g, t) for t in dict.fromkeys(targets))}" if targets else ""
     hint = SOURCED_READING if gated and _sourced_reading(type, by, evidence) else ""

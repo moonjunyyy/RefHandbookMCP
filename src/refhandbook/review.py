@@ -173,25 +173,33 @@ def _clause_is(g: Graph, nid: str, token: str) -> bool:
 
 
 def source(g: Graph, nid: str) -> list[str]:
-    """What the user said on the site, for a node whose evidence names the item of a site answer: the question put to
-    them and their words, read from the queue where workqueue.answer kept them. Empty for any other evidence (a chat
-    turn is read in the conversation: conversation_search)."""
+    """What the user said, for a node written as theirs: the items that carried it (item_links 'wrote', U87), and the
+    item of a site answer its evidence names. A site answer gives the question put and the user's words, read from the
+    queue where workqueue.answer kept them; a chat message's intake gives only the words it was taken in by, which are
+    the model's (its turn is read in the conversation: conversation_search)."""
     from . import workqueue
 
     n = g.get_node(nid)
     ev = (((n or {}).get("attrs") or {}).get("evidence") or "")
-    if not SITE.search(ev):
-        return []
+    ids = [int(r[0]) for r in g.db.execute("SELECT item FROM k_queue_about WHERE target = ? AND how = 'wrote' ORDER BY item",
+                                           (nid,))] if _has_about(g) else []
+    if SITE.search(ev):
+        ids += [int(m) for m in ITEM.findall(ev)]
     out: list[str] = []
-    for i in dict.fromkeys(int(m) for m in ITEM.findall(ev)):
-        r = g.db.execute("SELECT id, lane, text, response, why, closed FROM k_queue WHERE id = ?", (i,)).fetchone()
+    for i in dict.fromkeys(ids):
+        r = g.db.execute("SELECT id, lane, kind, ref, text, response, why, closed FROM k_queue WHERE id = ?", (i,)).fetchone()
         if r is None:
             continue
         if r["lane"] == "wait" and (r["response"] or "").startswith(THE_USER):
             asked, words, ask = r["text"] or "", r["response"][len(THE_USER):], i
         elif (r["text"] or "").startswith(workqueue.ANSWERED + ": "):
             words, _, asked = r["text"][len(workqueue.ANSWERED) + 2:].partition("\n  to what was put to them: ")
-            ask = i
+            answered = workqueue.abouts(g, i, "answers")
+            ask = int(answered[0][len(workqueue.ITEM):]) if answered else i
+        elif r["kind"] == "card" and r["ref"] == workqueue.INTAKE:
+            out.append(f"SOURCE     a message taken in by item {i}, in the model's words: {' '.join((r['text'] or '').split())[:300]}"
+                       " — its turn is read in the conversation")
+            continue
         else:
             continue
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["closed"])) if r["closed"] else ""
@@ -199,7 +207,11 @@ def source(g: Graph, nid: str) -> list[str]:
                 f" — cite it as turn: approvals:{ask}",
                 f"  asked:   {' '.join(asked.split())[:400]}",
                 f"  said:    {' '.join(words.split())[:600]}"]
-    return out
+    return list(dict.fromkeys(out))
+
+
+def _has_about(g: Graph) -> bool:
+    return g.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'k_queue_about'").fetchone() is not None
 
 
 def judged(g: Graph, row: dict[str, Any], response: str, now: float) -> tuple[bool, list[str]]:
