@@ -1048,6 +1048,26 @@ def test_the_handbook_tools_are_said_as_every_provider_takes_them():
     assert P.gemini_schema(tools["push"][2].schema)["properties"]["text"]["type"] == "STRING"
 
 
+def _names_missing(s, at=()):
+    """Where a schema's `required` names an argument its `properties` do not have, at every depth."""
+    if isinstance(s, list):
+        return [m for i, x in enumerate(s) for m in _names_missing(x, (*at, i))]
+    if not isinstance(s, dict):
+        return []
+    here = [(at, r) for r in s.get("required") or [] if r not in (s.get("properties") or {})]
+    return here + [m for k, v in s.items() for m in _names_missing(v, (*at, k))]
+
+
+def test_every_tool_requires_only_arguments_it_has_as_each_provider_is_sent_it():
+    """Gemini refuses a request whose tool requires an argument it does not declare (400 "required[0]: property is not
+    defined"); _plain once dropped entry_node's argument `title` as if it were the keyword, and every chat turn on a
+    Gemini key with the handbook failed at its first call (run:699972cf, 2026-12-30)."""
+    specs = [*C.TOOLS, *(spec for _, _, spec in C.handbook_tools().values())]
+    bad = [(t.name, m) for t in specs for m in [*_names_missing(t.schema), *_names_missing(P.gemini_schema(t.schema))]]
+    assert not bad, bad
+    assert "title" in C.handbook_tools()["entry_node"][2].schema["properties"]
+
+
 def test_a_block_that_opens_a_handbook_session_works_in_it_and_the_next_turn_goes_on_from_it(tmp_path, ks):
     """The runner opens the block's session at its first brief as start does (no review seats), gives its agent the
     handbook's tools with the session filled in, ends the session when the agent ends, and keeps it on the run: a run that
