@@ -443,6 +443,61 @@ def test_a_page_head_carries_no_explanation():
             assert not re.search(r"\bt\('[^']{40,}'", args), f"{p.name}: pageHead carries a sentence: {args[:80]}"
 
 
+FIELDS = re.compile(r"h\('div',\s*\{\s*class:\s*'fields'")
+
+
+def _call(text: str, at: int) -> str:
+    """The call that opens at `at`, to its closing parenthesis; what is quoted is passed over."""
+    depth, quote, i = 0, "", at
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "'`\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return text[at:i + 1]
+        i += 1
+    return text[at:]
+
+
+def test_a_text_field_is_never_a_cell_of_a_fields_grid():
+    """docs/frame.md §1.7 R31: `.fields` sets short values side by side in columns, so a field of text set in it is cut to a
+    column; it stands in a row of its own, and one for a paragraph and more is the long field (textarea.long: as wide as the
+    dialog, which widens for it). The chat's settings and the calendar's event had theirs in the grid (2026-12-30)."""
+    bad = []
+    for p in front.sources():
+        text = p.read_text()
+        held = set(re.findall(r"const (\w+) = h\('textarea'", text))
+        for m in FIELDS.finditer(text):
+            call = _call(text, m.start())
+            if "h('textarea'" in call or any(re.search(rf"\b{name}\b", call) for name in held):
+                bad.append(f"{p.relative_to(ROOT)}:{text[:m.start()].count(chr(10)) + 1}")
+    assert not bad, "a textarea in a .fields grid — give it a row of its own (class 'long' for a paragraph and more): " + ", ".join(bad)
+
+
+
+def test_a_pair_never_sits_in_a_cell_of_a_fields_grid():
+    """docs/frame.md §1.7 R32: a pair (.cols, 15rem a field) set in a cell of .fields (6.875rem) runs past the dialog's edge;
+    it stands beside the grid. The calendar's event had its times in one (2026-12-30)."""
+    bad = []
+    for p in front.sources():
+        text = p.read_text()
+        held = set(re.findall(r"const (\w+) = h\('div',\s*\{\s*class:\s*'cols'", text))
+        for m in FIELDS.finditer(text):
+            call = _call(text, m.start())
+            if re.search(r"class:\s*'cols'", call) or any(re.search(rf"\b{name}\b", call) for name in held):
+                bad.append(f"{p.relative_to(ROOT)}:{text[:m.start()].count(chr(10)) + 1}")
+    assert not bad, "a .cols pair in a .fields grid — set it beside the grid: " + ", ".join(bad)
+
+
 def test_explanations_only_go_down():
     counts = {p.name: len(EXPLANATION.findall(p.read_text())) for p in front.pages()}
     assert set(counts) == set(RATCHET), f"a page is missing from the ratchet: {sorted(set(counts) ^ set(RATCHET))}"

@@ -52,6 +52,16 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     emptyLog.includes('말을 걸어 보세요') && (await texts('.chat-list li.current a')).join() === '안녕', emptyLog);
   await page.click('.chat-head button:text-is("설정…")');
   await page.waitForSelector('dialog[open] textarea[name=system]');
+  await page.fill('dialog[open] textarea[name=system]', '- 한 줄\n'.repeat(12));
+  const sheet = await page.$eval('dialog[open]', (d) => {
+    const r = (el) => el.getBoundingClientRect(), form = d.querySelector('form'), ta = d.querySelector('textarea[name=system]');
+    const nums = [...d.querySelectorAll('input[type=number]')].map((x) => Math.round(r(x).top));
+    return { dialog: Math.round(r(d).width), form: Math.round(r(form).width), ta: Math.round(r(ta).width), high: Math.round(r(ta).height),
+             under: nums.every((y) => y > r(ta).bottom), row: new Set(nums).size === 1 };
+  });
+  step('설정 창은 시스템 지시를 창의 폭 그대로 쓰고(넓어진 창), 쓴 만큼 높아지며, 숫자 셋은 그 아래 한 줄에 선다',
+    sheet.dialog >= 640 && sheet.ta >= sheet.form - 2 && sheet.high > 200 && sheet.under && sheet.row, JSON.stringify(sheet));
+  await shot('settings');
   await page.fill('dialog[open] textarea[name=system]', '짧게 답하세요.');
   await page.fill('dialog[open] input[name=temperature]', '0.3');
   await page.click('dialog[open] button[type=submit]');
