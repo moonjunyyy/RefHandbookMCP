@@ -222,7 +222,7 @@ def verdict(s: Suite, runs: Iterable[dict[str, Any]], tree: Tree, given: dict[st
         if not new and had["ok"]:
             return "passed", had["line"]
         if not new and said["clean"] and of_the_base(said["commit"]):
-            return "stands", f"{len(had['failed'])} on {SAID['base']} {said['commit'][:7]}: {', '.join(x.rpartition('::')[2] for x in had['failed'])}"
+            return "stands", f"on {SAID['base']} {said['commit'][:7]}: {', '.join(x.rpartition('::')[2] for x in had['failed']) or had['line'][-160:]}"
         if why == "it has not been run":
             why = "; ".join(new) if new else "it failed on this same code"
     return "due", why

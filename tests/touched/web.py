@@ -20,7 +20,8 @@ from tree import Suite, Tree, short
 ASKS = re.compile(r"""require\(['"](\.[^'"]+)['"]\)|from ['"](\.[^'"]+)['"]""")
 
 
-DRAWN = re.compile(r"""(?<= value=")[^"]*(?=")|[\w-]{24,}""")  # what a page of the sign-in draws anew each time: its tokens, what a form hands back
+# what a page of the sign-in draws anew each time: its tokens, what a form hands back, the time
+DRAWN = re.compile(r"""(?<= value=")[^"]*(?=")|[\w-]{24,}|(?:\d{4}\. )?\d{1,2}\. \d{1,2}\. \d\d:\d\d""")
 
 
 def scripts(root: Path) -> list[Path]:
