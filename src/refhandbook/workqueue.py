@@ -569,8 +569,9 @@ def _session(g: Graph, sid: str) -> dict[str, Any] | None:
 def _need_session(g: Graph, sid: str) -> dict[str, Any]:
     s = _session(g, sid)
     if s is None:
-        raise QueueError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid or '', STORE)}. When the user has written again, "
-                         "pop(session, said=…) opens the next one; so does start. Nothing was taken.")
+        raise QueueError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid or '', STORE)}. start opens sessions: when the "
+                         f"user has written again, start(session={sid!r}, said=…) opens the next one; pop takes the queue's items "
+                         "and opens none. Nothing was taken.")
     return s
 
 
@@ -725,24 +726,17 @@ def end_session(g: Graph, sid: str, now: float | None = None) -> list[str]:
 
 def pop(
     session: Annotated[str, Field(description="The session start returned.")],
-    said: Annotated[str, Field(description="Only on the first pop after the user wrote: what they said, in a few words. Queues the intake of their message first.")] = "",
+    said: Annotated[str, Field(description="When the user wrote while this session is open: what they said, in a few words. Queues the intake of their message first.")] = "",
     lane: Annotated[str, Field(description="Empty: this session's items, then the shared ones of its topics. 'user': take from the shared lane; 'upkeep': from the disposal candidates; 'feedback': what stood in people's way (an administrator's).")] = "",
     peek: Annotated[bool, Field(description="List what is queued, take nothing (with lane='feedback': the whole list of reports).")] = False,
 ) -> str:
-    """Take the next item: what to do now, with the card that says how. Every user message starts with
-    pop(said=…): where the session was ended before the last reply, it opens the next one, says its name and
-    shows what start shows (what to do when, signals, abilities, topics, memos).
+    """Take the next item of an open session: what to do now, with the card that says how. It opens no session:
+    a session closed before the reply is reopened by start(session, said=…).
     Mandatory items come first; the rest by priority decayed with waiting. Do it, then ack it."""
     g = graphs.G()
     now = time.time()
     with g.tx():
-        s, opened = _session(g, session), ""
-        if s is None and said.strip():  # the user wrote again after the reply: the conversation goes on
-            from . import work_api  # (it reads this module's names)
-
-            s, so = work_api.open_session(g, session, now)
-            opened = "\n".join([f"SESSION {s['id']}{so}", "", *work_api.board(g), ""]) + "\n"
-        s = s or _need_session(g, session)
+        s, opened = _need_session(g, session), ""  # pop takes items; start opens sessions
         ensure(g)
         if said.strip():
             put(g, lane="session", session=s["id"], kind="card", ref=INTAKE, text=said.strip()[:MAX_TEXT],

@@ -295,5 +295,5 @@ def test_the_conversation_going_on_in_a_new_session_carries_its_fork(store, monk
     monkeypatch.setattr(forks.Forks, "carry", lambda self, old, new: carried.append((old, new)))
     s = token(work_api.start())
     work_api.end(s)
-    went_on = token(workqueue.pop(s, said="and now?"))
+    went_on = token(work_api.start(s, said="and now?"))
     assert went_on != s and carried == [(s, went_on)]

@@ -46,7 +46,7 @@ def test_seats_go_to_other_conversations_one_seat_of_a_case_each(w):
     w.topic()
     work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
     work_api.end(w.s)
-    own = token(workqueue.pop(w.s, said="go on"))  # the conversation that wrote it reviews none of it
+    own = token(work_api.start(w.s, said="go on"))  # the conversation that wrote it reviews none of it
     assert not [r for r in seats() if r[4] == own]
     takers = [new_conversation() for _ in range(5)]
     held = {t: [r[0] for r in seats() if r[4] == t] for t in takers}
@@ -111,7 +111,7 @@ def test_the_expert_opens_after_the_others_and_its_flag_disputes_the_node_for_th
                " WHERE q.text LIKE 'Review case % flagged%'")
     assert [tuple(x) for x in fix] == [("user", producer)]
     work_api.end(producer)
-    back = token(workqueue.pop(producer, said="go on"))
+    back = token(work_api.start(producer, said="go on"))
     assert rows("SELECT count(*) FROM k_queue WHERE session = ? AND text LIKE 'Review case % flagged%'", back)[0][0] == 1
 
 
@@ -264,7 +264,7 @@ def test_the_intake_item_of_a_site_answer_is_a_source_too_and_other_evidence_has
     with g.tx():
         workqueue.answer(g, [q["id"]], "이미 되어 있으면 됐다")
     [r] = workqueue._rows(g, "SELECT * FROM k_queue WHERE lane = 'user' AND text LIKE '%이미 되어 있으면%'")
-    s = token(workqueue.pop(w.s, said="go on"))
+    s = token(work_api.start(w.s, said="go on"))
     work_api.add(s, "directive", "이미 적용되어 있으면 cpuset 을 따로 걸지 않는다", "geo", by="user",
                  evidence=f"sourced: https://www.m00nny.kr/approvals (asks) — 사이트 답, 접수 항목 {r['id']}")
     work_api.add(s, "directive", "표를 그대로 둔다", "geo", by="user", evidence="chat: 2026-12-30 10:02 KST")

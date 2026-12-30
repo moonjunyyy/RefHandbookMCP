@@ -250,8 +250,8 @@ def _session(g: Graph, sid: str) -> dict[str, Any]:
         s = sessions.get(g, sid, STORE)
     except sessions.SessionError:
         raise WorkError(f"REFUSED: no open session {sid!r}{sessions.over(g, sid, STORE)}. start opens one: it is the first call of every "
-                        "conversation, and pop(said=…) does when the user has written again; every write names the session "
-                        "they return. Nothing was written.") from None
+                        "conversation, and start(session=<this one>, said=…) opens the next when the user has written again; "
+                        "every write names the session they return. Nothing was written.") from None
     now = time.time()
     if now - s["active"] > IDLE:
         _end(g, s, "ran out")
@@ -273,7 +273,7 @@ NOT_STARTED = ("REFUSED: no session is in use. start is the first call of every 
 
 DO = """\
 DO (what you see → what you do; read it here each time, it is not to be remembered)
-  the user wrote                          → pop(session, said=<what they said, in a few words>), first, every message
+  the user wrote                          → start(session=<its last session>, said=<what they said, in a few words>), first, every message
   a new chat goes on with earlier work    → start(session=<its last session>)
   an item is in hand                      → do that item and nothing else → ack(item, response=<what it came to>)
   it holds more than one piece of work    → ack(…, queue=[<each piece, in order>]), before the first is begun
@@ -445,9 +445,8 @@ def _store_notes() -> list[str]:
 
 def board(g: Graph) -> list[str]:
     """What to do when, what can be done here and what is known: the plans come back, the feedback, DO, SIGNALS, CAN,
-    KNOW and REMEMBER. start shows it, and so does the pop that opens the next session when the user writes again
-    (natural-number-gaussian H419: sessions opened by pop alone worked without these in view), so the entry
-    commands are in front at every message, not only at the conversation's first call."""
+    KNOW and REMEMBER. start shows it, and start opens the session at every message (the session is closed before each
+    reply), so the entry commands are in front at every message, not only at the conversation's first call."""
     return [*_due(g), *_feedback(), DO, "", *_signals(), "", *_abilities(g), "", *_topics(g), *_memos(g)]
 
 
