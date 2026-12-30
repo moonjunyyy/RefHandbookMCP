@@ -443,6 +443,19 @@ The agent keeps the session (`hb_session`) and the run the last one (`session`, 
 `GET runs/{run}`), so the next run can go on from it: the site's chat does so turn by turn (docs/inference.md §6).
 The flow editor does not draw the field yet; a preset saved there keeps none.
 
+**A chat's block** (2026-12-30, local-inference U48 · U49 · U50 · U51). Two more fields of a block, both the site's chat's
+(docs/inference.md §6); the flow editor draws neither yet.
+
+| field | what follows (agents/crew.py, providers.py) |
+|---|---|
+| `reply: {every, thinking}` (or `true`: `{every: 0, thinking: false}`) | the agent (attribute `chat`, the two) has the tool `reply(text)`: the text is the chat's answer, shown the moment it is called (`reply` on the agent), and the work left (the handbook's) goes on after it; `finish` with no text hands the reply in. Every turn of it is streamed (Options.live: server-sent events, `http.Client.stream`): what it has written so far — its text, or what it has written of reply's `text`, read out of the arguments as they come — is kept on the agent as `live`, at most every `every` seconds (0: at each piece), and the names of the step's calls as `doing`. With `thinking` its provider is asked to show its thinking (Options.think: Claude `thinking: {type: adaptive, display: summarized}`, OpenAI `reasoning.summary: auto`, Gemini `thinkingConfig.includeThoughts`; an OpenAI-compatible server sends its `reasoning_content` or `reasoning` unasked), and what it shows — a summary, as the provider writes it — is kept as `thinking`, the steps' one after another; a model that refuses the ask (a 400 that names the field) is not asked again. A stream that does not read as its provider's is asked again whole. `GET runs/{run}`'s tree gives the four on the block. The caller says both numbers (the chat: its app's `[values]`); the runner has none of its own |
+| `pictures: [path, …]` | up to MAX_PICTURES (8: the runner's bound on one block, as MAX_STEPS is on a flow) files of the workspace (`/work/…`) shown to the agent as pictures with its first brief: png, jpg, gif, webp, PICTURE_BYTES (3.75 MB: 5 MB as base64, Claude's bound) each at most. What cannot be shown is said in the brief |
+
+Any agent's `read` of a picture file shows it the picture rather than its bytes (the call's result says so). A
+picture goes where the provider takes one: Claude an image block, inside the tool_result for a call's; Gemini an
+inlineData part after the function responses; OpenAI (both formats) a user message after the tool outputs. The
+pictures stay in the agent's transcript as the provider took them.
+
 ## 7. The sandbox: Linux primitives only
 
 The sandbox needs no Docker, bubblewrap or gVisor: only the kernel, libc (through `ctypes`) and

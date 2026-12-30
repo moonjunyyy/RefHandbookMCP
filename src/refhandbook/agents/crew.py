@@ -33,6 +33,7 @@ was killed) gets "interrupted" results on resume: tool calls are never replayed.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import inspect
 import json
@@ -179,8 +180,12 @@ TOOLS = [
           "Name the ones you are about to change, by path, and no others: until then they are read-only, and reading "
           "needs no branch. A folder that is no repository needs none: it is written in place.",
           {"repos": {**IDS, "description": "paths, e.g. [\"/Workspace/project\"]"}}, ["repos"]),
-    _tool("read", "Read a text file of the workspace (a path relative to your run's directory, or /work/…).",
+    _tool("read", "Read a text file of the workspace (a path relative to your run's directory, or /work/…). A picture "
+          "(png, jpg, gif, webp) is shown to you as a picture.",
           {"path": S, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"]),
+    _tool(P.LIVE_TOOL, "Show the user your answer now: it is the chat's reply, in Markdown ($…$ for math), shown to them as "
+          "you write it. What is left to do (the handbook's work) goes on after it; finish ends the turn.",
+          {"text": S}, ["text"]),
     _tool("write", "Write a text file of the workspace (replacing it).", {"path": S, "text": S}, ["path", "text"]),
     _tool("ls", "List a directory of the workspace.", {"path": S}, []),
     _tool("note", "Record a note (one fact, finding, plan, decision or question). Returns its id.",
@@ -272,7 +277,9 @@ HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open fo
 
 
 def _plain(schema: Any) -> Any:
-    """A tool's JSON schema as every provider takes it: an optional value as its own type, without titles or defaults."""
+    """A tool's JSON schema as every provider takes it: an optional value as its own type, without titles or defaults.
+    The names under `properties` are the arguments', not keywords: an argument called `title` (entry_node's) stays, or
+    `required` would name what is not there — Gemini refuses the whole request for it (400, 2026-12-30)."""
     if isinstance(schema, list):
         return [_plain(x) for x in schema]
     if not isinstance(schema, dict):
@@ -280,7 +287,8 @@ def _plain(schema: Any) -> Any:
     some = [x for x in schema.get("anyOf") or [] if x != {"type": "null"}]
     if len(some) == 1:
         schema = {**{k: v for k, v in schema.items() if k != "anyOf"}, **some[0]}
-    return {k: _plain(v) for k, v in schema.items() if k not in ("title", "default")}
+    return {k: ({name: _plain(sub) for name, sub in v.items()} if k in ("properties", "$defs") and isinstance(v, dict) else _plain(v))
+            for k, v in schema.items() if k not in ("title", "default")}
 
 
 @functools.cache
@@ -317,6 +325,42 @@ class Ctx:
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
     handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
+    chat: dict[str, Any] | None = None  # a chat's block (flows: reply): its turns streamed, its answer shown by reply
+    thinking: str = ""  # what its provider has shown of its thinking in the steps before this one (flows: reply)
+    pictures: dict[str, list[P.Picture]] = field(default_factory=dict)  # the pictures the step's tool calls gave, by call
+
+
+class _LiveWriter:
+    """What a chat's block has written so far in a step (`live`), and what it has shown of its thinking (`thinking`,
+    after that of its steps before, `before`), kept on its agent at most every `every` seconds (flows: reply); flush
+    keeps the last of them."""
+
+    def __init__(self, crew: Crew, aid: str, every: float, before: str):
+        self.crew, self.aid, self.every, self.before, self.at = crew, aid, every, before, 0.0
+        self.pending: dict[str, str] = {}
+
+    def __call__(self, text: str) -> None:
+        self._hold("live", text)
+
+    def thought(self, text: str) -> None:
+        self._hold("thinking", _joined(self.before, text))
+
+    def _hold(self, name: str, text: str) -> None:
+        self.pending[name] = text
+        if time.monotonic() - self.at >= self.every:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.pending:
+            return
+        said, self.pending, self.at = self.pending, {}, time.monotonic()
+        with self.crew.lock:
+            self.crew.team.update_agent(self.aid, **said)
+
+
+def _joined(before: str, now: str) -> str:
+    """The thinking of a chat's block so far: its earlier steps', then this one's."""
+    return f"{before}\n\n{now}" if before and now else before or now
 
 
 class Crew:
@@ -617,7 +661,8 @@ class Crew:
                                      helpers=flows.helpers(s), effort=s.get("effort", ""),
                                      helper_effort=s.get("helper_effort", "") if s.get("team") else "")
                 t.update_agent(child, step=sid, block=s["title"], visit=visit, alone=not s.get("team"), choices=choices,
-                               round=visit > 1 and flows.endless(flow), **({"handbook": s["handbook"]} if "handbook" in s else {}))
+                               round=visit > 1 and flows.endless(flow), **({"handbook": s["handbook"]} if "handbook" in s else {}),
+                               **({"chat": s["reply"]} if s.get("reply") else {}), **({"pictures": s["pictures"]} if s.get("pictures") else {}))
                 t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
         except (KernelError, HandbookError) as e:  # there was a place: what refused it stays, so the flow ends
             return self._end(aid, flow, path, f"'{s['title']}' could not start: {e}")
@@ -815,6 +860,8 @@ class Crew:
             await self._relist(ctx)
             await self._load(ctx)
         ctx.alone, ctx.branches = bool(a.get("alone")), self._branches(grant["policy"])
+        ctx.chat = a.get("chat") or None
+        ctx.thinking = a.get("thinking") or ""
         with self.lock:
             ctx.handbook = ctx.handbook or self.g.node(aid)["attrs"].get("hb_session", "")
         nudges = 0
@@ -837,8 +884,19 @@ class Crew:
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
                                         "model": n["attrs"].get("model")})
+                if ctx.chat:  # a chat's: what it writes is shown as it comes, and what it is doing
+                    self.team.update_agent(aid, live="", doing="")
+            writer = _LiveWriter(self, aid, ctx.chat["every"], ctx.thinking) if ctx.chat else None
+            if writer is not None:
+                opts.live, opts.think, opts.thought = writer, ctx.chat["thinking"], writer.thought
             ctx.adapter.refused.setdefault(model, set()).update(info.get("refused") or [])
             step = await self._call(ctx, model, opts)
+            if writer is not None:
+                writer.flush()
+                ctx.thinking = _joined(ctx.thinking, step.thinking)
+                with self.lock:  # the step's whole thinking, as its provider answered it at the end
+                    self.team.update_agent(aid, **({"doing": ", ".join(c.name for c in step.calls)} if step.calls else {}),
+                                           **({"thinking": ctx.thinking} if ctx.thinking else {}))
             model = grant["routes"][ctx.route]["model"] if ctx.route < len(grant["routes"]) else model
             await self._learn(ctx, model)
             ctx.transcript.append(ctx.seg, "turn", step.native, step.calls)
@@ -865,7 +923,7 @@ class Crew:
                 text, err = await self._dispatch(ctx, call)
                 results.append((call, text, err))
             if ctx.finished:
-                ctx.transcript.append(ctx.seg, "results", ctx.adapter.results(results))
+                ctx.transcript.append(ctx.seg, "results", self._results(ctx, results, None))
                 return
             with self.lock:
                 extra = self._mail(ctx) + (warn and [warn] or [])
@@ -874,7 +932,7 @@ class Crew:
                     if ctx.since_segment >= DIGEST_EVERY and ctx.new_segment is None:
                         extra.append("Checkpoint now: call checkpoint(digest) with your goal, what is done, what "
                                      "is open, the decisions made and the note ids that matter.")
-            entries = ctx.adapter.results(results, "\n\n".join(extra) or None)
+            entries = self._results(ctx, results, "\n\n".join(extra) or None)
             ctx.transcript.append(ctx.seg, "results", entries)
             ctx.history += entries
             with self.lock:
@@ -892,7 +950,16 @@ class Crew:
             with self.lock:
                 shown = self._open_handbook(ctx)
                 brief = self._brief(ctx.aid, shown)
-            self._say(ctx, brief)
+                given = self.g.node(ctx.aid)["attrs"].get("pictures") or []
+            pictures, missing = [], []
+            for path in given:  # the files its block shows it (flows: pictures), with its brief
+                try:
+                    pictures.append(self._picture(ctx, path))
+                except (ValueError, OSError, KernelError, HandbookError) as e:
+                    missing.append(f"{path}: {e}")
+            if missing:
+                brief += "\n\nPictures that could not be shown:\n" + "\n".join(missing)
+            self._say(ctx, brief, pictures)
             return
         for x in lines:
             ctx.history += x["entries"]
@@ -906,8 +973,14 @@ class Crew:
             ctx.transcript.append(ctx.seg, "results", entries)
             ctx.history += entries
 
-    def _say(self, ctx: Ctx, text: str) -> None:
-        entries = ctx.adapter.user(text)
+    @staticmethod
+    def _results(ctx: Ctx, results: list[tuple[P.ToolCall, str, bool]], extra: str | None) -> list[Any]:
+        """The answers to a step's calls, with the pictures they gave (and those given up: the next step starts clean)."""
+        shown, ctx.pictures = ctx.pictures, {}
+        return ctx.adapter.results(results, extra, shown) if shown else ctx.adapter.results(results, extra)
+
+    def _say(self, ctx: Ctx, text: str, pictures: list[P.Picture] | tuple[P.Picture, ...] = ()) -> None:
+        entries = ctx.adapter.user(text, pictures) if pictures else ctx.adapter.user(text)
         ctx.transcript.append(ctx.seg, "user", entries)
         ctx.history += entries
 
@@ -1013,7 +1086,8 @@ class Crew:
 
     async def _call(self, ctx: Ctx, model: str, opts: P.Options) -> P.Step:
         system = system_prompt(ctx.role, ctx.alone)
-        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")]
+        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")
+                 and (ctx.chat or x.name != P.LIVE_TOOL)]
         if ctx.handbook:
             tools += [spec for _, _, spec in handbook_tools().values()]
         assert self.http is not None
@@ -1202,7 +1276,24 @@ class Crew:
                 self.team.lease(ctx.aid, self.rid, LEASE)
         return "\n".join(taking.result())
 
+    def _picture(self, ctx: Ctx, path: str) -> P.Picture:
+        """The picture at `path` of the workspace, as a model is shown it; ValueError where it cannot be."""
+        mime = P.PICTURE_TYPES.get(path.rsplit(".", 1)[-1].lower()) if "." in path else None
+        if mime is None:
+            raise ValueError(f"{path}: not a picture a model takes (png, jpg, gif, webp)")
+        with self.lock:
+            f, size = self.ws.open_file(self._path(ctx, path))
+            with f:
+                if size > P.PICTURE_BYTES:
+                    raise ValueError(f"{path}: {size} bytes, more than a picture may be ({P.PICTURE_BYTES})")
+                data = f.read(P.PICTURE_BYTES + 1)
+        return P.Picture(mime, base64.b64encode(data).decode("ascii"), path)
+
     def _t_read(self, ctx: Ctx, call: P.ToolCall, path: str, offset: int = 0, limit: int = 0) -> str:
+        if "." in path and path.rsplit(".", 1)[-1].lower() in P.PICTURE_TYPES:  # seen, not read as text
+            got = self._picture(ctx, path)
+            ctx.pictures.setdefault(call.id, []).append(got)
+            return f"{path}: a picture ({got.mime}), shown with this result"
         with self.lock:
             text = self.ws.read(self._path(ctx, path))
         lines = text.splitlines()
@@ -1394,6 +1485,13 @@ class Crew:
         ctx.new_segment = digest
         return f"digest {nid} recorded; your context restarts from it"
 
+    def _t_reply(self, ctx: Ctx, call: P.ToolCall, text: str) -> str:
+        if not ctx.chat:
+            raise TeamError("reply is a chat's block's (flows: reply)")
+        with self.lock:
+            self.team.update_agent(ctx.aid, reply=text, live=text)
+        return "shown to the user as the chat's answer; do what is left, then finish"
+
     def _t_finish(self, ctx: Ctx, call: P.ToolCall, outcome: str, text: str, refs: list[str] | None = None,
                   next: str | None = None) -> str:  # noqa: A002 — the tool's word
         if outcome not in ("done", "partial", "failed"):
@@ -1406,6 +1504,7 @@ class Crew:
                                 + ", ".join(repr(c["label"]) for c in choices))
             if label:
                 self.team.update_agent(ctx.aid, next=label)
+            text = text or self.g.node(ctx.aid)["attrs"].get("reply") or ""  # a chat's answer, shown by reply
             try:
                 self.team.finish(ctx.aid, outcome, text, refs)
             except ScopeRefused as e:

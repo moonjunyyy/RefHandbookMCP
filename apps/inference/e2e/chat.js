@@ -1,7 +1,8 @@
 // The chat (docs/inference.md §5) in Chromium, before the mock site and a mock inference server (site.js): a conversation —
 // sent with Enter, answered as it streams, kept in the person's store with its history and its session; a new one, and back
 // by its name; the settings in the next request; a stop; a server that cannot be reached, said under the turn with a retry;
-// rename and delete from the list's menu; an Enter that ends a composition; the phone's list. Then on a key: the model
+// an answer answered again and a turn written again, each a version gone back to, and a new chat from a turn; rename and
+// delete from the list's menu; an Enter that ends a composition; the phone's list. Then on a key: the model
 // picked in the head, a turn answered by a run of the agents and followed, stopped, left and come back to, refused, failed;
 // a host with no inference server. Then a long one: what is sent
 // is seen, and its answer; a reader gone back up stays there. Then what is so because the app is built and published by
@@ -87,6 +88,72 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   step('추론서버에 닿지 않으면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
     said.includes('추론서버에 닿지 않습니다') && c5.messages[c5.messages.length - 1].role === 'assistant'
       && c5.messages[c5.messages.length - 2].content === '닿지 않는 때' && !c5.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), said);
+
+  // versions (docs/inference.md §3): an answer answered again, a turn written again, each a version kept under its turn;
+  // a new chat from a turn
+  const ver = (i) => page.$eval(`.chat-turn[data-at="${i}"] .chat-ver > span`, (e) => e.textContent).catch(() => '');
+  const userOf = (q) => JSON.stringify((q.messages || []).filter((x) => x.role !== 'system'));
+  const before9 = server.asked[server.asked.length - 1];
+  await page.click('.chat-turn[data-at="8"] .chat-acts button:text-is("다시 생성")');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-at="8"] .chat-ver > span')?.textContent === '2/2');
+  await settled(9);
+  const again = server.asked[server.asked.length - 1];
+  const c6 = mock.get('inference', `c.${id1}`);
+  step('다시 생성은 같은 차례들로 다시 묻고, 새 답이 2/2 로 서며 앞의 답은 그 아래 판으로 남는다',
+    again !== before9 && userOf(again) === userOf(before9) && c6.messages.length === 9 && c6.messages[8].alts?.length === 1 && c6.messages[8].ver === 1,
+    JSON.stringify({ ver: c6.messages[8].ver, alts: c6.messages[8].alts?.length }));
+  await page.click('.chat-turn[data-at="8"] .chat-ver button[aria-label="앞 판"]');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-at="8"] .chat-ver > span')?.textContent === '1/2');
+  await sleep(200);
+  step('‹ 로 앞의 답이 다시 보이고 그 판이 저장소에 남는다', mock.get('inference', `c.${id1}`).messages[8].ver === 0);
+  server.mode = 'down';
+  provoke(502);
+  await page.click('.chat-turn[data-at="8"] .chat-acts button:text-is("다시 생성")');
+  await page.waitForSelector('.toast, [role=alert]', { timeout: 5000 }).catch(() => null);
+  await settled(9);
+  server.mode = 'ok';
+  provoke(0);
+  const c6b = mock.get('inference', `c.${id1}`);
+  step('다시 생성이 아무것도 받지 못하면 그 앞에 보이던 답이 다시 보이고(판은 늘지 않는다), 내 말에 오류가 붙지 않는다',
+    (await ver(8)) === '1/2' && c6b.messages[8].ver === 0 && c6b.messages[8].alts?.length === 1 && !c6b.messages[7].error && !(await page.$('.chat-turn .reason')),
+    JSON.stringify({ ver: await ver(8), v: c6b.messages[8].ver, alts: c6b.messages[8].alts?.length, err: c6b.messages[7].error }));
+  const n9 = server.asked.length;
+  await page.click('.chat-turn[data-at="0"] .chat-acts button:text-is("편집")');
+  await page.waitForSelector('.chat-turn[data-at="0"] .chat-edit textarea');
+  const editing = await page.$eval('.chat-turn[data-at="0"] .chat-edit textarea', (b) => b.value);
+  await page.press('.chat-turn[data-at="0"] .chat-edit textarea', 'Escape');
+  await sleep(200);
+  const left9 = !(await page.$('.chat-edit')) && server.asked.length === n9 && (await page.$$('.chat-turn')).length === 9;
+  await page.click('.chat-turn[data-at="0"] .chat-acts button:text-is("편집")');
+  await page.waitForSelector('.chat-turn[data-at="0"] .chat-edit textarea');
+  await page.fill('.chat-turn[data-at="0"] .chat-edit textarea', '안녕!');
+  await shot('editing');
+  await page.press('.chat-turn[data-at="0"] .chat-edit textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-at="0"] .chat-ver > span')?.textContent === '2/2');
+  await settled(2);
+  const edited = server.asked[server.asked.length - 1];
+  const c7 = mock.get('inference', `c.${id1}`);
+  step('편집은 그 말을 제자리에서 다시 쓰게 하고(Esc 는 그대로 둔다), 보내면 거기서부터 새 판이 되어 고친 말만 묻는다; 앞의 판은 뒤의 판들과 함께 남는다',
+    editing === '안녕' && left9 && userOf(edited) === '[{"role":"user","content":"안녕!"}]' && c7.messages.length === 2
+      && c7.messages[0].alts?.[0]?.length === 9 && c7.messages[0].alts[0][8].alts?.length === 1, JSON.stringify({ editing, left9, asked: userOf(edited), n: c7.messages.length }));
+  await page.click('.chat-turn[data-at="0"] .chat-ver button[aria-label="앞 판"]');
+  await settled(9);
+  step('첫 말의 ‹ 가 편집 전의 대화 전체로, 그 안의 판(1/2)까지 그대로 돌아간다', (await ver(0)) === '1/2' && (await ver(8)) === '1/2', `${await ver(0)} ${await ver(8)}`);
+  await shot('versions');
+  await page.click('.chat-turn[data-at="1"] .chat-acts button:text-is("여기서 새 대화로")');
+  await page.waitForFunction((id) => location.pathname !== `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 2, id1);
+  const idB = new URL(page.url()).pathname.split('/').pop();
+  const cB = mock.get('inference', `c.${idB}`);
+  step('여기서 새 대화로는 그 차례까지의 대화를 새 대화로 열고(판 없이), 설정을 받는다; 앞의 대화는 그대로다',
+    !!cB && cB.title === '안녕 · 갈래' && cB.messages.length === 2 && !cB.messages.some((x) => x.alts) && cB.settings.system === '짧게 답하세요.'
+      && (await texts('.chat-head h2')).join() === '안녕 · 갈래' && mock.get('inference', `c.${id1}`).messages.length === 9, JSON.stringify(cB && { t: cB.title, n: cB.messages.length }));
+  await menuOf(`.chat-list li[data-chat="${idB}"]`);
+  await pick('지우기…');
+  await page.waitForSelector('dialog[open] button[type=submit].danger');
+  await page.click('dialog[open] button[type=submit].danger');
+  await page.waitForFunction(() => location.pathname === '/chat');
+  await page.click(`.chat-list li a[href="/chat/${id1}"]`);
+  await page.waitForFunction((id) => location.pathname === `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 9, id1);
   await menuOf(`.chat-list li[data-chat="${id1}"]`);
   await pick('이름 바꾸기…');
   await page.waitForSelector('dialog[open] input[name=title]');
@@ -147,9 +214,9 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && run1.body.goal.startsWith("The user's instruction for this conversation:\n짧게 답하세요.") && run1.body.goal.endsWith('<user>\n핸드북에서 찾아 줘\n</user>')
       && run1.body.title === '대화: 핸드북에서 찾아 줘', JSON.stringify(run1.body));
   step('실행이 도는 동안 답 자리에 그 진행이 서고 고르개는 잠긴다; 끝나면 넘긴 글이 답으로 그려지고(마크다운), 쓴 모델과 실행이 그 차례에 남는다',
-    /실행을 기다리는 중|답을 쓰는 중/.test(progress) && pickerBusy && cK.messages[1].content.startsWith('**받은 말**: 핸드북에서 찾아 줘')
+    /실행을 기다리는 중|답을 쓰는 중|· 모델 차례 \d/.test(progress) && pickerBusy && cK.messages[1].content.startsWith('**받은 말**: 핸드북에서 찾아 줘')
       && cK.messages[1].by === 'gemini-pro' && cK.messages[1].run === run1.id && !cK.messages[1].pending
-      && (await texts('.chat-turn[data-role=assistant] .chat-who')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
+      && (await texts('.chat-turn[data-role=assistant] .chat-who > span:first-child')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
       && !!(await page.$(`.chat-turn[data-run="${run1.id}"] a[href="/agents/runs/${encodeURIComponent(run1.id)}"]`))
       && !(await page.$eval('.chat-head select.chat-model', (s) => s.disabled)), JSON.stringify({ progress, m: cK.messages }));
   step('키로 답하는 실행의 블록은 핸드북 세션을 연다: 첫 차례는 새 대화로 내 말을 intake 에 싣고, 실행이 연 세션이 그 대화에 남는다',
@@ -208,6 +275,76 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     refused.includes('not a key you registered') && failedSaid.includes('the provider refused: overloaded') && cK4.messages[6]?.content.startsWith('**받은 말**: 없는 키로')
       && cK4.session === server.runs[server.runs.length - 1].session
       && !cK4.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), JSON.stringify({ refused, failedSaid }));
+  // a chat's block answers first (docs/inference.md §6): what it writes is drawn as it comes, its answer as soon as it is
+  // shown, while the run goes on with the handbook
+  server.runMode = 'writing';
+  await page.fill('.chat-compose textarea', '쓰는 중');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] .chat-text')?.textContent.includes('받은 말'));
+  await page.waitForSelector('.chat-turn[data-run][aria-busy] details.chat-thinking');
+  const writing = { text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join(), state: (await texts('.chat-turn[data-run][aria-busy] .chat-run-state')).join(),
+                   folded: await page.$eval('.chat-turn[data-run][aria-busy] details.chat-thinking', (d) => !d.open && d.querySelector('summary').textContent).catch(() => null) };
+  await page.click('.chat-turn[data-run][aria-busy] details.chat-thinking summary');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] details.chat-thinking[open] strong'));
+  writing.thought = (await texts('.chat-turn[data-run][aria-busy] details.chat-thinking .note-body')).join();
+  await shot('thinking');
+  await page.click('.chat-compose button:text-is("멈추기")');
+  await settled(9);
+  server.runMode = 'replied';
+  await page.fill('.chat-compose textarea', '먼저 답');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] .chat-run-state')?.textContent.startsWith('답했습니다'));
+  await sleep(150);
+  const replied = { strong: !!(await page.$('.chat-turn[data-run][aria-busy] .note-body strong')), text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join() };
+  await shot('replied');
+  await page.click('.chat-compose button:text-is("멈추기")');
+  await settled(11);
+  const cK5 = mock.get('inference', `c.${idK}`);
+  const runR = server.runs[server.runs.length - 1];
+  const declared = JSON.parse(process.env.SITE_JSON ?? 'null')?.apps?.find((a) => a.app === 'inference')?.values;
+  step('키의 블록은 먼저 답하는 대화의 것이다(reply): 쓰는 것이 오는 대로 그려지고, 답이 보이면 실행이 핸드북 일을 하는 동안에도 답으로 선다; 멈추면 받은 데까지 남는다',
+    writing.text.includes('받은 말') && /답을 쓰는 중/.test(writing.state) && replied.strong && replied.text.includes('먼저 답')
+      && cK5.messages[8]?.stopped && cK5.messages[10]?.content.startsWith('**받은 말**: 먼저 답') && cK5.messages[10].stopped,
+    JSON.stringify({ writing, replied, m: cK5.messages.slice(-4).map((x) => [x.role, x.content.slice(0, 20), x.stopped]) }));
+  step('모델이 보인 생각은 답 위에 \'생각\'으로 접혀 서고, 펼치면 마크다운으로 보이며, 차례에 남는다; 실행의 값(모델 차례, 적어 두는 간격, 생각)은 app.toml 의 [values] 다',
+    writing.folded === '생각' && writing.thought.includes('읽는 중') && cK5.messages[10]?.thinking?.includes('핸드북에 적는다')
+      && JSON.stringify(runR.body.flow.steps[0].reply) === JSON.stringify({ every: declared?.live, thinking: declared?.thinking })
+      && runR.body.grant.max_steps === declared?.steps && declared?.thinking === true,
+    JSON.stringify({ writing, reply: runR.body.flow.steps[0].reply, grant: runR.body.grant, declared, kept: cK5.messages[10]?.thinking }));
+  // pictures and files attached to a turn: into the sandbox under the conversation, shown under it, the pictures to the block
+  server.runMode = 'done';
+  const shownAttach = await shown('.chat-compose button:text-is("첨부…")');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.chat-compose button:text-is("첨부…")')]);
+  await chooser.setFiles([{ name: 'cat.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgo=', 'base64') },
+                          { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('메모') }]);
+  await page.waitForFunction(() => document.querySelectorAll('.chat-attached li').length === 2);
+  await page.$eval('.chat-compose textarea', (el) => {  // a screenshot pasted
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.chat-attached li').length === 3);
+  const chips = await texts('.chat-attached li .name');
+  await page.click('.chat-attached li:last-child button');
+  await page.fill('.chat-compose textarea', '이 그림 봐');
+  await shot('attached');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(13);
+  await sleep(200);
+  const cK6 = mock.get('inference', `c.${idK}`);
+  const runA = server.runs[server.runs.length - 1];
+  const sentTurn = cK6.messages[11] || {};
+  const cat = (sentTurn.files || []).find((f) => f.name === 'cat.png') || {};
+  step('첨부…(그리고 붙여넣은 스크린숏)는 다음 말에 실리고, 보내면 그 대화 밑 샌드박스(chat/<대화>/)에 올라가 그 말 아래 그림 · 파일로 선다; 그림은 블록에 보이고 모든 파일은 대화에 경로로 실린다',
+    shownAttach && JSON.stringify(chips) === JSON.stringify(['cat.png', 'note.txt', 'shot.png']) && server.uploads.length === 2
+      && server.uploads.every((u) => u.path.startsWith(`chat/${idK}/`)) && cat.type === 'image/png' && cat.path === server.uploads[0].path
+      && JSON.stringify(runA.body.flow.steps[0].pictures) === JSON.stringify([`/work/${cat.path}`])
+      && runA.body.goal.includes(`[attached: /work/${cat.path} (image/png), /work/chat/${idK}/`) && runA.body.goal.includes('note.txt (text/plain)')
+      && !!(await page.$(`.chat-turn[data-at="11"] .chat-files img[src*="files/raw?path=chat%2F"]`)) && !!(await page.$('.chat-turn[data-at="11"] .chat-files a.chat-file'))
+      && !(await page.$('.chat-attached li')), JSON.stringify({ shownAttach, chips, uploads: server.uploads, files: sentTurn.files, pictures: runA.body.flow.steps[0].pictures }));
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemma-test' });
+  await sleep(200);
+  step('이 사이트의 모델이 답하는 대화에는 첨부가 없다(글만 받는다)', !(await shown('.chat-compose button:text-is("첨부…")')));
   server.mode = 'absent';
   mock.put('inference', 'settings', {});
   await page.click('.page-head button:text-is("새 대화")');

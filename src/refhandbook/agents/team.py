@@ -495,7 +495,11 @@ class Team:
                             "asked": effort_of(grant, n), "steps": _attr(n, "steps", 0),
                             "usage": _attr(n, "usage", {}),
                             "goal": n["content"][:200], "began": _attr(n, "created_at"), "ended": _attr(n, "ended"),
-                            "handed": first(handed.get(n["id"])), "children": walk(n["id"])})
+                            "handed": first(handed.get(n["id"])), "children": walk(n["id"]),
+                            # a chat's block (flows: reply): what it has written so far, its answer once shown, what it is
+                            # at, what it has shown of its thinking
+                            **({"live": _attr(n, "live") or "", "reply": _attr(n, "reply"), "doing": _attr(n, "doing") or "",
+                                "thinking": _attr(n, "thinking") or ""} if _attr(n, "chat") else {})})
             return out
 
         def first(p: dict[str, Any] | None) -> dict[str, Any] | None:

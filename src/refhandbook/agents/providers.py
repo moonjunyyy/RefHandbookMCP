@@ -11,11 +11,18 @@ unless the administrator lists the host in RHB_AGENT_PRIVATE_ENDPOINTS (a model 
 Each adapter maps one neutral shape onto its API:
 
     history  — a list of provider-native entries, appended to and never edited (the transcript);
-    user(t)  — the native entry for a user text;
+    user(t)  — the native entry for a user text, with the pictures it shows (Picture);
     results  — the native entries answering every tool call of the last step (plus optional text,
-               placed after the results: the append-only place for reminders and new mail);
+               placed after the results: the append-only place for reminders and new mail), with the
+               pictures a call gave (the read tool's of an image file);
     step()   — one model turn: returns the native entries to append, the text, the tool calls and
-               the usage.
+               the usage. With Options.live it is streamed (server-sent events) and `live` hears what
+               the user would be shown so far: the turn's text, or what it has written of the reply
+               tool's text (LIVE_TOOL); a stream that breaks is asked again whole.
+
+A picture goes where the provider takes one: Claude an image block (also inside a tool_result),
+Gemini an inlineData part after the function responses, OpenAI a user message after the tool
+outputs (image_url, input_image) — the one place both of its formats take a picture.
 
 The provider's own turn is appended verbatim: Anthropic thinking blocks, OpenAI reasoning items
 (with encrypted content; the store is off) and Gemini thought signatures go back exactly as they
@@ -69,6 +76,15 @@ def _put(body: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
     body[leaf] = value
 
 
+def _reasoning(d: dict[str, Any]) -> str:
+    """What an OpenAI-compatible server says of its model's reasoning in a message or a delta, where it says it:
+    reasoning_content (vLLM, DeepSeek) or reasoning (OpenRouter)."""
+    for k in ("reasoning_content", "reasoning"):
+        if isinstance(d.get(k), str):
+            return d[k]
+    return ""
+
+
 def _drop(body: dict[str, Any], path: tuple[str, ...]) -> None:
     """Remove the field at `path`, and the objects it leaves empty."""
     if not path or path[0] not in body:
@@ -97,6 +113,21 @@ class ToolCall:
 
 
 @dataclass
+class Picture:
+    """A picture the model is shown: its bytes in base64 and its media type, and what it is (a path, a file's name)."""
+    mime: str
+    data: str
+    name: str = ""
+
+
+# a picture by its file's ending, of the kinds every provider takes; one of them at most PICTURE_BYTES (5 MB as base64,
+# what Claude takes on every platform)
+PICTURE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+PICTURE_BYTES = 3_750_000
+LIVE_TOOL = "reply"  # the tool whose `text` the user is shown as it is written (agents/crew.py: a chat's answer)
+
+
+@dataclass
 class Step:
     native: list[Any]
     text: str
@@ -105,6 +136,7 @@ class Step:
     stop: str
     refusal: bool = False
     effort: str | None = None  # the effort level sent (None: none was); a refusing model gets another
+    thinking: str = ""  # what the provider showed of its thinking (a summary), where it was asked to (Options.think)
 
 
 @dataclass
@@ -115,6 +147,101 @@ class Options:
     trim: bool = False  # clear old tool results (Anthropic: server-side context editing)
     keep_results: int = 6  # with trim on the client side: tool results kept whole
     agent: dict[str, Any] = field(default_factory=dict)  # for the fake adapter
+    live: Callable[[str], None] | None = None  # stream the turn; hears what the user is shown of it so far
+    think: bool = False  # ask the provider to show its thinking, where it can (Adapter.thoughts_path)
+    thought: Callable[[str], None] | None = None  # with live: hears what it has shown of its thinking so far
+
+
+class StreamBroken(Exception):
+    """A stream that does not read as its provider's: the turn is asked again whole."""
+
+
+def _sse(line: str) -> Any:
+    """The JSON of a server-sent event's `data:` line; None for any other line and for [DONE]."""
+    if not line.startswith("data:"):
+        return None
+    d = line[5:].strip()
+    if not d or d == "[DONE]":
+        return None
+    try:
+        return json.loads(d)
+    except ValueError as e:
+        raise StreamBroken(f"a data line that is not JSON: {d[:200]}") from e
+
+
+def _events(r: Response) -> list[Any]:
+    return [x for x in (_sse(line) for line in r.text.splitlines()) if x is not None]
+
+
+def _partial_text(raw: str) -> str | None:
+    """The `text` field of a tool call's arguments as far as they are written (a JSON object cut anywhere): None
+    before the field begins."""
+    m = re.search(r'"text"\s*:\s*"', raw)
+    if not m:
+        return None
+    esc = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", '"': '"', "\\": "\\", "/": "/"}
+    out, i = [], m.end()
+    while i < len(raw):
+        c = raw[i]
+        if c == '"':
+            break
+        if c == "\\":
+            if i + 1 >= len(raw):
+                break
+            e = raw[i + 1]
+            if e == "u":
+                try:
+                    out.append(chr(int(raw[i + 2:i + 6], 16)) if i + 6 <= len(raw) else "")
+                except ValueError:
+                    break
+                if i + 6 > len(raw):
+                    break
+                i += 6
+                continue
+            out.append(esc.get(e, e))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+class _Live:
+    """What the user is shown of a turn while it is written: what it has written of the reply tool's text, once it
+    calls that tool, else its text. `hear` is told each time that changes."""
+
+    def __init__(self, hear: Callable[[str], None], thought: Callable[[str], None] | None = None):
+        self.hear, self.thought, self.text, self.said, self.thinking = hear, thought, "", "", ""
+        self.calls: dict[Any, list[str]] = {}  # the turn's tool calls as they are written: key → [name, raw arguments]
+
+    def add_text(self, s: str) -> None:
+        if s:
+            self.text += s
+            self._tell()
+
+    def add_thought(self, s: str) -> None:
+        """What the provider shows of its thinking, as it comes (Options.think)."""
+        if s:
+            self.thinking += s
+            if self.thought is not None:
+                self.thought(self.thinking)
+
+    def tool(self, key: Any, name: str) -> None:
+        self.calls.setdefault(key, [name, ""])
+
+    def add_args(self, key: Any, s: str) -> None:
+        if key in self.calls and s:
+            self.calls[key][1] += s
+            if self.calls[key][0] == LIVE_TOOL:
+                self._tell()
+
+    def _tell(self) -> None:
+        reply = next((t for t in (_partial_text(raw) for name, raw in self.calls.values() if name == LIVE_TOOL)
+                      if t is not None), None)
+        shown = reply if reply is not None else self.text
+        if shown != self.said:
+            self.said = shown
+            self.hear(shown)
 
 
 class ProviderError(Exception):
@@ -198,11 +325,36 @@ class Adapter:
     usage_within: dict[str, str] = {}
     # its thinking is not bounded by the grant's limits: the approval page says so (docs/agents.md §5)
     thinking_unbounded = False
+    # Options.think: where the request asks to be shown the thinking, with what; how its errors name that field
+    thoughts_path: tuple[str, ...] = ()
+    thoughts_value: Any = None
+    thoughts_names: tuple[str, ...] = ()
 
     def __init__(self, base_url: str | None = None):
         self.base = (base_url or self.default_url).rstrip("/")
         self.custom = bool(base_url) and self.base != self.default_url
         self.refused: dict[str, set[str]] = {}  # model → the effort levels it refused
+        self.no_thoughts: set[str] = set()  # models that refused to be asked for their thinking
+
+    def _thoughts(self, body: dict[str, Any], model: str, opts: Options) -> bool:
+        """Ask in `body` to be shown the thinking (opts.think), where the provider can and `model` has not refused it.
+        Whether it was asked."""
+        if not (opts.think and self.thoughts_path) or model in self.no_thoughts:
+            return False
+        _put(body, self.thoughts_path, self.thoughts_value)
+        return True
+
+    def _thoughts_refused(self, r: Response, body: dict[str, Any], model: str, asked: bool) -> bool:
+        """Whether `r` refuses the ask for thinking: a 400 that names its field. It is then left out of `body`, for
+        this model from now on; the caller sends again."""
+        if not asked or r.status_code != 400:
+            return False
+        said = re.sub(r"[^a-z]", "", r.text.lower())
+        if not any(n in said for n in self.thoughts_names):
+            return False
+        self.no_thoughts.add(model)
+        _drop(body, self.thoughts_path)
+        return True
 
     def _effort(self, body: dict[str, Any], model: str, opts: Options) -> str | None:
         """Put into `body` the level to send for opts.effort: the first of effort_order that `model`
@@ -231,15 +383,50 @@ class Adapter:
         self.refused.setdefault(model, set()).add(level)
         return True
 
-    def user(self, text: str) -> list[Any]:
+    def user(self, text: str, pictures: list[Picture] | tuple[Picture, ...] = ()) -> list[Any]:
         raise NotImplementedError
 
-    def results(self, results: list[tuple[ToolCall, str, bool]], extra: str | None = None) -> list[Any]:
+    def results(self, results: list[tuple[ToolCall, str, bool]], extra: str | None = None,
+                pictures: dict[str, list[Picture]] | None = None) -> list[Any]:
         raise NotImplementedError
 
     async def step(self, http: Client, key: str, model: str, system: str, tools: list[ToolSpec],
                    history: list[Any], opts: Options) -> Step:
+        """One turn: streamed where opts.live asks for it, and asked again whole where the stream breaks."""
+        if opts.live is None:
+            return await self._step(http, key, model, system, tools, history, opts, None)
+        live = _Live(opts.live, opts.thought)
+        try:
+            return await self._step(http, key, model, system, tools, history, opts, live)
+        except StreamBroken as e:
+            log.warning("%s %s: the stream broke (%s); asked again whole", self.name, model, e)
+            if live.said:
+                opts.live("")
+            if live.thinking and opts.thought is not None:
+                opts.thought("")
+            return await self._step(http, key, model, system, tools, history, opts, None)
+
+    async def _step(self, http: Client, key: str, model: str, system: str, tools: list[ToolSpec],
+                    history: list[Any], opts: Options, live: _Live | None) -> Step:
         raise NotImplementedError
+
+    async def _post(self, http: Client, url: str, body: dict[str, Any], headers: dict[str, str],
+                    live: _Live | None) -> Response:
+        """The request, streamed into `live` where there is one (each event to _hear)."""
+        if live is None:
+            return await http.post(url, json=body, headers=headers)
+        return await http.stream(url, json=body, headers=headers, line=lambda x: self._heard(live, x))
+
+    def _heard(self, live: _Live, line: str) -> None:
+        try:
+            ev = _sse(line)
+        except StreamBroken:
+            return  # the whole stream is read again at its end, where it is refused
+        if ev is not None:
+            self._hear(live, ev)
+
+    def _hear(self, live: _Live, ev: Any) -> None:
+        """One event of the stream, told to `live`."""
 
     async def catalog(self, http: Client, key: str) -> dict[str, dict[str, Any]]:
         """The provider's model list: model → what it says of the model (effort: the levels it takes;
@@ -265,6 +452,12 @@ class Anthropic(Adapter):
     default_url = ANTHROPIC_URL
     effort_path = ("output_config", "effort")
     effort_names = ("effort",)
+    # adaptive thinking, its summary shown: the latest models think without asking but show nothing unless asked
+    # (platform.claude.com/docs/en/build-with-claude/thinking: display "summarized"); one that thinks only with a
+    # budget refuses it, and is not asked again
+    thoughts_path = ("thinking",)
+    thoughts_value = {"type": "adaptive", "display": "summarized"}
+    thoughts_names = ("thinking",)
 
     def __init__(self, base_url: str | None = None):
         super().__init__(base_url)
@@ -278,18 +471,82 @@ class Anthropic(Adapter):
             h["anthropic-beta"] = ",".join(betas)
         return h
 
-    def user(self, text: str) -> list[Any]:
-        return [{"role": "user", "content": [{"type": "text", "text": text}]}]
+    @staticmethod
+    def _image(p: Picture) -> dict[str, Any]:
+        return {"type": "image", "source": {"type": "base64", "media_type": p.mime, "data": p.data}}
 
-    def results(self, results: list[tuple[ToolCall, str, bool]], extra: str | None = None) -> list[Any]:
-        content: list[dict[str, Any]] = [
-            {"type": "tool_result", "tool_use_id": c.id, "content": text, **({"is_error": True} if err else {})}
-            for c, text, err in results]
+    def user(self, text, pictures=()):  # noqa: ANN001
+        return [{"role": "user", "content": [*(self._image(p) for p in pictures), {"type": "text", "text": text}]}]
+
+    def results(self, results, extra=None, pictures=None):  # noqa: ANN001
+        content: list[dict[str, Any]] = []
+        for c, text, err in results:
+            shown = (pictures or {}).get(c.id) or []
+            body: Any = [{"type": "text", "text": text or "(a picture)"}, *(self._image(p) for p in shown)] if shown else text
+            content.append({"type": "tool_result", "tool_use_id": c.id, "content": body, **({"is_error": True} if err else {})})
         if extra:
             content.append({"type": "text", "text": extra})
         return [{"role": "user", "content": content}]
 
-    async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+    def _hear(self, live, ev):  # noqa: ANN001
+        t = ev.get("type")
+        if t == "content_block_start" and (ev.get("content_block") or {}).get("type") == "tool_use":
+            live.tool(ev.get("index"), ev["content_block"].get("name", ""))
+        elif t == "content_block_delta":
+            d = ev.get("delta") or {}
+            if d.get("type") == "text_delta":
+                live.add_text(d.get("text", ""))
+            elif d.get("type") == "input_json_delta":
+                live.add_args(ev.get("index"), d.get("partial_json", ""))
+            elif d.get("type") == "thinking_delta":
+                live.add_thought(d.get("thinking", ""))
+
+    @staticmethod
+    def _streamed(r: Response) -> dict[str, Any]:
+        """The message a stream of events makes (as the API would have answered it whole)."""
+        msg: dict[str, Any] | None = None
+        blocks: dict[int, dict[str, Any]] = {}
+        raw: dict[int, str] = {}
+        for ev in _events(r):
+            t = ev.get("type")
+            if t == "error":
+                e = ev.get("error") or {}
+                overloaded = e.get("type") in ("overloaded_error", "api_error", "rate_limit_error")
+                raise ProviderError(f"anthropic: {e.get('type')}: {e.get('message', '')}", status=529 if overloaded else 0,
+                                    retryable=overloaded)
+            if t == "message_start":
+                msg = dict(ev.get("message") or {})
+            elif t == "content_block_start":
+                blocks[ev["index"]] = dict(ev.get("content_block") or {})
+            elif t == "content_block_delta":
+                b, d = blocks[ev["index"]], ev.get("delta") or {}
+                kind = d.get("type")
+                if kind == "text_delta":
+                    b["text"] = b.get("text", "") + d.get("text", "")
+                elif kind == "input_json_delta":
+                    raw[ev["index"]] = raw.get(ev["index"], "") + d.get("partial_json", "")
+                elif kind == "thinking_delta":
+                    b["thinking"] = b.get("thinking", "") + d.get("thinking", "")
+                elif kind == "signature_delta":
+                    b["signature"] = b.get("signature", "") + d.get("signature", "")
+                elif kind == "citations_delta":
+                    b.setdefault("citations", []).append(d.get("citation"))
+            elif t == "content_block_stop":
+                i = ev["index"]
+                if i in raw:
+                    try:
+                        blocks[i]["input"] = json.loads(raw[i] or "{}")
+                    except ValueError as e:
+                        raise StreamBroken(f"a tool's arguments that are not JSON: {raw[i][:200]}") from e
+            elif t == "message_delta" and msg is not None:
+                msg.update({k: v for k, v in (ev.get("delta") or {}).items() if v is not None})
+                msg["usage"] = {**(msg.get("usage") or {}), **(ev.get("usage") or {})}
+        if msg is None:
+            raise StreamBroken("no message_start")
+        msg["content"] = [blocks[i] for i in sorted(blocks)]
+        return msg
+
+    async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
         # the system prompt and the tools never change within an agent's life, the history is only
         # appended to: top-level cache_control caches the whole prefix up to the last block
         body: dict[str, Any] = {
@@ -299,6 +556,7 @@ class Anthropic(Adapter):
         }
         betas = []
         level = self._effort(body, model, opts)
+        asked = self._thoughts(body, model, opts)
         if opts.trim:
             betas.append(TRIM_BETA)
             body["context_management"] = {"edits": [{"type": "clear_tool_uses_20250919"}]}
@@ -306,28 +564,33 @@ class Anthropic(Adapter):
             betas.append(FALLBACK_BETA)  # a safety decline is retried on another model in the same call
             body["fallbacks"] = "default"
         url = f"{self.base}/messages"
-        r = await http.post(url, json=body, headers=self._headers(key, betas))
+        if live is not None:
+            body["stream"] = True
+        r = await self._post(http, url, body, self._headers(key, betas), live)
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
+            elif self._thoughts_refused(r, body, model, asked):
+                asked = False
             elif r.status_code == 400 and "fallbacks" in body and "fallback" in r.text:
                 self.no_fallback.add(model)  # not offered to this account or model: go on without it
                 body.pop("fallbacks")
                 betas.remove(FALLBACK_BETA)
             else:
                 break
-            r = await http.post(url, json=body, headers=self._headers(key, betas))
-        d = _check(r, "anthropic")
+            r = await self._post(http, url, body, self._headers(key, betas), live)
+        d = _check(r, "anthropic") if live is None or r.status_code != 200 else self._streamed(r)
         content = d.get("content") or []
         calls = [ToolCall(b["id"], b["name"], b.get("input") or {}) for b in content if b.get("type") == "tool_use"]
         text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
+        thinking = "\n\n".join(b["thinking"] for b in content if b.get("type") == "thinking" and b.get("thinking"))
         u = d.get("usage") or {}
         usage = {"input": u.get("input_tokens", 0), "output": u.get("output_tokens", 0),
                  "cache_read": u.get("cache_read_input_tokens") or 0,
                  "cache_write": u.get("cache_creation_input_tokens") or 0}
         stop = d.get("stop_reason") or ""
         return Step([{"role": "assistant", "content": content}], text, calls, usage, stop, refusal=stop == "refusal",
-                    effort=level)
+                    effort=level, thinking=thinking)
 
     async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models?limit=100", headers=self._headers(key, [])), "anthropic")
@@ -359,6 +622,11 @@ class OpenAI(Adapter):
     effort_path = ("reasoning", "effort")
     effort_names = ("reasoningeffort",)
     usage_within = {"cache_read": "input", "reasoning": "output"}
+    # a summary of its reasoning ("auto": the most detailed the model gives); a model without reasoning refuses it
+    # (developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
+    thoughts_path = ("reasoning", "summary")
+    thoughts_value = "auto"
+    thoughts_names = ("summary",)
 
     def __init__(self, base_url: str | None = None) -> None:
         super().__init__(base_url)
@@ -367,14 +635,42 @@ class OpenAI(Adapter):
     def _headers(self, key: str) -> dict[str, str]:
         return _bearer(key)
 
-    def user(self, text: str) -> list[Any]:
-        return [{"role": "user", "content": [{"type": "input_text", "text": text}]}]
+    def user(self, text, pictures=()):  # noqa: ANN001
+        return [{"role": "user", "content": [*({"type": "input_image", "image_url": f"data:{p.mime};base64,{p.data}"}
+                                               for p in pictures), {"type": "input_text", "text": text}]}]
 
-    def results(self, results, extra=None):  # noqa: ANN001
+    def results(self, results, extra=None, pictures=None):  # noqa: ANN001
         out: list[Any] = [{"type": "function_call_output", "call_id": c.id, "output": text} for c, text, _ in results]
+        shown = [p for c, _, _ in results for p in (pictures or {}).get(c.id) or []]
+        if shown:
+            out += self.user("The pictures the tool calls above gave: " + ", ".join(p.name or p.mime for p in shown), shown)
         if extra:
             out += self.user(extra)
         return out
+
+    def _hear(self, live, ev):  # noqa: ANN001
+        t = ev.get("type")
+        if t == "response.output_item.added" and (ev.get("item") or {}).get("type") == "function_call":
+            live.tool(ev.get("output_index"), ev["item"].get("name", ""))
+        elif t == "response.output_text.delta":
+            live.add_text(ev.get("delta", ""))
+        elif t == "response.function_call_arguments.delta":
+            live.add_args(ev.get("output_index"), ev.get("delta", ""))
+        elif t == "response.reasoning_summary_part.added" and live.thinking:
+            live.add_thought("\n\n")  # the next part of the summary
+        elif t == "response.reasoning_summary_text.delta":
+            live.add_thought(ev.get("delta", ""))
+
+    @staticmethod
+    def _streamed(r: Response) -> dict[str, Any]:
+        for ev in reversed(_events(r)):
+            t = ev.get("type")
+            if t in ("response.completed", "response.incomplete") and isinstance(ev.get("response"), dict):
+                return ev["response"]
+            if t in ("response.failed", "error"):
+                e = (ev.get("response") or {}).get("error") or ev.get("error") or ev
+                raise ProviderError(f"openai: {e.get('message') or e}", retryable=False)
+        raise StreamBroken("no response.completed")
 
     @staticmethod
     def _replayable(item: dict[str, Any]) -> dict[str, Any]:
@@ -393,7 +689,7 @@ class OpenAI(Adapter):
         return [{**it, "output": "[older tool output elided; re-run or read the file if needed]"} if i in cut else it
                 for i, it in enumerate(items)]
 
-    async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+    async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
         body: dict[str, Any] = {
             "model": model, "instructions": system, "input": self._render(history, opts), "store": False,
             "tools": [{"type": "function", "name": t.name, "description": t.description, "parameters": t.schema,
@@ -401,24 +697,31 @@ class OpenAI(Adapter):
             "max_output_tokens": opts.max_output,
         }
         level = self._effort(body, model, opts)
+        asked = self._thoughts(body, model, opts)
         if model not in self.no_encrypted:
             body["include"] = ["reasoning.encrypted_content"]
         url = f"{self.base}/responses"
-        r = await http.post(url, json=body, headers=self._headers(key))
+        if live is not None:
+            body["stream"] = True
+        r = await self._post(http, url, body, self._headers(key), live)
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
+            elif self._thoughts_refused(r, body, model, asked):
+                asked = False
             elif r.status_code == 400 and "include" in body and ("encrypted" in _said(r) or "reasoning" in _said(r)):
                 self.no_encrypted.add(model)
                 body.pop("include")
             else:
                 break
-            r = await http.post(url, json=body, headers=self._headers(key))
-        d = _check(r, "openai")
+            r = await self._post(http, url, body, self._headers(key), live)
+        d = _check(r, "openai") if live is None or r.status_code != 200 else self._streamed(r)
         output = d.get("output") or []
-        calls, texts, refusal = [], [], False
+        calls, texts, thoughts, refusal = [], [], [], False
         for it in output:
-            if it.get("type") == "function_call":
+            if it.get("type") == "reasoning":
+                thoughts += [s.get("text", "") for s in it.get("summary") or [] if isinstance(s, dict) and s.get("text")]
+            elif it.get("type") == "function_call":
                 args, err = _args(it.get("arguments"))
                 calls.append(ToolCall(it["call_id"], it["name"], args, err))
             elif it.get("type") == "message":
@@ -435,7 +738,8 @@ class OpenAI(Adapter):
         stop = d.get("status", "")
         if stop == "incomplete":
             stop = "incomplete:" + str((d.get("incomplete_details") or {}).get("reason", ""))
-        return Step(list(output), "".join(texts), calls, usage, stop, refusal=refusal, effort=level)
+        return Step(list(output), "".join(texts), calls, usage, stop, refusal=refusal, effort=level,
+                    thinking="\n\n".join(thoughts))
 
     async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models", headers=self._headers(key)), "openai")
@@ -459,14 +763,60 @@ class OpenAIChat(Adapter):
         super().__init__(base_url)
         self.completion_param: set[str] = set()  # models that want max_completion_tokens, not max_tokens
 
-    def user(self, text: str) -> list[Any]:
-        return [{"role": "user", "content": text}]
+    def user(self, text, pictures=()):  # noqa: ANN001
+        if not pictures:
+            return [{"role": "user", "content": text}]
+        return [{"role": "user", "content": [*({"type": "image_url", "image_url": {"url": f"data:{p.mime};base64,{p.data}"}}
+                                               for p in pictures), {"type": "text", "text": text}]}]
 
-    def results(self, results, extra=None):  # noqa: ANN001
+    def results(self, results, extra=None, pictures=None):  # noqa: ANN001
         out: list[Any] = [{"role": "tool", "tool_call_id": c.id, "content": text} for c, text, _ in results]
+        shown = [p for c, _, _ in results for p in (pictures or {}).get(c.id) or []]
+        if shown:
+            out += self.user("The pictures the tool calls above gave: " + ", ".join(p.name or p.mime for p in shown), shown)
         if extra:
             out += self.user(extra)
         return out
+
+    def _hear(self, live, ev):  # noqa: ANN001
+        d = ((ev.get("choices") or [{}])[0] or {}).get("delta") or {}
+        if isinstance(d.get("content"), str):
+            live.add_text(d["content"])
+        live.add_thought(_reasoning(d))
+        for tc in d.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            if fn.get("name"):
+                live.tool(tc.get("index"), fn["name"])
+            live.add_args(tc.get("index"), fn.get("arguments") or "")
+
+    @staticmethod
+    def _streamed(r: Response) -> dict[str, Any]:
+        """The completion a stream of chunks makes (as the API would have answered it whole)."""
+        text, refusal, finish, usage, reasoning = "", "", "", {}, ""
+        calls: dict[int, dict[str, Any]] = {}
+        for ch in _events(r):
+            if ch.get("error"):
+                e = ch["error"]
+                raise ProviderError(f"openai-chat: {e.get('message') if isinstance(e, dict) else e}")
+            usage = ch.get("usage") or usage
+            for c in ch.get("choices") or []:
+                d = c.get("delta") or {}
+                text += d.get("content") or ""
+                refusal += d.get("refusal") or ""
+                reasoning += _reasoning(d)
+                for tc in d.get("tool_calls") or []:
+                    x = calls.setdefault(int(tc.get("index", len(calls))), {"id": "", "name": "", "arguments": ""})
+                    fn = tc.get("function") or {}
+                    x["id"] = x["id"] or tc.get("id") or ""
+                    x["name"] += fn.get("name") or ""
+                    x["arguments"] += fn.get("arguments") or ""
+                finish = c.get("finish_reason") or finish
+        msg: dict[str, Any] = {"content": text, **({"refusal": refusal} if refusal else {}),
+                               **({"reasoning_content": reasoning} if reasoning else {})}
+        if calls:
+            msg["tool_calls"] = [{"id": x["id"], "type": "function", "function": {"name": x["name"], "arguments": x["arguments"]}}
+                                 for _, x in sorted(calls.items())]
+        return {"choices": [{"message": msg, "finish_reason": finish}], "usage": usage}
 
     def _render(self, history: list[Any], opts: Options) -> list[Any]:
         if not opts.trim:
@@ -476,7 +826,7 @@ class OpenAIChat(Adapter):
         return [{**m, "content": "[older tool output elided; re-run or read the file if needed]"} if i in cut else m
                 for i, m in enumerate(history)]
 
-    async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+    async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
         body: dict[str, Any] = {
             "model": model, "messages": [{"role": "system", "content": system}, *self._render(history, opts)],
             "tools": [{"type": "function", "function": {"name": t.name, "description": t.description,
@@ -485,17 +835,21 @@ class OpenAIChat(Adapter):
         body["max_completion_tokens" if model in self.completion_param else "max_tokens"] = opts.max_output
         level = self._effort(body, model, opts)
         url = f"{self.base}/chat/completions"
-        r = await http.post(url, json=body, headers=_bearer(key))
+        if live is not None:
+            body.update(stream=True, stream_options={"include_usage": True})
+        r = await self._post(http, url, body, _bearer(key), live)
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
             elif r.status_code == 400 and "max_tokens" in body and "max_completion_tokens" in r.text:
                 self.completion_param.add(model)
                 body["max_completion_tokens"] = body.pop("max_tokens")
+            elif r.status_code == 400 and "stream_options" in body and "stream_options" in r.text:
+                body.pop("stream_options")  # a server that streams without saying the usage
             else:
                 break
-            r = await http.post(url, json=body, headers=_bearer(key))
-        d = _check(r, "openai-chat")
+            r = await self._post(http, url, body, _bearer(key), live)
+        d = _check(r, "openai-chat") if live is None or r.status_code != 200 else self._streamed(r)
         choice = (d.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         calls, native_calls = [], []
@@ -518,7 +872,7 @@ class OpenAIChat(Adapter):
                  "cache_read": (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0}
         stop = choice.get("finish_reason") or ""
         return Step([entry], text, calls, usage, stop, refusal=bool(msg.get("refusal")) or stop == "content_filter",
-                    effort=level)
+                    effort=level, thinking=_reasoning(msg))
 
     async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models", headers=_bearer(key)), "openai-chat")
@@ -576,23 +930,76 @@ class Gemini(Adapter):
     effort_names = ("thinkinglevel",)
     usage_within = {"cache_read": "input"}  # thoughtsTokenCount is apart from candidatesTokenCount
     thinking_unbounded = True  # the grant's limits do not set its thinking (the user's choice)
+    # its thought summaries, as parts marked thought (ai.google.dev/gemini-api/docs/generate-content/thinking#summaries)
+    thoughts_path = ("generationConfig", "thinkingConfig", "includeThoughts")
+    thoughts_value = True
+    thoughts_names = ("includethoughts",)
 
     def _headers(self, key: str) -> dict[str, str]:
         return {"content-type": "application/json", **({"x-goog-api-key": key} if key else {})}
 
-    def user(self, text: str) -> list[Any]:
-        return [{"role": "user", "parts": [{"text": text}]}]
+    @staticmethod
+    def _image(p: Picture) -> dict[str, Any]:
+        return {"inlineData": {"mimeType": p.mime, "data": p.data}}
 
-    def results(self, results, extra=None):  # noqa: ANN001
+    def user(self, text, pictures=()):  # noqa: ANN001
+        return [{"role": "user", "parts": [*(self._image(p) for p in pictures), {"text": text}]}]
+
+    def results(self, results, extra=None, pictures=None):  # noqa: ANN001
         parts: list[dict[str, Any]] = []
         for c, text, err in results:
             fr: dict[str, Any] = {"name": c.name, "response": {"error" if err else "output": text}}
             if not c.id.startswith("gemini-"):
                 fr["id"] = c.id
             parts.append({"functionResponse": fr})
+        for c, _, _ in results:  # after every response: each model that sees pictures takes them there
+            for p in (pictures or {}).get(c.id) or []:
+                parts += [{"text": f"The picture {c.name} gave: {p.name or p.mime}"}, self._image(p)]
         if extra:
             parts.append({"text": extra})
         return [{"role": "user", "parts": parts}]
+
+    def _hear(self, live, ev):  # noqa: ANN001
+        for i, p in enumerate(((ev.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []):
+            if "functionCall" in p and p["functionCall"].get("name") == LIVE_TOOL:
+                key = ("call", len(live.calls), i)
+                live.tool(key, LIVE_TOOL)
+                live.add_args(key, json.dumps(p["functionCall"].get("args") or {}, ensure_ascii=False))
+            elif "text" in p and p.get("thought"):
+                live.add_thought(p["text"])
+            elif "text" in p:
+                live.add_text(p["text"])
+
+    @staticmethod
+    def _streamed(r: Response) -> dict[str, Any]:
+        """The answer a stream of chunks makes: their parts in order, a text run joined where neither part carries a
+        thought signature (a signature goes back on the part it came with)."""
+        parts: list[dict[str, Any]] = []
+        out: dict[str, Any] = {}
+        finish = ""
+        chunks = _events(r)
+        if not chunks:
+            raise StreamBroken("no chunk")
+        for ch in chunks:
+            if ch.get("error"):
+                e = ch["error"]
+                raise ProviderError(f"gemini: {e.get('message') if isinstance(e, dict) else e}")
+            if ch.get("usageMetadata"):
+                out["usageMetadata"] = ch["usageMetadata"]
+            if ch.get("promptFeedback"):
+                out["promptFeedback"] = ch["promptFeedback"]
+            for c in (ch.get("candidates") or [])[:1]:
+                finish = c.get("finishReason") or finish
+                for p in (c.get("content") or {}).get("parts") or []:
+                    last = parts[-1] if parts else None
+                    if (last is not None and set(p) <= {"text", "thought"} and set(last) <= {"text", "thought"}
+                            and bool(p.get("thought")) == bool(last.get("thought"))):
+                        last["text"] = last.get("text", "") + p.get("text", "")
+                    else:
+                        parts.append(dict(p))
+        if parts or finish:
+            out["candidates"] = [{"content": {"role": "model", "parts": parts}, **({"finishReason": finish} if finish else {})}]
+        return out
 
     def _render(self, history: list[Any], opts: Options) -> list[Any]:
         if not opts.trim:
@@ -614,7 +1021,7 @@ class Gemini(Adapter):
             out.append({**c, "parts": parts})
         return out
 
-    async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+    async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
         body: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": system}]}, "contents": self._render(history, opts),
             "tools": [{"functionDeclarations": [{"name": t.name, "description": t.description,
@@ -622,12 +1029,18 @@ class Gemini(Adapter):
             "generationConfig": {"maxOutputTokens": opts.max_output},
         }
         level = self._effort(body, model, opts)
-        url = f"{self.base}/models/{model}:generateContent"
-        r = await http.post(url, json=body, headers=self._headers(key))
-        while self._effort_refused(r, model, level):
-            level = self._effort(body, model, opts)
-            r = await http.post(url, json=body, headers=self._headers(key))
-        d = _check(r, "gemini")
+        asked = self._thoughts(body, model, opts)
+        url = f"{self.base}/models/{model}:" + ("generateContent" if live is None else "streamGenerateContent?alt=sse")
+        r = await self._post(http, url, body, self._headers(key), live)
+        while True:
+            if self._effort_refused(r, model, level):
+                level = self._effort(body, model, opts)
+            elif self._thoughts_refused(r, body, model, asked):
+                asked = False
+            else:
+                break
+            r = await self._post(http, url, body, self._headers(key), live)
+        d = _check(r, "gemini") if live is None or r.status_code != 200 else self._streamed(r)
         cands = d.get("candidates") or []
         u = d.get("usageMetadata") or {}
         usage = {"input": u.get("promptTokenCount", 0), "output": u.get("candidatesTokenCount", 0),
@@ -637,16 +1050,19 @@ class Gemini(Adapter):
             return Step([], f"(blocked: {reason})", [], usage, str(reason), refusal=True, effort=level)
         content = cands[0].get("content") or {"role": "model", "parts": []}
         content.setdefault("role", "model")
-        calls, texts = [], []
+        calls, texts, thoughts = [], [], []
         for i, p in enumerate(content.get("parts") or []):
             if "functionCall" in p:
                 fc = p["functionCall"]
                 calls.append(ToolCall(fc.get("id") or f"gemini-{i}", fc["name"], fc.get("args") or {}))
-            elif "text" in p and not p.get("thought"):
+            elif "text" in p and p.get("thought"):
+                thoughts.append(p["text"])
+            elif "text" in p:
                 texts.append(p["text"])
         stop = cands[0].get("finishReason", "")
         return Step([content], "".join(texts), calls, usage, stop,
-                    refusal=stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"), effort=level)
+                    refusal=stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"), effort=level,
+                    thinking="\n\n".join(t for t in thoughts if t))
 
     async def _levels(self, http, key) -> list[str] | None:  # noqa: ANN001
         """The levels the API itself names for the effort field, read from its own description (Google's discovery
@@ -698,12 +1114,14 @@ class Fake(Adapter):
         self.policy = policy
         self.n = 0
 
-    def user(self, text):  # noqa: ANN001
-        return [{"role": "user", "text": text}]
+    def user(self, text, pictures=()):  # noqa: ANN001
+        return [{"role": "user", "text": text, **({"pictures": [p.name for p in pictures]} if pictures else {})}]
 
-    def results(self, results, extra=None):  # noqa: ANN001
-        return [{"role": "user", "results": [{"id": c.id, "name": c.name, "text": t, "error": e} for c, t, e in results],
-                 "text": extra or ""}]
+    def results(self, results, extra=None, pictures=None):  # noqa: ANN001
+        return [{"role": "user", "text": extra or "",
+                 "results": [{"id": c.id, "name": c.name, "text": t, "error": e,
+                              **({"pictures": [p.name for p in (pictures or {})[c.id]]} if (pictures or {}).get(c.id) else {})}
+                             for c, t, e in results]}]
 
     async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
         out = self.policy(opts.agent, history, system)
@@ -711,9 +1129,18 @@ class Fake(Adapter):
         for name, args in out.get("calls", []):
             self.n += 1
             calls.append(ToolCall(f"call{self.n}", name, args))
+        if opts.live is not None:  # as a stream would tell it: the thinking, the text, then the reply tool's text
+            live = _Live(opts.live, opts.thought)
+            if opts.think:
+                live.add_thought(out.get("thinking", ""))
+            live.add_text(out.get("text", ""))
+            for c in calls:
+                live.tool(c.id, c.name)
+                live.add_args(c.id, json.dumps(c.args, ensure_ascii=False))
         entry = {"role": "assistant", "text": out.get("text", ""), "calls": [c.__dict__ for c in calls]}
         n_in = sum(len(json.dumps(h)) for h in history) // 4
-        return Step([entry], out.get("text", ""), calls, {"input": n_in, "output": 10}, "tool_use" if calls else "end")
+        return Step([entry], out.get("text", ""), calls, {"input": n_in, "output": 10}, "tool_use" if calls else "end",
+                    thinking=out.get("thinking", "") if opts.think else "")
 
     async def catalog(self, http, key):  # noqa: ANN001
         return {"fake": {}}

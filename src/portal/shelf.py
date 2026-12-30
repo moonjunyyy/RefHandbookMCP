@@ -368,7 +368,8 @@ def install(app: FastAPI, shelf: Shelf, *, origin: str, who: Callable[[Request],
     def drawn(a: App, at: str = "") -> dict[str, Any]:
         """What the frame mounts of an app (as /auth/api/v1/me says it of the site's own); `at`: the address of one to try."""
         base = f"/apps/{a.id}/"
-        return {"app": a.id, "module": a.module.replace(base, base + at, 1), "paths": [base + at] if at else list(a.pages)}
+        return {"app": a.id, "module": a.module.replace(base, base + at, 1), "paths": [base + at] if at else list(a.pages),
+                **({"values": dict(a.values)} if a.values else {})}
 
     @route("GET", f"{API}/shelf")
     async def stands(request: Request) -> Any:

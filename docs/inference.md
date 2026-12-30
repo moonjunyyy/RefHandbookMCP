@@ -54,6 +54,14 @@
 - **답**은 오는 대로 그려진다(이 사이트의 모델; 키의 답은 §6). '멈추기'(또는 Esc)는 요청을 끊는다 — 서버는 연결이 끊기면 생성을 멈춘다 — 받은 데까지가
   '멈춤' 표시와 함께 남는다.
 - **실패**: 그 차례 아래에 까닭과 '다시 시도'가 선다. 보낸 말은 남는다.
+- **판**(2026-12-30): 차례마다 그 줄의 끝에 할 일이 선다 — 내 말은 '편집'(제자리에서 다시 쓰고 Enter · '보내기'로
+  보낸다, Esc 는 그대로 둔다), 모델의 말은 '다시 생성', 어느 차례든 '여기서 새 대화로'. 같은 것이 차례의 오른쪽 단추 메뉴에도
+  있다. 편집과 다시 생성은 그 차례부터의 대화를 새 판으로 만들고, 앞의 판은 그 뒤의 차례들과 함께 남아 그 차례 위의
+  ‹ 2/3 › 로 오간다. 보내는 것은 보이는 판뿐이다. 새 판이 아무것도 받지 못하면(실패 · 멈춤) 앞의 판이 다시 보인다.
+  '여기서 새 대화로'는 그 차례까지 보이는 차례들(판 없이)과 설정으로 새 대화를 열고(이름 `<이름> · 갈래`), 앞의 대화는
+  그대로다 — 키로 이어 갈 때는 새 RefHandbook 세션에서 시작한다. 답을 받는 동안에는 이 할 일들이 숨는다.
+  추론서버는 대화의 앞부분 중 캐시와 같은 데까지는 그대로 쓰고 나머지만 다시 계산하므로(엔진: 가장 긴 공통 앞부분) 판을
+  바꿔도 같은 `session` 을 보낸다.
 - **설정**(대화마다): 시스템 지시, 온도, top_p, 최대 토큰. 새 대화는 마지막으로 정한 설정을 받는다. 온도 · top_p · 최대
   토큰은 이 사이트의 모델에만 간다 — 키의 모델에는 시스템 지시만 간다(설정 창이 그렇게 말한다).
 - **키**: `n` 새 대화, `/` 쓰는 칸, Esc 멈추기, `?` 키 목록.
@@ -65,7 +73,7 @@
 | 키 | 값 |
 |---|---|
 | `chats` | `{ list: [{ id, title, updated }] }` — 최근 것부터 |
-| `c.<id>` | `{ id, title, created, updated, settings, session?, messages: [{ role, content, at, stopped?, cut?, error?, by?, run?, pending?, outcome? }] }` — `by` 답을 쓴 모델, `run` 키로 답한 실행, `pending` 그 실행이 아직 도는 중, `outcome` 실행이 답보다 덜 넘겼을 때(`partial` · `failed`); `session` 그 대화의 마지막 키 차례가 일한 RefHandbook 세션(§6) |
+| `c.<id>` | `{ id, title, created, updated, settings, session?, messages: [{ role, content, at, stopped?, cut?, error?, by?, run?, pending?, outcome?, alts?, ver?, from? }] }` — `by` 답을 쓴 모델, `run` 키로 답한 실행, `pending` 그 실행이 아직 도는 중, `outcome` 실행이 답보다 덜 넘겼을 때(`partial` · `failed`); `session` 그 대화의 마지막 키 차례가 일한 RefHandbook 세션(§6); `messages` 는 보이는 판이고, 판이 갈린 차례의 `alts` 는 그 차례부터의 다른 판들(각각 차례들의 목록), `ver` 는 모든 판 가운데 이 판의 자리, `from` 은 이 판을 만들기 전에 보이던 판 |
 | `settings` | 새 대화가 받는 설정 `{ system, temperature, top_p, max_tokens, on? }` — `on`: `{ key, model }` 고른 키의 모델, `null` 이 사이트의 모델, 없으면 고르지 않음 |
 
 페이지는 먼저 계정이 가진 키의 목록을 읽고(`store.keys()`, docs/frame.md §1.8) 거기 있는 키만 묻는다 — 첫 방문에 없는 키를
@@ -94,12 +102,26 @@
 
 | 단계 | 무엇이 |
 |---|---|
-| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps: 24 } }` — flow 는 블록 하나(`answer`, 팀 아님)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`, 그 명령은 "핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤, 마지막 말에 그 말의 언어로 답하고 답을 finish 의 text 로" (`apps/inference/src/onkey.ts`). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
+| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps: <steps> } }` — flow 는 블록 하나(`answer`, 팀 아님)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`(러너가 그 앞 flows.MAX_SAID 자를 받는다), `reply: { every: <live>, thinking: <thinking> }`, 이번 말의 그림(`image/…`)이 있으면 `pictures: [/work/…]`(러너가 보이지 못하는 것은 브리핑에 그렇다고 적는다); 그 명령은 "먼저 답하라: 답이 서면 reply 로 내고(쓰는 대로 보인다), 그다음 핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤 finish(그 text 는 비워도 된다)" (`apps/inference/src/onkey.ts`, 2026-12-30 U48). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`; 첨부가 있는 말은 `[attached: /work/… (형식), …]`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
 | 핸드북 세션 | 러너가 블록의 첫 브리핑에서 세션을 연다(start 와 같이, 리뷰 자리 없이 — docs/agents.md "A block in a RefHandbook session"): 그 대화의 지난 세션에서 이어 가고, 이번 말이 intake 가 된다. 모델은 큐 · 원장 도구(pop · ack · push · add · set · link · query …)를 받고, 블록이 끝나면 러너가 세션을 닫는다. 실행이 연 세션(`GET …/runs/{run}` 의 `session`)은 대화에 `session` 으로 남아 다음 차례가 거기서 잇는다 — 첫 차례는 새 대화다 |
-| 따라가기 | `GET /agents/api/v1/runs/{run}` 을 0.7–2초마다: 도는 동안 답 자리에 '실행을 기다리는 중' · '답을 쓰는 중 · 모델 차례 n'(실행 나무의 steps 합), 끝나면(`done`) `result.text` 가 답이다 — 마크다운으로, 한 번에 온다 |
-| 멈추기 | `POST …/runs/{run}/cancel`; 받은 것이 없으니 답은 남지 않고 보낸 말은 남는다 |
+| 따라가기 | `GET /agents/api/v1/runs/{run}` 을 `look` 초마다. 블록은 대화의 것이라(docs/agents.md "A chat's block") 그 차례들이 스트림으로 오고, 실행 나무의 블록이 `live`(지금까지 쓴 것: 그 차례의 글, reply 를 부르면 reply 의 글) · `reply`(낸 답) · `doing`(그 걸음의 도구들) · `thinking`(모델이 보인 생각의 요약)을 준다. 답 자리에 `live` 가 쓰이는 대로, `reply` 가 서면 그것이 그려지고, 생각은 답 위에 '생각'으로 접혀 서며(펼치면 오는 대로 늘고, 차례의 `thinking` 으로 남는다), 그 아래 진행은 '답을 쓰는 중 · 모델 차례 n' · '<도구들> · 모델 차례 n' · '답했습니다 · 핸드북에 적는 중'. 끝나면(`done`) `reply`, 없으면 `result.text` 가 답이다. 답이 선 뒤에도 실행이 핸드북 일을 마칠 때까지는 다음 말을 보내지 않는다(다음 차례가 그 세션에서 잇는다) |
+| 멈추기 | `POST …/runs/{run}/cancel`; 그때까지 쓰인 것이 '멈춤'과 함께 남고(없으면 남는 답이 없다) 보낸 말은 남는다 |
 | 떠나기 | 실행은 이어진다. 차례는 `run` 과 `pending` 을 가지고 저장소에 남고, 그 대화를 다시 열면 그 실행을 따라가 답을 받는다 |
 | 실패 | 시작이 거절되면(없는 키 등) 서버의 말이, 실행이 `failed` 로 끝나면 그 까닭이 그 차례 아래에 다시 시도와 함께 선다 |
+
+**첨부**(2026-12-30 U49): 키의 모델이 답하는 대화에서 '첨부…'(쓰는 칸 아래), 붙여넣기(스크린숏), 쓰는 칸에 끌어 놓기로
+파일을 다음 말에 싣는다(한 말에 `files` 개까지; 실린 것은 쓰는 칸 위에 이름과 크기로 서고 ×로 뺀다). 보내면 그 사람의 샌드박스
+`chat/<대화 id>/<때>-<이름>` 에 올라가고(`/agents/api/v1/files/upload`, docs/files.md §2 — 다 올라가지 않으면 보내지 않는다),
+말은 `files: [{ path, name, type, size }]` 를 가진다. 그 말 아래 그림(`image/…`)은 그림으로, 다른 파일은 이름으로
+서고 누르면 연다(`files/raw`). 블록은 그 말의 그림을 브리핑과 함께 보고, 모든 첨부는 goal 에 경로로 실려 블록이 read 로 연다
+(그림 파일의 read 는 그림을 보인다). 이 사이트의 모델은 글만 받아 '첨부…'가 없고, 첨부가 있는 말을 그 모델에 보내면 그렇게
+말한다. 편집한 말은 원래 말의 첨부를 지닌다. 대화를 지워도 샌드박스의 파일은 남는다(갈라 낸 대화가 같은 파일을 가리킬 수 있다).
+
+**값**(2026-12-30 U50 · U51): 위의 `steps` · `live` · `look` · `thinking` · `files`, 그리고 대화의 이름이 되는 첫 말의 글자 수
+`title_chars`, 손으로 바꾸는 이름의 길이 `title_max` 는 `apps/inference/app.toml` 의 `[values]` 에 있고(docs/apps.md "모듈이 읽는 값"), 화면은 그것을 이름으로 읽는다.
+코드에는 대신할 값이 없다: 하나라도 없으면 대화가 열리지 않고 없는 이름을 말한다. 러너 쪽의 한도(한 블록의 그림
+flows.MAX_PICTURES, 받아들이는 말 flows.MAX_SAID, 그림 하나의 크기 providers.PICTURE_BYTES)는 실행이 무엇을 청할 수 있는지의
+한도라 러너의 것이다. `files` 가 MAX_PICTURES 를 넘으면 그만큼의 그림을 실은 말의 실행은 거절되고 그 까닭이 선다.
 
 블록은 그 사람의 다른 에이전트와 같다: 핸드북 카드(lookup, open_entry)와 샌드박스를 쓸 수 있고, 실행은 에이전트 페이지의 실행
 목록에 '대화: …' 로 남는다(답의 '실행 보기'가 그 페이지다). 토큰은 실행의 사용량으로 센다 — 세션에서 일하는 만큼(intake, 노드
@@ -109,9 +131,9 @@
 
 - 실제 nginx 와 추론서버 사이의 연결(검사는 모의 업스트림이다) — 배포 뒤 확인한다.
 - 대화마다 어댑터 · prompt 고르기: 서버에는 `adapter` 확장이 있지만 화면에는 아직 없다.
-- 키로 답할 때: 토큰 스트리밍(답은 실행이 끝나야 온다), 온도 · top_p · 최대 토큰, 이미지 만들기(Gemini 이미지 모델) 도구,
-  대화마다 비용 한도 — 모두 아직이다. 실제 러너 · 제공자와의 연결도 모의 실행으로만 시험했다(러너의 세션 열기 · 도구 · 닫기는
-  가짜 제공자로 tests/refhandbook/test_agents.py 에서 시험했다).
+- 키로 답할 때: 온도 · top_p · 최대 토큰, 이미지 만들기(Gemini 이미지 모델) 도구, 대화마다 비용 한도 — 아직이다. 실제
+  러너 · 제공자와의 연결은 모의 실행으로만 시험했다: 러너의 세션 열기 · 도구 · 닫기 · 그림 · reply 는 가짜 제공자로, 제공자
+  넷의 스트림을 되짜는 것은 문서의 꼴로 만든 이벤트로 tests/refhandbook/test_agents.py 에서 시험했다.
 
 ## 8. 공지 초안 (다음 판)
 

@@ -18,8 +18,25 @@
 .chat-turn { min-width: 0; max-width: var(--measure); }
 .chat-turn[data-role=user] { justify-self: end; padding: var(--s2) var(--s3); border-radius: var(--panel-radius); background: var(--soft); }
 .chat-turn[data-role=user] .chat-text { white-space: pre-wrap; }
-.chat-who { margin: 0 0 var(--s1); font-size: var(--small-size); color: var(--muted); }
+.chat-who { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3);
+            margin: 0 0 var(--s1); font-size: var(--small-size); color: var(--muted); }
+/* what is done with a turn, at the end of its line (frame R30): its versions ‹ 2/3 ›, write again, answer again, a new chat
+   from here; not while one is answered */
+.chat-acts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s3); }
+.chat-acts button.link { font-size: inherit; color: var(--muted); }  /* quiet beside the turns, the accent on the one pointed at */
+.chat-turn:is(:hover, :focus-within) .chat-acts button.link:not(:disabled) { color: var(--accent); }
+.chat-ver { display: inline-flex; align-items: baseline; gap: var(--s1); font-variant-numeric: tabular-nums; }
+.chat-ver button.link:disabled { color: var(--muted); opacity: .5; text-decoration: none; cursor: default; }
+.chat-log.busy .chat-acts { display: none; }
+/* a turn written again in its place: as wide as the turns may be, the field the frame's long one */
+.chat-turn:has(> .chat-edit) { justify-self: stretch; }
+form.chat-edit.chat-edit { display: grid; gap: var(--s2); max-width: none; margin: 0; }
+.chat-edit .actions { justify-content: flex-end; margin: 0; }
 .chat-turn .note-body > :last-child { margin-bottom: 0; }
+/* what the model showed of its thinking (app.toml [values] thinking): folded over its answer, quiet, opened by the reader */
+.chat-thinking { margin: 0 0 var(--s2); padding-left: var(--s3); border-left: 2px solid var(--line); color: var(--muted); }
+.chat-thinking > summary { font-size: var(--small-size); }
+.chat-thinking > .note-body { margin-top: var(--s1); }
 .chat-turn[aria-busy=true] .chat-text:empty::after { content: "…"; color: var(--muted); }
 .chat-turn .reason { margin: var(--s1) 0 0; color: var(--bad-text); }
 .chat-turn > .actions { margin: var(--s2) 0 0; }
@@ -29,4 +46,11 @@ form.chat-compose.chat-compose { max-width: none; }  /* as wide as the turns ove
 .chat-compose textarea { width: 100%; min-height: 4.8em; max-height: 40vh; resize: vertical; }
 .chat-compose .actions { justify-content: space-between; margin: 0; }
 .chat-compose .actions > span { display: inline-flex; gap: var(--s2); }
-.chat-compose [hidden] { display: none; }  /* '보내기' and '멈추기' take turns: the button rule's display would show both */
+.chat-compose [hidden] { display: none; }
+/* what a turn carries: pictures as themselves, a file by its name; what the next one will carry, over the composer */
+.chat-files { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s2) 0 0; }
+.chat-picture img { display: block; max-width: min(100%, 16rem); max-height: 12rem; border-radius: var(--control-radius); border: 1px solid var(--line); }
+.chat-file { display: inline-flex; gap: var(--s1); align-items: baseline; padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: var(--control-radius); }
+.chat-attached { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.chat-attached li { display: inline-flex; gap: var(--s2); align-items: baseline; padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--card); }
+.chat-attached .meta { margin: 0; }  /* '보내기' and '멈추기' take turns: the button rule's display would show both */
