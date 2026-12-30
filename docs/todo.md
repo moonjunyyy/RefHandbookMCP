@@ -16,11 +16,13 @@ its day, a bar as long as each is late).
 | `due` · `due_at` | the day it **must be done by**; the instant on that day when an hour matters |
 | `est` | the minutes it is thought to take; 0: not said |
 | `state` | of one not done: `''` to do, `doing` |
+| `began` | the instant it was begun: when it was first put to `doing`, or what the person says |
 | `star` · `rank` | important; its place in the order of its list |
 | `parent` | the to-do it lies under: the same list, one level deep |
 | `rrule` | the service's RRULE subset (docs/calendar.md "Time"), counted from `due`, else `day` |
 | `group` · `assignee` | the project whose list it is on; that project's 담당 for it (docs/projects.md) |
 | `done` · `done_at` | and when |
+| `moved` | the days it had before, read only: `[{field: day or due, was, at, by}]`, the first first |
 
 `day` and `due` are kept apart because they answer two questions: planning moves the first and never
 the second. Nothing is made up: a to-do written without a day has none, and is under 언젠가.
@@ -36,12 +38,38 @@ On the left what to look at: 오늘 (meant for or due by today, and what is bein
 first), 앞으로 (by day), 언젠가 (no day), 맡은 것, 모두, 끝난 것, and each project's list. Everything is
 read once (`list=every`) and looked at from there. In the middle a line to write on — it gives the day
 or the project of the view it is written in — and the to-dos, as a list by when they come up or as a
-board by how they stand (할 것 · 하는 중 · 끝남; the choice is the browser's). A to-do pressed opens
+board by how they stand (할 것 · 하는 중 · 끝남) or as bars (below); the choice is the browser's. A to-do pressed opens
 beside them (`?t=<id>`; from below on a phone); each field is kept as it is left. A drag puts one onto
 a view (that day), a column (that state) or before another of its own day (that order); the same is on
 its menu, so nothing needs a mouse. The keys are in `?`.
 
 The to-dos of a day also stand on the page of today, where what is left is put off (docs/today.md).
+
+## Planned and done
+
+The third look, 계획과 실제 (`?as=plan`): a row a to-do, the bar of its plan over the bar of what came of it, on one scale of days
+(`apps/todo/src/lib/plan.ts`; the drawing is `apps/todo/src/lib/spans.ts`, docs/frame.md §1.7 R21). Beside what the view holds stands what was
+finished in the last 30 days; the line over them says how many of those were later than planned, and by how much.
+
+| Bar | |
+|---|---|
+| planned | from the day it was **first** meant for (else the day it was written) to the day it was **first** due (else the day it was meant for) |
+| put off by | from there to where its plan ends now |
+| done | from the day it was begun to the day it was finished, or today; the days past its due day are striped, in the colour of a warning |
+| past it, not begun | an empty bar from its due day to today |
+
+What the two come to stands at the row's end: against the first plan of one that is finished, what is left or how late of one that is
+not. The particulars come up over a row under the pointer, with the focus, or at a tap.
+
+**The first plan, not the last.** What is left of a day is put off with one press, so a to-do always looks as if it were in time. The
+days it had are kept when `day` or `due` is changed or taken away (`moved`; at most 20 of each, the first and the latest). Not kept:
+a day changed within an hour of being put down (`SETTLING`: it was still being written), a move taken back within the hour, and the step of a repeat to its next day —
+what came of a time goes with the done copy it leaves.
+
+**When it was begun** is the first of `began` and the first time taken for it on the calendar that has come. 하는 중 taken back within the hour was
+a slip, and is forgotten. What is not known is not drawn: one finished, or being done, without either is a dot on its last day.
+
+A to-do that was there before 0.36.0 has the days it had then as its first plan.
 
 ## Time on the calendar
 
@@ -107,7 +135,7 @@ that app's: Apple's Reminders is known to be uneven with accounts other than iCl
 ## Tests
 
 `tests/portal/test_todo.py` (the fields, repeats, links and who sees them, CalDAV both ways),
-`apps/todo/e2e/todo.js` (the page, the calendar's side, the note's side, a phone's width).
+`apps/todo/e2e/todo.js` (the page, the calendar's side, the note's side, a phone's width), `apps/todo/e2e/plan.js` (the bars).
 
 ## Not here (on purpose)
 

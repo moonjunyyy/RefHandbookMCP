@@ -10,7 +10,8 @@ export const cal = api('/calendar/api/v1');
 
 export interface Block { id: string; cal: string; summary: string; start: string; end: string; allday: boolean }
 export interface Task { id: string; text: string; done: boolean; state: '' | 'doing'; day: string; due: string; due_at: string; note: string;
-                        est: number; star: boolean; rrule: string; parent: string; rank: number; done_at: number; updated: number;
+                        est: number; star: boolean; rrule: string; parent: string; rank: number; done_at: number; created: number; updated: number;
+                        began: string; moved: { field: 'day' | 'due'; was: string; at: number; by: string }[];
                         group: string; assignee: string; by: string; blocks: Block[] }
 
 const pad = (n: number) => String(n).padStart(2, '0');

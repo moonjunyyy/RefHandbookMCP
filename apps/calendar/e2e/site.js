@@ -7,12 +7,21 @@ const RIGHTS = ['members', 'settings', 'grant', 'event.assign', 'task.assign']; 
 let rights;
 let calendars, events, feeds, seq, tasks, devices;
 let ties;  // the links: pairs of addresses (portal/todo.py links)
-const TASK_FIELDS = ['text', 'done', 'due', 'rank', 'assignee', 'state', 'day', 'due_at', 'note', 'est', 'star', 'rrule', 'parent'];
+const TASK_FIELDS = ['text', 'done', 'due', 'rank', 'assignee', 'state', 'day', 'due_at', 'note', 'est', 'star', 'rrule', 'parent', 'began'];
+const SETTLING = 3600;  // seconds a day put down is still being written
 function newTask(d) {
-  const x = { text: '', done: false, state: '', day: '', due: '', due_at: '', note: '', est: 0, star: false, rrule: '', parent: '', done_at: 0, group: '', assignee: '', by: 'tester', rank: tasks.length + 1, ...d,
-              id: `t${++seq}`, created: seq, updated: d.updated || seq };
+  const x = { text: '', done: false, state: '', day: '', due: '', due_at: '', note: '', est: 0, star: false, rrule: '', parent: '', done_at: 0, group: '', assignee: '', by: 'tester', rank: tasks.length + 1, began: d.state === 'doing' ? now() : '', moved: [], created: Date.now() / 1000, ...d,
+              id: `t${++seq}`, updated: d.updated || seq };
   tasks.push(x); return x;
-}const DAY = 86400_000;
+}
+const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+/** A to-do's fields changed, and what is kept of it: when it was begun, the days it had. */
+function change(x, d) {
+  if (!('began' in d) && !d.done && d.state === 'doing' && !x.began) x.began = now();
+  for (const f of ['day', 'due']) if (f in d && x[f] && d[f] !== x[f] && Date.now() / 1000 - x.created > SETTLING) x.moved = [...x.moved, { field: f, was: x[f], at: Date.now() / 1000, by: 'tester' }];
+  for (const k of TASK_FIELDS) if (k in d) x[k] = d[k];
+}
+const DAY = 86400_000;
 const parse = (s, allday) => (allday || /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : new Date(s));
 const fmt = (d, allday) => (allday ? d.toISOString().slice(0, 10) : d.toISOString().replace(/\.\d{3}Z$/, 'Z'));
 function expand(e, lo, hi) {
@@ -101,7 +110,7 @@ module.exports = {
       if (rest === 'tasks/several' && req.method() === 'POST') {  // all of it or nothing
         const d = body(req), changes = d.changes || [], gone = d.remove || [], of = (id) => tasks.find((y) => y.id === id);
         if ([...changes.map((c) => c.id), ...gone].some((id) => !of(id))) return json(route, 404, { error: '그런 할 일이 없습니다.' });
-        for (const { id, ...c } of changes) for (const k of TASK_FIELDS) if (k in c) of(id)[k] = c[k];
+        for (const { id, ...c } of changes) change(of(id), c);
         const n = tasks.length;
         tasks = tasks.filter((y) => !gone.includes(y.id) && !gone.includes(y.parent));
         return json(route, 200, { tasks: changes.map((c) => shownTask(of(c.id))), removed: n - tasks.length });
@@ -121,7 +130,7 @@ module.exports = {
         if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
         if (req.method() === 'GET') return json(route, 200, shownTask(x));
         if (req.method() === 'PATCH') {
-          const d = body(req); for (const k of TASK_FIELDS) if (k in d) x[k] = d[k];
+          const d = body(req); change(x, d);
           x.updated = Date.now() / 1000 + ++seq / 1000;
           if ('done' in d) { x.done_at = d.done ? x.updated : 0; if (d.done) x.state = ''; }
           if (d.done && x.rrule === 'FREQ=DAILY') { newTask({ ...x, id: undefined, rrule: '' }); const next = d.today.slice(0, 8) + String(+d.today.slice(8) + 1).padStart(2, '0'); Object.assign(x, { done: false, done_at: 0, day: x.day && next, due: x.due && next }); }
