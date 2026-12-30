@@ -18,7 +18,20 @@
 .chat-turn { min-width: 0; max-width: var(--measure); }
 .chat-turn[data-role=user] { justify-self: end; padding: var(--s2) var(--s3); border-radius: var(--panel-radius); background: var(--soft); }
 .chat-turn[data-role=user] .chat-text { white-space: pre-wrap; }
-.chat-who { margin: 0 0 var(--s1); font-size: var(--small-size); color: var(--muted); }
+.chat-who { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3);
+            margin: 0 0 var(--s1); font-size: var(--small-size); color: var(--muted); }
+/* what is done with a turn, at the end of its line (frame R30): its versions ‹ 2/3 ›, write again, answer again, a new chat
+   from here; not while one is answered */
+.chat-acts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s3); }
+.chat-acts button.link { font-size: inherit; color: var(--muted); }  /* quiet beside the turns, the accent on the one pointed at */
+.chat-turn:is(:hover, :focus-within) .chat-acts button.link:not(:disabled) { color: var(--accent); }
+.chat-ver { display: inline-flex; align-items: baseline; gap: var(--s1); font-variant-numeric: tabular-nums; }
+.chat-ver button.link:disabled { color: var(--muted); opacity: .5; text-decoration: none; cursor: default; }
+.chat-log.busy .chat-acts { display: none; }
+/* a turn written again in its place: as wide as the turns may be, the field the frame's long one */
+.chat-turn:has(> .chat-edit) { justify-self: stretch; }
+form.chat-edit.chat-edit { display: grid; gap: var(--s2); max-width: none; margin: 0; }
+.chat-edit .actions { justify-content: flex-end; margin: 0; }
 .chat-turn .note-body > :last-child { margin-bottom: 0; }
 .chat-turn[aria-busy=true] .chat-text:empty::after { content: "…"; color: var(--muted); }
 .chat-turn .reason { margin: var(--s1) 0 0; color: var(--bad-text); }

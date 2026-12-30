@@ -71,6 +71,16 @@ export default {
   '답을 쓰는 중 · 모델 차례 {n}': 'Writing the answer · model turn {n}',
   '실행이 실패했습니다: {why}': 'The run failed: {why}',
   '실행이 답 없이 끝났습니다.': 'The run ended without an answer.',
+  '편집': 'Edit',
+  '다시 생성': 'Regenerate',
+  '여기서 새 대화로': 'New chat from here',
+  '앞 판': 'Previous version',
+  '다음 판': 'Next version',
+  '내 말': 'My message',
+  '답': 'Answer',
+  '고쳐 쓸 말': 'The message, written again',
+  '취소': 'Cancel',
+  '{name} · 갈래': '{name} · branch',
   // onkey.ts
   '답하기': 'Answer',
 } as Record<string, string>;

@@ -6,11 +6,13 @@
 // The site's model's answer is drawn as it comes (server-sent events); a key's comes whole when its run ends, the run's
 // progress shown till then, and the run goes on if the page is left (the conversation, opened again, follows it).
 // '멈추기' or Esc ends either, and what came stays, marked. A turn that could not be answered says why beside a way to
-// send it again: what was written is never lost. The conversations, their settings and the settings a new one starts
-// with are the person's own, in the app's store.
+// send it again: what was written is never lost. A turn of the person's is written again in its place ('편집'), a
+// model's answered again ('다시 생성'): either is a new version of the conversation from there on, and the ones before it stay
+// and are gone back to under the turn (‹ 2/3 ›); '여기서 새 대화로' starts another conversation with the turns up to that
+// one. The conversations, their settings and the settings a new one starts with are the person's own, in the app's store.
 
 import { ago, button, dialog, flash, frame, go, h, help, href, keys, link, main, menuButton, message, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
-import type { AppContext, MenuSection } from '/auth/static/site.js';
+import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { t } from './i18n';
 import { begin, cancel, follow as track, goalOf, offered, stepsOf } from './onkey';
@@ -30,6 +32,10 @@ interface Settings { system: string; temperature: number | null; top_p: number |
 interface Turn {
   role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string;
   by?: string; run?: string; pending?: boolean; outcome?: string;
+  /** The other versions of the conversation from this turn on, each its turns from one of this turn's role on; `ver` this
+   * one's place among them all (alts and it, in the order they were made); `from` the version shown before this one was
+   * made, shown again if this one comes to nothing. */
+  alts?: Turn[][]; ver?: number; from?: number;
 }
 /** `session`: the RefHandbook session its last turn on a key worked in, which the next goes on from (onkey.ts). */
 interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[]; session?: string }
@@ -44,6 +50,41 @@ const titleOf = (text: string) => {
   return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 1)}…` : line || t('새 대화');
 };
 const coarse = () => window.matchMedia('(pointer: coarse)').matches;
+
+// ── versions: a conversation is the line of turns shown; where it was written or answered again, the turn that begins the
+// line from there on holds the other lines (Turn.alts), and what is sent is only the line shown ──
+const bare = (v: Turn[]): Turn[] => { delete v[0].alts; delete v[0].ver; delete v[0].from; return v; };
+/** The versions of the conversation from turn `i` on, in order: the one shown, as it stands, among the others. */
+function versionsAt(c: Chat, i: number): { all: Turn[][]; shown: number } {
+  const head = c.messages[i];
+  const all = [...(head.alts ?? [])];
+  const shown = Math.min(head.ver ?? all.length, all.length);
+  all.splice(shown, 0, c.messages.slice(i));
+  return { all: all.map(bare), shown };
+}
+/** Show `all[j]` from turn `i` on: the others go under its first turn. */
+function lay(c: Chat, i: number, all: Turn[][], j: number): void {
+  const next = all[j];
+  const others = all.filter((_, k) => k !== j);
+  if (others.length) { next[0].alts = others; next[0].ver = j; }
+  c.messages.splice(i, c.messages.length, ...next);
+}
+/** `fresh` begins a new version of the conversation from turn `i` on (at its end: it is only the next turn). */
+function newVersion(c: Chat, i: number, fresh: Turn): void {
+  if (i >= c.messages.length) { c.messages.push(fresh); return; }
+  const { all, shown } = versionsAt(c, i);
+  c.messages.splice(i, c.messages.length, fresh);
+  fresh.alts = all; fresh.ver = all.length; fresh.from = shown;
+}
+/** Take away `x`, which came to nothing; where it began a version, the one shown before it is again. True then. */
+function dropTurn(c: Chat, x: Turn): boolean {
+  const i = c.messages.indexOf(x);
+  if (i < 0) return false;
+  if (!x.alts?.length) { c.messages.splice(i, 1); return false; }
+  const all = x.alts.map(bare);
+  lay(c, i, all, Math.min(x.from ?? all.length - 1, all.length - 1));
+  return true;
+}
 
 let render: ((text: string) => string) | null = null;
 let math: { hasMath: (s: string) => boolean; loadMath: () => Promise<void> } | null = null;
@@ -216,9 +257,13 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   const busyOn = (): AbortController => {
     const ctl = new AbortController();
     busy = ctl; send.hidden = true; stop.hidden = false; picker.disabled = true;
+    log.classList.add('busy');  // a turn is not written again, answered again or taken elsewhere while one is answered
     return ctl;
   };
-  const busyOff = (): void => { busy = null; send.hidden = false; stop.hidden = true; picker.disabled = !choices.length; };
+  const busyOff = (): void => {
+    busy = null; send.hidden = false; stop.hidden = true; picker.disabled = !choices.length;
+    log.classList.remove('busy');
+  };
   const compose = h('form', { class: 'chat-compose' }, field,
     h('div', { class: 'actions' }, help(coarse() ? t('보내기로 보냅니다.') : t('Enter 로 보내고, Shift+Enter 로 줄을 바꿉니다.')), h('span', null, stop, send)));
 
@@ -258,11 +303,28 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     if (math?.hasMath(turn.content)) await math.loadMath();
     el.innerHTML = md(turn.content);  // markdown without HTML (markdown-it, html: false)
   }
-  function turnItem(turn: Turn): HTMLElement {
+  /** What is done with turn `i`: written again (the person's), answered again (the model's), taken to a new conversation. */
+  const turnActs = (turn: Turn, i: number): (MenuItem & { label: string })[] => turn.pending ? [] : [
+    ...(turn.role === 'user' ? [{ label: t('편집'), run: () => editTurn(i) }] : []),
+    ...(turn.role === 'assistant' && current?.messages[i - 1]?.role === 'user' ? [{ label: t('다시 생성'), run: () => regenerate(i) }] : []),
+    { label: t('여기서 새 대화로'), run: () => branchAt(i) },
+  ];
+  function turnItem(turn: Turn, i: number): HTMLElement {
     const text = h('div', { class: turn.role === 'assistant' ? 'chat-text note-body' : 'chat-text' });
     void drawText(text, turn);
-    const item = h('li', { class: 'chat-turn', 'data-role': turn.role },
-      h('p', { class: 'chat-who' }, turn.role === 'user' ? t('나') : turn.by || model || t('모델')), text,
+    const n = (turn.alts?.length ?? 0) + 1;
+    const k = Math.min(turn.ver ?? n - 1, n - 1);
+    const step = (label: string, aria: string, to: number) => {
+      const b = button(label, () => switchTo(i, to), 'link');
+      b.setAttribute('aria-label', aria);
+      b.disabled = to < 0 || to >= n;
+      return b;
+    };
+    const acts = h('span', { class: 'chat-acts' },
+      n > 1 && h('span', { class: 'chat-ver' }, step('‹', t('앞 판'), k - 1), h('span', null, `${k + 1}/${n}`), step('›', t('다음 판'), k + 1)),
+      turnActs(turn, i).map(a => button(a.label, () => a.run(), 'link')));
+    const item = h('li', { class: 'chat-turn', 'data-role': turn.role, 'data-at': String(i) },
+      h('p', { class: 'chat-who' }, h('span', null, turn.role === 'user' ? t('나') : turn.by || model || t('모델')), acts), text,
       turn.stopped && tag(t('멈춤')), turn.cut && tag(t('길이 한도에서 끊김')),
       turn.outcome === 'partial' && tag(t('일부만')), turn.outcome === 'failed' && tag(t('답하지 못함')));
     if (turn.run) {  // the run that answers: how far it is while it goes on, and its page (what its agent did)
@@ -276,11 +338,12 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       item.append(h('p', { class: 'reason' }, turn.error),
         h('p', { class: 'actions' }, button(t('다시 시도'), () => ask(turn), 'secondary')));
     }
+    onMenu(item, () => (busy || turn.pending ? null : [{ title: turn.role === 'user' ? t('내 말') : t('답'), items: turnActs(turn, i) }]));
     return item;
   }
   function drawLog(): void {
     const turns = current?.messages ?? [];
-    replace(log, ...turns.map(turnItem));
+    replace(log, ...turns.map((x, i) => turnItem(x, i)));
     const who = nameOf(answerer());
     if (!turns.length) replace(log, h('li', { class: 'chat-empty muted' }, who ? t('{model} 에게 말을 걸어 보세요.', { model: who }) : t('말을 걸어 보세요.')));
   }
@@ -313,9 +376,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       return;
     }
     const at = c.messages.indexOf(turn);
-    c.messages.splice(at + 1, c.messages.length);  // a retry answers that turn anew: what followed it goes
     const reply: Turn = { role: 'assistant', content: '', at: Date.now() / 1000, ...(nameOf(on) ? { by: nameOf(on) } : {}) };
-    c.messages.push(reply);
+    newVersion(c, at + 1, reply);  // answered again: what followed it stays, a version before this one
     if (on) { await askOnKey(c, turn, reply, on); return; }
     drawLog();
     const item = log.lastElementChild as HTMLElement;
@@ -358,13 +420,12 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     } finally {
       busyOff();
       if (failed && !reply.content) {  // nothing came: the person's turn says why, and sends again from there
-        c.messages.splice(c.messages.indexOf(reply), 1);
-        turn.error = failed;
+        if (dropTurn(c, reply)) flash('error', failed); else turn.error = failed;  // an answer before this one: it is back
       } else if (failed) {
         reply.stopped = true;
         flash('error', failed);
       }
-      if (!reply.content && reply.stopped) c.messages.splice(c.messages.indexOf(reply), 1);
+      if (!reply.content && reply.stopped) dropTurn(c, reply);
       await save(c);
       if (log.isConnected) drawLog();
     }
@@ -380,8 +441,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content })), c.settings.system),
         c.session ?? '', turn.content);
     } catch (e) {  // not started: the person's turn says why, and sends again from there
-      c.messages.splice(c.messages.indexOf(reply), 1);
-      turn.error = message(e);
+      if (dropTurn(c, reply)) flash('error', message(e)); else turn.error = message(e);
       busyOff();
       await save(c);
       if (log.isConnected) drawLog();
@@ -425,12 +485,77 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     delete reply.pending;
     const turn = c.messages[c.messages.indexOf(reply) - 1];
     if (failed && !reply.content) {
-      c.messages.splice(c.messages.indexOf(reply), 1);
-      if (turn) turn.error = failed;
+      if (dropTurn(c, reply) || !turn) flash('error', failed); else turn.error = failed;
     } else if (failed) flash('error', failed);
-    if (!reply.content && reply.stopped) c.messages.splice(c.messages.indexOf(reply), 1);
+    if (!reply.content && reply.stopped) dropTurn(c, reply);
     await save(c);
     if (log.isConnected) drawLog();
+  }
+
+  /** Show version `to` of the conversation from turn `i` on. */
+  async function switchTo(i: number, to: number): Promise<void> {
+    const c = current;
+    if (!c || busy || !c.messages[i]) return;
+    const { all } = versionsAt(c, i);
+    if (to < 0 || to >= all.length) return;
+    lay(c, i, all, to);
+    await save(c);
+    drawLog();
+  }
+
+  /** Write the person's turn `i` again, in its place: what is sent is a new version from there on. */
+  function editTurn(i: number): void {
+    const c = current;
+    const turn = c?.messages[i];
+    const item = log.querySelector<HTMLElement>(`.chat-turn[data-at="${i}"]`);
+    if (!c || !turn || busy || !item) return;
+    const box = h('textarea', { name: 'edit', class: 'long', 'aria-label': t('고쳐 쓸 말') }, turn.content) as HTMLTextAreaElement;
+    const form = h('form', { class: 'chat-edit' }, box,
+      h('p', { class: 'actions' }, button(t('취소'), () => drawLog(), 'secondary'), h('button', { type: 'submit' }, t('보내기'))));
+    const done = (): void => { void resend(i, box.value); };
+    form.addEventListener('submit', ev => { ev.preventDefault(); done(); });
+    box.addEventListener('keydown', ev => {  // as the composer: Enter sends, Shift+Enter breaks the line, Esc leaves it as it was
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); drawLog(); return; }
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229 || coarse()) return;
+      ev.preventDefault();
+      done();
+    });
+    item.querySelector('.chat-text')?.replaceWith(form);
+    item.querySelector('.chat-acts')?.remove();
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+  async function resend(i: number, written: string): Promise<void> {
+    const c = current;
+    const words = written.trim();
+    const was = c?.messages[i];
+    if (!c || !was || busy) return;
+    if (!words || (words === was.content && !was.error)) { drawLog(); return; }  // nothing written, or as it was
+    const fresh: Turn = { role: 'user', content: words, at: Date.now() / 1000 };
+    newVersion(c, i, fresh);
+    follow = true;
+    await save(c);
+    drawLog();
+    await ask(fresh);
+  }
+
+  /** Answer the person's turn before the model's turn `i` again: a new version of the answer, the one before kept. */
+  async function regenerate(i: number): Promise<void> {
+    const c = current;
+    const turn = c?.messages[i - 1];
+    if (!c || busy || turn?.role !== 'user') return;
+    await ask(turn);
+  }
+
+  /** A new conversation with the turns shown up to turn `i`, its settings this one's; it is opened. */
+  async function branchAt(i: number): Promise<void> {
+    const c = current;
+    if (!c || busy || !c.messages[i]) return;
+    const now = Date.now() / 1000;
+    const turns = c.messages.slice(0, i + 1).map(({ alts: _a, ver: _v, from: _f, pending: _p, error: _e, ...x }) => ({ ...x }));
+    const b: Chat = { id: newId(), title: t('{name} · 갈래', { name: c.title }), created: now, updated: now, settings: { ...c.settings }, messages: turns };
+    await save(b);
+    go(hrefOf(b.id));
   }
 
   async function submit(): Promise<void> {
@@ -504,6 +629,6 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   // an answer on a key that was still being written when the page was left: followed on; one never started, dropped
   const last = current?.messages[current.messages.length - 1];
   if (current && last?.pending && last.run) void followRun(current, last, busyOn());
-  else if (current && last?.pending) { current.messages.pop(); drawLog(); }
+  else if (current && last?.pending) { dropTurn(current, last); drawLog(); }
   if (!coarse()) field.focus();
 }

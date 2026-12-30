@@ -1,7 +1,8 @@
 // The chat (docs/inference.md §5) in Chromium, before the mock site and a mock inference server (site.js): a conversation —
 // sent with Enter, answered as it streams, kept in the person's store with its history and its session; a new one, and back
 // by its name; the settings in the next request; a stop; a server that cannot be reached, said under the turn with a retry;
-// rename and delete from the list's menu; an Enter that ends a composition; the phone's list. Then on a key: the model
+// an answer answered again and a turn written again, each a version gone back to, and a new chat from a turn; rename and
+// delete from the list's menu; an Enter that ends a composition; the phone's list. Then on a key: the model
 // picked in the head, a turn answered by a run of the agents and followed, stopped, left and come back to, refused, failed;
 // a host with no inference server. Then a long one: what is sent
 // is seen, and its answer; a reader gone back up stays there. Then what is so because the app is built and published by
@@ -87,6 +88,72 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   step('추론서버에 닿지 않으면 그 차례 아래에 까닭과 다시 시도가 서고, 다시 시도가 그 말에 답을 받는다',
     said.includes('추론서버에 닿지 않습니다') && c5.messages[c5.messages.length - 1].role === 'assistant'
       && c5.messages[c5.messages.length - 2].content === '닿지 않는 때' && !c5.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), said);
+
+  // versions (docs/inference.md §3): an answer answered again, a turn written again, each a version kept under its turn;
+  // a new chat from a turn
+  const ver = (i) => page.$eval(`.chat-turn[data-at="${i}"] .chat-ver > span`, (e) => e.textContent).catch(() => '');
+  const userOf = (q) => JSON.stringify((q.messages || []).filter((x) => x.role !== 'system'));
+  const before9 = server.asked[server.asked.length - 1];
+  await page.click('.chat-turn[data-at="8"] .chat-acts button:text-is("다시 생성")');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-at="8"] .chat-ver > span')?.textContent === '2/2');
+  await settled(9);
+  const again = server.asked[server.asked.length - 1];
+  const c6 = mock.get('inference', `c.${id1}`);
+  step('다시 생성은 같은 차례들로 다시 묻고, 새 답이 2/2 로 서며 앞의 답은 그 아래 판으로 남는다',
+    again !== before9 && userOf(again) === userOf(before9) && c6.messages.length === 9 && c6.messages[8].alts?.length === 1 && c6.messages[8].ver === 1,
+    JSON.stringify({ ver: c6.messages[8].ver, alts: c6.messages[8].alts?.length }));
+  await page.click('.chat-turn[data-at="8"] .chat-ver button[aria-label="앞 판"]');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-at="8"] .chat-ver > span')?.textContent === '1/2');
+  await sleep(200);
+  step('‹ 로 앞의 답이 다시 보이고 그 판이 저장소에 남는다', mock.get('inference', `c.${id1}`).messages[8].ver === 0);
+  server.mode = 'down';
+  provoke(502);
+  await page.click('.chat-turn[data-at="8"] .chat-acts button:text-is("다시 생성")');
+  await page.waitForSelector('.toast, [role=alert]', { timeout: 5000 }).catch(() => null);
+  await settled(9);
+  server.mode = 'ok';
+  provoke(0);
+  const c6b = mock.get('inference', `c.${id1}`);
+  step('다시 생성이 아무것도 받지 못하면 그 앞에 보이던 답이 다시 보이고(판은 늘지 않는다), 내 말에 오류가 붙지 않는다',
+    (await ver(8)) === '1/2' && c6b.messages[8].ver === 0 && c6b.messages[8].alts?.length === 1 && !c6b.messages[7].error && !(await page.$('.chat-turn .reason')),
+    JSON.stringify({ ver: await ver(8), v: c6b.messages[8].ver, alts: c6b.messages[8].alts?.length, err: c6b.messages[7].error }));
+  const n9 = server.asked.length;
+  await page.click('.chat-turn[data-at="0"] .chat-acts button:text-is("편집")');
+  await page.waitForSelector('.chat-turn[data-at="0"] .chat-edit textarea');
+  const editing = await page.$eval('.chat-turn[data-at="0"] .chat-edit textarea', (b) => b.value);
+  await page.press('.chat-turn[data-at="0"] .chat-edit textarea', 'Escape');
+  await sleep(200);
+  const left9 = !(await page.$('.chat-edit')) && server.asked.length === n9 && (await page.$$('.chat-turn')).length === 9;
+  await page.click('.chat-turn[data-at="0"] .chat-acts button:text-is("편집")');
+  await page.waitForSelector('.chat-turn[data-at="0"] .chat-edit textarea');
+  await page.fill('.chat-turn[data-at="0"] .chat-edit textarea', '안녕!');
+  await shot('editing');
+  await page.press('.chat-turn[data-at="0"] .chat-edit textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-at="0"] .chat-ver > span')?.textContent === '2/2');
+  await settled(2);
+  const edited = server.asked[server.asked.length - 1];
+  const c7 = mock.get('inference', `c.${id1}`);
+  step('편집은 그 말을 제자리에서 다시 쓰게 하고(Esc 는 그대로 둔다), 보내면 거기서부터 새 판이 되어 고친 말만 묻는다; 앞의 판은 뒤의 판들과 함께 남는다',
+    editing === '안녕' && left9 && userOf(edited) === '[{"role":"user","content":"안녕!"}]' && c7.messages.length === 2
+      && c7.messages[0].alts?.[0]?.length === 9 && c7.messages[0].alts[0][8].alts?.length === 1, JSON.stringify({ editing, left9, asked: userOf(edited), n: c7.messages.length }));
+  await page.click('.chat-turn[data-at="0"] .chat-ver button[aria-label="앞 판"]');
+  await settled(9);
+  step('첫 말의 ‹ 가 편집 전의 대화 전체로, 그 안의 판(1/2)까지 그대로 돌아간다', (await ver(0)) === '1/2' && (await ver(8)) === '1/2', `${await ver(0)} ${await ver(8)}`);
+  await shot('versions');
+  await page.click('.chat-turn[data-at="1"] .chat-acts button:text-is("여기서 새 대화로")');
+  await page.waitForFunction((id) => location.pathname !== `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 2, id1);
+  const idB = new URL(page.url()).pathname.split('/').pop();
+  const cB = mock.get('inference', `c.${idB}`);
+  step('여기서 새 대화로는 그 차례까지의 대화를 새 대화로 열고(판 없이), 설정을 받는다; 앞의 대화는 그대로다',
+    !!cB && cB.title === '안녕 · 갈래' && cB.messages.length === 2 && !cB.messages.some((x) => x.alts) && cB.settings.system === '짧게 답하세요.'
+      && (await texts('.chat-head h2')).join() === '안녕 · 갈래' && mock.get('inference', `c.${id1}`).messages.length === 9, JSON.stringify(cB && { t: cB.title, n: cB.messages.length }));
+  await menuOf(`.chat-list li[data-chat="${idB}"]`);
+  await pick('지우기…');
+  await page.waitForSelector('dialog[open] button[type=submit].danger');
+  await page.click('dialog[open] button[type=submit].danger');
+  await page.waitForFunction(() => location.pathname === '/chat');
+  await page.click(`.chat-list li a[href="/chat/${id1}"]`);
+  await page.waitForFunction((id) => location.pathname === `/chat/${id}` && document.querySelectorAll('.chat-turn').length === 9, id1);
   await menuOf(`.chat-list li[data-chat="${id1}"]`);
   await pick('이름 바꾸기…');
   await page.waitForSelector('dialog[open] input[name=title]');
@@ -149,7 +216,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   step('실행이 도는 동안 답 자리에 그 진행이 서고 고르개는 잠긴다; 끝나면 넘긴 글이 답으로 그려지고(마크다운), 쓴 모델과 실행이 그 차례에 남는다',
     /실행을 기다리는 중|답을 쓰는 중/.test(progress) && pickerBusy && cK.messages[1].content.startsWith('**받은 말**: 핸드북에서 찾아 줘')
       && cK.messages[1].by === 'gemini-pro' && cK.messages[1].run === run1.id && !cK.messages[1].pending
-      && (await texts('.chat-turn[data-role=assistant] .chat-who')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
+      && (await texts('.chat-turn[data-role=assistant] .chat-who > span:first-child')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
       && !!(await page.$(`.chat-turn[data-run="${run1.id}"] a[href="/agents/runs/${encodeURIComponent(run1.id)}"]`))
       && !(await page.$eval('.chat-head select.chat-model', (s) => s.disabled)), JSON.stringify({ progress, m: cK.messages }));
   step('키로 답하는 실행의 블록은 핸드북 세션을 연다: 첫 차례는 새 대화로 내 말을 intake 에 싣고, 실행이 연 세션이 그 대화에 남는다',
