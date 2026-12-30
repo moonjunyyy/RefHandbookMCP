@@ -4,7 +4,7 @@
     GET    /calendar/api/v1/tasks[?list=]            mine (default) · assigned · all (both) · every (mine and all of my projects') · @<project>
     POST   /calendar/api/v1/tasks                    {text, group?, parent?, …the fields below}
                                                      to-dos are within a model's reach too (portal/things.py): OPTIONS, ?try=1, revs
-    GET/PATCH/DELETE /calendar/api/v1/tasks/<id>     text, done, state, day, due, due_at, note, est, star, rrule, parent, rank, assignee
+    GET/PATCH/DELETE /calendar/api/v1/tasks/<id>     text, done, state, began, day, due, due_at, note, est, star, rrule, parent, rank, assignee
     POST   /calendar/api/v1/tasks/<id>/block         {start, end?, cal?, day?}: time taken for it: an event of mine linked to it
     POST   /calendar/api/v1/tasks/clear-done[?group=]
     GET    /calendar/api/v1/tasklists · GET /calendar/api/v1/members?group=
@@ -16,6 +16,10 @@ A to-do says when twice: `due`, the day it must be done by (with `due_at`, an in
 `day`, the day the person means to do it. It stands on one list, a person's own or a project's. One may lie under
 another (`parent`), one level deep. A repeating one (`rrule`, the service's RRULE subset) that is checked off leaves a
 done copy and stands again at its next day.
+
+What came of a plan is kept beside it: `began`, the instant it was begun (when it was first put to doing, unless the
+person says another), `done_at`, and the days it had before (`moved`). A day changed within SETTLING of being put down,
+a move or a doing taken back so soon, is still being written: nothing is kept of it.
 
 A link has no direction and says only that two things belong together. Each end is an address: `task:<id>`,
 `event:<id>`, `note:<vault>/<path>`. One end at least is a to-do or an event: notes link to notes by their own
@@ -47,6 +51,8 @@ MAX_NOTE = 4000
 MAX_EST = 60 * 24 * 7  # minutes
 MAX_LINKS = 100  # of one thing
 BLOCK = 60  # minutes a block takes when neither it nor the to-do says
+SETTLING = 3600  # seconds a day put down is still being written: changed within them, it was never the plan
+MAX_MOVED = 20  # the days kept of one to-do's `day`, and of its `due`: the first and the latest
 STATES = ("", "doing")  # of one not done: to do, being done
 
 SCHEMA = """
@@ -97,6 +103,21 @@ CREATE TRIGGER IF NOT EXISTS task_gone AFTER DELETE ON tasks BEGIN
 CREATE TRIGGER IF NOT EXISTS event_gone AFTER DELETE ON events BEGIN
     DELETE FROM links WHERE a = 'event:' || OLD.id OR b = 'event:' || OLD.id; END;
 """))
+PLANS = (stores.Columns("tasks", (("began", "TEXT NOT NULL DEFAULT ''"),        # the instant it was begun; '': not known
+                                  ("day_set", "REAL NOT NULL DEFAULT 0"),       # when the `day` it has was put down
+                                  ("due_set", "REAL NOT NULL DEFAULT 0"))),     # and the `due`
+         stores.Objects("""
+CREATE TABLE IF NOT EXISTS moved (
+    task    TEXT NOT NULL,
+    field   TEXT NOT NULL,              -- day or due
+    was     TEXT NOT NULL,              -- the day it said before
+    at      REAL NOT NULL,              -- when it was changed, and who changed it
+    by      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS moved_task ON moved(task, field, at);
+CREATE TRIGGER IF NOT EXISTS moved_gone AFTER DELETE ON tasks BEGIN
+    DELETE FROM moved WHERE task = OLD.id; END;
+"""))
 
 ADDRESS = re.compile(r"^(?:(task|event):([A-Za-z0-9][A-Za-z0-9._@-]{0,127})|(note):([a-z0-9-]{1,40})/([^\x00-\x1f]{1,400}))$")
 
@@ -127,18 +148,21 @@ class Task:
     ver: int = 0
     ical_uid: str = ""
     extra: str = ""
+    began: str = ""
+    day_set: float = 0
+    due_set: float = 0
 
     def json(self) -> dict:
         out = asdict(self)
-        for inner in ("ver", "ical_uid", "extra", "uid"):
+        for inner in ("ver", "ical_uid", "extra", "uid", "day_set", "due_set"):
             del out[inner]
         return {**out, "by": self.uid}
 
 
 COLUMNS = ("id, uid, text, done, due, rank, created, updated, grp, assignee, updated_by, state, day, due_at, note, est, star,"
-           " rrule, parent, done_at, seq, ver, ical_uid, extra")
+           " rrule, parent, done_at, seq, ver, ical_uid, extra, began, day_set, due_set")
 FIELDS = ("text", "done", "due", "rank", "assignee", "state", "day", "due_at", "note", "est", "star", "rrule", "parent",
-          "done_at", "ical_uid", "extra")  # what a change may set, under these names
+          "done_at", "ical_uid", "extra", "began")  # what a change may set, under these names
 
 
 def list_key(uid: str, group: str = "") -> str:
@@ -155,6 +179,10 @@ def address(text: str) -> tuple[str, str, str]:
 
 def ends(a: str, b: str) -> tuple[str, str]:
     return (a, b) if a < b else (b, a)
+
+
+def instant(at: float) -> str:
+    return fmt(datetime.fromtimestamp(at, timezone.utc), False)
 
 
 def shifted(day: str, days: int) -> str:
@@ -235,19 +263,58 @@ class TaskStore:
                     self.db.execute("SELECT MAX(rank) FROM tasks WHERE uid=? AND grp=''", (uid,))).fetchone()[0]
             ver = self._bump_list(list_key(uid, group))
             row = {"id": tid, "uid": uid, "text": text, "due": due, "rank": (last or 0.0) + 1.0, "created": now, "updated": now,
-                   "grp": group, "assignee": assignee, "updated_by": uid, "ver": ver, **{k: v[k] for k in FIELDS if k in v}}
+                   "grp": group, "assignee": assignee, "updated_by": uid, "ver": ver, "day_set": now, "due_set": now,
+                   **({"began": instant(now)} if v.get("state") == "doing" else {}), **{k: v[k] for k in FIELDS if k in v}}
             self.db.execute(f"INSERT INTO tasks ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
         return self.task(tid)  # type: ignore[return-value]
 
-    def update_task(self, tid: str, by: str, **v) -> Task:  # noqa: ANN003
+    def update_task(self, tid: str, by: str, anew: bool = False, **v) -> Task:  # noqa: ANN003
+        """`anew`: the days given are another time's, not this one's moved."""
         x = self.task(tid)
         assert x and not set(v) - set(FIELDS), (tid, set(v) - set(FIELDS))
-        sets = "".join(f"{k}=?, " for k in v)
+        now = time.time()
+        moved = [f for f in ("day", "due") if v.get(f, getattr(x, f)) != getattr(x, f)]
+        if "began" not in v and not v.get("done") and v.get("state", x.state) != x.state:
+            if v["state"] == "doing" and not x.began:
+                v["began"] = instant(now)
+            elif not v["state"] and x.began > instant(now - SETTLING):
+                v["began"] = ""
+        v |= {f"{f}_set": now for f in moved}
         with self._lock:
+            for f in moved if not anew else ():
+                if now - (getattr(x, f"{f}_set") or x.created) <= SETTLING:
+                    if self._put_back(tid, f, v[f], now):
+                        v[f"{f}_set"] = 0  # it stands as it did
+                elif getattr(x, f):
+                    self._keep_day(tid, f, getattr(x, f), now, by)
+            sets = "".join(f"{k}=?, " for k in v)
             ver = self._bump_list(list_key(x.uid, x.group))
             self.db.execute(f"UPDATE tasks SET {sets}updated=?, updated_by=?, seq=seq+1, ver=? WHERE id=?",
-                            (*v.values(), time.time(), by, ver, tid))
+                            (*v.values(), now, by, ver, tid))
         return self.task(tid)  # type: ignore[return-value]
+
+    def _keep_day(self, tid: str, field: str, was: str, now: float, by: str) -> None:
+        self.db.execute("INSERT INTO moved VALUES (?,?,?,?,?)", (tid, field, was, now, by))
+        kept = [r[0] for r in self.db.execute("SELECT rowid FROM moved WHERE task=? AND field=? ORDER BY at", (tid, field))]
+        self.db.executemany("DELETE FROM moved WHERE rowid=?", [(r,) for r in kept[1:1 + max(0, len(kept) - MAX_MOVED)]])
+
+    def _put_back(self, tid: str, field: str, to: str, now: float) -> bool:
+        """A day given back what it said before, soon after it was moved (the undo of a page): it was not moved."""
+        last = self.db.execute("SELECT rowid, was, at FROM moved WHERE task=? AND field=? ORDER BY at DESC LIMIT 1", (tid, field)).fetchone()
+        if not last or last[1] != to or now - last[2] > SETTLING:
+            return False
+        self.db.execute("DELETE FROM moved WHERE rowid=?", (last[0],))
+        return True
+
+    def moved_of(self, tids: Iterable[str]) -> dict[str, list[dict]]:
+        """The days these had before, the first first: {field, was, at, by}."""
+        tids, out = set(tids), {}
+        with self._lock:
+            rows = self.db.execute("SELECT task, field, was, at, by FROM moved ORDER BY at").fetchall()
+        for tid, *row in rows:
+            if tid in tids:
+                out.setdefault(tid, []).append(dict(zip(("field", "was", "at", "by"), row)))
+        return out
 
     def finish_task(self, tid: str, by: str, today: str) -> Task:
         """Check a to-do off, and what lies under it. One that repeats leaves a done copy of itself, with the time already
@@ -263,8 +330,9 @@ class TaskStore:
             return self.update_task(tid, by, done=1, state="", done_at=now)
         days, rule = step
         copy = self.add_task(x.uid, x.text, x.due, x.group, x.assignee, done=1, done_at=now, rank=x.rank, day=x.day, due_at=x.due_at,
-                             note=x.note, est=x.est, star=int(x.star), parent=x.parent)
-        with self._lock:  # what was taken for it up to now was for this time; what is ahead is for the next
+                             note=x.note, est=x.est, star=int(x.star), parent=x.parent, began=x.began)
+        with self._lock:  # what came of this time's plan goes with this time; what was taken for it up to now was for it too, what is ahead for the next
+            self.db.execute("UPDATE moved SET task=? WHERE task=?", (copy.id, tid))
             for (a,) in self.db.execute("SELECT l.a FROM links l JOIN events e ON l.a = 'event:' || e.id WHERE l.b=? AND e.start<=?",
                                         (f"task:{tid}", fmt(datetime.now(timezone.utc), False))).fetchall():
                 self.db.execute("UPDATE links SET b=? WHERE a=? AND b=?", (f"task:{copy.id}", a, f"task:{tid}"))
@@ -272,7 +340,7 @@ class TaskStore:
             if y.done:
                 self.update_task(y.id, by, done=0, done_at=0)
         at = fmt(parse_when(x.due_at, False) + timedelta(days=days), False) if x.due_at else ""
-        return self.update_task(tid, by, state="", day=shifted(x.day, days), due=shifted(x.due, days), due_at=at, rrule=rule,
+        return self.update_task(tid, by, anew=True, state="", began="", day=shifted(x.day, days), due=shifted(x.due, days), due_at=at, rrule=rule,
                                 extra=retimed(x.extra, x.due_at, at))
 
     def _drop(self, x: Task) -> None:
@@ -420,6 +488,11 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
             if data["state"] not in STATES:
                 raise CalendarError(400, t("state 는 '' 또는 doing 입니다."))
             v["state"] = data["state"]
+        if "began" in data:
+            at = text_field(data, "began", 32)
+            v["began"] = fmt(parse_when(at, False), False) if at else ""
+            if v["began"] > instant(current.done_at if current and current.done_at else time.time() + 60):
+                raise CalendarError(400, t("시작한 때는 지금이나 끝낸 때보다 뒤일 수 없습니다."))
         if "rank" in data:
             if not isinstance(data["rank"], (int, float)) or isinstance(data["rank"], bool):
                 raise CalendarError(400, t("rank 는 수입니다."))
@@ -498,9 +571,10 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
         return sorted(out, key=lambda x: (x.done, -x.updated if x.done else x.rank))
 
     def shown(uid: str, xs: list[Task]) -> list[dict]:
-        """To-dos as the page reads them, each with the time taken for it on the calendars this person sees."""
-        blocks = store.blocks_of([c.id for c in visible(uid)], [x.id for x in xs])
-        return [{**x.json(), "blocks": blocks.get(x.id, [])} for x in xs]
+        """To-dos as the page reads them, each with the time taken for it on the calendars this person sees, and the days it had before."""
+        ids = [x.id for x in xs]
+        blocks, moved = store.blocks_of([c.id for c in visible(uid)], ids), store.moved_of(ids)
+        return [{**x.json(), "blocks": blocks.get(x.id, []), "moved": moved.get(x.id, [])} for x in xs]
 
     def today_of(data: dict) -> str:
         """The person's day, when they say it (their browser knows it); else the server's."""
@@ -523,6 +597,7 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
                            "day": {"about": "the day they mean to do it"}, "due": {"about": "the day it must be done by"},
                            "due_at": {"about": "the instant on that day, when an hour matters"}, "est": {"about": "the minutes it takes"},
                            "star": {"about": "true: it matters more"}, "state": {"about": "'' or doing"},
+                           "began": {"about": "the instant it was begun; when it is not said, the one it is put to doing"},
                            "done": {"about": "true: checked off, with what lies under it; one that repeats stands again at its next day"},
                            "today": {"about": "with done, the person's day today, when it may not be the server's", "later": True, "into": "done"},
                            "rrule": {"about": "FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT or UNTIL, for a weekly one BYDAY=MO,WE; it needs a day or a due"},
@@ -530,7 +605,7 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
                            "group": {"about": "the project on whose list it goes: its members see it; their own when not said", "choices": {g: g for g in groups}, "once": True},
                            "assignee": {"about": "on a project's list, the one member it is given to; empty: nobody",
                                         "choices": {m: ", ".join(gs) for m, gs in sorted(member_of.items())}}},
-                "shows": {"blocks": "the time taken for it on the calendar"}}
+                "shows": {"blocks": "the time taken for it on the calendar", "moved": "the days it had before: field (day or due), what it was, at and by whom it was changed"}}
 
     def read(v: dict) -> dict:
         """Checked fields as a to-do says them."""
@@ -605,6 +680,8 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
         done = v.pop("done", None)
         if done == 0:
             v["done"], v["done_at"] = 0, 0
+        elif done:
+            v.pop("state", None)  # finished, not taken back
         x = store.update_task(current.id, uid, **v) if v else current
         return store.finish_task(current.id, uid, today) if done and not current.done else x
 

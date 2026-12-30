@@ -211,6 +211,8 @@ class Shelf:
         if current:
             if current.due_at and v["due_at"] == current.due_at:
                 v["due"] = current.due  # the hour is the same: so is the day it was said to be, wherever the client is
+            if done:
+                del v["state"]  # finished, not taken back
             x = self.store.update_task(res, uid, **v, **({} if done else {"done": 0, "done_at": 0}))
         else:
             if len(mine) >= MAX_TASKS:

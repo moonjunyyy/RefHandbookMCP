@@ -67,6 +67,7 @@ LANG: dict[str, str] = {
     'list 는 mine · assigned · all · every · @프로젝트 가운데 하나입니다.': 'list is one of mine · assigned · all · every · @project.',
     'est 는 분 단위의 수입니다(0 – {n}).': 'est is a number of minutes (0 – {n}).',
     "state 는 '' 또는 doing 입니다.": "state is '' or doing.",
+    "시작한 때는 지금이나 끝낸 때보다 뒤일 수 없습니다.": "It cannot have begun after now, or after it was done.",
     '시각에는 기한일이 있어야 합니다.': 'An hour needs a due day.',
     '반복하는 할 일에는 할 날이나 기한일이 있어야 합니다.': 'A repeating to-do needs a day to do it or a due day.',
     '할 일은 한 단까지만 아래에 둘 수 있습니다.': 'A to-do can have others under it one level deep.',

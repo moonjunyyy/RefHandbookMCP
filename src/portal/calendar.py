@@ -122,7 +122,8 @@ FORM = stores.Form("calendar", (
                                   ("ical_uid", "TEXT NOT NULL DEFAULT ''"),         # the UID a CalDAV client gave, kept as it came
                                   ("assignee", "TEXT NOT NULL DEFAULT ''"))),       # the 담당: one member of the calendar's project, or none
         todo.SHARED)),
-    stores.Step("0.15.0", "a to-do's day, time, note and repeat; lists over CalDAV; what goes with what", todo.APP)))
+    stores.Step("0.15.0", "a to-do's day, time, note and repeat; lists over CalDAV; what goes with what", todo.APP),
+    stores.Step("0.36.0", "when a to-do was begun, and the days it had before", todo.PLANS)))
 MAX_DEVICES = 20  # of one person
 
 

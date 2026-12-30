@@ -4,6 +4,7 @@ import base64
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -324,6 +325,116 @@ def test_a_list_kept_before_this_opens_as_it_was(tmp_path, key):  # noqa: F811
     r = TestClient(app).request("REPORT", "/calendar/dav/alice/tasks/", auth=("alice", password),
                                 content='<sync-collection xmlns="DAV:"><sync-token/><prop><getetag/></prop></sync-collection>')
     assert "/calendar/dav/alice/tasks/t1.ics" in r.text
+
+
+# ── what came of a plan ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time as the to-dos' store reads it, moved on by hand."""
+    class Clock:
+        now = datetime.now(timezone.utc).timestamp() - 9 * 86400
+
+        def __call__(self):
+            return self.now
+
+        def on(self, days=0.0, minutes=0.0):
+            self.now += days * 86400 + minutes * 60
+            return todo.instant(self.now)
+    c = Clock()
+    monkeypatch.setattr(todo, "time", SimpleNamespace(time=c))
+    return c
+
+
+def days_of(x, field):
+    return [m["was"] for m in x["moved"] if m["field"] == field]
+
+
+def test_the_days_a_to_do_had_before_are_kept_but_not_those_still_being_written(client, key, clock):
+    h = as_user(key)
+    x = add(client, h, day=D(-9), due=D(-5))
+    clock.on(minutes=20)
+    x = change(client, h, x, due=D(-6))  # put right while it was being written
+    assert x["moved"] == []
+    clock.on(1)
+    x = change(client, h, x, day=D(-7))
+    clock.on(1)
+    x = change(client, h, x, day=D(-6), due=D(-3))
+    assert days_of(x, "day") == [D(-9), D(-7)] and days_of(x, "due") == [D(-6)] and {m["by"] for m in x["moved"]} == {"alice"}
+    x = change(client, h, x, day=D(0))
+    assert days_of(x, "day") == [D(-9), D(-7)]  # still within the hour
+    clock.on(1)
+    assert days_of(change(client, h, x, day=D(4)), "day") == [D(-9), D(-7), D(0)]
+    clock.on(minutes=1)
+    x = change(client, h, x, day=D(0))  # and back, as an undo does: it was not moved
+    assert days_of(x, "day") == [D(-9), D(-7)]
+    assert days_of(change(client, h, x, day=D(1)), "day") == [D(-9), D(-7), D(0)]  # it stood long before that
+    x = change(client, h, x, note="날은 그대로", due=D(-3))
+    x = change(client, h, x, due="")  # taken away: that too is a plan that was changed
+    assert days_of(x, "due") == [D(-6), D(-3)]
+    clock.on(1)
+    x = change(client, h, x, due=D(2))  # none stood: nothing was moved
+    assert days_of(x, "due") == [D(-6), D(-3)] and listed(client, h)[0]["moved"] == x["moved"]
+    for n in range(todo.MAX_MOVED + 5):
+        clock.on(0.1)
+        x = change(client, h, x, day=D(n))
+    kept = days_of(x, "day")
+    assert len(kept) == todo.MAX_MOVED and kept[0] == D(-9) and kept[-1] == D(todo.MAX_MOVED + 3)
+    s = Store(":memory:")
+    y = s.add_task("alice", "지울 것", D(0))  # what is kept of one goes with it
+    clock.on(1)
+    s.update_task(y.id, "alice", due=D(1))
+    assert list(s.moved_of([y.id])) == [y.id] and s.delete_task(y.id) and s.moved_of([y.id]) == {}
+
+
+def test_when_it_was_begun_is_when_it_was_put_to_doing_unless_the_person_says_another(client, key, clock):
+    h = as_user(key)
+    x = add(client, h)
+    assert x["began"] == ""
+    began = clock.on(1)
+    assert change(client, h, x, state="doing")["began"] == began
+    clock.on(minutes=10)
+    assert change(client, h, x, state="")["began"] == ""  # pressed by mistake
+    began = clock.on(1)
+    change(client, h, x, state="doing")
+    clock.on(1)
+    change(client, h, x, state="")  # put down for a while: it was begun all the same
+    clock.on(1)
+    assert change(client, h, x, state="doing")["began"] == began
+    said = todo.instant(clock.now - 6 * 86400)
+    assert change(client, h, x, began=said)["began"] == said
+    for bad in (todo.instant(clock.now + 7200), "어제", 3):
+        assert post(client, h, f"tasks/{x['id']}", {"began": bad}, "patch").status_code == 400, bad
+    x = change(client, h, x, done=True)
+    clock.on(1)
+    assert x["began"] == said and x["done_at"] and post(client, h, f"tasks/{x['id']}", {"began": todo.instant(clock.now)}, "patch").status_code == 400
+    y = add(client, h, state="doing")
+    assert y["began"] == todo.instant(clock.now)
+    assert change(client, h, y, state="", done=True)["began"] == y["began"]  # done at once: it was begun
+
+
+def test_what_came_of_a_repeating_one_stays_with_the_time_it_was_for(client, key, clock):
+    h = as_user(key)
+    x = add(client, h, due=D(-6), rrule="FREQ=DAILY")
+    clock.on(1)
+    change(client, h, x, due=D(-4), state="doing")
+    clock.on(1)
+    x = change(client, h, x, done=True)
+    copy = next(y for y in listed(client, h) if y["done"])
+    assert days_of(copy, "due") == [D(-6)] and copy["began"] and (x["began"], x["moved"], x["due"]) == ("", [], D(1))
+    clock.on(1)
+    assert days_of(change(client, h, x, due=D(3)), "due") == [D(1)]
+
+
+def test_one_finished_on_a_phone_was_begun_when_it_was(client, key, phone, clock):
+    h = as_user(key)
+    x = add(client, h, state="doing")
+    was = phone("GET", f"tasks/{x['id']}.ics").text
+    clock.on(minutes=5)
+    assert "STATUS:IN-PROCESS" in was and phone("PUT", f"tasks/{x['id']}.ics", was.replace("IN-PROCESS", "COMPLETED")).status_code < 300
+    y = listed(client, h)[0]
+    assert y["done"] and y["began"] == x["began"]
 
 
 # ── several at once (docs/frame.md R19) ──────────────────────────────────
