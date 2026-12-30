@@ -45,6 +45,8 @@ def test_what_is_said_otherwise_is_what_somebody_lost(bed):
     now = {"mina /calendar": {"events": [{"id": "a", "start": "2", "note": "y"}, {"id": "b", "start": "1", "new": 3}], "version": "2", "more": 1}, "raw": "글"}
     said = list(bed.lost(was, now))
     assert len(said) == 2 and 'events › a: {"id": "a"' in said[0] and said[0].endswith("→ null") and said[1].endswith('events › a › note: "x" → "y"')
+    was, now = ({"projects": [{"cn": "atlas", "title": title, "catalogue": [{"name": words}]}]} for title, words in (("지도", "넣기"), ("땅", "추가")))
+    assert list(bed.lost(was, now)) == ['projects › atlas › title: "지도" → "땅"']  # a project by its group's name; what the site calls its functions is nobody's
 
 
 def test_a_unit_is_read_as_systemd_reads_it(bed):
