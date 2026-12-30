@@ -73,10 +73,12 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
             raise TeamError(f"block {title}: a command (what it is told to do)")
         levels = {k: check_effort(s.get(k), f"block {title}: ") for k in EFFORT_FIELDS}
         handbook = _handbook(s.get("handbook"), title)
+        pictures = _pictures(s.get("pictures"), title)
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
                       "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
                       **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {}),
-                      **({"handbook": handbook} if handbook is not None else {})})
+                      **({"handbook": handbook} if handbook is not None else {}),
+                      **({"reply": True} if s.get("reply") else {}), **({"pictures": pictures} if pictures else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -118,6 +120,22 @@ def _handbook(v: Any, title: str) -> dict[str, str] | None:
     if session and not SESSION_ID.match(session):
         raise TeamError(f"block {title}: handbook's session is a session's id (S12-ab34cd), or nothing")
     return {**({"session": session} if session else {}), **({"said": said[:MAX_SAID]} if said else {})}
+
+
+MAX_PICTURES = 8
+
+
+def _pictures(v: Any, title: str) -> list[str]:
+    """The workspace's files the block's agent is shown with its brief (the site's chat: what a turn attached,
+    docs/inference.md §6), at most MAX_PICTURES: a path of /work, or one relative to the run's directory."""
+    if not v:
+        return []
+    if not isinstance(v, list) or len(v) > MAX_PICTURES or not all(isinstance(x, str) and x.strip() for x in v):
+        raise TeamError(f"block {title}: pictures is a list of at most {MAX_PICTURES} paths")
+    out = [x.strip() for x in v]
+    if any(".." in x.split("/") or (x.startswith("/") and not x.startswith("/work/")) for x in out):
+        raise TeamError(f"block {title}: a picture is a path of the workspace (/work/…)")
+    return out
 
 
 def _helpers(s: dict[str, Any], title: str, keys: set[str] | None) -> dict[str, str]:

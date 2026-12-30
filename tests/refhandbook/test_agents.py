@@ -1113,6 +1113,193 @@ def test_a_block_that_opens_a_handbook_session_works_in_it_and_the_next_turn_goe
     assert sid2 != sid and f"({sid} is over: this conversation goes on in {sid2})" in seen["briefs"][1]
 
 
+
+# ── pictures and a chat's answer as it is written (docs/agents.md "A chat's block") ──
+
+PIC = P.Picture("image/png", "iVBORw0KGgo=", "/work/chat/c1/cat.png")
+
+
+def test_a_picture_goes_to_each_provider_where_it_takes_one():
+    """Claude: an image block, in a user turn and inside a tool_result; Gemini: inlineData after the function responses;
+    OpenAI (both formats): a user message after the tool outputs. With no picture, what is sent is as before."""
+    call = P.ToolCall("t1", "read", {"path": "cat.png"})
+    a = P.Anthropic()
+    u = a.user("보아라", [PIC])[0]["content"]
+    assert u[0] == {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIC.data}} and u[1] == {"type": "text", "text": "보아라"}
+    r = a.results([(call, "cat.png: a picture", False)], None, {"t1": [PIC]})[0]["content"][0]
+    assert r["type"] == "tool_result" and r["content"][0] == {"type": "text", "text": "cat.png: a picture"} and r["content"][1]["type"] == "image"
+    assert a.results([(call, "x", False)])[0]["content"][0]["content"] == "x"
+    g = P.Gemini()
+    parts = g.results([(call, "x", False)], "mail", {"t1": [PIC]})[0]["parts"]
+    assert "functionResponse" in parts[0] and parts[2] == {"inlineData": {"mimeType": "image/png", "data": PIC.data}} and parts[-1] == {"text": "mail"}
+    assert g.user("보아라", [PIC])[0]["parts"][0] == {"inlineData": {"mimeType": "image/png", "data": PIC.data}}
+    out = P.OpenAI().results([(call, "x", False)], None, {"t1": [PIC]})
+    assert out[0]["type"] == "function_call_output" and out[1]["role"] == "user"
+    assert out[1]["content"][0] == {"type": "input_image", "image_url": f"data:image/png;base64,{PIC.data}"}
+    out = P.OpenAIChat().results([(call, "x", False)], None, {"t1": [PIC]})
+    assert out[0]["role"] == "tool" and out[1]["content"][0] == {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PIC.data}"}}
+    assert P.OpenAIChat().user("hi") == [{"role": "user", "content": "hi"}] and len(P.OpenAI().results([(call, "x", False)])) == 1
+
+
+def _stream(*events, done=False):
+    from refhandbook.agents.http import Response
+
+    lines = [x for ev in events for x in (f"event: {ev.get('type', 'chunk')}", "data: " + json.dumps(ev, ensure_ascii=False), "")]
+    return Response(200, {}, "\n".join([*lines, *(["data: [DONE]"] if done else [])]).encode())
+
+
+def _heard(adapter, r):
+    heard = []
+    live = P._Live(heard.append)
+    for line in r.text.splitlines():
+        adapter._heard(live, line)
+    return heard
+
+
+def test_a_streamed_turn_is_what_its_provider_gives_whole_and_the_reply_is_heard_as_it_is_written():
+    """Each format's stream rebuilt into the answer step() reads (thinking and its signature kept, tool arguments
+    parsed, usage), and what the user would be shown heard on the way: the text, then the reply tool's text."""
+    a = P.Anthropic()
+    r = _stream({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": [], "usage": {"input_tokens": 9}}},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "tu1", "name": "reply", "input": {}}},
+                {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"text": "안'}},
+                {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '녕\\n하세요"}'}},
+                {"type": "content_block_stop", "index": 1},
+                {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 5}},
+                {"type": "message_stop"})
+    d = a._streamed(r)
+    assert d["content"] == [{"type": "thinking", "thinking": "hm", "signature": "sig"},
+                            {"type": "tool_use", "id": "tu1", "name": "reply", "input": {"text": "안녕\n하세요"}}]
+    assert d["stop_reason"] == "tool_use" and d["usage"] == {"input_tokens": 9, "output_tokens": 5}
+    assert _heard(a, r) == ["안", "안녕\n하세요"]
+    g = P.Gemini()
+    r = _stream({"candidates": [{"content": {"role": "model", "parts": [{"text": "생각", "thought": True}]}}]},
+                {"candidates": [{"content": {"parts": [{"text": "안"}]}}]},
+                {"candidates": [{"content": {"parts": [{"text": "녕"}]}}]},
+                {"candidates": [{"content": {"parts": [{"functionCall": {"name": "reply", "args": {"text": "안녕!"}}, "thoughtSignature": "s1"}]},
+                                 "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2}})
+    d = g._streamed(r)
+    assert d["candidates"][0]["content"]["parts"] == [{"text": "생각", "thought": True}, {"text": "안녕"},
+                                                      {"functionCall": {"name": "reply", "args": {"text": "안녕!"}}, "thoughtSignature": "s1"}]
+    assert d["candidates"][0]["finishReason"] == "STOP" and d["usageMetadata"]["promptTokenCount"] == 3
+    assert _heard(g, r) == ["안", "안녕", "안녕!"]
+    oc = P.OpenAIChat()
+    r = _stream({"choices": [{"delta": {"role": "assistant", "content": "He"}}]}, {"choices": [{"delta": {"content": "llo"}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "reply", "arguments": '{"te'}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'xt": "Hi"}'}}]}, "finish_reason": "tool_calls"}]},
+                {"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 3}}, done=True)
+    d = oc._streamed(r)
+    assert d["choices"][0] == {"message": {"content": "Hello", "tool_calls": [{"id": "c1", "type": "function",
+                                                                               "function": {"name": "reply", "arguments": '{"text": "Hi"}'}}]},
+                               "finish_reason": "tool_calls"} and d["usage"]["completion_tokens"] == 3
+    assert _heard(oc, r) == ["He", "Hello", "Hi"]
+    o = P.OpenAI()
+    whole = {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "A"}]}], "usage": {}}
+    r = _stream({"type": "response.output_item.added", "output_index": 1, "item": {"type": "function_call", "name": "reply"}},
+                {"type": "response.output_text.delta", "output_index": 0, "delta": "A"},
+                {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": '{"text": "B'},
+                {"type": "response.completed", "response": whole})
+    assert o._streamed(r) == whole and _heard(o, r) == ["A", "B"]
+    with pytest.raises(P.StreamBroken):
+        o._streamed(_stream({"type": "response.output_text.delta", "delta": "A"}))
+
+
+
+def test_the_http_client_hears_a_stream_line_by_line_and_keeps_the_whole():
+    import http.server
+
+    from refhandbook.agents.http import Client
+
+    class Events(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.send_response(200 if self.path == "/s" else 429)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            for x in ('data: {"a": 1}', "", 'data: {"a": 2}', ""):
+                self.wfile.write((x + "\n").encode())
+                self.wfile.flush()
+
+        def log_message(self, *a):  # noqa: ANN002
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Events)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    heard = []
+
+    async def go():
+        async with Client(timeout=5, direct=True) as c:
+            return await c.stream(base + "/s", json={}, line=heard.append), await c.stream(base + "/busy", json={}, line=heard.append)
+
+    try:
+        ok, busy = asyncio.run(go())
+    finally:
+        srv.shutdown()
+    assert heard == ['data: {"a": 1}', "", 'data: {"a": 2}', ""] and ok.status_code == 200 and ok.text.count("data:") == 2
+    assert busy.status_code == 429 and busy.text.count("data:") == 2  # another status: whole, nothing heard
+
+
+def test_a_stream_that_breaks_is_asked_again_whole_and_what_was_shown_of_it_is_taken_back():
+    class Once(P.Anthropic):
+        async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
+            if live is not None:
+                live.add_text("half")
+                raise P.StreamBroken("cut")
+            return P.Step([], "whole", [], {}, "end")
+
+    heard = []
+    step = asyncio.run(Once().step(None, "", "m", "", [], [], P.Options(live=heard.append)))
+    assert step.text == "whole" and heard == ["half", ""]
+
+
+def test_a_chat_block_sees_its_pictures_reads_one_and_its_reply_is_the_answer_shown_as_it_is_written(tmp_path, ks):
+    """flows: reply offers the block the reply tool and streams its turns (live); pictures are shown with its brief; read
+    hands a picture file as a picture; finish with no text hands in the reply; the run's tree says live, reply, doing."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {"tools": [], "live": []}
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t == 0:
+            seen["brief"] = history[0]
+            return {"text": "보는 중", "calls": [("read", {"path": "/work/chat/c1/dog.jpg"}), ("reply", {"text": "고양이와 개"})]}
+        seen["results"] = _results(history)
+        return {"calls": [("finish", {"outcome": "done", "text": ""})]}
+
+    class Seeing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            seen["tools"].append({x.name for x in tools})
+            got = await super().step(http, key, model, system, tools, history, opts)
+            seen["live"].append(opts.live is not None)
+            return got
+
+    fake = Seeing(policy)
+    crew = _crew(tmp_path, ks, policy, adapter_for=lambda k: fake)
+    (crew.ws.work / "chat" / "c1").mkdir(parents=True)
+    (crew.ws.work / "chat" / "c1" / "cat.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    (crew.ws.work / "chat" / "c1" / "dog.jpg").write_bytes(b"\xff\xd8\xff fake")
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", reply=True, pictures=["/work/chat/c1/cat.png"])]})
+    asyncio.run(_drive(crew, run))
+    g = crew.g
+    aid = g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    a = g.node(aid)["attrs"]
+    assert seen["brief"]["pictures"] == ["/work/chat/c1/cat.png"]
+    read = next(x for x in seen["results"] if x["name"] == "read")
+    assert read["pictures"] == ["/work/chat/c1/dog.jpg"] and not read["error"] and "image/jpeg" in read["text"]
+    assert "reply" in seen["tools"][0] and seen["live"] == [True, True]
+    assert a["reply"] == "고양이와 개" and crew.team.result(run)["content"].endswith("고양이와 개")
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
+    assert node["reply"] == "고양이와 개" and "live" in node and "doing" in node
+    # a block that is no chat's is offered no reply tool, and is not streamed
+    with pytest.raises(TeamError):
+        flows.check({"steps": [block("answer", "x", pictures=["/etc/passwd"])]}, None)
+
+
 # ── a flow's shape: who runs on what, whose tickets are whose, and that it ends ──
 
 ROUND = {"steps": [block("plan", "plan the work", model="claude-fable-5-1"),
