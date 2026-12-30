@@ -279,3 +279,11 @@ def test_what_an_item_is_about_and_what_was_written_from_it_are_read_by_query(w)
         query_api.query("SELECT session FROM items")
     with pytest.raises(Exception):
         query_api.query("SELECT session, lease_session FROM main.k_queue")  # the authorizer: those columns are not read
+
+
+def test_pieces_pushed_together_each_name_what_they_are_about(w):
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="model")
+    workqueue.push(w.s, ["check A", "then B"], on=["geo/H1"])
+    got = rows("SELECT q.text, a.how FROM k_queue q JOIN k_queue_about a ON a.item = q.id WHERE q.text IN ('check A', 'then B')")
+    assert sorted(tuple(r) for r in got) == [("check A", "on"), ("then B", "on")]

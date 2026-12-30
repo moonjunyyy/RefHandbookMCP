@@ -488,12 +488,14 @@ def have_line(g: Graph, sid: str, now: float | None = None) -> str:
     return f"HAVE ({h['done']} of {h['all']} done)  " + " | ".join(said)
 
 
-def _queue_work(g: Graph, sid: str, texts: list[str], parent: int | None, why: str, now: float) -> list[str]:
-    """Pieces of work queued together, in the order given: a line each."""
+def _queue_work(g: Graph, sid: str, texts: list[str], parent: int | None, why: str, now: float,
+                targets: list[str] | None = None) -> list[str]:
+    """Pieces of work queued together, in the order given: a line each. `targets`: what each is about (push's on)."""
     out = []
     for t in texts:
         if t := str(t or "").strip()[:MAX_TEXT]:
             i, new = put(g, lane="session", session=sid, text=t, why=why, parent=parent, now=now)
+            about(g, i, targets or [])
             out.append(f"  {i} {t.splitlines()[0][:100]}" + ("" if new else " (already queued)"))
     return out
 
@@ -800,8 +802,8 @@ def push(
             if ln == "wait" and not targets and not (topic or "").strip() else "")
         if isinstance(text, list):
             if len(text) > 1 and ln == "session":
-                lines = _queue_work(g, sid, text, None, "pushed", now)
-                return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)])
+                lines = _queue_work(g, sid, text, None, "pushed", now, targets)
+                return "\n".join([f"PUSHED {len(lines)}:", *lines, have_line(g, sid, now)]) + note
             if len(text) > 1 and not (card or "").strip():  # the shared lanes too: an item a piece, never joined and cut
                 lines = []
                 for piece in text:
