@@ -42,4 +42,11 @@ form.chat-compose.chat-compose { max-width: none; }  /* as wide as the turns ove
 .chat-compose textarea { width: 100%; min-height: 4.8em; max-height: 40vh; resize: vertical; }
 .chat-compose .actions { justify-content: space-between; margin: 0; }
 .chat-compose .actions > span { display: inline-flex; gap: var(--s2); }
-.chat-compose [hidden] { display: none; }  /* '보내기' and '멈추기' take turns: the button rule's display would show both */
+.chat-compose [hidden] { display: none; }
+/* what a turn carries: pictures as themselves, a file by its name; what the next one will carry, over the composer */
+.chat-files { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s2) 0 0; }
+.chat-picture img { display: block; max-width: min(100%, 16rem); max-height: 12rem; border-radius: var(--control-radius); border: 1px solid var(--line); }
+.chat-file { display: inline-flex; gap: var(--s1); align-items: baseline; padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: var(--control-radius); }
+.chat-attached { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.chat-attached li { display: inline-flex; gap: var(--s2); align-items: baseline; padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--card); }
+.chat-attached .meta { margin: 0; }  /* '보내기' and '멈추기' take turns: the button rule's display would show both */

@@ -81,6 +81,13 @@ export default {
   '고쳐 쓸 말': 'The message, written again',
   '취소': 'Cancel',
   '{name} · 갈래': '{name} · branch',
+  '첨부…': 'Attach…',
+  '첨부한 파일': 'Attached files',
+  '{name} 빼기': 'Take out {name}',
+  '이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.': 'This site\'s model takes text only — what you attach is seen by a key\'s model.',
+  '첨부를 다 올리지 못했습니다 — 보내지 않았습니다.': 'Not everything attached was uploaded — nothing was sent.',
+  '답했습니다 · 핸드북에 적는 중': 'Answered · writing to the handbook',
+  '{tools} · 모델 차례 {n}': '{tools} · model turn {n}',
   // onkey.ts
   '답하기': 'Answer',
 } as Record<string, string>;

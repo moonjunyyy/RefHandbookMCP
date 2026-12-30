@@ -214,7 +214,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && run1.body.goal.startsWith("The user's instruction for this conversation:\n짧게 답하세요.") && run1.body.goal.endsWith('<user>\n핸드북에서 찾아 줘\n</user>')
       && run1.body.title === '대화: 핸드북에서 찾아 줘', JSON.stringify(run1.body));
   step('실행이 도는 동안 답 자리에 그 진행이 서고 고르개는 잠긴다; 끝나면 넘긴 글이 답으로 그려지고(마크다운), 쓴 모델과 실행이 그 차례에 남는다',
-    /실행을 기다리는 중|답을 쓰는 중/.test(progress) && pickerBusy && cK.messages[1].content.startsWith('**받은 말**: 핸드북에서 찾아 줘')
+    /실행을 기다리는 중|답을 쓰는 중|· 모델 차례 \d/.test(progress) && pickerBusy && cK.messages[1].content.startsWith('**받은 말**: 핸드북에서 찾아 줘')
       && cK.messages[1].by === 'gemini-pro' && cK.messages[1].run === run1.id && !cK.messages[1].pending
       && (await texts('.chat-turn[data-role=assistant] .chat-who > span:first-child')).join() === 'gemini-pro' && !!(await page.$('.chat-turn[data-role=assistant] .note-body strong'))
       && !!(await page.$(`.chat-turn[data-run="${run1.id}"] a[href="/agents/runs/${encodeURIComponent(run1.id)}"]`))
@@ -275,6 +275,64 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     refused.includes('not a key you registered') && failedSaid.includes('the provider refused: overloaded') && cK4.messages[6]?.content.startsWith('**받은 말**: 없는 키로')
       && cK4.session === server.runs[server.runs.length - 1].session
       && !cK4.messages.some((x) => x.error) && !(await page.$('.chat-turn .reason')), JSON.stringify({ refused, failedSaid }));
+  // a chat's block answers first (docs/inference.md §6): what it writes is drawn as it comes, its answer as soon as it is
+  // shown, while the run goes on with the handbook
+  server.runMode = 'writing';
+  await page.fill('.chat-compose textarea', '쓰는 중');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] .chat-text')?.textContent.includes('받은 말'));
+  const writing = { text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join(), state: (await texts('.chat-turn[data-run][aria-busy] .chat-run-state')).join() };
+  await page.click('.chat-compose button:text-is("멈추기")');
+  await settled(9);
+  server.runMode = 'replied';
+  await page.fill('.chat-compose textarea', '먼저 답');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] .chat-run-state')?.textContent.startsWith('답했습니다'));
+  await sleep(150);
+  const replied = { strong: !!(await page.$('.chat-turn[data-run][aria-busy] .note-body strong')), text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join() };
+  await shot('replied');
+  await page.click('.chat-compose button:text-is("멈추기")');
+  await settled(11);
+  const cK5 = mock.get('inference', `c.${idK}`);
+  const runR = server.runs[server.runs.length - 1];
+  step('키의 블록은 먼저 답하는 대화의 것이다(reply): 쓰는 것이 오는 대로 그려지고, 답이 보이면 실행이 핸드북 일을 하는 동안에도 답으로 선다; 멈추면 받은 데까지 남는다',
+    writing.text.includes('받은 말') && /답을 쓰는 중/.test(writing.state) && replied.strong && replied.text.includes('먼저 답')
+      && runR.body.flow.steps[0].reply === true && cK5.messages[8]?.stopped && cK5.messages[10]?.content.startsWith('**받은 말**: 먼저 답') && cK5.messages[10].stopped,
+    JSON.stringify({ writing, replied, m: cK5.messages.slice(-4).map((x) => [x.role, x.content.slice(0, 20), x.stopped]) }));
+  // pictures and files attached to a turn: into the sandbox under the conversation, shown under it, the pictures to the block
+  server.runMode = 'done';
+  const shownAttach = await shown('.chat-compose button:text-is("첨부…")');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.chat-compose button:text-is("첨부…")')]);
+  await chooser.setFiles([{ name: 'cat.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgo=', 'base64') },
+                          { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('메모') }]);
+  await page.waitForFunction(() => document.querySelectorAll('.chat-attached li').length === 2);
+  await page.$eval('.chat-compose textarea', (el) => {  // a screenshot pasted
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.chat-attached li').length === 3);
+  const chips = await texts('.chat-attached li .name');
+  await page.click('.chat-attached li:last-child button');
+  await page.fill('.chat-compose textarea', '이 그림 봐');
+  await shot('attached');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(13);
+  await sleep(200);
+  const cK6 = mock.get('inference', `c.${idK}`);
+  const runA = server.runs[server.runs.length - 1];
+  const sentTurn = cK6.messages[11] || {};
+  const cat = (sentTurn.files || []).find((f) => f.name === 'cat.png') || {};
+  step('첨부…(그리고 붙여넣은 스크린숏)는 다음 말에 실리고, 보내면 그 대화 밑 샌드박스(chat/<대화>/)에 올라가 그 말 아래 그림 · 파일로 선다; 그림은 블록에 보이고 모든 파일은 대화에 경로로 실린다',
+    shownAttach && JSON.stringify(chips) === JSON.stringify(['cat.png', 'note.txt', 'shot.png']) && server.uploads.length === 2
+      && server.uploads.every((u) => u.path.startsWith(`chat/${idK}/`)) && cat.type === 'image/png' && cat.path === server.uploads[0].path
+      && JSON.stringify(runA.body.flow.steps[0].pictures) === JSON.stringify([`/work/${cat.path}`])
+      && runA.body.goal.includes(`[attached: /work/${cat.path} (image/png), /work/chat/${idK}/`) && runA.body.goal.includes('note.txt (text/plain)')
+      && !!(await page.$(`.chat-turn[data-at="11"] .chat-files img[src*="files/raw?path=chat%2F"]`)) && !!(await page.$('.chat-turn[data-at="11"] .chat-files a.chat-file'))
+      && !(await page.$('.chat-attached li')), JSON.stringify({ shownAttach, chips, uploads: server.uploads, files: sentTurn.files, pictures: runA.body.flow.steps[0].pictures }));
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemma-test' });
+  await sleep(200);
+  step('이 사이트의 모델이 답하는 대화에는 첨부가 없다(글만 받는다)', !(await shown('.chat-compose button:text-is("첨부…")')));
   server.mode = 'absent';
   mock.put('inference', 'settings', {});
   await page.click('.page-head button:text-is("새 대화")');

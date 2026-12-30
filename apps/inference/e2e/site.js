@@ -6,17 +6,22 @@
 //                  · absent (a host with no route to a server: the app's page answers in its place)
 //   state.asked    every request's body
 //   state.runMode  how a run started now goes: done (after `runMs`) · slow (on until it is cancelled) · failed (the runner
-//                  says why) · refused (its start is refused, as for a key the person does not have)
+//                  says why) · refused (its start is refused, as for a key the person does not have) · writing (on, its
+//                  block has written the start of its answer: live) · replied (on, its block has answered: reply, and is
+//                  doing the handbook's work)
+//   state.uploads  every file put into the sandbox: {path, size} (docs/files.md §2, in one piece)
 //   state.runs     every run started: {id, body, began, mode, cancelled, session} — session: the RefHandbook session its
 //                  block works in (agents/crew.py opens one for a block whose flow says handbook)
 const state = {};
 const RUN = /^\/agents\/api\/v1\/runs\/(run:chat\d+)(\/cancel)?$/;
+const UPLOAD = /^\/agents\/api\/v1\/files\/upload(?:\/(u\d+))?$/;
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 module.exports = {
   state,
   reset() {
     Object.assign(state, { mode: 'ok', slowMs: 4000, asked: [], answer: (q) => `**받은 말**: ${q}\n\n- 하나\n- 둘\n\n$x^2$`,
-                           runMode: 'done', runMs: 700, runs: [] });
+                           runMode: 'done', runMs: 700, runs: [], uploads: [], open: {} });
   },
   guides: ['chat'],
   pages: [['/chat', '.chat .chat-compose textarea']],
@@ -26,6 +31,9 @@ module.exports = {
     if (path === '/agents/api/v1/runs' && method === 'POST') return this.start(body(), uid, json);
     const run = RUN.exec(decodeURIComponent(path));
     if (run) return this.run(run[1], !!run[2], uid, json);
+    const up = UPLOAD.exec(path);
+    if (up) return this.upload(up[1], method, route, body, json);
+    if (path === '/agents/api/v1/files/raw') return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
     if (!path.startsWith('/chat/api/v1/')) return null;
     if (!uid) return json(401, { error: { message: 'sign in first' } });
     if (state.mode === 'absent') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
@@ -51,6 +59,21 @@ module.exports = {
     return json(201, { id, title: b.title, phase: 'approved', state: 'open', agents: 0, tokens: 0, requested_by: 'user', requested: Date.now() / 1000 });
   },
 
+  /** POST /agents/api/v1/files/upload {path, size}, then PUT …/{id} with the whole file: it stands at its path. */
+  upload(id, method, route, body, json) {
+    if (!id && method === 'POST') {
+      const b = body();
+      const at = `u${Object.keys(state.open).length + 1}`;
+      state.open[at] = { path: b.path, size: b.size };
+      return json(201, { id: at, offset: 0, size: b.size, chunk: 1 << 22, done: false, path: b.path });
+    }
+    const o = state.open[id];
+    if (!o) return json(404, { error: { message: 'no such upload' } });
+    const got = route.request().postDataBuffer();
+    state.uploads.push({ path: o.path, size: got ? got.length : 0 });
+    return json(200, { id, offset: o.size, size: o.size, done: true, path: o.path });
+  },
+
   /** GET /agents/api/v1/runs/{run}, or its cancel: the run's phase by its age and its mode; done, its block's answer to the
    * last of the person's turns in its goal. */
   run(id, cancelling, uid, json) {
@@ -59,12 +82,17 @@ module.exports = {
     if (!r) return json(404, { error: { code: 'not_found', message: `no run ${id}` } });
     if (cancelling) { r.cancelled = true; return json(200, { id, phase: 'running' }); }
     const age = Date.now() - r.began;
-    const phase = r.cancelled ? 'cancelled' : r.mode === 'slow' || age < state.runMs ? 'running' : r.mode === 'failed' ? 'failed' : 'done';
-    const asked = [...r.body.goal.matchAll(/<user>\n([\s\S]*?)\n<\/user>/g)].pop();
+    const on = ['slow', 'writing', 'replied'].includes(r.mode);
+    const phase = r.cancelled ? 'cancelled' : on || age < state.runMs ? 'running' : r.mode === 'failed' ? 'failed' : 'done';
+    const asked = [...r.body.goal.matchAll(/<user>\n([\s\S]*?)(?:\n\[attached: [^\n]*\])?\n<\/user>/g)].pop();
+    const said = state.answer(asked ? asked[1] : '');
+    // a chat's block (flows: reply): what it has written, its answer once shown, what it is at (agents/team.py tree)
+    const chat = r.mode === 'writing' ? { live: said.slice(0, 14), reply: null, doing: '' }
+      : r.mode === 'replied' ? { live: said, reply: said, doing: 'ack' } : { live: '', reply: null, doing: 'pop' };
     return json(200, { id, title: r.body.title, phase, state: ENDED.includes(phase) ? 'closed' : 'open', goal: r.body.goal, flow: r.body.flow, session: r.session,
       error: phase === 'failed' ? 'the provider refused: overloaded' : null, usage: { input: 0, output: 0, cache_read: 0 },
-      tree: [{ id: 'a1', conductor: true, steps: 0, children: [{ id: 'a2', block: '답하기', steps: Math.max(1, Math.floor(age / 250)), children: [] }] }],
-      result: phase === 'done' ? { outcome: 'done', text: state.answer(asked ? asked[1] : ''), notes: [] } : null, board: [] });
+      tree: [{ id: 'a1', conductor: true, steps: 0, children: [{ id: 'a2', block: '답하기', steps: Math.max(1, Math.floor(age / 250)), children: [], ...chat }] }],
+      result: phase === 'done' ? { outcome: 'done', text: said, notes: [] } : null, board: [] });
   },
 };
 const ENDED = ['done', 'failed', 'cancelled'];

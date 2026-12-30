@@ -3,8 +3,10 @@
 // (onkey.ts, §6). Beside the one open, the list of them — newest first, each name its link, each row's menu (rename,
 // delete) — under '새 대화'. The one open: its head (its name, the model that answers, its settings and its menu), its
 // turns (the person's as written, the model's as the notes render markdown, without HTML) and the composer under them.
-// The site's model's answer is drawn as it comes (server-sent events); a key's comes whole when its run ends, the run's
-// progress shown till then, and the run goes on if the page is left (the conversation, opened again, follows it).
+// The site's model's answer is drawn as it comes (server-sent events); a key's as its run writes it (the block answers
+// first, then does the handbook's work, the run's progress shown under it), and the run goes on if the page is left (the
+// conversation, opened again, follows it). Pictures and files are attached to a turn (첨부…, pasted, dropped on the
+// composer) for a key's model: they go to the person's sandbox and stay shown under the turn; the site's model takes text.
 // '멈추기' or Esc ends either, and what came stays, marked. A turn that could not be answered says why beside a way to
 // send it again: what was written is never lost. A turn of the person's is written again in its place ('편집'), a
 // model's answered again ('다시 생성'): either is a new version of the conversation from there on, and the ones before it stay
@@ -15,8 +17,9 @@ import { ago, button, dialog, flash, frame, go, h, help, href, keys, link, main,
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { t } from './i18n';
-import { begin, cancel, follow as track, goalOf, offered, stepsOf } from './onkey';
-import type { OnKey, Offered } from './onkey';
+import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
+import { begin, blockOf, cancel, fileHref, follow as track, goalOf, offered, stepsOf, UPLOADS } from './onkey';
+import type { Attached, OnKey, Offered } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
 const LIST = 'chats';
@@ -32,6 +35,8 @@ interface Settings { system: string; temperature: number | null; top_p: number |
 interface Turn {
   role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string;
   by?: string; run?: string; pending?: boolean; outcome?: string;
+  /** What the person attached to it, in their sandbox (onkey.ts). */
+  files?: Attached[];
   /** The other versions of the conversation from this turn on, each its turns from one of this turn's role on; `ver` this
    * one's place among them all (alts and it, in the order they were made); `from` the version shown before this one was
    * made, shown again if this one comes to nothing. */
@@ -50,6 +55,9 @@ const titleOf = (text: string) => {
   return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 1)}…` : line || t('새 대화');
 };
 const coarse = () => window.matchMedia('(pointer: coarse)').matches;
+const MAX_FILES = 8;  // attachments of one turn (agents/flows.py MAX_PICTURES)
+const sizeOf = (n: number): string => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const isPicture = (f: Attached): boolean => /^image\/(png|jpeg|gif|webp)$/.test(f.type);
 
 // ── versions: a conversation is the line of turns shown; where it was written or answered again, the turn that begins the
 // line from there on holds the other lines (Turn.alts), and what is sent is only the line shown ──
@@ -233,6 +241,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   /** Under the head: why the one that answers cannot, or that nobody can. */
   function drawStatus(): void {
     status.hidden = true;
+    attach.hidden = !answerer();  // a key's model sees what is attached; the site's takes text
     if (!looked) return;
     const on = answerer();
     if (on === null && siteWhy) replace(status, siteWhy, ' ', button(t('다시 시도'), () => look(), 'link'));
@@ -254,6 +263,24 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   const field = h('textarea', { name: 'message', rows: 3, placeholder: t('메시지'), 'aria-label': t('메시지') }) as HTMLTextAreaElement;
   const send = h('button', { type: 'submit' }, t('보내기')) as HTMLButtonElement;
   const stop = h('button', { type: 'button', class: 'secondary', hidden: true }, t('멈추기')) as HTMLButtonElement;
+  const attach = h('button', { type: 'button', class: 'secondary', hidden: true }, t('첨부…')) as HTMLButtonElement;
+  const attached = h('ul', { class: 'chat-attached', 'aria-label': t('첨부한 파일'), hidden: true });
+  let waiting: File[] = [];  // what the next turn carries, not sent yet
+  function drawWaiting(): void {
+    replace(attached, ...waiting.map((f, i) => {
+      const drop = h('button', { type: 'button', class: 'link', 'aria-label': t('{name} 빼기', { name: f.name }) }, '×');
+      drop.addEventListener('click', () => { waiting.splice(i, 1); drawWaiting(); });
+      return h('li', null, h('span', { class: 'name' }, f.name), meta(sizeOf(f.size)), drop);
+    }));
+    attached.hidden = !waiting.length;
+  }
+  const take = (files: File[]): void => {
+    if (!files.length) return;
+    if (!answerer()) { flash('error', t('이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.')); return; }
+    waiting = [...waiting, ...files].slice(0, MAX_FILES);
+    drawWaiting();
+  };
+  attach.addEventListener('click', async () => take((await pickFiles()).map(x => x.file)));
   const busyOn = (): AbortController => {
     const ctl = new AbortController();
     busy = ctl; send.hidden = true; stop.hidden = false; picker.disabled = true;
@@ -264,8 +291,17 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     busy = null; send.hidden = false; stop.hidden = true; picker.disabled = !choices.length;
     log.classList.remove('busy');
   };
-  const compose = h('form', { class: 'chat-compose' }, field,
-    h('div', { class: 'actions' }, help(coarse() ? t('보내기로 보냅니다.') : t('Enter 로 보내고, Shift+Enter 로 줄을 바꿉니다.')), h('span', null, stop, send)));
+  const compose = h('form', { class: 'chat-compose' }, attached, field,
+    h('div', { class: 'actions' }, help(coarse() ? t('보내기로 보냅니다.') : t('Enter 로 보내고, Shift+Enter 로 줄을 바꿉니다.')), h('span', null, attach, stop, send)));
+  field.addEventListener('paste', ev => {  // a screenshot pasted is a picture attached
+    const files = [...(ev.clipboardData?.files ?? [])];
+    if (files.length) { ev.preventDefault(); take(files); }
+  });
+  compose.addEventListener('dragover', ev => { if (ev.dataTransfer?.types.includes('Files')) ev.preventDefault(); });
+  compose.addEventListener('drop', ev => {
+    const files = [...(ev.dataTransfer?.files ?? [])];
+    if (files.length) { ev.preventDefault(); take(files); }
+  });
 
   async function editSettings(): Promise<void> {
     const s = settings();
@@ -323,8 +359,11 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const acts = h('span', { class: 'chat-acts' },
       n > 1 && h('span', { class: 'chat-ver' }, step('‹', t('앞 판'), k - 1), h('span', null, `${k + 1}/${n}`), step('›', t('다음 판'), k + 1)),
       turnActs(turn, i).map(a => button(a.label, () => a.run(), 'link')));
+    const files = turn.files?.length ? h('div', { class: 'chat-files' }, turn.files.map(f => isPicture(f)
+      ? h('a', { href: fileHref(f.path), target: '_blank', rel: 'noopener', class: 'chat-picture' }, h('img', { src: fileHref(f.path), alt: f.name, loading: 'lazy' }))
+      : h('a', { href: fileHref(f.path), target: '_blank', rel: 'noopener', class: 'chat-file' }, f.name, ' ', meta(sizeOf(f.size))))) : null;
     const item = h('li', { class: 'chat-turn', 'data-role': turn.role, 'data-at': String(i) },
-      h('p', { class: 'chat-who' }, h('span', null, turn.role === 'user' ? t('나') : turn.by || model || t('모델')), acts), text,
+      h('p', { class: 'chat-who' }, h('span', null, turn.role === 'user' ? t('나') : turn.by || model || t('모델')), acts), text, files,
       turn.stopped && tag(t('멈춤')), turn.cut && tag(t('길이 한도에서 끊김')),
       turn.outcome === 'partial' && tag(t('일부만')), turn.outcome === 'failed' && tag(t('답하지 못함')));
     if (turn.run) {  // the run that answers: how far it is while it goes on, and its page (what its agent did)
@@ -371,6 +410,12 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const on = answerer();
     if (on === undefined) {
       turn.error = t('답할 모델이 없습니다.');
+      await save(c);
+      drawLog();
+      return;
+    }
+    if (on === null && turn.files?.length) {
+      turn.error = t('이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.');
       await save(c);
       drawLog();
       return;
@@ -436,10 +481,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     reply.pending = true;
     const ctl = busyOn();
     drawLog();
-    const turns = c.messages.slice(0, c.messages.indexOf(turn) + 1).filter(x => x === turn || (!x.error && x.content && !x.pending));
+    const turns = c.messages.slice(0, c.messages.indexOf(turn) + 1).filter(x => x === turn || (!x.error && (x.content || x.files?.length) && !x.pending));
     try {
-      reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content })), c.settings.system),
-        c.session ?? '', turn.content);
+      reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content, files: x.files })), c.settings.system),
+        c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? []);
     } catch (e) {  // not started: the person's turn says why, and sends again from there
       if (dropTurn(c, reply)) flash('error', message(e)); else turn.error = message(e);
       busyOff();
@@ -460,17 +505,31 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     let ended = false;
     let failed = '';
     const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
+    const textOf = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-text`);
+    let frameAsked = 0;
+    const show = (text: string): void => {  // what the block has written so far, drawn at most once a frame
+      if (text === reply.content) return;
+      reply.content = text;
+      if (!frameAsked) frameAsked = requestAnimationFrame(() => { frameAsked = 0; const el = textOf(); if (el) void drawText(el, reply); });
+    };
     try {
       const r = await track(run, x => {
         if (x.session) c.session = x.session;  // the conversation's RefHandbook session: the next turn goes on from it
         if (!log.isConnected) { left = true; ctl.abort(); return; }
+        const b = blockOf(x.tree);
+        if (b?.reply) show(b.reply);
+        else if (b?.live) show(b.live);
         const el = state();
-        if (el) el.textContent = x.phase === 'running' ? t('답을 쓰는 중 · 모델 차례 {n}', { n: stepsOf(x.tree) }) : t('실행을 기다리는 중');
+        const n = stepsOf(x.tree);
+        if (el) el.textContent = b?.reply ? t('답했습니다 · 핸드북에 적는 중')
+          : x.phase !== 'running' ? t('실행을 기다리는 중')
+          : b?.doing ? t('{tools} · 모델 차례 {n}', { tools: b.doing, n }) : t('답을 쓰는 중 · 모델 차례 {n}', { n });
       }, ctl.signal);
       ended = true;
-      if (r.phase === 'done' && r.result?.text) {
-        reply.content = r.result.text;
-        if (r.result.outcome && r.result.outcome !== 'done') reply.outcome = r.result.outcome;
+      const answered = blockOf(r.tree)?.reply || r.result?.text;
+      if (r.phase === 'done' && answered) {
+        reply.content = answered;
+        if (r.result?.outcome && r.result.outcome !== 'done') reply.outcome = r.result.outcome;
       } else if (r.phase === 'cancelled') reply.stopped = true;
       else failed = r.error ? t('실행이 실패했습니다: {why}', { why: r.error }) : t('실행이 답 없이 끝났습니다.');
     } catch (e) {
@@ -531,7 +590,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const was = c?.messages[i];
     if (!c || !was || busy) return;
     if (!words || (words === was.content && !was.error)) { drawLog(); return; }  // nothing written, or as it was
-    const fresh: Turn = { role: 'user', content: words, at: Date.now() / 1000 };
+    const fresh: Turn = { role: 'user', content: words, at: Date.now() / 1000, ...(was.files ? { files: was.files } : {}) };
     newVersion(c, i, fresh);
     follow = true;
     await save(c);
@@ -560,15 +619,34 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
 
   async function submit(): Promise<void> {
     const words = field.value.trim();
-    if (!words || busy) return;
+    if ((!words && !waiting.length) || busy || send.disabled) return;
+    if (waiting.length && !answerer()) { flash('error', t('이 사이트의 모델은 글만 받습니다 — 첨부는 키의 모델이 봅니다.')); return; }
     if (!current) {  // a new conversation is made, and named, by its first message
       const now = Date.now() / 1000;
-      current = { id: newId(), title: titleOf(words), created: now, updated: now, settings: { ...defaults }, messages: [] };
+      current = { id: newId(), title: titleOf(words || waiting[0].name), created: now, updated: now, settings: { ...defaults }, messages: [] };
       heading.textContent = current.title;
       title(`${current.title} · ${t('대화')}`);
       history.replaceState(null, '', hrefOf(current.id));  // the address is the conversation's; the page stays as drawn
     }
-    const turn: Turn = { role: 'user', content: words, at: Date.now() / 1000 };
+    let files: Attached[] = [];
+    if (waiting.length) {  // into the person's sandbox, under the conversation, each under a name of its own
+      const stamp = Date.now().toString(36);
+      const items = waiting.map(file => ({ file, path: `${stamp}-${file.name}` }));
+      send.disabled = true;
+      try {
+        const sent = await upload(UPLOADS, `chat/${current.id}`, items);
+        if (sent.length < items.length) { flash('error', t('첨부를 다 올리지 못했습니다 — 보내지 않았습니다.')); return; }
+        files = sent.map((x, k) => ({ path: x.path, name: items[k].file.name, type: items[k].file.type, size: x.size }));
+      } catch (e) {
+        flash('error', message(e));
+        return;
+      } finally {
+        send.disabled = false;
+      }
+      waiting = [];
+      drawWaiting();
+    }
+    const turn: Turn = { role: 'user', content: words, at: Date.now() / 1000, ...(files.length ? { files } : {}) };
     current.messages.push(turn);
     field.value = '';
     follow = true;
