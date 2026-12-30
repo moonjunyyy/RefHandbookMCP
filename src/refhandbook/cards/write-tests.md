@@ -10,5 +10,5 @@ SOURCE: property-based-testing (Trail of Bits skills), reworded.
 3. Let a generator hunt for the exception: `pip install --target /work/py hypothesis`. Build valid inputs in the generator; if a filter throws most away, nothing is tested.
 4. Where there is no rule: the edges (none, one, many, largest, malformed, repeated) and every fault that once happened.
 5. An expected value comes from outside the code: by hand, a published case, another program. The same formula copied tests nothing.
-6. Break the code on purpose, one line at a time (a sign, a bound, a return). A test that stays green is not one.
+6. Break the code on purpose, one line at a time (a sign, a bound, a return), and run only the new tests against each. A test that stays green is not one.
 7. Keep the smallest input of each failure as a test of its own.
