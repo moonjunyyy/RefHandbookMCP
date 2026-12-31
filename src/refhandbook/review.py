@@ -214,6 +214,15 @@ def source(g: Graph, nid: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def verdicts(g: Graph, case: int) -> list[str]:
+    """What the expert's seat is shown when it is popped: the other seats' verdicts of its case, as _goal gives them to
+    the model route (FOCUS['expert']: 'pop shows them')."""
+    out = [f"- {r[0][len(REF):]}: {(r[1] or '')[:400]}" for r in g.db.execute(
+        "SELECT ref, response FROM k_queue WHERE parent = ? AND ref != ? AND state = 'done' ORDER BY id",
+        (case, f"{REF}expert"))]
+    return ["OTHER SEATS (their verdicts: thesis: its grounds; antithesis: substitution, then loss or packing):", *out] if out else []
+
+
 def _has_about(g: Graph) -> bool:
     return g.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'k_queue_about'").fetchone() is not None
 
