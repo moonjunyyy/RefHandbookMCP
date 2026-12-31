@@ -313,3 +313,23 @@ def test_pieces_pushed_together_each_name_what_they_are_about(w):
     workqueue.push(w.s, ["check A", "then B"], on=["geo/H1"])
     got = rows("SELECT q.text, a.how FROM k_queue q JOIN k_queue_about a ON a.item = q.id WHERE q.text IN ('check A', 'then B')")
     assert sorted(tuple(r) for r in got) == [("check A", "on"), ("then B", "on")]
+
+
+def test_the_expert_seat_when_handed_shows_the_other_seats_verdicts(w):
+    """FOCUS['expert'] says 'Read the other seats' verdicts (pop shows them)': the seat a conversation is handed lists them
+    (feedback 02ba46ddfb67, e9921c344918, e12473915c38)."""
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    for n in range(4):
+        t = new_conversation()
+        seat = [r[0] for r in seats() if r[4] == t][0]
+        workqueue.ack(t, seat, response=f"pass · clause: H1 · turn: chat:abc 12:0{n} · seat {n}", next=False)
+    shown = work_api.start()
+    expert = token(shown)
+    seat = [r for r in seats() if r[4] == expert][0]
+    assert seat[1] == "review:expert"
+    case = rows("SELECT parent FROM k_queue WHERE id = ?", seat[0])[0][0]
+    lines = review.verdicts(graphs.G(), case)
+    assert lines[0].startswith("OTHER SEATS") and len(lines) == 5
+    assert all(f"seat {n}" in "\n".join(lines) for n in range(4))
+    assert "OTHER SEATS" in shown and "seat 3" in shown

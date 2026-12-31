@@ -428,6 +428,8 @@ def show(g: Graph, hb: Any, row: dict[str, Any], sid: str, now: float) -> str:
         if (row["ref"] or "").startswith(review.REF) and row["parent"]:  # a seat: what the user said on the site (SOURCE)
             case = g.db.execute("SELECT ref FROM k_queue WHERE id = ?", (row["parent"],)).fetchone()
             out += review.source(g, case["ref"]) if case else []
+            if row["ref"] == f"{review.REF}expert":
+                out += review.verdicts(g, row["parent"])
     elif row["text"]:
         out.append(f"FOR        {row['text']}")
     if row["kind"] == "card":
