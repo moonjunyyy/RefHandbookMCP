@@ -89,6 +89,21 @@ export default {
   '첨부를 다 올리지 못했습니다 — 보내지 않았습니다.': 'Not everything attached was uploaded — nothing was sent.',
   '답했습니다 · 핸드북에 적는 중': 'Answered · writing to the handbook',
   '{tools} · 모델 차례 {n}': '{tools} · model turn {n}',
+  // the instruction's presets, and the sandbox of a run on a key
+  '프리셋': 'Preset',
+  '프리셋에서 고르기…': 'Pick a preset…',
+  '이 사이트의 것': 'This site\'s',
+  '내 것': 'Mine',
+  '이 프리셋의 이름': 'Name of this preset',
+  '프리셋으로 남기기…': 'Keep as a preset…',
+  '이름과 시스템 지시가 있어야 남깁니다.': 'A preset needs a name and an instruction.',
+  '프리셋을 계정에 남기지 못했습니다.': 'Could not keep the preset in your account.',
+  '프리셋 "{name}"을(를) 남겼습니다.': 'Kept the preset "{name}".',
+  '샌드박스': 'Sandbox',
+  '평소 것 ({name})': 'The usual one ({name})',
+  '내 폴더 없음': 'none of your folders',
+  '키의 모델이 쓰는 샌드박스: 거기 붙은 내 폴더(/Workspace 등)를 그 모델이 셸로 엽니다.': 'The sandbox a model on your keys works in: it opens your folders mounted there (/Workspace and the like) in its shell.',
   // onkey.ts
   '답하기': 'Answer',
+  '읽기만': 'read-only',
 } as Record<string, string>;

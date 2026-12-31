@@ -23,6 +23,10 @@ export interface Agent { steps?: number; children?: Agent[]; block?: string | nu
 /** What the chat declares of its runs (app.toml [values]): their model turns, how often the runner writes what is being
  * written, whether the model is asked to show its thinking. */
 export interface Asks { steps: number; live: number; thinking: boolean }
+/** A sandbox of the person's (a policy: GET /agents/api/v1/options) and the folders of theirs it mounts, by the path
+ * its shell sees them at (GET /agents/api/v1/places; read-only ones marked). */
+export interface Sandbox { name: string; places: string[] }
+interface Place { name: string; source: string; ro: boolean; policies: string[] }
 /** A file the person attached to a turn: where it is in their sandbox (a path of /work), and what it is. */
 export interface Attached { path: string; name: string; type: string; size: number }
 /** A run as GET /agents/api/v1/runs/{run} answers it, in the part this page reads: `session`, the RefHandbook session
@@ -55,6 +59,21 @@ export async function offered(): Promise<Offered[] | null> {
   }
 }
 
+/** The person's sandboxes, and the one their runs are under when they name none (the options' default: the development
+ * one where they have it); null where the agents cannot be reached. */
+export async function sandboxes(): Promise<{ list: Sandbox[]; usual: string } | null> {
+  try {
+    const [o, p] = (await Promise.all([agents.get('/options'), agents.get('/places')])) as
+      [{ policies?: string[]; defaults?: { policy?: string } } | null, { places?: Place[] } | null];
+    const mounted = (p?.places ?? []).filter(x => x.source);  // the first is /work itself
+    const list = (o?.policies ?? []).map(name => ({
+      name, places: mounted.filter(x => x.policies.includes(name)).map(x => (x.ro ? `${x.name} (${t('읽기만')})` : x.name)) }));
+    return { list, usual: o?.defaults?.policy ?? '' };
+  } catch {
+    return null;
+  }
+}
+
 /** What the block is given as the run's goal: the conversation's instruction, then its turns up to the one to answer,
  * each with the files attached to it (their paths in the sandbox). */
 export function goalOf(turns: { role: string; content: string; files?: Attached[] }[], system: string): string {
@@ -66,15 +85,16 @@ export function goalOf(turns: { role: string; content: string; files?: Attached[
 /** Start the run that answers: one block on `on`, the conversation in its goal, in a RefHandbook session that goes on
  * from `session` (the conversation's last; none, a new one) and takes `said` (the person's turn: the runner takes in as
  * much of it as flows.MAX_SAID) in, shown the pictures among `files` (the turn's attachments: the runner says which it
- * could not show), as `asks` says. Its id. */
+ * could not show), as `asks` says, under the sandbox `policy`. Its id. */
 export async function begin(title: string, on: OnKey, goal: string, session: string, said: string, files: Attached[],
-                            asks: Asks): Promise<string> {
+                            asks: Asks, policy: string): Promise<string> {
   const handbook = { ...(session ? { session } : {}), said };
   const pictures = files.filter(f => f.type.startsWith('image/')).map(f => `/work/${f.path}`);
   const flow = { start: 'answer', max_visits: 1, edges: [],
                  steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: false, x: 0, y: 0,
                            handbook, reply: { every: asks.live, thinking: asks.thinking }, ...(pictures.length ? { pictures } : {}) }] };
-  const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant: { max_steps: asks.steps } });
+  // under the sandbox the conversation names, else the person's usual one: what it mounts of theirs is in the block's shell
+  const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant: { max_steps: asks.steps, ...(policy ? { policy } : {}) } });
   return String(r.id);
 }
 
