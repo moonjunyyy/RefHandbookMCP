@@ -336,7 +336,7 @@ export function pageHead(heading: Child, tabs?: PageLink[], views?: PageLink[], 
     h('div', { class: 'head-line' }, h('h1', null, heading, more.about && [' ', help(more.about)]), more.steps && h('div', { class: 'head-steps' }, more.steps),
       more.tools && h('div', { class: 'head-tools' }, more.tools)),
     pagesRow('tabs', tabs ?? appPages(), at), views && pagesRow('segs', views, at),
-    (more.up || more.says) && meta(more.up && h('a', { class: 'up', href: more.up.href }, more.up.label), more.up && more.says && ' · ', more.says));
+    (more.up || more.says) && meta(more.up && h('a', { class: 'back-to', href: more.up.href }, more.up.label), more.up && more.says && ' · ', more.says));
 }
 
 /** A row of pages, the current one marked: an app's (`tabs`: words on a line, the current one underlined) or the views of

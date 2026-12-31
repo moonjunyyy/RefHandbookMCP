@@ -1129,7 +1129,7 @@ function pageHead(heading, tabs, views, more = {}) {
     ),
     pagesRow("tabs", tabs ?? appPages(), at),
     views && pagesRow("segs", views, at),
-    (more.up || more.says) && meta(more.up && h("a", { class: "up", href: more.up.href }, more.up.label), more.up && more.says && " · ", more.says)
+    (more.up || more.says) && meta(more.up && h("a", { class: "back-to", href: more.up.href }, more.up.label), more.up && more.says && " · ", more.says)
   );
 }
 function pagesRow(kind, pages, at) {

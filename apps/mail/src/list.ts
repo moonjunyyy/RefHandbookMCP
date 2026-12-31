@@ -85,7 +85,7 @@ export async function list(id: string, ctx: AppContext): Promise<void> {
       if (!first) got.el.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
       if (page.getBoundingClientRect().top < 0) page.scrollIntoView({ block: 'start' });
       rows.querySelector(`[data-id="${mid}"]`)?.scrollIntoView({ block: 'nearest' });
-    } catch (e) { if (open === mid) replace(one, h('div', { class: 'card' }, h('p', { class: 'mail-back' }, button(t('목록'), () => { void show(''); }, 'link up')), empty(message(e)))); }
+    } catch (e) { if (open === mid) replace(one, h('div', { class: 'card' }, h('p', { class: 'mail-back' }, button(t('목록'), () => { void show(''); }, 'link back-to')), empty(message(e)))); }
   }
   const step = (by: number): void => { const i = all.findIndex(x => x.id === open), to = all[i < 0 ? 0 : i + by]; if (to) void show(to.id); };
 

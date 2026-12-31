@@ -664,7 +664,7 @@ a.primary:hover { background: var(--accent-fill-hover, var(--accent-hover)); col
 .page-head > h1 + .meta, .page-head > .head-line + .meta { margin-top: 0; }
 .meta > .tag { margin-inline: var(--s1); } .meta > .tag:first-child { margin-left: 0; }
 /* the way back to the list a page is one of: first in what the page says of itself */
-.up { display: inline-block; white-space: nowrap; } .up::before { content: '‹'; display: inline-block; padding-right: .35em; }
+.back-to { display: inline-block; white-space: nowrap; } .back-to::before { content: '‹'; display: inline-block; padding-right: .35em; }
 section .meta, .item .meta { margin: 0 0 var(--s2); }
 
 /* ── the store (docs/apps-vault-calendar.md §1): the kinds that pick one view, the person's apps, cards to add, the app's page */

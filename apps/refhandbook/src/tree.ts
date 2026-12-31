@@ -148,7 +148,7 @@ export async function tree(): Promise<void> {
       lines = linesOf(got.rows, dir === 'down');
       const whole = got.root.id === topic || !topic;
       where.hidden = whole && !got.cut;
-      replace(where, !whole && button(t('주제로'), () => go(topic, 'down'), 'link up'),
+      replace(where, !whole && button(t('주제로'), () => go(topic, 'down'), 'link back-to'),
         !whole && h('span', { class: 'kg-from' }, dir === 'up' ? t('「{title}」의 근거를 거슬러', { title: got.root.title }) : t('「{title}」에서 나온 것', { title: got.root.title })),
         got.cut > 0 && h('span', { class: 'muted small' }, t('{n}줄 더 있음', { n: got.cut })));
       if (!same) {

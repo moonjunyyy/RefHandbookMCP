@@ -483,6 +483,26 @@ def test_a_text_field_is_never_a_cell_of_a_fields_grid():
     assert not bad, "a textarea in a .fields grid — give it a row of its own (class 'long' for a paragraph and more): " + ", ".join(bad)
 
 
+# what a thing is at the moment, or which way it goes: said of a thing, never the name of one
+STATE = frozenset("up down left right in out on off open shut closed now here new old late over under near far first last done past next "
+                  "active current selected picked today other same more less wide low high ok bad warn".split())
+
+
+def test_a_word_of_state_is_never_a_name_by_itself():
+    """docs/frame.md §1.7 R33: a class that a shared sheet draws wherever it is met is the name of one thing, so a word many things
+    may say of themselves stands with what says it (tr.up, .chip.warn). The way back to a list was `.up`, and the row to the folder
+    above in every list of files (tr.up) was drawn as that link: one letter wide, its words one letter under another."""
+    bad = []
+    for sheet in sorted(STATIC.glob("*.css")):
+        text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), sheet.read_text(), flags=re.S)
+        for m in re.finditer(r"([^{};]+)\{", text):
+            for one in re.split(r",(?![^()]*\))", m[1]):
+                name = re.fullmatch(r"\.([\w-]+)(?:::?[\w-]+(?:\([^)]*\))?)*", one.strip())
+                if name and name[1] in STATE:
+                    bad.append(f"{sheet.name}:{text[:m.end()].count(chr(10)) + 1} .{name[1]}")
+    assert not bad, "a word of state drawn by itself — say it with its part, or give the part a name: " + ", ".join(bad)
+
+
 
 def test_a_pair_never_sits_in_a_cell_of_a_fields_grid():
     """docs/frame.md §1.7 R32: a pair (.cols, 15rem a field) set in a cell of .fields (6.875rem) runs past the dialog's edge;

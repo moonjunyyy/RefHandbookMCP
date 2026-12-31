@@ -52,7 +52,7 @@ export async function read(id: string, back: () => void): Promise<{ el: HTMLElem
   };
   const files = m.files.filter(f => !(f.cid && f.type.startsWith('image/') && m.page.includes(f.cid)));
   const el = h('article', { class: 'mail-one card', 'data-id': m.id },
-    h('p', { class: 'mail-back' }, button(t('목록'), back, 'link up')),
+    h('p', { class: 'mail-back' }, button(t('목록'), back, 'link back-to')),
     h('h2', { tabindex: '-1' }, m.subject || t('(제목 없음)')),
     h('dl', { class: 'mail-head' }, h('dt', null, t('보낸 사람')), h('dd', null, person(m.from)), m.to.length > 0 && [h('dt', null, t('받는 사람')),
       h('dd', null, m.to.length > 3 ? h('details', null, h('summary', null, t('{name} 외 {n}명', { name: who(m.to[0]), n: m.to.length - 1 })), m.to.map(p => h('div', null, person(p)))) : m.to.map((p, i) => [i > 0 && ', ', person(p)]))],

@@ -28,7 +28,7 @@ WORDS = [
     (r"구성원 넣기", "구성원 추가", None),
     (r"업로드|다운로드", "올리기, 내려받기", None),
     (r"클릭", "누르기", r"오른쪽 클릭"),
-    (r"^← |^\+ |↗", "the mark is the part's (.up, .button, a[target=_blank]), not a letter of the words", r"오른쪽부터$"),
+    (r"^← |^\+ |↗", "the mark is the part's (.back-to, .button, a[target=_blank]), not a letter of the words", r"오른쪽부터$"),
     (r"\(\{n\}\)$", "how many there are is the badge after the name (Heading n, count())", None),
 ]
 
