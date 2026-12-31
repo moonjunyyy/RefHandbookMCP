@@ -189,6 +189,8 @@ def test_evidence_is_short_and_a_state_is_one_of_the_types(w):
         w.add("claim", "x holds", evidence="e" * 401)
     with pytest.raises(WorkError, match="'on' is not a state of a claim: one of open, true"):
         w.add("claim", "x holds", state="on")
+    with pytest.raises(WorkError, match="'on' is not a state of an unknown: one of isolated, superseded"):
+        w.add("unknown", "x is not known", state="on")
     with pytest.raises(WorkError, match="type is one of directive, criterion"):
         w.add("ledger", "x holds")
     with pytest.raises(WorkError, match="by is user, model, or entailed"):

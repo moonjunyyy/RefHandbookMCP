@@ -540,7 +540,7 @@ def _state(g: Graph, type_: str, status: str) -> str:
     k = key(status)
     declared = work.TYPES[type_][2] if type_ in work.TYPES else work.DOC_ROLES
     if k not in declared:
-        raise WorkError(f"REFUSED: {status!r} is not a state of a {type_}: one of {', '.join(declared)} "
+        raise WorkError(f"REFUSED: {status!r} is not a state of {'an' if type_[:1] in 'aeiou' else 'a'} {type_}: one of {', '.join(declared)} "
                         "(a note may follow it: 'blocked: user'). Nothing was written.")
     return k
 
