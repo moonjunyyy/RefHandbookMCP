@@ -18,17 +18,23 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { Asks, begin, blockOf, cancel, fileHref, follow as track, goalOf, offered, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, fileHref, follow as track, goalOf, offered, sandboxes, stepsOf, UPLOADS } from './onkey';
 import type { Attached, OnKey, Offered } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
 const LIST = 'chats';
 const DEFAULTS = 'settings';
+const PRESETS = 'presets';  // the person's own presets of the instruction, a key of their store
 
 /** How a conversation is answered; an empty field leaves it to the server. `on`: the model on one of the person's keys
  * that answers, null the site's own; not said: the site's where this host reaches it, else the first key's first model.
  * Temperature, top_p and max_tokens go to the site's model only. */
-interface Settings { system: string; temperature: number | null; top_p: number | null; max_tokens: number | null; on?: OnKey | null }
+interface Settings { system: string; temperature: number | null; top_p: number | null; max_tokens: number | null; on?: OnKey | null;
+                    /** the sandbox a run on a key is under (a policy of the person's); not said: their usual one */
+                    sandbox?: string }
+/** A preset of the instruction: the site's (presets/presets.json beside the app's module: its text in `file`) or the
+ * person's own (`system`). */
+interface Preset { id?: string; title: string; about?: string; file?: string; system?: string }
 /** A turn. An answer says the model that wrote it (`by`), and on a key the run that did (`run`): `pending` while it goes
  * on; `outcome` where the run handed in less than an answer (partial, failed). */
 interface Turn {
@@ -160,6 +166,12 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   let mine: Offered[] | null = null;  // the person's keys with their models; null: the agents are not reached
   let looked = false;
   let busy: AbortController | null = null;
+  let boxes: ReturnType<typeof sandboxes> | null = null;  // the person's sandboxes, asked once
+  const boxesOf = (): ReturnType<typeof sandboxes> => (boxes ??= sandboxes());
+  let shelf: Promise<Preset[]> | null = null;  // the site's presets, read once
+  const shelfOf = (): Promise<Preset[]> => (shelf ??= fetch(`${ctx.base}presets/presets.json`)
+    .then(r => (r.ok ? r.json() : { presets: [] })).then((d: { presets?: Preset[] }) => d.presets ?? []).catch(() => []));
+  const textOf = async (p: Preset): Promise<string> => p.system ?? (p.file ? (await fetch(`${ctx.base}presets/${p.file}`)).text() : '');
 
   // ── saving: the list and the conversation, each a key of the person's store ──
   const saveList = async (): Promise<void> => {
@@ -327,8 +339,56 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const temperature = num('temperature', s.temperature, { min: 0, max: 2, step: 0.05 });
     const topP = num('top_p', s.top_p, { min: 0, max: 1, step: 0.05 });
     const maxTokens = num('max_tokens', s.max_tokens, { min: 1, step: 1, inputmode: 'numeric' });
+    // presets of the instruction: the site's and the person's own; one picked fills the field (nothing is kept until 저장)
+    const [site, own, box] = await Promise.all([shelfOf(), kept.keys().then(have => kept.get<{ list: Preset[] }>(PRESETS, have)).then(x => x?.list ?? [])  /* a key not held is not asked for */, boxesOf()]);
+    const mine = [...own];
+    const pick = h('select', { name: 'preset', 'aria-label': t('프리셋') }) as HTMLSelectElement;
+    const drawPick = (chosen = ''): void => {
+      replace(pick, h('option', { value: '' }, t('프리셋에서 고르기…')),
+        site.length ? h('optgroup', { label: t('이 사이트의 것') }, site.map((p, i) => h('option', { value: `site:${i}`, title: p.about ?? '' }, p.title))) : null,
+        mine.length ? h('optgroup', { label: t('내 것') }, mine.map((p, i) => h('option', { value: `mine:${i}` }, p.title))) : null);
+      pick.value = chosen;
+      forget.disabled = !pick.value.startsWith('mine:');
+    };
+    const chosen = (): Preset | undefined => {
+      const [from, i] = pick.value.split(':');
+      return (from === 'site' ? site : from === 'mine' ? mine : [])[Number(i)];
+    };
+    const named = h('input', { type: 'text', name: 'preset-name', placeholder: t('이 프리셋의 이름'), maxlength: values.title_max, hidden: true }) as HTMLInputElement;
+    const keep = button(t('프리셋으로 남기기…'), async () => {
+      if (named.hidden) { named.hidden = false; named.value = chosen()?.title ?? ''; named.focus(); return; }
+      const name = named.value.trim();
+      if (!name || !system.value.trim()) { flash('error', t('이름과 시스템 지시가 있어야 남깁니다.')); return; }
+      const at = mine.findIndex(p => p.title === name);
+      if (at >= 0) mine.splice(at, 1, { title: name, system: system.value.trim() }); else mine.push({ title: name, system: system.value.trim() });
+      if (!await kept.put(PRESETS, { list: mine })) { flash('error', t('프리셋을 계정에 남기지 못했습니다.')); return; }
+      named.hidden = true;
+      drawPick(`mine:${mine.findIndex(p => p.title === name)}`);
+      flash('ok', t('프리셋 "{name}"을(를) 남겼습니다.', { name }));
+    }, 'secondary');
+    const forget = button(t('지우기'), async () => {
+      const p = chosen();
+      if (!p || !pick.value.startsWith('mine:')) return;
+      mine.splice(mine.indexOf(p), 1);
+      if (!await kept.put(PRESETS, { list: mine })) { flash('error', t('프리셋을 계정에 남기지 못했습니다.')); return; }
+      drawPick();
+    }, 'link');
+    pick.addEventListener('change', async () => {
+      forget.disabled = !pick.value.startsWith('mine:');
+      const p = chosen();
+      if (p) system.value = await textOf(p);
+    });
+    drawPick();
+    // the sandbox a run on a key is under: what of the person's it mounts is in the block's shell (docs/inference.md §6)
+    const sandbox = box && box.list.length ? h('select', { name: 'sandbox' },
+      h('option', { value: '' }, t('평소 것 ({name})', { name: box.usual })),
+      box.list.map(x => h('option', { value: x.name }, `${x.name} — ${x.places.length ? x.places.join(', ') : t('내 폴더 없음')}`))) as HTMLSelectElement : null;
+    if (sandbox) sandbox.value = s.sandbox && box?.list.some(x => x.name === s.sandbox) ? s.sandbox : '';
     const body = h('div', null,
+      h('div', { class: 'chat-presets' }, pick, named, keep, forget),
       h('label', null, t('시스템 지시'), system),
+      sandbox && h('label', null, t('샌드박스'), sandbox,
+        h('span', { class: 'small muted' }, t('키의 모델이 쓰는 샌드박스: 거기 붙은 내 폴더(/Workspace 등)를 그 모델이 셸로 엽니다.'))),
       h('div', { class: 'fields' },
         h('label', null, t('온도'), temperature),
         h('label', null, 'top_p', topP),
@@ -337,7 +397,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       h('p', { class: 'small' }, t('온도 · top_p · 최대 토큰은 이 사이트의 모델에만 쓰입니다. 키의 모델에는 시스템 지시만 갑니다.')));
     if (!await dialog(t('대화 설정'), body, { ok: t('저장') })) return;
     const read = (x: HTMLInputElement): number | null => (x.value.trim() === '' || !Number.isFinite(Number(x.value)) ? null : Number(x.value));
-    const next: Settings = { ...s, system: system.value.trim(), temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens) };
+    const next: Settings = { ...s, system: system.value.trim(), temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens),
+                             ...(sandbox ? { sandbox: sandbox.value } : {}) };
     Object.assign(defaults, next);
     if (!await kept.put(DEFAULTS, defaults)) flash('error', t('설정을 계정에 남기지 못했습니다 — 이 브라우저에만 있습니다.'));
     if (current) { current.settings = { ...next }; await save(current); }
@@ -514,7 +575,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const turns = c.messages.slice(0, c.messages.indexOf(turn) + 1).filter(x => x === turn || (!x.error && (x.content || x.files?.length) && !x.pending));
     try {
       reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content, files: x.files })), c.settings.system),
-        c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? [], values);
+        c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? [], values,
+        c.settings.sandbox || (await boxesOf())?.usual || '');
     } catch (e) {  // not started: the person's turn says why, and sends again from there
       if (dropTurn(c, reply)) flash('error', message(e)); else turn.error = message(e);
       busyOff();

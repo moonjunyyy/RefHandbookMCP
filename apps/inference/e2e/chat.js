@@ -352,6 +352,39 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && runA.body.goal.includes(`[attached: /work/${cat.path} (image/png), /work/chat/${idK}/`) && runA.body.goal.includes('note.txt (text/plain)')
       && !!(await page.$(`.chat-turn[data-at="11"] .chat-files img[src*="files/raw?path=chat%2F"]`)) && !!(await page.$('.chat-turn[data-at="11"] .chat-files a.chat-file'))
       && !(await page.$('.chat-attached li')), JSON.stringify({ shownAttach, chips, uploads: server.uploads, files: sentTurn.files, pictures: runA.body.flow.steps[0].pictures }));
+  // the instruction's presets (the site's beside the app's module, the person's own in their store) and the sandbox a run
+  // on a key is under: the conversation's, else the person's usual one (the agents' options: the mock's is 'default')
+  const usualPolicy = runR.body.grant.policy;
+  await page.click('.chat-head button:text-is("설정…")');
+  await page.waitForSelector('dialog[open] select[name=preset] optgroup', { state: 'attached' });
+  const shelf = await page.$$eval('dialog[open] select[name=preset] optgroup', (gs) => gs.map((g) => [g.label, [...g.children].map((o) => o.textContent)]));
+  await page.selectOption('dialog[open] select[name=preset]', 'site:0');
+  await page.waitForFunction(() => document.querySelector('dialog[open] textarea[name=system]').value.includes('**검증 보조자**'));
+  await page.click('dialog[open] button:text-is("프리셋으로 남기기…")');
+  await page.fill('dialog[open] input[name=preset-name]', '내 검증');
+  await page.click('dialog[open] button:text-is("프리셋으로 남기기…")');
+  await page.waitForFunction(() => [...document.querySelectorAll('dialog[open] select[name=preset] option')].some((o) => o.selected && o.textContent === '내 검증'));
+  const keptPresets = mock.get('inference', 'presets');
+  const forgettable = await page.$eval('dialog[open] .chat-presets button:text-is("지우기")', (b) => !b.disabled);
+  const boxes = await page.$$eval('dialog[open] select[name=sandbox] option', (os) => os.map((o) => o.textContent));
+  await page.selectOption('dialog[open] select[name=sandbox]', 'dev');
+  await shot('presets');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  server.runMode = 'done';
+  await page.fill('.chat-compose textarea', '폴더를 봐 줘');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(15);
+  const runD = server.runs[server.runs.length - 1];
+  step('시스템 지시는 프리셋에서 고른다: 이 사이트의 것(presets.json)이 그 글로 칸을 채우고, 지금 것을 내 프리셋으로 남기면 저장소에 남아 고를 수 있다',
+    JSON.stringify(shelf) === JSON.stringify([['이 사이트의 것', ['이론 연구 검증 보조자', 'RefHandbook 작업 동료']]])
+      && keptPresets?.list?.[0]?.title === '내 검증' && keptPresets.list[0].system.includes('**검증 보조자**') && forgettable
+      && runD.body.goal.startsWith("The user's instruction for this conversation:\n## 역할과 범위"),
+    JSON.stringify({ shelf, keptPresets: keptPresets?.list?.map((x) => x.title), forgettable }));
+  step('키의 실행은 샌드박스를 이름으로 청한다: 고른 것이 없으면 평소 것, 고르면 그것이며, 고르개는 저마다 붙은 내 폴더를 말한다',
+    usualPolicy === 'default' && runD.body.grant.policy === 'dev' && mock.get('inference', `c.${idK}`).settings.sandbox === 'dev'
+      && JSON.stringify(boxes) === JSON.stringify(['평소 것 (default)', 'default — 내 폴더 없음', 'dev — /Vault (읽기만), /Workspace']),
+    JSON.stringify({ usualPolicy, policy: runD.body.grant.policy, boxes }));
   await page.selectOption('.chat-head select.chat-model', { label: 'gemma-test' });
   await sleep(200);
   step('이 사이트의 모델이 답하는 대화에는 첨부가 없다(글만 받는다)', !(await shown('.chat-compose button:text-is("첨부…")')));

@@ -1,0 +1,16 @@
+{
+  "presets": [
+    {
+      "id": "research-verifier",
+      "title": "이론 연구 검증 보조자",
+      "about": "수학·물리·이론 ML 의 정합성·수식·논리를 점검하고 확인된 것만 문서로 옮긴다. 근거마다 등급을 단다.",
+      "file": "research-verifier.md"
+    },
+    {
+      "id": "handbook-colleague",
+      "title": "RefHandbook 작업 동료",
+      "about": "답하기 전에 원장을 읽고, 사용자의 말과 모델의 제안을 가르며, 원본 폴더는 셸로 연다.",
+      "file": "handbook-colleague.md"
+    }
+  ]
+}

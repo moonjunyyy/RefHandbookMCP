@@ -33,6 +33,11 @@
 form.chat-edit.chat-edit { display: grid; gap: var(--s2); max-width: none; margin: 0; }
 .chat-edit .actions { justify-content: flex-end; margin: 0; }
 .chat-turn .note-body > :last-child { margin-bottom: 0; }
+/* the instruction's presets, over its field in 대화 설정: the picker as wide as it may be, then its name and the buttons */
+.chat-presets { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0 0 var(--s2); }
+.chat-presets > select { flex: 1 1 14rem; width: auto; margin: 0; }
+.chat-presets > input { flex: 1 1 12rem; width: auto; margin: 0; }
+.chat-presets [hidden] { display: none; }
 /* what the model showed of its thinking (app.toml [values] thinking): folded over its answer, quiet, opened by the reader */
 .chat-thinking { margin: 0 0 var(--s2); padding-left: var(--s3); border-left: 2px solid var(--line); color: var(--muted); }
 .chat-thinking > summary { font-size: var(--small-size); }

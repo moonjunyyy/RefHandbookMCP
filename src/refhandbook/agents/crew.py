@@ -358,6 +358,19 @@ class _LiveWriter:
             self.crew.team.update_agent(self.aid, **said)
 
 
+def _mounts(ws: Any, policy: str) -> list[dict[str, Any]]:
+    """The folders of the user's that `policy` mounts ({target, rw, source}); none where it is not there."""
+    try:
+        return list(ws.policy(policy)["attrs"].get("mounts") or [])
+    except HandbookError:
+        return []
+
+
+def _places(mounts: list[dict[str, Any]]) -> str:
+    """The mounts in words: each target, and whether it may be written."""
+    return ", ".join(f"{m['target']} ({'writable' if m.get('rw') else 'read-only'})" for m in mounts)
+
+
 def _joined(before: str, now: str) -> str:
     """The thinking of a chat's block so far: its earlier steps', then this one's."""
     return f"{before}\n\n{now}" if before and now else before or now
@@ -752,10 +765,11 @@ class Crew:
                      f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
                      + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
                         f"{len(t.free_tickets(run))} more to spawn in the run."))
-        try:
-            rw = [m["target"] for m in self.ws.policy(grant["policy"])["attrs"].get("mounts") or [] if m.get("rw")]
-        except HandbookError:
-            rw = []
+        mounts = _mounts(self.ws, grant["policy"])
+        rw = [m["target"] for m in mounts if m.get("rw")]
+        if mounts:  # where they are: the file tools see /work alone (_path)
+            parts.append(f"The user's folders mounted in your sandbox: {_places(mounts)}. They are in your shell (sh); "
+                         "read, write and ls reach /work alone.")
         if rw and not self._branches(grant["policy"]):
             parts.append(f"The user's folders you may write are {', '.join(rw)}. There is no git in your sandbox, so what "
                          "you change in them changes in place, at once.")
@@ -1221,8 +1235,22 @@ class Crew:
             log.warning("crew %s: %s ended its session %s: %s", self.uid, aid, sid, said[:200])
 
     def _path(self, ctx: Ctx, path: str) -> str:
+        """A path of the workspace for read, write and ls: /work/…, or one relative to the run's directory. Any other
+        absolute path is refused with where it is to be reached: a folder of the user's that the run's policy mounts is
+        in its shell, and no other is in the sandbox (agents/fs.py). Called with the lock held."""
         path = (path or ".").strip()
-        return path if path == "/work" or path.startswith("/work/") else f"runs/{ctx.run.split(':', 1)[1]}/{path}"
+        if path == "/work" or path.startswith("/work/"):
+            return path
+        if not path.startswith("/"):
+            return f"runs/{ctx.run.split(':', 1)[1]}/{path}"
+        policy = self.team.grant(ctx.run)["policy"]
+        mounts = _mounts(self.ws, policy)
+        if any(path == m["target"] or path.startswith(m["target"].rstrip("/") + "/") for m in mounts):
+            raise TeamError(f"{path}: read, write and ls reach /work alone; the user's folders that policy {policy} mounts "
+                            f"({_places(mounts)}) are in your shell: sh, e.g. cat, ls, cp into /work/…")
+        raise TeamError(f"{path}: not in your sandbox. read, write and ls reach /work; policy {policy} mounts "
+                        + (f"{_places(mounts)}, in your shell (sh)" if mounts else
+                           "no folder of the user's (the run's policy is chosen when it starts)"))
 
     async def _t_sh(self, ctx: Ctx, call: P.ToolCall, cmd: str, timeout: float | None = None) -> str:
         d = f"/work/runs/{ctx.run.split(':', 1)[1]}"
