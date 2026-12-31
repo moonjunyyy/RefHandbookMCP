@@ -1843,6 +1843,40 @@ def test_only_an_agent_with_folders_to_write_by_branches_is_offered_them(tmp_pat
     assert "changes in place, at once" in briefs["nogit"] and "branch" not in briefs["nogit"]
 
 
+def test_an_agent_is_told_where_the_users_folders_are_and_its_file_tools_say_where_a_path_is(tmp_path, ks, monkeypatch):
+    """A run's policy mounts the user's folders in its shell; read, write and ls reach /work alone: the brief names the
+    mounts, and a path of a mount, or of nothing, is refused with where it is to be reached (not read as runs/<id>/<path>)."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {}
+
+    def policy_(agent, history, system):
+        if _turns(history) == 0:
+            return {"calls": [("read", {"path": "/W/notes.md"}), ("ls", {"path": "/Elsewhere"})]}
+        seen.setdefault(agent["run"], _results(history))
+        return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
+
+    fake = P.Fake(policy_)
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    (tmp_path / "data" / crew.ws.owner).mkdir(parents=True)
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    folder = {"source": str(tmp_path / "data" / crew.ws.owner), "target": "/W"}
+    briefs, results = {}, {}
+    for name, spec in {"none": {"mounts": []}, "read": {"mounts": [{**folder, "rw": False}]}}.items():
+        with crew.lock:
+            crew.ws.set_policy(name, actor="user", **spec)
+        run = _start(crew, policy=name)
+        asyncio.run(_drive(crew, run))
+        briefs[name] = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
+        results[name] = {x["text"].split(":", 1)[0]: x for x in seen[run]}
+    assert "mounted in your sandbox: /W (read-only). They are in your shell (sh)" in briefs["read"]
+    assert "mounted in your sandbox" not in briefs["none"]
+    shell, elsewhere = results["read"]["/W/notes.md"], results["read"]["/Elsewhere"]
+    assert shell["error"] and "are in your shell" in shell["text"] and "/W (read-only)" in shell["text"]
+    assert elsewhere["error"] and "not in your sandbox" in elsewhere["text"] and "/W (read-only), in your shell" in elsewhere["text"]
+    none = results["none"]["/W/notes.md"]
+    assert none["error"] and "mounts no folder of the user's" in none["text"]
+
+
 def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_of_them(tmp_path, ks, monkeypatch):
     """agents/branches.py: the crew tells the runner how each run ended (done, cancelled), outside the store's lock,
     and the run keeps the answer; a policy with a read-write mount tells the agents about their branch."""
