@@ -12,7 +12,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
 
   // ── the folders there are, and one's photos ──
   await open('/photos', '.library-face img[src]');
-  step('사진 폴더 하나가 새 사진 넷과 장수로 선다', (await page.$$('.library:first-child .library-face img[src]')).length === 4 && /사진 75장/.test((await texts(page, '.library'))[0]) && /책 71쪽/.test((await texts(page, '.library'))[1]) && /정리할 것 14장/.test((await texts(page, '.library'))[0]));
+  step('사진 폴더 하나가 새 사진 넷과 장수로 선다', (await page.$$('.library:first-child .library-face img[src]')).length === 4 && /사진 75장/.test((await texts(page, '.library'))[0]) && /책 86쪽/.test((await texts(page, '.library'))[1]) && /정리할 것 14장/.test((await texts(page, '.library'))[0]));
   await page.click('.library .item-head a');
   await page.waitForSelector('.cover img[src]');
   step('들어가면 폴더가 제 첫 사진을 얼굴로 선다: 맨 위의 사진은 그 아래에', (await page.$$('.cover')).length === 6 && (await texts(page, '.cover')).some((x) => /20240501_제주14장/.test(x)) && (await page.$$('.shot')).length === 14);
@@ -71,7 +71,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   step('기다리는 사진이 갈 폴더끼리 모인다', groups.includes('20240501_제주') && groups.includes('20240712_지리산') && groups.includes('20240406_벚꽃'), groups.join(' · '));
   const jeju = '.sort-group[data-folder="20240501_제주"]';
   await page.click(`${jeju} .shot .shot-open`);
-  step('누른 사진은 빠진다', /4장 옮기기/.test((await texts(page, `${jeju} .section-head`))[0]) && (await page.$$(`${jeju} .left-out`)).length === 1);
+  step('누른 사진은 빠진다', /4장 옮기기/.test((await texts(page, `${jeju} .section-head`))[0]) && (await page.$$(`${jeju} .shot:not(.picked)`)).length === 1);
   await page.click(`${jeju} .shot:nth-child(2) button.more`);
   step('사진마다 다른 후보와 까닭', (await page.$$('.menu .menu-item')).length >= 3 && /모습|찍은 때/.test((await texts(page, '.menu'))[0]), (await texts(page, '.menu'))[0].slice(0, 80));
   await page.keyboard.press('Escape');

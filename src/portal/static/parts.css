@@ -158,8 +158,8 @@ td.wrap { white-space: normal; min-width: 12.5rem; max-width: 22.5rem; }
   .table-wrap > table:not(.files) tbody th { padding: 0; border: 0; }
 }
 /* a table whose rows are picked (the agents' files): a narrow box column, the picked rows marked, and the count in the head */
-th.pick, td.pick { width: 1%; padding-right: 0; }
-th.pick input, td.pick input { display: inline-block; width: auto; margin: 0; vertical-align: middle; }
+th.pick, td.pick { width: 1%; padding-right: var(--s1); } td.pick { cursor: cell; }
+th.pick input, td.pick input { display: inline-block; width: 1.1rem; height: 1.1rem; margin: 0; vertical-align: middle; }
 tr.picked td, tbody tr.picked:hover td { background: var(--accent-soft); }
 .actions .picked { align-self: center; margin-right: var(--s2); }
 /* a row's tools (its ⋯) are its last column: as narrow as they are, at the row's right edge. A cell is never the flex row
@@ -303,7 +303,7 @@ html:has(dialog.whole[open]) { overflow: hidden; }  /* the window's whole width 
 .file-about .where { user-select: all; }
 /* the frame the mouse draws over the rows to pick them */
 .pick-frame { position: absolute; z-index: 60; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-body.picking { user-select: none; -webkit-user-select: none; }
+body:is(.picking, .drawing) { user-select: none; -webkit-user-select: none; } body.drawing, body.drawing * { cursor: cell !important; }  /* drawn over, things are picked (web/shared/1/picks.ts) */
 
 /* ── the main page ─────────────────────────────────────────────────── */
 .hero { padding: var(--s5) 0 var(--s5); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); }
@@ -804,7 +804,7 @@ button.secondary.beside-end { padding: 0 var(--s2); border-color: transparent; f
 .many-pick input[type="checkbox"] { flex: none; width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--accent); }
 .many-list { list-style: none; max-height: min(34rem, 62vh); margin: 0; padding: var(--s1); overflow-y: auto; overscroll-behavior: contain; }
 .many-one { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); min-height: var(--control-h); padding: 0 var(--s2) 0 calc(var(--s2) + min(var(--deep, 0), 8) * var(--s4)); border-radius: var(--control-radius); }
-.many-one:hover { background: var(--soft); } .many-one:has(input:checked) { background: var(--accent-soft); } .many-one.fixed { color: var(--muted); }
+.many-one { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .many-one[data-id]:not(.fixed) { cursor: pointer; } .many-one:hover { background: var(--soft); } .many-one:has(input:checked) { background: var(--accent-soft); } .many-one.fixed { color: var(--muted); }
 .many-one > label { display: flex; flex: 1 1 12rem; align-items: center; gap: var(--s2); min-width: 0; margin: 0; padding: var(--s1) 0; font-weight: 400; cursor: pointer; user-select: none; -webkit-user-select: none; } .many-one.fixed > label { cursor: default; }
 .many-one > .tag { margin: 0; } .many-name { min-width: 0; }
 .many-turn { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }

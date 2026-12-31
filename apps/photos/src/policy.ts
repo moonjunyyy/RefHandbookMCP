@@ -2,14 +2,14 @@
 // rules and the conditions can be is the service's, portal/photorules.py). While it is changed it is counted on the photos already
 // put away, a photo that waits can be followed down it, and nothing is kept until the person keeps it.
 
-import { act, ApiError, button, dialog, flash, go, h, help, keys, main, message, moment, num, replace, section, tag, title } from '/auth/static/site.js';
+import { act, ApiError, button, dialog, flash, go, h, help, keys, main, message, moment, num, onMenu, replace, section, tag, title } from '/auth/static/site.js';
 import type { AppContext, Json } from '/auth/static/site.js';
 import { editor } from '/apps/site/shared/1/blocks.js';
 import type { Block, Tried } from '/apps/site/shared/1/blocks.js';
 import { t } from './i18n';
 import { folders } from './folders';
 import { kitOf } from './kit';
-import { bookish, folderName, head, pageOf, percent, photos, thumb } from './lib';
+import { bookish, folderName, head, openPhoto, pageOf, percent, photos, thumb } from './lib';
 import type { Library, Photo, To } from './lib';
 
 interface Trial { n: number; first?: number; shown?: number; fresh?: { first: number; shown: number }; sure?: { score: number; share: number; right: number } | null;
@@ -83,6 +83,9 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
          h('p', { class: 'small muted' }, trial.sure ? t('{share} 는 확실한 제안이고, 그 가운데 {right} 가 맞았습니다.', { share: percent(trial.sure.share), right: percent(trial.sure.right) }) : t('확실하다고 할 만한 제안은 아직 없습니다.'))]);
   }
 
+  /** A small picture that stands for something else here is seen large as any is: pressed twice, or from its menu. */
+  const seen = (p: Photo, among: Photo[], el: HTMLElement): HTMLElement => { el.addEventListener('dblclick', () => openPhoto(lib, among, p)); return onMenu(el, () => [{ title: p.name, items: [{ label: t('크게 보기'), run: () => openPhoto(lib, among, p) }] }]); };
+
   // ── a photo followed down it ──
   function follow(which: number | null): void {
     followed = which;
@@ -94,7 +97,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     const p = waiting.find(x => x.id === followed), got = Object.entries(went?.got ?? {}).filter(([k, v]) => v && !/^\d/.test(k));
     strip.hidden = !waiting.length;
     replace(strip, h('span', { class: 'small muted' }, t('사진 한 장으로 따라가 보기')),
-      h('ul', { class: 'plain strip' }, waiting.map(x => h('li', null, h('button', { type: 'button', class: 'strip-one', 'aria-pressed': String(x.id === followed), title: x.name, 'aria-label': x.name, onclick: () => follow(x.id === followed ? null : x.id) }, thumb(id, x.id))))),
+      h('ul', { class: 'plain strip' }, waiting.map(x => seen(x, waiting, h('li', null, h('button', { type: 'button', class: 'strip-one', 'aria-pressed': String(x.id === followed), title: x.name, 'aria-label': x.name, onclick: () => follow(x.id === followed ? null : x.id) }, thumb(id, x.id)))))),
       p && h('p', { class: 'small strip-said' }, h('code', null, p.name), ' → ', went?.to.length ? went.to.slice(0, 3).map((to, i) => [i > 0 && ', ', h(i ? 'span' : 'b', { class: i ? 'muted' : null }, folderName(to.folder)), to.new && [' ', tag(t('새 폴더'))]]) : h('span', { class: 'muted' }, t('제안할 폴더가 없습니다.'))),
       p && got.length > 0 && h('p', { class: 'small caught' }, got.map(([k, v]) => h('span', null, h('span', { class: 'muted' }, `${k} `), v))));
   }
@@ -109,7 +112,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     return { known: r.known, el: [
       h('p', { class: 'small' }, h('b', null, t('{n}장', { n })), ' ', b.kind === 'ask' ? t('이 맞습니다 (여기 오는 {n}장 가운데)', of) : b.kind === 'make' ? t('에 값이 생깁니다 (여기 오는 {n}장 가운데)', of) : t('의 폴더가 정해집니다 (여기 오는 {n}장 가운데)', of)),
       r.near && h('p', { class: 'small muted found-near' }, t('이 글자가 있지만 그 자리(맨 앞이나 맨 끝)가 아닌 사진 {n}장:', { n: num(r.near.n) }), ' ', h('code', null, r.near.text)),
-      some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, thumb(id, p.id), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
+      some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, seen(p, some, h('button', { type: 'button', class: 'found-one', 'aria-label': t('{name} 크게 보기', { name: p.name }), title: t('크게 보기'), onclick: () => openPhoto(lib, some, p) }, thumb(id, p.id))), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
   }
   function drawBar(): void {
     const changed = dirty();

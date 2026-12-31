@@ -90,7 +90,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   // dragged onto a folder of the tree, and onto a cover
   const drag = async (from, to) => {
     const a = await page.$eval(from, (e) => { e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }), b = await page.$eval(to, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
-    await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(a[0] + 12, a[1] + 8, { steps: 3 }); await page.mouse.move(...b, { steps: 6 });
+    await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(a[0] + 12, a[1] + 8, { steps: 3 }); await page.mouse.move(...b, { steps: 6 }); await sleep(320); await page.mouse.move(b[0] + 1, b[1], { steps: 1 });  // over a folder a moment: carried there
     const lit = await page.$eval(to, (e) => !!e.closest('.drop') || !!e.querySelector('.drop'));
     if (to.includes('화면')) await shot('drag');
     await page.mouse.up();
@@ -176,14 +176,17 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await small.screenshot({ path: require('path').join(__dirname, '../../../web/e2e/out/files-phone-picked.png') });
   step('폰: 고른 사진의 단추들이 넘치지 않고 영어로 읽힌다', w.over <= 0 && !w.left.length, JSON.stringify(w));
   await small.tap('.shot:nth-child(1) .shot-pick');
-  await small.evaluate(async () => {
-    const el = document.querySelector('.shot:nth-child(2) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
+  const long = () => small.evaluate(async () => {
+    const el = document.querySelector('.shot:nth-child(2) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
     el.dispatchEvent(ev('pointerdown'));
     await new Promise((done) => setTimeout(done, 550));
     document.dispatchEvent(ev('pointerup'));
   });
+  await long();
+  const once = !(await small.$('.menu[role=menu]')) && (await small.$$('.shot.picked')).length === 1;
+  await long();
   const held_ = await small.$$eval('.menu[role=menu] .menu-item strong', (els) => els.map((e) => e.textContent));
-  step('폰: 사진을 길게 누르면 그 메뉴', held_.join('|') === 'Download|Move…|Up one level|Rename or move…|Photos like it|See in the files|Delete…', held_.join('|'));
+  step('폰: 사진을 길게 누르면 골라지고, 고른 것을 길게 누르면 그 메뉴', once && held_.join('|') === 'Full window|Download|Move…|Up one level|Rename or move…|Photos like it|See in the files|Delete…', held_.join('|'));
   await small.keyboard.press('Escape');
   await small.goto(`${BASE}${files}?path=${encodeURIComponent('사진/맛집')}`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.folder-tools button:has-text("See in Photos")');

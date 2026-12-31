@@ -100,7 +100,7 @@
 .cal-tray-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .cal-tray-rows { list-style: none; margin: 0; padding: 0; }
 .cal-tray-rows li { display: flex; align-items: center; gap: var(--s2); min-height: 2.125rem; padding: 0; border-top: 1px solid var(--line); cursor: grab; }
-.cal-tray-rows li:first-child { border-top: 0; }
+.cal-tray-rows li:first-child { border-top: 0; } @media (pointer: coarse) { .cal-tray-rows li { min-height: var(--control-h); } }
 .cal-tray-rows + .items-group { margin-top: var(--s4); }
 .cal-tray-rows input { flex: none; width: auto; margin: 0; }
 .cal-tray-rows .text { flex: 1; min-width: 0; }

@@ -3,7 +3,7 @@
 // and the same; and, asked for from its menu, a folder sorted again. Nothing moves by itself: photos stand together by where they
 // would go, in each group the ones that go are the picked ones — all, until some are pressed out — and one press is for all of them.
 
-import { act, button, choice, dialog, empty, flash, go, h, help, link, main, menu, menuButton, num, replace, section, sectionHead, tag, title, toggle } from '/auth/static/site.js';
+import { act, button, choice, dialog, empty, flash, go, h, help, link, main, menuButton, num, onMenu, replace, section, sectionHead, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Child, MenuSection } from '/auth/static/site.js';
 import { toTrash } from '/apps/site/shared/1/explorer.js';
 import { remove } from '/apps/site/shared/1/take.js';
@@ -14,7 +14,7 @@ import { reads } from '/apps/site/shared/1/conditions.js';
 import { kitOf, ruleWords } from './kit';
 import type { Tables } from './kit';
 import { t } from './i18n';
-import { cell, fileHref, filesOf, folderName, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder, setPicked } from './lib';
+import { cell, fileHref, filesOf, folderName, hand, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder } from './lib';
 import type { Library, Photo, To } from './lib';
 import { helping } from './look';
 import { same } from './same';
@@ -129,21 +129,18 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
         tools: !lib.ro && [g.folder !== null && n > 0 && button(t('{n}장 옮기기', { n }), () => send(going(), g.folder!)),
           again && n > 0 && button(t('지금 폴더가 맞음'), () => right(going()), 'secondary'),
           n > 0 && button(t('다른 폴더로…'), () => elsewhere(going()), g.folder === null ? '' : 'secondary'),
-          button(out.size ? t('모두 고르기') : t('모두 빼기'), () => { if (out.size) out.clear(); else for (const p of left) out.add(p.id); for (const x of list.children) mark(x as HTMLElement); drawHead(); }, 'link')] }));
+          button(out.size ? t('모두 고르기') : t('모두 빼기'), () => { if (out.size) out.clear(); else for (const p of left) out.add(p.id); show(); drawHead(); }, 'link')] }));
     }
-    const mark = (x: HTMLElement): void => { const on = !out.has(Number(x.dataset.photo)); setPicked(x, on); x.classList.toggle('left-out', !on); };
-    const flip = (p: Photo): void => { if (!out.delete(p.id)) out.add(p.id); for (const x of list.children) if (Number((x as HTMLElement).dataset.photo) === p.id) mark(x as HTMLElement); drawHead(); };
+    const show = lib.ro ? () => undefined : hand(list, { always: true, picked: () => going().map(p => p.id), pick: now => { for (const p of left) if (now.has(p.id)) out.delete(p.id); else out.add(p.id); drawHead(); } });
     function fill(most = Math.max(FEW, shown)): void {
       const have = new Set([...list.children].map(x => Number((x as HTMLElement).dataset.photo)));
       for (const p of left.slice(0, most)) if (!have.has(p.id)) {
         const more = menuButton(() => targets(p), t('{name} 을(를) 넣을 폴더', { name: p.name }));
-        const x = cell(id, p, { open: () => (lib.ro ? openPhoto(lib, left, p) : flip(p)), pick: lib.ro ? undefined : () => flip(p), picked: !out.has(p.id), marks: [p.sure && !again && h('span', { class: 'shot-sure', title: t('확실한 제안') }, t('확실')), !lib.ro && more] });
-        x.addEventListener('contextmenu', ev => { ev.preventDefault(); menu({ x: ev.clientX, y: ev.clientY }, targets(p)); });
-        x.addEventListener('dblclick', () => openPhoto(lib, left, p));
-        list.append(x);
-        mark(x);
+        const x = cell(id, p, { open: () => openPhoto(lib, left, p), pick: !lib.ro, picked: !out.has(p.id), marks: [p.sure && !again && h('span', { class: 'shot-sure', title: t('확실한 제안') }, t('확실')), !lib.ro && more] });
+        list.append(onMenu(x, () => targets(p)));
       }
       shown = Math.min(most, left.length);
+      show();
       rest.hidden = shown >= left.length;
       replace(rest, button(t('{n}장 더', { n: num(left.length - shown) }), () => fill(shown + 10 * FEW), 'link'));
     }

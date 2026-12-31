@@ -4,7 +4,8 @@
 import { act, api, dialog, go, h, menu, moment, num, pageHead, replace, tag } from '/auth/static/site.js';
 import type { AppContext, Child, Json } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
-import { whole } from '/apps/site/shared/1/whole.js';
+import { picks } from '/apps/site/shared/1/picks.js';
+import { icon, whole } from '/apps/site/shared/1/whole.js';
 import type { Act } from '/apps/site/shared/1/whole.js';
 import type { How } from './reader';
 import { fullOf, pageOf } from './paths';
@@ -66,6 +67,16 @@ let asking = 0, pause = 1000;
 /** A photo's small picture, when it is at hand. */
 export const smallOf = (lib: string, id: number): string | undefined => held.get(`${lib}/${id}`);
 
+/** The small pictures of a few photos, by their number: those that are there. */
+export async function smalls(lib: string, ids: number[]): Promise<Map<number, string>> {
+  const not = ids.filter(id => !held.has(`${lib}/${id}`));
+  if (not.length) try {
+    const r = await fetch(`${API}/${lib}/thumbs?ids=${not.join()}`, { credentials: 'same-origin' });
+    if (r.ok) { const { head, files } = unpack(await r.arrayBuffer()); files.forEach((f, i) => held.set(`${lib}/${head.items[i].id}`, URL.createObjectURL(new Blob([f], { type: 'image/jpeg' })))); }
+  } catch { /* what is at hand */ }
+  return new Map(ids.map(id => [id, held.get(`${lib}/${id}`)] as const).filter((x): x is [number, string] => !!x[1]));
+}
+
 async function ask(lib: string): Promise<void> {
   const all = wanted.get(lib);
   if (!all?.size) return;
@@ -77,7 +88,7 @@ async function ask(lib: string): Promise<void> {
     if (!r.ok) return;
     const { head, files } = unpack(await r.arrayBuffer());
     files.forEach((f, i) => held.set(`${lib}/${head.items[i].id}`, URL.createObjectURL(new Blob([f], { type: 'image/jpeg' }))));
-    for (const [id, imgs] of some) for (const img of imgs) { const src = held.get(`${lib}/${id}`); if (src) img.src = src; }
+    for (const [id, imgs] of some) for (const img of imgs) { const src = held.get(`${lib}/${id}`); if (src && img.dataset.id === String(id)) img.src = src; }
     const later = new Set<number>(head.later);  // they are being made: asked for again, those that are in sight then
     pause = later.size && !files.length ? Math.min(pause * 1.5, 8000) : 1000;
     if (later.size) window.setTimeout(() => { for (const [id, imgs] of some) if (later.has(id)) for (const img of imgs) if (img.isConnected) seen.observe(img); }, pause);
@@ -109,18 +120,30 @@ export function thumb(lib: string, id: number, alt = ''): HTMLImageElement {
 
 export interface Cell { el: HTMLElement; box: HTMLButtonElement }
 
-/** A photo's cell: its picture (pressed, `open`), and at its corner whether it is picked (`pick`). */
-export function cell(lib: string, p: Photo, { open, pick, picked = false, marks }: { open: (p: Photo) => void; pick?: (p: Photo, on: boolean, through: boolean) => void; picked?: boolean; marks?: Child }): HTMLElement {
+/** A photo's cell: its picture, which opens it, and — where it can be picked (`pick`) — whether it is, at its corner. While some
+ * are picked a press picks (`hand`), and the way to see one large is at its other corner. */
+export function cell(lib: string, p: Photo, { open, pick = false, picked = false, marks }: { open: (p: Photo) => void; pick?: boolean; picked?: boolean; marks?: Child }): HTMLElement {
   const words = [p.name, when(p)].filter(Boolean).join(' · ');
   const el = h('li', { class: 'shot', 'data-photo': p.id }, h('button', { type: 'button', class: 'shot-open', title: words, 'aria-label': words, onclick: () => open(p) }, thumb(lib, p.id)), marks);
-  if (pick) {
-    const box = h('button', { type: 'button', class: 'shot-pick', role: 'checkbox', 'aria-checked': String(picked), 'aria-label': t('{name} 고르기', { name: p.name }) });
-    box.addEventListener('click', ev => pick(p, box.getAttribute('aria-checked') !== 'true', ev.shiftKey));
-    el.append(box);
-  }
+  if (pick) el.append(h('button', { type: 'button', class: 'shot-pick', role: 'checkbox', 'aria-checked': String(picked), 'aria-label': t('{name} 고르기', { name: p.name }) }),
+    h('button', { type: 'button', class: 'shot-large', 'aria-label': t('{name} 크게 보기', { name: p.name }), title: t('크게 보기'), onclick: () => open(p) }, icon(LARGE)));
+  el.classList.toggle('picked', picked);
   return el;
 }
-export const setPicked = (el: Element, on: boolean): void => { el.querySelector('.shot-pick')?.setAttribute('aria-checked', String(on)); };
+const LARGE = 'M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L20 20M10.5 7.5v6M7.5 10.5h6';
+export const setPicked = (el: Element, on: boolean): void => { el.classList.toggle('picked', on); el.querySelector('.shot-pick')?.setAttribute('aria-checked', String(on)); };
+
+/** The photos of a grid under the one hand there is for them (web/shared/1/picks.ts, docs/frame.md §1.7 R34), wherever they stand:
+ * a press opens one, and picks it while some are picked; drawn over, they are picked. `always`: the page is there to pick from.
+ * What it gives shows on each whether it is picked: after any change of the pick that is not the hand's own. */
+export function hand(grid: HTMLElement, o: { picked(): Iterable<number>; pick(now: Set<number>): void; always?: boolean; single?: boolean; carried?: boolean }): () => void {
+  const choosing = (): boolean => grid.classList.contains('choosing'), ids = (): Set<string> => new Set([...o.picked()].map(String));
+  const show = (): void => { const now = ids(); grid.classList.toggle('choosing', !!o.always || now.size > 0); grid.classList.toggle('always', !!o.always); for (const el of grid.querySelectorAll<HTMLElement>('.shot')) setPicked(el, now.has(el.dataset.photo!)); };
+  picks(grid, { one: '.shot', id: el => el.dataset.photo!, opens: '.shot-open', fixed: el => !el.querySelector('.shot-pick'), always: o.always, single: o.single, carried: o.carried,
+    picked: ids, pick: now => { o.pick(new Set([...now].map(Number))); show(); } });
+  grid.addEventListener('dblclick', ev => { const x = (ev.target as Element).closest('.shot-open'); if (x && choosing()) x.parentElement!.querySelector<HTMLElement>('.shot-large')?.click(); });
+  return show;
+}
 
 /** The photos as large as the window, from one of them. */
 export function openPhoto(lib: Library, all: Photo[], p: Photo, acts: Act[] = []): void {

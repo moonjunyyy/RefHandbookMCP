@@ -17,7 +17,7 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
 
   // ── down the tree ──
   await open(at, '.cover img[src]');
-  step('맨 위: 폴더만 있는 폴더도 제 안의 첫 표지로 선다', (await texts(page, '.cover-name')).join() === '만화,묶음,스캔' && /폴더 2 · 39쪽/.test((await texts(page, '.cover'))[0]) && !(await page.$('.shot')));
+  step('맨 위: 폴더만 있는 폴더도 제 안의 첫 표지로 선다', (await texts(page, '.cover-name')).join() === '만화,묶음,스캔,연재' && /폴더 2 · 39쪽/.test((await texts(page, '.cover'))[0]) && !(await page.$('.shot')));
   await page.click('.cover a:has-text("만화")');
   await page.click('.cover a:has-text("모험")');
   step('한 단계씩 들어간다: 권은 사람이 세는 차례로', (await texts(page, '.cover-name')).join() === '1권,2권,3권,10권' && (await texts(page, '.crumbs a')).join('/') === '책장/만화/모험', (await texts(page, '.cover-name')).join());
@@ -184,7 +184,7 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
     await small.waitForSelector(':is(.cover, .shot) img[src]');
     const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     const left = await small.$$eval('#main *', (els) => [...new Set(els.flatMap((e) => [...e.childNodes].filter((x) => x.nodeType === 3 && /[가-힣]/.test(x.data)).map((x) => x.data.trim())))]);
-    step(`${decodeURIComponent(to).split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, over <= 0 && left.every((x) => /책장|만화|묶음|스캔|탐험|모험|머리말|고양이|\d[권화]/.test(x)), `${over}px ${left.slice(0, 6).join(' | ')}`);
+    step(`${decodeURIComponent(to).split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, over <= 0 && left.every((x) => /책장|만화|묶음|스캔|연재|탐험|모험|머리말|고양이|\d[권화]/.test(x)), `${over}px ${left.slice(0, 6).join(' | ')}`);
   }
   await small.tap('.shots-bar button:has-text("Read as a book")');
   await small.waitForSelector('dialog.reader');

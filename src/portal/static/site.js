@@ -409,14 +409,14 @@ async function stand() {
   try {
     const r = await fetch("/apps/site/api/v1/shelf", { credentials: "same-origin", headers: { Accept: "application/json" } });
     if (!r.ok) return;
-    const on = await r.json();
+    const on2 = await r.json();
     const taken = new Set(own.cards.map((c) => c.id));
     Object.assign(frame, {
-      cards: [...own.cards, ...on.cards.filter((c) => !taken.has(c.id))],
-      pages: [...own.pages, ...on.pages.filter((p) => !taken.has(p.app))],
-      kinds: { ...on.kinds, ...own.kinds },
-      parts: { ...on.parts, ...own.parts },
-      waits: on.waits
+      cards: [...own.cards, ...on2.cards.filter((c) => !taken.has(c.id))],
+      pages: [...own.pages, ...on2.pages.filter((p) => !taken.has(p.app))],
+      kinds: { ...on2.kinds, ...own.kinds },
+      parts: { ...on2.parts, ...own.parts },
+      waits: on2.waits
     });
   } catch {
   }
@@ -622,6 +622,39 @@ async function late(load2) {
   await speak();
   return mod;
 }
+const BOX = "input:is([type=checkbox], [type=radio]):not(:disabled)";
+const OWN$1 = "a, button, input, select, textarea, label, summary, video, audio, iframe, canvas, [contenteditable], [role=button], [role=checkbox], [role=menuitem], [role=option]";
+function within(x, y, at = document.elementFromPoint(x, y)) {
+  if (!at || at.closest(OWN$1)) return null;
+  const far = matchMedia("(pointer: coarse)").matches ? 21 : 15;
+  let best = null, least = far;
+  for (let el = at, k = 0; el && el !== document.body && k < 3 && !best; el = el.parentElement, k++) {
+    const boxes = el.querySelectorAll(BOX);
+    if (boxes.length > 200) break;
+    for (const b of boxes) {
+      const r = b.getBoundingClientRect(), off = r.width ? Math.max(Math.abs(x - (r.left + r.right) / 2), Math.abs(y - (r.top + r.bottom) / 2)) : Infinity;
+      if (off <= least) {
+        best = b;
+        least = off;
+      }
+    }
+  }
+  return best;
+}
+let on = false;
+function reach() {
+  if (on) return;
+  on = true;
+  document.addEventListener("click", (ev) => {
+    if (!ev.isTrusted || ev.button || ev.defaultPrevented) return;
+    const box = within(ev.clientX, ev.clientY, ev.target);
+    if (!box) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    box.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey }));
+    if (ev.detail) box.focus({ preventScroll: true });
+  }, true);
+}
 const grip = (name) => h("button", { type: "button", class: "grip", title: t("끌어서 옮기기 (키보드는 ↑ ↓)"), "aria-label": t("{name} 옮기기", { name }), "aria-keyshortcuts": "ArrowUp ArrowDown Home End" });
 const OWN = "a, button, input, select, textarea, label, summary, [contenteditable]";
 const SLIDE$1 = { duration: 160, easing: "cubic-bezier(.3, .7, .3, 1)" };
@@ -702,7 +735,7 @@ function sortable(list, moved) {
     };
     const end = (keep) => {
       cancelAnimationFrame(id);
-      for (const [k, f, c] of on) removeEventListener(k, f, c);
+      for (const [k, f, c] of on2) removeEventListener(k, f, c);
       carrying = false;
       document.body.classList.remove("carrying");
       const seen = all.map((r) => r.getBoundingClientRect().top);
@@ -734,14 +767,14 @@ function sortable(list, moved) {
       }
     };
     const hold = (e) => e.preventDefault();
-    const on = [["pointermove", move, false], ["pointerup", up, false], ["pointercancel", up, false], ["keydown", key, true], ["contextmenu", hold, true]];
-    for (const [k, f, c] of on) addEventListener(k, f, c);
+    const on2 = [["pointermove", move, false], ["pointerup", up, false], ["pointercancel", up, false], ["keydown", key, true], ["contextmenu", hold, true]];
+    for (const [k, f, c] of on2) addEventListener(k, f, c);
     if (view) id = requestAnimationFrame(edge);
     draw();
   }
   list.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0 || !ev.isPrimary || carrying) return;
-    const on = ev.target, row = rows().find((r) => r.contains(on)), by = on.closest(".grip"), own = on.closest(OWN);
+    const on2 = ev.target, row = rows().find((r) => r.contains(on2)), by = on2.closest(".grip"), own = on2.closest(OWN);
     if (!row || !by && own && row.contains(own)) return;
     const finger = ev.pointerType !== "mouse", far = by ? 3 : finger ? 10 : 5;
     const begin = (y) => {
@@ -886,6 +919,7 @@ function chrome() {
     document.body.prepend(top);
   }
   header();
+  reach();
   if (frame.home) document.addEventListener("reader", header);
   return top;
 }
@@ -960,8 +994,8 @@ async function editBar() {
   );
   const line = h("li", { class: "bar-edit-line" }, grip(t("⋯ 안에 둘 앱")), h("strong", null, t("⋯ 안에 둘 앱")), h("span", { class: "bar-edit-hint" }, t("여기 아래로 끌어 내리세요")));
   const draw = () => {
-    const apps = onApps(), on = (c) => !prefs.bar || prefs.bar.includes(c.id);
-    replace(list, apps.filter(on).map(row), line, apps.filter((c) => !on(c)).map(row));
+    const apps = onApps(), on2 = (c) => !prefs.bar || prefs.bar.includes(c.id);
+    replace(list, apps.filter(on2).map(row), line, apps.filter((c) => !on2(c)).map(row));
   };
   const keep = async () => {
     const shown = onApps().map((c) => c.id), all = [...list.children], at = all.indexOf(line);
@@ -1053,7 +1087,7 @@ function header() {
 }
 let closing$1 = false;
 function readerMenu(r) {
-  const on = (path) => new URL(path, frame.home).href;
+  const on2 = (path) => new URL(path, frame.home).href;
   return hoverMenu(h(
     "details",
     { class: "me" },
@@ -1062,10 +1096,10 @@ function readerMenu(r) {
       "div",
       null,
       r.blog && h("a", { href: `/@${encodeURIComponent(r.blog)}` }, t("내 블로그")),
-      h("a", { href: on("/blog") }, r.blog ? t("글 쓰기와 편집") : t("내 블로그 만들기")),
+      h("a", { href: on2("/blog") }, r.blog ? t("글 쓰기와 편집") : t("내 블로그 만들기")),
       h("hr"),
-      h("a", { href: on("/") }, t("사이트로")),
-      h("a", { href: on("/settings") }, t("설정")),
+      h("a", { href: on2("/") }, t("사이트로")),
+      h("a", { href: on2("/settings") }, t("설정")),
       h("hr"),
       h("a", { href: `${frame.signin}/logout` }, t("로그아웃"))
     )
@@ -1148,13 +1182,13 @@ const WIDTHS = typeof ResizeObserver === "undefined" ? null : new ResizeObserver
 const MARKED = /* @__PURE__ */ new WeakMap(), LEFT = /* @__PURE__ */ new Map();
 const SLIDE = 180;
 function settle(row, name = "") {
-  const on = row.querySelector(':scope > [aria-current], :scope > [aria-pressed="true"]');
+  const on2 = row.querySelector(':scope > [aria-current], :scope > [aria-pressed="true"]');
   const mark2 = row.querySelector(":scope > * > .mark") ?? h("span", { class: "mark", "aria-hidden": "true" });
-  if (!on) {
+  if (!on2) {
     mark2.remove();
     return row;
   }
-  on.append(mark2);
+  on2.append(mark2);
   const place = () => {
     if (!row.isConnected || !mark2.isConnected) return;
     for (const a of mark2.getAnimations()) a.cancel();
@@ -1316,8 +1350,8 @@ new MutationObserver(() => {
   });
 }).observe(document.documentElement, { childList: true, subtree: true });
 labelCells();
-function toggle(label, on, fn, attrs = {}) {
-  const input = h("input", { type: "checkbox", checked: on, ...attrs });
+function toggle(label, on2, fn, attrs = {}) {
+  const input = h("input", { type: "checkbox", checked: on2, ...attrs });
   input.addEventListener("change", () => {
     const want = input.checked;
     input.disabled = true;

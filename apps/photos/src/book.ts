@@ -1,12 +1,12 @@
 // A folder's pictures read as the pages of a book (web/shared/1/reader.ts): where the person is in each and how they read
 // them is kept by the service, theirs alone, so a book begun on one device goes on on another.
 
-import { go, h, message, flash } from '/auth/static/site.js';
+import { go, h, message, flash, num } from '/auth/static/site.js';
 import type { AppContext } from '/auth/static/site.js';
 import { HOW, read } from './reader';
 import type { Book, How } from './reader';
 import { t } from './i18n';
-import { API, fileHref, folderName, pageOf, pathOf, photos, rawOf, smallOf, thumb } from './lib';
+import { API, fileHref, folderName, pageOf, pathOf, photos, rawOf, smallOf, smalls, thumb } from './lib';
 import type { Library, Photo, Place } from './lib';
 import { above, nameOf, nodeOf, ways } from './tree';
 
@@ -42,6 +42,33 @@ function howOf(lib: Library, folder: string): How {
 }
 export const placeOf = (lib: Library, folder: string): Place | undefined => lib.reading.find(r => r.folder === folder);
 export const finished = (p: Place | undefined): boolean => !!p && p.at >= p.of - 1;
+
+/** A picture as a few dots, to tell whether two look the same. */
+async function dots(src: string): Promise<number[]> {
+  const img = new Image(), n = 12, at = new OffscreenCanvas(n, n).getContext('2d', { willReadFrequently: true })!;
+  img.src = src;
+  await img.decode();
+  at.drawImage(img, 0, 0, n, n);
+  const px = at.getImageData(0, 0, n, n).data;
+  return [...px].filter((_, i) => i % 4 < 3);
+}
+const same = (a: number[], b: number[]): boolean => a.reduce((s, x, i) => s + Math.abs(x - b[i]), 0) / a.length < 6;
+const FIRST = 12;  // how far into a book a page of its own is looked for
+
+/** A book as it is shown to whoever ends the one before it: by its cover — or, where every book of the series begins with the
+ * same page, by the first one of its own, for that page says nothing of which it is. */
+function faceOf(lib: Library, folder: string, before: string): HTMLImageElement {
+  const cover = nodeOf(lib, folder)!.cover!, was = nodeOf(lib, before)?.cover, img = thumb(lib.id, cover);
+  if (typeof was === 'number') void (async () => {
+    const both = await smalls(lib.id, [was, cover]), [a, b] = [both.get(was), both.get(cover)];
+    if (!a || !b) return;
+    const old = await dots(a);
+    if (!same(old, await dots(b))) return;
+    const some = (await photos.post(`/${lib.id}/find`, { folder, order: 'name', offset: 1, n: FIRST })).photos as Photo[], at = await smalls(lib.id, some.map(p => p.id));
+    for (const p of some) { const src = at.get(p.id); if (src && !same(old, await dots(src))) { img.dataset.id = String(p.id); img.src = src; return; } }
+  })().catch(() => { /* its cover stands */ });
+  return img;
+}
 
 /** The book after (or before) one: the next folder of photos in the tree's order. */
 export function besideOf(lib: Library, folder: string, by: 1 | -1): string | null {
@@ -96,7 +123,7 @@ export async function open(lib: Library, ctx: AppContext, folder: string, start:
       how(how, b) { const of = series(b.key); lib.ways = [{ folder: of, how }, ...lib.ways.filter(w => w.folder !== of)]; send('ways', { folder: of, how }); },
       beside(by, b) {
         const next = besideOf(lib, b.key, by);
-        return next === null ? null : { name: above(next) === above(b.key) ? nameOf(next) : called(next), face: thumb(lib.id, nodeOf(lib, next)!.cover!), open: () => book(next, null) };
+        return next === null ? null : { name: above(next) === above(b.key) ? nameOf(next) : called(next), about: t('{n}쪽', { n: num(nodeOf(lib, next)!.own) }), face: () => faceOf(lib, next, b.key), open: () => book(next, null) };
       },
       acts: [
         ...(lib.looks.ready && !nodeOf(lib, folder)?.book ? [{ sign: '', label: t('비슷한 사진'), run: (p: { path: string }, shut: () => void) => { const id = ids.get(p.path); shut(); if (id) go(`${pageOf(lib.id)}?like=${id}`); } }] : []),

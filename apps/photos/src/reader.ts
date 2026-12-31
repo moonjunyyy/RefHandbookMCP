@@ -24,7 +24,7 @@ export interface Desk {
   at(i: number, book: Book): void;
   how(how: How, book: Book): void;
   /** The book before or after this one, or none. */
-  beside(by: 1 | -1, book: Book): { name: string; face: HTMLElement; open(): Promise<Book> } | null;
+  beside(by: 1 | -1, book: Book): { name: string; about: string; face(): HTMLElement; open(): Promise<Book> } | null;
   acts?: Act[];
   shut(): void;
 }
@@ -179,7 +179,7 @@ export function read(first: Book, desk: Desk): void {
   function last(): HTMLElement {
     const next = desk.beside(1, book);
     return h('div', { class: 'reader-end' }, h('p', null, t('{name} 을(를) 다 읽었습니다.', { name: book.name })),
-      next && h('button', { type: 'button', class: 'reader-next', onclick: () => void other(1) }, next.face, h('span', null, h('span', { class: 'small' }, t('다음')), h('b', null, next.name))),
+      next && h('button', { type: 'button', class: 'reader-next', onclick: () => void other(1) }, next.face(), h('span', null, h('span', { class: 'small' }, t('다음')), h('b', null, next.name), h('span', { class: 'small' }, next.about))),
       h('p', { class: 'actions' }, button(t('처음부터'), () => to(0), 'secondary'), button(t('닫기'), () => d.close(), 'secondary')));
   }
   async function other(by: 1 | -1): Promise<void> {

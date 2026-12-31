@@ -9,6 +9,7 @@ import { account, act, api as service, button, dialog, empty, flash, flashNext, 
 import type { Child, Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
+import { ticks } from '/apps/site/shared/1/picks.js';
 
 const api = () => account();
 const P = '/projects';
@@ -116,6 +117,10 @@ function permissions(catalogue: Json[], common: Json[], columns: Column[], edit:
       h('thead', null, h('tr', null, h('th', null), columns.map(c => h('th', { scope: 'col', 'data-perm': c.id, 'data-name': c.title }, c.head)))), bodies)),
     edit && h('div', { class: 'actions' }, save));
   el.addEventListener('change', () => { save.disabled = !changed().length; });
+  if (edit) ticks(el, 'tbody tr:not(.of) td:has(input)', (a, b) => {  // drawn over, all in the rectangle from one box to the other
+    const cells = [...el.querySelectorAll<HTMLTableCellElement>('tbody tr:not(.of) td:has(input)')], i = cells.indexOf(a as HTMLTableCellElement), j = cells.indexOf(b as HTMLTableCellElement), at = [cells[i].cellIndex, cells[j].cellIndex], rows = [cells[i], cells[j]].map(x => (x.parentElement as HTMLTableRowElement).rowIndex);
+    return cells.filter(x => { const r = (x.parentElement as HTMLTableRowElement).rowIndex; return x.cellIndex >= Math.min(...at) && x.cellIndex <= Math.max(...at) && r >= Math.min(...rows) && r <= Math.max(...rows); });
+  });
   return el;
 }
 

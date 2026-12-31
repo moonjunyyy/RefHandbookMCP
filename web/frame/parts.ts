@@ -4,6 +4,7 @@
 // explanation, an action's success shows in place (no "done" message), a change of state is a switch
 // and a move is a link.
 
+import { reach } from './reach';
 import { Child, h, replace } from './dom';
 import { frame, onApps, prefs, savePrefs } from './frame';
 import type { Card, Open, Reader } from './frame';
@@ -111,6 +112,7 @@ export function chrome(): HTMLElement {
     document.body.prepend(top);
   }
   header();
+  reach();
   if (frame.home) document.addEventListener('reader', header);  // the site has said who reads (frame.ts askReader)
   return top;
 }

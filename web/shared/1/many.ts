@@ -1,10 +1,11 @@
-// Many things picked at once out of a list of them (docs/frame.md §1, R19): a box on each line, one for all that is shown, a run
-// of them with Shift, and a field that narrows the list. What they are and what is done with the picked ones is the caller's: its
+// Many things picked at once out of a list of them (docs/frame.md §1, R19): drawn over, pressed anywhere on their line, a run of
+// them with Shift (picks.ts), all that is shown by one box, and a field that narrows the list. What they are and what is done with the picked ones is the caller's: its
 // buttons stand beside the field (`tools`), or are the OK of the dialog the list is in. A list may be a tree, whose branches open.
 
 import { h, num, replace } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
 import { t } from './i18n';
+import { picks } from './picks';
 
 export interface One {
   id: string;
@@ -23,7 +24,7 @@ const OPEN = 60;      // a tree of no more than this stands open at first
 /** `changed`: something was picked, or let go. */
 export function many(all: One[], { label, find = t('찾기'), picked = [], tools, changed = () => undefined }: { label: string; find?: string; picked?: Iterable<string>; tools?: Child; changed?: () => void }): Many {
   const on = new Set(picked), turned = new Set<string>(), boxes = new Map<string, HTMLInputElement>();  // `turned`: the branches that stand otherwise than at first
-  let rows: One[] = [], anchor = '';
+  let rows: One[] = [];
   const field = h('input', { type: 'search', placeholder: find, 'aria-label': find, oninput: () => draw() });
   field.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); } });  // it narrows; it does not say OK for the dialog it is in
   const every = h('input', { type: 'checkbox', 'aria-label': t('보이는 것 모두 고르기'), title: t('보이는 것 모두 고르기'), onchange: () => {
@@ -33,12 +34,8 @@ export function many(all: One[], { label, find = t('찾기'), picked = [], tools
   const count = h('span', { class: 'small muted many-count', role: 'status' }), list = h('ul', { class: 'many-list' });
   const isOpen = (r: One): boolean => (all.length <= OPEN) !== turned.has(r.id);
 
-  function pick(r: One, through: boolean): void {
-    const want = !on.has(r.id), a = rows.findIndex(x => x.id === anchor), b = rows.indexOf(r);
-    for (const x of through && a >= 0 ? rows.slice(Math.min(a, b), Math.max(a, b) + 1) : [r]) if (!x.fixed) { if (want) on.add(x.id); else on.delete(x.id); }
-    anchor = r.id;
-    show(); changed();
-  }
+  picks(list, { one: '.many-one[data-id]', id: el => el.dataset.id!, always: true, fixed: el => el.classList.contains('fixed'), picked: () => on,
+    pick: now => { on.clear(); for (const id of now) on.add(id); show(); changed(); } });
   /** The boxes as they are picked. */
   function show(): void {
     for (const [id, box] of boxes) box.checked = on.has(id);
@@ -50,7 +47,6 @@ export function many(all: One[], { label, find = t('찾기'), picked = [], tools
   }
   function line(r: One, i: number, tree: boolean): HTMLElement {
     const box = h('input', { type: 'checkbox', checked: on.has(r.id), disabled: r.fixed }), name = tree ? r.name : r.full ?? r.name;
-    box.addEventListener('click', ev => pick(r, ev.shiftKey));
     boxes.set(r.id, box);
     const has = tree && (all[all.indexOf(r) + 1]?.deep ?? 0) > (r.deep ?? 0);
     const turn = (): void => { if (!turned.delete(r.id)) turned.add(r.id); draw(); list.children[i]?.querySelector<HTMLElement>('.many-turn')?.focus(); };

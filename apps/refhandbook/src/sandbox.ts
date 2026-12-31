@@ -6,6 +6,7 @@
 import { act, api, button, empty, form, go, h, help, link, main, menuButton, newLink, pageHead, replace, section, size, tag, title, when } from '/auth/static/site.js';
 import type { AppContext, Child, Json, PageLink } from '/auth/static/site.js';
 import { lastWord } from '/apps/site/shared/1/time.js';
+import { ticks } from '/apps/site/shared/1/picks.js';
 import { gauge } from '/apps/site/shared/1/room.js';
 import { n_, t } from './i18n';
 import { fields, historyHref, HOST, recordHref, recordMenu, STATE, stateTag, unitRef, usedBy, written } from './lib/records';
@@ -110,7 +111,7 @@ export async function container(ctx: AppContext, name = ''): Promise<void> {
   const roots: Json[] = c.offered.roots;
 
   // the units: those built on the image that is chosen, each at the build the container took until a newer one is taken
-  const unitBox = h('div', { class: 'fields-if' });
+  const unitBox = ticks(h('div', { class: 'fields-if' }), '.unit-row');
   const pinned = new Map<string, number>(c.units.map((u: string) => { const [n, b] = u.split('@'); return [n, Number(b)]; }));
   const drawUnits = (image: string): void => {
     const here: Json[] = c.offered.units.filter((u: Json) => u.image === image);
@@ -155,9 +156,9 @@ export async function container(ctx: AppContext, name = ''): Promise<void> {
     moving && h('p', { class: 'small muted' }, t('옮기면 없어지는 것: 호스트의 명령 {commands}, 호스트의 네트워크 {network}. 이미지의 명령과 외부 접속이 그 자리를 대신합니다.',
       { commands: c.host.commands.includes('*') ? t('전부') : t('{n}개', { n: c.host.commands.length }), network: c.host.network ? t('켜짐') : t('꺼짐') })),
     unitBox,
-    h('fieldset', { class: 'name-set' }, h('legend', null, t('외부 접속'), ' ', help(t('고른 곳으로만 https 로 나갑니다. 하나도 고르지 않으면 오프라인입니다.'))),
+    ticks(h('fieldset', { class: 'name-set' }, h('legend', null, t('외부 접속'), ' ', help(t('고른 곳으로만 https 로 나갑니다. 하나도 고르지 않으면 오프라인입니다.'))),
       [...new Set<string>([...c.offered.egress.map((x: Json) => x.name), ...c.egress])].map(v => h('label', { class: 'check', title: c.offered.egress.find((x: Json) => x.name === v)?.description ?? '' },
-        h('input', { type: 'checkbox', name: 'egress', value: v, checked: c.egress.includes(v), onchange: changed }), ' ', link(recordHref('egress', v), v)))),
+        h('input', { type: 'checkbox', name: 'egress', value: v, checked: c.egress.includes(v), onchange: changed }), ' ', link(recordHref('egress', v), v)))), 'label.check'),
     h('label', { class: 'switch' }, h('input', { type: 'checkbox', name: 'exec_work', checked: c.exec_work, onchange: changed }), t('루트에 쓰고, 만든 것을 실행'),
       help(t('컨테이너의 어디에나 쓸 수 있고, 컴파일한 것을 바로 실행할 수 있습니다. /work 와 내 폴더에 쓴 것은 남고, 나머지는 실행이 끝나면 버려집니다.'))),
     h('fieldset', null, h('legend', null, t('내 폴더')),

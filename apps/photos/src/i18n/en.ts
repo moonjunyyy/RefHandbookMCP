@@ -36,6 +36,7 @@ export default {
   '정리': 'Put away',
   '맨 위': 'Top',
   '{name} 고르기': 'Pick {name}',
+  '{name} 크게 보기': '{name} in the full window',
   '폴더 이름으로 찾거나 새 이름 쓰기': 'Find a folder, or write a new one',
   '폴더 이름으로 찾기': 'Find a folder by name',
   '폴더': 'Folder',

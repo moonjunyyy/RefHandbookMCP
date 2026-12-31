@@ -1,4 +1,4 @@
-// One thing looks and is called one way, whichever app draws it (docs/frame.md §1.7 R22–R33). edges.js holds the pages to one
+// One thing looks and is called one way, whichever app draws it (docs/frame.md §1.7 R22–R34). edges.js holds the pages to one
 // place and rhythm.js the parts of a page to one scale; both passed while a page's own pages were tabs in one app and a tray in
 // the next, a list's count stood in brackets here and as a small number there, and one deed had two names (site-frame U41,
 // 2026-12-30). This one opens every page and holds what is on it to one form of each:
@@ -16,7 +16,9 @@
 //   L11 a sentence ends as one; a value there is none of is one dash;
 //   L12 a box to tick stands at the middle of its words' first line, or of all of them;
 //   L13 what stands beside another thing lies beside it: a row of a table is as wide as the table, no part of a line lies over
-//       the next, and no word stands one letter under another (R33: a class of one part took a row of a table for its own).
+//       the next, and no word stands one letter under another (R33: a class of one part took a row of a table for its own);
+//   L14 a box to tick takes a press beside it (R34; web/frame/reach.ts): over it, under it and before it, 11px from its middle for a
+//       mouse and 19px for a finger, there is no other control.
 // The words themselves are held by tests/portal/test_words.py. First line of the output: "alike: N pages × 2, violations: M".
 const { chromium } = require('playwright');
 const { PAGES, BASE, context } = require('./pages');
@@ -151,6 +153,20 @@ const LOOK = () => {
     const r = document.createRange(), low = box(e).bottom - 1; r.selectNodeContents(n);  // of a title cut at its first line, that line
     if (new Set([...r.getClientRects()].filter((x) => x.width > .5 && x.top < low).map((x) => Math.round(x.top))).size >= w.length) say('L13', `letters one under another: ${said(e)}`);
   }
+
+  // L14 a press beside a box
+  const off = matchMedia('(pointer: coarse)').matches ? 19 : 11, control = 'a, button, input, select, textarea, label, summary';
+  for (const x of all('input:is([type=checkbox], [type=radio]):not(:disabled)')) {
+    if (x.closest(`${paper}, .many-one`)) continue;  // of a line to pick, any place on it is the box's
+    x.scrollIntoView({ block: 'center' });
+    const r = box(x), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, top = document.elementFromPoint(cx, cy);
+    if (top !== x && !top?.contains(x)) continue;  // a sheet lies over it
+    for (const [side, dx, dy] of [['over', 0, -off], ['under', 0, off], ['before', -off, 0]]) {
+      const at = document.elementFromPoint(cx + dx, cy + dy), c = at?.closest(control);
+      if (at && c && c !== x && !(c.matches('label') && c.contains(x))) { say('L14', `${side} the box of ${said(x.closest('label, tr, li') ?? x.parentElement)}: ${said(c)}`); break; }
+    }
+  }
+  scrollTo(0, 0);
 
   // L10 one size each
   const sizes = {};

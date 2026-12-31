@@ -11,22 +11,26 @@
 .small-shots { --shot: clamp(5.4rem, 4.8rem + 2.4vw, 7.5rem); }
 .shot { position: relative; aspect-ratio: 1; background: var(--soft); border-radius: var(--grid-radius); overflow: hidden; }
 .shot-open { display: block; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; cursor: pointer; }
-.shot-open:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.shot-open:hover { background: none; } .shot-open:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .shot img:not([src]) { visibility: hidden; }
-/* its mark at the corner: a ring where it can be picked, filled when it is */
-.shot-pick { position: absolute; top: 0; left: 0; width: 2.4rem; height: 2.4rem; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; opacity: 0; cursor: pointer; }
+/* its mark at the corner: a ring where it can be picked, filled when it is. While some are picked (.choosing) the whole of it
+   picks, and the glass at the other corner shows it large (docs/frame.md §1.7 R34) */
+.shot-pick { position: absolute; top: 0; left: 0; width: 2.75rem; height: 2.75rem; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; opacity: 0; cursor: pointer; }
 .shot-pick::before { content: ''; position: absolute; inset: .45rem auto auto .45rem; width: 1.25rem; height: 1.25rem; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--room-ink); background: var(--room-veil); }
 .shot-pick::after { content: ''; position: absolute; left: .93rem; top: .7rem; width: .3rem; height: .58rem; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }
 .shot-pick[aria-checked=true]::before { background: var(--accent); border-color: var(--accent); }
 .shot-pick[aria-checked=true]::after { opacity: 1; }
-:is(.shot:hover, .shot:focus-within) .shot-pick, .shot-pick[aria-checked=true] { opacity: 1; }
+:is(.shot:hover, .shot:focus-within, .choosing .shot) .shot-pick, .shot-pick[aria-checked=true] { opacity: 1; }
 @media (hover: none) { .shot-pick { opacity: 1; } }
-.shot:has(.shot-pick[aria-checked=true]) img { filter: brightness(.86); }
+.shots:not(.always) .shot.picked { outline: 3px solid var(--accent); outline-offset: -3px; } .shots:not(.always) .shot.picked img { filter: brightness(.86); } .shots.always .shot:not(.picked) img { opacity: .35; }
+.shot > .shot-large { display: none; position: absolute; top: 0; right: 0; place-items: start end; width: 2.75rem; height: 2.75rem; min-height: 0; margin: 0; padding: .3rem; border: 0; color: var(--room-ink); background: none; box-shadow: none; }
+.shot-large .picture-sign { box-sizing: border-box; width: 1.7rem; height: 1.7rem; padding: .28rem; border-radius: 50%; background: var(--room-veil); } .shot-large:hover .picture-sign { background: var(--room-lit); }
+.choosing .shot > .shot-large { display: grid; } @media (hover: hover) { .choosing .shot-large { opacity: 0; } .choosing .shot:is(:hover, :focus-within) .shot-large { opacity: 1; } }
+.shots:has(.shot-pick) .shot-open { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .choosing .shot-open, .choosing .shot-pick { touch-action: pan-y pinch-zoom; }  /* sideways a finger draws over them */
 .shot > button.more { position: absolute; right: 2px; bottom: 2px; min-height: 0; width: 2rem; height: 2rem; margin: 0; padding: 0; color: var(--room-ink); background: var(--room-veil); border-radius: var(--control-radius); }
 .shot > button.more:hover { background: var(--room-lit); }
 .shot-sure { position: absolute; left: .25rem; bottom: .25rem; padding: 1px var(--s2); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
-.shot.left-out img { opacity: .35; filter: none; }
 
 .photos-page.drop .photos-body { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
 .photos-body { min-width: 0; }
@@ -66,7 +70,7 @@
 :is(.cover:hover, .cover:focus-within) > button.more { opacity: 1; } .cover > button.more:hover { background: var(--room-lit); }
 @media (hover: none) { .cover > button.more { opacity: 1; } }
 .cover.drop .cover-face { outline: 3px dashed var(--accent); outline-offset: 2px; }
-.shot:has(.shot-pick[aria-checked=true]) .shot-open, body.dragging .shot-open { cursor: grab; }
+.shots:not(.always) .shot.picked .shot-open, body.dragging .shot-open { cursor: grab; }
 .photos-lost > * { margin: 0; } .photos-lost .actions { margin-top: var(--s2); }
 /* a book's pages: upright, with their numbers */
 .shots.pages > .shot { aspect-ratio: 3 / 4; } .shots.pages .shot img { object-fit: contain; }
@@ -108,7 +112,7 @@
 .strip-one { display: block; width: 3.2rem; height: 3.2rem; min-height: 0; margin: 0; padding: 0; overflow: hidden; background: var(--soft); border: 2px solid transparent; border-radius: var(--control-radius); box-shadow: none; }
 .strip-one[aria-pressed=true] { border-color: var(--ok); } .strip-one img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .found-some li { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; gap: var(--s2); padding: var(--s1) 0; }
-.found-some img { width: 2.4rem; height: 2.4rem; object-fit: cover; border-radius: var(--control-radius); background: var(--soft); } .found-some li > span { display: grid; } .found-some code { font-size: var(--small-size); }
+.found-one { display: block; min-height: 0; width: 2.4rem; height: 2.4rem; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; } .found-some img { display: block; width: 2.4rem; height: 2.4rem; object-fit: cover; border-radius: var(--control-radius); background: var(--soft); } .found-some li > span { display: grid; } .found-some code { font-size: var(--small-size); }
 .caught { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
 .rule { padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .rule:first-child { border-top: 0; padding-top: 0; }

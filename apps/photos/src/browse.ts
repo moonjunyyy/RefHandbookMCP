@@ -18,7 +18,7 @@ import { NONE, conditions, reads } from '/apps/site/shared/1/conditions.js';
 import type { Kit, Where } from '/apps/site/shared/1/conditions.js';
 import { kitOf } from './kit';
 import { t } from './i18n';
-import { bookish, cell, fileHref, filesOf, folderName, fullOf, head, openPhoto, pageOf, pathOf, photos, pickFolder, setPicked, thumb } from './lib';
+import { bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, photos, pickFolder, thumb } from './lib';
 import type { Library, Photo } from './lib';
 import { asking, helping, helps, setHelps } from './look';
 import { above, nameOf, nodeOf, under, ways, zipOf } from './tree';
@@ -48,7 +48,6 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   if (came && !reading) { if (came.folder !== folder) history.replaceState(history.state, '', `${pageOf(id)}?${new URLSearchParams({ folder: folder = came.folder })}`); upTo = came.page + 1; }
   forget();
   const picked = new Set<number>();
-  let anchor = -1;
 
   const grid = h('ul', { class: 'shots' }), bar = h('div', { class: 'shots-bar' }), end = h('div', { class: 'shots-end' }), note = h('div');
   const way = h('nav', { class: 'crumbs', 'aria-label': t('폴더의 길') }), tiles = h('ul', { class: 'covers' }), list = h('div'), page = h('div', { class: 'photos-page' }), help = h('div');
@@ -78,8 +77,8 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
-      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: book || zipOf(p.folder) ? undefined : pick, picked: picked.has(p.id), marks: book && h('span', { class: 'shot-no' }, from + i + 1) }), photoOf(p),
-        { handle: '.shot-open', along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
+      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !book && !zipOf(p.folder), picked: picked.has(p.id), marks: book && h('span', { class: 'shot-no' }, from + i + 1) }), photoOf(p),
+        { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
       if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
     } catch (e) { if (mine === turn) { replace(note, empty(message(e))); total = 0; } } finally { loading = false; }
@@ -94,7 +93,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     turn++; loading = false; all = []; total = 0; picked.clear();
     if (!stood) replace(grid);
     grid.inert = stood > 0;
-    for (const el of grid.children) setPicked(el, false);
+    showPicked();
     drawWay(); drawTiles(); drawBar();
     grid.classList.toggle('pages', asBook());
     void more();
@@ -147,14 +146,9 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     if (ctx.move(readHref(lib, of))) await open(lib, ctx, of, byTime ? null : at, true);
   }
 
-  function pick(p: Photo, on: boolean, through: boolean): void {
-    const at = all.indexOf(p), run = through && anchor >= 0 ? all.slice(Math.min(anchor, at), Math.max(anchor, at) + 1) : [p];
-    for (const x of run) { if (on) picked.add(x.id); else picked.delete(x.id); }
-    anchor = at;
-    for (const el of grid.children) setPicked(el, picked.has(Number((el as HTMLElement).dataset.photo)));
-    drawBar();
-  }
-  const pickNone = (): void => { picked.clear(); for (const el of grid.children) setPicked(el, false); drawBar(); };
+  const pick = (now: Iterable<number>): void => { const next = [...now]; picked.clear(); for (const x of next) picked.add(x); showPicked(); drawBar(); };
+  const showPicked = hand(grid, { picked: () => picked, pick, carried: !lib.ro });
+  const pickNone = (): void => pick([]);
   const pickedPhotos = (): Photo[] => all.filter(p => picked.has(p.id));
 
   // ── photos and folders as the files they are ──
@@ -165,7 +159,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const likeIt = (x: number): void => to({ like: x, folder: '' });
   const photoMenu = (p: Photo): MenuSection[] => {
     const some = pickedPhotos();
-    return !picked.has(p.id) || some.length < 2 ? tree.menu(photoOf(p)) : [{ title: t('{n}장 고름', { n: some.length }), items: [
+    return !picked.has(p.id) || some.length < 2 ? [{ items: [{ label: t('크게 보기'), run: () => show(p) }] }, ...tree.menu(photoOf(p))] : [{ title: t('{n}장 고름', { n: some.length }), items: [
       { label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), some.map(x => pathOf(lib, x)), true) },
       ...(lib.ro ? [] : [{ label: t('옮기기…'), run: () => tree.moveTo(some.map(photoOf)) }, { label: t('지우기…'), danger: true, detail: TRASH, run: () => tree.remove(some.map(photoOf)) }])] }];
   };
@@ -368,6 +362,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   });
   new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void more(); }, { rootMargin: '800px' }).observe(end);
   keys([{ key: 'Escape', label: t('고르기 해제'), run: pickNone, when: () => picked.size > 0 },
+    { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick(all.filter(p => !zipOf(p.folder)).map(p => p.id)), when: () => all.length > 0 && !asBook() },
     { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedPhotos().map(photoOf)), when: () => picked.size > 0 && !lib.ro },
     { key: 'F2', label: t('이름 바꾸기'), run: () => tree.move(photoOf(pickedPhotos()[0])), when: () => picked.size === 1 && !lib.ro },
     { key: 'Alt+ArrowUp', label: t('한 단계 위로'), run: () => to({ folder: above(folder), deep: false, like: null }), when: () => !!folder }]);

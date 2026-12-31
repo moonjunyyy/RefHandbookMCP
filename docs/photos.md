@@ -39,7 +39,7 @@ settings (`apps/photos/src/folders.ts`) show the folders as the tree they are, a
 press (`web/shared/1/many.ts`; docs/frame.md §1.7 R19); one request carries the lists, and taking it back is one more. A list
 holds up to 5000 folders (`FOLDERS`), and a folder is held to a list by walking up its own way, not down the list.
 
-**Several folders become libraries at once** (`POST /libraries {place, paths}`): the page picks them with boxes, from any level of a
+**Several folders become libraries at once** (`POST /libraries {place, paths}`): the page picks them from a list (R19, R34), from any level of a
 storage, and each is one of its own by its folder's name. An owner may have 200. Every page of a library has the way to the list of them
 and to the others under its name.
 
@@ -245,6 +245,8 @@ under the folder at once, the newest first; a search is flat as well. The servic
 The reader shows
 
 - one page, two beside each other, or the pages one under another; *automatic* is two where the window is wide enough;
+- at its end the next book, by its cover — or, where that looks the same as the cover of the one that was read (a series whose every
+  part begins with one page), by the first page of its own (`faceOf` in `book.ts`);
 - from the left or from the right: the arrows, a press on the left or right third and a sweep all follow it;
 - the whole page, or as wide as the window, moved down in by the wheel or a finger;
 - the cover alone, a picture of two pages alone, or — where one page is shown at a time — cut in two.
@@ -300,6 +302,20 @@ library's own names for its folders and the storage's API to act with. So the me
 the files app, and a new one there is one here. What is the photos' own: photos moved to another folder go by `POST …/move`, which can
 be taken back from 옮긴 기록 for 90 days; and nothing is put into a zip, nor is what is in one changed (`sealed`). A folder with no photo
 in it is not shown here, so there is no 새 폴더: a folder comes with what is moved or sent into it.
+
+**One hand.** A photo is the same cell wherever it stands (`cell`, `hand` in `lib.ts`, over `web/shared/1/picks.ts`; docs/frame.md §1.7
+R34): in the grid, in the piles of 정리 and among the files that are the same.
+
+| What the hand does | Nothing is picked | Some are picked (정리 and 똑같은 파일: always) |
+|---|---|---|
+| a press | it is seen large (a book: read from there) | it is picked, or let go; of files that are the same, it is the one that is kept |
+| a drag over them | they are picked, from where it began | from one that is not picked: more are; from one that is: they are carried to a folder (정리: let go) |
+| a drag that stays over a folder | the one it began at is carried there | all that is picked is |
+| a finger's long rest | it is picked, and drawing on picks to there | on one that is picked: its menu, or it is carried; sideways, without the rest, picks |
+| Ctrl, Shift, Ctrl+A, Esc | one more, all between, all, none | |
+| two presses, the glass at its corner, the menu's first line | | it is seen large, and the pick stays |
+
+A small picture that stands for something else (one to follow down the policy, one a block caught) is seen large by two presses or its menu.
 
 **What is done is known at once.** The vault service tells the photo folders of every move, rename, deletion and upload its pages make, the
 notes' included (`told` in `vault.py`, `Photos.follow`). Rows go with their files, with the small pictures and the vectors (`Index.follow`);
