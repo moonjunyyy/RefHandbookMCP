@@ -26,7 +26,7 @@ ul.budget-asks { display: grid; gap: var(--s3); list-style: none; margin: 0; pad
 .budget-whole .span-row { border-top: 0; } .budget-of { display: block; color: var(--muted); font-variant-numeric: tabular-nums; } .budget-whole .span-row:hover .budget-of { color: var(--text); }
 .budget-side + .budget-side { margin-top: var(--s4); }
 .budget-name { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
-.budget-name:hover { text-decoration: underline; } .budget-name:is([aria-pressed="true"], [aria-current]) { font-weight: 600; }
+.budget-name:hover { background: none; color: var(--text); text-decoration: underline; } .budget-name:is([aria-pressed="true"], [aria-current]) { font-weight: 600; }
 .budget .span-row.sel { background: var(--tray); }
 
 ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); overflow: hidden; }
