@@ -14,7 +14,7 @@
 //                  block works in (agents/crew.py opens one for a block whose flow says handbook)
 const state = {};
 const RUN = /^\/agents\/api\/v1\/runs\/(run:chat\d+)(\/cancel)?$/;
-const UPLOAD = /^\/agents\/api\/v1\/files\/upload(?:\/(u\d+))?$/;
+const UPLOAD = /^\/agents\/api\/v1\/files\/upload(?:\/(uc\d+))?$/;  // its own uploads only (uc…): the sandbox's (web/e2e/serve.js, u…) are the refhandbook mock's
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 module.exports = {
@@ -59,11 +59,13 @@ module.exports = {
     return json(201, { id, title: b.title, phase: 'approved', state: 'open', agents: 0, tokens: 0, requested_by: 'user', requested: Date.now() / 1000 });
   },
 
-  /** POST /agents/api/v1/files/upload {path, size}, then PUT …/{id} with the whole file: it stands at its path. */
+  /** POST /agents/api/v1/files/upload {path, size} of an attachment (under chat/), then PUT …/{id} with the whole file: it
+   * stands at its path. Any other upload is not the chat's: null, and the sandbox's mock takes it. */
   upload(id, method, route, body, json) {
     if (!id && method === 'POST') {
       const b = body();
-      const at = `u${Object.keys(state.open).length + 1}`;
+      if (!String(b.path ?? '').startsWith('chat/')) return null;  // not an attachment of the chat (chat.ts: chat/<id>/…): the files app's
+      const at = `uc${Object.keys(state.open).length + 1}`;
       state.open[at] = { path: b.path, size: b.size };
       return json(201, { id: at, offset: 0, size: b.size, chunk: 1 << 22, done: false, path: b.path });
     }
