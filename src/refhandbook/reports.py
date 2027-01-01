@@ -134,7 +134,7 @@ class Reports:
 # a shell's own line for a command it has not got ("/job/script: line 1: /usr/bin/time: No such file or directory",
 # "sh: 1: foo: not found"): only that form, so a program's words about its own files are not taken for it
 _MISSING = re.compile(rb"^\S+: (?:line )?\d+: ([\w./+-]{1,60}): (?:command not found|not found|No such file or directory)\r?$", re.M)
-_NOT_A_COMMAND = re.compile(r"^(?:\.|/(?!usr/|bin/|sbin/|opt/))|\.\w{1,4}$")  # a path of the person's own, a file by its suffix
+_NOT_A_COMMAND = re.compile(r"^(?:-|\.|/(?!usr/|bin/|sbin/|opt/))|\.\w{1,4}$")  # an option (`$PY -m x` with $PY empty), a path of the person's own, a file by its suffix
 _PATH = re.compile(r"(?<![\w'\"`])(?:~|\.{1,2})?/?(?:[\w.@+-]+/)+[\w.@+-]*|(?<!\S)/[\w.@+-]+|(?<!\S)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,4}(?=[:,; ])")  # a file or a folder
 _WORD = re.compile(r"[^\W\d_]{2,}")
 _IDS = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`|\b(?:job:|n:|S)?[0-9a-f]*\d[\w:.-]*\b")

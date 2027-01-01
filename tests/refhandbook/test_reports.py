@@ -58,6 +58,9 @@ cat: notes.txt: No such file or directory
     # a word in back quotes inside double quotes is run by the shell: it is no command the container should have had
     out = b"/job/script: line 1: sorry: command not found\n/job/script: line 2: rsync: command not found\n"
     assert missing_commands(out, 'git commit -m "closes the `sorry` of S4"\nrsync -a a b') == ["rsync"]
+    # an option the shell ran as a command because the variable before it was empty ($PY -m pytest): no command is missing
+    out = b"/job/script: line 3: -m: command not found\n/job/script: line 4: --version: command not found\n"
+    assert missing_commands(out, "$PY -m pytest -q\n$TOOL --version") == []
 
 
 def test_a_refusal_is_counted_by_its_shape_not_by_what_it_was_about():
