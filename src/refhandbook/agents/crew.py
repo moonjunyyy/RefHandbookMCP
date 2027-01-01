@@ -322,6 +322,7 @@ class Ctx:
     alone: bool = False  # a flow's plain block: it spawns nobody
     branches: bool = False  # its policy mounts folders to write, and offers git: there may be repositories to take
     finished: bool = False
+    closing: bool = False  # its last model turn: it is offered finish alone (and a chat's reply), to hand in what it has
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
     handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
@@ -890,6 +891,8 @@ class Crew:
                 warn = self._budget(n, grant)
                 if warn is None:
                     return  # out of budget: cancelled
+                # the last turn is for handing in: an agent that ran out of turns ends with what it has, not with nothing
+                ctx.closing = int(n["attrs"].get("steps", 0)) >= int(grant["max_steps"]) - 1
                 self.team.update_agent(aid, status="running")
                 model = grant["routes"][ctx.route]["model"]
                 info = ctx.key.model_info.get(model) or {}
@@ -921,8 +924,8 @@ class Crew:
                     self.team.update_agent(aid, effort=step.effort or "")  # what was sent: "" none
             if not step.calls:
                 nudges += 1
-                if step.refusal or nudges > NUDGES:
-                    if self._auto_finish(ctx, step):
+                if step.refusal or nudges > NUDGES or ctx.closing:  # its last turn: what it wrote is what it hands in
+                    if self._auto_finish(ctx, step, "partial" if ctx.closing else "done"):
                         return
                 msg = ("You answered without a tool call; nobody reads that. To end, call finish(outcome, text, "
                        "refs); otherwise go on with the tools.")
@@ -1065,23 +1068,28 @@ class Crew:
             self.g.update_node(a["run"], actor=K, attrs={"cancel": f"the run's {max_cost:g} USD are used up",
                                                          "cancel_by": "kernel"})
             return None
+        if steps == max_steps - 2:  # the turn after this one is the last (Ctx.closing)
+            return (f"Your next turn is your last ({steps + 2}/{max_steps}): it offers finish alone. Hand in what you have "
+                    "then: outcome 'partial' where the work is not done, and in its text what is done and what is left.")
         if steps >= max_steps - 3 or (max_tokens and tokens >= 0.9 * max_tokens) or (max_cost and spent >= 0.9 * max_cost):
             return (f"Budget nearly used up ({steps}/{max_steps} turns" + (f", {tokens}/{max_tokens} tokens" if max_tokens
                     else "") + (f", {spent:.2f}/{max_cost:g} USD" if max_cost else "")
                     + "): wrap up now and finish with what you have.")
         return ""
 
-    def _auto_finish(self, ctx: Ctx, step: P.Step) -> bool:
-        """An agent that keeps answering in plain text (or a refusal) ends with that text as its exit (a
-        flow step's choice: the one next step its text names, if exactly one)."""
-        outcome = "failed" if step.refusal else "done"
+    def _auto_finish(self, ctx: Ctx, step: P.Step, outcome: str = "done") -> bool:
+        """An agent that keeps answering in plain text (or a refusal, or in its last turn) ends with that text as its exit
+        (a chat's: its reply, where the text is empty; a flow step's choice: the one next step its text names, if exactly
+        one). `outcome`: what it ends as, unless it refused."""
+        outcome = "failed" if step.refusal else outcome
         with self.lock:
             choices = self.g.node(ctx.aid)["attrs"].get("choices") or []
             named = [c["label"] for c in choices if c["label"].lower() in (step.text or "").lower()]
             if len(choices) > 1 and len(named) == 1:
                 self.team.update_agent(ctx.aid, next=named[0])
             try:
-                self.team.finish(ctx.aid, outcome, step.text or "(no answer)", actor="model")
+                self.team.finish(ctx.aid, outcome, step.text or self.g.node(ctx.aid)["attrs"].get("reply") or "(no answer)",
+                                 actor="model")
                 return True
             except ScopeRefused as e:
                 if step.refusal:
@@ -1102,7 +1110,9 @@ class Crew:
         system = system_prompt(ctx.role, ctx.alone)
         tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")
                  and (ctx.chat or x.name != P.LIVE_TOOL)]
-        if ctx.handbook:
+        if ctx.closing:  # its last turn: it hands in what it has (_budget said so the turn before)
+            tools = [x for x in tools if x.name in ("finish", P.LIVE_TOOL)]
+        elif ctx.handbook:
             tools += [spec for _, _, spec in handbook_tools().values()]
         assert self.http is not None
         while True:

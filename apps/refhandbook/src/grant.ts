@@ -117,11 +117,19 @@ export function routesForm(keys: Key[], opts: Options, proposal: Json, run: () =
   const byRef = new Map(keys.map(k => [k.ref, k]));
   const list: { key: string; model: string; roles: Set<string>; effort: string }[] = [];
   const efforts = (proposal?.efforts ?? {}) as Record<string, string>;
-  if (Array.isArray(proposal?.routes) && proposal.routes.length) for (const r of proposal.routes) list.push({ key: r.key, model: r.model, roles: new Set(r.roles), effort: r.effort ?? '' });
+  // A model that no key lists but that names a key or a provider ('anthropic') is not a model: the route goes to that key and
+  // its first model, not to a model name the provider refuses when the run starts (run:8436a3ac: "anthropic 404: model: anthropic").
+  const listing = (model: string): Key | undefined => keys.find(k => k.models.includes(model));
+  const naming = (model: string): Key | undefined => listing(model) ? undefined : keys.find(k => [k.ref, k.provider, k.label].includes(model));
+  if (Array.isArray(proposal?.routes) && proposal.routes.length) for (const r of proposal.routes) {
+    const named = naming(r.model);
+    list.push({ key: r.key || named?.ref || '', model: named ? '' : r.model, roles: new Set(r.roles), effort: r.effort ?? '' });
+  }
   else for (const [role, model] of Object.entries((proposal?.roles ?? {}) as Record<string, string>)) {
-    const effort = efforts[role] ?? '', at = list.find(r => r.model === model && r.effort === effort);  // one row a model and a level
+    const named = naming(model), key = (listing(model) ?? named ?? keys[0])?.ref ?? '', chosen = named ? '' : model;
+    const effort = efforts[role] ?? '', at = list.find(r => r.key === key && r.model === chosen && r.effort === effort);  // one row a model and a level
     if (at) at.roles.add(role);
-    else list.push({ key: (keys.find(k => k.models.includes(model)) ?? keys[0])?.ref ?? '', model, roles: new Set([role]), effort });
+    else list.push({ key, model: chosen, roles: new Set([role]), effort });
   }
   if (list.length && !list.some(r => r.roles.has('lead'))) list[0].roles.add('lead');
   if (!list.length) list.push({ key: keys[0]?.ref ?? '', model: keys[0]?.models[0] ?? '', roles: new Set(opts.roles), effort: '' });
