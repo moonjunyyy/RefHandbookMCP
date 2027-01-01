@@ -9,7 +9,7 @@
 // drag opens, and 옮기기… has the tree to pick from — the second list of the same names only took the width.
 //
 // Several entries are picked by their boxes (a slide down the boxes picks a run, the head's box all), by a frame drawn
-// with the mouse over the rows, or by a press on a row (Ctrl or ⌘ one more, Shift a run), and are dragged, downloaded,
+// with the mouse over the rows, or by a press on a row (Ctrl or ⌘ one more, Shift a run: picked, or let go from one that was), and are dragged, downloaded,
 // moved or deleted together. How a folder is shown (the order, the hidden names) is the person's, kept with their account.
 //
 // A file has a page of its own, which shows what is in it (viewer.ts).
@@ -21,7 +21,7 @@ import { copyText } from './clipboard';
 import { explorer, followed, inside, isHidden, parentOf, toTrash, within as under } from './explorer';
 import type { Entry } from './explorer';
 import { kindWord, mark, modeWord, size, stamp } from './filekind';
-import { picks, quietClick } from './picks';
+import { picks, quietClick, ran } from './picks';
 import { gauge } from './room';
 import type { Room } from './room';
 import { remove, take } from './take';
@@ -258,9 +258,9 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     const i = rows.findIndex(e => e.name === a), j = rows.findIndex(e => e.name === b);
     return i < 0 || j < 0 ? [b] : rows.slice(Math.min(i, j), Math.max(i, j) + 1).map(e => e.name);
   };
-  /** A press of the mouse on a row: that one, one more (`more`), or the run to it (`through`). */
+  /** A press of the mouse on a row: that one, one more (`more`), or the run to it (`through`): alone, or with Ctrl, or from one that was let go, added or let go (`ran`). */
   function pick(name: string, how: { more?: boolean; through?: boolean }): void {
-    if (how.through && anchor) { pickOnly([...(how.more ? picked : []), ...run(anchor, name)]); return; }
+    if (how.through && anchor) { const some = run(anchor, name); pickOnly(how.more || !picked.has(anchor) ? ran(picked, some, anchor) : some); return; }
     anchor = name;
     if (!how.more) { pickOnly([name]); return; }
     if (!picked.delete(name)) picked.add(name);

@@ -1,6 +1,6 @@
 // What a hand does where several things are picked, one way in every grid and list of them (docs/frame.md §1.7 R34):
 //   · a press opens a thing, and picks it — or lets it go — once something is picked;
-//   · with Ctrl or ⌘ it is one more, with Shift all from the last one to it;
+//   · with Ctrl or ⌘ it is one more, with Shift all from the last one to it: picked where the last one was, let go where it was let go (`ran`);
 //   · drawn over several it picks them, from where it began to where it is: the mouse at once, a finger once it has rested on
 //     one, or sideways while something is picked. The window goes along at its edges, and Esc takes it back;
 //   · what is picked already is carried off (explorer.ts `drag`), not drawn over; and so is the one it began at, when the hand
@@ -12,6 +12,16 @@ export function quietClick(): void {
   const quiet = (c: Event): void => { c.preventDefault(); c.stopPropagation(); };
   document.addEventListener('click', quiet, { capture: true, once: true });
   window.setTimeout(() => document.removeEventListener('click', quiet, true), 0);
+}
+
+/** A run that is taken with Shift goes the way of the one it begins at: picked where that one is, let go where that one was let go. Where all of it
+ * stands so already it goes the other way, so a press with Shift is never one that does nothing. */
+export function ran(was: ReadonlySet<string>, run: string[], from: string): Set<string> {
+  const now = new Set(was);
+  let on = was.has(from);
+  if (run.every(x => was.has(x) === on)) on = !on;
+  for (const x of run) { if (on) now.add(x); else now.delete(x); }
+  return now;
 }
 
 export interface Picks {
@@ -79,17 +89,21 @@ export function picks<T extends HTMLElement>(root: T, o: Picks): T {
     if (ev.isTrusted && performance.now() < still) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
     const x = ev.target as Element, el = of(x);
     if (!ev.detail) hand = 'key';
-    if (!el || fixed(el) || others(x, el) || own(x)) return;
+    if (!el || fixed(el) || others(x, el)) return;
+    if (own(x)) { if (!ev.shiftKey) anchor = o.id(el); return; }  // the list's own way: a run down the boxes begins at the row all the same
     if (o.kept && !ev.shiftKey && x.closest('input')) { anchor = o.id(el); return; }
     const more = ev.ctrlKey || ev.metaKey, through = ev.shiftKey;
     if (!marks(x) && !more && !through && !picking()) return;
     if (!x.closest('input')) ev.preventDefault();  // a box of the browser's own turns by itself, and is set right by who draws it
     ev.stopImmediatePropagation();
-    const id = o.id(el), was = o.picked(), first = through && anchor ? all().find(y => o.id(y) === anchor) : undefined;
+    const id = o.id(el), was = new Set(o.picked()), from = anchor, first = through && from ? all().find(y => o.id(y) === from) : undefined;
+    if (o.kept && x.closest('input') && !was.delete(id)) was.add(id);  // it has turned by itself already
     anchor = id;
     if (o.single) { o.pick(new Set([id]), id); return; }
-    o.pick(first ? taken(was, between(first, el), true) : taken(was, [el], !was.has(id)), id);
+    o.pick(first ? ran(was, between(first, el).filter(y => !fixed(y)).map(o.id), from) : taken(was, [el], !was.has(id)), id);
   }, true);
+
+  root.addEventListener('mousedown', ev => { const x = ev.target as Element, el = of(x); if (ev.shiftKey && el && !others(x, el)) ev.preventDefault(); });  // a run of things, not of the words in them
 
   root.addEventListener('pointerdown', down => {
     hand = down.pointerType; still = 0;

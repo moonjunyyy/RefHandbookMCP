@@ -380,7 +380,7 @@ R34): in the grid, among the pages of a book, in the piles of 정리, among the 
 | a drag over them | they are picked, from where it began (정리: let go) | from one that is not picked: more are; from one that is: they are carried to a folder (정리: let go) |
 | a drag that stays over a folder | the one it began at is carried there | all that is picked is |
 | a finger's long rest | it is picked, and drawing on picks to there | on one that is picked: its menu, or it is carried; sideways, without the rest, picks |
-| Ctrl, Shift, Ctrl+A, Esc | one more, all between, all, none | |
+| Ctrl, Shift, Ctrl+A, Esc | one more; all from the last one to it: picked where that one was picked, let go where it was let go (where all stand so already, the other way); all; none | the same |
 | two presses, the glass at its corner, the menu's first line | | it is seen large, and the pick stays |
 
 **One menu.** A right press, a long one and the sign at its corner give the same (`menuOf`): 크게 보기; what the page it stands on is for (in 정리 where it goes, of two the one that

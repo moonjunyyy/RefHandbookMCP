@@ -27,8 +27,17 @@ run('hand', async ({ ctx, page, step, sleep, open, shot, BASE }) => {
   step('고르는 중에는 사진을 누르면 골라진다: 네모를 맞히지 않아도', await picked() === '2,3,4,5,8' && !(await large()), await picked());
   await page.click('.shot:nth-child(3) .shot-open');
   step('고른 것을 누르면 빠진다', await picked() === '2,4,5,8', await picked());
+  await page.click('.shot:nth-child(3) .shot-open');
   await page.click('.shot:nth-child(11) .shot-open', { modifiers: ['Shift'] });
   step('Shift 는 앞의 것부터 거기까지', await picked() === '2,3,4,5,6,7,8,9,10,11', await picked());
+  await page.click('.shot:nth-child(4) .shot-open'); await page.click('.shot:nth-child(9) .shot-open', { modifiers: ['Shift'] });
+  const gone = await picked();
+  await page.click('.shot:nth-child(4) .shot-open', { modifiers: ['Shift'] });
+  step('하나를 뺀 뒤의 Shift 는 거기까지 모두 빼고, 한 번 더 누르면 되돌린다', gone === '2,3,10,11' && await picked() === '2,3,4,5,6,7,8,9,10,11' && !(await large()), `${gone} → ${await picked()}`);
+  await page.click('.shot:nth-child(7) .shot-open', { modifiers: ['Shift'] });
+  const whole = await picked();
+  await page.click('.shot:nth-child(4) .shot-open', { modifiers: ['Shift'] });
+  step('모두 골라진 사이에서는 Shift 가 그만큼 뺀다', whole === '2,3,8,9,10,11' && await picked() === '2,3,4,5,6,7,8,9,10,11', `${whole} → ${await picked()}`);
   await page.hover('.shot:nth-child(4)');
   await page.click('.shot:nth-child(4) .shot-large');
   await page.waitForSelector('dialog.whole');
@@ -83,6 +92,11 @@ run('hand', async ({ ctx, page, step, sleep, open, shot, BASE }) => {
   await draw(await mid(`${group} .shot:nth-child(3) .shot-open`), await mid(`${group} .shot:nth-child(2) .shot-open`));
   step('빠진 것 위에서 끌면 다시 든다', await picked(page, group) === all);
   await page.hover(`${group} .shot:nth-child(3)`); await page.click(`${group} .shot:nth-child(3) .shot-pick`);
+  await page.click(`${group} .shot:nth-child(1) .shot-open`, { modifiers: ['Shift'] }); await sleep(60);
+  const outs = await picked(page, group), said_ = await page.textContent(`${group} .section-head`);
+  await page.click(`${group} .shot:nth-child(3) .shot-open`, { modifiers: ['Shift'] }); await sleep(60);
+  step('정리: 하나를 빼고 Shift 로 여럿을 한 번에 뺀다; 옮길 장수도 따라 준다', outs === all.split(',').filter((x) => x > 3).join() && new RegExp(`${count - 3}장 이 폴더로`).test(said_) && await picked(page, group) === all, `${outs} | ${said_} → ${await picked(page, group)}`);
+  await page.hover(`${group} .shot:nth-child(3)`); await page.click(`${group} .shot:nth-child(3) .shot-pick`);
   const less = all.split(',').filter((x) => x !== '3').join();
   await page.click(`${group} .shot:nth-child(2) .shot-open`); await sleep(60);
   step('하나를 빼기 시작하면 누르는 것이 고르기다', await picked(page, group) === less.split(',').filter((x) => x !== '2').join() && !(await large()), await picked(page, group));
@@ -103,6 +117,12 @@ run('hand', async ({ ctx, page, step, sleep, open, shot, BASE }) => {
   step('고르는 목록도 끌어서: 줄의 어디에서든', await ticked() === '2,3,4', await ticked());
   await page.mouse.click(...await line(2)); await sleep(40);
   step('줄의 어디를 눌러도 그 줄이 바뀐다', await ticked() === '2,4', await ticked());
+  await page.keyboard.down('Shift'); await page.mouse.click(...await line(1)); await page.keyboard.up('Shift'); await sleep(40);
+  const off = await ticked();
+  await page.locator('.many-one[data-id] input').nth(4).click({ modifiers: ['Shift'] }); await sleep(40);
+  const off2 = await ticked();
+  await page.locator('.many-one[data-id] input').nth(1).click({ modifiers: ['Shift'] }); await sleep(40);
+  step('고르는 목록에서도 Shift 로 빼고, 다 빠져 있으면 고른다', off === '4' && off2 === '' && await ticked() === '2,3,4,5', [off, off2, await ticked()].join(' | '));
 
   // ── a finger ──
   const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, locale: 'ko-KR' });

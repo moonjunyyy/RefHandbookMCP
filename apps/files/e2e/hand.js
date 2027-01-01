@@ -22,6 +22,12 @@ run('files hand', async ({ ctx, page, step, sleep, open, BASE }) => {
   const kind = await cell(1, 'td.kind'), low = await cell(4, 'td.kind');
   await page.mouse.move(kind.x + 4, kind.y + 6); await page.mouse.down(); await page.mouse.move(low.x + 30, low.y + 9, { steps: 6 }); await page.mouse.up(); await sleep(60);
   step('이름 아닌 데서 끌면 테두리가 닿은 줄이 골라진다', await picked() === '1,2,3,4', await picked());
+  const row = async (k, sel, ...modifiers) => { await page.locator(`table.files tbody tr[data-name] ${sel}`).nth(k - 1).click({ modifiers }); await sleep(40); return picked(); };
+  const went = [await row(2, 'td.kind', 'Control'), await row(4, 'td.kind', 'Shift'), await row(2, 'td.kind'), await row(5, 'td.kind', 'Shift'), await row(3, 'td.kind', 'Shift')];
+  step('줄에서: 하나를 뺀 뒤의 Shift 는 거기까지 빼고, 고른 뒤의 Shift 는 거기까지만 고른다', went.join(' | ') === '1,3,4 | 1 | 2 | 2,3,4,5 | 2,3', went.join(' | '));
+  const box = [await row(2, 'td.kind'), await row(5, 'td.pick input', 'Shift'), await row(3, 'td.pick input'), await row(5, 'td.pick input', 'Shift'), await row(3, 'td.pick input', 'Shift')];
+  step('네모에서도: 줄에서 고른 것부터 Shift 로 고르고, 하나를 뺀 뒤에는 뺀다', box.join(' | ') === '2 | 2,3,4,5 | 2,4,5 | 2 | 2,3,4,5', box.join(' | '));
+  await page.keyboard.press('Escape'); await sleep(40);
 
   // ── a finger ──
   const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, locale: 'ko-KR' });
@@ -50,6 +56,13 @@ run('files hand', async ({ ctx, page, step, sleep, open, BASE }) => {
   const rows = await page.$$eval('.unit-row', (e) => e.map((x) => { const q = x.getBoundingClientRect(); return [q.x + q.width / 2, q.y + q.height / 2]; })), was = await units();
   await page.mouse.move(...rows[0]); await page.mouse.down(); await page.mouse.move(rows[0][0] + 7, rows[0][1] + 2); await page.mouse.move(...rows.at(-1), { steps: 5 }); await page.mouse.up(); await sleep(50);
   step('양식의 네모들도 줄 위로 끌어서', rows.length > 1 && await units() === (was[0] === '1' ? '0' : '1').repeat(rows.length), `${was} → ${await units()}`);
+  const set = [await units()], tick = async (k, ...modifiers) => { await page.locator('.unit-row input').nth(k).click({ modifiers }); await sleep(40); set.push(await units()); };
+  await tick(0); await tick(rows.length - 1, 'Shift'); await tick(0, 'Shift');
+  const flip = (x) => (x === '1' ? '0' : '1'), one = set[0][0], many_ = (x) => x.repeat(rows.length);
+  step('양식의 네모에서도 Shift 로 여럿을 고르고 뺀다', set.join(' | ') === [many_(one), flip(one) + one.repeat(rows.length - 1), many_(flip(one)), many_(one)].join(' | '), set.join(' | '));
+  for (const [k, ...modifiers] of [[0], [1, 'Shift']]) { await page.locator('.unit-row').nth(k).click({ position: { x: 120, y: 12 }, modifiers }); await sleep(40); }
+  const words = await page.evaluate(() => String(getSelection())), two = (await units()).slice(0, 2);
+  step('줄을 Shift 로 눌러도 글자가 선택되지 않는다', words === '' && two === flip(one).repeat(2), `${JSON.stringify(words)} ${two}`);
   mock.of('calendar').addTask({ text: '서버 점검', due: mock.today() });
   await open('/todo', '.todo-row > input');
   const lone = await page.locator('.todo-row > input').first().boundingBox();
