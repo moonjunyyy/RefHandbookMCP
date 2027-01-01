@@ -5,8 +5,8 @@
 of whose variables the photo does not have (no camera is known) is no name, and then the photo is called by FIRST. The ending
 stays as it was, and it is always the photo that comes that gets the new name.
 
-Two names that differ in large and small letters alone, or in how a syllable is written down, are one name here. The disks of
-the site tell them apart; Windows and macOS, which reach the same folders over SMB, do not, and show one file in place of two."""
+Two names that differ in large and small letters are two, as they are on the disk. Two that differ only in how a syllable is
+written down are one here, though the disk keeps them apart: to the eye they are the same name."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ MOST = 100_000
 
 def plain(name: str) -> str:
     """By what two names are one."""
-    return variables.composed(name).casefold()
+    return variables.composed(name)
 
 
 def rule(v: Any) -> str:

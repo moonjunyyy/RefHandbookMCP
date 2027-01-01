@@ -375,8 +375,10 @@ makes of a photo there is (`names.ts`). One of them is to have no other name: th
 
 - A text without `{n}` gets one at its end when that name is taken too; one with a variable the photo does not have is no name, and then it is
   `{name} ({n})`. The ending stays. A name longer than a folder can hold is cut in its own part, not in what the rule adds.
-- **Large and small letters do not tell two names apart here**, nor do the two ways a syllable is written down. The site's disks do tell them
-  apart; Windows and macOS, which open the same folders over SMB, do not, and show one file in place of two.
+- **Large and small letters tell two names apart**, as on the site's disks: `Abc.jpg` comes in beside `abc.jpg` under its own name. The two ways
+  a syllable is written down do not: the disk keeps them apart, but to the eye they are one name.
+- Over SMB the disk's names are served as they are where the share has `case sensitive = yes` (smb.conf; `auto`, its default, is `no` to Windows).
+  Which of two such files a program on the other side then opens is its own matter.
 - Taking a move back gives the photos their old names; where one of those is taken meanwhile, the rule is asked again.
 
 ## 9. Tried by

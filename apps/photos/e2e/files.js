@@ -132,6 +132,24 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await pick('이 폴더에 올리기');
   step('올린 사진이 그 자리에 바로 나온다', await until(async () => (await page.$$('.shot')).length === 12) && await until(async () => (await page.$$('.shot img[src]')).length === 12), `${(await page.$$('.shot')).length}`);
 
+  // ── large and small letters: the letters alone changed, and the two side by side, in the files and among the photos ──
+  const eat = '사진/맛집', low = '하나 더.jpg', high = '하나 더.JPG';
+  await open(`${files}?path=${encodeURIComponent(eat)}`, `tr[data-name="${low}"]`);
+  await menuOf(`tr[data-name="${low}"]`);
+  await pick('이름 바꾸기·옮기기…');
+  await page.fill('dialog[open] input', `${eat}/${high}`);
+  await page.click('dialog[open] button:has-text("옮기기")');
+  await page.waitForSelector(`tr[data-name="${high}"]`);
+  step('대소문자만 바꾼 이름으로 바뀐다', (await held(eat)).includes(high) && !(await held(eat)).includes(low) && !(await page.$(`tr[data-name="${low}"]`)));
+  await open(`${at}?folder=${encodeURIComponent('맛집')}`, '.shot img[src]');
+  await drop('.shots', low);
+  await page.waitForSelector('.menu[role=menu]');
+  await pick('이 폴더에 올리기');
+  const both = await until(async () => { const t = await page.$$eval('.shot-open', (e) => e.map((x) => x.title)); return t.some((x) => x.startsWith(low)) && t.some((x) => x.startsWith(high)); });
+  await open(`${files}?path=${encodeURIComponent(eat)}`, `tr[data-name="${low}"]`);
+  step('대소문자만 다른 두 파일이 사진에도 파일에도 나란히 있다', both && !!(await page.$(`tr[data-name="${high}"]`)) && (await held(eat)).filter((x) => x.toLowerCase() === low).length === 2, (await held(eat)).join());
+  await said(`/vault/api/v1/storage/${place}/files?path=${encodeURIComponent(`${eat}/${high}`)}`, 'DELETE');
+
   // ── a folder made a photo folder from the files ──
   mock.put('site', 'prefs', { apps: ['photos', 'files'] });
   await open(files, 'table.files');

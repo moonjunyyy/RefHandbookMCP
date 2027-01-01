@@ -119,6 +119,39 @@ def test_a_file_is_read_by_the_range_that_is_asked_for(client, key, site, asked,
         assert r.headers["content-type"] == "video/mp4" and r.headers["content-disposition"] == "inline"
 
 
+def test_two_names_that_differ_in_large_and_small_letters_alone_are_two(client, key, site):
+    """Everything the page does with a name keeps to its letters, as the disk does: made, sent, moved, renamed, opened, deleted."""
+    alice = as_user(key)
+    post, me = {**alice, **JSON}, site / "data" / "alice"
+    if (me / "PAPERS").exists():
+        pytest.skip("this disk does not tell large and small letters apart")
+    at = f"{API}/{places(client, alice)['me']['id']}/files"
+    def names(path=""):
+        return sorted(e["name"] for e in client.get(at, headers=alice, params={"path": path}).json()["entries"] if not e["name"].startswith("."))
+    def send(path, data, **more):
+        begun = client.post(f"{at}/upload", headers=post, json={"path": path, "size": len(data), **more})
+        assert begun.status_code == 201, begun.text
+        return client.put(f"{at}/upload/{begun.json()['id']}?offset=0", headers={**alice, "Content-Type": "application/octet-stream"}, content=data).json()["path"]
+    # sent beside the other: its own name, whether or not it may be given another
+    assert send("Photo.PNG", b"large") == "Photo.PNG" and send("PHOTO.png", b"larger", rename=True) == "PHOTO.png"
+    assert client.get(f"{at}?path=Photo.PNG", headers=alice).json()["text"] == "large" and client.get(f"{at}?path=PHOTO.png", headers=alice).json()["text"] == "larger"
+    assert client.get(f"{at}?path=photo.PNG", headers=alice).status_code == 404  # no name that is merely like it
+    # folders, and into the one that is meant
+    assert client.post(f"{at}/mkdir", headers=post, json={"path": "papers"}).status_code == 201
+    assert client.post(f"{at}/move", headers=post, json={"from": ["Photo.PNG", "PHOTO.png", "photo.png"], "into": "papers"}).status_code == 200
+    assert names("papers") == ["PHOTO.png", "Photo.PNG", "photo.png"] and names("Papers") == ["draft.md"]
+    # the letters alone changed, of a file and of a folder; not onto one that is there
+    assert client.post(f"{at}/move", headers=post, json={"from": "papers/photo.png", "to": "papers/pHoTo.png"}).json()["path"] == "papers/pHoTo.png"
+    assert client.post(f"{at}/move", headers=post, json={"from": "papers", "to": "PAPERS"}).json()["path"] == "PAPERS"
+    assert client.post(f"{at}/move", headers=post, json={"from": "PAPERS", "to": "Papers"}).status_code == 409
+    assert names() == ["PAPERS", "Papers", "data.bin"]
+    # downloaded together, and one deleted without the other
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"{at}/download", headers=alice, params={"path": ["PAPERS/Photo.PNG", "PAPERS/PHOTO.png"]}).content))
+    assert sorted(z.namelist()) == ["PHOTO.png", "Photo.PNG"]
+    assert client.delete(at, headers=alice, params={"path": "PAPERS/Photo.PNG"}).status_code == 200
+    assert names("PAPERS") == ["PHOTO.png", "pHoTo.png"] and (me / "PAPERS" / "PHOTO.png").read_bytes() == b"larger"
+
+
 def test_folders_are_made_moved_and_deleted_to_the_roots_trash(client, key, site):
     alice = as_user(key)
     pid = places(client, alice)["me"]["id"]

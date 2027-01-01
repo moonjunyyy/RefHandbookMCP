@@ -133,7 +133,7 @@ export default {
   '이름이 겹칠 때의 규칙을 바꿨습니다.': 'Changed what happens when a name is taken.',
   '직접 쓰기': 'Write your own',
   '새 이름': 'The new name',
-  '옮길 폴더에 같은 이름이 있으면 옮기는 사진에 새 이름을 붙입니다. 먼저 있던 파일은 그대로입니다. 대소문자만 다른 이름도 겹친 것으로 봅니다: 사이트는 둘을 나누어 보지만, 같은 폴더를 여는 Windows 와 Mac 은 하나로 봅니다.': 'A photo that comes to a folder where its name is taken gets a new one; the file that is there stays as it is. Names that differ in capitals alone count as taken too: this site tells them apart, but Windows and a Mac opening the same folder do not.',
+  '옮길 폴더에 같은 이름이 있으면 옮기는 사진에 새 이름을 붙입니다. 먼저 있던 파일은 그대로입니다. 대소문자가 다르면 다른 이름입니다.': 'A photo that comes to a folder where its name is taken gets a new one; the file that is there stays as it is. Names that differ in capitals are different names.',
   '이름이 겹쳐 새 이름을 붙였습니다: {name}': 'Its name was taken, so it got a new one: {name}',
   '이름이 겹친 {n}장에는 새 이름을 붙였습니다 ({name} 등).': '{n} whose names were taken got new ones ({name}, …).',
   '대소문자만 다른 폴더가 있습니다:': 'There is one that differs in capitals alone:',

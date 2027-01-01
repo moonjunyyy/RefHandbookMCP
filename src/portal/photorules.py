@@ -657,7 +657,7 @@ KINDS: dict[str, Kind] = {
                   _dated, tuple({"same": s, "slack": k} for s in SAME for k in (("0:0",) if s == "year" else ("0:0", "0:1", "0:7", "0:31", "31:31"))), lambda r: SAME[r["same"]]),
     "used": Kind(N_("요즘 넣은 폴더"), N_("이 사이트에서 최근에 사진을 옮겨 넣은 폴더를 앞에 둡니다."),
                  {"lately": {"label": N_("최근"), "choices": {str(k): w for k, w in LATELY.items()}}}, _used, (), lambda r: N_("요즘 넣은 폴더")),
-    "named": Kind(N_("이름이 맞는 폴더"), N_("폴더 이름과 글을 견줍니다. 띄어쓰기와 부호는 보지 않고, 맞는 폴더 안의 폴더는 절반으로 칩니다."),
+    "named": Kind(N_("이름이 맞는 폴더"), N_("폴더 이름과 글을 견줍니다. 띄어쓰기와 부호, 대소문자는 보지 않고, 맞는 폴더 안의 폴더는 절반으로 칩니다."),
                   {"way": {"label": N_("맞는 것"), "choices": BY_NAME}, "text": {"label": N_("글"), "text": "{name}"}}, _named, (), lambda r: N_("이름이 맞는 폴더")),
     "put": Kind(N_("조건에 맞으면 이 폴더"), N_("조건에 맞는 사진에 이 폴더를 맨 앞에 제안합니다. 없는 폴더면 옮길 때 만듭니다."), {"to": {"label": N_("폴더"), "folder": True}}, None),
 }

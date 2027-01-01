@@ -178,7 +178,7 @@ export async function pickFolder(lib: Library, title: string, { now = '', make =
     replace(list, (exact ? may : fit).slice(0, 200).map(f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },
       h('button', { type: 'button', onclick: () => { field.value = f.path; draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))))));
     list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-    const twin = chosen !== null && !exact && may.find(f => f.path.toLowerCase() === chosen!.toLowerCase());  // to Windows and a Mac they are one
+    const twin = chosen !== null && !exact && may.find(f => f.path.toLowerCase() === chosen!.toLowerCase());  // two folders, easily taken for one
     replace(said, chosen === null ? (clean() && t('그런 폴더가 없습니다.')) : !exact && [tag(t('새 폴더')), ' ', chosen, twin && [' · ', t('대소문자만 다른 폴더가 있습니다:'), ' ', h('button', { type: 'button', class: 'link', onclick: () => { field.value = twin.path; draw(); } }, twin.path)]]);
   };
   field.addEventListener('input', draw);

@@ -199,7 +199,7 @@ LANG: dict[str, str] = {
     '첫소리 (ㄱ, A)': 'first sound (ㄱ, A)',
     '큰 글자로': 'capital letters',
     '폴더 이름 안에 이 글이 있음': "the folder's name has this text in it",
-    '폴더 이름과 글을 견줍니다. 띄어쓰기와 부호는 보지 않고, 맞는 폴더 안의 폴더는 절반으로 칩니다.': "Compares the folder's name with a text. Spaces and signs don't count, and a folder inside one that fits counts half.",
+    '폴더 이름과 글을 견줍니다. 띄어쓰기와 부호, 대소문자는 보지 않고, 맞는 폴더 안의 폴더는 절반으로 칩니다.': "Compares the folder's name with a text. Spaces, signs and capitals don't count, and a folder inside one that fits counts half.",
     '폴더 이름이 이 글 안에 있음': "the folder's name is in this text",
     '폴더 이름이 이 글과 같음': "the folder's name is this text",
     '하나하나 조건을 묻고, 맞으면 한쪽으로, 아니면 다른 쪽으로 보냅니다. 정규식의 괄호가 잡은 것은 그 아래 블록들에서 변수로 쓸 수 있습니다.': 'Asks a condition of each, and sends it one way if it holds, the other if not. What the brackets of a regular expression catch is a variable in the blocks below.',
