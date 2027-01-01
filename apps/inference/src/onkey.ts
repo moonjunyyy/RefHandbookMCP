@@ -31,6 +31,8 @@ export type Levels = Record<'context' | 'handoff' | 'retention', string[]>;
 /** What the chat declares of its runs (app.toml [values]): their limits, how often the runner writes what is being
  * written, whether the model is asked to show its thinking. */
 export interface Asks extends Limits { live: number; thinking: boolean }
+/** How a key's model samples, where the conversation set it (flows: sampling); a value not set is the provider's own. */
+export interface Sampling { temperature?: number; top_p?: number; max_output?: number }
 /** What a provider's safety filters take (GET /agents/api/v1/options: safety), by provider: the categories one may set
  * and the thresholds, as its API names them. */
 export type Filters = Record<string, { categories: string[]; thresholds: string[] }>;
@@ -99,15 +101,17 @@ export function goalOf(turns: { role: string; content: string; files?: Attached[
  * from `session` (the conversation's last; none, a new one) and takes `said` (the person's turn: the runner takes in as
  * much of it as flows.MAX_SAID) in, shown the pictures among `files` (the turn's attachments: the runner says which it
  * could not show), as `asks` says, under the sandbox `policy`, its limits `limits` (every one of them said: none is left
- * to the runner's own defaults) and, on a provider that has them, the safety thresholds `safety`. Its id. */
+ * to the runner's own defaults), on a provider that has them the safety thresholds `safety`, and the sampling the
+ * conversation set (`sampling`: temperature, top_p, max_output; one not set is the provider's own). Its id. */
 export async function begin(title: string, on: OnKey, goal: string, session: string, said: string, files: Attached[],
-                            asks: Asks, limits: Limits, policy: string, safety: Record<string, string> = {}): Promise<string> {
+                            asks: Asks, limits: Limits, policy: string, safety: Record<string, string> = {},
+                            sampling: Sampling = {}): Promise<string> {
   const handbook = { ...(session ? { session } : {}), said };
   const pictures = files.filter(f => f.type.startsWith('image/')).map(f => `/work/${f.path}`);
   const flow = { start: 'answer', max_visits: 1, edges: [],
                  steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: limits.team, x: 0, y: 0,
                            handbook, reply: { every: asks.live, thinking: asks.thinking }, ...(pictures.length ? { pictures } : {}),
-                           ...(Object.keys(safety).length ? { safety } : {}) }] };
+                           ...(Object.keys(safety).length ? { safety } : {}), ...(Object.keys(sampling).length ? { sampling } : {}) }] };
   // under the sandbox the conversation names, else the person's usual one: what it mounts of theirs is in the block's shell
   // the thinking level is the run's: the block and the helpers it calls think alike
   const grant = { max_steps: limits.steps, max_tokens: limits.tokens, max_cost: limits.cost, max_agents: limits.agents,

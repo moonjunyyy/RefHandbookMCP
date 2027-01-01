@@ -386,8 +386,8 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && JSON.stringify(boxes) === JSON.stringify(['평소 것 (default)', 'default — 내 폴더 없음', 'dev — /Vault (읽기만), /Workspace']),
     JSON.stringify({ usualPolicy, policy: runD.body.grant.policy, boxes }));
   // the settings show what goes to the one that answers (U58): a key's model its run's limits, in the approval form's
-  // words, each blank one the chat's declared value (app.toml [values]); the site's numbers are not there, nor the safety
-  // on a provider that has none (Claude)
+  // words, each blank one the chat's declared value (app.toml [values]); the temperature, top_p and most tokens go to it
+  // too (U61: its provider's names, flows: sampling); no safety on a provider that has none (Claude)
   await page.selectOption('.chat-head select.chat-model', { label: 'claude-x' });
   await sleep(200);
   await page.click('.chat-head button:text-is("설정…")');
@@ -397,6 +397,8 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     steps: d.querySelector('input[name=run-steps]').placeholder, words: [...d.querySelectorAll('.fields label')].map((l) => l.firstChild.textContent),
     helpers: [...d.querySelectorAll('input[name=run-agents], input[name=run-spawns], input[name=run-depth]')].map((x) => x.disabled),
     levels: [...d.querySelectorAll('select[name=run-effort] option')].map((o) => o.value) }));
+  await page.fill('dialog[open] input[name=temperature]', '0.7');
+  await page.fill('dialog[open] input[name=max_tokens]', '4000');
   await page.fill('dialog[open] input[name=run-steps]', '30');
   await page.selectOption('dialog[open] select[name=run-effort]', 'high');
   await page.check('dialog[open] input[name=run-team]');
@@ -409,13 +411,14 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await page.press('.chat-compose textarea', 'Enter');
   await settled(17);
   const runL = server.runs[server.runs.length - 1], setL = mock.get('inference', `c.${idK}`).settings;
-  step('키의 모델이 답하는 대화의 설정에는 그 실행의 한도가 승인 화면의 말로 서고(비운 칸은 app.toml 의 값, 하위 에이전트의 셋은 부를 때만), 사이트 모델의 수와 안전 설정은 없다; 정한 것은 그 대화의 것으로 실행에 다 실린다',
-    !keyForm.site && keyForm.safety === 0 && keyForm.steps === `기본 ${declared?.steps}` && keyForm.helpers.length === 3 && keyForm.helpers.every(Boolean)
-      && JSON.stringify(keyForm.words) === JSON.stringify(['에이전트당 턴', '사고 수준', '토큰 한도 (0: 없음)', '비용 한도 USD (0: 없음)', '동시 에이전트', '총 에이전트 수', '최대 깊이', '문맥', '전달', '보관'])
+  step('키의 모델이 답하는 대화의 설정에는 온도 · top_p · 최대 토큰과 그 실행의 한도가 승인 화면의 말로 서고(비운 칸은 app.toml 의 값, 하위 에이전트의 셋은 부를 때만), 안전 설정은 없다; 정한 것은 그 대화의 것으로 실행에 다 실린다',
+    keyForm.site && keyForm.safety === 0 && keyForm.steps === `기본 ${declared?.steps}` && keyForm.helpers.length === 3 && keyForm.helpers.every(Boolean)
+      && JSON.stringify(keyForm.words) === JSON.stringify(['온도', 'top_p', '최대 토큰', '에이전트당 턴', '사고 수준', '토큰 한도 (0: 없음)', '비용 한도 USD (0: 없음)', '동시 에이전트', '총 에이전트 수', '최대 깊이', '문맥', '전달', '보관'])
       && JSON.stringify(keyForm.levels) === JSON.stringify(['', 'low', 'medium', 'high', 'xhigh', 'max'])
       && JSON.stringify(runL.body.grant) === JSON.stringify({ max_steps: 30, max_tokens: declared?.tokens, max_cost: declared?.cost, max_agents: 3,
                                                               max_spawns: declared?.spawns, max_depth: declared?.depth, effort: 'high',
                                                               context: declared?.context, handoff: declared?.handoff, retention: 'all', policy: 'dev' })
+      && JSON.stringify(runL.body.flow.steps[0].sampling) === JSON.stringify({ temperature: 0.7, max_output: 4000 })
       && runL.body.flow.steps[0].key === 'anthropic/main' && runL.body.flow.steps[0].team === true && !('effort' in runL.body.flow.steps[0]) && !('safety' in runL.body.flow.steps[0])
       && JSON.stringify(setL.run) === JSON.stringify({ steps: 30, agents: 3, effort: 'high', retention: 'all', team: true }),
     JSON.stringify({ keyForm, grant: runL.body.grant, step: runL.body.flow.steps[0], run: setL.run }));

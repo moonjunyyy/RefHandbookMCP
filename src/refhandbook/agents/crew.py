@@ -328,6 +328,7 @@ class Ctx:
     handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
     chat: dict[str, Any] | None = None  # a chat's block (flows: reply): its turns streamed, its answer shown by reply
     safety: dict[str, str] | None = None  # what its block asks of Gemini's safety filters (flows: safety), its helpers too
+    sampling: dict[str, Any] = field(default_factory=dict)  # how its block's model samples (flows: sampling), its helpers too
     thinking: str = ""  # what its provider has shown of its thinking in the steps before this one (flows: reply)
     pictures: dict[str, list[P.Picture]] = field(default_factory=dict)  # the pictures the step's tool calls gave, by call
 
@@ -678,7 +679,8 @@ class Crew:
                 t.update_agent(child, step=sid, block=s["title"], visit=visit, alone=not s.get("team"), choices=choices,
                                round=visit > 1 and flows.endless(flow), **({"handbook": s["handbook"]} if "handbook" in s else {}),
                                **({"chat": s["reply"]} if s.get("reply") else {}), **({"pictures": s["pictures"]} if s.get("pictures") else {}),
-                               **({"safety": s["safety"]} if s.get("safety") else {}))
+                               **({"safety": s["safety"]} if s.get("safety") else {}),
+                               **({"sampling": s["sampling"]} if s.get("sampling") else {}))
                 t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
         except (KernelError, HandbookError) as e:  # there was a place: what refused it stays, so the flow ends
             return self._end(aid, flow, path, f"'{s['title']}' could not start: {e}")
@@ -880,7 +882,7 @@ class Crew:
         ctx.chat = a.get("chat") or None
         ctx.thinking = a.get("thinking") or ""
         with self.lock:
-            ctx.safety = self._safety(n)
+            ctx.safety, ctx.sampling = self._safety(n), self._nearest(n, "sampling") or {}
         with self.lock:
             ctx.handbook = ctx.handbook or self.g.node(aid)["attrs"].get("hb_session", "")
         nudges = 0
@@ -904,7 +906,9 @@ class Crew:
                                  trim=n["attrs"]["context"] == "trim",
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
-                                        "model": n["attrs"].get("model")}, safety=ctx.safety)
+                                        "model": n["attrs"].get("model")}, safety=ctx.safety,
+                                 temperature=ctx.sampling.get("temperature"), top_p=ctx.sampling.get("top_p"),
+                                 **({"max_output": ctx.sampling["max_output"]} if "max_output" in ctx.sampling else {}))
                 if ctx.chat:  # a chat's: what it writes is shown as it comes, and what it is doing
                     self.team.update_agent(aid, live="", doing="")
             writer = _LiveWriter(self, aid, ctx.chat["every"], ctx.thinking) if ctx.chat else None
@@ -1084,11 +1088,16 @@ class Crew:
     def _safety(self, n: dict[str, Any]) -> dict[str, str] | None:
         """What the block an agent is, or works under, asks of Gemini's safety filters (flows: safety): the nearest up
         its line that says it, so a block's helpers are asked as it is. Under the lock."""
+        return self._nearest(n, "safety")
+
+    def _nearest(self, n: dict[str, Any], key: str) -> dict[str, Any] | None:
+        """The nearest up an agent's line (itself, its parent, …) that has the attribute `key`: what its block set, which
+        the block's helpers take too. Under the lock."""
         seen: set[str] = set()
         while n is not None and n["id"] not in seen:
             seen.add(n["id"])
-            if n["attrs"].get("safety"):
-                return dict(n["attrs"]["safety"])
+            if n["attrs"].get(key):
+                return dict(n["attrs"][key])
             up = n["attrs"].get("parent")
             n = self.g.node(up) if up else None
         return None

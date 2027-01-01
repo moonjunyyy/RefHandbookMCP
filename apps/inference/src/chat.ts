@@ -19,7 +19,7 @@ import { beside } from '/apps/site/shared/1/beside.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
 import { Asks, begin, blockOf, cancel, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, sandboxes, stepsOf, UPLOADS } from './onkey';
-import type { Attached, Limits, OnKey, Offered } from './onkey';
+import type { Attached, Limits, OnKey, Offered, Sampling } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
 const LIST = 'chats';
@@ -28,8 +28,9 @@ const PRESETS = 'presets';  // the person's own presets of the instruction, a ke
 
 /** How a conversation is answered; an empty field leaves it to the server. `on`: the model on one of the person's keys
  * that answers, null the site's own; not said: the site's where this host reaches it, else the first key's first model.
- * Temperature, top_p and max_tokens go to the site's model only; a key's model takes the run's limits and, on a provider
- * that has them, its safety thresholds. The settings dialog shows what goes to the one that answers, and no other. */
+ * Temperature, top_p and max_tokens go to the one that answers: the site's model, or a key's model (its provider's
+ * names; a value a model refuses is left out for it, agents/providers.py), which also takes the run's limits and, on a
+ * provider that has them, its safety thresholds. The settings dialog shows what goes to the one that answers, and no other. */
 interface Settings { system: string; temperature: number | null; top_p: number | null; max_tokens: number | null; on?: OnKey | null;
                     /** the sandbox a run on a key is under (a policy of the person's); not said: their usual one */
                     sandbox?: string;
@@ -96,6 +97,9 @@ const SAFETY_WORDS: Record<string, string> = {
   HARM_CATEGORY_DANGEROUS_CONTENT: n_('위험한 내용'), HARM_CATEGORY_JAILBREAK: n_('탈옥 시도'),
   OFF: n_('끔'), BLOCK_NONE: n_('막지 않음'), BLOCK_ONLY_HIGH: n_('높음만 막음'), BLOCK_MEDIUM_AND_ABOVE: n_('중간 이상 막음'), BLOCK_LOW_AND_ABOVE: n_('낮음 이상 막음') };
 const said = (w: string): string => (SAFETY_WORDS[w] ? t(SAFETY_WORDS[w]) : w);
+/** A key's model's sampling from the settings: the ones set, by the runner's names (flows: sampling). */
+const samplingOf = (s: Settings): Sampling => ({ ...(s.temperature != null ? { temperature: s.temperature } : {}),
+  ...(s.top_p != null ? { top_p: s.top_p } : {}), ...(s.max_tokens != null ? { max_output: s.max_tokens } : {}) });
 function valuesOf(ctx: AppContext): Values {
   const missing = Object.entries(KINDS).filter(([k, kind]) => typeof ctx.values[k] !== kind).map(([k, kind]) => `${k} (${kind})`);
   if (missing.length) throw new Error(`apps/inference/app.toml [values] has no ${missing.join(', ')}`);
@@ -451,12 +455,12 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const body = h('div', null,
       h('div', { class: 'chat-presets' }, pick, named, keep, forget),
       h('label', null, t('시스템 지시'), system),
-      who === null && [
-        h('div', { class: 'fields' },
-          h('label', null, t('온도'), temperature),
-          h('label', null, 'top_p', topP),
-          h('label', null, t('최대 토큰'), maxTokens)),
-        h('p', { class: 'small' }, t('비운 칸은 추론서버의 기본값을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.'))],
+      who !== undefined && h('div', { class: 'fields' },
+        h('label', null, t('온도'), temperature),
+        h('label', null, 'top_p', topP),
+        h('label', null, t('최대 토큰'), maxTokens)),
+      who === null && h('p', { class: 'small' }, t('비운 칸은 추론서버의 기본값을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.')),
+      who && h('p', { class: 'small' }, t('비운 칸은 그 공급자의 기본값입니다. 모델이 받지 않는 값(예: 새 Claude 에 온도와 top_p 를 함께)은 그 모델에서 빼고 보냅니다.')),
       who && [
         sandbox && h('label', null, t('샌드박스'), sandbox,
           h('span', { class: 'small muted' }, t('키의 모델이 쓰는 샌드박스: 거기 붙은 내 폴더(/Workspace 등)를 그 모델이 셸로 엽니다.'))),
@@ -482,7 +486,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const safetyNext = { ...(s.safety ?? {}) };
     if (filtered) { if (Object.keys(filtered).length) safetyNext[provider] = filtered; else delete safetyNext[provider]; }
     const next: Settings = { ...s, system: system.value.trim(),
-                             ...(who === null ? { temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens) } : {}),
+                             ...(who !== undefined ? { temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens) } : {}),
                              ...(sandbox ? { sandbox: sandbox.value } : {}), run, safety: safetyNext };
     Object.assign(defaults, next);
     if (!await kept.put(DEFAULTS, defaults)) flash('error', t('설정을 계정에 남기지 못했습니다 — 이 브라우저에만 있습니다.'));
@@ -663,7 +667,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       const limits = Object.fromEntries(LIMIT_NAMES.map(k => [k, c.settings.run?.[k] ?? values[k]])) as unknown as Limits;
       reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content, files: x.files })), c.settings.system),
         c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? [], values, limits,
-        c.settings.sandbox || (await boxesOf())?.usual || '', c.settings.safety?.[on.key.split('/')[0]] ?? {});
+        c.settings.sandbox || (await boxesOf())?.usual || '', c.settings.safety?.[on.key.split('/')[0]] ?? {}, samplingOf(c.settings));
     } catch (e) {  // not started: the person's turn says why, and sends again from there
       if (dropTurn(c, reply)) flash('error', message(e)); else turn.error = message(e);
       busyOff();

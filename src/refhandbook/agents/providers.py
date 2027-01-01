@@ -85,6 +85,15 @@ def _reasoning(d: dict[str, Any]) -> str:
     return ""
 
 
+def _has(body: dict[str, Any], path: tuple[str, ...]) -> bool:
+    """Whether `body` holds a field at `path`."""
+    for k in path:
+        if not isinstance(body, dict) or k not in body:
+            return False
+        body = body[k]
+    return True
+
+
 def _drop(body: dict[str, Any], path: tuple[str, ...]) -> None:
     """Remove the field at `path`, and the objects it leaves empty."""
     if not path or path[0] not in body:
@@ -160,6 +169,8 @@ class Options:
     think: bool = False  # ask the provider to show its thinking, where it can (Adapter.thoughts_path)
     thought: Callable[[str], None] | None = None  # with live: hears what it has shown of its thinking so far
     safety: dict[str, str] | None = None  # Gemini's thresholds by category (GEMINI_SAFETY), where the block set some
+    temperature: float | None = None  # sampling the block set (flows: sampling); None: the provider's own
+    top_p: float | None = None
 
 
 class StreamBroken(Exception):
@@ -339,12 +350,15 @@ class Adapter:
     thoughts_path: tuple[str, ...] = ()
     thoughts_value: Any = None
     thoughts_names: tuple[str, ...] = ()
+    # where a request carries the sampling a block set (Options.temperature, top_p); an adapter with none sends none
+    sampling_paths: dict[str, tuple[str, ...]] = {}
 
     def __init__(self, base_url: str | None = None):
         self.base = (base_url or self.default_url).rstrip("/")
         self.custom = bool(base_url) and self.base != self.default_url
         self.refused: dict[str, set[str]] = {}  # model → the effort levels it refused
         self.no_thoughts: set[str] = set()  # models that refused to be asked for their thinking
+        self.no_sampling: dict[str, set[str]] = {}  # model → the sampling fields it refused (temperature, top_p)
 
     def _thoughts(self, body: dict[str, Any], model: str, opts: Options) -> bool:
         """Ask in `body` to be shown the thinking (opts.think), where the provider can and `model` has not refused it.
@@ -352,6 +366,31 @@ class Adapter:
         if not (opts.think and self.thoughts_path) or model in self.no_thoughts:
             return False
         _put(body, self.thoughts_path, self.thoughts_value)
+        return True
+
+    def _sampling(self, body: dict[str, Any], model: str, opts: Options) -> None:
+        """Put into `body` the sampling the block set (opts.temperature, opts.top_p), less what `model` refused."""
+        for name, path in self.sampling_paths.items():
+            v = getattr(opts, name)
+            if v is not None and name not in self.no_sampling.get(model, ()):
+                _put(body, path, v)
+
+    def _sampling_refused(self, r: Response, body: dict[str, Any], model: str) -> bool:
+        """Whether `r` refuses a sampling field that was sent: a 400 that names it. A refusal that names both (Claude's
+        newer models take temperature or top_p, not both) leaves out top_p; another leaves out what it names. What is left
+        out stays out for this model; the caller sends again."""
+        if r.status_code != 400:
+            return False
+        sent = {n for n, path in self.sampling_paths.items() if _has(body, path)}
+        said = re.sub(r"[^a-z]", "", r.text.lower())
+        named = {n for n in sent if n.replace("_", "") in said}
+        if named == {"temperature", "top_p"}:
+            named = {"top_p"}
+        if not named:
+            return False
+        self.no_sampling.setdefault(model, set()).update(named)
+        for n in named:
+            _drop(body, self.sampling_paths[n])
         return True
 
     def _thoughts_refused(self, r: Response, body: dict[str, Any], model: str, asked: bool) -> bool:
@@ -460,6 +499,7 @@ class Adapter:
 class Anthropic(Adapter):
     name = "anthropic"
     default_url = ANTHROPIC_URL
+    sampling_paths = {"temperature": ("temperature",), "top_p": ("top_p",)}
     effort_path = ("output_config", "effort")
     effort_names = ("effort",)
     # adaptive thinking, its summary shown: the latest models think without asking but show nothing unless asked
@@ -567,6 +607,7 @@ class Anthropic(Adapter):
         betas = []
         level = self._effort(body, model, opts)
         asked = self._thoughts(body, model, opts)
+        self._sampling(body, model, opts)
         if opts.trim:
             betas.append(TRIM_BETA)
             body["context_management"] = {"edits": [{"type": "clear_tool_uses_20250919"}]}
@@ -580,6 +621,8 @@ class Anthropic(Adapter):
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
+            elif self._sampling_refused(r, body, model):  # read first: one that names thinking too keeps the thinking
+                pass
             elif self._thoughts_refused(r, body, model, asked):
                 asked = False
             elif r.status_code == 400 and "fallbacks" in body and "fallback" in r.text:
@@ -629,6 +672,7 @@ def _bearer(key: str) -> dict[str, str]:
 class OpenAI(Adapter):
     name = "openai"
     default_url = OPENAI_URL
+    sampling_paths = {"temperature": ("temperature",), "top_p": ("top_p",)}
     effort_path = ("reasoning", "effort")
     effort_names = ("reasoningeffort",)
     usage_within = {"cache_read": "input", "reasoning": "output"}
@@ -708,6 +752,7 @@ class OpenAI(Adapter):
         }
         level = self._effort(body, model, opts)
         asked = self._thoughts(body, model, opts)
+        self._sampling(body, model, opts)
         if model not in self.no_encrypted:
             body["include"] = ["reasoning.encrypted_content"]
         url = f"{self.base}/responses"
@@ -717,6 +762,8 @@ class OpenAI(Adapter):
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
+            elif self._sampling_refused(r, body, model):  # a reasoning model takes no temperature or top_p
+                pass
             elif self._thoughts_refused(r, body, model, asked):
                 asked = False
             elif r.status_code == 400 and "include" in body and ("encrypted" in _said(r) or "reasoning" in _said(r)):
@@ -762,6 +809,7 @@ class OpenAI(Adapter):
 class OpenAIChat(Adapter):
     name = "openai-chat"
     default_url = OPENAI_URL
+    sampling_paths = {"temperature": ("temperature",), "top_p": ("top_p",)}
     effort_path = ("reasoning_effort",)
     effort_names = ("reasoningeffort",)
     usage_within = {"cache_read": "input"}
@@ -844,6 +892,7 @@ class OpenAIChat(Adapter):
         }
         body["max_completion_tokens" if model in self.completion_param else "max_tokens"] = opts.max_output
         level = self._effort(body, model, opts)
+        self._sampling(body, model, opts)
         url = f"{self.base}/chat/completions"
         if live is not None:
             body.update(stream=True, stream_options={"include_usage": True})
@@ -851,6 +900,8 @@ class OpenAIChat(Adapter):
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
+            elif self._sampling_refused(r, body, model):
+                pass
             elif r.status_code == 400 and "max_tokens" in body and "max_completion_tokens" in r.text:
                 self.completion_param.add(model)
                 body["max_completion_tokens"] = body.pop("max_tokens")
@@ -936,6 +987,7 @@ def gemini_schema(s: Any) -> Any:
 class Gemini(Adapter):
     name = "gemini"
     default_url = GEMINI_URL
+    sampling_paths = {"temperature": ("generationConfig", "temperature"), "top_p": ("generationConfig", "topP")}
     effort_path = ("generationConfig", "thinkingConfig", "thinkingLevel")
     effort_names = ("thinkinglevel",)
     usage_within = {"cache_read": "input"}  # thoughtsTokenCount is apart from candidatesTokenCount
@@ -1069,11 +1121,14 @@ class Gemini(Adapter):
         level = self._effort(body, model, opts)
         asked = self._thoughts(body, model, opts)
         self._safety(body, model, opts)
+        self._sampling(body, model, opts)
         url = f"{self.base}/models/{model}:" + ("generateContent" if live is None else "streamGenerateContent?alt=sse")
         r = await self._post(http, url, body, self._headers(key), live)
         while True:
             if self._effort_refused(r, model, level):
                 level = self._effort(body, model, opts)
+            elif self._sampling_refused(r, body, model):
+                pass
             elif self._thoughts_refused(r, body, model, asked):
                 asked = False
             elif self._safety_refused(r, body, model):

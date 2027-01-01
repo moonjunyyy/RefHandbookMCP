@@ -78,12 +78,13 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         pictures = _pictures(s.get("pictures"), title)
         reply = _reply(s.get("reply"), title)
         safety = _safety(s.get("safety"), title)
+        sampling = _sampling(s.get("sampling"), title)
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
                       "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
                       **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {}),
                       **({"handbook": handbook} if handbook is not None else {}),
                       **({"reply": reply} if reply is not None else {}), **({"pictures": pictures} if pictures else {}),
-                      **({"safety": safety} if safety else {})})
+                      **({"safety": safety} if safety else {}), **({"sampling": sampling} if sampling else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -157,6 +158,29 @@ def _safety(v: Any, title: str) -> dict[str, str]:
     if not isinstance(v, dict) or not all(c in cats and x in levels for c, x in v.items()):
         raise TeamError(f"block {title}: safety is {{category: threshold}}, of {', '.join(cats)} and {', '.join(levels)}")
     return {c: v[c] for c in cats if c in v}
+
+
+SAMPLING = {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0), "max_output": (1, 200_000)}
+
+
+def _sampling(v: Any, title: str) -> dict[str, float | int]:
+    """How the block's model samples (the site's chat: its settings' temperature, top_p and most tokens, docs/inference.md
+    §6): the ones it sets, in their ranges; one not set is the provider's own (max_output: providers.Options'). A model
+    that refuses one (a 400 naming it) is sent the others (providers.Adapter._sampling_refused)."""
+    if not v:
+        return {}
+    if not isinstance(v, dict) or set(v) - set(SAMPLING):
+        raise TeamError(f"block {title}: sampling is {{temperature, top_p, max_output}}")
+    out: dict[str, float | int] = {}
+    for k, (lo, hi) in SAMPLING.items():
+        x = v.get(k)
+        if x is None:
+            continue
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or not lo <= x <= hi \
+                or (k == "max_output" and x != int(x)):
+            raise TeamError(f"block {title}: sampling's {k} is a {'whole ' if k == 'max_output' else ''}number from {lo} to {hi}")
+        out[k] = int(x) if k == "max_output" else float(x)
+    return out
 
 
 def _pictures(v: Any, title: str) -> list[str]:

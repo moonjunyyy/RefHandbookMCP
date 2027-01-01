@@ -62,8 +62,12 @@
   그대로다 — 키로 이어 갈 때는 새 RefHandbook 세션에서 시작한다. 답을 받는 동안에는 이 할 일들이 숨는다.
   추론서버는 대화의 앞부분 중 캐시와 같은 데까지는 그대로 쓰고 나머지만 다시 계산하므로(엔진: 가장 긴 공통 앞부분) 판을
   바꿔도 같은 `session` 을 보낸다.
-- **설정**(대화마다): 시스템 지시, 그리고 그 대화에서 답하는 것에 가는 값만(2027-01-02 U58). 이 사이트의 모델이면 온도 ·
-  top_p · 최대 토큰. 키의 모델이면 실행의 샌드박스와 '실행'(승인 화면의 말로: 에이전트당 턴, 사고 수준 — 그 키가 그
+- **설정**(대화마다): 시스템 지시, 그리고 그 대화에서 답하는 것에 가는 값만(2027-01-02 U58). 온도 · top_p · 최대 토큰은
+  어느 쪽이 답하든 선다(U61): 이 사이트의 모델에는 추론서버로, 키의 모델에는 블록의 `sampling`(`temperature`, `top_p`,
+  `max_output`)으로 가서 그 공급자의 이름으로 보내진다. 비운 칸은 그쪽의 기본이다. 모델이 받지 않는 값(400 이 그 이름을 댄다:
+  새 Claude 에 둘을 함께 — top_p 가 빠진다, 사고를 켠 Claude 에 1 이 아닌 온도, OpenAI 의 추론 모델)은 그 모델에서 빼고
+  다시 보낸다(agents/providers.py `_sampling_refused`); 범위를 넘는 값(Claude 의 온도는 0–1)도 그렇게 빠진다. 키의
+  모델이면 그 밖에 실행의 샌드박스와 '실행'(승인 화면의 말로: 에이전트당 턴, 사고 수준 — 그 키가 그
   모델에 적은 수준, 토큰 한도, 비용 한도, 하위 에이전트를 부르는지와 그때의 동시 에이전트 · 총 에이전트 수 · 최대 깊이, 문맥 ·
   전달 · 보관).
   비운 칸은 `[values]` 의 값(칸에 회색으로 보인다)이다. 그 키의 공급자에 안전 필터가 있으면(Gemini: 에이전트 options 의
@@ -112,7 +116,7 @@
 
 | 단계 | 무엇이 |
 |---|---|
-| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps, max_tokens, max_cost, max_agents, max_spawns, max_depth, effort, context, handoff, retention, policy } }` — 그랜트의 값은 러너의 기본(team.DEFAULT_GRANT)에 맡기지 않는다: 대화의 `run` 에 없으면 `[values]` 의 것(사고 수준은 실행의 것이라 블록과 그 하위가 같이 받는다). 러너의 것으로 남는 것은 routes(블록의 키 · 모델)와 샌드박스의 자원 한도(limits, disk_mb: 승인 화면도 정하지 않는다)뿐이다. flow 는 블록 하나(`answer`, `team` 은 그 값, 안전 설정이 있으면 `safety`)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`(러너가 그 앞 flows.MAX_SAID 자를 받는다), `reply: { every: <live>, thinking: <thinking> }`, 이번 말의 그림(`image/…`)이 있으면 `pictures: [/work/…]`(러너가 보이지 못하는 것은 브리핑에 그렇다고 적는다); 그 명령은 "먼저 답하라: 답이 서면 reply 로 내고(쓰는 대로 보인다), 그다음 핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤 finish(그 text 는 비워도 된다)" (`apps/inference/src/onkey.ts`, 2026-12-30 U48). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`; 첨부가 있는 말은 `[attached: /work/… (형식), …]`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
+| 시작 | `POST /agents/api/v1/runs` `{ goal, title: "대화: <이름>", flow, grant: { max_steps, max_tokens, max_cost, max_agents, max_spawns, max_depth, effort, context, handoff, retention, policy } }` — 그랜트의 값은 러너의 기본(team.DEFAULT_GRANT)에 맡기지 않는다: 대화의 `run` 에 없으면 `[values]` 의 것(사고 수준은 실행의 것이라 블록과 그 하위가 같이 받는다). 러너의 것으로 남는 것은 routes(블록의 키 · 모델)와 샌드박스의 자원 한도(limits, disk_mb: 승인 화면도 정하지 않는다)뿐이다. flow 는 블록 하나(`answer`, `team` 은 그 값, 안전 설정이 있으면 `safety`, 온도 · top_p · 최대 토큰을 정했으면 `sampling`)에 고른 키 · 모델과 `handbook: { session: <그 대화의 세션>, said: <이번 말> }`(러너가 그 앞 flows.MAX_SAID 자를 받는다), `reply: { every: <live>, thinking: <thinking> }`, 이번 말의 그림(`image/…`)이 있으면 `pictures: [/work/…]`(러너가 보이지 못하는 것은 브리핑에 그렇다고 적는다); 그 명령은 "먼저 답하라: 답이 서면 reply 로 내고(쓰는 대로 보인다), 그다음 핸드북 세션에서 이번 말을 intake 대로 받아들이고 손에 든 것을 한 뒤 finish(그 text 는 비워도 된다)" (`apps/inference/src/onkey.ts`, 2026-12-30 U48). goal 은 시스템 지시(있으면)와 그 차례까지의 대화(`<user>…</user>`, `<assistant>…</assistant>`; 첨부가 있는 말은 `[attached: /work/… (형식), …]`). 사람이 시작한 실행이라 곧 승인된다(Team.begin) |
 | 핸드북 세션 | 러너가 블록의 첫 브리핑에서 세션을 연다(start 와 같이, 리뷰 자리 없이 — docs/agents.md "A block in a RefHandbook session"): 그 대화의 지난 세션에서 이어 가고, 이번 말이 intake 가 된다. 모델은 큐 · 원장 도구(pop · ack · push · add · set · link · query …)를 받고, 블록이 끝나면 러너가 세션을 닫는다. 실행이 연 세션(`GET …/runs/{run}` 의 `session`)은 대화에 `session` 으로 남아 다음 차례가 거기서 잇는다 — 첫 차례는 새 대화다 |
 | 따라가기 | `GET /agents/api/v1/runs/{run}` 을 `look` 초마다. 블록은 대화의 것이라(docs/agents.md "A chat's block") 그 차례들이 스트림으로 오고, 실행 나무의 블록이 `live`(지금까지 쓴 것: 그 차례의 글, reply 를 부르면 reply 의 글) · `reply`(낸 답) · `doing`(그 걸음의 도구들) · `thinking`(모델이 보인 생각의 요약)을 준다. 답 자리에 `live` 가 쓰이는 대로, `reply` 가 서면 그것이 그려지고, 생각은 답 위에 '생각'으로 접혀 서며(펼치면 오는 대로 늘고, 차례의 `thinking` 으로 남는다), 그 아래 진행은 '답을 쓰는 중 · 모델 차례 n' · '<도구들> · 모델 차례 n' · '답했습니다 · 핸드북에 적는 중'. 끝나면(`done`) `reply`, 없으면 `result.text` 가 답이다. 답이 선 뒤에도 실행이 핸드북 일을 마칠 때까지는 다음 말을 보내지 않는다(다음 차례가 그 세션에서 잇는다) |
 | 멈추기 | `POST …/runs/{run}/cancel`; 그때까지 쓰인 것이 '멈춤'과 함께 남고(없으면 남는 답이 없다) 보낸 말은 남는다 |
@@ -147,7 +151,7 @@ flows.MAX_PICTURES, 받아들이는 말 flows.MAX_SAID, 그림 하나의 크기 
 
 - 실제 nginx 와 추론서버 사이의 연결(검사는 모의 업스트림이다) — 배포 뒤 확인한다.
 - 대화마다 어댑터 · prompt 고르기: 서버에는 `adapter` 확장이 있지만 화면에는 아직 없다.
-- 키로 답할 때: 온도 · top_p · 최대 토큰(키의 모델에는 가지 않는다: 러너가 보내지 않는다), 이미지 만들기(Gemini 이미지 모델) 도구 — 아직이다. 실제
+- 키로 답할 때: 이미지 만들기(Gemini 이미지 모델) 도구 — 아직이다. 모델이 뺀 온도 · top_p 는 실행 기록에 따로 적히지 않는다. 실제
   러너 · 제공자와의 연결은 모의 실행으로만 시험했다: 러너의 세션 열기 · 도구 · 닫기 · 그림 · reply 는 가짜 제공자로, 제공자
   넷의 스트림을 되짜는 것은 문서의 꼴로 만든 이벤트로 tests/refhandbook/test_agents.py 에서 시험했다.
 
