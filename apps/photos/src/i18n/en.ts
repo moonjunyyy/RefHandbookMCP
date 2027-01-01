@@ -98,6 +98,12 @@ export default {
   '이 기기도 거들기': 'This device helps',
   '일감을 받지 못했습니다 ({status}).': 'Couldn\'t get work ({status}).',
   // sort.ts
+  '이 사진만': 'This photo alone',
+  '{n}장 지우기': 'Delete {n} photos',
+  '고른 {n}장 모두': 'All {n} picked',
+  '뺀 {n}장': '{n} taken out',
+  '{n}장에 제안': 'suggested for {n}',
+  '{n}장 정하기 전으로': 'Undecide {n}',
   '{folder} 로': 'To {folder}',
   '{n}장 새 폴더로…': '{n} to a new folder…',
   '{n}장 이 폴더로': '{n} to this folder',

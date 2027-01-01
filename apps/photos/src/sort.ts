@@ -8,7 +8,7 @@
 import { act, button, choice, dialog, empty, flash, go, h, help, link, main, menuButton, moment, num, onMenu, replace, section, sectionHead, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Child, MenuSection } from '/auth/static/site.js';
 import { toTrash } from '/apps/site/shared/1/explorer.js';
-import { remove } from '/apps/site/shared/1/take.js';
+import { remove, take } from '/apps/site/shared/1/take.js';
 import { blockOf } from '/apps/site/shared/1/blocks.js';
 import type { Flow } from '/apps/site/shared/1/blocks.js';
 import { reads } from '/apps/site/shared/1/conditions.js';
@@ -44,7 +44,9 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
   const page = h('div', { class: 'sort-page' }), top = h('div'), help_ = h('div'), piles = h('div', { class: 'sort-piles' });
   const asked = new URLSearchParams(location.search), folder = asked.get('folder');
   const doubtful = (): boolean => lib.piles.astray + lib.piles.less > 0;
-  let pile: Pile = folder !== null ? 'folder' : bookish(lib) ? 'same' : (['new', 'astray', 'same', 'put'] as const).find(x => x === asked.get('of')) ?? (lib.waiting || !doubtful() ? 'new' : 'astray');
+  /** The pile that is the one to see to, when none is asked for. */
+  const first = (): Pile => (bookish(lib) ? 'same' : lib.waiting || !doubtful() ? 'new' : 'astray');
+  let pile: Pile = folder !== null ? 'folder' : bookish(lib) ? 'same' : (['new', 'astray', 'same', 'put'] as const).find(x => x === asked.get('of')) ?? first();
   let less = false;  // the doubtful ones: what was plainly out of place has been seen to
   let inside = folder !== null && !!nodeOf(lib, folder)?.kids.some(k => !zipOf(k.path)), from = 0, soon = 0, turn = 0, standing: Stand[] = [];
   const bar = h('div', { class: 'put-bar', role: 'status', hidden: true });
@@ -53,9 +55,16 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
   replace(main(), top, help_, piles, page, bar);
 
   const words = (label: string, n: number): Child => [label, n > 0 && h('span', { class: 'badge' }, num(n))];
+  /** What was decided is on the disk, or is not decided any more: its pile is there no longer, and the page is another's — all of it, its tab and
+   * its address too. True when it was so. */
+  function left(): boolean {
+    if (lib.put || pile !== 'put') return false;
+    pile = first(); from = 0;
+    history.replaceState(history.state, '', `${pageOf(id, 'sort')}?of=${pile}`);
+    return true;
+  }
   function drawPiles(): void {
     drawBar();
-    if (!lib.put && pile === 'put') pile = 'new';
     replace(piles, choice([...(bookish(lib) ? [] : [['new', words(t('새 사진'), lib.waiting)], ['astray', words(t('자리가 맞지 않는 사진'), lib.piles.astray || lib.piles.less)]] as [string, Child][]), ['same', words(t('똑같은 사진'), lib.piles.same)],
       ...(lib.put ? [['put', words(t('정한 것'), lib.put)] as [string, Child]] : []), ...(folder !== null ? [['folder', folderName(folder)] as [string, Child]] : [])],
       pile, v => { pile = v as Pile; from = 0; ctx.move(`${pageOf(id, 'sort')}?${new URLSearchParams(pile === 'folder' ? { folder: folder! } : { of: pile })}`); void act(null, draw); }, { 'data-row': 'sort-pile' }));
@@ -85,6 +94,7 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
       const next: Library = await photos.get(`/${id}`), d = pile === 'same' || pile === 'put' ? null : await asks();
       if (!now()) return;
       lib = next;
+      if (left()) { await draw(); return; }
       replace(top, head(lib));
       drawPiles();
       if (!d) return;
@@ -120,9 +130,12 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
 
   async function draw(): Promise<void> {
     less = less && !lib.piles.astray;
-    const mine = pile;
+    const was = pile;
     turn++; standing = [];
     lib = await photos.get(`/${id}`);
+    if (pile !== was) return;  // another was asked for meanwhile, and is drawn by who asked
+    left();
+    const mine = pile;
     replace(top, head(lib));
     replace(help_, helping(lib, () => void draw()));
     drawPiles();
@@ -205,22 +218,27 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
   const sends = new WeakMap<Group, (to: string) => Promise<unknown>>();
 
   function group(g: Group): Stand {
-    const out = new Set<number>(), list = h('ul', { class: 'shots small-shots' }), head_ = h('div'), again = pile === 'astray' || pile === 'folder', put = g.kind === 'put';
-    let ids = idsOf(g), left = [...g.photos], shown = 0;
-    const going = (): number[] => ids.filter(i => !out.has(i));
+    // those the person turned: taken out where all come picked, picked where none does (what was decided)
+    const turned = new Set<number>(), list = h('ul', { class: 'shots small-shots' }), head_ = h('div'), again = pile === 'astray' || pile === 'folder', put = g.kind === 'put';
+    let ids = idsOf(g), here = [...g.photos], shown = 0;
+    const going = (): number[] => (put && !turned.size ? ids : ids.filter(i => turned.has(i) === put));
+    /** Whom a menu opened on a photo is for: once the person has begun to pick all that stand as it does, else it alone. */
+    const along = (p: Photo): number[] => (turned.size && (!put || turned.has(p.id)) ? ids.filter(i => turned.has(i) === turned.has(p.id)) : [p.id]);
     /** Photos of the group are to go somewhere, and the rest of it stays as it is. Where the person says another folder than the policy, that is right from then on. */
     const send = (some: number[], to: string): Promise<unknown> => act(null, async () => {
       for (let i = 0; i < some.length; i += 1000) await photos.post(`/${id}/decide`, { moves: some.slice(i, i + 1000).map(x => ({ id: x, to, ...(to !== g.folder ? { own: true } : {}) })) });
-      flash('ok', t('사진 {n}장의 자리를 정했습니다: {folder}', { n: num(some.length), folder: folderName(to) }), { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${id}/decide`, { photos: some }); await draw(); }) });
+      flash('ok', t('사진 {n}장의 자리를 정했습니다: {folder}', { n: num(some.length), folder: folderName(to) }), { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${id}/decide`, put ? { moves: some.map(x => ({ id: x, to: g.folder, own: true })) } : { photos: some }); await draw(); }) });
+      if (put) { await draw(); return; }  // it stands with those that go where it goes now
       gone(some);
       if (standing.length) void freshen(); else void draw();
     });
     sends.set(g, to => send(going(), to));
     const gone = (some: number[]): void => {
       const went = new Set(some);
-      ids = ids.filter(i => !went.has(i)); left = left.filter(p => !went.has(p.id));
+      ids = ids.filter(i => !went.has(i)); here = here.filter(p => !went.has(p.id));
+      for (const i of some) turned.delete(i);
       for (const el of [...list.children]) if (went.has(Number((el as HTMLElement).dataset.photo))) { el.remove(); shown--; }
-      if (left.length) { fill(); drawHead(); return; }
+      if (here.length) { fill(); drawHead(); return; }
       el.remove();
       standing = standing.filter(x => x.el !== el);
       if (!standing.length || ids.length) void draw();
@@ -232,22 +250,37 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
       gone(some);
     });
     /** Not decided any more. */
-    const undecide = (some: number[]): Promise<unknown> => act(null, async () => { await photos.post(`/${id}/decide`, { photos: some }); lib.put -= some.length; gone(some); drawBar(); });
+    const undecide = (some: number[]): Promise<unknown> => act(null, async () => { await photos.post(`/${id}/decide`, { photos: some }); lib.put -= some.length; if (left()) { await draw(); return; } gone(some); drawPiles(); });
     const elsewhere = async (some: number[], now = g.folder ?? g.hint ?? ''): Promise<void> => { const f = await pickFolder(lib, t('옮길 폴더'), { now, make: true, ok: t('정하기') }); if (f !== null) await send(some, f); };
-    const targets = (p: Photo): MenuSection[] => menuOf(lib, left, p, { large: () => large(p), drop: () => drop(p), own: [
-      { title: t('어디로'), items: put ? [{ label: t('다른 폴더…'), run: () => void elsewhere([p.id]) }, { label: t('정하기 전으로'), run: () => void undecide([p.id]) }]
+    /** What can be done with several at once: where the policy would have them, the one the most of them go to first, and what any may be told. */
+    const several = (some: number[], title: string): MenuSection => {
+      const these = new Set(some), to = new Map<string, { n: number; sum: number; new: boolean }>();
+      if (!put) for (const p of here) if (these.has(p.id)) for (const x of p.to ?? []) { const was = to.get(x.folder) ?? { n: 0, sum: 0, new: x.new }; to.set(x.folder, { n: was.n + 1, sum: was.sum + x.score, new: x.new }); }
+      const own = (f: string): number => Number(f === g.folder), ways = [...to].sort(([a, x], [b, y]) => own(b) - own(a) || y.n - x.n || y.sum - x.sum).slice(0, 5);
+      return { title, items: [...ways.map(([f, x]) => ({ label: folderName(f), detail: [x.new ? t('새 폴더') : percent(x.sum / x.n), x.n < some.length && t('{n}장에 제안', { n: num(x.n) })].filter(Boolean).join(' · '), run: () => void send(some, f) })),
+        { label: t('다른 폴더…'), run: () => void elsewhere(some) }, ...(again ? [{ label: t('지금 폴더가 맞음'), run: () => void right(some) }] : []), ...(put ? [{ label: t('정하기 전으로'), run: () => void undecide(some) }] : [])] };
+    };
+    const targets = (p: Photo): MenuSection[] => (along(p).length > 1 ? menuFor(p, along(p)) : menuOf(lib, here, p, { large: () => large(p), drop: () => drop([p]), own: [
+      { title: !put && ids.length > 1 && !turned.size ? t('이 사진만') : t('어디로'), items: put ? [{ label: t('다른 폴더…'), run: () => void elsewhere([p.id]) }, { label: t('정하기 전으로'), run: () => void undecide([p.id]) }]
         : [...(p.to ?? []).map(to => ({ label: folderName(to.folder), detail: to.new ? t('새 폴더') : [percent(to.score), why(p, to)].filter(Boolean).join(' · '), run: () => void send([p.id], to.folder) })),
           { label: t('다른 폴더…'), run: () => void elsewhere([p.id]) }, ...(again ? [{ label: t('지금 폴더가 맞음'), detail: folderName(p.folder), run: () => void right([p.id]) }] : [])] },
-      ...(put ? [] : [{ items: [...(p.to?.length ? [{ label: t('근거 보기'), detail: folderName(p.to[0].folder), run: () => void because(lib, tables, flow, p, p.to![0].folder) }] : []), { label: t('어떻게 여기로 왔나'), run: () => go(`${pageOf(id, 'policy')}?photo=${p.id}`) }] }])] });
-    /** One that is not worth a folder. */
-    const drop = async (p: Photo): Promise<void> => {
-      if (await dialog(t('지우기'), h('p', null, toTrash([{ name: p.name, path: p.name, kind: 'file' }], lib.name, '.trash')), { ok: t('지우기'), danger: true })) await act(null, async () => { await remove(filesOf(lib), [pathOf(lib, p)]); gone([p.id]); });
+      ...(put ? [] : [{ items: [...(p.to?.length ? [{ label: t('근거 보기'), detail: folderName(p.to[0].folder), run: () => void because(lib, tables, flow, p, p.to![0].folder) }] : []), { label: t('어떻게 여기로 왔나'), run: () => go(`${pageOf(id, 'policy')}?photo=${p.id}`) }] }]),
+      ...(!put && !lib.ro && !turned.size && ids.length > 1 ? [several(ids, t('고른 {n}장 모두', { n: num(ids.length) }))] : [])] }));
+    /** Of several that were picked: for all of them, as among the photos (browse.ts). */
+    const menuFor = (p: Photo, some: number[]): MenuSection[] => {
+      const these = new Set(some), all = here.filter(x => these.has(x.id)), n = { n: num(some.length) };
+      return [{ items: [{ label: t('크게 보기'), run: () => large(p) }] }, several(some, !put && turned.has(p.id) ? t('뺀 {n}장', n) : t('{n}장 고름', n)),
+        ...(all.length === some.length ? [{ items: [{ label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), all.map(x => pathOf(lib, x)), true) }, { label: t('지우기…'), danger: true, detail: '.trash', run: () => drop(all) }] }] : [])];
+    };
+    /** Those that are not worth a folder. */
+    const drop = async (some: Photo[]): Promise<void> => {
+      if (await dialog(some.length === 1 ? t('지우기') : t('{n}장 지우기', { n: num(some.length) }), h('p', null, toTrash(some.map(p => ({ name: p.name, path: p.name, kind: 'file' })), lib.name, '.trash')), { ok: t('지우기'), danger: true })) await act(null, async () => { await remove(filesOf(lib), some.map(p => pathOf(lib, p))); gone(some.map(p => p.id)); });
     };
     /** As large as the window, with what can be said of it there: one goes from photo to photo and answers. */
     const large = (p: Photo): void => {
-      const of = (y: { path: string }): Photo | undefined => left.find(x => pathOf(lib, x) === y.path);
-      const one = (run: (x: Photo) => unknown) => (y: { path: string }, shut: () => void, next: () => void): void => { const x = of(y); if (x) { if (left.length > 1) next(); else shut(); void run(x); } };
-      openPhoto(lib, left, p, lib.ro || put ? [] : [
+      const of = (y: { path: string }): Photo | undefined => here.find(x => pathOf(lib, x) === y.path);
+      const one = (run: (x: Photo) => unknown) => (y: { path: string }, shut: () => void, next: () => void): void => { const x = of(y); if (x) { if (here.length > 1) next(); else shut(); void run(x); } };
+      openPhoto(lib, here, p, lib.ro || put ? [] : [
         ...(g.folder !== null ? [{ sign: YES, label: t('{folder} 로', { folder: folderName(g.folder) }), key: 'y', run: one(x => send([x.id], g.folder!)) }] : []),
         ...(again ? [{ sign: STAY, label: t('지금 폴더가 맞음'), key: 'c', run: one(x => right([x.id])) }] : []),
         { sign: OTHER, label: t('다른 폴더…'), key: 'm', run: (y, shut) => { const x = of(y); shut(); if (x) void elsewhere([x.id]); } }]);
@@ -256,21 +289,21 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
       const n = going().length, to = g.folder, name: Child = put || g.from !== undefined ? [h('span', { class: 'muted' }, folderName(g.from!), ' → '), folderName(to!)]
         : g.kind === 'kin' ? t('서로 닮은 사진') : g.kind === 'none' ? t('아직 알 수 없는 사진') : g.kind === 'weak' ? [folderName(to!), ' ', h('span', { class: 'muted' }, '?')] : folderName(to!);
       replace(head_, sectionHead({ name: [name, g.new && [' ', tag(t('새 폴더'))]], n: Math.max(ids.length, (g.n ?? 0) - idsOf(g).length + ids.length),
-        tools: !lib.ro && (put ? [button(t('정하기 전으로'), () => undecide(going()), 'secondary')] : [to !== null && n > 0 && button(t('{n}장 이 폴더로', { n: num(n) }), () => send(going(), to), g.kind === 'weak' ? 'secondary' : ''),
+        tools: !lib.ro && (put ? [button(turned.size ? t('{n}장 정하기 전으로', { n: num(n) }) : t('정하기 전으로'), () => undecide(going()), 'secondary'), turned.size > 0 && button(t('다른 폴더로…'), () => elsewhere(going()), 'secondary')] : [to !== null && n > 0 && button(t('{n}장 이 폴더로', { n: num(n) }), () => send(going(), to), g.kind === 'weak' ? 'secondary' : ''),
           again && n > 0 && button(t('지금 폴더가 맞음'), () => right(going()), 'secondary'),
           n > 0 && button(g.kind === 'kin' ? t('{n}장 새 폴더로…', { n: num(n) }) : t('다른 폴더로…'), () => elsewhere(going()), g.kind === 'kin' ? '' : 'secondary'),
-          button(out.size ? t('모두 고르기') : t('모두 빼기'), () => { if (out.size) out.clear(); else for (const i of ids) out.add(i); show(); drawHead(); }, 'link')]) }));
+          button(turned.size ? t('모두 고르기') : t('모두 빼기'), () => { if (turned.size) turned.clear(); else for (const i of ids) turned.add(i); show(); drawHead(); }, 'link')]) }));
     }
-    const show = lib.ro || put ? () => undefined : hand(list, { all: true, begun: () => out.size > 0, picked: going, pick: now => { for (const p of left) if (now.has(p.id)) out.delete(p.id); else out.add(p.id); drawHead(); } });
+    const show = lib.ro ? () => undefined : hand(list, { all: !put, begun: () => turned.size > 0, picked: () => (put && !turned.size ? [] : going()), pick: now => { for (const p of here) if (now.has(p.id) === put) turned.add(p.id); else turned.delete(p.id); drawHead(); } });
     function fill(most = Math.max(FEW, shown)): void {
       const have = new Set([...list.children].map(x => Number((x as HTMLElement).dataset.photo)));
-      for (const p of left.slice(0, most)) if (!have.has(p.id)) {
-        const x = cell(id, p, { open: large, pick: !lib.ro && !put, picked: !out.has(p.id), marks: [p.sure && g.kind === 'folder' && h('span', { class: 'shot-sure', title: t('확실한 제안') }, t('확실')), menuButton(() => targets(p), t('{name} 의 메뉴', { name: p.name }))] });
+      for (const p of here.slice(0, most)) if (!have.has(p.id)) {
+        const x = cell(id, p, { open: large, pick: !lib.ro, picked: turned.has(p.id) === put, marks: [p.sure && g.kind === 'folder' && h('span', { class: 'shot-sure', title: t('확실한 제안') }, t('확실')), menuButton(() => targets(p), t('{name} 의 메뉴', { name: p.name }))] });
         list.append(onMenu(x, () => targets(p)));
       }
-      shown = Math.min(most, left.length);
+      shown = Math.min(most, here.length);
       show();
-      const more = left.length - shown, after = ids.length - left.length;
+      const more = here.length - shown, after = ids.length - here.length;
       rest.hidden = more <= 0 && after <= 0;
       replace(rest, more > 0 ? button(t('{n}장 더', { n: num(more) }), () => fill(shown + 10 * FEW), 'link') : after > 0 && h('span', { class: 'small muted' }, t('이 밖에 {n}장도 함께 정해집니다.', { n: num(after) })));
     }
@@ -278,7 +311,7 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
     const el = h('section', { class: 'card section sort-group', 'data-folder': g.folder ?? '', 'data-from': g.from ?? null, 'data-kind': g.kind }, head_, by(g), list, rest);
     drawHead();
     fill();
-    return { g, el, left: () => ids, busy: () => out.size > 0 };
+    return { g, el, left: () => ids, busy: () => turned.size > 0 };
   }
   await draw();
   if (lib.ro) flash('error', t('읽기 전용 저장소라 옮길 수 없습니다.'));

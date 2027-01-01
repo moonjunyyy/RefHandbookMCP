@@ -86,6 +86,7 @@ request:
   its owner's (and its vault's); a part with no piece for a day is thrown away at the next upload of the place.
 - **A piece lost or sent twice.** A piece at another offset than the part's length is refused (409); the page asks where
   the part stands and goes on from there (three tries).
+- **While they are sent** a panel at the foot says of each how far it is, and under it what became of it; a name that was taken and was given another says which.
 - **No execute bit.** An uploaded file is plain: read and write, never execute, whatever it holds (portal-projects A15).
   Leaving the bit off only for "binaries" would let a script with a `#!` line through; a program uploaded to run is made
   runnable in the sandbox by a `chmod +x` said in so many words. (`/Workspace` and `/Vault` are mounted `noexec` in the

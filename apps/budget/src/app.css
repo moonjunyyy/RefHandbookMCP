@@ -32,7 +32,7 @@ ul.budget-asks { display: grid; gap: var(--s3); list-style: none; margin: 0; pad
 ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); overflow: hidden; }
 .budget-items > li { display: flex; align-items: center; border-top: 1px solid var(--line); } .budget-items > li:first-child { border-top: 0; }
 .budget-items > li:hover { background: var(--soft); } .budget-items > li > .more { flex: none; margin-right: var(--s1); }
-.budget-item { flex: 1; display: grid; grid-template-columns: 6rem minmax(0, 1fr) minmax(0, auto) minmax(7rem, auto); align-items: baseline; gap: 0 var(--s3); min-width: 0; min-height: var(--control-h); padding: var(--s2) var(--s3);
+.budget-item { flex: 1; display: grid; grid-template-columns: 6rem minmax(0, 1fr) fit-content(30%) minmax(7rem, auto); align-items: baseline; gap: 0 var(--s3); min-width: 0; min-height: var(--control-h); padding: var(--s2) var(--s3);
   border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
 .budget-item:hover { background: none; } .budget-item:focus-visible { outline-offset: -2px; }
 .budget-day { color: var(--muted); font-size: .92em; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -43,5 +43,5 @@ ul.budget-items { list-style: none; margin: 0; padding: 0; border: 1px solid var
 @media (max-width: 760px) {
   .budget-lines > li, .budget-lines:not(.one) > li, .budget-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
   .budget-lines input[type="checkbox"] { grid-column: 1 / -1; justify-self: start; } :is(.budget-lines.one > li, .budget-edit) { border-bottom: 0; } .budget-lines.one > li { padding-bottom: 0; }
-  .budget-item { grid-template-columns: minmax(0, 1fr) auto; } .budget-day { grid-column: 1; grid-row: 2; } .budget-cat { grid-column: 2; grid-row: 2; text-align: right; }
+  .budget-item { grid-template-columns: minmax(0, 1fr) fit-content(50%); } .budget-day { grid-column: 1; grid-row: 2; } .budget-cat { grid-column: 2; grid-row: 2; text-align: right; }
 }

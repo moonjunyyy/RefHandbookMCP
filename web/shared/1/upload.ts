@@ -140,7 +140,7 @@ export async function upload(base: string, dir: string, items: Item[]): Promise<
         }
         if (up.done) {
           sent.push({ path: up.path, size: up.size });
-          row.end(up.path === path ? t('올렸습니다') : t('{path} 로 올렸습니다', { path: up.path }));
+          row.end(up.path === path ? t('올렸습니다') : t('{path} 로 올렸습니다', { path: up.path.slice(up.path.lastIndexOf('/') + 1) }));
         } else row.end(t('멈췄습니다'));
       } catch (e) {
         row.end(e instanceof Error ? e.message : String(e));

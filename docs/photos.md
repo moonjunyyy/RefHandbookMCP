@@ -194,7 +194,7 @@ newest were asked about, and the ones without a folder stood before the others.
 **What is decided counts at once, and is not on the disk yet** (table `photo_put`). `POST …/decide` says where photos are to go; from then on they are examples of
 that folder, also of one that is not there (`Shelf.placed`), and are asked about no more. The files are where they were. The pile **정한 것** shows them by from where to where, each can be
 undecided, and **디스크에 반영** (`POST …/apply`) moves them, a thousand at a time under one number, by the same way as every move (§8). Taking that back brings the files back
-and the decisions with them. A photo that is moved or renamed elsewhere takes its decision along; one that is moved into that folder by hand has none any more.
+and the decisions with them. When nothing decided is left the page goes on to what waits, its tab and its address with it. A photo that is moved or renamed elsewhere takes its decision along; one that is moved into that folder by hand has none any more.
 
 **When nothing is plainly out of place, the doubtful ones are next** (`DOUBT`): those for which another folder is ahead at all, the largest difference first. The page says how many of the last
 40 answers (`ANSWERS`) sent a photo elsewhere, and when that is one in ten or fewer, that one may stop here.
@@ -385,6 +385,9 @@ R34): in the grid, among the pages of a book, in the piles of 정리, among the 
 
 **One menu.** A right press, a long one and the sign at its corner give the same (`menuOf`): 크게 보기; what the page it stands on is for (in 정리 where it goes, of two the one that
 is kept); then 폴더에서 보기, 비슷한 사진, 파일에서 보기, 내려받기; and 지우기… where it can be done. In the folders' own page it is the files app's menu with 크게 보기 before it.
+Once the person has begun to pick, a menu opened on one that is picked is for all of them, and says how many (`several` in `sort.ts`, `photoMenu` in `browse.ts`): where the policy would have
+them, another folder, right where they are, a download, the trash. In 정리, where all come picked, one that was taken out opens it for all that were; before
+anything was taken out a menu is for the one photo, with what can be done with the whole group below. What was decided (정한 것) comes with none picked, and is picked and sent elsewhere or undecided the same way.
 
 **One window.** A photo and a page of a book are seen in the same one: 보기 다듬기, 비슷한 사진, 옮기기, 지우기, 파일에서 보기, 내려받기, 전체 화면 (`F`), 닫기, in this order; a page is moved or deleted from among the pages of its folder. A book has
 besides what only a book has: how it is read (from which side, how many pages, how wide), its slider, and the next volume at its end. In 정리 the window has the answers too, each with a key (`Y` into the folder, `C` right where it

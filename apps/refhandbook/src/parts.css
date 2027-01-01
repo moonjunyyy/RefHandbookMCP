@@ -16,7 +16,7 @@ input.cron { width: 14em; font-family: var(--mono, monospace); }
 .flow-block.st-failed rect, .flow-block.st-cancelled rect { stroke: var(--bad); }
 .flow-block.st-skipped { opacity: .55; }
 .flow-panel .next-actions h3 { margin-top: var(--s4); }
-.next-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s2); align-items: center; margin: var(--s1) 0; }
+.next-row { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%) auto; gap: var(--s2); align-items: center; margin: var(--s1) 0; }
 .flow-block.incomplete rect { stroke: var(--bad); stroke-dasharray: 5 4; }
 .flow-block.incomplete .flow-goal { fill: var(--bad); }
 .flow-block.st-idle rect { stroke-dasharray: 2 4; }

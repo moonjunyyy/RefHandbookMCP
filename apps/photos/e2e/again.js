@@ -76,9 +76,14 @@ run('again', async ({ page, step, sleep, open, texts, menuItems, menuOf, pick, s
   await page.waitForSelector('.empty:has-text("모두 지금 자리가 맞습니다")');
   step('정한 것만으로는 폴더가 생기지 않는다', !(await api('GET', `/${library}`)).folders.some((f) => f.path === '20240501_제주/2024-05'));
   await page.click('.put-bar button:has-text("디스크에 반영")');
+  await page.waitForSelector('.sort-group .shot');
+  step('먼저 정해 둔 한 장이 이 폴더로 들어왔고, 이어서 그것을 묻는다', (await page.$$('.sort-group .shot')).length === 1 && await page.$eval('.put-bar', (e) => e.hidden) && (await api('GET', `/${library}`)).folders.some((f) => f.path === '20240501_제주/2024-05'));
+  await page.click('.sort-group .head-tools button:has-text("장 이 폴더로")');
+  await page.waitForSelector('.put-bar:not([hidden]) button:has-text("디스크에 반영")');
+  await page.click('.put-bar button:has-text("디스크에 반영")');
   await page.waitForFunction(() => document.querySelector('.put-bar').hidden);
-  await page.waitForSelector('.empty:has-text("모두 지금 자리가 맞습니다")');
-  step('디스크에 반영한 뒤 한 번 더 해도 그대로다', !(await page.$('.sort-group')) && (await api('GET', `/${library}`)).folders.some((f) => f.path === '20240501_제주/2024-05'));
+  await sleep(1200);
+  step('디스크에 반영한 뒤 한 번 더 해도 그대로다', !(await page.$('.sort-group')) && /모두 지금 자리가 맞습니다/.test((await texts('.empty')).join()), (await texts('.sort-group h2')).join());
   await api('PATCH', `/${library}`, { policy });
 
   // ── in the policy: among which folders, and into the one picked ──

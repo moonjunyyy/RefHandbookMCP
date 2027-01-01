@@ -844,7 +844,7 @@ ul.tree.explorer summary a:hover { text-decoration: underline; }
            border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--shadow); }
 .uploads ul { margin: var(--s2) 0 0; }
 .uploads li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s1) 0; }
-.uploads li .name, .uploads li progress { grid-column: 1; }
+.uploads li > :is(.name, progress, .small:not(button)) { grid-column: 1; }  /* what is said stands under the name: beside it, a long one left the name a letter's width */
 .uploads li progress { width: 100%; height: .375rem; }
 .uploads li button { grid-column: 2; grid-row: 1 / span 2; padding: 0 var(--s2); }
 
