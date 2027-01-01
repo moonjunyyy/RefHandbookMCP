@@ -136,7 +136,7 @@ function approvals(route, req, rest, uid) {
     if (m[0] === 'runs') appr.runs = appr.runs.filter((r) => r.id !== m[1]);
     return json(route, 200, { said: '했습니다' });
   }
-  if (m[0] === 'runs') { const r = appr.runs.find((x) => x.id === m[1]); return json(route, 200, { id: m[1], title: r?.title ?? '', goal: r?.goal ?? '', input: r?.goal ?? '', waits: !!r, by: 'model', requested: AT, preset: null, error: null, flow: null, proposal: { max_agents: 2 }, unbounded: [] }); }
+  if (m[0] === 'runs') { const r = appr.runs.find((x) => x.id === m[1]); return json(route, 200, { id: m[1], title: r?.title ?? '', goal: r?.goal ?? '', input: r?.goal ?? '', waits: !!r, by: 'model', requested: AT, preset: null, error: null, flow: null, proposal: r?.proposal ?? { max_agents: 2 }, unbounded: [] }); }
   if (rest === 'records') return json(route, 200, { records: appr.records });
   if (m[0] === 'records') {
     const r = appr.records.find((x) => x.kind === m[1] && x.name === m[2]);

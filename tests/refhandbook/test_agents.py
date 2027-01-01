@@ -506,6 +506,56 @@ def test_the_step_budget_ends_an_agent_that_never_finishes(tmp_path, ks):
     assert len(seen) == 5
 
 
+def test_an_agent_out_of_turns_hands_in_what_it_has_on_its_last_turn(tmp_path, ks):
+    """The turn before the last says it is coming; the last offers finish alone (a chat's block: reply too), and what the
+    agent writes there is what it hands in, as partial: a run that ran out of turns ends with something, not with nothing
+    (agent-providers U13, T12: runs cancelled at their 24 and 240 turns with nothing handed in)."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    offered, told = [], []
+
+    def busy(agent, history, system):
+        told.append(history[-1].get("text", ""))  # what the runner said with the last results (the fake's entry)
+        return {"calls": [("recall", {"query": "anything"})]}
+
+    class Closing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            offered.append({x.name for x in tools})
+            if offered[-1] <= {"finish", "reply"}:  # what a model does with finish alone: it writes what it has
+                told.append(history[-1].get("text", ""))
+                return P.Step([{"role": "assistant", "text": "three of five done; the rest is open"}],
+                              "three of five done; the rest is open", [], {"input": 1, "output": 1}, "end")
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Closing(busy)
+    crew = _crew(tmp_path, ks, busy, adapter_for=lambda k: fake)
+    run = _start(crew, max_steps=4)
+    asyncio.run(_drive(crew, run))
+    res = crew.team.result(run)
+    assert [len(x) > 1 for x in offered] == [True, True, True, False] and offered[-1] == {"finish"}
+    assert any("Your next turn is your last (4/4)" in x for x in told), told
+    assert res["attrs"]["outcome"] == "partial" and res["content"] == "three of five done; the rest is open"
+    assert crew.g.node(run)["attrs"]["phase"] == "done"
+    # a chat's block that answered and ran out of turns in the handbook's work hands in its reply
+    offered.clear()
+
+    def chat(agent, history, system):
+        return {"calls": [("reply", {"text": "답은 42"})]} if _turns(history) == 0 else {"calls": [("recall", {"query": "x"})]}
+
+    class Quiet(Closing):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            offered.append({x.name for x in tools})
+            if offered[-1] <= {"finish", "reply"}:
+                return P.Step([{"role": "assistant", "text": ""}], "", [], {"input": 1, "output": 1}, "end")
+            return await P.Fake.step(self, http, key, model, system, tools, history, opts)
+
+    fake2 = Quiet(chat)
+    (tmp_path / "2").mkdir()
+    crew2 = _crew(tmp_path / "2", ks, chat, adapter_for=lambda k: fake2)
+    run2 = _flow_run(crew2, {"steps": [block("answer", "answer", reply=True)]}, {"max_steps": 3})
+    asyncio.run(_drive(crew2, run2))
+    assert offered[-1] == {"finish", "reply"} and crew2.team.result(run2)["content"].endswith("답은 42")
+
+
 def test_plain_text_answers_are_nudged_then_taken_as_the_exit(tmp_path, ks):
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     crew = _crew(tmp_path, ks, lambda agent, history, system: {"text": "the answer is 42"})

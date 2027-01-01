@@ -80,6 +80,16 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const sent = handbookMock.approvals().decided[0];
   step('승인에 경로의 수준이 실린다', sent?.[1].grant.routes[0].effort === 'high' && sent[1].grant.effort === 'low', JSON.stringify(sent?.[1].grant));
 
+  // a run whose proposal names a provider where a model goes: the route goes to that provider's key and a model it lists
+  handbookMock.approvals().runs.push({ id: 'run:ask2', title: '제안', goal: 'g', preset: null, requested: '2026-12-01T00:00:00Z', by: 'model',
+    proposal: { roles: { lead: 'anthropic', worker: 'gemini-pro', verifier: 'claude-unlisted' } } });
+  await page.goto(`${BASE}/approvals/runs/run:ask2`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('.route-row .model-pick');
+  const rowsOf = () => page.$$eval('.route-row', (rs) => rs.map((r) => [r.querySelector('select').value, r.querySelector('.model-pick select')?.value ?? '',
+    r.querySelector('.model-pick input:not(.hidden)')?.value ?? ''].join(':')));
+  step('제안이 모델 자리에 공급자 이름을 적으면 그 공급자의 키와 그 키가 가진 모델로 간다; 목록에 없는 모델 이름은 직접 입력으로 남는다',
+    same(await rowsOf(), ['anthropic/main:claude-x:', 'gemini/main:gemini-pro:', 'anthropic/main:__other__:claude-unlisted']), JSON.stringify(await rowsOf()));
+
   // the run: what was sent, after what was set where the two differ
   await page.route((u) => decodeURIComponent(u.pathname) === '/agents/api/v1/runs/run:e1', (r) => r.fulfill({ json: { id: 'run:e1', title: '조사', phase: 'done', state: 'closed', requested_by: 'user', goal: 'x', input: 'x', preset: null,
     recipe: { input: '', title: '', grant: {}, flow: null }, error: null, warnings: [], grant: { routes: [{ key: 'gemini/main', model: 'gemini-pro', roles: ['lead'], effort: 'xhigh' }], max_agents: 1, max_spawns: 1, max_depth: 1, max_steps: 9, max_tokens: 0, max_cost: 0, context: 'trim', retention: 'all', policy: 'dev', effort: '' },

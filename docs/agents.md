@@ -276,6 +276,8 @@ loop:
       result = dispatch(call)                   # sandbox | knowledge | team tools
       spill large output to runs/…/spill/, return head + tail + path
   if budget low:   inject card ag-x-budget (digest, finish)
+  if one turn is left: say so; that turn offers finish alone (and a chat's reply), and a turn with
+                   no call is taken as finish 'partial' with the text it wrote (Ctx.closing)
   if no progress for K steps: inject ag-x-stuck
   if finish() succeeded (close rules passed): free slot, wake parent, end
 ```
@@ -691,7 +693,7 @@ branches side by side. The rest is read where it stands.
 | Prompt injection raises authority | A model writes `proposed` only. It cannot write grants, slots or tickets, or the `occupies`/`consumes` edges. |
 | Cross-user access | A store and a run directory per uid. The runner opens a run's store by the uid in the run's path, and the launcher binds only that run's tree. |
 | An agent plants git config or hooks in a repository | Git runs on a repository only inside the sandbox (branches), with hooks off; the runner never runs git on a repository an agent could write. |
-| Runaway cost | Budget in the grant, enforced by the runner before every call, plus tickets. `ag-x-budget` forces wrap-up at 90 %. |
+| Runaway cost | Budget in the grant, enforced by the runner before every call, plus tickets. `ag-x-budget` forces wrap-up at 90 %; the last turn offers finish alone, so a run out of turns hands in what it has (`partial`) instead of being cancelled with nothing. |
 | Runaway resources | cgroup limits per call, `cgroup.kill` on timeout, `disk_mb`. |
 | Data goes to a provider | Only to the providers the user registered and allowed in the grant. |
 
