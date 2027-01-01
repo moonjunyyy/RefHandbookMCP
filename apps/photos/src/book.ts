@@ -6,6 +6,7 @@ import type { AppContext } from '/auth/static/site.js';
 import { HOW, read } from './reader';
 import type { Book, How } from './reader';
 import { t } from './i18n';
+import { FILE, LIKE } from './signs';
 import { API, fileHref, folderName, pageOf, pathOf, photos, rawOf, smallOf, smalls, thumb } from './lib';
 import type { Library, Photo, Place } from './lib';
 import { above, nameOf, nodeOf, ways } from './tree';
@@ -126,8 +127,8 @@ export async function open(lib: Library, ctx: AppContext, folder: string, start:
         return next === null ? null : { name: above(next) === above(b.key) ? nameOf(next) : called(next), about: t('{n}쪽', { n: num(nodeOf(lib, next)!.own) }), face: () => faceOf(lib, next, b.key), open: () => book(next, null) };
       },
       acts: [
-        ...(lib.looks.ready && !nodeOf(lib, folder)?.book ? [{ sign: '', label: t('비슷한 사진'), run: (p: { path: string }, shut: () => void) => { const id = ids.get(p.path); shut(); if (id) go(`${pageOf(lib.id)}?like=${id}`); } }] : []),
-        { sign: '', label: t('파일에서 보기'), run: (p: { path: string }, shut: () => void) => { const to = fileHref(lib, p.path, ctx); if (to) { shut(); go(to); } } },
+        ...(lib.looks.ready && !nodeOf(lib, folder)?.book ? [{ sign: LIKE, label: t('비슷한 사진'), run: (p: { path: string }, shut: () => void) => { const id = ids.get(p.path); shut(); if (id) go(`${pageOf(lib.id)}?like=${id}`); } }] : []),
+        { sign: FILE, label: t('파일에서 보기'), run: (p: { path: string }, shut: () => void) => { const to = fileHref(lib, p.path, ctx); if (to) { shut(); go(to); } } },
       ],
       shut() {
         flush();

@@ -70,14 +70,15 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   const groups = await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder));
   step('기다리는 사진이 갈 폴더끼리 모인다', groups.includes('20240501_제주') && groups.includes('20240712_지리산') && groups.includes('20240406_벚꽃'), groups.join(' · '));
   const jeju = '.sort-group[data-folder="20240501_제주"]';
-  await page.click(`${jeju} .shot .shot-open`);
-  step('누른 사진은 빠진다', /4장 옮기기/.test((await texts(page, `${jeju} .section-head`))[0]) && (await page.$$(`${jeju} .shot:not(.picked)`)).length === 1);
+  await page.hover(`${jeju} .shot`);
+  await page.click(`${jeju} .shot .shot-pick`);
+  step('표시를 누른 사진은 빠진다', /4장 이 폴더로/.test((await texts(page, `${jeju} .section-head`))[0]) && (await page.$$(`${jeju} .shot:not(.picked)`)).length === 1);
   await page.click(`${jeju} .shot:nth-child(2) button.more`);
   step('사진마다 다른 후보와 까닭', (await page.$$('.menu .menu-item')).length >= 3 && /모습|찍은 때/.test((await texts(page, '.menu'))[0]), (await texts(page, '.menu'))[0].slice(0, 80));
   await page.keyboard.press('Escape');
-  await page.click(`${jeju} button:has-text("4장 옮기기")`);
+  await page.click(`${jeju} button:has-text("4장 이 폴더로")`);
   await page.waitForSelector('.toast');
-  step('옮긴 것만 옮겨지고, 뺀 것은 남는다', (await api('GET', '')).waiting === 10 && (await page.$$(`${jeju} .shot`)).length === 1);
+  step('정한 것만 가고, 뺀 것은 남는다; 파일은 아직 그대로다', (await api('GET', '')).put === 4 && (await api('GET', '')).folders.find((f) => f.path === '20240501_제주').n === 14 && (await api('GET', '')).waiting === 10 && (await page.$$(`${jeju} .shot`)).length === 1);
   await page.click('.toast button:has-text("되돌리기")');
   await page.waitForFunction((s) => document.querySelectorAll(`${s} .shot`).length === 5, jeju);
   step('되돌리면 제자리', (await api('GET', '')).waiting === 14);
@@ -88,9 +89,10 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.fill('dialog .folder-picker input', '모음/새로');
   step('없는 이름이면 새 폴더라고 말한다', /새 폴더/.test((await texts(page, 'dialog .folder-picker'))[0]));
   await page.click('dialog button[type=submit]');
-  await page.waitForSelector('.toast');
-  await sleep(400);
-  step('새 폴더로 옮긴다', (await api('GET', '')).folders.some((f) => f.path === '모음/새로' && f.n === n));
+  await page.waitForSelector('.put-bar button');
+  await page.click('.put-bar button:has-text("디스크에 반영")');
+  await page.waitForFunction(() => document.querySelector('.put-bar').hidden);
+  step('디스크에 반영하면 새 폴더로 옮긴다', (await api('GET', '')).folders.some((f) => f.path === '모음/새로' && f.n === n));
 
   // ── the policy: a word of it here, the whole in chart.js ──
   await api('PATCH', '', { policy: { rules: [{ kind: 'put', to: '화면/{yyyy}', if: { of: [{ field: 'name', op: 'has', value: 'Screenshot' }] } }, { kind: 'near', by: 'look' }, { kind: 'near', by: 'time' }] } });

@@ -20,11 +20,12 @@ import { kitOf } from './kit';
 import { t } from './i18n';
 import { bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder, thumb } from './lib';
 import type { Library, Photo } from './lib';
+import { saidOf } from './put';
+import { AWAY, FILE, LIKE, MOVE } from './signs';
 import { asking, helping, helps, setHelps } from './look';
 import { above, nameOf, nodeOf, under, ways, zipOf } from './tree';
 import type { Node } from './tree';
 
-const LIKE = 'M4 8h9v9H4zM11 8V5h9v9h-3', MOVE = 'M3 7h6l2 2h10v9H3zM10 13.5h6M13.5 11l2.5 2.5-2.5 2.5', FILE = 'M7 3h7l4 4v14H7zM14 3v4h4', AWAY = 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5.5M13.5 11v5.5';
 const TRASH = '.trash';  // of the storage place (portal/filecore.py)
 const PAGE = 120, LIKELY = 200;
 let was = '';  // the folder that was shown last: going up, one sees where one came from
@@ -33,8 +34,7 @@ let was = '';  // the folder that was shown last: going up, one sees where one c
 export async function move(lib: Library, some: { id: number; to: string; own?: boolean }[], after: () => void): Promise<boolean> {
   const r = await photos.post(`/${lib.id}/move`, { moves: some });
   if (r.left.length) void dialog(t('{n}장은 그대로 두었습니다', { n: r.left.length }), h('ul', { class: 'plain small' }, r.left.slice(0, 20).map((x: { path: string; why: string }) => h('li', null, h('code', null, x.path.split('/').pop()), ' ', x.why))), { justClose: true });
-  const named = r.named as { name: string; new: string }[];
-  const said = !named.length ? '' : ` ${named.length === 1 ? t('이름이 겹쳐 새 이름을 붙였습니다: {name}', { name: named[0].new }) : t('이름이 겹친 {n}장에는 새 이름을 붙였습니다 ({name} 등).', { n: named.length, name: named[0].new })}`;
+  const said = saidOf(r.named);
   if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }) + said, { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
   return r.moved > 0;
 }
@@ -79,7 +79,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
-      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !book && !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
+      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
         { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
       if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
@@ -364,7 +364,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   });
   new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void more(); }, { rootMargin: '800px' }).observe(end);
   keys([{ key: 'Escape', label: t('고르기 해제'), run: pickNone, when: () => picked.size > 0 },
-    { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick(all.filter(p => !zipOf(p.folder)).map(p => p.id)), when: () => all.length > 0 && !asBook() },
+    { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick(all.filter(p => !zipOf(p.folder)).map(p => p.id)), when: () => all.length > 0 },
     { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedPhotos().map(photoOf)), when: () => picked.size > 0 && !lib.ro },
     { key: 'F2', label: t('이름 바꾸기'), run: () => tree.move(photoOf(pickedPhotos()[0])), when: () => picked.size === 1 && !lib.ro },
     { key: 'Alt+ArrowUp', label: t('한 단계 위로'), run: () => to({ folder: above(folder), deep: false, like: null }), when: () => !!folder }]);

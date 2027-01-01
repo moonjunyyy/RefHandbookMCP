@@ -16,7 +16,7 @@ def names(rule, name, taken, **of):
 
 def test_a_rule_gives_a_name_that_is_free():
     assert names("{name} ({n})", "IMG_1.jpg", ["IMG_1.jpg"]) == "IMG_1 (2).jpg"
-    assert names("{name} ({n})", "IMG_1.jpg", ["IMG_1.jpg", "img_1 (2).JPG", "IMG_1 (3).jpg"]) == "IMG_1 (4).jpg"
+    assert names("{name} ({n})", "IMG_1.jpg", ["IMG_1.jpg", "IMG_1 (2).jpg", "IMG_1 (3).jpg"]) == "IMG_1 (4).jpg"
     assert names("{name}_{n:2}", "IMG_1.jpg", ["IMG_1.jpg"]) == "IMG_1_02.jpg"
     assert names("{folder} {name}", "IMG_1.jpg", ["IMG_1.jpg"], folder="여행/제주") == "제주 IMG_1.jpg"
     assert names("{folder} {name}", "IMG_1.jpg", ["IMG_1.jpg", "제주 IMG_1.jpg"], folder="여행/제주") == "제주 IMG_1 (2).jpg"
@@ -33,9 +33,9 @@ def test_a_rule_gives_a_name_that_is_free():
     assert names("{name}", "IMG_1", ["IMG_1"]) == "IMG_1 (2)"
 
 
-def test_names_that_windows_and_a_mac_take_for_one_are_one():
-    assert names("{name} ({n})", "img_1.jpg", ["IMG_1.JPG"]) == "img_1 (2).jpg"
-    assert photonames.plain(unicodedata.normalize("NFD", "제주.JPG")) == photonames.plain("제주.jpg") != photonames.plain("제주1.jpg")
+def test_names_are_two_by_their_letters_and_one_however_a_syllable_is_written_down():
+    assert photonames.plain("img_1.jpg") != photonames.plain("IMG_1.jpg") and names("{name} ({n})", "img_1.jpg", ["img_1.jpg", "IMG_1 (2).jpg"]) == "img_1 (2).jpg"
+    assert photonames.plain(unicodedata.normalize("NFD", "제주.jpg")) == photonames.plain("제주.jpg") != photonames.plain("제주1.jpg")
 
 
 def test_a_rule_is_a_text_with_the_photos_variables():
@@ -53,19 +53,22 @@ def test_photos_whose_names_are_taken_are_moved_with_new_ones_and_taken_back(cli
     h, me = as_user(key), site / "data" / "alice" / "사진"
     for i, folder in enumerate(("가", "나", "다")):
         shot(me / folder / "IMG_1.jpg", (RED, GREEN, BLUE)[i], seed=40 + i)
-    shot(me / "라" / "img_1.JPG", RED, "2024:05:01 09:00:00", "Pixel 9", seed=50)
+    shot(me / "라" / "img_1.JPG", RED, seed=50)
+    shot(me / "마" / "IMG_1.jpg", RED, "2024:05:01 09:00:00", "Pixel 9", seed=51)
     lib = made(client, h)
     lid = lib["id"]
     ids = {p["folder"]: p["id"] for p in found(client, h, lid)["photos"] if p["name"].lower() == "img_1.jpg"}
-    was = {f: (me / f / ("img_1.JPG" if f == "라" else "IMG_1.jpg")).read_bytes() for f in "가나다라"}
+    was = {f: (me / f / ("img_1.JPG" if f == "라" else "IMG_1.jpg")).read_bytes() for f in "가나다라마"}
     move = lambda some, to, **more: client.post(f"{API}/{lid}/move", headers=h, json={"moves": [{"id": ids[f], "to": to, **more} for f in some]}).json()  # noqa: E731
     r = move("나다라", "가", own=True)
-    assert (r["moved"], r["left"], r["named"]) == (3, [], [{"name": "IMG_1.jpg", "new": "IMG_1 (2).jpg"}, {"name": "IMG_1.jpg", "new": "IMG_1 (3).jpg"}, {"name": "img_1.JPG", "new": "img_1 (4).JPG"}]) and "went" not in r
-    assert {p.name: p.read_bytes() for p in (me / "가").iterdir()} == {"IMG_1.jpg": was["가"], "IMG_1 (2).jpg": was["나"], "IMG_1 (3).jpg": was["다"], "img_1 (4).JPG": was["라"]}
+    assert (r["moved"], r["left"], r["named"]) == (3, [], [{"name": "IMG_1.jpg", "new": "IMG_1 (2).jpg"}, {"name": "IMG_1.jpg", "new": "IMG_1 (3).jpg"}]) and "went" not in r
+    assert {p.name: p.read_bytes() for p in (me / "가").iterdir()} == {"IMG_1.jpg": was["가"], "IMG_1 (2).jpg": was["나"], "IMG_1 (3).jpg": was["다"], "img_1.JPG": was["라"]}  # other letters, another name
     settled(client, h, lid)
-    assert {p["id"]: p["name"] for p in found(client, h, lid)["photos"] if p["folder"] == "가"} == {ids["가"]: "IMG_1.jpg", ids["나"]: "IMG_1 (2).jpg", ids["다"]: "IMG_1 (3).jpg", ids["라"]: "img_1 (4).JPG"}
+    assert {p["id"]: p["name"] for p in found(client, h, lid)["photos"] if p["folder"] == "가"} == {ids["가"]: "IMG_1.jpg", ids["나"]: "IMG_1 (2).jpg", ids["다"]: "IMG_1 (3).jpg", ids["라"]: "img_1.JPG"}
+    client.post(f"{API}/{lid}/look-again", headers=h, json={"all": True})
+    settled(client, h, lid)
     piles = client.get(f"{API}/{lid}", headers=h).json()["piles"]
-    assert piles["judge"] - piles["judged"] == 3  # put there by hand, they are right under the names they have
+    assert piles["judge"] == piles["judged"]  # of those put there by hand it is not asked, under the names they have
     # back under the names they had; where one is taken meanwhile, beside it
     shot(me / "나" / "IMG_1.jpg", BLUE, seed=60)
     back = client.post(f"{API}/{lid}/undo", headers=h, json={"batch": r["batch"]}).json()
@@ -74,7 +77,7 @@ def test_photos_whose_names_are_taken_are_moved_with_new_ones_and_taken_back(cli
 
     # by the person's own rule, and by none
     assert client.patch(f"{API}/{lid}", headers=h, json={"taken": "{camera} {yyyy}{mm}{dd}"}).json()["taken"] == "{camera} {yyyy}{mm}{dd}"
-    assert move("라", "가")["named"] == [{"name": "img_1.JPG", "new": "Pixel 9 20240501.JPG"}]
+    assert move("마", "가")["named"] == [{"name": "IMG_1.jpg", "new": "Pixel 9 20240501.jpg"}]
     client.patch(f"{API}/{lid}", headers=h, json={"taken": ""})
     r = move("다", "가")
     assert r["moved"] == 0 and "이미 있는" in r["left"][0]["why"] and (me / "다" / "IMG_1.jpg").is_file()

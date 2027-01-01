@@ -39,7 +39,7 @@ from typing import Any
 import numpy as np
 
 from . import filecore, photoeye, photorules, photozip
-from .photoindex import GONE, LONG, READING, SHORT, Index, full, is_picture, small
+from .photoindex import GONE, LONG, READING, SHORT, Index, full, is_picture, label, small
 
 ENDS = 65536  # bytes of either end of a file, by which most that are as large as another are told apart
 ASKED = 128  # photos held to the policy at once
@@ -265,7 +265,6 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
         if d.get("walk", True) and not walked(at, place, d, n, ended):
             return n
         read_all(at, place, d, n, ended)
-        same(at, place, ended)
         if d.get("policy") and not ended.is_set():
             judge(at, d, n, ended)
     finally:
@@ -331,7 +330,7 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
             return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?" if there else GONE}, b""
 
     with ThreadPoolExecutor(threads) as pool:
-        more, told = True, time.monotonic()
+        more, told, held = True, time.monotonic(), False
         while more and not ended.is_set():
             todo = at.unread(BATCH, top, inbox, ahead)
             at.reading([i for i, _, _ in todo])
@@ -343,6 +342,10 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
                 at.learned(pid, said)
             zips_open.close()
             n["read"] += len(todo)
+            if len(todo) < BATCH and not held:
+                same(at, place, ended)  # before they are looked at: that takes hours where there are many, and has no part in it
+                pictures(at, place, pool, ended)
+                held = True
             lent = at.lend(BATCH, books=books) if d.get("model") and len(todo) < BATCH else []  # looking takes ten times as long: every photo has its picture first
             if lent:
                 if eye is None:
@@ -383,26 +386,120 @@ def hashed(f: Any, size: int, whole_: bool) -> str:
 
 
 def same(at: Index, place: filecore.Storage, ended: threading.Event) -> None:
-    """Finds the files, and the zips, that are another's copy to the last bit. Only files as large as another are opened."""
+    """Finds the files, and the zips, that are another's copy to the last bit, whatever they are called. Only files as large as another
+    are opened."""
     found = False
+    at.rehash()
     for whole_ in (False, True):
         for zips in (False, True):
             while not ended.is_set() and (some := at.unhashed(BATCH, whole_, zips)):
                 got = []
-                for key, path, size in some:
+                for key, path, size, mtime in some:
                     try:
                         f, now = place.open_file(path)
                         with f:
-                            got.append((key, hashed(f, size, whole_) if now == size else f"?{path}"))
+                            got.append((key, size, mtime, hashed(f, size, whole_) if now == size else "?"))
                     except (OSError, ValueError):
-                        got.append((key, f"?{path}"))  # it is not there now: no other's copy
-                at.hashes(got, zips)
-                found = True
+                        got.append((key, size, mtime, "?"))  # it is not there now: asked for again the next time
+                at.hashes(got, whole_, zips)
+                found |= any(h != "?" for *_, h in got)
+    if found:
+        at.changed()
+
+
+def pictured(f: Any, name: str) -> str:
+    """The picture of a file as one number, point for point and the way up it is shown, and nothing else of the file: not when or by what
+    it was taken, nor how it is packed."""
+    from PIL import Image, ImageOps
+
+    Image.MAX_IMAGE_PIXELS = LARGEST
+    if name.lower().endswith((".heic", ".heif")):
+        import pillow_heif
+
+        pillow_heif.register_heif_opener(thumbnails=False)
+    h = hashlib.blake2b(digest_size=16)
+    with Image.open(f) as im:
+        frames = getattr(im, "n_frames", 1) if im.format not in ("MPO", "HEIF") else 1  # what these hold besides is no part of what is seen
+        for k in range(frames):
+            if k:
+                im.seek(k)
+            out = ImageOps.exif_transpose(im)
+            if out.mode in ("P", "PA", "LA", "1", "L"):  # packed otherwise, the same is seen
+                out = out.convert("RGBA" if out.mode in ("PA", "LA") or "transparency" in out.info else "RGB")
+            h.update(f"{out.mode} {out.width} {out.height};".encode())
+            h.update(out.tobytes())
+    return h.hexdigest()
+
+
+def pictures(at: Index, place: filecore.Storage, pool: ThreadPoolExecutor, ended: threading.Event) -> None:
+    """Finds the files whose picture is one and the same, to the last point, though they are not: one was sent on without its time and
+    place, or had a word added. Only those whose small pictures are the same are opened."""
+    found = False
+
+    def small_(pid: int) -> tuple[int, str]:
+        try:
+            return pid, hashlib.blake2b(at.small_of(pid).read_bytes(), digest_size=16).hexdigest()
+        except OSError:
+            return pid, f"?{pid}"  # thrown away: it is like no other
+
+    def whole_(todo: tuple[int, str, int, float]) -> tuple[int, int, float, str]:
+        pid, path, size, mtime = todo
+        try:
+            f, now = place.open_file(path)
+            with f:
+                return pid, size, mtime, pictured(f, path.rpartition("/")[2]) if now == size else "?"
+        except Exception:  # noqa: BLE001 — whatever a file is, the next is read
+            return pid, size, mtime, "?"
+    while not ended.is_set() and (ids := at.unfaced(8 * BATCH)):
+        at.faced(list(pool.map(small_, ids)))
+    while not ended.is_set() and (todo := at.unpictured(BATCH)):
+        at.pictured(list(pool.map(whole_, todo)))
+        found = True
     if found:
         at.changed()
 
 
 # ── those that were put away, held to the policy ──────────────────────────
+
+
+def waiting(at: Index, shelf: photorules.Shelf, d: dict[str, Any], n: dict[str, int], ended: threading.Event, stirred: int) -> None:
+    """Asks of every photo that waits where the policy would have it, and which of them belong together where it has no folder
+    (photorules.guess, kin), when more wait than the service asks about as a page opens (photorules.DIRECT). Once a photo was put somewhere all of
+    them are asked again, for it speaks for the folder it is in now: first those that were never asked, then those the policy was least sure of."""
+    rows = np.flatnonzero(shelf.waiting)
+    if len(rows) <= photorules.DIRECT:
+        return
+    key = hashlib.blake2b(json.dumps([d["policy"], d.get("leave"), d.get("inbox")], sort_keys=True).encode(), digest_size=8).hexdigest()
+    was, had = json.loads(at.said("guessed") or "{}"), at.guesses()
+    if was.get("key") != key:
+        at.unguess()
+        was, had = {"key": key, "round": was.get("round", 0)}, {}
+    ids = shelf.ids[rows]
+    old = np.array([had[i][2] if i in had else 0 for i in ids.tolist()], np.int64)
+    if stirred or was.get("open") or not was["round"]:
+        was |= {"round": was["round"] + (not was.get("open")), "open": True}
+    elif (old > 0).all():
+        return
+    first = np.array([(had[i][0]["to"] or [{"score": 0}])[0]["score"] if i in had else -1.0 for i in ids.tolist()])
+    todo = np.flatnonzero(old < was["round"] if was.get("open") else old == 0)
+    todo = todo[np.lexsort((-np.nan_to_num(shelf.taken[rows[todo]]), first[todo]))]
+    at.say("guessed", json.dumps(was))
+    threads = max(1, int(d.get("threads") or 1))
+    with ThreadPoolExecutor(threads) as pool:
+        for k in range(0, len(todo), ASKED * threads):
+            if ended.is_set():
+                return
+            parts = [rows[todo[i:i + ASKED]] for i in range(k, min(k + ASKED * threads, len(todo)), ASKED)]
+            one = lambda part: photorules.guess(d["policy"], shelf, part)  # noqa: E731
+            got = [one(parts[0]), *pool.map(one, parts[1:])] if not k else list(pool.map(one, parts))
+            at.guess([(int(shelf.ids[r]), x) for part, xs in zip(parts, got) for r, x in zip(part, xs)], was["round"])
+            at.changed()
+    said = at.guesses()
+    alone = np.array([r for r, i in zip(rows, ids.tolist()) if i in said and photorules.unsure(said[i][0])], np.int64)
+    lead = photorules.kin(shelf, alone)
+    at.leads({int(shelf.ids[r]): int(k) for r, k in zip(alone, lead)})
+    at.say("guessed", json.dumps(was | {"open": False}))
+    at.changed()
 
 
 def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> None:
@@ -419,7 +516,14 @@ def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Even
     What was said before stands until the photo is asked again. A round that was cut short goes on where it was."""
     marks = at.stirred()  # before the rows: what is stirred from here on is for the next round
     shelf = at.shelf(d["top"], d.get("inbox"), d.get("leave"), d.get("used"), books=d.get("books"), right=d.get("right") or ())
-    rows = np.flatnonzero(shelf.examples & ~shelf.right)
+    if put := d.get("put"):
+        ids = at.ids(list(put))
+        shelf = shelf.placed({i: label(put[p], d["top"]) for p, i in ids.items()})
+    shelf.eye = photoeye.kept(at.folder)
+    waiting(at, shelf, d, n, ended, sum(new for _, new in marks.values()))
+    if ended.is_set():
+        return
+    rows = np.flatnonzero(shelf.examples & ~shelf.right & ~(shelf.decided if len(shelf.decided) else np.zeros(len(shelf), bool)))
     if not len(rows):
         at.say("judged", "")
         return
@@ -455,6 +559,7 @@ def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Even
         at.calmed(stirred, whole)
         at.changed()
     shelf.eye = photoeye.kept(at.folder)
+    shelf.untaught()
     whole, astray = was["among"] is None, at.astray()
     shown = np.array([int(i) in astray for i in shelf.ids[rows]], bool)
     among = set(was["among"] or ())

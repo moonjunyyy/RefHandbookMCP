@@ -49,5 +49,5 @@ export async function names(get: () => Library): Promise<HTMLElement> {
     tried(own);
   }
   draw();
-  return section({ name: t('이름이 겹칠 때'), about: t('옮길 폴더에 같은 이름이 있으면 옮기는 사진에 새 이름을 붙입니다. 먼저 있던 파일은 그대로입니다. 대소문자만 다른 이름도 겹친 것으로 봅니다: 사이트는 둘을 나누어 보지만, 같은 폴더를 여는 Windows 와 Mac 은 하나로 봅니다.') }, list, written);
+  return section({ name: t('이름이 겹칠 때'), about: t('옮길 폴더에 같은 이름이 있으면 옮기는 사진에 새 이름을 붙입니다. 먼저 있던 파일은 그대로입니다. 대소문자가 다르면 다른 이름입니다.') }, list, written);
 }

@@ -35,6 +35,8 @@
 .photos-page.drop .photos-body { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--panel-radius); }
 .photos-body { min-width: 0; }
 .photos-page .beside-side > input { margin: 0; }  /* on one line with the way at the top of the photos */
+.put-bar { position: sticky; bottom: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-top: var(--s4); padding: var(--s3) var(--s4) max(var(--s3), env(safe-area-inset-bottom)); background: var(--card); border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--shadow); } .put-bar[hidden] { display: none; }
+.put-bar > * { margin: 0; }
 .shots-bar { position: sticky; top: var(--head-h, 0px); z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); min-height: calc(var(--control-h) + 2 * var(--s2)); padding: var(--s2) 0; background: var(--bg); }
 .shots-bar > .actions { margin: 0 0 0 auto; }
 .shots-bar :is(button, .segs) { margin: 0; }
@@ -113,19 +115,17 @@
 
 /* a name that is taken (names.ts) */
 .names { display: grid; } .names-one { display: grid; grid-template-columns: auto minmax(0, 13rem) minmax(0, 1fr); align-items: center; gap: 0 var(--s3); min-height: var(--control-h); margin: 0; padding: var(--s1) 0; font-weight: 400; cursor: pointer; } .names-one > * { width: auto; margin: 0; } .names-example { min-width: 0; }
-@media (max-width: 40rem) { .names-one { grid-template-columns: auto minmax(0, 1fr); } .names-one > .names-example { grid-column: 2; } }
+@media (max-width: 40rem) { .names-one { grid-template-columns: auto minmax(0, 1fr); } .names-one > input { grid-row: 1 / span 2; } .names-one > .names-example { grid-column: 2; } }
 .names-own { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); justify-items: start; padding-left: calc(.8rem + var(--s3)); } .names-own > * { margin: 0; } .names-write { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s2); width: min(100%, 34rem); } .names-write > * { margin: 0; } .names-write > [hidden] { display: none; } .names-own:empty { display: none; }
 
 /* the policy (policy.ts): what is done with it over the drawing, the photos to follow down it under it. The drawing and the block
    beside it are the site's (blocks.css) */
 .policy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); min-height: var(--control-h); margin-bottom: var(--s3); }
 .policy-bar > * { margin: 0; } .policy-bar > .actions { margin-left: auto; } .policy-bar button { margin: 0; }
-.policy-strip { margin-top: var(--s3); display: grid; gap: var(--s1); } .policy-strip[hidden] { display: none; } .policy-strip > * { margin: 0; }
-.strip { display: flex; flex-wrap: wrap; gap: var(--s1); } .policy-strip .strip > li { padding: 0; border: 0; }
-.strip-one { display: block; width: 3.2rem; height: 3.2rem; min-height: 0; margin: 0; padding: 0; overflow: hidden; background: var(--soft); border: 2px solid transparent; border-radius: var(--control-radius); box-shadow: none; }
-.strip-one[aria-pressed=true] { border-color: var(--ok); } .strip-one img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.found-some li { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; gap: var(--s2); padding: var(--s1) 0; }
-.found-one { display: block; min-height: 0; width: 2.4rem; height: 2.4rem; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; } .found-some img { display: block; width: 2.4rem; height: 2.4rem; object-fit: cover; border-radius: var(--control-radius); background: var(--soft); } .found-some li > span { display: grid; } .found-some code { font-size: var(--small-size); }
+.policy-strip { margin-top: var(--s3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); } .policy-strip[hidden] { display: none; } .policy-strip > * { margin: 0; }
+.policy-strip .strip { grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr)); max-width: 48rem; }
+.found-some > li { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); align-items: center; gap: var(--s2); padding: var(--s1) 0; } .found-some .found-one { grid-template-columns: 3.5rem; margin: 0; }
+.found-some > li > span { display: grid; } .found-some code { font-size: var(--small-size); }
 .caught { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
 .rule { padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .rule:first-child { border-top: 0; padding-top: 0; }
@@ -186,7 +186,7 @@
 .same-sets { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); align-items: start; }
 .same-set { min-width: 0; padding-top: var(--s2); border-top: 1px solid var(--line); } .same-set > * { margin: 0; } .same-set.left-out { opacity: .6; }
 .same-one { min-width: 0; } .same-one > ul { margin: 0; } .same-one .shot { padding: 0; border: 0; }
-.same-where { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.same-where { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .same-one .same-where { padding-right: var(--s2); } .same-says { display: block; white-space: normal; }
 .same-said { padding: 0 var(--s2); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--room-ink); background: var(--room-veil); pointer-events: none; }
 .same-said.stays { color: var(--accent-text); background: var(--accent); } .shot > .same-said { position: absolute; left: .25rem; bottom: .25rem; }
 .same-zip { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: var(--control-h); margin: 0; padding: 0 var(--s2); border: 0; background: none; box-shadow: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }

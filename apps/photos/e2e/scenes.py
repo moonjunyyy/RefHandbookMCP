@@ -270,3 +270,16 @@ def astray(top: Path, beside: Path) -> None:
         z.write(beside / "스캔" / "1권.zip", "1권.zip")
     (beside / "사진들").mkdir()
     (beside / "사진들" / "a.jpg").write_bytes(sorted((top / "음식").glob("*.jpg"))[1].read_bytes())
+
+
+def unsorted(top: Path) -> None:
+    """New photos of which the folders know nothing (round.js): five of one evening in a month with no folder, two of nothing in particular;
+    and one that is there already, sent back without what the camera wrote in it."""
+    rng = np.random.default_rng(300)
+    for i in range(5):
+        save(top / f"PXL_{2001 + i}.jpg", night(rng), datetime.fromisoformat("2024-12-24T19:00") + timedelta(minutes=9 * i), None, "Pixel 9")
+    for i, when in enumerate(("2022-06-03T10:00", "2023-09-10T16:00")):
+        save(top / f"PXL_{2011 + i}.jpg", Image.fromarray(rng.integers(0, 255, (30, 40, 3), np.uint8)).resize((W, H), Image.Resampling.NEAREST), datetime.fromisoformat(when), None, "")
+    sent = sorted((top / "20240501_제주").glob("*.jpg"))[0].read_bytes()
+    at = sent.index(b"\xff\xe1")
+    (top / "화면" / "받은 사진.jpg").write_bytes(sent[:at] + sent[at + 2 + int.from_bytes(sent[at + 2:at + 4], "big"):])

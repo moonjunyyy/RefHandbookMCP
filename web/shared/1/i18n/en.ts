@@ -239,4 +239,5 @@ export default {
   '새 폴더…': 'New folder…',
   '{m}분 {s}초': '{m} min {s} s',
   '{n}초': '{n} s',
+  '전체 화면 (F)': 'Full screen (F)',
 } as Record<string, string>;

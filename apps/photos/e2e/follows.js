@@ -41,11 +41,15 @@ run('follows', async ({ ctx, page, step, sleep, open, texts, menuItems, menuOf, 
 
   // ── a name that is taken ──
   const some = (await page.$$eval('.sort-group .shot', (e) => e.map((x) => Number(x.dataset.photo)))), one = (await all()).find((p) => p.id === some[0]);
-  await ask({ put: { from: `20240712_지리산/${one.name}`, to: `새 제주/${one.name.toLowerCase().replace('.jpg', '.JPG')}` } });
-  await page.click('.sort-group .head-tools button:has-text("장 옮기기")');
-  await page.waitForSelector('.toast');
+  const two = (await all()).find((p) => p.id === some[1]), large = two.name.replace('.jpg', '.JPG');
+  await ask({ put: { from: `20240712_지리산/${one.name}`, to: `새 제주/${one.name}` } });
+  await ask({ put: { from: `20240712_지리산/${two.name}`, to: `새 제주/${large}` } });
+  await page.click('.sort-group .head-tools button:has-text("장 이 폴더로")');
+  await page.click('.put-bar button:has-text("디스크에 반영")');
+  await page.waitForSelector('.toast:has-text("옮겼습니다")');
   const toast = (await texts('.toast'))[0], now = (await all()).filter((p) => some.includes(p.id));
   step('이름이 겹친 사진은 새 이름으로 옮겨지고, 그렇게 말한다', now.every((p) => p.folder === '새 제주') && now.find((p) => p.id === one.id).name === one.name.replace('.jpg', ' (2).jpg') && /이름이 겹쳐 새 이름을 붙였습니다: .* \(2\)\.jpg/.test(toast), toast);
+  step('대소문자만 다른 이름은 다른 이름이다: 제 이름대로 나란히 놓인다', large !== two.name && now.find((p) => p.id === two.id).name === two.name, `${two.name} · ${large}`);
   await page.click('.toast button:has-text("되돌리기")');
   for (let i = 0; i < 50 && (await all()).find((p) => p.id === one.id).folder !== '20240712_지리산'; i++) await sleep(100);
   step('되돌리면 제 이름으로 돌아온다', (await all()).find((p) => p.id === one.id).name === one.name);

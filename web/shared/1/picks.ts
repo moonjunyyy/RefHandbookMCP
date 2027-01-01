@@ -25,6 +25,8 @@ export interface Picks {
   opens?: string;
   /** Picking is what the list is for: a press picks though nothing is picked. */
   always?: boolean;
+  /** Whether the person has begun to pick, where that is not the same as that something is picked: in a list that comes with all of it picked. */
+  begun?(): boolean;
   /** One alone is picked: a press takes it from the other, and nothing is drawn over. */
   single?: boolean;
   /** What is picked is carried off by a drag. */
@@ -55,7 +57,7 @@ export function picks<T extends HTMLElement>(root: T, o: Picks): T {
   let anchor = '', hand = 'mouse', still = 0;  // `still`: until then a click is the end of a drag
   const all = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(o.one)];
   const of = (x: EventTarget | null): HTMLElement | null => { const el = x instanceof Element ? x.closest<HTMLElement>(o.one) : null; return el && root.contains(el) ? el : null; };
-  const picking = (): boolean => !!o.always || o.picked().size > 0;
+  const picking = (): boolean => !!o.always || (o.begun ? o.begun() : o.picked().size > 0);
   const fixed = (el: HTMLElement): boolean => !!o.fixed?.(el);
   /** Whether what was pressed says by itself that it picks: the mark, or the grip around it. */
   const marks = (x: Element): boolean => !!x.closest(MARK) || !!(o.grip && x.closest(o.grip));
