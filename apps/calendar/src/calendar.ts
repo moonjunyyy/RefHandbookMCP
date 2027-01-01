@@ -515,7 +515,8 @@ export async function calendar(): Promise<void> {
   /** Another level of time, or another day at this one: a day named is the day the view is about. */
   function show(v: View, day?: string): void {
     if (day) { anchor = fromServer(day); selected = day; }
-    else if (view === 'month') anchor = fromServer(selected.slice(0, 7) === monthKey() ? selected : monthKey() === today.slice(0, 7) ? today : `${monthKey()}-01`);
+    else if (view === 'month') anchor = fromServer(inView(selected) ? selected : inView(today) ? today
+      : selected.slice(0, 7) === monthKey() ? selected : monthKey() === today.slice(0, 7) ? today : `${monthKey()}-01`);
     if (v === 'month') toMonth(anchor.getFullYear(), anchor.getMonth() + 1, false);
     view = v;
     remember(); drawHead(); draw();
@@ -607,6 +608,14 @@ export async function calendar(): Promise<void> {
   function topRow(): HTMLElement | undefined {
     const y = weeksBox.scrollTop + wds.offsetHeight;
     return rows().find(r => r.offsetTop + r.offsetHeight / 2 > y);
+  }
+  /** The day's week is in the scroller's view (the middle of its row between the weekday names and the bottom): a month's
+   * title follows the row at the top, so the month shown may be the one before the row a day stands in. */
+  function inView(day: string): boolean {
+    const r = day ? weeksBox.querySelector<HTMLElement>(`.cal-day[data-day="${day}"]`)?.parentElement : null;
+    if (!r) return false;
+    const mid = r.offsetTop + r.offsetHeight / 2;
+    return mid > weeksBox.scrollTop + wds.offsetHeight && mid < weeksBox.scrollTop + weeksBox.clientHeight;
   }
   /** The days of the month shown are plain and in the tab order, the rest dim. */
   function dim(): void {
