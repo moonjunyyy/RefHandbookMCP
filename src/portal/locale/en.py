@@ -316,6 +316,7 @@ LANG: dict[str, str] = {
     '폴더마다 점수를 매겨 높은 것부터 제안합니다. 첫 제안이 약하면 다른 쪽으로 보내, 그쪽의 말을 앞에 둘 수 있습니다. 고른 다음으로 이어지면 고른 폴더를 변수로 써서 그 안의 폴더로 나눌 수 있습니다.': 'Gives every folder a score and suggests the highest first. When the first is weak it can send the photo on, and what is said there comes first. Once a folder is picked it can lead on as well: the folder picked is a variable there, so the photos can be divided into the folders in it.',
     'zip 이 아닌 묶음은 열지 않습니다. zip 으로 다시 묶어 주세요.': 'Archives other than zip are not opened. Pack it as a zip.',
     '그림이 들어 있지 않은 zip 입니다. zip 안에 든 zip 은 열지 않습니다.': 'This zip holds no pictures. A zip inside a zip is not opened.',
+    '정보가 가장 많은 것': 'the one that says the most of itself',
     '정리된 폴더에 있는 것': 'the one in a sorted folder',
     '가장 오래된 것': 'the oldest one',
     '경로가 가장 짧은 것': 'the one with the shortest path',

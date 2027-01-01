@@ -100,6 +100,13 @@ CREATE TABLE IF NOT EXISTS guess (  -- of a photo that waits: what the policy sa
     lead    INTEGER NOT NULL DEFAULT 0, -- the photo those like it stand around, for want of a folder; 0: none
     round   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS faces (  -- of a photo the picture alone, whatever else its file says: two whose small pictures are one are looked at whole
+    id      INTEGER PRIMARY KEY,
+    small   TEXT NOT NULL,             -- its small picture as one number
+    whole   TEXT NOT NULL DEFAULT ''   -- the picture itself, point for point, where another file's small one is the same; '?': it could not be read
+);
+CREATE INDEX IF NOT EXISTS faces_small ON faces(small);
+CREATE INDEX IF NOT EXISTS faces_whole ON faces(whole) WHERE whole != '';
 CREATE TABLE IF NOT EXISTS gone (id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -120,6 +127,8 @@ CREATE INDEX IF NOT EXISTS gone_at ON gone(at);
 CREATE TRIGGER IF NOT EXISTS photos_came AFTER INSERT ON photos BEGIN UPDATE photos SET at = {_TURN} WHERE id = NEW.id; END;
 CREATE TRIGGER IF NOT EXISTS photos_changed AFTER UPDATE OF {SHOWS} ON photos BEGIN UPDATE photos SET at = {_TURN} WHERE id = NEW.id; END;
 CREATE TRIGGER IF NOT EXISTS photos_other AFTER UPDATE OF size, mtime ON photos BEGIN UPDATE photos SET hash = '' WHERE id = NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS faces_other AFTER UPDATE OF size, mtime ON photos BEGIN DELETE FROM faces WHERE id = NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS faces_went AFTER DELETE ON photos BEGIN DELETE FROM faces WHERE id = OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS photos_went AFTER DELETE ON photos BEGIN
     INSERT OR REPLACE INTO gone VALUES (OLD.id, {_TURN}); DELETE FROM judged WHERE id = OLD.id; DELETE FROM asked WHERE id = OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS stirred_came AFTER INSERT ON photos WHEN EXISTS (SELECT 1 FROM asked) BEGIN {_STIRRED.format("NEW")} END;
@@ -147,6 +156,10 @@ STRAY = f"{_ELSEWHERE} AND {_PLAIN}"
 DOUBT = f"{_ELSEWHERE} AND NOT ({_PLAIN}) AND m.n > {OTHERS_IN}"
 LEVELS = {"plain": STRAY, "less": DOUBT}
 ANSWERS = 40  # of the last answers to what was not plain, by which a person sees whether it is worth going on
+
+
+# what is in a photo's file, as far as it is told apart from others: a file as large as no other is its own
+_WHAT = "CASE WHEN p.hash = '' OR p.hash GLOB '[~?]*' THEN 'i' || p.id ELSE p.hash END"
 
 
 def is_picture(name: str) -> bool:
@@ -233,7 +246,7 @@ class Index:
         self.lock = threading.RLock()
         self.line: tuple[Any, deque[int]] = (None, deque())  # what is still to be read, in its order (`unread`)
         self.past: dict[bool, int | None] = {}  # the photo lent last, from either end (`lend`)
-        self.lines_same: dict[tuple[bool, bool], deque[Any]] = {}  # the files that are as large as another (`unhashed`)
+        self.lines_same: dict[tuple[Any, ...], deque[Any]] = {}  # the files that are as large as another (`unhashed`)
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA synchronous = OFF")  # made again if it is lost
         self.db.executescript(TABLES)
@@ -546,6 +559,7 @@ class Index:
         with self.writes():
             self.db.execute("DELETE FROM zip_same WHERE hash GLOB '[?]*' OR NOT EXISTS (SELECT 1 FROM zips z WHERE z.path = zip_same.path AND z.size = zip_same.size AND z.mtime = zip_same.mtime)")
             self.db.execute("UPDATE photos SET hash = '' WHERE hash GLOB '[?]*'")
+            self.db.execute("UPDATE faces SET whole = '' WHERE whole = '?'")
             for t in ("photos", "zip_same"):
                 self.db.execute(f"UPDATE {t} SET ends = CASE WHEN hash GLOB '~*' THEN hash ELSE '' END WHERE ends = '?' OR ends = '' AND hash GLOB '~*'")
         self.lines_same.clear()
@@ -586,13 +600,58 @@ class Index:
             self.db.executemany(f"UPDATE {t} SET ends = ?, hash = CASE WHEN hash = '' OR hash GLOB '[~?]*' THEN ? ELSE hash END WHERE {key} = ? AND size = ? AND mtime = ?",
                                 [(h if h[:1] == "~" else h[:1] if h[:1] == "?" else "", h, k, s, m) for k, s, m, h in got])
 
-    def alike(self) -> tuple[list[list[tuple[int, str, int, float]]], list[list[tuple[int, str, int, float]]]]:
-        """The files that are one and the same, together: (id, path, size, mtime) of the photos, and of the zips (id 0)."""
+    def alike(self, books: Iterable[str] = ()) -> tuple[list[list[tuple[int, str, int, float]]], list[list[tuple[int, str, int, float]]]]:
+        """The files that are one and the same, together: (id, path, size, mtime) of the photos, and of the zips (id 0). A page of
+        `books` (folders of the place) is no copy of another: a book has its empty ones."""
+        out, of = self.outside(list(books))
         with self.lock:
-            photos = self.db.execute("SELECT hash, id, path, size, mtime FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' AND (hash, size) IN "
-                                     "(SELECT hash, size FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1) ORDER BY hash, path").fetchall()
+            photos = self.db.execute(f"SELECT hash, id, path, size, mtime FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' AND {out} AND (hash, size) IN "
+                                     f"(SELECT hash, size FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' AND {out} GROUP BY hash, size HAVING COUNT(*) > 1) ORDER BY hash, path", (*of, *of)).fetchall()
             zips = self.db.execute("SELECT hash, 0, path, size, mtime FROM zip_same WHERE hash != '' AND hash NOT GLOB '[~?]*' AND (hash, size) IN (SELECT hash, size FROM zip_same GROUP BY hash, size HAVING COUNT(*) > 1) ORDER BY hash, path").fetchall()
         return tuple([[r[1:] for r in same] for _, same in groupby(rows, key=lambda r: r[0])] for rows in (photos, zips))  # type: ignore[return-value]
+
+    # ── files with one and the same picture
+    def unfaced(self, n: int) -> list[int]:
+        """Photos whose small picture was not written down as a number yet; a page in a zip is no file."""
+        with self.lock:
+            line = self.lines_same.setdefault((False, False, "small"), deque())
+            if not line:
+                line.extend(i for i, f in self.db.execute("SELECT id, folder FROM photos WHERE read = 1 AND wrong = '' AND id NOT IN (SELECT id FROM faces)") if not zipped(f))
+            return [line.popleft() for _ in range(min(n, len(line)))]
+
+    def faced(self, got: list[tuple[int, str]]) -> None:
+        with self.writes():
+            self.db.executemany("INSERT OR REPLACE INTO faces (id, small) SELECT id, ? FROM photos WHERE id = ? AND read = 1", [(small_, i) for i, small_ in got])
+
+    def unpictured(self, n: int) -> list[tuple[int, str, int, float]]:
+        """Photos whose small picture is another's whose file is not the same: (id, path, size, mtime)."""
+        with self.lock:
+            line = self.lines_same.setdefault((True, False, "small"), deque())
+            if not line:
+                line.extend(i for i, in self.db.execute(f"SELECT id FROM faces WHERE whole = '' AND small IN (SELECT f.small FROM faces f JOIN photos p ON p.id = f.id GROUP BY f.small HAVING COUNT(DISTINCT {_WHAT}) > 1)"))
+            while line:
+                some = [line.popleft() for _ in range(min(n, len(line)))]
+                if got := [r for i in some if (r := self.db.execute("SELECT p.id, p.path, p.size, p.mtime FROM photos p JOIN faces f ON f.id = p.id WHERE p.id = ? AND f.whole = ''", (i,)).fetchone())]:
+                    return got
+        return []
+
+    def pictured(self, got: list[tuple[int, int, float, str]]) -> None:
+        """(the photo, its size and its time when it was asked for, its picture as a number)."""
+        with self.writes():
+            self.db.executemany("UPDATE faces SET whole = ? WHERE id = ? AND EXISTS (SELECT 1 FROM photos WHERE id = faces.id AND size = ? AND mtime = ?)", [(w, i, s, m) for i, s, m, w in got])
+
+    def _pictures(self, books: Iterable[str]) -> tuple[str, list[str]]:
+        """The pictures that are in several files of which not all are the same."""
+        out, of = self.outside(list(books))
+        return f"SELECT f.whole FROM faces f JOIN photos p ON p.id = f.id WHERE f.whole != '' AND f.whole != '?' AND {out} GROUP BY f.whole HAVING COUNT(DISTINCT {_WHAT}) > 1", of
+
+    def same_picture(self, books: Iterable[str] = ()) -> list[list[tuple[int, str, int, float, int]]]:
+        """The files with one picture, together, where they are not all the same file: (id, path, size, mtime, how much each says of
+        itself: when, where, by which camera)."""
+        (some, of), (out, off) = self._pictures(books), self.outside(list(books))
+        with self.lock:
+            rows = self.db.execute(f"SELECT f.whole, p.id, p.path, p.size, p.mtime, p.own + (p.lat IS NOT NULL) + (p.camera != '') FROM faces f JOIN photos p ON p.id = f.id WHERE f.whole IN ({some}) AND {out} ORDER BY f.whole, p.path", (*of, *off)).fetchall()
+        return [[r[1:] for r in same] for _, same in groupby(rows, key=lambda r: r[0])]
 
     # ── what does not fit
     def judged(self) -> dict[int, tuple[str, str, int]]:
@@ -688,15 +747,18 @@ class Index:
         with self.lock:
             return self.db.execute(f"SELECT id, score, own FROM ({LEVELS[level]}) WHERE folder = ? AND best = ? ORDER BY score - own DESC, id LIMIT ?", (folder, best, n)).fetchall()
 
-    def piles(self, going: bool = False) -> dict[str, int]:
+    def piles(self, going: bool = False, books: Iterable[str] = ()) -> dict[str, int]:
         """How many do not fit where they are, how many sets of files are one and the same, and how many photos were held to the
         policy so far: while the worker goes on a count that takes long is not made anew each time."""
-        what, now = self.turn, time.monotonic()
+        what, now = (self.turn, tuple(books)), time.monotonic()
         if self._piled[2] and (self._piled[0] == what or going and now < self._piled[1]):
             return dict(self._piled[2])
         with self.lock:
             astray = self.db.execute(f"SELECT COUNT(*) FROM ({STRAY})").fetchone()[0]
-            same = sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {t} WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1)").fetchone()[0] for t in ("photos", "zip_same"))
+            (out, of), (pictures, off) = self.outside(list(books)), self._pictures(books)
+            same = sum(self.db.execute(f"SELECT COUNT(*) FROM ({q})", with_).fetchone()[0] for q, with_ in (
+                (f"SELECT 1 FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' AND {out} GROUP BY hash, size HAVING COUNT(*) > 1", of),
+                ("SELECT 1 FROM zip_same WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1", ()), (pictures, off)))
             judged = self.db.execute("SELECT COUNT(*) FROM judged").fetchone()[0]
             less = self.db.execute(f"SELECT COUNT(*) FROM ({DOUBT})").fetchone()[0]
         end = time.monotonic()

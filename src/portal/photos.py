@@ -28,7 +28,7 @@
                                  away that do not fit where they are; of=folder&folder=&inside=1: all of a folder, sorted again (inside:
                                  into the folders in it alone)
     POST   …/libraries/<id>/right {photos, right?}        these are where they belong, whatever the policy says (right false: not any more)
-    GET    …/libraries/<id>/same?of=photos|zips&by=       the files that are one and the same, and which of each would be kept
+    GET    …/libraries/<id>/same?of=photos|pictures|zips&by=   the files that are one and the same, or those with one and the same picture, and which of each would be kept
     POST   …/libraries/<id>/same {of, by, keep?, but?, batch?}   the others go to the trash of their place, taken back like a move
     POST   …/libraries/<id>/move {moves: [{id, to, own?}]}   put photos into folders (one whose name is taken gets another; own: the person's own choice)
     GET    …/libraries/<id>/moves · POST …/undo {batch}   what was moved lately · take one back
@@ -103,6 +103,7 @@ SHELVED = 5000  # books of a library a person's place is kept in, and folders th
 WAYS = {"lay": ("auto", "one", "two", "down"), "way": ("ltr", "rtl"), "fit": ("page", "width"), "cover": (True, False), "halve": (True, False)}  # web/shared/1/reader.ts How
 
 KEEP = {"placed": N_("정리된 폴더에 있는 것"), "old": N_("가장 오래된 것"), "short": N_("경로가 가장 짧은 것")}  # which of the files that are one and the same is kept
+FULLEST = ("full", N_("정보가 가장 많은 것"))  # and of those with one picture, before these: the one that says the most of itself
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS libraries (
@@ -910,7 +911,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                             "book": photozip.zipped(f) or photoindex.within(f, books)}
                            for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))
         return {**said(lib), "ro": ro, "there": there(uid, lib), **at.counts(pages(lib), busy), **kept.reading(lib.id, uid), "waiting": int(put.waiting.sum()), "put": int(put.decided.sum()), "walked": walked, "working": busy,
-                "looks": {"ready": m is not None, "here": bool(m and threads)}, "piles": {**at.piles(busy), "judge": int((judge & ~put.decided).sum() if len(put.decided) else judge.sum())}, "held": held(at),
+                "looks": {"ready": m is not None, "here": bool(m and threads)}, "piles": {**at.piles(busy, pages(lib)), "judge": int((judge & ~put.decided).sum() if len(put.decided) else judge.sum())}, "held": held(at),
                 "folders": s.keep("said", folders)}
 
     @app.get(f"{ONE}/now")
@@ -1295,32 +1296,39 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         return {"n": len(paths)}
 
     # ── files that are one and the same
-    def order_of(lib: Library, by: str) -> Callable[[tuple[int, str, int, float]], tuple[Any, ...]]:
+    def order_of(lib: Library, by: str, of: str) -> Callable[[tuple[Any, ...]], tuple[Any, ...]]:
         """Which of several is kept: the first in this order."""
         come, off = set(lib.inbox), {x for x in lib.leave if x}
 
         def placed(path: str) -> int:
             f = label(path.rpartition("/")[0], lib.path)
             return 2 if photoindex.waits(f, come) else 0 if photoindex.within(f, off) else 1  # what is left alone is not taken from, if another may be
+        if of == "pictures" and by not in KEEP:
+            return lambda x: (-x[4], -x[2], placed(x[1]), x[3], natural(x[1]))
         return {"placed": lambda x: (placed(x[1]), x[3], len(x[1]), natural(x[1])), "old": lambda x: (x[3], placed(x[1]), len(x[1]), natural(x[1])),
                 "short": lambda x: (x[1].count("/"), len(x[1]), x[3], natural(x[1]))}[by if by in KEEP else "placed"]
+
+    def sets_of(lib: Library) -> dict[str, list[list[tuple[Any, ...]]]]:
+        at, books = index_of(lib), pages(lib)
+        photos, zips = at.alike(books)
+        return {"photos": photos, "pictures": at.same_picture(books), "zips": zips}  # type: ignore[dict-item]
 
     @app.get(f"{ONE}/same")
     def same(request: Request, lid: str):
         lib, q = library(reach.gate(request), lid), request.query_params
-        zips = q.get("of") == "zips"
-        both = index_of(lib).alike()
-        sets, order, at = both[zips], order_of(lib, q.get("by", "")), whole(q, "offset", 10 ** 9)
+        every = sets_of(lib)
+        of = q.get("of") if q.get("of") in every else "photos"
+        sets, order, at = every[of], order_of(lib, q.get("by", ""), of), whole(q, "offset", 10 ** 9)
         s = shelf(lib)
-        row = {int(x): i for i, x in enumerate(s.ids)} if not zips and sets else {}
+        row = {int(x): i for i, x in enumerate(s.ids)} if of != "zips" and sets else {}
         some = [sorted(x, key=order) for x in sets[at:at + COPIES]]
-        return {"of": "zips" if zips else "photos", "photos": len(both[0]), "zips": len(both[1]), "files": sum(len(x) - 1 for x in sets), "bytes": sum((len(x) - 1) * x[0][2] for x in sets), "offset": at,
-                "keep": [[k, t(v)] for k, v in KEEP.items()],
-                "sets": [[(shown(s, row[i]) if i in row else {"id": i, "name": p.rpartition("/")[2], "folder": label(p.rpartition("/")[0], lib.path)}) | {"path": p, "size": n, "mtime": m} for i, p, n, m in x] for x in some]}
+        return {"of": of, **{k: len(v) for k, v in every.items()}, "files": sum(len(x) - 1 for x in sets), "bytes": sum(sum(f[2] for f in x) - min(x, key=order)[2] for x in sets), "offset": at,
+                "keep": [[k, t(v)] for k, v in ([FULLEST] if of == "pictures" else []) + list(KEEP.items())],
+                "sets": [[(shown(s, row[i]) if i in row else {"id": i, "name": p.rpartition("/")[2], "folder": label(p.rpartition("/")[0], lib.path)}) | {"path": p, "size": n, "mtime": m} for i, p, n, m, *_ in x] for x in some]}
 
     @app.post(f"{ONE}/same")
     async def clear(request: Request, lid: str):
-        """Of the files that are one and the same one is kept, the others go to the trash: MOVES files at the most, `more` says how
+        """Of the files that are one and the same, or that have one picture, one is kept, the others go to the trash: MOVES files at the most, `more` says how
         many sets are left. Each is looked at once more: one that is not what it was when it was found stays."""
         uid = reach.gate(request)
         lib = library(uid, lid)
@@ -1331,9 +1339,10 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             batch = uuid.uuid4().hex[:12]
 
         def go() -> dict[str, Any]:
-            st, order = place(uid, lib), order_of(lib, str(d.get("by") or ""))
+            of = str(d.get("of") or "photos")
+            st, order = place(uid, lib), order_of(lib, str(d.get("by") or ""), of)
             st.writable()
-            sets = [x for x in index_of(lib).alike()[d.get("of") == "zips"] if not any(f[1] in but for f in x)]
+            sets = [x for x in sets_of(lib).get(of, []) if not any(f[1] in but for f in x)]
             done: list[tuple[str, str]] = []
             left, freed, seen = [], 0, 0
             for x in sets:
@@ -1344,7 +1353,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                 if st.stamp(first[1]) != (first[2], first[3]):
                     left.append({"path": first[1], "why": t("그사이에 바뀐 파일이 있어 그대로 두었습니다.")})
                     continue
-                for _, path, size, mtime in rest:
+                for _, path, size, mtime, *_ in rest:
                     if st.stamp(path) != (size, mtime):
                         left.append({"path": path, "why": t("그사이에 바뀐 파일이 있어 그대로 두었습니다.")})
                         continue
