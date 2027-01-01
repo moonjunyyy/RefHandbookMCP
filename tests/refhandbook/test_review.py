@@ -301,6 +301,11 @@ def test_what_an_item_is_about_and_what_was_written_from_it_are_read_by_query(w)
     got = query_api.query(f"SELECT l.how, l.target, i.response FROM item_links l JOIN items i ON i.id = {q['id']}"
                           f" WHERE l.item = {carried['id']} ORDER BY l.how")
     assert f"answers\titem:{q['id']}\tthe user: keep it" in got and f"on\t{h1}\tthe user: keep it" in got
+    # counted, or read by id alone (k_queue's rowid): the authorizer sees the table by its bare name (report 4b1dff0d4f8e)
+    assert query_api.query("SELECT count(*) FROM items").splitlines()[-1] == "1 row"
+    assert query_api.query(f"SELECT id FROM items WHERE id = {q['id']}").splitlines()[1:] == [str(q["id"]), "1 row"]
+    assert query_api.query("SELECT count(*) FROM item_links").splitlines()[-1] == "1 row"
+    assert query_api.query("SELECT i.id FROM items i WHERE i.id IN (SELECT item FROM item_links) LIMIT 1").splitlines()[-1] == "1 row"
     with pytest.raises(Exception, match="no such column: session"):
         query_api.query("SELECT session FROM items")
     with pytest.raises(Exception):

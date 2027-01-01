@@ -95,20 +95,32 @@ HINT = ("query takes one SELECT (WITH … SELECT too) over " + ", ".join(TABLES)
 def _authorizer(db: sqlite3.Connection):  # noqa: ANN202
     """SELECT, the readable tables and the listed functions; nothing else. A table read with no column named
     (count(*)) is reported by its bare name, a table of the query's own (a WITH clause) included: such a
-    name is allowed unless the store has a table called that."""
+    name is allowed unless the store has a table called that. A table whose columns are listed in COLUMNS is
+    reported by its bare name too when it is counted or its rowid is read (items.id is k_queue's INTEGER PRIMARY
+    KEY): that shows no column it keeps back, so it is allowed. What it denies is kept on `allow.denied`, so a
+    refusal can say what it was (SQLite's own word for a PRAGMA, an ATTACH or a write is only 'not authorized')."""
     stored = {r[0] for r in db.execute("SELECT name FROM sqlite_master UNION SELECT name FROM sqlite_temp_master")}
     stored |= {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"}
 
     def allow(action: int, a: str | None, b: str | None, _db: str | None, _inner: str | None) -> int:
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
             return sqlite3.SQLITE_OK
-        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and a not in stored)):
+        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and (a not in stored or a in COLUMNS))):
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_FUNCTION and (b or "").lower() in FUNCTIONS:
             return sqlite3.SQLITE_OK
+        allow.denied = _DENIED.get(action, "a statement other than SELECT") + (f" {a}" if action == sqlite3.SQLITE_PRAGMA and a else "")  # type: ignore[attr-defined]
         return sqlite3.SQLITE_DENY
 
+    allow.denied = ""  # type: ignore[attr-defined]
     return allow
+
+
+# What a denied action is, in words: the ones SQLite reports only as 'not authorized'.
+_DENIED = {sqlite3.SQLITE_PRAGMA: "PRAGMA", sqlite3.SQLITE_ATTACH: "ATTACH", sqlite3.SQLITE_DETACH: "DETACH",
+           sqlite3.SQLITE_TRANSACTION: "a transaction", sqlite3.SQLITE_READ: "a table of the store not shown here",
+           sqlite3.SQLITE_FUNCTION: "a function not in the list", sqlite3.SQLITE_INSERT: "a write (INSERT)",
+           sqlite3.SQLITE_UPDATE: "a write (UPDATE)", sqlite3.SQLITE_DELETE: "a write (DELETE)"}
 
 
 def _connection(hb: object) -> sqlite3.Connection:
@@ -185,7 +197,8 @@ def query(
     graphs.G()  # the graph is attached (and current) before it is read
     db = _connection(hb)
     deadline = time.monotonic() + SECONDS
-    db.set_authorizer(_authorizer(db))
+    auth = _authorizer(db)
+    db.set_authorizer(auth)
     db.set_progress_handler(lambda: time.monotonic() > deadline, 2000)
     try:
         cur = db.execute(sql)
@@ -196,6 +209,8 @@ def query(
         if "interrupt" in str(e).lower():
             raise HandbookError(f"query: stopped after {SECONDS:g} s. Narrow it (a WHERE on topic, a bound on a "
                                 "recursion).") from e
+        if str(e) == "not authorized" and auth.denied:  # type: ignore[attr-defined]
+            raise HandbookError(f"query: not authorized: {auth.denied} is not allowed here. " + HINT) from e  # type: ignore[attr-defined]
         raise HandbookError(f"query: {e}. " + HINT) from e
     finally:
         db.set_progress_handler(None, 0)
