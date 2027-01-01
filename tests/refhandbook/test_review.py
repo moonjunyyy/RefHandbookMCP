@@ -156,6 +156,18 @@ def test_a_seat_left_undone_at_the_end_goes_back_to_be_handed_again(w):
     assert tuple(r) == ("review", "ready", "") and workqueue.kept_for(graphs.G(), seat) == ""
 
 
+def test_a_seat_of_a_session_that_ran_out_goes_back_and_the_next_session_is_handed_it(w, monkeypatch):
+    w.topic()
+    work_api.add(w.s, "claim", "A 는 B 이다", "geo", by="user")
+    t = new_conversation()
+    seat = [r[0] for r in seats() if r[4] == t][0]
+    workqueue.ack(t, seat, outcome="later", next=False)  # put back: it stays with t
+    graphs.G().db.execute("UPDATE k_sessions SET active = active - ? WHERE id = ?", (work_api.IDLE + 60, t))
+    nxt = new_conversation()  # start ends t (ran out, not by end): its seat is handed again
+    r = rows("SELECT lane, state, session FROM k_queue WHERE id = ?", seat)[0]
+    assert r[0] == "session" and r[2] == nxt and r[1] in ("ready", "leased")  # handed (it may be taken at once)
+
+
 # ── the expert's seat: the user's choice (U72) ───────────────────────────
 
 def four_answered(w):

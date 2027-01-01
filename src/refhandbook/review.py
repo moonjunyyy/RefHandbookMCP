@@ -129,6 +129,7 @@ def assign(g: Graph, sid: str, now: float, role: str = "") -> list[str]:
         return []
     workqueue.ensure(g)
     told = collect(g, now)
+    stranded(g)
     conv = _conversation(g, sid)
     handed = []
     for r in g.db.execute("SELECT q.id, q.parent FROM k_queue q JOIN k_queue c ON c.id = q.parent"
@@ -156,6 +157,17 @@ def give_back(g: Graph, row: dict[str, Any]) -> bool:
     g.db.execute("UPDATE k_queue SET lane = ?, session = '', state = 'ready', lease_session = NULL,"
                  " lease_until = NULL WHERE id = ?", (LANE, row["id"]))
     return True
+
+
+def stranded(g: Graph) -> int:
+    """Seats still held in the lane 'session' of a session that is over (one that ran out, not ended by end, or is gone):
+    each goes back as end gives it back, so the next session is handed it. How many went back."""
+    rows = g.db.execute("SELECT q.* FROM k_queue q LEFT JOIN k_sessions s ON s.id = q.session"
+                        " WHERE q.lane = 'session' AND q.ref LIKE ? AND q.state IN ('ready', 'leased')"
+                        " AND (s.id IS NULL OR s.closed IS NOT NULL)", (f"{REF}%",)).fetchall()
+    for r in rows:
+        give_back(g, dict(r))
+    return len(rows)
 
 
 def _clause_is(g: Graph, nid: str, token: str) -> bool:
