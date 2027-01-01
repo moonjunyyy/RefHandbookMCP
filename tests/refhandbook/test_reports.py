@@ -158,6 +158,14 @@ def test_a_run_that_calls_what_its_container_has_not_got_is_counted_once(desk, m
     assert [(r["text"], r["n"], r["at"]) for r in kept.list("root", True)] == [("no such command in the container: /usr/bin/time", 2, "sandbox")]
 
 
+def test_a_file_a_command_printed_is_no_word_of_the_shell():
+    # sed of a test that holds the shell's lines: they are in the output only; what the shell says is in the error
+    assert reports.streams_of_the_shell("sed -n 40,62p tests/refhandbook/test_reports.py") == ("stderr",)
+    assert reports.streams_of_the_shell("make 2>&1 | tail -5") == ("stdout", "stderr")
+    assert reports.streams_of_the_shell("make |& tail") == ("stdout", "stderr")
+    assert reports.streams_of_the_shell("") == ("stdout", "stderr")  # a script: not known
+
+
 def test_one_persons_reports_a_day_have_an_end_and_what_is_counted_does_not_use_them_up(tmp_path, monkeypatch):
     monkeypatch.setattr(reports, "PER_DAY", 3)
     r = Reports(tmp_path / "b.db")

@@ -190,8 +190,9 @@ def _note_missing(ws: Workspace, j: dict[str, Any]) -> None:
     _NOTED[j["id"]] = None
     while len(_NOTED) > 512:
         _NOTED.pop(next(iter(_NOTED)))
-    tail = "\n".join(ws.output(j, which)[-65536:] for which in ("stdout", "stderr"))
-    for c in reports.missing_commands(tail.encode(), _line_of(ws, j)):
+    line = _line_of(ws, j)
+    tail = "\n".join(ws.output(j, which)[-65536:] for which in reports.streams_of_the_shell(line))
+    for c in reports.missing_commands(tail.encode(), line):
         reports.seen(f"no such command in the container: {c}", at="sandbox")
 
 

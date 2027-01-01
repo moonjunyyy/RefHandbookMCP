@@ -136,6 +136,7 @@ class Reports:
 _MISSING = re.compile(rb"^\S+: (?:line )?\d+: ([\w./+-]{1,60}): (?:command not found|not found|No such file or directory)\r?$", re.M)
 _NOT_A_COMMAND = re.compile(r"^(?:-|\.|/(?!usr/|bin/|sbin/|opt/))|\.\w{1,4}$")  # an option (`$PY -m x` with $PY empty), a path of the person's own, a file by its suffix
 _PATH = re.compile(r"(?<![\w'\"`])(?:~|\.{1,2})?/?(?:[\w.@+-]+/)+[\w.@+-]*|(?<!\S)/[\w.@+-]+|(?<!\S)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,4}(?=[:,; ])")  # a file or a folder
+_ERR_TO_OUT = re.compile(r"2>&1|\|&|&>|>&\s*/dev/stdout")  # the error sent where the output goes
 _WORD = re.compile(r"[^\W\d_]{2,}")
 _IDS = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`|\b(?:job:|n:|S)?[0-9a-f]*\d[\w:.-]*\b")
 
@@ -145,6 +146,13 @@ def missing_commands(output: bytes, line: str = "") -> list[str]:
     command because it stood in back quotes there (`sorry` in a message in double quotes) is no command that is missing."""
     found = (m.group(1).decode("ascii", "replace") for m in _MISSING.finditer(output))
     return list(dict.fromkeys(c for c in found if not _NOT_A_COMMAND.search(c) and c not in in_back_quotes(line)))
+
+
+def streams_of_the_shell(line: str) -> tuple[str, ...]:
+    """Where a run's shell said what it has not got: its standard error, and its standard output only where the command
+    line sends the error there (2>&1, |&) or is a script's ('': not known). A file a command prints (cat, sed, git diff of
+    a test that holds such lines) is in the output, and is no word of the shell's."""
+    return ("stdout", "stderr") if not line or _ERR_TO_OUT.search(line) else ("stderr",)
 
 
 def in_back_quotes(line: str) -> set[str]:
