@@ -92,6 +92,7 @@ run('fine', async ({ page, step, sleep, open, shot }) => {
   await page.keyboard.press('Escape');
   await page.waitForSelector('dialog.whole', { state: 'detached' });
   await page.click('.shot .shot-open');
+  await page.waitForFunction(() => { const i = document.querySelector('dialog.whole img'); return i?.complete && i.naturalWidth > 900; });  // the small one stands in until then, and is not the same to the dot
   await still();
   step('다시 열어도 그대로다', apart(await dots(page, at), night) < 1.5);
   await page.click('dialog.whole [aria-label="보기 다듬기"]');
