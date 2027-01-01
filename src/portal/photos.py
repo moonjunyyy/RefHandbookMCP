@@ -60,6 +60,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -300,6 +301,18 @@ CREATE TABLE IF NOT EXISTS photo_right (
 );
 """
 
+PUT = """
+CREATE TABLE IF NOT EXISTS photo_put (
+    library TEXT NOT NULL,
+    path    TEXT NOT NULL,
+    folder  TEXT NOT NULL,
+    own     INTEGER NOT NULL,
+    uid     TEXT NOT NULL,
+    at      REAL NOT NULL,
+    PRIMARY KEY (library, path)
+);
+"""
+
 WHY = {photozip.EMPTY: N_("그림이 들어 있지 않은 zip 입니다. zip 안에 든 zip 은 열지 않습니다."), photozip.OTHER: N_("zip 이 아닌 묶음은 열지 않습니다. zip 으로 다시 묶어 주세요."), "stopped": N_("읽는 도중에 멈춘 파일입니다."), photozip.LOCKED: N_("암호가 걸린 zip 입니다."), photozip.PACKED: N_("여기서 풀지 못하는 방식으로 압축한 zip 입니다. 보통 방식(Deflate)이나 압축 없이 다시 묶어 주세요."),
        photozip.BROKEN: N_("zip 을 열 수 없습니다. 파일이 온전한지 확인해 주세요."), photozip.LARGE: N_("너무 커서 읽지 않습니다."), photozip.TORN: N_("zip 안의 이 쪽이 온전하지 않습니다.")}
 
@@ -399,6 +412,11 @@ class Kept:
             self.change(lib, **{k: v for k, v in new.items() if v != getattr(lib, k)})
         files = {a: b for a, b, _ in moves}
         with self.lock:
+            for p, f, *more in self.db.execute("SELECT path, folder, own, uid, at FROM photo_put WHERE library = ?", (lib.id,)).fetchall():
+                if (c := files.get(p) or now(p), g := now(f) if f else f) != (p, f):
+                    self.db.execute("DELETE FROM photo_put WHERE library = ? AND path = ?", (lib.id, p))
+                    if c.rpartition("/")[0] != g:  # else it is there now
+                        self.db.execute("INSERT OR REPLACE INTO photo_put VALUES (?,?,?,?,?,?)", (lib.id, c, g, *more))
             self.db.executemany("DELETE FROM photo_right WHERE library = ? AND path = ?", [(lib.id, a) for a, _, many in moves if not many])  # it was right where it was
             if folders:
                 for p, in self.db.execute("SELECT path FROM photo_right WHERE library = ?", (lib.id,)).fetchall():
@@ -411,7 +429,7 @@ class Kept:
     def remove(self, lib: Library) -> None:
         with self.lock:
             self.db.execute("DELETE FROM libraries WHERE id = ?", (lib.id,))
-            for table in ("photo_moves", "photo_reading", "photo_ways", "photo_right"):
+            for table in ("photo_moves", "photo_reading", "photo_ways", "photo_right", "photo_put"):
                 self.db.execute(f"DELETE FROM {table} WHERE library = ?", (lib.id,))
 
     # ── photos the person said are where they belong, whatever the policy says
@@ -425,6 +443,20 @@ class Kept:
                 self.db.executemany("INSERT OR REPLACE INTO photo_right VALUES (?,?,?,?)", [(lib, p, uid, time.time()) for p in paths])
             else:
                 self.db.executemany("DELETE FROM photo_right WHERE library = ? AND path = ?", [(lib, p) for p in paths])
+
+    # ── where the person decided that photos go, while their files are where they were
+    def puts(self, lib: str) -> dict[str, tuple[str, bool]]:
+        """Of each such photo (its path) the folder of the place, and whether that was the person's own choice, not the policy's. In the order it was decided."""
+        with self.lock:
+            return {p: (f, bool(own)) for p, f, own in self.db.execute("SELECT path, folder, own FROM photo_put WHERE library = ? ORDER BY at, rowid", (lib,))}
+
+    def put(self, lib: str, uid: str, to: dict[str, tuple[str, bool]]) -> None:
+        with self.lock:
+            self.db.executemany("INSERT OR REPLACE INTO photo_put VALUES (?,?,?,?,?,?)", [(lib, p, f, int(own), uid, time.time()) for p, (f, own) in to.items()])
+
+    def unput(self, lib: str, paths: Iterable[str]) -> None:
+        with self.lock:
+            self.db.executemany("DELETE FROM photo_put WHERE library = ? AND path = ?", [(lib, p) for p in paths])
 
     def moved(self, lib: str, batch: str, uid: str, pairs: list[tuple[str, str]]) -> None:
         now = time.time()
@@ -662,7 +694,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             return None
         said = eye()
         return {"index": str(index_of(lib).folder), "root": str(root), "top": lib.path, "inbox": lib.inbox, "books": lib.books, "leave": lib.leave, "threads": max(1, threads), "walk": walk,
-                "model": str(folder) if said and threads else "", "policy": None if "" in lib.books else lib.policy, "used": used(lib), "right": kept.right(lib.id)}
+                "model": str(folder) if said and threads else "", "policy": None if "" in lib.books else lib.policy, "used": used(lib), "right": kept.right(lib.id), "put": {p: f for p, (f, _) in kept.puts(lib.id).items()}}
 
     hands = Hands(run, due, lambda: [x.id for x in kept.all()])
 
@@ -690,6 +722,22 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         with open_lock:
             shelves[lib.id] = (made, now, now, out)
         return out
+
+    arranged: dict[str, tuple[photorules.Shelf, Any, photorules.Shelf]] = {}
+
+    def puts(lib: Library) -> dict[int, tuple[str, bool]]:
+        """The photos the person decided on: the folder, as the library names it, and whether it was their own choice."""
+        was = kept.puts(lib.id)
+        ids = index_of(lib).ids(list(was)) if was else {}
+        return {ids[p]: (label(f, lib.path), own) for p, (f, own) in was.items() if p in ids}
+
+    def arrange(lib: Library) -> photorules.Shelf:
+        """The photos where the person has decided that they go: what the sorting goes by. Everywhere else they are where their files are."""
+        s, put = shelf(lib), puts(lib)
+        had = arranged.get(lib.id)
+        if had is None or had[0] is not s or had[1] != put:
+            had = arranged[lib.id] = s, put, s.placed({i: f for i, (f, _) in put.items()})
+        return had[2]
 
     def anew(lib: Library) -> None:
         """What a page asks for next is made of the rows as they are now, whatever the worker is at."""
@@ -795,7 +843,8 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         out = []
         for lib in kept.of(reach.owners(uid)):
             n, waiting, faces = index_of(lib).glance(lib.path, lib.inbox, lib.books)
-            out.append({**said(lib), "there": there(uid, lib), "photos": n, "waiting": waiting, "faces": faces, "working": hands.busy(lib.id)})
+            put = len(kept.puts(lib.id))
+            out.append({**said(lib), "there": there(uid, lib), "photos": n, "put": put, "waiting": max(0, waiting - put), "faces": faces, "working": hands.busy(lib.id)})
         return {"libraries": out, "places": places, "looks": eye() is not None}
 
     @app.get(f"{PREFIX}/at")
@@ -852,14 +901,16 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         n = np.bincount(s.folder, minlength=len(s.folders)) if len(s) else np.zeros(0, int)
         cover = {f: int(s.ids[i]) for f, i in s.covers.items()}
         m = eye() if "" not in lib.books else None
+        put = arrange(lib)
+        judge = put.examples & ~np.isin(put.ids, list(at.ids(kept.right(lib.id)).values()))  # of whom it is asked whether they fit
 
         def folders() -> list[dict[str, Any]]:
             inbox, books = set(lib.inbox), set(lib.books)
             return sorted(({"path": f, "n": int(n[i]), "cover": cover[i], "waiting": photoindex.waits(f, inbox), "target": bool(s.target[i]),
                             "book": photozip.zipped(f) or photoindex.within(f, books)}
                            for i, f in enumerate(s.folders)), key=lambda x: photorules.way(x["path"]))
-        return {**said(lib), "ro": ro, "there": there(uid, lib), **at.counts(pages(lib), busy), **kept.reading(lib.id, uid), "waiting": int(s.waiting.sum()), "walked": walked, "working": busy,
-                "looks": {"ready": m is not None, "here": bool(m and threads)}, "piles": {**at.piles(busy), "judge": int(s.examples.sum())}, "held": held(at),
+        return {**said(lib), "ro": ro, "there": there(uid, lib), **at.counts(pages(lib), busy), **kept.reading(lib.id, uid), "waiting": int(put.waiting.sum()), "put": int(put.decided.sum()), "walked": walked, "working": busy,
+                "looks": {"ready": m is not None, "here": bool(m and threads)}, "piles": {**at.piles(busy), "judge": int((judge & ~put.decided).sum() if len(put.decided) else judge.sum())}, "held": held(at),
                 "folders": s.keep("said", folders)}
 
     @app.get(f"{ONE}/now")
@@ -1071,22 +1122,20 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
 
     @app.get(f"{ONE}/suggest")
     def suggest(request: Request, lid: str):
-        """Photos (ROUND of them, by the time they were taken), together by the folder each would go to first: those that wait, or
-        those of a folder that is sorted again, as if they were not put away yet. One that would come to where it is stays."""
+        """Photos together by the folder each would go to first: those that wait (`pool`), those that do not fit where they are (`astray`),
+        or ROUND of those of a folder that is sorted again, as if they were not put away yet. One that would come to where it is stays."""
         lib, q = library(reach.gate(request), lid), request.query_params
-        s = shelf(lib)
+        s = arrange(lib)
         if q.get("of") == "astray":
-            return astray(lib, s, whole(q, "offset", 10 ** 9))
+            return astray(lib, s, whole(q, "offset", 10 ** 9), "less" if q.get("level") == "less" else "plain")
         if s.examples.sum() > 1 and lib.trial.get("eye") != (now_eye := held(index_of(lib))["eye"]):  # counted on folders that were others
-            kept.change(lib, trial=photorules.trial(lib.policy, s) | {"eye": now_eye})
-        again = folder_name(q.get("folder")) if q.get("of") == "folder" else None
-        inside = again is not None and q.get("inside") == "1"
-        if again is None:
-            rows = np.flatnonzero(s.waiting)
-        else:
-            of = np.array([under(f, again) for f in s.folders], bool)
-            right = set(kept.right(lid))
-            rows = np.array([i for i in np.flatnonzero(of[s.folder] & (s.target[s.folder] | s.waiting)) if f"{s.paths[s.folder[i]]}/{s.names[i]}".lstrip("/") not in right], np.int64)
+            kept.change(lib, trial=photorules.trial(lib.policy, shelf(lib)) | {"eye": now_eye})
+        if q.get("of") != "folder":
+            return pool(lib, s, whole(q, "offset", 10 ** 9))
+        again, inside = folder_name(q.get("folder")), q.get("inside") == "1"
+        of = np.array([under(f, again) for f in s.folders], bool)
+        right = set(kept.right(lid))
+        rows = np.array([i for i in np.flatnonzero(of[s.folder] & (s.target[s.folder] | s.waiting)) if not (len(s.decided) and s.decided[i]) and f"{s.paths[s.folder[i]]}/{s.names[i]}".lstrip("/") not in right], np.int64)
         rows = rows[np.argsort(np.nan_to_num(s.taken[rows], nan=np.inf), kind="stable")]
         at = whole(q, "offset", 10 ** 9)
         some = rows[at:at + ROUND]
@@ -1095,48 +1144,106 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         stay = 0
         for k in range(0, len(some), 128):
             part = some[k:k + 128]
-            went = photorules.walk(lib.policy, s.only(again) if inside else s, part) if again is None else photorules.again(lib.policy, s, part, again if inside else None)
+            went = photorules.again(lib.policy, s, part, again if inside else None)
             for i, to, way, got in zip(part, went.folders, went.ways, went.known.got):
-                if again is not None:
-                    own = s.folders[s.folder[i]]
-                    if not to or to[0]["folder"] == own:
-                        stay += 1
-                        continue
-                    to = [x for x in to if x["folder"] != own]
-                first = to[0] if to else {"folder": None, "new": False, "score": 0}
-                g = groups.setdefault(first["folder"] if to else "", {"folder": first["folder"], "new": first["new"], "photos": []})
-                g["photos"].append(shown(s, i) | {"to": to, "way": way, "got": got, "sure": first["score"] >= sure})
-        order = sorted(groups.values(), key=lambda g: (g["folder"] is None, -sum(p["sure"] for p in g["photos"]), -len(g["photos"])))
+                own = s.folders[s.folder[i]]
+                if not to or to[0]["folder"] == own:
+                    stay += 1
+                    continue
+                to = [x for x in to if x["folder"] != own]
+                g = groups.setdefault(to[0]["folder"], {"kind": "folder", "folder": to[0]["folder"], "new": to[0]["new"], "photos": []})
+                g["photos"].append(shown(s, i) | {"to": to, "way": way, "got": got, "sure": to[0]["score"] >= sure})
+        order = sorted(groups.values(), key=lambda g: (-sum(p["sure"] for p in g["photos"]), -len(g["photos"])))
         return {"total": len(rows), "offset": at, "round": len(some), "stay": stay, "groups": order, "sure": lib.trial.get("sure"), "unseen": int((s.norm[some] == 0).sum())}
 
-    def astray(lib: Library, s: photorules.Shelf, at: int) -> dict[str, Any]:
+    def pool(lib: Library, s: photorules.Shelf, at: int) -> dict[str, Any]:
+        """The photos that wait, all of them, so that what can be said of some is not behind those of which nothing can: first the folders
+        the policy has for them, the surest before the others; then photos that have no folder but are of a kind (`kin`); then those with a folder that is
+        hardly one, or that a rule puts out (`loose`); and at the end those of which nothing is known. ROUND photos at the most, from the group `at` on."""
+        ix, rows = index_of(lib), np.flatnonzero(s.waiting)
+        rows = rows[np.argsort(np.nan_to_num(s.taken[rows], nan=np.inf), kind="stable")]
+        ids = s.ids[rows].tolist()
+
+        def asked(some: np.ndarray) -> dict[int, dict[str, Any]]:
+            return {int(s.ids[r]): x for k in range(0, len(some), 128) for r, x in zip(some[k:k + 128], photorules.guess(lib.policy, s, some[k:k + 128]))}
+        if len(rows) <= photorules.DIRECT:
+            said = asked(rows)
+            alone = np.array([r for r, i in zip(rows, ids) if photorules.unsure(said[i])], np.int64)
+            lead = dict(zip(s.ids[alone].tolist(), photorules.kin(s, alone).tolist())) if len(alone) else {}
+        else:
+            had = ix.guesses()
+            new = asked(np.array([r for r, i in zip(rows[::-1], ids[::-1]) if i not in had][:photorules.DIRECT], np.int64))  # the worker has not come to them yet
+            ix.guess(list(new.items()), 0)
+            said, lead = {i: x for i, (x, _, _) in had.items()} | new, {i: k for i, (_, k, _) in had.items()}
+        sure = (lib.trial.get("sure") or {}).get("score", 2)
+        groups: dict[tuple[str, Any], dict[str, Any]] = {}
+        n = dict.fromkeys(("sure", "maybe", "kin", "weak", "none"), 0)
+        for r, i in zip(rows, ids):
+            x = said.get(i) or {"to": [], "way": [], "got": {}, "loose": False}
+            first = x["to"][0] if x["to"] else None
+            if first and not photorules.unsure(x):
+                kind, key = "sure" if first["score"] >= sure else "maybe", ("folder", first["folder"])
+            elif lead.get(i):
+                kind, key = "kin", ("kin", lead[i])
+            else:
+                kind, key = ("weak", ("weak", (first["folder"], x["loose"]))) if first else ("none", ("none", ""))
+            n[kind] += 1
+            g = groups.setdefault(key, {"kind": key[0], "folder": first["folder"] if first and key[0] != "kin" else None, "new": bool(first and first["new"] and key[0] != "kin"), "loose": x["loose"] and key[0] == "weak", "sure": 0, "sum": 0.0, "rows": []})
+            g["sure"] += kind == "sure"
+            g["sum"] += first["score"] if first else 0.0
+            g["rows"].append((r, i, x))
+        rank = {"folder": 0, "kin": 1, "weak": 2, "none": 3}
+        order = sorted(groups.values(), key=lambda g: (rank[g["kind"]], -g["sure"], -(g["sum"] / len(g["rows"])) if g["kind"] == "weak" else 0, -len(g["rows"])))
+        out, count = [], 0
+        for g in order[at:]:
+            if count >= ROUND:
+                break
+            some = g.pop("rows")
+            if g["kind"] == "kin":  # the folders that are nearest to them all the same, and how a new one may begin
+                near: dict[str, dict[str, Any]] = {}
+                for _, _, x in some:
+                    for to in x["to"]:
+                        one = near.setdefault(to["folder"], {"folder": to["folder"], "new": to["new"], "loose": x["loose"], "score": 0.0})
+                        one["score"] += to["score"] / len(some)
+                g["near"] = [x | {"score": round(x["score"], 3)} for x in sorted(near.values(), key=lambda x: -x["score"])[:3]]
+                g["hint"] = photorules.begins(s, np.array([r for r, _, _ in some]))
+            g |= {"n": len(some), "ids": [i for _, i, _ in some[:MOVES]],
+                  "photos": [shown(s, r) | {"to": x["to"], "way": x["way"], "got": x["got"], "sure": g["kind"] == "folder" and x["to"][0]["score"] >= sure} for r, _, x in some[:TOGETHER]]}
+            del g["sum"]
+            out.append(g)
+            count += min(len(some), TOGETHER)
+            at += 1
+        return {"total": len(rows), "pairs": len(order), "offset": at, "round": count, "groups": out, "counts": n, "sure": lib.trial.get("sure"), "unseen": int((s.norm[rows] == 0).sum())}
+
+    def astray(lib: Library, s: photorules.Shelf, at: int, level: str) -> dict[str, Any]:
         """The photos put away that do not fit where they are (the worker held them to the policy), together by the folder they are
-        in and the one they would go to."""
+        in and the one they would go to. `level`: those that do not plainly, or the ones that are doubtful ("less"): these are next, once the
+        plain ones are seen to, so that it goes on for as long as the policy would have a photo elsewhere."""
         ix = index_of(lib)
-        pairs, there_, out, n = ix.strays(), set(s.paths), [], 0
+        pairs, there_, out, n = ix.strays(level), set(s.paths), [], 0
         for own, best, many, _, enough in pairs[at:]:
             if n >= ROUND:
                 break
-            few = ix.stray(own, best, TOGETHER)
+            few = ix.stray(own, best, TOGETHER, level)
             ids = np.array([x for x, _, _ in few], np.int64)
             rows = np.searchsorted(s.ids, ids)
             ok = rows < len(s)
             ok[ok] &= s.ids[rows[ok]] == ids[ok]
             to, why = label(best, lib.path), ix.why([x for x, _, _ in few])
-            photos = [shown(s, i) | {"to": [{"folder": to, "score": score, "new": best not in there_, "why": why.get(int(s.ids[i]), [])}], "way": [], "got": {}, "sure": True, "here": had}
+            photos = [shown(s, i) | {"to": [{"folder": to, "score": score, "new": best not in there_, "why": why.get(int(s.ids[i]), [])}], "way": [], "got": {}, "sure": level == "plain", "here": had}
                       for i, good, (_, score, had) in zip(rows, ok, few) if good]
             if photos:
-                out.append({"folder": to, "from": label(own, lib.path), "new": best not in there_, "n": many, "enough": enough, "photos": photos})
+                out.append({"kind": "astray", "folder": to, "from": label(own, lib.path), "new": best not in there_, "n": many, "enough": enough, "photos": photos})
             n += len(photos)
             at += 1
-        return {"total": sum(p[2] for p in pairs), "pairs": len(pairs), "offset": at, "groups": out, "sure": None, "unseen": 0, "plainly": photoindex.PLAINLY, "enough": [photoindex.HARDLY_SURE, photoindex.SURELY]}
+        return {"total": sum(p[2] for p in pairs), "pairs": len(pairs), "offset": at, "groups": out, "level": level, "answers": json.loads(ix.said("answers") or "[]"), "sure": None, "unseen": 0, "plainly": photoindex.PLAINLY, "enough": [photoindex.HARDLY_SURE, photoindex.SURELY]}
 
     @app.get(f"{ONE}/why")
     def why(request: Request, lid: str):
         """What speaks for a folder in the case of one photo, rule by rule, beside what does for the folder it is in (where it waits:
         for none), with the photos of each that are most like it. Asked of the folders as they are now."""
         lib, q = library(reach.gate(request), lid), request.query_params
-        s = shelf(lib)
+        s = arrange(lib)
         row = np.flatnonzero(s.ids == whole(q, "photo", 2 ** 62))
         if not len(row):
             raise PhotoError(404, t("그런 사진이 없습니다."))
@@ -1178,6 +1285,8 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             raise PhotoError(400, t("사진을 고르세요 (한 번에 {n}장까지).", n=MOVES))
         at, belongs = index_of(lib), d.get("right") is not False
         paths = at.paths(ids)
+        if belongs:
+            at.answered(ids, False)
         kept.belong(lid, uid, list(paths.values()), belongs)
         at.unjudge(list(paths))
         at.changed()
@@ -1326,6 +1435,104 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             return out
         return await anyio.to_thread.run_sync(go)
 
+    # ── decided first, and the files after it
+    def decide_(uid: str, lib: Library, to: dict[int, tuple[str, bool]]) -> int:
+        """These photos go there, says the person: it counts at once, as an example to the others, and their files stay where they are
+        until the disk is brought to it. One that is there already is where it belongs. How many it was said of."""
+        ix, s = index_of(lib), arrange(lib)
+        paths, was = ix.paths(list(to)), {int(s.ids[r]): s.paths[s.folder[r]] for r in np.flatnonzero(np.isin(s.ids, list(to)))}
+        ix.answered(list(paths), True)
+        put, stay, stir = {}, [], defaultdict(int)
+        for i, p in paths.items():
+            folder, own = full(to[i][0], lib.path), to[i][1]
+            if folder == p.rpartition("/")[0]:
+                stay.append(p)
+            elif not photozip.zipped(p):
+                put[p] = folder, own
+            for f in {folder, was.get(i, folder)} if folder != was.get(i) else ():
+                stir[f] += 1
+        kept.unput(lib.id, stay)
+        kept.belong(lib.id, uid, stay)
+        kept.put(lib.id, uid, put)
+        ix.unjudge(list(paths))
+        ix.stir_up(stir)
+        ix.changed()
+        return len(put) + len(stay)
+
+    @app.post(f"{ONE}/decide")
+    async def decide(request: Request, lid: str):
+        """{moves: [{id, to, own?}]}, or {sure: true}: all that the policy is sure of. {photos}: these are undecided again; {all: true}: all are."""
+        uid = reach.gate(request)
+        lib = library(uid, lid)
+        d = await reach.body_of(request)
+        place(uid, lib).writable()
+        asked = d.get("moves")
+
+        def go() -> dict[str, Any]:
+            if asked is not None:
+                if not isinstance(asked, list) or not asked or len(asked) > MOVES or not all(isinstance(m, dict) for m in asked):
+                    raise PhotoError(400, t("옮길 사진을 고르세요 (한 번에 {n}장까지).", n=MOVES))
+                n = decide_(uid, lib, {whole(m, "id", 2 ** 62): (folder_name(m.get("to")), m.get("own") is True) for m in asked})
+            elif d.get("sure") is True:
+                s, at, to = arrange(lib), 0, {}
+                while (got := pool(lib, s, at))["groups"]:
+                    to |= {p["id"]: (g["folder"], False) for g in got["groups"] if g["kind"] == "folder" for p in g["photos"] if p["sure"]}
+                    at = got["offset"]
+                n = decide_(uid, lib, to) if to else 0
+            else:
+                was, ix = puts(lib), index_of(lib)
+                ids = list(was) if d.get("all") is True else [x for x in d.get("photos") or [] if x in was]
+                paths = ix.paths(ids)
+                kept.unput(lib.id, paths.values())
+                stir: dict[str, int] = defaultdict(int)
+                for i, p in paths.items():
+                    for f in (full(was[i][0], lib.path), p.rpartition("/")[0]):
+                        stir[f] += 1
+                ix.stir_up(stir)
+                ix.changed()
+                n = len(ids)
+            if n:
+                hands.ask(lid, walk=False)
+            return {"n": n, "put": len(puts(lib))}
+        return await anyio.to_thread.run_sync(go)
+
+    @app.get(f"{ONE}/decided")
+    def decided(request: Request, lid: str):
+        """What was decided and is not on the disk yet, together by from where to where."""
+        lib = library(reach.gate(request), lid)
+        s, there_ = shelf(lib), set(shelf(lib).folders)
+        groups: dict[tuple[str, str], dict[str, Any]] = {}
+        row = {int(x): i for i, x in enumerate(s.ids)}
+        for i, (to, _) in (was := puts(lib)).items():
+            if i in row:
+                own = s.folders[s.folder[row[i]]]
+                groups.setdefault((own, to), {"kind": "put", "from": own, "folder": to, "new": to not in there_, "ids": []})["ids"].append(i)
+        order = sorted(groups.values(), key=lambda g: -len(g["ids"]))
+        return {"total": len(was), "groups": [g | {"n": len(g["ids"]), "ids": g["ids"][:MOVES], "photos": [shown(s, row[i]) for i in g["ids"][:TOGETHER]]} for g in order[:ROUND]]}
+
+    @app.post(f"{ONE}/apply")
+    async def apply(request: Request, lid: str):
+        """Brings the disk to what was decided: MOVES files at the most, `more` says how many are left; `but`: these stay, for they could not
+        be moved. One batch for all of it (`batch`), which is taken back like a move."""
+        uid = reach.gate(request)
+        lib = library(uid, lid)
+        d = await reach.body_of(request)
+        but, batch = {str(x) for x in d.get("but") or []}, str(d.get("batch") or "")
+        if not re.fullmatch(r"[0-9a-f]{12}", batch):
+            batch = uuid.uuid4().hex[:12]
+
+        def go() -> dict[str, Any]:
+            was = {p: x for p, x in kept.puts(lid).items() if p not in but}
+            some = dict(list(was.items())[:MOVES])
+            out = put(uid, lib, [(p, f"{f}/{p.rpartition('/')[2]}".lstrip("/")) for p, (f, _) in some.items()], batch)
+            went = out.pop("went")
+            kept.belong(lid, uid, [went[p] for p, (_, own) in some.items() if own and p in went])
+            kept.unput(lid, went)
+            if went:
+                hands.ask(lid, walk=False)
+            return out | {"batch": batch, "more": len(was) - len(some)}
+        return await anyio.to_thread.run_sync(go)
+
     @app.get(f"{ONE}/moves")
     def moves(request: Request, lid: str):
         lib = library(reach.gate(request), lid)
@@ -1335,7 +1542,8 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
     async def undo(request: Request, lid: str):
         uid = reach.gate(request)
         lib = library(uid, lid)
-        batch = str((await reach.body_of(request)).get("batch") or "")
+        d = await reach.body_of(request)
+        batch = str(d.get("batch") or "")
 
         def go() -> dict[str, Any]:
             pairs = kept.batch(lib.id, batch)
@@ -1344,7 +1552,10 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
             place(uid, lib).writable()
             kept.undone(lib.id, batch)  # first: it says where they were put, not where they are now
             out = put(uid, lib, [(b, a) for a, b in pairs], "")
-            del out["went"]
+            went = out.pop("went")
+            if d.get("decided") is True:  # as it was before the disk was brought to it
+                kept.put(lib.id, uid, {went[b]: (b.rpartition("/")[0], False) for _, b in pairs if b in went})
+                index_of(lib).changed()
             return out
         return await anyio.to_thread.run_sync(go)
 

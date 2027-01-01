@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS stirred (  -- the folders that are not what they were
     n       INTEGER NOT NULL,          -- since all photos were asked
     new     INTEGER NOT NULL           -- since those were whom it concerns first
 );
+CREATE TABLE IF NOT EXISTS guess (  -- of a photo that waits: what the policy says of it (portal/photorules.py guess), when more wait than are asked as a page opens
+    id      INTEGER PRIMARY KEY,
+    said    TEXT NOT NULL,             -- {to, way, got, loose}
+    lead    INTEGER NOT NULL DEFAULT 0, -- the photo those like it stand around, for want of a folder; 0: none
+    round   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS gone (id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -120,6 +126,8 @@ CREATE TRIGGER IF NOT EXISTS stirred_came AFTER INSERT ON photos WHEN EXISTS (SE
 CREATE TRIGGER IF NOT EXISTS stirred_went AFTER DELETE ON photos WHEN EXISTS (SELECT 1 FROM asked) BEGIN {_STIRRED.format("OLD")} END;
 CREATE TRIGGER IF NOT EXISTS stirred_moved AFTER UPDATE OF folder ON photos WHEN OLD.folder != NEW.folder AND EXISTS (SELECT 1 FROM asked) BEGIN {_STIRRED.format("OLD")} {_STIRRED.format("NEW")} END;
 CREATE TRIGGER IF NOT EXISTS stirred_looks AFTER UPDATE OF look ON photos WHEN OLD.look IS NOT NEW.look AND OLD.folder = NEW.folder AND EXISTS (SELECT 1 FROM asked) BEGIN {_STIRRED.format("NEW")} END;
+CREATE TRIGGER IF NOT EXISTS guess_went AFTER DELETE ON photos BEGIN DELETE FROM guess WHERE id = OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS guess_moved AFTER UPDATE OF folder ON photos WHEN OLD.folder != NEW.folder BEGIN DELETE FROM guess WHERE id = NEW.id; END;
 DROP INDEX IF EXISTS photos_folder;
 """
 
@@ -129,11 +137,16 @@ SURELY, HARDLY_SURE = 0.7, 0.3  # what is asked of the other folder at the most,
 OTHERS_IN = 3  # photos besides it that a folder holds at the least, to have a say
 # of the photos that are where they were when they were judged, those another folder has plainly more of
 _ENOUGH = f"MAX({HARDLY_SURE}, MIN(COALESCE(f.sure, 1), {SURELY}))"  # asked of the other folder: what it has of its own photos, one with another
-STRAY = f"""SELECT j.id, j.folder, j.best, j.score, j.own, {_ENOUGH} AS enough FROM judged j JOIN photos p ON p.id = j.id AND p.folder = j.folder
+_ELSEWHERE = f"""SELECT j.id, j.folder, j.best, j.score, j.own, {_ENOUGH} AS enough FROM judged j JOIN photos p ON p.id = j.id AND p.folder = j.folder
     LEFT JOIN (SELECT folder, AVG(own) AS sure FROM judged GROUP BY folder) f ON f.folder = j.best
     JOIN (SELECT folder, COUNT(*) AS n FROM judged GROUP BY folder) m ON m.folder = j.folder
-    WHERE j.best != j.folder AND j.own * {PLAINLY} <= j.score
-      AND (j.score >= 0.999 OR (j.score >= {_ENOUGH} AND m.n > {OTHERS_IN}))"""
+    WHERE j.best != j.folder AND j.score > j.own"""
+_PLAIN = f"j.own * {PLAINLY} <= j.score AND (j.score >= 0.999 OR (j.score >= {_ENOUGH} AND m.n > {OTHERS_IN}))"
+STRAY = f"{_ELSEWHERE} AND {_PLAIN}"
+# and those the policy would put elsewhere too, but not so plainly: what is asked about next, the most doubtful first
+DOUBT = f"{_ELSEWHERE} AND NOT ({_PLAIN}) AND m.n > {OTHERS_IN}"
+LEVELS = {"plain": STRAY, "less": DOUBT}
+ANSWERS = 40  # of the last answers to what was not plain, by which a person sees whether it is worth going on
 
 
 def is_picture(name: str) -> bool:
@@ -626,19 +639,54 @@ class Index:
         with self.lock:
             return {i: json.loads(r[0] or "[]") for i in pids if (r := self.db.execute("SELECT why FROM asked WHERE id = ?", (i,)).fetchone())}
 
-    def strays(self) -> list[tuple[str, str, int, float, float]]:
+    def stir_up(self, folders: dict[str, int]) -> None:
+        """So many photos came into these folders or went out of them, as far as the sorting goes: their files stay."""
+        with self.writes():
+            for f, n in folders.items():
+                self.db.execute("INSERT INTO stirred VALUES (?, ?, ?) ON CONFLICT (folder) DO UPDATE SET n = n + excluded.n, new = new + excluded.new", (f, n, n))
+
+    # ── what is said of the photos that wait
+    def guesses(self) -> dict[int, tuple[dict[str, Any], int, int]]:
+        """Of each that was asked about: what was said, the one it stands around, and in which round."""
+        with self.lock:
+            return {i: (json.loads(said), lead, r) for i, said, lead, r in self.db.execute("SELECT id, said, lead, round FROM guess")}
+
+    def guess(self, rows: list[tuple[int, dict[str, Any]]], round_: int) -> None:
+        with self.writes():
+            self.db.executemany("INSERT INTO guess (id, said, round) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET said = excluded.said, round = excluded.round", [(i, json.dumps(x, separators=(",", ":"), ensure_ascii=False), round_) for i, x in rows])
+
+    def leads(self, lead: dict[int, int]) -> None:
+        with self.writes():
+            self.db.execute("UPDATE guess SET lead = 0 WHERE lead != 0")
+            self.db.executemany("UPDATE guess SET lead = ? WHERE id = ?", [(k, i) for i, k in lead.items() if k])
+
+    def unguess(self, pids: Iterable[int] | None = None) -> None:
+        with self.writes():
+            if pids is None:
+                self.db.execute("DELETE FROM guess")
+            else:
+                self.db.executemany("DELETE FROM guess WHERE id = ?", [(i,) for i in pids])
+
+    def answered(self, pids: list[int], moved: bool) -> None:
+        """A person said of these where they belong: of the ones that were not plainly out of place it is kept whether they went."""
+        with self.lock:
+            n = self.db.execute(f"SELECT COUNT(*) FROM ({DOUBT}) WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(pids),)).fetchone()[0]
+        if n:
+            self.say("answers", json.dumps([*json.loads(self.said("answers") or "[]"), *[int(moved)] * n][-ANSWERS:]))
+
+    def strays(self, level: str = "plain") -> list[tuple[str, str, int, float, float]]:
         """What does not fit, folder by folder: (the folder photos are in, the one the policy says, how many, how plainly, what was
         asked of that one). A photo is named when the other folder has as much of it as that folder has of its own photos, one with another, and PLAINLY
         times what the one it is in has: so a folder whose photos are hard to tell asks for less (confident learning: Northcutt,
         Jiang and Chuang, 2021). Measured on two public sets of 8,000 photos in 100 folders, a twentieth of them put into another
         folder: 95 and 99 % of those were found, and 87 and 96 % of what was named was one."""
         with self.lock:
-            return self.db.execute(f"SELECT folder, best, COUNT(*), SUM(score - own), MIN(enough) FROM ({STRAY}) GROUP BY folder, best ORDER BY 4 DESC").fetchall()
+            return self.db.execute(f"SELECT folder, best, COUNT(*), {'SUM' if level == 'plain' else 'AVG'}(score - own), MIN(enough) FROM ({LEVELS[level]}) GROUP BY folder, best ORDER BY 4 DESC").fetchall()
 
-    def stray(self, folder: str, best: str, n: int) -> list[tuple[int, float, float]]:
+    def stray(self, folder: str, best: str, n: int, level: str = "plain") -> list[tuple[int, float, float]]:
         """Those of one folder that go to one other, the plainest first: with how much that one has of it, and its own."""
         with self.lock:
-            return self.db.execute(f"SELECT id, score, own FROM ({STRAY}) WHERE folder = ? AND best = ? ORDER BY score - own DESC, id LIMIT ?", (folder, best, n)).fetchall()
+            return self.db.execute(f"SELECT id, score, own FROM ({LEVELS[level]}) WHERE folder = ? AND best = ? ORDER BY score - own DESC, id LIMIT ?", (folder, best, n)).fetchall()
 
     def piles(self, going: bool = False) -> dict[str, int]:
         """How many do not fit where they are, how many sets of files are one and the same, and how many photos were held to the
@@ -650,8 +698,9 @@ class Index:
             astray = self.db.execute(f"SELECT COUNT(*) FROM ({STRAY})").fetchone()[0]
             same = sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {t} WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1)").fetchone()[0] for t in ("photos", "zip_same"))
             judged = self.db.execute("SELECT COUNT(*) FROM judged").fetchone()[0]
+            less = self.db.execute(f"SELECT COUNT(*) FROM ({DOUBT})").fetchone()[0]
         end = time.monotonic()
-        self._piled = what, end + min(PILED, WORTH * (end - now)), {"astray": astray, "same": same, "judged": judged}
+        self._piled = what, end + min(PILED, WORTH * (end - now)), {"astray": astray, "less": less, "same": same, "judged": judged}
         return dict(self._piled[2])
 
     # ── what stands where

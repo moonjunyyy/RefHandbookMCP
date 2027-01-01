@@ -37,7 +37,7 @@ from calendar import monthrange
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
@@ -91,6 +91,7 @@ class Shelf:
     top: str = ""  # and the library's own
     turn: int = 0  # of the index, when it was made (portal/photoindex.py)
     right: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # the person said of these that they are where they belong
+    decided: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # where they stand here is what the person decided, not where the file is (`placed`)
     eye: Eye | None = None  # how the person's folders taught it to look (portal/photoeye.py); None: as the model sees
     _kept: dict[Any, Any] = field(default_factory=dict, repr=False)
 
@@ -156,6 +157,29 @@ class Shelf:
             into = np.array([f != top and _under(f, top) for f in self.folders], bool)
             return replace(self, target=self.target & into, _kept={k: v for k, v in self._kept.items() if k not in ("examples", "placed", "deep") and not (isinstance(k, tuple) and k[0] in ("line", "only"))})
         return self.keep(("only", top), made)
+
+    def placed(self, put: dict[int, str]) -> Shelf:
+        """The same photos, some of them where the person has decided that they go (id -> the folder, as the library names it), though
+        their files are not there yet: no more to be put away, and examples to the others from then on."""
+        if not put:
+            return self
+        folders, paths, target = list(self.folders), list(self.paths), self.target.tolist()
+        known = {f: i for i, f in enumerate(folders)}
+        ids = np.array(sorted(put), np.int64)
+        rows = np.searchsorted(self.ids, ids)
+        ok = rows < len(self)
+        ok[ok] &= self.ids[rows[ok]] == ids[ok]
+        folder, waiting, decided = self.folder.copy(), self.waiting.copy(), np.zeros(len(self), bool)
+        for i, r in zip(ids[ok].tolist(), rows[ok]):
+            to = put[i]
+            if to not in known:
+                known[to] = len(folders)
+                folders.append(to)
+                paths.append(to[1:] if to.startswith("/") else "/".join(x for x in (self.top, to) if x))
+                target.append(True)
+            folder[r], waiting[r], decided[r] = known[to], False, True
+        return replace(self, folder=folder, folders=folders, paths=paths, target=np.array(target, bool), waiting=waiting, decided=decided,
+                       _kept={k: v for k, v in self._kept.items() if k in ("norm", "seen", "day", "low", "kind", "numbered")})
 
     @property
     def day(self) -> np.ndarray:
@@ -1184,6 +1208,91 @@ def again(p: dict[str, Any], shelf: Shelf, rows: np.ndarray, inside: str | None 
     if inside is not None:
         out.folders = [[x for x in f if x["folder"] != inside and _under(x["folder"], inside)] for f in out.folders]
     return out
+
+
+# ── the photos that wait, and what can be said of each ────────────────────
+
+MAYBE = 0.3  # a first folder with less is no answer: what the photo has in common with others that wait is said before it
+KIN = 3  # photos that stand together for want of a folder, at the least
+SPAN = 31 * DAY  # how far apart in time they may be taken, where that is known
+MOST_KIN = 20_000  # of more, the newest are held to each other
+DIRECT = 400  # photos that wait, of which the service itself says where they go as a page asks; of more the worker does, ahead of it
+
+
+def loosened(p: dict[str, Any]) -> dict[str, Any] | None:
+    """A policy none of whose rules puts a folder out: what had to hold counts much. None: none had to."""
+    if not any(r["on"] and r["how"] == "must" for b in p["blocks"] if b["kind"] == "weigh" for r in b["rules"]):
+        return None
+    return p | {"blocks": [b | {"rules": [r | {"how": "much"} if r["how"] == "must" else r for r in b["rules"]]} if b["kind"] == "weigh" else b for b in p["blocks"]]}
+
+
+def guess(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[dict[str, Any]]:
+    """What the policy says of photos that wait: {to: the folders, best first, way, got, loose}. Where it has no folder, because the
+    rules that must hold leave none, the ones there would be without that (`loose`)."""
+    went = walk(p, shelf, rows)
+    out = [{"to": to, "way": way, "got": got, "loose": False} for to, way, got in zip(went.folders, went.ways, went.known.got)]
+    none = [k for k, x in enumerate(out) if not x["to"]]
+    if none and (free := loosened(p)) is not None:
+        for k, to in zip(none, walk(free, shelf, rows[none]).folders):
+            out[k] |= {"to": to, "loose": bool(to)}
+    return out
+
+
+def unsure(said: dict[str, Any]) -> bool:
+    """Whether what was said of a photo that waits is no answer: no folder, none that the policy allows, or one with too little."""
+    return said["loose"] or not said["to"] or said["to"][0]["score"] < MAYBE
+
+
+def _seen(shelf: Shelf, rows: np.ndarray) -> np.ndarray:
+    return shelf.seen[rows] if shelf.eye is not None else unit(shelf.look[rows])
+
+
+def kindred(shelf: Shelf) -> float:
+    """How alike two photos are that belong together, by the person's folders: what most photos have with the third most like them
+    in the folder they are in."""
+    def asked() -> float:
+        held = np.bincount(shelf.folder[shelf.examples], minlength=len(shelf.folders)) if len(shelf) else np.zeros(0)
+        may = np.flatnonzero(shelf.examples & (held[shelf.folder] > KIN) & (shelf.norm > 0))
+        if len(may) < 20:
+            return 0.6
+        some = np.random.default_rng(3).choice(may, min(len(may), 300), replace=False)
+        _, sims = nearest(shelf, some, KIN, shelf.examples, lambda rows, part: (shelf.folder[part][None] != shelf.folder[rows][:, None]) | (np.arange(len(shelf))[part][None] == rows[:, None]))
+        return float(np.clip(np.quantile(sims[:, -1], 0.4), 0.35, 0.95))
+    return shelf.keep("kindred", asked)
+
+
+def kin(shelf: Shelf, rows: np.ndarray, least: int = KIN) -> np.ndarray:
+    """Which of these photos belong together, by how alike they are and when they were taken: of each the id of the photo its group
+    stands around, 0 for one that is alone. The photo with the most like it gathers them first, so no group is a chain."""
+    lead = np.zeros(len(rows), np.int64)
+    ok = np.flatnonzero(shelf.norm[rows] > 0)
+    if len(ok) > MOST_KIN:
+        ok = np.sort(ok[np.argsort(-np.nan_to_num(shelf.taken[rows[ok]], nan=-np.inf), kind="stable")[:MOST_KIN]])
+    if len(ok) < least:
+        return lead
+    seen, taken, like = _seen(shelf, rows[ok]), shelf.taken[rows[ok]], kindred(shelf)
+    near: list[np.ndarray] = []
+    for i in range(0, len(ok), 1024):
+        close_ = seen[i:i + 1024] @ seen.T >= like
+        close_ &= ~(np.abs(taken[i:i + 1024, None] - taken[None]) > SPAN)  # nan: not known, and nothing against it
+        near += [np.flatnonzero(x) for x in close_]
+    free = np.ones(len(ok), bool)
+    for i in sorted(range(len(ok)), key=lambda i: -len(near[i])):
+        if free[i] and len(mine := near[i][free[near[i]]]) >= least:
+            lead[ok[mine]] = shelf.ids[rows[ok[i]]]
+            free[mine] = False
+    return lead
+
+
+def begins(shelf: Shelf, rows: np.ndarray) -> str:
+    """How a new folder for these begins, where most of the person's folders begin with a day: with theirs, the earliest."""
+    names = [f.rpartition("/")[2] for i, f in enumerate(shelf.folders) if shelf.target[i] and f]
+    for form, of in ((r"(?:19|20)\d{6}([ _-]?)", "{:04d}{:02d}{:02d}"), (r"(?:19|20)\d\d-\d\d-\d\d([ _-]?)", "{:04d}-{:02d}-{:02d}"), (r"(?:19|20)\d\d\.\d\d\.\d\d([ _-]?)", "{:04d}.{:02d}.{:02d}")):
+        hits = [m for n in names if (m := re.match(form, n))]
+        if len(hits) * 2 > len(names) and len(known := shelf.taken[rows][~np.isnan(shelf.taken[rows])]):
+            d = datetime.fromtimestamp(float(known.min()), timezone.utc)
+            return of.format(d.year, d.month, d.day) + (max({m[1] for m in hits}, key=[m[1] for m in hits].count) or "_")
+    return ""
 
 
 ALIKE = 4  # photos of a folder shown as the ones most like another

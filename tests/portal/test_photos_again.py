@@ -31,7 +31,7 @@ def astray(client, h, lid, **asked):
 def test_a_photo_in_the_wrong_folder_is_found_where_it_is(client, key, site):  # noqa: F811
     h, me = as_user(key), site / "data" / "alice" / "사진"
     lid = made(client, h)["id"]
-    assert piles(client, h, lid) == {"astray": 0, "same": 0, "judged": 18, "judge": 18}
+    assert piles(client, h, lid) == {"astray": 0, "less": 0, "same": 0, "judged": 18, "judge": 18}
     wrong = [me / "20240712_산" / f"IMG_{107 + i}.jpg" for i in range(2)]
     for i, p in enumerate(wrong):
         shot(p, RED, f"2024:05:01 11:0{i}:00", "Pixel 9", seed=70 + i)
@@ -75,7 +75,7 @@ def test_a_policy_that_changes_is_held_to_all_of_them_again(client, key, site): 
     g, = astray(client, h, lid)["groups"]
     assert (g["from"], g["folder"], g["new"]) == ("화면", "화면/하나", True)
     client.patch(f"{API}/{lid}", headers=h, json={"leave": ["화면"]})
-    assert piles(client, h, lid) == {"astray": 0, "same": 0, "judged": 12, "judge": 12}  # what is left alone is not asked about
+    assert piles(client, h, lid) == {"astray": 0, "less": 0, "same": 0, "judged": 12, "judge": 12}  # what is left alone is not asked about
 
 
 def test_a_folder_is_sorted_again_into_the_folders_in_it_and_a_second_time_changes_nothing(client, key, site):  # noqa: F811

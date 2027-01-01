@@ -39,7 +39,7 @@ from typing import Any
 import numpy as np
 
 from . import filecore, photoeye, photorules, photozip
-from .photoindex import GONE, LONG, READING, SHORT, Index, full, is_picture, small
+from .photoindex import GONE, LONG, READING, SHORT, Index, full, is_picture, label, small
 
 ENDS = 65536  # bytes of either end of a file, by which most that are as large as another are told apart
 ASKED = 128  # photos held to the policy at once
@@ -409,6 +409,46 @@ def same(at: Index, place: filecore.Storage, ended: threading.Event) -> None:
 # ── those that were put away, held to the policy ──────────────────────────
 
 
+def waiting(at: Index, shelf: photorules.Shelf, d: dict[str, Any], n: dict[str, int], ended: threading.Event, stirred: int) -> None:
+    """Asks of every photo that waits where the policy would have it, and which of them belong together where it has no folder
+    (photorules.guess, kin), when more wait than the service asks about as a page opens (photorules.DIRECT). Once a photo was put somewhere all of
+    them are asked again, for it speaks for the folder it is in now: first those that were never asked, then those the policy was least sure of."""
+    rows = np.flatnonzero(shelf.waiting)
+    if len(rows) <= photorules.DIRECT:
+        return
+    key = hashlib.blake2b(json.dumps([d["policy"], d.get("leave"), d.get("inbox")], sort_keys=True).encode(), digest_size=8).hexdigest()
+    was, had = json.loads(at.said("guessed") or "{}"), at.guesses()
+    if was.get("key") != key:
+        at.unguess()
+        was, had = {"key": key, "round": was.get("round", 0)}, {}
+    ids = shelf.ids[rows]
+    old = np.array([had[i][2] if i in had else 0 for i in ids.tolist()], np.int64)
+    if stirred or was.get("open") or not was["round"]:
+        was |= {"round": was["round"] + (not was.get("open")), "open": True}
+    elif (old > 0).all():
+        return
+    first = np.array([(had[i][0]["to"] or [{"score": 0}])[0]["score"] if i in had else -1.0 for i in ids.tolist()])
+    todo = np.flatnonzero(old < was["round"] if was.get("open") else old == 0)
+    todo = todo[np.lexsort((-np.nan_to_num(shelf.taken[rows[todo]]), first[todo]))]
+    at.say("guessed", json.dumps(was))
+    threads = max(1, int(d.get("threads") or 1))
+    with ThreadPoolExecutor(threads) as pool:
+        for k in range(0, len(todo), ASKED * threads):
+            if ended.is_set():
+                return
+            parts = [rows[todo[i:i + ASKED]] for i in range(k, min(k + ASKED * threads, len(todo)), ASKED)]
+            one = lambda part: photorules.guess(d["policy"], shelf, part)  # noqa: E731
+            got = [one(parts[0]), *pool.map(one, parts[1:])] if not k else list(pool.map(one, parts))
+            at.guess([(int(shelf.ids[r]), x) for part, xs in zip(parts, got) for r, x in zip(part, xs)], was["round"])
+            at.changed()
+    said = at.guesses()
+    alone = np.array([r for r, i in zip(rows, ids.tolist()) if i in said and photorules.unsure(said[i][0])], np.int64)
+    lead = photorules.kin(shelf, alone)
+    at.leads({int(shelf.ids[r]): int(k) for r, k in zip(alone, lead)})
+    at.say("guessed", json.dumps(was | {"open": False}))
+    at.changed()
+
+
 def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> None:
     """Asks of every photo that was put away where the policy would have it now, were it not there yet (photorules.judged): what
     says another folder is shown to the person among what does not fit. A folder is what is in it, so what was said of a photo
@@ -423,7 +463,14 @@ def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Even
     What was said before stands until the photo is asked again. A round that was cut short goes on where it was."""
     marks = at.stirred()  # before the rows: what is stirred from here on is for the next round
     shelf = at.shelf(d["top"], d.get("inbox"), d.get("leave"), d.get("used"), books=d.get("books"), right=d.get("right") or ())
-    rows = np.flatnonzero(shelf.examples & ~shelf.right)
+    if put := d.get("put"):
+        ids = at.ids(list(put))
+        shelf = shelf.placed({i: label(put[p], d["top"]) for p, i in ids.items()})
+    shelf.eye = photoeye.kept(at.folder)
+    waiting(at, shelf, d, n, ended, sum(new for _, new in marks.values()))
+    if ended.is_set():
+        return
+    rows = np.flatnonzero(shelf.examples & ~shelf.right & ~(shelf.decided if len(shelf.decided) else np.zeros(len(shelf), bool)))
     if not len(rows):
         at.say("judged", "")
         return
@@ -459,6 +506,7 @@ def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Even
         at.calmed(stirred, whole)
         at.changed()
     shelf.eye = photoeye.kept(at.folder)
+    shelf.untaught()
     whole, astray = was["among"] is None, at.astray()
     shown = np.array([int(i) in astray for i in shelf.ids[rows]], bool)
     among = set(was["among"] or ())

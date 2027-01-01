@@ -368,7 +368,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "projects": ["9710672e8b3e"],
     "devices": ["7bee3fcac59e"],
     "apps": ["ac92e0111664"],
-    "vault": ["536f41e394ea", "d3caff231f94", "31099c805ff6", "e8f372fb26bc", "ee04d0cdc937", "cdfe79d993d8", "217cc342f95c", "0a2223e97a0a"],
+    "vault": ["536f41e394ea", "d3caff231f94", "31099c805ff6", "e8f372fb26bc", "ee04d0cdc937", "cdfe79d993d8", "217cc342f95c", "0a2223e97a0a", "3299509484ef"],
     "calendar": ["6066b58fb524", "a4c1798be0c3", "7b2b1bed8d3c"],
     "mail": ["144ba26dfb3f"],
     "auth": ["93f34492f35d"],

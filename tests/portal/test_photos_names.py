@@ -68,7 +68,7 @@ def test_photos_whose_names_are_taken_are_moved_with_new_ones_and_taken_back(cli
     client.post(f"{API}/{lid}/look-again", headers=h, json={"all": True})
     settled(client, h, lid)
     piles = client.get(f"{API}/{lid}", headers=h).json()["piles"]
-    assert piles["judge"] - piles["judged"] == 3  # put there by hand, they are right under the names they have
+    assert piles["judge"] == piles["judged"]  # of those put there by hand it is not asked, under the names they have
     # back under the names they had; where one is taken meanwhile, beside it
     shot(me / "나" / "IMG_1.jpg", BLUE, seed=60)
     back = client.post(f"{API}/{lid}/undo", headers=h, json={"batch": r["batch"]}).json()
