@@ -1621,6 +1621,164 @@ def test_a_team_blocks_helpers_run_on_the_model_its_block_says(tmp_path, ks, hel
     assert ("claude-fable-5-1" in brief) == (helper.get("helper_model") == "*") and got in brief
 
 
+def test_a_blocks_safety_is_checked_and_reaches_its_agent_and_the_helpers_under_it(tmp_path, ks):
+    """flows: safety (U57): Gemini's thresholds by category, kept in the API's order; the block's agent and its helpers
+    are asked with them, the conductor is not."""
+    cats = P.GEMINI_SAFETY["categories"]
+    for bad in ({"HARM_CATEGORY_X": "OFF"}, {cats[0]: "SOMETIMES"}, ["OFF"]):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("work", "x", safety=bad)]}, None)
+    kept = flows.check({"steps": [block("work", "x", safety={cats[3]: "BLOCK_ONLY_HIGH", cats[0]: "OFF"})]}, None)
+    assert list(kept["steps"][0]["safety"].items()) == [(cats[0], "OFF"), (cats[3], "BLOCK_ONLY_HIGH")]
+    assert "safety" not in flows.check({"steps": [block("work", "x", safety={})]}, None)["steps"][0]
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    class Asked(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.agent["goal"].split("\n")[0], opts.safety))
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Asked(round_policy(99, spawn={"mode": "fresh", "goal": "a part"}))
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("work", "do the work", team=True, safety={cats[1]: "BLOCK_LOW_AND_ABOVE"})]})
+    asyncio.run(_drive(crew, run))
+    want = {cats[1]: "BLOCK_LOW_AND_ABOVE"}
+    assert len(_helpers(crew, run)) == 1
+    assert {g: x for g, x in asked if g in ("do the work", "a part")} == {"do the work": want, "a part": want}
+    assert all(x is None for g, x in asked if g not in ("do the work", "a part"))
+
+
+def test_gemini_is_sent_the_safety_asked_and_leaves_out_a_category_its_model_refuses():
+    import copy
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    cats = P.GEMINI_SAFETY["categories"]
+    bodies = []
+
+    class Http:
+        async def post(self, url, json, headers):  # noqa: A002 — the request body
+            bodies.append(copy.deepcopy(json))
+            sent = [x["category"] for x in json.get("safetySettings", [])]
+            if "HARM_CATEGORY_JAILBREAK" in sent:
+                i = sent.index("HARM_CATEGORY_JAILBREAK")
+                return Response(400, {}, jsonlib.dumps({"error": {"message": f"Invalid value at 'safety_settings[{i}].category' "
+                    "(type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), \"HARM_CATEGORY_JAILBREAK\""}}).encode())
+            return Response(200, {}, jsonlib.dumps(_ok(P.Gemini())).encode())
+
+    a = P.Gemini()
+    want = {cats[0]: "OFF", cats[4]: "BLOCK_ONLY_HIGH"}
+    step = asyncio.run(a.step(Http(), "", "gemini-old", "sys", [], a.user("hi"), P.Options(safety=want)))
+    assert step.text == "ok" and [b.get("safetySettings") for b in bodies] == [
+        [{"category": cats[0], "threshold": "OFF"}, {"category": cats[4], "threshold": "BLOCK_ONLY_HIGH"}],
+        [{"category": cats[0], "threshold": "OFF"}]]
+    asyncio.run(a.step(Http(), "", "gemini-old", "sys", [], a.user("hi"), P.Options(safety=want)))
+    assert bodies[2]["safetySettings"] == [{"category": cats[0], "threshold": "OFF"}]  # kept for that model: no second 400
+    asyncio.run(a.step(Http(), "", "gemini-x", "sys", [], a.user("hi"), P.Options()))
+    assert "safetySettings" not in bodies[3]  # none asked: the model's defaults
+    # another provider has no such filters: nothing of it is sent
+    c, sent = P.Anthropic(), []
+
+    class Ant:
+        async def post(self, url, json, headers):  # noqa: A002
+            sent.append(json)
+            return Response(200, {}, jsonlib.dumps(_ok(c)).encode())
+
+    asyncio.run(c.step(Ant(), "", "claude-x", "sys", [], c.user("hi"), P.Options(safety=want)))
+    assert "safety" not in jsonlib.dumps(sent[0]).lower()
+
+
+def test_a_blocks_sampling_is_checked_and_reaches_its_agent_and_the_helpers_under_it(tmp_path, ks):
+    """flows: sampling (U61): temperature, top_p and most tokens in their ranges; the block's agent and its helpers are
+    asked with them, the conductor is not."""
+    for bad in ({"temp": 1}, {"temperature": 3}, {"top_p": -0.1}, {"max_output": 1.5}, {"top_p": True}, [0.5]):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("work", "x", sampling=bad)]}, None)
+    kept = flows.check({"steps": [block("work", "x", sampling={"top_p": 0.9, "temperature": 1, "max_output": 4000.0})]},
+                       None)
+    assert kept["steps"][0]["sampling"] == {"temperature": 1.0, "top_p": 0.9, "max_output": 4000}
+    assert "sampling" not in flows.check({"steps": [block("work", "x", sampling={})]}, None)["steps"][0]
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    class Asked(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.agent["goal"].split("\n")[0], (opts.temperature, opts.top_p, opts.max_output)))
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Asked(round_policy(99, spawn={"mode": "fresh", "goal": "a part"}))
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("work", "do the work", team=True,
+                                           sampling={"temperature": 0.7, "max_output": 4000})]})
+    asyncio.run(_drive(crew, run))
+    want = (0.7, None, 4000)
+    assert len(_helpers(crew, run)) == 1
+    assert {g: x for g, x in asked if g in ("do the work", "a part")} == {"do the work": want, "a part": want}
+    assert all(x == (None, None, P.Options().max_output) for g, x in asked if g not in ("do the work", "a part"))
+
+
+def test_each_provider_is_sent_the_sampling_asked_and_leaves_out_what_its_model_refuses():
+    import copy
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    def model(adapter, refuse):
+        bodies = []
+
+        class Http:
+            async def post(self, url, json, headers):  # noqa: A002 — the request body
+                bodies.append(copy.deepcopy(json))
+                said = refuse(json)
+                if said:
+                    return Response(400, {}, jsonlib.dumps({"error": {"type": "invalid_request_error",
+                                                                      "message": said}}).encode())
+                return Response(200, {}, jsonlib.dumps(_ok(adapter)).encode())
+        return Http(), bodies
+
+    both = P.Options(temperature=0.5, top_p=0.9, max_output=3000)
+    # where each provider takes them
+    for a, where in ((P.Anthropic(), lambda b: (b.get("temperature"), b.get("top_p"), b["max_tokens"])),
+                     (P.OpenAI(), lambda b: (b.get("temperature"), b.get("top_p"), b["max_output_tokens"])),
+                     (P.OpenAIChat(), lambda b: (b.get("temperature"), b.get("top_p"), b["max_tokens"])),
+                     (P.Gemini(), lambda b: (b["generationConfig"].get("temperature"), b["generationConfig"].get("topP"),
+                                             b["generationConfig"]["maxOutputTokens"]))):
+        http, bodies = model(a, lambda b: None)
+        assert asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), both)).text in ("ok", "")
+        asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), P.Options()))
+        assert where(bodies[0]) == (0.5, 0.9, 3000), a.name
+        assert where(bodies[1])[:2] == (None, None), a.name  # none set: the provider's own
+    # Claude's newer models take one of the two: top_p goes, the temperature stays, and stays so for that model
+    c = P.Anthropic()
+    http, bodies = model(c, lambda b: "`temperature` and `top_p` cannot both be specified for this model. Please use only one."
+                         if "temperature" in b and "top_p" in b else None)
+    assert asyncio.run(c.step(http, "", "claude-new", "sys", [], c.user("hi"), both)).text == "ok"
+    asyncio.run(c.step(http, "", "claude-new", "sys", [], c.user("hi"), both))
+    assert [("temperature" in b, "top_p" in b) for b in bodies] == [(True, True), (True, False), (True, False)]
+    # with thinking on, a temperature other than 1 is refused: the temperature goes, the thinking asked stays
+    c = P.Anthropic()
+    http, bodies = model(c, lambda b: "`temperature` may only be set to 1 when thinking is enabled."
+                         if "thinking" in jsonlib.dumps(b) and b.get("temperature", 1) != 1 else None)
+    asyncio.run(c.step(http, "", "claude-x", "sys", [], c.user("hi"), P.Options(temperature=0.5, think=True)))
+    assert len(bodies) == 2 and "temperature" not in bodies[1] and jsonlib.dumps(bodies[0]).count("thinking") == \
+        jsonlib.dumps(bodies[1]).count("thinking") > 0
+    # a reasoning model that takes neither: each goes as it is named
+    o = P.OpenAI()
+    http, bodies = model(o, lambda b: next((f"Unsupported parameter: '{k}' is not supported with this model."
+                                            for k in ("temperature", "top_p") if k in b), None))
+    asyncio.run(o.step(http, "", "o-x", "sys", [], o.user("hi"), both))
+    assert [("temperature" in b, "top_p" in b) for b in bodies] == [(True, True), (False, True), (False, False)]
+    assert o.no_sampling["o-x"] == {"temperature", "top_p"}
+    # a 400 about something else is not read as one of these
+    g = P.Gemini()
+    http, bodies = model(g, lambda b: "Request contains an invalid argument." if len(bodies) == 1 else None)
+    with pytest.raises(Exception):
+        asyncio.run(g.step(http, "", "gemini-x", "sys", [], g.user("hi"), both))
+    assert g.no_sampling == {}
+
+
 def test_a_helpers_model_is_the_users_to_choose_and_a_plain_block_works_alone(tmp_path, ks):
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = {}

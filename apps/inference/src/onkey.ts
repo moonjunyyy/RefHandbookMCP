@@ -14,15 +14,28 @@ import { t } from './i18n';
 
 /** A model on one of the person's keys: the key's ref (provider/label) and the model's name. */
 export interface OnKey { key: string; model: string }
-/** A key the person gave the agents, with the models it serves (GET /agents/api/v1/keys). */
-export interface Offered { ref: string; provider: string; label: string; models: string[] }
+/** A key the person gave the agents, with the models it serves and the thinking levels each takes, where its provider
+ * lists them (GET /agents/api/v1/keys). */
+export interface Offered { ref: string; provider: string; label: string; models: string[]; levels?: Record<string, string[]> }
 /** One agent of a run as the run's tree has it: its model turns so far, and the agents under it; a chat's block also
  * what it has written so far (`live`), its answer once shown (`reply`) and the tools of its step (`doing`). */
 export interface Agent { steps?: number; children?: Agent[]; block?: string | null; live?: string; reply?: string | null; doing?: string;
                          thinking?: string }
-/** What the chat declares of its runs (app.toml [values]): their model turns, how often the runner writes what is being
+/** A run's limits, by the grant's names (docs/agents.md §9): a conversation's own (Settings.run) over what the chat
+ * declares (app.toml [values]). `team`: the answering agent may call helpers on its key and model. */
+export interface Limits { steps: number; effort: string; tokens: number; cost: number; team: boolean; agents: number; spawns: number; depth: number;
+                         context: string; handoff: string; retention: string }
+export const LIMIT_NAMES = ['steps', 'effort', 'tokens', 'cost', 'team', 'agents', 'spawns', 'depth', 'context', 'handoff', 'retention'] as const;
+/** The choices a run's context, handoff and retention take (GET /agents/api/v1/options). */
+export type Levels = Record<'context' | 'handoff' | 'retention', string[]>;
+/** What the chat declares of its runs (app.toml [values]): their limits, how often the runner writes what is being
  * written, whether the model is asked to show its thinking. */
-export interface Asks { steps: number; live: number; thinking: boolean }
+export interface Asks extends Limits { live: number; thinking: boolean }
+/** How a key's model samples, where the conversation set it (flows: sampling); a value not set is the provider's own. */
+export interface Sampling { temperature?: number; top_p?: number; max_output?: number }
+/** What a provider's safety filters take (GET /agents/api/v1/options: safety), by provider: the categories one may set
+ * and the thresholds, as its API names them. */
+export type Filters = Record<string, { categories: string[]; thresholds: string[] }>;
 /** A sandbox of the person's (a policy: GET /agents/api/v1/options) and the folders of theirs it mounts, by the path
  * its shell sees them at (GET /agents/api/v1/places; read-only ones marked). */
 export interface Sandbox { name: string; places: string[] }
@@ -53,22 +66,24 @@ export async function offered(): Promise<Offered[] | null> {
   try {
     const keys = (await agents.get('/keys')) as Offered[] | null;
     return (keys ?? []).filter(k => Array.isArray(k.models) && k.models.length)
-      .map(k => ({ ref: k.ref, provider: k.provider, label: k.label, models: k.models }));
+      .map(k => ({ ref: k.ref, provider: k.provider, label: k.label, models: k.models, ...(k.levels ? { levels: k.levels } : {}) }));
   } catch {
     return null;
   }
 }
 
 /** The person's sandboxes, and the one their runs are under when they name none (the options' default: the development
- * one where they have it); null where the agents cannot be reached. */
-export async function sandboxes(): Promise<{ list: Sandbox[]; usual: string } | null> {
+ * one where they have it), the thinking levels an agent may be asked for (the runner sends the nearest a model takes), and
+ * what each provider's safety filters take; null where the agents cannot be reached. */
+export async function sandboxes(): Promise<{ list: Sandbox[]; usual: string; efforts: string[]; levels: Levels; filters: Filters } | null> {
   try {
     const [o, p] = (await Promise.all([agents.get('/options'), agents.get('/places')])) as
-      [{ policies?: string[]; defaults?: { policy?: string } } | null, { places?: Place[] } | null];
+      [{ policies?: string[]; defaults?: { policy?: string }; efforts?: string[]; safety?: Filters } & Partial<Levels> | null, { places?: Place[] } | null];
     const mounted = (p?.places ?? []).filter(x => x.source);  // the first is /work itself
     const list = (o?.policies ?? []).map(name => ({
       name, places: mounted.filter(x => x.policies.includes(name)).map(x => (x.ro ? `${x.name} (${t('읽기만')})` : x.name)) }));
-    return { list, usual: o?.defaults?.policy ?? '' };
+    return { list, usual: o?.defaults?.policy ?? '', efforts: (o?.efforts ?? []).filter(Boolean), filters: o?.safety ?? {},
+             levels: { context: o?.context ?? [], handoff: o?.handoff ?? [], retention: o?.retention ?? [] } };
   } catch {
     return null;
   }
@@ -85,16 +100,24 @@ export function goalOf(turns: { role: string; content: string; files?: Attached[
 /** Start the run that answers: one block on `on`, the conversation in its goal, in a RefHandbook session that goes on
  * from `session` (the conversation's last; none, a new one) and takes `said` (the person's turn: the runner takes in as
  * much of it as flows.MAX_SAID) in, shown the pictures among `files` (the turn's attachments: the runner says which it
- * could not show), as `asks` says, under the sandbox `policy`. Its id. */
+ * could not show), as `asks` says, under the sandbox `policy`, its limits `limits` (every one of them said: none is left
+ * to the runner's own defaults), on a provider that has them the safety thresholds `safety`, and the sampling the
+ * conversation set (`sampling`: temperature, top_p, max_output; one not set is the provider's own). Its id. */
 export async function begin(title: string, on: OnKey, goal: string, session: string, said: string, files: Attached[],
-                            asks: Asks, policy: string): Promise<string> {
+                            asks: Asks, limits: Limits, policy: string, safety: Record<string, string> = {},
+                            sampling: Sampling = {}): Promise<string> {
   const handbook = { ...(session ? { session } : {}), said };
   const pictures = files.filter(f => f.type.startsWith('image/')).map(f => `/work/${f.path}`);
   const flow = { start: 'answer', max_visits: 1, edges: [],
-                 steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: false, x: 0, y: 0,
-                           handbook, reply: { every: asks.live, thinking: asks.thinking }, ...(pictures.length ? { pictures } : {}) }] };
+                 steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: limits.team, x: 0, y: 0,
+                           handbook, reply: { every: asks.live, thinking: asks.thinking }, ...(pictures.length ? { pictures } : {}),
+                           ...(Object.keys(safety).length ? { safety } : {}), ...(Object.keys(sampling).length ? { sampling } : {}) }] };
   // under the sandbox the conversation names, else the person's usual one: what it mounts of theirs is in the block's shell
-  const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant: { max_steps: asks.steps, ...(policy ? { policy } : {}) } });
+  // the thinking level is the run's: the block and the helpers it calls think alike
+  const grant = { max_steps: limits.steps, max_tokens: limits.tokens, max_cost: limits.cost, max_agents: limits.agents,
+                  max_spawns: limits.spawns, max_depth: limits.depth, effort: limits.effort, context: limits.context,
+                  handoff: limits.handoff, retention: limits.retention, ...(policy ? { policy } : {}) };
+  const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant });
   return String(r.id);
 }
 

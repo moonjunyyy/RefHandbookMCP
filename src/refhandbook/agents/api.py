@@ -202,7 +202,9 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 # a level → those sent in its place, the nearest first: the first a model takes is what it gets
                 "effort_order": {e: P.effort_order(e) for e in EFFORTS if e},
                 "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
-                "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
+                "providers": list(K.PROVIDERS), "formats": list(K.FORMATS),
+                # what a block may set of a provider's safety filters (flows: safety): Gemini's categories and thresholds
+                "safety": {"gemini": {k: list(v) for k, v in P.GEMINI_SAFETY.items()}}}
 
     # ── a Lean file, checked ─────────────────────────────────────────────
 
