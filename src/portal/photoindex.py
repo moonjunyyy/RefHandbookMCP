@@ -70,11 +70,12 @@ CREATE TABLE IF NOT EXISTS zips (  -- the zips as they were when their pages wer
     n       INTEGER NOT NULL,          -- its pages
     wrong   TEXT NOT NULL              -- why it could not be read
 );
-CREATE TABLE IF NOT EXISTS zip_hashes (  -- of a zip as large as another: what is in it, as one number
+CREATE TABLE IF NOT EXISTS zip_same (  -- of a zip as large as another: what is in it, as one number, and its ends (`hash` and `ends` in MORE)
     path    TEXT PRIMARY KEY,
     size    INTEGER NOT NULL,
     mtime   REAL NOT NULL,
-    hash    TEXT NOT NULL
+    hash    TEXT NOT NULL,
+    ends    TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS judged (  -- of a photo that was put away: where the policy would have it (portal/photorules.py judged)
     id      INTEGER PRIMARY KEY,
@@ -97,8 +98,9 @@ CREATE TABLE IF NOT EXISTS gone (id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 # What a later release keeps of a photo besides. `at`: the turn a row was last changed in, by which a shelf is brought up to date
-# without reading them all; `hash`: of a file as large as another, what is in it as one number ("~…": of its ends alone).
-MORE = (("at", "INTEGER NOT NULL DEFAULT 0"), ("hash", "TEXT NOT NULL DEFAULT ''"))
+# without reading them all; `hash`: of a file as large as another, what is in it as one number ("~…": of its ends alone, "?…": it
+# could not be read); `ends`: what its ends were ("~…"), once it was read whole too: by it one that comes later finds it.
+MORE = (("at", "INTEGER NOT NULL DEFAULT 0"), ("hash", "TEXT NOT NULL DEFAULT ''"), ("ends", "TEXT NOT NULL DEFAULT ''"))
 _STIRRED = """INSERT INTO stirred SELECT {0}.folder, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM stirred WHERE folder = {0}.folder);
     UPDATE stirred SET n = n + 1, new = new + 1 WHERE folder = {0}.folder;"""
 SHOWS = "path, folder, name, taken, own, lat, lon, camera, width, height, look"  # the columns a shelf is made of
@@ -218,7 +220,7 @@ class Index:
         self.lock = threading.RLock()
         self.line: tuple[Any, deque[int]] = (None, deque())  # what is still to be read, in its order (`unread`)
         self.past: dict[bool, int | None] = {}  # the photo lent last, from either end (`lend`)
-        self.line_same: deque[int] = deque()  # the files that are as large as another (`unhashed`)
+        self.lines_same: dict[tuple[bool, bool], deque[Any]] = {}  # the files that are as large as another (`unhashed`)
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA synchronous = OFF")  # made again if it is lost
         self.db.executescript(TABLES)
@@ -226,6 +228,12 @@ class Index:
             if name not in {r[1] for r in self.db.execute("PRAGMA table_info(photos)")}:
                 with contextlib.suppress(sqlite3.OperationalError):  # the worker and the service open it at once: one of them adds it
                     self.db.execute(f"ALTER TABLE photos ADD COLUMN {name} {declaration}")
+        old = "SELECT 1 FROM sqlite_master WHERE name = 'zip_hashes'"  # an earlier release's, with no place in it for the ends: it makes it anew if it comes back
+        if self.db.execute(old).fetchone():
+            with self.writes():
+                if self.db.execute(old).fetchone():
+                    self.db.execute("INSERT OR IGNORE INTO zip_same (path, size, mtime, hash) SELECT path, size, mtime, hash FROM zip_hashes")
+                    self.db.execute("DROP TABLE zip_hashes")
         self.db.executescript(AFTER)
         if mend:
             self.db.execute("DELETE FROM gone")  # no shelf is made yet that would have them
@@ -371,7 +379,7 @@ class Index:
                 self.db.executemany("UPDATE photos SET path = ?, folder = ?, name = ?, wrong = CASE WHEN read = 0 THEN '' ELSE wrong END WHERE id = ?",
                                     [(p, p.rpartition("/")[0], p.rpartition("/")[2], i) for i, p in now.items()])
                 for p, q in zips:
-                    for table in ("zips", "zip_hashes"):
+                    for table in ("zips", "zip_same"):
                         self.db.execute(*((f"UPDATE OR REPLACE {table} SET path = ? WHERE path = ?", (q, p)) if q else (f"DELETE FROM {table} WHERE path = ?", (p,))))
                 for a, b in moves:  # a folder that has another name is the same folder to those that were judged in it
                     if a and b:
@@ -520,35 +528,57 @@ class Index:
         return row[0] if row else None
 
     # ── files that are one and the same
-    def unhashed(self, n: int, whole: bool, zips: bool) -> list[tuple[Any, str, int]]:
-        """Files as large as another whose two ends are to be looked at; or, `whole`, those whose ends are another's too: (what names
-        it, its path, its size). `zips`: of the zips; the photos in one are not files."""
-        with self.lock:
-            if zips:
-                self.db.execute("DELETE FROM zip_hashes WHERE NOT EXISTS (SELECT 1 FROM zips z WHERE z.path = zip_hashes.path AND z.size = zip_hashes.size AND z.mtime = zip_hashes.mtime)")
-                if whole:
-                    return self.db.execute("SELECT path, path, size FROM zip_hashes WHERE hash GLOB '~*' AND (hash, size) IN (SELECT hash, size FROM zip_hashes GROUP BY hash, size HAVING COUNT(*) > 1) LIMIT ?", (n,)).fetchall()
-                return self.db.execute("SELECT path, path, size FROM zips WHERE wrong = '' AND size IN (SELECT size FROM zips WHERE wrong = '' GROUP BY size HAVING COUNT(*) > 1) AND path NOT IN (SELECT path FROM zip_hashes) LIMIT ?", (n,)).fetchall()
-            if whole:
-                return self.db.execute("SELECT id, path, size FROM photos WHERE hash GLOB '~*' AND (hash, size) IN (SELECT hash, size FROM photos WHERE hash GLOB '~*' GROUP BY hash, size HAVING COUNT(*) > 1) LIMIT ?", (n,)).fetchall()
-            if not self.line_same:
-                self.line_same = deque(i for i, f in self.db.execute("SELECT id, folder FROM photos WHERE hash = '' AND size IN (SELECT size FROM photos GROUP BY size HAVING COUNT(*) > 1)") if not zipped(f))
-            some = [self.line_same.popleft() for _ in range(min(n, len(self.line_same)))]
-            return [r for i in some if (r := self.db.execute("SELECT id, path, size FROM photos WHERE id = ? AND hash = ''", (i,)).fetchone())]
-
-    def hashes(self, got: list[tuple[Any, str]], zips: bool) -> None:
+    def rehash(self) -> None:
+        """What could not be read the last time is tried again: it was being moved, or its storage was not there."""
         with self.writes():
+            self.db.execute("DELETE FROM zip_same WHERE hash GLOB '[?]*' OR NOT EXISTS (SELECT 1 FROM zips z WHERE z.path = zip_same.path AND z.size = zip_same.size AND z.mtime = zip_same.mtime)")
+            self.db.execute("UPDATE photos SET hash = '' WHERE hash GLOB '[?]*'")
+            for t in ("photos", "zip_same"):
+                self.db.execute(f"UPDATE {t} SET ends = CASE WHEN hash GLOB '~*' THEN hash ELSE '' END WHERE ends = '?' OR ends = '' AND hash GLOB '~*'")
+        self.lines_same.clear()
+
+    def unhashed(self, n: int, whole: bool, zips: bool) -> list[tuple[Any, str, int, float]]:
+        """Files as large as another whose two ends are to be looked at; or, `whole`, those whose ends are another's too, were that
+        one read to its end long ago: (what names it, its path, its size, its time). `zips`: of the zips; the photos in one are
+        not files."""
+        line = self.lines_same.setdefault((whole, zips), deque())
+        t, key = ("zip_same", "path") if zips else ("photos", "id")
+        # read whole by a release that did not write down what the ends were, and one came that is as large
+        unsaid = f"ends = '' AND hash != '' AND hash NOT GLOB '[~?]*' AND size IN (SELECT size FROM {t} WHERE hash GLOB '~*')"
+        with self.lock:
+            for more in (False, True):
+                if more:
+                    if whole:
+                        line.extend(i for i, in self.db.execute(f"SELECT {key} FROM {t} WHERE hash GLOB '~*' AND (ends, size) IN (SELECT ends, size FROM {t} WHERE ends GLOB '~*' AND hash NOT GLOB '[?]*' AND hash != '' GROUP BY ends, size HAVING COUNT(*) > 1)"))
+                    elif zips:
+                        line.extend(p for p, in self.db.execute(f"SELECT path FROM zips WHERE wrong = '' AND size IN (SELECT size FROM zips WHERE wrong = '' GROUP BY size HAVING COUNT(*) > 1) AND path NOT IN (SELECT path FROM zip_same) UNION ALL SELECT path FROM zip_same WHERE {unsaid}"))
+                    else:
+                        line.extend(i for i, f in self.db.execute(f"SELECT id, folder FROM photos WHERE hash = '' AND size IN (SELECT size FROM photos GROUP BY size HAVING COUNT(*) > 1) OR {unsaid}") if not zipped(f))
+                still = "hash GLOB '~*'" if whole else "hash = '' OR ends = ''"
+                while line:
+                    some = [line.popleft() for _ in range(min(n, len(line)))]
+                    if got := [r for i in some if (r := self.db.execute("SELECT path, path, size, mtime FROM zips WHERE path = ?" if zips else f"SELECT id, path, size, mtime FROM photos WHERE id = ? AND ({still})", (i,)).fetchone())]:
+                        return got
+        return []
+
+    def hashes(self, got: list[tuple[Any, int, float, str]], whole: bool, zips: bool) -> None:
+        """(what names it, its size and its time when it was asked for, what is in it): one that is another meanwhile is asked for again."""
+        t, key = ("zip_same", "path") if zips else ("photos", "id")
+        with self.writes():
+            if whole:
+                self.db.executemany(f"UPDATE {t} SET hash = ? WHERE {key} = ? AND size = ? AND mtime = ?", [(h, k, s, m) for k, s, m, h in got])
+                return
             if zips:
-                self.db.executemany("INSERT OR REPLACE INTO zip_hashes SELECT path, size, mtime, ? FROM zips WHERE path = ?", [(h, p) for p, h in got])
-            else:
-                self.db.executemany("UPDATE photos SET hash = ? WHERE id = ?", [(h, i) for i, h in got])
+                self.db.executemany("INSERT OR IGNORE INTO zip_same (path, size, mtime, hash) SELECT path, size, mtime, '?' FROM zips WHERE path = ? AND size = ? AND mtime = ?", [(k, s, m) for k, s, m, _ in got])
+            self.db.executemany(f"UPDATE {t} SET ends = ?, hash = CASE WHEN hash = '' OR hash GLOB '[~?]*' THEN ? ELSE hash END WHERE {key} = ? AND size = ? AND mtime = ?",
+                                [(h if h[:1] == "~" else h[:1] if h[:1] == "?" else "", h, k, s, m) for k, s, m, h in got])
 
     def alike(self) -> tuple[list[list[tuple[int, str, int, float]]], list[list[tuple[int, str, int, float]]]]:
         """The files that are one and the same, together: (id, path, size, mtime) of the photos, and of the zips (id 0)."""
         with self.lock:
             photos = self.db.execute("SELECT hash, id, path, size, mtime FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' AND (hash, size) IN "
                                      "(SELECT hash, size FROM photos WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1) ORDER BY hash, path").fetchall()
-            zips = self.db.execute("SELECT hash, 0, path, size, mtime FROM zip_hashes WHERE hash NOT GLOB '[~?]*' AND hash IN (SELECT hash FROM zip_hashes GROUP BY hash, size HAVING COUNT(*) > 1) ORDER BY hash, path").fetchall()
+            zips = self.db.execute("SELECT hash, 0, path, size, mtime FROM zip_same WHERE hash != '' AND hash NOT GLOB '[~?]*' AND (hash, size) IN (SELECT hash, size FROM zip_same GROUP BY hash, size HAVING COUNT(*) > 1) ORDER BY hash, path").fetchall()
         return tuple([[r[1:] for r in same] for _, same in groupby(rows, key=lambda r: r[0])] for rows in (photos, zips))  # type: ignore[return-value]
 
     # ── what does not fit
@@ -618,7 +648,7 @@ class Index:
             return dict(self._piled[2])
         with self.lock:
             astray = self.db.execute(f"SELECT COUNT(*) FROM ({STRAY})").fetchone()[0]
-            same = sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {t} WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1)").fetchone()[0] for t in ("photos", "zip_hashes"))
+            same = sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {t} WHERE hash != '' AND hash NOT GLOB '[~?]*' GROUP BY hash, size HAVING COUNT(*) > 1)").fetchone()[0] for t in ("photos", "zip_same"))
             judged = self.db.execute("SELECT COUNT(*) FROM judged").fetchone()[0]
         end = time.monotonic()
         self._piled = what, end + min(PILED, WORTH * (end - now)), {"astray": astray, "same": same, "judged": judged}

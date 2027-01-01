@@ -69,8 +69,8 @@ then each folder's first page (its cover), then the photos waiting to be put awa
 a run, not for each batch: sorted anew for every 32 photos, a library of 60,000 took three times as long to read. Looking takes ten
 times as long as reading, so it begins when every photo has been read. The first walk of a library tells what it has found every
 second, so its folders show while it goes on; and a page that stays open asks how far it is (`/now`), not for the library again. It
-runs behind everything else (nice 19). When all is read and looked at it finds the files that are one and the same (§5), and holds what
-was put away to the policy (§3). A file that ends the process is written down as the one and not opened again until it changes; the page lists the
+runs behind everything else (nice 19). When all is read, and before it is looked at, it finds the files that are one and the same (§5); when it is
+looked at, it holds what was put away to the policy (§3). A file that ends the process is written down as the one and not opened again until it changes; the page lists the
 files that could not be read. A photo that only moved keeps its row and what was made of it. An index that cannot be read
 (the machine went off) is begun again.
 
@@ -300,6 +300,10 @@ The address of an open book is the folder's with `&read=1`, so the way back (a p
 
 Two files of a library that are the same to the last bit, whatever they are called, are found by the worker (`same` in `photowork.py`), and so
 are two zips. Only files as large as another are opened, first the 64 KB at either end, and to the end only those that are alike there (BLAKE2).
+What is compared is the bytes and nothing else: a name, its ending, the folder and the time have no part in it, and what a program wrote
+anew (another quality, other words in its EXIF) is another file however alike it looks. What the two ends came to is kept of a file that was read whole too
+(`ends` in the index), so that a copy that comes later, or is read in another batch, is held to those that were found before it. One that could not be read, because it was being moved,
+is tried again in the next run.
 The page shows them in sets with the one that would be kept: by one rule for all (one in a sorted folder, the oldest, the one with the
 shortest way), or another by a press on it. One press sends all the others to the trash of the storage (`Storage.discard`), a thousand at a
 time, each looked at once more first: one that is not what it was stays. It is a move like any other, and taken back like one. Photos that are

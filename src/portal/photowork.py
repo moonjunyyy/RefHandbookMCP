@@ -265,7 +265,6 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
         if d.get("walk", True) and not walked(at, place, d, n, ended):
             return n
         read_all(at, place, d, n, ended)
-        same(at, place, ended)
         if d.get("policy") and not ended.is_set():
             judge(at, d, n, ended)
     finally:
@@ -331,7 +330,7 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
             return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?" if there else GONE}, b""
 
     with ThreadPoolExecutor(threads) as pool:
-        more, told = True, time.monotonic()
+        more, told, held = True, time.monotonic(), False
         while more and not ended.is_set():
             todo = at.unread(BATCH, top, inbox, ahead)
             at.reading([i for i, _, _ in todo])
@@ -343,6 +342,9 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
                 at.learned(pid, said)
             zips_open.close()
             n["read"] += len(todo)
+            if len(todo) < BATCH and not held:
+                same(at, place, ended)  # before they are looked at: that takes hours where there are many, and has no part in it
+                held = True
             lent = at.lend(BATCH, books=books) if d.get("model") and len(todo) < BATCH else []  # looking takes ten times as long: every photo has its picture first
             if lent:
                 if eye is None:
@@ -383,21 +385,23 @@ def hashed(f: Any, size: int, whole_: bool) -> str:
 
 
 def same(at: Index, place: filecore.Storage, ended: threading.Event) -> None:
-    """Finds the files, and the zips, that are another's copy to the last bit. Only files as large as another are opened."""
+    """Finds the files, and the zips, that are another's copy to the last bit, whatever they are called. Only files as large as another
+    are opened."""
     found = False
+    at.rehash()
     for whole_ in (False, True):
         for zips in (False, True):
             while not ended.is_set() and (some := at.unhashed(BATCH, whole_, zips)):
                 got = []
-                for key, path, size in some:
+                for key, path, size, mtime in some:
                     try:
                         f, now = place.open_file(path)
                         with f:
-                            got.append((key, hashed(f, size, whole_) if now == size else f"?{path}"))
+                            got.append((key, size, mtime, hashed(f, size, whole_) if now == size else "?"))
                     except (OSError, ValueError):
-                        got.append((key, f"?{path}"))  # it is not there now: no other's copy
-                at.hashes(got, zips)
-                found = True
+                        got.append((key, size, mtime, "?"))  # it is not there now: asked for again the next time
+                at.hashes(got, whole_, zips)
+                found |= any(h != "?" for *_, h in got)
     if found:
         at.changed()
 
