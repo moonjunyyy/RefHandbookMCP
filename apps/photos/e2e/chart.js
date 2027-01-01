@@ -82,7 +82,9 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   // ── one photo followed ──
   await page.keyboard.press('Escape');
   const shot = (await api('GET', '/suggest')).groups.flatMap((g) => g.photos).find((p) => p.name.startsWith('Screenshot'));
-  await page.click(`.strip-one[title="${shot.name}"]`);
+  const inStrip = `.strip .shot:has(.shot-open[title^="${shot.name}"])`;
+  await page.hover(inStrip);
+  await page.click(`${inStrip} .shot-pick`);
   step('사진 한 장이 간 길이 켜진다', (await page.$$eval('.chart-block.lit', (e) => e.map((x) => x.dataset.step).sort().join())) === [askId, folderId, weighId].sort().join() && !!(await page.$(`.chart-edge.taken[data-edge="${askId}.yes"]`)) && !(await page.$(`.chart-edge.taken[data-edge="${askId}.no"]`)) && /→ 화면\/2024 새 폴더/.test((await texts(page, '.strip-said'))[0].replace(/\s+/g, ' ')), (await texts(page, '.strip-said'))[0]);
 
   // ── what weighs: a rule more, and where the weak ones go ──
@@ -125,7 +127,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   step('까닭: 그 폴더로 보낸 조건', /정규식 \^Screenshot/.test((await texts(page, '.menu'))[0]) || /새 폴더/.test((await texts(page, '.menu'))[0]), (await texts(page, '.menu'))[0].slice(0, 120));
   await page.click('.menu .menu-item:has-text("어떻게 여기로 왔나")');
   await page.waitForSelector('.chart-block.lit');
-  step('정리에서 바로, 그 사진이 간 길로', /photo=\d+/.test(page.url()) && (await page.$$('.strip-one[aria-pressed=true]')).length === 1);
+  step('정리에서 바로, 그 사진이 간 길로', /photo=\d+/.test(page.url()) && (await page.$$('.strip .shot.picked')).length === 1);
 
   // ── variables: made, given a form, asked about ──
   await press(folderId);

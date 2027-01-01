@@ -76,14 +76,20 @@ run('hand', async ({ ctx, page, step, sleep, open, shot, BASE }) => {
   await open(`${at}/sort`, '.sort-group .shot img[src]');
   const group = '.sort-group:has(.shot:nth-child(4)):not(.sort-group:has(.shot:nth-child(4)) ~ *)';
   const all = await picked(page, group), count = all.split(',').length;
+  await page.click(`${group} .shot:nth-child(2) .shot-open`); await page.waitForSelector('dialog.whole');
+  step('정리에서도 누르면 크게 본다: 아무것도 빠지지 않는다', await picked(page, group) === all); await page.keyboard.press('Escape'); await sleep(60);
   await draw(await mid(`${group} .shot:nth-child(2) .shot-open`), await mid(`${group} .shot:nth-child(3) .shot-open`));
-  step('정리: 고른 것 위에서 끌면 빠지고, 옮길 장수가 따라 준다', await picked(page, group) === all.split(',').filter((x) => !['2', '3'].includes(x)).join() && new RegExp(`${count - 2}장 옮기기`).test(await page.textContent(`${group} .section-head`)), await picked(page, group));
+  step('정리: 고른 것 위에서 끌면 빠지고, 옮길 장수가 따라 준다', await picked(page, group) === all.split(',').filter((x) => !['2', '3'].includes(x)).join() && new RegExp(`${count - 2}장 이 폴더로`).test(await page.textContent(`${group} .section-head`)), await picked(page, group));
   await draw(await mid(`${group} .shot:nth-child(3) .shot-open`), await mid(`${group} .shot:nth-child(2) .shot-open`));
   step('빠진 것 위에서 끌면 다시 든다', await picked(page, group) === all);
+  await page.hover(`${group} .shot:nth-child(3)`); await page.click(`${group} .shot:nth-child(3) .shot-pick`);
+  const less = all.split(',').filter((x) => x !== '3').join();
+  await page.click(`${group} .shot:nth-child(2) .shot-open`); await sleep(60);
+  step('하나를 빼기 시작하면 누르는 것이 고르기다', await picked(page, group) === less.split(',').filter((x) => x !== '2').join() && !(await large()), await picked(page, group));
   await page.hover(`${group} .shot:nth-child(2)`); await page.click(`${group} .shot:nth-child(2) .shot-large`); await page.waitForSelector('dialog.whole');
-  step('정리에서도 돋보기가 크게 보기', await large() === 1); await page.keyboard.press('Escape'); await sleep(60);
+  step('그때는 돋보기가 크게 보기', await large() === 1); await page.keyboard.press('Escape'); await sleep(60);
   await page.dblclick(`${group} .shot:nth-child(2) .shot-open`); await sleep(120);
-  step('두 번 누르면 크게 보고, 고른 것은 그대로', await large() === 1 && await picked(page, group) === all, await picked(page, group));
+  step('두 번 누르면 크게 보고, 고른 것은 그대로', await large() === 1 && await picked(page, group) === less.split(',').filter((x) => x !== '2').join(), await picked(page, group));
   await page.keyboard.press('Escape');
 
   // ── a list to pick from ──

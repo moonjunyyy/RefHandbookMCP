@@ -44,8 +44,8 @@ holds up to 5000 folders (`FOLDERS`), and a folder is held to a list by walking 
 storage, and each is one of its own by its folder's name. An owner may have 200. Every page of a library has the way to the list of them
 and to the others under its name.
 
-It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is five tables of
-the vault service's file: `libraries`, `photo_right` (the photos the person said are where they belong), `photo_moves` (what was moved from the pages, for 90 days, so that it can be
+It is its owner's, and an owner is a person or a project (`@<group>`), as a vault's is. What is kept of it is six tables of
+the vault service's file: `libraries`, `photo_put` (the photos whose folder was decided and whose files are not there yet), `photo_right` (the photos the person said are where they belong), `photo_moves` (what was moved from the pages, for 90 days, so that it can be
 taken back), and of each person `photo_reading` (the page they are at in each book) and `photo_ways` (how they read). Removing a library forgets the index and leaves the photos.
 
 A move goes through the one file core (`filecore.py`): never over a name that is taken (the photo gets another, §8), never through
@@ -172,10 +172,38 @@ What came of it on one library (42,288 photos in 544 folders, most named by a da
 
 A library of other habits gives other numbers; that is what the trial on the page is for.
 
+### The round that goes on
+
+Sorting is a circle: a few photos are decided, what was decided speaks for the rest, the rest is said anew, and there is always a next
+photo worth asking about. Four things keep it going.
+
+**What waits is asked about as a whole** (`pool` in `photos.py`, `guess` and `kin` in `photorules.py`), and stands in the order in which a person can do something
+about it, not by its time:
+
+| Kind of group | What it is |
+|---|---|
+| `folder` | the policy names a folder, the sure ones first |
+| `kin` | photos like each other, taken within a month of each other, for which no folder is likely (`MAYBE`): three at the least (`KIN`). One press makes a folder of them; its name begins as the person's other folders do (`begins`), and the nearest folders there are stand beside |
+| `weak` | a folder that is hardly one; or one that a **must** of the policy puts out though the photos like these are in it, and then that rule is named |
+| `none` | nothing is known of it: it is like nothing, or was not looked at yet |
+
+Of up to 400 waiting photos (`DIRECT`) this is worked out as the page asks. Of more the worker does it and keeps it (table `guess`), and after a change asks anew only those
+it concerns. 60,000 photos of which 20,000 waited took 22 s the first time and 8 s after 20 were decided, with four threads (2027-01-01, made-up vectors). Before 0.42.0 only the 600
+newest were asked about, and the ones without a folder stood before the others.
+
+**What is decided counts at once, and is not on the disk yet** (table `photo_put`). `POST …/decide` says where photos are to go; from then on they are examples of
+that folder, also of one that is not there (`Shelf.placed`), and are asked about no more. The files are where they were. The pile **정한 것** shows them by from where to where, each can be
+undecided, and **디스크에 반영** (`POST …/apply`) moves them, a thousand at a time under one number, by the same way as every move (§8). Taking that back brings the files back
+and the decisions with them. A photo that is moved or renamed elsewhere takes its decision along; one that is moved into that folder by hand has none any more.
+
+**When nothing is plainly out of place, the doubtful ones are next** (`DOUBT`): those for which another folder is ahead at all, the largest difference first. The page says how many of the last
+40 answers (`ANSWERS`) sent a photo elsewhere, and when that is one in ten or fewer, that one may stop here.
+
+**An answer is kept.** One that was said to be where it belongs is not asked about again (below).
+
 ### What was put away, asked again
 
-A policy is run over the folders as a mailbox's rules are over the mail that is in it: in place, as often as one likes. There are no
-rounds. Of every photo in an ordinary folder the worker asks the policy where it would put it, had it not been put anywhere yet, the photo
+A policy is run over the folders as a mailbox's rules are over the mail that is in it: in place, as often as one likes. Of every photo in an ordinary folder the worker asks the policy where it would put it, had it not been put anywhere yet, the photo
 itself taken out of what the rules see (`photorules.judged`), and keeps the folder that came first, how much that had of it, how much
 the one it is in had, and which rules spoke for the first (`judged` and `asked` in the index).
 
@@ -205,8 +233,8 @@ named by likeness: nothing there says what belongs.
 `photorules.because`) says of one photo what each rule gives either folder, how many of the photos near it are in each, and shows
 those of each that are most like it. It is asked of the folders as they are then.
 
-The page **정리** has four piles: what waits; what is out of place, together by from where to where; the files that are one and the same
-(§5); and a folder sorted again, from the folder's menu, everywhere or only into the folders in it. In each group one press moves all that
+The page **정리** has these piles: what waits; what is out of place, together by from where to where; the photos that are there twice
+(§5); what was decided, while there is any; and a folder sorted again, from the folder's menu, everywhere or only into the folders in it. In each group one press decides for all that
 are picked, or says of them **지금 폴더가 맞음**: that is kept (`photo_right`), goes with the folder when it is renamed, ends when the
 photo is moved, and the photo is not asked about again. So it is for a photo the person put into another folder than the policy said.
 
@@ -296,16 +324,24 @@ name without the ending, with `zip` beside the count, always a book. It is not u
 
 The address of an open book is the folder's with `&read=1`, so the way back (a phone's, too) closes the book and nothing else.
 
-### Files that are one and the same
+### Photos that are there twice
 
-Two files of a library that are the same to the last bit, whatever they are called, are found by the worker (`same` in `photowork.py`), and so
+**One and the same file.** Two files of a library that are the same to the last bit, whatever they are called, are found by the worker (`same` in `photowork.py`), and so
 are two zips. Only files as large as another are opened, first the 64 KB at either end, and to the end only those that are alike there (BLAKE2).
-What is compared is the bytes and nothing else: a name, its ending, the folder and the time have no part in it, and what a program wrote
-anew (another quality, other words in its EXIF) is another file however alike it looks. What the two ends came to is kept of a file that was read whole too
+What is compared is the bytes and nothing else: a name, its ending, the folder and the time have no part in it. What the two ends came to is kept of a file that was read whole too
 (`ends` in the index), so that a copy that comes later, or is read in another batch, is held to those that were found before it. One that could not be read, because it was being moved,
 is tried again in the next run.
+
+**One and the same picture.** When, where and by what a photo was taken is written in its file, so one that was sent on without it is another
+file. The worker finds those by the picture alone (`pictures` in `photowork.py`, table `faces` of the index): of every photo the small picture there is already as a number, and where
+two have the same one, the picture itself, unpacked and the way up it is shown, point for point (`pictured`). They stand apart from the files that are the same, with what each says
+of itself, and the one that says the most is kept. One that was made smaller or pressed again is another picture. A JPEG that was made a PNG has the same points, but its small picture is mostly not the same
+to the last bit (a JPEG is opened at a part of its size for it), so it is found only where the photo is small.
+
+The pages of a book are in neither: a book has its empty pages. Zips are, so a library of books has this pile too, and no other.
+
 The page shows them in sets with the one that would be kept: by one rule for all (one in a sorted folder, the oldest, the one with the
-shortest way), or another by a press on it. One press sends all the others to the trash of the storage (`Storage.discard`), a thousand at a
+shortest way), or another by a press on its mark. One press sends all the others to the trash of the storage (`Storage.discard`), a thousand at a
 time, each looked at once more first: one that is not what it was stays. It is a move like any other, and taken back like one. Photos that are
 nearly alike are no matter of this: the search by a photo finds those.
 
@@ -328,18 +364,27 @@ be taken back from 옮긴 기록 for 90 days; and nothing is put into a zip, nor
 in it is not shown here, so there is no 새 폴더: a folder comes with what is moved or sent into it.
 
 **One hand.** A photo is the same cell wherever it stands (`cell`, `hand` in `lib.ts`, over `web/shared/1/picks.ts`; docs/frame.md §1.7
-R34): in the grid, in the piles of 정리 and among the files that are the same.
+R34): in the grid, among the pages of a book, in the piles of 정리, among the photos that are there twice, beside a policy, and where a folder is spoken for.
 
-| What the hand does | Nothing is picked | Some are picked (정리 and 똑같은 파일: always) |
+| What the hand does | The person is not picking | The person has begun to pick |
 |---|---|---|
-| a press | it is seen large (a book: read from there) | it is picked, or let go; of files that are the same, it is the one that is kept |
-| a drag over them | they are picked, from where it began | from one that is not picked: more are; from one that is: they are carried to a folder (정리: let go) |
+| a press | it is seen large (a book: read from there) | it is picked, or let go |
+| its mark, at the corner | it is picked; where all come picked (정리), let go; where one is (똑같은 사진, the one followed down a policy), that one | the same |
+| a drag over them | they are picked, from where it began (정리: let go) | from one that is not picked: more are; from one that is: they are carried to a folder (정리: let go) |
 | a drag that stays over a folder | the one it began at is carried there | all that is picked is |
 | a finger's long rest | it is picked, and drawing on picks to there | on one that is picked: its menu, or it is carried; sideways, without the rest, picks |
 | Ctrl, Shift, Ctrl+A, Esc | one more, all between, all, none | |
 | two presses, the glass at its corner, the menu's first line | | it is seen large, and the pick stays |
 
-A small picture that stands for something else (one to follow down the policy, one a block caught) is seen large by two presses or its menu.
+**One menu.** A right press, a long one and the sign at its corner give the same (`menuOf`): 크게 보기; what the page it stands on is for (in 정리 where it goes, of two the one that
+is kept); then 폴더에서 보기, 비슷한 사진, 파일에서 보기, 내려받기; and 지우기… where it can be done. In the folders' own page it is the files app's menu with 크게 보기 before it.
+
+**One window.** A photo and a page of a book are seen in the same one: 보기 다듬기, 비슷한 사진, 옮기기, 지우기, 파일에서 보기, 내려받기, 전체 화면 (`F`), 닫기, in this order. A book has
+besides what only a book has: how it is read (from which side, how many pages, how wide), its slider, and the next volume at its end. In 정리 the window has the answers too, each with a key (`Y` into the folder, `C` right where it
+is, `M` another folder), and goes on to the next photo.
+
+**The list of photo folders** has a menu on each (a right press, a long one, the sign at its corner; `libraries.ts`): open it, sort it, bring what was decided to the disk, its policy, its name, whether it is of
+books, look through it again, show it in the files, and off the list.
 
 **What is done is known at once.** The vault service tells the photo folders of every move, rename, deletion and upload its pages make, the
 notes' included (`told` in `vault.py`, `Photos.follow`). Rows go with their files, with the small pictures and the vectors (`Index.follow`);

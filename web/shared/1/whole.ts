@@ -11,12 +11,17 @@ import { t } from './i18n';
 /** A picture to show: its name, what names it to whoever opened this, and its size when that is known. `small`: a small one of it,
  * shown as large as it will be (`width`, `height`) until it is there. */
 export interface Pic { name: string; path: string; size?: number; said?: string; width?: number; height?: number; small?: string }
-/** What can be done to the picture that is open, beside taking it: a sign, a word, and the act (it is told how to shut the view). */
-export interface Act { sign: string; label: string; run: (p: Pic, shut: () => void) => void }
+/** What can be done to the picture that is open, beside taking it: a sign, a word, a key, and the act (it is told how to shut the view, and how to
+ * go on to the next one, or shut it after the last). */
+export interface Act { sign: string; label: string; key?: string; run: (p: Pic, shut: () => void, next: () => void) => void }
 
 export const icon = (d: string): SVGSVGElement => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: 'picture-sign' }, svg('path', { d }));
 export const BACK = 'M15 5l-7 7 7 7', NEXT = 'M9 5l7 7-7 7';
-const SHUT = 'M6 6l12 12M18 6L6 18', TAKE = 'M12 4v11M7 11l5 5 5-5M5 20h14';
+export const FULL = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5';
+/** All of the screen for what is in a view (a dialog itself may not have it), or the window again. */
+export const filled = (el: HTMLElement): void => void (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen());
+const SHUT = 'M6 6l12 12M18 6L6 18';
+export const TAKE = 'M12 4v11M7 11l5 5 5-5M5 20h14';
 export const FINE = 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 4v16M12 8h6.9M12 12h8M12 16h6.9';
 /** Whether pictures are seen otherwise than they are on this device (fine.ts `keep`): what does that is brought at once then, and else only when it is asked for. */
 export const isFined = (what: string): boolean => { try { return !!localStorage.getItem(`fine:${what}`); } catch { return false; } };
@@ -43,13 +48,16 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
       const { fined } = await late(() => import('./fineset'));
       if (!d.isConnected) return;
       fine ??= fined(stage, 'picture', () => [{ img }], () => (img.hidden ? null : { img, name: all[at].name }), now => finer.setAttribute('aria-expanded', String(now)));
-      if (!fine.el.isConnected) d.append(fine.el);
+      if (!fine.el.isConnected) all_.append(fine.el);
     }
     fine.show(on);
     if (!on) d.focus();
   }
-  const d = h('dialog', { class: 'whole', 'aria-label': t('크게 보기'), tabindex: '-1', autofocus: true }, stage,
-    h('div', { class: 'whole-head' }, h('p', null, name, about), finer, acts.map(a => act(a.sign, a.label, () => a.run(all[at], () => d.close()))), take, act(SHUT, t('닫기'), () => d.close())), back, next);
+  const shutIt = (): void => d.close(), on = (): void => { if (!turn(1) && !turn(-1)) d.close(); };
+  const all_ = h('div', { class: 'whole-room' }, stage,
+    h('div', { class: 'whole-head' }, h('p', null, name, about), finer, acts.map(a => act(a.sign, a.key ? `${a.label} (${a.key.toUpperCase()})` : a.label, () => a.run(all[at], shutIt, on))), take,
+      document.fullscreenEnabled && act(FULL, t('전체 화면 (F)'), () => filled(all_)), act(SHUT, t('닫기'), shutIt)), back, next);
+  const d = h('dialog', { class: 'whole', 'aria-label': t('크게 보기'), tabindex: '-1', autofocus: true }, all_);
 
   const held = hold(stage, img, { side: turn, step: turn, drop: () => d.close(), press: () => { if (fine?.shown()) void set(false); else d.classList.toggle('bare'); }, moved: ms => fine?.again(ms) });
 
@@ -88,7 +96,8 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
   d.addEventListener('keydown', ev => {
     if ((ev.target as HTMLElement).closest('.room-sheet')) return;
     const keys: Record<string, () => unknown> = { ArrowLeft: () => turn(-1), ArrowRight: () => turn(1), ' ': () => turn(ev.shiftKey ? -1 : 1), '+': () => held.closer(1.5), '=': () => held.closer(1.5),
-      '-': () => held.closer(1 / 1.5), 0: () => held.fit(), i: () => d.classList.toggle('bare'), f: () => d.close() };
+      '-': () => held.closer(1 / 1.5), 0: () => held.fit(), i: () => d.classList.toggle('bare'), f: () => document.fullscreenEnabled && filled(all_),
+      ...Object.fromEntries(acts.filter(a => a.key).map(a => [a.key!, () => a.run(all[at], shutIt, on)])) };
     const run = keys[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
     if (!run || ev.ctrlKey || ev.metaKey || ev.altKey || (ev.key === ' ' && (ev.target as HTMLElement).closest('button, a'))) return;
     ev.preventDefault();

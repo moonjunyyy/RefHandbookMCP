@@ -5,7 +5,7 @@
 import { button, choice, h, late, replace, toggle } from '/auth/static/site.js';
 import type { Fined } from '/apps/site/shared/1/fineset.js';
 import { hold } from '/apps/site/shared/1/hold.js';
-import { BACK, FINE, NEXT, icon, isFined, unseen } from '/apps/site/shared/1/whole.js';
+import { BACK, FINE, FULL, NEXT, TAKE, filled, icon, isFined, unseen } from '/apps/site/shared/1/whole.js';
 import type { Act } from '/apps/site/shared/1/whole.js';
 import { t } from './i18n';
 
@@ -29,7 +29,7 @@ export interface Desk {
   shut(): void;
 }
 
-const GEAR = 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', FULL = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', SHUT = 'M6 6l12 12M18 6L6 18', FIRST = 'M17 5l-7 7 7 7M7 5v14', LAST = 'M7 5l7 7-7 7M17 5v14';
+const GEAR = 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', SHUT = 'M6 6l12 12M18 6L6 18', FIRST = 'M17 5l-7 7 7 7M7 5v14', LAST = 'M7 5l7 7-7 7M17 5v14';
 const PAPER = .7;     // how wide a page is for its height, while nothing has said
 const LARGER = 2.5;   // a small picture is made no larger than this many times
 const COLUMN = 832;   // px, the widest page of those one under another, unless they are as wide as the window
@@ -76,9 +76,10 @@ export function read(first: Book, desk: Desk): void {
   }
   const left = act(BACK, '', () => side(-1)), right = act(NEXT, '', () => side(1));
   left.classList.add('back'); right.classList.add('next');
+  const take = h('a', { class: 'whole-act', 'aria-label': t('내려받기'), title: t('내려받기'), download: '' }, icon(TAKE));
   const pages = h('div', { class: 'reader-pages' }, stage, down);
   const all = h('div', { class: 'reader-room' }, pages,  // what fills the screen: a dialog itself may not
-    h('div', { class: 'whole-head' }, h('p', null, name, about), finer, gear, document.fullscreenEnabled && act(FULL, t('전체 화면'), () => void (document.fullscreenElement ? document.exitFullscreen() : all.requestFullscreen())), act(SHUT, t('닫기'), () => d.close())),
+    h('div', { class: 'whole-head' }, h('p', null, name, about), finer, gear, desk.acts?.filter(a => a.sign).map(a => act(a.sign, a.label, () => a.run(book.pages[at], () => d.close(), () => turn(1)))), take, document.fullscreenEnabled && act(FULL, t('전체 화면 (F)'), () => filled(all)), act(SHUT, t('닫기'), () => d.close())),
     left, right, h('div', { class: 'reader-foot' }, before, slider, count, after), sheet);
   const d = h('dialog', { class: 'whole reader', 'aria-label': t('책 읽기'), tabindex: '-1', autofocus: true }, all);
 
@@ -150,6 +151,7 @@ export function read(first: Book, desk: Desk): void {
     const of = done ? t('끝') : nos.length > 1 ? `${nos[0]}–${nos.at(-1)}` : String(nos[0]);
     count.textContent = `${of} / ${n}`;
     about.textContent = done ? '' : book.pages[at].name;
+    take.href = desk.raw(book.pages[at].path); take.download = book.pages[at].name;
     slider.max = String(n); slider.value = String(done ? n : at + 1);
     slider.style.setProperty('--read', `${n > 1 ? 100 * ((done ? n : at + 1) - 1) / (n - 1) : 100}%`);
     const back = rtl() ? right : left, on = rtl() ? left : right;
@@ -241,7 +243,7 @@ export function read(first: Book, desk: Desk): void {
     if (!on) return;
     const had = sheet.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-row]')?.dataset.row ?? 'switch' : '';
     const { lay: l, way, fit, cover, halve } = book.how, row = (label: string, what: HTMLElement) => h('div', { class: 'reader-row' }, h('span', { class: 'small muted' }, label), what);
-    const one = !two() && l !== 'down', p = book.pages[at];
+    const one = !two() && l !== 'down';
     replace(sheet,
       row(t('펼치기'), choice([['auto', t('자동')], ['one', t('한 쪽')], ['two', t('두 쪽')], ['down', t('아래로')]], l, v => set({ lay: v as How['lay'] }), { 'data-row': 'reader-lay' })),
       l !== 'down' && row(t('넘기는 방향'), choice([['ltr', t('왼쪽부터 →')], ['rtl', t('← 오른쪽부터')]], way, v => set({ way: v as How['way'] }), { 'data-row': 'reader-way' })),
@@ -249,8 +251,6 @@ export function read(first: Book, desk: Desk): void {
       !one && l !== 'down' && toggle(t('첫 쪽은 따로 (표지)'), cover, async v => set({ cover: v })),
       one && toggle(t('두 쪽을 한 장에 담은 그림은 나눠 보기'), halve, async v => set({ halve: v })),
       h('p', { class: 'small muted' }, book.for ? t('{name} 의 책은 모두 이렇게 봅니다.', { name: book.for }) : t('이 책은 다음에도 이렇게 봅니다.')),
-      h('p', { class: 'reader-page' }, h('span', { class: 'small muted' }, t('{n}쪽', { n: at + 1 })), h('a', { href: desk.raw(p.path), download: p.name }, t('내려받기')),
-        desk.acts?.map(a => button(a.label, () => a.run(p, () => d.close()), 'link'))),
       h('p', { class: 'small muted' }, t('가운데를 누르면 메뉴가 나타나고 사라집니다.')));
     if (had) sheet.querySelector<HTMLElement>(had === 'switch' ? 'input' : `[data-row="${had}"] [aria-pressed=true]`)?.focus();  // drawn again: the hand stays where it was
   }
@@ -267,7 +267,7 @@ export function read(first: Book, desk: Desk): void {
     const page = (by: 1 | -1): void => { if (under()) down.scrollBy({ top: by * down.clientHeight * .85, behavior: 'smooth' }); else if (!held.scroll(by)) turn(by); };
     const line = (by: 1 | -1): void => { if (under()) down.scrollBy({ top: by * 80 }); else if (!held.scroll(by / 4)) turn(by); };
     const keys: Record<string, () => unknown> = { ArrowLeft: () => (under() ? to(at - 1) : side(-1)), ArrowRight: () => (under() ? to(at + 1) : side(1)), ArrowDown: () => line(1), ArrowUp: () => line(-1), ' ': () => page(ev.shiftKey ? -1 : 1), PageDown: () => page(1), PageUp: () => page(-1),
-      Home: () => to(0), End: () => to(book.pages.length - 1), '+': () => held.closer(1.5), '=': () => held.closer(1.5), '-': () => held.closer(1 / 1.5), 0: () => held.fit(), i: () => d.classList.toggle('bare'), f: () => d.close() };
+      Home: () => to(0), End: () => to(book.pages.length - 1), '+': () => held.closer(1.5), '=': () => held.closer(1.5), '-': () => held.closer(1 / 1.5), 0: () => held.fit(), i: () => d.classList.toggle('bare'), f: () => document.fullscreenEnabled && filled(all) };
     if (!keys[k]) return;
     ev.preventDefault();
     keys[k]();

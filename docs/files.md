@@ -57,7 +57,7 @@ shown here. Downloading and opening in the browser stand at the head for every f
 - **How a picture looks** there — made larger, its light, colour maps, by a network — is the device's to work out (docs/photos.md §7).
 - **The whole window** (`whole.ts`; the photo folders' too, docs/photos.md) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
   next; two presses, two fingers or + − look closer, and then a drag moves the picture and the wheel changes its size; one press
-  (or I) hides the words; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
+  (or I) hides the words; F is all of the screen; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
 - **Documents** (`reel.ts`) scroll with the page under a bar that stays: the page read (write a number to go there), smaller, the
   first size, larger. A page is drawn when it is near and let go when it is far.
 - **Nothing in a file is run.** Lists, tables and notes are built from text. What another program's reader makes (docx, pptx, hwp)
