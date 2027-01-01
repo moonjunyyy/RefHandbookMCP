@@ -11,7 +11,7 @@ const ORIGIN = 'http://mock.local';
 const STATIC = process.env.STATIC_ROOT;   // src/portal/static
 const DIST = process.env.DIST_ROOT;       // web/dist
 const EQ = process.env.EQ_ROOT;           // eq-sandbox public/ (widget.js)
-const TYPES = { '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+const TYPES = { '.wasm': 'application/wasm', '.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
                 '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
 
 // what the site's files declare (run.sh: site-json.py reads them with portal/declared.py), so the mock never says of an app what the

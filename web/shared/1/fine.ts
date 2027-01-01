@@ -1,6 +1,6 @@
 // Pictures as the person wants to see them, worked out by the graphics of their own device (WebGL 2) as they look: how one is made
 // larger or smaller, its light and colours, its brightness as a colour map, a scanned page's paper — and, where the device can
-// (finer.ts, WebGPU), a small network that draws what a small picture lacks. The files stay as they are, nothing goes to the site,
+// (finer.ts), a small network that draws what a small picture lacks. The files stay as they are, nothing goes to the site,
 // and while nothing is asked for there is nothing here: the browser shows the picture itself.
 //
 // `glass` is a pane over what shows the pictures: it draws each where it stands on the screen, at the screen's own dots, again

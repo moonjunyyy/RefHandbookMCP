@@ -1,8 +1,10 @@
-// Pictures made larger by a small network on the graphics of this device (WebGPU): Real-ESRGAN's compact ones (Xintao Wang and others,
+// Pictures made larger by a small network on the graphics of this device (WebGPU, or WebGL 2 where the browser has not that: finer-gl.ts): Real-ESRGAN's compact ones (Xintao Wang and others,
 // BSD 3-Clause), a row of convolutions that was shown pictures that had been made smaller, blurred, noisy and pressed, and what
 // they were before. One is for photos (33 layers of 64, 1.2 million numbers), mixed of two by how much noise is to go, and one for
 // drawings and comics (17 layers, 0.6 million). What it draws where a small picture says nothing is a likely thing, not what was
 // there: it is for looking, and the file stays as it is. The numbers are fetched from their makers when this is built (web/scripts/larger.mjs).
+
+import { can as canGl, upper as byGl } from './finer-gl';
 
 // what is used of WebGPU, said loosely: the library of types has it not yet
 type GPUBuffer = any; type GPUBindGroup = any; type GPUComputePipeline = any;  // eslint-disable-line
@@ -20,8 +22,9 @@ interface Said { photo: { layers: number; files: [string, string] }; drawing: { 
 
 let told: Promise<Said | null> | null = null;
 const words = (): Promise<Said | null> => (told ??= fetch(`${AT}larger.json`).then(r => (r.ok && /json/.test(r.headers.get('content-type') ?? '') ? r.json() : null), () => null));
+const adapter = async (): Promise<any> => gpu()?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);  // eslint-disable-line
 /** Whether this device can, and the site has the numbers. */
-export const can = async (): Promise<boolean> => !!gpu() && !!await words() && !!await gpu().requestAdapter().catch(() => null);
+export const can = async (): Promise<boolean> => !!await words() && (!!await adapter() || canGl());
 
 /** 16-bit numbers as the site keeps them, as 32-bit ones. */
 function floats(b: ArrayBuffer): Float32Array {
@@ -74,13 +77,17 @@ struct Part { w: u32, h: u32, x: u32, y: u32, pw: u32, ph: u32, grow: u32, none:
   out[g.y * p.pw * p.grow + g.x] = pack4x8unorm(vec4f(clamp(c / f32(n * n) + x[i].rgb, vec3f(0.), vec3f(1.)), 1.));
 }`;
 
-/** The network, ready to draw. `clean`: of the one for photos, how much noise goes. Null: not on this device, or the site has it not. */
-export async function upper(kind: Kind, clean: number): Promise<Upper | null> {
-  const said = await words(), adapter = said && await gpu()?.requestAdapter({ powerPreference: 'high-performance' });
-  if (!said || !adapter) return null;
-  const device = await adapter.requestDevice(), layers = said[kind].layers, [w1, w2] = await Promise.all(said[kind].files.map(numbers));
+/** The network, ready to draw. `clean`: of the one for photos, how much noise goes. `by`: by this alone (a try). Null: not on this device, or the site has it not. */
+export async function upper(kind: Kind, clean: number, by?: 'gpu' | 'gl'): Promise<Upper | null> {
+  const said = await words();
+  if (!said) return null;
+  const found = by !== 'gl' && await adapter(), layers = said[kind].layers, [w1, w2] = await Promise.all(said[kind].files.map(numbers));
   // the one that takes noise away and the one that keeps it are the same network, shown different things: what is between them is between their numbers
   const all = w2 ? w1.map((v, i) => (1 - clean) * v + clean * w2[i]) : w1;
+  return found ? byGpu(await found.requestDevice(), layers, all) : by === 'gpu' ? null : byGl(layers, all, !!by);
+}
+
+function byGpu(device: any, layers: number, all: Float32Array): Upper {  // eslint-disable-line
   const { STORAGE, UNIFORM, COPY_DST, COPY_SRC, MAP_READ } = GPUBufferUsage;
   const filled = (data: Float32Array<ArrayBuffer>): GPUBuffer => { const b = device.createBuffer({ size: data.byteLength, usage: STORAGE, mappedAtCreation: true }); new Float32Array(b.getMappedRange()).set(data); b.unmap(); return b; };
   const pipe = (code: string, constants?: Record<string, number>): GPUComputePipeline => device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main', constants } });

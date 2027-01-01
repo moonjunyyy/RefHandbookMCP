@@ -18,7 +18,7 @@ moves until the person says so. They are the files app's too, and the two are tw
 | `src/portal/blockflow.py`, `variables.py`, `names.py` | what a flow of blocks is, whatever goes down it (docs/blockflow.md) |
 | `web/shared/1/whole.ts` | a picture in the whole window, one after another (the files app's too) |
 | `web/shared/1/hold.ts` | the hand it is held by, and a book's pages are: closer, moved, swept, pressed |
-| `web/shared/1/fine.ts`, `finer.ts`, `fineset.ts` | how it looks there, worked out by the person's own device (§7) |
+| `web/shared/1/fine.ts`, `finer.ts`, `finer-gl.ts`, `fineset.ts` | how it looks there, worked out by the person's own device (§7) |
 
 The app is off until a person adds it (`/apps`), and has no page, process or file for one who has no photo folder.
 
@@ -422,10 +422,13 @@ there. What was chosen holds for the next pictures, on this device, apart for pi
 - **Light**: light, shadows, contrast, colour, warmth, sharpness, and from its darkest to its lightest.
 - **Colour maps** of its brightness or of one colour: grey, negative, viridis, magma, inferno, cividis, turbo, ice.
 - **For scans**, folded away: the paper white, with the shade of a fold or a lamp taken off it; warm or dark at night.
-- **AI**, where the browser has WebGPU (`finer.ts`): what is seen larger than it is, is drawn by a small network, a piece of 176 px at a time, the
+- **AI** (`finer.ts`, by WebGPU; `finer-gl.ts`, by WebGL 2 where the browser has not that): what is seen larger than it is, is drawn by a small network, a piece of 176 px at a time, the
   middle first. They are Real-ESRGAN's compact ones (BSD 3-Clause, its text beside them), one for photos (with how much noise is to go) and one for drawings and
   comics: 1.2 and 0.6 million numbers, 2.4 MB each for the first two and 1.2 MB. The build fetches them (`web/larger.json`, `web/scripts/larger.mjs`)
   and goes without where it cannot. What it draws is likely, not what was there, and the page says so.
+  Firefox has no WebGPU on Android (Mozilla's bug 2077114, open on 2027-01-02), nor has Chrome on some phones. By WebGL 2 it is the same network on the same numbers: of 86,592 colours the two
+  were at most 1 of 255 apart, and on a processor in the place of the graphics as fast within a tenth. Tried in Firefox 162 on Linux; no phone was at hand. It is not offered where the browser says that a processor
+  stands for the graphics; what it draws of a small known picture is looked at first, and where that comes out wrong the page says it could not.
 - The original while a button is pressed, and a PNG of the whole picture as it looks.
 
 ## 8. A name that is taken
