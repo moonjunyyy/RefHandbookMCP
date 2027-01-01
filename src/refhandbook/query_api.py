@@ -95,14 +95,16 @@ HINT = ("query takes one SELECT (WITH … SELECT too) over " + ", ".join(TABLES)
 def _authorizer(db: sqlite3.Connection):  # noqa: ANN202
     """SELECT, the readable tables and the listed functions; nothing else. A table read with no column named
     (count(*)) is reported by its bare name, a table of the query's own (a WITH clause) included: such a
-    name is allowed unless the store has a table called that."""
+    name is allowed unless the store has a table called that. A table whose columns are listed in COLUMNS is
+    reported by its bare name too when it is counted or its rowid is read (items.id is k_queue's INTEGER PRIMARY
+    KEY): that shows no column it keeps back, so it is allowed."""
     stored = {r[0] for r in db.execute("SELECT name FROM sqlite_master UNION SELECT name FROM sqlite_temp_master")}
     stored |= {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"}
 
     def allow(action: int, a: str | None, b: str | None, _db: str | None, _inner: str | None) -> int:
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
             return sqlite3.SQLITE_OK
-        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and a not in stored)):
+        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and (a not in stored or a in COLUMNS))):
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_FUNCTION and (b or "").lower() in FUNCTIONS:
             return sqlite3.SQLITE_OK
