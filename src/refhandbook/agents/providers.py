@@ -124,6 +124,15 @@ class Picture:
 # what Claude takes on every platform)
 PICTURE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 PICTURE_BYTES = 3_750_000
+# Gemini's safety settings (generateContent safetySettings: ai.google.dev/api/generate-content, SafetySetting): the
+# categories a person may set, and the thresholds, as the API names them. A category not set keeps the model's default
+# (Off from Gemini 2.5 on); what no setting lifts (child safety and the like) stays blocked whatever is sent.
+GEMINI_SAFETY: dict[str, tuple[str, ...]] = {
+    "categories": ("HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                   "HARM_CATEGORY_DANGEROUS_CONTENT", "HARM_CATEGORY_JAILBREAK"),
+    "thresholds": ("OFF", "BLOCK_NONE", "BLOCK_ONLY_HIGH", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_LOW_AND_ABOVE"),
+}
+
 LIVE_TOOL = "reply"  # the tool whose `text` the user is shown as it is written (agents/crew.py: a chat's answer)
 
 
@@ -150,6 +159,7 @@ class Options:
     live: Callable[[str], None] | None = None  # stream the turn; hears what the user is shown of it so far
     think: bool = False  # ask the provider to show its thinking, where it can (Adapter.thoughts_path)
     thought: Callable[[str], None] | None = None  # with live: hears what it has shown of its thinking so far
+    safety: dict[str, str] | None = None  # Gemini's thresholds by category (GEMINI_SAFETY), where the block set some
 
 
 class StreamBroken(Exception):
@@ -935,8 +945,36 @@ class Gemini(Adapter):
     thoughts_value = True
     thoughts_names = ("includethoughts",)
 
+    def __init__(self, *a: Any, **kw: Any) -> None:
+        super().__init__(*a, **kw)
+        self.no_safety: dict[str, set[str]] = {}  # a model's safety categories it refused (a 400 naming one): not sent again
+
     def _headers(self, key: str) -> dict[str, str]:
         return {"content-type": "application/json", **({"x-goog-api-key": key} if key else {})}
+
+    def _safety(self, body: dict[str, Any], model: str, opts: Options) -> None:
+        """Put the block's thresholds (opts.safety) into `body`, less the categories `model` refused."""
+        left = [{"category": c, "threshold": v} for c, v in (opts.safety or {}).items() if c not in self.no_safety.get(model, ())]
+        if left:
+            body["safetySettings"] = left
+        else:
+            body.pop("safetySettings", None)
+
+    def _safety_refused(self, r: Response, body: dict[str, Any], model: str) -> bool:
+        """Whether `r` refuses a safety setting: a 400 that names one (by its category, or by its place in the list,
+        safety_settings[i]). Those are left out for this model from now on; the caller sends again."""
+        sent = body.get("safetySettings") or []
+        if not sent or r.status_code != 400:
+            return False
+        named = {x["category"] for x in sent if x["category"] in r.text}
+        named |= {sent[int(i)]["category"] for i in re.findall(r"safety_?settings\[(\d+)\]", r.text, re.I) if int(i) < len(sent)}
+        if not named:
+            return False
+        self.no_safety.setdefault(model, set()).update(named)
+        body["safetySettings"] = [x for x in sent if x["category"] not in named]
+        if not body["safetySettings"]:
+            del body["safetySettings"]
+        return True
 
     @staticmethod
     def _image(p: Picture) -> dict[str, Any]:
@@ -1030,6 +1068,7 @@ class Gemini(Adapter):
         }
         level = self._effort(body, model, opts)
         asked = self._thoughts(body, model, opts)
+        self._safety(body, model, opts)
         url = f"{self.base}/models/{model}:" + ("generateContent" if live is None else "streamGenerateContent?alt=sse")
         r = await self._post(http, url, body, self._headers(key), live)
         while True:
@@ -1037,6 +1076,8 @@ class Gemini(Adapter):
                 level = self._effort(body, model, opts)
             elif self._thoughts_refused(r, body, model, asked):
                 asked = False
+            elif self._safety_refused(r, body, model):
+                pass
             else:
                 break
             r = await self._post(http, url, body, self._headers(key), live)

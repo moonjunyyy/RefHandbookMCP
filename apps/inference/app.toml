@@ -15,6 +15,17 @@ title_chars = 40     # 대화의 이름: 첫 말의 앞 몇 글자
 title_max   = 80     # 손으로 바꾸는 이름의 길이
 files       = 8      # 한 번에 붙이는 파일 (에이전트 러너가 한 블록에 보이는 그림은 flows.MAX_PICTURES 까지)
 steps       = 24     # 내 키의 답 하나에 쓰는 모델 차례: 말 받아 적기, 답, 몇 번 찾아보기 (그랜트의 max_steps)
+# 내 키의 실행이 대화가 따로 정하지 않았을 때 받는 나머지 한도 (대화 설정의 '실행'에 보이고, 대화마다 바꾼다; 그랜트의 이름)
+effort      = ""     # 사고 수준: "" 모델의 기본, 아니면 providers.EFFORT_SCALE 의 하나 (모델이 받지 않으면 가장 가까운 것)
+tokens      = 0      # 토큰 한도 (max_tokens), 0: 없음
+cost        = 0      # 비용 한도 USD (max_cost), 0: 없음
+team        = false  # 답하는 에이전트가 하위 에이전트를 부르는지 (블록의 team: 같은 키 · 모델)
+agents      = 4      # 동시 에이전트 (max_agents, 답하는 에이전트 포함)
+spawns      = 16     # 총 에이전트 수 (max_spawns): 하위 에이전트가 쓰는 표
+depth       = 3      # 최대 깊이 (max_depth): 답하는 에이전트가 1, 그 하위가 2
+context     = "trim"      # 문맥: 에이전트 options 의 context 가운데 하나
+handoff     = "digest"    # 전달: handoff 가운데 하나 (하위 에이전트가 넘기는 것)
+retention   = "verified"  # 보관: retention 가운데 하나 (실행이 끝난 뒤 남기는 노트)
 live        = 0.5    # 러너가 쓰는 중인 답(과 생각)을 적어 두는 간격, 초
 look        = 1.0    # 그 실행을 다시 보는 간격, 초: 흘려 보이는 답이 그만큼씩 그려진다
 thinking    = true   # 모델에게 생각(의 요약)을 보여 달라고 하고, 답 위에 접어 보인다

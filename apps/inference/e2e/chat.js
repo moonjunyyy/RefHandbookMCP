@@ -59,8 +59,8 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     return { dialog: Math.round(r(d).width), form: Math.round(r(form).width), ta: Math.round(r(ta).width), high: Math.round(r(ta).height),
              under: nums.every((y) => y > r(ta).bottom), row: new Set(nums).size === 1 };
   });
-  step('설정 창은 시스템 지시를 창의 폭 그대로 쓰고(넓어진 창), 쓴 만큼 높아지며, 숫자 셋은 그 아래 한 줄에 선다',
-    sheet.dialog >= 640 && sheet.ta >= sheet.form - 2 && sheet.high > 200 && sheet.under && sheet.row, JSON.stringify(sheet));
+  step('설정 창은 시스템 지시를 창의 폭 그대로 쓰고(넓어진 창), 쓴 만큼 높아지며, 숫자 셋은 그 아래 한 줄에 선다; 이 사이트의 모델이 답하면 실행의 한도 · 안전 설정은 없다',
+    !(await page.$('dialog[open] input[name=run-steps], dialog[open] select[name^=safety-]')) && sheet.dialog >= 640 && sheet.ta >= sheet.form - 2 && sheet.high > 200 && sheet.under && sheet.row, JSON.stringify(sheet));
   await shot('settings');
   await page.fill('dialog[open] textarea[name=system]', '짧게 답하세요.');
   await page.fill('dialog[open] input[name=temperature]', '0.3');
@@ -385,6 +385,62 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     usualPolicy === 'default' && runD.body.grant.policy === 'dev' && mock.get('inference', `c.${idK}`).settings.sandbox === 'dev'
       && JSON.stringify(boxes) === JSON.stringify(['평소 것 (default)', 'default — 내 폴더 없음', 'dev — /Vault (읽기만), /Workspace']),
     JSON.stringify({ usualPolicy, policy: runD.body.grant.policy, boxes }));
+  // the settings show what goes to the one that answers (U58): a key's model its run's limits, in the approval form's
+  // words, each blank one the chat's declared value (app.toml [values]); the site's numbers are not there, nor the safety
+  // on a provider that has none (Claude)
+  await page.selectOption('.chat-head select.chat-model', { label: 'claude-x' });
+  await sleep(200);
+  await page.click('.chat-head button:text-is("설정…")');
+  await page.waitForSelector('dialog[open] input[name=run-steps]');
+  const keyForm = await page.$eval('dialog[open]', (d) => ({
+    site: !!d.querySelector('input[name=temperature]'), safety: d.querySelectorAll('select[name^=safety-]').length,
+    steps: d.querySelector('input[name=run-steps]').placeholder, words: [...d.querySelectorAll('.fields label')].map((l) => l.firstChild.textContent),
+    helpers: [...d.querySelectorAll('input[name=run-agents], input[name=run-spawns], input[name=run-depth]')].map((x) => x.disabled),
+    levels: [...d.querySelectorAll('select[name=run-effort] option')].map((o) => o.value) }));
+  await page.fill('dialog[open] input[name=run-steps]', '30');
+  await page.selectOption('dialog[open] select[name=run-effort]', 'high');
+  await page.check('dialog[open] input[name=run-team]');
+  await page.fill('dialog[open] input[name=run-agents]', '3');
+  await page.selectOption('dialog[open] select[name=run-retention]', 'all');
+  await shot('settings-key');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.fill('.chat-compose textarea', '한도대로');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(17);
+  const runL = server.runs[server.runs.length - 1], setL = mock.get('inference', `c.${idK}`).settings;
+  step('키의 모델이 답하는 대화의 설정에는 그 실행의 한도가 승인 화면의 말로 서고(비운 칸은 app.toml 의 값, 하위 에이전트의 셋은 부를 때만), 사이트 모델의 수와 안전 설정은 없다; 정한 것은 그 대화의 것으로 실행에 다 실린다',
+    !keyForm.site && keyForm.safety === 0 && keyForm.steps === `기본 ${declared?.steps}` && keyForm.helpers.length === 3 && keyForm.helpers.every(Boolean)
+      && JSON.stringify(keyForm.words) === JSON.stringify(['에이전트당 턴', '사고 수준', '토큰 한도 (0: 없음)', '비용 한도 USD (0: 없음)', '동시 에이전트', '총 에이전트 수', '최대 깊이', '문맥', '전달', '보관'])
+      && JSON.stringify(keyForm.levels) === JSON.stringify(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+      && JSON.stringify(runL.body.grant) === JSON.stringify({ max_steps: 30, max_tokens: declared?.tokens, max_cost: declared?.cost, max_agents: 3,
+                                                              max_spawns: declared?.spawns, max_depth: declared?.depth, effort: 'high',
+                                                              context: declared?.context, handoff: declared?.handoff, retention: 'all', policy: 'dev' })
+      && runL.body.flow.steps[0].key === 'anthropic/main' && runL.body.flow.steps[0].team === true && !('effort' in runL.body.flow.steps[0]) && !('safety' in runL.body.flow.steps[0])
+      && JSON.stringify(setL.run) === JSON.stringify({ steps: 30, agents: 3, effort: 'high', retention: 'all', team: true }),
+    JSON.stringify({ keyForm, grant: runL.body.grant, step: runL.body.flow.steps[0], run: setL.run }));
+  // a Gemini key's model: its safety thresholds too, by category (the agents' options), each blank one the model's own
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemini-pro' });
+  await sleep(200);
+  await page.click('.chat-head button:text-is("설정…")');
+  await page.waitForSelector('dialog[open] select[name^=safety-]');
+  const cats = await page.$$eval('dialog[open] select[name^=safety-]', (xs) => xs.map((x) => [x.closest('label').firstChild.textContent, x.value]));
+  const gLevels = await page.$$eval('dialog[open] select[name=run-effort] option', (os) => os.map((o) => o.value));
+  await page.selectOption('dialog[open] select[name=safety-HARM_CATEGORY_DANGEROUS_CONTENT]', 'BLOCK_ONLY_HIGH');
+  await page.$eval('dialog[open] select[name=safety-HARM_CATEGORY_JAILBREAK]', (x) => x.scrollIntoView({ block: 'end' }));
+  await shot('settings-gemini');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.fill('.chat-compose textarea', '안전하게');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(19);
+  const runG = server.runs[server.runs.length - 1], setG = mock.get('inference', `c.${idK}`).settings;
+  step('Gemini 키의 모델이면 안전 설정이 범주마다 서고(비운 것은 모델의 기본), 사고 수준은 그 모델이 받는 것이며, 고른 기준이 그 블록에 실리고 공급자의 것으로 남는다',
+    JSON.stringify(cats.map((c) => c[0])) === JSON.stringify(['괴롭힘', '혐오 발언', '성적인 내용', '위험한 내용', '탈옥 시도']) && cats.every((c) => c[1] === '')
+      && JSON.stringify(gLevels) === JSON.stringify(['', 'low', 'medium', 'high'])
+      && runG.body.flow.steps[0].key === 'gemini/main' && JSON.stringify(runG.body.flow.steps[0].safety) === JSON.stringify({ HARM_CATEGORY_DANGEROUS_CONTENT: 'BLOCK_ONLY_HIGH' })
+      && JSON.stringify(setG.safety) === JSON.stringify({ gemini: { HARM_CATEGORY_DANGEROUS_CONTENT: 'BLOCK_ONLY_HIGH' } }),
+    JSON.stringify({ cats, gLevels, step: runG.body.flow.steps[0], safety: setG.safety }));
   await page.selectOption('.chat-head select.chat-model', { label: 'gemma-test' });
   await sleep(200);
   step('이 사이트의 모델이 답하는 대화에는 첨부가 없다(글만 받는다)', !(await shown('.chat-compose button:text-is("첨부…")')));
