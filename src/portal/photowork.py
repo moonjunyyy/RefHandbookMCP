@@ -45,6 +45,7 @@ ENDS = 65536  # bytes of either end of a file, by which most that are as large a
 ASKED = 128  # photos held to the policy at once
 AGAIN_FROM = 200  # photos moved since, or a fiftieth of them if that is more, from which all are held to it again at once
 AGAIN_AFTER, AGAIN_SOON = 20, 3  # and when fewer did: once so many times as long has gone by as asking all of them took; when many did, no sooner than this many times
+MEANWHILE, SOONEST = 10, 60.0  # and while photos are read: of those that wait, once so many times as long has gone by as asking took, and so many seconds
 BATCH = 32  # photos read before the next are chosen: what a page came to show meanwhile goes first
 EARLY = 1.0  # seconds of a first walk after which what it found is told
 LARGEST = 300_000_000  # pixels of a picture that is opened
@@ -255,7 +256,7 @@ class Eye:
 def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
     """All there is to do for a library, in its order, until nothing is left or it is told to end (another library's turn: the
     next run goes on from here): its folders are walked, its photos read, the files that are one and the same found, what is in
-    the pictures looked at, and those that were put away held to the policy."""
+    the pictures looked at, and those that were put away held to the policy. Those that wait are held to it meanwhile (`between`)."""
     at = Index(Path(d["index"]))
     place = filecore.Storage(Path(d["root"]), ro=True)
     n = {"new": 0, "gone": 0, "read": 0, "looked": 0, "judged": 0}
@@ -264,7 +265,7 @@ def index(d: dict[str, Any], ended: threading.Event) -> dict[str, int]:
         at.cut()
         if d.get("walk", True) and not walked(at, place, d, n, ended):
             return n
-        read_all(at, place, d, n, ended)
+        read_all(at, place, d, n, ended, between(at, d, n, ended) if d.get("policy") else lambda: None)
         if d.get("policy") and not ended.is_set():
             judge(at, d, n, ended)
     finally:
@@ -308,7 +309,7 @@ def walked(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str, i
     return True
 
 
-def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> None:
+def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str, int], ended: threading.Event, meanwhile: Callable[[], None]) -> None:
     top, inbox, books = d["top"], d.get("inbox") or [], [full(x, d["top"]) for x in d.get("books") or []]
     threads, ahead = max(1, int(d.get("threads") or 1)), at.covers()
     eye: Eye | None = None
@@ -332,6 +333,7 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
     with ThreadPoolExecutor(threads) as pool:
         more, told, held, seen = True, time.monotonic(), False, False
         while more and not ended.is_set():
+            meanwhile()
             todo = at.unread(BATCH, top, inbox, ahead)
             at.reading([i for i, _, _ in todo])
             for pid, said, picture in pool.map(one, todo):
@@ -523,18 +525,50 @@ def pictures(at: Index, place: filecore.Storage, pool: ThreadPoolExecutor, ended
 # ── those that were put away, held to the policy ──────────────────────────
 
 
+def shelved(at: Index, d: dict[str, Any], had: photorules.Shelf | None = None) -> tuple[photorules.Shelf, photorules.Shelf]:
+    """The photos as columns: as their files are (`had`: how that was before), and with those the person decided on where they go."""
+    files = at.shelf(d["top"], d.get("inbox"), d.get("leave"), d.get("used"), books=d.get("books"), right=d.get("right") or (), had=had)
+    shelf = files
+    if put := d.get("put"):
+        ids = at.ids(list(put))
+        shelf = files.placed({i: label(put[p], d["top"]) for p, i in ids.items()})
+    shelf.eye = photoeye.kept(at.folder)
+    return files, shelf
+
+
+def between(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> Callable[[], None]:
+    """What is called before the photos are read, and again and again between them: those that wait are held to the policy meanwhile, for
+    the reading of a large library takes days, and what a person sees to first would be behind all of it. At once those the policy, as it is
+    now, was never asked of; and all of them once more, for what was read and looked at since speaks for them, when MEANWHILE times as long
+    has gone by as that took."""
+    files: photorules.Shelf | None = None
+    due, moved = 0.0, -1
+
+    def go() -> None:
+        nonlocal files, due, moved
+        begun = time.monotonic()
+        if begun < due or ended.is_set():
+            return
+        if at.many_wait(d["top"], d.get("inbox") or [], photorules.DIRECT):
+            marks = sum(new for _, new in at.stirred().values())
+            files, shelf = shelved(at, d, files)
+            waiting(at, shelf, d, n, ended, int(moved >= 0 and marks != moved))
+            moved = marks
+        due = time.monotonic() + max(SOONEST, MEANWHILE * (time.monotonic() - begun))
+    return go
+
+
 def waiting(at: Index, shelf: photorules.Shelf, d: dict[str, Any], n: dict[str, int], ended: threading.Event, stirred: int) -> None:
-    """Asks of every photo that waits where the policy would have it, and which of them belong together where it has no folder
+    """Asks of every photo that waits, and was read, where the policy would have it, and which of them belong together where it has no folder
     (photorules.guess, kin), when more wait than the service asks about as a page opens (photorules.DIRECT). Once a photo was put somewhere all of
     them are asked again, for it speaks for the folder it is in now: first those that were never asked, then those the policy was least sure of."""
-    rows = np.flatnonzero(shelf.waiting)
-    if len(rows) <= photorules.DIRECT:
+    if int(shelf.waiting.sum()) <= photorules.DIRECT:
         return
-    key = hashlib.blake2b(json.dumps([d["policy"], d.get("leave"), d.get("inbox")], sort_keys=True).encode(), digest_size=8).hexdigest()
-    was, had = json.loads(at.said("guessed") or "{}"), at.guesses()
-    if was.get("key") != key:
-        at.unguess()
-        was, had = {"key": key, "round": was.get("round", 0)}, {}
+    rows = np.flatnonzero(shelf.waiting & ~np.isin(shelf.ids, at.unread_ids()))
+    if not len(rows):
+        return
+    key = photorules.told(d["policy"], d.get("leave"), d.get("inbox"))
+    was, had = at.asking(key), at.guesses(key)
     ids = shelf.ids[rows]
     old = np.array([had[i][2] if i in had else 0 for i in ids.tolist()], np.int64)
     if stirred or was.get("open") or not was["round"]:
@@ -544,7 +578,8 @@ def waiting(at: Index, shelf: photorules.Shelf, d: dict[str, Any], n: dict[str, 
     first = np.array([(had[i][0]["to"] or [{"score": 0}])[0]["score"] if i in had else -1.0 for i in ids.tolist()])
     todo = np.flatnonzero(old < was["round"] if was.get("open") else old == 0)
     todo = todo[np.lexsort((-np.nan_to_num(shelf.taken[rows[todo]]), first[todo]))]
-    at.say("guessed", json.dumps(was))
+    if not at.asked(was | {"open": True}):
+        return
     threads = max(1, int(d.get("threads") or 1))
     with ThreadPoolExecutor(threads) as pool:
         for k in range(0, len(todo), ASKED * threads):
@@ -553,13 +588,14 @@ def waiting(at: Index, shelf: photorules.Shelf, d: dict[str, Any], n: dict[str, 
             parts = [rows[todo[i:i + ASKED]] for i in range(k, min(k + ASKED * threads, len(todo)), ASKED)]
             one = lambda part: photorules.guess(d["policy"], shelf, part)  # noqa: E731
             got = [one(parts[0]), *pool.map(one, parts[1:])] if not k else list(pool.map(one, parts))
-            at.guess([(int(shelf.ids[r]), x) for part, xs in zip(parts, got) for r, x in zip(part, xs)], was["round"])
+            if not at.guess([(int(shelf.ids[r]), x) for part, xs in zip(parts, got) for r, x in zip(part, xs)], was["round"], key):
+                return  # the policy is another by now: whoever changed it has asked for another run
             at.changed()
-    said = at.guesses()
+    said = at.guesses(key)
     alone = np.array([r for r, i in zip(rows, ids.tolist()) if i in said and photorules.unsure(said[i][0])], np.int64)
     lead = photorules.kin(shelf, alone)
     at.leads({int(shelf.ids[r]): int(k) for r, k in zip(alone, lead)})
-    at.say("guessed", json.dumps(was | {"open": False}))
+    at.asked(was | {"open": False})
     at.changed()
 
 
@@ -576,11 +612,7 @@ def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Even
 
     What was said before stands until the photo is asked again. A round that was cut short goes on where it was."""
     marks = at.stirred()  # before the rows: what is stirred from here on is for the next round
-    shelf = at.shelf(d["top"], d.get("inbox"), d.get("leave"), d.get("used"), books=d.get("books"), right=d.get("right") or ())
-    if put := d.get("put"):
-        ids = at.ids(list(put))
-        shelf = shelf.placed({i: label(put[p], d["top"]) for p, i in ids.items()})
-    shelf.eye = photoeye.kept(at.folder)
+    _, shelf = shelved(at, d)
     waiting(at, shelf, d, n, ended, sum(new for _, new in marks.values()))
     if ended.is_set():
         return

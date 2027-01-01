@@ -24,7 +24,7 @@ run('round', async ({ page, step, sleep, open, texts, menuItems, pick, shot }) =
 
   // ── photos of a kind, for which there is no folder ──
   const kin = '.sort-group[data-kind="kin"]';
-  step('맞는 폴더가 없는 까닭과 그나마 가까운 폴더', /맞는 폴더가 없습니다/.test((await texts(`${kin} .sort-by`))[0]) && (await page.$$(`${kin} .sort-by .chip`)).length > 0, (await texts(`${kin} .sort-by`))[0]);
+  step('맞는 폴더가 없는 까닭과 그나마 가까운 폴더', /정책으로는 맞는 폴더가 없어/.test((await texts(`${kin} .sort-by`))[0]) && (await page.$$(`${kin} .sort-by .chip`)).length > 0, (await texts(`${kin} .sort-by`))[0]);
   await page.hover(`${kin} .shot:last-child`);
   for (let i = 0; i < 2; i++) await page.click(`${kin} .shot:nth-last-child(${i + 1}) .shot-pick`);
   await page.click(`${kin} button:has-text("3장 새 폴더로…")`);

@@ -188,7 +188,11 @@ about it, not by its time:
 | `none` | nothing is known of it: it is like nothing, or was not looked at yet |
 
 Of up to 400 waiting photos (`DIRECT`) this is worked out as the page asks. Of more the worker does it and keeps it (table `guess`), and after a change asks anew only those
-it concerns. 60,000 photos of which 20,000 waited took 22 s the first time and 8 s after 20 were decided, with four threads (2027-01-01, made-up vectors). Before 0.42.0 only the 600
+it concerns. It does so **before it reads on, and again and again between** (`between` in `photowork.py`: once ten times as long has gone by as it took, and a minute at the least), for reading a large
+library and looking at it takes days. What is kept is the word of **one policy** (`photorules.told`: the policy, the folders photos come to, those left alone): once that is another, nothing of it is shown or
+gone by, in whichever process it is noticed first, and a worker that still has the one before can write nothing more. Until the worker comes to them, 400 more are asked about each time the page asks, and
+the rest are said to be still to come (`later`), not to be unknown; an open page takes them in as they are asked. **확실한 것 모두 정하기** takes all that are sure, not only the 120 of a folder that are
+shown. With 370,000 photos of which 20,000 wait, a policy that was changed has its first word after 2.6 s and the last after 36 s (four threads, 2027-01-02, made-up vectors). 60,000 photos of which 20,000 waited took 22 s the first time and 8 s after 20 were decided, with four threads (2027-01-01, made-up vectors). Before 0.42.0 only the 600
 newest were asked about, and the ones without a folder stood before the others.
 
 **What is decided counts at once, and is not on the disk yet** (table `photo_put`). `POST …/decide` says where photos are to go; from then on they are examples of
@@ -220,8 +224,7 @@ writes a row is counted), and the worker, which is told of every move on any pag
 What was said before stays on the page until the photo is asked again, and a round that is cut short goes on where it was. Before 0.41.1 the
 moved photos were counted anew in each run, so one who moved fewer than 200 at a time never had the others asked again, and was sent
 on to folders that were empty. On the page the groups are asked for anew after each move and when the window is come back to; one that is
-what it was stays as it stands, and so does one somebody is picking in. The suggestions for photos that wait are worked out
-when the page asks. How good the policy is on what is put away, from which comes what is called sure, is counted anew after each whole round.
+what it was stays as it stands, and so does one somebody is picking in. The suggestions for photos that wait are told of above. How good the policy is on what is put away, from which comes what is called sure, is counted anew after each whole round.
 
 It is **out of place** (`STRAY`) when another folder came first with three times what its own has, and with as much as that folder has of
 its own photos, one with another — 0.7 at the most, 0.3 at the least. So a folder whose photos are hard to tell asks for less than one

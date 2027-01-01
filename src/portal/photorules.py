@@ -30,6 +30,7 @@ Nothing here touches a file: `Shelf` holds what the index knows of the photos (p
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -1217,6 +1218,12 @@ KIN = 3  # photos that stand together for want of a folder, at the least
 SPAN = 31 * DAY  # how far apart in time they may be taken, where that is known
 MOST_KIN = 20_000  # of more, the newest are held to each other
 DIRECT = 400  # photos that wait, of which the service itself says where they go as a page asks; of more the worker does, ahead of it
+
+
+def told(p: dict[str, Any], leave: Iterable[str] | None, inbox: Iterable[str] | None) -> str:
+    """What the photos that wait are asked by, as one word: by another policy, or with other folders to come from and to leave alone, what
+    was said of them is said no more. Where the blocks stand on the page is no part of it."""
+    return hashlib.blake2b(json.dumps([blockflow.unlaid(p), list(leave or ()), list(inbox or ())], sort_keys=True).encode(), digest_size=8).hexdigest()
 
 
 def loosened(p: dict[str, Any]) -> dict[str, Any] | None:

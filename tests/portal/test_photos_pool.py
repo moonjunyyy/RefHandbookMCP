@@ -4,9 +4,9 @@ is plainly out of place."""
 import threading
 from contextlib import closing
 
-from portal import photorules, photos, stores, vault
+from portal import photorules, photos, photowork, stores, vault
 
-from .test_photos import API, BLUE, GREEN, RED, STORE, client, key, made, settled, shot, site, weigh  # noqa: F401 — fixtures
+from .test_photos import API, BLUE, GREEN, RED, STORE, ask, client, key, made, settled, shot, site, to, weigh  # noqa: F401 — fixtures
 from .test_photos_again import astray, piles
 from .test_vault import as_user
 
@@ -128,3 +128,60 @@ def test_the_store_has_what_was_decided_and_goes_back_without_it(tmp_path):
         kept.put("x", "alice", {"사진/a.jpg": ("사진/가", True)})
         assert kept.puts("x") == {"사진/a.jpg": ("사진/가", True)}
         assert vault.FORM.steps[-1].changes[0].loses(db) == [("photo_put", 1)]
+
+
+def many(client, h, site, monkeypatch, **made_):  # noqa: F811
+    """More that wait than are asked about as a page opens, and the worker has said of all of them what the policy they were made with says."""
+    me = site / "data" / "alice" / "사진"
+    for i in range(12):
+        shot(me / f"w{i:02}.jpg", (RED, GREEN, YELLOW)[i % 3], f"2024:0{(5, 7, 1)[i % 3]}:01 1{i % 10}:00:00", seed=100 + i)
+    lid = made(client, h)["id"]
+    monkeypatch.setattr(photorules, "DIRECT", 3)
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    d = pool(client, h, lid)
+    assert {"20240501_제주", "20240712_산"} <= {g["folder"] for g in d["groups"]} and d["counts"]["later"] == 0
+    return lid
+
+
+BY_NAME = {"start": "q", "blocks": [ask("q", [("name", "starts", "w")], "f"), to("f", "이름대로")]}
+
+
+def test_what_another_policy_said_of_new_photos_is_not_shown_nor_gone_by(client, key, site, monkeypatch):  # noqa: F811
+    h, lid = as_user(key), many(client, as_user(key), site, monkeypatch)
+    monkeypatch.setattr(photos.Hands, "ask", lambda *_a, **_k: None)  # the worker is at something else, for hours
+    assert client.patch(f"{API}/{lid}", headers=h, json={"policy": BY_NAME}).status_code == 200
+    see = lambda: client.get(f"{API}/{lid}/suggest", headers=h).json()  # noqa: E731
+    d = see()
+    assert {g["folder"] for g in d["groups"]} <= {"이름대로", None} and (d["total"], d["counts"]["later"]) == (15, 12) and sum(d["counts"].values()) == 15
+    assert [see()["counts"]["later"] for _ in range(4)] == [9, 6, 3, 0]  # some more each time it is opened
+    assert [(g["folder"], g["n"]) for g in see()["groups"] if g["folder"]] == [("이름대로", 12)]
+    # where its blocks stand on the page is not what it says
+    laid = BY_NAME | {"blocks": [b | {"at": [3, k]} for k, b in enumerate(BY_NAME["blocks"])]}
+    assert client.patch(f"{API}/{lid}", headers=h, json={"policy": laid}).status_code == 200 and see()["counts"]["later"] == 0
+
+
+def test_new_photos_are_held_to_the_policy_before_the_rest_of_a_library_is_read(client, key, site, monkeypatch):  # noqa: F811
+    h, lid = as_user(key), many(client, as_user(key), site, monkeypatch)
+    monkeypatch.setattr(photowork, "judge", lambda *_a: None)  # it does not come to the end of the reading
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": BY_NAME})
+    settled(client, h, lid)
+    now = client.get(f"{API}/{lid}/now", headers=h).json()
+    assert now["asked"] == {"n": 15, "open": False}
+    d = client.get(f"{API}/{lid}/suggest", headers=h).json()
+    assert d["counts"]["later"] == 0 and [(g["folder"], g["n"]) for g in d["groups"] if g["folder"]] == [("이름대로", 12)]
+
+
+def test_a_worker_that_still_has_the_policy_before_writes_nothing_of_it(tmp_path):
+    from portal.photoindex import Index
+    with closing(Index(tmp_path)) as at:
+        was = at.asking("old")
+        assert at.guess([], 1, "old") and at.asked(was | {"open": True})
+        at.asking("new")
+        assert not at.guess([], 1, "old") and not at.asked(was) and at.guesses("new") == {} and not at.guessed()["open"]
+
+
+def test_all_that_is_sure_is_decided_not_only_what_is_shown_of_each_folder(client, key, site, monkeypatch):  # noqa: F811
+    h, lid = as_user(key), many(client, as_user(key), site, monkeypatch)
+    monkeypatch.setattr(photos, "TOGETHER", 2)
+    sure = client.get(f"{API}/{lid}/suggest", headers=h).json()["counts"]["sure"]
+    assert sure > 4 and client.post(f"{API}/{lid}/decide", headers=h, json={"sure": True}).json() == {"n": sure, "put": sure}

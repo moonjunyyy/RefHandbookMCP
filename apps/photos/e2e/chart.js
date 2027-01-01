@@ -269,6 +269,7 @@ run('chart', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await small.waitForSelector(`${block(weighId)}.selected`);
   await small.$eval('.flow-canvas', (e) => e.scrollIntoView({ block: 'center' }));
   await finger(block(weighId), -20);
-  step('손가락으로는 고르지 않은 블록 위에서도 화면이 움직이고, 고른 블록은 옮겨진다', panned && !!(await small.$(hand)) && clear(await look(small)), `${panned} ${JSON.stringify(await look(small))}`);
+  const put = await small.waitForSelector(hand, { timeout: 5000 }).then(() => true, () => false);  // the bar says so once the page has come to it
+  step('손가락으로는 고르지 않은 블록 위에서도 화면이 움직이고, 고른 블록은 옮겨진다', panned && put && clear(await look(small)), `${panned} ${put} ${JSON.stringify(await look(small))}`);
   await phone.close();
 });

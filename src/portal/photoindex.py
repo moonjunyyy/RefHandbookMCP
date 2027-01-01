@@ -715,26 +715,63 @@ class Index:
                 self.db.execute("INSERT INTO stirred VALUES (?, ?, ?) ON CONFLICT (folder) DO UPDATE SET n = n + excluded.n, new = new + excluded.new", (f, n, n))
 
     # ── what is said of the photos that wait
-    def guesses(self) -> dict[int, tuple[dict[str, Any], int, int]]:
-        """Of each that was asked about: what was said, the one it stands around, and in which round."""
-        with self.lock:
-            return {i: (json.loads(said), lead, r) for i, said, lead, r in self.db.execute("SELECT id, said, lead, round FROM guess")}
-
-    def guess(self, rows: list[tuple[int, dict[str, Any]]], round_: int) -> None:
+    # by one policy (`key`: photorules.told), which the service and the worker may not know of at the same time
+    def asking(self, key: str) -> dict[str, Any]:
+        """How far the asking by this policy has come ({key, round, open}). What another one said is gone."""
         with self.writes():
+            return self._asking(key)
+
+    def _asking(self, key: str) -> dict[str, Any]:
+        was = json.loads(self.said("guessed") or "{}")
+        if was.get("key") != key:
+            self.db.execute("DELETE FROM guess")
+            was = {"key": key, "round": was.get("round", 0)}
+            self.say("guessed", json.dumps(was))
+        return was
+
+    def guesses(self, key: str) -> dict[int, tuple[dict[str, Any], int, int]]:
+        """Of each that this policy was asked about: what it said, the one it stands around, and in which round."""
+        with self.writes():
+            self._asking(key)
+            rows = self.db.execute("SELECT id, said, lead, round FROM guess").fetchall()
+        return {i: (json.loads(said), lead, r) for i, said, lead, r in rows}
+
+    def asked(self, was: dict[str, Any]) -> bool:
+        """How far it has come now. False: by another policy meanwhile, and nothing is written."""
+        with self.writes():
+            if mine := json.loads(self.said("guessed") or "{}").get("key") == was["key"]:
+                self.say("guessed", json.dumps(was))
+        return mine
+
+    def guess(self, rows: list[tuple[int, dict[str, Any]]], round_: int, key: str) -> bool:
+        """What this policy said of these. False: another one is asked by now, and nothing is written."""
+        with self.writes():
+            if json.loads(self.said("guessed") or "{}").get("key") != key:
+                return False
             self.db.executemany("INSERT INTO guess (id, said, round) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET said = excluded.said, round = excluded.round", [(i, json.dumps(x, separators=(",", ":"), ensure_ascii=False), round_) for i, x in rows])
+        return True
 
     def leads(self, lead: dict[int, int]) -> None:
         with self.writes():
             self.db.execute("UPDATE guess SET lead = 0 WHERE lead != 0")
             self.db.executemany("UPDATE guess SET lead = ? WHERE id = ?", [(k, i) for i, k in lead.items() if k])
 
-    def unguess(self, pids: Iterable[int] | None = None) -> None:
-        with self.writes():
-            if pids is None:
-                self.db.execute("DELETE FROM guess")
-            else:
-                self.db.executemany("DELETE FROM guess WHERE id = ?", [(i,) for i in pids])
+    def guessed(self) -> dict[str, Any]:
+        """Of how many photos something was said, and whether the worker goes on with it: what an open page asks again and again."""
+        with self.lock:
+            return {"n": self.db.execute("SELECT COUNT(*) FROM guess").fetchone()[0], "open": bool(json.loads(self.said("guessed") or "{}").get("open"))}
+
+    def many_wait(self, top: str, inbox: list[str], most: int) -> bool:
+        """Whether more than so many photos wait, as their folders say: without the rows, for it is asked often."""
+        with self.lock:
+            held = self.db.execute("SELECT folder, COUNT(*) FROM photos GROUP BY folder").fetchall()
+        come = set(inbox)
+        return sum(n for f, n in held if waits(label(f, top), come)) > most
+
+    def unread_ids(self) -> list[int]:
+        """Those that will be read yet: of one that cannot be, no more will be known than is."""
+        with self.lock:
+            return [i for i, in self.db.execute("SELECT id FROM photos WHERE read = 0 AND wrong IN ('', ?)", (READING,))]
 
     def answered(self, pids: list[int], moved: bool) -> None:
         """A person said of these where they belong: of the ones that were not plainly out of place it is kept whether they went."""

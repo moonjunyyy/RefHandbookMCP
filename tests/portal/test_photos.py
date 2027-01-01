@@ -873,7 +873,7 @@ def test_a_page_asks_again_for_the_pictures_that_are_still_to_come(client, key, 
     head, _ = unpack(r.content)
     assert [x["id"] for x in head["items"]] == [ids[0], ids[2]] and head["later"] == [ids[1]] and r.headers["cache-control"] == "no-store" and json.loads(at.said("want")) == [ids[1]]
     now = client.get(f"{API}/{lib['id']}/now", headers=alice).json()
-    assert now == {"photos": 21, "read": 19, "look": 19, "looked": 19, "wrong": 1, "working": False, "held": now["held"]} and now["held"]["round"] == 1
+    assert now == {"photos": 21, "read": 19, "look": 19, "looked": 19, "wrong": 1, "working": False, "held": now["held"], "asked": {"n": 0, "open": False}} and now["held"]["round"] == 1
     client.post(f"{API}/{lib['id']}/look-again", headers=alice)
     settled(client, alice, lib["id"])
     r = client.get(f"{API}/{lib['id']}/thumbs?ids={ids[1]}", headers=alice)

@@ -918,7 +918,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         """How far the reading is: what a page that is open asks every few seconds, in place of the whole of the library."""
         lib = library(reach.gate(request), lid)
         busy = hands.busy(lid)
-        return {**index_of(lib).counts(pages(lib), busy), "working": busy, "held": held(index_of(lib))}
+        return {**index_of(lib).counts(pages(lib), busy), "working": busy, "held": held(index_of(lib)), "asked": index_of(lib).guessed()}
 
     @app.patch(ONE)
     async def change(request: Request, lid: str):
@@ -1156,10 +1156,9 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         order = sorted(groups.values(), key=lambda g: (-sum(p["sure"] for p in g["photos"]), -len(g["photos"])))
         return {"total": len(rows), "offset": at, "round": len(some), "stay": stay, "groups": order, "sure": lib.trial.get("sure"), "unseen": int((s.norm[some] == 0).sum())}
 
-    def pool(lib: Library, s: photorules.Shelf, at: int) -> dict[str, Any]:
-        """The photos that wait, all of them, so that what can be said of some is not behind those of which nothing can: first the folders
-        the policy has for them, the surest before the others; then photos that have no folder but are of a kind (`kin`); then those with a folder that is
-        hardly one, or that a rule puts out (`loose`); and at the end those of which nothing is known. ROUND photos at the most, from the group `at` on."""
+    def spoken(lib: Library, s: photorules.Shelf) -> tuple[np.ndarray, dict[int, dict[str, Any]], dict[int, int]]:
+        """The photos that wait, the first taken first; what the policy, as it is now, says of each; and with whom those stand that it has no
+        folder for. Of more than DIRECT it is what the worker said of them: of the ones it has not come to yet, and DIRECT that are asked here, there is none."""
         ix, rows = index_of(lib), np.flatnonzero(s.waiting)
         rows = rows[np.argsort(np.nan_to_num(s.taken[rows], nan=np.inf), kind="stable")]
         ids = s.ids[rows].tolist()
@@ -1169,17 +1168,26 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         if len(rows) <= photorules.DIRECT:
             said = asked(rows)
             alone = np.array([r for r, i in zip(rows, ids) if photorules.unsure(said[i])], np.int64)
-            lead = dict(zip(s.ids[alone].tolist(), photorules.kin(s, alone).tolist())) if len(alone) else {}
-        else:
-            had = ix.guesses()
-            new = asked(np.array([r for r, i in zip(rows[::-1], ids[::-1]) if i not in had][:photorules.DIRECT], np.int64))  # the worker has not come to them yet
-            ix.guess(list(new.items()), 0)
-            said, lead = {i: x for i, (x, _, _) in had.items()} | new, {i: k for i, (_, k, _) in had.items()}
+            return rows, said, dict(zip(s.ids[alone].tolist(), photorules.kin(s, alone).tolist())) if len(alone) else {}
+        key = photorules.told(lib.policy, lib.leave, lib.inbox)
+        had = ix.guesses(key)
+        new = asked(np.array([r for r, i in zip(rows[::-1], ids[::-1]) if i not in had][:photorules.DIRECT], np.int64))
+        ix.guess(list(new.items()), 0, key)
+        return rows, {i: x for i, (x, _, _) in had.items()} | new, {i: k for i, (_, k, _) in had.items()}
+
+    def pool(lib: Library, s: photorules.Shelf, at: int) -> dict[str, Any]:
+        """The photos that wait, all of them, so that what can be said of some is not behind those of which nothing can: first the folders
+        the policy has for them, the surest before the others; then photos that have no folder but are of a kind (`kin`); then those with a folder that is
+        hardly one, or that a rule puts out (`loose`); and at the end those of which nothing is known. ROUND photos at the most, from the group `at` on.
+        Those the policy was not asked about yet are only counted (`later`)."""
+        rows, said, lead = spoken(lib, s)
         sure = (lib.trial.get("sure") or {}).get("score", 2)
         groups: dict[tuple[str, Any], dict[str, Any]] = {}
-        n = dict.fromkeys(("sure", "maybe", "kin", "weak", "none"), 0)
-        for r, i in zip(rows, ids):
-            x = said.get(i) or {"to": [], "way": [], "got": {}, "loose": False}
+        n = dict.fromkeys(("sure", "maybe", "kin", "weak", "none", "later"), 0)
+        for r, i in zip(rows, s.ids[rows].tolist()):
+            if (x := said.get(i)) is None:
+                n["later"] += 1
+                continue
             first = x["to"][0] if x["to"] else None
             if first and not photorules.unsure(x):
                 kind, key = "sure" if first["score"] >= sure else "maybe", ("folder", first["folder"])
@@ -1479,10 +1487,10 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                     raise PhotoError(400, t("옮길 사진을 고르세요 (한 번에 {n}장까지).", n=MOVES))
                 n = decide_(uid, lib, {whole(m, "id", 2 ** 62): (folder_name(m.get("to")), m.get("own") is True) for m in asked})
             elif d.get("sure") is True:
-                s, at, to = arrange(lib), 0, {}
-                while (got := pool(lib, s, at))["groups"]:
-                    to |= {p["id"]: (g["folder"], False) for g in got["groups"] if g["kind"] == "folder" for p in g["photos"] if p["sure"]}
-                    at = got["offset"]
+                s = arrange(lib)
+                rows, said, _ = spoken(lib, s)
+                sure = (lib.trial.get("sure") or {}).get("score", 2)
+                to = {i: (x["to"][0]["folder"], False) for i in s.ids[rows].tolist() if (x := said.get(i)) and not photorules.unsure(x) and x["to"][0]["score"] >= sure}
                 n = decide_(uid, lib, to) if to else 0
             else:
                 was, ix = puts(lib), index_of(lib)
