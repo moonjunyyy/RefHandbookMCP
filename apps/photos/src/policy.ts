@@ -9,6 +9,7 @@ import type { Block, Tried } from '/apps/site/shared/1/blocks.js';
 import { t } from './i18n';
 import { folders } from './folders';
 import { kitOf } from './kit';
+import { names } from './names';
 import { bookish, folderName, head, openPhoto, pageOf, percent, photos, thumb } from './lib';
 import type { Library, Photo, To } from './lib';
 
@@ -112,6 +113,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     return { known: r.known, el: [
       h('p', { class: 'small' }, h('b', null, t('{n}장', { n })), ' ', b.kind === 'ask' ? t('이 맞습니다 (여기 오는 {n}장 가운데)', of) : b.kind === 'make' ? t('에 값이 생깁니다 (여기 오는 {n}장 가운데)', of) : t('의 폴더가 정해집니다 (여기 오는 {n}장 가운데)', of)),
       r.near && h('p', { class: 'small muted found-near' }, t('이 글자가 있지만 그 자리(맨 앞이나 맨 끝)가 아닌 사진 {n}장:', { n: num(r.near.n) }), ' ', h('code', null, r.near.text)),
+      r.cased && h('p', { class: 'small muted found-near' }, t('대소문자를 나누지 않으면 더 맞는 사진 {n}장:', { n: num(r.cased.n) }), ' ', h('code', null, r.cased.text)),
       some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, seen(p, some, h('button', { type: 'button', class: 'found-one', 'aria-label': t('{name} 크게 보기', { name: p.name }), title: t('크게 보기'), onclick: () => openPhoto(lib, some, p) }, thumb(id, p.id))), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
   }
   function drawBar(): void {
@@ -149,7 +151,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   }
   drawPage();
   const places = folders(() => lib, next => { lib = next; drawPage(); if (!bookish(lib)) count(true); });
-  replace(main(), top, page, places, section(t('옮긴 기록'), lately),
+  replace(main(), top, page, places, await names(() => lib), section(t('옮긴 기록'), lately),
     h('p', { class: 'actions' }, button(t('이름 바꾸기…'), rename, 'secondary'), button(t('사진 폴더에서 빼기…'), forget, 'secondary danger-text')));
   void drawMoves();
   ctx.guard(page, dirty);

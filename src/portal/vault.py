@@ -119,7 +119,8 @@ FORM = stores.Form("vault", (stores.Step("0.11.0", "the folders registered, whos
                              stores.Step("0.30.0", "in a photo folder's policy, braces that are letters set apart from those that hold a variable", (stores.Rows(photos.spelled, due=photos.to_flow, back=photos.unspelled, part=photos.unspoken),)),
                              stores.Step("0.33.0", "photos said to be where they belong; a block of a photo folder's policy that weighs may be told among which folders, and lead on",
                                          (stores.Objects(photos.RIGHT), stores.Rows(photos.led, due=photos.to_lead, back=photos.unled, part=photos.unmet))),
-                             stores.Step("0.39.0", "where the blocks of a photo folder's policy stand, once somebody moved one", (stores.Rows(photos.standing, due=photos.to_lead, back=photos.unlaid, part=photos.laid),))))
+                             stores.Step("0.39.0", "where the blocks of a photo folder's policy stand, once somebody moved one", (stores.Rows(photos.standing, due=photos.to_lead, back=photos.unlaid, part=photos.laid),)),
+                             stores.Step("0.42.0", "what a photo is called in a folder where its name is taken; a condition of a policy may tell large and small letters apart", (stores.Columns("libraries", photos.TAKEN), stores.Rows(photos.alike, due=photos.to_lead, back=photos.unapart, part=photos.apart)))))
 # made again from the notes whenever it is not there: no form, no copy
 INDEX = """
 CREATE TABLE IF NOT EXISTS notes (path TEXT PRIMARY KEY, title TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL);

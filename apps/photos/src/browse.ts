@@ -4,7 +4,7 @@
 // like any other: what the files app does with one — download, move, rename, delete, send into a folder — is done here too, by
 // the same file view (web/shared/1/explorer.ts), and each is a press away there.
 
-import { act, api, button, choice, dialog, empty, flash, go, h, keys, main, menu, menuButton, message, num, onMenu, replace, tag, title } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
@@ -18,7 +18,7 @@ import { NONE, conditions, reads } from '/apps/site/shared/1/conditions.js';
 import type { Kit, Where } from '/apps/site/shared/1/conditions.js';
 import { kitOf } from './kit';
 import { t } from './i18n';
-import { bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, photos, pickFolder, thumb } from './lib';
+import { bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder, thumb } from './lib';
 import type { Library, Photo } from './lib';
 import { asking, helping, helps, setHelps } from './look';
 import { above, nameOf, nodeOf, under, ways, zipOf } from './tree';
@@ -33,7 +33,9 @@ let was = '';  // the folder that was shown last: going up, one sees where one c
 export async function move(lib: Library, some: { id: number; to: string; own?: boolean }[], after: () => void): Promise<boolean> {
   const r = await photos.post(`/${lib.id}/move`, { moves: some });
   if (r.left.length) void dialog(t('{n}장은 그대로 두었습니다', { n: r.left.length }), h('ul', { class: 'plain small' }, r.left.slice(0, 20).map((x: { path: string; why: string }) => h('li', null, h('code', null, x.path.split('/').pop()), ' ', x.why))), { justClose: true });
-  if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }), { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
+  const named = r.named as { name: string; new: string }[];
+  const said = !named.length ? '' : ` ${named.length === 1 ? t('이름이 겹쳐 새 이름을 붙였습니다: {name}', { name: named[0].new }) : t('이름이 겹친 {n}장에는 새 이름을 붙였습니다 ({name} 등).', { n: named.length, name: named[0].new })}`;
+  if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }) + said, { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
   return r.moved > 0;
 }
 
@@ -77,7 +79,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
-      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !book && !zipOf(p.folder), picked: picked.has(p.id), marks: book && h('span', { class: 'shot-no' }, from + i + 1) }), photoOf(p),
+      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !book && !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
         { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
       if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
@@ -251,7 +253,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     }
     const by = own ? h('img', { src: face, alt: '', class: 'shots-face' }) : like !== null ? h('span', { class: 'shots-face' }, thumb(id, like)) : null;
     const n = here(), on = byLook() || deep ? null : goesOn(lib, folder), plain = !flat();
-    replace(bar, by, byLook() ? h('strong', null, t('이 사진과 닮은 순서')) : [choice([['tree', t('폴더')], ['all', t('모두')]], deep ? 'all' : 'tree', v => to({ deep: v === 'all' }), { 'data-row': 'photos-view' }), h('span', { class: 'muted small' }, flat() ? total > 0 && t('{n}장', { n: num(total) }) : n && count(n))],
+    replace(bar, by, byLook() ? [h('strong', null, t('이 사진과 닮은 순서')), help_(t('모델이 사진에 담긴 것과 짜임을 숫자로 옮겨 견준 값이며, 100%에 가까울수록 닮았습니다. 파일의 이름이나 찍은 때는 보지 않습니다.'))] : [choice([['tree', t('폴더')], ['all', t('모두')]], deep ? 'all' : 'tree', v => to({ deep: v === 'all' }), { 'data-row': 'photos-view' }), h('span', { class: 'muted small' }, flat() ? total > 0 && t('{n}장', { n: num(total) }) : n && count(n))],
       where.of.map((c, i) => h('button', { type: 'button', class: 'chip', title: t('이 조건 빼기'), onclick: () => { where = { ...where, of: where.of.filter((_, j) => j !== i) }; again(); } }, kit && reads(kit, c), ' ×')),
       h('span', { class: 'actions' }, byLook() && button(t('폴더로 돌아가기'), () => to({ like: null }), 'link'),
         on && plain && button([t('이어 읽기'), on.folder !== folder && nameOf(on.folder), `${on.at + 1}/${on.of}`].filter(Boolean).join(' · '), () => book(on.folder, null)),

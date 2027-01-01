@@ -43,7 +43,8 @@ from .photoindex import GONE, LONG, READING, SHORT, Index, full, is_picture, sma
 
 ENDS = 65536  # bytes of either end of a file, by which most that are as large as another are told apart
 ASKED = 128  # photos held to the policy at once
-AGAIN_FROM = 200  # photos moved since, or a fiftieth of them if that is more, from which all are held to it again
+AGAIN_FROM = 200  # photos moved since, or a fiftieth of them if that is more, from which all are held to it again at once
+AGAIN_AFTER, AGAIN_SOON = 20, 3  # and when fewer did: once so many times as long has gone by as asking all of them took; when many did, no sooner than this many times
 BATCH = 32  # photos read before the next are chosen: what a page came to show meanwhile goes first
 EARLY = 1.0  # seconds of a first walk after which what it found is told
 LARGEST = 300_000_000  # pixels of a picture that is opened
@@ -406,44 +407,88 @@ def same(at: Index, place: filecore.Storage, ended: threading.Event) -> None:
 
 def judge(at: Index, d: dict[str, Any], n: dict[str, int], ended: threading.Event) -> None:
     """Asks of every photo that was put away where the policy would have it now, were it not there yet (photorules.judged): what
-    says another folder is shown to the person among what does not fit. What was asked once is asked again when the photo is
-    elsewhere, or the policy is another; and when much was moved since, all of it: each folder is what is in it."""
+    says another folder is shown to the person among what does not fit. A folder is what is in it, so what was said of a photo
+    holds while the folders stay as they are. They are asked in **rounds**:
+
+    - once photos came into a folder or went out of it, those it concerns first: the ones that moved, those in such a folder or
+      sent to one, and all that are shown as out of place;
+    - and all of them, with an eye taught anew, when the policy or what the folders are for is another, when many moved, when the
+      person asks for it, and else when AGAIN_AFTER times as long has gone by as that takes: a small library is asked whole
+      each time, a large one is behind by minutes. `n["due"]`: in how many seconds that will be.
+
+    What was said before stands until the photo is asked again. A round that was cut short goes on where it was."""
+    marks = at.stirred()  # before the rows: what is stirred from here on is for the next round
     shelf = at.shelf(d["top"], d.get("inbox"), d.get("leave"), d.get("used"), books=d.get("books"), right=d.get("right") or ())
     rows = np.flatnonzero(shelf.examples & ~shelf.right)
     if not len(rows):
         at.say("judged", "")
         return
-    old = at.judged()
-    folders = np.array([old.get(int(i), "\0") == shelf.paths[f] for i, f in zip(shelf.ids[rows], shelf.folder[rows])], bool)
     key = hashlib.blake2b(json.dumps([d["policy"], sorted(d.get("leave") or []), sorted(d.get("books") or []), sorted(d.get("inbox") or [])], sort_keys=True).encode(), digest_size=8).hexdigest()
     was = json.loads(at.said("judged") or "{}")
-    moved = int((~folders).sum())
-    if was.get("key") != key or (was.get("whole") and moved > max(AGAIN_FROM, len(rows) // 50)):
-        at.judge([], True)
-        folders[:] = False
-        eye, said = photoeye.teach(shelf)
-        photoeye.keep(at.folder, eye)
-        was = {"key": key, "taught": said, "eye": uuid.uuid4().hex[:8]}
+    now, asked_for = time.time(), at.said("judge all") == "1"
+    fresh = was.get("key") != key
+    if fresh:
+        at.unjudge()  # by another policy
+        was = {"key": key, "round": was.get("round", 0)}
+    old = at.judged()
+    paths = [shelf.paths[f] for f in shelf.folder[rows]]
+    said = [old.get(int(i), ("\0", "", 0)) for i in shelf.ids[rows]]
+    here = np.array([x[0] == p for x, p in zip(said, paths)], bool)  # asked where it is
+    other = {p for p, ok in zip(shelf.paths, shelf.target) if not ok}  # what comes into an inbox, or what is left alone, is no example to any
+    at.calmed({f: x for f, x in marks.items() if f in other}, True)
+    stirred = {f: x for f, x in marks.items() if f not in other}
+    moved = sum(k for k, _ in stirred.values())
+    if not was.get("open"):
+        whole = fresh or asked_for or "whole" not in was or type(was["whole"]) is bool or (moved > 0 and now - was["whole"] >= (AGAIN_SOON if moved > max(AGAIN_FROM, len(rows) // 50) else AGAIN_AFTER) * was.get("took", 0.0))
+        among = None if whole else sorted(f for f, (_, new) in stirred.items() if new)
+        if not whole and not among and here.all():
+            if moved:
+                n["due"] = int(was["whole"] + AGAIN_AFTER * was.get("took", 0.0) - now) + 1
+            return
+        was |= {"round": was.get("round", 0) + 1, "among": among, "open": True, "spent": 0.0}
+        if whole:
+            eye, taught = photoeye.teach(shelf)
+            photoeye.keep(at.folder, eye)
+            was |= {"whole": now, "taught": taught, "eye": uuid.uuid4().hex[:8]}
+            at.say("judge all", "")
         at.say("judged", json.dumps(was))
+        at.calmed(stirred, whole)
         at.changed()
     shelf.eye = photoeye.kept(at.folder)
-    todo, told = rows[~folders], time.monotonic()
+    whole, astray = was["among"] is None, at.astray()
+    shown = np.array([int(i) in astray for i in shelf.ids[rows]], bool)
+    among = set(was["among"] or ())
+    ask = ~here | (np.array([x[2] < was["round"] for x in said], bool) & (whole | shown | np.array([x[0] in among or x[1] in among for x in said], bool)))
+    todo = np.concatenate([rows[ask & shown], rows[ask & ~shown]])  # what the person sees first
+    began = told = time.monotonic()
+    spent = was["spent"]
+
+    def so_far(**more: Any) -> None:
+        was.update({"spent": round(spent + time.monotonic() - began, 3)} | more)
+        at.say("judged", json.dumps(was))
+        at.changed()
     threads = max(1, int(d.get("threads") or 1))
     with ThreadPoolExecutor(threads) as pool:
         for k in range(0, len(todo), ASKED * threads):
             if ended.is_set():
+                so_far()
                 return
             parts = [todo[i:i + ASKED] for i in range(k, min(k + ASKED * threads, len(todo)), ASKED)]
             asked = lambda part: photorules.judged(d["policy"], shelf, part)  # noqa: E731
             got = [asked(parts[0]), *pool.map(asked, parts[1:])] if not k else list(pool.map(asked, parts))  # the first alone: what is worked out once is there for the others
-            at.judge([(int(shelf.ids[r]), shelf.paths[shelf.folder[r]], *x) for part, xs in zip(parts, got) for r, x in zip(part, xs)])
+            at.judge([(int(shelf.ids[r]), shelf.paths[shelf.folder[r]], *x) for part, xs in zip(parts, got) for r, x in zip(part, xs)], was["round"])
             n["judged"] += sum(map(len, parts))
             if time.monotonic() - told > 5:
-                at.changed()
+                so_far()
                 told = time.monotonic()
-    if len(todo) or not was.get("whole"):
-        at.say("judged", json.dumps(was | {"whole": True}))
-        at.changed()
+    if whole:
+        at.unjudge(before=was["round"])  # what is no example any more
+    so_far(open=False, at=time.time())
+    if whole:
+        was["took"] = was["spent"]
+        at.say("judged", json.dumps(was))
+    if any(f not in other for f in at.stirred()):
+        n["due"] = max(1, int(was["whole"] + AGAIN_AFTER * was.get("took", 0.0) - time.time()) + 1)
 
 
 # ── the process ───────────────────────────────────────────────────────────

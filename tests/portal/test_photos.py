@@ -273,8 +273,9 @@ def test_photos_are_moved_when_the_person_says_so_never_over_another_and_taken_b
     assert r["moved"] == 2 and r["left"] == [] and (top / "20240501_제주" / "IMG_106.jpg").is_file() and (top / "새 폴더" / "2024" / "IMG_900.jpg").is_file()
     d = client.get(f"{API}/{lib['id']}", headers=alice).json()
     assert d["waiting"] == 1 and {f["path"]: f["n"] for f in d["folders"]}["20240501_제주"] == 7
-    # a name that is there stays there
+    # a name that is there stays there, and where the person wants no other name the photo does too
     shot(top / "화면" / "IMG_106.jpg", BLUE)
+    client.patch(f"{API}/{lib['id']}", headers=alice, json={"taken": ""})
     r2 = client.post(f"{API}/{lib['id']}/move", headers=alice, json={"moves": [{"id": ids["IMG_106.jpg"], "to": "화면"}]}).json()
     assert r2["moved"] == 0 and "이미 있는" in r2["left"][0]["why"] and r2["batch"] is None and (top / "20240501_제주" / "IMG_106.jpg").is_file()
     # the folder used last is known to the rule that asks for it
@@ -872,7 +873,7 @@ def test_a_page_asks_again_for_the_pictures_that_are_still_to_come(client, key, 
     head, _ = unpack(r.content)
     assert [x["id"] for x in head["items"]] == [ids[0], ids[2]] and head["later"] == [ids[1]] and r.headers["cache-control"] == "no-store" and json.loads(at.said("want")) == [ids[1]]
     now = client.get(f"{API}/{lib['id']}/now", headers=alice).json()
-    assert now == {"photos": 21, "read": 19, "look": 19, "looked": 19, "wrong": 1, "working": False}
+    assert now == {"photos": 21, "read": 19, "look": 19, "looked": 19, "wrong": 1, "working": False, "held": now["held"]} and now["held"]["round"] == 1
     client.post(f"{API}/{lib['id']}/look-again", headers=alice)
     settled(client, alice, lib["id"])
     r = client.get(f"{API}/{lib['id']}/thumbs?ids={ids[1]}", headers=alice)
@@ -1124,7 +1125,7 @@ def test_what_the_files_pages_do_shows_among_the_photos_at_once(client, key, sit
     up = client.post(f"{at}/upload", headers=h, json={"path": "사진/여행/새 사진.jpg", "size": len(data)}).json()
     assert client.put(f"{at}/upload/{up['id']}?offset=0", headers=h | {"content-type": "application/octet-stream"}, content=data).json()["done"]
     assert folders(client, h, lid)["여행"] == 1
-    assert client.get(f"/photos/api/v1/at?place={pid}", headers=h).json()["libraries"] == [{k: lib[k] for k in ("id", "name", "group", "place", "path", "inbox", "leave", "books", "created")}]
+    assert client.get(f"/photos/api/v1/at?place={pid}", headers=h).json()["libraries"] == [{k: lib[k] for k in ("id", "name", "group", "place", "path", "inbox", "leave", "books", "taken", "created")}]
     assert client.get("/photos/api/v1/at?place=other", headers=h).json()["libraries"] == []
 
 
@@ -1161,7 +1162,7 @@ def test_a_photo_that_was_moved_twice_is_taken_back_from_where_it_is(client, key
     batch = client.post(f"{one}/move", headers=h, json={"moves": [{"id": p["id"], "to": "20240501_제주"} for p in new if p["name"] == "IMG_106.jpg"]}).json()["batch"]
     client.post(f"{at}/move", headers=h, json={"from": "사진/20240501_제주", "to": "사진/제주"})
     client.post(f"{at}/move", headers=h, json={"from": "사진/제주/IMG_106.jpg", "to": "사진/제주/돌담.jpg"})
-    assert client.post(f"{one}/undo", headers=h, json={"batch": batch}).json() == {"moved": 1, "left": [], "batch": ""}
+    assert client.post(f"{one}/undo", headers=h, json={"batch": batch}).json() == {"moved": 1, "left": [], "batch": "", "named": []}
     assert (site / "data" / "alice" / "사진" / "IMG_106.jpg").exists() and not (site / "data" / "alice" / "사진" / "제주" / "돌담.jpg").exists()
     assert client.get(f"{one}/moves", headers=h).json()["moves"][0]["to"] == "제주", "where they were put, not where they went back to"
 

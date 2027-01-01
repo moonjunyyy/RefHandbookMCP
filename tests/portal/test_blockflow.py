@@ -1,6 +1,7 @@
 """Flows of blocks (portal/blockflow.py) and the variables in their texts (portal/variables.py), on things that are no photos:
 letters that are put into boxes. What a place of the site says of its things is the table below, and that is all it says."""
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -196,3 +197,22 @@ def test_the_tables_say_all_a_page_needs():
     assert d["fields"][2]["ops"][0]["choices"] == [["하나", "하나"], ["가게", "가게"], ["둘", "둘"]]
     m = next(b for b in d["blocks"] if b["id"] == "make")
     assert [p["type"] for p in m["params"]] == ["name", "choice", "text", "regex", "text", "sum"] and m["params"][4]["only"] == {"how": ["replace"]} and m["params"][4]["more"] == "find"
+
+
+def test_a_condition_may_tell_large_and_small_letters_apart():
+    kit = replace(KIT, cased=True)
+    things = Letters(("IMG_1.JPG", "", 1), ("img_1.jpg", "", 2), ("Img_2.jpg", "", 3))
+    known = Known(kit, things, range(3))
+    ok = lambda op, value, case=True: blockflow.holds(kit, blockflow.conditions(kit, {"of": [{"field": "subject", "op": op, "value": value, "case": case}]}), known)[0]  # noqa: E731
+    for op, value, apart in (("has", "IMG", [True, False, False]), ("hasnt", "IMG", [False, True, True]), ("starts", "img", [False, True, False]), ("ends", ".JPG", [True, False, False]),
+                             ("like", "I*.jpg", [False, False, True]), ("re", "^[A-Z]+_", [True, False, False])):
+        assert ok(op, value) == apart and ok(op, value, False) == [op != "hasnt"] * 3, op
+    # it is kept as it was said, offered where it can be, and nowhere where the place has none of it
+    kept = lambda k, op: blockflow.conditions(k, {"of": [{"field": "subject", "op": op, "value": "a", "case": True}]})["of"][0]  # noqa: E731
+    assert kept(kit, "has")["case"] is True and "case" not in kept(KIT, "has")
+    offered = lambda k: {o["id"] for f in blockflow.tables(k)["fields"] for o in f["ops"] if o.get("cased")}  # noqa: E731
+    assert offered(kit) == {"has", "hasnt", "starts", "ends", "like", "re"} and not offered(KIT)
+    # and how many it loses by that is said
+    flow = {"start": "q", "blocks": [{"id": "q", "kind": "ask", "if": {"of": [{"field": "subject", "op": "starts", "value": "img", "case": True}]}}]}
+    said = blockflow.tried(kit, flow, "q", things)[2]
+    assert blockflow.nearly(kit, flow, "q", things, said, case=True) == (2, "IMG_1.JPG")

@@ -315,15 +315,21 @@ def close(near: np.ndarray, ok: np.ndarray, within: float) -> np.ndarray:
     return np.exp(-3 * near / within)
 
 
+def speakers(shelf: Shelf, found: Found, signal: Signal, allowed: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The folders the neighbours of each photo are in, and which of them speak: those in an allowed one, no more than `most`."""
+    of = shelf.folder[found.at]
+    ok = (found.at >= 0) & allowed[np.arange(len(found.at))[:, None], of]
+    if signal.most:
+        ok &= np.cumsum(ok, axis=1) <= signal.most
+    return of, ok
+
+
 def spoken(shelf: Shelf, found: Found, signal: Signal, within: float, allowed: np.ndarray) -> np.ndarray:
     """What the neighbours of each photo say of the folders they are in, those in an allowed one alone: a row that sums to 1,
     or nan when none speaks."""
     n, folders = len(found.at), len(shelf.folders)
     row = np.arange(n)[:, None]
-    of = shelf.folder[found.at]
-    ok = (found.at >= 0) & allowed[row, of]
-    if signal.most:
-        ok &= np.cumsum(ok, axis=1) <= signal.most
+    of, ok = speakers(shelf, found, signal, allowed)
     how = np.where(ok, signal.weigh(found.near, ok, within), 0)
     out = np.bincount((row * folders + of).ravel(), how.ravel(), minlength=n * folders).reshape(n, folders).astype(np.float32)
     total = out.sum(1, keepdims=True)
@@ -762,14 +768,19 @@ def _would_go(b: dict[str, Any], trip: Trip, some: list[int]) -> list[dict[str, 
     return [{"": to} if (to := _filled(trip.known, j, b["to"])) else None for j in some]
 
 
+def _among(b: dict[str, Any], known: Known, j: int) -> str:
+    """The folder whose folders are weighed for a photo; "": all there are."""
+    if not b["among"]:
+        return ""
+    return _home(known.things, known.get(j, "folder")) if b["among"].strip() == "{folder}" else _filled(known, j, b["among"]) or ""
+
+
 def _weighs(b: dict[str, Any], trip: Trip, some: list[int]) -> list[tuple[str, list[int]]]:
-    notes = trip.mine
     if not b["among"]:
         return _weighed(b, trip, some, trip.things)
     within: dict[str, list[int]] = {}
-    here = b["among"].strip() == "{folder}"
     for j in some:
-        within.setdefault(_home(trip.things, trip.known.get(j, "folder")) if here else _filled(trip.known, j, b["among"]) or "", []).append(j)
+        within.setdefault(_among(b, trip.known, j), []).append(j)
     went: dict[str, list[int]] = {}
     for top, those in within.items():
         for exit_, x in _weighed(b, trip, those, trip.things.only(top) if top else trip.things):
@@ -825,7 +836,7 @@ BLOCKS: dict[str, Block] = {
                    {"among": Param(N_("어느 폴더 안에서"), "among", N_("비워 두면 모든 폴더에서 고릅니다. '지금 있는 폴더'를 넣으면 그 안의 폴더 가운데서 고릅니다.")), "rules": Param(N_("규칙"), "rules", plain=[{"kind": "near", "on": True, "how": "some", "if": blockflow.NONE, "by": "look", "within": "0.0"}]), "level": Param(N_("약하다는 것은"), "choice", choices=LEVELS, only={"unsure": ()}, plain="0")}, _weighs, quick="unsure", skip=_picked, side="then"),
     "make": blockflow.MAKE,
 }
-KIT = blockflow.Kit(FIELDS, OWN, BLOCKS, {"folder": lambda r, v: _folder(v), "goes": _goes, "among": lambda r, v: _goes(r, v) if str(v or "").strip() else "", "rules": _rules}, most=MOST_RULES)
+KIT = blockflow.Kit(FIELDS, OWN, BLOCKS, {"folder": lambda r, v: _folder(v), "goes": _goes, "among": lambda r, v: _goes(r, v) if str(v or "").strip() else "", "rules": _rules}, most=MOST_RULES, cased=True)
 
 
 def flow_of(rules: list[dict[str, Any]]) -> dict[str, Any]:
@@ -939,6 +950,16 @@ def _joined(start: str, blocks: list[dict[str, Any]], gone: dict[str, str]) -> d
             i = gone[i]
         return i
     return {"start": on(start), "blocks": [b | {e: on(b[e]) for e in BLOCKS[b["kind"]].exits if e in b} for b in blocks]}
+
+
+def uncased(p: dict[str, Any]) -> dict[str, Any]:
+    """A policy whose conditions say nothing of large and small letters: before 0.42.0 they were the same everywhere."""
+    def where(w: dict[str, Any]) -> dict[str, Any]:
+        return w | {"of": [{k: v for k, v in c.items() if k != "case"} for c in w["of"]]}
+
+    def one(x: dict[str, Any]) -> dict[str, Any]:
+        return x | ({"if": where(x["if"])} if x.get("if") else {}) | ({"rules": [one(r) for r in x["rules"]]} if "rules" in x else {})
+    return p | {"blocks": [one(b) for b in p["blocks"]]}
 
 
 def unworded(p: dict[str, Any]) -> tuple[dict[str, Any], bool]:
@@ -1141,9 +1162,9 @@ def find(shelf: Shelf, asked: np.ndarray | None, where: dict[str, Any] | None, b
 # ── the photos that were put away, held to the policy again ───────────────
 
 
-def judged(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[tuple[str, float, float]]:
+def judged(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[tuple[str, float, float, list[Any]]]:
     """Where the policy would have each of these if it were not where it is yet: the folder that comes first, as the storage
-    place names it ("": none does), how much it had, and how much the one the photo is in had."""
+    place names it ("": none does), how much it had, how much the one the photo is in had, and what spoke for the first."""
     paths, kinds, out = dict(zip(shelf.folders, shelf.paths)), {b["id"]: b["kind"] for b in p["blocks"]}, []
     went = walk(p, shelf, rows, _itself(shelf), here=True)
     for f, gone, i in zip(went.folders, went.ways, rows):
@@ -1152,7 +1173,7 @@ def judged(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[tuple[str,
         mine = next((x for x in f if x["folder"] == own), None)
         # weighed first, and sent on to be divided within what came first: the dividing is what counts, not that it had been weighed too
         led = mine and mine is not best and kinds[best["why"][0][0]] == "folder" and [mine["why"][0][0], "then"] in gone
-        out.append((paths.get(best["folder"]) or "/".join(x for x in (shelf.top, best["folder"]) if x), float(best["score"]), 0.0 if not mine or led else float(mine["score"])))
+        out.append((paths.get(best["folder"]) or "/".join(x for x in (shelf.top, best["folder"]) if x), float(best["score"]), 0.0 if not mine or led else float(mine["score"]), best.get("why", [])))
     return out
 
 
@@ -1163,6 +1184,45 @@ def again(p: dict[str, Any], shelf: Shelf, rows: np.ndarray, inside: str | None 
     if inside is not None:
         out.folders = [[x for x in f if x["folder"] != inside and _under(x["folder"], inside)] for f in out.folders]
     return out
+
+
+ALIKE = 4  # photos of a folder shown as the ones most like another
+
+
+def because(p: dict[str, Any], shelf: Shelf, row: int, folders: list[str]) -> dict[str, Any]:
+    """What speaks for each of these folders in the case of one photo, as if it were not put away yet. `rules`: each rule that was
+    weighed on its way, {block, rule, said: [0 to 1, None: nothing], n: [how many of the photos near it are there], of: how many
+    were near}; `near`: the photos of each folder most like it, and how like."""
+    rows, hide = np.array([row]), _itself(shelf)
+    went, by = again(p, shelf, rows), {b["id"]: b for b in p["blocks"]}
+    at = [shelf.folders.index(f) if f in shelf.folders else -1 for f in folders]
+    each = lambda x: [None if f < 0 or x[f] != x[f] else x[f] for f in at]  # noqa: E731
+    rules = []
+    for id_, _ in went.ways[0]:
+        b = by[id_]
+        if b["kind"] != "weigh":
+            continue
+        top, use = _among(b, went.known, 0), [i for i, r in enumerate(b["rules"]) if r["on"]]
+        s = shelf.only(top) if top else shelf
+        _, said = together([b["rules"][i] for i in use], s, rows, hide, known=went.known)
+        allowed = np.broadcast_to(s.target, (1, len(s.folders))).copy()
+        for i, x in zip(use, said):
+            if b["rules"][i]["how"] == "must":
+                allowed &= np.isnan(x) | (x > 0)
+        for i, x in zip(use, said):
+            r, one = b["rules"][i], {"block": id_, "rule": i, "said": [None if v is None else round(float(v), 3) for v in each(x[0])]}
+            if r["kind"] == "near" and not np.isnan(x).all():
+                signal, within = SIGNALS[r["by"]], float(r["within"])
+                of, ok = speakers(s, signal.near(s, rows, within, hide, bool((allowed != s.target).any())), signal, allowed)
+                n = np.bincount(of[ok], minlength=len(s.folders))
+                one |= {"n": [int(v or 0) for v in each(n)], "of": int(n.sum())}
+            rules.append(one)
+    near: list[list[tuple[int, float]]] = []
+    for f in at:
+        i, x = nearest(shelf, rows, ALIKE, shelf.examples & (shelf.folder == f), hide) if f >= 0 and shelf.norm[row] > 0 else (np.zeros((1, 0), np.int64), np.zeros((1, 0)))
+        near.append([(int(a), round(max(0.0, float(b_)), 3)) for a, b_ in zip(i[0], x[0]) if b_ > -1])
+    score = {x["folder"]: x["score"] for x in went.folders[0]}
+    return {"rules": rules, "near": near, "score": [score.get(f, 0.0) for f in folders], "way": went.ways[0]}
 
 
 # ── how good a policy is, by what is already put away ─────────────────────

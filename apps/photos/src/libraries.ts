@@ -36,12 +36,13 @@ async function walked(at: Json): Promise<{ body: Child; path(): string }> {
   let path = '';
   const list = h('ul', { class: 'folder-pick' }), way = h('p', { class: 'crumbs' });
   const draw = async (): Promise<void> => {
-    const parts = path.split('/').filter(Boolean);
+    const here = path, parts = here.split('/').filter(Boolean);  // a row that still stands while the next level comes leads where it says
     const step = (label: string, to: string, last: boolean) => (last ? h('b', { 'aria-current': 'true' }, label) : button(label, () => { path = to; return draw(); }, 'link'));
     replace(way, step(placeName(at), '', !parts.length), parts.map((x, i) => [h('span', { class: 'muted' }, '/'), step(x, parts.slice(0, i + 1).join('/'), i === parts.length - 1)]));
-    const held: Json[] = (await storage.get(`/${at.id}/files?path=${encodeURIComponent(path)}`)).entries.filter((e: Json) => e.kind === 'dir' && !isHidden(e.name));
+    const held: Json[] = (await storage.get(`/${at.id}/files?path=${encodeURIComponent(here)}`)).entries.filter((e: Json) => e.kind === 'dir' && !isHidden(e.name));
+    if (here !== path) return;
     held.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    replace(list, held.map(e => h('li', null, h('button', { type: 'button', onclick: () => { path = [path, e.name].filter(Boolean).join('/'); void draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, e.name), e.items != null && h('span', { class: 'badge' }, num(e.items))))),
+    replace(list, held.map(e => h('li', null, h('button', { type: 'button', onclick: () => { path = [here, e.name].filter(Boolean).join('/'); void draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, e.name), e.items != null && h('span', { class: 'badge' }, num(e.items))))),
       !held.length && h('li', { class: 'muted small' }, t('이 안에는 폴더가 없습니다.')));
   };
   await draw();
@@ -64,10 +65,12 @@ async function choose(places: Json[], first = '', start = ''): Promise<void> {
     if (!named) what.name.value = last(some[0] ?? path);
   }
   async function draw(): Promise<void> {
-    const parts = path.split('/').filter(Boolean), step = (label: string, to: string, end: boolean) => (end ? h('b', { 'aria-current': 'true' }, label) : button(label, () => { path = to; return draw(); }, 'link'));
+    const here = path, parts = here.split('/').filter(Boolean), step = (label: string, to: string, end: boolean) => (end ? h('b', { 'aria-current': 'true' }, label) : button(label, () => { path = to; return draw(); }, 'link'));
     replace(way, step(placeName(at), '', !parts.length), parts.map((x, i) => [h('span', { class: 'muted' }, '/'), step(x, parts.slice(0, i + 1).join('/'), i === parts.length - 1)]));
-    const all = (await storage.get(`/${at.id}/files?path=${encodeURIComponent(path)}`)).entries as Json[], dirs = all.filter(e => e.kind === 'dir' && !isHidden(e.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    const pictures = all.filter(e => e.kind === 'file' && PICTURE.test(e.name)).length, zips = all.filter(e => e.kind === 'file' && ZIP.test(e.name)).length, idOf = (e: Json): string => [path, e.name].filter(Boolean).join('/');
+    const all = (await storage.get(`/${at.id}/files?path=${encodeURIComponent(here)}`)).entries as Json[];
+    if (here !== path) return;
+    const dirs = all.filter(e => e.kind === 'dir' && !isHidden(e.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const pictures = all.filter(e => e.kind === 'file' && PICTURE.test(e.name)).length, zips = all.filter(e => e.kind === 'file' && ZIP.test(e.name)).length, idOf = (e: Json): string => [here, e.name].filter(Boolean).join('/');
     replace(holds, t('여기에 바로 든 것: 폴더 {f} · 사진 {p} · zip {z}', { f: num(dirs.length) === '-' ? 0 : num(dirs.length), p: num(pictures) === '-' ? 0 : num(pictures), z: num(zips) === '-' ? 0 : num(zips) }));
     const list = many(dirs.map(e => ({ id: idOf(e), name: e.name, mark: mark({ name: '', kind: 'dir' }), note: h('span', { class: 'folder-said' }, e.items != null && h('span', { class: 'badge' }, num(e.items)), button(t('열기'), () => { path = idOf(e); return draw(); }, 'link')) })),
       { label: t('폴더'), find: t('폴더 찾기'), picked: dirs.map(idOf).filter(x => picked.has(x)), changed: () => { for (const e of dirs) if (list.picked.has(idOf(e))) picked.add(idOf(e)); else picked.delete(idOf(e)); said(); } });

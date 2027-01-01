@@ -137,6 +137,7 @@ class Kit:
     types: dict[str, Callable[[Reading, Any], Any]] = field(default_factory=dict)
     most_blocks: int = 60
     most: int = 20  # conditions in one place
+    cased: bool = False  # a condition may say that large and small letters are not the same (`case`)
 
     def type(self, name: str) -> Callable[[Reading, Any], Any]:
         return self.types.get(name) or TYPES[name]
@@ -240,10 +241,14 @@ def conditions(kit: Kit, d: Any, known: Iterable[str] = ()) -> dict[str, Any]:
         v = "" if op.value == "none" else kit.type(op.value)(Reading(kit, r.known, name, op.choices), v)
         if v == "" and op.value in ("text", "regex", "choice"):
             raise FlowError(t("{field}: 값을 적으세요.", field=name))
-        of.append(one | {"value": v})
+        of.append(one | {"value": v} | ({"case": True} if kit.cased and c.get("case") is True and _cased(op) else {}))
     if len(of) > kit.most:
         raise FlowError(t("조건은 {n}개까지입니다.", n=kit.most))
     return {"any": bool(d.get("any")) if isinstance(d, dict) else False, "of": of}
+
+
+def _cased(op: Op) -> bool:
+    return bool(op.check) and CHECKS[op.check].cased
 
 
 TYPES: dict[str, Callable[[Reading, Any], Any]] = {
@@ -317,21 +322,21 @@ class Known:
 # ── asking ────────────────────────────────────────────────────────────────
 
 
-def found(pairs: list[tuple[str, str]], every: bool = False) -> list[list[names.Match]]:
+def found(pairs: list[tuple[str, str]], every: bool = False, case: bool = False) -> list[list[names.Match]]:
     try:
-        return names.matches(pairs, every)
+        return names.matches(pairs, every, case)
     except TimeoutError as e:
         raise FlowError(t("이 정규식은 너무 오래 걸립니다: {value}", value=e)) from e
 
 
-def _compared(check: str, texts: Sequence[str], values: Sequence[str | None]) -> tuple[list[bool], list[Said]]:
+def _compared(check: str, texts: Sequence[str], values: Sequence[str | None], case: bool = False) -> tuple[list[bool], list[Said]]:
     """Each text held to its own value; None: it has none, and nothing holds to that."""
     n = range(len(texts))
     if check == "re":
         at = [i for i in n if values[i] and texts[i]]
         out: list[bool] = [False] * len(texts)
         got: list[Said] = [{}] * len(texts)
-        for i, m in zip(at, found([(variables.seen(values[i] or ""), variables.seen(texts[i]).strip()) for i in at])):
+        for i, m in zip(at, found([(variables.seen(values[i] or ""), variables.seen(texts[i]).strip()) for i in at], case=case)):
             if m:
                 out[i], got[i] = True, m[0][2]
         return out, got
@@ -341,7 +346,7 @@ def _compared(check: str, texts: Sequence[str], values: Sequence[str | None]) ->
             by.setdefault(v, []).append(i)
     ok = [False] * len(texts)
     for v, some in by.items():
-        for i, x in zip(some, variables.checked(check, [texts[i] for i in some], v)):
+        for i, x in zip(some, variables.checked(check, [texts[i] for i in some], v, case)):
             ok[i] = x
     return ok, [{}] * len(texts)
 
@@ -351,7 +356,7 @@ def _one(kit: Kit, c: dict[str, str], known: Known, some: list[int]) -> tuple[li
     things, about = known.things, c["field"] == VALUE
     f = ABOUT_VALUE if about else kit.fields[c["field"]]
     op = f.ops[c["op"]]
-    is_regex = op.value == "regex"
+    is_regex, case = op.value == "regex", bool(c.get("case"))
     rows = [int(known.rows[i]) for i in some]
     if op.check in ("some", "none"):
         return [bool(known.get(i, c["what"])) == (op.check == "some") for i in some], [{}] * len(some)
@@ -361,16 +366,16 @@ def _one(kit: Kit, c: dict[str, str], known: Known, some: list[int]) -> tuple[li
         return [v is not None and bool(next(held)) for v in values], [{}] * len(some)
     if op.check and (about or variables.uses(c["value"], is_regex)):
         texts = [known.get(i, c["what"]) for i in some] if about else [f.texts(things)[r] for r in rows]  # type: ignore[misc]
-        return _compared(op.check, texts, [known.filled(i, c["value"], is_regex, op.put) for i in some])
+        return _compared(op.check, texts, [known.filled(i, c["value"], is_regex, op.put) for i in some], case)
 
     def whole() -> tuple[list[bool], list[Said]]:
         """Of all the things at once: it is asked again and again while a flow is written."""
         if not len(things):
             return [], []
         if op.check:
-            return _compared(op.check, f.texts(things), [variables.filled(c["value"], str, is_regex)] * len(things))  # type: ignore[misc]
+            return _compared(op.check, f.texts(things), [variables.filled(c["value"], str, is_regex)] * len(things), case)  # type: ignore[misc]
         return [bool(x) for x in op.test(things, c["value"])], [{}] * len(things)  # type: ignore[misc]
-    ok, got = things.keep(("holds", c["field"], c["op"], c["value"]), whole)
+    ok, got = things.keep(("holds", c["field"], c["op"], c["value"], case), whole)
     return [ok[r] for r in rows], [got[r] for r in rows]
 
 
@@ -614,14 +619,15 @@ def tried(kit: Kit, d: Any, id_: str, things: Any) -> tuple[Trip, list[int], lis
 EDGES = {"starts": "has", "ends": "has"}
 
 
-def nearly(kit: Kit, d: Any, id_: str, things: Any, said: list[Said | None]) -> tuple[int, str]:
+def nearly(kit: Kit, d: Any, id_: str, things: Any, said: list[Said | None], case: bool = False) -> tuple[int, str]:
     """Of those a block that asks does not hold for (`tried`), the ones it would hold for if what a text is to start or end with
-    might stand anywhere in it: how many, and the first of those texts. It tells why a condition that looks right catches nothing."""
+    might stand anywhere in it — `case`: if large and small letters were the same: how many, and the first of those texts. It
+    tells why a condition that looks right catches nothing."""
     where = next(b for b in d["blocks"] if b.get("id") == id_).get("if")
-    edge = next((c for c in (where or NONE)["of"] if isinstance(c, dict) and c.get("op") in EDGES), None)
+    edge = next((c for c in (where or NONE)["of"] if isinstance(c, dict) and (c.get("case") is True if case else c.get("op") in EDGES)), None)
     if not edge:
         return 0, ""
-    loose = where | {"of": [c | {"op": EDGES.get(c["op"], c["op"])} for c in where["of"]]}
+    loose = where | {"of": [{k: v for k, v in c.items() if k != "case"} if case else c | {"op": EDGES.get(c["op"], c["op"])} for c in where["of"]]}
     trip, come, now = tried(kit, d | {"blocks": [b | {"if": loose} if b.get("id") == id_ else b for b in d["blocks"]]}, id_, things)
     near = [(i, x) for i, was, x in zip(come, said, now) if was is None and x is not None]
     if not near:
@@ -644,7 +650,7 @@ def tables(kit: Kit, things: Any = None) -> dict[str, Any]:
         return [[v, v] for v, _ in sorted(n.items(), key=lambda x: (-x[1], x[0]))[:60]]
 
     def ops(f: Field) -> list[dict[str, Any]]:
-        return [{"id": k, "label": t(o.label), "value": o.value, "choices": _pairs(o.choices) if o.choices else values(f) if o.value == "choice" else []} for k, o in f.ops.items()]
+        return [{"id": k, "label": t(o.label), "value": o.value, "choices": _pairs(o.choices) if o.choices else values(f) if o.value == "choice" else []} | ({"cased": True} if kit.cased and _cased(o) else {}) for k, o in f.ops.items()]
     return {
         "fields": [{"id": k, "label": t(f.label), "ops": ops(f)} for k, f in kit.fields.items()],
         "value": {"id": VALUE, "label": t(ABOUT_VALUE.label), "ops": ops(ABOUT_VALUE)},

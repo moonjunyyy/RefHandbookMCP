@@ -18,13 +18,16 @@ export const photos = api(API);
 export interface Photo { id: number; name: string; folder: string; width: number; height: number; taken: number | null; own: boolean; camera: string; at: [number, number] | null; near?: number;
                          to?: To[]; way?: [string, string][]; got?: Record<string, string>; sure?: boolean; here?: number /* how much the folder it is in has of it */ }
 export interface To { folder: string; score: number; why: [string, number, number][]; new: boolean }
+/** `round`: another number, and there is something new; `stirred`: folders that are not what they were since all photos were asked. */
+export interface Held { round: number; at: number | null; open: boolean; stirred: number }
 export interface Folder { path: string; n: number; cover: number; waiting: boolean; target: boolean; book: boolean }
 /** Where the person is in a book: the page's name, and which of how many. */
 export interface Place { folder: string; page: string; at: number; of: number; seen: number }
-export interface Library { id: string; name: string; group: string | null; place: string; path: string; inbox: string[]; leave: string[]; books: string[]; ro: boolean; there: boolean;
+export interface Library { id: string; name: string; group: string | null; place: string; path: string; inbox: string[]; leave: string[]; books: string[]; taken: string; ro: boolean; there: boolean;
                            photos: number; read: number; look: number; looked: number; wrong: number; waiting: number; walked: number; working: boolean; looks: { ready: boolean; here: boolean };
                            /** What the sorting has besides the photos that wait: those that do not fit where they are, the sets of files that are one and the same; and how many of all that are put away (`judge`) were held to the policy. */
-                           piles: { astray: number; same: number; judged: number; judge: number }; folders: Folder[]; reading: Place[]; ways: { folder: string; how: How }[] }
+                           piles: { astray: number; same: number; judged: number; judge: number }; /** How those that are put away were held to the policy last (portal/photos.py held). */ held: Held;
+                           folders: Folder[]; reading: Place[]; ways: { folder: string; how: How }[] }
 
 export { fullOf, labelOf, pageOf } from './paths';
 
@@ -175,7 +178,8 @@ export async function pickFolder(lib: Library, title: string, { now = '', make =
     replace(list, (exact ? may : fit).slice(0, 200).map(f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },
       h('button', { type: 'button', onclick: () => { field.value = f.path; draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))))));
     list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-    replace(said, chosen === null ? (clean() && t('그런 폴더가 없습니다.')) : !exact && [tag(t('새 폴더')), ' ', chosen]);
+    const twin = chosen !== null && !exact && may.find(f => f.path.toLowerCase() === chosen!.toLowerCase());  // to Windows and a Mac they are one
+    replace(said, chosen === null ? (clean() && t('그런 폴더가 없습니다.')) : !exact && [tag(t('새 폴더')), ' ', chosen, twin && [' · ', t('대소문자만 다른 폴더가 있습니다:'), ' ', h('button', { type: 'button', class: 'link', onclick: () => { field.value = twin.path; draw(); } }, twin.path)]]);
   };
   field.addEventListener('input', draw);
   draw();

@@ -132,7 +132,7 @@ def test_what_weighs_may_look_among_some_folders_and_lead_on_to_what_divides_the
     # and a policy that divides the folders is right about a photo when it divides the one it is in
     assert photorules.trial(photorules.policy({"start": "f", "blocks": [to("f", "{folder}/{yyyy}")]}), s)["first"] == 1
     # what is weighed before it is divided does not speak for where the photo is
-    assert [(best, own) for best, _, own in photorules.judged(photorules.policy(flow), shelf(folders, rows[:6]), np.array([2, 3]))] == [("여행/산/2024", 0)] * 2
+    assert [(best, own) for best, _, own, _ in photorules.judged(photorules.policy(flow), shelf(folders, rows[:6]), np.array([2, 3]))] == [("여행/산/2024", 0)] * 2
 
 
 def test_an_eye_the_folders_taught_sees_what_sets_them_apart():
@@ -166,6 +166,151 @@ def test_an_eye_is_kept_and_the_photos_that_come_are_seen_with_it(tmp_path):
     assert np.array_equal(again.mid, eye.mid) and np.array_equal(again.to, eye.to)
     photoeye.keep(tmp_path, None)
     assert photoeye.kept(tmp_path) is None
+
+
+# ── and again, when the folders are not what they were ──
+
+
+class Kept:
+    """An index of made-up photos, and the worker's part that holds them to a policy."""
+
+    def __init__(self, tmp_path, folders, policy=None):
+        self.rng, self.at, self.kind = np.random.default_rng(3), photoindex.Index(tmp_path, mend=True), {}
+        self.job = {"top": "가", "inbox": [""], "leave": [], "books": [], "used": {}, "right": [], "threads": 2, "policy": photorules.policy(policy or {"rules": [{"kind": "near", "by": "look"}]})}
+        found = {}
+        for folder, name, kind, n in folders:
+            for i in range(n):
+                found[f"가/{folder}/{name}{i}.jpg"] = (len(found) + 1, 1.0)
+                self.kind[f"{name}{i}.jpg"] = kind
+        self.at.meet(found)
+        for i, name in self.at.db.execute("SELECT id, name FROM photos").fetchall():
+            look = np.zeros(384)
+            look[self.kind[name] * 10:self.kind[name] * 10 + 10] = 1
+            self.at.db.execute("UPDATE photos SET read = 1, look = ? WHERE id = ?", (photoindex.small(look + self.rng.normal(0, .15, 384)), i))
+        self.at.changed()
+
+    def run(self, ended=None, **more):
+        n = {"judged": 0}
+        photowork.judge(self.at, self.job | more, n, ended or threading.Event())
+        return n
+
+    def move(self, name, a, b):
+        self.at.follow([(f"가/{a}/{name}", f"가/{b}/{name}")], lambda p: True)
+        self.at.changed()
+
+    def strays(self):
+        return {(a.removeprefix("가/"), b.removeprefix("가/")): n for a, b, n, _, _ in self.at.strays()}
+
+
+SEA = [("여행", "여행", 0, 40), ("바다", "바다", 1, 40), ("새바다", "새바다", 1, 1), ("여행", "wrong", 1, 3)]
+
+
+def test_what_is_said_of_a_photo_follows_the_folders_though_they_change_one_photo_at_a_time(tmp_path, monkeypatch):
+    k = Kept(tmp_path, SEA)
+    assert k.run()["judged"] == 84 and k.strays() == {("여행", "바다"): 3}
+    assert k.run() == {"judged": 0}
+    monkeypatch.setattr(photowork, "AGAIN_AFTER", 10 ** 9)  # not all of them: those it concerns alone
+    for i in range(40):
+        k.move(f"바다{i}.jpg", "바다", "새바다")
+        n = k.run()
+        assert 4 <= n["judged"] <= 46 and n["due"] > 0
+    assert k.strays() == {("여행", "새바다"): 3}  # not the folder that is empty now
+    monkeypatch.setattr(photowork, "AGAIN_AFTER", 0)
+    assert k.run() == {"judged": 84} and k.run() == {"judged": 0} and not k.at.stirred()
+
+
+def test_a_photo_that_went_or_came_from_elsewhere_is_a_change_too_and_one_that_waits_is_none(tmp_path, monkeypatch):
+    k = Kept(tmp_path, [*SEA, ("받은 것", "new", 1, 2)])
+    k.job["inbox"] = ["받은 것"]
+    k.run()
+    monkeypatch.setattr(photowork, "AGAIN_AFTER", 10 ** 9)
+    k.at.follow([("가/바다/바다0.jpg", None)], lambda p: True)
+    assert k.run()["judged"] >= 39
+    k.move("new0.jpg", "받은 것", "받은 것/안")
+    assert k.run()["judged"] == 0
+    k.move("new0.jpg", "받은 것/안", "바다")
+    assert k.run()["judged"] >= 40
+
+
+def test_a_round_that_was_cut_short_goes_on_where_it_was_and_shows_what_was_known_meanwhile(tmp_path, monkeypatch):
+    monkeypatch.setattr(photowork, "ASKED", 8)
+    k = Kept(tmp_path, SEA)
+    k.run()
+    k.at.say("judge all", "1")  # the person asks for it
+    ended = threading.Event()
+    asked = []
+    judged = photorules.judged
+
+    def some(p, s, rows):
+        asked.extend(s.ids[rows].tolist())
+        if len(asked) >= 24:
+            ended.set()
+        return judged(p, s, rows)
+    monkeypatch.setattr(photorules, "judged", some)
+    k.run(ended)
+    assert 24 <= len(asked) < 84 and k.strays() == {("여행", "바다"): 3} and json.loads(k.at.said("judged"))["open"]
+    assert {k.at.paths([i])[i].rpartition("/")[2][:5] for i in asked[:3]} == {"wrong"}  # what is seen, first
+    k.run()
+    assert sorted(asked) == sorted(k.at.judged()) and not json.loads(k.at.said("judged"))["open"]
+
+
+def test_an_index_of_the_release_before_is_asked_once_more_as_a_whole(tmp_path):
+    k = Kept(tmp_path, SEA)
+    k.run()
+    k.at.say("judged", json.dumps({"key": json.loads(k.at.said("judged"))["key"], "eye": "x", "whole": True}))
+    k.at.db.execute("DELETE FROM asked")
+    assert k.strays() == {("여행", "바다"): 3} and k.run()["judged"] == 84 and k.strays() == {("여행", "바다"): 3}
+
+
+def test_one_that_has_something_to_do_in_a_while_has_its_turn_then(monkeypatch):
+    ran = []
+
+    def run(d, ended):
+        ran.append(d)
+        return {"due": 0.05} if len(ran) < 3 else {}
+    hands = photos_.Hands(run, lambda lib, walk: (lib, walk), lambda: [])
+    hands.ask("가")
+    for _ in range(200):
+        if len(ran) == 3:
+            break
+        threading.Event().wait(0.02)
+    threading.Event().wait(0.2)
+    assert ran == [("가", True), ("가", False), ("가", False)] and not hands.later
+
+
+def test_it_is_said_why_a_folder_is_named_for_a_photo(client, key, site):  # noqa: F811
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    lid = made(client, h)["id"]
+    settled(client, h, lid)
+    shot(me / "20240712_산" / "IMG_107.jpg", RED, "2024:05:01 11:00:00", "Pixel 9", seed=70)
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    assert piles(client, h, lid)["astray"] == 1
+    d = astray(client, h, lid)
+    g, = d["groups"]
+    p, = g["photos"]
+    assert d["plainly"] == 3 and .3 <= g["enough"] <= .7 and {r for _, r, _ in p["to"][0]["why"]} == {0, 1} and p["here"] * 3 <= p["to"][0]["score"]
+    w = client.get(f"{API}/{lid}/why", headers=h, params={"photo": p["id"], "to": g["folder"]}).json()
+    assert w["folders"] == ["20240501_제주", "20240712_산"] and w["score"][0] == p["to"][0]["score"] > w["score"][1]
+    look, time_ = w["rules"]
+    assert (look["rule"], time_["rule"]) == (0, 1) and look["of"] == 20 - 1 or look["of"] <= 20
+    assert time_["n"][0] == time_["of"] and time_["n"][1] == 0 and time_["said"][0] == 1.0
+    assert {x["folder"] for x in w["near"][0]} == {"20240501_제주"} and w["near"][0][0]["near"] > w["near"][1][0]["near"] and p["id"] not in {x["id"] for x in w["near"][1]}
+    # of one that waits there is no folder it is in
+    new = next(x for x in client.get(f"{API}/{lid}/suggest", headers=h).json()["groups"] for _ in x["photos"] if x["folder"])
+    w = client.get(f"{API}/{lid}/why", headers=h, params={"photo": new["photos"][0]["id"], "to": new["folder"]}).json()
+    assert w["folders"] == [new["folder"]] and len(w["near"]) == 1 and w["rules"][0]["said"][0] > 0
+    assert client.get(f"{API}/{lid}/why", headers=h, params={"photo": 10 ** 9, "to": "화면"}).status_code == 404
+
+
+def test_what_the_files_pages_moved_is_held_to_the_policy_without_a_walk(client, key, site):  # noqa: F811
+    h = as_user(key)
+    lib = made(client, h)
+    settled(client, h, lib["id"])
+    had = client.get(f"{API}/{lib['id']}/now", headers=h).json()["held"]
+    client.post(f"{STORE}/{lib['place']}/files/move", headers=h, json={"from": "사진/화면/Screenshot_1.png", "to": "사진/20240712_산/Screenshot_1.png"})
+    settled(client, h, lib["id"])
+    now = client.get(f"{API}/{lib['id']}/now", headers=h).json()["held"]
+    assert now["round"] > had["round"] and now["at"] > had["at"] and client.get(f"{API}/{lib['id']}", headers=h).json()["piles"]["astray"] == 1
 
 
 # ── a shelf brought up to date ──
@@ -357,10 +502,10 @@ def test_where_the_blocks_stand_is_kept_with_the_policy_and_an_older_release_doe
     path, flow = tmp_path / "vault.db", {"start": "f", "blocks": [to("f", "{yyyy}", "g"), to("g", "나머지")]}
     laid = flow | {"blocks": [b | {"at": [0, i]} for i, b in enumerate(flow["blocks"])]}
     db = stores.connect(path, vault.FORM, isolation_level=None)
-    db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [(k, "alice", k, "x", k, '[""]', "[]", json.dumps(p), "{}", "alice", 1.5, "[]") for k, p in {"laid": laid, "not": flow}.items()])
+    db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [(k, "alice", k, "x", k, '[""]', "[]", json.dumps(p), "{}", "alice", 1.5, "[]", "") for k, p in {"laid": laid, "not": flow}.items()])
     assert photorules.policy(laid) == laid and photos_.laid(db) == [("libraries.policy", 1)]
     db.close()
-    stores.back(path, vault.FORM, len(vault.FORM.steps) - 1)
+    stores.back(path, vault.FORM, next(i for i, step in enumerate(vault.FORM.steps) if step.since == "0.39.0"))
     with closing(sqlite3.connect(path)) as db:
         assert {k: json.loads(p) for k, p in db.execute("SELECT id, policy FROM libraries")} == {"laid": flow, "not": flow}
 

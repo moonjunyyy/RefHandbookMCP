@@ -44,8 +44,8 @@ holds nothing is no text: a condition with it does not hold, and no folder is na
 either where there is no title; `none` asks for that.
 
 **Comparing** (`variables.CHECKS`): two numbers compare as numbers (002 is 2), anything else as a person puts names in order
-(9권 before 10권, 2024-5-1 before 2024-05-12). Large and small letters are the same, and so are the two ways a syllable can be
-written down. What nobody can see makes no difference either: a sign that draws nothing (some programs put one before a name), a
+(9권 before 10권, 2024-5-1 before 2024-05-12). Large and small letters are the same, unless the condition says that they are not (`case`; **Aa** beside
+its value, where the kit has `cased`; how many it loses by that is said under the block), and so are the two ways a syllable can be written down. What nobody can see makes no difference either: a sign that draws nothing (some programs put one before a name), a
 blank at an end, a blank of another kind, several for one. A name that has what it is to start or end with, but elsewhere, is
 still no match; how many there are, and one of them, is said under the block (`nearly`).
 

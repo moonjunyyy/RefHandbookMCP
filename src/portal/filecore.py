@@ -147,6 +147,17 @@ class Files:
         finally:
             os.close(d)
 
+    def names(self, rel: str = ".") -> list[str]:
+        """What stands in a folder, by its names alone; nothing where there is no such folder."""
+        try:
+            d = self._dir_fd(self._parts(rel))
+        except self.Error:
+            return []
+        try:
+            return os.listdir(d)
+        finally:
+            os.close(d)
+
     def listing(self, rel: str = ".") -> list[dict[str, Any]]:
         """A folder's entries as a page lists them: name, kind, size of a file, mtime, mode (rwx bits), the number of a
         folder's entries (`items`, for the first COUNTED folders) and where a link points (`target`: said, not followed)."""

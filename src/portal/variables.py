@@ -152,10 +152,10 @@ def seen(text: str) -> str:
     return _BLANK.sub(" ", _UNSEEN.sub("", out)) if _ODD.search(out) else out
 
 
-def folded(text: str) -> str:
-    """Large letters and small ones are the same, whichever way they were written down, and what looks alike is alike: several
-    blanks are one."""
-    out = seen(text).casefold()
+def folded(text: str, case: bool = False) -> str:
+    """Large letters and small ones are the same (`case`: they are not), whichever way they were written down, and what looks
+    alike is alike: several blanks are one."""
+    out = seen(text) if case else seen(text).casefold()
     return re.sub(" {2,}", " ", out) if "  " in out else out
 
 
@@ -165,9 +165,9 @@ def natural(text: str) -> tuple[Any, ...]:
     return tuple(int(x) if i % 2 else x for i, x in enumerate(parts))
 
 
-def same(a: str, b: str) -> bool:
+def same(a: str, b: str, case: bool = False) -> bool:
     x, y = number(a), number(b)
-    return x == y if x is not None and y is not None else folded(a).strip() == folded(b).strip()
+    return x == y if x is not None and y is not None else folded(a, case).strip() == folded(b, case).strip()
 
 
 def _order(test: Callable[[Any, Any], bool]) -> Callable[[str, str], bool]:
@@ -178,9 +178,9 @@ def _order(test: Callable[[Any, Any], bool]) -> Callable[[str, str], bool]:
     return go
 
 
-def _glob(text: str, pattern: str) -> bool:
+def _glob(text: str, pattern: str, case: bool = False) -> bool:
     """With the ending of a file's name, or without."""
-    p, a = _globbed(folded(pattern)), folded(text).strip()
+    p, a = _globbed(folded(pattern, case)), folded(text, case).strip()
     return bool(p.fullmatch(a) or p.fullmatch(a.rpartition(".")[0]))
 
 
@@ -197,22 +197,24 @@ def globbed(value: str) -> str:
 @dataclass(frozen=True)
 class Check:
     """How a text is held to another. `label`: as it reads, {} is where the other stands. `takes`: what the other is — text ·
-    regex · none; a regular expression has no `test`: it is held to texts in a process of its own (portal/names.py)."""
+    regex · none; a regular expression has no `test`: it is held to texts in a process of its own (portal/names.py). `cased`: it
+    may be told that large and small letters are not the same, and its test takes that as a third word."""
     label: str
-    test: Callable[[str, str], bool] | None = None
+    test: Callable[..., bool] | None = None
     takes: str = "text"
     put: Callable[[str, str], str] | None = None
+    cased: bool = False
 
 
 CHECKS: dict[str, Check] = {
-    "same": Check(N_("{} 와(과) 같음"), same),
-    "not": Check(N_("{} 와(과) 다름"), lambda a, b: not same(a, b)),
-    "has": Check(N_("{} 이(가) 들어 있음"), lambda a, b: folded(b) in folded(a)),
-    "hasnt": Check(N_("{} 이(가) 들어 있지 않음"), lambda a, b: folded(b) not in folded(a)),
-    "starts": Check(N_("{} (으)로 시작"), lambda a, b: folded(a).lstrip().startswith(folded(b))),
-    "ends": Check(N_("{} (으)로 끝남"), lambda a, b: folded(a).rstrip().endswith(folded(b).rstrip())),
-    "like": Check(N_("{} 꼴 (* 은 아무 글자)"), _glob, put=lambda name, v: globbed(v)),
-    "re": Check(N_("정규식 {} 에 맞음"), takes="regex"),
+    "same": Check(N_("{} 와(과) 같음"), same, cased=True),
+    "not": Check(N_("{} 와(과) 다름"), lambda a, b, case=False: not same(a, b, case), cased=True),
+    "has": Check(N_("{} 이(가) 들어 있음"), lambda a, b, case=False: folded(b, case) in folded(a, case), cased=True),
+    "hasnt": Check(N_("{} 이(가) 들어 있지 않음"), lambda a, b, case=False: folded(b, case) not in folded(a, case), cased=True),
+    "starts": Check(N_("{} (으)로 시작"), lambda a, b, case=False: folded(a, case).lstrip().startswith(folded(b, case)), cased=True),
+    "ends": Check(N_("{} (으)로 끝남"), lambda a, b, case=False: folded(a, case).rstrip().endswith(folded(b, case).rstrip()), cased=True),
+    "like": Check(N_("{} 꼴 (* 은 아무 글자)"), _glob, put=lambda name, v: globbed(v), cased=True),
+    "re": Check(N_("정규식 {} 에 맞음"), takes="regex", cased=True),
     "more": Check(N_("{} 보다 큼"), _order(operator.gt)),
     "least": Check(N_("{} 이상"), _order(operator.ge)),
     "most": Check(N_("{} 이하"), _order(operator.le)),
@@ -222,16 +224,16 @@ CHECKS: dict[str, Check] = {
 }
 
 
-def checked(name: str, texts: Iterable[str], other: str) -> list[bool]:
-    """One text held to many: what does not change is worked out once."""
+def checked(name: str, texts: Iterable[str], other: str, case: bool = False) -> list[bool]:
+    """One text held to many: what does not change is worked out once. `case`: large and small letters are not the same."""
     if name in ("has", "hasnt", "starts", "ends"):
-        b = folded(other)
+        b = folded(other, case)
         last = b.rstrip()  # a blank before the first letter, or after the last, is not seen
         test = {"has": lambda a: b in a, "hasnt": lambda a: b not in a, "starts": lambda a: a.lstrip().startswith(b), "ends": lambda a: a.rstrip().endswith(last)}[name]
-        return [test(folded(a)) for a in texts]
+        return [test(folded(a, case)) for a in texts]
     test_ = CHECKS[name].test
     assert test_ is not None
-    return [test_(a, other) for a in texts]
+    return [test_(a, other, case) if case else test_(a, other) for a in texts]
 
 
 # ── a sum ─────────────────────────────────────────────────────────────────

@@ -38,11 +38,13 @@ input.regex { font-family: var(--mono); font-size: .92em; }
 .small.bad { color: var(--bad); }
 
 /* conditions, a row each */
-.conditions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); width: min(38rem, 80vw); justify-items: start; }
+.conditions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); width: min(38rem, 80vw); max-width: 100%; justify-items: start; }
 .conditions > * { margin: 0; }
 .condition { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); width: 100%; }
 .condition > * { width: auto; max-width: 100%; margin: 0; }
 .condition > input { flex: 1 1 9rem; min-width: 0; }
+.condition-text { display: flex; align-items: center; gap: var(--s1); flex: 1 1 11rem; min-width: 0; } .condition-text > * { margin: 0; } .condition-text > .words { flex: 1 1 0; } .condition-text:has(.regex) { flex-basis: 100%; }
+.condition-text > .apart { flex: none; padding: 0 var(--s2); color: var(--muted); font-weight: 500; } .condition-text > .apart[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 
 
 /* a text with variables in it: the field over marks of its places, and under it, while one writes, what can be put in */
