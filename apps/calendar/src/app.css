@@ -23,7 +23,7 @@
 .cal-wds, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: none; }
 .cal-weeks, .cal-wds, .cal-week { gap: 1px; }  /* the lines between the days are the grid's ground showing through */
 .cal-wds { position: sticky; top: 0; z-index: 1; background: var(--line); border-bottom: 1px solid var(--line); }
-.cal-wd { overflow: hidden; text-overflow: ellipsis; background: var(--card);  /* the card, not soft: muted on soft is 4.29:1 */ padding: var(--s2); font-size: var(--small-size); color: var(--muted); text-align: center; }
+.cal-wd { overflow: hidden; text-overflow: ellipsis; background: var(--card);  /* the card, not soft: muted on soft is only just 4.5:1 */ padding: var(--s2); font-size: var(--small-size); color: var(--muted); text-align: center; }
 .cal-day { background: var(--card); min-height: var(--cal-day, 5.75rem); padding: var(--s1) var(--s1) var(--s1); cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .cal-day:hover { background: var(--soft); }
 .cal-day.other .cal-num { color: var(--muted); }  /* another month: its number is dim; the background stays the card's (4.5:1) */

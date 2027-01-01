@@ -6,8 +6,10 @@
    Warm paper, stone ink, an amber accent and serif headings, after 글타래 (the first hosted app). */
 :root {
   --light-bg: #fbf9f5; --light-card: #fff; --light-soft: #f5f2eb;
-  --light-text: #1c1917; --light-muted: #78716c; --light-line: #e7e5e4;
-  --light-ok: #15803d; --light-warn: #b45309; --light-bad: #b91c1c;
+  /* the common inks as paletteTokens (web/frame/colors.ts, docs/frame.md §1.3) makes them of a person's palette: the nearest shade
+     of the wanted one that reads at 4.5 on bg, card and soft (stone 78716c, green 15803d, amber b45309 were 4.29-4.49 on soft) */
+  --light-text: #1c1917; --light-muted: #746d68; --light-line: #e7e5e4;
+  --light-ok: #157e3c; --light-warn: #b35209; --light-bad: #b91c1c;
   --dark-bg: #1a1714; --dark-card: #24201c; --dark-soft: #2c2722;
   --dark-text: #f5f0e8; --dark-muted: #a8a29e; --dark-line: #3a342e;
   --dark-ok: #4ade80; --dark-warn: #fbbf24; --dark-bad: #f87171;

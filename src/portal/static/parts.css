@@ -893,7 +893,7 @@ dialog.wide, dialog:has(.pick-list) { max-width: min(53.75rem, 96vw); }
 .pick-group + .pick-group { margin-top: var(--s2); }
 .pick-group h3 { display: flex; align-items: center; gap: var(--s2); margin: 0 0 2px; font-size: var(--body-size); color: var(--muted); }
 .pick-row { display: flex; align-items: center; gap: var(--s3); min-height: 2.5rem; padding: var(--s1) var(--s2); border-radius: var(--control-radius); }
-.pick-row:hover { box-shadow: inset 0 0 0 1px var(--line); }  /* not a soft fill: muted on soft is 4.29:1 */
+.pick-row:hover { box-shadow: inset 0 0 0 1px var(--line); }  /* not a soft fill: muted on soft is only just 4.5:1 */
 .pick-row label.switch { flex: none; }
 .pick-row .pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .pick-row .pick-title { font-weight: 600; font-size: var(--body-size); }
@@ -935,7 +935,7 @@ dialog h3 { margin: var(--s3) 0 var(--s1); }
 .look-slider input[type="range"] { accent-color: var(--accent); cursor: pointer; }
 .look-slider output { min-width: 5ch; text-align: end; font-variant-numeric: tabular-nums; }
 /* the look's fonts (body, headings, code): a list of the choices by group, each row its name and a line set in its face;
-   the chosen one marked. Not a soft fill on hover: muted on soft is below 4.5:1 */
+   the chosen one marked. Not a soft fill on hover: muted on soft is only just 4.5:1 */
 .value.font-value { align-items: start; }
 .font-list { display: flex; flex-direction: column; gap: var(--s2); max-height: 24rem; overflow: auto; padding: var(--s2);
              border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
