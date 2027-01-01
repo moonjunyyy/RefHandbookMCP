@@ -58,6 +58,9 @@ cat: notes.txt: No such file or directory
     # a word in back quotes inside double quotes is run by the shell: it is no command the container should have had
     out = b"/job/script: line 1: sorry: command not found\n/job/script: line 2: rsync: command not found\n"
     assert missing_commands(out, 'git commit -m "closes the `sorry` of S4"\nrsync -a a b') == ["rsync"]
+    # an option the shell ran as a command because the variable before it was empty ($PY -m pytest): no command is missing
+    out = b"/job/script: line 3: -m: command not found\n/job/script: line 4: --version: command not found\n"
+    assert missing_commands(out, "$PY -m pytest -q\n$TOOL --version") == []
 
 
 def test_a_refusal_is_counted_by_its_shape_not_by_what_it_was_about():
@@ -153,6 +156,14 @@ def test_a_run_that_calls_what_its_container_has_not_got_is_counted_once(desk, m
         cap_api._note_missing(Ws(), {"id": "job:1"})
     cap_api._note_missing(Ws(), {"id": "job:2"})
     assert [(r["text"], r["n"], r["at"]) for r in kept.list("root", True)] == [("no such command in the container: /usr/bin/time", 2, "sandbox")]
+
+
+def test_a_file_a_command_printed_is_no_word_of_the_shell():
+    # sed of a test that holds the shell's lines: they are in the output only; what the shell says is in the error
+    assert reports.streams_of_the_shell("sed -n 40,62p tests/refhandbook/test_reports.py") == ("stderr",)
+    assert reports.streams_of_the_shell("make 2>&1 | tail -5") == ("stdout", "stderr")
+    assert reports.streams_of_the_shell("make |& tail") == ("stdout", "stderr")
+    assert reports.streams_of_the_shell("") == ("stdout", "stderr")  # a script: not known
 
 
 def test_one_persons_reports_a_day_have_an_end_and_what_is_counted_does_not_use_them_up(tmp_path, monkeypatch):
