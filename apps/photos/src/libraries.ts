@@ -92,9 +92,10 @@ async function choose(places: Json[], first = '', start = ''): Promise<void> {
   }
   async function draw(): Promise<void> {
     const here = path, parts = here.split('/').filter(Boolean), step = (label: string, to: string, end: boolean) => (end ? h('b', { 'aria-current': 'true' }, label) : button(label, () => { path = to; return draw(); }, 'link'));
-    replace(way, step(placeName(at), '', !parts.length), parts.map((x, i) => [h('span', { class: 'muted' }, '/'), step(x, parts.slice(0, i + 1).join('/'), i === parts.length - 1)]));
     const all = (await storage.get(`/${at.id}/files?path=${encodeURIComponent(here)}`)).entries as Json[];
     if (here !== path) return;
+    // with the list of what is in it: a way that was ahead of it had a press on all take the folders one came from
+    replace(way, step(placeName(at), '', !parts.length), parts.map((x, i) => [h('span', { class: 'muted' }, '/'), step(x, parts.slice(0, i + 1).join('/'), i === parts.length - 1)]));
     const dirs = all.filter(e => e.kind === 'dir' && !isHidden(e.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const pictures = all.filter(e => e.kind === 'file' && PICTURE.test(e.name)).length, zips = all.filter(e => e.kind === 'file' && ZIP.test(e.name)).length, idOf = (e: Json): string => [here, e.name].filter(Boolean).join('/');
     replace(holds, t('여기에 바로 든 것: 폴더 {f} · 사진 {p} · zip {z}', { f: num(dirs.length) === '-' ? 0 : num(dirs.length), p: num(pictures) === '-' ? 0 : num(pictures), z: num(zips) === '-' ? 0 : num(zips) }));
