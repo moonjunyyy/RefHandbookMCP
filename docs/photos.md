@@ -189,7 +189,7 @@ writes a row is counted), and the worker, which is told of every move on any pag
   (200 at the least; no sooner than 3 times as long after the last time as that took), when the person asks for it (**모두 다시 매기기**), and else once 20 times as long has gone by as asking all of them took
   (`AGAIN_AFTER`). A library of 40,000 takes 11 s with four cores and is asked whole at most every four minutes; a small one each time.
 
-What was said before stays on the page until the photo is asked again, and a round that is cut short goes on where it was. Before 0.42.0 the
+What was said before stays on the page until the photo is asked again, and a round that is cut short goes on where it was. Before 0.41.1 the
 moved photos were counted anew in each run, so one who moved fewer than 200 at a time never had the others asked again, and was sent
 on to folders that were empty. On the page the groups are asked for anew after each move and when the window is come back to; one that is
 what it was stays as it stands, and so does one somebody is picking in. The suggestions for photos that wait are worked out

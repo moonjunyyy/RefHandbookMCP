@@ -173,6 +173,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await page.click('.photos-lost button');
   await page.click('dialog[open] .folder-pick button:has-text("책장")');
   await page.waitForSelector('dialog[open] .crumbs b:has-text("책장")');
+  await page.waitForFunction(() => ![...document.querySelectorAll('dialog[open] .folder-pick button')].some((b) => b.textContent.includes('책장')));  // the level above stands until this one is here
   await page.click('dialog[open] .folder-pick button >> nth=0');
   await page.waitForFunction(() => document.querySelectorAll('dialog[open] .crumbs b')[0]?.textContent !== '책장');
   await page.click('dialog[open] button:has-text("이 폴더로")');

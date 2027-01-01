@@ -953,7 +953,7 @@ def _joined(start: str, blocks: list[dict[str, Any]], gone: dict[str, str]) -> d
 
 
 def uncased(p: dict[str, Any]) -> dict[str, Any]:
-    """A policy whose conditions say nothing of large and small letters: before 0.42.0 they were the same everywhere."""
+    """A policy whose conditions say nothing of large and small letters: before 0.41.1 they were the same everywhere."""
     def where(w: dict[str, Any]) -> dict[str, Any]:
         return w | {"of": [{k: v for k, v in c.items() if k != "case"} for c in w["of"]]}
 
