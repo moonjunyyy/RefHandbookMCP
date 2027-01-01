@@ -379,7 +379,7 @@ R34): in the grid, among the pages of a book, in the piles of 정리, among the 
 **One menu.** A right press, a long one and the sign at its corner give the same (`menuOf`): 크게 보기; what the page it stands on is for (in 정리 where it goes, of two the one that
 is kept); then 폴더에서 보기, 비슷한 사진, 파일에서 보기, 내려받기; and 지우기… where it can be done. In the folders' own page it is the files app's menu with 크게 보기 before it.
 
-**One window.** A photo and a page of a book are seen in the same one: 보기 다듬기, 비슷한 사진, 옮기기, 지우기, 파일에서 보기, 내려받기, 전체 화면 (`F`), 닫기, in this order. A book has
+**One window.** A photo and a page of a book are seen in the same one: 보기 다듬기, 비슷한 사진, 옮기기, 지우기, 파일에서 보기, 내려받기, 전체 화면 (`F`), 닫기, in this order; a page is moved or deleted from among the pages of its folder. A book has
 besides what only a book has: how it is read (from which side, how many pages, how wide), its slider, and the next volume at its end. In 정리 the window has the answers too, each with a key (`Y` into the folder, `C` right where it
 is, `M` another folder), and goes on to the next photo.
 

@@ -115,7 +115,7 @@
 
 /* a name that is taken (names.ts) */
 .names { display: grid; } .names-one { display: grid; grid-template-columns: auto minmax(0, 13rem) minmax(0, 1fr); align-items: center; gap: 0 var(--s3); min-height: var(--control-h); margin: 0; padding: var(--s1) 0; font-weight: 400; cursor: pointer; } .names-one > * { width: auto; margin: 0; } .names-example { min-width: 0; }
-@media (max-width: 40rem) { .names-one { grid-template-columns: auto minmax(0, 1fr); } .names-one > .names-example { grid-column: 2; } }
+@media (max-width: 40rem) { .names-one { grid-template-columns: auto minmax(0, 1fr); } .names-one > input { grid-row: 1 / span 2; } .names-one > .names-example { grid-column: 2; } }
 .names-own { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); justify-items: start; padding-left: calc(.8rem + var(--s3)); } .names-own > * { margin: 0; } .names-write { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s2); width: min(100%, 34rem); } .names-write > * { margin: 0; } .names-write > [hidden] { display: none; } .names-own:empty { display: none; }
 
 /* the policy (policy.ts): what is done with it over the drawing, the photos to follow down it under it. The drawing and the block
