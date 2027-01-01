@@ -424,3 +424,13 @@ def test_an_item_whose_lease_ran_out_is_said_to_wait_without_being_written(w):
         w.g.db.execute("UPDATE k_queue SET state = 'leased', lease_session = ?, lease_until = 1 WHERE id = ?", (w.s, i))
     before = w.g.db.total_changes
     assert f"{i} draw it" in workqueue.have_line(w.g, w.s).split("next ")[1] and w.g.db.total_changes == before
+
+
+def test_several_quoted_turns_of_one_chat_are_a_locator_not_a_history(w):
+    """Report 600d718f4fb7: 'turn 2 "…", turn 4 "…"' under one chat: locator is where the words are, not their history."""
+    w.add("directive", "quoted at several turns", evidence='chat:abc turn 2 "레이텍은 출력용", turn 4 "항을 정점"')
+    w.add("directive", "a reworded history", evidence="chat:abc turn 2 said X; turn 4 changed it to Y")
+    w.add("directive", "sessions told one after another", evidence='session 3 “first”, session 5 then')
+    out = entry_api.open_node("geo")
+    assert "U1: its evidence holds a history" not in out
+    assert "U2: its evidence holds a history" in out and "U3: its evidence holds a history" in out

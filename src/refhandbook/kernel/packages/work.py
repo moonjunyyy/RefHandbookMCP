@@ -141,9 +141,10 @@ RULES = [
        'w_c_closure(R) :- w_row(Self, X, R, T), T != plan, node(X, _, proposed), w_model(X),'
        ' attr(X, evidence, E), not match(lower(E), "closure:").',
        "{R}: the model proposes it without 'closure: <which of the user's givens it was checked against>'", "entry"),
+    # several turns each quoted under one chat locator (turn 2 "…", turn 4 "…") are one locator, not a history
     _r("w_w_accreting", "check", """
         w_w_accreting(R) :- w_row(Self, X, R, _), attr(X, evidence, E), match(lower(E), "(?s)(correction|addendum|update[ds]?|revised|edit(ed)?|was|정정|추가|수정|갱신)\\s*[:：].*(correction|addendum|update[ds]?|revised|edit(ed)?|was|정정|추가|수정|갱신)\\s*[:：]").
-        w_w_accreting(R) :- w_row(Self, X, R, _), attr(X, evidence, E), match(lower(E), "(?s)\\b(turn|session)\\s*\\d+\\b.*\\b(turn|session)\\s*\\d+\\b").
+        w_w_accreting(R) :- w_row(Self, X, R, _), attr(X, evidence, E), match(lower(E), "(?s)\\b(turn|session)\\s*\\d+\\b(?!\\s*[\\x22“]).*\\b(turn|session)\\s*\\d+\\b|\\b(turn|session)\\s*\\d+\\b.*\\b(turn|session)\\s*\\d+\\b(?!\\s*[\\x22“])").
     """, "{R}: its evidence holds a history; replace it with the current state (the log keeps the history)", "entry", "warn"),
     _r("w_c_missing", "check",
        "w_c_missing(R, D) :- w_knows(Self, X, R), w_target(X, Dn, D), node(Dn, missing, _).",
