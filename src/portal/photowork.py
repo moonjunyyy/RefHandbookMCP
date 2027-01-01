@@ -330,7 +330,7 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
             return pid, {"wrong": f"{type(e).__name__}: {e}"[:200] or "?" if there else GONE}, b""
 
     with ThreadPoolExecutor(threads) as pool:
-        more, told, held = True, time.monotonic(), False
+        more, told, held, seen = True, time.monotonic(), False, False
         while more and not ended.is_set():
             todo = at.unread(BATCH, top, inbox, ahead)
             at.reading([i for i, _, _ in todo])
@@ -344,8 +344,9 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
             n["read"] += len(todo)
             if len(todo) < BATCH and not held:
                 same(at, place, ended)  # before they are looked at: that takes hours where there are many, and has no part in it
-                pictures(at, place, pool, ended)
                 held = True
+            if held and not seen and len(todo) < BATCH:  # each file is opened for it once: a little at a time, between what comes and what is looked at
+                seen = pictures(at, place, pool, ended, EARLY)
             lent = at.lend(BATCH, books=books) if d.get("model") and len(todo) < BATCH else []  # looking takes ten times as long: every photo has its picture first
             if lent:
                 if eye is None:
@@ -358,7 +359,7 @@ def read_all(at: Index, place: filecore.Storage, d: dict[str, Any], n: dict[str,
                     except Exception as e:  # noqa: BLE001
                         at.learned(pid, {"wrong": f"look: {type(e).__name__}: {e}"})
                 n["looked"] += at.take(looks)
-            more = bool(todo or lent)
+            more = bool(todo or lent) or not seen
             if more and time.monotonic() - told > EARLY or not more and n["read"] + n["looked"]:  # a page has something new to ask for
                 at.changed()
                 told = time.monotonic()
@@ -407,10 +408,57 @@ def same(at: Index, place: filecore.Storage, ended: threading.Event) -> None:
         at.changed()
 
 
+def begins(f: Any) -> str:
+    """Where the picture's own data begin in a file, as one number: of a JPEG, a PNG or a WebP what the picture is made of, up to ENDS bytes of
+    it, and nothing of what stands beside it — when and where it was taken, which way up it is shown, its colour profile, a word, what
+    hangs on its end. '' for what is packed otherwise."""
+    h, left = hashlib.blake2b(digest_size=16), ENDS
+    top = f.read(12)
+    if top[:2] == b"\xff\xd8":
+        f.seek(2)
+        while True:
+            mark = f.read(1)
+            if mark != b"\xff":
+                return ""
+            while mark == b"\xff":
+                mark = f.read(1)
+            if not mark or mark == b"\xd9":
+                return ""
+            size = int.from_bytes(f.read(2), "big") - 2
+            if size < 0:
+                return ""
+            if 0xE0 <= mark[0] <= 0xEF and mark[0] != 0xEE or mark[0] == 0xFE:  # an application's own, or words; but 0xEE says what the colours are
+                f.seek(size, 1)
+                continue
+            h.update(mark + f.read(size))
+            if mark == b"\xda":
+                data = f.read(left)
+                end = data.find(b"\xff\xd9")
+                h.update(data if end < 0 else data[:end])
+                return h.hexdigest()
+    png = top[:8] == b"\x89PNG\r\n\x1a\n"
+    if not png and not (top[:4] == b"RIFF" and top[8:12] == b"WEBP"):
+        return ""
+    f.seek(8 if png else 12)
+    own = (b"IHDR", b"PLTE", b"tRNS", b"acTL", b"fcTL", b"IDAT", b"fdAT") if png else (b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF")
+    some = False
+    while left > 0 and len(part := f.read(8)) == 8:
+        size, kind = (int.from_bytes(part[:4], "big"), part[4:]) if png else (int.from_bytes(part[4:], "little"), part[:4])
+        beside = 4 if png else size % 2  # what ends a part: its sum, or what makes it even
+        if kind not in own:
+            f.seek(size + beside, 1)
+            continue
+        data = f.read(min(size, left))
+        some |= kind in (b"IDAT", b"VP8 ", b"VP8L", b"ANMF")
+        left -= len(data)
+        h.update(data)  # not how many parts it is in: another program divides it otherwise
+        f.seek(size - len(data) + beside, 1)
+    return h.hexdigest() if some else ""
+
+
 def pictured(f: Any, name: str) -> str:
-    """The picture of a file as one number, point for point and the way up it is shown, and nothing else of the file: not when or by what
-    it was taken, nor how it is packed."""
-    from PIL import Image, ImageOps
+    """The picture of a file as one number: its points, bit for bit, as the file holds them, and nothing else of the file."""
+    from PIL import Image
 
     Image.MAX_IMAGE_PIXELS = LARGEST
     if name.lower().endswith((".heic", ".heif")):
@@ -421,26 +469,33 @@ def pictured(f: Any, name: str) -> str:
     with Image.open(f) as im:
         frames = getattr(im, "n_frames", 1) if im.format not in ("MPO", "HEIF") else 1  # what these hold besides is no part of what is seen
         for k in range(frames):
-            if k:
-                im.seek(k)
-            out = ImageOps.exif_transpose(im)
-            if out.mode in ("P", "PA", "LA", "1", "L"):  # packed otherwise, the same is seen
-                out = out.convert("RGBA" if out.mode in ("PA", "LA") or "transparency" in out.info else "RGB")
+            im.seek(k)
+            im.load()
+            out: Any = im
+            if im.mode in ("P", "PA", "LA", "1", "L"):  # packed otherwise, the same is seen
+                out = im.convert("RGBA" if im.mode in ("PA", "LA") or "transparency" in im.info else "RGB")
             h.update(f"{out.mode} {out.width} {out.height};".encode())
             h.update(out.tobytes())
     return h.hexdigest()
 
 
-def pictures(at: Index, place: filecore.Storage, pool: ThreadPoolExecutor, ended: threading.Event) -> None:
-    """Finds the files whose picture is one and the same, to the last point, though they are not: one was sent on without its time and
-    place, or had a word added. Only those whose small pictures are the same are opened."""
-    found = False
+def pictures(at: Index, place: filecore.Storage, pool: ThreadPoolExecutor, ended: threading.Event, long: float) -> bool:
+    """Finds the files that hold one picture, the same bit for bit, whatever else they say. Of each the small picture there is and the beginning
+    of its own data are held to the others'; only those that have either in common are read whole. It goes on for so long at the
+    most: true when nothing is left."""
+    until = time.monotonic() + long
 
-    def small_(pid: int) -> tuple[int, str]:
+    def near(todo: tuple[int, str]) -> tuple[int, str, str]:
+        pid, path = todo
         try:
-            return pid, hashlib.blake2b(at.small_of(pid).read_bytes(), digest_size=16).hexdigest()
+            small_ = hashlib.blake2b(at.small_of(pid).read_bytes(), digest_size=16).hexdigest()
         except OSError:
-            return pid, f"?{pid}"  # thrown away: it is like no other
+            small_ = f"?{pid}"  # thrown away: it is like no other
+        try:
+            with place.open_file(path)[0] as f:
+                return pid, small_, begins(f)
+        except (OSError, ValueError):
+            return pid, small_, ""
 
     def whole_(todo: tuple[int, str, int, float]) -> tuple[int, int, float, str]:
         pid, path, size, mtime = todo
@@ -450,13 +505,19 @@ def pictures(at: Index, place: filecore.Storage, pool: ThreadPoolExecutor, ended
                 return pid, size, mtime, pictured(f, path.rpartition("/")[2]) if now == size else "?"
         except Exception:  # noqa: BLE001 — whatever a file is, the next is read
             return pid, size, mtime, "?"
-    while not ended.is_set() and (ids := at.unfaced(8 * BATCH)):
-        at.faced(list(pool.map(small_, ids)))
-    while not ended.is_set() and (todo := at.unpictured(BATCH)):
+    while some := at.unfaced(2 * BATCH):
+        at.faced(list(pool.map(near, some)))
+        if ended.is_set() or time.monotonic() > until:
+            return False
+    found = False
+    while todo := at.unpictured(BATCH):
         at.pictured(list(pool.map(whole_, todo)))
         found = True
+        if ended.is_set() or time.monotonic() > until:
+            break
     if found:
         at.changed()
+    return not todo
 
 
 # ── those that were put away, held to the policy ──────────────────────────

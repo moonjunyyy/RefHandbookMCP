@@ -69,7 +69,7 @@ then each folder's first page (its cover), then the photos waiting to be put awa
 a run, not for each batch: sorted anew for every 32 photos, a library of 60,000 took three times as long to read. Looking takes ten
 times as long as reading, so it begins when every photo has been read. The first walk of a library tells what it has found every
 second, so its folders show while it goes on; and a page that stays open asks how far it is (`/now`), not for the library again. It
-runs behind everything else (nice 19). When all is read, and before it is looked at, it finds the files that are one and the same (§5); when it is
+runs behind everything else (nice 19). When all is read, and before it is looked at, it finds the photos that are there more than once (§5); when it is
 looked at, it holds what was put away to the policy (§3). A file that ends the process is written down as the one and not opened again until it changes; the page lists the
 files that could not be read. A photo that only moved keeps its row and what was made of it. An index that cannot be read
 (the machine went off) is begun again.
@@ -324,24 +324,31 @@ name without the ending, with `zip` beside the count, always a book. It is not u
 
 The address of an open book is the folder's with `&read=1`, so the way back (a phone's, too) closes the book and nothing else.
 
-### Photos that are there twice
+### Photos that are there more than once
 
-**One and the same file.** Two files of a library that are the same to the last bit, whatever they are called, are found by the worker (`same` in `photowork.py`), and so
-are two zips. Only files as large as another are opened, first the 64 KB at either end, and to the end only those that are alike there (BLAKE2).
-What is compared is the bytes and nothing else: a name, its ending, the folder and the time have no part in it. What the two ends came to is kept of a file that was read whole too
-(`ends` in the index), so that a copy that comes later, or is read in another batch, is held to those that were found before it. One that could not be read, because it was being moved,
-is tried again in the next run.
+**A photo is its picture, and two are the same when every bit of it is** — not when they look alike or show the same thing, and not only when the
+files are the same to the last byte. Beside the picture a file says when, where and by what it was taken, which way up it is shown and by which profile
+its colours are meant, and has room for words, small pictures and a film on its end; a program that sends it on may leave any of that out or write it anew. None
+of it has a part in this, nor has the name, its ending, the folder or the time of the file. One that was made smaller or pressed again has other bits, and is another photo.
 
-**One and the same picture.** When, where and by what a photo was taken is written in its file, so one that was sent on without it is another
-file. The worker finds those by the picture alone (`pictures` in `photowork.py`, table `faces` of the index): of every photo the small picture there is already as a number, and where
-two have the same one, the picture itself, unpacked and the way up it is shown, point for point (`pictured`). They stand apart from the files that are the same, with what each says
-of itself, and the one that says the most is kept. One that was made smaller or pressed again is another picture. A JPEG that was made a PNG has the same points, but its small picture is mostly not the same
-to the last bit (a JPEG is opened at a part of its size for it), so it is found only where the photo is small.
+The worker finds them in two steps (`photowork.py`), and opens as little as it can:
 
-The pages of a book are in neither: a book has its empty pages. Zips are, so a library of books has this pile too, and no other.
+- **The same file** (`same`, `hashed`): only files as large as another are opened, first the 64 KB at either end, and to the end only those that are alike
+  there (BLAKE2). What the two ends came to is kept of a file that was read whole too (`ends` in the index), so that a copy that comes later, or is read in
+  another batch, is held to those that were found before it.
+- **The same picture in another file** (`pictures`; table `faces`): each file is opened once, where its picture's own data begin: what the picture is made of and the first 64 KB of it,
+  with all that stands beside it passed over (`begins`: JPEG, PNG, WebP). Those that begin alike, and those whose small pictures are the same (so the other kinds of file are
+  found too), are unpacked and held to each other point for point (`pictured`), as the file holds them, before they are turned. It takes a second at a time, between what comes in and what is looked at.
 
-The page shows them in sets with the one that would be kept: by one rule for all (one in a sorted folder, the oldest, the one with the
-shortest way), or another by a press on its mark. One press sends all the others to the trash of the storage (`Storage.discard`), a thousand at a
+One that could not be read, because it was being moved, is tried again in the next run. Two zips are the same when the files are.
+
+Of a PNG that was made of a JPEG the points are the same as well, but it begins otherwise, and its small picture is mostly not the same to the last bit (a JPEG is opened at a part of its size for
+it): it is found only where the photo is small.
+
+The pages of a book are left out: a book has its empty pages. Zips are not, so a library of books has this pile too, and no other.
+
+The page shows them in sets with the one that would be kept: by one rule for all (the one that says the most of itself — when, where, by which camera — and of
+those that say as much one in a sorted folder; or one in a sorted folder, the oldest, the one with the shortest way), or another by a press on its mark. Where the files of a set differ, each says what is written in it. One press sends all the others to the trash of the storage (`Storage.discard`), a thousand at a
 time, each looked at once more first: one that is not what it was stays. It is a move like any other, and taken back like one. Photos that are
 nearly alike are no matter of this: the search by a photo finds those.
 

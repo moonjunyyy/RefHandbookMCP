@@ -1,5 +1,6 @@
 """The photos that were put away, held to the policy again where they are; the files that are one and the same; a library of many
 photos kept up to date; and the libraries taking turns (portal/photos.py, docs/photos.md §3, §5)."""
+import io
 import json
 import os
 import sqlite3
@@ -8,7 +9,8 @@ import unicodedata
 from contextlib import closing
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageCms, PngImagePlugin
+from PIL.ExifTags import IFD, Base
 
 from portal import blockflow, photoeye, photoindex, photorules, photowork, stores, vault
 from portal import photos as photos_
@@ -370,17 +372,17 @@ def test_files_that_are_the_same_to_the_last_bit_are_found_and_all_but_one_put_a
     copies = [me / "IMG_100 (1).jpg", me / "화면" / "x.jpg"]
     for i, p in enumerate(copies):
         p.write_bytes(first)
-    large = bytearray(first + bytes(300_000))
+    large = bytearray(grainy(5))
     (me / "화면" / "L1.jpg").write_bytes(large)
-    large[150_000] = 1  # as large, and the same at both ends
+    large[len(large) // 2] ^= 1  # as large, and the same at both ends: of one picture another
     (me / "화면" / "L2.jpg").write_bytes(large)
     pages = {f"{i}.jpg": drawn(RED, i) for i in range(3)}
     bound(me / "가.zip", pages)
     (me / "나.cbz").write_bytes((me / "가.zip").read_bytes())
     lid = made(client, h)["id"]
-    assert piles(client, h, lid)["same"] == 3  # the large ones are the same picture, and no more: a set of its own, with the others of it
+    assert piles(client, h, lid)["same"] == 2
     d = client.get(f"{API}/{lid}/same", headers=h).json()
-    assert (d["photos"], d["pictures"], d["zips"], d["files"], d["bytes"]) == (1, 1, 1, 2, 2 * len(first)) and [k for k, _ in d["keep"]] == ["placed", "old", "short"]
+    assert (d["photos"], d["zips"], d["files"], d["bytes"]) == (1, 1, 2, 2 * len(first)) and [k for k, _ in d["keep"]] == ["full", "placed", "old", "short"]
     assert [x["path"] for x in d["sets"][0]] == ["사진/20240501_제주/IMG_100.jpg", "사진/화면/x.jpg", "사진/IMG_100 (1).jpg"]  # the first is kept: put away, and the oldest
     assert client.get(f"{API}/{lid}/same?by=short", headers=h).json()["sets"][0][0]["path"] == "사진/IMG_100 (1).jpg"
 
@@ -388,12 +390,12 @@ def test_files_that_are_the_same_to_the_last_bit_are_found_and_all_but_one_put_a
     assert (got["moved"], got["bytes"], got["more"], got["left"]) == (2, 2 * len(first), 0, []) and not any(p.exists() for p in copies)
     trash = site / "data" / "alice" / ".trash" / "사진"
     assert (trash / "화면" / "x.jpg").read_bytes() == first and client.get(f"{API}/{lid}/moves", headers=h).json()["moves"][0]["trash"]
-    assert piles(client, h, lid)["same"] == 2 and not client.get(f"{API}/{lid}/same", headers=h).json()["sets"]
+    assert piles(client, h, lid)["same"] == 1 and not client.get(f"{API}/{lid}/same", headers=h).json()["sets"]
     assert client.post(f"{API}/{lid}/undo", headers=h, json={"batch": got["batch"]}).json()["moved"] == 2 and all(p.read_bytes() == first for p in copies)
 
     # the person's own choice of which stays; a set they leave alone; a file that changed meanwhile
     client.post(f"{API}/{lid}/look-again", headers=h)
-    assert piles(client, h, lid)["same"] == 3
+    assert piles(client, h, lid)["same"] == 2
     assert client.post(f"{API}/{lid}/same", headers=h, json={"of": "zips", "by": "placed", "but": ["사진/나.cbz"]}).json()["moved"] == 0
     copies[1].write_bytes(first + b"1")
     got = client.post(f"{API}/{lid}/same", headers=h, json={"of": "photos", "keep": ["사진/IMG_100 (1).jpg"]}).json()
@@ -401,28 +403,103 @@ def test_files_that_are_the_same_to_the_last_bit_are_found_and_all_but_one_put_a
     assert client.post(f"{API}/{lid}/same", headers=h, json={"of": "zips", "keep": ["사진/나.cbz"]}).json()["moved"] == 1 and not (me / "가.zip").exists() and (me / "나.cbz").exists()
 
 
-def test_files_with_one_picture_are_found_though_they_say_otherwise_of_themselves(client, key, site):  # noqa: F811
-    """What a file says of when, where and by what it was taken is in the file: one sent on without it is another file with the same picture."""
+def grainy(seed: int, size=(900, 700)) -> bytes:
+    """A photo of some hundred KB: each of its points is its own."""
+    rng, out = np.random.default_rng(seed), io.BytesIO()
+    Image.fromarray(rng.integers(0, 255, (size[1], size[0], 3), np.uint8)).save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+def beside(data: bytes, kind: int, words: bytes) -> bytes:
+    """A JPEG with something more written in it, beside its picture."""
+    return data[:2] + bytes((0xFF, kind)) + (len(words) + 2).to_bytes(2, "big") + words + data[2:]
+
+
+def test_photos_are_one_by_the_bits_of_the_picture_whatever_else_their_files_say(client, key, site):  # noqa: F811
+    """When, where and by what it was taken, which way up it is, its colours' profile, a word, a film on its end: all of it is beside
+    the picture in the file. Another picture is one made smaller, one pressed again, one of which a single bit is another."""
     h, me = as_user(key), site / "data" / "alice" / "사진"
-    full_, bare, packed = me / "20240501_제주" / "P1.jpg", me / "화면" / "sent.jpg", me / "화면" / "saved.png"
-    shot(full_, GREEN, "2024:05:02 09:00:00", "Canon R5", (33.4, 126.5), seed=300)
-    with Image.open(full_) as im:
+    plain = grainy(1)
+    says = Image.Exif()
+    says[Base.Model] = "Canon R5"
+    says.get_ifd(IFD.Exif)[Base.DateTimeOriginal] = "2024:05:02 09:00:00"
+    turned = Image.Exif()
+    turned[Base.Orientation] = 6
+    (me / "20240501_제주" / "full.jpg").write_bytes(beside(plain, 0xE1, b"Exif\0\0" + says.tobytes().removeprefix(b"Exif\0\0")))
+    (me / "화면" / "turned.jpg").write_bytes(beside(plain, 0xE1, b"Exif\0\0" + turned.tobytes().removeprefix(b"Exif\0\0")))
+    (me / "화면" / "bare.jpg").write_bytes(plain)
+    (me / "화면" / "bare too.jpg").write_bytes(plain)  # to the last byte
+    (me / "화면" / "profile.jpg").write_bytes(beside(plain, 0xE2, b"ICC_PROFILE\0\1\1" + ImageCms.ImageCmsProfile(ImageCms.createProfile("XYZ")).tobytes()))
+    (me / "화면" / "word.jpg").write_bytes(beside(plain, 0xFE, "보낸 사람: 나".encode()))
+    (me / "화면" / "film.jpg").write_bytes(plain + b"MotionPhoto" + bytes(range(256)) * 900)
+    with Image.open(io.BytesIO(plain)) as im:
         im.load()
-        im.save(packed)  # the same to the last point, packed otherwise
-        again = me / "화면" / "again.jpg"
-        im.save(again, quality=60)  # pressed once more: not the same picture any more
-    data = full_.read_bytes()
-    at = data.index(b"\xff\xe1")
-    bare.write_bytes(data[:at] + data[at + 2 + int.from_bytes(data[at + 2:at + 4], "big"):])
+        im.save(me / "화면" / "pressed.jpg", quality=85)
+        im.resize((450, 350)).save(me / "화면" / "smaller.jpg", quality=95)
+        im.save(me / "화면" / "a.png")
+        words = PngImagePlugin.PngInfo()
+        words.add_text("Comment", "x" * 90_000)
+        im.save(me / "화면" / "b.png", pnginfo=words, compress_level=6)
+    bit = bytearray(plain)
+    bit[len(bit) // 2] ^= 1
+    (me / "화면" / "bit.jpg").write_bytes(bit)
     lid = made(client, h)["id"]
-    assert piles(client, h, lid)["same"] == 1
-    d = client.get(f"{API}/{lid}/same?of=pictures", headers=h).json()
-    assert (d["photos"], d["pictures"], d["zips"]) == (0, 1, 0) and [k for k, _ in d["keep"]] == ["full", "placed", "old", "short"]
-    kept, *rest = d["sets"][0]
-    assert kept["name"] == "P1.jpg" and kept["camera"] == "Canon R5" and sorted(x["name"] for x in rest) in (["sent.jpg"], ["saved.png", "sent.jpg"])
-    got = client.post(f"{API}/{lid}/same", headers=h, json={"of": "pictures"}).json()
-    assert got["moved"] == len(rest) and full_.exists() and not bare.exists() and again.exists() and piles(client, h, lid)["same"] == 0
-    assert client.post(f"{API}/{lid}/undo", headers=h, json={"batch": got["batch"]}).json()["moved"] == len(rest) and bare.exists()
+    settled(client, h, lid)
+    d = client.get(f"{API}/{lid}/same", headers=h).json()
+    got = sorted((sorted(x["name"] for x in one) for one in d["sets"]), key=len)
+    jpegs = ["bare too.jpg", "bare.jpg", "film.jpg", "full.jpg", "profile.jpg", "turned.jpg", "word.jpg"]
+    assert got in ([["a.png", "b.png"], jpegs], [sorted([*jpegs, "a.png", "b.png"])])  # of a PNG made of a JPEG the points are the same too; where that is seen, they are one
+    assert piles(client, h, lid)["same"] == len(got) == d["photos"]
+    kept = next(one for one in d["sets"] if len(one) > 2)[0]
+    assert (kept["name"], kept["camera"]) == ("full.jpg", "Canon R5")  # the one that says the most of itself
+    got = client.post(f"{API}/{lid}/same", headers=h, json={"of": "photos"}).json()
+    assert got["moved"] == d["files"] and piles(client, h, lid)["same"] == 0
+    assert all((me / "화면" / n).exists() for n in ("pressed.jpg", "smaller.jpg", "bit.jpg")) and not (me / "화면" / "turned.jpg").exists()
+    assert client.post(f"{API}/{lid}/undo", headers=h, json={"batch": got["batch"]}).json()["moved"] == d["files"] and (me / "화면" / "turned.jpg").exists()
+
+
+def test_what_was_written_of_the_pictures_before_it_was_asked_of_their_bits_is_written_anew(tmp_path):
+    """An index of a day when two pictures were held to each other the way up they are shown, and by their small ones alone."""
+    plain = grainy(2)
+    turned = Image.Exif()
+    turned[Base.Orientation] = 3
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "a.jpg").write_bytes(plain)
+    (tmp_path / "p" / "b.jpg").write_bytes(beside(plain, 0xE1, b"Exif\0\0" + turned.tobytes().removeprefix(b"Exif\0\0")))
+    d = {"index": str(tmp_path / "ix"), "root": str(tmp_path), "top": "p", "inbox": [""], "threads": 1}
+    photowork.index(d, threading.Event())
+    with closing(sqlite3.connect(tmp_path / "ix" / "index.db")) as db:
+        db.executescript("DROP INDEX faces_head; ALTER TABLE faces DROP COLUMN head; UPDATE faces SET whole = 'w' || id;")
+    photowork.index(d, threading.Event())
+    with closing(photoindex.Index(tmp_path / "ix")) as at:
+        assert [[x[1] for x in one] for one in at.alike()[0]] == [["p/a.jpg", "p/b.jpg"]]
+
+
+def test_photos_held_to_each_other_a_few_at_a_time_are_all_found_and_keep_nobody_waiting(tmp_path, monkeypatch):
+    """Each file is opened once for it, which takes long where there are many: what comes meanwhile is read between two turns."""
+    monkeypatch.setattr(photowork, "EARLY", 0.0)
+    monkeypatch.setattr(photowork, "BATCH", 2)
+    (tmp_path / "p").mkdir()
+    for k in range(6):
+        plain = grainy(20 + k, (300, 200))
+        (tmp_path / "p" / f"{k}a.jpg").write_bytes(plain)
+        (tmp_path / "p" / f"{k}b.jpg").write_bytes(beside(plain, 0xFE, b"a word"))
+    d = {"index": str(tmp_path / "ix"), "root": str(tmp_path), "top": "p", "inbox": [""], "threads": 1}
+    turns, near = [], photoindex.Index.unfaced
+
+    def some(at, n):
+        got = near(at, n)
+        if got and len(turns) == 1:  # one comes in the middle of it
+            (tmp_path / "p" / "late.jpg").write_bytes(grainy(20, (300, 200)))
+            with at.writes():
+                at.db.execute("INSERT INTO photos (path, folder, name, size, mtime) VALUES ('p/late.jpg', 'p', 'late.jpg', ?, ?)", ((st := (tmp_path / "p" / "late.jpg").stat()).st_size, st.st_mtime))
+        turns.append((len(got), at.counts()["photos"] - at.db.execute("SELECT COUNT(*) FROM photos WHERE read = 0").fetchone()[0]))
+        return got
+    monkeypatch.setattr(photoindex.Index, "unfaced", some)
+    photowork.index(d, threading.Event())
+    with closing(photoindex.Index(tmp_path / "ix")) as at:
+        assert [[x[1][2:] for x in one] for one in at.alike()[0]] == [["0a.jpg", "0b.jpg", "late.jpg"]] + [[f"{k}a.jpg", f"{k}b.jpg"] for k in range(1, 6)]
+    assert turns[0] == (4, 12) and turns[2] == (4, 13)  # it was read before the next turn
 
 
 def test_the_pages_of_a_book_are_no_copies_of_each_other(client, key, site):  # noqa: F811
@@ -437,23 +514,23 @@ def test_the_pages_of_a_book_are_no_copies_of_each_other(client, key, site):  # 
 
 
 def test_what_a_file_is_called_has_no_part_in_whether_it_is_another_ones_copy(client, key, site):  # noqa: F811
-    """Of two files the bytes are compared, and nothing else: not the name, its letters' size, its ending, the folder, the time."""
+    """Of two photos the bits of the pictures are compared, and nothing else: not the name, its letters' size, its ending, the folder, the time."""
     h, me = as_user(key), site / "data" / "alice" / "사진"
-    large = drawn(RED, 7) + bytes(400_000)  # as large as photos are: first told apart by their two ends
+    large = grainy(7)  # as large as photos are: first told apart by their two ends
     names = ["IMG_7.jpg", "img_7.JPG", "사본 - 무제.jpeg", unicodedata.normalize("NFD", "제주 바다.jpg"), "20240501_제주/IMG_7.jpg", "화면/전혀 다른 이름 #1 (2).jpg", "화면/ 앞에 빈칸.jpg"]
     for i, name in enumerate(names):
         (me / name).write_bytes(large)
         os.utime(me / name, (1_700_000_000 + 86400 * i,) * 2)
-    (me / "화면" / "IMG_7.jpg").write_bytes(large[:200_000] + b"1" + large[200_001:])  # the same name and size, another file
+    (me / "화면" / "IMG_7.jpg").write_bytes(large[:200_000] + bytes((large[200_000] ^ 1,)) + large[200_001:])  # the same name and size, another picture
     lid = made(client, h)["id"]
-    assert piles(client, h, lid)["same"] == 2  # the other file has the same picture
+    assert piles(client, h, lid)["same"] == 1
     got = client.get(f"{API}/{lid}/same", headers=h).json()["sets"]
     assert [sorted(x["path"] for x in one) for one in got] == [sorted(f"사진/{n}" for n in names)]
 
 
 def test_a_copy_that_comes_after_the_others_were_found_is_found(client, key, site):  # noqa: F811
     h, me = as_user(key), site / "data" / "alice" / "사진"
-    large = drawn(RED, 7) + bytes(400_000)
+    large = grainy(7)
     for name in ("a.jpg", "b.jpg"):
         (me / name).write_bytes(large)
     bound(me / "가.zip", {f"{i}.jpg": drawn(RED, i) + bytes(90_000) for i in range(3)})
@@ -474,7 +551,7 @@ def test_a_copy_that_comes_after_the_others_were_found_is_found(client, key, sit
     (me / "d.jpg").write_bytes(large)
     assert [len(x) for x in sets()] == [2]
     # as large as those and with the same ends, and another file all the same
-    (me / "e.jpg").write_bytes(large[:200_000] + b"1" + large[200_001:])
+    (me / "e.jpg").write_bytes(large[:200_000] + bytes((large[200_000] ^ 1,)) + large[200_001:])
     assert [len(x) for x in sets()] == [2]
 
 

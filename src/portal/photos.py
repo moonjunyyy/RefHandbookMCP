@@ -28,7 +28,7 @@
                                  away that do not fit where they are; of=folder&folder=&inside=1: all of a folder, sorted again (inside:
                                  into the folders in it alone)
     POST   …/libraries/<id>/right {photos, right?}        these are where they belong, whatever the policy says (right false: not any more)
-    GET    …/libraries/<id>/same?of=photos|pictures|zips&by=   the files that are one and the same, or those with one and the same picture, and which of each would be kept
+    GET    …/libraries/<id>/same?of=photos|zips&by=       the photos whose pictures are the same bit for bit, or the zips that are one file, and which of each would be kept
     POST   …/libraries/<id>/same {of, by, keep?, but?, batch?}   the others go to the trash of their place, taken back like a move
     POST   …/libraries/<id>/move {moves: [{id, to, own?}]}   put photos into folders (one whose name is taken gets another; own: the person's own choice)
     GET    …/libraries/<id>/moves · POST …/undo {batch}   what was moved lately · take one back
@@ -102,8 +102,7 @@ KEPT = 90 * 86400.0  # seconds a move can be taken back
 SHELVED = 5000  # books of a library a person's place is kept in, and folders their way of reading is
 WAYS = {"lay": ("auto", "one", "two", "down"), "way": ("ltr", "rtl"), "fit": ("page", "width"), "cover": (True, False), "halve": (True, False)}  # web/shared/1/reader.ts How
 
-KEEP = {"placed": N_("정리된 폴더에 있는 것"), "old": N_("가장 오래된 것"), "short": N_("경로가 가장 짧은 것")}  # which of the files that are one and the same is kept
-FULLEST = ("full", N_("정보가 가장 많은 것"))  # and of those with one picture, before these: the one that says the most of itself
+KEEP = {"full": N_("정보가 가장 많은 것"), "placed": N_("정리된 폴더에 있는 것"), "old": N_("가장 오래된 것"), "short": N_("경로가 가장 짧은 것")}  # which of those that are there more than once is kept; of files that say as much the one in a sorted folder
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS libraries (
@@ -1296,39 +1295,36 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         return {"n": len(paths)}
 
     # ── files that are one and the same
-    def order_of(lib: Library, by: str, of: str) -> Callable[[tuple[Any, ...]], tuple[Any, ...]]:
+    def order_of(lib: Library, by: str) -> Callable[[tuple[Any, ...]], tuple[Any, ...]]:
         """Which of several is kept: the first in this order."""
         come, off = set(lib.inbox), {x for x in lib.leave if x}
 
         def placed(path: str) -> int:
             f = label(path.rpartition("/")[0], lib.path)
             return 2 if photoindex.waits(f, come) else 0 if photoindex.within(f, off) else 1  # what is left alone is not taken from, if another may be
-        if of == "pictures" and by not in KEEP:
-            return lambda x: (-x[4], -x[2], placed(x[1]), x[3], natural(x[1]))
-        return {"placed": lambda x: (placed(x[1]), x[3], len(x[1]), natural(x[1])), "old": lambda x: (x[3], placed(x[1]), len(x[1]), natural(x[1])),
-                "short": lambda x: (x[1].count("/"), len(x[1]), x[3], natural(x[1]))}[by if by in KEEP else "placed"]
+        return {"full": lambda x: (-x[4] if len(x) > 4 else 0, -x[2], placed(x[1]), x[3], len(x[1]), natural(x[1])), "placed": lambda x: (placed(x[1]), x[3], len(x[1]), natural(x[1])), "old": lambda x: (x[3], placed(x[1]), len(x[1]), natural(x[1])),
+                "short": lambda x: (x[1].count("/"), len(x[1]), x[3], natural(x[1]))}[by if by in KEEP else "full"]
 
     def sets_of(lib: Library) -> dict[str, list[list[tuple[Any, ...]]]]:
-        at, books = index_of(lib), pages(lib)
-        photos, zips = at.alike(books)
-        return {"photos": photos, "pictures": at.same_picture(books), "zips": zips}  # type: ignore[dict-item]
+        photos, zips = index_of(lib).alike(pages(lib))
+        return {"photos": photos, "zips": zips}
 
     @app.get(f"{ONE}/same")
     def same(request: Request, lid: str):
         lib, q = library(reach.gate(request), lid), request.query_params
         every = sets_of(lib)
         of = q.get("of") if q.get("of") in every else "photos"
-        sets, order, at = every[of], order_of(lib, q.get("by", ""), of), whole(q, "offset", 10 ** 9)
+        sets, order, at = every[of], order_of(lib, q.get("by", "")), whole(q, "offset", 10 ** 9)
         s = shelf(lib)
         row = {int(x): i for i, x in enumerate(s.ids)} if of != "zips" and sets else {}
         some = [sorted(x, key=order) for x in sets[at:at + COPIES]]
         return {"of": of, **{k: len(v) for k, v in every.items()}, "files": sum(len(x) - 1 for x in sets), "bytes": sum(sum(f[2] for f in x) - min(x, key=order)[2] for x in sets), "offset": at,
-                "keep": [[k, t(v)] for k, v in ([FULLEST] if of == "pictures" else []) + list(KEEP.items())],
-                "sets": [[(shown(s, row[i]) if i in row else {"id": i, "name": p.rpartition("/")[2], "folder": label(p.rpartition("/")[0], lib.path)}) | {"path": p, "size": n, "mtime": m} for i, p, n, m, *_ in x] for x in some]}
+                "keep": [[k, t(v)] for k, v in KEEP.items()],
+                "sets": [[(shown(s, row[i]) if i in row else {"id": i, "name": p.rpartition("/")[2], "folder": label(p.rpartition("/")[0], lib.path)}) | {"path": p, "size": n, "mtime": m, "other": bool(more) and more[1] != x[0][5]} for i, p, n, m, *more in x] for x in some]}
 
     @app.post(f"{ONE}/same")
     async def clear(request: Request, lid: str):
-        """Of the files that are one and the same, or that have one picture, one is kept, the others go to the trash: MOVES files at the most, `more` says how
+        """Of the photos that are the same bit for bit, and of the zips that are one file, one is kept, the others go to the trash: MOVES files at the most, `more` says how
         many sets are left. Each is looked at once more: one that is not what it was when it was found stays."""
         uid = reach.gate(request)
         lib = library(uid, lid)
@@ -1340,7 +1336,7 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
 
         def go() -> dict[str, Any]:
             of = str(d.get("of") or "photos")
-            st, order = place(uid, lib), order_of(lib, str(d.get("by") or ""), of)
+            st, order = place(uid, lib), order_of(lib, str(d.get("by") or ""))
             st.writable()
             sets = [x for x in sets_of(lib).get(of, []) if not any(f[1] in but for f in x)]
             done: list[tuple[str, str]] = []

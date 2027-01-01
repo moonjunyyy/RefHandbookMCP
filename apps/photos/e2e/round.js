@@ -1,6 +1,6 @@
 // The sorting as a round that goes on (docs/photos.md §3): all that wait are asked about, those that can be done something about first;
 // what is decided speaks for the others at once, and the disk is brought to it by one press. And the menus: of a photo folder in
-// the list of them, of a photo wherever it stands, the window of a photo and that of a book; the photos with one and the same picture.
+// the list of them, of a photo wherever it stands, the window of a photo and that of a book; the photos whose pictures are the same bit for bit.
 const { run } = require('../../../web/e2e/kit');
 const { ask, start } = require('./site');
 
@@ -77,7 +77,7 @@ run('round', async ({ page, step, sleep, open, texts, menuItems, pick, shot }) =
   await rested();
   await open(`${at}/sort?of=same`, '.same-one .shot img[src]');
   const says = await texts('.same-says');
-  step('그림만 같은 사진: 저마다 무엇이 적혀 있는지, 많이 적힌 쪽이 남는다', says.length === 2 && /Pixel 9 · 위치 있음/.test(says[0]) && /찍은 때 없음/.test(says[1]) && (await texts('.same-said')).join() === '남김,지움', says.join(' | '));
+  step('비트가 같은 그림은 적힌 정보가 달라도 한 묶음: 저마다 무엇이 적혀 있는지, 많이 적힌 쪽이 남는다', /그림은 같고 적힌 정보가 다름/.test((await texts('.same-set'))[0]) && says.length === 2 && /Pixel 9 · 위치 있음/.test(says[0]) && /찍은 때 없음/.test(says[1]) && (await texts('.same-said')).join() === '남김,지움', says.join(' | '));
   await shot('picture');
 
   // ── the list of photo folders ──
