@@ -1006,14 +1006,12 @@ tr.dated-head > td { position: sticky; top: var(--stuck, var(--head-h, 0px)); z-
 .dated-marks { position: absolute; inset: 0; opacity: 0; transition: opacity .2s; }
 .dated-rail:is(:hover, .moving) .dated-marks { opacity: 1; }
 .dated-mark { position: absolute; right: var(--s2); transform: translateY(-50%); font: var(--label-font); font-size: var(--tag-size); color: var(--muted); white-space: nowrap; pointer-events: none; }
-.dated-thumb { position: absolute; right: 2px; width: 4px; height: 2.5rem; transform: translateY(-50%); border-radius: 2px; background: var(--muted); opacity: .45; }
-.dated-rail:is(:hover, .moving) .dated-thumb { width: 6px; background: var(--accent); opacity: 1; }
+.dated-thumb { position: absolute; right: 2px; width: .25rem; height: 2.5rem; transform: translateY(-50%); border-radius: 2px; background: var(--muted); opacity: .45; }
+.dated-rail:is(:hover, .moving) .dated-thumb { width: .375rem; background: var(--accent); opacity: 1; }
 .dated-bubble { position: absolute; right: calc(100% + var(--s1)); transform: translateY(-50%); padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: var(--control-radius);
                 background: var(--card); box-shadow: var(--shadow); font: var(--label-font); font-weight: 600; color: var(--text); white-space: nowrap; pointer-events: none; }
 .dated-bubble[hidden] { display: none; }
 @media (pointer: coarse) {  /* a finger that scrolls by the window's edge scrolls: only the thumb, shown once the page moves, is taken */
-  .dated-rail { width: 2.25rem; pointer-events: none; } .dated-thumb { height: 3rem; width: 6px; } .dated-rail.moving .dated-thumb { pointer-events: auto; right: 0; width: 1.5rem; background: transparent; }
-  .dated-rail.moving .dated-thumb::after { content: ''; position: absolute; right: 2px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--accent); } }
+  .dated-rail { width: 2.25rem; pointer-events: none; } .dated-thumb { height: 3rem; width: .375rem; } .dated-rail.moving .dated-thumb { pointer-events: auto; right: 0; width: 1.5rem; background: transparent; }
+  .dated-rail.moving .dated-thumb::after { content: ''; position: absolute; right: 2px; top: 0; bottom: 0; width: .375rem; border-radius: 3px; background: var(--accent); } }
 
-/* the end of a long list, drawn or fetched as it comes (web/shared/1/long.ts, R39): nothing to see */
-.long-end { list-style: none; height: 1px; margin: 0; padding: 0; border: 0; }
