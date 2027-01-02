@@ -12,7 +12,7 @@
     GET    …/libraries/<id>/thumbs?ids=                   small pictures, several in one answer (photoindex.pack)
     GET    …/libraries/<id>/page?path=                    a page as it is, out of the zip it is in (photozip.py); a photo that is a
                                  file is the files app's to give
-    POST   …/libraries/<id>/find {like | look | picture, where, offset, n}   photos: the newest, or the most like one;
+    POST   …/libraries/<id>/find {like | look | picture, where, offset, n, spans?}   photos: the newest, or the most like one;
                                  {folder, order: "name"}  one folder's own, as pages: by their names, 2 before 10; {name}: as many
                                  as it takes to have the one of this name ({at}: which it is)
     GET    …/libraries/<id>/policy                        its policy, how it does, and what a policy can be made of
@@ -1065,7 +1065,15 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
         name = next((k for k, i in enumerate(rows) if s.names[i] == d["name"]), None) if d.get("name") else None
         if name is not None:
             n = min(max(n, name + 1 - at), most)
-        return {"total": len(rows), **({"at": name} if d.get("name") else {}), "photos": [shown(s, i) | ({"near": round(float(near[at + k]), 3)} if len(near) else {}) for k, i in enumerate(rows[at:at + n])]}
+        return {"total": len(rows), **({"at": name} if d.get("name") else {}), **({"spans": spans(s, rows)} if d.get("spans") and asked is None and d.get("order") != "name" else {}), "photos": [shown(s, i) | ({"near": round(float(near[at + k]), 3)} if len(near) else {}) for k, i in enumerate(rows[at:at + n])]}
+
+    def spans(s: Any, rows: np.ndarray) -> list[dict[str, Any]]:
+        """Where each day begins among rows ordered by the time they were taken (the newest first, those of no time last):
+        its first row's time, on the camera's clock, and its place (site-frame U121: a list's rail is the whole of it)."""
+        taken = s.taken[rows]
+        day = np.where(np.isnan(taken), -1.0, np.floor(taken / 86400.0))
+        first = np.flatnonzero(np.r_[True, day[1:] != day[:-1]]) if len(rows) else np.zeros(0, np.int64)
+        return [{"at": None if np.isnan(taken[k]) else float(taken[k]), "first": int(k)} for k in first]
 
     # ── the policy
     @app.get(f"{ONE}/policy")

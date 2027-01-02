@@ -17,6 +17,7 @@
 import { ago, button, dialog, flash, frame, go, h, help, href, keys, link, main, menuButton, message, meta, onMenu, pageHead, primaryLink, replace, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
+import { dated } from '/apps/site/shared/1/dated.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
 import { Asks, begin, blockOf, cancel, ENDED, fileHref, follow as track, goalOf, GRANT_OF, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
@@ -259,8 +260,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     { label: t('이름 바꾸기…'), run: () => rename(x) },
     { label: t('지우기…'), danger: true, run: () => remove(x) }] }];
   function drawList(): void {
-    replace(list, ...listed.map(x => onMenu(h('li', { class: x.id === current?.id ? 'current' : '', 'data-chat': x.id },
-      link(hrefOf(x.id), x.title), meta(ago(x.updated * 1000))), () => rowMenu(x))));
+    const rows = listed.map(x => ({ el: onMenu(h('li', { class: x.id === current?.id ? 'current' : '', 'data-chat': x.id },
+      link(hrefOf(x.id), x.title), meta(ago(x.updated * 1000))), () => rowMenu(x)), at: x.updated }));
+    replace(list, ...rows.map(r => r.el));
+    dated(list, rows);  // by the day or month they were last spoken in (site-frame U121)
     if (!listed.length) replace(list, h('li', { class: 'muted' }, t('아직 대화가 없습니다.')));
   }
   drawList();
@@ -597,7 +600,9 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   }
   function drawLog(): void {
     const turns = current?.messages ?? [];
-    replace(log, ...turns.map((x, i) => turnItem(x, i)));
+    const items = turns.map((x, i) => turnItem(x, i));
+    replace(log, ...items);
+    dated(log, items.map((el, i) => ({ el, at: turns[i].at })));  // the turns by their day (site-frame U121)
     const who = nameOf(answerer());
     if (!turns.length) replace(log, h('li', { class: 'chat-empty muted' }, who ? t('{model} 에게 말을 걸어 보세요.', { model: who }) : t('말을 걸어 보세요.')));
   }

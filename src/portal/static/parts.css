@@ -971,3 +971,23 @@ button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* A list ordered by date (web/shared/1/dated.ts, docs/frame.md R38): a head before each day's rows — or month's —, in the look
+   of a list's group names, stays under what sticks above it (the header, a bar of the page's: --stuck) while its rows are read;
+   a list longer than three screens has a rail at the window's edge, where a press or a drag goes to a date */
+.dated-head { position: sticky; top: var(--stuck, var(--head-h, 0px)); z-index: 3; grid-column: 1 / -1; margin: 0; padding: var(--s2) 0 var(--s1);
+              list-style: none; background: var(--bg); font: var(--label-font); font-weight: 600; letter-spacing: var(--label-tracking); text-transform: var(--label-case); color: var(--muted); }
+.beside-list { --stuck: 0px; }  /* it scrolls by itself: its heads stay at its own top */
+.dated-rail { position: fixed; right: 0; top: calc(var(--head-h, 0px) + var(--s3)); bottom: var(--s3); z-index: 6; width: 2.75rem; touch-action: none; cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+.dated-rail[hidden] { display: none; }
+.dated-marks { position: absolute; inset: 0; opacity: 0; transition: opacity .2s; }
+.dated-rail:is(:hover, .moving) .dated-marks { opacity: 1; }
+.dated-mark { position: absolute; right: var(--s2); transform: translateY(-50%); font: var(--label-font); font-size: var(--tag-size); color: var(--muted); white-space: nowrap; pointer-events: none; }
+.dated-thumb { position: absolute; right: 2px; width: 4px; height: 2.5rem; transform: translateY(-50%); border-radius: 2px; background: var(--muted); opacity: .45; }
+.dated-rail:is(:hover, .moving) .dated-thumb { width: 6px; background: var(--accent); opacity: 1; }
+.dated-bubble { position: absolute; right: calc(100% + var(--s1)); transform: translateY(-50%); padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: var(--control-radius);
+                background: var(--card); box-shadow: var(--shadow); font: var(--label-font); font-weight: 600; color: var(--text); white-space: nowrap; pointer-events: none; }
+.dated-bubble[hidden] { display: none; }
+@media (pointer: coarse) {  /* a finger that scrolls by the window's edge scrolls: only the thumb, shown once the page moves, is taken */
+  .dated-rail { width: 2.25rem; pointer-events: none; } .dated-thumb { height: 3rem; width: 6px; } .dated-rail.moving .dated-thumb { pointer-events: auto; right: 0; width: 1.5rem; background: transparent; }
+  .dated-rail.moving .dated-thumb::after { content: ''; position: absolute; right: 2px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--accent); } }

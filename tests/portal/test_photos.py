@@ -133,6 +133,12 @@ def test_a_folder_is_read_as_photos_and_says_what_stands_in_it(client, key, site
     one = next(p for p in photos(client, alice, lib["id"])["photos"] if p["name"] == "IMG_100.jpg")
     assert (one["width"], one["height"], one["camera"], one["own"], one["at"]) == (640, 480, "Pixel 9", True, [33.4, 126.5])
     assert datetime.fromtimestamp(one["taken"], timezone.utc).isoformat() == "2024-05-01T10:00:00+00:00"
+    # asked, the days of all of them by the time they were taken: where each begins (site-frame U121); none by name
+    every = photos(client, alice, lib["id"], n=60)["photos"]
+    day = lambda p: None if p["taken"] is None else p["taken"] // 86400
+    d = photos(client, alice, lib["id"], n=1, spans=True)
+    assert d["spans"] == [{"at": p["taken"], "first": k} for k, p in enumerate(every) if k == 0 or day(p) != day(every[k - 1])] and len(d["photos"]) == 1
+    assert len(d["spans"]) > 1 and "spans" not in photos(client, alice, lib["id"]) and "spans" not in photos(client, alice, lib["id"], folder="화면", order="name", spans=True)
     # its face: the newest of each folder, then the newest
     faces = client.get(API, headers=alice).json()["libraries"][0]["faces"]
     named = {p["id"]: p["name"] for p in photos(client, alice, lib["id"], n=60)["photos"]}

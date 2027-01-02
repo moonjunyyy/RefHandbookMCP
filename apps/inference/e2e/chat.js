@@ -580,4 +580,42 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   step('그 사람이 자신에 대해 말한 것이 새 대화의 첫 차례부터 사이트 모델의 시스템 지시 앞에 서고, 다음 차례에도 같다',
     firstSys?.role === 'system' && firstSys.content.startsWith('이 사람이 자신에 대해 말한 것 (RefHandbook):\n- 전자공학을 전공했다')
       && nextSys?.content === firstSys.content, JSON.stringify([firstSys, nextSys]));
+  // a conversation read and reached by its days (site-frame U121, docs/frame.md R38): a head before each day's turns, in words,
+  // staying under the header while they are read; longer than three screens, a rail at the window's edge goes where it is pressed
+  const now = Date.now() / 1000, long = [];
+  for (let d = 0; d < 40; d++) for (let k = 0; k < 2 + (d % 2); k++) {
+    const at = now - (40 - d) * 86400 + k * 120;
+    long.push({ role: 'user', content: `${d}일째의 말 ${k}`, at }, { role: 'assistant', content: `${d}일째의 답 ${k}\n\n${'긴 답의 한 줄. '.repeat(12)}`, at: at + 30, by: 'gemma-test' });
+  }
+  long.push({ role: 'user', content: '오늘의 말', at: now - 60 }, { role: 'assistant', content: '오늘의 답', at: now - 30, by: 'gemma-test' });
+  mock.put('inference', 'c.dated1', { id: 'dated1', title: '날마다의 대화', created: long[0].at, updated: now, settings: {}, messages: long });
+  mock.put('inference', 'chats', { list: [{ id: 'dated1', title: '날마다의 대화', updated: now }, ...(mock.get('inference', 'chats')?.list ?? [])] });
+  await page.goto(`${mock.ORIGIN}/chat/dated1`);
+  await page.waitForSelector('.chat-log .dated-head');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await sleep(200);
+  const at0 = await page.evaluate(() => {
+    const heads = [...document.querySelectorAll('.chat-log > .dated-head')], first = heads[0], rail = document.querySelector('.chat-log + .dated-rail');
+    return { n: heads.length, first: first?.textContent, last: heads.at(-1)?.textContent, sticks: first && getComputedStyle(first).position,
+             top: first && getComputedStyle(first).top, head: getComputedStyle(document.documentElement).getPropertyValue('--head-h').trim(),
+             firstIsHead: document.querySelector('.chat-log').firstElementChild === first, rail: !!rail && !rail.hidden,
+             listHeads: document.querySelectorAll('.chat-list > .dated-head').length };
+  });
+  const railBox = await page.$eval('.chat-log + .dated-rail', (r) => { const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, top: b.top, h: b.height }; });
+  await page.mouse.move(railBox.x, railBox.top + railBox.h * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(railBox.x, railBox.top + railBox.h * 0.52, { steps: 3 });
+  const held = await page.evaluate(() => {
+    const head = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-h')) || 0;
+    const stuck = [...document.querySelectorAll('.chat-log > .dated-head')].filter((x) => x.getBoundingClientRect().top <= head + 1).at(-1);
+    const bubble = document.querySelector('.chat-log + .dated-rail .dated-bubble');
+    return { y: Math.round(window.scrollY), of: Math.round(document.documentElement.scrollHeight), stuck: stuck?.textContent, bubble: !bubble.hidden && bubble.textContent };
+  });
+  await shot('dated');
+  await page.mouse.up();
+  step('날마다의 대화는 날마다 머리가 서고(말로, 오늘은 오늘), 그 머리는 제 차례들을 읽는 동안 머리글 밑에 붙어 있다; 목록도 날이나 달로 나뉜다',
+    at0.n === 41 && at0.firstIsHead && at0.last === '오늘' && /월 \d+일 .요일/.test(at0.first) && at0.sticks === 'sticky' && at0.top === at0.head && at0.listHeads >= 1,
+    JSON.stringify(at0));
+  step('세 화면보다 긴 대화에는 창 끝에 길이 있고, 그 가운데를 누르고 끌면 그만큼의 날로 가며, 가는 동안 그 날이 길 옆에 보인다(붙어 있는 머리와 같은 날)',
+    at0.rail && held.y > held.of * 0.3 && held.y < held.of * 0.7 && !!held.stuck && held.bubble === held.stuck, JSON.stringify({ railBox, held }));
 });

@@ -7,6 +7,8 @@
 import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
+import { dated, stuckUnder } from '/apps/site/shared/1/dated.js';
+import type { Span } from '/apps/site/shared/1/dated.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
 import type { Change, Entry, Move } from '/apps/site/shared/1/explorer.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
@@ -47,6 +49,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   let own: { look: string } | { picture: string } | null = null, face = '';  // a photo of the person's own that is searched by
   let all: Photo[] = [], total = 0, turn = 0, loading = false, upTo = 0, named = asked.get('at') ?? '';  // the photo that is come for
   let stood = 0;  // how many stood here before what is being drawn again
+  let spans: Span[] | undefined;  // the days of all that is asked for, where it is by the time it was taken
   if (came && !reading) { if (came.folder !== folder) history.replaceState(history.state, '', `${pageOf(id)}?${new URLSearchParams({ folder: folder = came.folder })}`); upTo = came.page + 1; }
   forget();
   const picked = new Set<number>();
@@ -57,6 +60,8 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const byLook = (): boolean => like !== null || own !== null;
   /** All at once, not a folder's own: asked for, or searched. */
   const flat = (): boolean => deep || byLook() || where.of.length > 0;
+  /** By the time they were taken, the newest first: all at once not searched by a look, or a folder so ordered. */
+  const timed = (): boolean => (flat() ? !byLook() : byTime);
   const here = (): Node | undefined => nodeOf(lib, folder);
   const asBook = (): boolean => !flat() && (!!here()?.book || wayOf(lib, folder) !== null);
   const nowWhere = (): Where => {
@@ -72,16 +77,21 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     const mine = turn;
     try {
       const n = Math.max(PAGE, upTo && upTo + 24, stood);
-      const d = await photos.post(`/${id}/find`, flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) });
+      const d = await photos.post(`/${id}/find`, { ...(flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) }),
+        ...(timed() && !all.length ? { spans: true } : {}) });
       if (mine !== turn) return;
       if (stood) { replace(grid); grid.inert = false; stood = 0; }
       total = d.total;
+      if (d.spans) spans = d.spans as Span[];
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
       grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
         { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
-      if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
+      // by their days, the rail the whole of it, and it goes to a day not yet here by bringing the photos up to it in (site-frame U121)
+      const cells = [...grid.querySelectorAll<HTMLElement>(':scope > .shot')];
+      dated(grid, timed() ? all.map((p, k) => ({ el: cells[k], at: p.taken })) : [], { zone: 'UTC', spans, total, reach: i => { upTo = i + 1; void more(); } });
+      if (upTo && (all.length >= upTo || all.length >= total)) { const at = cells[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
     } catch (e) { if (mine === turn) { replace(note, empty(message(e))); total = 0; } } finally { loading = false; }
     if (mine === turn && end.isConnected && (upTo || end.getBoundingClientRect().top < innerHeight + 800) && all.length < total) void more();
@@ -92,7 +102,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   /** What is asked for now, from its beginning. `same`: it is what stood here already, a little otherwise, and stands until that is there. */
   function again(same = false): void {
     stood = same ? all.length : 0;
-    turn++; loading = false; all = []; total = 0; picked.clear();
+    turn++; loading = false; all = []; total = 0; spans = undefined; picked.clear();
     if (!stood) replace(grid);
     grid.inert = stood > 0;
     showPicked();
@@ -340,6 +350,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   }
   const side = beside(page, h('div', null, find, list), list, t('폴더'));
   const body = h('div', { class: 'photos-body' }, way, bar, tiles, note, grid, end);
+  stuckUnder(bar, body);  // the days' heads stay under the bar of what is picked
   page.append(side.el, body);
 
   // files dropped onto a folder go into it; onto the photos, into the folder that is open — but one photo may be there to be

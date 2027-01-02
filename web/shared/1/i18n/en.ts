@@ -282,4 +282,7 @@ export default {
   '{m}분 {s}초': '{m} min {s} s',
   '{n}초': '{n} s',
   '전체 화면 (F)': 'Full screen (F)',
+  '날짜 없음': 'No date',
+  '오늘': 'Today',
+  '어제': 'Yesterday',
 } as Record<string, string>;
