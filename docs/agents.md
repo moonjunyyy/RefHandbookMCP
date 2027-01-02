@@ -470,7 +470,7 @@ The flow editor does not draw the field yet; a preset saved there keeps none.
 
 | field | what follows (agents/crew.py, providers.py) |
 |---|---|
-| `reply: {every, thinking}` (or `true`: `{every: 0, thinking: false}`) | the agent (attribute `chat`, the two) has the tool `reply(text)`: the text is the chat's answer, shown the moment it is called (`reply` on the agent), and the work left (the handbook's) goes on after it; `finish` with no text hands the reply in. Every turn of it is streamed (Options.live: server-sent events, `http.Client.stream`): what it has written so far — its text, or what it has written of reply's `text`, read out of the arguments as they come — is kept on the agent as `live`, at most every `every` seconds (0: at each piece), and the names of the step's calls as `doing`. With `thinking` its provider is asked to show its thinking (Options.think: Claude `thinking: {type: adaptive, display: summarized}`, OpenAI `reasoning.summary: auto`, Gemini `thinkingConfig.includeThoughts`; an OpenAI-compatible server sends its `reasoning_content` or `reasoning` unasked), and what it shows — a summary, as the provider writes it — is kept as `thinking`, the steps' one after another; a model that refuses the ask (a 400 that names the field) is not asked again. A stream that does not read as its provider's is asked again whole. `GET runs/{run}`'s tree gives the four on the block, and `drawn`, the pictures its model made (the chat shows them with the answer; until 2027-01-02 it was kept on the agent and not given, so none showed: local-inference T112). The caller says both numbers (the chat: its app's `[values]`); the runner has none of its own |
+| `reply: {every, thinking, reply_by}` (or `true`: `{every: 0, thinking: false, reply_by: 0}`) | the agent (attribute `chat`, the two) has the tool `reply(text)`: the text is the chat's answer, shown the moment it is called (`reply` on the agent), and the work left (the handbook's) goes on after it; `finish` with no text hands the reply in. Every turn of it is streamed (Options.live: server-sent events, `http.Client.stream`): what it has written so far — its text, or what it has written of reply's `text`, read out of the arguments as they come — is kept on the agent as `live`, at most every `every` seconds (0: at each piece), and the names of the step's calls as `doing`. With `thinking` its provider is asked to show its thinking (Options.think: Claude `thinking: {type: adaptive, display: summarized}`, OpenAI `reasoning.summary: auto`, Gemini `thinkingConfig.includeThoughts`; an OpenAI-compatible server sends its `reasoning_content` or `reasoning` unasked), and what it shows — a summary, as the provider writes it — is kept as `thinking`, the steps' one after another; a model that refuses the ask (a 400 that names the field) is not asked again. A stream that does not read as its provider's is asked again whole. `GET runs/{run}`'s tree gives the four on the block, and `drawn`, the pictures its model made (the chat shows them with the answer; until 2027-01-02 it was kept on the agent and not given, so none showed: local-inference T112). The caller says both numbers (the chat: its app's `[values]`); the runner has none of its own |
 | `safety: {category: threshold}` | Gemini's safety filters (providers.GEMINI_SAFETY: the categories and thresholds as its API names them, in the agents' options as `safety.gemini`; a category not set keeps the model's default, Off from Gemini 2.5 on). The block's agent and every helper under it are asked with them (Options.safety, Crew._safety); a category the model refuses (a 400 naming it) is left out for that model from then on. Another provider has none, and is sent none |
 | `sampling: {temperature, top_p, max_output}` | How the block's model samples (the site's chat: its settings, docs/inference.md): `temperature` 0–2, `top_p` 0–1, `max_output` a whole number of tokens (unset: providers.Options' 16000); one not set is the provider's own. Sent under each provider's names (Adapter.sampling_paths: Gemini's `generationConfig.temperature`/`topP`). The block's agent and every helper under it are asked with them (Crew._nearest); a field the model refuses (a 400 naming it: Claude's newer models take temperature or top_p, not both, and with thinking on only temperature 1; OpenAI's reasoning models neither) is left out for that model from then on, and where both are named top_p goes |
 | `pictures: [path, …]` | up to MAX_PICTURES (8: the runner's bound on one block, as MAX_STEPS is on a flow) files of the workspace (`/work/…`) shown to the agent as pictures with its first brief: png, jpg, gif, webp, PICTURE_BYTES (3.75 MB: 5 MB as base64, Claude's bound) each at most. What cannot be shown is said in the brief |
@@ -481,22 +481,24 @@ finish — then the app's words for the turn (the block's command), the conversa
 what it may look up: the orders every conversation gets (instructions.py) and what start showed, with the item in hand.
 Before, the conversation came first and the orders' first words told it to call start, which it has not got.
 
-An agent's `sh` waits on its command for `wait` seconds at most, and never more than `SH_WAIT_MAX` (1800 s) (2027-01-02,
-local-inference T104 · U66, agent-providers U15 T19): an agent's default is `SH_WAIT` (300 s; it was the command's own
-bound, the policy's timeout, with the agent's page still and its budget unchecked meanwhile), a chat's answer's
-`SH_WAIT_CHAT` (60 s). A command still
-running then goes on beside the work, and `sh` hands back its job: `sh(job=…)` waits on it again and reads it (a job of
-the same run only). A chat's turn was held once for the whole of dev's 36000 s by one Lean build, with no answer shown.
-A chat's block that has not called reply by its `CHAT_REPLY_BY`-th turn (4) is told with every result after it to reply
-now with what it has — the answer, or what it found so far and what it is still doing (U66: 42 turns of reading, no answer).
+An agent's `sh` waits on its command for the `wait` it gives, else for its grant's `sh_wait` (2027-01-02, local-inference
+T104 · U69, agent-providers T19): the person's value, on the approval page (`team.DEFAULT_GRANT` says what the form starts
+with, 300 s) and, for a chat's run, the chat's `[values]` `wait` (60 s) or the conversation's own; 0 is the command's own
+bound. Never past that bound. A command still running then goes on beside the work, and `sh` hands back its job:
+`sh(job=…)` waits on it again and reads it (a job of the same run only). A chat's turn was held once for the whole of dev's
+36000 s by one Lean build, with no answer shown.
+A chat's block whose `reply.reply_by` names a turn (the chat's `[values]` `reply_by`, or the conversation's; 0, the default:
+never) and has not called reply by it is told with every result after it to reply now with what it has — the answer, or
+what it found so far and what it is still doing (U66: 42 turns of reading, no answer).
 
-Once it has replied the turn is answered (2027-01-02, local-inference U68): the block has `CHAT_AFTER_REPLY` (8) model
-turns for the handbook's work, then it is finished with its reply without another call (T108: a block that had answered
-went on to its turn limit, the run not ending). The conversation's next turn may be sent meanwhile: its block goes on
-from the conversation's session even while the block before still holds it — that session is ended ("went on in the
-conversation's next turn") and the new one goes on from it, taking back what it left in the queue (`work_api.opened`
-with `resume=False`) — and the block before, at its next step, is finished with its reply, the calls of that step not
-run (T109: two turns in one session, the first ending it under the second).
+The runner has no turn or wait of its own beside these (U69: a limit of the runner's own, 4 turns to answer, stood over
+the 128 the person gave), and it ends no block's work of its own accord (T115). Once a chat's block has replied, the turn
+is answered and the block goes on with its work — the handbook's, and what the person asked to be done, which the queue
+carries — to its finish or its turns. The conversation's next turn may be sent meanwhile: its block goes on in the same
+session (start's "resumed"), beside the block before, and neither ends it under the other — the one that ends first leaves
+it open (`hb_ended` "left open: …"), the last ends it (`crew._end_handbook`; T109: the first ended it under the second).
+From b81ebaf to this change the runner instead ended the block before and closed its session: the task it held
+(local-inference T115, a Lean proof asked for) was left leased to a closed session, the work not done.
 
 Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
 path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything

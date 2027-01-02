@@ -1482,9 +1482,8 @@ def test_what_a_provider_shows_of_its_thinking_is_the_steps_and_is_heard_as_it_c
 
 
 def test_a_chat_blocks_command_that_runs_long_is_handed_back_as_a_job_it_waits_on_again(tmp_path, ks, monkeypatch):
-    """local-inference T104: a chat's answer waits SH_WAIT_CHAT on a command, not its ten-hour bound; the job goes on and
-    sh(job=…) waits on it again; a job of another run is not its to read."""
-    monkeypatch.setattr(C, "SH_WAIT_CHAT", 0.3)
+    """local-inference T104, U69: a chat's answer waits its grant's sh_wait on a command (the chat's [values] wait), not its
+    ten-hour bound; the job goes on and sh(job=…) waits on it again; a job of another run is not its to read."""
     monkeypatch.setattr(C, "JOB_POLL", 0.05)
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = []
@@ -1503,7 +1502,7 @@ def test_a_chat_blocks_command_that_runs_long_is_handed_back_as_a_job_it_waits_o
         return {"calls": [("reply", {"text": "돌고 있어요"}), ("finish", {"outcome": "done", "text": ""})]}
 
     crew = _crew(tmp_path, ks, policy)
-    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]})
+    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]}, {"sh_wait": 0.3})
     began = time.monotonic()
     asyncio.run(_drive(crew, run))
     assert time.monotonic() - began < 10
@@ -1513,57 +1512,64 @@ def test_a_chat_blocks_command_that_runs_long_is_handed_back_as_a_job_it_waits_o
     assert "a cmd to run" in seen[2], seen
 
 
-def test_a_chat_block_that_has_not_replied_by_a_few_turns_is_asked_for_its_answer(tmp_path, ks):
-    """local-inference U66: from CHAT_REPLY_BY turns on, a chat's block with no reply is told every turn to reply now; once
-    it has replied, it is not."""
+def test_a_chat_block_that_has_not_replied_by_its_reply_by_is_asked_for_its_answer_and_by_nothing_else(tmp_path, ks):
+    """local-inference U66, U69: from the turn its block's reply_by names (the person's value), a chat's block with no
+    reply is told every turn to reply now; once it has replied, it is not; with none named, never."""
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
-    told = []
+    n = 3
+
+    def runs(reply):
+        told = []
+
+        def policy(agent, history, system):
+            t = _turns(history)
+            if t:
+                told.append("You have not replied yet" in (history[-1].get("text") or ""))
+            if t < n + 2:
+                return {"calls": [("ls", {"path": "."})]}
+            if t == n + 2:
+                return {"calls": [("reply", {"text": "여기까지 찾았어요"})]}
+            if t == n + 3:
+                return {"calls": [("ls", {"path": "."})]}
+            return {"calls": [("finish", {"outcome": "done", "text": ""})]}
+
+        d = tmp_path / str(len(reply))
+        d.mkdir()
+        crew = _crew(d, ks, policy)
+        asyncio.run(_drive(crew, _flow_run(crew, {"steps": [block("answer", "answer", reply=reply)]})))
+        return told
+
+    assert runs({"reply_by": n}) == [False] * (n - 1) + [True] * 3 + [False, False]
+    assert runs({}) == [False] * (n + 4)
+
+
+def test_a_chat_block_that_replied_goes_on_with_its_work_until_it_finishes_it(tmp_path, ks):
+    """local-inference U69, T115: after its reply a chat's block has its grant's turns for the rest of its work; the runner
+    ends none of it of its own accord."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    calls = []
 
     def policy(agent, history, system):
         t = _turns(history)
-        if t:
-            told.append("You have not replied yet" in (history[-1].get("text") or ""))
-        if t < C.CHAT_REPLY_BY + 2:
-            return {"calls": [("ls", {"path": "."})]}
-        if t == C.CHAT_REPLY_BY + 2:
-            return {"calls": [("reply", {"text": "여기까지 찾았어요"})]}
-        if t == C.CHAT_REPLY_BY + 3:
-            return {"calls": [("ls", {"path": "."})]}
-        return {"calls": [("finish", {"outcome": "done", "text": ""})]}
-
-    crew = _crew(tmp_path, ks, policy)
-    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]})
-    asyncio.run(_drive(crew, run))
-    n = C.CHAT_REPLY_BY
-    assert told == [False] * (n - 1) + [True] * 3 + [False, False], told
-
-
-def test_a_chat_block_that_replied_is_finished_with_its_reply_once_its_share_of_the_handbook_is_spent(tmp_path, ks):
-    """local-inference U68 T108: after its reply a chat's block has CHAT_AFTER_REPLY model turns for the handbook's work;
-    then it is finished with its reply, without another model call, and the run ends done."""
-    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
-    calls, told = [], []
-
-    def policy(agent, history, system):
-        calls.append(_turns(history))
-        if _turns(history) == 0:
+        calls.append(t)
+        if t == 0:
             return {"calls": [("reply", {"text": "답은 42"})]}
-        told.append(_results(history)[-1]["text"]) if _turns(history) == 1 else None
-        return {"calls": [("ls", {"path": "."})]}  # the handbook's work, on and on
+        if t < 20:
+            return {"calls": [("ls", {"path": "."})]}  # the work the reply said would follow
+        return {"calls": [("finish", {"outcome": "done", "text": ""})]}
 
     crew = _crew(tmp_path, ks, policy)
     run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]}, {"max_steps": 40})
     asyncio.run(_drive(crew, run))
     res = crew.team.result(run)
-    assert len(calls) == 1 + C.CHAT_AFTER_REPLY, calls
-    assert f"at most {C.CHAT_AFTER_REPLY} more turns" in told[0], told
+    assert len(calls) == 21, calls
     assert crew.g.node(run)["attrs"]["phase"] == "done" and res["attrs"]["outcome"] == "done" and res["content"].endswith("답은 42")
 
 
-def test_a_chat_blocks_next_turn_takes_its_session_over_and_it_ends_with_its_reply(tmp_path, ks, monkeypatch):
-    """local-inference T109: the next turn of a conversation may be sent once the block before has replied, while it still
-    does the handbook's work; the new turn's block goes on from that session in a new one (the one before is over), and
-    the block before ends with its reply at its next step, its calls of that step not run, its session not ended twice."""
+def test_a_chat_blocks_next_turn_goes_on_in_its_session_beside_it_and_the_last_to_end_ends_it(tmp_path, ks, monkeypatch):
+    """local-inference T109, T115: the next turn of a conversation may be sent once the block before has replied, while it
+    still works; the new turn's block goes on in the same session, the block before goes on with its work to its finish,
+    and the session is ended by whichever of them ends last, never under the other."""
     monkeypatch.setattr(C, "JOB_POLL", 0.02)
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = {"briefs": [], "first": 0}
@@ -1576,7 +1582,9 @@ def test_a_chat_blocks_next_turn_takes_its_session_over_and_it_ends_with_its_rep
         seen["first"] += 1
         if t == 0:
             return {"calls": [("reply", {"text": "첫 답"})]}
-        return {"calls": [("sh", {"cmd": "lake build", "wait": 0.5})]}  # no runner here: it stays queued
+        if t < 6:
+            return {"calls": [("sh", {"cmd": "lake build", "wait": 0.2})]}  # no runner here: it stays queued
+        return {"calls": [("finish", {"outcome": "done", "text": ""})]}
 
     crew = _crew(tmp_path, ks, policy)
     run1 = _flow_run(crew, {"steps": [block("answer", "answer 첫째", reply=True, handbook={"said": "첫 말"})]}, {"max_steps": 40})
@@ -1585,7 +1593,7 @@ def test_a_chat_blocks_next_turn_takes_its_session_over_and_it_ends_with_its_rep
     async def both():
         run2 = None
         try:
-            for _ in range(600):
+            for _ in range(900):
                 await crew.tick()
                 blocks = g.node(crew.team.root(run1))["attrs"].get("flow_path") if crew.team.root(run1) else None
                 a1 = g.node(blocks[0]["agent"])["attrs"] if blocks and "agent" in blocks[0] else {}
@@ -1594,28 +1602,27 @@ def test_a_chat_blocks_next_turn_takes_its_session_over_and_it_ends_with_its_rep
                                                                           handbook={"session": a1["hb_session"], "said": "둘째 말"})]})
                     C.mark(crew.ws, run2)
                 if run2 and all(g.node(r)["state"] == "closed" for r in (run1, run2)) and not crew.tasks:
-                    return run2, a1
+                    return run2
                 await asyncio.sleep(0.01)
             raise AssertionError(f"runs did not close: {crew.team.tree(run1)}")
         finally:
             await asyncio.gather(*crew.tasks.values(), return_exceptions=True)
             await crew.http.aclose()
 
-    run2, _ = asyncio.run(both())
-    path1 = g.node(crew.team.root(run1))["attrs"]["flow_path"]
-    a1 = g.node(path1[0]["agent"])["attrs"]
-    sid1, sid2 = a1["hb_session"], g.node(run2)["attrs"]["session"]
-    assert sid2 != sid1 and f"({sid1} is over: this conversation goes on in {sid2})" in seen["briefs"][0], seen["briefs"]
-    assert a1["hb_ended"] == "went on in the conversation's next turn" and seen["first"] < 1 + C.CHAT_AFTER_REPLY, (a1, seen)
-    assert crew.team.result(run1)["attrs"]["outcome"] == "done" and crew.team.result(run1)["content"].endswith("첫 답")
-    assert crew.team.result(run2)["content"].endswith("둘째 답") and g.node(run1)["attrs"]["phase"] == "done"
+    run2 = asyncio.run(both())
+    a1 = g.node(g.node(crew.team.root(run1))["attrs"]["flow_path"][0]["agent"])["attrs"]
+    a2 = g.node(g.node(crew.team.root(run2))["attrs"]["flow_path"][0]["agent"])["attrs"]
+    sid = a1["hb_session"]
+    assert a2["hb_session"] == sid and f"SESSION {sid} (resumed)" in seen["briefs"][0], seen["briefs"]
+    assert seen["first"] == 7, seen  # the block before did all of its work
+    assert a2["hb_ended"].startswith("left open") and a1["hb_ended"].startswith(f"ENDED {sid}"), (a1.get("hb_ended"), a2.get("hb_ended"))
+    assert crew.team.result(run1)["content"].endswith("첫 답") and crew.team.result(run2)["content"].endswith("둘째 답")
 
 
 def test_an_agents_command_is_handed_back_within_its_bound_and_a_cancelled_run_stops_its_commands(tmp_path, ks, monkeypatch):
-    """agent-providers U15 T19, T20: any agent waits SH_WAIT on a command it gives no wait, and at most SH_WAIT_MAX, so a
-    turn is never held for the command's whole bound; a run cancelled while its commands go on stops them."""
-    monkeypatch.setattr(C, "SH_WAIT", 0.2)
-    monkeypatch.setattr(C, "SH_WAIT_MAX", 0.3)
+    """agent-providers U15 T19, T20, local-inference U69: any agent waits its grant's sh_wait (the person's, on the approval
+    page) on a command it gives no wait, and what it asks for when it does; a run cancelled while its commands go on stops
+    them."""
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = []
 
@@ -1625,11 +1632,11 @@ def test_an_agents_command_is_handed_back_within_its_bound_and_a_cancelled_run_s
             return {"calls": [("sh", {"cmd": "lake build"})]}  # no runner here: it stays queued, as a long build runs on
         seen.append(_results(history)[-1]["text"])
         if t == 1:
-            return {"calls": [("sh", {"job": re.search(r"job:\w+", seen[-1]).group(0), "wait": 3600})]}
+            return {"calls": [("sh", {"job": re.search(r"job:\w+", seen[-1]).group(0), "wait": 0.3})]}
         return {"calls": [("ls", {"path": "."})]}
 
     crew = _crew(tmp_path, ks, policy)
-    run = _start(crew, max_steps=40)
+    run = _start(crew, max_steps=40, sh_wait=0.2)
 
     async def drive():
         began = time.monotonic()
@@ -1659,10 +1666,11 @@ def test_a_chat_block_says_how_often_it_is_written_and_whether_it_shows_its_thin
     """flows: reply is true or {every, thinking} (the chat's [values]); its agent is asked to show its thinking where
     thinking says, and the run's tree gives what it showed, step after step."""
     checked = flows.check({"steps": [block("a", "x", reply={"every": 0.5, "thinking": True})]})
-    assert checked["steps"][0]["reply"] == {"every": 0.5, "thinking": True}
-    assert flows.check({"steps": [block("a", "x", reply=True)]})["steps"][0]["reply"] == {"every": 0.0, "thinking": False}
+    assert checked["steps"][0]["reply"] == {"every": 0.5, "thinking": True, "reply_by": 0}
+    assert flows.check({"steps": [block("a", "x", reply=True)]})["steps"][0]["reply"] == {"every": 0.0, "thinking": False, "reply_by": 0}
     assert "reply" not in flows.check({"steps": [block("a", "x")]})["steps"][0]
-    for bad in ({"every": -1}, {"every": "1"}, {"every": True}, {"every": float("inf")}, {"thinking": "yes"}, {"often": 1}, 3):
+    for bad in ({"every": -1}, {"every": "1"}, {"every": True}, {"every": float("inf")}, {"thinking": "yes"}, {"often": 1}, 3,
+                {"reply_by": -1}, {"reply_by": 1.5}, {"reply_by": True}):
         with pytest.raises(TeamError):
             flows.check({"steps": [block("a", "x", reply=bad)]})
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")

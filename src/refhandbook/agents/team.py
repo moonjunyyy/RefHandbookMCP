@@ -55,6 +55,10 @@ DEFAULT_GRANT: dict[str, Any] = {
     "retention": "verified",
     "limits": {},  # sandbox.Limits fields
     "disk_mb": 4096,
+    # seconds an agent's sh waits on a command it gives no wait before handing it back as a job that goes on; 0: as long
+    # as the command's own bound (agent-providers T19: a turn held 36120 s, the run's page still). The person's, on the
+    # approval page; a chat's from its [values] (local-inference U69)
+    "sh_wait": 300,
 }
 
 
@@ -730,12 +734,13 @@ def check_grant(grant: dict[str, Any]) -> dict[str, Any]:
         cfg[k] = int(v)
     if not 1 <= cfg["max_steps"] <= 1000 or cfg["max_tokens"] < 0:
         raise TeamError("max_steps 1–1000; max_tokens 0 (no limit) or more")
-    try:
-        cfg["max_cost"] = float(str(cfg["max_cost"]).strip().replace(",", "") or 0)
-    except (TypeError, ValueError) as e:
-        raise TeamError("max_cost: a number (USD)") from e
-    if not 0 <= cfg["max_cost"] < float("inf"):
-        raise TeamError("max_cost: 0 (no limit) or more, in USD")
+    for k, what in (("max_cost", "USD"), ("sh_wait", "seconds; 0: the command's own bound")):
+        try:
+            cfg[k] = float(str(cfg[k]).strip().replace(",", "") or 0)
+        except (TypeError, ValueError) as e:
+            raise TeamError(f"{k}: a number ({what})") from e
+        if not 0 <= cfg[k] < float("inf"):
+            raise TeamError(f"{k}: 0 or more ({what})")
     cfg["effort"] = check_effort(cfg["effort"])
     cfg["routes"] = check_routes(cfg["routes"])
     if not (1 <= cfg["max_agents"] <= 64 and 1 <= cfg["max_spawns"] <= 1024 and 0 <= cfg["max_depth"] <= 16):

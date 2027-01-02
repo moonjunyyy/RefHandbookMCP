@@ -67,6 +67,13 @@ export default {
   '특수 파일': 'Special file',
   // folder.ts
   '이름': 'Name',
+  '동시 에이전트': 'Agents at once',
+  '총 에이전트 수': 'Agents in all',
+  '최대 깊이': 'Maximum depth',
+  '에이전트당 턴': 'Turns per agent',
+  '토큰 한도 (0: 없음)': 'Token limit (0: none)',
+  '비용 한도 USD (0: 없음)': 'Cost limit USD (0: none)',
+  '명령을 기다리는 초 (0: 명령의 한도)': 'Seconds a command is waited on (0: its own bound)',
   '종류': 'Kind',
   '크기': 'Size',
   '바뀐 때': 'Last change',

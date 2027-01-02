@@ -323,7 +323,8 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
     JSON.stringify({ writing, replied, m: cK5.messages.slice(-4).map((x) => [x.role, x.content.slice(0, 20), x.stopped]) }));
   step('모델이 보인 생각은 답 위에 \'생각\'으로 접혀 서고, 펼치면 마크다운으로 보이며, 차례에 남는다; 실행의 값(모델 차례, 적어 두는 간격, 생각)은 app.toml 의 [values] 다',
     writing.folded === '생각' && writing.thought.includes('읽는 중') && cK5.messages[10]?.thinking?.includes('핸드북에 적는다')
-      && JSON.stringify(runR.body.flow.steps[0].reply) === JSON.stringify({ every: declared?.live, thinking: declared?.thinking })
+      && JSON.stringify(runR.body.flow.steps[0].reply) === JSON.stringify({ every: declared?.live, thinking: declared?.thinking, reply_by: declared?.reply_by })
+      && runR.body.grant.sh_wait === declared?.wait && declared?.reply_by === 0
       && runR.body.grant.max_steps === declared?.steps && declared?.thinking === true,
     JSON.stringify({ writing, reply: runR.body.flow.steps[0].reply, grant: runR.body.grant, declared, kept: cK5.messages[10]?.thinking }));
   // pictures and files attached to a turn: into the sandbox under the conversation, shown under it, the pictures to the block
@@ -418,11 +419,11 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   const runL = server.runs[server.runs.length - 1], setL = mock.get('inference', `c.${idK}`).settings;
   step('키의 모델이 답하는 대화의 설정에는 온도 · top_p · 최대 토큰과 그 실행의 한도가 승인 화면의 말로 서고(비운 칸은 app.toml 의 값, 하위 에이전트의 셋은 부를 때만), 안전 설정은 없다; 정한 것은 그 대화의 것으로 실행에 다 실린다',
     keyForm.site && keyForm.safety === 0 && keyForm.steps === `기본 ${declared?.steps}` && keyForm.helpers.length === 3 && keyForm.helpers.every(Boolean)
-      && JSON.stringify(keyForm.words) === JSON.stringify(['온도', 'top_p', '최대 토큰', '에이전트당 턴', '사고 수준', '토큰 한도 (0: 없음)', '비용 한도 USD (0: 없음)', '동시 에이전트', '총 에이전트 수', '최대 깊이', '문맥', '전달', '보관'])
+      && JSON.stringify(keyForm.words) === JSON.stringify(['온도', 'top_p', '최대 토큰', '에이전트당 턴', '사고 수준', '토큰 한도 (0: 없음)', '비용 한도 USD (0: 없음)', '답을 재촉하는 차례 (0: 없음)', '명령을 기다리는 초 (0: 명령의 한도)', '동시 에이전트', '총 에이전트 수', '최대 깊이', '문맥', '전달', '보관'])
       && JSON.stringify(keyForm.levels) === JSON.stringify(['', 'low', 'medium', 'high', 'xhigh', 'max'])
       && JSON.stringify(runL.body.grant) === JSON.stringify({ max_steps: 30, max_tokens: declared?.tokens, max_cost: declared?.cost, max_agents: 3,
                                                               max_spawns: declared?.spawns, max_depth: declared?.depth, effort: 'high',
-                                                              context: declared?.context, handoff: declared?.handoff, retention: 'all', policy: 'dev' })
+                                                              context: declared?.context, handoff: declared?.handoff, retention: 'all', sh_wait: declared?.wait, policy: 'dev' })
       && JSON.stringify(runL.body.flow.steps[0].sampling) === JSON.stringify({ temperature: 0.7, max_output: 4000 })
       && runL.body.flow.steps[0].key === 'anthropic/main' && runL.body.flow.steps[0].team === true && !('effort' in runL.body.flow.steps[0]) && !('safety' in runL.body.flow.steps[0])
       && JSON.stringify(setL.run) === JSON.stringify({ steps: 30, agents: 3, effort: 'high', retention: 'all', team: true }),

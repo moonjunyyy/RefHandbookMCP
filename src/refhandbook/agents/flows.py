@@ -131,19 +131,27 @@ def _handbook(v: Any, title: str) -> dict[str, str] | None:
 def _reply(v: Any, title: str) -> dict[str, Any] | None:
     """Whether the block is a chat's (docs/agents.md: its answer shown by the reply tool, its turns streamed), and how:
     every, the seconds between two writes of what it has written so far (0: at each piece); thinking, whether it is
-    asked to show its thinking. The caller says both (the chat: its app's [values], docs/inference.md §6)."""
+    asked to show its thinking; reply_by, the model turn from which a block that has not replied is asked for its answer
+    with every result (0: never). The caller says them (the chat: its app's [values] and the conversation's settings,
+    docs/inference.md §6); the runner has none of its own (local-inference U69)."""
     if v is None or v is False:
         return None
     if v is True:
         v = {}
-    if not isinstance(v, dict) or set(v) - {"every", "thinking"}:
-        raise TeamError(f"block {title}: reply is true, or {{every, thinking}}")
+    if not isinstance(v, dict) or set(v) - {"every", "thinking", "reply_by"}:
+        raise TeamError(f"block {title}: reply is true, or {{every, thinking, reply_by}}")
     every, thinking = v.get("every", 0), v.get("thinking", False)
     if isinstance(every, bool) or not isinstance(every, (int, float)) or not math.isfinite(every) or every < 0:
         raise TeamError(f"block {title}: reply's every is the seconds between two writes, 0 or more")
     if not isinstance(thinking, bool):
         raise TeamError(f"block {title}: reply's thinking is true or false")
-    return {"every": float(every), "thinking": thinking}
+    turns = {}
+    for k in ("reply_by",):
+        n = v.get(k, 0)
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or not float(n).is_integer() or n < 0:
+            raise TeamError(f"block {title}: reply's {k} is a number of model turns, 0 (none) or more")
+        turns[k] = int(n)
+    return {"every": float(every), "thinking": thinking, **turns}
 
 
 MAX_PICTURES = 8  # the runner's bound on what one block is shown with its brief, as MAX_STEPS is on a flow's blocks

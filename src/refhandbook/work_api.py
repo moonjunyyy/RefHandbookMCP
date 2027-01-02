@@ -451,11 +451,9 @@ def start(
     return opened(session, said, role)[1]
 
 
-def opened(session: str = "", said: str = "", role: str = "", seats: bool = True, resume: bool = True) -> tuple[str, str]:
+def opened(session: str = "", said: str = "", role: str = "", seats: bool = True) -> tuple[str, str]:
     """What start does, for whoever opens a session: its id, and what start shows. `seats`: whether the session takes its
-    share of other conversations' review seats; an agent's block that opens one (agents/crew.py) takes none. `resume`:
-    whether a session named that is still open is gone on in itself; a chat's block (resume=False) ends it and goes on in a
-    new one of the same conversation, so two turns never share one (local-inference T109)."""
+    share of other conversations' review seats; an agent's block that opens one (agents/crew.py) takes none."""
     g = G()
     now = time.time()
     from . import upkeep  # upkeep reads this module's names
@@ -467,9 +465,6 @@ def opened(session: str = "", said: str = "", role: str = "", seats: bool = True
             if now - old["active"] > IDLE:
                 _end(g, old, "ran out")
         before = sessions.known(g, session, STORE)
-        if before is not None and before["closed"] is None and not resume:
-            _end(g, before, "went on in the conversation's next turn")
-            before = sessions.known(g, session, STORE)
         if goes_on := before is not None and before["closed"] is None:
             s, said_so = _session(g, session.strip()), " (resumed)"
         else:
@@ -489,12 +484,6 @@ def opened(session: str = "", said: str = "", role: str = "", seats: bool = True
                                  if who else []),
                                *have, "", *board(g), "",
                                "IN HAND (taken for you; ack it when done):", first])
-
-
-def over(session: str) -> bool:
-    """Whether the session is over (or not known): an agent's block reads it to see that its conversation went on."""
-    s = sessions.known(G(), session, STORE)
-    return s is None or s["closed"] is not None
 
 
 # ── naming and finding ───────────────────────────────────────────────────

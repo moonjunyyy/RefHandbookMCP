@@ -4,6 +4,7 @@
 import { grip, h, help, link, sortable } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { n_, t } from './i18n';
+import { LIMITS, limitWords } from '/apps/site/shared/1/limits.js';
 
 export interface Key { ref: string; provider: string; label: string; format: string; models: string[];
                        models_listed: boolean; status: string; levels?: Record<string, string[]> }
@@ -16,9 +17,6 @@ const LEVEL: Record<string, string> = {
   refs: n_('id만'), all: n_('모두 보관'), verified: n_('검증된 것만'), exits: n_('결과만'), purge: n_('결과 외 지우기'),
 };
 const PROVIDER: Record<string, string> = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', custom: 'Custom' };
-const LIMITS: [string, string][] = [['max_agents', n_('동시 에이전트')], ['max_spawns', n_('총 에이전트 수')],
-  ['max_depth', n_('최대 깊이')], ['max_steps', n_('에이전트당 턴')], ['max_tokens', n_('토큰 한도 (0: 없음)')],
-  ['max_cost', n_('비용 한도 USD (0: 없음)')]];
 const OTHER = '__other__';
 export const ANY = '*';  // a team block's helper_model: whichever of the flow's models its agent names
 
@@ -75,7 +73,8 @@ export const keyLabel = (k: Key) => `${k.ref} (${providerName(k.provider)}${k.st
 export function grantForm(opts: Options, initial?: Json, flow = false):
     { el: HTMLElement; grant: () => Json; effort: () => string } {
   const g = { ...opts.defaults, ...(initial ?? {}) };
-  const limitInputs = LIMITS.map(([k]) => h('input', { type: 'number', min: 0, step: 'any', name: k, value: g[k] ?? '' }));
+  // the limits as every form of a run's limits has them (web/shared/1/limits.ts)
+  const limitInputs = LIMITS.map(l => h('input', { type: 'number', min: l.min, step: l.fraction ? 'any' : 1, name: l.name, value: g[l.name] ?? '' }));
   const level = (name: string, choices: string[]) =>
     h('select', { name }, choices.map(c => h('option', { value: c, selected: c === g[name] }, `${LEVEL[c] ? t(LEVEL[c]) : c} (${c})`)));
   const selects = {
@@ -89,9 +88,9 @@ export function grantForm(opts: Options, initial?: Json, flow = false):
   let effort: string = g.effort ?? '';
   const el = h('div', { class: 'grant' },
     h('h3', null, t('한도')),
-    h('div', { class: 'fields' }, LIMITS.map(([k, label], i) => h('label', null, flow && k === 'max_spawns'
+    h('div', { class: 'fields' }, LIMITS.map((l, i) => h('label', null, flow && l.name === 'max_spawns'
       ? [t('하위 에이전트 총 수'), ' ', help(t('팀 블록이 실행하는 동안 부를 수 있는 에이전트를 모두 센 수입니다. 블록의 에이전트는 여기 들지 않습니다. 블록마다 최대 반복만큼은 언제나 열립니다.'))]
-      : t(label), limitInputs[i]))),
+      : limitWords(l.name), limitInputs[i]))),
     h('h3', null, t('정리 · 실행 환경')),
     h('div', { class: 'fields' },
       h('label', null, t('문맥'), selects.context), h('label', null, t('전달'), selects.handoff),
@@ -102,7 +101,7 @@ export function grantForm(opts: Options, initial?: Json, flow = false):
 
   function grant(): Json {
     const out: Json = {};
-    LIMITS.forEach(([k], i) => { if (limitInputs[i].value !== '') out[k] = Number(limitInputs[i].value); });
+    LIMITS.forEach((l, i) => { if (limitInputs[i].value !== '') out[l.name] = Number(limitInputs[i].value); });
     for (const [k, sel] of Object.entries(selects)) out[k] = (sel as HTMLSelectElement).value;
     return { ...out, effort };
   }

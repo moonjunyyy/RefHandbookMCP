@@ -24,8 +24,15 @@ export interface Agent { steps?: number; children?: Agent[]; block?: string | nu
 /** A run's limits, by the grant's names (docs/agents.md §9): a conversation's own (Settings.run) over what the chat
  * declares (app.toml [values]). `team`: the answering agent may call helpers on its key and model. */
 export interface Limits { steps: number; effort: string; tokens: number; cost: number; team: boolean; agents: number; spawns: number; depth: number;
-                         context: string; handoff: string; retention: string }
-export const LIMIT_NAMES = ['steps', 'effort', 'tokens', 'cost', 'team', 'agents', 'spawns', 'depth', 'context', 'handoff', 'retention'] as const;
+                         context: string; handoff: string; retention: string; reply_by: number; wait: number }
+export const LIMIT_NAMES = ['steps', 'effort', 'tokens', 'cost', 'team', 'agents', 'spawns', 'depth', 'context', 'handoff', 'retention',
+                            'reply_by', 'wait'] as const;
+/** The conversation's run values that are the grant's, by the grant's names (agents/team.py DEFAULT_GRANT): the one map a
+ * run is started by (begin) and the settings name them by (web/shared/1/limits.ts: the words every form of a run's limits
+ * says). `team` and `reply_by` are the block's, not the grant's. */
+export const GRANT_OF = { steps: 'max_steps', tokens: 'max_tokens', cost: 'max_cost', agents: 'max_agents', spawns: 'max_spawns',
+                          depth: 'max_depth', effort: 'effort', context: 'context', handoff: 'handoff', retention: 'retention',
+                          wait: 'sh_wait' } as const satisfies Partial<Record<keyof Limits, string>>;
 /** The choices a run's context, handoff and retention take (GET /agents/api/v1/options). */
 export type Levels = Record<'context' | 'handoff' | 'retention', string[]>;
 /** What the chat declares of its runs (app.toml [values]): their limits, how often the runner writes what is being
@@ -121,13 +128,13 @@ export async function begin(title: string, on: OnKey, goal: string, session: str
   const pictures = files.filter(f => f.type.startsWith('image/')).map(f => `/work/${f.path}`);
   const flow = { start: 'answer', max_visits: 1, edges: [],
                  steps: [{ id: 'answer', title: t('답하기'), key: on.key, model: on.model, command: BRIEF, team: limits.team, x: 0, y: 0,
-                           handbook, reply: { every: asks.live, thinking: asks.thinking }, ...(pictures.length ? { pictures } : {}),
+                           handbook, reply: { every: asks.live, thinking: asks.thinking, reply_by: limits.reply_by },
+                           ...(pictures.length ? { pictures } : {}),
                            ...(Object.keys(safety).length ? { safety } : {}), ...(Object.keys(sampling).length ? { sampling } : {}) }] };
   // under the sandbox the conversation names, else the person's usual one: what it mounts of theirs is in the block's shell
   // the thinking level is the run's: the block and the helpers it calls think alike
-  const grant = { max_steps: limits.steps, max_tokens: limits.tokens, max_cost: limits.cost, max_agents: limits.agents,
-                  max_spawns: limits.spawns, max_depth: limits.depth, effort: limits.effort, context: limits.context,
-                  handoff: limits.handoff, retention: limits.retention, ...(policy ? { policy } : {}) };
+  const grant = { ...Object.fromEntries(Object.entries(GRANT_OF).map(([k, g]) => [g, limits[k as keyof typeof GRANT_OF]])),
+                  ...(policy ? { policy } : {}) };
   const r = await agents.post('/runs', { goal, title: `${t('대화')}: ${title}`, flow, grant });
   return String(r.id);
 }

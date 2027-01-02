@@ -19,7 +19,8 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { Asks, begin, blockOf, cancel, drawnFiles, ENDED, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, drawnFiles, ENDED, fileHref, follow as track, goalOf, GRANT_OF, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
+import { limitOf, limitWords } from '/apps/site/shared/1/limits.js';
 import type { Attached, Limits, OnKey, Offered, Sampling } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
@@ -85,17 +86,20 @@ const KINDS: Record<keyof Values, 'number' | 'boolean' | 'string'> = { title_cha
                                                              live: 'number', look: 'number', thinking: 'boolean', effort: 'string',
                                                              tokens: 'number', cost: 'number', team: 'boolean', agents: 'number',
                                                              spawns: 'number', depth: 'number', context: 'string',
-                                                             handoff: 'string', retention: 'string' };
+                                                             handoff: 'string', retention: 'string', reply_by: 'number',
+                                                             wait: 'number' };
 /** The words of a run's context, handoff and retention and of their choices, as the approval form says them
  * (apps/refhandbook grant.ts LEVEL); a choice not here is shown by its name. */
 const LEVEL_WORDS: Record<string, string> = {
   context: n_('문맥'), handoff: n_('전달'), retention: n_('보관'), full: n_('전체'), trim: n_('오래된 출력 정리'), digest: n_('주기적 요약'),
   minimal: n_('최소'), refs: n_('id만'), all: n_('모두 보관'), verified: n_('검증된 것만'), exits: n_('결과만'), purge: n_('결과 외 지우기') };
 const level = (w: string): string => (LEVEL_WORDS[w] ? t(LEVEL_WORDS[w]) : w);
-/** The words of a run's limits, as the agents' approval form says them (apps/refhandbook grant.ts LIMITS). */
-const LIMIT_WORDS: Record<Exclude<keyof Limits, 'effort' | 'team' | 'context' | 'handoff' | 'retention'>, string> = {
-  steps: n_('에이전트당 턴'), tokens: n_('토큰 한도 (0: 없음)'), cost: n_('비용 한도 USD (0: 없음)'), agents: n_('동시 에이전트'), spawns: n_('총 에이전트 수'),
-  depth: n_('최대 깊이') };
+/** A run's values a conversation sets as numbers: the grant's, named and bounded as every form of a run's limits names them
+ * (web/shared/1/limits.ts, by onkey GRANT_OF), and the block's reply_by. */
+const NUMBERS = ['steps', 'tokens', 'cost', 'agents', 'spawns', 'depth', 'wait', 'reply_by'] as const;
+type Numbered = (typeof NUMBERS)[number];
+const limitNamed = (k: Numbered) => (k === 'reply_by' ? { words: t('답을 재촉하는 차례 (0: 없음)'), min: 0, fraction: false }
+  : { words: limitWords(GRANT_OF[k]), min: limitOf(GRANT_OF[k])?.min ?? 0, fraction: !!limitOf(GRANT_OF[k])?.fraction });
 /** A provider's safety category and threshold, in words; one not here is shown by its API name. */
 const SAFETY_WORDS: Record<string, string> = {
   HARM_CATEGORY_HARASSMENT: n_('괴롭힘'), HARM_CATEGORY_HATE_SPEECH: n_('혐오 발언'), HARM_CATEGORY_SEXUALLY_EXPLICIT: n_('성적인 내용'),
@@ -428,10 +432,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       box.list.map(x => h('option', { value: x.name }, `${x.name} — ${x.places.length ? x.places.join(', ') : t('내 폴더 없음')}`))) as HTMLSelectElement : null;
     if (sandbox) sandbox.value = s.sandbox && box?.list.some(x => x.name === s.sandbox) ? s.sandbox : '';
     const ran = s.run ?? {};
-    const limitIn = Object.fromEntries((Object.keys(LIMIT_WORDS) as (keyof typeof LIMIT_WORDS)[]).map(k => [k,
-      h('input', { type: 'number', name: `run-${k}`, value: ran[k] ?? '', min: k === 'steps' || k === 'agents' || k === 'spawns' ? 1 : 0,
-                   step: k === 'cost' ? 'any' : 1, inputmode: k === 'cost' ? 'decimal' : 'numeric',
-                   placeholder: t('기본 {v}', { v: values[k] }) }) as HTMLInputElement])) as Record<keyof typeof LIMIT_WORDS, HTMLInputElement>;
+    const limitIn = Object.fromEntries(NUMBERS.map(k => [k,
+      h('input', { type: 'number', name: `run-${k}`, value: ran[k] ?? '', min: limitNamed(k).min,
+                   step: limitNamed(k).fraction ? 'any' : 1, inputmode: limitNamed(k).fraction ? 'decimal' : 'numeric',
+                   placeholder: t('기본 {v}', { v: values[k] }) }) as HTMLInputElement])) as Record<Numbered, HTMLInputElement>;
     // the levels this model takes (its key's list), else every level; one the conversation set that this model does not take
     // stays chosen (the runner sends the nearest it takes), so a look at another model's settings does not drop it
     const taken = (who && onKey?.levels?.[who.model]) || box?.efforts || [];
@@ -459,7 +463,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       x.value = setSafety[c] && filters.thresholds.includes(setSafety[c]) ? setSafety[c] : '';
       return [c, x];
     })) as Record<string, HTMLSelectElement> : null;
-    const limitLabel = (k: keyof typeof LIMIT_WORDS) => h('label', null, t(LIMIT_WORDS[k]), limitIn[k]);
+    const limitLabel = (k: Numbered) => h('label', null, limitNamed(k).words, limitIn[k]);
     const body = h('div', null,
       h('div', { class: 'chat-presets' }, pick, named, keep, forget),
       h('label', null, t('시스템 지시'), system),
@@ -474,6 +478,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
           h('span', { class: 'small muted' }, t('키의 모델이 쓰는 샌드박스: 거기 붙은 내 폴더(/Workspace 등)를 그 모델이 셸로 엽니다.'))),
         h('h3', null, t('실행')),
         h('div', { class: 'fields' }, limitLabel('steps'), h('label', null, t('사고 수준'), effort), limitLabel('tokens'), limitLabel('cost')),
+        h('div', { class: 'fields' }, limitLabel('reply_by'), limitLabel('wait')),
         h('label', { class: 'check' }, team, ' ', t('하위 에이전트를 부른다 (같은 키 · 모델)')),
         h('div', { class: 'fields' }, limitLabel('agents'), limitLabel('spawns'), limitLabel('depth')),
         h('div', { class: 'fields' }, kinds.map(k => h('label', null, level(k), levelIn[k]))),
@@ -487,7 +492,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const read = (x: HTMLInputElement): number | null => (x.value.trim() === '' || !Number.isFinite(Number(x.value)) ? null : Number(x.value));
     // a run's limit that is blank, or the declared one ticked as it is, is not the conversation's: the declaration speaks
     const run: Partial<Limits> = who ? Object.fromEntries([
-      ...(Object.keys(limitIn) as (keyof typeof LIMIT_WORDS)[]).filter(k => read(limitIn[k]) !== null).map(k => [k, read(limitIn[k])]),
+      ...NUMBERS.filter(k => read(limitIn[k]) !== null).map(k => [k, read(limitIn[k])]),
       ...(effort.value ? [['effort', effort.value]] : []), ...kinds.filter(k => levelIn[k].value).map(k => [k, levelIn[k].value]),
       ...(team.checked !== values.team ? [['team', team.checked]] : [])]) as Partial<Limits> : (s.run ?? {});
     const filtered = safety ? Object.fromEntries(Object.entries(safety).filter(([, x]) => x.value).map(([c, x]) => [c, x.value])) : null;
@@ -655,17 +660,27 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       if ((e as Error).name === 'AbortError') reply.stopped = true;
       else failed = e instanceof TypeError ? t('추론서버에 닿지 않습니다.') : (e as Error).message;
     } finally {
-      busyOff();
-      if (failed && !reply.content) {  // nothing came: the person's turn says why, and sends again from there
-        if (dropTurn(c, reply)) flash('error', failed); else turn.error = failed;  // an answer before this one: it is back
-      } else if (failed) {
-        reply.stopped = true;
-        flash('error', failed);
-      }
-      if (!reply.content && reply.stopped) dropTurn(c, reply);
-      await save(c);
-      if (log.isConnected) drawLog();
+      await stand(c, reply, ctl, failed);
     }
+  }
+
+  /** A turn's answer stands, however it came — the site's model: its stream ended; a key's: its block replied, or its run
+   * ended before: the composer is free again (never a turn's sent after it), what failed with nothing come says why on
+   * the person's turn (an answer before this one is back), what failed after something came is marked stopped, and the
+   * conversation is kept and drawn. The one ending both ways of answering share (local-inference U68). */
+  async function stand(c: Chat, reply: Turn, ctl: AbortController, failed = ''): Promise<void> {
+    if (busy === ctl) busyOff();
+    delete reply.pending;
+    const turn = c.messages[c.messages.indexOf(reply) - 1];
+    if (failed && !reply.content) {  // nothing came: the person's turn says why, and sends again from there
+      if (dropTurn(c, reply) || !turn) flash('error', failed); else turn.error = failed;
+    } else if (failed) {
+      reply.stopped = true;
+      flash('error', failed);
+    }
+    if (!reply.content && reply.stopped) dropTurn(c, reply);
+    await save(c);
+    if (log.isConnected) drawLog();
   }
 
   /** Answer `turn` on a key: the run that does (onkey.ts) is started, kept with the conversation, and followed. */
@@ -703,7 +718,6 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     let ended = false;
     let failed = '';
     let answered = false;  // its block has answered: the person goes on, and a later turn's run is the conversation's
-    const release = (): void => { if (busy === ctl) busyOff(); };  // never the busy state of a turn sent after it
     const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
     const itemOf = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"]`);
     let frameAsked = 0;
@@ -736,11 +750,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
         if (b?.reply && !answered && !ENDED.includes(x.phase)) {  // answered: the turn is, and the person may go on
           answered = true;
           reply.content = b.reply;
-          delete reply.pending;
           writing.add(run);
-          release();
-          void save(c);
-          drawLog();
+          void stand(c, reply, ctl);
         }
       }, ctl.signal, values.look);
       ended = true;
@@ -770,15 +781,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       else log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`)?.remove();
       return;
     }
-    release();
-    delete reply.pending;
-    const turn = c.messages[c.messages.indexOf(reply) - 1];
-    if (failed && !reply.content) {
-      if (dropTurn(c, reply) || !turn) flash('error', failed); else turn.error = failed;
-    } else if (failed) flash('error', failed);
-    if (!reply.content && reply.stopped) dropTurn(c, reply);
-    await save(c);
-    if (log.isConnected) drawLog();
+    await stand(c, reply, ctl, failed);
   }
 
   /** Show version `to` of the conversation from turn `i` on. */
