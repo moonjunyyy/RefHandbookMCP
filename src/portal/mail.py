@@ -59,6 +59,7 @@ from .config import Settings
 from .i18n import N_, t
 from .imap import ImapError, Mailbox
 from .security import SecurityHeadersMiddleware, Throttle
+from .voice import Things, Voice, heard, in_words
 
 log = logging.getLogger(__name__)
 
@@ -156,6 +157,9 @@ CREATE TRIGGER IF NOT EXISTS box_gone AFTER DELETE ON boxes BEGIN
     DELETE FROM places WHERE box = OLD.id; DELETE FROM mails WHERE box = OLD.id; DELETE FROM folders WHERE box = OLD.id; END;
 """
 FORM = stores.Form("mail", (stores.Step("0.34.0", "the mailboxes people connect, what they receive of them, and what came", (stores.Objects(SCHEMA),)),))
+NEW = ("mail", "new")  # the [notice] of apps/mail/app.toml
+FRESH = 24 * 3600      # seconds: what came before nobody is told of any more
+LOOK = 10.0            # seconds between two looks at what was received
 
 # Why a mailbox is not read, as its person is told it. `stops`: it is not tried again before they did something about it: a server
 # that is asked again and again with a wrong password locks the account.
@@ -409,6 +413,13 @@ class Store:
     def opened(self, uid: str, mid: str) -> None:
         with self._lock:
             self.db.execute("UPDATE mails SET opened = ? WHERE uid = ? AND id = ? AND opened = 0", (time.time(), uid, mid))
+
+    def fresh(self, since: float) -> list[tuple[str, str, str, str, str, float]]:
+        """What came after this moment and was read neither there nor here, everybody's, the newest first."""
+        return self._all("SELECT uid, id, name, address, subject, at FROM mails WHERE at > ? AND NOT seen AND NOT opened ORDER BY at DESC, id", since)  # type: ignore[return-value]
+
+    def people(self) -> set[str]:
+        return {uid for uid, in self._all("SELECT DISTINCT uid FROM boxes")}
 
     def places(self, mid: str) -> list[tuple[str, int]]:
         return self._all("SELECT folder, n FROM places WHERE mail = ? AND n > 0", mid)  # type: ignore[return-value]
@@ -691,9 +702,19 @@ def _account(uid: str) -> bool:
         return False
 
 
+def standing(store: Store, now: float) -> dict[tuple[str, str, str], Things]:
+    """The mail each has not read, of the last day: what they are told of (docs/notices.md)."""
+    out: dict[tuple[str, str, str], Things] = {}
+    for uid, mid, name, address, subject, at in store.fresh(now - FRESH):
+        out.setdefault((uid, *NEW), []).append((mid, lambda mid=mid, who=name or address, subject=subject, at=at: {
+            "of": f"mail:{mid}", "until": at + FRESH, "text": in_words(lambda: f"{who}: {subject or t('(제목 없음)')}")}))
+    return out
+
+
 def create_app(settings: Settings | None = None, store: Store | None = None, public_key: Any = None, *, tls: ssl.SSLContext | None = None,
-               exists: Callable[[str], bool] = _account) -> FastAPI:
-    """`tls`: whose certificates are believed (the tests' own server's); `exists`: whether an account is there."""
+               exists: Callable[[str], bool] = _account, voice: Voice | None = None) -> FastAPI:
+    """`tls`: whose certificates are believed (the tests' own server's); `exists`: whether an account is there; `voice`: how people
+    are told of new mail, under this role's own key unless given."""
     s = settings or Settings()
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.mail_db)
@@ -707,7 +728,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
         reader.start()
-        yield
+        with heard("mail", s, voice, [NEW], stands=lambda now: standing(store, now), people=store.people, every=LOOK):
+            yield
         reader.stop()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)

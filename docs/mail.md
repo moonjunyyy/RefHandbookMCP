@@ -78,6 +78,11 @@ In a folder of all mail stands what the person wrote too: a draft is passed by, 
 
 The mailboxes of an account that is no more are not signed in to; after 30 days they go, with what came of them.
 
+**New mail is told of** (`docs/notices.md`, `mail.new`): who wrote and the subject, of what came in the last day and was read neither
+in the mailbox nor here. Several at once are one notification. It comes when the mailbox is next looked into, so up to ten minutes
+after the message did, and what was read elsewhere by then is not told of. Nothing is told of a message that no phrase names: it is
+not here.
+
 ## 5. What a message may do here
 
 A message is somebody else's writing. Its page is drawn in a frame of its own (`apps/mail/src/paper.ts`) in which no script runs and

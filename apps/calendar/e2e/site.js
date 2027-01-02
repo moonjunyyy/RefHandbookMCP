@@ -119,7 +119,7 @@ module.exports = {
         const x = tasks.find((y) => y.id === m[1]), d = body(req);
         if (!x) return json(route, 404, { error: '그런 할 일이 없습니다.' });
         const end = d.end || new Date(new Date(d.start).getTime() + (x.est || 60) * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-        const e = { id: `e${++seq}`, cal: d.cal || 'u-1', summary: x.text, description: '', location: '', start: d.start, end, allday: false, rrule: '', exdates: [], status: 'CONFIRMED',
+        const e = { id: `e${++seq}`, cal: d.cal || 'u-1', summary: x.text, description: '', location: '', start: d.start, end, allday: false, rrule: '', exdates: [], alarms: [], alarms_else: 0, status: 'CONFIRMED',
                     created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: '' };
         events.push(e); ties.push([`event:${e.id}`, `task:${x.id}`]);
         if (d.day && !x.day) x.day = d.day;

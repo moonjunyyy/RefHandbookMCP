@@ -20,6 +20,9 @@ received = { size = "1x2" }
 [kind]
 mail = { href = "/mail/m/{id}", api = "/mail/api/v1/messages", only = "read" }   # 모델도 읽을 수 있다. 읽기만 한다
 
+[notice]                                       # 받은 메일이 들어오면. 여럿이면 하나로 모아 뜬다
+new = "/mail"
+
 [route]
 "/mail/api/" = { as = "api", burst = 40, body = "256k" }
 
@@ -36,6 +39,9 @@ boxes = "메일함"
 [ko.widget]
 received = { title = "받은 메일", description = "정한 문구에 맞아 들어온 메일, 새것부터" }
 
+[ko.notice]
+new = { title = "새 메일", description = "정한 문구에 맞는 메일이 들어오면 보낸 사람과 제목을 알립니다. 메일함에서 이미 읽은 것은 알리지 않습니다." }
+
 [ko.kind.mail]
 title = "메일"
 
@@ -51,6 +57,9 @@ boxes = "Mailboxes"
 
 [en.widget]
 received = { title = "Received mail", description = "The mail your phrases let in, the newest first" }
+
+[en.notice]
+new = { title = "New mail", description = "When mail that fits your phrases comes: who sent it, and its subject. What was read in the mailbox already is not told of." }
 
 [en.kind.mail]
 title = "mail"

@@ -1,6 +1,7 @@
 # @@generated@@
 # The mail (portal/mail.py): the mailboxes people connect, read over IMAP, of which only what their rules name is kept. Its own
-# user, with one secret: the one their passwords are sealed with (mail.env). It is the service that goes out to servers people
+# user, with two secrets: the one their passwords are sealed with (mail.env), and the key it says under that mail has come
+# (portal/voice.py). It is the service that goes out to servers people
 # name; it reaches those outside this host alone, unless mail_hosts in [site] says otherwise.
 [Unit]
 # its port is @@unit:mail@@.socket's (systemd hands the socket over as fd 3), so a restart refuses no one

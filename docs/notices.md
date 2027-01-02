@@ -13,6 +13,7 @@ carries it (Web Push), so nothing is installed and no page needs to be open.
 | how a service says what stands | `src/portal/voice.py` |
 | what waits for the person's word | `src/refhandbook/telling.py` |
 | the alarms of events and to-dos | `src/portal/alarms.py` (docs/calendar.md "Alarms") |
+| new mail | `src/portal/mail.py` `standing` (docs/mail.md §4) |
 
 ## A service says what stands, not what is new
 
@@ -56,7 +57,8 @@ with its role's key, `/etc/<name>-<role>/<role>-signing.pem`. The installer make
    waits = { title = "답을 기다리는 것", description = "모델이 물어본 것, 앱에서 하려는 일, …" }
    ```
 
-2. In its service: say the list when it has changed: `voice.speaking(<role>, …).say(<uid>, <app>, <kind>, [...])`.
+2. In its service: a function of what stands now for everybody, and `voice.heard(<role>, …)` beside the service while it serves. It
+   looks every few seconds, says of whom it has changed, and after a start says of everybody once.
 
 Nothing else knows the kinds: the settings draw what is declared, for whoever may open the app.
 

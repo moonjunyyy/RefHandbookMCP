@@ -4,6 +4,7 @@ of RFC 8291, written anew."""
 
 import json
 import struct
+import time
 
 import jwt
 import pytest
@@ -57,7 +58,7 @@ class Phone:
 @pytest.fixture
 def world(tmp_path):
     class World:
-        signin, book = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        signin, book, cal = (Ed25519PrivateKey.generate() for _ in range(3))
         phones, groups = {}, {"mina": {"users"}}
 
         def post(self, url, headers, body):
@@ -92,7 +93,7 @@ def world(tmp_path):
     groups_of = lambda uid: w.groups.get(uid, set())  # noqa: E731
     w.notices = notices.Notices(":memory:", s.site(), origin=ISS, title="M00NNY.KR", vapid=w.vapid, hosts=s.push_hosts, groups_of=groups_of, transport=w.post, background=False)
     w.client = TestClient(apps.create_app(s, apps.Store(":memory:"), w.signin.public_key(), groups_of=groups_of, told=w.notices,
-                                          offered=shelf.Shelf(":memory:", s.site(), facts(str(SITE))), key_of={"handbook": w.book.public_key()}.get))
+                                          offered=shelf.Shelf(":memory:", s.site(), facts(str(SITE))), key_of={"handbook": w.book.public_key(), "calendar": w.cal.public_key()}.get))
     return w
 
 
@@ -157,6 +158,20 @@ def test_one_thing_opens_its_own_page_and_several_the_kinds(world):
     assert [n["navigate"] for n in p.got] == [f"{ISS}/approvals/runs/run:1", f"{ISS}/approvals"]
     world.say({**run, "id": "x", "href": "//evil.example/"}, status=400)
     world.say({**run, "id": "a b"}, status=400)
+
+
+def test_of_a_kind_whose_things_have_one_each_none_takes_the_place_of_another(world):
+    p, now = world.phone(), time.time()
+    ring = lambda *ids, **more: world.say(*({"id": f"event:{i}:1", "of": f"event:{i}", "text": f"회의 {i}", **more} for i in ids), key=world.cal, role="calendar", at="/notices/calendar/alarms")  # noqa: E731
+    assert ring("a", "b", until=now + 600) == {"new": 2, "told": 1}
+    assert [(n["body"], n["navigate"], n["tag"], n["data"]) for n in p.got] == [
+        (f"회의 {i}", f"{ISS}/calendar?e={i}", f"calendar.alarms.event:{i}:1", {"of": "calendar.alarms", "ids": [f"event:{i}:1"]}) for i in "ab"]
+    assert all(590 <= int(h["TTL"]) <= 600 for h in p.heads) and len({h["Topic"] for h in p.heads}) == 2  # over by then: a phone that comes back later is not told
+    p.got.clear()
+    ring(*"abcdefgh")
+    assert [n["body"] for n in p.got] == ["회의 c", "회의 d", "회의 e", "회의 f", "회의 g 그리고 1건 더"] and p.got[-1]["navigate"] == f"{ISS}/calendar"
+    ring("z", of="nothing:z")
+    assert p.got[-1]["navigate"] == f"{ISS}/calendar" and p.heads[-1]["TTL"] == str(notices.KEEP)
 
 
 def test_what_stood_before_a_browser_registered_does_not_ring_in_it(world):
@@ -311,7 +326,8 @@ def test_a_notice_is_declared_with_its_words_and_the_page_it_opens():
     app = lambda notice, words: site.one(declared.app_of({"id": "x", "service": "calendar", "notice": notice, "ko": {"title": "엑스", "notice": words}}), facts(str(SITE)))  # noqa: E731
     n = app({"due": "/x?d=1"}, {"due": {"title": "때", "description": "정한 시각"}}).notices[0]
     assert (n.name, n.href, n.title, n.text("title", "en")) == ("due", "/x?d=1", "때", "때")
-    for notice, words in (({"due": "/x"}, {}), ({}, {"due": "때"}), ({"due": "x"}, {"due": "때"}), ({"due": "//x"}, {"due": "때"}), ({"Due": "/x"}, {"Due": "때"}), ({"due": "/{id}"}, {"due": "때"})):
+    assert not n.each and app({"due": {"href": "/x", "each": True}}, {"due": {"title": "때"}}).notices[0].each
+    for notice, words in (({"due": "/x"}, {}), ({"due": {"href": "/x", "every": True}}, {"due": "때"}), ({"due": {"each": True}}, {"due": "때"}), ({"due": {"href": "/x", "each": 1}}, {"due": "때"}), ({}, {"due": "때"}), ({"due": "x"}, {"due": "때"}), ({"due": "//x"}, {"due": "때"}), ({"Due": "/x"}, {"Due": "때"}), ({"due": "/{id}"}, {"due": "때"})):
         with pytest.raises(site.SiteError):
             app(notice, words)
     with pytest.raises(shelf.ShelfError, match="notice"):  # one handed in has no service to speak for it
