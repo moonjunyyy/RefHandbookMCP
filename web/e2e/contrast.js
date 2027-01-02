@@ -268,7 +268,7 @@ const MEASURE = (scope) => {
   // the mail: a message open beside the list, what is received and what a try of it says, the mailboxes
   await visit('/mail/m/00000000000000aa', '.mail-paper');
   await page.setViewportSize({ width: 1300, height: 820 });
-  await page.click('.mail-rows li:nth-child(4) a');
+  await page.click('.mail-rows li:nth-child(4 of [data-id]) a');
   await page.waitForSelector('.mail-files');
   await measure('mail', 'main');
   await visit('/mail/rules', '.mail-rule-card');
