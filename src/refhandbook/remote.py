@@ -46,9 +46,10 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from portal import stores
+from portal import acting, stores
 from portal.facts import SIGNIN
 from portal.i18n import N_, t
+from portal.voice import Voice
 
 from . import acts, apps_api, cap_api, telling
 from .page import page
@@ -689,7 +690,7 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
 
     hand, kept_acts = _acting(cfg)
     # what waits for a person's word reaches them where they are (portal/notices.py), once this serves
-    teller = telling.Teller(Path(cfg.data_dir), stores, server._CALLS, telling.to_site(hand.place.key, hand.place.apps, cfg.sso_issuer or cfg.public_url)) if hand else None
+    teller = telling.Teller(Path(cfg.data_dir), stores, server._CALLS, Voice(acting.ACTOR, hand.place.key, hand.place.apps, cfg.sso_issuer or cfg.public_url)) if hand else None
     apps_api.configure(hand, kept_acts, server.asking)
     from .agents import approvals  # the user's channel: what a model proposes, asks for, and may do
 

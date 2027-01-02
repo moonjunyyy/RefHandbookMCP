@@ -61,6 +61,14 @@ const groups = (page) => page.$$eval('.todo-group', (els) => els.map((g) => [g.q
   await page.fill('.todo-side textarea[name=note]', '분량 두 쪽'); await page.click('.todo-side h3'); await sleep(300);
   const x = one('초록 마무리');
   step('적은 칸은 적은 대로 남는다: 기한과 시각, 예상 시간, 메모', x.due === day(1) && new Date(x.due_at).getHours() === 18 && x.est === 90 && x.note === '분량 두 쪽', JSON.stringify([x.due, x.due_at, x.est, x.note]));
+  const rings = () => one('초록 마무리').alarms, alarm = '.todo-side select[name=alarms]';
+  step('시각을 적은 것은 그 시각에 울리고, 다른 때나 없음을 고른다', rings().join() === '0' && (await page.$eval(alarm, (s) => s.selectedOptions[0].text)) === '정각', JSON.stringify(rings()));
+  await page.selectOption(alarm, { label: '30분 전' }); await sleep(300);
+  step('고른 것이 남는다', rings().join() === '30' && (await page.$eval(alarm, (s) => s.selectedOptions[0].text)) === '30분 전', JSON.stringify(rings()));
+  await page.selectOption(alarm, { label: '알림 없음' }); await sleep(300);
+  await page.fill('.todo-side input[name=at]', '19:00'); await sleep(300);
+  step('끈 것은 시각을 옮겨도 꺼져 있다', rings().length === 0, JSON.stringify(rings()));
+  await page.fill('.todo-side input[name=at]', '18:00'); await sleep(300);
   for (const s of ['그림 다시', '참고문헌']) { await page.fill('.todo-side input[name=step]', s); await page.keyboard.press('Enter'); await page.waitForSelector(`.todo-side .todo-row:has-text("${s}")`); }
   step('하위 항목은 그 아래에 서고, 적던 칸에 그대로 있다', one('그림 다시').parent === x.id && (await page.evaluate(() => document.activeElement.getAttribute('name'))) === 'step');
   await page.click('.todo-side .todo-row:has-text("그림 다시") input[type=checkbox]'); await sleep(300);

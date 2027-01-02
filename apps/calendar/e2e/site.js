@@ -7,10 +7,10 @@ const RIGHTS = ['members', 'settings', 'grant', 'event.assign', 'task.assign']; 
 let rights;
 let calendars, events, feeds, seq, tasks, devices;
 let ties;  // the links: pairs of addresses (portal/todo.py links)
-const TASK_FIELDS = ['text', 'done', 'due', 'rank', 'assignee', 'state', 'day', 'due_at', 'note', 'est', 'star', 'rrule', 'parent', 'began'];
+const TASK_FIELDS = ['text', 'done', 'due', 'rank', 'assignee', 'state', 'day', 'due_at', 'note', 'est', 'star', 'rrule', 'parent', 'began', 'alarms'];
 const SETTLING = 3600;  // seconds a day put down is still being written
 function newTask(d) {
-  const x = { text: '', done: false, state: '', day: '', due: '', due_at: '', note: '', est: 0, star: false, rrule: '', parent: '', done_at: 0, group: '', assignee: '', by: 'tester', rank: tasks.length + 1, began: d.state === 'doing' ? now() : '', moved: [], created: Date.now() / 1000, ...d,
+  const x = { text: '', done: false, state: '', day: '', due: '', due_at: '', note: '', est: 0, star: false, rrule: '', parent: '', done_at: 0, alarms: [], alarms_else: 0, group: '', assignee: '', by: 'tester', rank: tasks.length + 1, began: d.state === 'doing' ? now() : '', moved: [], created: Date.now() / 1000, ...d,
               id: `t${++seq}`, updated: d.updated || seq };
   tasks.push(x); return x;
 }
@@ -57,7 +57,7 @@ module.exports = {
   devices: () => devices.slice(),
   rights: (list) => { rights = list || RIGHTS.slice(); },
   addTask: (x) => newTask(x),
-  addEvent: (x) => { const e = { id: `e${++seq}`, cal: 'u-1', description: '', location: '', allday: false, rrule: '', exdates: [], status: 'CONFIRMED', created: 1, created_by: 'tester', updated: 1, updated_by: 'tester', seq: 0, assignee: '', ...x }; events.push(e); return e; },
+  addEvent: (x) => { const e = { id: `e${++seq}`, cal: 'u-1', description: '', location: '', allday: false, rrule: '', exdates: [], status: 'CONFIRMED', created: 1, created_by: 'tester', updated: 1, updated_by: 'tester', seq: 0, assignee: '', alarms: [], alarms_else: 0, ...x }; events.push(e); return e; },
   dropEvent: (summary) => { events = events.filter((e) => e.summary !== summary); },
   tie: (a, b) => { ties.push([a, b].sort()); },
 
@@ -161,7 +161,7 @@ module.exports = {
         const d = body(req);
         if (!d.summary) return json(route, 400, { error: '제목 을(를) 적으세요.' });
         const e = { id: `e${++seq}`, cal: d.cal, summary: d.summary, description: d.description || '', location: d.location || '', start: d.start,
-                    end: d.end || d.start, allday: !!d.allday, rrule: d.rrule || '', exdates: d.exdates || [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: d.assignee || '' };
+                    end: d.end || d.start, allday: !!d.allday, rrule: d.rrule || '', exdates: d.exdates || [], status: 'CONFIRMED', created: 1, created_by: uid, updated: 1, updated_by: uid, seq: 0, assignee: d.assignee || '', alarms: d.alarms || [], alarms_else: 0 };
         events.push(e);
         return json(route, 201, e);
       }
@@ -169,7 +169,7 @@ module.exports = {
         const e = events.find((x) => x.id === m[1]);
         if (!e) return json(route, 404, { error: '그런 일정이 없습니다.' });
         if (req.method() === 'GET') return json(route, 200, e);
-        if (req.method() === 'PATCH') { Object.assign(e, body(req), { seq: e.seq + 1, updated_by: uid }); return json(route, 200, e); }
+        if (req.method() === 'PATCH') { const d = body(req); Object.assign(e, d, 'alarms' in d ? { alarms_else: 0 } : {}, { seq: e.seq + 1, updated_by: uid }); return json(route, 200, e); }
         if (req.method() === 'DELETE') { events = events.filter((x) => x !== e); ties = ties.filter((l) => !l.includes(`event:${e.id}`)); return route.fulfill({ status: 204, body: '' }); }
       }
       if (rest === 'feeds' && req.method() === 'GET') return json(route, 200, { feeds: feeds.map((f) => ({ ...f, url: `${ORIGIN}/calendar/feed/${f.token}.ics` })) });

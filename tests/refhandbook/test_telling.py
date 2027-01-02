@@ -11,9 +11,7 @@ from contextlib import nullcontext
 
 import pytest
 
-from portal import acting, tokens
 from refhandbook import apps_api, server, telling, workqueue
-from refhandbook.agents import http
 from refhandbook.agents.team import Team
 from refhandbook.agents.workspace import Workspace
 from refhandbook.remote import UserStores
@@ -29,7 +27,8 @@ def world(tmp_path, monkeypatch):
     class World:
         stores, acts, said, answers = UserStores(tmp_path), Acts(str(tmp_path / "acts.db")), [], []
 
-        def send(self, uid, things):
+        def say(self, uid, app, kind, things):
+            assert (app, kind) == ("refhandbook", "waits")
             self.said.append((uid, things))
             return self.answers.pop(0) if self.answers else 0.0
 
@@ -54,7 +53,7 @@ def world(tmp_path, monkeypatch):
     graphs.use_resolver(lambda: w.stores("mina"))
     monkeypatch.setattr(apps_api, "_acts", w.acts)
     monkeypatch.setattr(apps_api, "_hand", None)
-    w.teller = telling.Teller(tmp_path, w.stores, nullcontext(), w.send)
+    w.teller = telling.Teller(tmp_path, w.stores, nullcontext(), w)
     w.ws()
     assert w.go(0, 10) == [("mina", [])]  # a store that changed a moment before the start is read once
     return w
@@ -120,7 +119,7 @@ def test_a_store_that_has_been_still_for_long_is_not_opened_at_the_start(world, 
     for p in (tmp_path / "users").glob("mina.db*"):
         if p.is_file():
             os.utime(p, (old, old))
-    world.teller = telling.Teller(tmp_path, lambda uid: pytest.fail("opened"), nullcontext(), world.send)
+    world.teller = telling.Teller(tmp_path, lambda uid: pytest.fail("opened"), nullcontext(), world)
     assert world.go(0, 10) == []
 
 
@@ -131,27 +130,6 @@ def test_ones_trouble_keeps_nobody_from_being_told(world):
     assert world.go(20, 25) == [("joon", [f"ask:{b}"])]
     world.teller.stores = real
     assert world.go(86) == [("mina", [f"ask:{a}"])]
-
-
-def test_the_way_to_the_site_is_signed_for_the_person_and_waits_when_it_is_not_taken(monkeypatch):
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    key, sent, answer = Ed25519PrivateKey.generate(), [], [200]
-
-    def _send(self, method, url, body, headers):
-        sent.append((method, url, json.loads(body), headers))
-        if answer[0] is None:
-            raise http.HttpError("refused")
-        return http.Response(answer[0], {}, b"{}")
-
-    monkeypatch.setattr(http.Client, "_send", _send)
-    send = telling.to_site(key, "http://127.0.0.1:8100", "https://www.m00nny.kr")
-    assert send("mina", [{"id": "ask:1", "text": "물음"}]) == 0.0
-    method, url, body, headers = sent[0]
-    assert (method, url, body) == ("PUT", "http://127.0.0.1:8100/notices/refhandbook/waits", {"standing": [{"id": "ask:1", "text": "물음"}]})
-    assert tokens.claims(key.public_key(), headers["authorization"].removeprefix("Bearer "), acting.ACTOR, "https://www.m00nny.kr/notices")["sub"] == "mina"
-    for answer[0], wait in ((None, telling.AGAIN), (503, telling.AGAIN), (404, 10 * telling.AGAIN)):
-        assert send("mina", []) == wait
 
 
 def test_it_runs_beside_the_server(world):

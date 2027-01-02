@@ -1,6 +1,15 @@
 // The shared modules' own words in English, each under the first file that says it.
 
 export default {
+  // alarms.ts
+  '정각': 'At the time',
+  '{n}분 전': '{n} min before',
+  '{n}시간 전': '{n} h before',
+  '{n}일 전': '{n} d before',
+  '{n}일 전 {clock}': '{n} d before, {clock}',
+  '그날 {clock}': 'On the day, {clock}',
+  '기기에서 정한 {n}개': '{n} set on a device',
+  '알림 없음': 'No alarm',
   // app.ts
   '없는 페이지': 'Page not found',
   '이 주소에는 페이지가 없습니다.': 'There is no page at this address.',

@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
+from . import alarms
 from .caltime import CalendarError, fmt, parse_rule
 from .i18n import t
 
@@ -144,13 +145,17 @@ def read_vevent(text: str) -> dict:
     allday, rrule text, exdates) plus `uid` and `seq`. Refuses what the model cannot hold."""
     lines = unfold(text)
     events: list[list[str]] = []
+    inner: list[list[str]] = []  # what stands inside each: its alarms (portal/alarms.py)
     depth: list[str] = []
     for ln in lines:
         name, _, value = prop_line(ln)
+        if len(depth) > 1 and depth[1] == "VEVENT" and (len(depth) > 2 or name == "BEGIN"):
+            inner[-1].append(ln)
         if name == "BEGIN":
             depth.append(value.strip().upper())
             if depth[-1] == "VEVENT":
                 events.append([])
+                inner.append([])
             continue
         if name == "END":
             if depth:
@@ -165,7 +170,8 @@ def read_vevent(text: str) -> dict:
         raise DavError(403, t("반복 일정의 한 회만 바꾼 것(RECURRENCE-ID)은 아직 받지 않습니다. 계열 전체를 고치거나 그 회를 빼세요."))
     if len(masters) != 1:
         raise DavError(403, t("한 자원에는 VEVENT 하나입니다."))
-    out: dict = {"summary": "", "description": "", "location": "", "rrule": "", "exdates": [], "uid": "", "seq": 0, "status": "CONFIRMED"}
+    out: dict = {"summary": "", "description": "", "location": "", "rrule": "", "exdates": [], "uid": "", "seq": 0, "status": "CONFIRMED",
+                 "extra": alarms.only("".join(f"{ln}\n" for ln in inner[events.index(masters[0])]))}
     start = end = None
     allday = False
     duration = None
@@ -295,7 +301,7 @@ class Shelf:
     def ics(self, xs: list, domain: str) -> str:
         from .calendar import ics
 
-        return ics([], xs, xs[0].summary if len(xs) == 1 else self.name, domain)
+        return ics([], xs, xs[0].summary if len(xs) == 1 else self.name, domain, ring=True)
 
     def meets(self, e, lo: datetime | None, hi: datetime | None) -> bool:  # noqa: ANN001
         from .calendar import expand
@@ -316,8 +322,10 @@ class Shelf:
             v["rrule"] = rule.text() if rule else ""
         if not v["summary"]:
             v["summary"] = t("(제목 없음)")
+        if len(v["extra"]) > alarms.MAX_KEPT:
+            raise DavError(403, t("일정에 딸린 알림이 너무 큽니다."))
         fields = {"cal": self.id, "summary": v["summary"][:200], "description": v["description"][:4000], "location": v["location"][:200],
-                  "start": v["start"], "end": v["end"], "allday": v["allday"], "rrule": v["rrule"], "exdates": v["exdates"]}
+                  "start": v["start"], "end": v["end"], "allday": v["allday"], "rrule": v["rrule"], "exdates": v["exdates"], "extra": v["extra"]}
         e = self.store.update_event(res, uid, **fields) if current else self.store.add_event(uid, eid=res, **fields)
         self.store.set_ical(res, v["uid"] or (current.ical_uid if current else ""))
         return e, True

@@ -122,7 +122,28 @@ The home holds two kinds of collection, each saying which component it takes
 chooses becomes the event's id and its `UID` is kept (`ical_uid`); what the model does not hold is
 refused with a reason — a repeat outside the RRULE subset, a change to one instance of a repeat
 (`RECURRENCE-ID`), a calendar made over DAV (`MKCALENDAR`: calendars are made on the page). Times with a
-`TZID` become UTC, floating times are read as UTC, `VALUE=DATE` is an all-day event.
+`TZID` become UTC, floating times are read as UTC, `VALUE=DATE` is an all-day event. Alarms (`VALARM`) go both ways.
+
+## Alarms
+
+An event, and a to-do with a day, tell their people of themselves at the times set for it (`portal/alarms.py`). What is kept is
+iCalendar's own `VALARM`, as a phone wrote it or as it is written here (`events.extra`, `tasks.extra`): a phone that has the
+calendar over CalDAV rings by it, and what is set there is what the site rings by. The feed has none: it goes to whoever has its
+address, and when a person wants to be told is that person's.
+
+On the pages and to a model an alarm is a number, the minutes before: `alarms: [1440, 10]`, five at most, four weeks at most, `[]`
+none. 0 is the moment itself. For a day without an hour they count from its midnight, as the host reads its clock: -540 is nine
+that morning, 900 nine the morning before. A to-do's count from when it is due, or with no such day from the day it is meant for.
+`alarms_else` is how many there are besides, a phone's that no number says (at one instant of a repeating event, some time after
+the start); they ring, and writing `alarms` takes the place of them all. A write that says none leaves them: they follow the thing
+to another hour, and one that gets an hour, or loses it, rings at the hour of the day it did.
+
+Who is told: an event's on a person's own calendar that person, on a project's every member; a to-do's its 담당, and with none
+every member of its project. Nothing is sent from here. The service says what **stands** for each of them (docs/notices.md) as one of
+two kinds, `calendar.alarms` and `todo.alarms`: what has come due, until the event is over, the to-do done or either deleted or
+changed, and a day at most. Of one thing only the latest alarm stands. One that had passed when the thing was last changed does not:
+who puts down what begins in five minutes does not want to be told ten minutes before. The clock looks every five seconds; the
+alarms of the day ahead are laid out once, and again when the store changes.
 
 ## The feed
 
@@ -137,20 +158,20 @@ with a copy; "거두기" deletes it, and the address stops working.
 
 SQLite under the service's state directory, `PORTAL_CALENDAR_DB` (`/var/lib/<name>-calendar/calendar.db`):
 `calendars` (id, owner, kind, name, color, main), `events` (id, cal, summary, description, location,
-start, end, allday, rrule, exdates, status, created/updated and by whom, seq), `feeds` (token, uid,
+start, end, allday, rrule, exdates, status, created/updated and by whom, seq, extra: its alarms), `feeds` (token, uid,
 cals, name), `tasks`, `lists` and `links` (docs/todo.md). Deleting a calendar deletes its events (`ON DELETE CASCADE`).
 How the file goes from one version's form to the next, and back: docs/site.md, "The stores".
 
 `deploy/templates/calendar.service` (with the socket every listening role gets, `listen.socket`):
-`uvicorn portal.calendar:create_app --factory --fd 3`, as every service (docs/site.md, "updates without downtime"); the unit has no keytab and no secret —
-it checks the SSO's token for the audience `calendar` with the public key. The site file declares the
+`uvicorn portal.calendar:create_app --factory --fd 3`, as every service (docs/site.md, "updates without downtime"); the unit has no keytab, and one secret —
+the key it says under that an alarm is due (`/etc/<name>-calendar/calendar-signing.pem`, made by the installer); without it nobody is
+told, and all else goes on. It checks the SSO's token for the audience `calendar` with the public key. The site file declares the
 app (`apps/calendar/app.toml`: `service = "calendar"`, routes `/calendar/api/` with `signin = false`
 and `/calendar/feed/` public, pages `/calendar`, widgets `today`, `upcoming` and `month`), and
 `tests/portal/test_calendar.py` covers the rules, the span, the feed and who sees what.
 
 ## Not here (on purpose)
 
-Invitations and attendees (`ATTENDEE`, replies), time zones in the record (an instant is enough), an
-event's alarms, and agents' schedules beside the events
-(docs/projects.md names them for later). A project's calendar is its members' alone; there is no
+Invitations and attendees (`ATTENDEE`, replies), time zones in the record (an instant is enough), and agents'
+schedules beside the events (docs/projects.md names them for later). A project's calendar is its members' alone; there is no
 public or read-only sharing beyond the feed.

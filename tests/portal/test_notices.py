@@ -170,7 +170,7 @@ def test_a_kind_is_turned_off_for_the_person_and_on_again(world):
     p = world.phone()
     assert world.ask("PUT", "/kinds/refhandbook/waits", {"on": False}).json() == {"on": False}
     assert world.say("ask:1") == {"new": 1, "told": 0}
-    assert [k["on"] for k in world.ask("GET").json()["kinds"]] == [False]
+    assert [(k["app"], k["on"]) for k in world.ask("GET").json()["kinds"] if not k["on"]] == [("refhandbook", False)]
     world.ask("PUT", "/kinds/refhandbook/waits", {"on": True})
     world.say("ask:1", "ask:2")
     assert [n["body"] for n in p.got] == ["물음 ask:2"]  # what came meanwhile is not told after

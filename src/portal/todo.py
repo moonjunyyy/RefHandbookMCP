@@ -34,13 +34,13 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import stores, things
+from . import alarms, stores, things
 from .caltime import DATE, CalendarError, fmt, occurrences, parse_rule, parse_when
 from .i18n import t
 
@@ -152,11 +152,21 @@ class Task:
     day_set: float = 0
     due_set: float = 0
 
+    def when(self) -> alarms.When | None:
+        """When it is, to its alarms: where it is due; with no such day, the day it is meant for. What a phone counts from its start
+        counts from the day vtodo.write gives it."""
+        if not (self.due or self.day):
+            return None
+        end = parse_when(self.due_at, False) if self.due_at else alarms.midnight(self.due or self.day)
+        early = self.day and self.due and self.day < self.due and not self.due_at and not self.rrule
+        return alarms.When(alarms.midnight(self.day) if early else end, end, end, not self.due_at)
+
     def json(self) -> dict:
         out = asdict(self)
         for inner in ("ver", "ical_uid", "extra", "uid", "day_set", "due_set"):
             del out[inner]
-        return {**out, "by": self.uid}
+        before, others = alarms.minutes(self.extra, self.when(), bool(self.rrule)) if self.extra else ([], 0)
+        return {**out, "by": self.uid, "alarms": before, "alarms_else": others}
 
 
 COLUMNS = ("id, uid, text, done, due, rank, created, updated, grp, assignee, updated_by, state, day, due_at, note, est, star,"
@@ -236,6 +246,10 @@ class TaskStore:
     def tasks_for(self, uid: str, groups: list[str]) -> list[Task]:
         """What is assigned to the person on the lists of these projects."""
         return self._tasks(f"assignee=? AND grp IN ({','.join('?' * len(groups))})", uid, *groups) if groups else []
+
+    def tasks_alarmed(self) -> list[Task]:
+        """The open ones with alarms."""
+        return self._tasks("done=0 AND extra LIKE '%BEGIN:VALARM%'")
 
     def children(self, tid: str) -> list[Task]:
         return self._tasks("parent=?", tid)
@@ -341,7 +355,7 @@ class TaskStore:
                 self.update_task(y.id, by, done=0, done_at=0)
         at = fmt(parse_when(x.due_at, False) + timedelta(days=days), False) if x.due_at else ""
         return self.update_task(tid, by, anew=True, state="", began="", day=shifted(x.day, days), due=shifted(x.due, days), due_at=at, rrule=rule,
-                                extra=retimed(x.extra, x.due_at, at))
+                                extra=alarms.retimed(x.extra, x.due_at, at))
 
     def _drop(self, x: Task) -> None:
         with self._lock:
@@ -419,25 +433,6 @@ class TaskStore:
 
 
 # ── what a client wrote that is not held here (portal/caldav.py read_vtodo): kept as it came ───────────────
-
-ALARM_AT = re.compile(r"^TRIGGER;(?:[^:]*;)?VALUE=DATE-TIME[^:]*:(\d{8}T\d{6}Z)$", re.I | re.M)
-
-
-def retimed(extra: str, was: str, at: str) -> str:
-    """A phone's alarms after the hour of a to-do changed: one set at an instant moves as far as the to-do did, and goes
-    when the to-do has no hour any more. One set by how long before is left: it follows by itself."""
-    if not extra or was == at or not was:
-        return extra
-    if not at:
-        blocks = re.split(r"(?m)^(?=BEGIN:VALARM$)", extra)
-        kept = [b if not b.startswith("BEGIN:VALARM") or not ALARM_AT.search(b.split("END:VALARM")[0]) else b.split("END:VALARM\n", 1)[-1] for b in blocks]
-        return "".join(kept)
-    by = parse_when(at, False) - parse_when(was, False)
-
-    def move(m: re.Match) -> str:
-        dt = datetime.strptime(m[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) + by
-        return m[0][: -len(m[1])] + dt.strftime("%Y%m%dT%H%M%SZ")
-    return ALARM_AT.sub(move, extra)
 
 
 # ── the service ───────────────────────────────────────────────────────────
@@ -523,9 +518,22 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
             if v.get("rrule"):
                 raise CalendarError(400, t("반복하는 할 일에는 할 날이나 기한일이 있어야 합니다."))
             v["rrule"] = ""
-        if current and "due_at" in v:
-            v["extra"] = retimed(current.extra, current.due_at, v["due_at"])
+        kept = current.extra if current else ""
+        then = as_if(uid, current, v)
+        if "alarms" in data:
+            if data["alarms"] and not then.when():
+                raise CalendarError(400, t("알림에는 할 날이나 기한일이 있어야 합니다."))
+            v["extra"] = alarms.put(kept, alarms.checked(data["alarms"], not then.due_at), bool(then.due))
+        elif kept and current:
+            at = alarms.retimed(kept, current.due_at, then.due_at)
+            at = alarms.turned(at, current.when(), then.when(), bool(then.rrule), bool(then.due)) if then.when() else alarms.put(at, ())
+            if at != kept:
+                v["extra"] = at
         return v
+
+    def as_if(uid: str, current: Task | None, v: dict) -> Task:
+        """The to-do with these fields: as it would be."""
+        return replace(current or Task("", uid, "", False, "", 0.0, 0.0, 0.0), **v)
 
     def under(tid: str, current: Task | None, uid: str, group: str) -> str:
         """The to-do another is put under: on the same list, itself under none; one with some under it goes under none."""
@@ -596,6 +604,8 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
                 "fields": {"text": {"about": "what to do, to 200 characters", "required": True}, "note": {"about": f"to {MAX_NOTE} characters"},
                            "day": {"about": "the day they mean to do it"}, "due": {"about": "the day it must be done by"},
                            "due_at": {"about": "the instant on that day, when an hour matters"}, "est": {"about": "the minutes it takes"},
+                           "alarms": {"about": "when they are told of it: a list of up to 5 numbers, the minutes before its hour, [0] at it; [] never. With no hour "
+                                               "they count from the midnight of its due day, or of the day it is meant for: -540 is nine that morning. Give none they did not ask for"},
                            "star": {"about": "true: it matters more"}, "state": {"about": "'' or doing"},
                            "began": {"about": "the instant it was begun; when it is not said, the one it is put to doing"},
                            "done": {"about": "true: checked off, with what lies under it; one that repeats stands again at its next day"},
@@ -607,14 +617,16 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
                                         "choices": {m: ", ".join(gs) for m, gs in sorted(member_of.items())}}},
                 "shows": {"blocks": "the time taken for it on the calendar", "moved": "the days it had before: field (day or due), what it was, at and by whom it was changed"}}
 
-    def read(v: dict) -> dict:
+    def read(v: dict, current: Task | None = None) -> dict:
         """Checked fields as a to-do says them."""
-        return {k: bool(x) if k in ("done", "star") else x for k, x in v.items()}
+        out = {k: bool(x) if k in ("done", "star") else x for k, x in v.items() if k != "extra"}
+        return out | ({"alarms": as_if("", current, v).json()["alarms"]} if "extra" in v else {})
 
     def task_words(x: dict) -> dict[str, str]:
         """What a person reads for the id of the to-do it lies under."""
         p = store.task(x["parent"]) if x.get("parent") else None
-        return {"parent": p.text} if p else {}
+        said = x.get("alarms") and {"alarms": alarms.words(x["alarms"], not x.get("due_at"))}
+        return ({"parent": p.text} if p else {}) | (said or {})
 
     @app.get(f"{prefix}/members")
     async def list_members(request: Request):
@@ -700,7 +712,7 @@ def mount(app: FastAPI, store, prefix: str, *, kept: things.Things, gate, body_o
         v = values(data, current, uid, current.group)
         refuse(task_refusal(uid, current, current.group, v))
         was = current.json()
-        if (held := kept.settle(request, me, before=was, after=was | {k: x for k, x in read(v).items() if k in was}, rev=str(current.seq), shared=bool(current.group), words=task_words)) is not None:
+        if (held := kept.settle(request, me, before=was, after=was | {k: x for k, x in read(v, current).items() if k in was}, rev=str(current.seq), shared=bool(current.group), words=task_words)) is not None:
             return held
         x = kept_as(uid, current, v, today_of(data))
         return things.tagged(shown(uid, [x])[0], str(x.seq))

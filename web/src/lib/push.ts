@@ -77,10 +77,10 @@ export async function thisOne(): Promise<string | null> {
 
 /** Puts away the notifications of what does not stand any more: answered, read or done, here or anywhere. */
 async function tidy(reg: ServiceWorkerRegistration): Promise<void> {
-  const up = (await reg.getNotifications()).filter(n => n.data?.tag);
+  const up = (await reg.getNotifications()).filter(n => n.data?.of);
   if (!up.length) return;
   const stands = await push.get('/standing') as Record<string, string[]>;
-  for (const n of up) if (!(n.data.ids as string[]).some(id => stands[n.data.tag]?.includes(id))) n.close();
+  for (const n of up) if (!(n.data.ids as string[]).some(id => stands[n.data.of]?.includes(id))) n.close();
 }
 
 /** Whether a subscription is for this key of the site's. One made for another brings nothing. */

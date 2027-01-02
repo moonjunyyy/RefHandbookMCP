@@ -271,10 +271,11 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
     && (await page.inputValue('dialog input[type=datetime-local] >> nth=0')) === `${todayKey}T16:00` && (await page.inputValue('dialog input[type=datetime-local] >> nth=1')) === `${todayKey}T17:00`
     && !(await page.$('.peek')) && !(await page.$('.wk-ghost')));
   await page.selectOption('dialog select[name=rrule]', 'FREQ=WEEKLY');
+  await page.selectOption('dialog select[name=alarms]', { label: '10분 전' });
   await page.click('dialog button:text-is("저장")');
   await page.waitForSelector('.wk-ev.repeats');
   step('반복 일정은 끌 수 없고 표시가 있다', (await page.$eval('.wk-ev.repeats', (e) => e.getAttribute('draggable'))) === null && (await page.$eval('.wk-ev:not(.repeats)', (e) => e.getAttribute('draggable'))) === 'true'
-    && calendarMock.events()[2].rrule === 'FREQ=WEEKLY');
+    && calendarMock.events()[2].rrule === 'FREQ=WEEKLY' && calendarMock.events()[2].alarms.join() === '10');
   await open(`/calendar?v=week&d=${todayKey}`, '.wk-body');
   step('주소로 돌아와도 주 보기다', (await texts('.cal-nav .segs button[aria-pressed="true"]')).join() === '주' && (await page.$$('.wk-col')).length === 7
     && (await page.$eval('.cal-nav > a', (a) => a.getAttribute('href'))) === `/calendar?v=week&d=${todayKey}`);
@@ -489,16 +490,23 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   // one event by the address that is its own (?e=<id>): what its name leads to on the approvals, on a to-do, in a note's head
   const monday = new Date(); monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7)); monday.setHours(10, 0, 0, 0);
   const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const kept = calendarMock.addEvent({ summary: '격주 모임', start: iso(monday), end: iso(new Date(monday.getTime() + 3600e3)), rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE' });
+  const kept = calendarMock.addEvent({ summary: '격주 모임', start: iso(monday), end: iso(new Date(monday.getTime() + 3600e3)), rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE', alarms: [1440, 15], alarms_else: 1 });
   await open(`/calendar?e=${kept.id}`, '.peek');
   step('일정 하나의 주소는 그 날에 그 일정의 카드를 연다', (await texts('.peek h2')).join() === '격주 모임' && page.url().includes('v=day') === false && (await page.$$('.wk-col')).length === 1, `${await texts('.peek h2')} ${page.url()}`);
   step('반복은 규칙이 말하는 그대로를 사람의 말로 적는다', (await texts('.peek .peek-when')).join().includes('2주마다 월·수'), JSON.stringify(await texts('.peek .peek-when')));
+  step('알림도 정한 그대로를 적는다, 폰이 정한 것까지', (await texts('.peek .peek-alarm')).join().includes('1일 전, 15분 전, 기기에서 정한 1개'), JSON.stringify(await texts('.peek .peek-alarm')));
   await page.click('.peek button:text-is("편집…")');
   await page.waitForSelector('dialog[open] select[name=rrule]');
+  const alarmNow = () => page.$eval('dialog[open] select[name=alarms]', (s) => [s.value, s.selectedOptions[0].text, s.options.length]);
+  const timedAlarm = await alarmNow();
+  await page.check('dialog[open] label.check input');
+  const wholeAlarm = await alarmNow();
+  await page.uncheck('dialog[open] label.check input');
+  step('알림의 고를 것은 종일이면 날의 시각이고, 고르지 않으면 지금대로다', timedAlarm[0] === '' && timedAlarm[1] === '1일 전, 15분 전, 기기에서 정한 1개' && wholeAlarm[0] === '' && wholeAlarm[1].startsWith('지금대로') && (await alarmNow()).join() === timedAlarm.join(), JSON.stringify([timedAlarm, wholeAlarm]));
   await page.click('dialog[open] button[type=submit]');
   await page.waitForSelector('dialog[open]', { state: 'detached' });
   await sleep(150);
-  step('고르는 넷에 없는 반복도 고침창이 바꾸지 않는다', calendarMock.events().find((e) => e.id === kept.id).rrule === 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE', calendarMock.events().find((e) => e.id === kept.id).rrule);
+  step('고르는 넷에 없는 반복과 알림도 고침창이 바꾸지 않는다', calendarMock.events().find((e) => e.id === kept.id).rrule === 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE' && calendarMock.events().find((e) => e.id === kept.id).alarms.join() === '1440,15', calendarMock.events().find((e) => e.id === kept.id).rrule);
   provoke(404);
   await open('/calendar?e=nowhere', '.cal-weeks .cal-week');
   step('없는 일정의 주소는 달력을 열고 없다고 말한다', (await texts('.flash')).join().includes('그런 일정이 없습니다'), JSON.stringify(await texts('.flash')));

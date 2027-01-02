@@ -11,7 +11,8 @@ new, and it need not remember what it said. Here that is held against what stood
 What kinds there are is the apps' to declare ([notice] of app.toml), and only the service that answers an app speaks of it: it
 signs with the key its role has on this host (portal/tokens.py), for one person at a time.
 
-    PUT    /notices/<app>/<kind>                 a service's: {standing: [{id, text, href?}]}; nginx has no way here
+    PUT    /notices/<app>/<kind>                 a service's (portal/voice.py): {standing: [{id, text, href | of, until}]}; nginx
+                                                 has no way here
 
 The person's own, behind the sign-in (audience `site`), no model's:
 
@@ -41,6 +42,7 @@ import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -51,16 +53,16 @@ from .api import ApiError, answer, bad, body, endpoint, missing, unauthorized
 from .devices import label_of
 from .facts import Facts
 from .i18n import t
-from .site import App, Notice, Site
+from .site import App, Notice, Site, speaker
+from .voice import SPEAKS, STANDS_MAX
 
 log = logging.getLogger(__name__)
 
 API = "/apps/site/api/v1/push"
-SPEAKS = "/notices"       # where the services speak; with the site's name before it, whom their signature is for
 DEVICES_MAX = 20          # one person's: of more, the one not seen for longest goes
-STANDS_MAX = 1000         # things of one kind
+EACH_MAX = 5              # notifications at once of a kind whose things have one each: of more, the last says how many
 TEXT_MAX = 400            # letters shown: a lock screen has room for fewer
-KEEP = 24 * 3600          # seconds a push service holds one for a device that is off
+KEEP = 24 * 3600          # seconds a push service holds one for a device that is off: less when it is over before
 TRIES = 3
 LATER_MAX = 30.0          # seconds to the next try, whatever the push service says
 ID = re.compile(r"[\x21-\x7e]{1,80}")
@@ -81,12 +83,6 @@ def opened(path: str) -> Any:
     db = stores.connect(path, FORM)
     db.row_factory = _row
     return db
-
-
-def speaker(site: Site, f: Facts, app: str) -> str:
-    """The role whose service answers an app, or the things in it (the to-dos are the calendar's): who may speak of it."""
-    at = next((a.upstream for a in site.apps if a.id == app), "") or next((x.upstream for x in site.things if x.app == app), "")
-    return next((role for role, port in f.ports.items() if port and at == f.upstream(role)), "")
 
 
 def _said(text: Any, lang: str) -> str:
@@ -203,9 +199,10 @@ class Notices:
         a, n = self.kind(app, kind)
         now, things = time.time(), {}
         for x in standing:
-            if not isinstance(x, dict) or not ID.fullmatch(str(x.get("id", ""))) or not (href := str(x.get("href") or n.href)).startswith("/") or href.startswith("//"):
-                raise bad("standing: things with an id, a text and, if it is another than the kind's, the page one opens (/…)")
-            things[str(x["id"])] = {"text": x.get("text"), "href": href}
+            if not isinstance(x, dict) or not ID.fullmatch(str(x.get("id", ""))) or not (href := self._opens(x, n)).startswith("/") or href.startswith("//"):
+                raise bad("standing: things with an id, a text and, if it is another than the kind's, the page one opens (/…) or the thing it is of (<kind>:<id>)")
+            until = x.get("until")
+            things[str(x["id"])] = {"text": x.get("text"), "href": href, "until": float(until) if isinstance(until, (int, float)) else now + KEEP}
         if len(things) > STANDS_MAX:
             raise bad(f"at most {STANDS_MAX} things of a kind")
         with self._lock, self.db:
@@ -215,36 +212,47 @@ class Notices:
             self.db.executemany("INSERT INTO standing VALUES (?, ?, ?, ?, ?)", [(uid, app, kind, i, now) for i in new])
         if not new or (app, kind) in self.off(uid) or not any(k == (a, n) for k in self.kinds(uid)):
             return {"new": len(new), "told": 0}
-        to = self.devices(uid)
-        for d in to:
-            self._hand_over(d, lambda d: self._message(a, n, [(i, things[i]) for i in new], d["lang"], bool(d["bare"])), f"{app}.{kind}")
+        to, of = self.devices(uid), f"{app}.{kind}"
+        last = EACH_MAX - 1 if len(new) > EACH_MAX else len(new) - 1
+        told = [(f"{of}.{i}", [i]) for i in new[:last]] + [(f"{of}.{new[last]}", new[last:])] if n.each else [(of, new)]
+        for tag, ids in told:
+            some = [(i, things[i]) for i in ids]
+            keep = max(60, min(KEEP, int(max(x["until"] for _, x in some) - now)))
+            for d in to:
+                self._hand_over(d, lambda d, some=some, tag=tag: self._message(a, n, some, tag, d["lang"], bool(d["bare"])), tag, keep)
         return {"new": len(new), "told": len(to)}
 
-    def _message(self, a: App, n: Notice, new: list[tuple[str, dict[str, Any]]], lang: str, bare: bool) -> dict[str, Any]:
-        """One notification for what is new of a kind: it takes the place of the one before."""
+    def _opens(self, x: dict[str, Any], n: Notice) -> str:
+        """The page a thing opens: the one it says; that of the thing it is of, as the app it is in declares ([kind]); the kind's."""
+        name, _, one = str(x.get("of") or "").partition(":")
+        where = next((k.href for a in self.site.apps for k in a.kinds if k.name == name), "") if one else ""
+        return str(x.get("href") or "") or where.replace("{id}", quote(one, safe="")) or n.href
+
+    def _message(self, a: App, n: Notice, new: list[tuple[str, dict[str, Any]]], tag: str, lang: str, bare: bool) -> dict[str, Any]:
+        """One notification for these: it takes the place of the one with its tag."""
         first, more = new[0][1], len(new) - 1
         if bare:
             says = t("{n}건이 있습니다. 눌러서 보세요.", n=len(new))
         else:
             says = _said(first["text"], lang) + (" " + t("그리고 {n}건 더", n=more) if more else "")
-        return self._shown(n.text("title", lang), says, n.href if more else first["href"], f"{a.id}.{n.name}", lang, [i for i, _ in new])
+        return self._shown(n.text("title", lang), says, n.href if more else first["href"], tag, lang, {"of": f"{a.id}.{n.name}", "ids": [i for i, _ in new[:20]]})
 
-    def _shown(self, title: str, says: str, href: str, tag: str, lang: str, ids: list[str]) -> dict[str, Any]:
+    def _shown(self, title: str, says: str, href: str, tag: str, lang: str, data: dict[str, Any]) -> dict[str, Any]:
         """As Declarative Web Push has it: a browser that knows it shows this by itself, any other by static/push.js."""
         static = f"{self.origin}/auth/static"
         return {"web_push": 8030, "notification": {
             "title": title, "body": says, "navigate": f"{self.origin}{href}", "lang": lang, **({"tag": tag, "renotify": True} if tag else {}),
-            "icon": f"{static}/icon-192.png", "badge": f"{static}/badge-96.png", "timestamp": int(time.time() * 1000), "data": {"tag": tag, "ids": ids[:20]}}}
+            "icon": f"{static}/icon-192.png", "badge": f"{static}/badge-96.png", "timestamp": int(time.time() * 1000), "data": data}}
 
     # ── sending ──
 
-    def _hand_over(self, d: dict[str, Any], what: Callable[[dict[str, Any]], dict[str, Any]], tag: str) -> None:
+    def _hand_over(self, d: dict[str, Any], what: Callable[[dict[str, Any]], dict[str, Any]], tag: str, keep: int) -> None:
         if self._pool is None:
-            self._deliver(d, what, tag)
+            self._deliver(d, what, tag, keep)
         else:
-            self._pool.submit(self._deliver, d, what, tag)
+            self._pool.submit(self._deliver, d, what, tag, keep)
 
-    def _deliver(self, d: dict[str, Any], what: Callable[[dict[str, Any]], dict[str, Any]], tag: str, tries: int = TRIES) -> webpush.Answer:
+    def _deliver(self, d: dict[str, Any], what: Callable[[dict[str, Any]], dict[str, Any]], tag: str, keep: int = KEEP, tries: int = TRIES) -> webpush.Answer:
         mark = i18n._current.set(d["lang"] if d["lang"] in i18n.LANGS else i18n.DEFAULT)
         try:
             data = json.dumps(what(d), ensure_ascii=False, separators=(",", ":")).encode()
@@ -252,7 +260,7 @@ class Notices:
             to = webpush.Browser(d["endpoint"], d["p256dh"], d["auth"])
             while True:
                 tries -= 1
-                got = webpush.send(data, to, self.vapid, keep=KEEP, topic=topic, transport=self.transport)
+                got = webpush.send(data, to, self.vapid, keep=keep, topic=topic, transport=self.transport)
                 if got.ok or got.later is None or tries <= 0 or self._over.wait(min(got.later, LATER_MAX)):
                     break
         except Exception as e:  # noqa: BLE001 — one browser's trouble is its own, and is read beside it
@@ -273,7 +281,7 @@ class Notices:
     def attempt(self, uid: str, did: str) -> webpush.Answer:
         """One to see that it comes: the answer is the push service's own, at once."""
         d = self.device(uid, did)
-        return self._deliver(d, lambda d: self._shown(self.title, t("알림이 이 기기로 옵니다."), "/settings#notices", "", d["lang"], []), "", tries=1)
+        return self._deliver(d, lambda d: self._shown(self.title, t("알림이 이 기기로 옵니다."), "/settings#notices", "", d["lang"], {}), "", tries=1)
 
     def close(self) -> None:
         self._over.set()

@@ -40,18 +40,20 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import caldav, membership, permissions, stores, things, todo, tokens
+from . import alarms, caldav, membership, permissions, stores, things, todo, tokens
 from .caltime import (DATE, MAX_OCCURRENCES, CalendarError, Rule, fmt, ics_time, occurrences, parse_bound, parse_rule,  # noqa: F401 — read from here too
                       parse_when)
 from .config import Settings
 from .i18n import N_, t
 from .security import SecurityHeadersMiddleware
+from .voice import Voice, heard
 
 AUDIENCE = "calendar"
 PREFIX = "/calendar/api/v1"
@@ -123,7 +125,8 @@ FORM = stores.Form("calendar", (
                                   ("assignee", "TEXT NOT NULL DEFAULT ''"))),       # the 담당: one member of the calendar's project, or none
         todo.SHARED)),
     stores.Step("0.15.0", "a to-do's day, time, note and repeat; lists over CalDAV; what goes with what", todo.APP),
-    stores.Step("0.36.0", "when a to-do was begun, and the days it had before", todo.PLANS)))
+    stores.Step("0.36.0", "when a to-do was begun, and the days it had before", todo.PLANS),
+    stores.Step("0.43.0", "an event's alarms", (stores.Columns("events", (("extra", "TEXT NOT NULL DEFAULT ''"),)),))))  # iCalendar lines (portal/alarms.py)
 MAX_DEVICES = 20  # of one person
 
 
@@ -167,13 +170,18 @@ class Event:
     ver: int = 0
     ical_uid: str = ""
     assignee: str = ""  # the 담당: a member of the calendar's project, or none
+    extra: str = ""     # its alarms, as iCalendar has them
+
+    def when(self) -> alarms.When:
+        return alarms.span(self.start, self.end, self.allday)
 
     def json(self) -> dict:
+        before, others = alarms.minutes(self.extra, self.when(), bool(self.rrule)) if self.extra else ([], 0)
         return {"id": self.id, "cal": self.cal, "summary": self.summary, "description": self.description,
                 "location": self.location, "start": self.start, "end": self.end, "allday": self.allday,
                 "rrule": self.rrule, "exdates": list(self.exdates), "status": self.status, "created": self.created,
                 "created_by": self.created_by, "updated": self.updated, "updated_by": self.updated_by, "seq": self.seq,
-                "assignee": self.assignee}
+                "assignee": self.assignee, "alarms": before, "alarms_else": others}
 
 
 class Store(todo.TaskStore):
@@ -233,7 +241,7 @@ class Store(todo.TaskStore):
     # events
     def _event(self, row: tuple) -> Event:
         return Event(row[0], row[1], row[2], row[3], row[4], row[5], row[6], bool(row[7]), row[8],
-                     tuple(json.loads(row[9])), row[10], row[11], row[12], row[13], row[14], row[15], row[16], row[17], row[18])
+                     tuple(json.loads(row[9])), row[10], row[11], row[12], row[13], row[14], row[15], row[16], row[17], row[18], row[19])
 
     def event(self, eid: str) -> Event | None:
         with self._lock:
@@ -253,10 +261,10 @@ class Store(todo.TaskStore):
         now = time.time()
         with self._lock:
             ver = self._bump(v["cal"])
-            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,'',?)",
+            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,'',?,?)",
                             (eid, v["cal"], v["summary"], v["description"], v["location"], v["start"], v["end"],
                              int(v["allday"]), v["rrule"], json.dumps(v["exdates"]), "CONFIRMED", now, by, now, by, ver,
-                             v.get("assignee", "")))
+                             v.get("assignee", ""), v.get("extra", "")))
             return self._event(self.db.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone())
 
     def update_event(self, eid: str, by: str, **v) -> Event:  # noqa: ANN003
@@ -270,9 +278,30 @@ class Store(todo.TaskStore):
                             " exdates=?, updated=?, updated_by=?, seq=seq+1, ver=? WHERE id=?",
                             (v["cal"], v["summary"], v["description"], v["location"], v["start"], v["end"], int(v["allday"]),
                              v["rrule"], json.dumps(v["exdates"]), time.time(), by, ver, eid))
-            if "assignee" in v:  # a writer that does not know of it (a device over CalDAV) leaves it as it was
-                self.db.execute("UPDATE events SET assignee=? WHERE id=?", (v["assignee"], eid))
+            for column in ("assignee", "extra"):  # a writer that does not know of one (a device over CalDAV, of the 담당) leaves it as it was
+                if column in v:
+                    self.db.execute(f"UPDATE events SET {column}=? WHERE id=?", (v[column], eid))
             return self._event(self.db.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone())
+
+    # alarms (portal/alarms.py): what rings, whose it is, and when that may be another
+    def alarmed(self) -> list[tuple[str, Event]]:
+        """The events with alarms, each with whose it is: a uid, or @<project>."""
+        with self._lock:
+            rows = self.db.execute("SELECT CASE c.kind WHEN 'group' THEN '@' || c.owner ELSE c.owner END, e.* FROM events e JOIN calendars c ON c.id = e.cal"
+                                   " WHERE e.extra != ''").fetchall()
+        return [(r[0], self._event(r[1:])) for r in rows]
+
+    def owners(self) -> set[str]:
+        """Everybody who has anything here: uids, and @<project>."""
+        with self._lock:
+            rows = self.db.execute("SELECT CASE kind WHEN 'group' THEN '@' || owner ELSE owner END FROM calendars UNION"
+                                   " SELECT CASE grp WHEN '' THEN uid ELSE '@' || grp END FROM tasks").fetchall()
+        return {r[0] for r in rows}
+
+    def mark(self) -> tuple[int, int]:
+        """Another once anything was written, here or by another process."""
+        with self._lock:
+            return self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0]
 
     def set_ical(self, eid: str, ical_uid: str) -> None:
         with self._lock:
@@ -388,9 +417,25 @@ def content_lines(lines: list[str]) -> str:
     return "\r\n".join(fold(ln) for ln in lines) + "\r\n"
 
 
-def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str = "calendar") -> str:
+def ringing(store: Store, lo: datetime, hi: datetime) -> list[alarms.Due]:
+    """Every alarm of an event or an open to-do that rings in [lo, hi)."""
+    out = []
+    for to, e in store.alarmed():
+        after, before = alarms.reach(e.extra)
+        whens = [e.when()] if not e.rrule else [alarms.span(o["start"], o["end"], e.allday) for o in expand(e, lo - after, hi + before)]
+        out += [alarms.Due("calendar", f"event:{e.id}", to, at, max(w.end, at + timedelta(hours=1)), w, e.summary)
+                for at, w in alarms.coming(e.extra, e.updated, whens, lo, hi)]
+    for x in store.tasks_alarmed():
+        w = x.when()
+        out += [alarms.Due("todo", f"task:{x.id}", x.assignee or f"@{x.group}" if x.group else x.uid, at, at + alarms.STANDS, w, x.text)
+                for at, w in alarms.coming(x.extra, x.updated, [w] if w else [], lo, hi)]
+    return out
+
+
+def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str = "calendar", ring: bool = False) -> str:
     """The calendars as an iCalendar feed: the events as kept (RRULE and EXDATE included). A UID a
-    CalDAV client gave is kept as it came; the service's own are <id>@<domain>."""
+    CalDAV client gave is kept as it came; the service's own are <id>@<domain>. `ring`: with their alarms, which are their
+    people's: a feed goes to whoever has its address."""
     names = {c.id: c.name for c in calendars}
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//m00nny//calendar//KO", "CALSCALE:GREGORIAN",
              f"X-WR-CALNAME:{escape(name)}"]
@@ -413,7 +458,7 @@ def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str =
             lines.append(f"RRULE:{parse_rule(e.rrule).text()}")  # type: ignore[union-attr]
         for x in e.exdates:
             lines.append(f"EXDATE{kind}:{ics_time(parse_when(x, e.allday), e.allday)}")
-        lines.append("END:VEVENT")
+        lines += [*(e.extra.splitlines() if ring else ()), "END:VEVENT"]
     lines.append("END:VCALENDAR")
     return content_lines(lines)
 
@@ -424,9 +469,10 @@ def ics(calendars: list[Calendar], events: list[Event], name: str, domain: str =
 def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None,  # noqa: ANN001
                projects_of: Callable[[str], set[str]] | None = None,
                members_of: Callable[[str], list[str]] | None = None,
-               rights_of: Callable[[str, str], set[str]] | None = None) -> FastAPI:
+               rights_of: Callable[[str, str], set[str]] | None = None, voice: Voice | None = None) -> FastAPI:
     """`rights_of(uid, project)`: what the person may do in the project (portal/permissions.py; the file the
-    portal writes, PORTAL_PROJECTS_POLICY, unless given — the tests give it)."""
+    portal writes, PORTAL_PROJECTS_POLICY, unless given — the tests give it). `voice`: how people are told of their alarms, under
+    this role's own key unless given."""
     s = settings or Settings()
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.calendar_db)
@@ -435,7 +481,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
     policy = permissions.Policy(s.projects_policy)
     rights_of = rights_of or (lambda uid, group: policy.rights(group, uid, group in projects_of(uid)))
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    def people() -> set[str]:
+        return {uid for o in store.owners() for uid in (members_of(o[1:]) if o.startswith("@") else (o,))}
+
+    @asynccontextmanager
+    async def life(app: FastAPI):  # noqa: ANN202
+        clock = alarms.Clock(lay=lambda lo, hi: ringing(store, lo, hi), mark=store.mark, members=members_of)
+        with heard("calendar", s, voice, [(a, alarms.KIND) for a in ("calendar", "todo")], stands=clock.stands, people=people, every=alarms.LOOK):
+            yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     app.add_middleware(SecurityHeadersMiddleware)
     from . import i18n
 
@@ -529,10 +584,22 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
                 if "assignee" in data:
                     raise CalendarError(400, t("담당은 그 프로젝트의 구성원이어야 합니다."))
                 assignee = ""  # moved here from another project's calendar: the 담당 does not come along
+        now = alarms.span(fmt(start, allday), fmt(end, allday), allday)
+        if "alarms" in data:
+            extra = alarms.put(current.extra if current else "", alarms.checked(data["alarms"], allday))
+        elif current:
+            extra = alarms.turned(current.extra if current.rrule else alarms.retimed(current.extra, current.start, fmt(start, allday)), current.when(), now, bool(rule))
+        else:
+            extra = ""
         return {"cal": cal.id, "assignee": assignee, "summary": text_field(merged, "summary", 200, required=True),
                 "description": text_field(merged, "description", 4000), "location": text_field(merged, "location", 200),
                 "start": fmt(start, allday), "end": fmt(end, allday), "allday": allday,
-                "rrule": rule.text() if rule else "", "exdates": sorted(set(exdates))}
+                "rrule": rule.text() if rule else "", "exdates": sorted(set(exdates)), "extra": extra}
+
+    def read(v: dict) -> dict:
+        """Checked fields as an event says them."""
+        out = {k: x for k, x in v.items() if k != "extra"}
+        return out | {"alarms": alarms.minutes(v["extra"], alarms.span(v["start"], v["end"], v["allday"]), bool(v["rrule"]))[0]}
 
     def refuse(why: str) -> None:
         if why:
@@ -623,6 +690,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
                            "cal": {"about": "on which calendar; the person's own when not said", "choices": cals},
                            "location": {"about": "where"}, "description": {"about": "a note, to 4000 characters"},
                            "rrule": {"about": "FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT or UNTIL, and for a weekly one BYDAY=MO,WE; empty: once"},
+                           "alarms": {"about": "when its people are told of it: a list of up to 5 numbers, the minutes before its start, [10]; [] never. Of an all-day one "
+                                               "they count from its midnight: -540 is nine that morning, 900 nine the day before. Give none they did not ask for"},
                            "exdates": {"about": "the starts of a repeating one's times that do not take place, the whole list"},
                            "assignee": {"about": "on a project's calendar, the one member it is given to; empty: nobody",
                                         "choices": {m: ", ".join(gs) for m, gs in sorted(member_of.items())}}},
@@ -632,7 +701,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         """What a person reads for a calendar's id, and for the end of an all-day event: the last day of it."""
         c = store.calendar(x["cal"])
         last = {"end": fmt(parse_when(x["end"], True) - timedelta(days=1), True)} if x["allday"] else {}
-        return {"cal": c.name if c else x["cal"], **last}
+        return {"cal": c.name if c else x["cal"], **last, **({"alarms": alarms.words(x["alarms"], x["allday"])} if x["alarms"] else {})}
 
     @app.options(f"{PREFIX}/events")
     async def what_an_event_is(request: Request):
@@ -664,7 +733,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         v = event_values(uid, data)
         on = store.calendar(v["cal"])
         refuse(event_refusal(uid, on, "", v["assignee"]))
-        if (held := kept.settle(request, me, after=v, shared=on.kind == "group", words=event_words)) is not None:
+        if (held := kept.settle(request, me, after=read(v), shared=on.kind == "group", words=event_words)) is not None:
             return held
         e = store.add_event(uid, **v)
         return things.tagged(e.json(), str(e.seq), 201)
@@ -690,7 +759,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         src, dst = store.calendar(e.cal), store.calendar(v["cal"])
         before = e.assignee if (src.kind, src.owner) == (dst.kind, dst.owner) else ""  # moved to another owner: its 담당 there is set anew
         refuse(event_refusal(uid, dst, before, v["assignee"]))
-        if (held := kept.settle(request, me, before=e.json(), after=v, rev=str(e.seq), shared="group" in (src.kind, dst.kind), words=event_words)) is not None:
+        if (held := kept.settle(request, me, before=e.json(), after=read(v), rev=str(e.seq), shared="group" in (src.kind, dst.kind), words=event_words)) is not None:
             return held
         e = store.update_event(eid, uid, **v)
         return things.tagged(e.json(), str(e.seq))
