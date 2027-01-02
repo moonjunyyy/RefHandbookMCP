@@ -819,7 +819,7 @@ export async function calendar(): Promise<void> {
         stuck(groupHead(button(dayWord(k, today), () => show('day', k), 'link'))),  // the frame's name of a day; it stays while its events are read (R38)
         h('div', { class: 'day-list' }, days[k].slice().sort(byTime).map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))));
     });
-    const end = h('div', { class: 'long-end', 'aria-hidden': 'true' });  // the next days as the list's end comes (R39)
+    const end = h('div', { class: 'long-end', 'aria-hidden': 'true' });  // the next days as the list's end comes (R35)
     replace(list, [...(groups.length ? groups : [empty(t('일정이 없습니다.'))]), listDays < LIST_MAX && end]);
     if (listDays < LIST_MAX) ahead(end, () => { if (!end.isConnected) return; listDays = Math.min(LIST_MAX, listDays + LIST_DAYS); return refresh(); });
   }

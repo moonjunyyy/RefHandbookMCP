@@ -440,7 +440,7 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   const firstSpan = reads.length ? spanDays(reads[0]) : 0;
   await page.evaluate(() => document.querySelector('.cal-list .long-end')?.scrollIntoView());
   await sleep(600);
-  step('목록의 끝에 닿으면 목록이 읽는 날이 늘어난다: 누를 단추 없이 (C45, frame R39)', firstSpan > 0 && spanDays(reads[reads.length - 1]) > firstSpan, `${firstSpan} → ${reads.length ? spanDays(reads[reads.length - 1]) : '-'}`);
+  step('목록의 끝에 닿으면 목록이 읽는 날이 늘어난다: 누를 단추 없이 (C45, frame R35)', firstSpan > 0 && spanDays(reads[reads.length - 1]) > firstSpan, `${firstSpan} → ${reads.length ? spanDays(reads[reads.length - 1]) : '-'}`);
   page.off('request', onRead);
   await page.keyboard.press('y');
   await page.waitForSelector('.cal-year .month');

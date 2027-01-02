@@ -6,7 +6,6 @@ import { h, num, replace, seeker } from '/auth/static/site.js';
 import { long } from './long';
 import type { Child } from '/auth/static/site.js';
 import { t } from './i18n';
-import { long, seeker } from './long';
 import { picks } from './picks';
 
 export interface One {

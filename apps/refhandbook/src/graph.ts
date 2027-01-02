@@ -462,7 +462,7 @@ export async function graph(): Promise<void> {
     button(shortName(n.title), () => pick(n.id), 'link'), h('span', { class: 'muted small' }, String(n.n ?? 0)));
   const found = h('ul', { class: 'kg-topics' });
   function narrow(): void {
-    const sought = seeker(find.value), some = [...topics].filter(n => sought(n.title)).sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
+    const sought = seeker(find.value), some = [...topics].filter(n => !sought || sought(n.title)).sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
     replace(found, some.length ? some.map(row) : h('li', { class: 'muted' }, t('그런 주제가 없습니다.')));
   }
   find.addEventListener('input', narrow);

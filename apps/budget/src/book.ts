@@ -172,7 +172,7 @@ export async function book(): Promise<void> {
       tools: [g && button(t('모두 보기'), () => pick(null), 'link'), mayPlan && g?.category && button(g.plan === null ? t('계획 적기…') : t('계획 편집…'), () => askPlan(g.category, g.plan, picked!.side), 'secondary'), mayPlan && !g && button(t('계획 추가…'), () => askPlan('', null, 'out'), 'secondary')] });
     const items = h('ul', { class: 'budget-items' });
     replace(rows, (list.length > 0 || g || view.out.length + view.in.length > 0) && its, list.length > 0 && items);
-    if (list.length) long(items, list, i => item(i, !g), { same: true });  // all of them, drawn as the end comes (R39)
+    if (list.length) long(items, list, i => item(i, !g), { same: true });  // all of them, drawn as the end comes (R35)
   }
   function item(i: Item, whose: boolean): HTMLElement {
     const li = h('li'), note = href('note', `${mine.vault}/${i.path}`);

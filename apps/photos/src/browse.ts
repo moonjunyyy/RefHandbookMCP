@@ -4,16 +4,15 @@
 // like any other: what the files app does with one — download, move, rename, delete, send into a folder — is done here too, by
 // the same file view (web/shared/1/explorer.ts), and each is a press away there.
 
-import { act, api, button, choice, dialog, empty, flash, go, goesItself, h, help as help_, keeps, keys, main, menu, menuButton, message, num, onMenu, replace, stick, stood, tag, title } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, go, goesItself, h, help as help_, keeps, keys, main, menu, menuButton, message, num, onMenu, replace, seeker, stick, stood, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { dated } from '/apps/site/shared/1/dated.js';
-import { ahead, long } from '/apps/site/shared/1/long.js';
+import { ahead } from '/apps/site/shared/1/long.js';
 import type { Span } from '/apps/site/shared/1/dated.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
 import type { Change, Entry, Move } from '/apps/site/shared/1/explorer.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
-import { seeker } from '/apps/site/shared/1/long.js';
 import { take } from '/apps/site/shared/1/take.js';
 import { dropped } from '/apps/site/shared/1/upload.js';
 import { bar as readBar, came, finished, forget, goesOn, open, placeOf, readHref, wayOf } from './book';
@@ -41,6 +40,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   let folder = asked.get('folder') ?? '', deep = asked.has('all'), byTime = asked.get('by') === 'time', like: number | null = Number(asked.get('like')) || null, where: Where = NONE;
   let own: { look: string } | { picture: string } | null = null, face = '';  // a photo of the person's own that is searched by
   let all: Photo[] = [], total = 0, turn = 0, loading = false, upTo = 0, named = asked.get('at') ?? '';  // the photo that is come for
+  let spans: Span[] | undefined;  // the days of all that is asked for, where it is by the time it was taken (R38)
   let before = 0;  // how many stood here before what is being drawn again
   // one who comes back finds as many as there were, and what was looked for
   const of = `photos-${id}`, sought = stood(`${of} where`);
@@ -75,7 +75,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     const mine = turn;
     try {
       const n = Math.max(PAGE, upTo && upTo + 24, before, back_ - all.length);
-      const d = await photos.post(`/${id}/find`, flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) });
+      const d = await photos.post(`/${id}/find`, { ...(flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) }), ...(timed() && !all.length ? { spans: true } : {}) });
       if (mine !== turn) return;
       if (before) { replace(grid); grid.inert = false; before = 0; }
       total = d.total;
@@ -86,7 +86,10 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       grid.append(...next.map((p, i) => tree.drag(cell(id, p, { open: show, more: () => photoMenu(p), pick: !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
         { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedAll() : [e]) })));
       if (all.length >= back_ || all.length >= total) back_ = 0;
-      if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
+      // by their days, the rail the whole of it, and it goes to a day not yet here by bringing the photos up to it in (R38)
+      const cells = [...grid.querySelectorAll<HTMLElement>(':scope > .shot')];
+      dated(grid, timed() ? all.map((p, k) => ({ el: cells[k], at: p.taken })) : [], { zone: 'UTC', spans, total, reach: i => { upTo = i + 1; void more(); } });
+      if (upTo && (all.length >= upTo || all.length >= total)) { const at = cells[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
     } catch (e) { if (mine === turn) { replace(note, empty(message(e))); total = 0; } } finally { loading = false; }
     if (mine === turn && end.isConnected && (upTo || back_ || end.getBoundingClientRect().top < innerHeight + 800) && all.length < total) void more();
@@ -97,7 +100,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   /** What is asked for now, from its beginning. `same`: it is what stood here already, a little otherwise, and stands until that is there. */
   function again(same = false): void {
     before = same ? all.length : 0;
-    turn++; loading = false; all = []; total = 0; picked.clear();
+    turn++; loading = false; all = []; total = 0; spans = undefined; picked.clear();
     if (!before) replace(grid);
     grid.inert = before > 0;
     showPicked();
@@ -379,7 +382,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     else if (f) void byOwn(f);
     else if (takes()) send();
   });
-  ahead(end, more);  // the next photos as the end comes (R39)
+  ahead(end, more);  // the next photos as the end comes (R35)
   keys([{ key: 'Escape', label: t('고르기 해제'), run: pickNone, when: () => picked.size > 0 },
     { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick([...(flat() ? [] : (here()?.kids ?? []).map(n => `/${n.path}`)), ...all.filter(p => !zipOf(p.folder)).map(p => p.id)]), when: () => all.length > 0 || !tiles.hidden },
     { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedAll()), when: () => picked.size > 0 && !lib.ro },

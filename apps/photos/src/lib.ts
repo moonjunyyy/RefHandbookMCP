@@ -1,8 +1,7 @@
 // What the pages of the photo folders share: the library as the service says it, the small pictures (several in one answer), a
 // grid of photos, a photo as large as the window, and the picking of a folder.
 
-import { seeker, act, api, dialog, go, h, menu, moment, num, pageHead, replace, tag } from '/auth/static/site.js';
-import { long } from '/apps/site/shared/1/long.js';
+import { act, api, go, h, menu, menuButton, moment, num, onMenu, pageHead } from '/auth/static/site.js';
 import type { AppContext, Child, Json, MenuSection } from '/auth/static/site.js';
 import { into } from '/apps/site/shared/1/into.js';
 import type { Dir, Offers } from '/apps/site/shared/1/into.js';
@@ -202,27 +201,13 @@ export const filesOf = (lib: Library): string => `/vault/api/v1/storage/${lib.pl
 
 // ── picking a folder ──────────────────────────────────────────────────────
 
-/** A folder of the library picked by its name, or a new one written (`make`). `any`: not those photos are suggested into alone;
- * `top`: the library's own too. */
-export async function pickFolder(lib: Library, title: string, { now = '', make = false, any = false, top = false, ok }: { now?: string; make?: boolean; any?: boolean; top?: boolean; ok?: string } = {}): Promise<string | null> {
-  const field = h('input', { type: 'text', autocomplete: 'off', value: now, placeholder: make ? t('폴더 이름으로 찾거나 새 이름 쓰기') : t('폴더 이름으로 찾기'), 'aria-label': t('폴더') });
-  const list = h('ul', { class: 'folder-pick', role: 'listbox', 'aria-label': t('폴더') });
-  const said = h('p', { role: 'status', class: 'muted small' });
-  const clean = (): string => field.value.split('/').map(x => x.trim()).filter(Boolean).join('/');
-  let chosen: string | null = now || null;
-  const draw = (): void => {
-    const sought = seeker(field.value), may = any ? [...nodes(lib).values()].filter(n => (n.path || n.own || top) && !zipOf(n.path)).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => sought(f.path));
-    const exact = may.some(f => f.path === clean());
-    chosen = exact ? clean() : make && clean() ? clean() : null;
-    long(list, exact ? may : fit, f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },  // all of them, as the end comes (R39)
-      h('button', { type: 'button', onclick: () => { field.value = f.path; draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, folderName(f.path)), h('span', { class: 'badge' }, num(f.n)))), { same: true });
-    list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-    const twin = chosen !== null && !exact && may.find(f => f.path.toLowerCase() === chosen!.toLowerCase());  // two folders, easily taken for one
-    replace(said, chosen === null ? (clean() && t('그런 폴더가 없습니다.')) : !exact && [tag(t('새 폴더')), ' ', chosen, twin && [' · ', t('대소문자만 다른 폴더가 있습니다:'), ' ', h('button', { type: 'button', class: 'link', onclick: () => { field.value = twin.path; draw(); } }, twin.path)]]);
-  };
-  field.addEventListener('input', draw);
-  draw();
-  const body = h('div', { class: 'folder-picker' }, field, said, list);
-  if (!await dialog(title, body, { ok: ok ?? t('고르기') })) return null;
-  return chosen;
+/** A folder of the library, in the one window there is for that (web/shared/1/into.ts), or a new one (`make`). `top`: the library's own too;
+ * `near`: where the tree is open at first; `offers`: what speaks for some of them (offer.ts). */
+export async function pickFolder(lib: Library, title: string, { now = '', near, make = false, top = false, ok, offers, say }: { now?: string; near?: string; make?: boolean; top?: boolean; ok?: string; offers?: Promise<Offers[]>; say?: Child } = {}): Promise<string | null> {
+  const dir = (n: Node): Dir => ({ path: n.path, name: n.name, leaf: !n.kids.some(k => !zipOf(k.path)), note: [n.book ? t('책') : n.waiting ? t('새 사진') : lib.leave.some(x => under(n.path, x)) && t('제외'), num(n.all)].filter(Boolean).join(' · ') });
+  const in_ = (path: string): Node[] => (nodeOf(lib, path)?.kids ?? []).filter(n => !zipOf(n.path)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  const all: Dir[] = [], walk = (path: string): void => { for (const n of in_(path)) { all.push(dir(n)); walk(n.path); } };
+  walk('');
+  const to = await into(title, { list: path => in_(path).map(dir), all, now: now || null, near, make, top: top ? { name: folderName('') } : undefined, offers, say }, ok ?? t('고르기'));
+  return to && to.path;
 }

@@ -115,7 +115,7 @@ export async function records(): Promise<void> {
     if (s) p.set('q', search.value);
     if (kind) p.set('kind', kind);
     history.replaceState(history.state, '', location.pathname + (p.toString() ? `?${p}` : ''));
-    const list = all.filter(r => (kind === RETIRED ? r.state === RETIRED : r.state !== RETIRED && (!kind || r.kind === kind)) && (!s || `${r.name} ${r.description}`.toLowerCase().includes(s)));
+    const list = all.filter(r => (kind === RETIRED ? r.state === RETIRED : r.state !== RETIRED && (!kind || r.kind === kind)) && (seeker(search.value)?.(r.name, r.description) ?? true));
     replace(body, list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'records' },
       h('thead', null, h('tr', null, [t('이름'), t('종류'), t('상태'), t('바뀐 때'), t('다음')].map(x => h('th', null, x)))),
       h('tbody', null, list.map(r => h('tr', null,

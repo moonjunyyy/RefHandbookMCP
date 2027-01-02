@@ -42,7 +42,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
   const shown = (c: Card) => {
     const q = search.value.trim(), sought = seeker(q);
     return (!chip || c.tags.includes(chip))
-      && sought(c.title, c.description, c.about, c.tags.join(' '), c.links.map(l => l.label).join(' '));
+      && (!sought || sought(c.title, c.description, c.about, c.tags.join(' '), c.links.map(l => l.label).join(' ')));
   };
 
   /** An added app: its mark and name open it; its menu has its page and the way out. */
