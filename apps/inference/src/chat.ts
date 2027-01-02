@@ -46,11 +46,12 @@ interface Settings { system: string; temperature: number | null; top_p: number |
 /** A preset of the instruction: the site's (presets/presets.json beside the app's module: its text in `file`) or the
  * person's own (`system`). */
 interface Preset { id?: string; title: string; about?: string; file?: string; system?: string }
-/** A turn. An answer says the model that wrote it (`by`), and on a key the run that did (`run`): `pending` while it goes
- * on; `outcome` where the run handed in less than an answer (partial, failed). */
+/** A turn. An answer says the model that wrote it (`by`), and on a key the run that did (`run`): `pending` while it is
+ * not answered yet, `writing` once it is and the run goes on (the handbook's work) — each kept, so that the conversation,
+ * opened again, follows the run on to its end; `outcome` where the run handed in less than an answer (partial, failed). */
 interface Turn {
   role: 'user' | 'assistant'; content: string; at: number; stopped?: boolean; cut?: boolean; error?: string;
-  by?: string; run?: string; pending?: boolean; outcome?: string;
+  by?: string; run?: string; pending?: boolean; writing?: boolean; outcome?: string;
   /** What the model on a key showed of its thinking while it answered (app.toml [values] thinking). */
   thinking?: string;
   /** What the person attached to it, in their sandbox (onkey.ts). */
@@ -208,9 +209,6 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   let mine: Offered[] | null = null;  // the person's keys with their models; null: the agents are not reached
   let looked = false;
   let busy: AbortController | null = null;
-  // the runs on a key that have answered and still do the handbook's work: followed under their answer, the composer free
-  // (local-inference U68 T107); not kept, as the answer is
-  const writing = new Set<string>();
   let boxes: ReturnType<typeof sandboxes> | null = null;  // the person's sandboxes, asked once
   const boxesOf = (): ReturnType<typeof sandboxes> => (boxes ??= sandboxes());
   let shelf: Promise<Preset[]> | null = null;  // the site's presets, read once
@@ -583,7 +581,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       item.dataset.run = turn.run;
       if (turn.pending) item.setAttribute('aria-busy', 'true');
       const at = href('run', turn.run);  // the run's page (refhandbook's kind)
-      const going = turn.pending || writing.has(turn.run);
+      const going = turn.pending || turn.writing;
       item.append(h('p', { class: 'chat-run small muted' },
         going && h('span', { class: 'chat-run-state' }, turn.pending ? t('실행을 기다리는 중') : t('답했습니다 · 핸드북에 적는 중')),
         going && at && ' · ', at && link(at, t('실행 보기'))));
@@ -732,13 +730,14 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
    * leaves it going, and the reply waiting for it. Once its block has answered, the turn is answered: the composer is free
    * again and the run is followed on under the answer while it does the handbook's work, and what comes after is drawn
    * with it — the pictures, the thinking —, never an error over the answer (the run's page says how it ended; local-inference
-   * U68 T107, T110). */
+   * U68 T107, T110). Both waits are kept with the turn (`pending`, `writing`), and a page that leaves either leaves it to
+   * the conversation opened again: one that has answered is followed on the same way (T119). */
   async function followRun(c: Chat, reply: Turn, ctl: AbortController): Promise<void> {
     const run = reply.run as string;
     let left = false;
     let ended = false;
     let failed = '';
-    let answered = false;  // its block has answered: the person goes on, and a later turn's run is the conversation's
+    let answered = !reply.pending;  // its block has answered: the person goes on, and a later turn's run is the conversation's
     const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
     const itemOf = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"]`);
     let frameAsked = 0;
@@ -771,7 +770,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
         if (b?.reply && !answered && !ENDED.includes(x.phase)) {  // answered: the turn is, and the person may go on
           answered = true;
           reply.content = b.reply;
-          writing.add(run);
+          reply.writing = true;
           void stand(c, reply, ctl);
         }
       }, ctl.signal, values.look);
@@ -795,7 +794,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       }
     }
     if (left && !ended) return;  // the run goes on; the reply waits for it in the store
-    writing.delete(run);
+    delete reply.writing;
     if (answered) {  // the turn was answered before: what came after is drawn with it, and nothing else is touched
       await save(c);
       if (log.isConnected && !busy) drawLog();
@@ -958,8 +957,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   }, { passive: true, signal: left.signal });
   rail.show();
   void look();
-  // an answer on a key that was still being written when the page was left: followed on; one never started, dropped
+  // an answer on a key that was still being written when the page was left: followed on; one never started, dropped;
+  // one answered whose run went on: followed on to its end, the composer free (local-inference T119)
   const last = current?.messages[current.messages.length - 1];
+  for (const turn of current?.messages ?? []) if (turn.writing && turn.run && current) void followRun(current, turn, new AbortController());
   if (current && last?.pending && last.run) void followRun(current, last, busyOn());
   else if (current && last?.pending) { dropTurn(current, last); drawLog(); }
   if (!coarse()) field.focus();
