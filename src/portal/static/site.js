@@ -1118,12 +1118,12 @@ function openBar() {
     more.hidden = !off.length;
     replace(rest, off.map(openLink));
   };
-  const lay = fits(bar, all, fill);
+  const lay2 = fits(bar, all, fill);
   refit = () => {
     more.hidden = true;
-    lay();
+    lay2();
     if (!more.hidden) {
-      lay();
+      lay2();
     }
   };
   fill();
@@ -1769,6 +1769,36 @@ function seeker(text) {
   const words2 = folded(text).split(/\s+/).filter(Boolean);
   return (...said2) => !words2.length || ((s) => words2.every((w) => s.includes(w)))(folded(said2.filter((x) => x !== null && x !== void 0 && x !== false).join(" ")));
 }
+const bars$1 = /* @__PURE__ */ new Set();
+let asked = 0;
+const sized = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => later()) : null;
+function stick(bar) {
+  bar.classList.add("stuck");
+  bars$1.add(bar);
+  sized?.observe(bar);
+  const top = document.querySelector("body > header");
+  if (top) sized?.observe(top);
+  later();
+  return bar;
+}
+function later() {
+  if (!asked) asked = requestAnimationFrame(lay);
+}
+function lay() {
+  asked = 0;
+  const root = document.documentElement, head = parseFloat(getComputedStyle(root).getPropertyValue("--head-h")) || 0;
+  const on2 = [...bars$1].filter((b) => b.isConnected || (bars$1.delete(b), sized?.unobserve(b), false)).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+  let at = head;
+  for (const b of on2) {
+    b.style.removeProperty("top");
+    if (b.hidden || getComputedStyle(b).position !== "sticky") continue;
+    b.style.top = `${at}px`;
+    at += Math.round(b.getBoundingClientRect().height);
+  }
+  if (at > head) root.style.setProperty("--stuck", `${at}px`);
+  else root.style.removeProperty("--stuck");
+}
+if (typeof window !== "undefined") window.addEventListener("resize", later, { passive: true });
 function href(kind, id = "") {
   if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
   return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
@@ -2619,6 +2649,7 @@ export {
   spanStyle,
   stand,
   stats,
+  stick,
   store,
   svg,
   t,

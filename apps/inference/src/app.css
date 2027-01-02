@@ -47,7 +47,7 @@ form.chat-edit.chat-edit { display: grid; gap: var(--s2); max-width: none; margi
 .chat-turn > .actions { margin: var(--s2) 0 0; }
 .chat-turn > .chat-run { margin: var(--s1) 0 0; }  /* the run that answered on a key: how far it is, and its page */
 form.chat-compose.chat-compose { max-width: none; }  /* as wide as the turns over it, not as a form's fields */
-.chat-compose { position: sticky; bottom: 0; display: grid; gap: var(--s2); padding: var(--s2) 0; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }  /* the turns go under it: the header's ground */
+.chat-compose { position: sticky; bottom: 0; z-index: var(--layer-bar); display: grid; gap: var(--s2); padding: var(--s2) 0; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }  /* the turns go under it: the header's ground */
 .chat-compose textarea { width: 100%; min-height: 4.8em; max-height: 40vh; resize: vertical; }
 .chat-compose .actions { justify-content: space-between; margin: 0; }
 .chat-compose .actions > span { display: inline-flex; gap: var(--s2); }

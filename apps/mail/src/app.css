@@ -29,7 +29,7 @@ ul.mail-rows:empty { display: none; }
 .mail.open .mail-rows a { grid-template-columns: minmax(0, 1fr) auto; }
 .mail.open .mail-line { grid-row: 2; } .mail.open .mail-begins { display: none; }
 .mail.open .mail-more { grid-row: 2; justify-content: end; } .mail.open .mail-rule { display: none; }
-@media (min-width: 1101px) { .mail.open .mail-list { position: sticky; top: calc(var(--head-h, 0px) + var(--s3)); max-height: calc(100vh - var(--head-h, 0px) - 2 * var(--s3)); overflow: auto; overscroll-behavior: contain; } }
+@media (min-width: 1101px) { .mail.open .mail-list { position: sticky; top: var(--side-top); z-index: var(--layer-side); max-height: calc(100vh - var(--side-top) - var(--s3)); overflow: auto; overscroll-behavior: contain; } }
 @media (max-width: 1100px) {
   .mail.open { grid-template-columns: minmax(0, 1fr); }
   .mail.open .mail-list { display: none; }

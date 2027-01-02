@@ -4,10 +4,10 @@
 // like any other: what the files app does with one — download, move, rename, delete, send into a folder — is done here too, by
 // the same file view (web/shared/1/explorer.ts), and each is a press away there.
 
-import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, seeker, tag, title } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, seeker, stick, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
-import { dated, stuckUnder } from '/apps/site/shared/1/dated.js';
+import { dated } from '/apps/site/shared/1/dated.js';
 import { ahead, long } from '/apps/site/shared/1/long.js';
 import type { Span } from '/apps/site/shared/1/dated.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
@@ -355,7 +355,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   }
   const side = beside(page, h('div', null, find, list), list, t('폴더'));
   const body = h('div', { class: 'photos-body' }, way, bar, tiles, note, grid, end);
-  stuckUnder(bar, body);  // the days' heads stay under the bar of what is picked
+  stick(bar);  // under the header, the days' heads under it (R41)
   page.append(side.el, body);
 
   // files dropped onto a folder go into it; onto the photos, into the folder that is open — but one photo may be there to be
