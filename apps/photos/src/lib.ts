@@ -4,17 +4,22 @@
 import { seeker, act, api, dialog, go, h, menu, moment, num, pageHead, replace, tag } from '/auth/static/site.js';
 import { long } from '/apps/site/shared/1/long.js';
 import type { AppContext, Child, Json, MenuSection } from '/auth/static/site.js';
-import { mark } from '/apps/site/shared/1/filekind.js';
+import { into } from '/apps/site/shared/1/into.js';
+import type { Dir, Offers } from '/apps/site/shared/1/into.js';
 import { picks } from '/apps/site/shared/1/picks.js';
 import { take } from '/apps/site/shared/1/take.js';
 import { icon, whole } from '/apps/site/shared/1/whole.js';
 import type { Act } from '/apps/site/shared/1/whole.js';
 import type { How } from './reader';
 import { fullOf, pageOf } from './paths';
-import { nodes, zipOf } from './tree';
+import { away, send } from './put';
+import { AWAY, FILE, LIKE, MOVE } from './signs';
+import { nodeOf, under, zipOf } from './tree';
+import type { Node } from './tree';
 import { t } from './i18n';
 
 export const API = '/photos/api/v1/libraries';
+export const TRASH = '.trash';  // of the storage place (portal/filecore.py)
 export const photos = api(API);
 
 export interface Photo { id: number; name: string; folder: string; width: number; height: number; taken: number | null; own: boolean; camera: string; at: [number, number] | null; near?: number;
@@ -125,29 +130,34 @@ export function thumb(lib: string, id: number, alt = ''): HTMLImageElement {
 
 export interface Cell { el: HTMLElement; box: HTMLButtonElement }
 
-/** A photo's cell: its picture, which opens it, and — where it can be picked (`pick`) — whether it is, at its corner. While some
- * are picked a press picks (`hand`), and the way to see one large is at its other corner. */
-export function cell(lib: string, p: Photo, { open, pick = false, picked = false, marks }: { open: (p: Photo) => void; pick?: boolean; picked?: boolean; marks?: Child }): HTMLElement {
+/** A photo's cell: its picture, which opens it, its menu at the foot and under the right button, and — where it can be picked (`pick`) — whether
+ * it is, at its corner. While some are picked a press picks (`hand`), and the way to see one large is at its other corner. */
+export function cell(lib: string, p: Photo, { open, more, pick = false, picked = false, marks }: { open: (p: Photo) => void; more: () => MenuSection[]; pick?: boolean; picked?: boolean; marks?: Child }): HTMLElement {
   const words = [p.name, when(p)].filter(Boolean).join(' · ');
   const el = h('li', { class: 'shot', 'data-photo': p.id }, h('button', { type: 'button', class: 'shot-open', title: words, 'aria-label': words, onclick: () => open(p) }, thumb(lib, p.id)), marks);
-  if (pick) el.append(h('button', { type: 'button', class: 'shot-pick', role: 'checkbox', 'aria-checked': String(picked), 'aria-label': t('{name} 고르기', { name: p.name }) }),
+  if (pick) el.append(pickMark(p.name, picked),
     h('button', { type: 'button', class: 'shot-large', 'aria-label': t('{name} 크게 보기', { name: p.name }), title: t('크게 보기'), onclick: () => open(p) }, icon(LARGE)));
+  el.append(menuButton(more, t('{name} 의 메뉴', { name: p.name })));
   el.classList.toggle('picked', picked);
-  return el;
+  return onMenu(el, more);
 }
+/** The mark at the corner of what can be picked: a photo, or a folder among them. */
+export const pickMark = (name: string, picked: boolean): HTMLElement => h('button', { type: 'button', class: 'shot-pick', role: 'checkbox', 'aria-checked': String(picked), 'aria-label': t('{name} 고르기', { name }) });
+const THING = '.shot, .cover', idOf = (el: HTMLElement): string => el.dataset.photo ?? `/${el.dataset.folder}`;
 const LARGE = 'M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L20 20M10.5 7.5v6M7.5 10.5h6';
 export const setPicked = (el: Element, on: boolean): void => { el.classList.toggle('picked', on); el.querySelector('.shot-pick')?.setAttribute('aria-checked', String(on)); };
 
-/** The photos of a grid under the one hand there is for them (web/shared/1/picks.ts, docs/frame.md §1.7 R34), wherever they stand:
+/** The photos of a grid under the one hand there is for them (web/shared/1/picks.ts, docs/frame.md §1.7 R34), wherever they stand — and the covers
+ * of folders among them, each by its way with a stroke before it (`/2024/05`), which a mouse carries off at once as long as nothing is picked:
  * a press opens one, and picks it once the person has begun to pick; drawn over, they are picked. `all`: they come picked, and the ones
  * that are taken out fade (`begun`: whether one was); `single`: one of them is, by its mark alone.
  * What it gives shows on each whether it is picked: after any change of the pick that is not the hand's own. */
-export function hand(grid: HTMLElement, o: { picked(): Iterable<number>; pick(now: Set<number>): void; all?: boolean; begun?(): boolean; single?: boolean; carried?: boolean }): () => void {
+export function hand<K extends number | string = number>(grid: HTMLElement, o: { picked(): Iterable<K>; pick(now: Set<K>): void; all?: boolean; begun?(): boolean; single?: boolean; carried?: boolean }): () => void {
   const choosing = (): boolean => grid.classList.contains('choosing'), ids = (): Set<string> => new Set([...o.picked()].map(String));
-  const show = (): void => { const now = ids(); grid.classList.toggle('choosing', o.begun ? o.begun() : now.size > 0); grid.classList.toggle('always', !!o.all); for (const el of grid.querySelectorAll<HTMLElement>('.shot')) setPicked(el, now.has(el.dataset.photo!)); };
-  picks(grid, { one: '.shot', id: el => el.dataset.photo!, opens: '.shot-open', fixed: el => !el.querySelector('.shot-pick'), begun: o.begun, single: o.single, carried: o.carried,
-    picked: ids, pick: now => { o.pick(new Set([...now].map(Number))); show(); } });
-  grid.addEventListener('dblclick', ev => { const x = (ev.target as Element).closest('.shot-open'); if (x && choosing()) x.parentElement!.querySelector<HTMLElement>('.shot-large')?.click(); });
+  const show = (): void => { const now = ids(); grid.classList.toggle('choosing', o.begun ? o.begun() : now.size > 0); grid.classList.toggle('always', !!o.all); for (const el of grid.querySelectorAll<HTMLElement>(THING)) setPicked(el, now.has(idOf(el))); };
+  picks(grid, { one: THING, id: idOf, opens: '.shot-open, .cover-open', light: el => el.matches('.cover'), fixed: el => !el.querySelector('.shot-pick'), begun: o.begun, single: o.single, carried: o.carried,
+    picked: ids, pick: now => { o.pick(new Set([...now].map(x => (x.startsWith('/') ? x : Number(x)) as K))); show(); } });
+  grid.addEventListener('dblclick', ev => { const x = (ev.target as Element).closest<HTMLElement>('.shot-open, .cover-open'); if (!x || !choosing()) return; if (x.matches('a')) go(x.getAttribute('href')!); else x.parentElement!.querySelector<HTMLElement>('.shot-large')?.click(); });
   return show;
 }
 
@@ -158,15 +168,28 @@ export function openPhoto(lib: Library, all: Photo[], p: Photo, acts: Act[] = []
 let site: AppContext | null = null;
 /** The page is one of this site: what leads from a photo to another app is asked of it. */
 export const within = (ctx: AppContext): void => { site = ctx; };
-/** What can be done with a photo, in the one order it has wherever one is shown: seen large, what the page itself is for (`own`), where else
- * it leads, and — where it may be — put away. */
-export function menuOf(lib: Library, all: Photo[], p: Photo, { own = [], large = () => openPhoto(lib, all, p), drop }: { own?: MenuSection[]; large?: () => void; drop?: () => void | Promise<unknown> } = {}): MenuSection[] {
-  const tab = (href: string) => (): void => { window.open(href, '_blank', 'noopener'); }, file = site && fileHref(lib, pathOf(lib, p), site);
+const tab = (href: string): void => { window.open(href, '_blank', 'noopener'); };
+/** Where one of a library's photos stands among the others of its folder. */
+export const standsAt = (lib: Library, p: Photo): string => `${pageOf(lib.id)}?${new URLSearchParams({ ...(p.folder ? { folder: p.folder } : {}), at: p.name })}`;
+/** What can be done with a photo, in the one order it has wherever one is shown (the file view's too, explorer.ts `menu`): seen large, what the
+ * page itself is for (`own`), what becomes of it, where else it leads, and — apart — put away. `after`: the page changes files, and is told. */
+export function menuOf(lib: Library, all: Photo[], p: Photo, { own = [], large = () => openPhoto(lib, all, p, actsOf(lib, all)), after, drop = after && (() => away(lib, [p], after)) }: { own?: MenuSection[]; large?: () => void; after?: () => unknown; drop?: () => unknown } = {}): MenuSection[] {
+  const file = site && fileHref(lib, pathOf(lib, p), site), fixed = lib.ro || !!zipOf(p.folder), there = t('새 탭');
   return [{ items: [{ label: t('크게 보기'), run: large }] }, ...own,
-    { items: [{ label: t('폴더에서 보기'), detail: folderName(p.folder), run: tab(`${pageOf(lib.id)}?${new URLSearchParams({ ...(p.folder ? { folder: p.folder } : {}), at: p.name })}`) },
-      ...(lib.looks.ready && !zipOf(p.folder) ? [{ label: t('비슷한 사진'), run: tab(`${pageOf(lib.id)}?like=${p.id}`) }] : []), ...(file ? [{ label: t('파일에서 보기'), run: tab(file) }] : []),
-      ...(zipOf(p.folder) ? [] : [{ label: t('내려받기'), run: () => take(filesOf(lib), [pathOf(lib, p)]) }])] },
-    ...(drop && !lib.ro ? [{ items: [{ label: t('지우기…'), danger: true, detail: '.trash', run: drop }] }] : [])];
+    { items: zipOf(p.folder) ? [] : [{ label: t('내려받기'), run: () => take(filesOf(lib), [pathOf(lib, p)]) }, ...(after && !fixed ? [{ label: t('옮기기…'), run: () => send(lib, [p], after) }] : [])] },
+    { items: [{ label: t('폴더에서 보기'), detail: `${folderName(p.folder)} · ${there}`, run: () => tab(standsAt(lib, p)) },
+      ...(lib.looks.ready && !zipOf(p.folder) ? [{ label: t('비슷한 사진'), detail: there, run: () => tab(`${pageOf(lib.id)}?like=${p.id}`) }] : []), ...(file ? [{ label: t('파일에서 보기'), detail: there, run: () => tab(file) }] : [])] },
+    { items: drop && !fixed ? [{ label: t('지우기…'), danger: true, detail: TRASH, run: async () => { await drop(); } }] : [] }];
+}
+/** And at the top of the window while it is seen large, in the same order: what the page is for (`own`), another folder, the ones like it, its
+ * file, away. What leaves the page opens beside it, where the page has no way of its own (`like`, `file`). */
+export function actsOf(lib: Library, all: Photo[], { own = [], move, like, file, drop }: { own?: Act[]; move?: (p: Photo) => unknown; like?: (p: Photo) => unknown; file?: (p: Photo) => unknown; drop?: (p: Photo) => unknown } = {}): Act[] {
+  const one = (run: (x: Photo) => unknown, stay = false) => (y: { path: string }, shut: () => void): void => { const x = all.find(z => pathOf(lib, z) === y.path); if (x) { if (!stay) shut(); void run(x); } };
+  const fixed = lib.ro || all.some(p => zipOf(p.folder)), at = site && fileHref(lib, '', site);
+  return [...own, ...(move && !fixed ? [{ sign: MOVE, label: t('옮기기…'), key: 'm', run: one(move) }] : []),
+    ...(lib.looks.ready ? [{ sign: LIKE, label: t('비슷한 사진'), spare: true, run: like ? one(like) : one(x => tab(`${pageOf(lib.id)}?like=${x.id}`), true) }] : []),
+    ...(at ? [{ sign: FILE, label: t('파일에서 보기'), spare: true, run: file ? one(file) : one(x => tab(fileHref(lib, pathOf(lib, x), site!)), true) }] : []),
+    ...(drop && !fixed ? [{ sign: AWAY, label: t('지우기…'), run: one(drop) }] : [])];
 }
 /** The address of a photo's own bytes, by its way in the storage place: the files app's, or, of a page in a zip, this one's. */
 export const rawOf = (lib: Library, path: string): string => `${zipOf(path) ? `${API}/${lib.id}/page` : `${filesOf(lib)}/raw`}?path=${encodeURIComponent(path)}`;

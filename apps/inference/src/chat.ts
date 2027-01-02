@@ -885,7 +885,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       current = { id: newId(), title: titleOf(words || waiting[0].name, values.title_chars), created: now, updated: now, settings: { ...defaults }, messages: [] };
       heading.textContent = current.title;
       title(`${current.title} · ${t('대화')}`);
-      history.replaceState(null, '', hrefOf(current.id));  // the address is the conversation's; the page stays as drawn
+      history.replaceState(history.state, '', hrefOf(current.id));  // the address is the conversation's; the page stays as drawn
     }
     let files: Attached[] = [];
     if (waiting.length) {  // into the person's sandbox, under the conversation, each under a name of its own
@@ -952,7 +952,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   ]);
   // the conversations stay by the one that is open, however long it is
   const page = h('div', { class: 'chat' });
-  const rail = beside(page, aside, list, t('목록'));
+  const rail = beside(page, aside, list, t('목록'), '', 'chats');
   page.append(rail.el, h('section', { class: 'chat-talk' }, head, status, log, compose));
 
   replace(main(), pageHead(t('대화'), undefined, undefined, { tools: button(t('새 대화'), () => go('/chat'), 'secondary') }), page);

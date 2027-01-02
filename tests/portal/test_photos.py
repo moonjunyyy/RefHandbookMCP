@@ -220,6 +220,35 @@ def test_a_photo_that_moved_keeps_what_is_known_of_it_and_one_that_changed_is_re
     assert not (tmp := photoindex.owner_dir(Path(str(site)) / "state", lib["id"]) / "small" / f"{before['IMG_101.jpg'] % 256:02x}" / str(before["IMG_101.jpg"])).exists(), tmp
 
 
+def test_photos_that_are_to_be_moved_are_offered_folders_wherever_they_are(client, key, site):
+    """One that was put away long ago and is not out of place is asked about as one that waits is: the page that moves it says the same things first."""
+    alice = as_user(key, "alice")
+    lib = made(client, alice)
+    at = f"{API}/{lib['id']}"
+    of = {p["name"]: p for p in client.post(f"{at}/find", json={"n": 100}, headers=alice).json()["photos"]}
+
+    def offers(*names):
+        return client.post(f"{at}/offers", json={"photos": [of[n]["id"] for n in names]}, headers=alice).json()
+    own = offers("IMG_102.jpg")
+    assert own["of"] == own["asked"] == 1 and own["folders"][0]["folder"] == "20240501_제주" and own["folders"][0]["here"] and own["folders"][0]["why"]  # where it is comes first, and it is said that it is there
+    assert own["other"] == []  # and nothing else has anything of it
+    assert offers("IMG_106.jpg")["folders"][0] | {"why": 0} == {"folder": "20240501_제주", "n": 1, "score": offers("IMG_106.jpg")["folders"][0]["score"], "new": False, "loose": False, "here": False, "why": 0}
+    both = offers("IMG_102.jpg", "IMG_103.jpg", "IMG_302.jpg")
+    assert [(x["folder"], x["n"]) for x in both["folders"]][:1] == [("20240501_제주", 2)] and "20240712_산" in [x["folder"] for x in both["folders"]] and not any(x["here"] for x in both["folders"])
+    # one in the wrong folder, moved there by hand, is told of the right one; and the folder that got one lately is named
+    client.post(f"{at}/move", json={"moves": [{"id": of["IMG_303.jpg"]["id"], "to": "화면"}]}, headers=alice)
+    settled(client, alice, lib["id"])
+    stray = offers("IMG_303.jpg")
+    assert stray["folders"][0]["folder"] == "20240712_산" and not stray["folders"][0]["here"] and not stray["other"]
+    assert offers("IMG_102.jpg")["lately"] == ["화면"] or "화면" in [x["folder"] for x in offers("IMG_102.jpg")["folders"] + offers("IMG_102.jpg")["other"]]
+    # one that is right where it is is moved all the same: where it would go if that folder were not
+    client.patch(at, json={"policy": {"rules": [{"kind": "near", "by": "look", "how": "much"}, {"kind": "used", "lately": 7}]}}, headers=alice)
+    own = offers("IMG_102.jpg")
+    assert own["folders"][0]["folder"] == "20240501_제주" and own["folders"][0]["here"] and "화면" in [x["folder"] for x in own["folders"] + own["other"]] and not any(x["here"] for x in own["other"])
+    assert client.post(f"{at}/offers", json={"photos": []}, headers=alice).status_code == 400
+    assert client.post(f"{at}/offers", json={"photos": [10 ** 9]}, headers=alice).json() == {"of": 0, "asked": 0, "folders": [], "other": [], "lately": ["화면"]}
+
+
 def test_a_policy_suggests_a_folder_and_says_which_rule_did(client, key):
     alice = as_user(key)
     lib = made(client, alice)
@@ -1118,7 +1147,7 @@ def test_what_the_files_pages_do_shows_among_the_photos_at_once(client, key, sit
     gone = client.request("DELETE", f"{at}?path=사진/화면&path=사진/여행/제주도/IMG_102.jpg", headers=h).json()
     now = folders(client, h, lid)
     assert "화면" not in now and now["여행/제주도"] == 3
-    assert not any((site / "state" / "photos" / lid / "small").rglob(str(before[2]))), "its small picture went with it"
+    assert not any(x.is_file() for x in (site / "state" / "photos" / lid / "small").rglob(str(before[2]))), "its small picture went with it"  # (a folder there is named by a number too)
     client.post(f"{at}/move", headers=h, json={"from": gone["trash"][1], "to": "사진/여행/제주도/IMG_102.jpg"})
     assert folders(client, h, lid)["여행/제주도"] == 4
     # one that is no photo any more, and one that is one now
@@ -1157,8 +1186,8 @@ def test_what_is_said_of_a_folder_goes_with_it_when_the_files_pages_rename_it(cl
     assert (d["path"], d["name"], d["there"], d["leave"], d["photos"]) == ("그림/가족", "가족", True, ["산"], 21)
     # and out of it: nothing is said any more of what is not in it
     client.post(f"{at}/move", headers=h, json={"from": "그림/가족/산", "to": "산"})
-    d = client.get(one, headers=h).json()
-    assert (d["leave"], d["photos"]) == ([], 15)
+    assert client.get(one, headers=h).json()["leave"] == []
+    assert settled(client, h, lid)["photos"] == 15  # how many there are is known once the folder was walked
 
 
 def test_a_photo_that_was_moved_twice_is_taken_back_from_where_it_is(client, key, site):

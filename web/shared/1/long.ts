@@ -1,54 +1,31 @@
-// The rest of a long list (site-frame K257, docs/frame.md R39): a list is never cut with a word to type instead, nor ended by a
-// press for more. What is at hand is drawn in pieces as its end comes near (`long`); what is fetched by pieces is asked for
-// as its end comes near (`ahead`). A summary that shows a few of something (a widget, the board's overview) is not a long
-// list: it leads to the whole with a link or opens it, as before.
+// A list however long it is (docs/frame.md §1.7 R35): the first of it is drawn at once, and the rest as one comes near its end, so that
+// nothing is left out of it and nobody has to know a name to get at it. And what a field that narrows a list takes for the same letters.
 
 import { h } from '/auth/static/site.js';
 
-const PIECE = 200;          // rows drawn at once
-const NEAR = '800px';       // how far below the window the end may be when the next piece comes
-const drawn = new WeakMap<HTMLElement, number>();  // how many rows a list had drawn: as many again when it is drawn the same
+const STEP = 200;
+const going = new WeakMap<HTMLElement, { n: number; near?: IntersectionObserver }>();
 
-/** Draw `all` into `list` by `row`, a piece at a time as the list's end comes near the window (or its own box). `same`:
- * what stood there is drawn again (a search narrowed, a row changed): as many as before, where it was scrolled. */
-export function long<T>(list: HTMLElement, all: T[], row: (x: T, i: number) => HTMLElement, o: { same?: boolean; piece?: number } = {}): void {
-  const piece = o.piece ?? PIECE;
-  let n = 0;
-  const end = h(list.tagName === 'UL' || list.tagName === 'OL' ? 'li' : 'div', { class: 'long-end', 'aria-hidden': 'true' });
-  const more = (upTo: number): void => {
-    const to = Math.min(all.length, upTo);
-    end.before(...all.slice(n, to).map((x, i) => row(x, n + i)));
-    n = to;
-    drawn.set(list, n);
-    if (n >= all.length) { seen.disconnect(); end.remove(); }
-  };
-  const seen = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) more(n + piece); }, { root: scroller(list), rootMargin: NEAR });
-  list.replaceChildren(end);
-  more(Math.max(piece, o.same ? drawn.get(list) ?? 0 : 0));
-  if (end.isConnected) seen.observe(end);
+/** Draws `all` into the list, in place of what it was drawn with before; what stands in it besides goes too. `to`: one that is to be there from
+ * the beginning (what is picked), and all before it. `same`: it is what stood there, a little otherwise: as much of it stands again, where it was scrolled to. */
+export function long<T>(list: HTMLElement, all: readonly T[], row: (x: T, i: number) => HTMLElement, { to = 0, same = false, empty }: { to?: number; same?: boolean; empty?: HTMLElement } = {}): void {
+  const was = going.get(list), at = list.scrollTop, now: { n: number; near?: IntersectionObserver } = { n: 0 };
+  was?.near?.disconnect();
+  going.set(list, now);
+  const end = h('li', { class: 'long-end', role: 'presentation' });  // it reaches up over the last rows (parts.css): it is in sight before they are
+  const more = (most: number): void => { const from = now.n; now.n = Math.min(all.length, most); end.before(...all.slice(from, now.n).map((x, i) => row(x, from + i))); if (now.n >= all.length) { now.near?.disconnect(); end.remove(); } };
+  list.replaceChildren(...(all.length || !empty ? [] : [empty]), end);
+  more(Math.max(STEP, to + STEP / 4, same ? was?.n ?? 0 : 0));
+  list.scrollTop = same ? at : 0;
+  if (now.n >= all.length) return;
+  const near = now.near = new IntersectionObserver(es => { if (!es.some(e => e.isIntersecting)) return; more(now.n + STEP); if (end.isConnected) { near.unobserve(end); near.observe(end); } });
+  near.observe(end);
 }
 
-/** Ask for more (`load`) whenever `end` — the element after the last row — comes near the window (or its own box); `load`
- * is asked again while the end stays near, after what it brought is drawn. Give it back to stop. */
-export function ahead(end: HTMLElement, load: () => Promise<unknown> | void): () => void {
-  let busy = false;
-  const seen = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void go(); }, { root: scroller(end), rootMargin: NEAR });
-  async function go(): Promise<void> {
-    if (busy || !end.isConnected) return;
-    busy = true;
-    try { await load(); } finally { busy = false; }
-    const r = end.getBoundingClientRect();  // still near: the next
-    if (end.isConnected && r.top < innerHeight + 800 && r.height >= 0) requestAnimationFrame(() => void go());
-  }
-  seen.observe(end);
-  return () => seen.disconnect();
-}
-
-/** The box that scrolls what holds `el`: null for the window. */
-function scroller(el: HTMLElement): HTMLElement | null {
-  for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
-    const y = getComputedStyle(e).overflowY;
-    if (y === 'auto' || y === 'scroll') return e;
-  }
-  return null;
+/** Letters as they are looked for: large and small alike, a wide one and a narrow one, and one that is written down in its parts (a Mac writes 한글 and é so). */
+export const plain = (text: string): string => text.normalize('NFKC').toLowerCase();
+/** Whether a text has all the words of a field in it, wherever they stand; null where the field says nothing. */
+export function seeker(words: string): ((text: string) => boolean) | null {
+  const all = plain(words).split(/\s+/).filter(Boolean);
+  return all.length ? text => { const x = plain(text); return all.every(w => x.includes(w)); } : null;
 }

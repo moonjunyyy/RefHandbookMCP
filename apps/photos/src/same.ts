@@ -3,11 +3,13 @@
 // them, a press on another picture of a set for that set, and one button puts all the others into the trash of their storage, from
 // where they are taken back at once. Nothing here is gone through one by one.
 
-import { act, button, choice, count, dialog, empty, flash, h, help, num, onMenu, replace } from '/auth/static/site.js';
+import { act, button, choice, count, dialog, empty, flash, h, help, num, replace } from '/auth/static/site.js';
 import { mark, size } from '/apps/site/shared/1/filekind.js';
 import { t } from './i18n';
-import { bookish, cell, folderName, hand, openPhoto, photos, menuOf, when } from './lib';
+import { actsOf, bookish, cell, folderName, hand, openPhoto, pathOf, photos, menuOf, when } from './lib';
 import type { Library, Photo } from './lib';
+import { away, send } from './put';
+import { YES } from './signs';
 
 /** `other`: its file is not the same as the first one's of the set, though its picture is. */
 interface Twin extends Photo { path: string; size: number; mtime: number; other: boolean }
@@ -34,11 +36,12 @@ export async function same(lib: Library, after: () => Promise<void>): Promise<HT
     const key = nameOf(set), box = h('section', { class: 'same-set' }), apart = set.some(x => x.other), turned = set.some(x => x.width !== set[0].width);
     const draw = (): void => {
       const kept = mine.get(key) ?? set[0].path, left = but.has(key), keep = (x: Twin): void => { if (left || lib.ro) return; mine.set(key, x.path); draw(); };
+      const large = (x: Photo): void => openPhoto(lib, set, x, actsOf(lib, set, { own: lib.ro || left || set.length < 2 ? [] : [{ sign: YES, label: t('이것을 남기기'), key: 'y', run: (y, shut) => { const z = set.find(w => pathOf(lib, w) === y.path); shut(); if (z) keep(z); } }], move: y => send(lib, [y], after), drop: y => away(lib, [y], after) }));
       box.classList.toggle('left-out', left);
       const list = h('ul', { class: of !== 'zips' ? 'shots small-shots' : 'plain same-zips' }, set.map(x => {
         const stays = left || x.path === kept, words = h('span', { class: `same-said${stays ? ' stays' : ''}` }, stays ? t('남김') : t('지움'));
         const said = h('span', { class: 'small same-where', title: x.path }, x.name, h('span', { class: 'muted' }, ` · ${folderName(x.folder)}`), apart && h('span', { class: 'muted same-says' }, [size(x.size), turned && `${x.width} × ${x.height}`, x.own ? when(x) : t('찍은 때 없음'), x.camera, x.at && t('위치 있음')].filter(Boolean).join(' · ')));
-        if (of !== 'zips') return h('li', { class: 'same-one' }, h('ul', { class: 'plain' }, onMenu(cell(lib.id, x, { open: () => openPhoto(lib, set, x), pick: !lib.ro, picked: stays, marks: words }), () => menuOf(lib, set, x, { own: lib.ro || left || stays ? [] : [{ items: [{ label: t('이것을 남기기'), run: () => keep(x) }] }] }))), said);
+        if (of !== 'zips') return h('li', { class: 'same-one' }, h('ul', { class: 'plain' }, cell(lib.id, x, { open: () => large(x), pick: !lib.ro, picked: stays, marks: words, more: () => menuOf(lib, set, x, { large: () => large(x), after, own: lib.ro || left || stays ? [] : [{ items: [{ label: t('이것을 남기기'), run: () => keep(x) }] }] }) })), said);
         return h('li', null, h('button', { type: 'button', class: 'same-zip', onclick: () => keep(x) }, mark({ name: x.name, kind: 'file' }), h('span', null, x.path), words));
       }));
       if (of !== 'zips') hand(list, { all: true, begun: () => false, single: true, picked: () => (left ? set : set.filter(x => x.path === kept)).map(x => x.id), pick: now => { const x = set.find(y => now.has(y.id)); if (x) keep(x); } })();

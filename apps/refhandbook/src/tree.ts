@@ -141,7 +141,7 @@ export async function tree(): Promise<void> {
     root = id; dir = to;
     const params = new URLSearchParams({ id, dir });
     if (topic && topic !== id) params.set('topic', topic);
-    history.replaceState(null, '', `${location.pathname}?${params}`);
+    history.replaceState(history.state, '', `${location.pathname}?${params}`);
     if (!same) replace(body, empty(t('읽는 중…')));
     try {
       const got = await hb.get(`/tree?${new URLSearchParams({ id, dir, ...(topic && dir === 'down' ? { entry: topic } : {}) })}`);

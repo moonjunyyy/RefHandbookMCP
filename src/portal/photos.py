@@ -27,6 +27,9 @@
     GET    …/libraries/<id>/suggest?of=&offset=           photos by the folder each would go to: those waiting; of=astray: those put
                                  away that do not fit where they are; of=folder&folder=&inside=1: all of a folder, sorted again (inside:
                                  into the folders in it alone)
+    POST   …/libraries/<id>/offers {photos}               the folders these would go to, wherever they are now; where they are right, the ones they
+                                 would go to if that one were not (`other`); and those photos were put into lately: what stands first where the
+                                 person picks a folder for them
     POST   …/libraries/<id>/right {photos, right?}        these are where they belong, whatever the policy says (right false: not any more)
     GET    …/libraries/<id>/same?of=photos|zips&by=       the photos whose pictures are the same bit for bit, or the zips that are one file, and which of each would be kept
     POST   …/libraries/<id>/same {of, by, keep?, but?, batch?}   the others go to the trash of their place, taken back like a move
@@ -94,6 +97,9 @@ ROUND = 600  # photos that are asked about at once
 TOGETHER = 120  # and shown of those that go from one folder to one other
 COPIES = 100  # sets of files that are one and the same of one answer
 MOVES = 1000  # photos of one move
+OFFERED, LATELY = 6, 5  # folders put forward for photos that are to be moved, and of those that got some lately
+SPOKEN = 48  # and the photos asked about, of more that are moved together
+LEAST = 0.05  # a folder with less is not worth a word
 PACK = 64  # small pictures of one answer
 WORK = 16  # photos lent to a device at once
 SAME = 0.9  # how like the site's a device's vector of the same picture must be: 8-bit numbers differ a little by machine (0.984 at the least, measured), another picture's by far more
@@ -1163,6 +1169,37 @@ def mount(app: FastAPI, reach: Reach, db: sqlite3.Connection, lock: Any, data: P
                 g["photos"].append(shown(s, i) | {"to": to, "way": way, "got": got, "sure": to[0]["score"] >= sure})
         order = sorted(groups.values(), key=lambda g: (-sum(p["sure"] for p in g["photos"]), -len(g["photos"])))
         return {"total": len(rows), "offset": at, "round": len(some), "stay": stay, "groups": order, "sure": lib.trial.get("sure"), "unseen": int((s.norm[some] == 0).sum())}
+
+    @app.post(f"{ONE}/offers")
+    async def offers(request: Request, lid: str):
+        lib = library(reach.gate(request), lid)
+        ids = (await reach.body_of(request)).get("photos")
+        if not isinstance(ids, list) or not ids or not all(isinstance(x, int) for x in ids):
+            raise PhotoError(400, t("사진을 고르세요 (한 번에 {n}장까지).", n=MOVES))
+
+        def go() -> dict[str, Any]:
+            s = arrange(lib)
+            rows = np.flatnonzero(np.isin(s.ids, ids[:10 * MOVES]))
+            rows = np.array([i for i in rows if not photozip.zipped(s.folders[s.folder[i]])], np.int64)
+            some = rows[np.unique(np.linspace(0, len(rows) - 1, min(len(rows), SPOKEN)).astype(np.int64))] if len(rows) else rows
+            at = {s.folders[s.folder[i]] for i in rows}
+            said = photorules.offered(lib.policy, s, some) if "" not in lib.books else []
+
+            def best(of: str) -> list[dict[str, Any]]:
+                """The folders that were said of them, the one that most was said for first."""
+                for_: dict[str, dict[str, Any]] = {}
+                for x in said:
+                    for to in x[of]:
+                        one = for_.setdefault(to["folder"], {"folder": to["folder"], "n": 0, "score": 0.0, "new": to["new"], "loose": x["loose"], "here": at == {to["folder"]}, "why": to["why"]})
+                        one["n"] += 1
+                        one["score"] += to["score"]
+                return [x | {"score": round(x["score"] / x["n"], 3)} for x in sorted(for_.values(), key=lambda x: (x["loose"], -x["score"])) if x["score"] / x["n"] >= LEAST]
+            folders = best("to")[:OFFERED]
+            other = [x for x in best("other") if x["folder"] not in {y["folder"] for y in folders}][:OFFERED]
+            there_ = set(s.folders)
+            late = [f for f, _ in sorted(used(lib).items(), key=lambda x: -x[1]) if f in there_ and at != {f} and not photozip.zipped(f) and not any(x["folder"] == f for x in folders + other)]
+            return {"of": len(rows), "asked": len(some), "folders": folders, "other": other, "lately": late[:LATELY]}
+        return await anyio.to_thread.run_sync(go)
 
     def spoken(lib: Library, s: photorules.Shelf) -> tuple[np.ndarray, dict[int, dict[str, Any]], dict[int, int]]:
         """The photos that wait, the first taken first; what the policy, as it is now, says of each; and with whom those stand that it has no

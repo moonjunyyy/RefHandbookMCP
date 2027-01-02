@@ -24,7 +24,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   await page.waitForFunction(() => document.querySelectorAll('.shot').length === 11);
   step('폴더로 들어가면 그 사진만, 주소와 길이 그것을 말한다', new URL(page.url()).searchParams.get('folder') === '20240712_지리산' && /우리 사진\/20240712_지리산/.test((await texts(page, '.crumbs'))[0]) && (await texts(page, '.tree li.current'))[0].startsWith('20240712_지리산'));
   await page.fill('.beside-side input[type=search]', '음');
-  step('폴더는 이름으로 추린다', (await texts(page, '.beside-list li')).join() === '음식10');
+  step('폴더는 이름으로 추린다', /^음식10/.test((await texts(page, '.beside-list li')).join()) && (await page.$$('.beside-list li')).length === 1);
   await page.fill('.beside-side input[type=search]', '');
 
   // ── a photo large, and the ones like it ──
@@ -86,8 +86,8 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   const food = await page.$('.sort-group[data-folder="음식"]') ? '.sort-group[data-folder="음식"]' : '.sort-group:last-of-type';
   const n = (await page.$$(`${food} .shot`)).length;
   await page.click(`${food} button:has-text("다른 폴더로…")`);
-  await page.fill('dialog .folder-picker input', '모음/새로');
-  step('없는 이름이면 새 폴더라고 말한다', /새 폴더/.test((await texts(page, 'dialog .folder-picker'))[0]));
+  await page.fill('dialog .into input', '모음/새로');
+  step('없는 이름이면 새 폴더라고 말한다', /새 폴더/.test((await texts(page, 'dialog .into'))[0]));
   await page.click('dialog button[type=submit]');
   await page.waitForSelector('.put-bar button');
   await page.click('.put-bar button:has-text("디스크에 반영")');

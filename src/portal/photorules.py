@@ -1245,6 +1245,24 @@ def guess(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[dict[str, A
     return out
 
 
+def offered(p: dict[str, Any], shelf: Shelf, rows: np.ndarray) -> list[dict[str, Any]]:
+    """Where the policy would have photos wherever they are now, each asked of the others as if it were not put away yet: {to: the
+    folders, best first, the one it is in among them, loose} as in `guess`; `other`: where it is right there, the ones it would go to if that
+    folder were not."""
+    went = again(p, shelf, rows)
+    out = [{"to": to, "loose": False} for to in went.folders]
+    none = [k for k, x in enumerate(out) if not x["to"]]
+    if none and (free := loosened(p)) is not None:
+        for k, to in zip(none, again(free, shelf, rows[none]).folders):
+            out[k] = {"to": to, "loose": bool(to)}
+    right = [k for k, x in enumerate(out) if not x["to"] or x["to"][0]["folder"] == shelf.folders[shelf.folder[rows[k]]]]
+    for x in out:
+        x["other"] = []
+    for k, to in zip(right, walk(p, shelf, rows[right], lambda rows, part: shelf.folder[part][None] == shelf.folder[rows][:, None]).folders if right else []):
+        out[k]["other"] = to
+    return out
+
+
 def unsure(said: dict[str, Any]) -> bool:
     """Whether what was said of a photo that waits is no answer: no folder, none that the policy allows, or one with too little."""
     return said["loose"] or not said["to"] or said["to"][0]["score"] < MAYBE

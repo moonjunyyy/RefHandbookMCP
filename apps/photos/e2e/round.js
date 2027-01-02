@@ -28,9 +28,9 @@ run('round', async ({ page, step, sleep, open, texts, menuItems, pick, shot }) =
   await page.hover(`${kin} .shot:last-child`);
   for (let i = 0; i < 2; i++) await page.click(`${kin} .shot:nth-last-child(${i + 1}) .shot-pick`);
   await page.click(`${kin} button:has-text("3장 새 폴더로…")`);
-  await page.waitForSelector('dialog .folder-picker input');
-  step('새 폴더의 이름은 있던 폴더들처럼 시작한다', /^20241224/.test(await page.inputValue('dialog .folder-picker input')), await page.inputValue('dialog .folder-picker input'));
-  await page.fill('dialog .folder-picker input', '20241224_성탄');
+  await page.waitForSelector('dialog .into input');
+  step('새 폴더의 이름은 있던 폴더들처럼 시작한다', /^20241224/.test(await page.inputValue('dialog .into input')), await page.inputValue('dialog .into input'));
+  await page.fill('dialog .into input', '20241224_성탄');
   await page.click('dialog button[type=submit]');
   await page.waitForSelector('.put-bar:not([hidden])');
   step('정한 것은 발치에 모이고, 파일은 그대로다', /정한 사진 3장/.test((await texts('.put-bar'))[0]) && !(await folders()).some((f) => f.path === '20241224_성탄'), (await texts('.put-bar'))[0]);
@@ -41,7 +41,7 @@ run('round', async ({ page, step, sleep, open, texts, menuItems, pick, shot }) =
   await page.click('.sort-group[data-folder="20241224_성탄"] .shot .shot-open');
   await page.waitForSelector('dialog.whole img');
   const acts = await page.$$eval('dialog.whole .whole-head .whole-act', (e) => e.map((x) => x.getAttribute('aria-label')));
-  step('크게 보면서 답한다: 글쇠와 함께', acts.join() === '보기 다듬기,20241224_성탄 로 (Y),다른 폴더… (M),내려받기,전체 화면 (F),닫기', acts.join());
+  step('크게 보면서 답한다: 글쇠와 함께', acts.join() === '보기 다듬기,20241224_성탄 로 (Y),옮기기… (M),비슷한 사진,파일에서 보기,지우기…,내려받기,전체 화면 (F),닫기', acts.join());
   await page.keyboard.press('y');
   await until(async () => (await api('GET', '')).put === 4);
   step('답하면 다음 사진으로', !!(await page.$('dialog.whole')) && (await api('GET', '')).put === 4);

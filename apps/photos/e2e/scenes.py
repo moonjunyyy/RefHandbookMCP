@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import unicodedata
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -270,6 +271,14 @@ def astray(top: Path, beside: Path) -> None:
         z.write(beside / "스캔" / "1권.zip", "1권.zip")
     (beside / "사진들").mkdir()
     (beside / "사진들" / "a.jpg").write_bytes(sorted((top / "음식").glob("*.jpg"))[1].read_bytes())
+
+
+def shelved(top: Path) -> None:
+    """More folders than one draws at once (places.js), by names nobody types: a letter of Chinese each; and one that a Mac wrote down, its
+    letters in their parts."""
+    for i, name in enumerate([*(f"{chr(0x4E00 + 37 * k)}{chr(0x5B57 + k)}" for k in range(260)), unicodedata.normalize("NFD", "가을 소풍")]):
+        (top / "漢字" / name).mkdir(parents=True)
+        Image.new("RGB", (64, 48), (60 + i % 180, 110, 220 - i % 200)).save(top / "漢字" / name / "1.jpg", quality=80)
 
 
 def unsorted(top: Path) -> None:

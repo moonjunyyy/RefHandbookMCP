@@ -18,6 +18,7 @@ export { COLOR_ROLES, normalizeHex } from './colors';
 export type { ColorRole, ColorScheme, ThemeColors } from './colors';
 export { pageAt, mountPage, drawPage, mayLeave, MOVED } from './app';
 export type { AppContext, AppModule, HostContext, Leave } from './app';
+export { goesItself, keeps, landed, lately, leaves, returned, stays, step, stood } from './place';
 export { href, ref, person, parts, lent, settingsLent } from './others';
 /** What the apps lend each other, by the lender: each says here what its own are —
  *   declare module '/auth/static/site.js' { interface Parts { todo: typeof import('./todo') } } */

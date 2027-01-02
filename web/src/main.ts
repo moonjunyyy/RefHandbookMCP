@@ -3,7 +3,7 @@
 // module — whoever built it. The frame is what the sign-in serves (/auth/static/site.js, docs/frame.md); the sign-in and
 // Claude's consent are server pages of their own.
 
-import { anew, button, chrome, closeMenu, closePeek, drawPage, frame, h, had, header, keys, load, main, mayLeave, message, mountPage, MOVED, NotBrought, pageAt, pageHead, replace, section, showPending } from '/auth/static/site.js';
+import { anew, button, chrome, closeMenu, closePeek, drawPage, frame, h, had, header, keys, landed, leaves, load, main, mayLeave, message, mountPage, MOVED, NotBrought, pageAt, pageHead, replace, returned, section, showPending, stays, step } from '/auth/static/site.js';
 import type { Leave } from '/auth/static/site.js';
 import { t } from './i18n/site';
 import { app } from '/apps/site/shared/1/app.js';
@@ -38,10 +38,12 @@ const TRIED = /^\/apps\/([a-z0-9-]+)\/~(\d+)\//;  // a version of an app nobody 
 /** Whether the shell draws a path: an app's page, or its own. */
 const drawn = (path: string): boolean => pageAt(path) !== null || /^\/(?:apps|settings)?\/?$|^\/app\/[a-z0-9-]+\/?$|^\/apps\/offers(?:\/[a-z0-9-]+)?\/?$/.test(path) || TRIED.test(path);
 
-async function render(before = ''): Promise<void> {
+/** Draws the page of the address. False: the document goes, and what it is to be stands as it was kept. */
+async function render(before = ''): Promise<boolean> {
   drawing = true;
   try { leave?.(); } catch (e) { console.warn('leave', before, e); }
   leave = null;
+  leaves();
   // what the page had put over itself goes with it: a menu, a card, a sheet whose link was followed
   closeMenu(); closePeek();
   for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) d.close();
@@ -49,13 +51,13 @@ async function render(before = ''): Promise<void> {
   const path = location.pathname;
   const page = pageAt(path);
   // signed out, the site says nothing of its apps, and so not whose page this is: the sign-in, and back here
-  if (!page && !frame.uid && !drawn(path)) { location.assign(`${frame.signin}/login?next=${encodeURIComponent(path + location.search)}`); return; }
+  if (!page && !frame.uid && !drawn(path)) { location.assign(`${frame.signin}/login?next=${encodeURIComponent(path + location.search)}`); return false; }
   const host = main();
   const tried = !page || page.app === TRIED.exec(path)?.[1] ? TRIED.exec(path) : null;
   try {
     // the site was published anew since this window was opened: the address is loaded as a document, which brings all of one
     // publication. Nobody loses what they wrote: a page is asked whether it may be left before it is (`mayLeave`)
-    if (before && (await Promise.all([anew('/'), page && !tried && anew(page.module)])).some(Boolean)) { location.reload(); return; }
+    if (before && (await Promise.all([anew('/'), page && !tried && anew(page.module)])).some(Boolean)) { location.reload(); return false; }
     leave = tried ? await tryOut(tried[1], tried[2], path) : page ? await mountPage(host, page, path)
       : await drawPage(own, host, 'site', path);
     showPending();
@@ -64,12 +66,13 @@ async function render(before = ''): Promise<void> {
   } catch (e) {
     // published in that very moment, or the answer came too late: what the window has and what the page asks for do not fit.
     // The same way out; there `before` is empty, so it is done once
-    if (before && e instanceof NotBrought) { location.reload(); return; }  // (not `assign`: to an address with a # it only scrolls)
-    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e)), h('p', { class: 'actions' }, button(t('다시 시도'), () => render(path)))));
+    if (before && e instanceof NotBrought) { location.reload(); return false; }  // (not `assign`: to an address with a # it only scrolls)
+    replace(host, pageHead(t('문제가 생겼습니다')), section('', h('p', null, message(e)), h('p', { class: 'actions' }, button(t('다시 시도'), async () => { await render(path); }))));
   } finally {
     drawing = false;
   }
   header();  // the page marked in it is another, and the apps the person has on may have changed on this one
+  return true;
 }
 
 /** A press on a link to a page of the site: the shell draws it here, no document is loaded. While a page is still being
@@ -82,23 +85,32 @@ function press(ev: MouseEvent): void {
   ev.preventDefault();
   if (!mayLeave()) return;
   const before = accepted;
-  if (a.href !== location.href) history.pushState(null, '', a.href);
+  step(a.href);
   accepted = location.href;
-  void render(before).then(() => { if (!a.hash) window.scrollTo(0, 0); });
+  void render(before).then(there => { if (there) settle(''); });
+}
+/** Where the window stands on a page that was drawn: where it was, for who comes back to it; else at its top — but it stays as it is on a
+ * page that was there already, or whose address says a place in it. */
+function settle(before: string): void {
+  const same = (x: string) => x.split('#')[0];
+  if (!returned() && !location.hash && same(before) !== same(location.href)) window.scrollTo(0, 0);
 }
 
 async function start(): Promise<void> {
   await load();
   chrome();
   document.addEventListener('click', press);
-  window.addEventListener('popstate', () => {
-    if (!mayLeave()) { history.pushState(null, '', accepted); return; }
+  history.scrollRestoration = 'manual';  // the page is not there yet when the browser would do it
+  window.addEventListener('popstate', ev => {
+    if (!mayLeave()) { stays(accepted); return; }
+    if (ev.isTrusted) landed(true);  // else it is the site's own `go`, which said so
     const before = accepted;
     accepted = location.href;
-    void render(before);
+    void render(before).then(there => { if (there) settle(before); });
   });
   document.addEventListener(MOVED, () => { accepted = location.href; });
-  await render();
+  landed();
+  if (await render()) settle(accepted);
   told();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') told(); });
 }

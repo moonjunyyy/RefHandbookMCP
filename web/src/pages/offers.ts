@@ -147,7 +147,7 @@ export async function offer(id: string): Promise<void> {
 export async function tryOut(id: string, n: string, path: string): Promise<Leave> {
   const o = await shelf.get(`/offers/${seg(id)}`);
   let leave: Leave | null = null;
-  if (!o.try?.endsWith(`/~${n}/`)) { history.replaceState(null, '', at(o)); go(at(o)); return () => undefined; }  // decided, or handed in anew, since
+  if (!o.try?.endsWith(`/~${n}/`)) { history.replaceState(history.state, '', at(o)); go(at(o)); return () => undefined; }  // decided, or handed in anew, since
   const own = `/apps/${id}/`, here = `${own}~${n}/`;
   const run = async (): Promise<void> => { leave = await mountPage(main(), { app: id, module: o.module.replace(own, here), paths: [here] }, path); };
   title(t('{app} 써 보기', { app: o.title }));

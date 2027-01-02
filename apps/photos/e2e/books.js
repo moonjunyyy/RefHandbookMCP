@@ -158,6 +158,7 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
   await sleep(1500);
   step('zip 도 읽은 자리가 남는다', (await lib()).reading.slice(0, 2).map((r) => `${r.folder} ${r.at + 1}/${r.of}`).join() === '묶음/탐험/2권.cbz 5/5,묶음/탐험/1권.zip 11/11', JSON.stringify((await lib()).reading.slice(0, 2)));
   await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('read'));  // the way back is taken before another is
   await open(`${at}${F('묶음', '탐험', '1권.zip')}&read=1`, 'dialog.reader .leaf img');
   step('머리의 할 일은 사진을 크게 볼 때와 같고, 보는 방법만 책의 것이다', (await page.$$eval('dialog.reader .whole-head .whole-act', (e) => e.map((x) => x.getAttribute('aria-label')))).join() === '보기 다듬기,보는 방법,파일에서 보기,내려받기,전체 화면 (F),닫기', (await page.$$eval('dialog.reader .whole-head .whole-act', (e) => e.map((x) => x.getAttribute('aria-label')))).join());
   await page.click('dialog.reader .whole-act[aria-label="파일에서 보기"]');

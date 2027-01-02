@@ -60,7 +60,7 @@ function stepped(s: Size, cols: number, rows: number): Size | null {
 export async function home(): Promise<void> {
   const params = new URLSearchParams(location.search);
   if (params.has('start')) {  // just signed in: their start page, if they chose one of the site's
-    history.replaceState(null, '', '/');
+    history.replaceState(history.state, '', '/');
     if (frame.uid && prefs.start.startsWith('/') && !prefs.start.startsWith('//') && prefs.start !== '/') {
       location.replace(prefs.start);
       return;

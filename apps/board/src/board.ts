@@ -64,7 +64,7 @@ export async function boardPage(): Promise<void> {
     if (search.value) q.set('q', search.value);
     if (view) q.set('view', view);
     if (opened) q.set('open', opened);
-    history.replaceState(null, '', q.toString() ? `${P}?${q}` : P);
+    history.replaceState(history.state, '', q.toString() ? `${P}?${q}` : P);
   }
 
   const sought = () => search.value.trim().toLowerCase();

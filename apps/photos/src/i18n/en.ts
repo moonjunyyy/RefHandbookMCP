@@ -1,6 +1,13 @@
 // The photos' words in English, each under the first file that says it.
 
 export default {
+  // offer.ts
+  '제안하는 폴더': 'Suggested folders',
+  '지금 폴더가 아니라면': 'If not where they are',
+  '최근에 넣은 폴더': 'Folders photos were put into lately',
+  '지금 폴더': 'where it is now',
+  '{of}장 가운데 {n}장': '{n} of {of}',
+  '꼭 맞아야 하는 규칙에 걸림': 'a rule that must hold is against it',
   // app.ts
   '정책': 'Policy',
   '얼마나 맞는지': 'How often it is right',
@@ -48,15 +55,16 @@ export default {
   '맨 위': 'Top',
   '{name} 고르기': 'Pick {name}',
   '{name} 크게 보기': '{name} in the full window',
-  '폴더 이름으로 찾거나 새 이름 쓰기': 'Find a folder, or write a new one',
-  '폴더 이름으로 찾기': 'Find a folder by name',
   '폴더': 'Folder',
-  '그런 폴더가 없습니다.': 'No such folder.',
   '새 폴더': 'New folder',
   '고르기': 'Choose',
   // browse.ts
   '{n}장은 그대로 두었습니다': '{n} left where they were',
   '사진 {n}장을 옮겼습니다.': 'Moved {n} photos.',
+  '폴더 {n}곳을 옮겼습니다.': 'Moved {n} folders.',
+  '폴더 {f}곳과 사진 {n}장을 옮겼습니다.': 'Moved {f} folders and {n} photos.',
+  '맞는 폴더가 없습니다.': 'No folder fits.',
+  '새 탭': 'new tab',
   '되돌리기': 'Undo',
   '맞는 사진이 없습니다.': 'No photos match.',
   '사진을 찾는 중입니다. 읽는 대로 보입니다.': 'Looking for photos. They show as they are read.',
@@ -70,6 +78,8 @@ export default {
   '조건으로 찾기': 'Find by conditions',
   '찾기': 'Search',
   '{n}장 고름': '{n} picked',
+  '폴더 {n}곳 고름': '{n} folders picked',
+  '폴더 {f}곳, 사진 {n}장 고름': '{f} folders and {n} photos picked',
   '고르기 해제': 'Clear the selection',
   '이 사진과 닮은 순서': 'Most like this photo first',
   '이 조건 빼기': 'Remove this condition',
@@ -183,7 +193,6 @@ export default {
   '옮길 폴더에 같은 이름이 있으면 옮기는 사진에 새 이름을 붙입니다. 먼저 있던 파일은 그대로입니다. 대소문자가 다르면 다른 이름입니다.': 'A photo that comes to a folder where its name is taken gets a new one; the file that is there stays as it is. Names that differ in capitals are different names.',
   '이름이 겹쳐 새 이름을 붙였습니다: {name}': 'Its name was taken, so it got a new one: {name}',
   '이름이 겹친 {n}장에는 새 이름을 붙였습니다 ({name} 등).': '{n} whose names were taken got new ones ({name}, …).',
-  '대소문자만 다른 폴더가 있습니다:': 'There is one that differs in capitals alone:',
   '모델이 사진에 담긴 것과 짜임을 숫자로 옮겨 견준 값이며, 100%에 가까울수록 닮았습니다. 파일의 이름이나 찍은 때는 보지 않습니다.': 'A model turns what is in each photo and how it is composed into numbers, and these are compared: the nearer to 100%, the more alike. Names and dates do not count.',
   '대소문자를 나누지 않으면 더 맞는 사진 {n}장:': 'Without matching case it would hold for {n} more:',
   // policy.ts
@@ -335,8 +344,6 @@ export default {
   '사진 폴더로 만들기': 'Make it a photo folder',
   '사진 폴더로 만들기…': 'Make it a photo folder…',
   '사진으로 보기': 'See in Photos',
-  '여기에 올리기…': 'Upload here…',
-  '여기에 폴더 올리기…': 'Upload a folder here…',
   '이 사진 폴더가 있던 자리에 폴더가 없습니다: {path}': 'There is no folder where this photo folder was: {path}',
   '이 사진과 비슷한 사진': 'Photos like this one',
   '올리기…': 'Upload…',

@@ -3,9 +3,6 @@
 .vault-side input[type=search] { margin: var(--s2) 0 var(--s2); }
 .vault-side .segs { margin: 0; }
 .vault-side ul.tree { margin: 0; padding: 0; font-size: var(--body-size); }
-.vault-side ul.tree li { margin: 0; padding-block: 2px; }  /* its right is the ⋯ of a row where there is no pointer (parts.css) */
-.vault-side ul.tree li.current > a { font-weight: 600; color: var(--accent); }
-.vault-side ul.tree details > summary { padding: 2px 0; color: var(--text); }
 .vault-side ul.tree ul.tree { padding-left: var(--s3); }
 .vault-side ul.tree.hits li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .vault-side .snippet { margin: 2px 0 0; }

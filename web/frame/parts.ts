@@ -9,6 +9,7 @@ import { Child, h, replace } from './dom';
 import { frame, onApps, prefs, savePrefs } from './frame';
 import type { Card, Open, Reader } from './frame';
 import { lang, locale, t } from './i18n';
+import { step } from './place';
 import { grip, sortable } from './sort';
 
 export const main = () => document.getElementById('main') as HTMLElement;
@@ -858,7 +859,7 @@ export function peek(at: MenuAt, body: Child, opts: { label: string; onClose?: (
 
 /** Go to a page of the site without a reload: the shell draws it (web/src/main.ts). */
 export function go(path: string): void {
-  history.pushState(null, '', path);
+  step(path);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 

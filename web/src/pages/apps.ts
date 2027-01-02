@@ -36,7 +36,7 @@ export function catalog(query = '', chip = ALL): HTMLElement {
     const q = new URLSearchParams();
     if (search.value) q.set('q', search.value);
     if (chip) q.set('tag', chip);
-    history.replaceState(null, '', q.toString() ? `${location.pathname}?${q}` : location.pathname);
+    history.replaceState(history.state, '', q.toString() ? `${location.pathname}?${q}` : location.pathname);
   }
 
   const shown = (c: Card) => {

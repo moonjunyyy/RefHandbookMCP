@@ -19,7 +19,7 @@ export default app(ctx => [
   [/^\/agents\/presets(?:\/([^/]+))?\/?$/, presets],
   // the flows were a page of their own before every preset was one
   [/^\/agents\/flows(?:\/([^/]+))?\/?$/, async (name?: string) => {
-    history.replaceState(null, '', `/agents/presets${name ? '/' + name : ''}${location.search}`);
+    history.replaceState(history.state, '', `/agents/presets${name ? '/' + name : ''}${location.search}`);
     return presets(name);
   }],
   [/^\/agents\/keys\/?$/, async () => (await agents()).keys()],

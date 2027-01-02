@@ -41,6 +41,8 @@ export interface Picks {
   single?: boolean;
   /** What is picked is carried off by a drag. */
   carried?: boolean;
+  /** One that a mouse carries off at once as long as nothing is picked (a folder among photos), as its row in a tree is. */
+  light?(el: HTMLElement): boolean;
   /** One that is not to be picked. */
   fixed?(el: HTMLElement): boolean;
   /** The part where a drag draws at once, a finger's too. */
@@ -113,7 +115,7 @@ export function picks<T extends HTMLElement>(root: T, o: Picks): T {
     const start = at ?? nearest(down.clientX, down.clientY);
     if (!start || fixed(start)) return;
     const grip = !!(o.grip && x.closest(o.grip)), on = !o.picked().has(o.id(start)), carried = !on && !!o.carried && !marks(x);
-    if (carried && !finger) return;
+    if (!finger && (carried || (!picking() && !marks(x) && o.light?.(start)))) return;
     const before = new Set(o.picked()), box = room(root);
     let begun = false, now: HTMLElement | null = null, cx = down.clientX, cy = down.clientY, raf = 0;
 

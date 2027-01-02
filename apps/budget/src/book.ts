@@ -53,7 +53,7 @@ export async function book(): Promise<void> {
     if (mine.id !== all.books[0]?.id) p.set('book', mine.id);
     if (at !== today().slice(0, 7)) p.set('at', at);
     if (view.span !== view.opens) p.set('span', view.span);
-    history.replaceState(null, '', p.size ? `/budget?${p}` : '/budget');
+    history.replaceState(history.state, '', p.size ? `/budget?${p}` : '/budget');
     try { localStorage.setItem(LAST, mine.id); } catch { /* off */ }
   }
   async function load(): Promise<void> {

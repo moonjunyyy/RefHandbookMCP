@@ -16,7 +16,7 @@ const tones = (look: LookPrefs): { light: Record<string, string>; dark: Record<s
 
 export async function lookPage(): Promise<void> {
   const d = await blog.get('/posts') as Mine;
-  if (!d.blog) { history.replaceState(null, '', '/blog'); return postsPage(); }
+  if (!d.blog) { history.replaceState(history.state, '', '/blog'); return postsPage(); }
   let b = d.blog;
   const body = h('div', { class: 'settings-controls' });
   let last: Promise<void> = Promise.resolve();

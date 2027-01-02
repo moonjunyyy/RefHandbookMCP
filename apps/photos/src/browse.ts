@@ -4,7 +4,7 @@
 // like any other: what the files app does with one — download, move, rename, delete, send into a folder — is done here too, by
 // the same file view (web/shared/1/explorer.ts), and each is a press away there.
 
-import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, seeker, tag, title } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, go, goesItself, h, help as help_, keeps, keys, main, menu, menuButton, message, num, onMenu, replace, stood, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { dated, stuckUnder } from '/apps/site/shared/1/dated.js';
@@ -13,7 +13,8 @@ import type { Span } from '/apps/site/shared/1/dated.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
 import type { Change, Entry, Move } from '/apps/site/shared/1/explorer.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
-import { remove, take } from '/apps/site/shared/1/take.js';
+import { seeker } from '/apps/site/shared/1/long.js';
+import { take } from '/apps/site/shared/1/take.js';
 import { dropped } from '/apps/site/shared/1/upload.js';
 import { bar as readBar, came, finished, forget, goesOn, open, placeOf, readHref, wayOf } from './book';
 import { lost } from './libraries';
@@ -21,42 +22,38 @@ import { NONE, conditions, reads } from '/apps/site/shared/1/conditions.js';
 import type { Kit, Where } from '/apps/site/shared/1/conditions.js';
 import { kitOf } from './kit';
 import { t } from './i18n';
-import { bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder, thumb } from './lib';
+import { TRASH, actsOf, bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, percent, photos, pickMark, standsAt, thumb, within } from './lib';
 import type { Library, Photo } from './lib';
-import { saidOf } from './put';
-import { AWAY, FILE, LIKE, MOVE } from './signs';
+import { offersFor } from './offer';
+import { saidOf, trash } from './put';
 import { asking, helping, helps, setHelps } from './look';
-import { above, nameOf, nodeOf, under, ways, zipOf } from './tree';
+import { above, nameOf, nodeOf, nodes, under, ways, zipOf } from './tree';
 import type { Node } from './tree';
 
-const TRASH = '.trash';  // of the storage place (portal/filecore.py)
 const PAGE = 120, LIKELY = 200;
 let was = '';  // the folder that was shown last: going up, one sees where one came from
 
-/** Moves photos into a folder, says what became of it, and offers the way back. True when something moved. */
-export async function move(lib: Library, some: { id: number; to: string; own?: boolean }[], after: () => void): Promise<boolean> {
-  const r = await photos.post(`/${lib.id}/move`, { moves: some });
-  if (r.left.length) void dialog(t('{n}장은 그대로 두었습니다', { n: r.left.length }), h('ul', { class: 'plain small' }, r.left.slice(0, 20).map((x: { path: string; why: string }) => h('li', null, h('code', null, x.path.split('/').pop()), ' ', x.why))), { justClose: true });
-  const said = saidOf(r.named);
-  if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }) + said, { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
-  return r.moved > 0;
-}
-
 export async function browse(id: string, ctx: AppContext): Promise<void> {
+  within(ctx);
   let lib: Library = await photos.get(`/${id}`);
   let kit: Kit | null = null;
   const asked = new URLSearchParams(location.search), reading = asked.has('read');
   let folder = asked.get('folder') ?? '', deep = asked.has('all'), byTime = asked.get('by') === 'time', like: number | null = Number(asked.get('like')) || null, where: Where = NONE;
   let own: { look: string } | { picture: string } | null = null, face = '';  // a photo of the person's own that is searched by
   let all: Photo[] = [], total = 0, turn = 0, loading = false, upTo = 0, named = asked.get('at') ?? '';  // the photo that is come for
-  let stood = 0;  // how many stood here before what is being drawn again
-  let spans: Span[] | undefined;  // the days of all that is asked for, where it is by the time it was taken
-  if (came && !reading) { if (came.folder !== folder) history.replaceState(history.state, '', `${pageOf(id)}?${new URLSearchParams({ folder: folder = came.folder })}`); upTo = came.page + 1; }
+  let before = 0;  // how many stood here before what is being drawn again
+  // one who comes back finds as many as there were, and what was looked for
+  const of = `photos-${id}`, sought = stood(`${of} where`);
+  let back_ = reading ? 0 : Number(stood(`${of} shown`) ?? 0);
+  if (sought) { where = JSON.parse(String(sought)); kit = kitOf(() => lib, (await photos.get(`/${id}/policy`)).tables); }
+  keeps(`${of} where`, () => (where.of.length ? JSON.stringify(where) : null));
+  keeps(`${of} shown`, () => all.length);
+  if (came && !reading) { if (came.folder !== folder) history.replaceState(history.state, '', `${pageOf(id)}?${new URLSearchParams({ folder: folder = came.folder })}`); upTo = came.page + 1; back_ = 0; goesItself(); }
   forget();
-  const picked = new Set<number>();
+  const picked = new Set<number | string>();  // a photo by its number, a folder by its way with a stroke before it (lib.ts hand)
 
   const grid = h('ul', { class: 'shots' }), bar = h('div', { class: 'shots-bar' }), end = h('div', { class: 'shots-end' }), note = h('div');
-  const way = h('nav', { class: 'crumbs', 'aria-label': t('폴더의 길') }), tiles = h('ul', { class: 'covers' }), list = h('div'), page = h('div', { class: 'photos-page' }), help = h('div');
+  const way = h('nav', { class: 'crumbs', 'aria-label': t('폴더의 길') }), tiles = h('ul', { class: 'covers' }), things = h('div', { class: 'things' }, tiles, note, grid), list = h('div'), page = h('div', { class: 'photos-page' }), help = h('div');
 
   const byLook = (): boolean => like !== null || own !== null;
   /** All at once, not a folder's own: asked for, or searched. */
@@ -73,39 +70,36 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
 
   async function more(): Promise<void> {
     if (loading || (all.length && (all.length >= total || (byLook() && all.length >= LIKELY)))) return;
-    if (!flat() && !here()?.own) { replace(grid); grid.inert = false; stood = 0; drawNote(); return; }
+    if (!flat() && !here()?.own) { replace(grid); grid.inert = false; before = 0; drawNote(); return; }
     loading = true;
     const mine = turn;
     try {
-      const n = Math.max(PAGE, upTo && upTo + 24, stood);
-      const d = await photos.post(`/${id}/find`, { ...(flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) }),
-        ...(timed() && !all.length ? { spans: true } : {}) });
+      const n = Math.max(PAGE, upTo && upTo + 24, before, back_ - all.length);
+      const d = await photos.post(`/${id}/find`, flat() ? { ...(own ?? (like !== null ? { like } : {})), where: nowWhere(), offset: all.length, n } : { folder, order: byTime ? 'time' : 'name', offset: all.length, n, ...(named ? { name: named } : {}) });
       if (mine !== turn) return;
-      if (stood) { replace(grid); grid.inert = false; stood = 0; }
+      if (before) { replace(grid); grid.inert = false; before = 0; }
       total = d.total;
       if (d.spans) spans = d.spans as Span[];
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
-      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
-        { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
-      // by their days, the rail the whole of it, and it goes to a day not yet here by bringing the photos up to it in (site-frame U121)
-      const cells = [...grid.querySelectorAll<HTMLElement>(':scope > .shot')];
-      dated(grid, timed() ? all.map((p, k) => ({ el: cells[k], at: p.taken })) : [], { zone: 'UTC', spans, total, reach: i => { upTo = i + 1; void more(); } });
-      if (upTo && (all.length >= upTo || all.length >= total)) { const at = cells[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
+      grid.append(...next.map((p, i) => tree.drag(cell(id, p, { open: show, more: () => photoMenu(p), pick: !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
+        { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedAll() : [e]) })));
+      if (all.length >= back_ || all.length >= total) back_ = 0;
+      if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
     } catch (e) { if (mine === turn) { replace(note, empty(message(e))); total = 0; } } finally { loading = false; }
-    if (mine === turn && end.isConnected && (upTo || end.getBoundingClientRect().top < innerHeight + 800) && all.length < total) void more();
+    if (mine === turn && end.isConnected && (upTo || back_ || end.getBoundingClientRect().top < innerHeight + 800) && all.length < total) void more();
   }
   function drawNote(): void {
     replace(note, !all.length && !(!flat() && here()?.kids.length) && empty(flat() && lib.photos ? t('맞는 사진이 없습니다.') : lib.working ? t('사진을 찾는 중입니다. 읽는 대로 보입니다.') : t('이 폴더에는 사진이 없습니다.')));
   }
   /** What is asked for now, from its beginning. `same`: it is what stood here already, a little otherwise, and stands until that is there. */
   function again(same = false): void {
-    stood = same ? all.length : 0;
-    turn++; loading = false; all = []; total = 0; spans = undefined; picked.clear();
-    if (!stood) replace(grid);
-    grid.inert = stood > 0;
+    before = same ? all.length : 0;
+    turn++; loading = false; all = []; total = 0; picked.clear();
+    if (!before) replace(grid);
+    grid.inert = before > 0;
     showPicked();
     drawWay(); drawTiles(); drawBar();
     grid.classList.toggle('pages', asBook());
@@ -130,7 +124,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     was = folder;
     const child = up && !flat() ? ways(from).find(w => above(w) === folder) : undefined, el = child && tiles.querySelector<HTMLElement>(`[data-folder="${CSS.escape(child)}"] a`);
     if (!el) return false;
-    el.scrollIntoView({ block: 'center' });
+    if (stood('page') === null) el.scrollIntoView({ block: 'center' });  // else the window is where it was
     el.focus({ preventScroll: true });
     return true;
   }
@@ -147,22 +141,24 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const files = !!ctx.href('storage', lib.place);
   const show = (p: Photo): void => {
     if (asBook()) { void book(folder, all.indexOf(p)); return; }
-    const one = (run: (x: Photo) => void) => (y: { path: string }, shut: () => void): void => { const x = all.find(z => pathOf(lib, z) === y.path); if (x) { shut(); run(x); } };
-    const fixed = lib.ro || !!zipOf(p.folder);
-    openPhoto(lib, all, p, [
-      ...(lib.looks.ready ? [{ sign: LIKE, label: t('비슷한 사진'), run: one(x => to({ like: x.id, folder: '' })) }] : []),
-      ...(fixed ? [] : [{ sign: MOVE, label: t('옮기기…'), run: one(x => void tree.moveTo([photoOf(x)])) }, { sign: AWAY, label: t('지우기…'), run: one(x => void tree.remove([photoOf(x)])) }]),
-      ...(files ? [{ sign: FILE, label: t('파일에서 보기'), run: one(x => toFile(pathOf(lib, x), x)) }] : [])]);
+    openPhoto(lib, all, p, actsOf(lib, all, { move: x => tree.moveTo([photoOf(x)]), like: x => likeIt(x.id), file: x => toFile(pathOf(lib, x), x), drop: x => tree.remove([photoOf(x)]) }));
   };
   /** Reads a folder: at a page of it, or where the person was. Its address is the reader's, so the way back closes it. */
   async function book(of: string, at: number | null): Promise<void> {
     if (ctx.move(readHref(lib, of))) await open(lib, ctx, of, byTime ? null : at, true);
   }
 
-  const pick = (now: Iterable<number>): void => { const next = [...now]; picked.clear(); for (const x of next) picked.add(x); showPicked(); drawBar(); };
-  const showPicked = hand(grid, { picked: () => picked, pick, carried: !lib.ro });
+  const pick = (now: Iterable<number | string>): void => { const next = [...now]; picked.clear(); for (const x of next) picked.add(x); showPicked(); drawBar(); };
+  const showPicked = hand<number | string>(things, { picked: () => picked, pick, carried: !lib.ro });
   const pickNone = (): void => pick([]);
   const pickedPhotos = (): Photo[] => all.filter(p => picked.has(p.id));
+  const pickedFolders = (): Node[] => (flat() ? [] : (here()?.kids ?? []).filter(n => picked.has(`/${n.path}`)));
+  const pickedAll = (): Entry[] => [...pickedFolders().map(folderOf), ...pickedPhotos().map(photoOf)];
+  /** What is picked, in words, and how it is all downloaded: what the menu of one of them and the bar over them both have. */
+  const pickedAs = (): { title: string; take(): unknown } => {
+    const f = pickedFolders().length, n = picked.size - f;
+    return { title: !f ? t('{n}장 고름', { n: num(n) }) : !n ? t('폴더 {n}곳 고름', { n: num(f) }) : t('폴더 {f}곳, 사진 {n}장 고름', { f: num(f), n: num(n) }), take: () => take(filesOf(lib), pickedAll().map(e => storage(e.path)), true) };
+  };
 
   // ── photos and folders as the files they are ──
   /** A photo, and a folder, as the file view knows them: by the library's own ways. */
@@ -170,16 +166,23 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const folderOf = (n: Node): Entry => ({ name: n.path.slice(n.path.lastIndexOf('/') + 1), label: n.name, path: n.path, kind: 'dir', leaf: !n.kids.length, note: num(n.all) });
   const idOf = (path: string): number | undefined => all.find(p => inside(p.folder, p.name) === path)?.id;
   const likeIt = (x: number): void => to({ like: x, folder: '' });
-  const photoMenu = (p: Photo): MenuSection[] => {
-    const some = pickedPhotos();
-    return !picked.has(p.id) || some.length < 2 ? [{ items: [{ label: t('크게 보기'), run: () => show(p) }] }, ...tree.menu(photoOf(p))] : [{ title: t('{n}장 고름', { n: some.length }), items: [
-      { label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), some.map(x => pathOf(lib, x)), true) },
-      ...(lib.ro ? [] : [{ label: t('옮기기…'), run: () => tree.moveTo(some.map(photoOf)) }, { label: t('지우기…'), danger: true, detail: TRASH, run: () => tree.remove(some.map(photoOf)) }])] }];
-  };
-  /** Photos go to another folder as they do from the sorting: what stays is said, and all of it is taken back at once. */
+  const photoMenu = (p: Photo): MenuSection[] => [{ items: [{ label: t('크게 보기'), run: () => show(p) }] },
+    ...(picked.has(p.id) && picked.size > 1 ? tree.menuOf(pickedAll(), pickedAs()) : tree.menu(photoOf(p)))];
+  const coverMenu = (n: Node): MenuSection[] => (picked.has(`/${n.path}`) && picked.size > 1 ? tree.menuOf(pickedAll(), pickedAs()) : tree.menu(folderOf(n)));
+  /** Photos and folders go into another folder: what stays is said, and all of it is taken back at once. */
   async function shift(from: string[], into: string): Promise<Move[]> {
-    await move(lib, from.map(p => ({ id: idOf(p)!, to: into })), () => void fresh());
-    return from.map(p => ({ from: p, path: inside(into, p.slice(p.lastIndexOf('/') + 1)) }));
+    const ids = new Map(from.map(p => [p, idOf(p)] as const)), some = from.filter(p => ids.get(p) !== undefined), dirs = from.filter(p => ids.get(p) === undefined);
+    const r = some.length ? await photos.post(`/${id}/move`, { moves: some.map(p => ({ id: ids.get(p)!, to: into })) }) : { moved: 0, left: [], named: [], batch: '' };
+    const went: Move[] = [], left: { path: string; why: string }[] = [...r.left], at = (p: string): string => inside(into, p.slice(p.lastIndexOf('/') + 1)), files_ = api(filesOf(lib));
+    for (const p of dirs) try { await files_.post('/move', { from: storage(p), to: storage(at(p)) }); went.push({ from: p, path: at(p) }); } catch (e) { left.push({ path: p, why: message(e) }); }
+    if (left.length) void dialog(t('{n}개는 그대로 두었습니다', { n: left.length }), h('ul', { class: 'plain small' }, left.slice(0, 20).map(x => h('li', null, h('code', null, x.path.split('/').pop()), ' ', x.why))), { justClose: true });
+    if (r.moved || went.length) flash('ok', (!went.length ? t('사진 {n}장을 옮겼습니다.', { n: num(r.moved) }) : !r.moved ? t('폴더 {n}곳을 옮겼습니다.', { n: num(went.length) }) : t('폴더 {f}곳과 사진 {n}장을 옮겼습니다.', { f: num(went.length), n: num(r.moved) })) + saidOf(r.named), { label: t('되돌리기'), run: () => void act(null, async () => {
+      for (const x of went) await files_.post('/move', { from: storage(x.path), to: storage(x.from) });
+      if (r.moved) await photos.post(`/${id}/undo`, { batch: r.batch });
+      if (went.length && went.some(x => under(folder, x.path))) { folder = followed(went.map(x => ({ from: x.path, path: x.from })), folder); history.replaceState(history.state, '', address({ folder, deep, like })); }
+      await fresh();
+    }) });
+    return [...some.map(p => ({ from: p, path: at(p) })), ...went];
   }
   /** The page follows what was done: the folder that is open by the name it has now, or the one it was in. */
   async function changed(c: Change): Promise<boolean> {
@@ -192,15 +195,6 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   }
   /** The library as it is now, and the photos again. */
   async function fresh(): Promise<void> { lib = await photos.get(`/${id}`); watch(); drawFolders(true); drawHead(); again(true); }
-  /** Files go to the trash of their storage, and can be had back from there while one still looks. */
-  async function away(paths: string[]): Promise<void> {
-    const gone = await remove(filesOf(lib), paths.map(storage));
-    flash('ok', t('{n}개를 지웠습니다.', { n: num(gone.length) }), { label: t('되돌리기'), run: () => void act(null, async () => {
-      for (const g of gone) if (g.path) await api(filesOf(lib)).post('/move', { from: g.path, to: g.from });
-      await fresh();
-    }) });
-  }
-
   async function byOwn(file: File): Promise<void> {
     replace(note, h('p', { role: 'status', class: 'muted' }, t('사진을 살펴보는 중…')));
     try {
@@ -228,17 +222,18 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   function drawWay(): void {
     const line = ['', ...ways(folder)];
     replace(way, byLook() ? [] : line.map((w, i) => [i > 0 && h('span', { class: 'muted', 'aria-hidden': 'true' }, '/'),
-      h('a', { ...enter(w), ...(i < line.length - 1 ? dropAt(w) : {}), 'aria-current': i === line.length - 1 ? 'page' : null }, i === 0 && mark({ name: '', kind: 'dir' }), w === '' ? lib.name : nodeOf(lib, w)?.name ?? nameOf(w))]));
+      onMenu(h('a', { ...enter(w), ...(i < line.length - 1 ? dropAt(w) : {}), 'aria-current': i === line.length - 1 ? 'page' : null }, i === 0 && mark({ name: '', kind: 'dir' }), w === '' ? lib.name : nodeOf(lib, w)?.name ?? nameOf(w)), () => menuAt(w, i === line.length - 1))]));
     title(`${folder ? `${nameOf(folder)} · ` : ''}${lib.name} · ${t('사진')}`);
   }
   const count = (n: Node): string => [zipOf(n.path) === n.path && n.path.slice(-3).toLowerCase(), n.kids.length > 0 && t('폴더 {n}', { n: num(n.kids.length) }), n.all > 0 && (n.book ? t('{n}쪽', { n: num(n.all) }) : t('{n}장', { n: num(n.all) }))].filter(Boolean).join(' · ');
   function tile(n: Node): HTMLElement {
     const p = n.own ? placeOf(lib, n.path) : undefined, through = n.full.filter(f => finished(placeOf(lib, f.path))).length, read = through === n.full.length;
-    const more = (): MenuSection[] => tree.menu(folderOf(n));
-    return onMenu(tree.drag(h('li', { class: `cover${n.book ? ' book' : ''}${n.kids.length ? ' many' : ''}`, 'data-folder': n.path, ...dropAt(n.path) },
+    const more = (): MenuSection[] => coverMenu(n), on = picked.has(`/${n.path}`);
+    const el = h('li', { class: `cover${n.book ? ' book' : ''}${n.kids.length ? ' many' : ''}${on ? ' picked' : ''}`, 'data-folder': n.path, ...dropAt(n.path) },
       h('a', { ...enter(n.path), class: 'cover-open', title: n.name }, h('span', { class: 'cover-face' }, n.cover !== null && thumb(id, n.cover), read ? h('span', { class: 'cover-read' }, t('다 읽음')) : p && readBar(p)),
         h('span', { class: 'cover-name' }, n.name), h('span', { class: 'small muted' }, count(n), !read && n.full.length > 1 && through > 0 && ` · ${t('{n}권 읽음', { n: num(through) })}`), n.waiting && tag(t('정리 전'))),
-      n.book && n.own > 0 && h('a', { ...step(readHref(lib, n.path), () => void book(n.path, null)), class: 'cover-go', 'aria-label': t('{name} 읽기', { name: n.name }), title: t('읽기') }, '▶'), menuButton(more, t('{name} 의 메뉴', { name: n.name }))), folderOf(n), { handle: '.cover-open' }), more);
+      h('div', { class: 'cover-hands' }, pickMark(n.name, on), n.book && n.own > 0 && h('a', { ...step(readHref(lib, n.path), () => void book(n.path, null)), class: 'cover-go', 'aria-label': t('{name} 읽기', { name: n.name }), title: t('읽기') }, '▶'), menuButton(more, t('{name} 의 메뉴', { name: n.name }))));
+    return onMenu(tree.drag(el, folderOf(n), { handle: '.cover-open', get loose() { return picked.size ? 'none' as const : 'mouse' as const; }, menu: more, along: e => (picked.has(`/${n.path}`) ? pickedAll() : [e]) }), more);
   }
   /** A folder of the page that takes what is dragged onto it. */
   const dropAt = (path: string): Record<string, string> => ({ 'data-dir': path, 'data-explorer': `photos-${id}` });
@@ -257,9 +252,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     }
     if (picked.size) {
       const some = pickedPhotos();
-      replace(bar, h('strong', { class: 'picked' }, t('{n}장 고름', { n: picked.size })), !lib.ro && button(t('옮기기…'), () => tree.moveTo(some.map(photoOf))),
-        button(t('내려받기'), () => take(filesOf(lib), some.map(p => pathOf(lib, p)), true), 'secondary'), !lib.ro && button(t('지우기…'), () => tree.remove(some.map(photoOf)), 'secondary danger-text'),
-        some.length === 1 && lib.looks.ready && button(t('비슷한 사진'), () => likeIt(some[0].id), 'secondary'), button(t('고르기 해제'), pickNone, 'link'));
+      replace(bar, tree.bar(pickedAll(), { ...pickedAs(), none: pickNone, own: picked.size === 1 && some.length === 1 && lib.looks.ready && button(t('비슷한 사진'), () => likeIt(some[0].id), 'secondary') }));
       return;
     }
     const by = own ? h('img', { src: face, alt: '', class: 'shots-face' }) : like !== null ? h('span', { class: 'shots-face' }, thumb(id, like)) : null;
@@ -270,15 +263,21 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
         on && plain && button([t('이어 읽기'), on.folder !== folder && nameOf(on.folder), `${on.at + 1}/${on.of}`].filter(Boolean).join(' · '), () => book(on.folder, null)),
         plain && !!n?.own && (n.book || (all.length > 3 && all.every(p => !p.camera))) && (!on || on.folder !== folder) && button(finished(placeOf(lib, folder)) ? t('다시 읽기') : t('책으로 보기'), () => book(folder, null), on ? 'secondary' : ''),
         plain && !lib.ro && lib.there && !zipOf(folder) && button(t('올리기…'), () => tree.send(folder), 'secondary shots-send'), lib.looks.ready && button(t('사진으로 찾기…'), choose, 'secondary'), !bookish(lib) && button(t('조건…'), ask, 'secondary'),
-        menuButton(() => [{ title: folder ? folderName(folder) : '', items: folderItems() }, ...(flat() ? [] : folder ? n ? [{ items: tree.menu(folderOf(n), true)[0].items }] : [] : [{ items: topItems() }]), { items: [{ label: t('폴더 다시 보기'), detail: t('밖에서 넣은 사진 찾기'), run: () => act(null, async () => { await photos.post(`/${id}/look-again`); await fresh(); }) },
-          ...(lib.looks.ready ? [{ label: t('이 기기에서 살펴보기'), detail: helps() ? t('켜짐') : t('꺼짐'), run: () => { setHelps(!helps()); drawHead(); flash('ok', helps() ? t('사진으로 찾을 때 이 기기가 살펴보고, 사이트에는 숫자만 보냅니다.') : t('사진으로 찾을 때 사이트가 살펴봅니다.')); } }] : []),
-          ...(lib.wrong ? [{ label: t('읽지 못한 파일'), detail: num(lib.wrong), run: faults }] : [])] }], t('이 사진 폴더의 메뉴'))));
+        menuButton(wholeMenu, t('이 사진 폴더의 메뉴'))));
   }
-  /** What can be done with the folder that is open. */
+  /** All that can be done from here: with the folder that is open, as at its row and its cover, then with what the page shows of it, then with
+   * the library; what deletes stands apart, last, as everywhere. */
+  function wholeMenu(): MenuSection[] {
+    const all_ = flat() ? [] : menuAt(folder, true), last = all_.filter(x => x.items.some(y => y.danger));
+    return [...all_.filter(x => !last.includes(x)), { items: folderItems() }, { items: [
+      { label: t('폴더 다시 보기'), detail: t('밖에서 넣은 사진 찾기'), run: () => act(null, async () => { await photos.post(`/${id}/look-again`); await fresh(); }) },
+      ...(lib.looks.ready ? [{ label: t('이 기기에서 살펴보기'), detail: helps() ? t('켜짐') : t('꺼짐'), run: () => { setHelps(!helps()); drawHead(); flash('ok', helps() ? t('사진으로 찾을 때 이 기기가 살펴보고, 사이트에는 숫자만 보냅니다.') : t('사진으로 찾을 때 사이트가 살펴봅니다.')); } }] : []),
+      ...(lib.wrong ? [{ label: t('읽지 못한 파일'), detail: num(lib.wrong), run: faults }] : [])] }, ...last];
+  }
+  /** What the page shows of the folder that is open, and what is said of it. */
   function folderItems(): MenuItem[] {
     const n = here(), inOne = zipOf(folder) || lib.books.find(b => b !== folder && (b === '' || folder.startsWith(`${b}/`)));
     return flat() || !n ? [] : [
-      ...(n.own && !folder ? [{ label: t('책으로 보기'), run: () => void book(folder, null) }] : []),  // of another folder the file view's menu has it
       ...(placeOf(lib, folder) ? [{ label: t('읽은 자리 지우기'), run: () => act(null, async () => { await photos.put(`/${id}/reading`, { folder, at: -1 }); await fresh(); }) }] : []),
       ...(n.own ? [{ label: byTime ? t('이름 순으로 놓기') : t('찍은 때 순으로 놓기'), run: () => { byTime = !byTime; to({}); } }] : []),
       ...(inOne === undefined ? [{ label: t('만화·스캔한 책 폴더'), detail: lib.books.includes(folder) ? t('켜짐') : t('꺼짐'), run: () => act(null, async () => {
@@ -287,23 +286,21 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
         await fresh();
         flash('ok', on ? t('이 폴더의 그림은 책의 쪽으로 봅니다. 모습을 살펴보지 않고, 정리에서도 뺍니다.') : t('이 폴더의 그림을 사진으로 봅니다.'));
       }) }] : []),
-      ...sorts(n),
       { label: t('여러 폴더 정하기…'), run: () => go(`${pageOf(id, 'policy')}#folders`) }];
   }
   /** Of a folder of photos: what is in it held to the policy again, where it is. */
   const sorts = (n: Node | undefined): MenuItem[] => (!n || n.book || lib.ro || lib.leave.some(x => under(n.path, x)) ? [] : [{ label: t('이 폴더 정리하기…'), detail: t('제자리에서 다시'), run: () => go(`${pageOf(id, 'sort')}?${new URLSearchParams({ folder: n.path })}`) }]);
-  /** And with the library's own folder: what is put into it, and the way to it. It is moved and deleted where it stands. */
-  const topItems = (): MenuItem[] => [
-    ...(lib.ro ? [] : [{ label: t('여기에 올리기…'), run: () => tree.send('') }, { label: t('여기에 폴더 올리기…'), run: () => tree.send('', true) }]),
-    { label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), [lib.path]) },
-    ...(files ? [{ label: t('파일에서 보기'), run: () => toFile(lib.path) }] : [])];
+  const topOf = (): Entry => ({ name: lib.name, path: '', kind: 'dir' });
+  /** What can be done with a folder of the way to where one is, the library's own among them; `here`: it is the one that is open. */
+  const menuAt = (path: string, here_ = false): MenuSection[] => { const n = nodeOf(lib, path); return tree.menu(path && n ? folderOf(n) : topOf(), here_); };
   async function faults(): Promise<void> {
     const d = await photos.get(`/${id}/faults`);
     await dialog(t('읽지 못한 파일'), h('ul', { class: 'plain small faults' }, d.faults.map((f: { path: string; why: string }) => h('li', null, h('code', null, f.path), h('br'), h('span', { class: 'muted' }, f.why)))), { justClose: true });
   }
 
   // ── the folders as a tree, beside ──
-  const find = h('input', { type: 'search', placeholder: t('폴더 찾기'), 'aria-label': t('폴더 찾기'), oninput: () => drawFolders() });
+  const find = h('input', { type: 'search', placeholder: t('폴더 찾기'), 'aria-label': t('폴더 찾기'), value: String(stood(`${of} find`) ?? ''), oninput: () => drawFolders() });
+  keeps(`${of} find`, () => find.value);
   const storage = (path: string): string => fullOf(lib, path);
   const tree = explorer({
     id: `photos-${id}`,
@@ -311,12 +308,15 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     list: dir => (nodeOf(lib, dir)?.kids ?? []).map(folderOf),
     href: e => (e.kind === 'dir' ? address({ folder: e.path }) : null),
     sealed: path => { const zip = zipOf(path); return !zip ? '' : zip === path ? 'in' : 'all'; },
-    into: es => pickFolder(lib, t('옮길 폴더'), { make: true, ok: t('옮기기'), ...(es.some(e => e.kind === 'dir') ? { any: true, top: true, now: parentOf(es[0].path) } : {}) }),
+    folders: () => [...nodes(lib).values()].filter(n => n.path && !zipOf(n.path)).map(folderOf).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })),
+    offers: es => offersFor(lib, es.flatMap(e => (e.kind === 'file' ? idOf(e.path) ?? [] : []))),
+    grows: true,
     typed: (from, path) => (from.startsWith('/') ? `/${path}` : path),
-    move: async (from, path) => (idOf(from) !== undefined && from.slice(from.lastIndexOf('/')) === path.slice(path.lastIndexOf('/')) ? (await shift([from], parentOf(path)))[0].path
+    // one that keeps its name is moved as several are, and can be had back; else it is a new name, of a file or a folder like any other
+    move: async (from, path) => (from.slice(from.lastIndexOf('/') + 1) === path.slice(path.lastIndexOf('/') + 1) ? (await shift([from], parentOf(path)))[0]?.path ?? from
       : (await api(filesOf(lib)).post('/move', { from: storage(from), to: storage(path) }), path)),
     moveAll: shift,
-    remove: away,
+    remove: paths => trash(lib, paths.map(storage), fresh),
     removal: es => toTrash(es, lib.name, TRASH),
     trash: TRASH,
     download: path => `${filesOf(lib)}/download?path=${encodeURIComponent(storage(path))}`,
@@ -327,6 +327,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       return [
         ...(e.kind === 'dir' && nodeOf(lib, e.path)?.own ? [{ label: t('책으로 보기'), run: () => void book(e.path, null) }] : []),
         ...(e.kind === 'dir' ? sorts(nodeOf(lib, e.path)) : []),
+        ...(x && flat() ? [{ label: t('폴더에서 보기'), detail: folderName(x.folder), run: () => go(standsAt(lib, x)) }] : []),
         ...(x && lib.looks.ready ? [{ label: t('비슷한 사진'), run: () => likeIt(x.id) }] : []),
         ...(files ? [{ label: t('파일에서 보기'), run: () => toFile(storage(e.path), x) }] : [])];
     },
@@ -337,25 +338,24 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     ev.preventDefault();
     to({ folder: new URL(a.href).searchParams.get('folder') ?? '', deep: false, like: null });
   });
-  const root = h('p', { class: 'tree-top', ...dropAt('') }, h('a', { href: pageOf(id) }, mark({ name: '', kind: 'dir' }), lib.name));
+  const topMenu = (): MenuSection[] => tree.menu(topOf());
+  const root = onMenu(h('p', { class: 'tree-top', ...dropAt('') }, h('a', { href: pageOf(id) }, mark({ name: '', kind: 'dir' }), lib.name), menuButton(topMenu, t('{name} 의 메뉴', { name: lib.name }))), topMenu);
   let words = '';
   function drawFolders(changed = false): void {
-    const now = find.value.toLowerCase().split(/\s+/).filter(Boolean), sought = seeker(find.value);
-    if (now.length) {  // all that are found, drawn as the end comes (R39)
-      const found = h('ul', { class: 'tree explorer' });
-      replace(list, found);
-      long(found, lib.folders.filter(f => sought(f.path)), f => h('li', { class: f.path === folder ? 'current' : null }, mark({ name: '', kind: 'dir' }), h('a', { href: address({ folder: f.path }) }, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))));
-    }
-    else if (words || !list.childElementCount) replace(list, root, tree.tree);
-    words = now.join(' ');
+    const now = seeker(find.value), draw = (): void => {
+      if (now) replace(list, tree.found([...nodes(lib).values()].filter(n => n.path && now(n.path)).map(n => ({ ...folderOf(n), label: folderName(n.path) })), t('맞는 폴더가 없습니다.')));
+      else if (words || !list.childElementCount) replace(list, root, tree.tree);
+    };
+    side.turn(now ? 'found' : '', draw);
+    if (now && words && words !== find.value) list.scrollTop = 0;
+    words = now ? find.value : '';
     root.classList.toggle('current', !folder && !byLook());
     if (changed) void tree.refresh();
     void tree.reveal(byLook() ? '' : folder).then(() => side.show());
     side.name(nameOf(folder));
   }
-  const side = beside(page, h('div', null, find, list), list, t('폴더'));
-  const body = h('div', { class: 'photos-body' }, way, bar, tiles, note, grid, end);
-  stuckUnder(bar, body);  // the days' heads stay under the bar of what is picked
+  const side = beside(page, h('div', null, find, list), list, t('폴더'), '', of);
+  const body = h('div', { class: 'photos-body' }, way, bar, things, end);
   page.append(side.el, body);
 
   // files dropped onto a folder go into it; onto the photos, into the folder that is open — but one photo may be there to be
@@ -380,9 +380,9 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   });
   ahead(end, more);  // the next photos as the end comes (R39)
   keys([{ key: 'Escape', label: t('고르기 해제'), run: pickNone, when: () => picked.size > 0 },
-    { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick(all.filter(p => !zipOf(p.folder)).map(p => p.id)), when: () => all.length > 0 },
-    { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedPhotos().map(photoOf)), when: () => picked.size > 0 && !lib.ro },
-    { key: 'F2', label: t('이름 바꾸기'), run: () => tree.move(photoOf(pickedPhotos()[0])), when: () => picked.size === 1 && !lib.ro },
+    { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick([...(flat() ? [] : (here()?.kids ?? []).map(n => `/${n.path}`)), ...all.filter(p => !zipOf(p.folder)).map(p => p.id)]), when: () => all.length > 0 || !tiles.hidden },
+    { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedAll()), when: () => picked.size > 0 && !lib.ro },
+    { key: 'F2', label: t('이름 바꾸기'), run: () => tree.move(pickedAll()[0]), when: () => picked.size === 1 && !lib.ro },
     { key: 'Alt+ArrowUp', label: t('한 단계 위로'), run: () => to({ folder: above(folder), deep: false, like: null }), when: () => !!folder }]);
 
   const top = h('div');
