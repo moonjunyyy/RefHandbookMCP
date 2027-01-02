@@ -78,6 +78,7 @@ DIGEST_EVERY = 12  # steps per segment under the digest context level
 MAX_CLONES = 4
 WAIT_MAX = 7200.0
 POLL = 1.0  # seconds between checks while an agent waits for children (no tokens spent)
+SH_WAIT_CHAT = 60.0  # seconds a chat's answer waits on a command before it is handed back as a job (_t_sh)
 JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
 CONCURRENT_CALLS = 4  # model calls in flight per key
@@ -174,8 +175,12 @@ def _tool(name: str, description: str, props: dict[str, Any], required: list[str
 
 TOOLS = [
     _tool("sh", "Run a shell command in the sandbox, in your run's directory under /work. Returns the exit "
-          "code, stdout and stderr (long output is cut in the middle).",
-          {"cmd": S, "timeout": {"type": "number", "description": "seconds; at most the policy's"}}, ["cmd"]),
+          "code, stdout and stderr (long output is cut in the middle). A command still running after `wait` seconds goes "
+          "on beside your work, and its job is handed back: sh(job=…) waits on it again and reads it.",
+          {"cmd": S, "timeout": {"type": "number", "description": "seconds the command may run; at most the policy's"},
+           "wait": {"type": "number", "description": "seconds to wait for it before it is handed back as a job that goes "
+                                                     "on (a chat's answer: SH_WAIT_CHAT unless you say more)"},
+           "job": {"type": "string", "description": "a job sh handed back: wait on it and read it, in place of cmd"}}, []),
     _tool("branch", "Take git repositories of the user's folders onto this run's branch, so that the run can change them. "
           "Name the ones you are about to change, by path, and no others: until then they are read-only, and reading "
           "needs no branch. A folder that is no repository needs none: it is written in place.",
@@ -278,7 +283,8 @@ HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open fo
 # what comes first, and it is in the middle of answering one turn
 CHAT_STEPS = ("You answer one turn of the user's chat. Do these in order:\n"
               "1. Call reply with your answer to the user's last message, as soon as you have it: the user sees it as you write "
-              "it. Look in the handbook or the sandbox first only where the answer needs it.\n"
+              "it. Look in the handbook or the sandbox first only where the answer needs it; a command that runs long is "
+              "handed back as a job after a minute (sh): reply first, and read it after.\n"
               "{handbook}"
               "{last}. Call finish with outcome \"done\". Its text may be empty: the reply is the answer.")
 CHAT_HANDBOOK = ("2. Your RefHandbook session {session} is already open: the runner called start for you, so call neither start "
@@ -1334,19 +1340,37 @@ class Crew:
                         + (f"{_places(mounts)}, in your shell (sh)" if mounts else
                            "no folder of the user's (the run's policy is chosen when it starts)"))
 
-    async def _t_sh(self, ctx: Ctx, call: P.ToolCall, cmd: str, timeout: float | None = None) -> str:
+    async def _t_sh(self, ctx: Ctx, call: P.ToolCall, cmd: str = "", timeout: float | None = None,
+                    wait: float | None = None, job: str = "") -> str:
+        """A command in the sandbox, waited on for `wait` seconds at most: an agent's default is the command's own bound,
+        a chat's answer's SH_WAIT_CHAT (local-inference T104: a chat turn held ten hours by one build). One that goes on is
+        handed back as its job, which sh(job=…) waits on again; it is the run's and ends by its own bound."""
         d = f"/work/runs/{ctx.run.split(':', 1)[1]}"
         with self.lock:
-            policy = self.team.grant(ctx.run)["policy"]
-            pol = self.ws.policy(policy)["attrs"]
-            if pol["commands"] != ["*"] and "sh" not in pol["commands"]:
-                raise TeamError(f"policy {policy} does not offer sh")
-            if not self.ws.taken(d):
-                self.ws.mkdir(d)
-            jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d, timeout=timeout and max(1.0, float(timeout)),
-                                         script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid, asker=ctx.run)
-            t = self.ws.job(jid)["attrs"]["timeout"]
+            if job:
+                jid = job if job.startswith("job:") else f"job:{job}"
+                try:
+                    j = self.ws.job(jid)
+                except (KernelError, HandbookError) as e:
+                    raise TeamError(f"no job {job}: {e}") from e
+                if j["attrs"].get("asker") != ctx.run:
+                    raise TeamError(f"{jid} is not a job of this run")
+            elif not str(cmd).strip():
+                raise TeamError("sh: a cmd to run, or the job of one that goes on")
+            else:
+                policy = self.team.grant(ctx.run)["policy"]
+                pol = self.ws.policy(policy)["attrs"]
+                if pol["commands"] != ["*"] and "sh" not in pol["commands"]:
+                    raise TeamError(f"policy {policy} does not offer sh")
+                if not self.ws.taken(d):
+                    self.ws.mkdir(d)
+                jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d,
+                                             timeout=timeout and max(1.0, float(timeout)),
+                                             script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid, asker=ctx.run)
+            t = float(self.ws.job(jid)["attrs"]["timeout"])
         end = time.time() + t + 120
+        bound = float(wait) if isinstance(wait, (int, float)) and wait >= 0 else (SH_WAIT_CHAT if ctx.chat else t + 120)
+        handed = time.time() + bound
         with self.ws.bell(jid) as bell:
             if self.runner is not None:
                 await asyncio.to_thread(self.runner.poll)
@@ -1359,6 +1383,10 @@ class Crew:
                     if time.time() > end:
                         self.ws.cancel(jid, actor="kernel")
                         end += 30
+                    elif time.time() > handed:
+                        so_far = self.ws.output(j, "stdout")
+                        return (f"still {j['state']}: {jid} goes on beside your work (its bound {t:g} s). sh(job=\"{jid}\") "
+                                f"waits on it again and reads it.\n--- stdout so far ---\n{_cut(so_far, SHOW // 3)}")
                     self.team.lease(ctx.aid, self.rid, LEASE)
         from ..cap_api import _hints
 

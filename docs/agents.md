@@ -461,6 +461,11 @@ finish — then the app's words for the turn (the block's command), the conversa
 what it may look up: the orders every conversation gets (instructions.py) and what start showed, with the item in hand.
 Before, the conversation came first and the orders' first words told it to call start, which it has not got.
 
+An agent's `sh` waits on its command for `wait` seconds at most (2027-01-02, local-inference T104 · U66): an agent's
+default is the command's own bound (the policy's timeout), a chat's answer's `SH_WAIT_CHAT` (60 s). A command still
+running then goes on beside the work, and `sh` hands back its job: `sh(job=…)` waits on it again and reads it (a job of
+the same run only). A chat's turn was held once for the whole of dev's 36000 s by one Lean build, with no answer shown.
+
 Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
 path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything
 else is not in its sandbox — rather than read as runs/<id>/<path>; its brief names every mount of its policy, read-only

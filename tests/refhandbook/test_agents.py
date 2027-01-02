@@ -1479,6 +1479,38 @@ def test_what_a_provider_shows_of_its_thinking_is_the_steps_and_is_heard_as_it_c
         assert thought == (["생", "생\n\n", "생\n\n각"] if a.name == "openai" else ["생", "생각"]), a.name
 
 
+def test_a_chat_blocks_command_that_runs_long_is_handed_back_as_a_job_it_waits_on_again(tmp_path, ks, monkeypatch):
+    """local-inference T104: a chat's answer waits SH_WAIT_CHAT on a command, not its ten-hour bound; the job goes on and
+    sh(job=…) waits on it again; a job of another run is not its to read."""
+    monkeypatch.setattr(C, "SH_WAIT_CHAT", 0.3)
+    monkeypatch.setattr(C, "JOB_POLL", 0.05)
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = []
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t == 0:
+            return {"calls": [("sh", {"cmd": "lake build"})]}  # no runner here: it stays queued, as a long build runs on
+        seen.append(_results(history)[-1]["text"])
+        if t == 1:
+            jid = re.search(r"job:\w+", seen[-1]).group(0)
+            return {"calls": [("sh", {"job": jid, "wait": 0.2})]}
+        if t == 2:
+            return {"calls": [("sh", {"job": "job:elsewhere"}), ("sh", {})]}
+        seen.append(_results(history)[-2]["text"])
+        return {"calls": [("reply", {"text": "돌고 있어요"}), ("finish", {"outcome": "done", "text": ""})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]})
+    began = time.monotonic()
+    asyncio.run(_drive(crew, run))
+    assert time.monotonic() - began < 10
+    assert seen[0].startswith("still queued: job:") and 'sh(job="job:' in seen[0], seen
+    assert seen[1].startswith("still queued: job:") and re.search(r"job:\w+", seen[0]).group(0) in seen[1]
+    assert "no job" in seen[3] or "not a job of this run" in seen[3], seen
+    assert "a cmd to run" in seen[2], seen
+
+
 def test_a_chat_block_says_how_often_it_is_written_and_whether_it_shows_its_thinking(tmp_path, ks):
     """flows: reply is true or {every, thinking} (the chat's [values]); its agent is asked to show its thinking where
     thinking says, and the run's tree gives what it showed, step after step."""
