@@ -1239,6 +1239,18 @@ def test_a_streamed_turn_is_what_its_provider_gives_whole_and_the_reply_is_heard
                                                       {"functionCall": {"name": "reply", "args": {"text": "안녕!"}}, "thoughtSignature": "s1"}]
     assert d["candidates"][0]["finishReason"] == "STOP" and d["usageMetadata"]["promptTokenCount"] == 3
     assert _heard(g, r) == ["안", "안녕", "안녕!"]
+    # a picture model's answer (local-inference H13, T118): the text before the picture one part with its signature,
+    # whether the signature came with its first chunk or alone after it; the picture's own; a later text without one
+    pic = {"inlineData": {"mimeType": "image/png", "data": "iVBO"}, "thoughtSignature": "B"}
+    for first in ([{"text": "노을", "thoughtSignature": "A"}, {"text": "을 그렸어요"}],
+                  [{"text": "노을"}, {"text": "을 그렸어요"}, {"text": "", "thoughtSignature": "A"}]):
+        r = _stream(*({"candidates": [{"content": {"parts": [x]}}]} for x in
+                      [{"text": "구도", "thought": True}, {"text": "를 잡는다", "thought": True}, *first, pic, {"text": " 더"}, {"text": " 필요해요?"}]))
+        assert g._streamed(r)["candidates"][0]["content"]["parts"] == [
+            {"text": "구도를 잡는다", "thought": True}, {"text": "노을을 그렸어요", "thoughtSignature": "A"}, pic, {"text": " 더 필요해요?"}], first
+    # two signatures are two parts: each goes back on its own
+    r = _stream(*({"candidates": [{"content": {"parts": [x]}}]} for x in [{"text": "a", "thoughtSignature": "A"}, {"text": "b", "thoughtSignature": "C"}]))
+    assert g._streamed(r)["candidates"][0]["content"]["parts"] == [{"text": "a", "thoughtSignature": "A"}, {"text": "b", "thoughtSignature": "C"}]
     oc = P.OpenAIChat()
     r = _stream({"choices": [{"delta": {"role": "assistant", "content": "He"}}]}, {"choices": [{"delta": {"content": "llo"}}]},
                 {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "reply", "arguments": '{"te'}}]}}]},

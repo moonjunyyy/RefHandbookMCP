@@ -1107,8 +1107,10 @@ class Gemini(Adapter):
 
     @staticmethod
     def _streamed(r: Response) -> dict[str, Any]:
-        """The answer a stream of chunks makes: their parts in order, a text run joined where neither part carries a
-        thought signature (a signature goes back on the part it came with)."""
+        """The answer a stream of chunks makes, as the same answer unstreamed has it: a run of text chunks (of one
+        thoughtness) is one part, carrying the signature that came with any of its chunks; a signature that comes alone, in
+        a part of no text, goes on the text part before it. A picture model checks that the text before its pictures keeps
+        its signature: a run split in two left one of them without (local-inference H13, T118)."""
         parts: list[dict[str, Any]] = []
         out: dict[str, Any] = {}
         finish = ""
@@ -1127,9 +1129,13 @@ class Gemini(Adapter):
                 finish = c.get("finishReason") or finish
                 for p in (c.get("content") or {}).get("parts") or []:
                     last = parts[-1] if parts else None
-                    if (last is not None and set(p) <= {"text", "thought"} and set(last) <= {"text", "thought"}
-                            and bool(p.get("thought")) == bool(last.get("thought"))):
+                    texts = {"text", "thought", "thoughtSignature"}
+                    if (last is not None and "text" in p and set(p) <= texts and set(last) <= texts and "text" in last
+                            and bool(p.get("thought")) == bool(last.get("thought"))
+                            and not (p.get("thoughtSignature") and last.get("thoughtSignature"))):
                         last["text"] = last.get("text", "") + p.get("text", "")
+                        if p.get("thoughtSignature"):
+                            last["thoughtSignature"] = p["thoughtSignature"]
                     else:
                         parts.append(dict(p))
         if parts or finish:

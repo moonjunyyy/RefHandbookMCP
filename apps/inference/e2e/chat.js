@@ -566,6 +566,28 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
                      m: (cW.messages || []).map((x) => [x.role, x.content.slice(0, 16), x.stopped, x.pending]) }));
   await shot('went-on');
 
+  // a run that answered and was left before it ended (local-inference T119): the turn keeps that its run goes on, and the
+  // conversation, opened again, follows it to its end: what came after the answer (the picture) is drawn and kept
+  server.runMode = 'replied';
+  await page.fill('.chat-compose textarea', '셋째 말');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-turn[data-run] .chat-run-state')].some((x) => x.textContent.startsWith('답했습니다')));
+  const third = server.runs[server.runs.length - 1];
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => document.querySelector('.chat-head h2')?.textContent === '새 대화');
+  await sleep(2500);  // the page that was left looks at the run once more, and lets it go
+  const leftW = mock.get('inference', `c.${idW}`)?.messages.find((x) => x.run === third.id) || {};
+  third.mode = 'drew';
+  await page.click(`.chat-list li a[href="/chat/${idW}"]`);
+  await page.waitForSelector(`.chat-turn[data-run="${third.id}"] .chat-files img`);
+  await page.waitForFunction(() => !document.querySelector('.chat-run-state'));
+  await sleep(200);
+  const backW = mock.get('inference', `c.${idW}`)?.messages.find((x) => x.run === third.id) || {};
+  step('답한 실행을 끝나기 전에 떠나도 차례는 그 실행이 이어짐을 지니고, 그 대화를 다시 열면 끝까지 따라가 그 뒤에 온 그림을 그 차례에 보이고 남긴다; 쓰는 칸은 묶이지 않는다',
+    leftW.writing === true && !leftW.pending && !leftW.files && backW.files?.[0]?.path === `runs/${third.id.split(':')[1]}/drawn/a2-1.png`
+      && !backW.writing && !backW.stopped && await shown('.chat-compose button[type=submit]') && !(await page.$('.toast.error, .chat-turn .reason')),
+    JSON.stringify({ leftW, backW }));
+
   // what the person has said of themselves (local-inference U64): in front of the site model's system message from a
   // conversation's first turn, the same for every turn after; a conversation begun before keeps none
   server.person = '- 전자공학을 전공했다\n- 짧고 정확하게 답받고 싶다';
