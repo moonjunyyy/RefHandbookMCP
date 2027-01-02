@@ -303,18 +303,23 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   server.runMode = 'replied';
   await page.fill('.chat-compose textarea', '먼저 답');
   await page.press('.chat-compose textarea', 'Enter');
-  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run][aria-busy] .chat-run-state')?.textContent.startsWith('답했습니다'));
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-turn[data-run] .chat-run-state')].some((x) => x.textContent.startsWith('답했습니다')));
   await sleep(150);
-  const replied = { strong: !!(await page.$('.chat-turn[data-run][aria-busy] .note-body strong')), text: (await texts('.chat-turn[data-run][aria-busy] .chat-text')).join() };
+  const lastA = '.chat-turn[data-role=assistant]:last-child';
+  const replied = { strong: !!(await page.$(`${lastA} .note-body strong`)), text: (await texts(`${lastA} .chat-text`)).join(),
+                    busy: !!(await page.$(`${lastA}[aria-busy]`)), state: (await texts(`${lastA} .chat-run-state`)).join(),
+                    send: await shown('.chat-compose button[type=submit]'), stop: await shown('.chat-compose button:text-is("멈추기")') };
   await shot('replied');
-  await page.click('.chat-compose button:text-is("멈추기")');
+  const runR = server.runs[server.runs.length - 1];
+  runR.mode = 'done';  // its handbook's work ends: the line under the answer goes, the answer stays
+  await page.waitForFunction(() => !document.querySelector('.chat-run-state'));
   await settled(11);
   const cK5 = mock.get('inference', `c.${idK}`);
-  const runR = server.runs[server.runs.length - 1];
   const declared = JSON.parse(process.env.SITE_JSON ?? 'null')?.apps?.find((a) => a.app === 'inference')?.values;
-  step('키의 블록은 먼저 답하는 대화의 것이다(reply): 쓰는 것이 오는 대로 그려지고, 답이 보이면 실행이 핸드북 일을 하는 동안에도 답으로 선다; 멈추면 받은 데까지 남는다',
+  step('키의 블록은 먼저 답하는 대화의 것이다(reply): 쓰는 것이 오는 대로 그려지고, 답이 보이면 그 차례는 답한 것이다 — 보내기가 돌아오고, 실행이 핸드북 일을 하는 동안 답 밑에 그렇다고 선다; 답하기 전에 멈추면 받은 데까지 남는다',
     writing.text.includes('받은 말') && /답을 쓰는 중/.test(writing.state) && replied.strong && replied.text.includes('먼저 답')
-      && cK5.messages[8]?.stopped && cK5.messages[10]?.content.startsWith('**받은 말**: 먼저 답') && cK5.messages[10].stopped,
+      && !replied.busy && replied.send && !replied.stop && replied.state.startsWith('답했습니다')
+      && cK5.messages[8]?.stopped && cK5.messages[10]?.content.startsWith('**받은 말**: 먼저 답') && !cK5.messages[10].stopped && !cK5.messages[10].pending,
     JSON.stringify({ writing, replied, m: cK5.messages.slice(-4).map((x) => [x.role, x.content.slice(0, 20), x.stopped]) }));
   step('모델이 보인 생각은 답 위에 \'생각\'으로 접혀 서고, 펼치면 마크다운으로 보이며, 차례에 남는다; 실행의 값(모델 차례, 적어 두는 간격, 생각)은 app.toml 의 [values] 다',
     writing.folded === '생각' && writing.thought.includes('읽는 중') && cK5.messages[10]?.thinking?.includes('핸드북에 적는다')
@@ -518,6 +523,38 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && (await texts('.chat-turn[data-role=assistant]:last-child .chat-text')).join().includes('노을을 그렸어요')
       && kept?.files?.[0]?.path === `runs/${drew}/drawn/a2-1.png`, JSON.stringify({ pic, kept }));
   await shot('drew');
+
+  // the person goes on while a run that answered still does the handbook's work (local-inference U68): the next turn is sent
+  // and answered, going on from the same RefHandbook session; the turn before stays answered, and no error comes over it
+  // when its run ends
+  await page.evaluate(() => document.querySelector('.toast')?.remove());
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => document.querySelector('.chat-head h2')?.textContent === '새 대화');
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemini-pro' });
+  server.runMode = 'replied';
+  await page.fill('.chat-compose textarea', '첫 말');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.chat-turn[data-run] .chat-run-state')?.textContent.startsWith('답했습니다'));
+  const first = server.runs[server.runs.length - 1];
+  server.runMode = 'done';
+  await page.fill('.chat-compose textarea', '둘째 말');
+  await page.press('.chat-compose textarea', 'Enter');
+  await settled(4);
+  const second = server.runs[server.runs.length - 1];
+  const during = (await texts('.chat-turn[data-at="1"] .chat-run-state')).join();
+  first.mode = 'done';
+  await page.waitForFunction(() => !document.querySelector('.chat-run-state'));
+  await sleep(200);
+  const idW = new URL(page.url()).pathname.split('/').pop();
+  const cW = mock.get('inference', `c.${idW}`) || {};
+  step('답한 실행이 핸드북 일을 하는 동안에도 다음 말을 보내고 답을 받는다: 같은 핸드북 세션에서 이어 가고, 앞 차례는 답한 채 남으며 그 실행이 끝날 때 답 위에 오류가 뜨지 않는다',
+    second !== first && second.body.flow.steps[0].handbook?.session === first.session && cW.session === second.session
+      && during.startsWith('답했습니다') && cW.messages?.[1]?.content.startsWith('**받은 말**: 첫 말') && !cW.messages[1].stopped && !cW.messages[1].pending
+      && cW.messages[3]?.content.startsWith('**받은 말**: 둘째 말') && !cW.messages.some((x) => x.error)
+      && !(await page.$('.toast.error, .chat-turn .reason')),
+    JSON.stringify({ during, session: cW.session, first: first.session, second: [second.session, second.body.flow.steps[0].handbook],
+                     m: (cW.messages || []).map((x) => [x.role, x.content.slice(0, 16), x.stopped, x.pending]) }));
+  await shot('went-on');
 
   // what the person has said of themselves (local-inference U64): in front of the site model's system message from a
   // conversation's first turn, the same for every turn after; a conversation begun before keeps none

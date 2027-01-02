@@ -424,9 +424,16 @@ round, and never in a flow that draws its own end.
 |---|---|---|
 | a block with no arrow finishes, or an arrow to the end is taken | done | merged |
 | a block would run more than `max_visits` times, or names no arrow it has | done, result `partial`, the reason | merged |
+| a block's agent uses up its model turns without finishing, even in its last | done, result `partial` (what it last wrote), the reason | merged |
 | a block cannot be opened (a refusal other than "no slot just now") | the same | merged |
-| a block's agent fails, or its model turns are used up | failed, the reason | left on `run/<hex>` |
+| a block's agent fails | failed, the reason | left on `run/<hex>` |
 | the run's tokens or cost are used up; the user cancels | cancelled | left on `run/<hex>` |
+
+An agent at its turn limit that did not finish in its last turn (the one that offers finish alone) is ended with what it
+last wrote, as `partial` — a chat's block that replied, with its reply, as `done` — and cancelled only where finishing is
+refused (2027-01-02, agent-providers U15 T18: run:2d64514d failed at its last block with 13.75 USD spent and the blocks
+before it lost from its result). A flow ends at such a block: no block after it spends more. A run cancelled, or ended
+failed, stops its sandbox commands still queued or running (`crew._stop_jobs`, T20): none goes on to its bound unread.
 
 "No slot just now" is the one refusal the conductor waits on: the block before is still giving its place
 back.
@@ -474,12 +481,22 @@ finish — then the app's words for the turn (the block's command), the conversa
 what it may look up: the orders every conversation gets (instructions.py) and what start showed, with the item in hand.
 Before, the conversation came first and the orders' first words told it to call start, which it has not got.
 
-An agent's `sh` waits on its command for `wait` seconds at most (2027-01-02, local-inference T104 · U66): an agent's
-default is the command's own bound (the policy's timeout), a chat's answer's `SH_WAIT_CHAT` (60 s). A command still
+An agent's `sh` waits on its command for `wait` seconds at most, and never more than `SH_WAIT_MAX` (1800 s) (2027-01-02,
+local-inference T104 · U66, agent-providers U15 T19): an agent's default is `SH_WAIT` (300 s; it was the command's own
+bound, the policy's timeout, with the agent's page still and its budget unchecked meanwhile), a chat's answer's
+`SH_WAIT_CHAT` (60 s). A command still
 running then goes on beside the work, and `sh` hands back its job: `sh(job=…)` waits on it again and reads it (a job of
 the same run only). A chat's turn was held once for the whole of dev's 36000 s by one Lean build, with no answer shown.
 A chat's block that has not called reply by its `CHAT_REPLY_BY`-th turn (4) is told with every result after it to reply
 now with what it has — the answer, or what it found so far and what it is still doing (U66: 42 turns of reading, no answer).
+
+Once it has replied the turn is answered (2027-01-02, local-inference U68): the block has `CHAT_AFTER_REPLY` (8) model
+turns for the handbook's work, then it is finished with its reply without another call (T108: a block that had answered
+went on to its turn limit, the run not ending). The conversation's next turn may be sent meanwhile: its block goes on
+from the conversation's session even while the block before still holds it — that session is ended ("went on in the
+conversation's next turn") and the new one goes on from it, taking back what it left in the queue (`work_api.opened`
+with `resume=False`) — and the block before, at its next step, is finished with its reply, the calls of that step not
+run (T109: two turns in one session, the first ending it under the second).
 
 Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
 path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything

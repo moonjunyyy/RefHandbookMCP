@@ -501,8 +501,10 @@ def test_the_step_budget_ends_an_agent_that_never_finishes(tmp_path, ks):
     crew = _crew(tmp_path, ks, chatty)
     run = _start(crew, max_steps=5)
     asyncio.run(_drive(crew, run))
-    assert crew.g.node(run)["attrs"]["phase"] == "failed"
-    assert "5 model turns" in crew.team.result(run)["content"]
+    # it did not finish even in its last turn: it is ended with what it had, not cancelled with nothing (agent-providers T18)
+    res = crew.team.result(run)
+    assert crew.g.node(run)["attrs"]["phase"] == "done" and res["attrs"]["outcome"] == "partial"
+    assert "5 model turns" in res["content"]
     assert len(seen) == 5
 
 
@@ -1536,6 +1538,123 @@ def test_a_chat_block_that_has_not_replied_by_a_few_turns_is_asked_for_its_answe
     assert told == [False] * (n - 1) + [True] * 3 + [False, False], told
 
 
+def test_a_chat_block_that_replied_is_finished_with_its_reply_once_its_share_of_the_handbook_is_spent(tmp_path, ks):
+    """local-inference U68 T108: after its reply a chat's block has CHAT_AFTER_REPLY model turns for the handbook's work;
+    then it is finished with its reply, without another model call, and the run ends done."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    calls, told = [], []
+
+    def policy(agent, history, system):
+        calls.append(_turns(history))
+        if _turns(history) == 0:
+            return {"calls": [("reply", {"text": "답은 42"})]}
+        told.append(_results(history)[-1]["text"]) if _turns(history) == 1 else None
+        return {"calls": [("ls", {"path": "."})]}  # the handbook's work, on and on
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]}, {"max_steps": 40})
+    asyncio.run(_drive(crew, run))
+    res = crew.team.result(run)
+    assert len(calls) == 1 + C.CHAT_AFTER_REPLY, calls
+    assert f"at most {C.CHAT_AFTER_REPLY} more turns" in told[0], told
+    assert crew.g.node(run)["attrs"]["phase"] == "done" and res["attrs"]["outcome"] == "done" and res["content"].endswith("답은 42")
+
+
+def test_a_chat_blocks_next_turn_takes_its_session_over_and_it_ends_with_its_reply(tmp_path, ks, monkeypatch):
+    """local-inference T109: the next turn of a conversation may be sent once the block before has replied, while it still
+    does the handbook's work; the new turn's block goes on from that session in a new one (the one before is over), and
+    the block before ends with its reply at its next step, its calls of that step not run, its session not ended twice."""
+    monkeypatch.setattr(C, "JOB_POLL", 0.02)
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {"briefs": [], "first": 0}
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if "둘째" in history[0]["text"]:
+            seen["briefs"].append(history[0]["text"])
+            return {"calls": [("reply", {"text": "둘째 답"}), ("finish", {"outcome": "done", "text": ""})]}
+        seen["first"] += 1
+        if t == 0:
+            return {"calls": [("reply", {"text": "첫 답"})]}
+        return {"calls": [("sh", {"cmd": "lake build", "wait": 0.5})]}  # no runner here: it stays queued
+
+    crew = _crew(tmp_path, ks, policy)
+    run1 = _flow_run(crew, {"steps": [block("answer", "answer 첫째", reply=True, handbook={"said": "첫 말"})]}, {"max_steps": 40})
+    g = crew.g
+
+    async def both():
+        run2 = None
+        try:
+            for _ in range(600):
+                await crew.tick()
+                blocks = g.node(crew.team.root(run1))["attrs"].get("flow_path") if crew.team.root(run1) else None
+                a1 = g.node(blocks[0]["agent"])["attrs"] if blocks and "agent" in blocks[0] else {}
+                if run2 is None and a1.get("reply") and a1.get("hb_session"):
+                    run2 = crew.team.begin("x", {}, flow={"steps": [block("answer", "answer 둘째", reply=True,
+                                                                          handbook={"session": a1["hb_session"], "said": "둘째 말"})]})
+                    C.mark(crew.ws, run2)
+                if run2 and all(g.node(r)["state"] == "closed" for r in (run1, run2)) and not crew.tasks:
+                    return run2, a1
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"runs did not close: {crew.team.tree(run1)}")
+        finally:
+            await asyncio.gather(*crew.tasks.values(), return_exceptions=True)
+            await crew.http.aclose()
+
+    run2, _ = asyncio.run(both())
+    path1 = g.node(crew.team.root(run1))["attrs"]["flow_path"]
+    a1 = g.node(path1[0]["agent"])["attrs"]
+    sid1, sid2 = a1["hb_session"], g.node(run2)["attrs"]["session"]
+    assert sid2 != sid1 and f"({sid1} is over: this conversation goes on in {sid2})" in seen["briefs"][0], seen["briefs"]
+    assert a1["hb_ended"] == "went on in the conversation's next turn" and seen["first"] < 1 + C.CHAT_AFTER_REPLY, (a1, seen)
+    assert crew.team.result(run1)["attrs"]["outcome"] == "done" and crew.team.result(run1)["content"].endswith("첫 답")
+    assert crew.team.result(run2)["content"].endswith("둘째 답") and g.node(run1)["attrs"]["phase"] == "done"
+
+
+def test_an_agents_command_is_handed_back_within_its_bound_and_a_cancelled_run_stops_its_commands(tmp_path, ks, monkeypatch):
+    """agent-providers U15 T19, T20: any agent waits SH_WAIT on a command it gives no wait, and at most SH_WAIT_MAX, so a
+    turn is never held for the command's whole bound; a run cancelled while its commands go on stops them."""
+    monkeypatch.setattr(C, "SH_WAIT", 0.2)
+    monkeypatch.setattr(C, "SH_WAIT_MAX", 0.3)
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = []
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t == 0:
+            return {"calls": [("sh", {"cmd": "lake build"})]}  # no runner here: it stays queued, as a long build runs on
+        seen.append(_results(history)[-1]["text"])
+        if t == 1:
+            return {"calls": [("sh", {"job": re.search(r"job:\w+", seen[-1]).group(0), "wait": 3600})]}
+        return {"calls": [("ls", {"path": "."})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _start(crew, max_steps=40)
+
+    async def drive():
+        began = time.monotonic()
+        try:
+            for _ in range(600):
+                await crew.tick()
+                if len(seen) >= 2 and not g_cancel:
+                    crew.team.request_cancel(run, "stopped by the user", by="user")
+                    g_cancel.append(time.monotonic() - began)
+                if crew.g.node(run)["state"] == "closed" and not crew.tasks:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"run did not close: {crew.team.tree(run)}")
+        finally:
+            await asyncio.gather(*crew.tasks.values(), return_exceptions=True)
+            await crew.http.aclose()
+
+    g_cancel = []
+    asyncio.run(drive())
+    jid = re.search(r"job:\w+", seen[0]).group(0)
+    assert seen[0].startswith("still queued: job:") and seen[1].startswith(f"still queued: {jid}"), seen
+    assert g_cancel and g_cancel[0] < 5, g_cancel
+    assert crew.ws.job(jid)["state"] == "cancelled" and crew.g.node(run)["attrs"]["phase"] == "cancelled"
+
+
 def test_a_chat_block_says_how_often_it_is_written_and_whether_it_shows_its_thinking(tmp_path, ks):
     """flows: reply is true or {every, thinking} (the chat's [values]); its agent is asked to show its thinking where
     thinking says, and the run's tree gives what it showed, step after step."""
@@ -1651,12 +1770,19 @@ def test_an_arrow_may_lead_to_the_end(tmp_path, ks):
 
 
 def test_a_block_out_of_turns_stops_the_flow_with_that_reason(tmp_path, ks):
+    """A block that did not finish even in its last turn hands in what it had (partial) and the flow ends there with that
+    reason: no block after it spends more, and the run ends with something, not failed with nothing (agent-providers
+    T18: run:2d64514d failed at its last block, 13.75 USD and the blocks before it lost from the result)."""
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
-    crew = _crew(tmp_path, ks, lambda a, h, s: {"calls": [("recall", {"query": "x"})]})
+    crew = _crew(tmp_path, ks, lambda a, h, s: {"text": "planned two of three", "calls": [("recall", {"query": "x"})]})
     run = _flow_run(crew, ROUND, {"max_steps": 3})
     asyncio.run(_drive(crew, run))
-    a = crew.g.node(run)["attrs"]
-    assert a["phase"] == "failed" and a["error"] == "'PLAN' cancelled: its 3 model turns are used up"
+    a, root = crew.g.node(run)["attrs"], crew.g.node(crew.team.root(run))["attrs"]
+    res = crew.team.result(run)
+    assert a["phase"] == "done" and res["attrs"]["outcome"] == "partial", (a, res)
+    assert [x["step"] for x in root["flow_path"]] == ["plan"]
+    assert root["flow_end"] == "'PLAN' partial: its 3 model turns are used up", root["flow_end"]
+    assert "planned two of three" in res["content"] and "its 3 model turns are used up" in res["content"]
 
 
 def test_helpers_never_take_a_blocks_ticket(tmp_path, ks):
