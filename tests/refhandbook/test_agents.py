@@ -2091,6 +2091,9 @@ def test_a_model_that_takes_no_tools_answers_the_chat_with_its_pictures_and_is_k
     assert a["reply"] == "노을 그림이에요" and crew.team.result(run)["content"].endswith("노을 그림이에요")
     assert len(a["drawn"]) == 1 and a["drawn"][0].startswith(f"/work/runs/{run.split(':', 1)[1]}/drawn/")
     assert (crew.ws.work / a["drawn"][0].removeprefix("/work/")).read_bytes().startswith(b"\x89PNG")
+    # what the chat reads of the run (GET /agents/api/v1/runs/{run}: its tree) names them (T112: kept, never sent)
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["block"])
+    assert node["drawn"] == a["drawn"], node
     info = ks.get("moon", "anthropic", "main").model_info
     assert set(next(iter(info.values()))["refuses"]) == {"tools", "max_output"}, info
     assert "1. Call reply" in briefs[0]  # not known yet the first time
