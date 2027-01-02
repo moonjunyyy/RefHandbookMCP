@@ -1,6 +1,6 @@
 // A picture, and the pictures beside it in the folder: on the page whole, a press away as large as the window (whole.ts).
 
-import { h, locale, replace } from '/auth/static/site.js';
+import { h, locale, replace, stick } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { inside, parentOf } from '../explorer';
 import { t } from '../i18n';
@@ -29,7 +29,7 @@ export const draw: Draw = async (host, file) => {
     return b;
   };
   const full = h('button', { type: 'button', class: 'secondary', onclick: large }, icon(LARGE), t('크게 보기'));
-  replace(host, h('div', { class: 'doc-bar picture-bar' }, h('span', { class: 'small muted' }, all.length > 1 && `${at + 1} / ${all.length} · `, said), full),
+  replace(host, stick(h('div', { class: 'doc-bar picture-bar' }, h('span', { class: 'small muted' }, all.length > 1 && `${at + 1} / ${all.length} · `, said), full)),  // R41
     h('div', { class: 'picture' }, stage, step(-1, BACK, t('이전 그림')), step(1, NEXT, t('다음 그림'))));
   // the arrows where nothing else takes them; F for the whole window
   const keys = (ev: KeyboardEvent): void => {

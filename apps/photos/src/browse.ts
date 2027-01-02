@@ -7,7 +7,7 @@
 import { act, api, button, choice, dialog, empty, flash, go, goesItself, h, help as help_, keeps, keys, main, menu, menuButton, message, num, onMenu, replace, stood, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
-import { dated, stuckUnder } from '/apps/site/shared/1/dated.js';
+import { dated } from '/apps/site/shared/1/dated.js';
 import { ahead, long } from '/apps/site/shared/1/long.js';
 import type { Span } from '/apps/site/shared/1/dated.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';

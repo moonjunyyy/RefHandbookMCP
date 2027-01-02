@@ -2,7 +2,7 @@
 // larger and smaller. The site's own page scrolls, so a document reads as the rest of the site does. A page is drawn when
 // it comes near and let go when it is far (`near`), so a book of hundreds costs what is looked at.
 
-import { button, h, replace } from '/auth/static/site.js';
+import { button, h, replace, stick } from '/auth/static/site.js';
 import { t } from '../i18n';
 
 export interface Reel {
@@ -23,7 +23,7 @@ const STEP = 1.25, SMALLEST = .25, LARGEST = 6;
 const REACH = 1.5;  // windows above and below the one that is seen
 
 export function reel(host: HTMLElement): Reel {
-  const ground = h('div', { class: 'doc-ground' }), bar = h('div', { class: 'doc-bar' }), el = h('div', { class: 'doc' }, bar, ground);
+  const ground = h('div', { class: 'doc-ground' }), bar = stick(h('div', { class: 'doc-bar' })), el = h('div', { class: 'doc' }, bar, ground);
   host.append(el);
   return { ground, run: o => { for (const x of [...host.children]) if (x !== el) x.remove(); return run(o, el, bar, ground); } };
 }
