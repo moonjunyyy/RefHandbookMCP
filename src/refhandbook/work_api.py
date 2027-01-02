@@ -476,7 +476,12 @@ def opened(session: str = "", said: str = "", role: str = "", seats: bool = True
                           text=said.strip()[:workqueue.MAX_TEXT], mandatory=True, why="the user wrote", now=now)
         first = workqueue.take(g, s["id"], "", now)
         have = workqueue.have(g, s["id"], now)
+    from .query_api import PERSON, person
+
+    who = person()
     return s["id"], "\n".join([f"SESSION {s['id']}{said_so}", *_store_notes(), *upkept, "",
+                               *([f"PERSON (what the user said of themselves, topic {PERSON}; local-inference U64):", who, ""]
+                                 if who else []),
                                *have, "", *board(g), "",
                                "IN HAND (taken for you; ack it when done):", first])
 

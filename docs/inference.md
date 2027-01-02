@@ -143,6 +143,12 @@ flows.MAX_PICTURES, 받아들이는 말 flows.MAX_SAID, 그림 하나의 크기 
 블록의 셸에 `/Workspace` 가 없었다(T86). 블록의 `read` · `ls` · `write` 는 `/work` 만 보고, 그 밖의 절대 경로는 어디서
 닿는지를 말하며 거절된다(docs/agents.md "A chat's block").
 
+**그 사람이 자신에 대해 말한 것**(2027-01-02 U64, 작업 중): 핸드북의 주제 `person`(그 태그의 입구 노드)에 그 사람이 직접
+말한 것 가운데 끝나지 않은 것을 코드가 한 줄씩, 새것부터 1500자까지 엮는다(`query_api.person`, 모델 없이). 사이트의
+모델에는 대화의 첫 차례에 받아(`GET /agents/api/v1/person`) 그 대화의 `person` 으로 두고 시스템 지시 앞에 늘 같게 싣는다
+(추론서버의 캐시가 같은 시작을 쓴다); 키의 모델에는 러너가 브리핑의 할 일 바로 뒤에, start 는 모든 대화의 맨 앞(PERSON)에 둔다.
+쓰는 것은 말 받아들이기다(sys-intake 1: 그 사람 자신에 대한 것은 주제 person 으로).
+
 **그림을 그리는 모델**(2027-01-02 U63): 도구를 받지 않는 모델(Gemini 의 이미지 모델, 나노바나나)을 고르면 그 차례의 답은
 그 글과 그림이다(docs/agents.md "What a model refuses of a request"). 그림은 실행의 `drawn/`(샌드박스의
 `/work/runs/<id>/drawn/…`)에 남고, 블록의 `drawn` 이 그 차례의 파일(`files`)로 보이며 대화에 함께 남는다. 그 모델에는

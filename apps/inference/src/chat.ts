@@ -18,7 +18,7 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { Asks, begin, blockOf, cancel, drawnFiles, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, sandboxes, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, drawnFiles, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
 import type { Attached, Limits, OnKey, Offered, Sampling } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
@@ -56,7 +56,11 @@ interface Turn {
   alts?: Turn[][]; ver?: number; from?: number;
 }
 /** `session`: the RefHandbook session its last turn on a key worked in, which the next goes on from (onkey.ts). */
-interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[]; session?: string }
+interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[]; session?: string;
+  /** What the person had said of themselves when its first turn was sent (onkey.person): in front of the site model's
+   * system message for the whole conversation, so the server's cache keeps the same start (local-inference U64). A key's
+   * model is told it by the runner. */
+  person?: string }
 interface Listed { id: string; title: string; updated: number }
 
 const NONE: Settings = { system: '', temperature: null, top_p: null, max_tokens: null };
@@ -573,9 +577,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   function request(c: Chat, upto: Turn): Record<string, unknown> {
     const s = c.settings;
     const turns = c.messages.slice(0, c.messages.indexOf(upto) + 1).filter(x => x === upto || (!x.error && x.content));
+    const system = [c.person ? `${t('이 사람이 자신에 대해 말한 것 (RefHandbook):')}\n${c.person}` : '', s.system].filter(Boolean).join('\n\n');
     return {
       ...(model ? { model } : {}), stream: true, stream_options: { include_usage: true }, session: c.id,
-      messages: [...(s.system ? [{ role: 'system', content: s.system }] : []), ...turns.map(x => ({ role: x.role, content: x.content }))],
+      messages: [...(system ? [{ role: 'system', content: system }] : []), ...turns.map(x => ({ role: x.role, content: x.content }))],
       ...(s.temperature === null ? {} : { temperature: s.temperature }),
       ...(s.top_p === null ? {} : { top_p: s.top_p }),
       ...(s.max_tokens === null ? {} : { max_tokens: s.max_tokens }),
@@ -604,6 +609,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const reply: Turn = { role: 'assistant', content: '', at: Date.now() / 1000, ...(nameOf(on) ? { by: nameOf(on) } : {}) };
     newVersion(c, at + 1, reply);  // answered again: what followed it stays, a version before this one
     if (on) { await askOnKey(c, turn, reply, on); return; }
+    if (c.person === undefined && !c.messages.some(x => x.role === 'assistant' && x !== reply)) c.person = await person();  // its first turn
     drawLog();
     const item = log.lastElementChild as HTMLElement;
     item.setAttribute('aria-busy', 'true');

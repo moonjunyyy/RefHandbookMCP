@@ -518,4 +518,19 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && (await texts('.chat-turn[data-role=assistant]:last-child .chat-text')).join().includes('노을을 그렸어요')
       && kept?.files?.[0]?.path === `runs/${drew}/drawn/a2-1.png`, JSON.stringify({ pic, kept }));
   await shot('drew');
+
+  // what the person has said of themselves (local-inference U64): in front of the site model's system message from a
+  // conversation's first turn, the same for every turn after; a conversation begun before keeps none
+  server.person = '- 전자공학을 전공했다\n- 짧고 정확하게 답받고 싶다';
+  await page.click('.page-head button:text-is("새 대화")');
+  await page.waitForFunction(() => document.querySelector('.chat-head h2')?.textContent === '새 대화');
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemma-test' });
+  const before = server.asked.length;
+  await (await say('나를 알아?', 2))();
+  await (await say('또', 4))();
+  const firstSys = server.asked[before]?.messages?.[0];
+  const nextSys = server.asked[before + 1]?.messages?.[0];
+  step('그 사람이 자신에 대해 말한 것이 새 대화의 첫 차례부터 사이트 모델의 시스템 지시 앞에 서고, 다음 차례에도 같다',
+    firstSys?.role === 'system' && firstSys.content.startsWith('이 사람이 자신에 대해 말한 것 (RefHandbook):\n- 전자공학을 전공했다')
+      && nextSys?.content === firstSys.content, JSON.stringify([firstSys, nextSys]));
 });

@@ -228,4 +228,32 @@ def query(
     return "\n".join(lines + [f"{shown} row{'' if shown == 1 else 's'}{more}"])
 
 
+# what the user says of themselves, across topics: who they are, how they want to be answered (local-inference U64)
+PERSON = "person"  # the topic (an entry tagged so) that holds it
+PERSON_CHARS = 1500  # at most this much of it is put in front of a conversation
+
+
+def person(limit: int = PERSON_CHARS) -> str:
+    """What the user has said of themselves: the statements by the user of the topic `person` that are not finished,
+    newest first, one line each, as many as fit in `limit` — made by code, not by a model (local-inference U64, R25), so
+    what stands in front of a conversation is what the user said. '' where there is none. On the store graphs.within opens."""
+    hb = graphs.hb()
+    graphs.G()
+    try:
+        got = _connection(hb).execute(f"WITH {PRELUDE} SELECT content FROM rows WHERE topic = ? AND by = 'user' "
+                                      "AND NOT finished ORDER BY updated DESC", (PERSON,)).fetchall()
+    except sqlite3.Error:
+        return ""
+    out, size = [], 0
+    for (text,) in got:
+        line = "- " + " ".join(str(text or "").split())
+        if len(line) < 3:
+            continue
+        if size + len(line) + 1 > limit:
+            break
+        out.append(line)
+        size += len(line) + 1
+    return "\n".join(out)
+
+
 READ_TOOLS = [query]

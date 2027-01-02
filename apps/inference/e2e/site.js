@@ -9,6 +9,7 @@
 //                  says why) · refused (its start is refused, as for a key the person does not have) · writing (on, its
 //                  block has written the start of its answer: live) · replied (on, its block has answered: reply, and is
 //                  doing the handbook's work) · drew (done, its block's model made a picture: drawn, and wrote a line)
+//   state.person   what GET /agents/api/v1/person answers (local-inference U64): '' none
 //   state.uploads  every file put into the sandbox: {path, size} (docs/files.md §2, in one piece)
 //   state.runs     every run started: {id, body, began, mode, cancelled, session} — session: the RefHandbook session its
 //                  block works in (agents/crew.py opens one for a block whose flow says handbook)
@@ -21,7 +22,7 @@ module.exports = {
   state,
   reset() {
     Object.assign(state, { mode: 'ok', slowMs: 4000, asked: [], answer: (q) => `**받은 말**: ${q}\n\n- 하나\n- 둘\n\n$x^2$`,
-                           runMode: 'done', runMs: 700, runs: [], uploads: [], open: {} });
+                           runMode: 'done', runMs: 700, runs: [], uploads: [], open: {}, person: '' });
   },
   guides: ['chat'],
   pages: [['/chat', '.chat .chat-compose textarea']],
@@ -34,6 +35,7 @@ module.exports = {
     const up = UPLOAD.exec(path);
     if (up) return this.upload(up[1], method, route, body, json);
     if (path === '/agents/api/v1/files/raw') return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+    if (path === '/agents/api/v1/person') return json(200, { text: state.person, topic: 'person' });  // what the person said of themselves
     if (!path.startsWith('/chat/api/v1/')) return null;
     if (!uid) return json(401, { error: { message: 'sign in first' } });
     if (state.mode === 'absent') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });

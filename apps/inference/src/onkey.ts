@@ -61,6 +61,17 @@ const BRIEF = 'You are the assistant of a chat. The user\'s goal holds the conve
   + 'does: take their message in as its intake item says and do what is in hand. Then call finish with outcome "done"; '
   + 'its text may be empty, the reply is the answer.';
 
+/** What the person has said of themselves (their RefHandbook's topic person, made into lines by code: GET
+ * /agents/api/v1/person, local-inference U64); '' where there is none or the agents cannot be reached. */
+export async function person(): Promise<string> {
+  try {
+    const r = (await agents.get('/person')) as { text?: string } | null;
+    return typeof r?.text === 'string' ? r.text : '';
+  } catch {
+    return '';
+  }
+}
+
 /** The person's keys that serve a model; null where the agents are not on this site or cannot be reached. */
 export async function offered(): Promise<Offered[] | null> {
   try {

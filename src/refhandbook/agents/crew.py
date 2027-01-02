@@ -296,6 +296,7 @@ CHAT_HANDBOOK = ("2. Your RefHandbook session {session} is already open: the run
                  "nor end. Its item in hand is at the end of this brief (IN HAND): do it as its card says, then ack it; ack "
                  "gives the next. Go on until nothing is in hand. Every handbook tool names your session; it is filled in "
                  "when you leave it out.\n")
+CHAT_PERSON = "What the user has said of themselves (their RefHandbook, topic person), to answer them as they are:\n{person}"
 CHAT_TOOLLESS = ("You answer one turn of the user's chat, and you take no tools: what you write, and any picture you make, "
                  "is the answer the user is shown. Answer the user's last message.")
 CHAT_ORDERS = ("To look things up, not to follow now: the orders RefHandbook gives every conversation (its first call, start, "
@@ -806,10 +807,12 @@ class Crew:
         run = a["run"]
         grant = self.team.grant(run)
         sid = a.get("hb_session")
+        who = self._person()
+        said = [CHAT_PERSON.format(person=who)] if who else []
         if a.get("toolless"):  # a model that takes no tools (an image model): the turn and the conversation, nothing to call
-            return "\n\n".join([CHAT_TOOLLESS, n["content"], f"The conversation so far:\n{self.g.node(run)['content']}"])
+            return "\n\n".join([CHAT_TOOLLESS, *said, n["content"], f"The conversation so far:\n{self.g.node(run)['content']}"])
         parts = [CHAT_STEPS.format(handbook=CHAT_HANDBOOK.format(session=sid) if sid else "", last=3 if sid else 2),
-                 n["content"], f"The conversation so far (the run's goal, agent {aid}):\n{self.g.node(run)['content']}"]
+                 *said, n["content"], f"The conversation so far (the run's goal, agent {aid}):\n{self.g.node(run)['content']}"]
         parts += self._sandbox(a, run, grant)
         parts += self._held(aid, a, grant, self.team.held(aid), a.get("digest"), "")
         if sid:
@@ -817,6 +820,17 @@ class Crew:
         if note:
             parts.append(note)
         return "\n\n".join(parts)
+
+    def _person(self) -> str:
+        """What the user has said of themselves (query_api.person: the topic `person`, by code), for a chat's brief; ''
+        where there is none or the store cannot say. Under the lock."""
+        from .. import query_api
+
+        try:
+            with graphs.within(self.ws.hb):
+                return query_api.person()
+        except (KernelError, HandbookError, OSError):
+            return ""
 
     def _sandbox(self, a: dict[str, Any], run: str, grant: dict[str, Any]) -> list[str]:
         """What an agent's brief says of its sandbox: its directory and limits, the user's folders in it, and where it may
