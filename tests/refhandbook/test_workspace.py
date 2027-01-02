@@ -14,7 +14,7 @@ import pytest
 
 from refhandbook import Handbook, cap_api, cli, graphs, server, work_api
 from refhandbook.agents import fs, sandbox, workspace
-from refhandbook.agents.workspace import Runner, Workspace, WorkspaceError
+from refhandbook.agents.workspace import TYPES, Runner, Workspace, WorkspaceError
 from refhandbook.kernel.graph import Forbidden, KernelError
 from refhandbook.kernel.packages import work
 from refhandbook.work_api import WorkError
@@ -958,3 +958,17 @@ def test_the_scripts_that_are_given_are_whole():
     given = workspace.given_scripts()
     spec, body = given["screen-check"]
     assert set(spec["outputs"]) >= {"overflow", "contrast", "focus", "report", "sheet"} and "chromium" in body
+
+
+def test_a_store_that_is_opened_again_is_not_written(ws):
+    """What a package defines is written once, and again only when it says something else: each time was four lines of the log and
+    every rule read anew, at every command."""
+    g = ws.g
+    seen = lambda: (g.rules_rev(), g.db.execute("SELECT count(*), max(rowid) FROM k_log").fetchone()[:], g.db.total_changes)  # noqa: E731
+    before = seen()
+    Workspace(ws.hb)
+    assert seen() == before
+    g.package("sandbox", lambda: g.define_type("policy", "node", actor="kernel", pkg="sandbox", description="Another."), "another")
+    assert g.get_type("policy")["description"] == "Another."
+    Workspace(ws.hb)
+    assert g.get_type("policy")["description"] == TYPES["policy"]["description"]

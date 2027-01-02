@@ -68,7 +68,6 @@ from .layers import LayerStore
 log = logging.getLogger("refhandbook.workspace")
 
 PKG = "sandbox"
-VERSION = "1"
 DEFAULT_POLICY = "default"
 WORKERS = 32  # jobs a store runs at once, over all its containers: each has a thread that waits for it; how many of one container run at once is its policy's
 RECENT = 30.0  # seconds a measure of the workspace stands for what a job began with
@@ -89,6 +88,12 @@ GIVEN_EGRESS = "arxiv conda-forge crates github huggingface mathlib-cache nodejs
 GIVEN_LIMITS = {"timeout": 3600.0, "memory_mb": 4096, "cpus": 2.0, "tmp_mb": 4096, "disk_mb": 20480, "concurrent": 2}
 JOB_STATES = {"queued": ["live"], "running": ["live"], "done": ["finished"], "failed": ["finished"],
               "cancelled": ["finished"], "lost": ["finished"]}
+# the types of the sandbox's package, as the graph is told them (kernel/graph.py define_type)
+TYPES: dict[str, dict[str, Any]] = {
+    "policy": {"description": "What a sandbox is: its commands, network and limits. Written by the user."},
+    "script": {"states": {"active": ["live"], "retired": ["finished"]}, "description": "An interpreter of its policy and a body (a blob); runs as jobs."},
+    "job": {"states": JOB_STATES, "transitions": [("queued", "cancelled", "any")], "description": "One run of one script version, executed by a runner."},
+}
 OUTPUT_CAP = 1 << 20  # bytes of stdout / stderr kept per job (the rest is cut from the middle)
 NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_."
 
@@ -139,18 +144,7 @@ def _name(name: str, what: str) -> str:
 
 
 def install(g: Graph) -> None:
-    if g.db.execute("SELECT value FROM k_meta WHERE key = 'pkg:sandbox'").fetchone() == (VERSION,):
-        return
-    with g.tx():
-        g.define_type("policy", "node", actor="kernel", pkg=PKG,
-                      description="What a sandbox is: its commands, network and limits. Written by the user.")
-        g.define_type("script", "node", actor="kernel", pkg=PKG,
-                      states={"active": ["live"], "retired": ["finished"]},
-                      description="An interpreter of its policy and a body (a blob); runs as jobs.")
-        g.define_type("job", "node", actor="kernel", pkg=PKG, states=JOB_STATES,
-                      transitions=[("queued", "cancelled", "any")],
-                      description="One run of one script version, executed by a runner.")
-        g.db.execute("INSERT OR REPLACE INTO k_meta VALUES ('pkg:sandbox', ?)", (VERSION,))
+    g.package("sandbox", lambda: [g.define_type(name, "node", actor="kernel", pkg=PKG, **said) for name, said in TYPES.items()], TYPES)
 
 
 def _du(path: Path) -> int:

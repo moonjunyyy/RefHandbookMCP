@@ -109,15 +109,14 @@ CREATE TABLE IF NOT EXISTS k_cap_versions (
 );
 """
 
+WHAT = "A capability record: a versioned script, policy, layer, rule, card or alias."
+
 
 def install(g: Graph) -> None:
-    if g.db.execute("SELECT value FROM k_meta WHERE key = 'pkg:cap'").fetchone() == ("1",):
-        return
-    with g.tx():
+    def make() -> None:
         g.db.execute(SCHEMA)
-        g.define_type("cap", "node", actor="kernel", pkg="cap", states=STATES,
-                      description="A capability record: a versioned script, policy, layer, rule, card or alias.")
-        g.db.execute("INSERT OR REPLACE INTO k_meta VALUES ('pkg:cap', '1')")
+        g.define_type("cap", "node", actor="kernel", pkg="cap", states=STATES, description=WHAT)
+    g.package("cap", make, (SCHEMA, STATES, WHAT))
 
 
 def _cid(kind: str, name: str) -> str:

@@ -22,7 +22,7 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, Iterable
 
@@ -381,6 +381,17 @@ class Graph:
 
     def _bump_rules(self) -> None:
         self.db.execute("UPDATE k_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'rules_rev'")
+
+    def package(self, name: str, make: Callable[[], Any], of: Any) -> None:
+        """What a part of the server defines in every store, made once: again only when `of`, all that it says, is another than
+        was made. Defining is a write, and it asks every rule to be read anew."""
+        stamp = hashlib.sha256(repr(of).encode()).hexdigest()[:16]
+        r = self.db.execute("SELECT value FROM k_meta WHERE key = ?", (f"pkg:{name}",)).fetchone()
+        if r is not None and r[0] == stamp:
+            return
+        with self.tx():
+            make()
+            self.db.execute("INSERT OR REPLACE INTO k_meta VALUES (?, ?)", (f"pkg:{name}", stamp))
 
     # ── types ────────────────────────────────────────────────────────────
 
