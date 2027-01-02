@@ -39,7 +39,10 @@ interface Settings { system: string; temperature: number | null; top_p: number |
                     /** a run's limits this conversation sets; one not said is the chat's declared one (app.toml [values]) */
                     run?: Partial<Limits>;
                     /** a provider's safety thresholds by category (Gemini's: providers.GEMINI_SAFETY); one not said is the model's */
-                    safety?: Record<string, Record<string, string>> }
+                    safety?: Record<string, Record<string, string>>;
+                    /** a provider's settings of the pictures its models make (Gemini's: providers.GEMINI_IMAGE), kept as the
+                     * safety thresholds are; one not said is the model's */
+                    image?: Record<string, Record<string, string>> }
 /** A preset of the instruction: the site's (presets/presets.json beside the app's module: its text in `file`) or the
  * person's own (`system`). */
 interface Preset { id?: string; title: string; about?: string; file?: string; system?: string }
@@ -106,6 +109,8 @@ const SAFETY_WORDS: Record<string, string> = {
   HARM_CATEGORY_DANGEROUS_CONTENT: n_('위험한 내용'), HARM_CATEGORY_JAILBREAK: n_('탈옥 시도'),
   OFF: n_('끔'), BLOCK_NONE: n_('막지 않음'), BLOCK_ONLY_HIGH: n_('높음만 막음'), BLOCK_MEDIUM_AND_ABOVE: n_('중간 이상 막음'), BLOCK_LOW_AND_ABOVE: n_('낮음 이상 막음') };
 const said = (w: string): string => (SAFETY_WORDS[w] ? t(SAFETY_WORDS[w]) : w);
+/** A provider's image setting, in words (providers.GEMINI_IMAGE); one not here is shown by its API name. */
+const IMAGE_WORDS: Record<string, string> = { aspect_ratio: n_('종횡비'), image_size: n_('크기') };
 /** A key's model's sampling from the settings: the ones set, by the runner's names (flows: sampling). */
 const samplingOf = (s: Settings): Sampling => ({ ...(s.temperature != null ? { temperature: s.temperature } : {}),
   ...(s.top_p != null ? { top_p: s.top_p } : {}), ...(s.max_tokens != null ? { max_output: s.max_tokens } : {}) });
@@ -463,6 +468,14 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       x.value = setSafety[c] && filters.thresholds.includes(setSafety[c]) ? setSafety[c] : '';
       return [c, x];
     })) as Record<string, HTMLSelectElement> : null;
+    // the pictures its models make, where its provider has settings of them: drawn and kept as the safety thresholds are
+    const imaging = who ? box?.images?.[provider] : undefined;
+    const setImage = s.image?.[provider] ?? {};
+    const image = imaging ? Object.fromEntries(Object.entries(imaging).map(([k, vs]) => {
+      const x = h('select', { name: `image-${k}` }, h('option', { value: '' }, t('모델의 기본')), vs.map(v => h('option', { value: v }, v))) as HTMLSelectElement;
+      x.value = setImage[k] && vs.includes(setImage[k]) ? setImage[k] : '';
+      return [k, x];
+    })) as Record<string, HTMLSelectElement> : null;
     const limitLabel = (k: Numbered) => h('label', null, limitNamed(k).words, limitIn[k]);
     const body = h('div', null,
       h('div', { class: 'chat-presets' }, pick, named, keep, forget),
@@ -486,7 +499,11 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
         safety && [
           h('h3', null, t('안전 설정')),
           h('div', { class: 'fields' }, Object.entries(safety).map(([c, x]) => h('label', null, said(c), x))),
-          h('p', { class: 'small' }, t('비운 범주는 모델의 기본을 따릅니다. 어떤 설정으로도 풀리지 않는 보호는 늘 남습니다.'))]],
+          h('p', { class: 'small' }, t('비운 범주는 모델의 기본을 따릅니다. 어떤 설정으로도 풀리지 않는 보호는 늘 남습니다.'))],
+        image && [
+          h('h3', null, t('그림')),
+          h('div', { class: 'fields' }, Object.entries(image).map(([k, x]) => h('label', null, IMAGE_WORDS[k] ? t(IMAGE_WORDS[k]) : k, x))),
+          h('p', { class: 'small' }, t('그림을 그리는 모델이 받습니다. 비운 칸은 모델의 기본이고, 받지 않는 모델에는 빼고 보냅니다.'))]],
       who === undefined && h('p', { class: 'small' }, t('답할 모델이 없어 시스템 지시만 남깁니다.')));
     if (!await dialog(t('대화 설정'), body, { ok: t('저장') })) return;
     const read = (x: HTMLInputElement): number | null => (x.value.trim() === '' || !Number.isFinite(Number(x.value)) ? null : Number(x.value));
@@ -498,9 +515,12 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const filtered = safety ? Object.fromEntries(Object.entries(safety).filter(([, x]) => x.value).map(([c, x]) => [c, x.value])) : null;
     const safetyNext = { ...(s.safety ?? {}) };
     if (filtered) { if (Object.keys(filtered).length) safetyNext[provider] = filtered; else delete safetyNext[provider]; }
+    const imaged = image ? Object.fromEntries(Object.entries(image).filter(([, x]) => x.value).map(([k, x]) => [k, x.value])) : null;
+    const imageNext = { ...(s.image ?? {}) };
+    if (imaged) { if (Object.keys(imaged).length) imageNext[provider] = imaged; else delete imageNext[provider]; }
     const next: Settings = { ...s, system: system.value.trim(),
                              ...(who !== undefined ? { temperature: read(temperature), top_p: read(topP), max_tokens: read(maxTokens) } : {}),
-                             ...(sandbox ? { sandbox: sandbox.value } : {}), run, safety: safetyNext };
+                             ...(sandbox ? { sandbox: sandbox.value } : {}), run, safety: safetyNext, image: imageNext };
     Object.assign(defaults, next);
     if (!await kept.put(DEFAULTS, defaults)) flash('error', t('설정을 계정에 남기지 못했습니다 — 이 브라우저에만 있습니다.'));
     if (current) { current.settings = { ...next }; await save(current); }
@@ -694,7 +714,8 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       const limits = Object.fromEntries(LIMIT_NAMES.map(k => [k, c.settings.run?.[k] ?? values[k]])) as unknown as Limits;
       reply.run = await begin(c.title, on, goalOf(turns.map(x => ({ role: x.role, content: x.content, files: x.files })), c.settings.system),
         c.session ?? '', turn.content || (turn.files ?? []).map(f => f.name).join(', '), turn.files ?? [], values, limits,
-        c.settings.sandbox || (await boxesOf())?.usual || '', c.settings.safety?.[on.key.split('/')[0]] ?? {}, samplingOf(c.settings));
+        c.settings.sandbox || (await boxesOf())?.usual || '', c.settings.safety?.[on.key.split('/')[0]] ?? {}, samplingOf(c.settings),
+        c.settings.image?.[on.key.split('/')[0]] ?? {});
     } catch (e) {  // not started: the person's turn says why, and sends again from there
       if (dropTurn(c, reply)) flash('error', message(e)); else turn.error = message(e);
       busyOff();

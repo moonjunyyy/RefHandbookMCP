@@ -425,7 +425,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
                                                               max_spawns: declared?.spawns, max_depth: declared?.depth, effort: 'high',
                                                               context: declared?.context, handoff: declared?.handoff, retention: 'all', sh_wait: declared?.wait, policy: 'dev' })
       && JSON.stringify(runL.body.flow.steps[0].sampling) === JSON.stringify({ temperature: 0.7, max_output: 4000 })
-      && runL.body.flow.steps[0].key === 'anthropic/main' && runL.body.flow.steps[0].team === true && !('effort' in runL.body.flow.steps[0]) && !('safety' in runL.body.flow.steps[0])
+      && runL.body.flow.steps[0].key === 'anthropic/main' && runL.body.flow.steps[0].team === true && !('effort' in runL.body.flow.steps[0]) && !('safety' in runL.body.flow.steps[0]) && !('image' in runL.body.flow.steps[0])
       && JSON.stringify(setL.run) === JSON.stringify({ steps: 30, agents: 3, effort: 'high', retention: 'all', team: true }),
     JSON.stringify({ keyForm, grant: runL.body.grant, step: runL.body.flow.steps[0], run: setL.run }));
   // a Gemini key's model: its safety thresholds too, by category (the agents' options), each blank one the model's own
@@ -436,6 +436,10 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   const cats = await page.$$eval('dialog[open] select[name^=safety-]', (xs) => xs.map((x) => [x.closest('label').firstChild.textContent, x.value]));
   const gLevels = await page.$$eval('dialog[open] select[name=run-effort] option', (os) => os.map((o) => o.value));
   await page.selectOption('dialog[open] select[name=safety-HARM_CATEGORY_DANGEROUS_CONTENT]', 'BLOCK_ONLY_HIGH');
+  // the pictures its image models make (local-inference T117): a ratio and a size, drawn and kept as the thresholds are
+  const pics = await page.$$eval('dialog[open] select[name^=image-]', (xs) => xs.map((x) => [x.closest('label').firstChild.textContent, x.value, x.options.length]));
+  await page.selectOption('dialog[open] select[name=image-aspect_ratio]', '16:9');
+  await page.selectOption('dialog[open] select[name=image-image_size]', '2K');
   await page.$eval('dialog[open] select[name=safety-HARM_CATEGORY_JAILBREAK]', (x) => x.scrollIntoView({ block: 'end' }));
   await shot('settings-gemini');
   await page.click('dialog[open] button[type=submit]');
@@ -450,6 +454,11 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
       && runG.body.flow.steps[0].key === 'gemini/main' && JSON.stringify(runG.body.flow.steps[0].safety) === JSON.stringify({ HARM_CATEGORY_DANGEROUS_CONTENT: 'BLOCK_ONLY_HIGH' })
       && JSON.stringify(setG.safety) === JSON.stringify({ gemini: { HARM_CATEGORY_DANGEROUS_CONTENT: 'BLOCK_ONLY_HIGH' } }),
     JSON.stringify({ cats, gLevels, step: runG.body.flow.steps[0], safety: setG.safety }));
+  step('Gemini 키의 모델이면 그림의 종횡비와 크기도 서고(비운 것은 모델의 기본, 값은 에이전트 options 의 것), 고른 것이 그 블록의 image 로 실리고 공급자의 것으로 남는다',
+    JSON.stringify(pics) === JSON.stringify([['종횡비', '', 4], ['크기', '', 4]])
+      && JSON.stringify(runG.body.flow.steps[0].image) === JSON.stringify({ aspect_ratio: '16:9', image_size: '2K' })
+      && JSON.stringify(setG.image) === JSON.stringify({ gemini: { aspect_ratio: '16:9', image_size: '2K' } }),
+    JSON.stringify({ pics, step: runG.body.flow.steps[0], image: setG.image }));
   await page.selectOption('.chat-head select.chat-model', { label: 'gemma-test' });
   await sleep(200);
   step('이 사이트의 모델이 답하는 대화에는 첨부가 없다(글만 받는다)', !(await shown('.chat-compose button:text-is("첨부…")')));

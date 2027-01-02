@@ -32,7 +32,7 @@ from typing import Any
 
 from portal.i18n import t
 
-from .providers import GEMINI_SAFETY
+from .providers import GEMINI_IMAGE, GEMINI_SAFETY
 from .team import ROLES, TeamError, check_effort, check_grant
 
 STEP_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -78,13 +78,15 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         pictures = _pictures(s.get("pictures"), title)
         reply = _reply(s.get("reply"), title)
         safety = _safety(s.get("safety"), title)
+        image = _image(s.get("image"), title)
         sampling = _sampling(s.get("sampling"), title)
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
                       "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
                       **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {}),
                       **({"handbook": handbook} if handbook is not None else {}),
                       **({"reply": reply} if reply is not None else {}), **({"pictures": pictures} if pictures else {}),
-                      **({"safety": safety} if safety else {}), **({"sampling": sampling} if sampling else {})})
+                      **({"safety": safety} if safety else {}), **({"image": image} if image else {}),
+                      **({"sampling": sampling} if sampling else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -166,6 +168,16 @@ def _safety(v: Any, title: str) -> dict[str, str]:
     if not isinstance(v, dict) or not all(c in cats and x in levels for c, x in v.items()):
         raise TeamError(f"block {title}: safety is {{category: threshold}}, of {', '.join(cats)} and {', '.join(levels)}")
     return {c: v[c] for c in cats if c in v}
+
+
+def _image(v: Any, title: str) -> dict[str, str]:
+    """What the block asks of the pictures its model makes (providers.GEMINI_IMAGE): the aspect ratio and the size it sets,
+    the others left to the model's default (local-inference T117). A provider other than Gemini is sent none."""
+    if not v:
+        return {}
+    if not isinstance(v, dict) or not all(k in GEMINI_IMAGE and x in GEMINI_IMAGE[k] for k, x in v.items()):
+        raise TeamError(f"block {title}: image is {{" + ", ".join(f"{k}: {' | '.join(xs)}" for k, xs in GEMINI_IMAGE.items()) + "}")
+    return {k: v[k] for k in GEMINI_IMAGE if k in v}
 
 
 SAMPLING = {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0), "max_output": (1, 200_000)}
