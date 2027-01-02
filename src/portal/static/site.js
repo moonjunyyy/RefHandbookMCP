@@ -99,6 +99,8 @@ const EN = {
   "적음": "Few",
   "많음": "Many",
   "오늘": "Today",
+  "내일": "Tomorrow",
+  "어제": "Yesterday",
   "가장 많은 날 {n}": "Busiest day {n}",
   "앱 바 편집…": "Edit the app bar…",
   "앱 가게": "App store",
@@ -1734,6 +1736,18 @@ const dayOf = (d, zone, always = false) => {
   const year = (x) => x.toLocaleDateString("en", { year: "numeric", timeZone: zone });
   return { ...always || year(d) !== year(/* @__PURE__ */ new Date()) ? { year: "numeric" } : {}, month: "numeric", day: "numeric", timeZone: zone };
 };
+function dayWord(day2, today2) {
+  const at = (s) => {
+    const [y, m, d2] = s.split("-").map(Number);
+    return new Date(y, m - 1, d2);
+  };
+  const d = at(day2), n = Math.round((d.getTime() - at(today2).getTime()) / 864e5);
+  if (n === 0) return t("오늘");
+  if (n === 1) return t("내일");
+  if (n === -1) return t("어제");
+  if (n > 1 && n < 7) return d.toLocaleDateString(locale(), { weekday: "long" });
+  return d.toLocaleDateString(locale(), { ...d.getFullYear() === at(today2).getFullYear() ? {} : { year: "numeric" }, month: "long", day: "numeric" });
+}
 const moment = (d, zone) => d.toLocaleString(locale(), { ...dayOf(d, zone), ...CLOCK });
 const day = (d) => d.toLocaleDateString(locale(), dayOf(d));
 const clock = (d) => d.toLocaleTimeString(locale(), CLOCK);
@@ -2510,6 +2524,7 @@ export {
   day,
   dayKey,
   dayStrip,
+  dayWord,
   dialog,
   drawPage,
   editedColors,

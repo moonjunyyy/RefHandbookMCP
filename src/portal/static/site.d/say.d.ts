@@ -1,3 +1,7 @@
+/** A day ('YYYY-MM-DD') as it is said from `today` (its key on the same clock): 오늘 · 내일 · 어제, a day of the coming week by
+ * its name, else the day in words, with its year only when it is not today's. The one way a day is named over a group of
+ * rows (a to-do's day, the heads of a list by date: web/shared/1/dated.ts) and in a sentence about when. */
+export declare function dayWord(day: string, today: string): string;
 /** A moment: `12. 3. 03:10`, with its year when that is not this one. `zone`: the clock it is read on (a camera's own). */
 export declare const moment: (d: Date, zone?: string) => string;
 /** A day in figures: `12. 3.`, with its year when that is not this one. */
