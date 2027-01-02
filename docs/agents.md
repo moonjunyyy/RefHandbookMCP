@@ -455,6 +455,12 @@ The flow editor does not draw the field yet; a preset saved there keeps none.
 | `sampling: {temperature, top_p, max_output}` | How the block's model samples (the site's chat: its settings, docs/inference.md): `temperature` 0–2, `top_p` 0–1, `max_output` a whole number of tokens (unset: providers.Options' 16000); one not set is the provider's own. Sent under each provider's names (Adapter.sampling_paths: Gemini's `generationConfig.temperature`/`topP`). The block's agent and every helper under it are asked with them (Crew._nearest); a field the model refuses (a 400 naming it: Claude's newer models take temperature or top_p, not both, and with thinking on only temperature 1; OpenAI's reasoning models neither) is left out for that model from then on, and where both are named top_p goes |
 | `pictures: [path, …]` | up to MAX_PICTURES (8: the runner's bound on one block, as MAX_STEPS is on a flow) files of the workspace (`/work/…`) shown to the agent as pictures with its first brief: png, jpg, gif, webp, PICTURE_BYTES (3.75 MB: 5 MB as base64, Claude's bound) each at most. What cannot be shown is said in the brief |
 
+A chat's block is briefed in the order it works (2027-01-02, local-inference U65; `crew._chat_brief`): its steps first —
+reply with the answer, then the open session's item in hand (the runner called start: neither start nor end), then
+finish — then the app's words for the turn (the block's command), the conversation (the run's goal), its sandbox, and last
+what it may look up: the orders every conversation gets (instructions.py) and what start showed, with the item in hand.
+Before, the conversation came first and the orders' first words told it to call start, which it has not got.
+
 Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
 path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything
 else is not in its sandbox — rather than read as runs/<id>/<path>; its brief names every mount of its policy, read-only

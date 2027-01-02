@@ -274,6 +274,19 @@ HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open fo
             "Here the runner has called start for you (with the user's words, when there are any), and the sandbox's tools are "
             "sh, read, write and ls. Begin with what is in hand. Every handbook tool names your session; it is filled in when you "
             "leave it out. Do not end the session: it ends when you finish, and your finish text is what the user reads.")
+# a chat's block (flows: reply, local-inference U65): what it does, in order, before anything it may look up — a model follows
+# what comes first, and it is in the middle of answering one turn
+CHAT_STEPS = ("You answer one turn of the user's chat. Do these in order:\n"
+              "1. Call reply with your answer to the user's last message, as soon as you have it: the user sees it as you write "
+              "it. Look in the handbook or the sandbox first only where the answer needs it.\n"
+              "{handbook}"
+              "{last}. Call finish with outcome \"done\". Its text may be empty: the reply is the answer.")
+CHAT_HANDBOOK = ("2. Your RefHandbook session {session} is already open: the runner called start for you, so call neither start "
+                 "nor end. Its item in hand is at the end of this brief (IN HAND): do it as its card says, then ack it; ack "
+                 "gives the next. Go on until nothing is in hand. Every handbook tool names your session; it is filled in "
+                 "when you leave it out.\n")
+CHAT_ORDERS = ("To look things up, not to follow now: the orders RefHandbook gives every conversation (its first call, start, "
+               "is done for you: your session above is open), and below them what start showed.\n{orders}")
 
 
 def _plain(schema: Any) -> Any:
@@ -736,9 +749,9 @@ class Crew:
         grant = t.grant(run)
         r = g.node(run)
         held = t.held(aid)
-        pinned = [render_note(x) for x, pin in held if pin]
-        others = [render_note(x, full=False) for x, pin in held if not pin]
         digest = a.get("digest")
+        if a.get("chat"):
+            return self._chat_brief(aid, note)
         parts = [f"You are agent {aid}, role {a['role']}, depth {a['depth']} of at most {grant['max_depth']}.",
                  f"Run {run}. The user's goal: {r['content']}"]
         if a.get("block"):
@@ -766,10 +779,38 @@ class Crew:
             parts.append("You lead the run: your finish text is the result the user reads.")
         if a.get("variant"):
             parts.append(f"Your variant: {a['variant']}")
-        parts.append(f"Sandbox: your working directory is /work/runs/{run.split(':', 1)[1]} (policy "
-                     f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
-                     + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
-                        f"{len(t.free_tickets(run))} more to spawn in the run."))
+        parts += self._sandbox(a, run, grant)
+        if a.get("hb_session"):
+            parts.append(HB_BRIEF.format(session=a["hb_session"], orders=INSTRUCTIONS))
+        parts += self._held(aid, a, grant, held, digest, note)
+        return "\n\n".join(parts)
+
+    def _chat_brief(self, aid: str, note: str) -> str:
+        """A chat's block (flows: reply): its steps first, in order, then the app's words for the turn, the conversation,
+        its sandbox, and last what it may look up — the handbook's orders and what start showed (`note`). Under the lock."""
+        n = self.g.node(aid)
+        a = n["attrs"]
+        run = a["run"]
+        grant = self.team.grant(run)
+        sid = a.get("hb_session")
+        parts = [CHAT_STEPS.format(handbook=CHAT_HANDBOOK.format(session=sid) if sid else "", last=3 if sid else 2),
+                 n["content"], f"The conversation so far (the run's goal, agent {aid}):\n{self.g.node(run)['content']}"]
+        parts += self._sandbox(a, run, grant)
+        parts += self._held(aid, a, grant, self.team.held(aid), a.get("digest"), "")
+        if sid:
+            parts.append(CHAT_ORDERS.format(orders=INSTRUCTIONS))
+        if note:
+            parts.append(note)
+        return "\n\n".join(parts)
+
+    def _sandbox(self, a: dict[str, Any], run: str, grant: dict[str, Any]) -> list[str]:
+        """What an agent's brief says of its sandbox: its directory and limits, the user's folders in it, and where it may
+        write them (a repository on the run's branch). Under the lock."""
+        t = self.team
+        parts = [f"Sandbox: your working directory is /work/runs/{run.split(':', 1)[1]} (policy "
+                 f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
+                 + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
+                    f"{len(t.free_tickets(run))} more to spawn in the run.")]
         mounts = _mounts(self.ws, grant["policy"])
         rw = [m["target"] for m in mounts if m.get("rw")]
         if mounts:  # where they are: the file tools see /work alone (_path)
@@ -794,8 +835,14 @@ class Crew:
                 parts.append("On the run's branch so far: " + ", ".join(r.inside for r in on) + ".")
             if shut := self._shut(run):
                 parts.append(shut)
-        if a.get("hb_session"):
-            parts.append(HB_BRIEF.format(session=a["hb_session"], orders=INSTRUCTIONS))
+        return parts
+
+    def _held(self, aid: str, a: dict[str, Any], grant: dict[str, Any], held: list[Any], digest: str | None,
+              note: str) -> list[str]:
+        """The rest of a brief: the models it may spawn on, the notes it holds, its last digest, and `note`."""
+        parts = []
+        pinned = [render_note(x) for x, pin in held if pin]
+        others = [render_note(x, full=False) for x, pin in held if not pin]
         on = a.get("helpers")
         if on and not on.get("any"):
             parts.append(f"The agents you spawn run on {on['model']} (the user's choice: leave spawn's model out).")
@@ -813,7 +860,7 @@ class Crew:
             parts.append(f"Your last digest:\n{digest}")
         if note:
             parts.append(note)
-        return "\n\n".join(parts)
+        return parts
 
     def _shut(self, run: str) -> str:
         """The repositories the run may only read, because no branch could be made in them, and why; '' when none."""

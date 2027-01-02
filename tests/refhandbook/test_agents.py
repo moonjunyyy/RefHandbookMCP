@@ -1343,11 +1343,41 @@ def test_a_chat_block_sees_its_pictures_reads_one_and_its_reply_is_the_answer_sh
     assert read["pictures"] == ["/work/chat/c1/dog.jpg"] and not read["error"] and "image/jpeg" in read["text"]
     assert "reply" in seen["tools"][0] and seen["live"] == [True, True]
     assert a["reply"] == "고양이와 개" and crew.team.result(run)["content"].endswith("고양이와 개")
+
     node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
     assert node["reply"] == "고양이와 개" and "live" in node and "doing" in node
     # a block that is no chat's is offered no reply tool, and is not streamed
     with pytest.raises(TeamError):
         flows.check({"steps": [block("answer", "x", pictures=["/etc/passwd"])]}, None)
+
+
+def test_a_chat_blocks_brief_says_its_steps_first_and_what_it_may_look_up_last(tmp_path, ks):
+    """local-inference U65: a chat's block reads what to do, in order (reply, the open session's item, finish), before the
+    app's words and the conversation; the handbook's orders and what start showed come last, as what to look up, and say
+    that start is done for it."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {}
+
+    def policy(agent, history, system):
+        if _turns(history) == 0:
+            seen["brief"] = history[0]["text"]
+        return {"calls": [("reply", {"text": "네"}), ("finish", {"outcome": "done", "text": ""})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, {"steps": [block("answer", "answer in the language of the message", reply=True,
+                                           handbook={"said": "오소리 이야기"})]}, goal="<user>오소리?</user>")
+    asyncio.run(_drive(crew, run))
+    b, sid = seen["brief"], crew.g.node(run)["attrs"]["session"]
+    at = {k: b.index(k) for k in ("1. Call reply", f"2. Your RefHandbook session {sid} is already open", "3. Call finish",
+                                  "answer in the language of the message", "<user>오소리?</user>", "start opens a session",
+                                  f"SESSION {sid}", "IN HAND (taken for you")}
+    assert list(at) == sorted(at, key=at.get), at
+    assert b.startswith("You answer one turn of the user's chat") and "is done for you" in b
+    # without a session, two steps
+    seen.clear()
+    run2 = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]})
+    asyncio.run(_drive(crew, run2))
+    assert "2. Call finish" in seen["brief"] and "RefHandbook session" not in seen["brief"]
 
 
 def _at(body, path):
