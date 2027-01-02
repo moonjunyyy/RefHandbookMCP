@@ -20,7 +20,7 @@ export interface Offered { ref: string; provider: string; label: string; models:
 /** One agent of a run as the run's tree has it: its model turns so far, and the agents under it; a chat's block also
  * what it has written so far (`live`), its answer once shown (`reply`) and the tools of its step (`doing`). */
 export interface Agent { steps?: number; children?: Agent[]; block?: string | null; live?: string; reply?: string | null; doing?: string;
-                         thinking?: string }
+                         thinking?: string; drawn?: string[] }
 /** A run's limits, by the grant's names (docs/agents.md §9): a conversation's own (Settings.run) over what the chat
  * declares (app.toml [values]). `team`: the answering agent may call helpers on its key and model. */
 export interface Limits { steps: number; effort: string; tokens: number; cost: number; team: boolean; agents: number; spawns: number; depth: number;
@@ -150,6 +150,12 @@ export function blockOf(tree: Agent[] = []): Agent | undefined {
 }
 
 /** Where a file of the sandbox is opened in the browser (agents/api.py files/raw). */
+/** The pictures a run's block made (the agent's `drawn`: files of the sandbox, /work/runs/<id>/drawn/…), as a turn's files. */
+export const drawnFiles = (drawn: string[] | undefined): Attached[] => (drawn ?? []).map(p => {
+  const name = p.split('/').pop() ?? p;
+  const end = (name.split('.').pop() ?? '').toLowerCase();
+  return { path: p.replace(/^\/work\//, ''), name, type: `image/${end === 'jpg' ? 'jpeg' : end || 'png'}`, size: 0 };
+});
 export const fileHref = (path: string): string => `/agents/api/v1/files/raw?path=${encodeURIComponent(path)}`;
 
 /** The model turns the run's agents have taken so far. */

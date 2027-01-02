@@ -18,7 +18,7 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { Asks, begin, blockOf, cancel, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, sandboxes, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, drawnFiles, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, sandboxes, stepsOf, UPLOADS } from './onkey';
 import type { Attached, Limits, OnKey, Offered, Sampling } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
@@ -718,10 +718,13 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
           : b?.doing ? t('{tools} · 모델 차례 {n}', { tools: b.doing, n }) : t('답을 쓰는 중 · 모델 차례 {n}', { n });
       }, ctl.signal, values.look);
       ended = true;
-      const answered = blockOf(r.tree)?.reply || r.result?.text;
+      // the pictures its model made (an image model: local-inference U63), shown as the turn's files
+      const drawn = drawnFiles(blockOf(r.tree)?.drawn);
+      const answered = blockOf(r.tree)?.reply || (drawn.length ? '' : r.result?.text);
       if (blockOf(r.tree)?.thinking) reply.thinking = blockOf(r.tree)?.thinking;
-      if (r.phase === 'done' && answered) {
-        reply.content = answered;
+      if (drawn.length) reply.files = drawn;
+      if (r.phase === 'done' && (answered || drawn.length)) {
+        reply.content = answered ?? '';
         if (r.result?.outcome && r.result.outcome !== 'done') reply.outcome = r.result.outcome;
       } else if (r.phase === 'cancelled') reply.stopped = true;
       else failed = r.error ? t('실행이 실패했습니다: {why}', { why: r.error }) : t('실행이 답 없이 끝났습니다.');

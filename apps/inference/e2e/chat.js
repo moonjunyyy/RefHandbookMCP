@@ -499,4 +499,23 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await page.waitForSelector('.widgets, .empty-home');
   await sleep(200);
   step('앱을 떠나면 그 스타일도 떠난다', (await sheets()).length === 0, JSON.stringify(await sheets()));
+
+  // a key's model that makes pictures (an image model, local-inference U63): its answer is its line and the pictures,
+  // the sandbox's files of the run, shown with the turn and kept with it
+  server.runMode = 'drew';
+  await page.goto(`${mock.ORIGIN}/chat/${idK}`);
+  await page.waitForSelector('.chat .chat-compose textarea');
+  await page.waitForFunction(() => !document.querySelector('.chat-turn[aria-busy]'));
+  await page.selectOption('.chat-head select.chat-model', { label: 'gemini-pro' });
+  await page.fill('.chat-compose textarea', '노을을 그려 줘');
+  await page.press('.chat-compose textarea', 'Enter');
+  await page.waitForSelector('.chat-turn[data-role=assistant]:last-child .chat-files img');
+  const drew = (await page.$eval('.chat-turn[data-role=assistant]:last-child', (e) => e.dataset.run)).split(':')[1];
+  const pic = await page.$eval('.chat-turn[data-role=assistant]:last-child .chat-files img', (i) => i.getAttribute('src'));
+  const kept = mock.get('inference', `c.${idK}`)?.messages.at(-1);
+  step('그림을 그리는 모델의 답은 그 한 줄과 그림이다: 실행의 drawn/ 파일이 그 차례에 보이고 대화에 남는다',
+    pic === `/agents/api/v1/files/raw?path=${encodeURIComponent(`runs/${drew}/drawn/a2-1.png`)}`
+      && (await texts('.chat-turn[data-role=assistant]:last-child .chat-text')).join().includes('노을을 그렸어요')
+      && kept?.files?.[0]?.path === `runs/${drew}/drawn/a2-1.png`, JSON.stringify({ pic, kept }));
+  await shot('drew');
 });
