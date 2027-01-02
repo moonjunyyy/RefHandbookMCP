@@ -1,5 +1,6 @@
 // A list however long it is (docs/frame.md §1.7 R35): the first of it is drawn at once, and the rest as one comes near its end, so that
-// nothing is left out of it and nobody has to know a name to get at it. And what a field that narrows a list takes for the same letters.
+// nothing is left out of it and nobody has to know a name to get at it; what is fetched by pieces, asked for as its end comes (ahead).
+// What a field that narrows a list takes for the same letters is the frame's (seek.ts, R40).
 
 import { h } from '/auth/static/site.js';
 
@@ -22,10 +23,18 @@ export function long<T>(list: HTMLElement, all: readonly T[], row: (x: T, i: num
   near.observe(end);
 }
 
-/** Letters as they are looked for: large and small alike, a wide one and a narrow one, and one that is written down in its parts (a Mac writes 한글 and é so). */
-export const plain = (text: string): string => text.normalize('NFKC').toLowerCase();
-/** Whether a text has all the words of a field in it, wherever they stand; null where the field says nothing. */
-export function seeker(words: string): ((text: string) => boolean) | null {
-  const all = plain(words).split(/\s+/).filter(Boolean);
-  return all.length ? text => { const x = plain(text); return all.every(w => x.includes(w)); } : null;
+/** Ask for more (`load`) whenever `end` — what stands after the last row — comes near the window; asked again while it stays
+ * near, once what it brought is drawn. What is fetched by pieces (photos, the calendar's days) goes so (R35). Give it back
+ * to stop. */
+export function ahead(end: HTMLElement, load: () => Promise<unknown> | void): () => void {
+  let busy = false;
+  const go = async (): Promise<void> => {
+    if (busy || !end.isConnected) return;
+    busy = true;
+    try { await load(); } finally { busy = false; }
+    if (end.isConnected && end.getBoundingClientRect().top < innerHeight + 800) requestAnimationFrame(() => void go());
+  };
+  const near = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void go(); }, { rootMargin: '800px' });
+  near.observe(end);
+  return () => near.disconnect();
 }

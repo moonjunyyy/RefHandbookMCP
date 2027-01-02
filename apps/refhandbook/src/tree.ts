@@ -79,7 +79,7 @@ export async function tree(): Promise<void> {
   // ── what is seen ──
   /** The lines to draw: those shown and asked for, each under all it stands under. */
   function visible(): Line[] {
-    const sought = seeker(words), said = (l: Line): boolean => !words || sought(l.code, l.says, l.row?.head);
+    const sought = seeker(words), said = (l: Line): boolean => !sought || sought(l.code, l.says, l.row?.head);
     const keep = new Map<Line, boolean>();
     const kept = (l: Line): boolean => {
       const below = l.kids.map(kept).some(Boolean), me = !!l.row && shown.has(l.how) && said(l);

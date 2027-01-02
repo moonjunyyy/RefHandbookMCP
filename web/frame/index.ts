@@ -20,7 +20,7 @@ export { main, api, site, agents, account, ApiError, message, chrome, header, ti
          menu, onMenu, menuButton, closeMenu, fold, folds, peek, closePeek, keys, keysDialog } from './parts';
 export type { Fold, Head, Heading, Json, MenuItem, MenuSection, MenuAt, Key, PageLink } from './parts';
 export { brief, clock, day, dayWord, moment, num, size, when, whole } from './say';
-export { folded, seeker } from './seek';
+export { plain, seeker } from './seek';
 export { stick } from './stick';
 export { grip, sortable } from './sort';
 export { launcher, LAUNCHER, widgetsOf, mount, unmount, refresh, loading, failed, guard, paramsOf, choicesOf, widgetList, openWord, spanStyle, fit, dayKey, ago, items, groupHead, stats, meter, dayStrip, monthGrid, bars, activity, legend } from './widgets';

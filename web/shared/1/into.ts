@@ -3,11 +3,11 @@
 // them, and where the place makes folders it writes a new one. What speaks for some of them — where photos like these are, where the
 // person put things lately — stands before the others.
 
-import { dialog, h, message, num, replace, tag } from '/auth/static/site.js';
+import { dialog, h, message, num, plain, replace, seeker, tag } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
 import { mark } from './filekind';
 import { t } from './i18n';
-import { long, plain, seeker } from './long';
+import { long } from './long';
 
 export interface Dir { path: string; name: string; leaf?: boolean /* nothing in it to unfold */; note?: Child; /** It cannot be the one. */ not?: boolean }
 export interface Offer { path: string; note?: Child; new?: boolean; not?: boolean }

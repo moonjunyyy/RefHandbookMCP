@@ -68,7 +68,7 @@ export async function boardPage(): Promise<void> {
   }
 
   const sought = () => search.value.trim().toLowerCase();
-  const found = (text: string) => seeker(search.value)(text);
+  const found = (text: string) => seeker(search.value)?.(text) ?? true;
   const showing = (which: string) => view === ALL || view === which;
   /** A line of the board: the frame's; which one is open is in the address. */
   const line: Line = ({ id, within, ...one }, attrs) => fold({ ...one, hint: hit(sought(), one.title, within), open: opened === id,

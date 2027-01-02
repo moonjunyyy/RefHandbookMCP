@@ -94,7 +94,7 @@ async function linkNote(one: string, name: string): Promise<boolean> {
 /** Choose a to-do not done yet, or write one, and link it. */
 async function linkTask(one: string, name: string, group: string): Promise<boolean> {
   const open = ((await cal.get('/tasks?list=every')).tasks as Task[]).filter(x => !x.done);
-  const f = finder(t('할 일 찾기'), '', async q => open.filter(x => seeker(q)(x.text)).slice(0, 12)
+  const f = finder(t('할 일 찾기'), '', async q => open.filter(x => seeker(q)?.(x.text) ?? true).slice(0, 12)
     .map(x => ({ key: x.id, text: x.text, sub: [x.group, x.due && t('{day}까지', { day: dayWord(x.due) })].filter(Boolean).join(' · ') })), q => t('새 할 일 "{name}" 적기', { name: q }));
   void f.look();
   const ok = await dialog(t('할 일 잇기'), h('div', null, f.el, name && h('p', { class: 'muted small' }, name)), { ok: t('잇기') });

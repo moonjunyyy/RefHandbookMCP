@@ -1848,10 +1848,14 @@ function size(n) {
   }
   return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 })} ${UNITS[i]}`;
 }
-const folded = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+const plain = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 function seeker(text) {
-  const words2 = folded(text).split(/\s+/).filter(Boolean);
-  return (...said2) => !words2.length || ((s) => words2.every((w) => s.includes(w)))(folded(said2.filter((x) => x !== null && x !== void 0 && x !== false).join(" ")));
+  const words2 = plain(text).split(/\s+/).filter(Boolean);
+  if (!words2.length) return null;
+  return (...said2) => {
+    const s = plain(said2.filter((x) => x !== null && x !== void 0 && x !== false).join(" "));
+    return words2.every((w) => s.includes(w));
+  };
 }
 const bars$1 = /* @__PURE__ */ new Set();
 let asked = 0;
@@ -2653,7 +2657,6 @@ export {
   flash,
   flashNext,
   fold,
-  folded,
   folds,
   fontSheet,
   form,
@@ -2714,6 +2717,7 @@ export {
   parts,
   peek,
   person,
+  plain,
   prefs,
   previewFonts,
   primaryLink,
