@@ -171,11 +171,8 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await open(`/photos/${made}`, '.photos-lost');
   await shot('lost');
   await page.click('.photos-lost button');
-  await page.click('dialog[open] .folder-pick button:has-text("책장")');
-  await page.waitForSelector('dialog[open] .crumbs b:has-text("책장")');
-  await page.waitForFunction(() => ![...document.querySelectorAll('dialog[open] .folder-pick button')].some((b) => b.textContent.includes('책장')));  // the level above stands until this one is here
-  await page.click('dialog[open] .folder-pick button >> nth=0');
-  await page.waitForFunction(() => document.querySelectorAll('dialog[open] .crumbs b')[0]?.textContent !== '책장');
+  await page.click('dialog[open] .into [data-path="책장"] .many-turn');
+  await page.click('dialog[open] .into [data-path^="책장/"] label');  // a level below, told when it was unfolded
   await page.click('dialog[open] button:has-text("이 폴더로")');
   step('있던 자리에 없는 사진 폴더는 그렇다고 하고, 다시 정한다', await until(async () => (await said(`/photos/api/v1/libraries/${made}`)).there === true) && await until(async () => !(await page.$('.photos-lost'))));
 

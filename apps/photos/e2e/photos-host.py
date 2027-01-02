@@ -30,6 +30,8 @@ scenes.make(photos)
 scenes.books(top / "data" / UID / "책장")
 if os.environ.get("PHOTO_AGAIN"):  # again.js, follows.js
     scenes.astray(photos, top / "data" / UID / "묶음")
+if os.environ.get("PHOTO_MANY"):  # places.js
+    scenes.shelved(photos)
 if os.environ.get("PHOTO_ROUND"):  # round.js
     scenes.unsorted(photos)
 scenes.odd(top / "data" / UID / "모음")

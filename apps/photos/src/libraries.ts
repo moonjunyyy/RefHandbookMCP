@@ -1,9 +1,10 @@
 // The photo folders there are: the person's and their projects', each with the newest photos of a few of its folders; and the making of one.
 
 import { act, button, dialog, empty, flash, frame, go, h, link, main, menuButton, num, onMenu, pageHead, primaryLink, replace, section, tag, title } from '/auth/static/site.js';
-import type { AppContext, Child, Json, MenuSection } from '/auth/static/site.js';
+import type { AppContext, Json, MenuSection } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { isHidden } from '/apps/site/shared/1/explorer.js';
+import { into } from '/apps/site/shared/1/into.js';
 import { many } from '/apps/site/shared/1/many.js';
 import { api } from '/auth/static/site.js';
 import { t } from './i18n';
@@ -54,26 +55,11 @@ export async function libraries(ctx: AppContext): Promise<void> {
   const list = h('ul', { class: 'libraries' }, d.libraries.map(card));
   replace(main(), pageHead(t('사진'), undefined, undefined, { tools: add, about: t('사진은 있던 자리에 그대로 있습니다. 옮기는 것은 정리에서 디스크에 반영할 때뿐이고, 사진 폴더에서 빼도 사진은 지워지지 않습니다.') }),
     d.libraries.length ? list : section('', empty(t('아직 사진 폴더가 없습니다. 사진이나 스캔한 책(zip)이 든 폴더를 정하면 그 안의 것을 한눈에 봅니다.'))));
-  if (asked.get('place')) { history.replaceState(null, '', '/photos'); await choose(open, asked.get('place')!, asked.get('path') ?? ''); }
+  if (asked.get('place')) { history.replaceState(history.state, '', '/photos'); await choose(open, asked.get('place')!, asked.get('path') ?? ''); }
 }
 
-/** One folder of a place, walked down to a level at a time. */
-async function walked(at: Json): Promise<{ body: Child; path(): string }> {
-  let path = '';
-  const list = h('ul', { class: 'folder-pick' }), way = h('p', { class: 'crumbs' });
-  const draw = async (): Promise<void> => {
-    const here = path, parts = here.split('/').filter(Boolean);  // a row that still stands while the next level comes leads where it says
-    const step = (label: string, to: string, last: boolean) => (last ? h('b', { 'aria-current': 'true' }, label) : button(label, () => { path = to; return draw(); }, 'link'));
-    replace(way, step(placeName(at), '', !parts.length), parts.map((x, i) => [h('span', { class: 'muted' }, '/'), step(x, parts.slice(0, i + 1).join('/'), i === parts.length - 1)]));
-    const held: Json[] = (await storage.get(`/${at.id}/files?path=${encodeURIComponent(here)}`)).entries.filter((e: Json) => e.kind === 'dir' && !isHidden(e.name));
-    if (here !== path) return;
-    held.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    replace(list, held.map(e => h('li', null, h('button', { type: 'button', onclick: () => { path = [here, e.name].filter(Boolean).join('/'); void draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, e.name), e.items != null && h('span', { class: 'badge' }, num(e.items))))),
-      !held.length && h('li', { class: 'muted small' }, t('이 안에는 폴더가 없습니다.')));
-  };
-  await draw();
-  return { body: [way, list], path: () => path };
-}
+/** The folders of a place, one level at a time. */
+const dirsOf = async (at: Json, path: string): Promise<Json[]> => ((await storage.get(`/${at.id}/files?path=${encodeURIComponent(path)}`)).entries as Json[]).filter(e => e.kind === 'dir' && !isHidden(e.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
 /** The folders that become photo folders: as many as one likes at once, from any level of a place, each a photo folder of its own;
  * with none picked, the one that is open. */
@@ -123,7 +109,8 @@ export function lost(lib: Library, ctx: AppContext, after: () => void): HTMLElem
   return h('div', { class: 'flash error photos-lost', role: 'status' }, h('p', null, t('이 사진 폴더가 있던 자리에 폴더가 없습니다: {path}', { path: lib.path })),
     h('p', { class: 'actions' }, button(t('폴더 다시 정하기…'), async () => {
       const place = ((await storage.get('')).places as Json[]).find(p => p.id === lib.place);
-      const to = place && await walked(place);
-      if (to && await dialog(t('폴더 다시 정하기'), h('div', { class: 'folder-picker' }, to.body), { ok: t('이 폴더로') })) await act(null, async () => { await photos.patch(`/${lib.id}`, { path: to.path() }); after(); });
+      const to = place && await into(t('폴더 다시 정하기'), { top: { name: placeName(place) }, near: up,
+        list: async dir => (await dirsOf(place, dir)).map(e => ({ path: [dir, e.name].filter(Boolean).join('/'), name: e.name, note: e.items != null && num(e.items) })) }, t('이 폴더로'));
+      if (to) await act(null, async () => { await photos.patch(`/${lib.id}`, { path: to.path }); after(); });
     }), files && link(files, t('파일에서 찾아보기'))));
 }

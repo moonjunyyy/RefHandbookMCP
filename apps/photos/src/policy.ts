@@ -2,7 +2,7 @@
 // rules and the conditions can be is the service's, portal/photorules.py). While it is changed it is counted on the photos already
 // put away, a photo that waits can be followed down it, and nothing is kept until the person keeps it.
 
-import { act, ApiError, button, flash, go, h, help, keys, main, message, moment, num, onMenu, replace, section, tag, title } from '/auth/static/site.js';
+import { act, ApiError, button, flash, go, h, help, keys, main, message, moment, num, replace, section, tag, title } from '/auth/static/site.js';
 import type { AppContext, Json } from '/auth/static/site.js';
 import { editor } from '/apps/site/shared/1/blocks.js';
 import type { Block, Tried } from '/apps/site/shared/1/blocks.js';
@@ -10,7 +10,7 @@ import { t } from './i18n';
 import { folders } from './folders';
 import { kitOf } from './kit';
 import { names } from './names';
-import { bookish, cell, folderName, hand, head, menuOf, openPhoto, pageOf, pathOf, percent, photos, within } from './lib';
+import { actsOf, bookish, cell, folderName, hand, head, menuOf, openPhoto, pageOf, pathOf, percent, photos, within } from './lib';
 import { forget, rename } from './put';
 import type { Library, Photo, To } from './lib';
 import { WAY } from './signs';
@@ -98,8 +98,8 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     const p = waiting.find(x => x.id === followed), got = Object.entries(went?.got ?? {}).filter(([k, v]) => v && !/^\d/.test(k));
     strip.hidden = !waiting.length;
     const turn = (x: number): void => follow(x === followed ? null : x);
-    const row = h('ul', { class: 'shots strip' }, waiting.map(x => onMenu(cell(id, x, { pick: true, picked: x.id === followed, open: () => openPhoto(lib, waiting, x, [{ sign: WAY, label: t('이 사진으로 따라가 보기'), run: (y, shut) => { const z = waiting.find(w => pathOf(lib, w) === y.path); shut(); if (z) follow(z.id); } }]) }),
-      () => menuOf(lib, waiting, x, { own: [{ items: [{ label: x.id === followed ? t('그만 따라가기') : t('이 사진으로 따라가 보기'), run: () => turn(x.id) }] }] }))));
+    const large = (x: Photo): void => openPhoto(lib, waiting, x, actsOf(lib, waiting, { own: [{ sign: WAY, label: t('이 사진으로 따라가 보기'), run: (y, shut) => { const z = waiting.find(w => pathOf(lib, w) === y.path); shut(); if (z) follow(z.id); } }] }));
+    const row = h('ul', { class: 'shots strip' }, waiting.map(x => cell(id, x, { pick: true, picked: x.id === followed, open: () => large(x), more: () => menuOf(lib, waiting, x, { large: () => large(x), own: [{ items: [{ label: x.id === followed ? t('그만 따라가기') : t('이 사진으로 따라가 보기'), run: () => turn(x.id) }] }] }) })));
     hand(row, { begun: () => false, single: true, picked: () => (followed === null ? [] : [followed]), pick: now => { for (const x of now) turn(x); } })();
     replace(strip, h('span', { class: 'small muted' }, t('사진 한 장으로 따라가 보기')),
       row,
@@ -118,7 +118,7 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
       h('p', { class: 'small' }, h('b', null, t('{n}장', { n })), ' ', b.kind === 'ask' ? t('이 맞습니다 (여기 오는 {n}장 가운데)', of) : b.kind === 'make' ? t('에 값이 생깁니다 (여기 오는 {n}장 가운데)', of) : t('의 폴더가 정해집니다 (여기 오는 {n}장 가운데)', of)),
       r.near && h('p', { class: 'small muted found-near' }, t('이 글자가 있지만 그 자리(맨 앞이나 맨 끝)가 아닌 사진 {n}장:', { n: num(r.near.n) }), ' ', h('code', null, r.near.text)),
       r.cased && h('p', { class: 'small muted found-near' }, t('대소문자를 나누지 않으면 더 맞는 사진 {n}장:', { n: num(r.cased.n) }), ' ', h('code', null, r.cased.text)),
-      some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, h('ul', { class: 'shots found-one' }, onMenu(cell(id, p, { open: () => openPhoto(lib, some, p) }), () => menuOf(lib, some, p))), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
+      some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, h('ul', { class: 'shots found-one' }, cell(id, p, { open: () => openPhoto(lib, some, p, actsOf(lib, some)), more: () => menuOf(lib, some, p) })), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
   }
   function drawBar(): void {
     const changed = dirty();

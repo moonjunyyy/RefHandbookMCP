@@ -5,6 +5,7 @@
 import { h, num, replace } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
 import { t } from './i18n';
+import { long, seeker } from './long';
 import { picks } from './picks';
 
 export interface One {
@@ -18,14 +19,13 @@ export interface One {
 }
 export interface Many { el: HTMLElement; picked: Set<string>; draw(all?: One[]): void; clear(): void }
 
-const SHOWN = 400;    // lines drawn at once; more are found by the field
 const OPEN = 60;      // a tree of no more than this stands open at first
 
 /** `changed`: something was picked, or let go. */
 export function many(all: One[], { label, find = t('찾기'), picked = [], tools, changed = () => undefined }: { label: string; find?: string; picked?: Iterable<string>; tools?: Child; changed?: () => void }): Many {
   const on = new Set(picked), turned = new Set<string>(), boxes = new Map<string, HTMLInputElement>();  // `turned`: the branches that stand otherwise than at first
   let rows: One[] = [];
-  const field = h('input', { type: 'search', placeholder: find, 'aria-label': find, oninput: () => draw() });
+  const field = h('input', { type: 'search', placeholder: find, 'aria-label': find, oninput: () => draw(undefined, false) });
   field.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); } });  // it narrows; it does not say OK for the dialog it is in
   const every = h('input', { type: 'checkbox', 'aria-label': t('보이는 것 모두 고르기'), title: t('보이는 것 모두 고르기'), onchange: () => {
     for (const r of rows) if (!r.fixed) { if (every.checked) on.add(r.id); else on.delete(r.id); }
@@ -54,16 +54,14 @@ export function many(all: One[], { label, find = t('찾기'), picked = [], tools
       tree && (has ? h('button', { type: 'button', class: 'many-turn', 'aria-expanded': String(isOpen(r)), 'aria-label': t('{name} 안의 것', { name: r.name }), onclick: turn }) : h('span', { class: 'many-turn' })),
       h('label', { title: r.full ?? r.name }, box, r.mark, h('span', { class: 'many-name' }, name)), r.note);
   }
-  function draw(next?: One[]): void {
+  function draw(next?: One[], same = true): void {
     if (next) { all = next; for (const id of [...on]) if (!all.some(r => r.id === id && !r.fixed)) on.delete(id); }
-    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), tree = !words.length && all.some(r => r.deep);
+    const seek = seeker(field.value), tree = !seek && all.some(r => r.deep);
     let shut = Infinity;
-    rows = words.length ? all.filter(r => words.every(w => (r.full ?? r.name).toLowerCase().includes(w)))
+    rows = seek ? all.filter(r => seek(r.full ?? r.name))
       : all.filter(r => { const deep = r.deep ?? 0; if (deep > shut) return false; shut = isOpen(r) ? Infinity : deep; return true; });
     boxes.clear();
-    replace(list, rows.slice(0, SHOWN).map((r, i) => line(r, i, tree)),
-      rows.length > SHOWN && h('li', { class: 'many-one small muted' }, t('{n}개 더 있습니다. 찾아서 좁히세요. 모두 고르면 함께 고릅니다.', { n: num(rows.length - SHOWN) })),
-      !rows.length && h('li', { class: 'many-one small muted' }, words.length ? t('맞는 것이 없습니다.') : t('비어 있습니다.')));
+    long(list, rows, (r, i) => line(r, i, tree), { same, empty: h('li', { class: 'many-one small muted' }, seek ? t('맞는 것이 없습니다.') : t('비어 있습니다.')) });
     show();
   }
   draw();

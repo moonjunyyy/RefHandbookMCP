@@ -371,7 +371,15 @@ kept rows alone: it is asked with every folder.
 library's own names for its folders and the storage's API to act with. So the menus, the dragging, the uploads and the trash are those of
 the files app, and a new one there is one here. What is the photos' own: photos moved to another folder go by `POST …/move`, which can
 be taken back from 옮긴 기록 for 90 days; and nothing is put into a zip, nor is what is in one changed (`sealed`). A folder with no photo
-in it is not shown here, so there is no 새 폴더: a folder comes with what is moved or sent into it.
+in it is not shown here, so there is no 새 폴더: a folder comes with what is moved or sent into it. Folders and photos are picked
+together (a folder by its way with a stroke before it), and go, or are deleted, together, and come back together. A cover is carried by
+a mouse at once as long as nothing is picked, as its row in the tree is; a folder that 폴더 찾기 found is that row (`found`).
+
+**Where a photo goes that is moved by hand** is asked of the policy whether or not it waits, and whether or not anything is wrong with where it is
+(`POST …/offers`, `offered` in `photorules.py`, `offer.ts`). Only what waits and what is out of place had suggestions before, for only 정리 asked. The
+window a folder is picked in (`web/shared/1/into.ts`) has first the folders the policy names, the one it is in among them, which cannot be picked;
+where that one is the first, those it would go to if that folder were not (지금 폴더가 아니라면); then the folders photos were put into lately;
+then all of them. Of more than `SPOKEN` photos as many are asked about, evenly among them, and the window says of how many a folder is said.
 
 **One hand.** A photo is the same cell wherever it stands (`cell`, `hand` in `lib.ts`, over `web/shared/1/picks.ts`; docs/frame.md §1.7
 R34): in the grid, among the pages of a book, in the piles of 정리, among the photos that are there twice, beside a policy, and where a folder is spoken for.
@@ -387,14 +395,15 @@ R34): in the grid, among the pages of a book, in the piles of 정리, among the 
 | two presses, the glass at its corner, the menu's first line | | it is seen large, and the pick stays |
 
 **One menu.** A right press, a long one and the sign at its corner give the same (`menuOf`): 크게 보기; what the page it stands on is for (in 정리 where it goes, of two the one that
-is kept); then 폴더에서 보기, 비슷한 사진, 파일에서 보기, 내려받기; and 지우기… where it can be done. In the folders' own page it is the files app's menu with 크게 보기 before it.
-Once the person has begun to pick, a menu opened on one that is picked is for all of them, and says how many (`several` in `sort.ts`, `photoMenu` in `browse.ts`): where the policy would have
+is kept); then 내려받기 and 옮기기…; 폴더에서 보기, 비슷한 사진, 파일에서 보기; and apart, 지우기… where it can be done. In the folders' own page it is the files app's menu with 크게 보기 before it,
+in the same order (docs/frame.md §1.7 R39).
+Once the person has begun to pick, a menu opened on one that is picked is for all of them, and says how many (`several` in `sort.ts`, `menuOf` of the file view): where the policy would have
 them, another folder, right where they are, a download, the trash. In 정리, where all come picked, one that was taken out opens it for all that were; before
 anything was taken out a menu is for the one photo, with what can be done with the whole group below. What was decided (정한 것) comes with none picked, and is picked and sent elsewhere or undecided the same way.
 
-**One window.** A photo and a page of a book are seen in the same one: 보기 다듬기, 비슷한 사진, 옮기기, 지우기, 파일에서 보기, 내려받기, 전체 화면 (`F`), 닫기, in this order; a page is moved or deleted from among the pages of its folder. A book has
+**One window.** A photo and a page of a book are seen in the same one: 보기 다듬기, 옮기기 (`M`), 비슷한 사진, 파일에서 보기, 지우기, 내려받기, 전체 화면 (`F`), 닫기, in this order (`actsOf`), and on a phone as many of them as a line holds; a page is moved or deleted from among the pages of its folder. A book has
 besides what only a book has: how it is read (from which side, how many pages, how wide), its slider, and the next volume at its end. In 정리 the window has the answers too, each with a key (`Y` into the folder, `C` right where it
-is, `M` another folder), and goes on to the next photo.
+is), and goes on to the next photo.
 
 **The list of photo folders** has a menu on each (a right press, a long one, the sign at its corner; `libraries.ts`): open it, sort it, bring what was decided to the disk, its policy, its name, whether it is of
 books, look through it again, show it in the files, and off the list.
@@ -469,5 +478,5 @@ makes of a photo there is (`names.ts`). One of them is to have no other name: th
 `tests/portal/test_photos_names.py` (a name that is taken, §8),
 `tests/portal/test_photos_again.py` (what was put away asked again and what is said of it following the folders, what the folders teach, a shelf brought up to date held to one made anew, files that are the same, turns),
 `apps/photos/e2e/again.js` (the piles, several folders at once, the way to the others), `apps/photos/e2e/follows.js` (suggestions that follow the folders and say why, a name that is taken, large and small letters in a condition), `apps/photos/e2e/fine.js` (how a picture looks, by its dots on the screen; the networks by both ways, held to the same worked out plainly, and how they are chosen and set),
-`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/files.js` (the photos and the files' pages over one storage, both ways), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
+`apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/files.js` (the photos and the files' pages over one storage, both ways), `apps/photos/e2e/places.js` (the list and the page where they were left, a folder that was found, the window a folder is picked in with 260 of them and what is offered in it, the menus held to each other, folders and photos picked together), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).

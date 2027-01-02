@@ -8,6 +8,7 @@ import { Card, Page, Value, frame, prefs } from './frame';
 import { lang, t } from './i18n';
 import { href, parts, ref } from './others';
 import { api, go } from './parts';
+import { step } from './place';
 import { Store, store } from './store';
 import { arrive, depart, dress } from './wear';
 
@@ -53,7 +54,7 @@ export function pageContext(app: string, path: string, host: HTMLElement, page =
   const guard = (at: HTMLElement, dirty: () => boolean): void => { drafts.push({ at, dirty }); window.addEventListener('beforeunload', closing); };
   const move = (to: string): boolean => {
     if (!mayLeave()) return false;
-    history.pushState(null, '', to);
+    step(to);
     document.dispatchEvent(new Event(MOVED));
     return true;
   };

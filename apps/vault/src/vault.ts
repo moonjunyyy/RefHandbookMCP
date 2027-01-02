@@ -10,7 +10,7 @@
 // page is the thing to do: add one — a folder inside the storage the site offers, chosen from its roots.
 // A vault that is not ready is a card: its standing, why, and what to do next (R11).
 
-import { api, ApiError, button, clock, count, dialog, empty, flash, frame, go, h, help, href, keys, main, menuButton, message, onMenu, pageHead, parts, primaryLink, replace, sectionHead, tag, title, toggle } from '/auth/static/site.js';
+import { api, ApiError, button, clock, count, dialog, empty, flash, frame, go, h, help, href, keeps, keys, main, menuButton, message, onMenu, pageHead, parts, primaryLink, replace, sectionHead, stood, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { beside } from '/apps/site/shared/1/beside.js';
@@ -269,20 +269,23 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
       try {
         const { hits } = await v.get('/search?q=' + encodeURIComponent(q));
         if (version !== queryVersion || !found.isConnected) return;
-        replace(found, h('ul', { class: 'tree hits' }, hits.length ? hits.map((x: Json) => h('li', null,
+        rail?.turn('hits', () => replace(found, h('ul', { class: 'tree hits' }, hits.length ? hits.map((x: Json) => h('li', null,
           h('a', { href: noteHref(current.id, x.path) }, x.title), h('p', { class: 'snippet small muted' }, x.snippet)))
-          : h('li', { class: 'muted' }, t('없음'))));
+          : h('li', { class: 'muted' }, t('없음')))));
       } catch (e) { if (version === queryVersion && found.isConnected) flash('error', message(e)); }
     }, 250);
   });
   function drawTree(): void {
-    replace(found, files.tree);
+    const draw = (): void => replace(found, files.tree);
+    if (rail) rail.turn('', draw); else draw();
   }
   replace(aside, search, files.head(() => folder), way, found);
   drawTree();
   // ?q=… opens the page on a search (the main page's tags widget leads here with a tag)
-  const asked = new URLSearchParams(location.search).get('q');
-  if (asked) { search.value = asked; search.dispatchEvent(new Event('input')); }
+  // — and one who comes back finds the search as it was left
+  const asked = stood(`find vault.${current.id}`) ?? new URLSearchParams(location.search).get('q');
+  keeps(`find vault.${current.id}`, () => search.value);
+  if (asked) { search.value = String(asked); search.dispatchEvent(new Event('input')); }
 
   /** The backlinks, filled into their slot once the service answers — the note never waits for them (§8.2). */
   function backlinks(slot: HTMLElement, path: string): void {
@@ -416,7 +419,7 @@ export async function vault(ctx: AppContext, vid = '', path = ''): Promise<void>
   ]);
   // the vault, its search and its tree stay by the note, however long it is
   const page = h('div', { class: 'vault', onclick: within });
-  rail = beside(page, aside, found, t('목록'), nameOf(current));
+  rail = beside(page, aside, found, t('목록'), nameOf(current), `vault.${current.id}`);
   page.append(rail.el, article);
   replace(main(), vaultHead(), page);
   ctx.guard(page, dirty);

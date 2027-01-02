@@ -2,14 +2,14 @@
 // is put away already, for the folder it is in; how many of the photos near it are in either; and those of each most like it. It is
 // asked of the folders as they are now.
 
-import { dialog, go, h, help, link, onMenu } from '/auth/static/site.js';
+import { dialog, go, h, help, link } from '/auth/static/site.js';
 import type { Child } from '/auth/static/site.js';
 import { blockOf } from '/apps/site/shared/1/blocks.js';
 import type { Flow } from '/apps/site/shared/1/blocks.js';
 import { ruleWords } from './kit';
 import type { Tables } from './kit';
 import { t } from './i18n';
-import { cell, folderName, openPhoto, pageOf, percent, photos, menuOf, thumb } from './lib';
+import { actsOf, cell, folderName, openPhoto, pageOf, percent, photos, menuOf, thumb } from './lib';
 import type { Library, Photo } from './lib';
 
 interface Why { photo: Photo; folders: string[]; score: number[]; rules: { block: string; rule: number; said: (number | null)[]; n?: number[]; of?: number }[]; near: Photo[][]; plainly: number; enough: [number, number] }
@@ -29,7 +29,7 @@ export async function because(lib: Library, tables: Tables, flow: Flow, p: Photo
     return rule && lines([ruleWords(tables, rule), ' ', h('span', { class: 'small muted' }, tables.how.find(x => x[0] === rule.how)?.[1])], r.said, i => r.n && r.of! > 0 && t('가까운 {of}장 가운데 {n}장', { of: r.of!, n: r.n[i] }));
   }).filter(Boolean);
   const alike = d.near.map((some, i) => some.length > 0 && h('div', null, h('p', { class: 'small' }, t('{name} 에서 가장 닮은 사진', { name: names[i] })),
-    h('ul', { class: 'shots small-shots' }, some.map(x => onMenu(cell(lib.id, x, { open: () => openPhoto(lib, some, x), marks: h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(x.near!)) }), () => menuOf(lib, some, x))))));
+    h('ul', { class: 'shots small-shots' }, some.map(x => cell(lib.id, x, { open: () => openPhoto(lib, some, x, actsOf(lib, some)), more: () => menuOf(lib, some, x), marks: h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(x.near!)) })))));
   const el = h('div', { class: 'why' }, h('p', { class: 'why-photo' }, thumb(lib.id, p.id), h('code', null, p.name)),
     rules.length ? h('ul', { class: 'plain why-rules' }, lines([h('strong', null, t('점수')), ' ', help(t('규칙마다 폴더에 0–100%를 주고, 정책에서 정한 중요한 만큼 섞은 값입니다. 사진이 아직 어디에도 없는 것으로 치고 셉니다.'))], d.score), rules)
       : h('p', null, t('견주어 고른 것이 아니라 정책의 블록이 이 폴더를 바로 정했습니다.')),

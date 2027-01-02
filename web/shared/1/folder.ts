@@ -163,6 +163,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   const crumb = (p: string, name: string, last: boolean) => {
     const a = link(place.href(p), !p && mark({ name, kind: 'dir' }), name);
     if (last) a.setAttribute('aria-current', 'page');
+    onMenu(a, () => (p && (!last || d.kind === 'dir') ? view.menu(entryOf(p, { kind: 'dir' }), last) : null));
     if (!last || d.kind === 'dir') { a.dataset.dir = p; a.dataset.explorer = place.id; }
     return a;
   };
@@ -222,11 +223,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   /** The head of the folder: what to do with it, or, while something is picked, with the pick. */
   function drawHead(): void {
     replace(head, picked.size
-      ? [h('strong', { class: 'picked' }, t('{n}개 고름', { n: picked.size })),
-         button(t('내려받기'), downloadPicked),
-         !ro && button(t('옮기기…'), () => view.moveTo(pickedEntries()), 'secondary'),
-         !ro && button(t('지우기…'), () => view.remove(pickedEntries()), 'secondary danger-text'),
-         button(t('고르기 해제'), () => pickOnly([]), 'link')]
+      ? view.bar(pickedEntries(), { title: t('{n}개 고름', { n: picked.size }), take: downloadPicked, none: () => pickOnly([]) })
       : [doors('dir'), !ro && button(t('새 폴더…'), () => view.makeFolder(path), 'secondary'),
          !ro && button(t('올리기…'), () => view.send(path), 'secondary'),
          viewButton, menuButton(folderMenu, t('이 폴더의 메뉴'))]);
@@ -298,10 +295,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   /** A row's menu: the entry's own — of a picked one among several, the pick's. */
   function rowMenu(e: Json): MenuSection[] {
     if (!picked.has(e.name) || picked.size < 2) return entryMenu(inside(path, e.name), e);
-    const es = pickedEntries();
-    return [{ title: t('{n}개 고름', { n: es.length }), items: [
-      { label: t('내려받기'), detail: 'zip', run: downloadPicked },
-      ...(ro ? [] : [{ label: t('옮기기…'), run: () => view.moveTo(es) }, { label: t('지우기…'), danger: true, detail: place.trash ?? '', run: () => view.remove(es) }])] }];
+    return view.menuOf(pickedEntries(), { title: t('{n}개 고름', { n: picked.size }), take: downloadPicked });
   }
 
   const headCell = (c: (typeof COLUMNS)[number]) => {

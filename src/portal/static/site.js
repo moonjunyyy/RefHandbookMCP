@@ -169,9 +169,9 @@ function readable(value, surfaces, ratio = 4.5) {
   const source = parseRgb(value);
   const fits2 = (color) => surfaces.every((surface) => contrast(luma(color), surface) >= ratio);
   if (fits2(source)) return value;
-  for (let step = 1; step <= 255; step++) {
+  for (let step2 = 1; step2 <= 255; step2++) {
     for (const end of [0, 255]) {
-      const candidate = mix(source, gray(end), step / 255);
+      const candidate = mix(source, gray(end), step2 / 255);
       if (fits2(candidate)) return hex(candidate);
     }
   }
@@ -511,12 +511,12 @@ let preferenceWrite = Promise.resolve();
 function savePrefs(update) {
   const write = preferenceWrite.then(async () => {
     const change = typeof update === "function" ? update() : update;
-    const next = { ...prefs, ...change };
+    const next2 = { ...prefs, ...change };
     if (frame.uid) {
       const r = await fetch(STORE, {
         method: "PUT",
         credentials: "same-origin",
-        body: JSON.stringify(next),
+        body: JSON.stringify(next2),
         headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" }
       });
       if (!r.ok) throw new Error(`prefs: ${r.status}`);
@@ -525,7 +525,7 @@ function savePrefs(update) {
       } catch {
       }
     }
-    Object.assign(prefs, next);
+    Object.assign(prefs, next2);
     if ("lang" in change) setLang(prefs.lang);
     remember();
   });
@@ -545,12 +545,12 @@ const undress = () => {
     sheets.delete(href2);
   }
 };
-let here = {};
+let here$1 = {};
 function arrive() {
-  here = {};
-  return here;
+  here$1 = {};
+  return here$1;
 }
-function dress(href2, page = here) {
+function dress(href2, page = here$1) {
   const had2 = sheets.get(href2);
   if (had2) {
     had2.on.add(page);
@@ -573,11 +573,11 @@ function dress(href2, page = here) {
 }
 function depart(page, host) {
   for (const s of sheets.values()) s.on.delete(page);
-  const next = new MutationObserver(() => {
-    next.disconnect();
+  const next2 = new MutationObserver(() => {
+    next2.disconnect();
     undress();
   });
-  next.observe(host, { childList: true });
+  next2.observe(host, { childList: true });
 }
 class NotBrought extends Error {
   constructor(module, cause) {
@@ -655,6 +655,90 @@ function reach() {
     if (ev.detail) box.focus({ preventScroll: true });
   }, true);
 }
+const KEY = "site.stood", PAGE = "page", STEPS = 50, HOLD = 4e3;
+let steps = /* @__PURE__ */ new Map(), last = {}, here = 0;
+try {
+  const d = JSON.parse(sessionStorage.getItem(KEY) ?? "{}");
+  steps = new Map(d.steps ?? []);
+  last = d.last ?? {};
+} catch {
+}
+const asked = /* @__PURE__ */ new Map();
+let letGo = () => void 0, stands = false;
+function keeps(name, now) {
+  asked.set(name, now);
+}
+const stood = (name) => steps.get(here)?.[name] ?? null;
+const lately = (name) => last[name] ?? null;
+function goesItself() {
+  letGo();
+  const was = steps.get(here);
+  if (was) delete was[PAGE];
+}
+function note() {
+  if (!stands) return;
+  const said2 = {};
+  for (const [k, now] of asked) {
+    const x = now();
+    if (x !== null) said2[k] = x;
+  }
+  last = { ...last, ...said2 };
+  steps.delete(here);
+  steps.set(here, { ...said2, [PAGE]: Math.round(window.scrollY) });
+  for (const k of steps.keys()) {
+    if (steps.size <= STEPS) break;
+    steps.delete(k);
+  }
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify({ steps: [...steps], last }));
+  } catch {
+  }
+}
+const next = () => Math.max(Date.now(), here + 1);
+function step(to) {
+  note();
+  if (new URL(to, location.href).href === location.href) {
+    steps.delete(here);
+    return;
+  }
+  history.replaceState({ ...history.state, step: here }, "");
+  here = next();
+  history.pushState({ step: here }, "", to);
+}
+function landed(back = false) {
+  if (back) note();
+  here = history.state?.step ?? next();
+  if (history.state?.step !== here) history.replaceState({ ...history.state, step: here }, "");
+}
+function stays(at) {
+  here = next();
+  history.pushState({ step: here }, "", at);
+}
+function leaves() {
+  letGo();
+  asked.clear();
+  stands = false;
+}
+function returned() {
+  letGo();
+  stands = true;
+  const y = stood(PAGE);
+  if (typeof y !== "number") return false;
+  const over = new AbortController(), put = () => {
+    if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
+  }, size2 = new ResizeObserver(put), end = window.setTimeout(() => letGo(), HOLD);
+  letGo = () => {
+    over.abort();
+    size2.disconnect();
+    window.clearTimeout(end);
+    letGo = () => void 0;
+  };
+  size2.observe(document.body);
+  for (const what of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(what, () => letGo(), { signal: over.signal, passive: true, capture: true });
+  put();
+  return true;
+}
+window.addEventListener("pagehide", () => note());
 const grip = (name) => h("button", { type: "button", class: "grip", title: t("끌어서 옮기기 (키보드는 ↑ ↓)"), "aria-label": t("{name} 옮기기", { name }), "aria-keyshortcuts": "ArrowUp ArrowDown Home End" });
 const OWN = "a, button, input, select, textarea, label, summary, [contenteditable]";
 const SLIDE$1 = { duration: 160, easing: "cubic-bezier(.3, .7, .3, 1)" };
@@ -703,8 +787,8 @@ function sortable(list, moved) {
       const b = r.getBoundingClientRect();
       return { y: b.top - t0, h: b.height };
     });
-    const me = at[from], last = at[n - 1], taken = ev.clientY - t0 - me.y;
-    const step = from + 1 < n ? at[from + 1].y - me.y : me.y + me.h - at[from - 1].y - at[from - 1].h;
+    const me = at[from], last2 = at[n - 1], taken = ev.clientY - t0 - me.y;
+    const step2 = from + 1 < n ? at[from + 1].y - me.y : me.y + me.h - at[from - 1].y - at[from - 1].h;
     const view = scroller(list);
     let to = from, id = 0;
     carrying = true;
@@ -713,7 +797,7 @@ function sortable(list, moved) {
     list.classList.add("sorting");
     row.classList.add("carried");
     const draw = () => {
-      const now = Math.max(at[0].y, Math.min(y - top() - taken, last.y + last.h - me.h));
+      const now = Math.max(at[0].y, Math.min(y - top() - taken, last2.y + last2.h - me.h));
       row.style.transform = `translateY(${now - me.y}px)`;
       let turn = from;
       while (turn + 1 < n && now + me.h > at[turn + 1].y + at[turn + 1].h / 2) turn++;
@@ -721,7 +805,7 @@ function sortable(list, moved) {
       if (turn === to) return;
       to = turn;
       all.forEach((r, i) => {
-        if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-step}px)` : i < from && i >= to ? `translateY(${step}px)` : "";
+        if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-step2}px)` : i < from && i >= to ? `translateY(${step2}px)` : "";
       });
     };
     const edge = () => {
@@ -1713,7 +1797,7 @@ function peek(at, body, opts) {
   return handle;
 }
 function go(path) {
-  history.pushState(null, "", path);
+  step(path);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 function link(href2, ...children) {
@@ -1785,7 +1869,7 @@ function store(app) {
   const uid = frame.uid;
   const at = (key) => `/apps/${app}/api/store/${encodeURIComponent(key)}`;
   const name = (key) => `store:${app}:${uid ?? ""}:${key}`;
-  const last = /* @__PURE__ */ new Map();
+  const last2 = /* @__PURE__ */ new Map();
   const waiting = /* @__PURE__ */ new Map();
   function kept(key) {
     try {
@@ -1803,16 +1887,16 @@ function store(app) {
   }
   const change = (key, how) => {
     if (!uid) return Promise.resolve(true);
-    const sent = (last.get(key) ?? Promise.resolve(true)).then(async () => {
+    const sent = (last2.get(key) ?? Promise.resolve(true)).then(async () => {
       try {
         return (await fetch(at(key), { credentials: "same-origin", ...how })).ok;
       } catch {
         return false;
       }
     });
-    last.set(key, sent);
+    last2.set(key, sent);
     void sent.finally(() => {
-      if (last.get(key) === sent) last.delete(key);
+      if (last2.get(key) === sent) last2.delete(key);
     });
     return sent;
   };
@@ -1894,7 +1978,7 @@ function pageContext(app, path, host, page = arrive()) {
   };
   const move = (to) => {
     if (!mayLeave()) return false;
-    history.pushState(null, "", to);
+    step(to);
     document.dispatchEvent(new Event(MOVED));
     return true;
   };
@@ -2134,11 +2218,11 @@ function watch() {
     hiddenAt = 0;
   });
   const midnight = () => {
-    const n = /* @__PURE__ */ new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
+    const n = /* @__PURE__ */ new Date(), next2 = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
     setTimeout(() => {
       if (document.visibilityState !== "hidden") refresh();
       midnight();
-    }, next.getTime() - n.getTime());
+    }, next2.getTime() - n.getTime());
   };
   midnight();
 }
@@ -2355,7 +2439,7 @@ function legend(text, scale) {
 function activity(days, label) {
   const max = Math.max(0, ...days.map((d) => d.n));
   const short = (d) => d.toLocaleDateString(locale(), { month: "numeric", day: "numeric" });
-  const last = days.length ? days[days.length - 1].date : null;
+  const last2 = days.length ? days[days.length - 1].date : null;
   return h(
     "div",
     { class: "form" },
@@ -2364,18 +2448,18 @@ function activity(days, label) {
       col.style.setProperty("--v", String(max > 0 ? d.n / max : 0));
       return col;
     })),
-    last && h(
+    last2 && h(
       "div",
       { class: "form-ends", "aria-hidden": "true" },
       h("span", null, short(days[0].date)),
-      h("span", null, dayKey(last) === dayKey(/* @__PURE__ */ new Date()) ? t("오늘") : short(last))
+      h("span", null, dayKey(last2) === dayKey(/* @__PURE__ */ new Date()) ? t("오늘") : short(last2))
     ),
     legend(max > 0 ? `${label} · ${t("가장 많은 날 {n}", { n: max })}` : label)
   );
 }
 const openWord = () => t("열기");
-function guide(id, title2, steps, _host) {
-  if (!steps.length || !frame.uid) return () => void 0;
+function guide(id, title2, steps2, _host) {
+  if (!steps2.length || !frame.uid) return () => void 0;
   let sheet;
   let target = null;
   let previous = null;
@@ -2403,8 +2487,8 @@ function guide(id, title2, steps, _host) {
       index--;
       draw();
     } }, t("이전"));
-    const next = h("button", { type: "button", onclick: () => {
-      if (index < steps.length - 1) {
+    const next2 = h("button", { type: "button", onclick: () => {
+      if (index < steps2.length - 1) {
         index++;
         draw();
       } else void finish();
@@ -2413,28 +2497,28 @@ function guide(id, title2, steps, _host) {
       void finish();
     } }, t("건너뛰기"));
     async function finish() {
-      back.disabled = next.disabled = skip.disabled = true;
+      back.disabled = next2.disabled = skip.disabled = true;
       try {
         await savePrefs(() => ({ guides: [.../* @__PURE__ */ new Set([...prefs.guides ?? [], id])] }));
         close();
       } catch {
         error.textContent = t("안내 완료 상태를 저장하지 못했습니다. 다시 시도하거나 Escape로 닫을 수 있습니다.");
-        next.disabled = skip.disabled = false;
+        next2.disabled = skip.disabled = false;
         back.disabled = index === 0;
       }
     }
     function draw() {
       clearTarget();
-      const step = steps[index];
-      heading.textContent = `${title2} · ${step.title}`;
-      text.textContent = step.text;
-      count2.textContent = `${index + 1} / ${steps.length}`;
+      const step2 = steps2[index];
+      heading.textContent = `${title2} · ${step2.title}`;
+      text.textContent = step2.text;
+      count2.textContent = `${index + 1} / ${steps2.length}`;
       back.disabled = index === 0;
-      next.textContent = index < steps.length - 1 ? t("다음") : t("시작하기");
-      target = step.target ? document.querySelector(step.target) : null;
+      next2.textContent = index < steps2.length - 1 ? t("다음") : t("시작하기");
+      target = step2.target ? document.querySelector(step2.target) : null;
       target?.classList.add("guide-target");
       if (target) target.scrollIntoView({ block: "center", behavior: "instant" });
-      next.focus();
+      next2.focus();
     }
     sheet = h(
       "dialog",
@@ -2443,17 +2527,17 @@ function guide(id, title2, steps, _host) {
       heading,
       text,
       error,
-      h("div", { class: "actions" }, skip, back, next)
+      h("div", { class: "actions" }, skip, back, next2)
     );
     sheet.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
       if (ev.key !== "Tab") return;
       const controls = Array.from(sheet.querySelectorAll("button:not(:disabled)"));
-      const first = controls[0], last = controls[controls.length - 1];
+      const first = controls[0], last2 = controls[controls.length - 1];
       if (ev.shiftKey && document.activeElement === first) {
         ev.preventDefault();
-        last.focus();
-      } else if (!ev.shiftKey && document.activeElement === last) {
+        last2.focus();
+      } else if (!ev.shiftKey && document.activeElement === last2) {
         ev.preventDefault();
         first.focus();
       }
@@ -2524,6 +2608,7 @@ export {
   form,
   frame,
   go,
+  goesItself,
   grip,
   groupHead,
   guard,
@@ -2535,11 +2620,15 @@ export {
   href,
   isUnit,
   items,
+  keeps,
   keys,
   keysDialog,
+  landed,
   lang,
   late,
+  lately,
   launcher,
+  leaves,
   legend,
   lent,
   link,
@@ -2582,6 +2671,7 @@ export {
   replace,
   report,
   resolveLang,
+  returned,
   savePrefs,
   section,
   sectionHead,
@@ -2597,6 +2687,9 @@ export {
   spanStyle,
   stand,
   stats,
+  stays,
+  step,
+  stood,
   store,
   svg,
   t,

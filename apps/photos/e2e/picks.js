@@ -28,8 +28,8 @@ run('picks', async ({ page, step, sleep, open, texts, pick, shot, provoke }) => 
   await right(1);
   step('뺀 것에서 연 메뉴는 뺀 것 모두의 것이다', /^크게 보기 \| 뺀 2장 \|/.test(await menu()), await menu());
   await pick('다른 폴더…');
-  await page.waitForSelector('dialog .folder-picker input');
-  await page.fill('dialog .folder-picker input', '제주 두 장');
+  await page.waitForSelector('dialog .into input');
+  await page.fill('dialog .into input', '제주 두 장');
   await page.click('dialog button[type=submit]');
   step('둘 다 간다', await until(async () => (await put()) === 2) && (await page.$$(`${jeju} .shot`)).length === all - 2, `${await put()}`);
   await page.waitForFunction(([s, n]) => document.querySelectorAll(`${s} .shot`).length === n, [jeju, all - 2]);
@@ -54,8 +54,8 @@ run('picks', async ({ page, step, sleep, open, texts, pick, shot, provoke }) => 
   await right(1, two);
   step('정한 것에서도 여럿을 고르고, 메뉴는 그 모두의 것이다', /^크게 보기 \| 2장 고름 \|.*정하기 전으로/.test(await menu()), await menu());
   await pick('다른 폴더…');
-  await page.waitForSelector('dialog .folder-picker input');
-  await page.fill('dialog .folder-picker input', '제주 다른 곳');
+  await page.waitForSelector('dialog .into input');
+  await page.fill('dialog .into input', '제주 다른 곳');
   await page.click('dialog button[type=submit]');
   await page.waitForSelector('.sort-group[data-kind="put"][data-folder="제주 다른 곳"] .shot:nth-child(2)');
   step('간 곳이 그 자리에서 바뀌어 보인다', !(await page.$(two)) && (await put()) === 4);

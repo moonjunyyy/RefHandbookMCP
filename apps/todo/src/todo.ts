@@ -86,7 +86,7 @@ export async function todo(): Promise<void> {
     if (view !== 'today') p.set('v', view);
     if (chosen) p.set('t', chosen);
     if (look === 'plan') p.set('as', look);
-    history.replaceState(null, '', p.size ? `/todo?${p}` : '/todo');
+    history.replaceState(history.state, '', p.size ? `/todo?${p}` : '/todo');
   }
 
   // ── changing one

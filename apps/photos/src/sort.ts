@@ -5,21 +5,22 @@
 // It is a round that goes on: what the person says counts at once, so what is said of the others follows it, and the files stay where
 // they are until the disk is brought to what was decided (`apply`). Once nothing is plainly out of place, the doubtful ones are next.
 
-import { act, button, choice, dialog, empty, flash, go, h, help, link, main, menuButton, moment, num, onMenu, replace, section, sectionHead, tag, title, toggle } from '/auth/static/site.js';
+import { act, button, choice, empty, flash, go, h, help, link, main, moment, num, replace, section, sectionHead, tag, title, toggle } from '/auth/static/site.js';
 import type { AppContext, Child, MenuSection } from '/auth/static/site.js';
-import { toTrash } from '/apps/site/shared/1/explorer.js';
-import { remove, take } from '/apps/site/shared/1/take.js';
+import { take } from '/apps/site/shared/1/take.js';
 import { blockOf } from '/apps/site/shared/1/blocks.js';
 import type { Flow } from '/apps/site/shared/1/blocks.js';
 import { reads } from '/apps/site/shared/1/conditions.js';
 import { kitOf, ruleWords } from './kit';
 import type { Tables } from './kit';
 import { t } from './i18n';
-import { bookish, cell, filesOf, folderName, hand, head, menuOf, openPhoto, pageOf, pathOf, percent, photos, pickFolder, within } from './lib';
+import { TRASH, actsOf, bookish, cell, filesOf, folderName, hand, head, menuOf, openPhoto, pageOf, pathOf, percent, photos, pickFolder, within } from './lib';
 import type { Held, Library, Photo, To } from './lib';
 import { helping } from './look';
-import { bring } from './put';
+import { offersFor } from './offer';
+import { away, bring } from './put';
 import { same } from './same';
+import { STAY, YES } from './signs';
 import { nodeOf, zipOf } from './tree';
 import { because, plainly } from './why';
 
@@ -34,7 +35,6 @@ interface Suggested { total: number; offset: number; round?: number; stay?: numb
                       counts?: Record<'sure' | 'maybe' | 'kin' | 'weak' | 'none' | 'later', number>; /** Of the last answers to what was doubtful: 1 where the photo went. */ answers?: number[] }
 type Pile = 'new' | 'astray' | 'same' | 'folder' | 'put';
 const DIRECT = 400;  // photos that wait: of more the site's worker says where they go (portal/photorules.py)
-const YES = 'M5 12.5l4.5 4.5L19 7', STAY = 'M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11M12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5', OTHER = 'M3 7h6l2 2h10v9H3zM10 13.5h6M13.5 11l2.5 2.5-2.5 2.5';
 const FEW = 24;  // photos of a group shown at first
 
 export async function sort(id: string, ctx: AppContext): Promise<void> {
@@ -262,7 +262,11 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
     });
     /** Not decided any more. */
     const undecide = (some: number[]): Promise<unknown> => act(null, async () => { await photos.post(`/${id}/decide`, { photos: some }); lib.put -= some.length; if (left()) { await draw(); return; } gone(some); drawPiles(); });
-    const elsewhere = async (some: number[], now = g.folder ?? g.hint ?? ''): Promise<void> => { const f = await pickFolder(lib, t('옮길 폴더'), { now, make: true, ok: t('정하기') }); if (f !== null) await send(some, f); };
+    /** Into another folder than the one that is said: a new one begins as it was thought of. */
+    const elsewhere = async (some: number[]): Promise<void> => {
+      const f = await pickFolder(lib, t('옮길 폴더'), { now: g.folder === null ? g.hint : g.new ? g.folder : '', near: g.folder ?? g.from ?? '', make: true, top: true, ok: t('정하기'), offers: offersFor(lib, some, true), say: some.length > 1 && h('p', { class: 'small muted' }, t('사진 {n}장', { n: num(some.length) })) });
+      if (f !== null) await send(some, f);
+    };
     /** What can be done with several at once: where the policy would have them, the one the most of them go to first, and what any may be told. */
     const several = (some: number[], title: string): MenuSection => {
       const these = new Set(some), to = new Map<string, { n: number; sum: number; new: boolean }>();
@@ -281,20 +285,18 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
     const menuFor = (p: Photo, some: number[]): MenuSection[] => {
       const these = new Set(some), all = here.filter(x => these.has(x.id)), n = { n: num(some.length) };
       return [{ items: [{ label: t('크게 보기'), run: () => large(p) }] }, several(some, !put && turned.has(p.id) ? t('뺀 {n}장', n) : t('{n}장 고름', n)),
-        ...(all.length === some.length ? [{ items: [{ label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), all.map(x => pathOf(lib, x)), true) }, { label: t('지우기…'), danger: true, detail: '.trash', run: () => drop(all) }] }] : [])];
+        ...(all.length === some.length ? [{ items: [{ label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), all.map(x => pathOf(lib, x)), true) }] }, { items: lib.ro ? [] : [{ label: t('지우기…'), danger: true, detail: TRASH, run: () => drop(all) }] }] : [])];
     };
     /** Those that are not worth a folder. */
-    const drop = async (some: Photo[]): Promise<void> => {
-      if (await dialog(some.length === 1 ? t('지우기') : t('{n}장 지우기', { n: num(some.length) }), h('p', null, toTrash(some.map(p => ({ name: p.name, path: p.name, kind: 'file' })), lib.name, '.trash')), { ok: t('지우기'), danger: true })) await act(null, async () => { await remove(filesOf(lib), some.map(p => pathOf(lib, p))); gone(some.map(p => p.id)); });
-    };
+    const drop = (some: Photo[]): Promise<void> => away(lib, some, () => gone(some.map(p => p.id)), draw);
     /** As large as the window, with what can be said of it there: one goes from photo to photo and answers. */
     const large = (p: Photo): void => {
       const of = (y: { path: string }): Photo | undefined => here.find(x => pathOf(lib, x) === y.path);
       const one = (run: (x: Photo) => unknown) => (y: { path: string }, shut: () => void, next: () => void): void => { const x = of(y); if (x) { if (here.length > 1) next(); else shut(); void run(x); } };
-      openPhoto(lib, here, p, lib.ro || put ? [] : [
+      openPhoto(lib, here, p, actsOf(lib, here, { move: lib.ro ? undefined : x => elsewhere([x.id]), drop: x => drop([x]), own: lib.ro || put ? [] : [
         ...(g.folder !== null ? [{ sign: YES, label: t('{folder} 로', { folder: folderName(g.folder) }), key: 'y', run: one(x => send([x.id], g.folder!)) }] : []),
         ...(again ? [{ sign: STAY, label: t('지금 폴더가 맞음'), key: 'c', run: one(x => right([x.id])) }] : []),
-        { sign: OTHER, label: t('다른 폴더…'), key: 'm', run: (y, shut) => { const x = of(y); shut(); if (x) void elsewhere([x.id]); } }]);
+      ] }));
     };
     function drawHead(): void {
       const n = going().length, to = g.folder, name: Child = put || g.from !== undefined ? [h('span', { class: 'muted' }, folderName(g.from!), ' → '), folderName(to!)]
@@ -309,8 +311,8 @@ export async function sort(id: string, ctx: AppContext): Promise<void> {
     function fill(most = Math.max(FEW, shown)): void {
       const have = new Set([...list.children].map(x => Number((x as HTMLElement).dataset.photo)));
       for (const p of here.slice(0, most)) if (!have.has(p.id)) {
-        const x = cell(id, p, { open: large, pick: !lib.ro, picked: turned.has(p.id) === put, marks: [p.sure && g.kind === 'folder' && h('span', { class: 'shot-sure', title: t('확실한 제안') }, t('확실')), menuButton(() => targets(p), t('{name} 의 메뉴', { name: p.name }))] });
-        list.append(onMenu(x, () => targets(p)));
+        const x = cell(id, p, { open: large, pick: !lib.ro, picked: turned.has(p.id) === put, marks: p.sure && g.kind === 'folder' && h('span', { class: 'shot-sure', title: t('확실한 제안') }, t('확실')), more: () => targets(p) });
+        list.append(x);
       }
       shown = Math.min(most, here.length);
       show();

@@ -57,7 +57,7 @@ export async function list(id: string, ctx: AppContext): Promise<void> {
       const got: Listed = await mail.get(`/messages?${query()}`);
       if (mine !== asking) return;
       d = got; all = got.messages;
-      if (!open) history.replaceState(null, '', at());
+      if (!open) history.replaceState(history.state, '', at());
       draw();
     } catch (e) { if (mine === asking) flash('error', message(e)); }
   }

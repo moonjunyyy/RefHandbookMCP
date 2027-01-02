@@ -3,23 +3,28 @@
 // always at its top; on a narrow one it is folded under a button that stays at the window's top, and opens over the text,
 // so that closing it — by picking from it, a press outside it, Esc — leaves the reader where they were. With it stay the
 // two ends of the text: to its top, to its bottom. What is picked is read next, so the keys that scroll go to the text.
+// The list stays where the person scrolled it, whatever is read beside it and however often the page is drawn anew: it moves by
+// itself only when something else was opened whose row is out of sight, never as one comes back (docs/frame.md §1.7 R37).
 
-import { h, replace } from '/auth/static/site.js';
+import { h, keeps, lately, replace, stood } from '/auth/static/site.js';
 import { t } from './i18n';
 
 export interface Beside {
   el: HTMLElement;
   /** Unfold it, where it is folded (a narrow window). */
   open(): void;
-  /** Bring the row of what is open into view in the list, if it is not — or a row of it, to the list's top. The page
-   * itself does not move. */
+  /** What is open may be another now: its row is brought into view in the list, if it is not — or a row of it, to the list's top. The
+   * page itself does not move, and neither does the list while the same is open. */
   show(row?: HTMLElement | null): void;
+  /** Another list stands in its place (`to`: which; '' the whole one): each of them keeps how far it was scrolled. */
+  turn(to: string, draw: () => void): void;
   /** What the folded list's button says besides its label: where in the list the reader is. */
   name(text: string): void;
 }
 
-/** `page` holds the list and the text (.beside); `list` is the part of `side` that scrolls. */
-export function beside(page: HTMLElement, side: HTMLElement, list: HTMLElement, label: string, name = ''): Beside {
+/** `page` holds the list and the text (.beside); `list` is the part of `side` that scrolls. `key`: what list it is, by which it is known
+ * again when the page is drawn anew. */
+export function beside(page: HTMLElement, side: HTMLElement, list: HTMLElement, label: string, name = '', key = ''): Beside {
   const where = h('span', { class: 'beside-name' });
   const toggle = h('button', { type: 'button', class: 'secondary beside-toggle', 'aria-expanded': 'false', onclick: () => set(!page.classList.contains('side-open')) },
     h('span', { 'aria-hidden': 'true' }, '☰'), ' ', label, where);
@@ -33,14 +38,53 @@ export function beside(page: HTMLElement, side: HTMLElement, list: HTMLElement, 
   function set(on: boolean): void {
     page.classList.toggle('side-open', on);
     toggle.setAttribute('aria-expanded', String(on));
-    if (on) show();
+    if (on) { want ??= tops.get(which) ?? null; show(); }
+  }
+  const of = `list ${key}`, tops = new Map<string, number>(), came = key ? stood(of) : null;
+  let which = '', turned = false, open_: string | null | undefined, back = came !== null;  // `back`: one has come back, and the list is where it was
+  let follows = false;  // the row of what was opened is to be in sight, however high the list is, until the person scrolls it
+  let want: number | null = key ? Number(came ?? lately(of)) || null : null;           // how far it is to be, once it is long enough
+  const seen = (): boolean => list.clientHeight > 0;
+  /** As far as it was; a list that fills by and by, once it is there. */
+  function put(): void {
+    if (want === null || !seen()) return;
+    list.scrollTop = want;
+    if (Math.abs(list.scrollTop - want) < 2) { tops.set(which, want); want = null; }
+  }
+  const fills = new MutationObserver(() => { if (want === null) fills.disconnect(); else put(); });
+  if (want !== null) fills.observe(list, { childList: true, subtree: true });
+  // it has more or less of the window as the page is scrolled: what it cannot stand at for as long as that is comes back after
+  new ResizeObserver(() => { if (follows) { bring(); return; } const was = tops.get(which) ?? 0; if (want === null && seen() && list.scrollTop < was - 1) want = was; put(); }).observe(list);
+  for (const what of ['wheel', 'touchmove', 'pointerdown', 'keydown']) list.addEventListener(what, () => { want = null; follows = false; }, { passive: true });
+  list.addEventListener('scroll', () => { if (want === null && seen()) tops.set(which, list.scrollTop); }, { passive: true });
+  if (key) keeps(of, () => want ?? tops.get(which) ?? 0);
+
+  function turn(to: string, draw: () => void): void {
+    if (to === which || !turned) { which = to; turned = true; draw(); return; }
+    if (seen()) tops.set(which, list.scrollTop);
+    which = to; want = tops.get(to) ?? 0; follows = false;
+    draw(); put();
+  }
+  /** A row into sight where it is not, a third of the way down; `top`: to the top of the list. */
+  function bring(to = list.querySelector<HTMLElement>('li.current'), top = false): void {
+    const at = to?.querySelector<HTMLElement>(':scope > a, :scope > details > summary') ?? to;
+    if (!at || !seen()) return;
+    const box = list.getBoundingClientRect(), line = at.getBoundingClientRect();
+    if (!top && line.top >= box.top && line.bottom <= box.bottom) return;
+    want = null;
+    list.scrollTop += line.top - box.top - (top ? 0 : box.height / 3);
+    tops.set(which, list.scrollTop);
   }
   function show(row?: HTMLElement | null): void {
-    const to = row ?? list.querySelector<HTMLElement>('li.current'), box = list.getBoundingClientRect();
-    if (!to || !box.height) return;
-    const at = (to.querySelector<HTMLElement>(':scope > a, :scope > details > summary') ?? to).getBoundingClientRect();
-    if (row) list.scrollTop += at.top - box.top;
-    else if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 3;
+    if (!seen()) return;
+    if (row) { follows = false; bring(row, true); return; }
+    const to = list.querySelector('li.current'), name = to && (to.querySelector('a[href]')?.getAttribute('href') ?? to.textContent);
+    put();
+    if (name === open_) return;
+    open_ = name;
+    if (back) { back = false; return; }
+    follows = true;
+    bring();
   }
   page.addEventListener('click', ev => {
     const to = ev.target as Element, picked = side.contains(to) && to.closest('a[href]');
@@ -57,7 +101,7 @@ export function beside(page: HTMLElement, side: HTMLElement, list: HTMLElement, 
     set(false);
     toggle.focus();
   });
-  return { el, open: () => set(true), show, name: say };
+  return { el, open: () => set(true), show, turn, name: say };
 }
 
 /** What stands over the list and the text on their page — its name, its pages — leaves the list that much less of the window, for

@@ -324,7 +324,7 @@ export async function calendar(): Promise<void> {
       if (m !== today.slice(0, 7)) q.set('m', m);
       if (selected) q.set('d', selected);
     }
-    history.replaceState(null, '', q.toString() ? `/calendar?${q}` : '/calendar');
+    history.replaceState(history.state, '', q.toString() ? `/calendar?${q}` : '/calendar');
   }
 
   const monthKey = () => `${shown[0]}-${pad(shown[1])}`;

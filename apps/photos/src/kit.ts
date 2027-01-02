@@ -24,7 +24,7 @@ export function ruleWords(tables: Tables, r: Rule): string {
 export function kitOf(lib: () => Library, tables: Tables): Kit {
   const kit: Kit = { tables, thing: t('사진'), drawers: {
     folder: { blank: true, words: folderName, fill: o => {
-      const at = button(folderName(o.now), async () => { const f = await pickFolder(lib(), t('폴더 고르기'), { now: o.now, any: true }); if (f !== null) { o.put(f); at.textContent = folderName(f); } }, 'secondary');
+      const at = button(folderName(o.now), async () => { const f = await pickFolder(lib(), t('폴더 고르기'), { now: o.now, top: true }); if (f !== null) { o.put(f); at.textContent = folderName(f); } }, 'secondary');
       return at;
     } },
     goes: { fill: o => goes(o), words: v => wordsOf(v, tables.own), lines: v => [{ text: wordsOf(v, tables.own), folder: true }] },
@@ -40,7 +40,7 @@ export function kitOf(lib: () => Library, tables: Tables): Kit {
       : [[t('지금 있는 폴더 안의 달마다'), '{folder}/{yyyy}-{mm}', t('제주 → 제주/2024-05')], [t('지금 있는 폴더 안의 카메라마다'), '{folder}/{camera}', t('제주 → 제주/Pixel 9')], [t('고른 폴더 안의 달마다'), '{picked}/{yyyy}-{mm}', t('견주어 고른 다음에')], [t('맨 위의 연도와 달마다'), '{yyyy}/{mm}', '2024/05']];
     const more = h('button', { type: 'button', class: 'secondary', 'aria-haspopup': 'menu', onclick: () => { menu(more, [{ items: inside.map(([label, v, detail]) => ({ label, detail, run: () => put(v) })) }]); } }, t('폴더 안으로…'));
     const draw = (now: string): void => el.replaceChildren(  // the field last: while one writes in it the variables open below it
-      h('span', { class: 'actions' }, button(t('폴더 고르기…'), async () => { const f = await pickFolder(lib(), among ? t('어느 폴더 안에서') : t('넣을 폴더'), { any: among }); if (f) put(plainly(f)); }, 'secondary'), more),
+      h('span', { class: 'actions' }, button(t('폴더 고르기…'), async () => { const f = await pickFolder(lib(), among ? t('어느 폴더 안에서') : t('넣을 폴더')); if (f) put(plainly(f)); }, 'secondary'), more),
       wordsField({ value: now, label: o.label, known: o.known, forms: tables.forms, live: o.live, placeholder: among ? t('모든 폴더') : '{yyyy}/{mm}', put: o.put }));
     draw(o.now);
     return el;

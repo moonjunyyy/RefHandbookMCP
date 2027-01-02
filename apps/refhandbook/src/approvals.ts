@@ -70,7 +70,7 @@ export async function waiting(): Promise<void> {
 export async function runAsked(id: string): Promise<void> {
   const r = await channel.get(`/runs/${seg(id)}`);
   const own = `/agents/runs/${seg(id)}`;
-  if (!r.waits) { history.replaceState(null, '', own); go(own); return; }  // nothing to decide any more: the run's own page
+  if (!r.waits) { history.replaceState(history.state, '', own); go(own); return; }  // nothing to decide any more: the run's own page
   const [keys, opts] = await Promise.all([agents.get('/keys') as Promise<Key[]>, agents.get('/options') as Promise<Options>]);
   title(r.title || r.id);
   const limits = grantForm(opts, r.proposal, !!r.flow);
@@ -114,7 +114,7 @@ export async function records(): Promise<void> {
     const p = new URLSearchParams();
     if (s) p.set('q', search.value);
     if (kind) p.set('kind', kind);
-    history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
+    history.replaceState(history.state, '', location.pathname + (p.toString() ? `?${p}` : ''));
     const list = all.filter(r => (kind === RETIRED ? r.state === RETIRED : r.state !== RETIRED && (!kind || r.kind === kind)) && (!s || `${r.name} ${r.description}`.toLowerCase().includes(s)));
     replace(body, list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'records' },
       h('thead', null, h('tr', null, [t('이름'), t('종류'), t('상태'), t('바뀐 때'), t('다음')].map(x => h('th', null, x)))),
