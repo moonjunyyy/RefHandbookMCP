@@ -670,7 +670,15 @@ def test_no_service_writes_a_document_of_its_own_every_page_takes_the_frame():
     made = sorted(str(p.relative_to(src)) for p in src.rglob("*")
                   if p.suffix in (".py", ".html") and "<!doctype html" in p.read_text(encoding="utf-8").lower())
     figures = [x for x in made if x.startswith("portal/given/")]
-    assert [x for x in made if x not in figures] == ["portal/templates/base.html", "portal/templates/blog_base.html", "portal/templates/sso_base.html", "refhandbook/page.py"], made
+    # a page of an MCP App (refhandbook/ui, docs/handbook.md "Panels") is drawn by the client in its own sandboxed frame,
+    # not by the site: it reaches nothing of the site's (its ui:// resource is the whole page) and takes the client's look
+    # (hostContext.styles), so it is a document of its own by what it is
+    panels = [x for x in made if x.startswith("refhandbook/ui/")]
+    assert [x for x in made if x not in figures and x not in panels] == ["portal/templates/base.html", "portal/templates/blog_base.html", "portal/templates/sso_base.html", "refhandbook/page.py"], made
+    for x in panels:
+        text = (src / x).read_text(encoding="utf-8")
+        assert "http://" not in text and "https://" not in text and "/auth/static/" not in text, f"{x} asks another place"
+        assert "hostContext" in text and "styles" in text, f"{x} does not take the client's look"
     for x in figures:
         text = (src / x).read_text(encoding="utf-8")
         assert text.index("/auth/static/style.css") < text.index("/auth/static/figure.css") < text.index("/auth/static/figure.js"), x
