@@ -2076,7 +2076,7 @@ def test_a_field_a_model_refuses_is_left_out_by_one_rule_the_least_of_them_first
 
 def test_a_model_that_takes_no_tools_answers_the_chat_with_its_pictures_and_is_known_so_next_time(tmp_path, ks):
     """local-inference U63: an image model refuses the tools; its text is the chat's reply, the pictures it made are kept
-    as the run's files and named on the agent (drawn), and what it refused is kept with the key — the next turn briefs it
+    as the run's files and named on the agent as a turn's files are (files: path, name, type, size), and what it refused is kept with the key — the next turn briefs it
     without steps to call and opens no handbook session for it."""
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     briefs = []
@@ -2097,11 +2097,16 @@ def test_a_model_that_takes_no_tools_answers_the_chat_with_its_pictures_and_is_k
     aid = g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
     a = g.node(aid)["attrs"]
     assert a["reply"] == "노을 그림이에요" and crew.team.result(run)["content"].endswith("노을 그림이에요")
-    assert len(a["drawn"]) == 1 and a["drawn"][0].startswith(f"/work/runs/{run.split(':', 1)[1]}/drawn/")
-    assert (crew.ws.work / a["drawn"][0].removeprefix("/work/")).read_bytes().startswith(b"\x89PNG")
+    f = a["files"]
+    assert len(f) == 1 and f[0]["path"].startswith(f"runs/{run.split(':', 1)[1]}/drawn/") and f[0]["type"] == "image/png"
+    assert (crew.ws.work / f[0]["path"]).read_bytes().startswith(b"\x89PNG") and f[0]["size"] == len((crew.ws.work / f[0]["path"]).read_bytes())
     # what the chat reads of the run (GET /agents/api/v1/runs/{run}: its tree) names them (T112: kept, never sent)
     node = next(x for x in crew.team.tree(run)[0]["children"] if x["block"])
-    assert node["drawn"] == a["drawn"], node
+    assert node["files"] == a["files"], node
+    # an agent kept before 0.45 named its pictures as paths (drawn): the tree gives them in the same form
+    crew.team.update_agent(aid, files=None, drawn=["/work/runs/x/drawn/a2-1.jpg"])
+    old = next(x for x in crew.team.tree(run)[0]["children"] if x["block"])
+    assert old["files"] == [{"path": "runs/x/drawn/a2-1.jpg", "name": "a2-1.jpg", "type": "image/jpeg", "size": 0}], old
     info = ks.get("moon", "anthropic", "main").model_info
     assert set(next(iter(info.values()))["refuses"]) == {"tools", "max_output"}, info
     assert "1. Call reply" in briefs[0]  # not known yet the first time

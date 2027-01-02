@@ -1506,15 +1506,16 @@ class Crew:
         return "\n".join(taking.result())
 
     def _drawn(self, ctx: Ctx, pictures: list[P.Picture]) -> list[str]:
-        """Keep the pictures a model made in its answer as files of the run (/work/runs/<id>/drawn/), and say them on
-        the agent (`drawn`): a chat shows them under its reply (local-inference U63). Their paths."""
+        """Keep the pictures a model made in its answer as files of the run (/work/runs/<id>/drawn/), and say them on the
+        agent as a chat's turn says the files attached to it (`files`: path under /work, name, type, size): a chat shows
+        them under its reply as it shows the person's (local-inference U63, T112; site-frame C27). Their paths."""
         d = f"/work/runs/{ctx.run.split(':', 1)[1]}/drawn"
         ends = {v: k for k, v in P.PICTURE_TYPES.items()}
         paths = []
         with self.lock:
             if not self.ws.taken(d):
                 self.ws.mkdir(d)
-            had = list(self.g.node(ctx.aid)["attrs"].get("drawn") or [])
+            had = list(self.g.node(ctx.aid)["attrs"].get("files") or [])
             for p in pictures:
                 try:
                     data = base64.b64decode(p.data, validate=False)
@@ -1524,8 +1525,10 @@ class Crew:
                 with self.ws.open_put(self._path(ctx, path)) as f:
                     f.write(data)
                 paths.append(path)
+                had.append({"path": path.removeprefix("/work/"), "name": path.rsplit("/", 1)[1], "type": p.mime,
+                            "size": len(data)})
             if paths:
-                self.team.update_agent(ctx.aid, drawn=[*had, *paths])
+                self.team.update_agent(ctx.aid, files=had)
         return paths
 
     def _picture(self, ctx: Ctx, path: str) -> P.Picture:

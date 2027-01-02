@@ -19,7 +19,7 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { Asks, begin, blockOf, cancel, drawnFiles, ENDED, fileHref, follow as track, goalOf, GRANT_OF, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, ENDED, fileHref, follow as track, goalOf, GRANT_OF, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
 import { limitOf, limitWords } from '/apps/site/shared/1/limits.js';
 import type { Attached, Limits, OnKey, Offered, Sampling } from './onkey';
 
@@ -756,7 +756,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       }, ctl.signal, values.look);
       ended = true;
       // the pictures its model made (an image model: local-inference U63), shown as the turn's files
-      const drawn = drawnFiles(blockOf(r.tree)?.drawn);
+      const drawn = blockOf(r.tree)?.files ?? [];  // as the person's attachments are, under the turn
       const handed = blockOf(r.tree)?.reply || (drawn.length ? '' : r.result?.text);
       if (blockOf(r.tree)?.thinking) reply.thinking = blockOf(r.tree)?.thinking;
       if (drawn.length) reply.files = drawn;

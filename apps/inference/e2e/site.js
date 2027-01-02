@@ -8,7 +8,7 @@
 //   state.runMode  how a run started now goes: done (after `runMs`) · slow (on until it is cancelled) · failed (the runner
 //                  says why) · refused (its start is refused, as for a key the person does not have) · writing (on, its
 //                  block has written the start of its answer: live) · replied (on, its block has answered: reply, and is
-//                  doing the handbook's work) · drew (done, its block's model made a picture: drawn, and wrote a line)
+//                  doing the handbook's work) · drew (done, its block's model made a picture: files, as a turn's attachments are, and wrote a line)
 //   state.person   what GET /agents/api/v1/person answers (local-inference U64): '' none
 //   state.uploads  every file put into the sandbox: {path, size} (docs/files.md §2, in one piece)
 //   state.runs     every run started: {id, body, began, mode, cancelled, session} — session: the RefHandbook session its
@@ -95,7 +95,8 @@ module.exports = {
     const thought = r.body.flow.steps[0].reply?.thinking ? { thinking: r.mode === 'writing' ? '**말을** 읽는 중' : '**말을** 읽었다\n\n핸드북에 적는다' } : { thinking: '' };
     const chat = { ...(r.mode === 'writing' ? { live: said.slice(0, 14), reply: null, doing: '' }
       : r.mode === 'replied' ? { live: said, reply: said, doing: 'ack' }
-      : r.mode === 'drew' ? { live: '노을을 그렸어요', reply: '노을을 그렸어요', doing: '', drawn: [`/work/runs/${id.split(':')[1]}/drawn/a2-1.png`] }
+      : r.mode === 'drew' ? { live: '노을을 그렸어요', reply: '노을을 그렸어요', doing: '',
+                              files: [{ path: `runs/${id.split(':')[1]}/drawn/a2-1.png`, name: 'a2-1.png', type: 'image/png', size: 4 }] }
       : { live: '', reply: null, doing: 'pop' }), ...thought };
     return json(200, { id, title: r.body.title, phase, state: ENDED.includes(phase) ? 'closed' : 'open', goal: r.body.goal, flow: r.body.flow, session: r.session,
       error: phase === 'failed' ? 'the provider refused: overloaded' : null, usage: { input: 0, output: 0, cache_read: 0 },

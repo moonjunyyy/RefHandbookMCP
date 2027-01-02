@@ -501,11 +501,10 @@ class Team:
                             "goal": n["content"][:200], "began": _attr(n, "created_at"), "ended": _attr(n, "ended"),
                             "handed": first(handed.get(n["id"])), "children": walk(n["id"]),
                             # a chat's block (flows: reply): what it has written so far, its answer once shown, what it is
-                            # at, what it has shown of its thinking, the pictures its model made (the chat shows them with
-                            # the answer: local-inference U63 T112, drawn kept on the agent and never sent, so none showed)
+                            # at, what it has shown of its thinking, and the files of its answer — the pictures its model
+                            # made — as a chat's turn has the files attached to it (local-inference U63 T112, site-frame C27)
                             **({"live": _attr(n, "live") or "", "reply": _attr(n, "reply"), "doing": _attr(n, "doing") or "",
-                                "thinking": _attr(n, "thinking") or "", "drawn": list(_attr(n, "drawn") or [])}
-                               if _attr(n, "chat") else {})})
+                                "thinking": _attr(n, "thinking") or "", "files": _files(n)} if _attr(n, "chat") else {})})
             return out
 
         def first(p: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -718,6 +717,19 @@ class Team:
                     counts["retired"] += 1
             self.g.update_node(run, actor=K, attrs={"retention": {"level": level, **counts}})
         return counts
+
+
+def _files(n: dict[str, Any]) -> list[dict[str, Any]]:
+    """The files of a chat's block's answer, as a chat's turn has its files: {path under /work, name, type, size}. An agent
+    kept before 0.45 names its pictures as paths (`drawn`): they are read in that form, the size not known (0)."""
+    if _attr(n, "files"):
+        return [dict(x) for x in _attr(n, "files")]
+    out = []
+    for p in _attr(n, "drawn") or []:
+        name = str(p).rsplit("/", 1)[-1]
+        end = name.rsplit(".", 1)[-1].lower() if "." in name else "png"
+        out.append({"path": str(p).removeprefix("/work/"), "name": name, "type": f"image/{'jpeg' if end == 'jpg' else end}", "size": 0})
+    return out
 
 
 def check_grant(grant: dict[str, Any]) -> dict[str, Any]:
