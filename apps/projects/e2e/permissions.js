@@ -14,6 +14,13 @@ run('permissions', async ({ page, step, open, texts, shot, sleep, mock }) => {
   await page.click('main form.row:has(input[name=title]) button');
   await page.waitForFunction(() => document.querySelectorAll('table.rights thead th').length === 4);  // the features, the base, 관리자, the new one
   const rid = projectsMock.lab().groups.find((g) => g.title === '일정관리자').id;
+  // drawn over, the boxes between take what the first one took (docs/frame.md §1.7 R34); nothing is kept until 저장
+  const spots = await page.$$eval('table.rights tbody tr:not(.of) td:has(input[data-perm=base])', (els) => els.slice(0, 3).map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width * .25, r.y + r.height / 2]; }));
+  const some = async () => page.$$eval('table.rights tbody tr:not(.of) input[data-perm=base]', (els) => els.slice(0, 3).map((e) => (e.checked ? 1 : 0)).join(''));
+  const as0 = await some(), over = async () => { await page.mouse.move(...spots[0]); await page.mouse.down(); await page.mouse.move(spots[0][0] + 7, spots[0][1] + 3); await page.mouse.move(...spots[2], { steps: 6 }); await page.mouse.up(); await sleep(60); };
+  await over(); const as1 = await some(); await over(); const as2 = await some();
+  step('권한의 네모도 끌어서: 칸 안 어디서든, 처음 것이 된 대로', as1 === (as0[0] === '1' ? '000' : '111') && as2 === (as1 === '111' ? '000' : '111'), `${as0} → ${as1} → ${as2}`);
+  await page.reload(); await page.waitForSelector('table.rights input');
   await page.check(`table.rights input[data-perm="${rid}"][name="event.assign"]`);
   await page.check('table.rights tr.of input[data-perm=base]');  // 프로젝트's head box: all three of its features
   await page.click('.perm .actions button');

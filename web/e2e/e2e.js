@@ -538,7 +538,7 @@ async function run() {
   const chipsOf = (kind) => texts(page, `[data-look=${kind}] button`);
   const pickLook = async (kind, label) => { await page.click(`[data-look=${kind}] button:text-is("${label}")`); await sleep(300); await page.waitForSelector(`[data-look=${kind}]`); };
   const fontsOf = (kind) => page.$$(`[data-look=${kind}] button.font-choice`);
-  step('모양 묶음: 사이트 파일이 선언한 색·모서리·글꼴(본문·제목·코드)·글자 크기·홈 칸 수와 배경 이미지 칸', (await chipsOf('palette')).length === LOOK.palette.length && (await chipsOf('corner')).length === LOOK.corner.length
+  step('모양 묶음: 사이트 파일이 선언한 색·색 묶음·모서리·글꼴(본문·제목·코드)·글자 크기·홈 칸 수와 배경 이미지 칸', (await chipsOf('palette')).length === LOOK.palette.length && (await chipsOf('colorset')).length === LOOK.colorset.length && (await chipsOf('corner')).length === LOOK.corner.length
     && (await fontsOf('type')).length === LOOK.type.length && (await fontsOf('heading')).length === LOOK.heading.length && (await fontsOf('mono')).length === LOOK.mono.length
     && (await chipsOf('size')).length === LOOK.size.length && (await chipsOf('columns')).length === LOOK.columns.length
     && !!(await page.$('input[name=image]')) && (await page.$$('[data-look=palette] .swatch')).length === LOOK.palette.length,

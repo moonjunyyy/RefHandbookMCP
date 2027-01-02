@@ -4,7 +4,7 @@
 // ways of moving about and of being left. A widget (widgets.ts) is the same bargain for a cell of the main page.
 
 import { bring } from './bring';
-import { Card, Page, frame, prefs } from './frame';
+import { Card, Page, Value, frame, prefs } from './frame';
 import { lang, t } from './i18n';
 import { href, parts, ref } from './others';
 import { api, go } from './parts';
@@ -19,8 +19,9 @@ export interface HostContext { frame: typeof frame; prefs: typeof prefs; t: type
  * (location.pathname); `base`: where the app's own files and its store are; `store`: that store, for the person; `style`: one more
  * stylesheet, for this page alone (a file under `base`, a path, or an address: what every page of the app is dressed in, its
  * module says — wear.ts); `guard`: while `at` is on the page and `dirty()`, the person is asked before anything takes them from it; `move`: another address of the app's own,
- * drawn by the app in the same page — false when they were asked and stay. */
-export interface AppContext extends HostContext { app: string; card: Card | null; path: string; base: string; store: Store;
+ * drawn by the app in the same page — false when they were asked and stay; `values`: what the app declares for its own
+ * module ([values] of its app.toml, docs/apps.md), by name. */
+export interface AppContext extends HostContext { app: string; card: Card | null; values: Record<string, Value>; path: string; base: string; store: Store;
                                                   style: (file: string) => Promise<void>; guard: (at: HTMLElement, dirty: () => boolean) => void;
                                                   move: (to: string) => boolean }
 
@@ -56,7 +57,8 @@ export function pageContext(app: string, path: string, host: HTMLElement, page =
     document.dispatchEvent(new Event(MOVED));
     return true;
   };
-  return { ctx: { ...hostContext(), app, card: frame.cards.find(c => c.id === app) ?? null, path, base, store: store(app), style, guard, move },
+  return { ctx: { ...hostContext(), app, card: frame.cards.find(c => c.id === app) ?? null, values: frame.pages.find(p => p.app === app)?.values ?? {},
+                  path, base, store: store(app), style, guard, move },
            clear: () => { depart(page, host); drafts = []; window.removeEventListener('beforeunload', closing); } };
 }
 

@@ -26,11 +26,13 @@ asked for) reads as a flow of one team block (from_grant), so all of them open i
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from typing import Any
 
 from portal.i18n import t
 
+from .providers import GEMINI_SAFETY
 from .team import ROLES, TeamError, check_effort, check_grant
 
 STEP_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -72,9 +74,17 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
         if not command:
             raise TeamError(f"block {title}: a command (what it is told to do)")
         levels = {k: check_effort(s.get(k), f"block {title}: ") for k in EFFORT_FIELDS}
+        handbook = _handbook(s.get("handbook"), title)
+        pictures = _pictures(s.get("pictures"), title)
+        reply = _reply(s.get("reply"), title)
+        safety = _safety(s.get("safety"), title)
+        sampling = _sampling(s.get("sampling"), title)
         steps.append({"id": sid, "title": title, "key": key, "model": model, "command": command[:8000],
                       "team": bool(s.get("team")), "x": _num(s.get("x")), "y": _num(s.get("y")),
-                      **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {})})
+                      **{k: v for k, v in levels.items() if v}, **(_helpers(s, title, keys) if s.get("team") else {}),
+                      **({"handbook": handbook} if handbook is not None else {}),
+                      **({"reply": reply} if reply is not None else {}), **({"pictures": pictures} if pictures else {}),
+                      **({"safety": safety} if safety else {}), **({"sampling": sampling} if sampling else {})})
     titles = {s["id"]: s["title"] for s in steps}
     edges, seen = [], set()
     for e in edges_in if isinstance(edges_in, list) else []:
@@ -96,6 +106,94 @@ def check(flow: Any, keys: set[str] | None = None) -> dict[str, Any]:
     if not 1 <= visits <= MAX_VISITS:
         raise TeamError(f"max_visits: 1–{MAX_VISITS}")
     return {"steps": steps, "edges": edges, "start": start, "max_visits": visits}
+
+
+SESSION_ID = re.compile(r"^S\d+-[0-9a-f]{6}$")  # kernel/sessions.open
+MAX_SAID = 2000
+
+
+def _handbook(v: Any, title: str) -> dict[str, str] | None:
+    """Whether the block's agent works in a RefHandbook session (agents/crew.py: the runner opens it as start does, and ends
+    it when the agent ends): not said or false, none; true, a new conversation; {session, said}, going on from that
+    conversation's last session, with the user's words for its intake (the site's chat, docs/inference.md §6)."""
+    if v is None or v is False:
+        return None
+    if v is True:
+        return {}
+    if not isinstance(v, dict) or set(v) - {"session", "said"}:
+        raise TeamError(f"block {title}: handbook is true, or {{session, said}}")
+    session, said = str(v.get("session") or "").strip(), str(v.get("said") or "").strip()
+    if session and not SESSION_ID.match(session):
+        raise TeamError(f"block {title}: handbook's session is a session's id (S12-ab34cd), or nothing")
+    return {**({"session": session} if session else {}), **({"said": said[:MAX_SAID]} if said else {})}
+
+
+def _reply(v: Any, title: str) -> dict[str, Any] | None:
+    """Whether the block is a chat's (docs/agents.md: its answer shown by the reply tool, its turns streamed), and how:
+    every, the seconds between two writes of what it has written so far (0: at each piece); thinking, whether it is
+    asked to show its thinking. The caller says both (the chat: its app's [values], docs/inference.md §6)."""
+    if v is None or v is False:
+        return None
+    if v is True:
+        v = {}
+    if not isinstance(v, dict) or set(v) - {"every", "thinking"}:
+        raise TeamError(f"block {title}: reply is true, or {{every, thinking}}")
+    every, thinking = v.get("every", 0), v.get("thinking", False)
+    if isinstance(every, bool) or not isinstance(every, (int, float)) or not math.isfinite(every) or every < 0:
+        raise TeamError(f"block {title}: reply's every is the seconds between two writes, 0 or more")
+    if not isinstance(thinking, bool):
+        raise TeamError(f"block {title}: reply's thinking is true or false")
+    return {"every": float(every), "thinking": thinking}
+
+
+MAX_PICTURES = 8  # the runner's bound on what one block is shown with its brief, as MAX_STEPS is on a flow's blocks
+
+
+def _safety(v: Any, title: str) -> dict[str, str]:
+    """What the block asks of Gemini's safety filters (providers.GEMINI_SAFETY): a threshold for each category it sets,
+    the others left to the model's default. A provider other than Gemini has nothing of the kind, and is sent none."""
+    if not v:
+        return {}
+    cats, levels = GEMINI_SAFETY["categories"], GEMINI_SAFETY["thresholds"]
+    if not isinstance(v, dict) or not all(c in cats and x in levels for c, x in v.items()):
+        raise TeamError(f"block {title}: safety is {{category: threshold}}, of {', '.join(cats)} and {', '.join(levels)}")
+    return {c: v[c] for c in cats if c in v}
+
+
+SAMPLING = {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0), "max_output": (1, 200_000)}
+
+
+def _sampling(v: Any, title: str) -> dict[str, float | int]:
+    """How the block's model samples (the site's chat: its settings' temperature, top_p and most tokens, docs/inference.md
+    §6): the ones it sets, in their ranges; one not set is the provider's own (max_output: providers.Options'). A model
+    that refuses one (a 400 naming it) is sent the others (providers.Adapter._sampling_refused)."""
+    if not v:
+        return {}
+    if not isinstance(v, dict) or set(v) - set(SAMPLING):
+        raise TeamError(f"block {title}: sampling is {{temperature, top_p, max_output}}")
+    out: dict[str, float | int] = {}
+    for k, (lo, hi) in SAMPLING.items():
+        x = v.get(k)
+        if x is None:
+            continue
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or not lo <= x <= hi \
+                or (k == "max_output" and x != int(x)):
+            raise TeamError(f"block {title}: sampling's {k} is a {'whole ' if k == 'max_output' else ''}number from {lo} to {hi}")
+        out[k] = int(x) if k == "max_output" else float(x)
+    return out
+
+
+def _pictures(v: Any, title: str) -> list[str]:
+    """The workspace's files the block's agent is shown with its brief (the site's chat: what a turn attached,
+    docs/inference.md §6), at most MAX_PICTURES: a path of /work, or one relative to the run's directory."""
+    if not v:
+        return []
+    if not isinstance(v, list) or len(v) > MAX_PICTURES or not all(isinstance(x, str) and x.strip() for x in v):
+        raise TeamError(f"block {title}: pictures is a list of at most {MAX_PICTURES} paths")
+    out = [x.strip() for x in v]
+    if any(".." in x.split("/") or (x.startswith("/") and not x.startswith("/work/")) for x in out):
+        raise TeamError(f"block {title}: a picture is a path of the workspace (/work/…)")
+    return out
 
 
 def _helpers(s: dict[str, Any], title: str, keys: set[str] | None) -> dict[str, str]:

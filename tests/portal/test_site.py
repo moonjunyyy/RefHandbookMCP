@@ -18,7 +18,7 @@ def load():
 
 def test_the_shipped_file_declares_the_site():
     s = load()
-    assert s.audiences == ("account", "blog", "calendar", "eq-sandbox", "mail", "refhandbook", "site", "today", "vault", "wordgen")
+    assert s.audiences == ("account", "blog", "calendar", "eq-sandbox", "inference", "mail", "refhandbook", "site", "today", "vault", "wordgen")
     assert {a.id for a in s.apps} >= {"account", "refhandbook", "site", "projects", "calendar", "vault"}
     pages = next(a for a in s.apps if a.id == "site")
     assert pages.pages == ("/", "/apps", "/app/", "/settings") and s.shell is pages  # the shell's own; the rest are the apps'
@@ -335,16 +335,45 @@ def test_an_app_of_another_host_is_in_the_site_only_where_this_host_gives_its_ke
             site.load(f, facts(str(f)))
 
 
+def test_a_route_of_another_host_is_in_the_site_only_where_this_host_gives_its_keys(tmp_path):
+    """A route's own `requires` (docs/inference.md §2): without every key the route alone is left out, before its
+    placeholders are filled, and the app is there with its other routes and its audience; with them it is there, filled."""
+    entry = ('[[app]]\nid = "x"\ntitle = "X"\naudience = "x"\nupstream = "http://127.0.0.1:9100/"\n'
+             '[app.route."/x/api/"]\nstream = true\nrequires = ["x_upstream", "x_cert"]\nupstream = "@@x_upstream@@/"\n'
+             'nginx = "proxy_ssl_certificate @@x_cert@@;"\n[app.route."/x/own/"]\n')
+    for name, local in [("none", ""), ("one", '[site]\nx_upstream = "https://gpu.example:8443"\n')]:
+        f = _host(tmp_path, f"r{name}", entry, local)
+        s = site.load(f, facts(str(f)))
+        (x,) = s.apps
+        assert [r.path for r in x.routes] == ["/x/own/"] and s.audiences == ("x",), name
+        out = site.render_locations(s, "m00nny")
+        assert "location /x/own/ {" in out and "/x/api/" not in out and "@@" not in out, name
+    f = _host(tmp_path, "rboth", entry, '[site]\nx_upstream = "https://gpu.example:8443"\nx_cert = "/etc/m/x.pem"\n')
+    s = site.load(f, facts(str(f)))
+    (x,) = s.apps
+    assert [(r.path, r.requires) for r in x.routes] == [("/x/api/", ("x_upstream", "x_cert")), ("/x/own/", ())]
+    block = _blocks(site.render_locations(s, "m00nny"))("location /x/api/")
+    assert "proxy_pass https://gpu.example:8443/;" in block and "proxy_ssl_certificate /etc/m/x.pem;" in block
+    bad = '[[app]]\nid = "y"\ntitle = "Y"\nupstream = "http://127.0.0.1:9100/"\n[app.route."/y/"]\nrequires = "y_up"\n'
+    f = _host(tmp_path, "rbad", bad)
+    with pytest.raises(site.SiteError, match="route '/y/': requires"):
+        site.load(f, facts(str(f)))
+
+
 INFERENCE = {"inference_upstream": "https://gpu1.example.org:8443", "inference_ca": "/etc/m00nny/inference/ca.pem",
              "inference_cert": "/etc/m00nny/inference/web.pem", "inference_key": "/etc/m00nny/inference/web.key"}
 
 
 def test_the_chat_is_an_app_where_the_host_reaches_an_inference_server(tmp_path):
-    """docs/inference.md: the chat (/chat) is in the shipped file but only where this host gives the inference server's
-    address and the certificates to reach it; its API is the server's /v1/, through the sign-in with a token for
-    `inference` alone, over TLS with this host's client certificate, streamed; each person's conversations are in the
-    app's store."""
-    assert "inference" not in {a.id for a in load().apps}  # a host without the four keys: no such app
+    """docs/inference.md: the chat (/chat) is in the shipped file on every host, each person's conversations in the
+    app's store; the inference server's API is there only where this host gives its address and the certificates to
+    reach it (elsewhere the chat answers on the person's keys, §6): the server's /v1/, through the sign-in with a token
+    for `inference` alone, over TLS with this host's client certificate, streamed."""
+    bare = load()  # a host without the four keys: the app, its pages and its store, and no route to a server
+    chat = next(a for a in bare.apps if a.id == "inference")
+    assert chat.pages == ("/chat", "/chat/") and chat.storage and not chat.requires and "/chat/api/" not in {r.path for r in chat.routes}
+    out = site.render_locations(bare, "m00nny")
+    assert "location /apps/inference/api/ {" in out and "location /chat/api/" not in out and "inference_" not in out
     local = "[site]\n" + "".join(f'{k} = "{v}"\n' for k, v in INFERENCE.items())
     f = _host(tmp_path, "gpu", SITE.read_text(), local)
     s = site.load(f, facts(str(f)))

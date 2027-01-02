@@ -15,6 +15,7 @@ import { button, dialog, flash, go, h, link, menu as menuAt, menuButton, message
 import type { Child, MenuItem, MenuSection } from '/auth/static/site.js';
 import { mark as fileMark } from './filekind';
 import { t } from './i18n';
+import { quietClick } from './picks';
 import { dropped, pick, upload } from './upload';
 import type { Item } from './upload';
 
@@ -85,8 +86,9 @@ export interface Hooks {
 
 /** How a row is dragged: `handle` — where a mouse takes hold of it (elsewhere on the row the page may do another thing);
  * a button may be one; `along` — everything that goes with it (what is picked, when it is one of them). A finger holds it
- * anywhere, long. */
-export interface Grip { handle?: string; along?(e: Entry): Entry[] }
+ * anywhere, long. `loose` — which hand carries one that is not picked, where drawing over them picks (picks.ts): the mouse
+ * alone, or none, until it has stayed over a folder a moment; else either. `menu` — its menu, when it is not the entry's own. */
+export interface Grip { handle?: string; along?(e: Entry): Entry[]; loose?: 'mouse' | 'none'; menu?(): MenuSection[] }
 
 export interface Explorer {
   tree: HTMLElement;
@@ -126,14 +128,8 @@ const order = (es: Entry[]) => [...es].sort((a, b) => (a.kind === 'dir' ? 0 : 1)
   || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
 const HOLD = 700;  // ms a drag is held over a folder before the folder opens
+const STAY = 260;  // ms over a folder after which what draws over things carries the one it began at
 const EDGE = 48;   // px from the window's edge where a drag scrolls the page
-
-/** The click that ends a drag opens nothing. */
-export function quietClick(): void {
-  const quiet = (c: Event): void => { c.preventDefault(); c.stopPropagation(); };
-  document.addEventListener('click', quiet, { capture: true, once: true });
-  window.setTimeout(() => document.removeEventListener('click', quiet, true), 0);
-}
 
 /** What deleting entries does, where what is deleted goes to the place's trash (`trash`; `place`: its name). */
 export const toTrash = (es: Entry[], place: string, trash: string): Child => (es.length === 1 ? [es[0].path, ' ', h('span', { class: 'muted small' }, t('({trash} 로 옮깁니다)', { trash }))]
@@ -406,10 +402,12 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       const held = grip.handle && on?.closest(grip.handle);
       if (down.button !== 0 || (!held && on?.closest('button, input, td.pick'))) return;
       const touch = down.pointerType !== 'mouse';
-      const es = grip.along?.(e) ?? [e];
+      const loose = !el.classList.contains('picked') && (grip.loose === 'none' || (touch && grip.loose === 'mouse'));  // drawn over, it is picked (picks.ts)
+      if (loose && grip.loose === 'mouse') return;
+      let es = grip.along?.(e) ?? [e];
       // a mouse takes a row by its handle, or anywhere once it is picked
       if (!touch && grip.handle && !held && !el.classList.contains('picked')) return;
-      let ghost: HTMLElement | null = null, moved = false, over: Element | null = null, hold = 0;
+      let ghost: HTMLElement | null = null, moved = false, over: Element | null = null, hold = 0, aim: Element | null = null, turn = 0;
       const place = (x: number, y: number): void => {
         if (!ghost) return;
         ghost.style.transform = `translate(${x + 12}px, ${y + 12}px)`;
@@ -428,10 +426,18 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
         document.body.classList.add('dragging');
         place(x, y);
       };
-      const timer = touch ? window.setTimeout(() => begin(down.clientX, down.clientY), 450) : 0;  // a finger: the long press
+      const timer = touch && !loose ? window.setTimeout(() => begin(down.clientX, down.clientY), 450) : 0;  // a finger: the long press
       const move = (ev: PointerEvent): void => {
         if (ev.pointerId !== down.pointerId) return;
         const far = Math.hypot(ev.clientX - down.clientX, ev.clientY - down.clientY);
+        if (!ghost && loose) {
+          const hit = document.body.classList.contains('drawing') ? under(ev.clientX, ev.clientY)?.hit ?? null : null;
+          if (hit === aim) return;
+          aim = hit;
+          window.clearTimeout(turn);
+          if (hit) turn = window.setTimeout(() => { moved = true; el.dispatchEvent(new CustomEvent('carried', { bubbles: true })); es = grip.along?.(e) ?? [e]; begin(ev.clientX, ev.clientY); }, STAY);
+          return;
+        }
         if (!ghost) {
           if (touch) { if (far > 10) stop(); return; }  // it moved before the press was long: a scroll, not a drag
           if (far < 6) return;
@@ -447,6 +453,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
       function stop(): void {
         window.clearTimeout(timer);
         window.clearTimeout(hold);
+        window.clearTimeout(turn);
         document.removeEventListener('pointermove', move);
         document.removeEventListener('pointerup', up);
         document.removeEventListener('pointercancel', stop);
@@ -466,7 +473,7 @@ export function explorer(src: Source, hooks: Hooks): Explorer {
         if (!dragged) return;
         quietClick();
         if (to) void moveInto(es, to.dir);
-        else if (touch && !moved) menuAt({ x: ev.clientX, y: ev.clientY }, menu(e));  // pressed long and let go where it was: its menu
+        else if (touch && !moved) menuAt({ x: ev.clientX, y: ev.clientY }, grip.menu?.() ?? menu(e));  // pressed long and let go where it was: its menu
       }
       document.addEventListener('pointermove', move);
       document.addEventListener('pointerup', up);

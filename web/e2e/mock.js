@@ -11,7 +11,7 @@ const ORIGIN = 'http://mock.local';
 const STATIC = process.env.STATIC_ROOT;   // src/portal/static
 const DIST = process.env.DIST_ROOT;       // web/dist
 const EQ = process.env.EQ_ROOT;           // eq-sandbox public/ (widget.js)
-const TYPES = { '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+const TYPES = { '.wasm': 'application/wasm', '.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
                 '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
 
 // what the site's files declare (run.sh: site-json.py reads them with portal/declared.py), so the mock never says of an app what the
@@ -104,7 +104,7 @@ async function handle(route) {
   if (p === '/auth/api/v1/me') {
     const theme = ['light', 'dark'].includes(cookie(req, 'theme')) ? cookie(req, 'theme') : 'auto';
     return json(route, 200, { uid, title: '모의 사이트', signin: '/auth', portal: '/account', lang: 'ko', theme, frame: 1, version: '0.12.0', cards: [...CARDS.filter((c) => !gone.has(c.id)), ...extraCards],
-      pages: uid ? here().map(({ app, module, paths }) => ({ app, module, paths })) : [], kinds: uid ? Object.assign({}, ...here().map((x) => x.kinds)) : {},
+      pages: uid ? here().map(({ app, module, paths, values }) => ({ app, module, paths, ...(values && Object.keys(values).length ? { values } : {}) })) : [], kinds: uid ? Object.assign({}, ...here().map((x) => x.kinds)) : {},
       parts: uid ? Object.fromEntries(here().filter((x) => x.provides).map((x) => [x.app, x.provides])) : {}, menu: [], sizes: SIZES, grid: GRID, look: LOOK, open: uid ? [] : OPEN });
   }
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });

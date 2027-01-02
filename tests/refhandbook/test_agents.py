@@ -506,6 +506,56 @@ def test_the_step_budget_ends_an_agent_that_never_finishes(tmp_path, ks):
     assert len(seen) == 5
 
 
+def test_an_agent_out_of_turns_hands_in_what_it_has_on_its_last_turn(tmp_path, ks):
+    """The turn before the last says it is coming; the last offers finish alone (a chat's block: reply too), and what the
+    agent writes there is what it hands in, as partial: a run that ran out of turns ends with something, not with nothing
+    (agent-providers U13, T12: runs cancelled at their 24 and 240 turns with nothing handed in)."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    offered, told = [], []
+
+    def busy(agent, history, system):
+        told.append(history[-1].get("text", ""))  # what the runner said with the last results (the fake's entry)
+        return {"calls": [("recall", {"query": "anything"})]}
+
+    class Closing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            offered.append({x.name for x in tools})
+            if offered[-1] <= {"finish", "reply"}:  # what a model does with finish alone: it writes what it has
+                told.append(history[-1].get("text", ""))
+                return P.Step([{"role": "assistant", "text": "three of five done; the rest is open"}],
+                              "three of five done; the rest is open", [], {"input": 1, "output": 1}, "end")
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Closing(busy)
+    crew = _crew(tmp_path, ks, busy, adapter_for=lambda k: fake)
+    run = _start(crew, max_steps=4)
+    asyncio.run(_drive(crew, run))
+    res = crew.team.result(run)
+    assert [len(x) > 1 for x in offered] == [True, True, True, False] and offered[-1] == {"finish"}
+    assert any("Your next turn is your last (4/4)" in x for x in told), told
+    assert res["attrs"]["outcome"] == "partial" and res["content"] == "three of five done; the rest is open"
+    assert crew.g.node(run)["attrs"]["phase"] == "done"
+    # a chat's block that answered and ran out of turns in the handbook's work hands in its reply
+    offered.clear()
+
+    def chat(agent, history, system):
+        return {"calls": [("reply", {"text": "답은 42"})]} if _turns(history) == 0 else {"calls": [("recall", {"query": "x"})]}
+
+    class Quiet(Closing):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            offered.append({x.name for x in tools})
+            if offered[-1] <= {"finish", "reply"}:
+                return P.Step([{"role": "assistant", "text": ""}], "", [], {"input": 1, "output": 1}, "end")
+            return await P.Fake.step(self, http, key, model, system, tools, history, opts)
+
+    fake2 = Quiet(chat)
+    (tmp_path / "2").mkdir()
+    crew2 = _crew(tmp_path / "2", ks, chat, adapter_for=lambda k: fake2)
+    run2 = _flow_run(crew2, {"steps": [block("answer", "answer", reply=True)]}, {"max_steps": 3})
+    asyncio.run(_drive(crew2, run2))
+    assert offered[-1] == {"finish", "reply"} and crew2.team.result(run2)["content"].endswith("답은 42")
+
+
 def test_plain_text_answers_are_nudged_then_taken_as_the_exit(tmp_path, ks):
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     crew = _crew(tmp_path, ks, lambda agent, history, system: {"text": "the answer is 42"})
@@ -1020,6 +1070,425 @@ def test_a_loop_stops_at_its_visits_and_a_missing_choice_ends_it(tmp_path, ks):
     assert [x["step"] for x in path] == ["write", "review", "publish"]
 
 
+# ── a block in a RefHandbook session (flows: handbook; docs/agents.md) ──
+
+def test_a_blocks_handbook_is_true_or_the_session_to_go_on_from_with_the_users_words():
+    from refhandbook.agents import flows
+
+    one = lambda hb: flows.check({"steps": [block("a", "answer", handbook=hb)]})["steps"][0]  # noqa: E731
+    assert "handbook" not in one(None) and "handbook" not in one(False) and one(True)["handbook"] == {}
+    said = one({"session": " S12-ab34cd ", "said": " 안녕 " + "x" * 3000})["handbook"]
+    assert said["session"] == "S12-ab34cd" and said["said"].startswith("안녕 x") and len(said["said"]) == flows.MAX_SAID
+    assert flows.check(flows.check({"steps": [block("a", "answer", handbook={"session": "S1-abcdef"})]}))["steps"][0]["handbook"] \
+        == {"session": "S1-abcdef"}  # what is kept checks the same again
+    for bad in ({"session": "nope"}, {"who": "me"}, "yes", 3):
+        with pytest.raises(TeamError, match="handbook"):
+            one(bad)
+
+
+def test_the_handbook_tools_are_said_as_every_provider_takes_them():
+    """The server's own functions and argument models (mcp's func_metadata), each argument with a type: Gemini's subset
+    has no anyOf, so one of several types is said as the first."""
+    tools = C.handbook_tools()
+    assert set(tools) == set(C.HB_TOOLS) and not set(tools) & {t.name for t in C.TOOLS}
+    for name, (_, _, spec) in tools.items():
+        g = P.gemini_schema(spec.schema)
+        assert spec.schema["type"] == "object" and "$defs" not in spec.schema, name
+        assert g["type"] == "OBJECT" and all("type" in v for v in g["properties"].values()), (name, g)
+    assert P.gemini_schema(tools["push"][2].schema)["properties"]["text"]["type"] == "STRING"
+
+
+def _names_missing(s, at=()):
+    """Where a schema's `required` names an argument its `properties` do not have, at every depth."""
+    if isinstance(s, list):
+        return [m for i, x in enumerate(s) for m in _names_missing(x, (*at, i))]
+    if not isinstance(s, dict):
+        return []
+    here = [(at, r) for r in s.get("required") or [] if r not in (s.get("properties") or {})]
+    return here + [m for k, v in s.items() for m in _names_missing(v, (*at, k))]
+
+
+def test_every_tool_requires_only_arguments_it_has_as_each_provider_is_sent_it():
+    """Gemini refuses a request whose tool requires an argument it does not declare (400 "required[0]: property is not
+    defined"); _plain once dropped entry_node's argument `title` as if it were the keyword, and every chat turn on a
+    Gemini key with the handbook failed at its first call (run:699972cf, 2026-12-30)."""
+    specs = [*C.TOOLS, *(spec for _, _, spec in C.handbook_tools().values())]
+    bad = [(t.name, m) for t in specs for m in [*_names_missing(t.schema), *_names_missing(P.gemini_schema(t.schema))]]
+    assert not bad, bad
+    assert "title" in C.handbook_tools()["entry_node"][2].schema["properties"]
+
+
+def test_a_block_that_opens_a_handbook_session_works_in_it_and_the_next_turn_goes_on_from_it(tmp_path, ks):
+    """The runner opens the block's session at its first brief as start does (no review seats), gives its agent the
+    handbook's tools with the session filled in, ends the session when the agent ends, and keeps it on the run: a run that
+    names it goes on in the same conversation (the site's chat, docs/inference.md §6)."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {"briefs": [], "results": [], "tools": []}
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t == 0:
+            seen["briefs"].append(history[0]["text"])
+            return {"calls": [("push", {"text": "look at the otters again"}), ("query", {"q": "SELECT count(*) AS n FROM nodes"})]}
+        seen["results"].append(_results(history)[-2:])
+        return {"calls": [("finish", {"outcome": "done", "text": "answered"})]}
+
+    class Seeing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            seen["tools"].append({x.name for x in tools})
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Seeing(policy)
+    crew = _crew(tmp_path, ks, policy, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", handbook={"said": "오소리 이야기"})]})
+    asyncio.run(_drive(crew, run))
+    g = crew.g
+    sid = g.node(run)["attrs"]["session"]
+    agent = g.node(g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"])["attrs"]
+    brief = seen["briefs"][0]
+    assert agent["hb_session"] == sid and agent["hb_ended"].startswith(f"ENDED {sid}")
+    assert f"session {sid}" in brief and f"SESSION {sid}" in brief and "오소리 이야기" in brief and "REVIEW:" not in brief
+    assert "start opens a session" in brief  # the server's orders (instructions.py)
+    assert {"pop", "ack", "push", "add", "query"} <= seen["tools"][0] and not seen["tools"][0] & {"start", "end", "delete_node"}
+    pushed, read = seen["results"][0]
+    assert not pushed["error"] and not read["error"] and "n" in read["text"], seen["results"]
+    assert crew.team.result(run)["content"].endswith("answered")
+    # the next turn names the session: it goes on in the same conversation, in a new session
+    run2 = crew.team.begin("x", {}, flow={"steps": [block("answer", "answer the last message",
+                                                          handbook={"session": sid, "said": "또 오소리"})]})
+    C.mark(crew.ws, run2)
+    crew.http = None
+    asyncio.run(_drive(crew, run2))
+    sid2 = g.node(run2)["attrs"]["session"]
+    assert sid2 != sid and f"({sid} is over: this conversation goes on in {sid2})" in seen["briefs"][1]
+
+
+
+# ── pictures and a chat's answer as it is written (docs/agents.md "A chat's block") ──
+
+PIC = P.Picture("image/png", "iVBORw0KGgo=", "/work/chat/c1/cat.png")
+
+
+def test_a_picture_goes_to_each_provider_where_it_takes_one():
+    """Claude: an image block, in a user turn and inside a tool_result; Gemini: inlineData after the function responses;
+    OpenAI (both formats): a user message after the tool outputs. With no picture, what is sent is as before."""
+    call = P.ToolCall("t1", "read", {"path": "cat.png"})
+    a = P.Anthropic()
+    u = a.user("보아라", [PIC])[0]["content"]
+    assert u[0] == {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIC.data}} and u[1] == {"type": "text", "text": "보아라"}
+    r = a.results([(call, "cat.png: a picture", False)], None, {"t1": [PIC]})[0]["content"][0]
+    assert r["type"] == "tool_result" and r["content"][0] == {"type": "text", "text": "cat.png: a picture"} and r["content"][1]["type"] == "image"
+    assert a.results([(call, "x", False)])[0]["content"][0]["content"] == "x"
+    g = P.Gemini()
+    parts = g.results([(call, "x", False)], "mail", {"t1": [PIC]})[0]["parts"]
+    assert "functionResponse" in parts[0] and parts[2] == {"inlineData": {"mimeType": "image/png", "data": PIC.data}} and parts[-1] == {"text": "mail"}
+    assert g.user("보아라", [PIC])[0]["parts"][0] == {"inlineData": {"mimeType": "image/png", "data": PIC.data}}
+    out = P.OpenAI().results([(call, "x", False)], None, {"t1": [PIC]})
+    assert out[0]["type"] == "function_call_output" and out[1]["role"] == "user"
+    assert out[1]["content"][0] == {"type": "input_image", "image_url": f"data:image/png;base64,{PIC.data}"}
+    out = P.OpenAIChat().results([(call, "x", False)], None, {"t1": [PIC]})
+    assert out[0]["role"] == "tool" and out[1]["content"][0] == {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PIC.data}"}}
+    assert P.OpenAIChat().user("hi") == [{"role": "user", "content": "hi"}] and len(P.OpenAI().results([(call, "x", False)])) == 1
+
+
+def _stream(*events, done=False):
+    from refhandbook.agents.http import Response
+
+    lines = [x for ev in events for x in (f"event: {ev.get('type', 'chunk')}", "data: " + json.dumps(ev, ensure_ascii=False), "")]
+    return Response(200, {}, "\n".join([*lines, *(["data: [DONE]"] if done else [])]).encode())
+
+
+def _heard(adapter, r):
+    heard = []
+    live = P._Live(heard.append)
+    for line in r.text.splitlines():
+        adapter._heard(live, line)
+    return heard
+
+
+def test_a_streamed_turn_is_what_its_provider_gives_whole_and_the_reply_is_heard_as_it_is_written():
+    """Each format's stream rebuilt into the answer step() reads (thinking and its signature kept, tool arguments
+    parsed, usage), and what the user would be shown heard on the way: the text, then the reply tool's text."""
+    a = P.Anthropic()
+    r = _stream({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": [], "usage": {"input_tokens": 9}}},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "tu1", "name": "reply", "input": {}}},
+                {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"text": "안'}},
+                {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '녕\\n하세요"}'}},
+                {"type": "content_block_stop", "index": 1},
+                {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 5}},
+                {"type": "message_stop"})
+    d = a._streamed(r)
+    assert d["content"] == [{"type": "thinking", "thinking": "hm", "signature": "sig"},
+                            {"type": "tool_use", "id": "tu1", "name": "reply", "input": {"text": "안녕\n하세요"}}]
+    assert d["stop_reason"] == "tool_use" and d["usage"] == {"input_tokens": 9, "output_tokens": 5}
+    assert _heard(a, r) == ["안", "안녕\n하세요"]
+    g = P.Gemini()
+    r = _stream({"candidates": [{"content": {"role": "model", "parts": [{"text": "생각", "thought": True}]}}]},
+                {"candidates": [{"content": {"parts": [{"text": "안"}]}}]},
+                {"candidates": [{"content": {"parts": [{"text": "녕"}]}}]},
+                {"candidates": [{"content": {"parts": [{"functionCall": {"name": "reply", "args": {"text": "안녕!"}}, "thoughtSignature": "s1"}]},
+                                 "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2}})
+    d = g._streamed(r)
+    assert d["candidates"][0]["content"]["parts"] == [{"text": "생각", "thought": True}, {"text": "안녕"},
+                                                      {"functionCall": {"name": "reply", "args": {"text": "안녕!"}}, "thoughtSignature": "s1"}]
+    assert d["candidates"][0]["finishReason"] == "STOP" and d["usageMetadata"]["promptTokenCount"] == 3
+    assert _heard(g, r) == ["안", "안녕", "안녕!"]
+    oc = P.OpenAIChat()
+    r = _stream({"choices": [{"delta": {"role": "assistant", "content": "He"}}]}, {"choices": [{"delta": {"content": "llo"}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "reply", "arguments": '{"te'}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'xt": "Hi"}'}}]}, "finish_reason": "tool_calls"}]},
+                {"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 3}}, done=True)
+    d = oc._streamed(r)
+    assert d["choices"][0] == {"message": {"content": "Hello", "tool_calls": [{"id": "c1", "type": "function",
+                                                                               "function": {"name": "reply", "arguments": '{"text": "Hi"}'}}]},
+                               "finish_reason": "tool_calls"} and d["usage"]["completion_tokens"] == 3
+    assert _heard(oc, r) == ["He", "Hello", "Hi"]
+    o = P.OpenAI()
+    whole = {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "A"}]}], "usage": {}}
+    r = _stream({"type": "response.output_item.added", "output_index": 1, "item": {"type": "function_call", "name": "reply"}},
+                {"type": "response.output_text.delta", "output_index": 0, "delta": "A"},
+                {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": '{"text": "B'},
+                {"type": "response.completed", "response": whole})
+    assert o._streamed(r) == whole and _heard(o, r) == ["A", "B"]
+    with pytest.raises(P.StreamBroken):
+        o._streamed(_stream({"type": "response.output_text.delta", "delta": "A"}))
+
+
+
+def test_the_http_client_hears_a_stream_line_by_line_and_keeps_the_whole():
+    import http.server
+
+    from refhandbook.agents.http import Client
+
+    class Events(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.send_response(200 if self.path == "/s" else 429)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            for x in ('data: {"a": 1}', "", 'data: {"a": 2}', ""):
+                self.wfile.write((x + "\n").encode())
+                self.wfile.flush()
+
+        def log_message(self, *a):  # noqa: ANN002
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Events)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    heard = []
+
+    async def go():
+        async with Client(timeout=5, direct=True) as c:
+            return await c.stream(base + "/s", json={}, line=heard.append), await c.stream(base + "/busy", json={}, line=heard.append)
+
+    try:
+        ok, busy = asyncio.run(go())
+    finally:
+        srv.shutdown()
+    assert heard == ['data: {"a": 1}', "", 'data: {"a": 2}', ""] and ok.status_code == 200 and ok.text.count("data:") == 2
+    assert busy.status_code == 429 and busy.text.count("data:") == 2  # another status: whole, nothing heard
+
+
+def test_a_stream_that_breaks_is_asked_again_whole_and_what_was_shown_of_it_is_taken_back():
+    class Once(P.Anthropic):
+        async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
+            if live is not None:
+                live.add_text("half")
+                raise P.StreamBroken("cut")
+            return P.Step([], "whole", [], {}, "end")
+
+    heard = []
+    step = asyncio.run(Once().step(None, "", "m", "", [], [], P.Options(live=heard.append)))
+    assert step.text == "whole" and heard == ["half", ""]
+
+
+def test_a_chat_block_sees_its_pictures_reads_one_and_its_reply_is_the_answer_shown_as_it_is_written(tmp_path, ks):
+    """flows: reply offers the block the reply tool and streams its turns (live); pictures are shown with its brief; read
+    hands a picture file as a picture; finish with no text hands in the reply; the run's tree says live, reply, doing."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {"tools": [], "live": []}
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t == 0:
+            seen["brief"] = history[0]
+            return {"text": "보는 중", "calls": [("read", {"path": "/work/chat/c1/dog.jpg"}), ("reply", {"text": "고양이와 개"})]}
+        seen["results"] = _results(history)
+        return {"calls": [("finish", {"outcome": "done", "text": ""})]}
+
+    class Seeing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            seen["tools"].append({x.name for x in tools})
+            got = await super().step(http, key, model, system, tools, history, opts)
+            seen["live"].append(opts.live is not None)
+            return got
+
+    fake = Seeing(policy)
+    crew = _crew(tmp_path, ks, policy, adapter_for=lambda k: fake)
+    (crew.ws.work / "chat" / "c1").mkdir(parents=True)
+    (crew.ws.work / "chat" / "c1" / "cat.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    (crew.ws.work / "chat" / "c1" / "dog.jpg").write_bytes(b"\xff\xd8\xff fake")
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", reply=True, pictures=["/work/chat/c1/cat.png"])]})
+    asyncio.run(_drive(crew, run))
+    g = crew.g
+    aid = g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    a = g.node(aid)["attrs"]
+    assert seen["brief"]["pictures"] == ["/work/chat/c1/cat.png"]
+    read = next(x for x in seen["results"] if x["name"] == "read")
+    assert read["pictures"] == ["/work/chat/c1/dog.jpg"] and not read["error"] and "image/jpeg" in read["text"]
+    assert "reply" in seen["tools"][0] and seen["live"] == [True, True]
+    assert a["reply"] == "고양이와 개" and crew.team.result(run)["content"].endswith("고양이와 개")
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
+    assert node["reply"] == "고양이와 개" and "live" in node and "doing" in node
+    # a block that is no chat's is offered no reply tool, and is not streamed
+    with pytest.raises(TeamError):
+        flows.check({"steps": [block("answer", "x", pictures=["/etc/passwd"])]}, None)
+
+
+def _at(body, path):
+    for k in path:
+        if not isinstance(body, dict) or k not in body:
+            return None
+        body = body[k]
+    return body
+
+
+class ThoughtsRefused:
+    """A model that refuses to be asked for its thinking (a 400 that names the field, as `says`); records every body."""
+
+    def __init__(self, adapter, says):
+        self.adapter, self.says, self.bodies = adapter, says, []
+
+    async def post(self, url, json, headers):  # noqa: A002 — the request body
+        import copy
+        import json as jsonlib
+
+        from refhandbook.agents.http import Response
+
+        self.bodies.append(copy.deepcopy(json))
+        if _at(json, self.adapter.thoughts_path) is not None:
+            return Response(400, {}, jsonlib.dumps({"error": {"message": self.says}}).encode())
+        return Response(200, {}, jsonlib.dumps(_ok(self.adapter)).encode())
+
+
+def test_each_provider_is_asked_to_show_its_thinking_and_one_that_refuses_is_not_asked_again():
+    """Options.think: Claude adaptive thinking with its summary shown, OpenAI a summary of its reasoning, Gemini its
+    thought summaries (an OpenAI-compatible server sends what it sends: nothing is asked); a 400 naming the field drops
+    it, for that model from now on. Not asked for, nothing is added."""
+    asked = {"anthropic": {"type": "adaptive", "display": "summarized"}, "openai": "auto", "gemini": True}
+    says = {"anthropic": "thinking.type: Input tag 'adaptive' does not match any of the expected tags: 'disabled', 'enabled'",
+            "openai": "Unsupported parameter: 'reasoning.summary' is not supported with this model.",
+            "gemini": 'Invalid JSON payload received. Unknown name "includeThoughts" at \'generation_config.thinking_config\''}
+    for a in (P.Anthropic(), P.OpenAI(), P.Gemini()):
+        http = ThoughtsRefused(a, says[a.name])
+        think = P.Options(think=True)
+        step = asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), think))
+        assert [_at(b, a.thoughts_path) for b in http.bodies] == [asked[a.name], None], a.name
+        assert step.stop in ("end_turn", "completed", "STOP"), a.name
+        asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), think))
+        assert len(http.bodies) == 3 and _at(http.bodies[2], a.thoughts_path) is None  # not asked again
+        asyncio.run(a.step(http, "", "m2", "sys", [], a.user("hi"), P.Options()))
+        assert _at(http.bodies[3], a.thoughts_path) is None  # not asked for
+    assert not P.OpenAIChat().thoughts_path
+
+
+def test_what_a_provider_shows_of_its_thinking_is_the_steps_and_is_heard_as_it_comes():
+    """Step.thinking from an answer whole: Claude's thinking blocks, OpenAI's reasoning summary, Gemini's thought parts,
+    an OpenAI-compatible server's reasoning_content; streamed, each heard as it is written, apart from the text."""
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    whole = {"anthropic": {"content": [{"type": "thinking", "thinking": "생각", "signature": "s"}, {"type": "text", "text": "ok"}],
+                           "usage": {}, "stop_reason": "end_turn"},
+             "openai": {"output": [{"type": "reasoning", "id": "r1", "summary": [{"type": "summary_text", "text": "생각"}]},
+                                   {"type": "message", "content": [{"type": "output_text", "text": "ok"}]}],
+                        "usage": {}, "status": "completed"},
+             "gemini": {"candidates": [{"content": {"role": "model", "parts": [{"text": "생각", "thought": True}, {"text": "ok"}]},
+                                        "finishReason": "STOP"}]},
+             "openai-chat": {"choices": [{"message": {"role": "assistant", "content": "ok", "reasoning_content": "생각"},
+                                          "finish_reason": "stop"}]}}
+
+    class Whole:
+        def __init__(self, name):
+            self.name = name
+
+        async def post(self, url, json, headers):  # noqa: A002
+            return Response(200, {}, jsonlib.dumps(whole[self.name]).encode())
+
+    for a in (P.Anthropic(), P.OpenAI(), P.Gemini(), P.OpenAIChat()):
+        step = asyncio.run(a.step(Whole(a.name), "", "m", "sys", [], a.user("hi"), P.Options(think=True)))
+        assert step.thinking == "생각" and step.text == "ok", a.name
+    streams = {
+        "anthropic": _stream({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+                             {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "생"}},
+                             {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "각"}},
+                             {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+                             {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "ok"}}),
+        "openai": _stream({"type": "response.reasoning_summary_text.delta", "delta": "생"},
+                          {"type": "response.reasoning_summary_part.added", "summary_index": 1},
+                          {"type": "response.reasoning_summary_text.delta", "delta": "각"},
+                          {"type": "response.output_text.delta", "delta": "ok"}),
+        "gemini": _stream({"candidates": [{"content": {"parts": [{"text": "생", "thought": True}]}}]},
+                          {"candidates": [{"content": {"parts": [{"text": "각", "thought": True}]}}]},
+                          {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}),
+        "openai-chat": _stream({"choices": [{"delta": {"reasoning_content": "생"}}]}, {"choices": [{"delta": {"reasoning_content": "각"}}]},
+                               {"choices": [{"delta": {"content": "ok"}}]}, done=True),
+    }
+    for a in (P.Anthropic(), P.OpenAI(), P.Gemini(), P.OpenAIChat()):
+        heard, thought = [], []
+        live = P._Live(heard.append, thought.append)
+        for line in streams[a.name].text.splitlines():
+            a._heard(live, line)
+        assert heard == ["ok"], a.name
+        assert thought == (["생", "생\n\n", "생\n\n각"] if a.name == "openai" else ["생", "생각"]), a.name
+
+
+def test_a_chat_block_says_how_often_it_is_written_and_whether_it_shows_its_thinking(tmp_path, ks):
+    """flows: reply is true or {every, thinking} (the chat's [values]); its agent is asked to show its thinking where
+    thinking says, and the run's tree gives what it showed, step after step."""
+    checked = flows.check({"steps": [block("a", "x", reply={"every": 0.5, "thinking": True})]})
+    assert checked["steps"][0]["reply"] == {"every": 0.5, "thinking": True}
+    assert flows.check({"steps": [block("a", "x", reply=True)]})["steps"][0]["reply"] == {"every": 0.0, "thinking": False}
+    assert "reply" not in flows.check({"steps": [block("a", "x")]})["steps"][0]
+    for bad in ({"every": -1}, {"every": "1"}, {"every": True}, {"every": float("inf")}, {"thinking": "yes"}, {"often": 1}, 3):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("a", "x", reply=bad)]})
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    def policy(agent, history, system):
+        if _turns(history) == 0:
+            return {"thinking": "그림을 본다", "calls": [("reply", {"text": "개"})]}
+        return {"thinking": "핸드북에 적는다", "calls": [("finish", {"outcome": "done", "text": ""})]}
+
+    class Seeing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.think, opts.thought is not None))
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Seeing(policy)
+    crew = _crew(tmp_path, ks, policy, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", reply={"every": 0, "thinking": True})]})
+    asyncio.run(_drive(crew, run))
+    aid = crew.g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
+    assert asked == [(True, True), (True, True)] and node["reply"] == "개"
+    assert node["thinking"] == "그림을 본다\n\n핸드북에 적는다"
+    # not asked: none is shown
+    asked.clear()
+    run = _flow_run(crew, {"steps": [block("answer", "answer the last message", reply=True)]})
+    asyncio.run(_drive(crew, run))
+    aid = crew.g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    node = next(x for x in crew.team.tree(run)[0]["children"] if x["id"] == aid)
+    assert asked == [(False, True), (False, True)] and node["thinking"] == ""
+
+
 # ── a flow's shape: who runs on what, whose tickets are whose, and that it ends ──
 
 ROUND = {"steps": [block("plan", "plan the work", model="claude-fable-5-1"),
@@ -1150,6 +1619,164 @@ def test_a_team_blocks_helpers_run_on_the_model_its_block_says(tmp_path, ks, hel
     work = crew.g.node(crew.g.node(crew.team.root(run))["attrs"]["flow_path"][1]["agent"])
     brief = C.Transcript(C.run_dir(crew.ws, run) / work["attrs"]["transcript"]).lines()[0]["entries"][0]["text"]
     assert ("claude-fable-5-1" in brief) == (helper.get("helper_model") == "*") and got in brief
+
+
+def test_a_blocks_safety_is_checked_and_reaches_its_agent_and_the_helpers_under_it(tmp_path, ks):
+    """flows: safety (U57): Gemini's thresholds by category, kept in the API's order; the block's agent and its helpers
+    are asked with them, the conductor is not."""
+    cats = P.GEMINI_SAFETY["categories"]
+    for bad in ({"HARM_CATEGORY_X": "OFF"}, {cats[0]: "SOMETIMES"}, ["OFF"]):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("work", "x", safety=bad)]}, None)
+    kept = flows.check({"steps": [block("work", "x", safety={cats[3]: "BLOCK_ONLY_HIGH", cats[0]: "OFF"})]}, None)
+    assert list(kept["steps"][0]["safety"].items()) == [(cats[0], "OFF"), (cats[3], "BLOCK_ONLY_HIGH")]
+    assert "safety" not in flows.check({"steps": [block("work", "x", safety={})]}, None)["steps"][0]
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    class Asked(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.agent["goal"].split("\n")[0], opts.safety))
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Asked(round_policy(99, spawn={"mode": "fresh", "goal": "a part"}))
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("work", "do the work", team=True, safety={cats[1]: "BLOCK_LOW_AND_ABOVE"})]})
+    asyncio.run(_drive(crew, run))
+    want = {cats[1]: "BLOCK_LOW_AND_ABOVE"}
+    assert len(_helpers(crew, run)) == 1
+    assert {g: x for g, x in asked if g in ("do the work", "a part")} == {"do the work": want, "a part": want}
+    assert all(x is None for g, x in asked if g not in ("do the work", "a part"))
+
+
+def test_gemini_is_sent_the_safety_asked_and_leaves_out_a_category_its_model_refuses():
+    import copy
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    cats = P.GEMINI_SAFETY["categories"]
+    bodies = []
+
+    class Http:
+        async def post(self, url, json, headers):  # noqa: A002 — the request body
+            bodies.append(copy.deepcopy(json))
+            sent = [x["category"] for x in json.get("safetySettings", [])]
+            if "HARM_CATEGORY_JAILBREAK" in sent:
+                i = sent.index("HARM_CATEGORY_JAILBREAK")
+                return Response(400, {}, jsonlib.dumps({"error": {"message": f"Invalid value at 'safety_settings[{i}].category' "
+                    "(type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), \"HARM_CATEGORY_JAILBREAK\""}}).encode())
+            return Response(200, {}, jsonlib.dumps(_ok(P.Gemini())).encode())
+
+    a = P.Gemini()
+    want = {cats[0]: "OFF", cats[4]: "BLOCK_ONLY_HIGH"}
+    step = asyncio.run(a.step(Http(), "", "gemini-old", "sys", [], a.user("hi"), P.Options(safety=want)))
+    assert step.text == "ok" and [b.get("safetySettings") for b in bodies] == [
+        [{"category": cats[0], "threshold": "OFF"}, {"category": cats[4], "threshold": "BLOCK_ONLY_HIGH"}],
+        [{"category": cats[0], "threshold": "OFF"}]]
+    asyncio.run(a.step(Http(), "", "gemini-old", "sys", [], a.user("hi"), P.Options(safety=want)))
+    assert bodies[2]["safetySettings"] == [{"category": cats[0], "threshold": "OFF"}]  # kept for that model: no second 400
+    asyncio.run(a.step(Http(), "", "gemini-x", "sys", [], a.user("hi"), P.Options()))
+    assert "safetySettings" not in bodies[3]  # none asked: the model's defaults
+    # another provider has no such filters: nothing of it is sent
+    c, sent = P.Anthropic(), []
+
+    class Ant:
+        async def post(self, url, json, headers):  # noqa: A002
+            sent.append(json)
+            return Response(200, {}, jsonlib.dumps(_ok(c)).encode())
+
+    asyncio.run(c.step(Ant(), "", "claude-x", "sys", [], c.user("hi"), P.Options(safety=want)))
+    assert "safety" not in jsonlib.dumps(sent[0]).lower()
+
+
+def test_a_blocks_sampling_is_checked_and_reaches_its_agent_and_the_helpers_under_it(tmp_path, ks):
+    """flows: sampling (U61): temperature, top_p and most tokens in their ranges; the block's agent and its helpers are
+    asked with them, the conductor is not."""
+    for bad in ({"temp": 1}, {"temperature": 3}, {"top_p": -0.1}, {"max_output": 1.5}, {"top_p": True}, [0.5]):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("work", "x", sampling=bad)]}, None)
+    kept = flows.check({"steps": [block("work", "x", sampling={"top_p": 0.9, "temperature": 1, "max_output": 4000.0})]},
+                       None)
+    assert kept["steps"][0]["sampling"] == {"temperature": 1.0, "top_p": 0.9, "max_output": 4000}
+    assert "sampling" not in flows.check({"steps": [block("work", "x", sampling={})]}, None)["steps"][0]
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    asked = []
+
+    class Asked(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            asked.append((opts.agent["goal"].split("\n")[0], (opts.temperature, opts.top_p, opts.max_output)))
+            return await super().step(http, key, model, system, tools, history, opts)
+
+    fake = Asked(round_policy(99, spawn={"mode": "fresh", "goal": "a part"}))
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("work", "do the work", team=True,
+                                           sampling={"temperature": 0.7, "max_output": 4000})]})
+    asyncio.run(_drive(crew, run))
+    want = (0.7, None, 4000)
+    assert len(_helpers(crew, run)) == 1
+    assert {g: x for g, x in asked if g in ("do the work", "a part")} == {"do the work": want, "a part": want}
+    assert all(x == (None, None, P.Options().max_output) for g, x in asked if g not in ("do the work", "a part"))
+
+
+def test_each_provider_is_sent_the_sampling_asked_and_leaves_out_what_its_model_refuses():
+    import copy
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    def model(adapter, refuse):
+        bodies = []
+
+        class Http:
+            async def post(self, url, json, headers):  # noqa: A002 — the request body
+                bodies.append(copy.deepcopy(json))
+                said = refuse(json)
+                if said:
+                    return Response(400, {}, jsonlib.dumps({"error": {"type": "invalid_request_error",
+                                                                      "message": said}}).encode())
+                return Response(200, {}, jsonlib.dumps(_ok(adapter)).encode())
+        return Http(), bodies
+
+    both = P.Options(temperature=0.5, top_p=0.9, max_output=3000)
+    # where each provider takes them
+    for a, where in ((P.Anthropic(), lambda b: (b.get("temperature"), b.get("top_p"), b["max_tokens"])),
+                     (P.OpenAI(), lambda b: (b.get("temperature"), b.get("top_p"), b["max_output_tokens"])),
+                     (P.OpenAIChat(), lambda b: (b.get("temperature"), b.get("top_p"), b["max_tokens"])),
+                     (P.Gemini(), lambda b: (b["generationConfig"].get("temperature"), b["generationConfig"].get("topP"),
+                                             b["generationConfig"]["maxOutputTokens"]))):
+        http, bodies = model(a, lambda b: None)
+        assert asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), both)).text in ("ok", "")
+        asyncio.run(a.step(http, "", "m", "sys", [], a.user("hi"), P.Options()))
+        assert where(bodies[0]) == (0.5, 0.9, 3000), a.name
+        assert where(bodies[1])[:2] == (None, None), a.name  # none set: the provider's own
+    # Claude's newer models take one of the two: top_p goes, the temperature stays, and stays so for that model
+    c = P.Anthropic()
+    http, bodies = model(c, lambda b: "`temperature` and `top_p` cannot both be specified for this model. Please use only one."
+                         if "temperature" in b and "top_p" in b else None)
+    assert asyncio.run(c.step(http, "", "claude-new", "sys", [], c.user("hi"), both)).text == "ok"
+    asyncio.run(c.step(http, "", "claude-new", "sys", [], c.user("hi"), both))
+    assert [("temperature" in b, "top_p" in b) for b in bodies] == [(True, True), (True, False), (True, False)]
+    # with thinking on, a temperature other than 1 is refused: the temperature goes, the thinking asked stays
+    c = P.Anthropic()
+    http, bodies = model(c, lambda b: "`temperature` may only be set to 1 when thinking is enabled."
+                         if "thinking" in jsonlib.dumps(b) and b.get("temperature", 1) != 1 else None)
+    asyncio.run(c.step(http, "", "claude-x", "sys", [], c.user("hi"), P.Options(temperature=0.5, think=True)))
+    assert len(bodies) == 2 and "temperature" not in bodies[1] and jsonlib.dumps(bodies[0]).count("thinking") == \
+        jsonlib.dumps(bodies[1]).count("thinking") > 0
+    # a reasoning model that takes neither: each goes as it is named
+    o = P.OpenAI()
+    http, bodies = model(o, lambda b: next((f"Unsupported parameter: '{k}' is not supported with this model."
+                                            for k in ("temperature", "top_p") if k in b), None))
+    asyncio.run(o.step(http, "", "o-x", "sys", [], o.user("hi"), both))
+    assert [("temperature" in b, "top_p" in b) for b in bodies] == [(True, True), (False, True), (False, False)]
+    assert o.no_sampling["o-x"] == {"temperature", "top_p"}
+    # a 400 about something else is not read as one of these
+    g = P.Gemini()
+    http, bodies = model(g, lambda b: "Request contains an invalid argument." if len(bodies) == 1 else None)
+    with pytest.raises(Exception):
+        asyncio.run(g.step(http, "", "gemini-x", "sys", [], g.user("hi"), both))
+    assert g.no_sampling == {}
 
 
 def test_a_helpers_model_is_the_users_to_choose_and_a_plain_block_works_alone(tmp_path, ks):
@@ -1422,6 +2049,40 @@ def test_only_an_agent_with_folders_to_write_by_branches_is_offered_them(tmp_pat
     assert ["branch" in x for x in offered] == [False, False, True, False]
     assert ["The user's folders you may write" in x for x in briefs.values()] == [False, False, True, True]
     assert "changes in place, at once" in briefs["nogit"] and "branch" not in briefs["nogit"]
+
+
+def test_an_agent_is_told_where_the_users_folders_are_and_its_file_tools_say_where_a_path_is(tmp_path, ks, monkeypatch):
+    """A run's policy mounts the user's folders in its shell; read, write and ls reach /work alone: the brief names the
+    mounts, and a path of a mount, or of nothing, is refused with where it is to be reached (not read as runs/<id>/<path>)."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    seen = {}
+
+    def policy_(agent, history, system):
+        if _turns(history) == 0:
+            return {"calls": [("read", {"path": "/W/notes.md"}), ("ls", {"path": "/Elsewhere"})]}
+        seen.setdefault(agent["run"], _results(history))
+        return {"calls": [("finish", {"outcome": "done", "text": "ok"})]}
+
+    fake = P.Fake(policy_)
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    (tmp_path / "data" / crew.ws.owner).mkdir(parents=True)
+    monkeypatch.setenv("RHB_SANDBOX_MOUNTS", str(tmp_path / "data" / "{user}"))
+    folder = {"source": str(tmp_path / "data" / crew.ws.owner), "target": "/W"}
+    briefs, results = {}, {}
+    for name, spec in {"none": {"mounts": []}, "read": {"mounts": [{**folder, "rw": False}]}}.items():
+        with crew.lock:
+            crew.ws.set_policy(name, actor="user", **spec)
+        run = _start(crew, policy=name)
+        asyncio.run(_drive(crew, run))
+        briefs[name] = C.Transcript(C.run_dir(crew.ws, run) / "transcripts" / "a1.jsonl").lines()[0]["entries"][0]["text"]
+        results[name] = {x["text"].split(":", 1)[0]: x for x in seen[run]}
+    assert "mounted in your sandbox: /W (read-only). They are in your shell (sh)" in briefs["read"]
+    assert "mounted in your sandbox" not in briefs["none"]
+    shell, elsewhere = results["read"]["/W/notes.md"], results["read"]["/Elsewhere"]
+    assert shell["error"] and "are in your shell" in shell["text"] and "/W (read-only)" in shell["text"]
+    assert elsewhere["error"] and "not in your sandbox" in elsewhere["text"] and "/W (read-only), in your shell" in elsewhere["text"]
+    none = results["none"]["/W/notes.md"]
+    assert none["error"] and "mounts no folder of the user's" in none["text"]
 
 
 def test_a_run_that_ends_hands_its_branches_to_the_runner_and_keeps_what_became_of_them(tmp_path, ks, monkeypatch):

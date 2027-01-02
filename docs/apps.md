@@ -66,7 +66,7 @@ lablog     = { git = "https://github.com/me/lablog", rev = "v1.2" }    # 저장�
 | `src/i18n/index.ts`, `src/i18n/en.ts` | 앱의 말. 한국어가 원문이고 영어는 읽는 사람만 받는다 |
 | `src/*.css` | 앱만의 스타일. 그것을 입는 모듈이 `export const styles = wears(new URL('./app.css', import.meta.url))` 로 말한다(`docs/frame.md` §1.8). 남의 페이지와 홈에 그려지는 것은 `parts.css` · `widgets.css` 로 갈라, 거기서 제 페이지의 것까지 받지 않게 한다. 색과 길이는 사이트의 토큰으로만 적는다 |
 | `src/lib/` | 여러 화면이 함께 쓰는 것이 있으면 |
-| `e2e/*.js` | 화면 시험. `web/e2e/kit.js` 의 `run` 위에 쓰고, `web/e2e/run.sh` 가 찾아 돌린다 |
+| `e2e/*.js` | 화면 시험. `web/e2e/kit.js` 의 `run` 위에 쓰고, `web/e2e/run.sh` 가 찾아, 고친 것이 닿는 것만 돌린다(`docs/tests.md`) |
 | `e2e/site.js` | 시험의 모의 사이트(`web/e2e/mock.js`)가 이 앱의 서비스 대신 할 답과 그 상태(`mock.of('todo')`), 폭 · 배치를 재는 시험이 열어 볼 페이지. 서비스가 다른 앱의 것이면 답은 거기에 있다: 할 일은 캘린더의, 파일은 노트의 서비스다 |
 
 ```sh
@@ -194,6 +194,7 @@ share  = "ask"
 | `pages` | 그 모듈이 그리는 주소. `/` 로 끝나면 그 아래 전부. 빌드가 있는 앱은 적지 않으면 `/apps/<id>/` |
 | `build` | 빌드가 있는 폴더. 있으면 사이트가 그 파일을 `/apps/<id>/` 에 낸다. `module` 이 적은 파일이 그 안에 있어야 게시된다 |
 | `storage` | `true` 면 사람마다의 JSON 저장소를 `/apps/<id>/api/` 에 받는다. 둘 수 있는 양은 아래 "저장소의 양" |
+| `values` | 모듈이 이름으로 읽는 수와 말. 아래 "모듈이 읽는 값" |
 | `service` | 이 앱의 서버인 사이트의 서비스(`portal`, `calendar`, `vault`, `mail`, `handbook`, `apps`). 토큰은 앱의 `id` 앞으로 나온다 |
 | `upstream`, `audience` | 서비스가 사이트의 것이 아니거나, 토큰의 주인이 `id` 와 다를 때 |
 | `default` | `true` 면 새 계정에서 켜진 채로 시작한다 |
@@ -225,6 +226,21 @@ storage = { items = 50000 }
 ```
 
 코드에는 대신할 값이 없다. 어디에도 적지 않으면 설치 전에 멈춘다. `size` 는 앱 저장소의 nginx 경로에 그대로 들어가고, 사이트와 앞단 라우터의 한도는 모든 경로 가운데 가장 큰 것을 따른다. 라우터의 설정은 설치기가 만들어 주지만 옮기는 것은 관리자다.
+
+### 모듈이 읽는 값: `[values]`
+
+모듈이 코드에 적었을 수와 말 — 간격, 몇 개, 하는지 마는지 — 은 app.toml 에 이름으로 적고, 모듈은 `ctx.values` 에서
+그 이름으로 읽는다(docs/frame.md). 셸이 받는 `/auth/api/v1/me` 의 `pages` 에서 그 앱의 것에 `values` 로 실린다.
+
+```toml
+[values]
+look     = 1.0    # 초
+files    = 8
+thinking = true
+```
+
+이름은 영문 소문자 · 숫자 · `_`, 값은 수 · 글 · 참거짓 하나다. 그렇지 않으면 설치 전에 멈춘다. 어떤 이름이 있어야
+하는지는 그 모듈이 안다: 모듈은 없는 값을 대신할 값을 갖지 않고, 없으면 그 이름을 말하며 멈춘다(대화: `apps/inference`).
 
 ### 말: `[ko]`, `[en]`
 

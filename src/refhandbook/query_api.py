@@ -61,6 +61,17 @@ TABLES: dict[str, tuple[str, str, str]] = {
     "cards": ("id, kind, title, rev, condition, objective, body, updated, nid",
               "the handbook cards; nid is the card's node (card:<id>)",
               "SELECT id, kind, title, revision, condition, objective, body, updated_at, 'card:' || id FROM main.entries"),
+    "items": ("id, lane, kind, state, ref, topic, text, why, response, parent, created, closed",
+              "the queue's items, open and closed: what was put (text), why, what it came to (response); a question put "
+              "to the user (lane wait) holds their answer given on the site as its response ('the user: …'), and the item "
+              "that carried that answer in holds it in its text. Which session holds an item is not shown",
+              "SELECT id, lane, kind, state, ref, topic, text, why, response, parent, datetime(created, 'unixepoch'), "
+              "datetime(closed, 'unixepoch') FROM main.k_queue"),
+    "item_links": ("item, target, how",
+                   "what an item is about: how 'on' (the nodes, cards, topics it was put for), 'answers' (target item:<id>, "
+                   "the question a site answer answers), 'wrote' (a node written as the user's from the message it carried). "
+                   "The source of a node: SELECT i.* FROM item_links l JOIN items i ON i.id = l.item WHERE l.target = '<nid>'",
+                   "SELECT item, target, how FROM main.k_queue_about"),
     "uses": ("card, times, first, last",
              "how often each card was opened by a conversation that named its session (open_entry, or a pop that showed "
              "it), and when; a card never opened has times 0",
@@ -69,7 +80,9 @@ TABLES: dict[str, tuple[str, str, str]] = {
 }
 PRELUDE = ", ".join(f"{name}({cols}) AS ({select})" for name, (cols, _what, select) in TABLES.items())
 READABLE = {"k_nodes", "k_edges", "k_types", "k_type_class", "k_state_class", "entries"}
-COLUMNS = {"k_session_events": {"kind", "target", "at"}}  # of a table that also holds what is not shown (a session's token)
+COLUMNS = {"k_session_events": {"kind", "target", "at"},  # of a table that also holds what is not shown (a session's token)
+           "k_queue": {"id", "lane", "kind", "state", "ref", "topic", "text", "why", "response", "parent", "created", "closed"},
+           "k_queue_about": {"item", "target", "how"}}
 FUNCTIONS = frozenset("""-> ->> abs avg char coalesce concat concat_ws count date datetime dense_rank first_value
     format glob group_concat hex ifnull iif instr json_array_length json_extract json_type julianday lag last_value
     lead length like lower ltrim max min nullif printf quote rank replace round row_number rtrim sign strftime
@@ -82,20 +95,32 @@ HINT = ("query takes one SELECT (WITH … SELECT too) over " + ", ".join(TABLES)
 def _authorizer(db: sqlite3.Connection):  # noqa: ANN202
     """SELECT, the readable tables and the listed functions; nothing else. A table read with no column named
     (count(*)) is reported by its bare name, a table of the query's own (a WITH clause) included: such a
-    name is allowed unless the store has a table called that."""
+    name is allowed unless the store has a table called that. A table whose columns are listed in COLUMNS is
+    reported by its bare name too when it is counted or its rowid is read (items.id is k_queue's INTEGER PRIMARY
+    KEY): that shows no column it keeps back, so it is allowed. What it denies is kept on `allow.denied`, so a
+    refusal can say what it was (SQLite's own word for a PRAGMA, an ATTACH or a write is only 'not authorized')."""
     stored = {r[0] for r in db.execute("SELECT name FROM sqlite_master UNION SELECT name FROM sqlite_temp_master")}
     stored |= {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"}
 
     def allow(action: int, a: str | None, b: str | None, _db: str | None, _inner: str | None) -> int:
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
             return sqlite3.SQLITE_OK
-        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and a not in stored)):
+        if action == sqlite3.SQLITE_READ and (a in READABLE or b in COLUMNS.get(a or "", ()) or (b == "" and (a not in stored or a in COLUMNS))):
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_FUNCTION and (b or "").lower() in FUNCTIONS:
             return sqlite3.SQLITE_OK
+        allow.denied = _DENIED.get(action, "a statement other than SELECT") + (f" {a}" if action == sqlite3.SQLITE_PRAGMA and a else "")  # type: ignore[attr-defined]
         return sqlite3.SQLITE_DENY
 
+    allow.denied = ""  # type: ignore[attr-defined]
     return allow
+
+
+# What a denied action is, in words: the ones SQLite reports only as 'not authorized'.
+_DENIED = {sqlite3.SQLITE_PRAGMA: "PRAGMA", sqlite3.SQLITE_ATTACH: "ATTACH", sqlite3.SQLITE_DETACH: "DETACH",
+           sqlite3.SQLITE_TRANSACTION: "a transaction", sqlite3.SQLITE_READ: "a table of the store not shown here",
+           sqlite3.SQLITE_FUNCTION: "a function not in the list", sqlite3.SQLITE_INSERT: "a write (INSERT)",
+           sqlite3.SQLITE_UPDATE: "a write (UPDATE)", sqlite3.SQLITE_DELETE: "a write (DELETE)"}
 
 
 def _connection(hb: object) -> sqlite3.Connection:
@@ -155,6 +180,8 @@ def query(
     links(src, type, dst, label, bookmark, clock): every link (ref, tagged, basis, on, replaces, card relations)
     verdicts(topic, claim, config, verdict, nid) · cards(id, kind, title, rev, condition, objective, body, updated, nid)
     uses(card, times, first, last): how often a card was opened
+    items(id, lane, kind, state, ref, topic, text, why, response, parent, created, closed): the queue's items, with the
+    answers given on the site · item_links(item, target, how): what an item is about, and the nodes written from it
     Example, the unfinished claims of a topic:
     SELECT id, state, head FROM rows WHERE topic = 'geo' AND type = 'claim' AND NOT finished
     The result is tab-separated under a header line, cells cut at `width`, rows at `limit`."""
@@ -170,7 +197,8 @@ def query(
     graphs.G()  # the graph is attached (and current) before it is read
     db = _connection(hb)
     deadline = time.monotonic() + SECONDS
-    db.set_authorizer(_authorizer(db))
+    auth = _authorizer(db)
+    db.set_authorizer(auth)
     db.set_progress_handler(lambda: time.monotonic() > deadline, 2000)
     try:
         cur = db.execute(sql)
@@ -181,6 +209,8 @@ def query(
         if "interrupt" in str(e).lower():
             raise HandbookError(f"query: stopped after {SECONDS:g} s. Narrow it (a WHERE on topic, a bound on a "
                                 "recursion).") from e
+        if str(e) == "not authorized" and auth.denied:  # type: ignore[attr-defined]
+            raise HandbookError(f"query: not authorized: {auth.denied} is not allowed here. " + HINT) from e  # type: ignore[attr-defined]
         raise HandbookError(f"query: {e}. " + HINT) from e
     finally:
         db.set_progress_handler(None, 0)

@@ -75,7 +75,7 @@ export default {
   '링크': 'Links',
   '이 블로그를 읽는 사람 모두에게 이렇게 보입니다.': 'Everyone who reads this blog sees it so.',
   '강조 색': 'Accent color',
-  '기본값으로': 'Default',
+  '기본값으로': 'Reset to default',
   '모양': 'Look',
   '내 사이트 모양 가져오기': 'Take my look of the site',
   '모양을 기본값으로': 'Reset appearance',

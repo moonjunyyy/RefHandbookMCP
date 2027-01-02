@@ -13,23 +13,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from . import agents_api, apps_api, cap_api, entry_api, gates, graphs, render, reports, work_api
+from . import agents_api, apps_api, cap_api, entry_api, gates, graphs, render, reports, ui, work_api
 from .agents.fs import Picture
 from .store import Handbook, HandbookError, slugify
 
-# What a conversation is given when the server is loaded. A client shows only its first few thousand
-# characters, and a model follows what comes first: so it is one order, then what the order leads to, and
-# it stays short (MAX_INSTRUCTIONS, tested). Everything else arrives as the result of start.
-MAX_INSTRUCTIONS = 900
-INSTRUCTIONS = """\
-start is the first tool call of every conversation: before anything else, and whatever the message says. \
-It returns what you have (the session, the item in hand, what is queued) and what to do when.
-You have a queue; you do not keep work in mind. The user wrote → pop(said=…). An item in hand → do it, then \
-ack it with what it came to and the work it opened (queue=[…]); ack hands you the next. Something turns up → \
-push it in the same message. What can be looked up → search beside the work. Nothing left → reply, end.
-A write is never held up: what it needed is queued first. One node holds one statement, one card one procedure.
-Computation runs in the user's sandbox: shell (a command line in it), files, job (lookup "sandbox")."""
-assert len(INSTRUCTIONS) <= MAX_INSTRUCTIONS
+# What a conversation is given when the server is loaded: instructions.py, the same text an agent's block that opens a
+# session is told (agents/crew.py). Everything else arrives as the result of start.
+from .instructions import INSTRUCTIONS, MAX_INSTRUCTIONS  # noqa: E402,F401 — tests read them here
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -112,16 +102,24 @@ def _writes(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 
 TOOLS: list[tuple[Callable[..., Any], ToolAnnotations]] = []
+META: dict[str, dict[str, Any]] = {}  # a tool's _meta, where it has one (a panel it is drawn in: ui.resourceUri)
 
 
-def tool(annotations: ToolAnnotations) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def tool(annotations: ToolAnnotations, meta: dict[str, Any] | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Record a tool; make() registers every recorded tool on a server."""
 
     def deco(fn: Callable[..., Any]) -> Callable[..., Any]:
         TOOLS.append((fn, annotations))
+        if meta:
+            META[fn.__name__] = meta
         return fn
 
     return deco
+
+
+def _text(text: str) -> Callable[[], str]:
+    """A resource's reader that gives `text` (a reader with no parameters: the resource's address holds no variable)."""
+    return lambda: text
 
 
 def make(**settings: Any) -> MCPServer:
@@ -135,7 +133,9 @@ def make(**settings: Any) -> MCPServer:
             fn = _gated(fn)
         elif fn in work_api.WRITE_TOOLS or fn in upkeep.TOOLS:
             fn = _writes(fn)
-        server.tool(annotations=annotations)(_serialized(fn))
+        server.tool(annotations=annotations, meta=META.get(fn.__name__))(_serialized(fn))
+    for name, (uri, text) in ui.PAGES.items():  # the panels the tools name (MCP Apps): each a page of its own
+        server.resource(uri, name=name, mime_type=ui.MIME, meta=ui.META)(_text(text))
     return server
 
 
@@ -360,6 +360,63 @@ for _fn in entry_api.WRITE_TOOLS + memo_api.WRITE_TOOLS:
     tool(APPEND)(_fn)
 for _fn in entry_api.DELETE_TOOLS + upkeep.TOOLS:
     tool(DELETE)(_fn)
+
+# ── what waits for the person's word: a panel in the conversation ───────
+def _site(path: str = "") -> str:
+    """An address of the site this server stands beside ("" where it knows of none: a local server)."""
+    import os
+
+    base = os.environ.get("RHB_PUBLIC_URL", "").rstrip("/")
+    return f"{base}{path}" if base else ""
+
+
+def waiting() -> dict[str, Any]:
+    """What waits for the person's word, as the site's approval page has it (agents/approvals.py `waiting`), in the part a
+    panel shows, each with where it is decided on the site."""
+    import time
+
+    from .agents import approvals as A
+
+    ws = cap_api.W()
+    uid, _ = agents_api.owner(ws.hb)
+    w = A.waiting(uid, ws)
+    cut = lambda v, n=400: (v or "")[:n]  # noqa: E731
+    page = _site("/approvals")
+    return {
+        "url": page, "at": round(time.time(), 3),
+        "asks": [{"id": x["id"], "text": cut(x["text"], 800), "asked": x["asked"], "url": page} for x in w["asks"]],
+        "runs": [{"id": x["id"], "title": cut(x["title"], 120), "goal": cut(x["goal"]), "by": x["by"], "requested": x["requested"],
+                  "url": _site(f"/approvals/runs/{x['id']}")} for x in w["runs"]],
+        "grants": [{"kind": x["kind"], "name": x["name"], "version": x["version"], "current": x["current"], "widens": bool(x["widens"]),
+                    "note": cut(x["note"]), "author": x["author"], "asked": x["asked"], "url": page} for x in w["grants"]],
+        "rules": [{"id": x["id"], "message": cut(x["message"]), "why": cut(x["why"]), "severity": x["severity"], "url": page} for x in w["rules"]],
+        "acts": [{"id": x["id"], "app": x.get("app"), "deed": x.get("deed"), "what": cut(str(x.get("what") or ""), 200), "why": cut(x.get("why")),
+                  "asked": x.get("asked"), "url": page} for x in w["acts"]],
+    }
+
+
+KINDS = (("asks", "what a model put to you"), ("runs", "runs a model asked for"), ("grants", "what would widen what a model may do"),
+         ("rules", "proposed rules"), ("acts", "acts in the apps"))
+
+
+def _said(d: dict[str, Any]) -> str:
+    """The same as text, for a client that draws no panel (and for the model, which reads this and not the panel)."""
+    lines = [f"- {n} {what}" for k, what in KINDS if (n := len(d[k]))]
+    head = "WAITS for the user's word on the site" + (f" ({d['url']})" if d["url"] else "") + ":" if lines else "Nothing waits for the user's word."
+    items = [f"  {k}: " + "; ".join(str(x.get("title") or x.get("text") or x.get("message") or x.get("name") or x.get("id"))[:80] for x in d[k][:5])
+             for k, _ in KINDS if d[k]]
+    return "\n".join([head, *lines, *items, "Decided on the site only (its sign-in): no tool of a model's decides."])
+
+
+@tool(READ, meta={"ui": {"resourceUri": ui.APPROVALS}})
+def approvals() -> CallToolResult:
+    """Show the user what waits for their word on the site: what a model put to them, the runs a model asked for, what
+    would widen what a model may do, proposed rules and acts in the apps. A client that draws MCP Apps shows it as a
+    panel in the conversation, each thing with a button that opens it on the site; another gets the same as text.
+    Nothing is decided here: the user approves, rejects and answers on the site's approval page, where no tool reaches."""
+    d = waiting()
+    return CallToolResult(content=[TextContent(type="text", text=_said(d))], structured_content=d, _meta={"ui": {"resourceUri": ui.APPROVALS}})
+
 
 # ── the sandbox and the agents ───────────────────────────────────────────
 cap_api.configure(handbook, _CALLS)

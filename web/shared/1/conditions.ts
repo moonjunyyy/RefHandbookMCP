@@ -9,9 +9,9 @@ import { caughtBy, wordsField, wordsOf } from './words';
 import type { Variable } from './words';
 
 export type { Variable } from './words';
-export interface Condition { field: string; op: string; value: string; /** Of a variable: which. */ what?: string }
+export interface Condition { field: string; op: string; value: string; /** Of a variable: which. */ what?: string; /** Large and small letters are not the same. */ case?: boolean }
 export interface Where { any: boolean; of: Condition[] }
-export interface Op { id: string; label: string; value: string; choices: [string, string][] }
+export interface Op { id: string; label: string; value: string; choices: [string, string][]; /** It can be told to tell large and small letters apart. */ cased?: boolean }
 export interface FieldOf { id: string; label: string; ops: Op[] }
 export interface ParamOf { id: string; label: string; type: string; about: string; choices: [string, string][]; only: Record<string, string[]>; empty: string; plain: Json; more: string }
 export interface BlockOf { id: string; label: string; about: string; exits: [string, string][]; side: string; shape: 'box' | 'six' | 'round'; tried: boolean; params: ParamOf[] }
@@ -49,7 +49,7 @@ export const catches = (tables: Tables, of: Condition[]): string[] => [...new Se
 export function reads(kit: Kit, c: Condition): string {
   const { tables } = kit, o = opOf(tables, c);
   const v = o.choices.find(x => x[0] === c.value)?.[1] ?? kit.drawers?.[o.value]?.words?.(c.value) ?? wordsOf(c.value, tables.own, o.value === 'regex');
-  return `${c.field === VARIABLE ? variable(tables, c.what ?? '').label : fieldOf(tables, c).label}: ${o.label.replace('{}', v)}`;
+  return `${c.field === VARIABLE ? variable(tables, c.what ?? '').label : fieldOf(tables, c).label}: ${o.label.replace('{}', v)}${c.case && o.cased ? ` (${t('대소문자 구분')})` : ''}`;
 }
 
 /** The control a value of some type is filled in by. */
@@ -63,7 +63,7 @@ export function filling(kit: Kit, type: string, o: Filling): Child {
     [o.live && type !== 'name' ? 'oninput' : 'onchange']: (ev: Event) => o.put((ev.target as HTMLInputElement).value) });
 }
 /** `asks`: whether there are variables here, for what its brackets catch. */
-export const regexHelp = (asks = true): HTMLElement => help(!asks ? t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다.') : t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다. 괄호로 묶은 것은 변수가 되어 그 아래 어느 칸에나 넣을 수 있고, (?P<제목>…) 처럼 쓰면 제목이라는 이름이 붙습니다.'));
+export const regexHelp = (asks = true, cased = false): HTMLElement => help(!asks ? t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다.') : t('한글은 [가-힣], 숫자는 \\d 로 씁니다. 큰 글자와 작은 글자는 같게 봅니다. 괄호로 묶은 것은 변수가 되어 그 아래 어느 칸에나 넣을 수 있고, (?P<제목>…) 처럼 쓰면 제목이라는 이름이 붙습니다.') + (cased ? ` ${t('Aa 를 켜면 큰 글자와 작은 글자를 나누어 봅니다.')}` : ` ${t('(?-i:…) 안에서는 나누어 봅니다.')}`));
 
 /** The rows, and what they say now; `changed` whenever a whole condition was written, taken out, or their joining changed (`live`:
  * with each letter). `known`: the variables there are before the first of them; `sample`: what one that is caught here holds in an example. */
@@ -79,6 +79,16 @@ export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, 
   const above = (i: number): Variable[] => { if (!asks) return []; const mine = catches(tables, now.of.slice(0, i)), before = known(); return [...mine.map(id => ({ ...variable(tables, id), sample: sample(id) })), ...before.filter(v => !mine.includes(v.id))]; };
   const plain = (o: Op): string => (o.value === 'choice' ? o.choices[0]?.[0] ?? '' : '');
 
+  /** Whether IMG and img are the same to it. */
+  const apart = (c: Condition, i: number): HTMLElement => {
+    const b = h('button', { type: 'button', class: 'secondary apart', title: t('대소문자 구분'), 'aria-label': t('대소문자 구분'), 'aria-pressed': String(!!c.case), onclick: () => {
+      const { case: was, ...rest } = now.of[i];
+      now.of[i] = was ? rest : { ...rest, case: true };
+      b.ariaPressed = String(!was);
+      say();
+    } }, 'Aa');
+    return b;
+  };
   const row = (c: Condition, i: number): HTMLElement => {
     const field = fieldOf(tables, c), op = opOf(tables, c), label = c.field === VARIABLE ? variable(tables, c.what ?? '').label : field.label;
     const which = h('select', { 'aria-label': t('무엇을') });
@@ -96,9 +106,10 @@ export function conditions(kit: Kit, start: Where, changed: (w: Where) => void, 
       draw(i); say();
     });
     const how = (field.ops.length > 1 || op.label !== '{}') && h('select', { 'aria-label': t('어떻게') }, field.ops.map(o => h('option', { value: o.id, selected: o === op }, o.label.replace('{}', '…').trim())));
-    if (how) how.addEventListener('change', () => { const o = field.ops.find(x => x.id === how.value)!; now.of[i] = { ...now.of[i], op: o.id, value: o.value === op.value ? now.of[i].value : plain(o) }; draw(i); say(); });
+    if (how) how.addEventListener('change', () => { const o = field.ops.find(x => x.id === how.value)!; const { case: apart, ...rest } = now.of[i]; now.of[i] = { ...rest, op: o.id, value: o.value === op.value ? rest.value : plain(o), ...(apart && o.cased && { case: true }) }; draw(i); say(); });
     const put = (v: string): void => { now.of[i] = { ...now.of[i], value: v }; if (op.value === 'regex') for (const x of again.slice(i + 1)) x(); say(); };
-    return h('div', { class: 'condition', role: 'group' }, which, op.value !== 'none' && filling(kit, op.value, { now: c.value, label, known: () => above(i), put, live, choices: op.choices }), how, op.value === 'regex' && regexHelp(asks),
+    const field_ = op.value !== 'none' && filling(kit, op.value, { now: c.value, label, known: () => above(i), put, live, choices: op.choices });
+    return h('div', { class: 'condition', role: 'group' }, which, op.cased ? h('div', { class: 'condition-text' }, field_, apart(c, i)) : field_, how, op.value === 'regex' && regexHelp(asks, op.cased),
       button(t('빼기'), () => { now.of.splice(i, 1); draw(); say(); }, 'link'));
   };
   const more = (): void => { const f = tables.fields[0]; now = { ...now, of: [...now.of, { field: f.id, op: f.ops[0].id, value: '' }] }; draw(now.of.length - 1); };

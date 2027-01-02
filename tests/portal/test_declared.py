@@ -151,6 +151,25 @@ def test_no_number_stands_in_for_one_that_is_not_declared(tmp_path):
     assert site.body_limit(site.load(f, facts(str(SITE)))) == ""  # no route says one: nginx's own
 
 
+def test_what_an_apps_module_reads_by_name_is_declared_and_reaches_its_page(tmp_path):
+    """[values]: the numbers and words an app's module would otherwise write in its code, on the page the shell mounts
+    (its context's `values`, docs/apps.md); a name or a value that cannot be one is refused before anything is installed.
+    The chat's are its app.toml's."""
+    f = tmp_path / "site.toml"
+    shell = STORE.replace('"x"', '"home"') + 'pages = ["/"]\n'  # the shell that mounts the pages
+    f.write_text(shell + STORE + 'module = "app.js"\npages = ["/x"]\nvalues = { every = 0.5, files = 8, think = true, word = "a" }\n')
+    x = site.load(f, facts(str(SITE))).pages_for()[0]
+    assert x["values"] == {"every": 0.5, "files": 8, "think": True, "word": "a"}
+    f.write_text(shell + STORE + 'module = "app.js"\npages = ["/x"]\n')
+    assert "values" not in site.load(f, facts(str(SITE))).pages_for()[0]
+    for bad in ("{ Every = 1 }", "{ every = [1] }", "{ every = { s = 1 } }", "3"):
+        f.write_text(STORE + f"values = {bad}\n")
+        with pytest.raises(site.SiteError, match="value"):
+            site.load(f, facts(str(SITE)))
+    chat = tomllib.loads((REPO / "apps" / "inference" / "app.toml").read_text())["values"]
+    assert {"title_chars", "title_max", "files", "steps", "live", "look", "thinking"} <= set(chat)
+
+
 class Shell:
     def __init__(self):
         self.calls = []

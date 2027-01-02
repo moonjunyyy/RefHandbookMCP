@@ -95,7 +95,7 @@ def test_how_often_a_card_was_opened_is_a_table_and_whose_conversation_it_was_is
     ("SELECT * FROM rl_rows", "no such table"),
     ("SELECT count(*) FROM k_sessions", "prohibited|not authorized"),
     ("SELECT name FROM sqlite_master", "prohibited"),
-    ("WITH x AS (SELECT 1) INSERT INTO k_meta VALUES ('a', 'b')", "not authorized"),
+    ("WITH x AS (SELECT 1) INSERT INTO k_meta VALUES ('a', 'b')", r"not authorized: a write \(INSERT\) is not allowed here"),
     ("SELECT load_extension('x')", "not authorized"),
 ])
 def test_nothing_is_changed_and_nothing_else_is_read(rs, g, q, why):  # noqa: F811

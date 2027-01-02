@@ -202,7 +202,9 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 # a level → those sent in its place, the nearest first: the first a model takes is what it gets
                 "effort_order": {e: P.effort_order(e) for e in EFFORTS if e},
                 "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
-                "providers": list(K.PROVIDERS), "formats": list(K.FORMATS)}
+                "providers": list(K.PROVIDERS), "formats": list(K.FORMATS),
+                # what a block may set of a provider's safety filters (flows: safety): Gemini's categories and thresholds
+                "safety": {"gemini": {k: list(v) for k, v in P.GEMINI_SAFETY.items()}}}
 
     # ── a Lean file, checked ─────────────────────────────────────────────
 
@@ -369,6 +371,7 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                     "error": a.get("error"), "stuck": a.get("stuck"), "grant": grant,
                     "warnings": costs.limit_warnings(grant, keystore().list(uid), costs.Prices(data_dir)),
                     "flow": a.get("flow"), "flow_path": ra.get("flow_path") or [], "flow_end": ra.get("flow_end"),
+                    "session": a.get("session"),  # the RefHandbook session its last block that opened one worked in
                     "proposal": a.get("proposal") if a.get("phase") == "requested" else None,
                     "approve_url": approve_url(run) if a.get("phase") == "requested" else None,
                     "usage": t.run_usage(run), "tree": t.tree(run),

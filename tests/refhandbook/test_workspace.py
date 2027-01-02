@@ -168,7 +168,7 @@ def test_a_session_named_alone_says_whose_queue_the_answer_ends_with(ws, conv):
     assert cap_api.run("s", wait=0, session="S9-gone").splitlines()[-1] == "no open session 'S9-gone': start opens one"
 
 
-def test_a_job_that_goes_on_stands_in_the_queue_and_comes_up_when_it_has_ended(ws, conv):
+def test_a_job_is_no_item_while_it_runs_and_its_read_back_comes_up_when_it_has_ended(ws, conv):
     """Nobody asks after it and no turn ends for it: the work goes on, and pop hands out what the job came to."""
     from refhandbook import workqueue
 
@@ -179,14 +179,14 @@ def test_a_job_that_goes_on_stands_in_the_queue_and_comes_up_when_it_has_ended(w
     workqueue.push(conv.s, ["draw the chart", "check its origin"])
     out = cap_api.run("s", wait=0, session=conv.s)
     jid = out.split()[0]
-    n = workqueue.job_item(conv.g, jid)
-    assert f"Item {n} of the queue is this job" in out and "end the turn" not in out
+    assert workqueue.job_item(conv.g, jid) is None and "its read-back comes up" in out and "end the turn" not in out
     out = workqueue.pop(conv.s)  # while it runs, the work
     assert "DO         draw the chart" in out and "running 1: " in out.splitlines()[-1]
     chart = int(out.split("ITEM ", 1)[1].split()[0])
     assert "\n  running      " in workqueue.pop(conv.s, peek=True)
     _end_as_lost(ws, jid)
-    out = workqueue.ack(conv.s, chart, response="drawn")  # it has ended: before the ordinary work that is left
+    out = workqueue.ack(conv.s, chart, response="drawn")  # it has ended: its read-back, before the ordinary work that is left
+    n = workqueue.job_item(conv.g, jid)
     assert f"ITEM {n} · job {jid}" in out and f"{jid} s: lost" in out and "running" not in out.splitlines()[-1]
     out = workqueue.ack(conv.s, n, response="the runner died")
     assert "DO         check its origin" in out

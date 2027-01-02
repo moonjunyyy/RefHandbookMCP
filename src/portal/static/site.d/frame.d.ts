@@ -75,16 +75,18 @@ export interface LookChoice {
 }
 export interface Look {
     palette: LookChoice[];
+    colorset: LookChoice[];
     corner: LookChoice[];
     type: LookChoice[];
     heading: LookChoice[];
     mono: LookChoice[];
     size: LookChoice[];
+    row: LookChoice[];
     columns: number[];
     fonts: string;
     groups: Record<string, string>;
 }
-export declare const LOOK_KINDS: readonly ["palette", "corner", "type", "heading", "mono", "size"];
+export declare const LOOK_KINDS: readonly ["palette", "colorset", "corner", "type", "heading", "mono", "size", "row"];
 export type LookKind = (typeof LOOK_KINDS)[number];
 /** The look's fonts: the body's (--sans), the headings' (--serif), the code's (--mono). */
 export declare const FONT_KINDS: readonly ["type", "heading", "mono"];
@@ -92,11 +94,13 @@ export type FontKind = (typeof FONT_KINDS)[number];
 /** What the person picked: a choice of each kind (its id), the main page's columns (0: as many as fit), an image. */
 export interface LookPrefs {
     palette?: string;
+    colorset?: string;
     corner?: string;
     type?: string;
     heading?: string;
     mono?: string;
     size?: string;
+    row?: string;
     columns?: number;
     image?: string;
     accent?: string;
@@ -105,12 +109,16 @@ export interface LookPrefs {
     imageBlur?: number;
     imageDim?: number;
 }
+/** A value an app declares for its own module ([values] of its app.toml, docs/apps.md). */
+export type Value = string | number | boolean;
 /** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
- * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below); the
+ * values it declares for its module. */
 export interface Page {
     app: string;
     module: string;
     paths: string[];
+    values?: Record<string, Value>;
 }
 /** What anyone may open, whoever they are (docs/blog.md): the public host, and the apps that stand there. `opens`: the
  * files such an app shows, by the end of their name, and the address that shows one ({file}: where the file is). */

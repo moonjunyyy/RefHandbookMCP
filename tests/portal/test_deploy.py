@@ -14,12 +14,13 @@ from portal.facts import facts, krb5_default_realm
 REPO = Path(__file__).resolve().parents[2]
 
 
-HALF_BUILT = deploy._half_built
+HALF_BUILT, APART = deploy._half_built, deploy._apart
 
 
 @pytest.fixture
 def fresh(monkeypatch):
     facts.cache_clear()
+    monkeypatch.setattr(deploy, "_apart", lambda *_: [])
     monkeypatch.setattr(deploy, "_half_built", lambda *_: [])  # what happens to be built in this tree is no part of the tests
     yield monkeypatch
     facts.cache_clear()
@@ -430,6 +431,26 @@ def test_a_site_built_without_one_of_its_apps_is_not_installed(fresh, tmp_path, 
         (src / a.build).mkdir(parents=True)
     (root / f.apps_root.lstrip("/") / apps[0].id).mkdir(parents=True)  # published before: it keeps what it has
     assert deploy._half_built(f, SITE, src, root) == []
+    (src / "web/dist").rmdir()  # its build failed and npm went on with the others' (0.38.0, 2026-12-30)
+    assert deploy._half_built(f, SITE, src, root) == ["site"]
+
+
+def test_builds_that_were_not_made_together_are_not_installed(fresh, tmp_path, capsys):
+    """The site's build failed, the one before still stood there, and the apps' were new: four of them asked it for what it had not,
+    and the server was of the new version while they stayed as they were."""
+    fresh.setattr(deploy, "_apart", APART)
+    f, src, root = facts(str(SITE)), tmp_path / "src", tmp_path / "root"
+    for path, says in {"src/portal/static/site.js": "export { h };", "web/dist/shared/1/time.js": "export { ago };", "apps/board/dist/parts.js": "export const one = 1;",
+                       "apps/todo/dist/app.js": "import { h } from '/auth/static/site.js'; import { ago } from '/apps/site/shared/1/time.js'; import('/apps/board/parts.js');",
+                       "apps/files/dist/app.js": "import { x } from '/apps/eq-sandbox/app.js';"}.items():  # another repository's: not judged here
+        (src / path).parent.mkdir(parents=True, exist_ok=True)
+        (src / path).write_text(says)
+    assert deploy._apart(f, SITE, src) == []
+    (src / "apps/todo/dist/app.js").write_text("import { ago, lastWord } from '/apps/site/shared/1/time.js'; import { spans } from '/apps/site/shared/1/spans.js';")
+    assert deploy._apart(f, SITE, src) == ["todo asks for /apps/site/shared/1/spans.js, lastWord of /apps/site/shared/1/time.js"]
+    sh = Recorder()
+    assert deploy.install(SITE, root=root, sh=sh, src=src) == 1 and not sh.calls and not root.exists()
+    assert "spans.js" in (said := capsys.readouterr().err) and "npm run build" in said
 
 
 def test_the_calendar_and_the_vault_have_their_units():

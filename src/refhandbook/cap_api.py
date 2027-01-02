@@ -190,8 +190,9 @@ def _note_missing(ws: Workspace, j: dict[str, Any]) -> None:
     _NOTED[j["id"]] = None
     while len(_NOTED) > 512:
         _NOTED.pop(next(iter(_NOTED)))
-    tail = "\n".join(ws.output(j, which)[-65536:] for which in ("stdout", "stderr"))
-    for c in reports.missing_commands(tail.encode(), _line_of(ws, j)):
+    line = _line_of(ws, j)
+    tail = "\n".join(ws.output(j, which)[-65536:] for which in reports.streams_of_the_shell(line))
+    for c in reports.missing_commands(tail.encode(), line):
         reports.seen(f"no such command in the container: {c}", at="sandbox")
 
 
@@ -304,6 +305,9 @@ def _promise(ws: Workspace, j: dict[str, Any], head: str) -> str:
                    f"lists it under {work_api.DUE_HEADING}.")
     if item:
         out.append(f"{BESIDE}. Item {item} of the queue is this job: once it has ended, pop and ack hand it to you with what it came to.")
+    elif workqueue.watched(ws.g, j["id"]):
+        out.append(f"{BESIDE}. A job is no item of the queue: once it has ended, its read-back comes up in this conversation's"
+                   " queue, and pop and ack hand it to you with what it came to.")
     else:
         out.append(f"{BESIDE}, and ask after it between one piece and the next: job(action='check', id='{j['id']}')."
                    + ("" if plans else " With session= the queue would hand it to you."))
@@ -469,11 +473,11 @@ def cap(action: Literal["kinds", "list", "show", "add", "update", "deprecate", "
         sig = ws.g.db.execute("SELECT value FROM k_meta WHERE key = 'cap:signals'").fetchone()
         tail = [f"{sig[0]} record(s) have failed a review so far (cap action=review shows what is due)"] if sig else []
         return "\n".join(head + [_line(r) for r in recs] + tail) or "No records yet. cap(action='kinds') lists the kinds."
+    if action == "review" and not name:
+        return "\n".join([f"SWEEP {e}" for e in caps.sweep(force=True)] or ["nothing was due"])
     if not kind:
         raise CapError(f"{action} needs kind (one of {', '.join(sorted(KINDS))})")
     if action == "review":
-        if not name:
-            return "\n".join([f"SWEEP {e}" for e in caps.sweep(force=True)] or ["nothing was due"])
         return "\n".join(head + [caps.review_now(kind, name, actor="model")])
     if not name:
         raise CapError(f"{action} needs name")

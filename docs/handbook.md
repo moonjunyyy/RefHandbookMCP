@@ -31,7 +31,7 @@ uv run refhandbook show rebase-conflict
 uv run refhandbook show sys-correction         # a card that comes with the server (loaded automatically)
 uv run refhandbook work list                   # the graph's commands, callable with JSON arguments
 uv run refhandbook work start                  # a session: its token, the procedure, what is open
-uv run pytest tests/refhandbook
+uv run python tests/touched refhandbook        # the tests that what changed reaches (docs/tests.md)
 ```
 
 `refhandbook export` and `refhandbook import` move a handbook through JSON, so it can be reviewed and
@@ -150,6 +150,7 @@ card capability record, an import) save without a base and replace what is store
 | `fork` | The forks of /work: list the open and the kept ones; merge or discard a kept one. A merge leaves what conflicts beside the path as `<path>.conflict-<fork>` and queues it (docs/kernel.md "Forks of /work") |
 | `app_read`, `app_write` | The apps of the site the server stands in: which there are, handing in one built in the sandbox, what an app keeps for the person. How far a model may go is the person's choice, app by app (docs/apps.md "모델이 앱을 다루는 길") |
 | `run` | A script kept under a name: one that fills a form takes its declared `inputs` and leaves its declared outputs (docs/kernel.md "Form") |
+| `approvals` | What waits for the person's word on the site (what a model put to them, runs a model asked for, what would widen, proposed rules, acts in the apps), as a panel in the conversation where the client draws MCP Apps ("Panels" below), else as text. It decides nothing |
 
 A write that names no session (`save_entry`, `relate`, `entry_node`, `ref`, `tag`, a `memo` write …) is
 refused unless a session of the store was used in the last 30 minutes (`server.GATED`, `work_api.in_use`):
@@ -163,6 +164,24 @@ model. Failures a caller can fix come back as tool errors (`isError`), not proto
 The entity/relation shape follows the MCP reference memory server (directed, active-voice
 relations between named nodes). It differs in that a node is a structured card, relation types
 are declared with inverses, and search ranks alerting cues above free text.
+
+### Panels
+
+A client that draws MCP Apps (the ext-apps extension, 2026-01-26: Claude on the web, the desktop and phones) shows some
+tools' results as a page in the conversation. The tool names its page in `_meta.ui.resourceUri` (on its listing and on its
+result); the page is a resource of its own, `ui://refhandbook/<name>-<hash>.html`, `text/html;profile=mcp-app`
+(`src/refhandbook/ui/`): the hash of its text is in its address, so a host that keeps pages by address never shows an
+older one. It declares no domain, so it reaches nothing by itself: no script, style or font from elsewhere, no request. It
+speaks to the host by postMessage: `ui/initialize`, then `ui/notifications/initialized` whether the host answered or not
+(a host keeps the frame hidden until it hears it); it draws the tool's `structuredContent` from
+`ui/notifications/tool-result`, asks the host to call the tool again (`tools/call`) and to open an address
+(`ui/open-link`), takes the host's colours (`hostContext.styles.variables`) and says its size
+(`ui/notifications/size-changed`). A client that draws no panel reads the text beside it, as the model does.
+
+`approvals` is the first: the site's approval page in the conversation. Each thing has a button that opens it on the site
+(`/approvals`, a run at `/approvals/runs/<id>`), and there it is decided, behind the site's sign-in: the approvals API
+is reached by no tool of a model's (agents/approvals.py), and the panel has no tool that approves, rejects or answers.
+The page is tried in a browser against a host that plays the spec (apps/refhandbook/e2e/panel.js).
 
 ### The session, the graph's writes and the server's cards
 
@@ -327,7 +346,9 @@ keeps the item, and a seat left undone when its session ends goes back to be han
 expert's seat opens when the others have answered; its flag marks the node disputed and queues the correction for
 the conversation that wrote it. A pass is "nothing found to stop it", never an approval: what the user said is
 changed only on their word. Who sits in the expert's seat is the user's choice on the settings page
-(docs/agents.md).
+(docs/agents.md). A reviewer's run that the user set up (a scheduled task) opens with
+`start(review_role=thesis|antithesis|expert)`: that role's seats are handed first and the other roles' still fill
+its share, so naming a role spares no session its seats; the seats of other roles it leaves go back when it ends.
 
 **Names.** Every command takes a node by its id (or the beginning of one that no other begins with), by `<topic>/<short name>`, or
 by its short name where the call has a topic; a topic also by its name (`naming.py`). A name that finds nothing is refused

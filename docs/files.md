@@ -26,7 +26,7 @@ to pick from. The notes keep their tree: there it stands beside a note, not besi
 | hidden names | a name with a dot first is left out, and the line under the list says how many; 보기 there, in the 보기 menu, or `.` shows them, dimmed. The order and this are the person's, kept with their account (`prefs.files`) |
 | details | 정보… : the exact size, what a folder holds all the way down, the mode, where it is (in the sandbox, or as ssh knows it) |
 | open | the row's link, a double click, a finger's tap; ↑ ↓ go through the names, Alt+↑ to the folder above; a file's page shows what is in it (below) |
-| pick | the boxes — a slide down them picks a run (a finger's too), Shift+click a run, the head's box or Ctrl+A all; a press on a row (Ctrl or ⌘ one more, Shift a run); a frame drawn with the mouse from anywhere that is not a name |
+| pick | the boxes — a slide down them picks a run (a finger's too), Shift+click a run (let go, where the one before it was let go or all of it is picked), the head's box or Ctrl+A all; a press on a row (Ctrl or ⌘ one more, Shift a run, with Ctrl added or let go); a frame drawn with the mouse from anywhere that is not a name |
 | new folder · the place's new file | the head (in the folder that is open) and a folder's menu |
 | rename · move | the menu (한 단계 위로, 옮기기… with the folders to pick from, or a path), or a drag: a mouse takes the name (or a picked row anywhere) after 6px, a finger or a pen any of the row after a long press of 450ms; what is picked goes along; the ghost says the name or how many |
 | where a drag lands | a folder's row, the row up, a folder of the path, a folder of the tree. Held over for 700ms a folder opens and the drag goes on in it. Esc lets go of nowhere |
@@ -57,7 +57,7 @@ shown here. Downloading and opening in the browser stand at the head for every f
 - **How a picture looks** there — made larger, its light, colour maps, by a network — is the device's to work out (docs/photos.md §7).
 - **The whole window** (`whole.ts`; the photo folders' too, docs/photos.md) has imgsort's hands: the wheel, ← →, a finger's sweep, a mouse's back and forward go to the
   next; two presses, two fingers or + − look closer, and then a drag moves the picture and the wheel changes its size; one press
-  (or I) hides the words; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
+  (or I) hides the words; F is all of the screen; Esc, ✕ or a sweep down shuts it, and the page is the picture that was open last.
 - **Documents** (`reel.ts`) scroll with the page under a bar that stays: the page read (write a number to go there), smaller, the
   first size, larger. A page is drawn when it is near and let go when it is far.
 - **Nothing in a file is run.** Lists, tables and notes are built from text. What another program's reader makes (docx, pptx, hwp)
@@ -86,6 +86,7 @@ request:
   its owner's (and its vault's); a part with no piece for a day is thrown away at the next upload of the place.
 - **A piece lost or sent twice.** A piece at another offset than the part's length is refused (409); the page asks where
   the part stands and goes on from there (three tries).
+- **While they are sent** a panel at the foot says of each how far it is, and under it what became of it; a name that was taken and was given another says which.
 - **No execute bit.** An uploaded file is plain: read and write, never execute, whatever it holds (portal-projects A15).
   Leaving the bit off only for "binaries" would let a script with a `#!` line through; a program uploaded to run is made
   runnable in the sandbox by a `chmod +x` said in so many words. (`/Workspace` and `/Vault` are mounted `noexec` in the

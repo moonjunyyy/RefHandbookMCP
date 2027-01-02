@@ -28,8 +28,10 @@ photos = top / "data" / UID / "사진"
 scenes.make(photos)
 (photos / "비어 있는 폴더").mkdir()
 scenes.books(top / "data" / UID / "책장")
-if os.environ.get("PHOTO_AGAIN"):  # again.js
+if os.environ.get("PHOTO_AGAIN"):  # again.js, follows.js
     scenes.astray(photos, top / "data" / UID / "묶음")
+if os.environ.get("PHOTO_ROUND"):  # round.js
+    scenes.unsorted(photos)
 scenes.odd(top / "data" / UID / "모음")
 (top / "project" / "chain").mkdir(parents=True)
 key, home = Ed25519PrivateKey.generate(), "https://www.m00nny.kr"
@@ -61,6 +63,10 @@ try:
         q = json.loads(line)
         if q.get("file"):  # a photo's bytes, for a test that brings one of its own
             print(json.dumps({"n": q["n"], "status": 200, "headers": {}, "body": base64.b64encode(next(photos.rglob(q["file"])).read_bytes()).decode()}), flush=True)
+            continue
+        if q.get("put"):  # one of the photos once more, by another name, where no page saw it
+            shutil.copyfile(photos / q["put"]["from"], photos / q["put"]["to"])
+            print(json.dumps({"n": q["n"], "status": 200, "headers": {}, "body": ""}), flush=True)
             continue
         headers = {k: v for k, v in q.get("headers", {}).items() if k.lower() in ("range", "accept-language", "content-type", "x-requested-with", "cookie")}
         r = ask(q["method"], q["path"], headers, base64.b64decode(q.get("body", "")))

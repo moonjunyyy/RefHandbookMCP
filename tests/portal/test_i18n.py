@@ -62,8 +62,9 @@ def test_every_text_has_its_english_where_it_is_said_and_none_is_left_over():
     assert len(said) >= 12, sorted(said)
     wrong = []
     for en, texts in said.items():
-        have = {m.group(1) for m in ENTRY.finditer(en.read_text().replace(":\n", ":"))}
-        name = en.relative_to(ROOT)
+        held = [m.group(1) for m in ENTRY.finditer(en.read_text().replace(":\n", ":"))]
+        have, name = set(held), en.relative_to(ROOT)
+        wrong += [f"{name}: {x!r} stands twice, and the build refuses it" for x in sorted(have) if held.count(x) > 1]
         wrong += [f"{name}: no English for {x!r} ({', '.join(sorted(texts[x]))})" for x in sorted(set(texts) - have)]
         if "frame" not in name.parts:  # the frame's has the words of the server's parts too
             wrong += [f"{name}: nobody says {x!r}" for x in sorted(have - set(texts))]

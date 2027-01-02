@@ -1,8 +1,8 @@
 // How a picture is seen, on this device (web/shared/1/fine.ts, finer.ts, fineset.ts): made larger, coloured, mapped, a file of it;
 // what was chosen holds for the next one and is taken back; the pages of a book the same way; and the network, a small piece of a
-// picture at a time, where there is WebGPU (here a processor stands for the graphics: slow, and the same numbers).
+// picture at a time, by WebGPU or, where the browser has not that, by WebGL 2 (here a processor stands for the graphics: slow, and the same numbers).
 const { run } = require('../../../web/e2e/kit');
-const fs = require('fs');
+const fs = require('fs'), path = require('path');
 const { start } = require('./site');
 
 /** The dots of a part of the page: [r, g, b] of each, as the screen has them. */
@@ -19,7 +19,7 @@ async function dots(page, clip) {
 const apart = (a, b) => a.reduce((s, x, i) => s + Math.abs(x[0] - b[i][0]) + Math.abs(x[1] - b[i][1]) + Math.abs(x[2] - b[i][2]), 0) / a.length / 3;
 const light = (x) => .2126 * x[0] + .7152 * x[1] + .0722 * x[2];
 
-run('fine', async ({ page, step, sleep, open, shot }) => {
+run('fine', async ({ ctx, page, step, sleep, open, shot }) => {
   const { library, books } = await start();
   const still = async () => { await page.waitForFunction(() => document.querySelector('.fine-pane')?.width > 10); await sleep(350); };
   const choose = async (label, value) => { await page.$eval(`.fine-sheet input[aria-label="${label}"]`, (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, String(value)); await still(); };
@@ -92,6 +92,7 @@ run('fine', async ({ page, step, sleep, open, shot }) => {
   await page.keyboard.press('Escape');
   await page.waitForSelector('dialog.whole', { state: 'detached' });
   await page.click('.shot .shot-open');
+  await page.waitForFunction(() => { const i = document.querySelector('dialog.whole img'); return i?.complete && i.naturalWidth > 900; });  // the small one stands in until then, and is not the same to the dot
   await still();
   step('다시 열어도 그대로다', apart(await dots(page, at), night) < 1.5);
   await page.click('dialog.whole [aria-label="보기 다듬기"]');
@@ -128,7 +129,14 @@ run('fine', async ({ page, step, sleep, open, shot }) => {
   await page.evaluate(() => localStorage.removeItem('fine:book'));
 
   // ── the network ──
-  const net = await page.evaluate(async () => {
+  const safe = await ctx.newPage();  // WebGPU is there for a page that came by https alone, which the mock site's do not
+  await safe.route('https://mock.local/**', (r) => {
+    const at = new URL(r.request().url()).pathname, file = path.join(process.env.DIST_ROOT, at.replace('/apps/site/', ''));
+    if (at === '/') return r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>·</title>' });
+    return fs.existsSync(file) ? r.fulfill({ contentType: { '.js': 'text/javascript', '.json': 'application/json' }[path.extname(file)] ?? 'application/octet-stream', body: fs.readFileSync(file) }) : r.fulfill({ status: 404, body: '' });
+  });
+  await safe.goto('https://mock.local/');
+  const net = await safe.evaluate(async () => {
     const m = await import('/apps/site/shared/1/finer.js');
     if (!await m.can()) return null;
     const n = 40, c = new OffscreenCanvas(n, n).getContext('2d');
@@ -143,5 +151,31 @@ run('fine', async ({ page, step, sleep, open, shot }) => {
     }
     return out;
   });
+  // the same by WebGL 2, as Firefox on Android has to: on graphics that draw four at once, two, and one
+  const two = net && await safe.evaluate(async () => {
+    const m = await import('/apps/site/shared/1/finer.js'), n = 40, c = new OffscreenCanvas(n, n).getContext('2d'), P = WebGL2RenderingContext.prototype, was = P.getParameter, out = {};
+    c.fillStyle = '#9bd'; c.fillRect(0, 0, n, n); c.fillStyle = '#420'; c.fillRect(9, 12, 20, 7); c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(20, 20, 12, 0, 5); c.stroke();
+    const px = c.getImageData(0, 0, n, n), of = async (by, kind, grow) => { const u = await m.upper(kind, .5, by); if (!u) return null; const r = await u.larger(px, 3, 5, 31, 27, grow); u.off(); return r.data; };
+    for (const [room, kind, grow] of [[65536, 'photo', 4], [32768, 'drawing', 2], [16384, 'drawing', 1]]) {
+      P.getParameter = function (k) { return k === this.MAX_UNIFORM_BLOCK_SIZE ? room : was.call(this, k); };
+      const a = await of('gpu', kind, grow), b = await of('gl', kind, grow);
+      P.getParameter = was;
+      out[room] = a && b && a.length === b.length ? a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0) : -1;
+    }
+    return out;
+  });
+  step('WebGPU 가 없는 브라우저에서는 WebGL 2 로 같은 그림을 그린다: 많이 그리는 기기에서도 적게 그리는 기기에서도', !two || Object.values(two).every((x) => x >= 0 && x <= 2), two ? JSON.stringify(two) : '이 빌드에 없음');
+  if (two) {
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+      const was = OffscreenCanvas.prototype.getContext;
+      OffscreenCanvas.prototype.getContext = function (kind, how) { return was.call(this, kind, how && { ...how, failIfMajorPerformanceCaveat: false }); };  // here it is the processor
+    });
+    await open(`/photos/${library}?folder=${encodeURIComponent('20240501_제주')}`, '.shot img[src]');
+    await page.click('.shot .shot-open');
+    await page.click('dialog.whole [aria-label="보기 다듬기"]');
+    const there = await page.waitForSelector('.fine-sheet select option[value="photo"]', { state: 'attached', timeout: 10000 }).then(() => true, () => false);
+    step('그런 브라우저에도 AI 로 크게 보기가 있다', there && await page.evaluate(() => navigator.gpu === undefined));
+  }
   step('신경망: 네 배로, 줄이면 다시 그 그림이다', net === null || ['drawing', 'photo'].every((k) => net[k][0] === 128 && net[k][1] === 128 && net[k][2] < 12), net === null ? '이 빌드에 없음' : JSON.stringify(net));
 }, { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

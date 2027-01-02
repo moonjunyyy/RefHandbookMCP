@@ -18,7 +18,8 @@ Rules the renderer enforces, so a new entry cannot weaken the site by omission:
     for its id alone, which the storage service checks against the app in the path
   - an app that `requires` keys of [site] (what only this host knows: another host's address, the
     certificate to reach it) is in the site only where all are given — elsewhere it has no card, page,
-    route or audience, and its placeholders are never filled
+    route or audience, and its placeholders are never filled; a route that `requires` them is left out
+    the same way, and the app stays with its other routes
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ ZONES = {"login": "10r/m", "oauth": "30r/m", "api": "10r/s", "send": "50r/s"}
 # site file (look.toml) and carried to the frame (/auth/api/v1/me `look`). A choice redeclares tokens — a palette
 # for the light and the dark theme, the others once — and the first choice of a kind is theme.css's own. The
 # frame writes nothing but these tokens; the parts take them (parts.css), as they take every token.
-LOOK_KINDS = ("palette", "corner", "type", "heading", "mono", "size")
+LOOK_KINDS = ("palette", "colorset", "corner", "type", "heading", "mono", "size", "row")
 # the look's fonts (docs/frame.md §1.3): the body's (--sans), the headings' (--serif) and the code's (--mono). A choice
 # of these may name the open fonts it needs (ids of web/fonts.json, served at look.toml's `fonts`) and the group it is listed under.
 FONT_KINDS = ("type", "heading", "mono")
@@ -296,6 +297,9 @@ class Route:
     note: str = ""
     page: bool = False  # one of a pages app's paths (served only once that app is published)
     fresh: bool = False  # a session a remembered device opened gives the password once more first (portal/sso.py)
+    # keys of [site] this route needs, as an app's `requires`: where one is not set the route is not in the site (and its
+    # placeholders are never filled), while its app is, with its other routes (docs/inference.md §2)
+    requires: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -355,6 +359,9 @@ class App:
     # certificate to reach it): the app is in the site where all of them are set, and nowhere else (docs/inference.md §2)
     requires: tuple[str, ...] = ()
     routes: tuple[Route, ...] = ()
+    # [values]: the numbers and words its own module reads by name (its page's `values` in /me, the context's `values`;
+    # declared._values checks them)
+    values: dict = field(default_factory=dict, compare=False, hash=False)
 
     def text(self, name: str, lang: str) -> str:
         """`title`, `description`, `about` or `menu`, in `lang` if the file says it there."""
@@ -384,8 +391,8 @@ class Site:
 
     def pages_for(self, groups: set[str] | frozenset[str] = frozenset()) -> list[dict]:
         """What the shell mounts, for someone in `groups`: each app's module and the paths it draws."""
-        return [{"app": a.id, "module": a.module, "paths": list(a.pages)} for a in self.apps
-                if a.module and (not a.groups or set(a.groups) & set(groups))]
+        return [{"app": a.id, "module": a.module, "paths": list(a.pages), **({"values": dict(a.values)} if a.values else {})}
+                for a in self.apps if a.module and (not a.groups or set(a.groups) & set(groups))]
 
     def kinds_for(self, groups: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
         """Where a thing of each kind opens, for someone in `groups`."""
@@ -457,7 +464,7 @@ def _route(app_id: str, d: dict) -> Route:
     bad = set(d) - known
     if bad:
         raise SiteError(f"app {app_id}: unknown route fields {sorted(bad)}")
-    r = Route(**d)
+    r = Route(**{**d, "requires": tuple(d.get("requires", ()))})
     if not r.path.startswith("/") and r.match != "regex":
         raise SiteError(f"app {app_id}: route path {r.path!r} must start with /")
     if r.match not in MATCHES:
@@ -578,14 +585,24 @@ def _filled(value, f):  # noqa: ANN001, ANN202 — every string of the file thro
 REQUIRED = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
-def _given(d: dict, f) -> bool:  # noqa: ANN001 — f: portal.facts.Facts
-    """Whether an app is in the site on this host: one that `requires` keys of [site] is only where every one of
-    them is set (and not empty). Asked before any string of the file is filled, so that an app absent here never asks
-    for its placeholders."""
+def _given(d: dict, f, where: str = "") -> bool:  # noqa: ANN001 — f: portal.facts.Facts
+    """Whether an app (or one of its routes) is in the site on this host: one that `requires` keys of [site] is only
+    where every one of them is set (and not empty). Asked before any string of the file is filled, so that what is
+    absent here never asks for its placeholders."""
     need = d.get("requires", [])
     if not isinstance(need, list) or not all(isinstance(k, str) and REQUIRED.match(k) for k in need):
-        raise SiteError(f"app {d.get('id')!r}: requires is a list of [site] keys (lowercase letters, digits and _)")
+        where = where or f"app {d.get('id')!r}"
+        raise SiteError(f"{where}: requires is a list of [site] keys (lowercase letters, digits and _)")
     return all(f.extra.get(k) for k in need)
+
+
+def _routes_given(d: dict, f) -> dict:  # noqa: ANN001 — f: portal.facts.Facts
+    """An app with the routes this host gives what they `require` (_given); the others are left out before filling."""
+    routes = d.get("route", [])
+    if not isinstance(routes, list):
+        return d  # one() says what is wrong with it
+    kept = [r for r in routes if not isinstance(r, dict) or _given(r, f, f"app {d.get('id')!r}: route {r.get('path')!r}")]
+    return d if len(kept) == len(routes) else {**d, "route": kept}
 
 
 def one(d: dict, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
@@ -651,7 +668,7 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
     try:
         f = f or facts(str(path))
         data, absent = declared.read(path, local_file(path), f.fetched)
-        data["app"] = [d for d in data["app"] if _given(d, f)]
+        data["app"] = [_routes_given(d, f) for d in data["app"] if _given(d, f)]
         data = _filled(data, f)
     except FactError as e:
         raise SiteError(str(e)) from e

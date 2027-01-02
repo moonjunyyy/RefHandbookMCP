@@ -702,3 +702,11 @@ def test_a_record_is_renamed_as_a_copy_and_a_pointer(ws):
     out = cap_api.cap("rename", kind="policy", name="netp", new_name="netq")
     assert "stays as it is" in out and ws.caps.get("policy", "netp")["state"] == "active"
     assert ws.caps.version(ws.caps.get("script", "fetch"))["spec"]["policy"] == "netp"
+
+
+def test_review_without_a_name_reviews_everything_due_and_needs_no_kind(ws):
+    # the list's tail sends the model to cap(action='review'): with no name it reviews every kind, so it needs no kind
+    out = cap_api.cap("review")
+    assert "needs kind" not in out
+    with pytest.raises(KernelError, match="needs kind"):
+        cap_api.cap("show", name="peek")

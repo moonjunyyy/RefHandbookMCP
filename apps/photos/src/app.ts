@@ -8,7 +8,7 @@ import { t } from './i18n';
 export const styles = wears(new URL('/auth/static/blocks.css', location.origin), new URL('./app.css', import.meta.url));
 
 export default app(ctx => [
-  [/^\/photos\/?$/, async () => (await late(() => import('./libraries'))).libraries()],
+  [/^\/photos\/?$/, async () => (await late(() => import('./libraries'))).libraries(ctx)],
   [/^\/photos\/([0-9a-z_]+)\/?$/, async id => (await late(() => import('./browse'))).browse(id, ctx)],
   [/^\/photos\/([0-9a-z_]+)\/sort\/?$/, async id => (await late(() => import('./sort'))).sort(id, ctx)],
   [/^\/photos\/([0-9a-z_]+)\/policy\/?$/, async id => (await late(() => import('./policy'))).policy(id, ctx)],

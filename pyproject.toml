@@ -1,6 +1,6 @@
 [project]
 name = "refhandbookmcp"
-version = "0.38.0"
+version = "0.42.1"
 description = "A quick reference handbook for agents, served over MCP (refhandbook), and the site around it: a self-service and admin portal for OpenLDAP + MIT Kerberos (kldap backend), one sign-in, and hosted apps (portal)."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -51,3 +51,8 @@ testpaths = ["tests"]
 # ldap3 2.9.1 (its latest release) imports pyasn1's tagMap/typeMap, which pyasn1 keeps as deprecated
 # aliases. Harmless while they exist; the LDAP tests fail loudly if a pyasn1 upgrade removes them.
 filterwarnings = ["ignore:(tagMap|typeMap) is deprecated:DeprecationWarning:ldap3"]
+
+[tool.touched]  # tests/touched: which tests a change reaches (docs/tests.md)
+base = "dev"  # what branches are cut from: a failure of its own is no branch's
+# what a run makes for itself, and what a lock file already says
+passing = '(^|/)(__pycache__|node_modules|out|\.git|\.touched)/|\.log$'

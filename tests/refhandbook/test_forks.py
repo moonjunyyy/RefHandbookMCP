@@ -122,6 +122,22 @@ def test_a_forks_layers_fold_into_one_when_none_of_its_commands_runs(F):
         assert f.read() == b"second\n"
 
 
+def test_a_fold_drops_a_whiteout_that_hides_nothing_below_and_keeps_one_over_the_trunk(F):
+    # a folder only the fork's layers hold: its removed file must not stay as a bare device in the folded layer
+    put(F.trunk / "t.txt", "trunk\n")
+    command(F, "S", "s1", {"d/a.txt": "a\n", "d/b.txt": "b\n"})
+    command(F, "S", "s2", {"d/a.txt": None, "t.txt": None})
+    m = F.meta("S")
+    assert len(m["layers"]) == 1
+    layer = F._dir("S") / "layers" / m["layers"][0]
+    assert sorted(os.listdir(layer / "d")) == ["b.txt"]
+    assert is_whiteout(str(layer / "t.txt"))
+    v = View(F, "S")
+    assert not v.taken("d/a.txt") and not v.taken("t.txt") and v.taken("d/b.txt")
+    F.close("S")
+    assert trunk(F, "t.txt") is None and trunk(F, "d/b.txt") == "b\n" and trunk(F, "d/a.txt") is None
+
+
 def test_a_merge_waits_while_another_forks_command_runs_and_goes_on_when_it_ends(F):
     a = F.begin("A", "job:a1", F.sandbox / "jobs" / "a1")  # A's command runs: the trunk is a lower of it
     command(F, "B", "b1", {"b.txt": "b\n"}, alive={"job:a1"})
@@ -286,7 +302,7 @@ def test_a_fork_with_nothing_running_merges_at_the_turns_end_and_nothing_is_carr
     assert trunk(F, "x.txt") == "x\n" and F.carry("S1", "S2") is None and F.name("S2") == "S2"
 
 
-def test_the_conversation_going_on_in_a_new_session_carries_its_fork(store, monkeypatch):
+def test_a_new_session_of_the_conversation_has_a_fork_of_its_own(store, monkeypatch):
     from refhandbook import work_api, workqueue
 
     from .conftest import token
@@ -295,5 +311,5 @@ def test_the_conversation_going_on_in_a_new_session_carries_its_fork(store, monk
     monkeypatch.setattr(forks.Forks, "carry", lambda self, old, new: carried.append((old, new)))
     s = token(work_api.start())
     work_api.end(s)
-    went_on = token(workqueue.pop(s, said="and now?"))
-    assert went_on != s and carried == [(s, went_on)]
+    went_on = token(work_api.start(s, said="and now?"))
+    assert went_on != s and carried == []  # the fork is the session's (U99): the earlier one merges at its end

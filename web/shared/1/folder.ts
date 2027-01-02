@@ -9,7 +9,7 @@
 // drag opens, and 옮기기… has the tree to pick from — the second list of the same names only took the width.
 //
 // Several entries are picked by their boxes (a slide down the boxes picks a run, the head's box all), by a frame drawn
-// with the mouse over the rows, or by a press on a row (Ctrl or ⌘ one more, Shift a run), and are dragged, downloaded,
+// with the mouse over the rows, or by a press on a row (Ctrl or ⌘ one more, Shift a run: picked, or let go from one that was), and are dragged, downloaded,
 // moved or deleted together. How a folder is shown (the order, the hidden names) is the person's, kept with their account.
 //
 // A file has a page of its own, which shows what is in it (viewer.ts).
@@ -18,9 +18,10 @@ import { api, button, dialog, empty, flash, go, h, keys as pageKeys, link, menu,
 import type { Child, FilesView, Json, MenuItem, MenuSection, PageLink } from '/auth/static/site.js';
 import { t } from './i18n';
 import { copyText } from './clipboard';
-import { explorer, followed, inside, isHidden, parentOf, quietClick, toTrash, within as under } from './explorer';
+import { explorer, followed, inside, isHidden, parentOf, toTrash, within as under } from './explorer';
 import type { Entry } from './explorer';
 import { kindWord, mark, modeWord, size, stamp } from './filekind';
+import { picks, quietClick, ran } from './picks';
 import { gauge } from './room';
 import type { Room } from './room';
 import { remove, take } from './take';
@@ -242,7 +243,10 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     }
     every.checked = picked.size > 0 && picked.size === rows.length;
     every.indeterminate = picked.size > 0 && picked.size < rows.length;
+    const stood = body.getBoundingClientRect().top;
     drawHead();
+    const by = body.isConnected ? body.getBoundingClientRect().top - stood : 0;
+    if (by) window.scrollBy(0, by);  // the head took another line or gave one back: the rows stay under the hand
   }
   function pickOnly(names: Iterable<string>): void {
     picked.clear();
@@ -254,9 +258,9 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     const i = rows.findIndex(e => e.name === a), j = rows.findIndex(e => e.name === b);
     return i < 0 || j < 0 ? [b] : rows.slice(Math.min(i, j), Math.max(i, j) + 1).map(e => e.name);
   };
-  /** A press on a row or its box: that one, one more (`more`), or the run to it (`through`). */
+  /** A press of the mouse on a row: that one, one more (`more`), or the run to it (`through`): alone, or with Ctrl, or from one that was let go, added or let go (`ran`). */
   function pick(name: string, how: { more?: boolean; through?: boolean }): void {
-    if (how.through && anchor) { pickOnly([...(how.more ? picked : []), ...run(anchor, name)]); return; }
+    if (how.through && anchor) { const some = run(anchor, name); pickOnly(how.more || !picked.has(anchor) ? ran(picked, some, anchor) : some); return; }
     anchor = name;
     if (!how.more) { pickOnly([name]); return; }
     if (!picked.delete(name)) picked.add(name);
@@ -269,7 +273,6 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   const entryRow = (e: Json) => {
     const p = inside(path, e.name), opens = e.kind === 'dir' || e.kind === 'file';
     const box = h('input', { type: 'checkbox', 'aria-label': t('{name} 고르기', { name: e.name }) });
-    box.addEventListener('click', (ev: MouseEvent) => pick(e.name, { more: true, through: ev.shiftKey }));
     boxes.set(e.name, box);
     const name = opens ? link(place.href(p), markOf(e), h('span', null, e.name)) : h('span', null, mark(e), h('span', null, e.name));
     name.classList.add('file-name');
@@ -285,13 +288,12 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
       h('td', { class: 'actions' }, menuButton(() => rowMenu(e), t('{name} 의 메뉴', { name: e.name }))));
     tr.addEventListener('click', ev => {
       if ((ev.target as Element).closest('a, button, input, td.pick')) return;
-      const finger = (ev as PointerEvent).pointerType === 'touch';
-      if (finger && !picked.size) { if (opens) go(place.href(p)); return; }  // a finger's tap on the row opens it, as its name does
-      pick(e.name, { more: finger || ev.ctrlKey || ev.metaKey, through: ev.shiftKey });
+      if ((ev as PointerEvent).pointerType === 'touch') { if (opens) go(place.href(p)); return; }  // a finger's tap on the row opens it, as its name does
+      pick(e.name, { more: ev.ctrlKey || ev.metaKey, through: ev.shiftKey });
     });
     tr.addEventListener('dblclick', ev => { if (opens && !(ev.target as Element).closest('a, button, input')) go(place.href(p)); });
     onMenu(tr, () => rowMenu(e));
-    return view.drag(tr, entryOf(p, e), { handle: '.file-name', along: x => (picked.has(e.name) ? pickedEntries() : [x]) });
+    return view.drag(tr, entryOf(p, e), { handle: '.file-name', loose: 'mouse', menu: () => rowMenu(e), along: x => (picked.has(e.name) ? pickedEntries() : [x]) });
   };
   /** A row's menu: the entry's own — of a picked one among several, the pick's. */
   function rowMenu(e: Json): MenuSection[] {
@@ -332,12 +334,9 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     shown();
   }
 
-  // ── picking by a drag: down the boxes (a finger's too), or a frame drawn over the rows with the mouse ──
+  // ── picking by a drag: over the rows (picks.ts), and with the mouse a frame drawn around them from the ground beside their names ──
 
-  const rowAt = (y: number): string | null => {
-    for (const [name, tr] of trs) { const r = tr.getBoundingClientRect(); if (y >= r.top && y < r.bottom) return name; }
-    return null;
-  };
+  picks(body, { one: 'tbody tr[data-name]', id: tr => tr.dataset.name!, opens: '.file-name', picked: () => picked, pick: (now, last) => { anchor = last; pickOnly(now); }, carried: !ro, grip: 'td.pick', mouse: 'own' });
   /** Follow a pointer until it is let go: `move` at every step (true once it has become a drag), the click after a drag quiet. */
   function follow(down: PointerEvent, move: (ev: PointerEvent) => boolean, done: () => void): void {
     let dragged = false;
@@ -358,23 +357,6 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
     document.addEventListener('pointermove', step);
     document.addEventListener('pointerup', end);
     document.addEventListener('pointercancel', end);
-  }
-
-  /** Down the boxes: every row from the first to the one under the pointer takes what the first took. */
-  function sweep(down: PointerEvent): void {
-    const first = rowAt(down.clientY);
-    if (!first) return;
-    const before = new Set(picked), on = !before.has(first);
-    let last = first;
-    follow(down, ev => {
-      const now = rowAt(ev.clientY);
-      if (!now || (now === last && last === first)) return false;
-      last = now;
-      const span = run(first, now);
-      pickOnly(on ? [...before, ...span] : [...before].filter(n => !span.includes(n)));
-      anchor = first;
-      return true;
-    }, () => undefined);
   }
 
   /** A frame from where the mouse went down to where it is: the rows it touches are the pick (with Ctrl, ⌘ or Shift, added). */
@@ -399,7 +381,7 @@ export async function folderPage(place: Place, path: string): Promise<HTMLElemen
   pane.addEventListener('pointerdown', ev => {
     const on = ev.target as Element;
     if (ev.button !== 0) return;
-    if (on.closest('tbody td.pick')) { sweep(ev); return; }
+    if (on.closest('tbody td.pick')) return;  // down the boxes
     if (ev.pointerType !== 'mouse' || on.closest('a, button, input, .file-name, thead, .folder-head, tr.picked')) return;
     ev.preventDefault();  // no text is selected under the frame
     (document.activeElement as HTMLElement | null)?.blur?.();

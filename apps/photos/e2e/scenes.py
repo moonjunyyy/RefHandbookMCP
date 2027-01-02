@@ -212,14 +212,19 @@ def books(top: Path) -> None:
             put(f"만화/모험/{v if v < 4 else 10}권/{i}.jpg", comic(rng, i, n, tint))
     for i in range(1, 6):
         put(f"만화/고양이/{i}.jpg", comic(rng, i, 5, (150, 110, 170)))
+    lead = text(rng, 99)  # a series whose every part begins with the same page
+    for v, tint in enumerate(((120, 90, 170), (180, 130, 60), (70, 150, 130)), 1):
+        put(f"연재/{v}화/00.jpg", lead)
+        for i in range(1, 5):
+            put(f"연재/{v}화/{i:02}.jpg", comic(rng, 1 if i == 1 else i, 5, tint))
     for c, name in enumerate(("01 머리말", "02 본문"), 1):
         for i in range(1, 5):
             put(f"스캔/오래된 책/{name}/p{i}.jpg", text(rng, 10 * c + 2 * i, PAGE[0] * (2 if i in (2, 3) else 1)))
     # volumes kept as they were packed: one in a folder of its own, one by the name comics go by, one of two chapters
-    pale = (96, 150, 160)
+    pale, green, rose = (96, 150, 160), (110, 160, 90), (190, 110, 130)  # each its own: a wrong cover is seen
     bound(top / "묶음/탐험/1권.zip", {f"탐험 1권/{i}.jpg": comic(rng, i, 11, pale) for i in range(1, 12)}, Old)
-    bound(top / "묶음/탐험/2권.cbz", {f"{i:03}.jpg": comic(rng, i, 5, pale) for i in range(1, 6)})
-    bound(top / "묶음/탐험/10권.zip", {f"{c}화/{i}.jpg": comic(rng, i, 4, pale) for c in (1, 2) for i in range(1, 5)})
+    bound(top / "묶음/탐험/2권.cbz", {f"{i:03}.jpg": comic(rng, i, 5, green) for i in range(1, 6)})
+    bound(top / "묶음/탐험/10권.zip", {f"{c}화/{i}.jpg": comic(rng, i, 4, (rose, (150, 90, 190))[c - 1]) for c in (1, 2) for i in range(1, 5)})
     (top / "묶음/탐험/받다 만 책.zip").write_bytes((top / "묶음/탐험/2권.cbz").read_bytes()[:-3000])
 
 
@@ -265,3 +270,16 @@ def astray(top: Path, beside: Path) -> None:
         z.write(beside / "스캔" / "1권.zip", "1권.zip")
     (beside / "사진들").mkdir()
     (beside / "사진들" / "a.jpg").write_bytes(sorted((top / "음식").glob("*.jpg"))[1].read_bytes())
+
+
+def unsorted(top: Path) -> None:
+    """New photos of which the folders know nothing (round.js): five of one evening in a month with no folder, two of nothing in particular;
+    and one that is there already, sent back without what the camera wrote in it."""
+    rng = np.random.default_rng(300)
+    for i in range(5):
+        save(top / f"PXL_{2001 + i}.jpg", night(rng), datetime.fromisoformat("2024-12-24T19:00") + timedelta(minutes=9 * i), None, "Pixel 9")
+    for i, when in enumerate(("2022-06-03T10:00", "2023-09-10T16:00")):
+        save(top / f"PXL_{2011 + i}.jpg", Image.fromarray(rng.integers(0, 255, (30, 40, 3), np.uint8)).resize((W, H), Image.Resampling.NEAREST), datetime.fromisoformat(when), None, "")
+    sent = sorted((top / "20240501_제주").glob("*.jpg"))[0].read_bytes()
+    at = sent.index(b"\xff\xe1")
+    (top / "화면" / "받은 사진.jpg").write_bytes(sent[:at] + sent[at + 2 + int.from_bytes(sent[at + 2:at + 4], "big"):])

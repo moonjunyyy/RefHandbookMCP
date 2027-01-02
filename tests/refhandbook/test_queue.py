@@ -3,6 +3,7 @@
 import math
 
 import pytest
+from refhandbook.store import HandbookError
 
 from refhandbook import entry_api, graphs, server, work_api, workqueue
 from refhandbook.workqueue import QueueError
@@ -270,14 +271,15 @@ def test_an_answer_to_a_conversation_that_is_over_waits_for_it(w):
         workqueue.answer(g, [q["id"]], "the second")
     [r] = workqueue._rows(g, "SELECT * FROM k_queue WHERE lane = 'user' AND state = 'ready' AND text LIKE '%the second%'")
     assert workqueue.kept_for(g, r["id"]) == w.s
-    out = workqueue.pop(w.s, said="go on")  # the conversation goes on in its next session
+    out = work_api.start(w.s, said="go on")  # the conversation goes on in its next session
     sid = out.split("SESSION ", 1)[1].split()[0]
     assert workqueue.get(g, r["id"])["session"] == sid and workqueue.get(g, r["id"])["lane"] == "session"
 
 
-def test_the_pop_that_opens_the_next_session_shows_what_start_shows(w):
+def test_the_start_that_opens_the_next_session_shows_the_board_and_pop_opens_none(w):
     work_api.end(w.s)
-    out = workqueue.pop(w.s, said="go on")  # the user wrote again after the reply
+    assert workqueue.pop(w.s, said="go on").startswith(f"SESSION {w.s} IS OVER")  # its record, read only
+    out = work_api.start(w.s, said="go on")  # the user wrote again after the reply
     assert out.startswith("SESSION ")
     for head in ("DO (what you see", "SIGNALS (", "CAN (", "IN HAND (taken for you"):
         assert head in out, head

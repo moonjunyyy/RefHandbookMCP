@@ -1,6 +1,7 @@
 """Flows of blocks (portal/blockflow.py) and the variables in their texts (portal/variables.py), on things that are no photos:
 letters that are put into boxes. What a place of the site says of its things is the table below, and that is all it says."""
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -83,6 +84,26 @@ def test_how_two_texts_compare():
     assert ok("hasnt", "abc", "d") and ok("ends", "scan.JPG", ".jpg")
 
 
+@pytest.mark.parametrize("unseen", [" ", "\u00a0", "\u200b", "\u200e", "\ufeff", "\u202a", " \u200e "])
+def test_what_nobody_can_see_in_a_name_changes_no_answer(unseen):
+    name = f"{unseen}영수증 1{unseen}"
+    for check, value in (("starts", "영수증"), ("ends", "1"), ("same", "영수증 1"), ("like", "영수증*"), ("has", "영수증 1"), ("starts", "영수증 1")):
+        assert variables.checked(check, [name], value) == [True], check
+    assert blockflow._compared("re", [name], [r"^영수증 (\d)$"]) == ([True], [{"1": "1"}])
+    assert variables.checked("has", ["Shot 3.21\u202fPM.png", "영수증  1.jpg"], "3.21 PM") == [True, False] and variables.checked("has", ["영수증  1.jpg"], "영수증 1") == [True]
+    assert variables.checked("starts", ["[스캔] 영수증"], "영수증") == [False]
+
+
+def test_what_is_there_but_elsewhere_is_told():
+    f = lambda *of, **k: {"start": "a", "blocks": [ask("a", *of, **k), box("b", "")]}  # noqa: E731
+
+    def near(flow, id_="a"):
+        return blockflow.nearly(KIT, flow, id_, MAIL, blockflow.tried(KIT, flow, id_, MAIL)[2])
+    assert near(f(("subject", "starts", "봄호"))) == (2, "[Vol.02] 봄호 원고") and near(f(("subject", "ends", "원고"))) == (0, "")
+    assert near(f(("subject", "starts", "Re:"))) == near(f(("subject", "has", "봄호"))) == near(f(("subject", "starts", "없는 말"))) == (0, "")
+    assert near(f(("subject", "re", r"^\[(?P<머리>[^\]]+)"), ("value", "starts", "02", "머리"))) == (1, "Vol.02")
+
+
 def test_a_sum_is_a_sum_and_nothing_else():
     go = lambda text, **k: variables.summed(text, lambda n: k.get(n, ""))  # noqa: E731
     assert go("({v} - 1) // 10 * 10 + 1", v="0027") == "21" and go("{v} / 4", v="10") == "2.5" and go("-{v} % 7", v="3") == "4" and go("{v}", v="1.50") == "1.5"
@@ -143,6 +164,17 @@ def test_what_cannot_be_is_refused_in_words_and_says_which_block():
     assert blockflow.read(KIT, {"start": "m", "blocks": [make("m", "v", "text", text="x", find="(", sum="?")]})["blocks"][0] == make("m", "v", "text", text="x", find="", with_="", sum="")
 
 
+def test_where_the_blocks_were_put_is_kept_and_says_nothing():
+    f = {"start": "a", "blocks": [ask("a", ("subject", "has", "봄"), yes="b"), box("b", "봄")]}
+    laid = f | {"blocks": [b | {"at": at} for b, at in zip(f["blocks"], ([0, 1], [3, 0]))]}
+    kept = blockflow.read(KIT, laid)
+    assert [b["at"] for b in kept["blocks"]] == [[0, 1], [3, 0]] and blockflow.read(KIT, kept) == kept
+    assert blockflow.unlaid(kept) == blockflow.read(KIT, f) and "at" not in json.dumps(blockflow.read(KIT, f))
+    for bad in ([0], [0, -1], [0, 200], [0, 1.5], [True, 0], "0,1", None):
+        with pytest.raises(FlowError):
+            blockflow.read(KIT, f | {"blocks": [f["blocks"][0] | {"at": bad}, f["blocks"][1]]})
+
+
 def test_what_does_not_change_is_worked_out_once_and_a_pattern_has_its_time(monkeypatch):
     things = Letters(*MAIL)
     where = blockflow.conditions(KIT, {"of": [dict(zip(("field", "op", "value"), VOL)), {"field": "subject", "op": "has", "value": "호"}]})
@@ -165,3 +197,22 @@ def test_the_tables_say_all_a_page_needs():
     assert d["fields"][2]["ops"][0]["choices"] == [["하나", "하나"], ["가게", "가게"], ["둘", "둘"]]
     m = next(b for b in d["blocks"] if b["id"] == "make")
     assert [p["type"] for p in m["params"]] == ["name", "choice", "text", "regex", "text", "sum"] and m["params"][4]["only"] == {"how": ["replace"]} and m["params"][4]["more"] == "find"
+
+
+def test_a_condition_may_tell_large_and_small_letters_apart():
+    kit = replace(KIT, cased=True)
+    things = Letters(("IMG_1.JPG", "", 1), ("img_1.jpg", "", 2), ("Img_2.jpg", "", 3))
+    known = Known(kit, things, range(3))
+    ok = lambda op, value, case=True: blockflow.holds(kit, blockflow.conditions(kit, {"of": [{"field": "subject", "op": op, "value": value, "case": case}]}), known)[0]  # noqa: E731
+    for op, value, apart in (("has", "IMG", [True, False, False]), ("hasnt", "IMG", [False, True, True]), ("starts", "img", [False, True, False]), ("ends", ".JPG", [True, False, False]),
+                             ("like", "I*.jpg", [False, False, True]), ("re", "^[A-Z]+_", [True, False, False])):
+        assert ok(op, value) == apart and ok(op, value, False) == [op != "hasnt"] * 3, op
+    # it is kept as it was said, offered where it can be, and nowhere where the place has none of it
+    kept = lambda k, op: blockflow.conditions(k, {"of": [{"field": "subject", "op": op, "value": "a", "case": True}]})["of"][0]  # noqa: E731
+    assert kept(kit, "has")["case"] is True and "case" not in kept(KIT, "has")
+    offered = lambda k: {o["id"] for f in blockflow.tables(k)["fields"] for o in f["ops"] if o.get("cased")}  # noqa: E731
+    assert offered(kit) == {"has", "hasnt", "starts", "ends", "like", "re"} and not offered(KIT)
+    # and how many it loses by that is said
+    flow = {"start": "q", "blocks": [{"id": "q", "kind": "ask", "if": {"of": [{"field": "subject", "op": "starts", "value": "img", "case": True}]}}]}
+    said = blockflow.tried(kit, flow, "q", things)[2]
+    assert blockflow.nearly(kit, flow, "q", things, said, case=True) == (2, "IMG_1.JPG")

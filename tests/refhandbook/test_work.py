@@ -76,20 +76,19 @@ def test_no_write_without_a_session_and_none_after_its_end(hb):
 
 
 def test_a_conversation_that_goes_on_after_its_session_ended_gets_the_next_one(w):
-    """end closes a session before each reply; the user writes again, and what the procedure says to call is pop(said=…)."""
+    """end closes a session before each reply; the user writes again, and start(session, said=…) opens the next one —
+    pop takes the queue's items and opens no session."""
     work_api.end(w.s)
-    with pytest.raises(HandbookError, match=rf"no open session '{w.s}' \(it ended at .*pop\(session, said=…\) opens the next one"):
-        workqueue.pop(w.s)
-    out = workqueue.pop(w.s, said="and now the second part")
+    record = workqueue.pop(w.s, said="and now the second part")  # its record may be read; it is not taken over (U76)
+    assert record.startswith(f"SESSION {w.s} IS OVER (it ended at ") and "nothing was taken, queued or opened" in record
+    out = work_api.start(w.s, said="and now the second part")
     new = token(out)
-    assert new != w.s and out.startswith(f"SESSION {new} ({w.s} is over: this conversation goes on in {new})\n")
+    assert new != w.s and out.startswith(f"SESSION {new} ({w.s} is over: this conversation goes on in {new})")
     assert "sys-intake" in out and "and now the second part" in out
     work_api.add(new, "claim", "x holds", "geo", by="user")
     work_api.end(new)
     out = work_api.start(new, said="a third")
     assert out.startswith(f"SESSION {token(out)} ({new} is over") and token(out) != new and "a third" in out.split("IN HAND")[1]
-    out = work_api.start("S9-gone")  # start refuses nobody
-    assert "'S9-gone' is no session of this store" in out.splitlines()[0]
 
 
 def test_a_session_not_used_for_long_is_over_and_the_conversation_goes_on_in_the_next(w):
@@ -190,6 +189,8 @@ def test_evidence_is_short_and_a_state_is_one_of_the_types(w):
         w.add("claim", "x holds", evidence="e" * 401)
     with pytest.raises(WorkError, match="'on' is not a state of a claim: one of open, true"):
         w.add("claim", "x holds", state="on")
+    with pytest.raises(WorkError, match="'on' is not a state of an unknown: one of isolated, superseded"):
+        w.add("unknown", "x is not known", state="on")
     with pytest.raises(WorkError, match="type is one of directive, criterion"):
         w.add("ledger", "x holds")
     with pytest.raises(WorkError, match="by is user, model, or entailed"):
@@ -321,7 +322,8 @@ def test_a_session_that_wrote_nothing_ends_and_only_an_open_directive_is_carried
     with pytest.raises(WorkError, match="only an open directive is carried"):
         work_api.carry(w.s, w.add("object", "the chart", by="user"), "why")
     idle = Work(w.hb)
-    assert idle.end() == f"ENDED {idle.s}: 0 nodes changed"
+    out = idle.end()  # what it did not do stays in the queue for another session (U96), the intake of its message too
+    assert out.startswith(f"ENDED {idle.s}: 0 nodes changed\nHANDED ON (shared lane") and "card: sys-intake" in out
 
 
 def test_what_the_model_writes_cannot_stand_under_the_users_line(w):
@@ -422,3 +424,13 @@ def test_an_item_whose_lease_ran_out_is_said_to_wait_without_being_written(w):
         w.g.db.execute("UPDATE k_queue SET state = 'leased', lease_session = ?, lease_until = 1 WHERE id = ?", (w.s, i))
     before = w.g.db.total_changes
     assert f"{i} draw it" in workqueue.have_line(w.g, w.s).split("next ")[1] and w.g.db.total_changes == before
+
+
+def test_several_quoted_turns_of_one_chat_are_a_locator_not_a_history(w):
+    """Report 600d718f4fb7: 'turn 2 "…", turn 4 "…"' under one chat: locator is where the words are, not their history."""
+    w.add("directive", "quoted at several turns", evidence='chat:abc turn 2 "레이텍은 출력용", turn 4 "항을 정점"')
+    w.add("directive", "a reworded history", evidence="chat:abc turn 2 said X; turn 4 changed it to Y")
+    w.add("directive", "sessions told one after another", evidence='session 3 “first”, session 5 then')
+    out = entry_api.open_node("geo")
+    assert "U1: its evidence holds a history" not in out
+    assert "U2: its evidence holds a history" in out and "U3: its evidence holds a history" in out

@@ -10,6 +10,7 @@ import { button, choice, DEFAULTS, editedColors, flash, frame, h, IMAGE, LANGS, 
 import type { FontKind, LookChoice, LookKind, LookPrefs, Prefs } from '/auth/static/site.js';
 import { t } from '../i18n/site';
 import { paletteEditor } from '../lib/palette-editor';
+import { ruler as measure } from '../lib/ruler';
 
 /** The languages to choose from: the browser's, or one of the site's (each named in its own). */
 const languages = (): [string, string][] => [['auto', t('브라우저 언어 따르기')], ...LANGS];
@@ -97,16 +98,24 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     }
     return [dot, c.label];
   };
+  /** The six colours of a set, as the accent in force makes them (theme.css .set-dots): one of the choices, or the set in force. */
+  const dots = (c?: LookChoice) => {
+    const el = h('span', { class: c ? 'set-dots choice' : 'set-dots', 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i')));
+    for (const [k, v] of Object.entries(c?.tokens ?? {})) el.style.setProperty('--' + k, v);
+    return el;
+  };
+  const face = (kind: LookKind, c: LookChoice) => (kind === 'palette' ? swatch(c) : kind === 'colorset' ? [dots(c), c.label] : c.label);
   /** A kind of the look: its choices in a tray (the first is theme.css's own), and the way back to it. */
-  const lookValue = (kind: LookKind, label: string) => {
+  const lookValue = (kind: LookKind, label: string, says?: string) => {
     const choices = frame.look[kind] ?? [];
     if (choices.length < 2) return false;
     const custom = (kind === 'palette' && prefs.look.accent !== undefined) || (kind === 'corner' && prefs.look.radius !== undefined);
     const cur = custom ? '' : choices.find(c => c.id === prefs.look[kind])?.id ?? choices[0].id;
-    return h('div', { class: 'value' }, h('span', { class: 'label' }, label),
-      choice(choices.map(c => [c.id, kind === 'palette' ? swatch(c) : c.label]), cur,
+    const tray = choice(choices.map(c => [c.id, face(kind, c)]), cur,
              v => void keepLook(kind, { [kind]: v === choices[0].id ? undefined : v,
-               ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), { 'aria-label': label, 'data-look': kind }),
+               ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), { 'aria-label': label, 'data-look': kind });
+    return h('div', { class: 'value' }, h('span', { class: 'label' }, label),
+      says ? h('div', null, tray, h('small', { class: 'muted' }, says)) : tray,
       cur !== choices[0].id ? button(t('기본값으로'), () => keepLook(kind, { [kind]: undefined,
         ...(kind === 'palette' ? { accent: undefined } : kind === 'corner' ? { radius: undefined } : {}) }), 'link') : h('span'));
   };
@@ -131,7 +140,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     h('div', { class: 'look-sample' },
       h('strong', null, t('모양 미리보기')),
       h('span', { class: 'muted small' }, t('색, 글꼴, 글자 크기와 모서리가 사이트 전체에 적용됩니다.')),
-      h('span', { class: 'look-sample-accent' }, t('강조 색'))));
+      h('span', { class: 'look-sample-accent' }, t('강조 색')), dots()));
   const updatePreview = (change: LookPrefs) => {
     const tokens = lookTokens(frame.look, { ...prefs.look, ...change });
     const scheme = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -214,6 +223,7 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
         controls.inert = false;
       }
     }),
+    lookValue('colorset', t('색 묶음'), t('나란히 놓인 것을 구별하는 여섯 색입니다. 강조색을 따라 바뀝니다.')),
     lookValue('corner', t('모서리')),
     slider('radius', t('모서리 둥글기'), '%', 100, prefs.look.radius
       ?? Math.round((Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--radius'), 10) || 0) / .24)),
@@ -228,20 +238,26 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
     initialImage && slider('imageBlur', t('배경 흐림'), 'px', 30, prefs.look.imageBlur ?? 0),
     initialImage && slider('imageDim', t('배경 어둡기'), '%', 100, prefs.look.imageDim ?? 25),
     h('div', { class: 'settings-footer' },
-      button(t('모양을 기본값으로'), () => save({ theme: DEFAULTS.theme, look: prefs.look.columns ? { columns: prefs.look.columns } : {} }, '#theme', undefined, true), 'secondary')));
+      button(t('모양을 기본값으로'), () => save({ theme: DEFAULTS.theme, look: { ...(prefs.look.columns ? { columns: prefs.look.columns } : {}), ...(prefs.look.row ? { row: prefs.look.row } : {}) } }, '#theme', undefined, true), 'secondary')));
+  // how many the main page has in this window, where that is fewer than were chosen
+  const { el: ruler, columns } = measure(), few = h('p', { class: 'small muted', role: 'status', hidden: true });
+  const room = (): void => { const want = prefs.look.columns ?? 0, n = columns(); few.hidden = want <= n; few.textContent = few.hidden ? '' : t('이 창에는 {n}칸까지 들어갑니다. 창을 넓히면 {want}칸이 됩니다.', { want, n }); };
   const layout = cols.length > 1 && section(t('홈 배치'),
     h('div', { class: 'value' }, h('span', { class: 'label' }, t('홈 칸 수')),
       choice(cols.map(n => [String(n), n ? t('{n}칸', { n }) : t('자동')]), String(cols.includes(prefs.look.columns ?? 0) ? prefs.look.columns ?? 0 : 0),
         v => void keepLook('columns', { columns: Number(v) || undefined }), { 'aria-label': t('홈 칸 수'), 'data-look': 'columns' }),
       prefs.look.columns ? button(t('기본값으로'), () => keepLook('columns', { columns: undefined }), 'link') : h('span')),
+    few, lookValue('row', t('줄 높이')),
     h('a', { href: '/' }, t('홈에서 배치 확인')));
   controls.append(appearance);
-  if (layout) controls.append(layout);
+  if (layout) { layout.id = 'home'; controls.append(layout); }
   controls.append(section(t('일반'),
     value('lang', t('언어'), languages(), () => location.reload()),
     value('start', t('시작 페이지'), starts())));
   replace(main(), pageHead(t('설정')), status, controls,
-    frame.version && h('p', { class: 'settings-version small' }, ref('notices', '', t('버전 {version}', { version: frame.version }))));
+    frame.version && h('p', { class: 'settings-version small' }, ref('notices', '', t('버전 {version}', { version: frame.version }))), ruler);
+  new ResizeObserver(room).observe(ruler);
+  if (!focus && location.hash === '#home') document.getElementById('home')?.scrollIntoView();
   for (const field of controls.querySelectorAll('select')) field.id = field.name;
   if (focus) controls.querySelector<HTMLElement>(focus)?.focus();
   // what the apps add, each its own section under the site's (§1.9): the page names none of them

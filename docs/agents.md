@@ -276,6 +276,8 @@ loop:
       result = dispatch(call)                   # sandbox | knowledge | team tools
       spill large output to runs/…/spill/, return head + tail + path
   if budget low:   inject card ag-x-budget (digest, finish)
+  if one turn is left: say so; that turn offers finish alone (and a chat's reply), and a turn with
+                   no call is taken as finish 'partial' with the text it wrote (Ctx.closing)
   if no progress for K steps: inject ag-x-stuck
   if finish() succeeded (close rules passed): free slot, wake parent, end
 ```
@@ -429,6 +431,38 @@ routes) reads as a flow of one team block on the route that leads, its helpers o
 migrated so when the store is opened, and a run's `recipe` (to start it again) is always a flow.
 Claude asking for a run from a preset (`agent_run(preset=...)`) gets the preset's flow; its approval
 shows the blocks and sets only the limits. `{date}`/`{time}` fill in the input and the commands.
+
+**A block in a RefHandbook session** (2026-12-30, local-inference U44). A block may say `handbook`: `true`, or
+`{session, said}` (`flows._handbook`). Its agent then works in the user's RefHandbook as a conversation of theirs does:
+
+| when | what the runner does (agents/crew.py) |
+|---|---|
+| the agent's first brief | opens a session as `start` does (`work_api.opened`): going on from the run's last session, else the block's `session` (an earlier conversation's last, which is over), with `said` (the user's words) for its intake. It takes none of the other conversations' review seats (U40). The brief carries the server's orders (`instructions.py`, the text a conversation is given) and what start showed |
+| each step | the agent has the handbook's tools beside its own: pop, ack, push, add, set, link, unlink, carry, refs, open_node, tree, query, entry_node, ref, unref, tag, bookmark, memo — the server's functions, run on the run's store (`graphs.within`) under the crew's lock, with the session filled in when the agent leaves it out. Not start, end or delete_node |
+| the agent ends (finished, failed, cancelled) | ends the session (`hb_ended` on the agent): what it pushed and did not do goes to the shared lane, as at any conversation's end |
+
+The agent keeps the session (`hb_session`) and the run the last one (`session`, on the run's page and in
+`GET runs/{run}`), so the next run can go on from it: the site's chat does so turn by turn (docs/inference.md §6).
+The flow editor does not draw the field yet; a preset saved there keeps none.
+
+**A chat's block** (2026-12-30, local-inference U48 · U49 · U50 · U51). Two more fields of a block, both the site's chat's
+(docs/inference.md §6); the flow editor draws neither yet.
+
+| field | what follows (agents/crew.py, providers.py) |
+|---|---|
+| `reply: {every, thinking}` (or `true`: `{every: 0, thinking: false}`) | the agent (attribute `chat`, the two) has the tool `reply(text)`: the text is the chat's answer, shown the moment it is called (`reply` on the agent), and the work left (the handbook's) goes on after it; `finish` with no text hands the reply in. Every turn of it is streamed (Options.live: server-sent events, `http.Client.stream`): what it has written so far — its text, or what it has written of reply's `text`, read out of the arguments as they come — is kept on the agent as `live`, at most every `every` seconds (0: at each piece), and the names of the step's calls as `doing`. With `thinking` its provider is asked to show its thinking (Options.think: Claude `thinking: {type: adaptive, display: summarized}`, OpenAI `reasoning.summary: auto`, Gemini `thinkingConfig.includeThoughts`; an OpenAI-compatible server sends its `reasoning_content` or `reasoning` unasked), and what it shows — a summary, as the provider writes it — is kept as `thinking`, the steps' one after another; a model that refuses the ask (a 400 that names the field) is not asked again. A stream that does not read as its provider's is asked again whole. `GET runs/{run}`'s tree gives the four on the block. The caller says both numbers (the chat: its app's `[values]`); the runner has none of its own |
+| `safety: {category: threshold}` | Gemini's safety filters (providers.GEMINI_SAFETY: the categories and thresholds as its API names them, in the agents' options as `safety.gemini`; a category not set keeps the model's default, Off from Gemini 2.5 on). The block's agent and every helper under it are asked with them (Options.safety, Crew._safety); a category the model refuses (a 400 naming it) is left out for that model from then on. Another provider has none, and is sent none |
+| `sampling: {temperature, top_p, max_output}` | How the block's model samples (the site's chat: its settings, docs/inference.md): `temperature` 0–2, `top_p` 0–1, `max_output` a whole number of tokens (unset: providers.Options' 16000); one not set is the provider's own. Sent under each provider's names (Adapter.sampling_paths: Gemini's `generationConfig.temperature`/`topP`). The block's agent and every helper under it are asked with them (Crew._nearest); a field the model refuses (a 400 naming it: Claude's newer models take temperature or top_p, not both, and with thinking on only temperature 1; OpenAI's reasoning models neither) is left out for that model from then on, and where both are named top_p goes |
+| `pictures: [path, …]` | up to MAX_PICTURES (8: the runner's bound on one block, as MAX_STEPS is on a flow) files of the workspace (`/work/…`) shown to the agent as pictures with its first brief: png, jpg, gif, webp, PICTURE_BYTES (3.75 MB: 5 MB as base64, Claude's bound) each at most. What cannot be shown is said in the brief |
+
+Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
+path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything
+else is not in its sandbox — rather than read as runs/<id>/<path>; its brief names every mount of its policy, read-only
+ones too (2026-12-31, local-inference U54, T86). Any agent's `read` of a picture file shows it the picture rather than its
+bytes (the call's result says so). A
+picture goes where the provider takes one: Claude an image block, inside the tool_result for a call's; Gemini an
+inlineData part after the function responses; OpenAI (both formats) a user message after the tool outputs. The
+pictures stay in the agent's transcript as the provider took them.
 
 ## 7. The sandbox: Linux primitives only
 
@@ -661,7 +695,7 @@ branches side by side. The rest is read where it stands.
 | Prompt injection raises authority | A model writes `proposed` only. It cannot write grants, slots or tickets, or the `occupies`/`consumes` edges. |
 | Cross-user access | A store and a run directory per uid. The runner opens a run's store by the uid in the run's path, and the launcher binds only that run's tree. |
 | An agent plants git config or hooks in a repository | Git runs on a repository only inside the sandbox (branches), with hooks off; the runner never runs git on a repository an agent could write. |
-| Runaway cost | Budget in the grant, enforced by the runner before every call, plus tickets. `ag-x-budget` forces wrap-up at 90 %. |
+| Runaway cost | Budget in the grant, enforced by the runner before every call, plus tickets. `ag-x-budget` forces wrap-up at 90 %; the last turn offers finish alone, so a run out of turns hands in what it has (`partial`) instead of being cancelled with nothing. |
 | Runaway resources | cgroup limits per call, `cgroup.kill` on timeout, `disk_mb`. |
 | Data goes to a provider | Only to the providers the user registered and allowed in the grant. |
 

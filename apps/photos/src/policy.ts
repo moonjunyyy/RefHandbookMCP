@@ -2,15 +2,18 @@
 // rules and the conditions can be is the service's, portal/photorules.py). While it is changed it is counted on the photos already
 // put away, a photo that waits can be followed down it, and nothing is kept until the person keeps it.
 
-import { act, ApiError, button, dialog, flash, go, h, help, keys, main, message, moment, num, replace, section, tag, title } from '/auth/static/site.js';
+import { act, ApiError, button, flash, go, h, help, keys, main, message, moment, num, onMenu, replace, section, tag, title } from '/auth/static/site.js';
 import type { AppContext, Json } from '/auth/static/site.js';
 import { editor } from '/apps/site/shared/1/blocks.js';
 import type { Block, Tried } from '/apps/site/shared/1/blocks.js';
 import { t } from './i18n';
 import { folders } from './folders';
 import { kitOf } from './kit';
-import { bookish, folderName, head, pageOf, percent, photos, thumb } from './lib';
+import { names } from './names';
+import { bookish, cell, folderName, hand, head, menuOf, openPhoto, pageOf, pathOf, percent, photos, within } from './lib';
+import { forget, rename } from './put';
 import type { Library, Photo, To } from './lib';
+import { WAY } from './signs';
 
 interface Trial { n: number; first?: number; shown?: number; fresh?: { first: number; shown: number }; sure?: { score: number; share: number; right: number } | null;
                   arrows?: Record<string, number>; blocks?: Record<string, [number, number]> }
@@ -18,6 +21,7 @@ const PAUSE = 450;  // ms of quiet before a change is counted
 interface Went { id: number; to: To[]; way: [string, string][]; got: Record<string, string> }
 
 export async function policy(id: string, ctx: AppContext): Promise<void> {
+  within(ctx);
   let lib: Library = await photos.get(`/${id}`);
   const d = await photos.get(`/${id}/policy`);
   let kept = JSON.stringify(d.policy), trial: Trial = d.trial, before: Trial | null = null;
@@ -93,8 +97,12 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   function drawStrip(): void {
     const p = waiting.find(x => x.id === followed), got = Object.entries(went?.got ?? {}).filter(([k, v]) => v && !/^\d/.test(k));
     strip.hidden = !waiting.length;
+    const turn = (x: number): void => follow(x === followed ? null : x);
+    const row = h('ul', { class: 'shots strip' }, waiting.map(x => onMenu(cell(id, x, { pick: true, picked: x.id === followed, open: () => openPhoto(lib, waiting, x, [{ sign: WAY, label: t('이 사진으로 따라가 보기'), run: (y, shut) => { const z = waiting.find(w => pathOf(lib, w) === y.path); shut(); if (z) follow(z.id); } }]) }),
+      () => menuOf(lib, waiting, x, { own: [{ items: [{ label: x.id === followed ? t('그만 따라가기') : t('이 사진으로 따라가 보기'), run: () => turn(x.id) }] }] }))));
+    hand(row, { begun: () => false, single: true, picked: () => (followed === null ? [] : [followed]), pick: now => { for (const x of now) turn(x); } })();
     replace(strip, h('span', { class: 'small muted' }, t('사진 한 장으로 따라가 보기')),
-      h('ul', { class: 'plain strip' }, waiting.map(x => h('li', null, h('button', { type: 'button', class: 'strip-one', 'aria-pressed': String(x.id === followed), title: x.name, 'aria-label': x.name, onclick: () => follow(x.id === followed ? null : x.id) }, thumb(id, x.id))))),
+      row,
       p && h('p', { class: 'small strip-said' }, h('code', null, p.name), ' → ', went?.to.length ? went.to.slice(0, 3).map((to, i) => [i > 0 && ', ', h(i ? 'span' : 'b', { class: i ? 'muted' : null }, folderName(to.folder)), to.new && [' ', tag(t('새 폴더'))]]) : h('span', { class: 'muted' }, t('제안할 폴더가 없습니다.'))),
       p && got.length > 0 && h('p', { class: 'small caught' }, got.map(([k, v]) => h('span', null, h('span', { class: 'muted' }, `${k} `), v))));
   }
@@ -108,11 +116,13 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     const said_ = (p: typeof some[number]): HTMLElement[] => (b.kind === 'folder' ? [h('span', null, '→ ', p.caught[''])] : gives.filter(k => p.caught[k]).map(k => h('span', null, h('span', { class: 'muted' }, `${k} `), p.caught[k])));
     return { known: r.known, el: [
       h('p', { class: 'small' }, h('b', null, t('{n}장', { n })), ' ', b.kind === 'ask' ? t('이 맞습니다 (여기 오는 {n}장 가운데)', of) : b.kind === 'make' ? t('에 값이 생깁니다 (여기 오는 {n}장 가운데)', of) : t('의 폴더가 정해집니다 (여기 오는 {n}장 가운데)', of)),
-      some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, thumb(id, p.id), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
+      r.near && h('p', { class: 'small muted found-near' }, t('이 글자가 있지만 그 자리(맨 앞이나 맨 끝)가 아닌 사진 {n}장:', { n: num(r.near.n) }), ' ', h('code', null, r.near.text)),
+      r.cased && h('p', { class: 'small muted found-near' }, t('대소문자를 나누지 않으면 더 맞는 사진 {n}장:', { n: num(r.cased.n) }), ' ', h('code', null, r.cased.text)),
+      some.length > 0 && h('ul', { class: 'plain found-some' }, some.map(p => h('li', null, h('ul', { class: 'shots found-one' }, onMenu(cell(id, p, { open: () => openPhoto(lib, some, p) }), () => menuOf(lib, some, p))), h('span', null, h('code', null, p.name), h('span', { class: 'small caught' }, said_(p)))))) ] };
   }
   function drawBar(): void {
     const changed = dirty();
-    replace(bar, changed && button(t('저장'), keep), flow.canBack() && button(t('되돌리기'), flow.back, 'secondary'), changed && h('span', { class: 'small muted', role: 'status' }, t('저장하지 않은 변경이 있습니다.')),
+    replace(bar, changed && button(t('저장'), keep), flow.canBack() && button(t('되돌리기'), flow.back, 'secondary'), flow.byHand() && button(t('자동 정렬'), flow.arrange, 'secondary'), changed && h('span', { class: 'small muted', role: 'status' }, t('저장하지 않은 변경이 있습니다.')),
       !flow.flow().start && button(t('첫 블록 추가…'), b => { flow.add(b); }));
     bar.hidden = !bar.childElementCount;
   }
@@ -122,13 +132,8 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
     flash('ok', t('정리해 둔 폴더에 맞춰 새로 짰습니다. 마음에 들면 저장하세요.'));
   }
 
-  async function rename(): Promise<void> {
-    const name = h('input', { type: 'text', value: lib.name, maxlength: 60 });
-    if (await dialog(t('이름 바꾸기'), h('label', null, t('이름'), name), { ok: t('저장') }) && name.value.trim()) await act(null, async () => { await photos.patch(`/${id}`, { name: name.value }); lib = await photos.get(`/${id}`); drawPage(); });
-  }
-  async function forget(): Promise<void> {
-    if (await dialog(t('사진 폴더에서 빼기'), h('p', null, t('사진과 폴더는 그대로 있습니다. 이 화면과 정책, 살펴본 결과만 지웁니다.')), { ok: t('빼기'), danger: true })) await act(null, async () => { await photos.del(`/${id}`); kept = JSON.stringify(flow.flow()); go('/photos'); });
-  }
+  const named = (): Promise<void> => rename(lib, async () => { lib = await photos.get(`/${id}`); drawPage(); });
+  const gone = (): Promise<void> => forget(lib, () => { kept = JSON.stringify(flow.flow()); go('/photos'); });
   const lately = h('ul', { class: 'plain moves' });
   async function drawMoves(): Promise<void> {
     const { moves } = await photos.get(`/${id}/moves`);
@@ -145,8 +150,8 @@ export async function policy(id: string, ctx: AppContext): Promise<void> {
   }
   drawPage();
   const places = folders(() => lib, next => { lib = next; drawPage(); if (!bookish(lib)) count(true); });
-  replace(main(), top, page, places, section(t('옮긴 기록'), lately),
-    h('p', { class: 'actions' }, button(t('이름 바꾸기…'), rename, 'secondary'), button(t('사진 폴더에서 빼기…'), forget, 'secondary danger-text')));
+  replace(main(), top, page, places, await names(() => lib), section(t('옮긴 기록'), lately),
+    h('p', { class: 'actions' }, button(t('이름 바꾸기…'), named, 'secondary'), button(t('사진 폴더에서 빼기…'), gone, 'secondary danger-text')));
   void drawMoves();
   ctx.guard(page, dirty);
   if (!bookish(lib)) {

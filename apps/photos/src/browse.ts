@@ -4,7 +4,7 @@
 // like any other: what the files app does with one — download, move, rename, delete, send into a folder — is done here too, by
 // the same file view (web/shared/1/explorer.ts), and each is a press away there.
 
-import { act, api, button, choice, dialog, empty, flash, go, h, keys, main, menu, menuButton, message, num, onMenu, replace, tag, title } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
@@ -18,13 +18,14 @@ import { NONE, conditions, reads } from '/apps/site/shared/1/conditions.js';
 import type { Kit, Where } from '/apps/site/shared/1/conditions.js';
 import { kitOf } from './kit';
 import { t } from './i18n';
-import { bookish, cell, fileHref, filesOf, folderName, fullOf, head, openPhoto, pageOf, pathOf, photos, pickFolder, setPicked, thumb } from './lib';
+import { bookish, cell, fileHref, filesOf, folderName, fullOf, hand, head, openPhoto, pageOf, pathOf, percent, photos, pickFolder, thumb } from './lib';
 import type { Library, Photo } from './lib';
+import { saidOf } from './put';
+import { AWAY, FILE, LIKE, MOVE } from './signs';
 import { asking, helping, helps, setHelps } from './look';
 import { above, nameOf, nodeOf, under, ways, zipOf } from './tree';
 import type { Node } from './tree';
 
-const LIKE = 'M4 8h9v9H4zM11 8V5h9v9h-3', MOVE = 'M3 7h6l2 2h10v9H3zM10 13.5h6M13.5 11l2.5 2.5-2.5 2.5', FILE = 'M7 3h7l4 4v14H7zM14 3v4h4', AWAY = 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5.5M13.5 11v5.5';
 const TRASH = '.trash';  // of the storage place (portal/filecore.py)
 const PAGE = 120, LIKELY = 200;
 let was = '';  // the folder that was shown last: going up, one sees where one came from
@@ -33,7 +34,8 @@ let was = '';  // the folder that was shown last: going up, one sees where one c
 export async function move(lib: Library, some: { id: number; to: string; own?: boolean }[], after: () => void): Promise<boolean> {
   const r = await photos.post(`/${lib.id}/move`, { moves: some });
   if (r.left.length) void dialog(t('{n}장은 그대로 두었습니다', { n: r.left.length }), h('ul', { class: 'plain small' }, r.left.slice(0, 20).map((x: { path: string; why: string }) => h('li', null, h('code', null, x.path.split('/').pop()), ' ', x.why))), { justClose: true });
-  if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }), { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
+  const said = saidOf(r.named);
+  if (r.moved) flash('ok', t('사진 {n}장을 옮겼습니다.', { n: r.moved }) + said, { label: t('되돌리기'), run: () => void act(null, async () => { await photos.post(`/${lib.id}/undo`, { batch: r.batch }); after(); }) });
   return r.moved > 0;
 }
 
@@ -48,7 +50,6 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   if (came && !reading) { if (came.folder !== folder) history.replaceState(history.state, '', `${pageOf(id)}?${new URLSearchParams({ folder: folder = came.folder })}`); upTo = came.page + 1; }
   forget();
   const picked = new Set<number>();
-  let anchor = -1;
 
   const grid = h('ul', { class: 'shots' }), bar = h('div', { class: 'shots-bar' }), end = h('div', { class: 'shots-end' }), note = h('div');
   const way = h('nav', { class: 'crumbs', 'aria-label': t('폴더의 길') }), tiles = h('ul', { class: 'covers' }), list = h('div'), page = h('div', { class: 'photos-page' }), help = h('div');
@@ -78,8 +79,8 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
       if (named) { upTo = d.at === null || d.at === undefined ? 0 : d.at + 1; named = ''; }
       const next = d.photos as Photo[], from = all.length, book = asBook();
       all = [...all, ...next];
-      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: book || zipOf(p.folder) ? undefined : pick, picked: picked.has(p.id), marks: book && h('span', { class: 'shot-no' }, from + i + 1) }), photoOf(p),
-        { handle: '.shot-open', along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
+      grid.append(...next.map((p, i) => onMenu(tree.drag(cell(id, p, { open: show, pick: !zipOf(p.folder), picked: picked.has(p.id), marks: book ? h('span', { class: 'shot-no' }, from + i + 1) : p.near !== undefined && h('span', { class: 'shot-sure', title: t('닮은 정도') }, percent(p.near)) }), photoOf(p),
+        { handle: '.shot-open', loose: 'none', menu: () => photoMenu(p), along: e => (picked.has(p.id) ? pickedPhotos().map(photoOf) : [e]) }), () => photoMenu(p))));
       if (upTo && (all.length >= upTo || all.length >= total)) { const at = grid.children[upTo - 1]; upTo = 0; at?.classList.add('came'); at?.scrollIntoView({ block: 'center' }); }
       drawNote(); drawBar();
     } catch (e) { if (mine === turn) { replace(note, empty(message(e))); total = 0; } } finally { loading = false; }
@@ -94,7 +95,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     turn++; loading = false; all = []; total = 0; picked.clear();
     if (!stood) replace(grid);
     grid.inert = stood > 0;
-    for (const el of grid.children) setPicked(el, false);
+    showPicked();
     drawWay(); drawTiles(); drawBar();
     grid.classList.toggle('pages', asBook());
     void more();
@@ -147,14 +148,9 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     if (ctx.move(readHref(lib, of))) await open(lib, ctx, of, byTime ? null : at, true);
   }
 
-  function pick(p: Photo, on: boolean, through: boolean): void {
-    const at = all.indexOf(p), run = through && anchor >= 0 ? all.slice(Math.min(anchor, at), Math.max(anchor, at) + 1) : [p];
-    for (const x of run) { if (on) picked.add(x.id); else picked.delete(x.id); }
-    anchor = at;
-    for (const el of grid.children) setPicked(el, picked.has(Number((el as HTMLElement).dataset.photo)));
-    drawBar();
-  }
-  const pickNone = (): void => { picked.clear(); for (const el of grid.children) setPicked(el, false); drawBar(); };
+  const pick = (now: Iterable<number>): void => { const next = [...now]; picked.clear(); for (const x of next) picked.add(x); showPicked(); drawBar(); };
+  const showPicked = hand(grid, { picked: () => picked, pick, carried: !lib.ro });
+  const pickNone = (): void => pick([]);
   const pickedPhotos = (): Photo[] => all.filter(p => picked.has(p.id));
 
   // ── photos and folders as the files they are ──
@@ -165,7 +161,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const likeIt = (x: number): void => to({ like: x, folder: '' });
   const photoMenu = (p: Photo): MenuSection[] => {
     const some = pickedPhotos();
-    return !picked.has(p.id) || some.length < 2 ? tree.menu(photoOf(p)) : [{ title: t('{n}장 고름', { n: some.length }), items: [
+    return !picked.has(p.id) || some.length < 2 ? [{ items: [{ label: t('크게 보기'), run: () => show(p) }] }, ...tree.menu(photoOf(p))] : [{ title: t('{n}장 고름', { n: some.length }), items: [
       { label: t('내려받기'), detail: 'zip', run: () => take(filesOf(lib), some.map(x => pathOf(lib, x)), true) },
       ...(lib.ro ? [] : [{ label: t('옮기기…'), run: () => tree.moveTo(some.map(photoOf)) }, { label: t('지우기…'), danger: true, detail: TRASH, run: () => tree.remove(some.map(photoOf)) }])] }];
   };
@@ -257,7 +253,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     }
     const by = own ? h('img', { src: face, alt: '', class: 'shots-face' }) : like !== null ? h('span', { class: 'shots-face' }, thumb(id, like)) : null;
     const n = here(), on = byLook() || deep ? null : goesOn(lib, folder), plain = !flat();
-    replace(bar, by, byLook() ? h('strong', null, t('이 사진과 닮은 순서')) : [choice([['tree', t('폴더')], ['all', t('모두')]], deep ? 'all' : 'tree', v => to({ deep: v === 'all' }), { 'data-row': 'photos-view' }), h('span', { class: 'muted small' }, flat() ? total > 0 && t('{n}장', { n: num(total) }) : n && count(n))],
+    replace(bar, by, byLook() ? [h('strong', null, t('이 사진과 닮은 순서')), help_(t('모델이 사진에 담긴 것과 짜임을 숫자로 옮겨 견준 값이며, 100%에 가까울수록 닮았습니다. 파일의 이름이나 찍은 때는 보지 않습니다.'))] : [choice([['tree', t('폴더')], ['all', t('모두')]], deep ? 'all' : 'tree', v => to({ deep: v === 'all' }), { 'data-row': 'photos-view' }), h('span', { class: 'muted small' }, flat() ? total > 0 && t('{n}장', { n: num(total) }) : n && count(n))],
       where.of.map((c, i) => h('button', { type: 'button', class: 'chip', title: t('이 조건 빼기'), onclick: () => { where = { ...where, of: where.of.filter((_, j) => j !== i) }; again(); } }, kit && reads(kit, c), ' ×')),
       h('span', { class: 'actions' }, byLook() && button(t('폴더로 돌아가기'), () => to({ like: null }), 'link'),
         on && plain && button([t('이어 읽기'), on.folder !== folder && nameOf(on.folder), `${on.at + 1}/${on.of}`].filter(Boolean).join(' · '), () => book(on.folder, null)),
@@ -368,6 +364,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   });
   new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void more(); }, { rootMargin: '800px' }).observe(end);
   keys([{ key: 'Escape', label: t('고르기 해제'), run: pickNone, when: () => picked.size > 0 },
+    { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick(all.filter(p => !zipOf(p.folder)).map(p => p.id)), when: () => all.length > 0 },
     { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedPhotos().map(photoOf)), when: () => picked.size > 0 && !lib.ro },
     { key: 'F2', label: t('이름 바꾸기'), run: () => tree.move(photoOf(pickedPhotos()[0])), when: () => picked.size === 1 && !lib.ro },
     { key: 'Alt+ArrowUp', label: t('한 단계 위로'), run: () => to({ folder: above(folder), deep: false, like: null }), when: () => !!folder }]);

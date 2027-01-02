@@ -1,0 +1,171 @@
+<!doctype html>
+<!-- What waits for the person's word, drawn inside a client's conversation (MCP Apps: docs/handbook.md "Panels"). The host
+     draws this page in a sandboxed frame and speaks to it by postMessage, JSON-RPC 2.0: this page asks ui/initialize, says
+     ui/notifications/initialized, and is given the tool's result (ui/notifications/tool-result: the approvals tool's
+     structuredContent). It reaches nothing by itself: no script, style or font from elsewhere, no request (its resource
+     declares no domain). It asks the host to open a thing on the site (ui/open-link) and to call the approvals tool again
+     (tools/call). Nothing is decided here: the person decides on the site, behind its sign-in. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>승인할 것</title>
+<style>
+  /* the host's colours and type where it gives them (hostContext.styles.variables), else these */
+  :root { color-scheme: light dark; --ink: #1f1d1a; --muted: #6b655c; --line: #e3ded5; --ground: transparent; --panel: #faf8f4;
+          --accent: #9a3b12; --warn: #8a5a00; --font: system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; --radius: 8px; }
+  :root.dark { --ink: #ece8e1; --muted: #a39d93; --line: #3a3630; --panel: #24211d; --accent: #e08a5c; --warn: #d6a546; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px 14px 14px; font: 14px/1.5 var(--font); color: var(--ink); background: var(--ground); }
+  header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  h1 { font-size: 15px; margin: 0; font-weight: 650; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+  header .tools { margin-left: auto; display: flex; gap: 8px; }
+  button, a.button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: var(--radius); border: 1px solid var(--line);
+                     background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; }
+  button:hover, a.button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: default; }
+  section { margin-top: 10px; }
+  h2 { font-size: 13px; margin: 0 0 4px; font-weight: 650; display: flex; gap: 6px; align-items: baseline; }
+  h2 .n { color: var(--muted); font-weight: 500; }
+  ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-top: 1px solid var(--line); background: var(--panel); }
+  li:first-child { border-top: 0; }
+  li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  li .what b { font-weight: 600; }
+  li .open { flex: none; }
+  .tag { display: inline-block; font-size: 11.5px; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; color: var(--warn); margin-left: 4px; }
+  p.empty { margin: 10px 0 2px; }
+  p.note { margin: 12px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>승인할 것</h1>
+  <span id="when" class="muted small"></span>
+  <span class="tools">
+    <button id="again" type="button" disabled>다시 보기</button>
+    <button id="site" type="button" hidden>사이트에서 열기</button>
+  </span>
+</header>
+<main id="main"><p class="muted">불러오는 중…</p></main>
+<p class="note muted small">여기서는 보기만 합니다. 승인 · 거절 · 답은 사이트의 승인 화면에서 합니다(로그인한 사람만).</p>
+<script>
+(() => {
+  'use strict';
+  const PROTOCOL = '2026-01-26';
+  let seq = 0, data = null, initialized = false;
+  const waiting = new Map();  // id → resolve, of what this page asked the host
+  const send = (msg) => window.parent.postMessage({ jsonrpc: '2.0', ...msg }, '*');
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    waiting.set(id, { resolve, reject });
+    send({ id, method, params });
+    setTimeout(() => { if (waiting.delete(id)) reject(new Error(`${method}: no answer`)); }, 15000);
+  });
+  const notify = (method, params) => send({ method, ...(params ? { params } : {}) });
+  const h = (tag, attrs, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) el.append(k instanceof Node ? k : String(k));
+    return el;
+  };
+  const ago = (t) => {
+    if (!t) return '';
+    const s = Math.max(0, Date.now() / 1000 - t);
+    return s < 60 ? '방금' : s < 3600 ? `${Math.round(s / 60)}분 전` : s < 86400 ? `${Math.round(s / 3600)}시간 전` : `${Math.round(s / 86400)}일 전`;
+  };
+  // a thing is opened on the site by the host (a new tab or the browser); a host that opens nothing leaves the page's own way
+  async function open(url) {
+    try { await request('ui/open-link', { url }); } catch { window.open(url, '_blank', 'noopener'); }
+  }
+  const opener = (url) => url ? h('button', { type: 'button', class: 'open', onclick: () => open(url) }, '열기') : null;
+  const SECTIONS = [
+    ['asks', '모델이 물어본 것', (x) => [h('div', { class: 'what' }, x.text, ' ', h('span', { class: 'muted small' }, ago(x.asked))), opener(x.url)]],
+    ['runs', '모델이 요청한 실행', (x) => [h('div', { class: 'what' }, h('b', null, x.title || x.id), x.goal ? h('div', { class: 'muted small' }, x.goal) : null,
+                                              h('div', { class: 'muted small' }, [x.by, ago(x.requested)].filter(Boolean).join(' · '))), opener(x.url)]],
+    ['grants', '넓어지는 권한', (x) => [h('div', { class: 'what' }, h('b', null, `${x.kind} ${x.name}`), ` v${x.version}`, x.widens ? h('span', { class: 'tag' }, '넓어짐') : null,
+                                           x.note ? h('div', { class: 'muted small' }, x.note) : null, h('div', { class: 'muted small' }, [x.author, ago(x.asked)].filter(Boolean).join(' · '))), opener(x.url)]],
+    ['rules', '제안된 규칙', (x) => [h('div', { class: 'what' }, h('b', null, x.message || x.id), x.why ? h('div', { class: 'muted small' }, x.why) : null), opener(x.url)]],
+    ['acts', '앱에서 하려는 일', (x) => [h('div', { class: 'what' }, h('b', null, [x.app, x.deed].filter(Boolean).join(' · ')), x.what ? ` ${x.what}` : '',
+                                           x.why ? h('div', { class: 'muted small' }, x.why) : null, h('div', { class: 'muted small' }, ago(x.asked))), opener(x.url)]],
+  ];
+  function draw() {
+    const main = document.getElementById('main');
+    main.replaceChildren();
+    document.getElementById('again').disabled = false;
+    if (!data) { main.append(h('p', { class: 'muted' }, '받은 것이 없습니다.')); return; }
+    const site = document.getElementById('site');
+    site.hidden = !data.url;
+    site.onclick = () => open(data.url);
+    document.getElementById('when').textContent = data.at ? `${ago(data.at)} 기준` : '';
+    let any = 0;
+    for (const [key, name, line] of SECTIONS) {
+      const list = data[key] || [];
+      if (!list.length) continue;
+      any += list.length;
+      main.append(h('section', { 'data-kind': key }, h('h2', null, name, h('span', { class: 'n' }, String(list.length))),
+        h('ul', null, list.map((x) => h('li', null, line(x))))));
+    }
+    if (!any) main.append(h('p', { class: 'empty muted' }, '기다리는 것이 없습니다.'));
+    size();
+  }
+  function take(result) {
+    const sc = result && (result.structuredContent || result.structured_content);
+    if (sc && typeof sc === 'object') { data = sc; draw(); }
+  }
+  async function again() {
+    const b = document.getElementById('again');
+    b.disabled = true;
+    try { take(await request('tools/call', { name: 'approvals', arguments: {} })); } catch { b.disabled = false; }
+  }
+  document.getElementById('again').addEventListener('click', again);
+  let last = '';
+  function size() {
+    const r = document.documentElement.getBoundingClientRect(), now = `${Math.ceil(r.width)}x${Math.ceil(r.height)}`;
+    if (now === last || !initialized) return;
+    last = now;
+    notify('ui/notifications/size-changed', { width: Math.ceil(r.width), height: Math.ceil(r.height) });
+  }
+  if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
+  function styled(ctx) {
+    if (!ctx) return;
+    const root = document.documentElement;
+    if (ctx.theme) root.classList.toggle('dark', ctx.theme === 'dark');
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === 'object') for (const [k, v] of Object.entries(vars)) if (k.startsWith('--') && typeof v === 'string') root.style.setProperty(k, v);
+    const map = vars ? { '--color-text-primary': '--ink', '--color-text-secondary': '--muted', '--color-border-primary': '--line',
+                         '--color-background-secondary': '--panel', '--font-sans': '--font', '--border-radius-md': '--radius' } : {};
+    for (const [theirs, ours] of Object.entries(map)) if (typeof vars[theirs] === 'string') root.style.setProperty(ours, vars[theirs]);
+  }
+  window.addEventListener('message', (ev) => {
+    const m = ev.data;
+    if (!m || m.jsonrpc !== '2.0') return;
+    if (m.id !== undefined && !m.method) {  // an answer to what this page asked
+      const w = waiting.get(m.id);
+      if (!w) return;
+      waiting.delete(m.id);
+      if (m.error) w.reject(new Error(m.error.message || 'error')); else w.resolve(m.result);
+      return;
+    }
+    if (m.method === 'ui/notifications/tool-result') take(m.params);
+    else if (m.method === 'ui/notifications/host-context-changed') styled(m.params);
+    else if (m.method === 'ui/notifications/tool-cancelled') document.getElementById('main').replaceChildren(h('p', { class: 'muted' }, '취소되었습니다.'));
+    else if (m.id !== undefined && (m.method === 'ui/resource-teardown' || m.method === 'ping')) send({ id: m.id, result: {} });
+    else if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: `not handled here: ${m.method}` } });
+  });
+  // the handshake: whatever the host answers, or if it answers nothing, the page says it is ready (a host keeps the frame
+  // hidden until it hears that)
+  const ready = () => { if (initialized) return; initialized = true; notify('ui/notifications/initialized'); size(); };
+  request('ui/initialize', { protocolVersion: PROTOCOL, appCapabilities: {}, appInfo: { name: 'refhandbook-approvals', version: '1' },
+                             clientInfo: { name: 'refhandbook-approvals', version: '1' } })
+    .then((r) => { styled(r && r.hostContext); ready(); }, ready);
+  setTimeout(ready, 1500);
+})();
+</script>
+</body>
+</html>

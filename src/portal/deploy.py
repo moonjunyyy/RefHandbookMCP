@@ -577,9 +577,9 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     print(f"site {f.name}: realm {f.realm}, domain {f.domain}, code {f.code}")
     if _gather(f, site_file, sh) != 0:
         return 1
-    if half := _half_built(f, site_file, src, root):
-        print(f"the site is built and {', '.join(half)} not: build them together (cd {src} && npm ci && npm run build) and run this again; "
-              "nothing was touched", file=sys.stderr)
+    if apart := [f"{x}: not built, and the rest is" for x in _half_built(f, site_file, src, root)] or _apart(f, site_file, src):
+        print("the site and its apps were not built together:", *apart, sep="\n  ", file=sys.stderr)
+        print(f"build them (cd {src} && npm ci && npm run build), see that it ends without an error, and run this again; nothing was touched", file=sys.stderr)
         return 1
     _migrate(f, root, sh, notes)
     for role in USERS:
@@ -697,13 +697,18 @@ def _digest_of(build: Path) -> dict[str, str]:
 def _lacks(app_id: str, dist: Path, f: Facts, root: Path) -> list[str]:
     """What the modules of a build ask the site for and it does not have: the frame, a shared module, another app's, or a
     name in one. Such a build would open on a page that says its files did not come (web/frame/bring.ts)."""
-    places = {"/auth/static/": root / f.code.lstrip("/") / "src/portal/static", f"/apps/{app_id}/": dist, "/apps/": root / f.apps_root.lstrip("/")}
+    return _missing(dist, {"/auth/static/": root / f.code.lstrip("/") / "src/portal/static", f"/apps/{app_id}/": dist, "/apps/": root / f.apps_root.lstrip("/")})
+
+
+def _missing(dist: Path, places: dict[str, Path]) -> list[str]:
+    """What is asked for at the addresses of `places` and is not in their folders; what is asked for elsewhere is not looked at."""
     given: dict[str, set[str]] = {}
     out = set()
     for p in dist.rglob("*.js"):
         for names, at in _ASKS.findall(p.read_text(errors="replace")):
+            if (top := next((x for x in places if at.startswith(x)), None)) is None:
+                continue
             if at not in given:
-                top = next(x for x in places if at.startswith(x))
                 module = places[top] / at.removeprefix(top)
                 given[at] = {n for many, one in _GIVES.findall(module.read_text(errors="replace"))
                              for n in ([one] if one else [x.split(" as ")[-1].strip() for x in many.split(",")])} if module.is_file() else set()
@@ -744,14 +749,27 @@ def _serve(target: Path, build: Path) -> None:
 
 
 def _half_built(f: Facts, site_file: Path, src: Path, root: Path) -> list[str]:
-    """The apps of this tree that would be left with no page: the site is built and they are not, nor was a build of theirs
-    ever published — nginx would send their addresses nowhere. (One published before keeps what it has.)"""
-    apps = [a for a in site_mod.load(site_file, f).apps if a.build]
-    built = {a.id: Path(os.path.normpath(src / a.build)) for a in apps}
-    if not any(built[a.id].is_dir() for a in apps if not a.module):
-        return []
-    return [a.id for a in apps if a.module and built[a.id].is_relative_to(src) and not built[a.id].is_dir()
-            and not (root / f.apps_root.lstrip("/") / a.id).exists()]
+    """What of this tree is not built while the rest is. An app nobody ever published would be left with no page: nginx would send
+    its addresses nowhere. (One published before keeps what it has.) And the shell, without which none of them is right."""
+    built = _builds(f, site_file, src)
+    shell = [a.id for a in site_mod.load(site_file, f).apps if a.build and not a.module]
+    if not any(built[x].is_dir() for x in shell):  # its build failed, and theirs went on
+        return shell if any(d.is_dir() for d in built.values()) else []
+    return [x for x, d in built.items() if x not in shell and not d.is_dir() and not (root / f.apps_root.lstrip("/") / x).exists()]
+
+
+def _builds(f: Facts, site_file: Path, src: Path) -> dict[str, Path]:
+    """Where this tree's own builds are, the shell's among them: {id: folder}. Those of other repositories are not its to judge."""
+    at = {a.id: Path(os.path.normpath(src / a.build)) for a in site_mod.load(site_file, f).apps if a.build}
+    return {x: d for x, d in at.items() if d.is_relative_to(src)}
+
+
+def _apart(f: Facts, site_file: Path, src: Path) -> list[str]:
+    """The builds of this tree that were not made together: what one asks another for and it does not give. An app that finds
+    no answer is not published (install_app), and the site would be of two versions, its server the new one."""
+    built = {x: d for x, d in _builds(f, site_file, src).items() if d.is_dir()}
+    places = {"/auth/static/": src / "src/portal/static", **{f"/apps/{x}/": d for x, d in built.items()}}
+    return [f"{x} asks for {', '.join(lacks)}" for x, d in built.items() if (lacks := _missing(d, places))]
 
 
 def install_app(f: Facts, site_file: Path, app_id: str, dist: Path, root: Path = Path("/")) -> int:

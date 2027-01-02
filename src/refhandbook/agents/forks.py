@@ -40,7 +40,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -469,7 +469,7 @@ class Forks:
         d = self._dir(m["name"]) / "layers"
         first = str(d / m["layers"][0])
         for n in m["layers"][1:]:
-            over(str(d / n), first)
+            over(str(d / n), first, lambda rel: self._below(m["name"], rel))
             _rm(str(d / n))
         m["layers"] = m["layers"][:1]
         self._save(m)
@@ -524,6 +524,13 @@ class Forks:
             if kind(str(self._dir(name) / "base" / "/".join(parts[:i]))) in ("wh", None):
                 return True, None
         return True, path
+
+    def _below(self, name: str, rel: str) -> bool:
+        """Whether the fork's base over the trunk shows anything at `rel`: what a whiteout of its layers still hides."""
+        changed, base = self.base_of(name, rel)
+        if changed:
+            return base is not None
+        return os.path.lexists(self.trunk / rel)
 
     # merging
 
@@ -653,15 +660,21 @@ class Forks:
                 self._fold(m)
 
 
-def over(src: str, dst: str) -> None:
-    """Layer `src` folded onto the older layer `dst`, as an overlay would show `src` over `dst`."""
+def over(src: str, dst: str, below: Callable[[str], bool] | None = None, rel: str = "") -> None:
+    """Layer `src` folded onto the older layer `dst`, as an overlay would show `src` over `dst`. `below(rel)` says whether
+    a layer under `dst` shows anything at `rel`: a whiteout that hides nothing there is dropped, not moved in, since in a
+    folder only the folded layer holds the kernel lists it as a bare device (feedback 9fa5604b57d4). None: keep them all."""
     for e in list(os.scandir(src)):
         s, t = e.path, os.path.join(dst, e.name)
+        r = f"{rel}/{e.name}" if rel else e.name
         k, kt = kind(s), kind(t)
         if k == "dir" and not is_opaque(s) and kt == "dir":
-            over(s, t)
+            over(s, t, (lambda _: False) if below is not None and is_opaque(t) else below, r)
             continue
         _rm(t)
+        if k == "wh" and below is not None and not below(r):
+            os.unlink(s)
+            continue
         os.rename(s, t)
         if k == "dir" and kt in ("wh", "file", "link", "other"):  # it covered something gone below: it hides what is lower
             os.setxattr(t, OPAQUE[0], b"y")

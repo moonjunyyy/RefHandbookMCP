@@ -30,20 +30,23 @@ export interface Card { reports?: { post: string; page: string };
  * group the settings page lists it under (`group`: a word of `Look.groups`). */
 export interface LookChoice { id: string; label: string; tokens?: Record<string, string>; light?: Record<string, string>; dark?: Record<string, string>;
                               fonts?: string[]; group?: string }
-export interface Look { palette: LookChoice[]; corner: LookChoice[]; type: LookChoice[]; heading: LookChoice[]; mono: LookChoice[]; size: LookChoice[];
+export interface Look { palette: LookChoice[]; colorset: LookChoice[]; corner: LookChoice[]; type: LookChoice[]; heading: LookChoice[]; mono: LookChoice[]; size: LookChoice[]; row: LookChoice[];
                         columns: number[]; fonts: string; groups: Record<string, string> }
-export const LOOK_KINDS = ['palette', 'corner', 'type', 'heading', 'mono', 'size'] as const;
+export const LOOK_KINDS = ['palette', 'colorset', 'corner', 'type', 'heading', 'mono', 'size', 'row'] as const;
 export type LookKind = (typeof LOOK_KINDS)[number];
 /** The look's fonts: the body's (--sans), the headings' (--serif), the code's (--mono). */
 export const FONT_KINDS = ['type', 'heading', 'mono'] as const;
 export type FontKind = (typeof FONT_KINDS)[number];
 /** What the person picked: a choice of each kind (its id), the main page's columns (0: as many as fit), an image. */
-export interface LookPrefs { palette?: string; corner?: string; type?: string; heading?: string; mono?: string; size?: string; columns?: number; image?: string;
+export interface LookPrefs { palette?: string; colorset?: string; corner?: string; type?: string; heading?: string; mono?: string; size?: string; row?: string; columns?: number; image?: string;
   accent?: string; colors?: Partial<Record<ColorScheme, ThemeColors>>; radius?: number; imageBlur?: number; imageDim?: number;
 }
+/** A value an app declares for its own module ([values] of its app.toml, docs/apps.md). */
+export type Value = string | number | boolean;
 /** An app's pages (docs/frame.md §1.8; `kinds` and `parts` of the frame are §1.9's: where a thing of each kind opens, the module
- * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below). */
-export interface Page { app: string; module: string; paths: string[] }
+ * of the parts each app lends): the module that draws them, and their paths (one ending in "/": and everything below); the
+ * values it declares for its module. */
+export interface Page { app: string; module: string; paths: string[]; values?: Record<string, Value> }
 /** What anyone may open, whoever they are (docs/blog.md): the public host, and the apps that stand there. `opens`: the
  * files such an app shows, by the end of their name, and the address that shows one ({file}: where the file is). */
 export interface Open { id: string; title: string; icon: string; href: string; opens?: Record<string, string> }
@@ -88,7 +91,7 @@ export interface Prefs {
  * R13) — filled from the frame once it is loaded; a kept `apps`, an empty one too, is the person's own choice. */
 export const DEFAULTS: Prefs = { lang: 'auto', theme: 'auto', start: '/', apps: [], home: [], seen: [], look: {} };
 export const frame: Frame = { uid: null, title: '', signin: '/auth', portal: '/account', lang: 'ko', theme: 'auto', frame: 0,
-                              cards: [], pages: [], kinds: {}, parts: {}, menu: [], open: [], sizes: [], grid: 1, look: { palette: [], corner: [], type: [], heading: [], mono: [], size: [], columns: [], fonts: '', groups: {} } };
+                              cards: [], pages: [], kinds: {}, parts: {}, menu: [], open: [], sizes: [], grid: 1, look: { palette: [], colorset: [], corner: [], type: [], heading: [], mono: [], size: [], row: [], columns: [], fonts: '', groups: {} } };
 
 /** An image under the page: an address of this site or an https one, nothing that could leave the url("…"). */
 export const IMAGE = /^(https:\/\/|\/(?!\/))[^\s"'()\\<>;{}]{1,500}$/;
@@ -140,12 +143,12 @@ export interface LookTokens { light: Record<string, string>; dark: Record<string
 export function lookTokens(look: Look, p: LookPrefs): LookTokens {
   const pick = (k: LookKind) => look[k]?.find(c => c.id === p[k]);
   const pal = pick('palette');
-  const both: Record<string, string> = { ...pick('corner')?.tokens, ...pick('type')?.tokens, ...pick('heading')?.tokens, ...pick('mono')?.tokens,
-                                         ...pick('size')?.tokens };
+  const both: Record<string, string> = { ...pick('colorset')?.tokens, ...pick('corner')?.tokens, ...pick('type')?.tokens, ...pick('heading')?.tokens, ...pick('mono')?.tokens,
+                                         ...pick('size')?.tokens, ...pick('row')?.tokens };
   const fonts = look.fonts ? [...new Set(FONT_KINDS.flatMap(k => (pick(k) ?? look[k]?.[0])?.fonts ?? []))].map(id => fontSheet(id, look)) : [];
-  if (p.columns && look.columns.includes(p.columns)) {
+  if (p.columns && look.columns.includes(p.columns)) {  // as many as were asked for, unless one would be narrower than two marks side by side with their names
     const gap = p.columns - 1;
-    both['home-grid'] = 'repeat(auto-fill, minmax(min(100%, max(12rem, calc((100% - ' + gap
+    both['home-grid'] = 'repeat(auto-fill, minmax(min(100%, max(8.5rem, calc((100% - ' + gap
       + ' * var(--gap)) / ' + p.columns + '))), 1fr))';
   }
   if (inRange(p.radius, 100)) {
@@ -290,8 +293,8 @@ export async function load(): Promise<Frame> {
   frame.sizes = Array.isArray(frame.sizes) && frame.sizes.length ? frame.sizes : [{ id: '1x1', cols: 1, rows: 1 }];
   frame.grid = Number(frame.grid) > 0 ? Number(frame.grid) : 1;
   const given: Partial<Look> = frame.look ?? {};  // an older sign-in's answer has no look: theme.css as it is
-  frame.look = { palette: given.palette ?? [], corner: given.corner ?? [], type: given.type ?? [], heading: given.heading ?? [], mono: given.mono ?? [],
-                 size: given.size ?? [], columns: given.columns ?? [], fonts: given.fonts ?? '', groups: given.groups ?? {} };
+  frame.look = { palette: given.palette ?? [], colorset: given.colorset ?? [], corner: given.corner ?? [], type: given.type ?? [], heading: given.heading ?? [], mono: given.mono ?? [],
+                 size: given.size ?? [], row: given.row ?? [], columns: given.columns ?? [], fonts: given.fonts ?? '', groups: given.groups ?? {} };
   const shelf = frame.uid ? stand() : null;
   DEFAULTS.apps = frame.cards.filter(c => c.default && c.optional).map(c => c.id);  // R13: the site file says which
   let raw: Record<string, unknown> = {};

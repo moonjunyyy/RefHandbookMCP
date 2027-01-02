@@ -90,7 +90,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   // dragged onto a folder of the tree, and onto a cover
   const drag = async (from, to) => {
     const a = await page.$eval(from, (e) => { e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }), b = await page.$eval(to, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
-    await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(a[0] + 12, a[1] + 8, { steps: 3 }); await page.mouse.move(...b, { steps: 6 });
+    await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(a[0] + 12, a[1] + 8, { steps: 3 }); await page.mouse.move(...b, { steps: 6 }); await sleep(320); await page.mouse.move(b[0] + 1, b[1], { steps: 1 });  // over a folder a moment: carried there
     const lit = await page.$eval(to, (e) => !!e.closest('.drop') || !!e.querySelector('.drop'));
     if (to.includes('화면')) await shot('drag');
     await page.mouse.up();
@@ -132,6 +132,24 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await pick('이 폴더에 올리기');
   step('올린 사진이 그 자리에 바로 나온다', await until(async () => (await page.$$('.shot')).length === 12) && await until(async () => (await page.$$('.shot img[src]')).length === 12), `${(await page.$$('.shot')).length}`);
 
+  // ── large and small letters: the letters alone changed, and the two side by side, in the files and among the photos ──
+  const eat = '사진/맛집', low = '하나 더.jpg', high = '하나 더.JPG';
+  await open(`${files}?path=${encodeURIComponent(eat)}`, `tr[data-name="${low}"]`);
+  await menuOf(`tr[data-name="${low}"]`);
+  await pick('이름 바꾸기·옮기기…');
+  await page.fill('dialog[open] input', `${eat}/${high}`);
+  await page.click('dialog[open] button:has-text("옮기기")');
+  await page.waitForSelector(`tr[data-name="${high}"]`);
+  step('대소문자만 바꾼 이름으로 바뀐다', (await held(eat)).includes(high) && !(await held(eat)).includes(low) && !(await page.$(`tr[data-name="${low}"]`)));
+  await open(`${at}?folder=${encodeURIComponent('맛집')}`, '.shot img[src]');
+  await drop('.shots', low);
+  await page.waitForSelector('.menu[role=menu]');
+  await pick('이 폴더에 올리기');
+  const both = await until(async () => { const t = await page.$$eval('.shot-open', (e) => e.map((x) => x.title)); return t.some((x) => x.startsWith(low)) && t.some((x) => x.startsWith(high)); });
+  await open(`${files}?path=${encodeURIComponent(eat)}`, `tr[data-name="${low}"]`);
+  step('대소문자만 다른 두 파일이 사진에도 파일에도 나란히 있다', both && !!(await page.$(`tr[data-name="${high}"]`)) && (await held(eat)).filter((x) => x.toLowerCase() === low).length === 2, (await held(eat)).join());
+  await said(`/vault/api/v1/storage/${place}/files?path=${encodeURIComponent(`${eat}/${high}`)}`, 'DELETE');
+
   // ── a folder made a photo folder from the files ──
   mock.put('site', 'prefs', { apps: ['photos', 'files'] });
   await open(files, 'table.files');
@@ -155,6 +173,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await page.click('.photos-lost button');
   await page.click('dialog[open] .folder-pick button:has-text("책장")');
   await page.waitForSelector('dialog[open] .crumbs b:has-text("책장")');
+  await page.waitForFunction(() => ![...document.querySelectorAll('dialog[open] .folder-pick button')].some((b) => b.textContent.includes('책장')));  // the level above stands until this one is here
   await page.click('dialog[open] .folder-pick button >> nth=0');
   await page.waitForFunction(() => document.querySelectorAll('dialog[open] .crumbs b')[0]?.textContent !== '책장');
   await page.click('dialog[open] button:has-text("이 폴더로")');
@@ -176,14 +195,17 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await small.screenshot({ path: require('path').join(__dirname, '../../../web/e2e/out/files-phone-picked.png') });
   step('폰: 고른 사진의 단추들이 넘치지 않고 영어로 읽힌다', w.over <= 0 && !w.left.length, JSON.stringify(w));
   await small.tap('.shot:nth-child(1) .shot-pick');
-  await small.evaluate(async () => {
-    const el = document.querySelector('.shot:nth-child(2) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
+  const long = () => small.evaluate(async () => {
+    const el = document.querySelector('.shot:nth-child(2) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
     el.dispatchEvent(ev('pointerdown'));
     await new Promise((done) => setTimeout(done, 550));
     document.dispatchEvent(ev('pointerup'));
   });
+  await long();
+  const once = !(await small.$('.menu[role=menu]')) && (await small.$$('.shot.picked')).length === 1;
+  await long();
   const held_ = await small.$$eval('.menu[role=menu] .menu-item strong', (els) => els.map((e) => e.textContent));
-  step('폰: 사진을 길게 누르면 그 메뉴', held_.join('|') === 'Download|Move…|Up one level|Rename or move…|Photos like it|See in the files|Delete…', held_.join('|'));
+  step('폰: 사진을 길게 누르면 골라지고, 고른 것을 길게 누르면 그 메뉴', once && held_.join('|') === 'Full window|Download|Move…|Up one level|Rename or move…|Photos like it|See in the files|Delete…', held_.join('|'));
   await small.keyboard.press('Escape');
   await small.goto(`${BASE}${files}?path=${encodeURIComponent('사진/맛집')}`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.folder-tools button:has-text("See in Photos")');

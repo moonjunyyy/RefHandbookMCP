@@ -1,11 +1,16 @@
 """The photos that were put away, held to the policy again where they are; the files that are one and the same; a library of many
 photos kept up to date; and the libraries taking turns (portal/photos.py, docs/photos.md §3, §5)."""
+import io
 import json
+import os
 import sqlite3
 import threading
+import unicodedata
 from contextlib import closing
 
 import numpy as np
+from PIL import Image, ImageCms, PngImagePlugin
+from PIL.ExifTags import IFD, Base
 
 from portal import blockflow, photoeye, photoindex, photorules, photowork, stores, vault
 from portal import photos as photos_
@@ -29,7 +34,7 @@ def astray(client, h, lid, **asked):
 def test_a_photo_in_the_wrong_folder_is_found_where_it_is(client, key, site):  # noqa: F811
     h, me = as_user(key), site / "data" / "alice" / "사진"
     lid = made(client, h)["id"]
-    assert piles(client, h, lid) == {"astray": 0, "same": 0, "judged": 18, "judge": 18}
+    assert piles(client, h, lid) == {"astray": 0, "less": 0, "same": 0, "judged": 18, "judge": 18}
     wrong = [me / "20240712_산" / f"IMG_{107 + i}.jpg" for i in range(2)]
     for i, p in enumerate(wrong):
         shot(p, RED, f"2024:05:01 11:0{i}:00", "Pixel 9", seed=70 + i)
@@ -73,7 +78,7 @@ def test_a_policy_that_changes_is_held_to_all_of_them_again(client, key, site): 
     g, = astray(client, h, lid)["groups"]
     assert (g["from"], g["folder"], g["new"]) == ("화면", "화면/하나", True)
     client.patch(f"{API}/{lid}", headers=h, json={"leave": ["화면"]})
-    assert piles(client, h, lid) == {"astray": 0, "same": 0, "judged": 12, "judge": 12}  # what is left alone is not asked about
+    assert piles(client, h, lid) == {"astray": 0, "less": 0, "same": 0, "judged": 12, "judge": 12}  # what is left alone is not asked about
 
 
 def test_a_folder_is_sorted_again_into_the_folders_in_it_and_a_second_time_changes_nothing(client, key, site):  # noqa: F811
@@ -132,7 +137,7 @@ def test_what_weighs_may_look_among_some_folders_and_lead_on_to_what_divides_the
     # and a policy that divides the folders is right about a photo when it divides the one it is in
     assert photorules.trial(photorules.policy({"start": "f", "blocks": [to("f", "{folder}/{yyyy}")]}), s)["first"] == 1
     # what is weighed before it is divided does not speak for where the photo is
-    assert [(best, own) for best, _, own in photorules.judged(photorules.policy(flow), shelf(folders, rows[:6]), np.array([2, 3]))] == [("여행/산/2024", 0)] * 2
+    assert [(best, own) for best, _, own, _ in photorules.judged(photorules.policy(flow), shelf(folders, rows[:6]), np.array([2, 3]))] == [("여행/산/2024", 0)] * 2
 
 
 def test_an_eye_the_folders_taught_sees_what_sets_them_apart():
@@ -166,6 +171,151 @@ def test_an_eye_is_kept_and_the_photos_that_come_are_seen_with_it(tmp_path):
     assert np.array_equal(again.mid, eye.mid) and np.array_equal(again.to, eye.to)
     photoeye.keep(tmp_path, None)
     assert photoeye.kept(tmp_path) is None
+
+
+# ── and again, when the folders are not what they were ──
+
+
+class Kept:
+    """An index of made-up photos, and the worker's part that holds them to a policy."""
+
+    def __init__(self, tmp_path, folders, policy=None):
+        self.rng, self.at, self.kind = np.random.default_rng(3), photoindex.Index(tmp_path, mend=True), {}
+        self.job = {"top": "가", "inbox": [""], "leave": [], "books": [], "used": {}, "right": [], "threads": 2, "policy": photorules.policy(policy or {"rules": [{"kind": "near", "by": "look"}]})}
+        found = {}
+        for folder, name, kind, n in folders:
+            for i in range(n):
+                found[f"가/{folder}/{name}{i}.jpg"] = (len(found) + 1, 1.0)
+                self.kind[f"{name}{i}.jpg"] = kind
+        self.at.meet(found)
+        for i, name in self.at.db.execute("SELECT id, name FROM photos").fetchall():
+            look = np.zeros(384)
+            look[self.kind[name] * 10:self.kind[name] * 10 + 10] = 1
+            self.at.db.execute("UPDATE photos SET read = 1, look = ? WHERE id = ?", (photoindex.small(look + self.rng.normal(0, .15, 384)), i))
+        self.at.changed()
+
+    def run(self, ended=None, **more):
+        n = {"judged": 0}
+        photowork.judge(self.at, self.job | more, n, ended or threading.Event())
+        return n
+
+    def move(self, name, a, b):
+        self.at.follow([(f"가/{a}/{name}", f"가/{b}/{name}")], lambda p: True)
+        self.at.changed()
+
+    def strays(self):
+        return {(a.removeprefix("가/"), b.removeprefix("가/")): n for a, b, n, _, _ in self.at.strays()}
+
+
+SEA = [("여행", "여행", 0, 40), ("바다", "바다", 1, 40), ("새바다", "새바다", 1, 1), ("여행", "wrong", 1, 3)]
+
+
+def test_what_is_said_of_a_photo_follows_the_folders_though_they_change_one_photo_at_a_time(tmp_path, monkeypatch):
+    k = Kept(tmp_path, SEA)
+    assert k.run()["judged"] == 84 and k.strays() == {("여행", "바다"): 3}
+    assert k.run() == {"judged": 0}
+    monkeypatch.setattr(photowork, "AGAIN_AFTER", 10 ** 9)  # not all of them: those it concerns alone
+    for i in range(40):
+        k.move(f"바다{i}.jpg", "바다", "새바다")
+        n = k.run()
+        assert 4 <= n["judged"] <= 46 and n["due"] > 0
+    assert k.strays() == {("여행", "새바다"): 3}  # not the folder that is empty now
+    monkeypatch.setattr(photowork, "AGAIN_AFTER", 0)
+    assert k.run() == {"judged": 84} and k.run() == {"judged": 0} and not k.at.stirred()
+
+
+def test_a_photo_that_went_or_came_from_elsewhere_is_a_change_too_and_one_that_waits_is_none(tmp_path, monkeypatch):
+    k = Kept(tmp_path, [*SEA, ("받은 것", "new", 1, 2)])
+    k.job["inbox"] = ["받은 것"]
+    k.run()
+    monkeypatch.setattr(photowork, "AGAIN_AFTER", 10 ** 9)
+    k.at.follow([("가/바다/바다0.jpg", None)], lambda p: True)
+    assert k.run()["judged"] >= 39
+    k.move("new0.jpg", "받은 것", "받은 것/안")
+    assert k.run()["judged"] == 0
+    k.move("new0.jpg", "받은 것/안", "바다")
+    assert k.run()["judged"] >= 40
+
+
+def test_a_round_that_was_cut_short_goes_on_where_it_was_and_shows_what_was_known_meanwhile(tmp_path, monkeypatch):
+    monkeypatch.setattr(photowork, "ASKED", 8)
+    k = Kept(tmp_path, SEA)
+    k.run()
+    k.at.say("judge all", "1")  # the person asks for it
+    ended = threading.Event()
+    asked = []
+    judged = photorules.judged
+
+    def some(p, s, rows):
+        asked.extend(s.ids[rows].tolist())
+        if len(asked) >= 24:
+            ended.set()
+        return judged(p, s, rows)
+    monkeypatch.setattr(photorules, "judged", some)
+    k.run(ended)
+    assert 24 <= len(asked) < 84 and k.strays() == {("여행", "바다"): 3} and json.loads(k.at.said("judged"))["open"]
+    assert {k.at.paths([i])[i].rpartition("/")[2][:5] for i in asked[:3]} == {"wrong"}  # what is seen, first
+    k.run()
+    assert sorted(asked) == sorted(k.at.judged()) and not json.loads(k.at.said("judged"))["open"]
+
+
+def test_an_index_of_the_release_before_is_asked_once_more_as_a_whole(tmp_path):
+    k = Kept(tmp_path, SEA)
+    k.run()
+    k.at.say("judged", json.dumps({"key": json.loads(k.at.said("judged"))["key"], "eye": "x", "whole": True}))
+    k.at.db.execute("DELETE FROM asked")
+    assert k.strays() == {("여행", "바다"): 3} and k.run()["judged"] == 84 and k.strays() == {("여행", "바다"): 3}
+
+
+def test_one_that_has_something_to_do_in_a_while_has_its_turn_then(monkeypatch):
+    ran = []
+
+    def run(d, ended):
+        ran.append(d)
+        return {"due": 0.05} if len(ran) < 3 else {}
+    hands = photos_.Hands(run, lambda lib, walk: (lib, walk), lambda: [])
+    hands.ask("가")
+    for _ in range(200):
+        if len(ran) == 3:
+            break
+        threading.Event().wait(0.02)
+    threading.Event().wait(0.2)
+    assert ran == [("가", True), ("가", False), ("가", False)] and not hands.later
+
+
+def test_it_is_said_why_a_folder_is_named_for_a_photo(client, key, site):  # noqa: F811
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    lid = made(client, h)["id"]
+    settled(client, h, lid)
+    shot(me / "20240712_산" / "IMG_107.jpg", RED, "2024:05:01 11:00:00", "Pixel 9", seed=70)
+    client.post(f"{API}/{lid}/look-again", headers=h)
+    assert piles(client, h, lid)["astray"] == 1
+    d = astray(client, h, lid)
+    g, = d["groups"]
+    p, = g["photos"]
+    assert d["plainly"] == 3 and .3 <= g["enough"] <= .7 and {r for _, r, _ in p["to"][0]["why"]} == {0, 1} and p["here"] * 3 <= p["to"][0]["score"]
+    w = client.get(f"{API}/{lid}/why", headers=h, params={"photo": p["id"], "to": g["folder"]}).json()
+    assert w["folders"] == ["20240501_제주", "20240712_산"] and w["score"][0] == p["to"][0]["score"] > w["score"][1]
+    look, time_ = w["rules"]
+    assert (look["rule"], time_["rule"]) == (0, 1) and look["of"] == 20 - 1 or look["of"] <= 20
+    assert time_["n"][0] == time_["of"] and time_["n"][1] == 0 and time_["said"][0] == 1.0
+    assert {x["folder"] for x in w["near"][0]} == {"20240501_제주"} and w["near"][0][0]["near"] > w["near"][1][0]["near"] and p["id"] not in {x["id"] for x in w["near"][1]}
+    # of one that waits there is no folder it is in
+    new = next(x for x in client.get(f"{API}/{lid}/suggest", headers=h).json()["groups"] for _ in x["photos"] if x["folder"])
+    w = client.get(f"{API}/{lid}/why", headers=h, params={"photo": new["photos"][0]["id"], "to": new["folder"]}).json()
+    assert w["folders"] == [new["folder"]] and len(w["near"]) == 1 and w["rules"][0]["said"][0] > 0
+    assert client.get(f"{API}/{lid}/why", headers=h, params={"photo": 10 ** 9, "to": "화면"}).status_code == 404
+
+
+def test_what_the_files_pages_moved_is_held_to_the_policy_without_a_walk(client, key, site):  # noqa: F811
+    h = as_user(key)
+    lib = made(client, h)
+    settled(client, h, lib["id"])
+    had = client.get(f"{API}/{lib['id']}/now", headers=h).json()["held"]
+    client.post(f"{STORE}/{lib['place']}/files/move", headers=h, json={"from": "사진/화면/Screenshot_1.png", "to": "사진/20240712_산/Screenshot_1.png"})
+    settled(client, h, lib["id"])
+    now = client.get(f"{API}/{lib['id']}/now", headers=h).json()["held"]
+    assert now["round"] > had["round"] and now["at"] > had["at"] and client.get(f"{API}/{lib['id']}", headers=h).json()["piles"]["astray"] == 1
 
 
 # ── a shelf brought up to date ──
@@ -222,9 +372,9 @@ def test_files_that_are_the_same_to_the_last_bit_are_found_and_all_but_one_put_a
     copies = [me / "IMG_100 (1).jpg", me / "화면" / "x.jpg"]
     for i, p in enumerate(copies):
         p.write_bytes(first)
-    large = bytearray(first + bytes(300_000))
+    large = bytearray(grainy(5))
     (me / "화면" / "L1.jpg").write_bytes(large)
-    large[150_000] = 1  # as large, and the same at both ends
+    large[len(large) // 2] ^= 1  # as large, and the same at both ends: of one picture another
     (me / "화면" / "L2.jpg").write_bytes(large)
     pages = {f"{i}.jpg": drawn(RED, i) for i in range(3)}
     bound(me / "가.zip", pages)
@@ -232,7 +382,7 @@ def test_files_that_are_the_same_to_the_last_bit_are_found_and_all_but_one_put_a
     lid = made(client, h)["id"]
     assert piles(client, h, lid)["same"] == 2
     d = client.get(f"{API}/{lid}/same", headers=h).json()
-    assert (d["photos"], d["zips"], d["files"], d["bytes"]) == (1, 1, 2, 2 * len(first)) and [k for k, _ in d["keep"]] == ["placed", "old", "short"]
+    assert (d["photos"], d["zips"], d["files"], d["bytes"]) == (1, 1, 2, 2 * len(first)) and [k for k, _ in d["keep"]] == ["full", "placed", "old", "short"]
     assert [x["path"] for x in d["sets"][0]] == ["사진/20240501_제주/IMG_100.jpg", "사진/화면/x.jpg", "사진/IMG_100 (1).jpg"]  # the first is kept: put away, and the oldest
     assert client.get(f"{API}/{lid}/same?by=short", headers=h).json()["sets"][0][0]["path"] == "사진/IMG_100 (1).jpg"
 
@@ -251,6 +401,235 @@ def test_files_that_are_the_same_to_the_last_bit_are_found_and_all_but_one_put_a
     got = client.post(f"{API}/{lid}/same", headers=h, json={"of": "photos", "keep": ["사진/IMG_100 (1).jpg"]}).json()
     assert got["moved"] == 1 and [x["path"] for x in got["left"]] == ["사진/화면/x.jpg"] and copies[0].exists() and copies[1].exists() and not (me / "20240501_제주" / "IMG_100.jpg").exists()
     assert client.post(f"{API}/{lid}/same", headers=h, json={"of": "zips", "keep": ["사진/나.cbz"]}).json()["moved"] == 1 and not (me / "가.zip").exists() and (me / "나.cbz").exists()
+
+
+def grainy(seed: int, size=(900, 700)) -> bytes:
+    """A photo of some hundred KB: each of its points is its own."""
+    rng, out = np.random.default_rng(seed), io.BytesIO()
+    Image.fromarray(rng.integers(0, 255, (size[1], size[0], 3), np.uint8)).save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+def beside(data: bytes, kind: int, words: bytes) -> bytes:
+    """A JPEG with something more written in it, beside its picture."""
+    return data[:2] + bytes((0xFF, kind)) + (len(words) + 2).to_bytes(2, "big") + words + data[2:]
+
+
+def test_photos_are_one_by_the_bits_of_the_picture_whatever_else_their_files_say(client, key, site):  # noqa: F811
+    """When, where and by what it was taken, which way up it is, its colours' profile, a word, a film on its end: all of it is beside
+    the picture in the file. Another picture is one made smaller, one pressed again, one of which a single bit is another."""
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    plain = grainy(1)
+    says = Image.Exif()
+    says[Base.Model] = "Canon R5"
+    says.get_ifd(IFD.Exif)[Base.DateTimeOriginal] = "2024:05:02 09:00:00"
+    turned = Image.Exif()
+    turned[Base.Orientation] = 6
+    (me / "20240501_제주" / "full.jpg").write_bytes(beside(plain, 0xE1, b"Exif\0\0" + says.tobytes().removeprefix(b"Exif\0\0")))
+    (me / "화면" / "turned.jpg").write_bytes(beside(plain, 0xE1, b"Exif\0\0" + turned.tobytes().removeprefix(b"Exif\0\0")))
+    (me / "화면" / "bare.jpg").write_bytes(plain)
+    (me / "화면" / "bare too.jpg").write_bytes(plain)  # to the last byte
+    (me / "화면" / "profile.jpg").write_bytes(beside(plain, 0xE2, b"ICC_PROFILE\0\1\1" + ImageCms.ImageCmsProfile(ImageCms.createProfile("XYZ")).tobytes()))
+    (me / "화면" / "word.jpg").write_bytes(beside(plain, 0xFE, "보낸 사람: 나".encode()))
+    (me / "화면" / "film.jpg").write_bytes(plain + b"MotionPhoto" + bytes(range(256)) * 900)
+    with Image.open(io.BytesIO(plain)) as im:
+        im.load()
+        im.save(me / "화면" / "pressed.jpg", quality=85)
+        im.resize((450, 350)).save(me / "화면" / "smaller.jpg", quality=95)
+        im.save(me / "화면" / "a.png")
+        words = PngImagePlugin.PngInfo()
+        words.add_text("Comment", "x" * 90_000)
+        im.save(me / "화면" / "b.png", pnginfo=words, compress_level=6)
+    bit = bytearray(plain)
+    bit[len(bit) // 2] ^= 1
+    (me / "화면" / "bit.jpg").write_bytes(bit)
+    lid = made(client, h)["id"]
+    settled(client, h, lid)
+    d = client.get(f"{API}/{lid}/same", headers=h).json()
+    got = sorted((sorted(x["name"] for x in one) for one in d["sets"]), key=len)
+    jpegs = ["bare too.jpg", "bare.jpg", "film.jpg", "full.jpg", "profile.jpg", "turned.jpg", "word.jpg"]
+    assert got in ([["a.png", "b.png"], jpegs], [sorted([*jpegs, "a.png", "b.png"])])  # of a PNG made of a JPEG the points are the same too; where that is seen, they are one
+    assert piles(client, h, lid)["same"] == len(got) == d["photos"]
+    kept = next(one for one in d["sets"] if len(one) > 2)[0]
+    assert (kept["name"], kept["camera"]) == ("full.jpg", "Canon R5")  # the one that says the most of itself
+    got = client.post(f"{API}/{lid}/same", headers=h, json={"of": "photos"}).json()
+    assert got["moved"] == d["files"] and piles(client, h, lid)["same"] == 0
+    assert all((me / "화면" / n).exists() for n in ("pressed.jpg", "smaller.jpg", "bit.jpg")) and not (me / "화면" / "turned.jpg").exists()
+    assert client.post(f"{API}/{lid}/undo", headers=h, json={"batch": got["batch"]}).json()["moved"] == d["files"] and (me / "화면" / "turned.jpg").exists()
+
+
+def test_what_was_written_of_the_pictures_before_it_was_asked_of_their_bits_is_written_anew(tmp_path):
+    """An index of a day when two pictures were held to each other the way up they are shown, and by their small ones alone."""
+    plain = grainy(2)
+    turned = Image.Exif()
+    turned[Base.Orientation] = 3
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "a.jpg").write_bytes(plain)
+    (tmp_path / "p" / "b.jpg").write_bytes(beside(plain, 0xE1, b"Exif\0\0" + turned.tobytes().removeprefix(b"Exif\0\0")))
+    d = {"index": str(tmp_path / "ix"), "root": str(tmp_path), "top": "p", "inbox": [""], "threads": 1}
+    photowork.index(d, threading.Event())
+    with closing(sqlite3.connect(tmp_path / "ix" / "index.db")) as db:
+        db.executescript("DROP INDEX faces_head; ALTER TABLE faces DROP COLUMN head; UPDATE faces SET whole = 'w' || id;")
+    photowork.index(d, threading.Event())
+    with closing(photoindex.Index(tmp_path / "ix")) as at:
+        assert [[x[1] for x in one] for one in at.alike()[0]] == [["p/a.jpg", "p/b.jpg"]]
+
+
+def test_photos_held_to_each_other_a_few_at_a_time_are_all_found_and_keep_nobody_waiting(tmp_path, monkeypatch):
+    """Each file is opened once for it, which takes long where there are many: what comes meanwhile is read between two turns."""
+    monkeypatch.setattr(photowork, "EARLY", 0.0)
+    monkeypatch.setattr(photowork, "BATCH", 2)
+    (tmp_path / "p").mkdir()
+    for k in range(6):
+        plain = grainy(20 + k, (300, 200))
+        (tmp_path / "p" / f"{k}a.jpg").write_bytes(plain)
+        (tmp_path / "p" / f"{k}b.jpg").write_bytes(beside(plain, 0xFE, b"a word"))
+    d = {"index": str(tmp_path / "ix"), "root": str(tmp_path), "top": "p", "inbox": [""], "threads": 1}
+    turns, near = [], photoindex.Index.unfaced
+
+    def some(at, n):
+        got = near(at, n)
+        if got and len(turns) == 1:  # one comes in the middle of it
+            (tmp_path / "p" / "late.jpg").write_bytes(grainy(20, (300, 200)))
+            with at.writes():
+                at.db.execute("INSERT INTO photos (path, folder, name, size, mtime) VALUES ('p/late.jpg', 'p', 'late.jpg', ?, ?)", ((st := (tmp_path / "p" / "late.jpg").stat()).st_size, st.st_mtime))
+        turns.append((len(got), at.counts()["photos"] - at.db.execute("SELECT COUNT(*) FROM photos WHERE read = 0").fetchone()[0]))
+        return got
+    monkeypatch.setattr(photoindex.Index, "unfaced", some)
+    photowork.index(d, threading.Event())
+    with closing(photoindex.Index(tmp_path / "ix")) as at:
+        assert [[x[1][2:] for x in one] for one in at.alike()[0]] == [["0a.jpg", "0b.jpg", "late.jpg"]] + [[f"{k}a.jpg", f"{k}b.jpg"] for k in range(1, 6)]
+    assert turns[0] == (4, 12) and turns[2] == (4, 13)  # it was read before the next turn
+
+
+def test_the_pages_of_a_book_are_no_copies_of_each_other(client, key, site):  # noqa: F811
+    """Its empty pages are one picture and its covers one file, and none of them is to be put away."""
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    for n in (1, 2, 3):
+        shot(me / "만화" / f"{n}.jpg", (255, 255, 255), seed=400)
+    lid = made(client, h)["id"]
+    assert piles(client, h, lid)["same"] == 1
+    client.patch(f"{API}/{lid}", headers=h, json={"books": ["만화"]})
+    assert piles(client, h, lid)["same"] == 0 and client.post(f"{API}/{lid}/same", headers=h, json={"of": "photos"}).json()["moved"] == 0
+
+
+def test_what_a_file_is_called_has_no_part_in_whether_it_is_another_ones_copy(client, key, site):  # noqa: F811
+    """Of two photos the bits of the pictures are compared, and nothing else: not the name, its letters' size, its ending, the folder, the time."""
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    large = grainy(7)  # as large as photos are: first told apart by their two ends
+    names = ["IMG_7.jpg", "img_7.JPG", "사본 - 무제.jpeg", unicodedata.normalize("NFD", "제주 바다.jpg"), "20240501_제주/IMG_7.jpg", "화면/전혀 다른 이름 #1 (2).jpg", "화면/ 앞에 빈칸.jpg"]
+    for i, name in enumerate(names):
+        (me / name).write_bytes(large)
+        os.utime(me / name, (1_700_000_000 + 86400 * i,) * 2)
+    (me / "화면" / "IMG_7.jpg").write_bytes(large[:200_000] + bytes((large[200_000] ^ 1,)) + large[200_001:])  # the same name and size, another picture
+    lid = made(client, h)["id"]
+    assert piles(client, h, lid)["same"] == 1
+    got = client.get(f"{API}/{lid}/same", headers=h).json()["sets"]
+    assert [sorted(x["path"] for x in one) for one in got] == [sorted(f"사진/{n}" for n in names)]
+
+
+def test_a_copy_that_comes_after_the_others_were_found_is_found(client, key, site):  # noqa: F811
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    large = grainy(7)
+    for name in ("a.jpg", "b.jpg"):
+        (me / name).write_bytes(large)
+    bound(me / "가.zip", {f"{i}.jpg": drawn(RED, i) + bytes(90_000) for i in range(3)})
+    (me / "나.zip").write_bytes((me / "가.zip").read_bytes())
+    lid = made(client, h)["id"]
+    assert piles(client, h, lid)["same"] == 2
+
+    def sets(of="photos"):
+        client.post(f"{API}/{lid}/look-again", headers=h)
+        settled(client, h, lid)
+        return [sorted(x["path"].rpartition("/")[2] for x in one) for one in client.get(f"{API}/{lid}/same", headers=h, params={"of": of}).json()["sets"]]
+    # a third beside two that are known, of the photos and of the zips
+    (me / "화면" / "c.jpg").write_bytes(large)
+    (me / "화면" / "다.zip").write_bytes((me / "가.zip").read_bytes())
+    assert sets() == [["a.jpg", "b.jpg", "c.jpg"]] and sets("zips") == [["가.zip", "나.zip", "다.zip"]]
+    # one that was put away and is there again, when one alone was left
+    assert client.post(f"{API}/{lid}/same", headers=h, json={"of": "photos"}).json()["moved"] == 2 and sets() == []
+    (me / "d.jpg").write_bytes(large)
+    assert [len(x) for x in sets()] == [2]
+    # as large as those and with the same ends, and another file all the same
+    (me / "e.jpg").write_bytes(large[:200_000] + bytes((large[200_000] ^ 1,)) + large[200_001:])
+    assert [len(x) for x in sets()] == [2]
+
+
+def test_what_an_earlier_release_read_whole_is_found_by_a_copy_that_came_later(tmp_path):
+    """Its index says nothing of the ends of those: they are read then, and only then."""
+    place, root, at = photowork.filecore.Storage(tmp_path / "root"), tmp_path / "root", photoindex.Index(tmp_path / "index")
+    (root / "b").mkdir(parents=True)
+    for name in ("a.jpg", "b.jpg", "c.jpg", "b/d.jpg", "가.zip", "나.zip", "다.zip"):
+        (root / name).write_bytes((b"x" if name != "b/d.jpg" else b"y") * (300_000 + 7 * name.endswith("zip")))
+    seen = lambda names: {n: (os.stat(root / n).st_size, os.stat(root / n).st_mtime) for n in names}  # noqa: E731
+    at.meet(seen(["a.jpg", "b.jpg", "b/d.jpg"]))
+    at.binds({n: (*v, 1, "") for n, v in seen(["가.zip", "나.zip"]).items()})
+    photowork.same(at, place, threading.Event())
+    at.db.execute("UPDATE photos SET ends = ''")
+    at.db.execute("CREATE TABLE zip_hashes (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL, hash TEXT NOT NULL)")
+    at.db.execute("INSERT INTO zip_hashes SELECT path, size, mtime, hash FROM zip_same")
+    at.db.execute("DROP TABLE zip_same")
+    at.close()
+    at = photoindex.Index(tmp_path / "index")
+    read = []
+    opened, place.open_file = place.open_file, lambda path: (read.append(path), opened(path))[1]
+    photowork.same(at, place, threading.Event())
+    assert sorted(set(read)) == ["a.jpg", "b.jpg"] and len(at.alike()[0]) == len(at.alike()[1]) == 1  # d, as large as they, has ends to be held to theirs
+    at.meet(seen(["a.jpg", "b.jpg", "c.jpg", "b/d.jpg"]))
+    at.binds({n: (*v, 1, "") for n, v in seen(["가.zip", "나.zip", "다.zip"]).items()})
+    read.clear()
+    photowork.same(at, place, threading.Event())
+    assert [[x[1] for x in one] for some in at.alike() for one in some] == [["a.jpg", "b.jpg", "c.jpg"], ["가.zip", "나.zip", "다.zip"]]
+    assert sorted(read) == ["c.jpg", "c.jpg", "가.zip", "나.zip", "다.zip", "다.zip"]  # the ends, and the whole of the new ones alone
+    read.clear()
+    photowork.same(at, place, threading.Event())
+    assert not read
+    at.close()
+
+
+def test_every_copy_is_found_however_many_there_are_at_once(tmp_path):
+    """They are read some at a time, and where that cuts a set in two both parts are of it."""
+    place, root, at = photowork.filecore.Storage(tmp_path / "root"), tmp_path / "root", photoindex.Index(tmp_path / "index")
+    root.mkdir()
+    for k in range(50):
+        for copy in "abc":
+            (root / f"{copy}{k:02}.jpg").write_bytes(bytes([k]) * 140_000)
+            (root / f"{copy}{k:02}.zip").write_bytes(bytes([k]) * 140_001)
+    now = {n: (os.stat(root / n).st_size, os.stat(root / n).st_mtime) for n in sorted(os.listdir(root))}
+    at.meet({n: v for n, v in now.items() if n.endswith("jpg")})
+    at.binds({n: (*v, 1, "") for n, v in now.items() if n.endswith("zip")})
+    photowork.same(at, place, threading.Event())
+    photos, zips = ([{x[1][0] for x in one} for one in some] for some in at.alike())
+    assert photos == zips == [{"a", "b", "c"}] * 50
+    at.close()
+
+
+def test_copies_are_found_before_the_pictures_are_looked_at(tmp_path, monkeypatch):
+    root, seen = tmp_path / "root", []
+    for name in ("a.jpg", "b/other.JPG"):
+        (root / "p" / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / "p" / name).write_bytes(drawn(RED, 1))
+    lend = photoindex.Index.lend
+    monkeypatch.setattr(photoindex.Index, "lend", lambda at, *a, **k: (seen.append(len(at.alike()[0])), lend(at, *a, **k) and [])[1])
+    photowork.index({"index": str(tmp_path / "index"), "root": str(root), "top": "p", "model": "none"}, threading.Event())
+    assert seen and set(seen) == {1}
+
+
+def test_a_file_that_was_moved_while_it_was_to_be_read_is_held_to_the_others_where_it_is(tmp_path):
+    place, root = photowork.filecore.Storage(tmp_path / "root"), tmp_path / "root"
+    (root / "b").mkdir(parents=True)
+    at = photoindex.Index(tmp_path / "index")
+    for name in ("a.jpg", "c.jpg"):
+        (root / name).write_bytes(b"x" * 300_000)
+    found = {n: (300_000, (root / n).stat().st_mtime) for n in ("a.jpg", "c.jpg")}
+    at.meet(found)
+    (root / "c.jpg").rename(root / "b" / "c.jpg")  # the index has not heard of it
+    photowork.same(at, place, threading.Event())
+    assert at.alike() == ([], [])
+    at.meet({"a.jpg": found["a.jpg"], "b/c.jpg": found["c.jpg"]})
+    photowork.same(at, place, threading.Event())
+    assert [[x[1] for x in one] for one in at.alike()[0]] == [["a.jpg", "b/c.jpg"]]
+    at.close()
 
 
 # ── the libraries, several at once and in turns ──
@@ -351,3 +730,43 @@ def test_what_0_32_0_kept_comes_back_to_the_letter_and_the_rest_as_far_as_it_cou
         now = {k: json.loads(p) for k, p in db.execute("SELECT id, policy FROM libraries")}
         assert now["names"] == old["names"] and [b["id"] for b in now["weighs"]["blocks"]] == ["w", "x", "g"] and now["weighs"]["blocks"][0] == weigh("w", near)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_right'").fetchone()
+
+
+def test_where_the_blocks_stand_is_kept_with_the_policy_and_an_older_release_does_without(tmp_path):
+    path, flow = tmp_path / "vault.db", {"start": "f", "blocks": [to("f", "{yyyy}", "g"), to("g", "나머지")]}
+    laid = flow | {"blocks": [b | {"at": [0, i]} for i, b in enumerate(flow["blocks"])]}
+    db = stores.connect(path, vault.FORM, isolation_level=None)
+    db.executemany("INSERT INTO libraries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [(k, "alice", k, "x", k, '[""]', "[]", json.dumps(p), "{}", "alice", 1.5, "[]", "") for k, p in {"laid": laid, "not": flow}.items()])
+    assert photorules.policy(laid) == laid and photos_.laid(db) == [("libraries.policy", 1)]
+    db.close()
+    stores.back(path, vault.FORM, next(i for i, step in enumerate(vault.FORM.steps) if step.since == "0.39.0"))
+    with closing(sqlite3.connect(path)) as db:
+        assert {k: json.loads(p) for k, p in db.execute("SELECT id, policy FROM libraries")} == {"laid": flow, "not": flow}
+
+
+def test_a_block_that_only_stands_elsewhere_changes_nothing_that_was_counted(client, key, site):  # noqa: F811
+    h = as_user(key)
+    lid = made(client, h)["id"]
+    flow = {"start": "f", "blocks": [to("f", "화면", "w"), weigh("w", {"kind": "near", "by": "look"})]}
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": flow})
+    client.post(f"{API}/{lid}/try", headers=h, json={"policy": flow})
+    settled(client, h, lid)
+    policy = lambda: client.get(f"{API}/{lid}/policy", headers=h).json()  # noqa: E731
+    was = policy()
+    assert was["trial"]["n"]
+    laid = was["policy"] | {"blocks": [b | {"at": [i, 0]} for i, b in enumerate(was["policy"]["blocks"])]}
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": laid})
+    now = policy()
+    assert now["trial"] == was["trial"] and now["policy"] == laid and piles(client, h, lid)["judged"] == piles(client, h, lid)["judge"]
+    client.patch(f"{API}/{lid}", headers=h, json={"policy": laid | {"start": "w"}})
+    assert not policy()["trial"].get("n")
+
+
+def test_a_name_that_begins_with_what_is_not_seen_begins_with_what_is(client, key, site):  # noqa: F811
+    h, me = as_user(key), site / "data" / "alice" / "사진"
+    for i, name in enumerate(("\u200e영수증 1.jpg", " 영수증 2.jpg", "영수증 3.jpg", "[스캔] 영수증 4.jpg")):
+        shot(me / "새로" / name, RED, f"2024:05:0{i + 1} 10:00:00", seed=200 + i)
+    lid = made(client, h)["id"]
+    asked = lambda op: client.post(f"{API}/{lid}/holds", headers=h, json={"if": {"of": [{"field": "name", "op": op, "value": "영수증"}]}}).json()  # noqa: E731
+    assert (asked("starts")["total"], asked("starts")["near"]) == (3, {"n": 1, "text": "[스캔] 영수증 4.jpg"})
+    assert (asked("has")["total"], asked("has")["near"]) == (4, None)

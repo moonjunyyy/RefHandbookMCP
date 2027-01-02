@@ -9,5 +9,5 @@ TAGS: signal
 2. Write each intent as one node (by user), in the words that state it best: no quotation marks, nothing of the model's added.
 3. One node holds one piece of information: give the first as text and the others as parts of the same add (each its own node, linked to the first), never one text joined by dashes or commas.
 4. Unsure what they are after: add each plausible reading as its own node (reading, by model, proposed), resting on the directive (lookup "reading").
-5. The evidence holds where it was said (chat: the time), not the text of the message.
+5. The evidence holds where it was said (chat: the time), not the text of the message. An answer given on the site: https://www.m00nny.kr/approvals (asks) and the number of the item it came in on (item N): the review is shown the words from that item.
 6. When the work or the user's later words settle a reading: set it confirmed and the others refuted.

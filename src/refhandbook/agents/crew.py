@@ -33,6 +33,9 @@ was killed) gets "interrupted" results on resume: tool calls are never replayed.
 from __future__ import annotations
 
 import asyncio
+import base64
+import functools
+import inspect
 import json
 import logging
 import os
@@ -47,6 +50,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
+from .. import graphs
+from ..instructions import INSTRUCTIONS
 from ..kernel.graph import KernelError
 from ..kernel.scopes import ScopeRefused
 from ..store import HandbookError
@@ -74,6 +81,7 @@ POLL = 1.0  # seconds between checks while an agent waits for children (no token
 JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
 CONCURRENT_CALLS = 4  # model calls in flight per key
+HB_START = 12000  # characters of what start showed that a block's first brief carries
 
 
 def run_dir(ws: Workspace, run: str) -> Path:
@@ -172,8 +180,12 @@ TOOLS = [
           "Name the ones you are about to change, by path, and no others: until then they are read-only, and reading "
           "needs no branch. A folder that is no repository needs none: it is written in place.",
           {"repos": {**IDS, "description": "paths, e.g. [\"/Workspace/project\"]"}}, ["repos"]),
-    _tool("read", "Read a text file of the workspace (a path relative to your run's directory, or /work/…).",
+    _tool("read", "Read a text file of the workspace (a path relative to your run's directory, or /work/…). A picture "
+          "(png, jpg, gif, webp) is shown to you as a picture.",
           {"path": S, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"]),
+    _tool(P.LIVE_TOOL, "Show the user your answer now: it is the chat's reply, in Markdown ($…$ for math), shown to them as "
+          "you write it. What is left to do (the handbook's work) goes on after it; finish ends the turn.",
+          {"text": S}, ["text"]),
     _tool("write", "Write a text file of the workspace (replacing it).", {"path": S, "text": S}, ["path", "text"]),
     _tool("ls", "List a directory of the workspace.", {"path": S}, []),
     _tool("note", "Record a note (one fact, finding, plan, decision or question). Returns its id.",
@@ -250,6 +262,52 @@ class AgentFailed(Exception):
     pass
 
 
+# ── a block that works in a RefHandbook session (flows: handbook; docs/agents.md "A block in a RefHandbook session") ──
+
+# The handbook's tools a block's agent is given, as the server gives them to a conversation; start and end are the runner's
+# (it opens the session at the agent's first brief and ends it when the agent ends), and deleting is left to the user's own.
+HB_TOOLS = ("pop", "ack", "push", "add", "set", "link", "unlink", "carry", "refs", "open_node", "tree", "query",
+            "entry_node", "ref", "unref", "tag", "bookmark", "memo")
+HB_READS = {"refs", "open_node", "tree", "query"}
+HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open for you in session {session}, as it is for any "
+            "conversation with the user. The orders it gives every conversation:\n{orders}\n"
+            "Here the runner has called start for you (with the user's words, when there are any), and the sandbox's tools are "
+            "sh, read, write and ls. Begin with what is in hand. Every handbook tool names your session; it is filled in when you "
+            "leave it out. Do not end the session: it ends when you finish, and your finish text is what the user reads.")
+
+
+def _plain(schema: Any) -> Any:
+    """A tool's JSON schema as every provider takes it: an optional value as its own type, without titles or defaults.
+    The names under `properties` are the arguments', not keywords: an argument called `title` (entry_node's) stays, or
+    `required` would name what is not there — Gemini refuses the whole request for it (400, 2026-12-30)."""
+    if isinstance(schema, list):
+        return [_plain(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    some = [x for x in schema.get("anyOf") or [] if x != {"type": "null"}]
+    if len(some) == 1:
+        schema = {**{k: v for k, v in schema.items() if k != "anyOf"}, **some[0]}
+    return {k: ({name: _plain(sub) for name, sub in v.items()} if k in ("properties", "$defs") and isinstance(v, dict) else _plain(v))
+            for k, v in schema.items() if k not in ("title", "default")}
+
+
+@functools.cache
+def handbook_tools() -> dict[str, tuple[Callable[..., Any], Any, P.ToolSpec]]:
+    """name → (function, its argument model, its tool for the provider): the server's own functions and descriptions."""
+    from mcp.server.mcpserver.utilities.func_metadata import func_metadata
+
+    from .. import entry_api, memo_api, query_api, work_api
+
+    fns = {f.__name__: f for f in [*work_api.WRITE_TOOLS, *entry_api.READ_TOOLS, *entry_api.WRITE_TOOLS,
+                                   *query_api.READ_TOOLS, *memo_api.WRITE_TOOLS]}
+    out = {}
+    for name in HB_TOOLS:
+        fn = fns[name]
+        meta = func_metadata(fn)
+        out[name] = (fn, meta, P.ToolSpec(name, (inspect.getdoc(fn) or name)[:1500], _plain(meta.arg_model.model_json_schema())))
+    return out
+
+
 @dataclass
 class Ctx:
     aid: str
@@ -264,8 +322,61 @@ class Ctx:
     alone: bool = False  # a flow's plain block: it spawns nobody
     branches: bool = False  # its policy mounts folders to write, and offers git: there may be repositories to take
     finished: bool = False
+    closing: bool = False  # its last model turn: it is offered finish alone (and a chat's reply), to hand in what it has
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
+    handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
+    chat: dict[str, Any] | None = None  # a chat's block (flows: reply): its turns streamed, its answer shown by reply
+    safety: dict[str, str] | None = None  # what its block asks of Gemini's safety filters (flows: safety), its helpers too
+    sampling: dict[str, Any] = field(default_factory=dict)  # how its block's model samples (flows: sampling), its helpers too
+    thinking: str = ""  # what its provider has shown of its thinking in the steps before this one (flows: reply)
+    pictures: dict[str, list[P.Picture]] = field(default_factory=dict)  # the pictures the step's tool calls gave, by call
+
+
+class _LiveWriter:
+    """What a chat's block has written so far in a step (`live`), and what it has shown of its thinking (`thinking`,
+    after that of its steps before, `before`), kept on its agent at most every `every` seconds (flows: reply); flush
+    keeps the last of them."""
+
+    def __init__(self, crew: Crew, aid: str, every: float, before: str):
+        self.crew, self.aid, self.every, self.before, self.at = crew, aid, every, before, 0.0
+        self.pending: dict[str, str] = {}
+
+    def __call__(self, text: str) -> None:
+        self._hold("live", text)
+
+    def thought(self, text: str) -> None:
+        self._hold("thinking", _joined(self.before, text))
+
+    def _hold(self, name: str, text: str) -> None:
+        self.pending[name] = text
+        if time.monotonic() - self.at >= self.every:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.pending:
+            return
+        said, self.pending, self.at = self.pending, {}, time.monotonic()
+        with self.crew.lock:
+            self.crew.team.update_agent(self.aid, **said)
+
+
+def _mounts(ws: Any, policy: str) -> list[dict[str, Any]]:
+    """The folders of the user's that `policy` mounts ({target, rw, source}); none where it is not there."""
+    try:
+        return list(ws.policy(policy)["attrs"].get("mounts") or [])
+    except HandbookError:
+        return []
+
+
+def _places(mounts: list[dict[str, Any]]) -> str:
+    """The mounts in words: each target, and whether it may be written."""
+    return ", ".join(f"{m['target']} ({'writable' if m.get('rw') else 'read-only'})" for m in mounts)
+
+
+def _joined(before: str, now: str) -> str:
+    """The thinking of a chat's block so far: its earlier steps', then this one's."""
+    return f"{before}\n\n{now}" if before and now else before or now
 
 
 class Crew:
@@ -478,6 +589,8 @@ class Crew:
                 n = self.g.get_node(aid)
                 if n is not None and n["state"] == "open":
                     self.team.release(aid, self.rid)
+                elif n is not None and n["attrs"].get("hb_session") and not n["attrs"].get("hb_ended"):
+                    self._end_handbook(aid, n["attrs"]["hb_session"])
 
     # ── a flow's conductor (agents/flows.py): the root of a run with a flow, which calls no model ──
 
@@ -564,7 +677,10 @@ class Crew:
                                      helpers=flows.helpers(s), effort=s.get("effort", ""),
                                      helper_effort=s.get("helper_effort", "") if s.get("team") else "")
                 t.update_agent(child, step=sid, block=s["title"], visit=visit, alone=not s.get("team"), choices=choices,
-                               round=visit > 1 and flows.endless(flow))
+                               round=visit > 1 and flows.endless(flow), **({"handbook": s["handbook"]} if "handbook" in s else {}),
+                               **({"chat": s["reply"]} if s.get("reply") else {}), **({"pictures": s["pictures"]} if s.get("pictures") else {}),
+                               **({"safety": s["safety"]} if s.get("safety") else {}),
+                               **({"sampling": s["sampling"]} if s.get("sampling") else {}))
                 t.update_agent(aid, flow_path=[*path, {"step": sid, "agent": child}], status="waiting")
         except (KernelError, HandbookError) as e:  # there was a place: what refused it stays, so the flow ends
             return self._end(aid, flow, path, f"'{s['title']}' could not start: {e}")
@@ -654,10 +770,11 @@ class Crew:
                      f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
                      + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
                         f"{len(t.free_tickets(run))} more to spawn in the run."))
-        try:
-            rw = [m["target"] for m in self.ws.policy(grant["policy"])["attrs"].get("mounts") or [] if m.get("rw")]
-        except HandbookError:
-            rw = []
+        mounts = _mounts(self.ws, grant["policy"])
+        rw = [m["target"] for m in mounts if m.get("rw")]
+        if mounts:  # where they are: the file tools see /work alone (_path)
+            parts.append(f"The user's folders mounted in your sandbox: {_places(mounts)}. They are in your shell (sh); "
+                         "read, write and ls reach /work alone.")
         if rw and not self._branches(grant["policy"]):
             parts.append(f"The user's folders you may write are {', '.join(rw)}. There is no git in your sandbox, so what "
                          "you change in them changes in place, at once.")
@@ -677,6 +794,8 @@ class Crew:
                 parts.append("On the run's branch so far: " + ", ".join(r.inside for r in on) + ".")
             if shut := self._shut(run):
                 parts.append(shut)
+        if a.get("hb_session"):
+            parts.append(HB_BRIEF.format(session=a["hb_session"], orders=INSTRUCTIONS))
         on = a.get("helpers")
         if on and not on.get("any"):
             parts.append(f"The agents you spawn run on {on['model']} (the user's choice: leave spawn's model out).")
@@ -760,6 +879,12 @@ class Crew:
             await self._relist(ctx)
             await self._load(ctx)
         ctx.alone, ctx.branches = bool(a.get("alone")), self._branches(grant["policy"])
+        ctx.chat = a.get("chat") or None
+        ctx.thinking = a.get("thinking") or ""
+        with self.lock:
+            ctx.safety, ctx.sampling = self._safety(n), self._nearest(n, "sampling") or {}
+        with self.lock:
+            ctx.handbook = ctx.handbook or self.g.node(aid)["attrs"].get("hb_session", "")
         nudges = 0
         while not self.leaving:  # between two steps: all of the last one is written down
             await asyncio.sleep(0)  # one step at a time per agent: no agent holds the loop
@@ -772,6 +897,8 @@ class Crew:
                 warn = self._budget(n, grant)
                 if warn is None:
                     return  # out of budget: cancelled
+                # the last turn is for handing in: an agent that ran out of turns ends with what it has, not with nothing
+                ctx.closing = int(n["attrs"].get("steps", 0)) >= int(grant["max_steps"]) - 1
                 self.team.update_agent(aid, status="running")
                 model = grant["routes"][ctx.route]["model"]
                 info = ctx.key.model_info.get(model) or {}
@@ -779,9 +906,22 @@ class Crew:
                                  trim=n["attrs"]["context"] == "trim",
                                  agent={"id": aid, "role": ctx.role, "goal": n["content"], "run": ctx.run,
                                         "parent": n["attrs"].get("parent"), "variant": n["attrs"].get("variant"),
-                                        "model": n["attrs"].get("model")})
+                                        "model": n["attrs"].get("model")}, safety=ctx.safety,
+                                 temperature=ctx.sampling.get("temperature"), top_p=ctx.sampling.get("top_p"),
+                                 **({"max_output": ctx.sampling["max_output"]} if "max_output" in ctx.sampling else {}))
+                if ctx.chat:  # a chat's: what it writes is shown as it comes, and what it is doing
+                    self.team.update_agent(aid, live="", doing="")
+            writer = _LiveWriter(self, aid, ctx.chat["every"], ctx.thinking) if ctx.chat else None
+            if writer is not None:
+                opts.live, opts.think, opts.thought = writer, ctx.chat["thinking"], writer.thought
             ctx.adapter.refused.setdefault(model, set()).update(info.get("refused") or [])
             step = await self._call(ctx, model, opts)
+            if writer is not None:
+                writer.flush()
+                ctx.thinking = _joined(ctx.thinking, step.thinking)
+                with self.lock:  # the step's whole thinking, as its provider answered it at the end
+                    self.team.update_agent(aid, **({"doing": ", ".join(c.name for c in step.calls)} if step.calls else {}),
+                                           **({"thinking": ctx.thinking} if ctx.thinking else {}))
             model = grant["routes"][ctx.route]["model"] if ctx.route < len(grant["routes"]) else model
             await self._learn(ctx, model)
             ctx.transcript.append(ctx.seg, "turn", step.native, step.calls)
@@ -792,8 +932,8 @@ class Crew:
                     self.team.update_agent(aid, effort=step.effort or "")  # what was sent: "" none
             if not step.calls:
                 nudges += 1
-                if step.refusal or nudges > NUDGES:
-                    if self._auto_finish(ctx, step):
+                if step.refusal or nudges > NUDGES or ctx.closing:  # its last turn: what it wrote is what it hands in
+                    if self._auto_finish(ctx, step, "partial" if ctx.closing else "done"):
                         return
                 msg = ("You answered without a tool call; nobody reads that. To end, call finish(outcome, text, "
                        "refs); otherwise go on with the tools.")
@@ -808,7 +948,7 @@ class Crew:
                 text, err = await self._dispatch(ctx, call)
                 results.append((call, text, err))
             if ctx.finished:
-                ctx.transcript.append(ctx.seg, "results", ctx.adapter.results(results))
+                ctx.transcript.append(ctx.seg, "results", self._results(ctx, results, None))
                 return
             with self.lock:
                 extra = self._mail(ctx) + (warn and [warn] or [])
@@ -817,7 +957,7 @@ class Crew:
                     if ctx.since_segment >= DIGEST_EVERY and ctx.new_segment is None:
                         extra.append("Checkpoint now: call checkpoint(digest) with your goal, what is done, what "
                                      "is open, the decisions made and the note ids that matter.")
-            entries = ctx.adapter.results(results, "\n\n".join(extra) or None)
+            entries = self._results(ctx, results, "\n\n".join(extra) or None)
             ctx.transcript.append(ctx.seg, "results", entries)
             ctx.history += entries
             with self.lock:
@@ -833,8 +973,18 @@ class Crew:
         lines = ctx.transcript.lines(ctx.seg)
         if not lines:
             with self.lock:
-                brief = self._brief(ctx.aid)
-            self._say(ctx, brief)
+                shown = self._open_handbook(ctx)
+                brief = self._brief(ctx.aid, shown)
+                given = self.g.node(ctx.aid)["attrs"].get("pictures") or []
+            pictures, missing = [], []
+            for path in given:  # the files its block shows it (flows: pictures), with its brief
+                try:
+                    pictures.append(self._picture(ctx, path))
+                except (ValueError, OSError, KernelError, HandbookError) as e:
+                    missing.append(f"{path}: {e}")
+            if missing:
+                brief += "\n\nPictures that could not be shown:\n" + "\n".join(missing)
+            self._say(ctx, brief, pictures)
             return
         for x in lines:
             ctx.history += x["entries"]
@@ -848,8 +998,14 @@ class Crew:
             ctx.transcript.append(ctx.seg, "results", entries)
             ctx.history += entries
 
-    def _say(self, ctx: Ctx, text: str) -> None:
-        entries = ctx.adapter.user(text)
+    @staticmethod
+    def _results(ctx: Ctx, results: list[tuple[P.ToolCall, str, bool]], extra: str | None) -> list[Any]:
+        """The answers to a step's calls, with the pictures they gave (and those given up: the next step starts clean)."""
+        shown, ctx.pictures = ctx.pictures, {}
+        return ctx.adapter.results(results, extra, shown) if shown else ctx.adapter.results(results, extra)
+
+    def _say(self, ctx: Ctx, text: str, pictures: list[P.Picture] | tuple[P.Picture, ...] = ()) -> None:
+        entries = ctx.adapter.user(text, pictures) if pictures else ctx.adapter.user(text)
         ctx.transcript.append(ctx.seg, "user", entries)
         ctx.history += entries
 
@@ -920,23 +1076,45 @@ class Crew:
             self.g.update_node(a["run"], actor=K, attrs={"cancel": f"the run's {max_cost:g} USD are used up",
                                                          "cancel_by": "kernel"})
             return None
+        if steps == max_steps - 2:  # the turn after this one is the last (Ctx.closing)
+            return (f"Your next turn is your last ({steps + 2}/{max_steps}): it offers finish alone. Hand in what you have "
+                    "then: outcome 'partial' where the work is not done, and in its text what is done and what is left.")
         if steps >= max_steps - 3 or (max_tokens and tokens >= 0.9 * max_tokens) or (max_cost and spent >= 0.9 * max_cost):
             return (f"Budget nearly used up ({steps}/{max_steps} turns" + (f", {tokens}/{max_tokens} tokens" if max_tokens
                     else "") + (f", {spent:.2f}/{max_cost:g} USD" if max_cost else "")
                     + "): wrap up now and finish with what you have.")
         return ""
 
-    def _auto_finish(self, ctx: Ctx, step: P.Step) -> bool:
-        """An agent that keeps answering in plain text (or a refusal) ends with that text as its exit (a
-        flow step's choice: the one next step its text names, if exactly one)."""
-        outcome = "failed" if step.refusal else "done"
+    def _safety(self, n: dict[str, Any]) -> dict[str, str] | None:
+        """What the block an agent is, or works under, asks of Gemini's safety filters (flows: safety): the nearest up
+        its line that says it, so a block's helpers are asked as it is. Under the lock."""
+        return self._nearest(n, "safety")
+
+    def _nearest(self, n: dict[str, Any], key: str) -> dict[str, Any] | None:
+        """The nearest up an agent's line (itself, its parent, …) that has the attribute `key`: what its block set, which
+        the block's helpers take too. Under the lock."""
+        seen: set[str] = set()
+        while n is not None and n["id"] not in seen:
+            seen.add(n["id"])
+            if n["attrs"].get(key):
+                return dict(n["attrs"][key])
+            up = n["attrs"].get("parent")
+            n = self.g.node(up) if up else None
+        return None
+
+    def _auto_finish(self, ctx: Ctx, step: P.Step, outcome: str = "done") -> bool:
+        """An agent that keeps answering in plain text (or a refusal, or in its last turn) ends with that text as its exit
+        (a chat's: its reply, where the text is empty; a flow step's choice: the one next step its text names, if exactly
+        one). `outcome`: what it ends as, unless it refused."""
+        outcome = "failed" if step.refusal else outcome
         with self.lock:
             choices = self.g.node(ctx.aid)["attrs"].get("choices") or []
             named = [c["label"] for c in choices if c["label"].lower() in (step.text or "").lower()]
             if len(choices) > 1 and len(named) == 1:
                 self.team.update_agent(ctx.aid, next=named[0])
             try:
-                self.team.finish(ctx.aid, outcome, step.text or "(no answer)", actor="model")
+                self.team.finish(ctx.aid, outcome, step.text or self.g.node(ctx.aid)["attrs"].get("reply") or "(no answer)",
+                                 actor="model")
                 return True
             except ScopeRefused as e:
                 if step.refusal:
@@ -955,7 +1133,12 @@ class Crew:
 
     async def _call(self, ctx: Ctx, model: str, opts: P.Options) -> P.Step:
         system = system_prompt(ctx.role, ctx.alone)
-        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")]
+        tools = [x for x in TOOLS if not (ctx.alone and x.name in ALONE) and (ctx.branches or x.name != "branch")
+                 and (ctx.chat or x.name != P.LIVE_TOOL)]
+        if ctx.closing:  # its last turn: it hands in what it has (_budget said so the turn before)
+            tools = [x for x in tools if x.name in ("finish", P.LIVE_TOOL)]
+        elif ctx.handbook:
+            tools += [spec for _, _, spec in handbook_tools().values()]
         assert self.http is not None
         while True:
             err = ""
@@ -1016,6 +1199,8 @@ class Crew:
     async def _dispatch(self, ctx: Ctx, call: P.ToolCall) -> tuple[str, bool]:
         if call.error:
             return call.error, True
+        if ctx.handbook and call.name in HB_TOOLS:
+            return self._handbook_call(ctx, call)
         fn = getattr(self, f"_t_{call.name}", None)
         if fn is None:
             return f"no tool {call.name!r}", True
@@ -1029,9 +1214,78 @@ class Crew:
         except (KernelError, HandbookError, ValueError, OSError) as e:
             return _cut(str(e)), True
 
+    # ── a RefHandbook session ────────────────────────────────────────────
+
+    def _open_handbook(self, ctx: Ctx) -> str:
+        """A block that works in a RefHandbook session (flows: handbook) has it opened now, as start opens one for a
+        conversation: going on from the run's last session, else the one the block names, with the user's words for its
+        intake, and no review seats. What start showed, for the first brief; "" for any other agent."""
+        from .. import work_api
+
+        a = self.g.node(ctx.aid)["attrs"]
+        given = a.get("handbook")
+        if given is None or a.get("hb_session"):
+            return ""
+        before = self.g.node(ctx.run)["attrs"].get("session") or given.get("session", "")
+        try:
+            with graphs.within(self.ws.hb):
+                sid, shown = work_api.opened(before, given.get("said", ""), seats=False)
+        except (KernelError, HandbookError) as e:
+            return f"RefHandbook: no session could be opened for you ({e}); work without it."
+        self.team.update_agent(ctx.aid, hb_session=sid)
+        self.g.update_node(ctx.run, actor=K, attrs={"session": sid})
+        ctx.handbook = sid
+        return "What start showed:\n" + _cut(shown, HB_START)
+
+    def _handbook_call(self, ctx: Ctx, call: P.ToolCall) -> tuple[str, bool]:
+        """One of the handbook's tools, run as the server runs it for a conversation: on this store, in the agent's session."""
+        fn, meta, _ = handbook_tools()[call.name]
+        args = dict(call.args or {})
+        if "session" in meta.arg_model.model_fields and not str(args.get("session") or "").strip():
+            args["session"] = ctx.handbook
+        try:
+            given = meta.arg_model.model_validate(args).model_dump_one_level()
+        except ValidationError as e:
+            return f"bad arguments for {call.name}: {e}", True
+        try:
+            with self.lock, graphs.within(self.ws.hb):
+                if call.name not in HB_READS and (why := graphs.blocked()):
+                    raise HandbookError(why)
+                return _cut(str(fn(**given))), False
+        except (KernelError, HandbookError, ValueError) as e:
+            return _cut(str(e)), True
+
+    def _end_handbook(self, aid: str, sid: str) -> None:
+        """The agent has ended: so has the session it worked in (what it pushed and did not do goes to the shared lane)."""
+        from .. import work_api
+
+        try:
+            with graphs.within(self.ws.hb):
+                said = work_api.end(sid)
+        except (KernelError, HandbookError) as e:
+            said = f"not ended: {e}"
+        try:
+            self.team.update_agent(aid, hb_ended=said[:2000])
+        except (KernelError, HandbookError):
+            log.warning("crew %s: %s ended its session %s: %s", self.uid, aid, sid, said[:200])
+
     def _path(self, ctx: Ctx, path: str) -> str:
+        """A path of the workspace for read, write and ls: /work/…, or one relative to the run's directory. Any other
+        absolute path is refused with where it is to be reached: a folder of the user's that the run's policy mounts is
+        in its shell, and no other is in the sandbox (agents/fs.py). Called with the lock held."""
         path = (path or ".").strip()
-        return path if path == "/work" or path.startswith("/work/") else f"runs/{ctx.run.split(':', 1)[1]}/{path}"
+        if path == "/work" or path.startswith("/work/"):
+            return path
+        if not path.startswith("/"):
+            return f"runs/{ctx.run.split(':', 1)[1]}/{path}"
+        policy = self.team.grant(ctx.run)["policy"]
+        mounts = _mounts(self.ws, policy)
+        if any(path == m["target"] or path.startswith(m["target"].rstrip("/") + "/") for m in mounts):
+            raise TeamError(f"{path}: read, write and ls reach /work alone; the user's folders that policy {policy} mounts "
+                            f"({_places(mounts)}) are in your shell: sh, e.g. cat, ls, cp into /work/…")
+        raise TeamError(f"{path}: not in your sandbox. read, write and ls reach /work; policy {policy} mounts "
+                        + (f"{_places(mounts)}, in your shell (sh)" if mounts else
+                           "no folder of the user's (the run's policy is chosen when it starts)"))
 
     async def _t_sh(self, ctx: Ctx, call: P.ToolCall, cmd: str, timeout: float | None = None) -> str:
         d = f"/work/runs/{ctx.run.split(':', 1)[1]}"
@@ -1085,7 +1339,24 @@ class Crew:
                 self.team.lease(ctx.aid, self.rid, LEASE)
         return "\n".join(taking.result())
 
+    def _picture(self, ctx: Ctx, path: str) -> P.Picture:
+        """The picture at `path` of the workspace, as a model is shown it; ValueError where it cannot be."""
+        mime = P.PICTURE_TYPES.get(path.rsplit(".", 1)[-1].lower()) if "." in path else None
+        if mime is None:
+            raise ValueError(f"{path}: not a picture a model takes (png, jpg, gif, webp)")
+        with self.lock:
+            f, size = self.ws.open_file(self._path(ctx, path))
+            with f:
+                if size > P.PICTURE_BYTES:
+                    raise ValueError(f"{path}: {size} bytes, more than a picture may be ({P.PICTURE_BYTES})")
+                data = f.read(P.PICTURE_BYTES + 1)
+        return P.Picture(mime, base64.b64encode(data).decode("ascii"), path)
+
     def _t_read(self, ctx: Ctx, call: P.ToolCall, path: str, offset: int = 0, limit: int = 0) -> str:
+        if "." in path and path.rsplit(".", 1)[-1].lower() in P.PICTURE_TYPES:  # seen, not read as text
+            got = self._picture(ctx, path)
+            ctx.pictures.setdefault(call.id, []).append(got)
+            return f"{path}: a picture ({got.mime}), shown with this result"
         with self.lock:
             text = self.ws.read(self._path(ctx, path))
         lines = text.splitlines()
@@ -1277,6 +1548,13 @@ class Crew:
         ctx.new_segment = digest
         return f"digest {nid} recorded; your context restarts from it"
 
+    def _t_reply(self, ctx: Ctx, call: P.ToolCall, text: str) -> str:
+        if not ctx.chat:
+            raise TeamError("reply is a chat's block's (flows: reply)")
+        with self.lock:
+            self.team.update_agent(ctx.aid, reply=text, live=text)
+        return "shown to the user as the chat's answer; do what is left, then finish"
+
     def _t_finish(self, ctx: Ctx, call: P.ToolCall, outcome: str, text: str, refs: list[str] | None = None,
                   next: str | None = None) -> str:  # noqa: A002 — the tool's word
         if outcome not in ("done", "partial", "failed"):
@@ -1289,6 +1567,7 @@ class Crew:
                                 + ", ".join(repr(c["label"]) for c in choices))
             if label:
                 self.team.update_agent(ctx.aid, next=label)
+            text = text or self.g.node(ctx.aid)["attrs"].get("reply") or ""  # a chat's answer, shown by reply
             try:
                 self.team.finish(ctx.aid, outcome, text, refs)
             except ScopeRefused as e:

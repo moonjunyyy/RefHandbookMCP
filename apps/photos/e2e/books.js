@@ -17,7 +17,7 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
 
   // ── down the tree ──
   await open(at, '.cover img[src]');
-  step('맨 위: 폴더만 있는 폴더도 제 안의 첫 표지로 선다', (await texts(page, '.cover-name')).join() === '만화,묶음,스캔' && /폴더 2 · 39쪽/.test((await texts(page, '.cover'))[0]) && !(await page.$('.shot')));
+  step('맨 위: 폴더만 있는 폴더도 제 안의 첫 표지로 선다', (await texts(page, '.cover-name')).join() === '만화,묶음,스캔,연재' && /폴더 2 · 39쪽/.test((await texts(page, '.cover'))[0]) && !(await page.$('.shot')));
   await page.click('.cover a:has-text("만화")');
   await page.click('.cover a:has-text("모험")');
   step('한 단계씩 들어간다: 권은 사람이 세는 차례로', (await texts(page, '.cover-name')).join() === '1권,2권,3권,10권' && (await texts(page, '.crumbs a')).join('/') === '책장/만화/모험', (await texts(page, '.cover-name')).join());
@@ -159,8 +159,8 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
   step('zip 도 읽은 자리가 남는다', (await lib()).reading.slice(0, 2).map((r) => `${r.folder} ${r.at + 1}/${r.of}`).join() === '묶음/탐험/2권.cbz 5/5,묶음/탐험/1권.zip 11/11', JSON.stringify((await lib()).reading.slice(0, 2)));
   await page.keyboard.press('Escape');
   await open(`${at}${F('묶음', '탐험', '1권.zip')}&read=1`, 'dialog.reader .leaf img');
-  await page.click('dialog.reader [aria-label="보는 방법"]');
-  await page.click('.reader-how button:has-text("파일에서 보기")');
+  step('머리의 할 일은 사진을 크게 볼 때와 같고, 보는 방법만 책의 것이다', (await page.$$eval('dialog.reader .whole-head .whole-act', (e) => e.map((x) => x.getAttribute('aria-label')))).join() === '보기 다듬기,보는 방법,파일에서 보기,내려받기,전체 화면 (F),닫기', (await page.$$eval('dialog.reader .whole-head .whole-act', (e) => e.map((x) => x.getAttribute('aria-label')))).join());
+  await page.click('dialog.reader .whole-act[aria-label="파일에서 보기"]');
   await page.waitForFunction(() => !location.pathname.startsWith('/photos'));
   step('파일에서 보기는 그 zip 으로', new URL(page.url()).searchParams.get('path') === '책장/묶음/탐험/1권.zip', decodeURIComponent(page.url()));
 
@@ -184,7 +184,7 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
     await small.waitForSelector(':is(.cover, .shot) img[src]');
     const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     const left = await small.$$eval('#main *', (els) => [...new Set(els.flatMap((e) => [...e.childNodes].filter((x) => x.nodeType === 3 && /[가-힣]/.test(x.data)).map((x) => x.data.trim())))]);
-    step(`${decodeURIComponent(to).split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, over <= 0 && left.every((x) => /책장|만화|묶음|스캔|탐험|모험|머리말|고양이|\d[권화]/.test(x)), `${over}px ${left.slice(0, 6).join(' | ')}`);
+    step(`${decodeURIComponent(to).split('/').pop()}: 폰에서 옆으로 넘치지 않고, 영어로 읽힌다`, over <= 0 && left.every((x) => /책장|만화|묶음|스캔|연재|탐험|모험|머리말|고양이|\d[권화]/.test(x)), `${over}px ${left.slice(0, 6).join(' | ')}`);
   }
   await small.tap('.shots-bar button:has-text("Read as a book")');
   await small.waitForSelector('dialog.reader');

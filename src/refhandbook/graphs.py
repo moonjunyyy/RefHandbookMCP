@@ -3,7 +3,9 @@ signed-in user's (a resolver). No MCP import here, so the server and its CLI run
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .kernel import runtime
 from .kernel.graph import Graph
@@ -11,6 +13,18 @@ from .store import Handbook
 
 _hb: Handbook | None = None
 _resolver: Callable[[], Handbook] | None = None
+_here: ContextVar[Handbook | None] = ContextVar("refhandbook_store", default=None)
+
+
+@contextmanager
+def within(store: Handbook) -> Iterator[None]:
+    """This store for the calls made inside, before a bound one or a resolver: the runner, whose crews each work on their
+    own user's store, opens an agent's RefHandbook session and runs its handbook tools on its run's store (agents/crew.py)."""
+    token = _here.set(store)
+    try:
+        yield
+    finally:
+        _here.reset(token)
 
 
 def bind(hb: Handbook | None) -> None:
@@ -27,6 +41,8 @@ def use_resolver(fn: Callable[[], Handbook] | None) -> None:
 
 def hb() -> Handbook:
     global _hb
+    if (here := _here.get()) is not None:
+        return here
     if _resolver is not None:
         return _resolver()
     if _hb is None:

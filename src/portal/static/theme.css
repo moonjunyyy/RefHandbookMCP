@@ -6,8 +6,10 @@
    Warm paper, stone ink, an amber accent and serif headings, after 글타래 (the first hosted app). */
 :root {
   --light-bg: #fbf9f5; --light-card: #fff; --light-soft: #f5f2eb;
-  --light-text: #1c1917; --light-muted: #78716c; --light-line: #e7e5e4;
-  --light-ok: #15803d; --light-warn: #b45309; --light-bad: #b91c1c;
+  /* the common inks as paletteTokens (web/frame/colors.ts, docs/frame.md §1.3) makes them of a person's palette: the nearest shade
+     of the wanted one that reads at 4.5 on bg, card and soft (stone 78716c, green 15803d, amber b45309 were 4.29-4.49 on soft) */
+  --light-text: #1c1917; --light-muted: #746d68; --light-line: #e7e5e4;
+  --light-ok: #157e3c; --light-warn: #b35209; --light-bad: #b91c1c;
   --dark-bg: #1a1714; --dark-card: #24201c; --dark-soft: #2c2722;
   --dark-text: #f5f0e8; --dark-muted: #a8a29e; --dark-line: #3a342e;
   --dark-ok: #4ade80; --dark-warn: #fbbf24; --dark-bad: #f87171;
@@ -16,6 +18,11 @@
   /* a document's own sheet, and the dark room a picture is looked at in: the same whatever the page's look is */
   --paper: #fff; --paper-ink: #000; --paper-edge: rgb(0 0 0 / .13); --room: #000; --room-ink: #fff; --room-muted: #ddd; --room-veil: rgb(0 0 0 / .55); --room-lit: rgb(80 80 80 / .7);
   --ok: var(--light-ok); --bad: var(--light-bad); --bad-text: #fff; --warn: var(--light-warn);
+  /* the colour set (below): how vivid it is, and how far one hue is from the next, in degrees — a person's choice of a set
+     (docs/frame.md §1.3) redeclares the two —, and how far it is taken from the accent towards the end the text is at */
+  --set-chroma-default: clamp(.06, c * .75, .09); --set-chroma: var(--set-chroma-default);
+  --set-turn-default: 60; --set-turn: var(--set-turn-default);
+  --set-shift-default: 5%; --set-shift: var(--set-shift-default);
   --shadow: 0 1px 2px rgb(28 25 23 / .05); --lift: 0%; --shadow-pop: 0 8px 24px rgb(28 25 23 / .16); --scrim: rgb(28 25 23 / .35);
   --radius: 10px; --radius-s: 6px;
   /* the person's look (docs/frame.md §1.3) may redeclare these too: the root size every rem follows, the main
@@ -98,6 +105,28 @@
   --raised: color-mix(in srgb, var(--text) var(--lift), var(--card));
   --shadow-raised: 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent), 0 1px 2px rgb(28 25 23 / .1);
   --unchosen: color-mix(in srgb, var(--text) 40%, var(--muted));
+}
+
+/* The colour set: six colours for things of one kind that stand beside each other and have to be told apart (the pairs of a
+   formula's indices, the lines of a figure). They are the accent turned round the wheel, so whatever accent is in force they
+   are of one piece with it. One hue is lighter to the eye than another of the same lightness, so all are taken a little
+   (--set-shift) towards the end the text is at, black or white; more where the accent itself is just readable, a person's own
+   (web/frame/colors.ts): the six are read wherever the accent is (web/e2e/appearance.js measures). The first three are the
+   furthest from each other: take them in their order. They tell apart, and mean nothing: what is good, late or wrong has
+   --ok, --warn, --bad; and what they tell is told by a word or a sign too. A browser that cannot turn a colour shows the
+   accent six times. */
+.set-dots.choice { --set-chroma: var(--set-chroma-default); --set-turn: var(--set-turn-default); }  /* a set to choose, seen as it is whichever is in force */
+:root, .look-preview, .set-dots { --set-1: var(--accent); --set-2: var(--accent); --set-3: var(--accent); --set-4: var(--accent); --set-5: var(--accent); --set-6: var(--accent); }
+@supports (color: oklch(from red l c h)) {
+  :root, .look-preview, .set-dots {
+    --set-from: color-mix(in oklab, var(--accent), oklch(from var(--text) calc((l - .6) * 1000) 0 h) var(--set-shift));
+    --set-1: oklch(from var(--set-from) l var(--set-chroma) h);
+    --set-2: oklch(from var(--set-from) l var(--set-chroma) calc(h + 2 * var(--set-turn)));
+    --set-3: oklch(from var(--set-from) l var(--set-chroma) calc(h + 4 * var(--set-turn)));
+    --set-4: oklch(from var(--set-from) l var(--set-chroma) calc(h + 1 * var(--set-turn)));
+    --set-5: oklch(from var(--set-from) l var(--set-chroma) calc(h + 3 * var(--set-turn)));
+    --set-6: oklch(from var(--set-from) l var(--set-chroma) calc(h + 5 * var(--set-turn)));
+  }
 }
 
 /* Where a line may end: at a space, not inside a word. Korean breaks between any two syllables
