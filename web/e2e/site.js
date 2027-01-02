@@ -9,12 +9,14 @@ export default async (host, ctx) => { window.ran = (window.ran ?? 0) + 1; replac
 const DAY = `import { h, replace } from '/auth/static/site.js';
 export default (host) => { replace(host, h('p', { class: 'lablog-day' }, '오늘 셋')); };`;
 const toml = (id, more = '') => `id = "${id}"\nicon = "🧪"\ntags = ["연구"]\nmodule = "app.js"\nbuild = "dist"\n${more}`;
-let apps, admin, asked;
+let apps, admin, asked, told;
 const said = (id) => ({ lablog: ['실험 노트', '하루의 실험을 적습니다'], paper: ['논문 서가', '읽을 논문을 모읍니다'] }[id] ?? [id, '']);
 const version = (n, state, more = {}) => ({ n, state, declaration: toml('lablog'), note: '', created: NOW, offered: NOW + 60, decided: null, decided_by: null, why: '', files: { 'app.js': MODULE, 'day.js': DAY }, ...more });
 function reset() {
   admin = true;
   asked = [];
+  told = { kinds: [{ app: 'refhandbook', kind: 'waits', of: 'MCP', icon: '📘', title: '답을 기다리는 것', description: '모델이 물어본 것, 앱에서 하려는 일, 요청한 실행, 넓어지는 권한과 규칙', on: true }],
+           devices: [{ id: 'p0', label: 'Safari · iPhone', created: NOW - 9e5, seen: NOW, told: NOW, failed: '', bare: true }], standing: {} };
   apps = { lablog: { author: 'bob', versions: [version(1, 'offered', { note: '처음 냅니다. 표가 넓은 화면에서 괜찮은지 봐 주세요.' })] },
            paper: { author: 'tester', versions: [version(2, 'refused', { declaration: toml('paper'), decided: NOW + 900, decided_by: 'bob', why: '바깥의 주소를 부르는 까닭을 적어 주세요.' }),
                                                  version(1, 'over', { declaration: toml('paper') })] } };
@@ -31,6 +33,7 @@ module.exports = {
   admin: (is) => { admin = is; },
   apps: () => apps,
   asked: () => asked,
+  told: () => told,  // what the person's browsers are told of (portal/notices.py)
 
   async answer(route, { req, path: p, method, uid }) {
     let m;
@@ -44,6 +47,19 @@ module.exports = {
     if (method !== 'GET') asked.push(`${method} ${rest}`);
     const mine = (id) => apps[id] && (admin || apps[id].author === uid);
     const no = (status, message) => json(route, status, { error: { code: 'x', message } });
+    if (rest === '/push') return json(route, 200, { here: true, key: 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8', kinds: told.kinds, devices: told.devices });
+    if (rest === '/push/standing') return json(route, 200, told.standing);
+    if ((m = /^\/push\/kinds\/([^/]+)\/([^/]+)$/.exec(rest))) { const k = told.kinds.find((x) => x.app === m[1] && x.kind === m[2]); k.on = body(req).on; return json(route, 200, { on: k.on }); }
+    if (rest === '/push/devices') { const id = `p${told.devices.length}`; told.devices.push({ id, label: 'Chrome · Windows', created: NOW, seen: NOW, told: null, failed: '', bare: false, gives: body(req) }); return json(route, 201, { id }); }
+    if ((m = /^\/push\/devices\/([^/]+)(\/try)?$/.exec(rest))) {
+      const d = told.devices.find((x) => x.id === m[1]);
+      if (!d) return no(404, '등록된 기기가 아닙니다.');
+      if (method === 'DELETE') told.devices = told.devices.filter((x) => x !== d);
+      if (method === 'PATCH') d.bare = body(req).bare;
+      if (method === 'PUT') d.gives = body(req);
+      if (m[2]) d.told = NOW + 60;
+      return json(route, 200, { ok: true });
+    }
     if (rest === '/shelf') {
       const standing = Object.keys(apps).filter(on);
       return json(route, 200, { cards: standing.map(card), pages: standing.map((id) => ({ app: id, module: `/apps/${id}/app.js`, paths: [`/apps/${id}/`] })),

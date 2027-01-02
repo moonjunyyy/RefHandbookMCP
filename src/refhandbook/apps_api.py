@@ -138,6 +138,11 @@ def waiting(uid: str) -> list[dict[str, Any]]:
     return _acts.waiting(uid) if _acts is not None else []
 
 
+def people() -> list[str]:
+    """Whom an act waits for."""
+    return _acts.people() if _acts is not None else []
+
+
 def shown(act: dict[str, Any], lang: str) -> dict[str, Any]:
     """An act on a thing of an app's, in the words the app gives its fields; {} for any other, or of an app that is gone."""
     kind = _hand.kinds.get(act["kind"]) if _hand is not None and "changes" in act else None

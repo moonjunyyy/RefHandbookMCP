@@ -108,6 +108,7 @@ async function handle(route) {
       parts: uid ? Object.fromEntries(here().filter((x) => x.provides).map((x) => [x.app, x.provides])) : {}, menu: [], sizes: SIZES, grid: GRID, look: LOOK, open: uid ? [] : OPEN });
   }
   if (/^\/apps\/(wordgen|eq-sandbox)\/api\/me$/.test(p)) return json(route, 200, { uid });
+  if (p === '/auth/site.webmanifest') return route.fulfill({ status: 200, contentType: 'application/manifest+json', body: JSON.stringify({ id: '/', name: '모의 사이트', start_url: '/?start', display: 'standalone', icons: [] }) });
   if (p.startsWith('/auth/static/')) return file(route, STATIC, p.slice('/auth/static/'.length));
   let m;
   if ((m = /^\/apps\/([a-z0-9-]+)\/api\/store(?:\/([a-z0-9_.-]{1,64}))?$/.exec(p)) && (store[m[1]] || APPS.site.apps()[m[1]])) {

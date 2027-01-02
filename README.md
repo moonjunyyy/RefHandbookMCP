@@ -20,7 +20,7 @@ deploy/install.sh         the installer
 tests/portal, tests/refhandbook
 tests/touched/            which tests a change reaches (docs/tests.md)
 tests/bed/                the site whole on a host made small, with people who are nobody's (docs/bed.md)
-docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), blocking.md (what an administrator holds back), handbook.md, kernel.md, agents.md, bed.md, tests.md
+docs/                     site.md (the site and portal), apps.md (declaring an app), blog.md (what anyone reads), blocking.md (what an administrator holds back), handbook.md, kernel.md, agents.md, notices.md (what reaches people when the site is not open), bed.md, tests.md
 ```
 
 ```sh

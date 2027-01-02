@@ -500,6 +500,7 @@ STORES = (
     Kept("apps", "store.db", "PORTAL_APPS_DB", "portal.apps:FORM"),
     Kept("apps", "blog.db", "PORTAL_BLOG_DB", "portal.blog:FORM"),
     Kept("apps", "shelf.db", "PORTAL_SHELF_DB", "portal.shelf:FORM"),
+    Kept("apps", "push.db", "PORTAL_PUSH_DB", "portal.notices:FORM"),
     Kept("vault", "vault.db", "PORTAL_VAULT_DB", "portal.vault:FORM"),
     Kept("calendar", "calendar.db", "PORTAL_CALENDAR_DB", "portal.calendar:FORM"),
     Kept("mail", "mail.db", "PORTAL_MAIL_DB", "portal.mail:FORM"),

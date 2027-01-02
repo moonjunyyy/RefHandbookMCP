@@ -533,3 +533,27 @@ def test_double_submit_and_resource_and_cleanup(built):
 
 
 # ── the approval page (/agents): the user's channel, behind the site sign-in ──
+
+
+def test_it_serves_and_looks_at_what_waits_only_where_it_has_a_key_for_the_site(cfg, accounts, key, tmp_path, monkeypatch):
+    """`serve` itself, up to the port: what it starts beside the server (telling.py) is started there and nowhere else."""
+    from dataclasses import replace
+
+    import uvicorn
+    from cryptography.hazmat.primitives import serialization
+
+    from refhandbook import telling
+
+    started = []
+    monkeypatch.setattr(telling.Teller, "start", lambda self: started.append(self))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self: setattr(self, "started", True))
+    pem = tmp_path / "handbook-signing.pem"
+    pem.write_bytes(Ed25519PrivateKey.generate().private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    with_key = replace(cfg, act_key_file=str(pem), exchange_url="http://127.0.0.1:1/auth/exchange", apps_url="http://127.0.0.1:2")
+    try:
+        for c, n in ((cfg, 0), (with_key, 1)):
+            remote.build(c, accounts, remote.SsoTokens(c, key.public_key())).serve()
+            assert len(started) == n
+    finally:
+        server._user_store = None
+        graphs.use_resolver(None)

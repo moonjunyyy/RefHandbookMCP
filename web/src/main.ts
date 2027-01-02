@@ -99,6 +99,15 @@ async function start(): Promise<void> {
   });
   document.addEventListener(MOVED, () => { accepted = location.href; });
   await render();
+  told();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') told(); });
+}
+
+/** Where this browser is told of things (docs/notices.md), what is settled is put away when the site is looked at. Nobody else
+ * fetches any of it. */
+function told(): void {
+  if (!frame.uid) return;
+  void navigator.serviceWorker?.getRegistration(`${frame.signin}/static/`).then(async reg => { if (reg) await (await import('./lib/push')).keep(); }).catch(() => { /* the next look */ });
 }
 
 void start();

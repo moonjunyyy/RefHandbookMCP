@@ -42,7 +42,7 @@ NO, ASK, YES = "no", "ask", "yes"
 DEEDS: dict[str, tuple[str, ...]] = {"read": (NO, YES), "write": (NO, ASK, YES), "remove": (NO, ASK, YES), "share": (NO, ASK, YES)}
 KEYS = ("id", "icon", "tags", "groups", "default", "optional", "card", "public", "static", "storage", "requires", "service",
         "upstream", "audience", "module", "pages", "build", "reports", "connect", "link", "route", "widgets", "widget", "ask",
-        "kind", "provides", "host", "open", "opens", "values")
+        "kind", "provides", "host", "open", "opens", "values", "notice")
 STORAGE = ("items", "size")  # how much a person may keep in an app: how many items, and how large one may be
 FALLBACK = {"serif": "serif-fallback", "mono": "mono-fallback"}  # the fonts after a chosen one, by its group; any other: sans-fallback
 
@@ -153,7 +153,7 @@ class _Words:
 
     def __init__(self, app: str, d: dict):
         self.app = app
-        self.by = {lang: _only(f"app {app}: [{lang}]", d.pop(lang), (*WORDS, "widget", "ask", "link", "connect", "kind"), "words")
+        self.by = {lang: _only(f"app {app}: [{lang}]", d.pop(lang), (*WORDS, "widget", "ask", "link", "connect", "kind", "notice"), "words")
                    for lang in LANGS if lang in d}
 
     def of(self, kind: str, names) -> None:  # noqa: ANN001 — names: a container of what is declared
@@ -202,6 +202,7 @@ def app_of(declared: dict, folder: Path | None = None, storage: dict | None = No
     d["code"] = _connect(app, d, words)
     d["widget"] = _widgets(app, d, words)
     d["kind"] = _kinds(app, d, f"{app}." if guest else "", words)
+    d["notice"] = _notices(app, d, words)
     d["route"] = [_route(app, path, r) for path, r in _tables(app, d, "route").items()]
     return {k: v for k, v in d.items() if v not in ([], "")}
 
@@ -259,6 +260,20 @@ def _kinds(app: str, d: dict, whose: str, words: _Words) -> list[dict]:
         if k.get("api") and not (said.get("title") and (said.get("fields") or k.get("only"))):
             raise SiteError(f"app {app}: kind {name} has an api, and no title and fields in [{DEFAULT}.kind.{name}]")
         out.append({"name": whose + name} | k | said | ({"tr": other} if other else {}))
+    return out
+
+
+def _notices(app: str, d: dict, words: _Words) -> list[dict]:
+    """What the app's service tells its person of when they are not here (portal/notices.py): `waits = "/approvals"`, a name and
+    the page one opens when the service names no other. What it is called is what the person turns on and off."""
+    notices = _tables(app, d, "notice")
+    words.of("notice", notices)
+    out = []
+    for name, href in notices.items():
+        said, other = words.both("notice", name, ("title", "description"))
+        if not said.get("title"):
+            raise SiteError(f"app {app}: notice {name} has no title in [{DEFAULT}.notice]")
+        out.append({"name": name, "href": href} | said | ({"tr": other} if other else {}))
     return out
 
 

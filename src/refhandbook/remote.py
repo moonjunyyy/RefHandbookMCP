@@ -50,7 +50,7 @@ from portal import stores
 from portal.facts import SIGNIN
 from portal.i18n import N_, t
 
-from . import acts, apps_api, cap_api
+from . import acts, apps_api, cap_api, telling
 from .page import page
 from .store import Handbook
 
@@ -607,6 +607,8 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
                 super().handle_exit(sig, frame)
 
         # systemd's socket (<name>-handbook.socket) as fd 3: it stays open while this restarts
+        if teller is not None:
+            teller.start()
         given = os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid())
         at: dict[str, Any] = {"fd": 3} if given else {"host": cfg.host, "port": cfg.port}
         server = Server(uvicorn.Config(http_app(), log_level="info", timeout_graceful_shutdown=GRACE, **at))
@@ -685,7 +687,10 @@ def build(cfg: Config, accounts: Accounts | None = None, sso_tokens: SsoTokens |
     agents_api.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,
                        lock=server._CALLS)
 
-    apps_api.configure(*_acting(cfg), server.asking)
+    hand, kept_acts = _acting(cfg)
+    # what waits for a person's word reaches them where they are (portal/notices.py), once this serves
+    teller = telling.Teller(Path(cfg.data_dir), stores, server._CALLS, telling.to_site(hand.place.key, hand.place.apps, cfg.sso_issuer or cfg.public_url)) if hand else None
+    apps_api.configure(hand, kept_acts, server.asking)
     from .agents import approvals  # the user's channel: what a model proposes, asks for, and may do
 
     approvals.install(m, stores=stores, who=who, data_dir=Path(cfg.data_dir), public_url=cfg.public_url,

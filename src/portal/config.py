@@ -197,6 +197,13 @@ class Settings:
     # the apps people hand in (portal/shelf.py), kept by it too
     shelf_db: str = field(default_factory=lambda: _env(
         "SHELF_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/shelf.db"))
+    # the browsers people are told in (portal/notices.py), kept by it too, with the site's key for them, which it makes; and the
+    # hosts of the push services it sends to (a comma list; none: the site tells nobody anything)
+    push_db: str = field(default_factory=lambda: _env(
+        "PUSH_DB", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/push.db"))
+    push_key_file: str = field(default_factory=lambda: _env(
+        "PUSH_KEY_FILE", running_dir("STATE_DIRECTORY", _f().state_dir("apps")) + "/push-vapid.pem"))
+    push_hosts: tuple[str, ...] = field(default_factory=lambda: tuple(x.strip().lower() for x in _site("push_hosts", "").split(",") if x.strip()))
     # the calendar service (portal/calendar.py) and the vault service (portal/vault.py): each its own state
     calendar_db: str = field(default_factory=lambda: _env(
         "CALENDAR_DB", running_dir("STATE_DIRECTORY", _f().state_dir("calendar")) + "/calendar.db"))

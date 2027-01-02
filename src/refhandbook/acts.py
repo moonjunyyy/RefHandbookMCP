@@ -102,6 +102,10 @@ class Acts:
     def waiting(self, uid: str) -> list[dict[str, Any]]:
         return self._rows("uid = ? AND state = ? ORDER BY asked", (uid, WAITS))
 
+    def people(self) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT DISTINCT uid FROM acts WHERE state = ?", (WAITS,))]
+
     def get(self, uid: str, aid: str) -> dict[str, Any] | None:
         return next(iter(self._rows("uid = ? AND id = ?", (uid, aid))), None)
 

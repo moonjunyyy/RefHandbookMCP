@@ -172,6 +172,20 @@ class Kind:
 
 
 @dataclass(frozen=True)
+class Notice:
+    """What an app's service tells its person of when they are not here ([notice] of the app's file, docs/notices.md): what it is
+    called, and the page one opens that names no other."""
+    name: str
+    href: str
+    title: str = ""
+    description: str = ""
+    tr: dict = field(default_factory=dict, compare=False, hash=False)
+
+    def text(self, name: str, lang: str) -> str:
+        return (self.tr.get(lang) or {}).get(name) or getattr(self, name)
+
+
+@dataclass(frozen=True)
 class Thing:
     """A kind a model may reach, and the service that answers it: whose route takes its address (load())."""
     kind: Kind
@@ -347,6 +361,7 @@ class App:
     # What the app is to the others (docs/frame.md §1.9): where its things open, by their kind, and the ES module of the
     # parts it lends them (a list, a card, a question), which they reach through the frame and never by its path.
     kinds: tuple[Kind, ...] = ()
+    notices: tuple[Notice, ...] = ()
     provides: str = ""
     # What anyone reads, on a host of its own (docs/blog.md): `host` is that host, and the app that has it answers every
     # address there (one app of the site does); `open`: a hosted app that stands there too, at /apps/<id>/, for whoever
@@ -495,6 +510,15 @@ def _kind(app_id: str, d: dict) -> Kind:
     return k
 
 
+def _notice(app_id: str, d: dict) -> Notice:
+    n = Notice(**d)
+    if not NAME.match(n.name):
+        raise SiteError(f"app {app_id}: notice {n.name!r}: lowercase letters, digits and -")
+    if not isinstance(n.href, str) or not n.href.startswith("/") or n.href.startswith("//") or any(c in n.href for c in "{}; \n\\"):
+        raise SiteError(f"app {app_id}: notice {n.name}: a path of the site, which one opens")
+    return n
+
+
 def _takes(page: str, path: str) -> bool:
     """Whether a path is one an app's page declares: one ending in "/" takes everything below it, any other itself."""
     return path.rstrip("/") == page.rstrip("/") or (page.endswith("/") and page != "/" and path.startswith(page))
@@ -616,20 +640,21 @@ def one(d: dict, f) -> App:  # noqa: ANN001 — f: portal.facts.Facts
     code = _addresses(d.get("id", "?"), d.pop("code", ""))
     widgets = tuple(_widget(d.get("id", "?"), w) for w in d.pop("widget", []))
     kinds = tuple(_kind(d.get("id", "?"), k) for k in d.pop("kind", []))
+    notices = tuple(_notice(d.get("id", "?"), n) for n in d.pop("notice", []))
     d["groups"] = tuple(d.get("groups", ()))
     d["pages"] = tuple(d.get("pages", ()))
     d["requires"] = tuple(d.get("requires", ()))
     d["tags"] = tuple(d.get("tags", ()))
     if set(d["tags"]) - set(TAGS):
         raise SiteError(f"app {d.get('id')}: tags are among {TAGS}, not {sorted(set(d['tags']) - set(TAGS))}")
-    known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds"}
+    known = set(App.__dataclass_fields__) - {"routes", "links", "widgets", "code", "kinds", "notices"}
     bad = set(d) - known
     if bad:
         raise SiteError(f"app {d.get('id')}: unknown fields {sorted(bad)}")
     said = d.pop("reports", {})
     if said and (set(said) != {"post", "page"} or not all(str(v).startswith("/") for v in said.values())):
         raise SiteError(f"app {d.get('id')!r}: reports takes post and page, each a path of the site")
-    a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, reports=(said.get("post", ""), said.get("page", "")))
+    a = App(**d, routes=routes, links=links, widgets=widgets, code=code, kinds=kinds, notices=notices, reports=(said.get("post", ""), said.get("page", "")))
     if not NAME.match(a.id):
         raise SiteError(f"app id {a.id!r}: lowercase letters, digits and -")
     if a.default and not a.optional:

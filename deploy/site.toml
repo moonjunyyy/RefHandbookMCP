@@ -43,3 +43,5 @@ portal_root   = "/account"
 smb_host      = "samba.m00nny.kr"   # 저장소를 붙이는 Samba 서버와 그 포트
 smb_port      = "38445"
 smb_passwords = "1"                 # 계정의 비밀번호를 SMB 에도 쓴다(docs/smb.md)
+# 브라우저의 알림을 나르는 곳(docs/notices.md): 크롬 · 삼성, 파이어폭스, 엣지, 사파리의 차례. 사이트는 여기로만 보낸다. 비우면 알림이 없다
+push_hosts    = "fcm.googleapis.com, push.services.mozilla.com, notify.windows.com, push.apple.com"

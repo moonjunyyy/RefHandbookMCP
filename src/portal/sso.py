@@ -203,6 +203,16 @@ def create_app(settings: Settings | None = None, kerberos=None, signing_key=None
         return render(request, "sso_home.html", current=uid, apps=s.site().cards(groups),
                       portal=facts().portal_root)
 
+    @app.get(f"{SIGNIN}/site.webmanifest")
+    async def manifest():
+        """What the site is called, and its marks, for a phone that keeps it on its home screen: an iPhone tells of nothing but in
+        an app there (docs/notices.md). `id` says which app it is, and stays as it is: another would be another app."""
+        at = f"{SIGNIN}/static/icon-"
+        icon = lambda name, size, purpose="any": {"src": f"{at}{name}.png", "sizes": f"{size}x{size}", "type": "image/png", "purpose": purpose}  # noqa: E731
+        return JSONResponse({"id": "/", "name": s.site_title, "short_name": s.site_title, "start_url": "/?start", "scope": "/", "display": "standalone",
+                             "icons": [icon("192", 192), icon("512", 512), icon("mask-512", 512, "maskable")]},
+                            media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
+
     # ---- sign-in -----------------------------------------------------------------------------
 
     @app.get(f"{SIGNIN}/login")

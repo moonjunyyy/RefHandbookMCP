@@ -12,7 +12,8 @@ app's static files are nginx's; only this API is served from here.
     DELETE /apps/<app>/api/store/<key>   204
 
 nginx mints the token for the app's own audience (its id), and the token must name the app in the
-path: a token for one app does not open another app's data. An app that people handed in and that stands without an install
+path: a token for one app does not open another app's data. Whom the site tells of something, and in which browsers, is kept and
+sent from here too (portal/notices.py). An app that people handed in and that stands without an install
 (portal/shelf.py) keeps its people's things here too; its token is the site's own, as nginx was told of no such app. What people write for anyone to read is served from here too, on a
 host of its own (portal/blog.py). A write must say `Content-Type:
 application/json`, which a cross-site form cannot send and a cross-site script cannot send without a
@@ -22,12 +23,13 @@ import json
 import re
 import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import blog, i18n, membership, shelf, stores, tokens
+from . import blog, i18n, membership, notices, shelf, stores, tokens, webpush
 from . import site as site_mod
 from .config import Settings
 from .facts import SIGNIN, facts
@@ -104,15 +106,23 @@ class Store:
 
 
 def create_app(settings: Settings | None = None, store: Store | None = None, public_key=None, posts: blog.Blog | None = None,
-               groups_of=membership.groups_of, offered: shelf.Shelf | None = None) -> FastAPI:
+               groups_of=membership.groups_of, offered: shelf.Shelf | None = None, told: notices.Notices | None = None, key_of=None) -> FastAPI:
     s = settings or Settings()
     site = s.site()  # read at start: a bad site file stops the service
     apps = {a.id: a.storage for a in site.apps if a.storage}
     public_key = public_key or tokens.load_public_key(s.sso_public_key_file)
     store = store or Store(s.apps_db)
-    offered = offered or shelf.Shelf(s.shelf_db, site, facts(s.site_file) if s.site_file else facts(), _lacks(s))
+    f = facts(s.site_file) if s.site_file else facts()
+    offered = offered or shelf.Shelf(s.shelf_db, site, f, _lacks(s))
+    told = told or notices.Notices(s.push_db, site, origin=s.public_url, title=s.site_title, hosts=s.push_hosts, groups_of=groups_of,
+                                   vapid=webpush.Vapid(s.push_key_file, s.public_url))
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def life(app: FastAPI):  # noqa: ANN202
+        yield
+        told.close()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     app.add_middleware(SecurityHeadersMiddleware)
 
     def err(status: int, message: str) -> JSONResponse:
@@ -233,11 +243,23 @@ def create_app(settings: Settings | None = None, store: Store | None = None, pub
         blog.install(app, posts or blog.Blog(s.blog_db), origin=s.sso_issuer, address=site.address, name=s.site_title, home=f"{s.public_url}/",
                      signin=f"{s.public_url}{SIGNIN}", stranger=stranger, who=lambda r: who(r, site.public.id),
                      writes=lambda uid: not may or bool(may & groups_of(uid)), is_admin=lambda uid: s.admin_group in groups_of(uid), prefs=prefs, contact=s.contact)
+    notices.install(app, told, origin=s.sso_issuer, who=lambda r: who(r, SITE), f=f, key_of=key_of or _keys(f))
     # the last of all: what no address above is, under /apps/, is an app of the shelf's
     shelf.install(app, offered, origin=s.sso_issuer, who=lambda r: who(r, SITE), is_admin=lambda uid: s.admin_group in groups_of(uid),
                   acting=lambda r: who(r, SITE, SITE), groups_of=groups_of)
     app.add_middleware(i18n.Language)
     return app
+
+
+def _keys(f):  # noqa: ANN001, ANN202 — f: portal.facts.Facts
+    """The public key of each role that has one on this host, read when it first speaks: the installer may make it while this runs."""
+    kept: dict[str, object] = {}
+
+    def of(role: str) -> object | None:
+        if role not in kept and (at := Path(f.conf_dir(role)) / f"{role}-public.pem").is_file():
+            kept[role] = tokens.load_public_key(str(at))
+        return kept.get(role)
+    return of
 
 
 def _lacks(s: Settings):  # noqa: ANN202

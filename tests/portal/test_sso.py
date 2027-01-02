@@ -245,3 +245,15 @@ def test_no_sign_in_page_tells_how_the_site_is_built(sso):
         assert not BACKEND_WORDS.search(anon.get(path).text), path
     c, _ = sign_in(app)
     assert not BACKEND_WORDS.search(c.get("/").text)
+
+
+def test_a_phone_that_keeps_the_site_on_its_home_screen_is_told_what_it_is(sso):
+    """What an iPhone asks before it tells anybody anything (docs/notices.md): read with no sign-in, by every page's head."""
+    client = TestClient(sso[2])
+    r = client.get("/auth/site.webmanifest")
+    m = r.json()
+    assert r.headers["content-type"] == "application/manifest+json" and (m["id"], m["display"], m["scope"], m["start_url"], m["name"]) == ("/", "standalone", "/", "/?start", "M00NNY.KR")
+    for i in m["icons"]:
+        pic = client.get(i["src"])
+        assert pic.headers["content-type"] == "image/png" and "x".join(str(int.from_bytes(pic.content[a:a + 4])) for a in (16, 20)) == i["sizes"]
+    assert 'rel="manifest" href="/auth/site.webmanifest"' in client.get("/auth/login").text

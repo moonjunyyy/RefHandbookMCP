@@ -32,6 +32,9 @@ trust  = "/approvals/apps"                     # 모델에게 앱마다 어디�
 run    = "/agents/runs/{id}"                   # 에이전트의 실행 하나 (대화가 키로 답한 차례의 것)
 api-keys = "/agents/keys"                      # 에이전트에 등록한 API 키들
 
+[notice]                                       # 자리에 없을 때 알리는 것(docs/notices.md): 이름과, 누르면 열리는 곳
+waits = "/approvals"
+
 [route]
 "/handbook/api/"                       = { as = "api", body = "" }
 # Claude 를 허용하는 화면. fresh: 기억된 기기로 들어온 세션이면 비밀번호를 한 번 더 묻는다
@@ -64,6 +67,9 @@ keys      = "API 키"
 [ko.widget]
 waits = { title = "기다리는 것", description = "모델이 하려는 일과 물어본 것 — 홈에서 바로 답하기" }
 
+[ko.notice]
+waits = { title = "답을 기다리는 것", description = "모델이 물어본 것, 앱에서 하려는 일, 요청한 실행, 넓어지는 권한과 규칙" }
+
 [en]
 description = "Graph, approvals, sandbox and agents for Claude"
 about       = "Add it to Claude as a custom connector and allow it after signing in here. Claude then uses the cards, the graph and the sandbox. Here you view the graph, approve what a model proposes, set up its sandbox and run agent teams."
@@ -79,3 +85,6 @@ keys      = "API keys"
 
 [en.widget]
 waits = { title = "Waiting on you", description = "What a model wants to do and what it asked — answered on the main page" }
+
+[en.notice]
+waits = { title = "Waiting on you", description = "What a model asked, wants to do in an app or to run, and what would widen what it may do" }

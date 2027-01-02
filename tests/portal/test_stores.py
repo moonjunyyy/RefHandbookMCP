@@ -378,6 +378,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "shelf": ["0331b70751ce"],
     "acting": ["a46f9afe614e"],
     "acts": ["fd56c91ca699"],
+    "push": ["26bbab7da97b"],
 }
 
 

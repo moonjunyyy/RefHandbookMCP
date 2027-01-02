@@ -2,7 +2,8 @@
 // page to open after signing in, and the look (§1.3: the colour, the corners, the type, the text size, the main
 // page's columns, an image under the page — the choices the site file declares; the body's, the headings' and the
 // code's font from the open fonts the site ships, each shown in its own face) — each chosen in place and kept
-// at once, with its default beside it when it is not the default. Under them, what each app lends the page (its own
+// at once, with its default beside it when it is not the default. Under them, what this browser is told of when the site is
+// not open (notices.ts), and what each app lends the page (its own
 // settings, drawn by that app). The apps are added in the store (/apps) and
 // the main page is arranged on the main page: neither is a setting.
 
@@ -260,6 +261,11 @@ function drawSettings(draft?: string, focus?: string, draftHex?: string): void {
   if (!focus && location.hash === '#home') document.getElementById('home')?.scrollIntoView();
   for (const field of controls.querySelectorAll('select')) field.id = field.name;
   if (focus) controls.querySelector<HTMLElement>(focus)?.focus();
-  // what the apps add, each its own section under the site's (§1.9): the page names none of them
-  void settingsLent().then(lent => { if (controls.isConnected) controls.append(...lent); });
+  // what this browser is told of, and under it what the apps add, each its own section (§1.9): the page names none of them
+  void (async () => {
+    const [told, lent] = await Promise.all([import('./notices').then(x => x.notices()).catch(() => null), settingsLent()]);
+    if (!controls.isConnected) return;
+    controls.append(...[told, ...lent].filter(x => x !== null));
+    if (!focus && told && location.hash === `#${told.id}`) told.scrollIntoView();
+  })();
 }

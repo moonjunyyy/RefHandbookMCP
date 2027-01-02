@@ -320,6 +320,7 @@ pages, as long as the API keeps its version.
 | `/apps/<id>/app.js` (and `widgets.js`, `parts.js`) | an app's modules — its pages, its widgets on the main page, what it lends the others — with its words and its style beside them (`apps/<id>/src/`, built by `web/app.mjs`) |
 | `/apps/site/shared/<n>/<name>.js` | what the apps share: the file view, the folder page, markdown (`web/shared/<n>/`; docs/frame.md §1.10) |
 | `/apps/<id>/…` of an app nobody installed, `/apps/site/api/v1/{shelf,apps,offers,decisions}` | the apps people hand in, once an administrator took them (`portal/shelf.py`, the `<site>-apps` unit; docs/apps.md "설치 없이 내는 앱"); what is no file of theirs is answered with the shell; `decisions` is a `fresh` route |
+| `/apps/site/api/v1/push…` | the browsers a person is told in when the site is not open, and of what (`portal/notices.py`, docs/notices.md) |
 | `/apps/site/api/store/prefs` | each person's settings, in the pages app's own store (`portal/apps.py`) |
 | `/auth/api/v1/me`, `/account/api/v1/…`, `/agents/api/v1/…` | the sign-in, the portal (`portal/account_api.py`), the handbook (`refhandbook/agents/api.py`) |
 | `/auth/api/v1/acting`, `/auth/exchange` | how far a person lets a model go in each app, and the token it goes with (`portal/acting.py`, docs/apps.md "모델이 앱을 다루는 길"); the exchange answers the handbook's own key and no cookie |

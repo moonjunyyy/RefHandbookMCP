@@ -937,7 +937,7 @@ dialog h3 { margin: var(--s3) 0 var(--s1); }
 .look-slider output { min-width: 5ch; text-align: end; font-variant-numeric: tabular-nums; }
 /* the look's fonts (body, headings, code): a list of the choices by group, each row its name and a line set in its face;
    the chosen one marked. Not a soft fill on hover: muted on soft is only just 4.5:1 */
-.value.font-value { align-items: start; }
+.value:is(.font-value, .many) { align-items: start; }  /* several things beside one name: the name stands at the first */
 .font-list { display: flex; flex-direction: column; gap: var(--s2); max-height: 24rem; overflow: auto; padding: var(--s2);
              border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--card); }
 .font-group { display: flex; flex-direction: column; }
