@@ -29,6 +29,7 @@ X-Requested-With: fetch
               {"id": "run:7c…", "text": {"ko": "…", "en": "…"}, "href": "/approvals/runs/run:7c…"}]}
 ```
 
+An id may be anything, to 1000 letters; one that is long or not plain ASCII is kept, and goes to the browser, as a digest of it.
 What was not in the list before is told. What is in it still is not told again, however often it is said, so a service keeps no
 account of what it has told and may say it after every restart. What is in it no more is settled: nothing is sent for that (a
 browser shows something for every message it is sent, or takes the permission back), and the notification goes when the site is
@@ -58,7 +59,8 @@ with its role's key, `/etc/<name>-<role>/<role>-signing.pem`. The installer make
    ```
 
 2. In its service: a function of what stands now for everybody, and `voice.heard(<role>, …)` beside the service while it serves. It
-   looks every few seconds, says of whom it has changed, and after a start says of everybody once.
+   looks every few seconds, says of whom it has changed, and after a start says of everybody once. When the site does not answer
+   everybody waits a minute; where it says no to one person's list, that one waits ten.
 
 Nothing else knows the kinds: the settings draw what is declared, for whoever may open the app.
 

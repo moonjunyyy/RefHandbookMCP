@@ -157,7 +157,6 @@ def test_one_thing_opens_its_own_page_and_several_the_kinds(world):
     world.say(run, "ask:1", "ask:2")
     assert [n["navigate"] for n in p.got] == [f"{ISS}/approvals/runs/run:1", f"{ISS}/approvals"]
     world.say({**run, "id": "x", "href": "//evil.example/"}, status=400)
-    world.say({**run, "id": "a b"}, status=400)
 
 
 def test_of_a_kind_whose_things_have_one_each_none_takes_the_place_of_another(world):
@@ -172,6 +171,16 @@ def test_of_a_kind_whose_things_have_one_each_none_takes_the_place_of_another(wo
     assert [n["body"] for n in p.got] == ["회의 c", "회의 d", "회의 e", "회의 f", "회의 g 그리고 1건 더"] and p.got[-1]["navigate"] == f"{ISS}/calendar"
     ring("z", of="nothing:z")
     assert p.got[-1]["navigate"] == f"{ISS}/calendar" and p.heads[-1]["TTL"] == str(notices.KEEP)
+
+
+def test_a_thing_may_be_called_anything(world):
+    """A phone names the events it makes, a person the containers they ask for."""
+    p, long = world.phone(), "event:" + "0123456789ABCDEF" * 9
+    assert world.say(long, "승인 하나")["new"] == 2 and world.say(long, "승인 하나")["new"] == 0
+    (n,), stands = p.got, world.ask("GET", "/standing").json()["refhandbook.waits"]
+    assert set(n["data"]["ids"]) == set(stands) and len(stands) == 2 and all(notices.ID.fullmatch(i) for i in stands)
+    for wrong in ({"text": "x"}, {"id": "", "text": "x"}, {"id": "x" * 1001, "text": "x"}, {"id": "a", "href": "https://elsewhere.example/"}):
+        world.say(wrong, status=400)
 
 
 def test_what_stood_before_a_browser_registered_does_not_ring_in_it(world):

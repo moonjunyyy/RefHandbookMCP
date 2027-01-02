@@ -79,7 +79,8 @@ class Speaker:
         self.voice, self.kinds, self.stands, self.people, self.every = voice, tuple(kinds), stands, people, every
         self.owed: set[tuple[str, str, str]] | None = None
         self.said: dict[tuple[str, str, str], list[str]] = {}
-        self.shut = 0.0  # until when the site is left alone: it did not take what it was told
+        self.shut = 0.0  # until when the site is left alone: it did not answer
+        self.later: dict[tuple[str, str, str], float] = {}  # and until when one is not said of again: the site said no to that
         self.over = threading.Event()
 
     def tick(self, now: float) -> None:
@@ -91,10 +92,16 @@ class Speaker:
         for who in sorted(set(stands) | set(self.said) | self.owed):
             things = stands.get(who, [])
             ids = [i for i, _ in things]
+            if self.later.get(who, 0.0) > now:
+                continue
             if self.said.get(who) != ids:
-                if wait := self.voice.say(*who, [{"id": i} | more() for i, more in things]):
+                wait = self.voice.say(*who, [{"id": i} | more() for i, more in things])
+                if 0 < wait <= AGAIN:
                     self.shut = now + wait
                     return
+                if wait:
+                    self.later[who] = now + wait
+                    continue
                 self.said[who] = ids
             self.owed.discard(who)
 

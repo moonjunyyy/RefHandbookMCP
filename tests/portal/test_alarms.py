@@ -245,6 +245,16 @@ def test_one_that_is_not_taken_is_said_again_and_after_a_start_everybody_is_said
     assert world.look("2026-11-06T00:01+09:00", again) == [("alice", "todo.alarms", [])] and world.look("2026-11-06T00:02+09:00", again) == []
 
 
+def test_what_the_site_says_no_to_of_one_keeps_nobody_else_from_being_told(world):
+    lab = next(c for c in world.ask("GET", "/calendars")["calendars"] if c["kind"] == "group")
+    world.ask("POST", "/events", {"cal": lab["id"], "summary": "세미나", "start": "2026-11-05T05:00:00Z", "alarms": [0]})
+    world.put_down("2026-11-01T00:00+09:00")
+    world.answers.append(10 * voice.AGAIN)
+    both = [(uid, "calendar.alarms", ["14:00 세미나"]) for uid in ("alice", "bob")]
+    assert world.look("2026-11-05T14:00+09:00") == both                     # alice's is refused, bob's taken
+    assert world.look("2026-11-05T14:09+09:00") == [] and world.look("2026-11-05T14:10+09:00") == both[:1]
+
+
 def test_it_runs_beside_the_service(world, monkeypatch):
     monkeypatch.setattr(alarms, "LOOK", 0.05)
     soon = datetime.now(timezone.utc) + timedelta(seconds=2)

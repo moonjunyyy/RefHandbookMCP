@@ -65,7 +65,8 @@ TEXT_MAX = 400            # letters shown: a lock screen has room for fewer
 KEEP = 24 * 3600          # seconds a push service holds one for a device that is off: less when it is over before
 TRIES = 3
 LATER_MAX = 30.0          # seconds to the next try, whatever the push service says
-ID = re.compile(r"[\x21-\x7e]{1,80}")
+ID = re.compile(r"[\x21-\x7e]{1,80}")  # as it goes to a browser; another is kept by its digest
+ID_MAX = 1000
 
 FORM = stores.Form("push", (stores.Step("0.43.0", "the browsers people are told in, what they turned off, and what stands", (stores.Objects("""
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, uid TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL,
@@ -83,6 +84,13 @@ def opened(path: str) -> Any:
     db = stores.connect(path, FORM)
     db.row_factory = _row
     return db
+
+
+def _id(x: Any) -> str:
+    """What a thing is known by here: its service's id, or where that is long or not plain (a phone names its events itself), a
+    digest of it. '' where there is none."""
+    i = str(x.get("id") or "") if isinstance(x, dict) else ""
+    return i if ID.fullmatch(i) else "~" + hashlib.sha256(i.encode("utf-8", "replace")).hexdigest()[:32] if 0 < len(i) <= ID_MAX else ""
 
 
 def _said(text: Any, lang: str) -> str:
@@ -199,10 +207,10 @@ class Notices:
         a, n = self.kind(app, kind)
         now, things = time.time(), {}
         for x in standing:
-            if not isinstance(x, dict) or not ID.fullmatch(str(x.get("id", ""))) or not (href := self._opens(x, n)).startswith("/") or href.startswith("//"):
+            if not (i := _id(x)) or not (href := self._opens(x, n)).startswith("/") or href.startswith("//"):
                 raise bad("standing: things with an id, a text and, if it is another than the kind's, the page one opens (/…) or the thing it is of (<kind>:<id>)")
             until = x.get("until")
-            things[str(x["id"])] = {"text": x.get("text"), "href": href, "until": float(until) if isinstance(until, (int, float)) else now + KEEP}
+            things[i] = {"text": x.get("text"), "href": href, "until": float(until) if isinstance(until, (int, float)) else now + KEEP}
         if len(things) > STANDS_MAX:
             raise bad(f"at most {STANDS_MAX} things of a kind")
         with self._lock, self.db:

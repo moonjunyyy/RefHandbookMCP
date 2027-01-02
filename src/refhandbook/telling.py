@@ -111,8 +111,9 @@ class Teller:
                 if self.said.get(uid) == ids:
                     continue
                 if wait := self.voice.say(uid, APP, KIND, things):
-                    self.shut = now + wait
-                    self.due[uid] = (now, now)
+                    if wait <= AGAIN:  # the site does not answer: nobody is told for a while. It says no to this one: the others are
+                        self.shut = now + wait
+                    self.due[uid] = (now, now + wait)
                 else:
                     self.said[uid] = ids
             except Exception:  # noqa: BLE001 — one person's store never keeps the others from being told
