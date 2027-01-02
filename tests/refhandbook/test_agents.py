@@ -1511,6 +1511,31 @@ def test_a_chat_blocks_command_that_runs_long_is_handed_back_as_a_job_it_waits_o
     assert "a cmd to run" in seen[2], seen
 
 
+def test_a_chat_block_that_has_not_replied_by_a_few_turns_is_asked_for_its_answer(tmp_path, ks):
+    """local-inference U66: from CHAT_REPLY_BY turns on, a chat's block with no reply is told every turn to reply now; once
+    it has replied, it is not."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    told = []
+
+    def policy(agent, history, system):
+        t = _turns(history)
+        if t:
+            told.append("You have not replied yet" in (history[-1].get("text") or ""))
+        if t < C.CHAT_REPLY_BY + 2:
+            return {"calls": [("ls", {"path": "."})]}
+        if t == C.CHAT_REPLY_BY + 2:
+            return {"calls": [("reply", {"text": "여기까지 찾았어요"})]}
+        if t == C.CHAT_REPLY_BY + 3:
+            return {"calls": [("ls", {"path": "."})]}
+        return {"calls": [("finish", {"outcome": "done", "text": ""})]}
+
+    crew = _crew(tmp_path, ks, policy)
+    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True)]})
+    asyncio.run(_drive(crew, run))
+    n = C.CHAT_REPLY_BY
+    assert told == [False] * (n - 1) + [True] * 3 + [False, False], told
+
+
 def test_a_chat_block_says_how_often_it_is_written_and_whether_it_shows_its_thinking(tmp_path, ks):
     """flows: reply is true or {every, thinking} (the chat's [values]); its agent is asked to show its thinking where
     thinking says, and the run's tree gives what it showed, step after step."""

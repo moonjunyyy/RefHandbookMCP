@@ -78,6 +78,11 @@ DIGEST_EVERY = 12  # steps per segment under the digest context level
 MAX_CLONES = 4
 WAIT_MAX = 7200.0
 POLL = 1.0  # seconds between checks while an agent waits for children (no tokens spent)
+# a chat's answer not given by this many turns: the runner asks for it every turn after (local-inference U66: 42 turns
+# of reading and no answer shown)
+CHAT_REPLY_BY = 4
+CHAT_NO_REPLY = ("You have not replied yet, after {turns} turns, and the user sees nothing. Call reply now with what you "
+                 "have: the answer, or what you found so far and what you are still doing. Go on after it if more is left.")
 SH_WAIT_CHAT = 60.0  # seconds a chat's answer waits on a command before it is handed back as a job (_t_sh)
 JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
@@ -1005,6 +1010,9 @@ class Crew:
                 return
             with self.lock:
                 extra = self._mail(ctx) + (warn and [warn] or [])
+                a = self.g.node(aid)["attrs"]
+                if ctx.chat and not a.get("reply") and int(a.get("steps", 0)) >= CHAT_REPLY_BY:
+                    extra.append(CHAT_NO_REPLY.format(turns=int(a.get("steps", 0))))
                 if self.g.node(aid)["attrs"]["context"] == "digest":
                     ctx.since_segment += 1
                     if ctx.since_segment >= DIGEST_EVERY and ctx.new_segment is None:

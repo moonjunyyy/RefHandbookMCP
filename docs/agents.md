@@ -465,6 +465,8 @@ An agent's `sh` waits on its command for `wait` seconds at most (2027-01-02, loc
 default is the command's own bound (the policy's timeout), a chat's answer's `SH_WAIT_CHAT` (60 s). A command still
 running then goes on beside the work, and `sh` hands back its job: `sh(job=…)` waits on it again and reads it (a job of
 the same run only). A chat's turn was held once for the whole of dev's 36000 s by one Lean build, with no answer shown.
+A chat's block that has not called reply by its `CHAT_REPLY_BY`-th turn (4) is told with every result after it to reply
+now with what it has — the answer, or what it found so far and what it is still doing (U66: 42 turns of reading, no answer).
 
 Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
 path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything
