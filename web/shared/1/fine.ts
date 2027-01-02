@@ -6,19 +6,29 @@
 // `glass` is a pane over what shows the pictures: it draws each where it stands on the screen, at the screen's own dots, again
 // whenever it moved, and the picture under it is let through where there is nothing to draw yet.
 
-import type { Kind, Upper } from './finer';
+import type { Drawer, Net, Way } from './finer';
 
 export interface Fine {
-  way: '' | 'near' | 'linear' | 'cubic' | 'lanczos' | Kind;  // how it is made larger; '': as the browser does, or cubic when something else is asked for
-  clean: number;                             // of the network for photos: how much noise it takes away, 0 to 1
+  way: string;                               // how it is made larger: one of WAYS, or a network (finer.ts) by its id; '': as the browser does, or cubic when something else is asked for
+  much: number;                              // of a network: how much of what it draws is seen, over the picture made larger plainly, 0 to 1
+  clean: number;                             // of one that is two: how much noise it takes away, 0 to 1
+  always: boolean;                           // of a network: also where the picture is seen smaller than it is
   light: number; deep: number; contrast: number; colour: number; warm: number; sharp: number;  // -1 to 1, 0: as it is (sharp from 0)
   level: boolean;                            // from its darkest to its lightest, all there is
   map: string; of: 'l' | 'r' | 'g' | 'b';    // a colour map ('': none), and what of the picture it shows
   paper: number;                             // of a scan: its paper white, 0 to 1
   night: '' | 'warm' | 'dark';
 }
-export const PLAIN: Fine = { way: '', clean: .5, light: 0, deep: 0, contrast: 0, colour: 0, warm: 0, sharp: 0, level: false, map: '', of: 'l', paper: 0, night: '' };
-export const isPlain = (f: Fine): boolean => (Object.keys(PLAIN) as (keyof Fine)[]).every(k => k === 'clean' || k === 'of' || f[k] === PLAIN[k]);
+export const WAYS = ['', 'near', 'linear', 'cubic', 'lanczos'];
+/** What a network is asked for with that says nothing of itself. */
+const HOW = ['much', 'clean', 'always', 'of'];
+export const PLAIN: Fine = { way: '', much: 1, clean: .5, always: false, light: 0, deep: 0, contrast: 0, colour: 0, warm: 0, sharp: 0, level: false, map: '', of: 'l', paper: 0, night: '' };
+export const isPlain = (f: Fine): boolean => (Object.keys(PLAIN) as (keyof Fine)[]).every(k => HOW.includes(k) || f[k] === PLAIN[k]);
+/** How this device goes about it, whatever is seen: which way the networks go (''  — the faster one), and whether what comes next is drawn before it is looked at. */
+export interface Device { by: '' | Way; ahead: boolean }
+export function device(): Device {
+  try { return { by: '', ahead: true, ...JSON.parse(localStorage.getItem('fine:device') ?? '{}') }; } catch { return { by: '', ahead: true }; }
+}
 
 /** What was chosen last on this device, for the pictures or for the books: it is the device that works it out. */
 export function kept(what: string): Fine {
@@ -27,6 +37,7 @@ export function kept(what: string): Fine {
 export function keep(what: string, f: Fine): void {
   try { if (isPlain(f)) localStorage.removeItem(`fine:${what}`); else localStorage.setItem(`fine:${what}`, JSON.stringify(f)); } catch { /* it holds for this window */ }
 }
+export function keepDevice(d: Device): void { try { localStorage.setItem('fine:device', JSON.stringify(d)); } catch { /* the same */ } }
 
 /** The colour maps, 33 colours each, what is between them in a straight line: matplotlib's (viridis, magma, inferno: CC0; turbo: Google,
  * Apache 2.0; cividis: Nuñez, Anderton and Renslow), 2 of 255 off at the most, and cividis 5. */
@@ -123,10 +134,12 @@ const TILE = 176, EDGE = 12, SEAM = 2;  // px of the picture a network is given 
 
 /** One picture on the glass: the element that shows it, and what it is seen through, when that is less than all of it. */
 export interface Shown { img: HTMLImageElement; in?: Element | null }
-/** `left`: pieces the network is still to draw; `wrong`: why it does not. */
-export interface Said { left: number; wrong: string }
+/** One that is likely to be looked at next, and how wide it will be then (px of the page). */
+export interface Coming { img: HTMLImageElement; width: number }
+/** `left`: pieces the network is still to draw of what is seen; `wrong`: why it does not; `pace`: which way it goes, and the milliseconds of a piece. */
+export interface Said { left: number; wrong: string; pace: { way: Way; ms: number } | null }
 export interface Glass {
-  wear(f: Fine): void;
+  wear(f: Fine, d: Device): void;
   /** They moved, or are others: drawn again, and on for `ms` while something glides. */
   again(ms?: number): void;
   /** The picture without all this, while it is held. */
@@ -140,7 +153,7 @@ interface Held { tex: WebGLTexture; w: number; h: number; level: [number, number
 export const can = (): boolean => typeof OffscreenCanvas !== 'undefined' && !!new OffscreenCanvas(1, 1).getContext('webgl2');
 
 /** A pane over `over`, whose pictures `shown` names each time. Null: this browser has not what it takes. */
-export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) => void = () => undefined): Glass | null {
+export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) => void = () => undefined, coming_: () => Coming[] = () => []): Glass | null {
   const work = new OffscreenCanvas(1, 1), made = work.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true });
   if (!made) return null;
   const gl = made, pane = document.createElement('canvas'), out = pane.getContext('bitmaprenderer')!;
@@ -164,7 +177,8 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
 
   const most = Math.min(LARGEST, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number), held = new Map<string, Held>(), coming = new Set<string>(), hidden = new Set<HTMLImageElement>();
   let fine: Fine = PLAIN, raf = 0, until = 0, clock = 0, plain = false, gone = false;
-  let up: { kind: string; it: Promise<Upper | null> } | null = null, wrong = '', going = false, line: { key: string; img: HTMLImageElement; x: number; y: number; grow: 1 | 2 | 4; far: number }[] = [];
+  let how: Device = device(), net: Net | null = null;  // the network that is asked for, once it is known what it is
+  let up: { kind: string; it: Promise<Drawer | null>; now: Drawer | null } | null = null, wrong = '', going = false, line: { key: string; img: HTMLImageElement; x: number; y: number; grow: number; far: number }[] = [];
 
   function put(key: string, from: ImageBitmap | ImageData, level: [number, number] = [0, 1]): Held {
     const tex = gl.createTexture()!, { width: w, height: h } = from;
@@ -227,13 +241,18 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
     gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST);
     gl.uniform1f(loc.high, work.height);
     gl.uniform1i(loc.way, ({ near: 0, linear: 1, lanczos: 3 } as Record<string, number>)[f.way] ?? 2);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); gl.blendColor(0, 0, 0, f.much);
     gl.uniform1i(loc.map, f.map ? ids.indexOf(f.map) : -1);
     gl.uniform1i(loc.of, 'lrgb'.indexOf(f.of));
     gl.uniform1i(loc.night, ['', 'warm', 'dark'].indexOf(f.night));
     for (const n of ['light', 'deep', 'contrast', 'colour', 'warm', 'sharp', 'paper'] as const) gl.uniform1f(loc[n], f[n]);
   }
-  const nets = (): Kind | '' => (fine.way === 'photo' || fine.way === 'drawing' ? fine.way : '');
-  const tileKey = (img: HTMLImageElement, grow: number, x: number, y: number): string => `${nets()}${nets() === 'photo' ? fine.clean.toFixed(2) : ''}×${grow} ${x},${y} ${img.src}`;
+  /** What a network drew, over the picture made larger plainly: as much of it as is asked for. */
+  function over_(...of: Parameters<typeof draw>): void { if (net && fine.much < 1) gl.enable(gl.BLEND); draw(...of); gl.disable(gl.BLEND); }
+  const which = (): string => (net ? `${net.id}${net.files.length > 1 ? fine.clean.toFixed(2) : ''}` : '');
+  const tileKey = (img: HTMLImageElement, grow: number, x: number, y: number): string => `${which()}×${grow} ${x},${y} ${img.src}`;
+  /** How many times as large the network draws what is seen at `k` dots a px: no more than it can, and than is seen. 0: not at all. */
+  const growth = (k: number): number => (!net || !fine.much || k < .9 && !fine.always ? 0 : Math.min(net.scale, k > 2 ? 4 : k > 1 ? 2 : 1));
 
   function frame(now: number): void {
     raf = 0;
@@ -253,16 +272,16 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
       if (c) { box[0] = Math.max(box[0], (c.left - o.left) * dots); box[1] = Math.max(box[1], (c.top - o.top) * dots); box[2] = Math.min(box[2], (c.right - o.left) * dots); box[3] = Math.min(box[3], (c.bottom - o.top) * dots); }
       now_.add(img);
       draw(whole, whole, 0, 0, whole.w / w, left, top, k, w, h, box);
-      const net = nets(), coarse = whole.w < w && k > whole.w / w * 1.05;  // it is seen closer than it is held
-      if (net ? k < .9 : !coarse) continue;
-      const side = net ? TILE : 1024, grow = (net ? k > 2 ? 4 : k > 1 ? 2 : 1 : 1) as 1 | 2 | 4, x0 = Math.max(0, box[0]), y0 = Math.max(0, box[1]), x1 = Math.min(W, box[2]), y1 = Math.min(H, box[3]);
+      const grows = growth(k), coarse = whole.w < w && k > whole.w / w * 1.05;  // it is seen closer than it is held
+      if (!grows && !coarse) continue;
+      const side = grows ? TILE : 1024, grow = grows || 1, x0 = Math.max(0, box[0]), y0 = Math.max(0, box[1]), x1 = Math.min(W, box[2]), y1 = Math.min(H, box[3]);
       if (x1 <= x0 || y1 <= y0) continue;
       const col = (v: number, d: number): number => Math.max(0, Math.floor((v - d) / k / side));
       for (let ty = col(y0, top); ty * side < Math.min(h, (y1 - top) / k); ty++) for (let tx = col(x0, left); tx * side < Math.min(w, (x1 - left) / k); tx++) {
         const x = tx * side, y = ty * side, a = Math.max(0, x - SEAM), b = Math.max(0, y - SEAM), key = tileKey(img, grow, x, y);
-        const t = net ? held.get(key) ?? null : ask(key, async () => [await createImageBitmap(img, a, b, Math.min(w, x + side + SEAM) - a, Math.min(h, y + side + SEAM) - b)]);
-        if (t) { t.used = ++clock; draw(t, whole, a, b, grow, left, top, k, w, h, [Math.max(box[0], left + x * k), Math.max(box[1], top + y * k), Math.min(box[2], left + (x + side) * k), Math.min(box[3], top + (y + side) * k)]); }
-        else if (net) want.push({ key, img, x, y, grow, far: Math.hypot(left + (x + side / 2) * k - W / 2, top + (y + side / 2) * k - H / 2) });
+        const t = grows ? held.get(key) ?? null : ask(key, async () => [await createImageBitmap(img, a, b, Math.min(w, x + side + SEAM) - a, Math.min(h, y + side + SEAM) - b)]);
+        if (t) { t.used = ++clock; (grows ? over_ : draw)(t, whole, a, b, grow, left, top, k, w, h, [Math.max(box[0], left + x * k), Math.max(box[1], top + y * k), Math.min(box[2], left + (x + side) * k), Math.min(box[3], top + (y + side) * k)]); }
+        else if (grows) want.push({ key, img, x, y, grow, far: Math.hypot(left + (x + side / 2) * k - W / 2, top + (y + side / 2) * k - H / 2) });
       }
     }
     for (const img of hidden) if (!now_.has(img)) { img.style.opacity = ''; hidden.delete(img); }
@@ -270,19 +289,37 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
     if (pane.width !== W || pane.height !== H) { pane.width = W; pane.height = H; }
     out.transferFromImageBitmap(work.transferToImageBitmap());
     line = want.sort((a, b) => a.far - b.far);
-    if (nets()) { said({ left: wrong ? 0 : line.length, wrong }); void on(); }
+    if (net) { tell(); if (!line.length && !wrong && how.ahead && !plain) line = ahead(dots); void on(); }
     if (now < until) again();
+  }
+  function tell(): void { said({ left: wrong ? 0 : line.length, wrong, pace: up?.now?.pace() ?? null }); }
+  /** The pieces of what is likely to be looked at next: as many as leave room for what is seen now. */
+  function ahead(dots: number): typeof line {
+    const out: typeof line = [];
+    let much = 0;
+    for (const { img, width } of coming_()) {
+      if (!img.complete || !img.naturalWidth || !width) continue;
+      base(img);
+      const { naturalWidth: w, naturalHeight: h } = img, grow = growth(width * dots / w);
+      if (!grow || (much += w * h * grow * grow * 16 / 3) > ROOM / 3) break;
+      for (let y = 0; y < h; y += TILE) for (let x = 0; x < w; x += TILE) { const key = tileKey(img, grow, x, y); if (!held.has(key)) out.push({ key, img, x, y, grow, far: 0 }); }
+    }
+    return out;
   }
   function again(ms = 0): void { if (ms) until = Math.max(until, performance.now() + ms); if (!gone) raf ||= requestAnimationFrame(frame); }
 
   // ── the network, a piece at a time: the middle of what is looked at first ──
-  async function net(): Promise<Upper | null> {
-    const kind = nets(), key = `${kind}${kind === 'photo' ? fine.clean.toFixed(2) : ''}`;
-    if (up?.kind !== key) { void up?.it.then(x => x?.off()); up = { kind: key, it: import('./finer').then(m => m.upper(kind as Kind, fine.clean)) }; }
+  async function drawer(): Promise<Drawer | null> {
+    const key = `${which()} ${how.by}`;
+    if (up?.kind !== key) {
+      void up?.it.then(x => x?.off());
+      const it = up = { kind: key, now: null as Drawer | null, it: import('./finer').then(m => m.upper(net!.id, fine.clean, how.by)) };
+      void it.it.then(x => { it.now = x; }, () => undefined);
+    }
     return up.it;
   }
   /** A piece of a picture, larger: its borders with it, for what the network sees around a dot, and SEAM of them kept. */
-  async function piece(u: Upper, img: HTMLImageElement, x: number, y: number, grow: 1 | 2 | 4): Promise<ImageData> {
+  async function piece(u: Drawer, img: HTMLImageElement, x: number, y: number, grow: number): Promise<ImageData> {
     const { naturalWidth: w, naturalHeight: h } = img, a = Math.max(0, x - SEAM - EDGE), b = Math.max(0, y - SEAM - EDGE), c = Math.min(w, x + TILE + SEAM + EDGE), d = Math.min(h, y + TILE + SEAM + EDGE);
     const cut = await createImageBitmap(img, a, b, c - a, d - b), at = new OffscreenCanvas(c - a, d - b).getContext('2d', { willReadFrequently: true })!;
     at.drawImage(cut, 0, 0); cut.close();
@@ -293,18 +330,18 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
     if (going || !line.length || wrong) return;
     going = true;
     try {
-      const u = await net();
+      const u = await drawer();
       if (!u) { wrong = 'none'; return; }
-      while (line.length && !gone && nets()) {
+      while (line.length && !gone && net && u === up?.now) {
         const { key, img, x, y, grow } = line.shift()!;
-        if (held.has(key)) continue;
+        if (held.has(key) || !img.naturalWidth) continue;
         const px = await piece(u, img, x, y, grow);
         if (gone) return;
         put(key, px);
         again();
         await new Promise(done => requestAnimationFrame(done));  // it is seen, and what is wanted now is known
       }
-    } catch (e) { console.warn('fine:', e); wrong = String(e); } finally { going = false; if (wrong) said({ left: 0, wrong }); }
+    } catch (e) { console.warn('fine:', e); wrong = String(e); } finally { going = false; if (wrong) tell(); else if (net && line.length && !gone) void on(); }
   }
 
   async function file(img: HTMLImageElement, grow: number): Promise<Blob> {
@@ -312,7 +349,7 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
     let whole = held.get(img.src);
     for (; !whole && !gone; whole = held.get(img.src)) { base(img); await new Promise(done => window.setTimeout(done, 50)); }
     if (!whole) throw new Error('gone');
-    const u = nets() ? await net() : null, side = u ? TILE : 1024, g = (u ? k > 2 ? 4 : k > 1 ? 2 : 1 : 1) as 1 | 2 | 4;
+    const u = net ? await drawer() : null, side = u ? TILE : 1024, g = u ? growth(Math.max(1, k)) : 1;
     for (let y = 0; y < h; y += side) for (let x = 0; x < w; x += side) {
       const a = Math.max(0, x - SEAM), b = Math.max(0, y - SEAM), key = tileKey(img, g, x, y), X = Math.round(x * k), Y = Math.round(y * k), X1 = Math.min(W, Math.round((x + side) * k)), Y1 = Math.min(H, Math.round((y + side) * k));
       let t = held.get(key);
@@ -320,7 +357,8 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
       if (!t && whole.w < w) { const cut = await createImageBitmap(img, a, b, Math.min(w, x + side + SEAM) - a, Math.min(h, y + side + SEAM) - b); t = put(key, cut); cut.close(); }
       work.width = X1 - X; work.height = Y1 - Y;  // all of this in one go: the pane is drawn again when it is done
       ready();
-      if (t) draw(t, whole, a, b, g, -X, -Y, k, w, h, [0, 0, X1 - X, Y1 - Y]); else draw(whole, whole, 0, 0, 1, -X, -Y, k, w, h, [0, 0, X1 - X, Y1 - Y]);
+      if (!t || fine.much < 1) draw(whole, whole, 0, 0, whole.w / w, -X, -Y, k, w, h, [0, 0, X1 - X, Y1 - Y]);
+      if (t) (u ? over_ : draw)(t, whole, a, b, g, -X, -Y, k, w, h, [0, 0, X1 - X, Y1 - Y]);
       at.drawImage(work, X, Y);
     }
     again();
@@ -336,5 +374,15 @@ export function glass(over: HTMLElement, shown: () => Shown[], said: (s: Said) =
     pane.remove();
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
-  return { wear(f) { if (f.way !== fine.way || f.clean !== fine.clean) wrong = ''; fine = f; line = []; again(); }, again, bare(on_) { plain = on_; again(); }, file, off };
+  function wear(f: Fine, d: Device): void {
+    if (f.way !== fine.way || f.clean !== fine.clean || d.by !== how.by) wrong = '';
+    fine = f; how = d; line = [];
+    if (WAYS.includes(f.way)) net = null;
+    else if (net?.id !== f.way) {
+      net = null;
+      void import('./finer').then(m => m.nets()).then(all => { if (fine.way !== f.way) return; net = all.find(n => n.id === f.way) ?? null; if (!net) { wrong = 'none'; tell(); } again(); });
+    }
+    again();
+  }
+  return { wear, again, bare(on_) { plain = on_; again(); }, file, off };
 }

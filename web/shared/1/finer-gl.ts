@@ -4,17 +4,18 @@
 // them are drawn at once as the device can (four, everywhere that was seen), each dot of them from the nine about it in all sixteen
 // before, and a layer's own numbers lie in a block of uniforms. What is kept between is in 16 bits.
 
-import type { Upper } from './finer';
+import { LIGHT, cut, queued, rooms as placed, sound } from './finer-net';
+import type { Net, Upper } from './finer-net';
 
 const CORNERS = `#version 300 es
 void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }`;
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DArray;`;
-/** A layer, or the part of it that is drawn at once: `I` fours in, `N` fours out. */
-const layer = (I: number, N: number): string => {
+/** A layer, or the part of it that is drawn at once: `I` fours in, `N` fours out; `silu`: bent by its own share of one; `adds`: another's numbers are added then. */
+const layer = (I: number, N: number, silu: boolean, adds: boolean): string => {
   const each = (s: (o: number) => string): string => Array.from({ length: N }, (_, o) => s(o)).join(' ');
   return `${HEAD}
-uniform sampler2DArray x;
+uniform sampler2DArray x;${adds ? '\nuniform sampler2DArray a; uniform int part;' : ''}
 uniform ivec2 size;
 layout(std140) uniform Numbers { mat4 k[${9 * I * N}]; vec4 b[${2 * N}]; };   // b: what is added, then how much of what is below nought is let through
 ${each(o => `layout(location = ${o}) out vec4 y${o};`)}
@@ -30,22 +31,32 @@ void main() {
       ${each(o => `s${o} += k[n + ${o}] * v;`)}
     }
   }
-  ${each(o => `y${o} = mix(s${o} * b[${N + o}], s${o}, greaterThan(s${o}, vec4(0.)));`)}
+  ${each(o => `y${o} = ${silu ? `s${o} / (1. + exp(-max(s${o}, -10.)))` : `mix(s${o} * b[${N + o}], s${o}, greaterThan(s${o}, vec4(0.)))`}${adds ? ` + texelFetch(a, ivec3(g, part + ${o}), 0)` : ''};`)}
 }`;
 };
-const LAST = `${HEAD}
+/** What is drawn of each dot, laid out as S by S dots of it, on what the picture itself has there. */
+const last = ({ scale: S, colours, under }: Net): string => `${HEAD}
 uniform sampler2DArray x;   // the picture's piece
-uniform sampler2DArray z;   // 48 numbers a dot: what is added to each of 16 dots, colour after colour
-uniform ivec2 from;
+uniform sampler2DArray z;   // ${colours * S * S} numbers a dot: each of ${S * S} dots, colour after colour
+uniform ivec2 from, size;
 uniform int grow;
 out vec4 y;
+vec3 dot_(ivec2 p) { return texelFetch(x, ivec3(clamp(p, ivec2(0), size - 1), 0), 0).rgb; }
+float of(ivec2 at, int k) { return texelFetch(z, ivec3(at, k / 4), 0)[k % 4]; }
 void main() {
   ivec2 g = ivec2(gl_FragCoord.xy), at = from + g / grow;
-  int n = 4 / grow;
+  int n = ${S} / grow;
   ivec2 sub = (g % grow) * n;
   vec3 c = vec3(0.);
-  for (int j = 0; j < n * n; j++) { int s = (sub.y + j / n) * 4 + sub.x + j % n; for (int q = 0; q < 3; q++) c[q] += texelFetch(z, ivec3(at, q * 4 + s / 4), 0)[s % 4]; }
-  y = vec4(clamp(c / float(n * n) + texelFetch(x, ivec3(at, 0), 0).rgb, 0., 1.), 1.);
+  for (int j = 0; j < n * n; j++) {
+    ivec2 q = sub + ivec2(j % n, j / n);
+    int s = q.y * ${S} + q.x;
+    ${{ near: 'vec3 v = dot_(at);', line: `vec2 w = vec2(at) + (vec2(q) + .5) / ${S}. - .5, f = fract(w); ivec2 p = ivec2(floor(w));
+    vec3 v = mix(mix(dot_(p), dot_(p + ivec2(1, 0)), f.x), mix(dot_(p + ivec2(0, 1)), dot_(p + 1), f.x), f.y);`, '': 'vec3 v = vec3(0.);' }[under]}
+    ${colours === 3 ? `v += vec3(of(at, s), of(at, ${S * S} + s), of(at, ${2 * S * S} + s));` : `v += of(at, s) - dot(v, vec3(${LIGHT.join()}));`}
+    c += v;
+  }
+  y = vec4(clamp(c / float(n * n), 0., 1.), 1.);
 }`;
 const SLOW = 30, QUICK = 10;  // ms the graphics are at one stretch of it: the screen is drawn between, by the same graphics
 const block = (I: number, N: number): number => 9 * I * N * 64 + 2 * N * 16;
@@ -67,8 +78,8 @@ export function can(): boolean {
   return told;
 }
 
-/** `all`: the numbers of the network, layer after layer as they are written down; `layers`: how many there are between its first and its last. */
-export async function upper(layers: number, all: Float32Array, any = false): Promise<Upper | null> {
+/** `all`: the numbers of the network, layer after layer as they are written down. */
+export async function upper(net: Net, all: Float32Array, any = false): Promise<Upper | null> {
   const o = open(any);
   if (!o) return null;
   const { gl, most: N } = o, off = (): void => gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -78,29 +89,27 @@ export async function upper(layers: number, all: Float32Array, any = false): Pro
     gl.linkProgram(p);
     return p;
   };
-  const first = program(layer(1, N)), next = program(layer(16, N)), last = program(LAST);
-  for (const p of [first, next, last]) if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn('finer:', gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map(s => gl.getShaderInfoLog(s))); off(); return null; }
-  const size = new Map([first, next].map(p => { gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, 'Numbers'), 0); return [p, gl.getUniformLocation(p, 'size')]; }));
-  gl.useProgram(last);
-  const from = gl.getUniformLocation(last, 'from'), grown = gl.getUniformLocation(last, 'grow');
-  gl.uniform1i(gl.getUniformLocation(last, 'z'), 1);
-
-  // the numbers of each layer, for each part of it that is drawn at once
-  let at = 0;
-  const take = (n: number): Float32Array => all.subarray(at, at += n);
-  const row = Array.from({ length: layers + 2 }, (_, n) => {
-    const I = n ? 64 : 3, O = n > layers ? 48 : 64, i4 = Math.ceil(I / 4), w = take(I * O * 9), plus = take(O), bends = n <= layers ? take(O) : null;
-    return Array.from({ length: O / 4 / N }, (_x, part) => {
-      const d = new Float32Array(block(i4, N) / 4).fill(1, 9 * i4 * N * 16), p0 = part * N * 4;
-      for (let y = 0; y < 4 * N; y++) for (let i = 0; i < I; i++) for (let k = 0; k < 9; k++) d[((k * i4 + (i >> 2)) * N + (y >> 2)) * 16 + (i & 3) * 4 + (y & 3)] = w[((p0 + y) * I + i) * 9 + k];
+  // the numbers of each layer, for each part of it that is drawn at once; what of the last part is no part of it is nought
+  const numbers = cut(net.row, all), texts = new Map<string, WebGLProgram>(), place = placed(net.row), deep = Math.max(...net.row.map(r => N * Math.ceil(r.o / 4 / N)));
+  const draws = net.row.flatMap(({ i: I, o: O, bend, add }, n) => {
+    const i4 = Math.ceil(I / 4), { w, plus, low } = numbers[n], text = layer(i4, N, bend === 'silu', add !== undefined);
+    if (!texts.has(text)) texts.set(text, program(text));
+    return Array.from({ length: Math.ceil(O / 4 / N) }, (_x, part) => {
+      const d = new Float32Array(block(i4, N) / 4), p0 = part * N * 4;
+      for (let y = 0; y < Math.min(4 * N, O - p0); y++) for (let i = 0; i < I; i++) for (let k = 0; k < 9; k++) d[((k * i4 + (i >> 2)) * N + (y >> 2)) * 16 + (i & 3) * 4 + (y & 3)] = w[((p0 + y) * I + i) * 9 + k];
       d.set(plus.subarray(p0, p0 + 4 * N), 9 * i4 * N * 16);
-      if (bends) d.set(bends.subarray(p0, p0 + 4 * N), 9 * i4 * N * 16 + 4 * N);
+      d.set(low.subarray(p0, p0 + 4 * N), 9 * i4 * N * 16 + 4 * N);
       const b = gl.createBuffer();
       gl.bindBuffer(gl.UNIFORM_BUFFER, b); gl.bufferData(gl.UNIFORM_BUFFER, d, gl.STATIC_DRAW);
-      return b;
+      return { n, part, b, p: texts.get(text)!, add };
     });
   });
-  const draws = row.flatMap((parts, n) => parts.map((b, part) => ({ n, part, b })));
+  const shape = program(last(net));
+  for (const p of [...texts.values(), shape]) if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn('finer:', gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map(s => gl.getShaderInfoLog(s))); off(); return null; }
+  const size = new Map([...texts.values()].map(p => { gl.useProgram(p); gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, 'Numbers'), 0); gl.uniform1i(gl.getUniformLocation(p, 'a'), 1); return [p, { size: gl.getUniformLocation(p, 'size'), part: gl.getUniformLocation(p, 'part') }]; }));
+  gl.useProgram(shape);
+  const from = gl.getUniformLocation(shape, 'from'), grown = gl.getUniformLocation(shape, 'grow'), sized = gl.getUniformLocation(shape, 'size');
+  gl.uniform1i(gl.getUniformLocation(shape, 'z'), 1);
 
   let W0 = 0, H0 = 0, big = 0, picture: WebGLTexture | null = null, made: WebGLTexture | null = null;
   let rooms: { tex: WebGLTexture; into: WebGLFramebuffer[] }[] = [];
@@ -120,9 +129,9 @@ export async function upper(layers: number, all: Float32Array, any = false): Pro
       gl.deleteTexture(picture);
       for (const r of rooms) { gl.deleteTexture(r.tex); r.into.forEach(f => gl.deleteFramebuffer(f)); }
       picture = texture(gl.TEXTURE_2D_ARRAY, gl.RGBA8, W0, H0, 1);
-      rooms = [0, 1].map(() => {
-        const tex = texture(gl.TEXTURE_2D_ARRAY, gl.RGBA16F, W0, H0, 16);
-        return { tex, into: Array.from({ length: 16 / N }, (_, part) => {
+      rooms = Array.from({ length: place.n }, () => {
+        const tex = texture(gl.TEXTURE_2D_ARRAY, gl.RGBA16F, W0, H0, deep);
+        return { tex, into: Array.from({ length: deep / N }, (_, part) => {
           const f = gl.createFramebuffer()!;
           gl.bindFramebuffer(gl.FRAMEBUFFER, f);
           FOURS.forEach((a, i) => gl.framebufferTextureLayer(gl.FRAMEBUFFER, a, tex, 0, part * N + i));
@@ -152,22 +161,24 @@ export async function upper(layers: number, all: Float32Array, any = false): Pro
     window.setTimeout(look, 0);
   });
 
-  let busy: Promise<unknown> = Promise.resolve(), gone = false, stretch = N;
-  async function larger(piece: ImageData, x: number, y: number, w: number, h: number, grow: 1 | 2 | 4): Promise<ImageData> {
+  let stretch = N;
+  async function larger(piece: ImageData, x: number, y: number, w: number, h: number, grow: number): Promise<ImageData> {
     const { width: W, height: H, data } = piece, wide = w * grow, high = h * grow;
     fit(W, H, Math.max(wide, high));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, picture);
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, W, H, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-    for (const [p, where] of size) { gl.useProgram(p); gl.uniform2i(where, W, H); }
+    for (const [p, where] of size) { gl.useProgram(p); gl.uniform2i(where.size, W, H); }
     gl.viewport(0, 0, W, H);
     for (let k = 0; k < draws.length;) {
       const t = performance.now(), to = Math.min(draws.length, k + stretch);
       for (; k < to; k++) {
-        const { n, part, b } = draws[k];
-        gl.useProgram(n ? next : first);
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, n ? rooms[(n - 1) % 2].tex : picture);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, rooms[n % 2].into[part]);
+        const { n, part, b, p, add } = draws[k];
+        gl.useProgram(p);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, add === undefined ? null : rooms[place.at[add]].tex);
+        if (add !== undefined) gl.uniform1i(size.get(p)!.part, part * N);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, n ? rooms[place.at[n - 1]].tex : picture);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, rooms[place.at[n]].into[part]);
         gl.invalidateFramebuffer(gl.FRAMEBUFFER, FOURS);  // all of it is drawn: what was there need not be fetched
         gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, b);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -176,9 +187,9 @@ export async function upper(layers: number, all: Float32Array, any = false): Pro
       const ms = performance.now() - t;
       if (ms > SLOW) stretch = Math.max(1, stretch >> 1); else if (ms < QUICK) stretch = Math.min(stretch * 2, 8 * N);
     }
-    gl.useProgram(last);
-    gl.uniform2i(from, x, y); gl.uniform1i(grown, grow);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, rooms[(row.length - 1) % 2].tex);
+    gl.useProgram(shape);
+    gl.uniform2i(from, x, y); gl.uniform2i(sized, W, H); gl.uniform1i(grown, grow);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, rooms[place.at.at(-1)!].tex);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, picture);
     gl.bindFramebuffer(gl.FRAMEBUFFER, end);
     gl.viewport(0, 0, wide, high);
@@ -195,18 +206,7 @@ export async function upper(layers: number, all: Float32Array, any = false): Pro
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     return new ImageData(px, wide, high);
   }
-  /** Whether it comes out right here: there are more kinds of graphics than were tried. What is made larger is, made smaller again, what it was. */
-  async function sound(): Promise<boolean> {
-    const n = 24, px = new ImageData(n, n);
-    for (let i = 0; i < n * n; i++) { const v = (i % n) + Math.floor(i / n) < n ? 70 : 190; px.data.set([v, v, 255 - v, 255], 4 * i); }
-    const r = await larger(px, 4, 4, 16, 16, 1);
-    let far = 0;
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) for (let c = 0; c < 3; c++) far += Math.abs(r.data[4 * (y * 16 + x) + c] - px.data[4 * ((y + 4) * n + x + 4) + c]);
-    return far / 16 / 16 / 3 < 20;
-  }
-  try { if (!await sound()) throw new Error('what it draws is not the picture'); } catch (e) { console.warn('finer:', e); off(); return null; }
-  return {
-    larger: (...of) => { const then = busy.then(() => { if (gone) throw new Error('gone'); return larger(...of); }); busy = then.catch(() => undefined); return then; },
-    off() { gone = true; void busy.then(off); },
-  };
+  const made_ = queued(larger, off);
+  try { if (!await sound(made_)) throw new Error('what it draws is not the picture'); } catch (e) { console.warn('finer:', e); made_.off(); return null; }
+  return made_;
 }

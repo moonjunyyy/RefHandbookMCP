@@ -18,7 +18,7 @@ moves until the person says so. They are the files app's too, and the two are tw
 | `src/portal/blockflow.py`, `variables.py`, `names.py` | what a flow of blocks is, whatever goes down it (docs/blockflow.md) |
 | `web/shared/1/whole.ts` | a picture in the whole window, one after another (the files app's too) |
 | `web/shared/1/hold.ts` | the hand it is held by, and a book's pages are: closer, moved, swept, pressed |
-| `web/shared/1/fine.ts`, `finer.ts`, `finer-gl.ts`, `fineset.ts` | how it looks there, worked out by the person's own device (§7) |
+| `web/shared/1/fine.ts`, `finer.ts`, `finer-net.ts`, `finer-gl.ts`, `fineset.ts` | how it looks there, worked out by the person's own device (§7) |
 
 The app is off until a person adds it (`/apps`), and has no page, process or file for one who has no photo folder.
 
@@ -422,13 +422,30 @@ there. What was chosen holds for the next pictures, on this device, apart for pi
 - **Light**: light, shadows, contrast, colour, warmth, sharpness, and from its darkest to its lightest.
 - **Colour maps** of its brightness or of one colour: grey, negative, viridis, magma, inferno, cividis, turbo, ice.
 - **For scans**, folded away: the paper white, with the shade of a fold or a lamp taken off it; warm or dark at night.
-- **AI** (`finer.ts`, by WebGPU; `finer-gl.ts`, by WebGL 2 where the browser has not that): what is seen larger than it is, is drawn by a small network, a piece of 176 px at a time, the
-  middle first. They are Real-ESRGAN's compact ones (BSD 3-Clause, its text beside them), one for photos (with how much noise is to go) and one for drawings and
-  comics: 1.2 and 0.6 million numbers, 2.4 MB each for the first two and 1.2 MB. The build fetches them (`web/larger.json`, `web/scripts/larger.mjs`)
-  and goes without where it cannot. What it draws is likely, not what was there, and the page says so.
-  Firefox has no WebGPU on Android (Mozilla's bug 2077114, open on 2027-01-02), nor has Chrome on some phones. By WebGL 2 it is the same network on the same numbers: of 86,592 colours the two
-  were at most 1 of 255 apart, and on a processor in the place of the graphics as fast within a tenth. Tried in Firefox 162 on Linux; no phone was at hand. It is not offered where the browser says that a processor
-  stands for the graphics; what it draws of a small known picture is looked at first, and where that comes out wrong the page says it could not.
+- **AI** (`finer.ts`): what is seen larger than it is, is drawn by a small network, a piece of 176 px at a time, the middle first. What it draws
+  is likely, not what was there, and the page says so. Nine are offered by what they are for (`web/larger.json`; the page's words for them are in `fineset.ts` `SAYS`):
+
+  | id | For | Who made it | Times | Layers × numbers | MB |
+  |---|---|---|---|---|---|
+  | `photo` | noise and compression out, outlines firm; how much noise goes is set (two files, mixed) | Real-ESRGAN general v3, BSD-3-Clause | 4 | 34 × 64 | 4.9 |
+  | `photo-near` | compression out, else as it is | Philip Hofmann, 2xNomosUni_compact_multijpg_ldl, CC BY 4.0 | 2 | 18 × 64 | 1.2 |
+  | `photo-clean` | fine detail of a clean photo | the same, 4xLSDIRCompactN3 | 4 | 18 × 64 | 1.2 |
+  | `photo-strong` | texture into a blurred one | the same, 2xNomosUni_compact_otf_medium | 2 | 18 × 64 | 1.2 |
+  | `drawing` | smooth lines, even faces | Real-ESRGAN animevideo v3, BSD-3-Clause | 4 | 18 × 64 | 1.2 |
+  | `drawing-pressed` | comics smeared by JPEG | Philip Hofmann, 2xHFA2k_compact_multijpg, CC BY 4.0 | 2 | 18 × 64 | 1.2 |
+  | `drawing-near` | a clean drawing, as it is | ArtCNN R8F64 (João Chrisóstomo), MIT | 2 | 27 × 64 | 1.9 |
+  | `drawing-light` | the same, the lightest | ArtCNN C4F32, MIT | 2 | 7 × 32 | 0.1 |
+  | `drawing-sharp` | the same, smeared lines tightened | ArtCNN C4F32 DS, MIT | 2 | 7 × 32 | 0.1 |
+
+  Left out: those that may not be used for gain (NC), one for scanned pages (1x-Book-Compact) that turned small letters into others, and two whose colours came out of a made-up
+  drawing other than they went in (2xHFA2kCompact, 4xDrawimation-compact). **Another one** of the two shapes the build knows is an entry of `larger.json` and its two words in `SAYS`; an id stays what it is, since it is kept on the devices.
+- The build fetches them from those who made them, each by its checksum (`web/scripts/larger.mjs`), reads names and numbers of the PyTorch or ONNX file without running any of it, and goes without
+  those it cannot have. What they are given away under goes with them (`web/larger.LICENSE.txt`), and the sheet names who made the one in use.
+- **Two ways to the graphics**: WebGPU (`finer.ts`; in 16-bit numbers where the graphics have them) and WebGL 2 (`finer-gl.ts`) for a browser that has not that: Firefox on Android (Mozilla's bug 2077114, open on 2027-01-02), Chrome on some phones.
+  Each network was held to what PyTorch and ONNX Runtime make of its makers' file, on a piece of 72 × 64: by WebGPU 1 of 255 off at the most, in 16 bits 5, by WebGL 2 3, in Chromium and in Firefox 162 on Linux alike, with a processor in the place of the graphics. Where a device has both, the first pieces are
+  drawn by turns and the faster way is kept (`localStorage` `finer:way`); the sheet can say one. What is drawn of a small known picture is looked at first: a way that comes out wrong is not taken. No phone was at hand.
+- **Set** on the device: how much of what the network draws is seen (over the picture made larger plainly); whether it is used also where a picture is seen smaller than it is; whether the next page, or the pictures beside, are drawn when
+  what is seen is done (as much as a third of the room that is held).
 - The original while a button is pressed, and a PNG of the whole picture as it looks.
 
 ## 8. A name that is taken
@@ -451,6 +468,6 @@ makes of a photo there is (`names.ts`). One of them is to have no other name: th
 `tests/portal/test_photos.py` (the rules, the index, the worker, zips, the API; a model of a few bytes stands for the real one),
 `tests/portal/test_photos_names.py` (a name that is taken, §8),
 `tests/portal/test_photos_again.py` (what was put away asked again and what is said of it following the folders, what the folders teach, a shelf brought up to date held to one made anew, files that are the same, turns),
-`apps/photos/e2e/again.js` (the piles, several folders at once, the way to the others), `apps/photos/e2e/follows.js` (suggestions that follow the folders and say why, a name that is taken, large and small letters in a condition), `apps/photos/e2e/fine.js` (how a picture looks, by its dots on the screen; the networks on WebGPU worked out by a processor),
+`apps/photos/e2e/again.js` (the piles, several folders at once, the way to the others), `apps/photos/e2e/follows.js` (suggestions that follow the folders and say why, a name that is taken, large and small letters in a condition), `apps/photos/e2e/fine.js` (how a picture looks, by its dots on the screen; the networks by both ways, held to the same worked out plainly, and how they are chosen and set),
 `apps/photos/e2e/books.js` (the tree and the reader, on books drawn for it, some of them zips), `apps/photos/e2e/folders.js` (many folders set at once; covers that stay in their squares under names without a space and pictures of any shape), `apps/photos/e2e/chart.js` (the policy's flow, its variables), `apps/photos/e2e/files.js` (the photos and the files' pages over one storage, both ways), `apps/photos/e2e/photos.js` (the pages, with the browser looking at pictures itself; `PHOTO_MODEL=<a build's model
 folder>` runs it with the real model).
