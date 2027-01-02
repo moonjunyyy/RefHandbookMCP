@@ -2,7 +2,6 @@
 // them with Shift, picked or let go (picks.ts), all that is shown by one box, and a field that narrows the list. What they are and what is done with the picked ones is the caller's: its
 // buttons stand beside the field (`tools`), or are the OK of the dialog the list is in. A list may be a tree, whose branches open.
 
-// import { h, num, replace, seeker } from '/auth/static/site.js';
 import { h, num, replace, seeker } from '/auth/static/site.js';
 import { long } from './long';
 import type { Child } from '/auth/static/site.js';

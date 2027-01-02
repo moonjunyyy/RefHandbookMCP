@@ -636,7 +636,7 @@ run('chat', async ({ page, step, open, texts, box, menuOf, pick, shot, sleep, pr
   await shot('dated');
   await page.mouse.up();
   step('날마다의 대화는 날마다 머리가 서고(프레임의 묶음 제목, 날은 프레임이 오늘에서 말하는 대로), 그 머리는 제 차례들을 읽는 동안 머리글 밑에 붙어 있다; 목록도 날이나 달로 나뉜다',
-    at0.n === 41 && at0.firstIsHead && at0.last === '오늘' && /^(\d+년 )?\d+월 \d+일$/.test(at0.first) && at0.sticks === 'sticky' && at0.top === at0.head && at0.listHeads >= 1,
+    at0.n === 41 && at0.firstIsHead && at0.last === '오늘' && /^(\d+년 )?\d+월 \d+일 .요일$/.test(at0.first) && at0.sticks === 'sticky' && at0.top === at0.head && at0.listHeads >= 1,
     JSON.stringify(at0));
   step('세 화면보다 긴 대화에는 창 끝에 길이 있고, 그 가운데를 누르고 끌면 그만큼의 날로 가며, 가는 동안 그 날이 길 옆에 보인다(붙어 있는 머리와 같은 날)',
     at0.rail && held.y > held.of * 0.3 && held.y < held.of * 0.7 && !!held.stuck && held.bubble === held.stuck, JSON.stringify({ railBox, held }));
