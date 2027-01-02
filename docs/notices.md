@@ -10,7 +10,10 @@ carries it (Web Push), so nothing is installed and no page needs to be open.
 | what shows it, and where a press leads | `src/portal/static/push.js`, the service worker |
 | turning it on | `/settings#notices` (`web/src/pages/notices.ts`, `web/src/lib/push.ts`) |
 | what there is to be told of | each app's `app.toml`, `[notice]` |
+| how a service says what stands | `src/portal/voice.py` |
 | what waits for the person's word | `src/refhandbook/telling.py` |
+| the alarms of events and to-dos | `src/portal/alarms.py` (docs/calendar.md "Alarms") |
+| new mail | `src/portal/mail.py` `standing` (docs/mail.md §4) |
 
 ## A service says what stands, not what is new
 
@@ -26,17 +29,22 @@ X-Requested-With: fetch
               {"id": "run:7c…", "text": {"ko": "…", "en": "…"}, "href": "/approvals/runs/run:7c…"}]}
 ```
 
+An id may be anything, to 1000 letters; one that is long or not plain ASCII is kept, and goes to the browser, as a digest of it.
 What was not in the list before is told. What is in it still is not told again, however often it is said, so a service keeps no
 account of what it has told and may say it after every restart. What is in it no more is settled: nothing is sent for that (a
 browser shows something for every message it is sent, or takes the permission back), and the notification goes when the site is
 next looked at on that device.
 
 Several new things of a kind at once are one notification, of the first and how many more; it takes the place of the one of that
-kind that was there. One thing opens its own `href`, several the kind's. A text is a text, or one by language: the language is that
-of the browser that shows it.
+kind that was there. Where the kind says `each = true`, every thing is a notification of its own (five at once; the fifth says how
+many more): two meetings are two. One thing opens its own page, several the kind's: the page it says (`href`), or that of the thing
+it is of (`"of": "event:…"`), as the app it is in declares it (`[kind]`). `until` is when it is over, in seconds since 1970: the push
+service does not hand it to a phone that comes back later. A text is a text, or one by language: the language is that of the browser
+that shows it.
 
 Who may speak of a kind is not written anywhere: it is the service that answers the app it is of (`notices.speaker`), and it signs
-with its role's key, `/etc/<name>-<role>/<role>-signing.pem`. Only the handbook has one so far; the installer makes it.
+with its role's key, `/etc/<name>-<role>/<role>-signing.pem`. The installer makes one for every role that answers an app with a
+`[notice]`; a service that has none yet says so in its log and tells nobody.
 
 ## To tell of something more
 
@@ -50,8 +58,9 @@ with its role's key, `/etc/<name>-<role>/<role>-signing.pem`. Only the handbook 
    waits = { title = "답을 기다리는 것", description = "모델이 물어본 것, 앱에서 하려는 일, …" }
    ```
 
-2. In its service: say the list, as above, when it has changed. If its role has no key yet, one line in `portal/deploy.py`
-   `_secrets`.
+2. In its service: a function of what stands now for everybody, and `voice.heard(<role>, …)` beside the service while it serves. It
+   looks every few seconds, says of whom it has changed, and after a start says of everybody once. When the site does not answer
+   everybody waits a minute; where it says no to one person's list, that one waits ten.
 
 Nothing else knows the kinds: the settings draw what is declared, for whoever may open the app.
 

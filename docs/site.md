@@ -96,8 +96,8 @@ What the installer does: creates a system user per role (the runner runs as the 
 the code and builds its virtualenv with `uv sync --frozen` from `uv.lock`; installs `deploy/site.toml`,
 `look.toml` and every app's `app.toml` under `/etc/<name>/` (`site.toml`, `look.toml`, `apps/<id>.toml`); renders a unit per role, the nginx site and snippets, and the directory's
 side (below) from `deploy/templates/`; makes once what must be made once (each role's env file in
-`/etc/<unit>/`, secrets and local overrides only; the SSO's token key pair; the handbook's agent key
-pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. Before any of
+`/etc/<unit>/`, secrets and local overrides only; the SSO's token key pair; one for each service that
+signs what it says, docs/notices.md; the handbook's agent key pair); then `nginx -t`, enables and restarts the units, and checks the handbook's sandbox. Before any of
 them is touched it tries the new version on a copy of every store ("The stores", below). A host on
 an older layout is moved to the derived names (`ldap-portal`, and the handbook's own `refhandbook`
 and `refhandbook-runner` with `/var/lib/refhandbook`): the old units are removed and their `/etc`,

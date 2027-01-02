@@ -123,9 +123,9 @@ what a deletion takes along is said before it is one. `/several`, `/block`, `/cl
 A list is a CalDAV collection of `VTODO`s beside the calendars: `tasks/` the person's own,
 `tasks.<project>/` a project's (`portal/vtodo.py`, `portal/caldav.py`). `SUMMARY`, `DESCRIPTION`,
 `DUE`, `DTSTART` (the day it is meant for), `STATUS`, `PRIORITY` (1–4: starred), `RRULE` and
-`RELATED-TO` go both ways. What a client writes besides — its alarms above all — is kept as it came
-and given back: a change made on the page does not silence a phone, and an alarm set at an instant
-moves with the hour of its to-do. The 담당, the estimate and the links are the site's: they are not
+`RELATED-TO` go both ways, and its alarms (`VALARM`; docs/calendar.md "Alarms"): the site rings by a phone's, and a phone by the
+site's. What a client writes besides is kept as it came and given back. An alarm set at an instant moves with the hour of its
+to-do. The 담당, the estimate and the links are the site's: they are not
 sent, and a phone's write leaves them as they were.
 
 A calendar account already on a phone finds the lists by itself at its next look at the home; an app
@@ -139,5 +139,5 @@ that app's: Apple's Reminders is known to be uneven with accounts other than iCl
 
 ## Not here (on purpose)
 
-Alarms of the site's own (a phone rings; the site does not yet), to-dos in the public feed, more than
+To-dos in the public feed, more than
 one level of steps, and to-dos found by reading notes' `- [ ]` lines: those stay the note's.

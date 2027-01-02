@@ -13,6 +13,9 @@ build   = "dist"
 [kind]
 task = { href = "/todo?t={id}", api = "/calendar/api/v1/tasks" }   # api: 모델도 다룰 수 있다
 
+[notice]                                       # 정한 알림 시각이 되면. each: 할 일마다 따로 뜬다
+alarms = { href = "/todo", each = true }
+
 [widget]
 tasks = { size = "1x2", was = "calendar/tasks", ask = ["list"] }
 late  = { size = "1x1" }
@@ -32,6 +35,9 @@ late  = { title = "밀린 것", description = "기한이 지난 할 일 — 늦�
 [ko.ask]
 list = { label = "목록", all = "내 것과 내가 맡은 것" }
 
+[ko.notice]
+alarms = { title = "할 일", description = "할 일에 정해 둔 알림 시각이 되면 알립니다. 끝낸 것은 울리지 않습니다. 폰의 미리 알림에서 정한 알림도 함께 울립니다." }
+
 [ko.kind.task]
 title = "할 일"
 
@@ -44,6 +50,7 @@ day      = "할 날"
 due      = "기한"
 due_at   = "기한 시각"
 rrule    = "반복"
+alarms   = "알림"
 est      = "걸리는 시간(분)"
 star     = "중요"
 state    = { label = "상태", doing = "하는 중" }
@@ -64,6 +71,9 @@ late  = { title = "Overdue", description = "To-dos past their day — a bar as l
 [en.ask]
 list = { label = "List", all = "Mine and assigned to me" }
 
+[en.notice]
+alarms = { title = "To-dos", description = "When an alarm set for a to-do is due; one that is done does not ring. Those set in a phone's reminders ring here too." }
+
 [en.kind.task]
 title = "to-do"
 
@@ -76,6 +86,7 @@ day      = "Day to do it"
 due      = "Due"
 due_at   = "Due at"
 rrule    = "Repeat"
+alarms   = "Alarms"
 est      = "Minutes it takes"
 star     = "Important"
 state    = { label = "State", doing = "Doing" }

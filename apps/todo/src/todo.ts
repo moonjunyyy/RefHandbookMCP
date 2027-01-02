@@ -12,6 +12,7 @@
 
 import { button, choice, count, dialog, empty, flash, frame, go, groupHead, h, href, keys, locale, main, menuButton, message, onMenu, pageHead, primaryLink, ref, replace, title } from '/auth/static/site.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
+import { alarmChoices } from '/apps/site/shared/1/alarms.js';
 import { repeatChoices } from '/apps/site/shared/1/repeats.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from './i18n';
@@ -294,11 +295,14 @@ export async function todo(): Promise<void> {
     text.addEventListener('change', () => { const v = text.value.replace(/\s+/g, ' ').trim(); if (v && v !== x.text) void set({ text: v }); else text.value = x.text; });
     const date = (name: 'day' | 'due') => h('input', { type: 'date', name, value: x[name], onchange: (ev: Event) => void set({ [name]: (ev.target as HTMLInputElement).value }) });
     const at = h('input', { type: 'time', name: 'at', value: x.due_at ? hourOf(x.due_at) : '', disabled: !x.due, 'aria-label': t('기한 시각'),
-      onchange: (ev: Event) => { const v = (ev.target as HTMLInputElement).value; void set({ due_at: v ? toUtc(new Date(`${x.due}T${v}`)) : '' }); } });
+      onchange: (ev: Event) => { const v = (ev.target as HTMLInputElement).value; const first = v && !x.due_at && !x.alarms.length && !x.alarms_else;
+        void set({ due_at: v ? toUtc(new Date(`${x.due}T${v}`)) : '', ...(first ? { alarms: [0] } : {}) }); } });  // one with an hour rings at it, until said otherwise
     const est = h('select', { name: 'est', onchange: (ev: Event) => void set({ est: Number((ev.target as HTMLSelectElement).value) }) },
       h('option', { value: 0, selected: !x.est }, t('적지 않음')), [...new Set([...LENGTHS, ...(x.est ? [x.est] : [])])].sort((a, b) => a - b).map(n => h('option', { value: n, selected: n === x.est }, timeWord(n))));
     const repeat = h('select', { name: 'rrule', disabled: !comes(x), onchange: (ev: Event) => void set({ rrule: (ev.target as HTMLSelectElement).value }) },
       repeatChoices(x.rrule).map(([v, name]) => h('option', { value: v, selected: v === x.rrule }, name)));
+    const alarm = h('select', { name: 'alarms', disabled: !comes(x), onchange: (ev: Event) => { const v = (ev.target as HTMLSelectElement).value; if (v) void set({ alarms: JSON.parse(v) as number[] }); } },
+      alarmChoices(x.alarms, x.alarms_else, !x.due_at).map(([v, name]) => h('option', { value: v }, name)));
     const note = h('textarea', { name: 'note', rows: 4, maxlength: 4000, placeholder: t('메모') }, x.note);
     note.addEventListener('change', () => { if (note.value.trim() !== x.note) void set({ note: note.value }); });
     const kids = under(x).sort((a, b) => Number(a.done) - Number(b.done) || a.rank - b.rank);
@@ -326,7 +330,7 @@ export async function todo(): Promise<void> {
       h('div', { class: 'todo-fields' },
         h('label', null, t('할 날'), date('day')), h('label', null, t('예상 시간'), est),
         h('div', { class: 'todo-due' }, h('label', null, t('기한'), date('due')), h('label', null, t('시각'), at)),
-        h('label', null, t('반복'), repeat),
+        h('label', null, t('반복'), repeat), h('label', null, t('알림'), alarm),
         !x.done && h('label', null, t('상태'), h('select', { name: 'state', onchange: (ev: Event) => void set({ state: (ev.target as HTMLSelectElement).value as Task['state'] }) },
           h('option', { value: '', selected: !x.state }, t('할 것')), h('option', { value: 'doing', selected: x.state === 'doing' }, t('하는 중')))),
         (x.began || x.done || x.state === 'doing') && h('label', null, t('시작한 날'), h('input', { type: 'date', name: 'began', max: x.done ? dayKey(new Date(x.done_at * 1000)) : today, value: x.began && dayKey(new Date(x.began)),

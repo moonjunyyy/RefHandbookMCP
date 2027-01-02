@@ -295,7 +295,7 @@ def test_the_host_goes_back_to_the_release_before_and_a_copy_is_restored(host, c
     before = {name: held(x.place(f, host)) for name, x in here.items()}
     assert run(host, "check") == (0, []) and {name: held(x.place(f, host)) for name, x in here.items()} == before
     said = capsys.readouterr().out
-    assert re.search(r"calendar +form 1 \(no number\) -> 3: .*\(0\.15\.0\).*\(0\.36\.0\); its \d+ rows kept\ncalendar +and back to form 1: the same as before", said)
+    assert re.search(r"calendar +form 1 \(no number\) -> 4: .*\(0\.15\.0\).*\(0\.36\.0\).*\(0\.44\.0\); its \d+ rows kept\ncalendar +and back to form 1: the same as before", said)
     assert re.search(r"requests +form 1, nothing to move", said)
     for x in NAMES.values():
         stores.connect(x.place(f, host), x.load()).close()
@@ -369,7 +369,7 @@ FORMS = {  # each step that is out, as it was written: a file that has had it is
     "devices": ["7bee3fcac59e"],
     "apps": ["ac92e0111664"],
     "vault": ["536f41e394ea", "d3caff231f94", "31099c805ff6", "e8f372fb26bc", "ee04d0cdc937", "cdfe79d993d8", "217cc342f95c", "0a2223e97a0a", "3299509484ef"],
-    "calendar": ["6066b58fb524", "a4c1798be0c3", "7b2b1bed8d3c"],
+    "calendar": ["6066b58fb524", "a4c1798be0c3", "7b2b1bed8d3c", "c7e7967e57e0"],
     "mail": ["144ba26dfb3f"],
     "auth": ["93f34492f35d"],
     "board": ["63fc8d850bd3", "a06cdd83a0fa"],

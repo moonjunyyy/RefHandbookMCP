@@ -16,6 +16,9 @@ day   = "/calendar?v=day&d={id}"
 week  = "/calendar?v=week&d={id}"
 event = { href = "/calendar?e={id}", api = "/calendar/api/v1/events" }   # api: 모델도 다룰 수 있다
 
+[notice]                                       # 정한 알림 시각이 되면. each: 일정마다 따로 뜬다
+alarms = { href = "/calendar", each = true }
+
 [widget]
 today    = { size = "2x1", ask = ["calendar"] }
 upcoming = { size = "1x2", ask = ["days", "calendar", "form"] }
@@ -50,6 +53,9 @@ calendar = { label = "캘린더", all = "모든 캘린더" }
 days     = { label = "기간", choices = { 3 = "3일", 7 = "7일", 14 = "14일" } }
 form     = { label = "모양", choices = { both = "띠와 목록", list = "목록만", strip = "띠만" } }
 
+[ko.notice]
+alarms = { title = "일정", description = "일정에 정해 둔 알림 시각이 되면 알립니다. 폰의 캘린더에서 정한 알림도 함께 울립니다." }
+
 [ko.kind.event]
 title = "일정"
 
@@ -60,6 +66,7 @@ allday      = "종일"
 start       = "시작"
 end         = "끝"
 rrule       = "반복"
+alarms      = "알림"
 exdates     = "빠지는 때"
 location    = "장소"
 assignee    = "담당"
@@ -80,6 +87,9 @@ calendar = { label = "Calendar", all = "All calendars" }
 days     = { label = "Range", choices = { 3 = "3 days", 7 = "7 days", 14 = "14 days" } }
 form     = { label = "Form", choices = { both = "Strip and list", list = "List only", strip = "Strip only" } }
 
+[en.notice]
+alarms = { title = "Events", description = "When an alarm set for an event is due. Those set in a phone's calendar ring here too." }
+
 [en.kind.event]
 title = "event"
 
@@ -90,6 +100,7 @@ allday      = "All day"
 start       = "Start"
 end         = "End"
 rrule       = "Repeat"
+alarms      = "Alarms"
 exdates     = "Times left out"
 location    = "Place"
 assignee    = "Assignee"

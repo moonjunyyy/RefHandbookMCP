@@ -56,7 +56,7 @@ export async function notices(): Promise<HTMLElement | null> {
     replace(body, !here && row(t('이 기기'), able === 'yes' ? button(t('알림 받기'), on) : empty(WHY[able]())), devices.length > 0 && [
       row(t('알릴 것'), kinds.map(k => h('div', { class: 'inline-field', 'data-kind': `${k.app}.${k.kind}` },
         toggle(k.title, k.on, async v => { await push.put(`/kinds/${encodeURIComponent(k.app)}/${encodeURIComponent(k.kind)}`, { on: v }); k.on = v; }),
-        k.description && help(k.description), h('span', { class: 'muted small' }, k.of)))),
+        k.description && help(k.description), k.of !== k.title && h('span', { class: 'muted small' }, k.of)))),
       row([t('받는 기기'), ' ', help(t('내용을 숨기면 몇 건인지만 잠금 화면에 보입니다.'))], devices.map(device))]);
   };
   await draw();

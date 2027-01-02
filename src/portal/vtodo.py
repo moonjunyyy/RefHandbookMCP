@@ -14,7 +14,7 @@ import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from . import caldav
+from . import alarms, caldav
 from .calendar import content_lines, escape
 from .caltime import CalendarError, fmt, ics_time, parse_rule, parse_when
 from .i18n import t
@@ -64,6 +64,7 @@ def write(x: Task, domain: str, uid_of: Callable[[str], str]) -> str:
     if starred(extra) not in (None, x.star) or (starred(extra) is None and x.star):
         extra = re.sub(r"^PRIORITY[;:].*\n", "", extra, flags=re.M)
         lines += ["PRIORITY:1"] if x.star else []
+    extra = alarms.tied(extra, *(any(ln.startswith(name) for ln in lines) for name in ("DTSTART", "DUE")))
     lines += [*extra.splitlines(), "END:VTODO", "END:VCALENDAR"]
     return content_lines(lines)
 

@@ -174,9 +174,11 @@ class Kind:
 @dataclass(frozen=True)
 class Notice:
     """What an app's service tells its person of when they are not here ([notice] of the app's file, docs/notices.md): what it is
-    called, and the page one opens that names no other."""
+    called, and the page one opens that names no other. `each`: every thing of it is a notification of its own; else the newest
+    takes the place of the one before."""
     name: str
-    href: str
+    href: str = ""
+    each: bool = False
     title: str = ""
     description: str = ""
     tr: dict = field(default_factory=dict, compare=False, hash=False)
@@ -516,6 +518,8 @@ def _notice(app_id: str, d: dict) -> Notice:
         raise SiteError(f"app {app_id}: notice {n.name!r}: lowercase letters, digits and -")
     if not isinstance(n.href, str) or not n.href.startswith("/") or n.href.startswith("//") or any(c in n.href for c in "{}; \n\\"):
         raise SiteError(f"app {app_id}: notice {n.name}: a path of the site, which one opens")
+    if not isinstance(n.each, bool):
+        raise SiteError(f"app {app_id}: notice {n.name}: each is true or false")
     return n
 
 
@@ -726,6 +730,12 @@ def load(path: str | Path, f=None) -> Site:  # noqa: ANN001 — f: portal.facts.
             if not (r.upstream or a.upstream) and not any(d in r.nginx for d in ("alias", "return", "rewrite")):
                 raise SiteError(f"app {a.id}: route {r.path} has no upstream (and no alias/return/rewrite of its own)")
     return Site(tuple(apps), _look(data), _acting(data.get("acting", {})), _things(apps), absent)
+
+
+def speaker(site: Site, f, app: str) -> str:  # noqa: ANN001 — f: portal.facts.Facts
+    """The role whose service answers an app, or the things in it (the to-dos are the calendar's): who may speak of it ([notice])."""
+    at = next((a.upstream for a in site.apps if a.id == app), "") or next((x.upstream for x in site.things if x.app == app), "")
+    return next((role for role, port in f.ports.items() if port and at == f.upstream(role)), "")
 
 
 def _things(apps: list[App]) -> tuple[Thing, ...]:

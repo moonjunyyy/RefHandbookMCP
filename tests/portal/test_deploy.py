@@ -217,6 +217,8 @@ def test_install_makes_secrets_once_and_moves_an_old_layout(fresh, tmp_path, cap
     assert (root / "var/lib/m00nny-handbook/users/moon.db").read_bytes() == b"ledgers"
     assert (root / "etc/m00nny-handbook/handbook.env").exists()  # the overrides file, made once
     assert any(c[-3:-1] == ["refhandbook.agents.keys", "gen"] and c[-1].endswith("etc/m00nny-handbook") for c in sh.calls)
+    # a key for the SSO, and for each service that tells people of something (the [notice] of an app it answers)
+    assert [c[c.index("genkey") + 1:] for c in sh.calls if "genkey" in c] == [[str(root / "etc/m00nny-sso")], *([str(root / f"etc/m00nny-{r}"), r] for r in ("handbook", "calendar", "mail"))]
     out = capsys.readouterr().out
     assert "/etc/m00nny-handbook/env is not read any more" in out  # RHB_REQUIRE_GROUP would be lost silently
     assert "/opt/refhandbook-venv is no longer used" in out

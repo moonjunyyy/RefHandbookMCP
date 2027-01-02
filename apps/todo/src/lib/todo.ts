@@ -12,7 +12,8 @@ export interface Block { id: string; cal: string; summary: string; start: string
 export interface Task { id: string; text: string; done: boolean; state: '' | 'doing'; day: string; due: string; due_at: string; note: string;
                         est: number; star: boolean; rrule: string; parent: string; rank: number; done_at: number; created: number; updated: number;
                         began: string; moved: { field: 'day' | 'due'; was: string; at: number; by: string }[];
-                        group: string; assignee: string; by: string; blocks: Block[] }
+                        group: string; assignee: string; by: string; blocks: Block[];
+                        alarms: number[]; alarms_else: number }
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

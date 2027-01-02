@@ -457,7 +457,7 @@ def _key_pair(module: str, directory: Path, private: str, public: str, sh: Run, 
         (directory / public).chmod(0o644)
 
 
-def _secrets(f: Facts, root: Path, sh: Run, real: bool, notes: list[str]) -> None:
+def _secrets(f: Facts, site, root: Path, sh: Run, real: bool, notes: list[str]) -> None:  # noqa: ANN001 — site: portal.site.Site
     """The files made once: each role's env file (with its secret), the SSO's token keys, the agent keys."""
     for role, secret_key in ENV_FILES.items():
         d = root / "etc" / f.unit(role)
@@ -479,6 +479,10 @@ def _secrets(f: Facts, root: Path, sh: Run, real: bool, notes: list[str]) -> Non
     book_ids = _ids(f.user("handbook"))
     _key_pair("portal.tokens", root / "etc" / f.unit("handbook"), "handbook-signing.pem", "handbook-public.pem", sh, python, notes,
               book_ids if real and book_ids[0] >= 0 else None, "handbook")
+    # who tells people of something ([notice] of an app's file): the service that answers the app signs what it says (portal/voice.py)
+    for role in sorted({site_mod.speaker(site, f, a.id) for a in site.apps if a.notices} - {"", "handbook"}):
+        ids = _ids(f.user(role))
+        _key_pair("portal.tokens", root / "etc" / f.unit(role), f"{role}-signing.pem", f"{role}-public.pem", sh, python, notes, ids if real and ids[0] >= 0 else None, role)
     # the runner's credential (LoadCredential reads it as root); the server holds the public half
     _key_pair("refhandbook.agents.keys", root / "etc" / f.unit("handbook"), "agent-keys", "agent-keys.pub", sh,
               python, notes, None)
@@ -628,7 +632,7 @@ def install(site_file: Path, root: Path = Path("/"), sh: Run = _run, src: Path =
     if not enabled.is_symlink():
         enabled.unlink(missing_ok=True)
         enabled.symlink_to(f"../sites-available/{f.domain}.conf")
-    _secrets(f, root, sh, real, notes)
+    _secrets(f, site_mod.load(site_file, f), root, sh, real, notes)
     if shutil.which("nginx") and sh(["nginx", "-t"]) != 0:
         print("nginx -t failed: nothing restarted", file=sys.stderr)
         return 1

@@ -139,6 +139,34 @@ def test_what_is_gone_from_the_mailbox_goes_and_what_is_read_there_is_read_here(
     assert site.said("GET", "/messages")["unread"] == 0 and host.folders["INBOX"].mails[d].flags == set()  # read here, and there as it was
 
 
+def test_new_mail_stands_until_it_is_read_there_or_here_and_a_day_at_most(site, host):
+    """What a person is told of (portal/notices.py): who wrote, and the subject."""
+    now = time.time()
+    came = time.strftime("%Y-%m-%d", time.gmtime(now))
+    when = lambda ago: time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(now - ago))  # noqa: E731
+    stands = lambda at=now: {who: [(x := more())["text"]["ko"] for _, more in xs] for who, xs in mail.standing(site.store, at).items()}  # noqa: E731
+    host.add(letter("세미나 어제", "x", when=when(2 * mail.FRESH), sender="김 <a@example.org>"), came=came)
+    first = host.add(letter("세미나 안내", "x", when=when(7200), sender="김민수 <a@example.org>"), came=came)
+    host.add(letter("장보기", "x", when=when(60)), came=came)
+    b = site.box()
+    site.rules("세미나")
+    assert stands() == {} and site.store.people() == {"mina"}
+    site.read(b["id"])
+    assert stands() == {("mina", "mail", "new"): ["김민수: 세미나 안내"]}
+    host.add(letter("세미나 장소", "x", when=when(60), sender="b@example.org"), came=came)
+    site.read(b["id"])
+    assert stands() == {("mina", "mail", "new"): ["b@example.org: 세미나 장소", "김민수: 세미나 안내"]}  # the newest first
+    (mid, more), _ = mail.standing(site.store, now)[("mina", "mail", "new")]
+    assert more()["of"] == f"mail:{mid}"
+    site.said("GET", f"/messages/{mid}")                         # read here,
+    host.folders["INBOX"].mails[first].flags |= {"\\Seen"}       # and there
+    site.read(b["id"])
+    assert stands() == {}
+    host.add(letter("세미나 끝", "x", when=when(60)), came=came)
+    site.read(b["id"])
+    assert len(stands()[("mina", "mail", "new")]) == 1 and stands(now + mail.FRESH) == {}
+
+
 def test_a_folder_whose_numbers_hold_no_more_is_gone_through_anew_and_keeps_its_messages(site, host):
     for x in ("세미나 가", "세미나 나", "딴것"):
         host.add(letter(x, x))

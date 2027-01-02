@@ -27,6 +27,7 @@ import type { Json, MenuSection, Parts } from '/auth/static/site.js';
 import { t } from './i18n';
 import { addDays, cal, daysOf, fromServer, hm, midnight, minutesOf, monday, stands, toUtc } from './lib/time';
 import { copyText } from '/apps/site/shared/1/clipboard.js';
+import { alarmChoices, alarmWords } from '/apps/site/shared/1/alarms.js';
 import { repeatChoices, repeats } from '/apps/site/shared/1/repeats.js';
 
 type Task = Parameters<Parts['todo']['askTime']>[0];   // a to-do, as the app that lends its list says it
@@ -112,11 +113,18 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   which.addEventListener('change', () => void fillWho());
   await fillWho();
   const repeat = h('select', { name: 'rrule' }, repeatChoices(ev?.rrule).map(([v, label]) => h('option', { value: v, selected: v === (ev?.rrule ?? '') }, label)));
+  const alarm = h('select', { name: 'alarms' });
   const where = h('input', { type: 'text', name: 'location', maxlength: 200, value: ev?.location ?? '' });
   const note = h('textarea', { name: 'description', rows: 3 }, ev?.description ?? '');
   const timed = h('div', { class: 'cols' }, h('label', null, t('시작'), startAt), h('label', null, t('끝'), endAt));
   const dated = h('div', { class: 'cols' }, h('label', null, t('시작'), startDay), h('label', null, t('끝'), endDay));
-  const swap = () => { timed.hidden = allday.checked; dated.hidden = !allday.checked; };
+  // the choices are a day's or an hour's; what is set is the service's to carry over from one to the other, and '' leaves it to that
+  const swap = () => {
+    const whole = allday.checked, same = !!ev && !!ev.allday === whole;
+    timed.hidden = whole; dated.hidden = !whole;
+    const had = alarmWords(ev?.alarms ?? [], ev?.alarms_else ?? 0, !!ev?.allday);
+    replace(alarm, alarmChoices(same ? ev.alarms : [], same ? ev.alarms_else : 0, whole).map(([v, words]) => h('option', { value: v }, !v && !same && had ? t('지금대로 ({had})', { had }) : words)));
+  };
   allday.addEventListener('change', swap);
   swap();
   let remove = false;
@@ -129,6 +137,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
     h('div', { class: 'fields' },
       h('label', null, t('캘린더'), which),
       h('label', null, t('반복'), repeat),
+      h('label', null, t('알림'), alarm),
       whoRow,
       h('label', null, t('장소'), where)),
     h('label', null, t('메모'), note),
@@ -145,7 +154,7 @@ async function editEvent(calendars: Json[], day: string, ev?: Json, minutes?: nu
   after.setDate(after.getDate() + 1);
   const payload = {
     cal: which.value, summary: summary.value.trim(), allday: all, location: where.value.trim(), description: note.value,
-    rrule: repeat.value,
+    rrule: repeat.value, ...(alarm.value ? { alarms: JSON.parse(alarm.value) as number[] } : {}),
     ...(whoRow.hidden ? {} : { assignee: who.value }),
     start: all ? startDay.value : toUtc(new Date(startAt.value)),
     end: all ? dayKey(after) : toUtc(new Date(endAt.value)),
@@ -241,7 +250,7 @@ async function toCalendar(calendars: Json[], o: Json, copy: boolean): Promise<bo
 async function duplicate(o: Json, into?: string): Promise<void> {
   const e = await cal.get(`/events/${o.id}`);
   await cal.post('/events', { cal: into ?? e.cal, summary: e.summary, description: e.description, location: e.location,
-                             start: e.start, end: e.end, allday: e.allday, rrule: e.rrule, exdates: e.exdates });
+                             start: e.start, end: e.end, allday: e.allday, rrule: e.rrule, exdates: e.exdates, alarms: e.alarms });
 }
 
 // ── the page ──────────────────────────────────────────────────────────────
@@ -453,6 +462,7 @@ export async function calendar(): Promise<void> {
       h('p', { class: 'peek-when' }, span, o.allday && h('span', { class: 'muted' }, ' · ', t('종일')), o.rrule && h('span', { class: 'muted' }, ' · ', repeats(o.rrule))),
       c && h('p', null, h('span', { class: 'peek-cal', style: c.color ? `--ev: ${c.color}` : null }, c.name),
         c.kind === 'group' && [' ', ref('project', c.owner, t('프로젝트 보기'))]),
+      (o.alarms.length > 0 || o.alarms_else > 0) && h('p', { class: 'peek-alarm' }, t('알림'), ' ', alarmWords(o.alarms, o.alarms_else, !!o.allday)),
       o.assignee && h('p', { class: 'peek-who' }, t('담당'), ' ', person(o.assignee)),
       o.location && h('p', { class: 'peek-where' }, o.location),
       o.description && h('p', { class: 'peek-notes' }, o.description),

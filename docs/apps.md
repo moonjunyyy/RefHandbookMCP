@@ -304,7 +304,8 @@ person  = { href = "@@portal_root@@/admin/users/{id}", groups = ["@@admin_group@
 
 ```toml
 [notice]
-waits = "/approvals"    # 이름과, 누르면 열리는 곳
+waits  = "/approvals"                          # 이름과, 누르면 열리는 곳
+alarms = { href = "/calendar", each = true }   # each: 하나하나가 따로 뜬다. 없으면 새것이 앞의 것을 대신한다
 
 [ko.notice]
 waits = { title = "답을 기다리는 것", description = "모델이 물어본 것, 앱에서 하려는 일, 요청한 실행, 넓어지는 권한과 규칙" }

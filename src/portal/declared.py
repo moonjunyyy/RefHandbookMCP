@@ -265,15 +265,17 @@ def _kinds(app: str, d: dict, whose: str, words: _Words) -> list[dict]:
 
 def _notices(app: str, d: dict, words: _Words) -> list[dict]:
     """What the app's service tells its person of when they are not here (portal/notices.py): `waits = "/approvals"`, a name and
-    the page one opens when the service names no other. What it is called is what the person turns on and off."""
+    the page one opens when the service names no other; `{ href = …, each = true }`: every thing of it is a notification of its own.
+    What it is called is what the person turns on and off."""
     notices = _tables(app, d, "notice")
     words.of("notice", notices)
     out = []
-    for name, href in notices.items():
+    for name, n in notices.items():
+        n = {"href": n} if isinstance(n, str) else dict(_only(f"app {app}: notice {name}", n, ("href", "each")))
         said, other = words.both("notice", name, ("title", "description"))
         if not said.get("title"):
             raise SiteError(f"app {app}: notice {name} has no title in [{DEFAULT}.notice]")
-        out.append({"name": name, "href": href} | said | ({"tr": other} if other else {}))
+        out.append({"name": name} | n | said | ({"tr": other} if other else {}))
     return out
 
 

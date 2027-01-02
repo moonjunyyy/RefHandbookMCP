@@ -9,7 +9,6 @@ A model that asks four things in one turn is so one notification, and what was a
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
@@ -18,12 +17,12 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
-from portal import acting, i18n, tokens
+from portal import i18n
 from portal.i18n import t
-from portal.notices import SPEAKS, STANDS_MAX
+from portal.voice import AGAIN, STANDS_MAX, Voice, in_words
 
 from . import apps_api
-from .agents import approvals, http
+from .agents import approvals
 from .agents.workspace import Workspace
 from .store import Handbook
 
@@ -33,20 +32,7 @@ APP, KIND = "refhandbook", "waits"  # the [notice] of apps/refhandbook/app.toml
 LOOK = 2.0       # seconds between two looks at the files
 STILL = 4.0      # a store that has not changed for this long is read,
 MOST = 20.0      # and one that goes on changing is not waited for longer than this
-AGAIN = 60.0     # seconds after the site did not take it
 RECENT = 3600.0  # a store that changed this long before the start is read at once: what it asked last may not have been told
-
-
-def _in_words(say: Callable[[], str]) -> dict[str, str]:
-    """A sentence of ours in every language of the site: which one is read is the browser's that shows it."""
-    out = {}
-    for lang in i18n.LANGS:
-        mark = i18n._current.set(lang)
-        try:
-            out[lang] = say()
-        finally:
-            i18n._current.reset(mark)
-    return out
 
 
 def _act(a: dict[str, Any]) -> str:
@@ -65,12 +51,12 @@ def standing(uid: str, ws: Workspace) -> list[dict[str, Any]]:
     w = approvals.waiting(uid, ws)
     label = approvals._kind
     out = [(x["asked"], {"id": f"ask:{x['id']}", "text": x["text"]}) for x in w["asks"]]
-    out += [(a["asked"], {"id": a["id"], "text": _in_words(lambda a=a: _act(a))}) for a in apps_api.waiting(uid)]
+    out += [(a["asked"], {"id": a["id"], "text": in_words(lambda a=a: _act(a))}) for a in apps_api.waiting(uid)]
     out += [(r["requested"], {"id": r["id"], "href": f"/approvals/runs/{r['id']}",
-                              "text": _in_words(lambda r=r: t("에이전트 실행 요청: {what}", what=r["title"] or r["goal"]))}) for r in w["runs"]]
-    out += [(g["asked"], {"id": f"grant:{g['kind']}:{g['name']}:{g['version']}", "text": _in_words(lambda g=g: t("승인 요청: {what}", what=f"{label(g['kind'])} {g['name']}"))})
+                              "text": in_words(lambda r=r: t("에이전트 실행 요청: {what}", what=r["title"] or r["goal"]))}) for r in w["runs"]]
+    out += [(g["asked"], {"id": f"grant:{g['kind']}:{g['name']}:{g['version']}", "text": in_words(lambda g=g: t("승인 요청: {what}", what=f"{label(g['kind'])} {g['name']}"))})
             for g in w["grants"]]
-    out += [(0.0, {"id": f"rule:{r['id']}", "text": _in_words(lambda r=r: t("제안된 규칙: {what}", what=r["message"] or r["id"]))}) for r in w["rules"]]
+    out += [(0.0, {"id": f"rule:{r['id']}", "text": in_words(lambda r=r: t("제안된 규칙: {what}", what=r["message"] or r["id"]))}) for r in w["rules"]]
     return [x for _, x in sorted(out, key=lambda p: -(p[0] if isinstance(p[0], (int, float)) else 0.0))][:STANDS_MAX]
 
 
@@ -87,12 +73,9 @@ def _mark(path: Path) -> tuple[int, ...]:
 
 
 class Teller:
-    """`send`: gives one person's whole list to the site; what it returns is how long to leave it before trying again, 0 when
-    it was taken."""
-
-    def __init__(self, data_dir: Path, stores: Callable[[str], Handbook], lock: AbstractContextManager[Any], send: Callable[[str, list[dict[str, Any]]], float]):
+    def __init__(self, data_dir: Path, stores: Callable[[str], Handbook], lock: AbstractContextManager[Any], voice: Voice):
         self.users, self.acts = data_dir / "users", data_dir / "acts.db"
-        self.stores, self.lock, self.send = stores, lock, send
+        self.stores, self.lock, self.voice = stores, lock, voice
         self.seen: dict[Path, tuple[int, ...]] = {}
         self.due: dict[str, tuple[float, float]] = {}  # uid: since when it has changed, and when it is read
         self.said: dict[str, list[str]] = {}
@@ -127,9 +110,10 @@ class Teller:
                 ids = [x["id"] for x in things]
                 if self.said.get(uid) == ids:
                     continue
-                if wait := self.send(uid, things):
-                    self.shut = now + wait
-                    self.due[uid] = (now, now)
+                if wait := self.voice.say(uid, APP, KIND, things):
+                    if wait <= AGAIN:  # the site does not answer: nobody is told for a while. It says no to this one: the others are
+                        self.shut = now + wait
+                    self.due[uid] = (now, now + wait)
                 else:
                     self.said[uid] = ids
             except Exception:  # noqa: BLE001 — one person's store never keeps the others from being told
@@ -148,21 +132,3 @@ class Teller:
     def start(self) -> Teller:
         threading.Thread(target=self.run, name="rhb-telling", daemon=True).start()
         return self
-
-
-def to_site(key: Any, apps_url: str, issuer: str) -> Callable[[str, list[dict[str, Any]]], float]:
-    """The way to portal/notices.py: under this service's own key, which names the person."""
-    client = http.Client(timeout=10, workers=1, direct=True)
-
-    def send(uid: str, things: list[dict[str, Any]]) -> float:
-        headers = {"authorization": f"Bearer {tokens.issue(key, acting.ACTOR, f'{issuer}{SPEAKS}', uid)}", "x-requested-with": "fetch", "content-type": "application/json"}
-        try:
-            r = client._send("PUT", f"{apps_url}{SPEAKS}/{APP}/{KIND}", json.dumps({"standing": things}, ensure_ascii=False).encode(), headers)
-        except http.HttpError as e:
-            log.warning("what waits for %s was not told: %s", uid, e)
-            return AGAIN
-        if r.status_code == 200:
-            return 0.0
-        log.warning("what waits for %s was not taken: %s %s", uid, r.status_code, r.text[:200])
-        return AGAIN if r.status_code >= 500 else 10 * AGAIN
-    return send

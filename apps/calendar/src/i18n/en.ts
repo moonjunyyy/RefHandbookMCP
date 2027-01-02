@@ -15,6 +15,8 @@ export default {
   '제목': 'Title',
   '종일': 'All day',
   '반복': 'Repeat',
+  '알림': 'Alarm',
+  '지금대로 ({had})': 'As it is ({had})',
   '장소': 'Location',
   '메모': 'Notes',
   '지우기': 'Delete',

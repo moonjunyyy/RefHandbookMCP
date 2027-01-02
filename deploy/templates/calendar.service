@@ -1,7 +1,7 @@
 # @@generated@@
 # The calendars (portal/calendar.py): one per person and per project, events, the ICS feeds. Its own
-# user, with no keytab and no secret: it trusts the SSO's tokens, checked with the public key, and
-# asks NSS who is in which project.
+# user, with no keytab and one secret, the key it says under that an alarm is due (portal/voice.py): it
+# trusts the SSO's tokens, checked with the public key, and asks NSS who is in which project.
 [Unit]
 # its port is @@unit:calendar@@.socket's (systemd hands the socket over as fd 3), so a restart refuses no one
 Requires=@@unit:calendar@@.socket
@@ -13,6 +13,8 @@ Wants=network-online.target
 [Service]
 User=@@unit:calendar@@
 Group=@@unit:calendar@@
+ConfigurationDirectory=@@unit:calendar@@
+ConfigurationDirectoryMode=0755
 StateDirectory=@@unit:calendar@@
 StateDirectoryMode=0700
 Environment=PORTAL_SITE=@@site_file@@

@@ -38,6 +38,7 @@ export default {
   '하위 항목': 'Steps',
   '캘린더에 잡은 시간': 'Time taken on the calendar',
   '반복': 'Repeat',
+  '알림': 'Alarm',
   '메모 있음': 'Has a note',
   '{n}일 지남': '{n} days late',
   '{day}까지': 'by {day}',
