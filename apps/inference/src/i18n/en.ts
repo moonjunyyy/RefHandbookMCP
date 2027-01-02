@@ -42,6 +42,7 @@ export default {
   '시스템 지시': 'System instruction',
   '온도': 'Temperature',
   '최대 토큰': 'Max tokens',
+  '이 사람이 자신에 대해 말한 것 (RefHandbook):': 'What this person has said of themselves (RefHandbook):',
   '비운 칸은 그 공급자의 기본값입니다. 모델이 받지 않는 값(예: 새 Claude 에 온도와 top_p 를 함께)은 그 모델에서 빼고 보냅니다.': 'An empty field is the provider\'s default. A value the model does not take (say, temperature and top_p together on a newer Claude) is left out for that model.',
   '비운 칸은 추론서버의 기본값을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.': 'An empty field uses the inference server\'s default. A new conversation starts with the settings last set here.',
   '대화 설정': 'Conversation settings',

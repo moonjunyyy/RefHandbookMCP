@@ -4,8 +4,9 @@
 // delete) — under '새 대화'. The one open: its head (its name, the model that answers, its settings and its menu), its
 // turns (the person's as written, the model's as the notes render markdown, without HTML) and the composer under them.
 // The site's model's answer is drawn as it comes (server-sent events); a key's as its run writes it (the block answers
-// first, then does the handbook's work, the run's progress shown under it), and the run goes on if the page is left (the
-// conversation, opened again, follows it). Pictures and files are attached to a turn (첨부…, pasted, dropped on the
+// first, then does the handbook's work, the run's progress shown under it: once it has answered the person may go on, and
+// the handbook's work goes on under the answer), and the run goes on if the page is left (the conversation, opened again,
+// follows it). Pictures and files are attached to a turn (첨부…, pasted, dropped on the
 // composer) for a key's model: they go to the person's sandbox and stay shown under the turn; the site's model takes text.
 // '멈추기' or Esc ends either, and what came stays, marked. A turn that could not be answered says why beside a way to
 // send it again: what was written is never lost. A turn of the person's is written again in its place ('편집'), a
@@ -18,7 +19,7 @@ import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { n_, t } from './i18n';
 import { pick as pickFiles, upload } from '/apps/site/shared/1/upload.js';
-import { Asks, begin, blockOf, cancel, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, sandboxes, stepsOf, UPLOADS } from './onkey';
+import { Asks, begin, blockOf, cancel, drawnFiles, ENDED, fileHref, follow as track, goalOf, LIMIT_NAMES, offered, person, sandboxes, stepsOf, UPLOADS } from './onkey';
 import type { Attached, Limits, OnKey, Offered, Sampling } from './onkey';
 
 const API = '/chat/api/v1';  // the inference server's /v1/, through the site (app.toml)
@@ -56,7 +57,11 @@ interface Turn {
   alts?: Turn[][]; ver?: number; from?: number;
 }
 /** `session`: the RefHandbook session its last turn on a key worked in, which the next goes on from (onkey.ts). */
-interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[]; session?: string }
+interface Chat { id: string; title: string; created: number; updated: number; settings: Settings; messages: Turn[]; session?: string;
+  /** What the person had said of themselves when its first turn was sent (onkey.person): in front of the site model's
+   * system message for the whole conversation, so the server's cache keeps the same start (local-inference U64). A key's
+   * model is told it by the runner. */
+  person?: string }
 interface Listed { id: string; title: string; updated: number }
 
 const NONE: Settings = { system: '', temperature: null, top_p: null, max_tokens: null };
@@ -194,6 +199,9 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   let mine: Offered[] | null = null;  // the person's keys with their models; null: the agents are not reached
   let looked = false;
   let busy: AbortController | null = null;
+  // the runs on a key that have answered and still do the handbook's work: followed under their answer, the composer free
+  // (local-inference U68 T107); not kept, as the answer is
+  const writing = new Set<string>();
   let boxes: ReturnType<typeof sandboxes> | null = null;  // the person's sandboxes, asked once
   const boxesOf = (): ReturnType<typeof sandboxes> => (boxes ??= sandboxes());
   let shelf: Promise<Preset[]> | null = null;  // the site's presets, read once
@@ -550,8 +558,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       item.dataset.run = turn.run;
       if (turn.pending) item.setAttribute('aria-busy', 'true');
       const at = href('run', turn.run);  // the run's page (refhandbook's kind)
-      item.append(h('p', { class: 'chat-run small muted' }, turn.pending && h('span', { class: 'chat-run-state' }, t('실행을 기다리는 중')),
-        turn.pending && at && ' · ', at && link(at, t('실행 보기'))));
+      const going = turn.pending || writing.has(turn.run);
+      item.append(h('p', { class: 'chat-run small muted' },
+        going && h('span', { class: 'chat-run-state' }, turn.pending ? t('실행을 기다리는 중') : t('답했습니다 · 핸드북에 적는 중')),
+        going && at && ' · ', at && link(at, t('실행 보기'))));
     }
     if (turn.error) {
       item.append(h('p', { class: 'reason' }, turn.error),
@@ -573,9 +583,10 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   function request(c: Chat, upto: Turn): Record<string, unknown> {
     const s = c.settings;
     const turns = c.messages.slice(0, c.messages.indexOf(upto) + 1).filter(x => x === upto || (!x.error && x.content));
+    const system = [c.person ? `${t('이 사람이 자신에 대해 말한 것 (RefHandbook):')}\n${c.person}` : '', s.system].filter(Boolean).join('\n\n');
     return {
       ...(model ? { model } : {}), stream: true, stream_options: { include_usage: true }, session: c.id,
-      messages: [...(s.system ? [{ role: 'system', content: s.system }] : []), ...turns.map(x => ({ role: x.role, content: x.content }))],
+      messages: [...(system ? [{ role: 'system', content: system }] : []), ...turns.map(x => ({ role: x.role, content: x.content }))],
       ...(s.temperature === null ? {} : { temperature: s.temperature }),
       ...(s.top_p === null ? {} : { top_p: s.top_p }),
       ...(s.max_tokens === null ? {} : { max_tokens: s.max_tokens }),
@@ -604,6 +615,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     const reply: Turn = { role: 'assistant', content: '', at: Date.now() / 1000, ...(nameOf(on) ? { by: nameOf(on) } : {}) };
     newVersion(c, at + 1, reply);  // answered again: what followed it stays, a version before this one
     if (on) { await askOnKey(c, turn, reply, on); return; }
+    if (c.person === undefined && !c.messages.some(x => x.role === 'assistant' && x !== reply)) c.person = await person();  // its first turn
     drawLog();
     const item = log.lastElementChild as HTMLElement;
     item.setAttribute('aria-busy', 'true');
@@ -681,12 +693,17 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
   }
 
   /** Follow the run that answers `reply` until it ends: what it hands in is the reply. '멈추기' cancels it; a page left
-   * leaves it going, and the reply waiting for it. */
+   * leaves it going, and the reply waiting for it. Once its block has answered, the turn is answered: the composer is free
+   * again and the run is followed on under the answer while it does the handbook's work, and what comes after is drawn
+   * with it — the pictures, the thinking —, never an error over the answer (the run's page says how it ended; local-inference
+   * U68 T107, T110). */
   async function followRun(c: Chat, reply: Turn, ctl: AbortController): Promise<void> {
     const run = reply.run as string;
     let left = false;
     let ended = false;
     let failed = '';
+    let answered = false;  // its block has answered: the person goes on, and a later turn's run is the conversation's
+    const release = (): void => { if (busy === ctl) busyOff(); };  // never the busy state of a turn sent after it
     const state = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`);
     const itemOf = (): HTMLElement | null => log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"]`);
     let frameAsked = 0;
@@ -707,7 +724,7 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
     };
     try {
       const r = await track(run, x => {
-        if (x.session) c.session = x.session;  // the conversation's RefHandbook session: the next turn goes on from it
+        if (x.session && !answered) c.session = x.session;  // the conversation's RefHandbook session: the next turn goes on from it
         if (!log.isConnected) { left = true; ctl.abort(); return; }
         const b = blockOf(x.tree);
         show(b?.reply || b?.live || reply.content, b?.thinking ?? reply.thinking ?? '');
@@ -716,12 +733,25 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
         if (el) el.textContent = b?.reply ? t('답했습니다 · 핸드북에 적는 중')
           : x.phase !== 'running' ? t('실행을 기다리는 중')
           : b?.doing ? t('{tools} · 모델 차례 {n}', { tools: b.doing, n }) : t('답을 쓰는 중 · 모델 차례 {n}', { n });
+        if (b?.reply && !answered && !ENDED.includes(x.phase)) {  // answered: the turn is, and the person may go on
+          answered = true;
+          reply.content = b.reply;
+          delete reply.pending;
+          writing.add(run);
+          release();
+          void save(c);
+          drawLog();
+        }
       }, ctl.signal, values.look);
       ended = true;
-      const answered = blockOf(r.tree)?.reply || r.result?.text;
+      // the pictures its model made (an image model: local-inference U63), shown as the turn's files
+      const drawn = drawnFiles(blockOf(r.tree)?.drawn);
+      const handed = blockOf(r.tree)?.reply || (drawn.length ? '' : r.result?.text);
       if (blockOf(r.tree)?.thinking) reply.thinking = blockOf(r.tree)?.thinking;
-      if (r.phase === 'done' && answered) {
-        reply.content = answered;
+      if (drawn.length) reply.files = drawn;
+      if (answered) reply.content = handed || reply.content;  // its answer stands, however the run ended after it
+      else if (r.phase === 'done' && (handed || drawn.length)) {
+        reply.content = handed ?? '';
         if (r.result?.outcome && r.result.outcome !== 'done') reply.outcome = r.result.outcome;
       } else if (r.phase === 'cancelled') reply.stopped = true;
       else failed = r.error ? t('실행이 실패했습니다: {why}', { why: r.error }) : t('실행이 답 없이 끝났습니다.');
@@ -733,7 +763,14 @@ export async function chat(ctx: AppContext, id = ''): Promise<void> {
       }
     }
     if (left && !ended) return;  // the run goes on; the reply waits for it in the store
-    busyOff();
+    writing.delete(run);
+    if (answered) {  // the turn was answered before: what came after is drawn with it, and nothing else is touched
+      await save(c);
+      if (log.isConnected && !busy) drawLog();
+      else log.querySelector(`.chat-turn[data-run="${CSS.escape(run)}"] .chat-run-state`)?.remove();
+      return;
+    }
+    release();
     delete reply.pending;
     const turn = c.messages[c.messages.indexOf(reply) - 1];
     if (failed && !reply.content) {

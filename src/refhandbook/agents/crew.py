@@ -78,6 +78,19 @@ DIGEST_EVERY = 12  # steps per segment under the digest context level
 MAX_CLONES = 4
 WAIT_MAX = 7200.0
 POLL = 1.0  # seconds between checks while an agent waits for children (no tokens spent)
+# a chat's answer not given by this many turns: the runner asks for it every turn after (local-inference U66: 42 turns
+# of reading and no answer shown)
+CHAT_REPLY_BY = 4
+CHAT_NO_REPLY = ("You have not replied yet, after {turns} turns, and the user sees nothing. Call reply now with what you "
+                 "have: the answer, or what you found so far and what you are still doing. Go on after it if more is left.")
+SH_WAIT_CHAT = 60.0  # seconds a chat's answer waits on a command before it is handed back as a job (_t_sh)
+# … and any other agent, unless it asks for more, and at most (agent-providers U15 T19: a turn held 36120 s by one command,
+# its page still, its budget unchecked)
+SH_WAIT = 300.0
+SH_WAIT_MAX = 1800.0
+# a chat's block that has replied: the model turns it is given after that for the handbook's work, then it is finished
+# with its reply (local-inference U68 T108: a block that had answered went on to its turn limit, the run not ending)
+CHAT_AFTER_REPLY = 8
 JOB_POLL = 0.3  # … and while its sandbox command runs, whose end it hears (bell.py)
 NUDGES = 2  # answers without a tool call before the answer is taken as the agent's exit
 CONCURRENT_CALLS = 4  # model calls in flight per key
@@ -174,8 +187,12 @@ def _tool(name: str, description: str, props: dict[str, Any], required: list[str
 
 TOOLS = [
     _tool("sh", "Run a shell command in the sandbox, in your run's directory under /work. Returns the exit "
-          "code, stdout and stderr (long output is cut in the middle).",
-          {"cmd": S, "timeout": {"type": "number", "description": "seconds; at most the policy's"}}, ["cmd"]),
+          "code, stdout and stderr (long output is cut in the middle). A command still running after `wait` seconds goes "
+          "on beside your work, and its job is handed back: sh(job=…) waits on it again and reads it.",
+          {"cmd": S, "timeout": {"type": "number", "description": "seconds the command may run; at most the policy's"},
+           "wait": {"type": "number", "description": "seconds to wait for it before it is handed back as a job that goes "
+                                                     "on (default 300, at most 1800; a chat's answer: 60 unless you say more)"},
+           "job": {"type": "string", "description": "a job sh handed back: wait on it and read it, in place of cmd"}}, []),
     _tool("branch", "Take git repositories of the user's folders onto this run's branch, so that the run can change them. "
           "Name the ones you are about to change, by path, and no others: until then they are read-only, and reading "
           "needs no branch. A folder that is no repository needs none: it is written in place.",
@@ -274,6 +291,23 @@ HB_BRIEF = ("RefHandbook, the user's knowledge ledger and work queue, is open fo
             "Here the runner has called start for you (with the user's words, when there are any), and the sandbox's tools are "
             "sh, read, write and ls. Begin with what is in hand. Every handbook tool names your session; it is filled in when you "
             "leave it out. Do not end the session: it ends when you finish, and your finish text is what the user reads.")
+# a chat's block (flows: reply, local-inference U65): what it does, in order, before anything it may look up — a model follows
+# what comes first, and it is in the middle of answering one turn
+CHAT_STEPS = ("You answer one turn of the user's chat. Do these in order:\n"
+              "1. Call reply with your answer to the user's last message, as soon as you have it: the user sees it as you write "
+              "it. Look in the handbook or the sandbox first only where the answer needs it; a command that runs long is "
+              "handed back as a job after a minute (sh): reply first, and read it after.\n"
+              "{handbook}"
+              "{last}. Call finish with outcome \"done\". Its text may be empty: the reply is the answer.")
+CHAT_HANDBOOK = ("2. Your RefHandbook session {session} is already open: the runner called start for you, so call neither start "
+                 "nor end. Its item in hand is at the end of this brief (IN HAND): do it as its card says, then ack it; ack "
+                 "gives the next. Go on until nothing is in hand. Every handbook tool names your session; it is filled in "
+                 "when you leave it out.\n")
+CHAT_PERSON = "What the user has said of themselves (their RefHandbook, topic person), to answer them as they are:\n{person}"
+CHAT_TOOLLESS = ("You answer one turn of the user's chat, and you take no tools: what you write, and any picture you make, "
+                 "is the answer the user is shown. Answer the user's last message.")
+CHAT_ORDERS = ("To look things up, not to follow now: the orders RefHandbook gives every conversation (its first call, start, "
+               "is done for you: your session above is open), and below them what start showed.\n{orders}")
 
 
 def _plain(schema: Any) -> Any:
@@ -323,6 +357,7 @@ class Ctx:
     branches: bool = False  # its policy mounts folders to write, and offers git: there may be repositories to take
     finished: bool = False
     closing: bool = False  # its last model turn: it is offered finish alone (and a chat's reply), to hand in what it has
+    said: str = ""  # the last text it wrote: what it hands in if it is ended at its turn limit (_budget)
     new_segment: str | None = None  # a digest to restart from after this step
     since_segment: int = 0
     handbook: str = ""  # the RefHandbook session it works in (flows: handbook), once the runner opened it
@@ -495,6 +530,7 @@ class Crew:
                 if task is not None:
                     task.cancel()
             t.cancel_run(run, str(a["cancel"]), actor=K)
+            self._stop_jobs(run)
             self.ending.append((run, "cancelled"))
             self._retained(run)
             unmark(self.ws, run)
@@ -515,6 +551,7 @@ class Crew:
             if ra.get("outcome") in ("cancelled", "failed"):  # the lead did not get there: the run failed
                 stopped = ra.get("flow_end") if ra.get("flow_end") != "end" else None  # a flow says where, and why
                 t.set_phase(run, "failed", error=ra.get("error") or stopped or f"the lead ended {ra.get('outcome')}")
+                self._stop_jobs(run)
             try:
                 t.close_run(run, actor=K)
             except ScopeRefused as e:
@@ -638,6 +675,8 @@ class Crew:
         if outcome in ("failed", "cancelled") and not chosen:
             why = p["content"].removeprefix("cancelled: ").splitlines()[:1] if p and outcome == "cancelled" else []
             return self._end(aid, flow, path, ": ".join([f"'{s['title']}' {outcome}", *(x[:300] for x in why)]))
+        if n["attrs"].get("exhausted") and not chosen:  # it handed in what it had at its turn limit: the flow ends with it
+            return self._end(aid, flow, path, f"'{s['title']}' {outcome}: {n['attrs']['exhausted']}")
         if edge is None:
             if flows.outs(flow, s["id"]):
                 return self._end(aid, flow, path, f"'{s['title']}' chose no next step"
@@ -736,9 +775,9 @@ class Crew:
         grant = t.grant(run)
         r = g.node(run)
         held = t.held(aid)
-        pinned = [render_note(x) for x, pin in held if pin]
-        others = [render_note(x, full=False) for x, pin in held if not pin]
         digest = a.get("digest")
+        if a.get("chat"):
+            return self._chat_brief(aid, note)
         parts = [f"You are agent {aid}, role {a['role']}, depth {a['depth']} of at most {grant['max_depth']}.",
                  f"Run {run}. The user's goal: {r['content']}"]
         if a.get("block"):
@@ -766,10 +805,53 @@ class Crew:
             parts.append("You lead the run: your finish text is the result the user reads.")
         if a.get("variant"):
             parts.append(f"Your variant: {a['variant']}")
-        parts.append(f"Sandbox: your working directory is /work/runs/{run.split(':', 1)[1]} (policy "
-                     f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
-                     + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
-                        f"{len(t.free_tickets(run))} more to spawn in the run."))
+        parts += self._sandbox(a, run, grant)
+        if a.get("hb_session"):
+            parts.append(HB_BRIEF.format(session=a["hb_session"], orders=INSTRUCTIONS))
+        parts += self._held(aid, a, grant, held, digest, note)
+        return "\n\n".join(parts)
+
+    def _chat_brief(self, aid: str, note: str) -> str:
+        """A chat's block (flows: reply): its steps first, in order, then the app's words for the turn, the conversation,
+        its sandbox, and last what it may look up — the handbook's orders and what start showed (`note`). Under the lock."""
+        n = self.g.node(aid)
+        a = n["attrs"]
+        run = a["run"]
+        grant = self.team.grant(run)
+        sid = a.get("hb_session")
+        who = self._person()
+        said = [CHAT_PERSON.format(person=who)] if who else []
+        if a.get("toolless"):  # a model that takes no tools (an image model): the turn and the conversation, nothing to call
+            return "\n\n".join([CHAT_TOOLLESS, *said, n["content"], f"The conversation so far:\n{self.g.node(run)['content']}"])
+        parts = [CHAT_STEPS.format(handbook=CHAT_HANDBOOK.format(session=sid) if sid else "", last=3 if sid else 2),
+                 *said, n["content"], f"The conversation so far (the run's goal, agent {aid}):\n{self.g.node(run)['content']}"]
+        parts += self._sandbox(a, run, grant)
+        parts += self._held(aid, a, grant, self.team.held(aid), a.get("digest"), "")
+        if sid:
+            parts.append(CHAT_ORDERS.format(orders=INSTRUCTIONS))
+        if note:
+            parts.append(note)
+        return "\n\n".join(parts)
+
+    def _person(self) -> str:
+        """What the user has said of themselves (query_api.person: the topic `person`, by code), for a chat's brief; ''
+        where there is none or the store cannot say. Under the lock."""
+        from .. import query_api
+
+        try:
+            with graphs.within(self.ws.hb):
+                return query_api.person()
+        except (KernelError, HandbookError, OSError):
+            return ""
+
+    def _sandbox(self, a: dict[str, Any], run: str, grant: dict[str, Any]) -> list[str]:
+        """What an agent's brief says of its sandbox: its directory and limits, the user's folders in it, and where it may
+        write them (a repository on the run's branch). Under the lock."""
+        t = self.team
+        parts = [f"Sandbox: your working directory is /work/runs/{run.split(':', 1)[1]} (policy "
+                 f"{grant['policy']}). Limits: {grant['max_steps']} model turns for you"
+                 + ("." if a.get("alone") else f"; {grant['max_agents']} agents at once, you among them, and "
+                    f"{len(t.free_tickets(run))} more to spawn in the run.")]
         mounts = _mounts(self.ws, grant["policy"])
         rw = [m["target"] for m in mounts if m.get("rw")]
         if mounts:  # where they are: the file tools see /work alone (_path)
@@ -794,8 +876,14 @@ class Crew:
                 parts.append("On the run's branch so far: " + ", ".join(r.inside for r in on) + ".")
             if shut := self._shut(run):
                 parts.append(shut)
-        if a.get("hb_session"):
-            parts.append(HB_BRIEF.format(session=a["hb_session"], orders=INSTRUCTIONS))
+        return parts
+
+    def _held(self, aid: str, a: dict[str, Any], grant: dict[str, Any], held: list[Any], digest: str | None,
+              note: str) -> list[str]:
+        """The rest of a brief: the models it may spawn on, the notes it holds, its last digest, and `note`."""
+        parts = []
+        pinned = [render_note(x) for x, pin in held if pin]
+        others = [render_note(x, full=False) for x, pin in held if not pin]
         on = a.get("helpers")
         if on and not on.get("any"):
             parts.append(f"The agents you spawn run on {on['model']} (the user's choice: leave spawn's model out).")
@@ -813,7 +901,7 @@ class Crew:
             parts.append(f"Your last digest:\n{digest}")
         if note:
             parts.append(note)
-        return "\n\n".join(parts)
+        return parts
 
     def _shut(self, run: str) -> str:
         """The repositories the run may only read, because no branch could be made in them, and why; '' when none."""
@@ -894,9 +982,11 @@ class Crew:
                 n, grant, _ = self._route(aid)
                 if n["state"] != "open":
                     return
-                warn = self._budget(n, grant)
+                warn = self._budget(n, grant, ctx.said, bool(ctx.chat))
                 if warn is None:
-                    return  # out of budget: cancelled
+                    return  # out of budget: ended with what it has, else cancelled
+                if ctx.chat and self._chat_over(ctx, n):
+                    return  # its reply stands: the turn is over (taken over by the next, or its share after it spent)
                 # the last turn is for handing in: an agent that ran out of turns ends with what it has, not with nothing
                 ctx.closing = int(n["attrs"].get("steps", 0)) >= int(grant["max_steps"]) - 1
                 self.team.update_agent(aid, status="running")
@@ -915,7 +1005,10 @@ class Crew:
             if writer is not None:
                 opts.live, opts.think, opts.thought = writer, ctx.chat["thinking"], writer.thought
             ctx.adapter.refused.setdefault(model, set()).update(info.get("refused") or [])
+            ctx.adapter.left_out.setdefault(model, set()).update(info.get("refuses") or [])
             step = await self._call(ctx, model, opts)
+            if step.text:
+                ctx.said = step.text
             if writer is not None:
                 writer.flush()
                 ctx.thinking = _joined(ctx.thinking, step.thinking)
@@ -930,6 +1023,14 @@ class Crew:
                 self.team.add_usage(aid, {**step.usage, **self._cost(ctx, model, step.usage)})
                 if opts.effort and self.g.node(aid)["attrs"].get("effort") != (step.effort or ""):
                     self.team.update_agent(aid, effort=step.effort or "")  # what was sent: "" none
+            if step.pictures:
+                self._drawn(ctx, step.pictures)
+            if not step.calls and step.no_tools:  # a model that takes no tools (an image model): its text is its answer
+                with self.lock:
+                    if ctx.chat:
+                        self.team.update_agent(aid, reply=step.text, live=step.text)
+                if self._auto_finish(ctx, step, "done"):
+                    return
             if not step.calls:
                 nudges += 1
                 if step.refusal or nudges > NUDGES or ctx.closing:  # its last turn: what it wrote is what it hands in
@@ -940,6 +1041,10 @@ class Crew:
                 self._say(ctx, msg)
                 continue
             nudges = 0
+            if ctx.chat:
+                with self.lock:
+                    if self._chat_over(ctx, self.g.node(aid), taken_only=True):
+                        return  # the conversation went on while this step was asked: its calls are not run
             results = []
             for call in step.calls:
                 if ctx.finished:
@@ -952,6 +1057,9 @@ class Crew:
                 return
             with self.lock:
                 extra = self._mail(ctx) + (warn and [warn] or [])
+                a = self.g.node(aid)["attrs"]
+                if ctx.chat and not a.get("reply") and int(a.get("steps", 0)) >= CHAT_REPLY_BY:
+                    extra.append(CHAT_NO_REPLY.format(turns=int(a.get("steps", 0))))
                 if self.g.node(aid)["attrs"]["context"] == "digest":
                     ctx.since_segment += 1
                     if ctx.since_segment >= DIGEST_EVERY and ctx.new_segment is None:
@@ -973,6 +1081,10 @@ class Crew:
         lines = ctx.transcript.lines(ctx.seg)
         if not lines:
             with self.lock:
+                routes = self.team.grant(ctx.run)["routes"]
+                model = routes[ctx.route]["model"] if ctx.route < len(routes) else ""
+                if "tools" in ((ctx.key.model_info.get(model) or {}).get("refuses") or []):
+                    self.team.update_agent(ctx.aid, toolless=True)  # its brief and its session follow (_chat_brief)
                 shown = self._open_handbook(ctx)
                 brief = self._brief(ctx.aid, shown)
                 given = self.g.node(ctx.aid)["attrs"].get("pictures") or []
@@ -1036,15 +1148,20 @@ class Crew:
             log.warning("crew %s: the model list of %s/%s: %s", self.uid, *who, e)
 
     async def _learn(self, ctx: Ctx, model: str) -> None:
-        """Keep with the key the effort levels `model` refused in this call, for the agents after it."""
+        """Keep with the key what `model` refused in this call — effort levels, fields of a request — for the agents
+        after it (agent-providers U14: a run that learns it afresh pays a refused call every time)."""
         info = ctx.key.model_info.setdefault(model, {})
         new = sorted(set(ctx.adapter.refused.get(model, ())) - set(info.get("refused") or []))
-        if not new:
+        out = sorted(set(ctx.adapter.left_out.get(model, ())) - set(info.get("refuses") or []))
+        if not new and not out:
             return
-        info["refused"] = sorted(set(info.get("refused") or []) | set(new))
+        if new:
+            info["refused"] = sorted(set(info.get("refused") or []) | set(new))
+        if out:
+            info["refuses"] = sorted(set(info.get("refuses") or []) | set(out))
         if self.keys is not None:
             try:
-                await asyncio.to_thread(self.keys.learn, self.uid, ctx.key.provider, ctx.key.label, model, new)
+                await asyncio.to_thread(self.keys.learn, self.uid, ctx.key.provider, ctx.key.label, model, new, out)
             except (KeyError_, OSError) as e:
                 log.warning("crew %s: keeping what %s refused: %s", self.uid, model, e)
 
@@ -1056,12 +1173,22 @@ class Crew:
             return {"unpriced": 1}
         return {"usd_micro": round(costs.cost(price, ctx.adapter.billable(usage)) * 1e6)}
 
-    def _budget(self, n: dict[str, Any], grant: dict[str, Any]) -> str | None:
-        """None if the agent is out of budget (it is cancelled here); else a warning to pass on, or ''."""
+    def _budget(self, n: dict[str, Any], grant: dict[str, Any], said: str = "", chat: bool = False) -> str | None:
+        """None if the agent is out of budget (it is ended here); else a warning to pass on, or ''. One at its turn limit
+        that did not finish in its last turn hands in what it last wrote ('partial'; a chat's block that replied, its
+        reply, 'done'), and is cancelled only where that is refused (agent-providers U15 T18)."""
         a = n["attrs"]
         steps, max_steps = int(a.get("steps", 0)), int(grant["max_steps"])
         if steps >= max_steps:
-            self.team.cancel_agent(n["id"], f"its {max_steps} model turns are used up", actor=K)
+            why = f"its {max_steps} model turns are used up"
+            reply = a.get("reply") if chat else None
+            self.team.update_agent(n["id"], exhausted=why)  # a flow stops at it (_conduct_step): no block after it spends more
+            try:
+                self.team.finish(n["id"], "done" if reply else "partial",
+                                 reply or "\n\n".join(filter(None, [said.strip(), f"({why} before it finished.)"])),
+                                 actor="kernel")
+            except ScopeRefused:
+                self.team.cancel_agent(n["id"], why, actor=K)
             return None
         used = self.team.run_usage(a["run"])
         tokens, max_tokens = used.get("input", 0) + used.get("output", 0), int(grant["max_tokens"])
@@ -1226,10 +1353,14 @@ class Crew:
         given = a.get("handbook")
         if given is None or a.get("hb_session"):
             return ""
+        if a.get("toolless"):
+            return ""  # a model that takes no tools cannot work a session: it is not opened (its words stay the chat's)
         before = self.g.node(ctx.run)["attrs"].get("session") or given.get("session", "")
         try:
             with graphs.within(self.ws.hb):
-                sid, shown = work_api.opened(before, given.get("said", ""), seats=False)
+                # a chat's block goes on from its conversation's session even while the turn before still holds it
+                # (that one is over once this opens: local-inference T109)
+                sid, shown = work_api.opened(before, given.get("said", ""), seats=False, resume=not a.get("chat"))
         except (KernelError, HandbookError) as e:
             return f"RefHandbook: no session could be opened for you ({e}); work without it."
         self.team.update_agent(ctx.aid, hb_session=sid)
@@ -1254,6 +1385,48 @@ class Crew:
                 return _cut(str(fn(**given))), False
         except (KernelError, HandbookError, ValueError) as e:
             return _cut(str(e)), True
+
+    def _chat_over(self, ctx: Ctx, n: dict[str, Any], taken_only: bool = False) -> bool:
+        """A chat's block whose turn is over, finished here with its reply: its conversation went on in a later turn (the
+        session it worked in is over: that turn's block took it over), or it replied CHAT_AFTER_REPLY turns ago and has
+        spent its share of the handbook's work (local-inference U68). Under the lock."""
+        from .. import work_api
+
+        a = n["attrs"]
+        taken = False
+        if ctx.handbook and not a.get("hb_ended"):
+            try:
+                with graphs.within(self.ws.hb):
+                    taken = work_api.over(ctx.handbook)
+            except (KernelError, HandbookError):
+                taken = False
+        spent = not taken_only and "replied_at" in a and int(a.get("steps", 0)) - int(a["replied_at"]) >= CHAT_AFTER_REPLY
+        if not (taken or spent):
+            return False
+        if taken:
+            self.team.update_agent(ctx.aid, hb_ended="went on in the conversation's next turn")
+        reply = a.get("reply")
+        try:
+            ended = bool(reply) and bool(self.team.finish(ctx.aid, "done", reply, actor="kernel"))
+        except ScopeRefused:  # helpers still open under it
+            ended = False
+        if not ended:  # nothing to hand in, or refused
+            self.team.cancel_agent(ctx.aid, "its turn is over: " + ("the conversation went on before it answered" if not reply
+                                   else "the conversation went on" if taken else "its share of the handbook's work is spent"),
+                                   actor=K)
+        ctx.finished = True
+        return True
+
+    def _stop_jobs(self, run: str) -> None:
+        """The run's sandbox commands still queued or running, stopped: a run cancelled or failed leaves none going on to its
+        bound (agent-providers U15 T20). Under the lock."""
+        for (jid,) in self.ws.g.db.execute(
+                "SELECT id FROM k_nodes WHERE type = 'job' AND state IN ('queued', 'running')"
+                " AND json_extract(attrs, '$.asker') = ?", (run,)).fetchall():
+            try:
+                self.ws.cancel(jid, actor=K)
+            except (KernelError, HandbookError) as e:
+                log.warning("run %s: job %s not stopped: %s", run, jid, e)
 
     def _end_handbook(self, aid: str, sid: str) -> None:
         """The agent has ended: so has the session it worked in (what it pushed and did not do goes to the shared lane)."""
@@ -1287,19 +1460,39 @@ class Crew:
                         + (f"{_places(mounts)}, in your shell (sh)" if mounts else
                            "no folder of the user's (the run's policy is chosen when it starts)"))
 
-    async def _t_sh(self, ctx: Ctx, call: P.ToolCall, cmd: str, timeout: float | None = None) -> str:
+    async def _t_sh(self, ctx: Ctx, call: P.ToolCall, cmd: str = "", timeout: float | None = None,
+                    wait: float | None = None, job: str = "") -> str:
+        """A command in the sandbox, waited on for `wait` seconds at most (SH_WAIT_MAX): an agent's default is SH_WAIT, a
+        chat's answer's SH_WAIT_CHAT (local-inference T104, agent-providers T19: a turn held ten hours by one build, nothing
+        moving on its page). One that goes on is handed back as its job, which sh(job=…) waits on again; it is the run's,
+        ends by its own bound, and is stopped with the run if the run is cancelled or fails (_stop_jobs)."""
         d = f"/work/runs/{ctx.run.split(':', 1)[1]}"
         with self.lock:
-            policy = self.team.grant(ctx.run)["policy"]
-            pol = self.ws.policy(policy)["attrs"]
-            if pol["commands"] != ["*"] and "sh" not in pol["commands"]:
-                raise TeamError(f"policy {policy} does not offer sh")
-            if not self.ws.taken(d):
-                self.ws.mkdir(d)
-            jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d, timeout=timeout and max(1.0, float(timeout)),
-                                         script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid, asker=ctx.run)
-            t = self.ws.job(jid)["attrs"]["timeout"]
+            if job:
+                jid = job if job.startswith("job:") else f"job:{job}"
+                try:
+                    j = self.ws.job(jid)
+                except (KernelError, HandbookError) as e:
+                    raise TeamError(f"no job {job}: {e}") from e
+                if j["attrs"].get("asker") != ctx.run:
+                    raise TeamError(f"{jid} is not a job of this run")
+            elif not str(cmd).strip():
+                raise TeamError("sh: a cmd to run, or the job of one that goes on")
+            else:
+                policy = self.team.grant(ctx.run)["policy"]
+                pol = self.ws.policy(policy)["attrs"]
+                if pol["commands"] != ["*"] and "sh" not in pol["commands"]:
+                    raise TeamError(f"policy {policy} does not offer sh")
+                if not self.ws.taken(d):
+                    self.ws.mkdir(d)
+                jid = self.ws.submit_command(cmd, actor="model", container=policy, cwd=d,
+                                             timeout=timeout and max(1.0, float(timeout)),
+                                             script=f"agent:{ctx.aid.rsplit(':', 1)[1]}", agent=ctx.aid, asker=ctx.run)
+            t = float(self.ws.job(jid)["attrs"]["timeout"])
         end = time.time() + t + 120
+        bound = (min(float(wait), SH_WAIT_MAX) if isinstance(wait, (int, float)) and wait >= 0
+                 else SH_WAIT_CHAT if ctx.chat else SH_WAIT)
+        handed = time.time() + bound
         with self.ws.bell(jid) as bell:
             if self.runner is not None:
                 await asyncio.to_thread(self.runner.poll)
@@ -1312,6 +1505,10 @@ class Crew:
                     if time.time() > end:
                         self.ws.cancel(jid, actor="kernel")
                         end += 30
+                    elif time.time() > handed:
+                        so_far = self.ws.output(j, "stdout")
+                        return (f"still {j['state']}: {jid} goes on beside your work (its bound {t:g} s). sh(job=\"{jid}\") "
+                                f"waits on it again and reads it.\n--- stdout so far ---\n{_cut(so_far, SHOW // 3)}")
                     self.team.lease(ctx.aid, self.rid, LEASE)
         from ..cap_api import _hints
 
@@ -1338,6 +1535,29 @@ class Crew:
             with self.lock:
                 self.team.lease(ctx.aid, self.rid, LEASE)
         return "\n".join(taking.result())
+
+    def _drawn(self, ctx: Ctx, pictures: list[P.Picture]) -> list[str]:
+        """Keep the pictures a model made in its answer as files of the run (/work/runs/<id>/drawn/), and say them on
+        the agent (`drawn`): a chat shows them under its reply (local-inference U63). Their paths."""
+        d = f"/work/runs/{ctx.run.split(':', 1)[1]}/drawn"
+        ends = {v: k for k, v in P.PICTURE_TYPES.items()}
+        paths = []
+        with self.lock:
+            if not self.ws.taken(d):
+                self.ws.mkdir(d)
+            had = list(self.g.node(ctx.aid)["attrs"].get("drawn") or [])
+            for p in pictures:
+                try:
+                    data = base64.b64decode(p.data, validate=False)
+                except (ValueError, TypeError):
+                    continue
+                path = f"{d}/{ctx.aid.rsplit(':', 1)[1]}-{len(had) + len(paths) + 1}.{ends.get(p.mime, 'png')}"
+                with self.ws.open_put(self._path(ctx, path)) as f:
+                    f.write(data)
+                paths.append(path)
+            if paths:
+                self.team.update_agent(ctx.aid, drawn=[*had, *paths])
+        return paths
 
     def _picture(self, ctx: Ctx, path: str) -> P.Picture:
         """The picture at `path` of the workspace, as a model is shown it; ValueError where it cannot be."""
@@ -1552,8 +1772,11 @@ class Crew:
         if not ctx.chat:
             raise TeamError("reply is a chat's block's (flows: reply)")
         with self.lock:
-            self.team.update_agent(ctx.aid, reply=text, live=text)
-        return "shown to the user as the chat's answer; do what is left, then finish"
+            a = self.g.node(ctx.aid)["attrs"]
+            self.team.update_agent(ctx.aid, reply=text, live=text,
+                                   **({} if "replied_at" in a else {"replied_at": int(a.get("steps", 0))}))
+        return (f"shown to the user as the chat's answer; do what is left of the handbook's work (at most {CHAT_AFTER_REPLY} "
+                "more turns), then finish")
 
     def _t_finish(self, ctx: Ctx, call: P.ToolCall, outcome: str, text: str, refs: list[str] | None = None,
                   next: str | None = None) -> str:  # noqa: A002 — the tool's word

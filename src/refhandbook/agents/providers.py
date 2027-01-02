@@ -94,6 +94,41 @@ def _has(body: dict[str, Any], path: tuple[str, ...]) -> bool:
     return True
 
 
+def _get(body: Any, path: tuple[str, ...]) -> Any:
+    """The value at `path` of `body`; None where there is none."""
+    for k in path:
+        if not isinstance(body, dict) or k not in body:
+            return None
+        body = body[k]
+    return body
+
+
+def _letters(text: str) -> str:
+    """A text as a refusal is matched against field names: its letters alone, lower case."""
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+@dataclass(frozen=True)
+class Field:
+    """A field of a request that a model may refuse, and what is done when a refusal (a 400) names it (Adapter._yielded).
+    `names`: how the provider's errors name it, letters only; `rank`: of the fields one refusal names, the lowest yields
+    first. kind — drop: left out; levels: the next level the model takes (effort); items: the items of the list that the
+    refusal names by `key` or by place (`index`, a pattern with the place as its group); alias: sent under `alias`, and
+    left out once that is refused too."""
+    path: tuple[str, ...]
+    names: tuple[str, ...]
+    rank: int
+    kind: str = "drop"
+    alias: tuple[str, ...] = ()
+    key: str = ""
+    index: str = ""
+
+
+# the ranks of the fields every adapter may have (Adapter.fields): the least of a request first — a level down, then sampling,
+# then being shown the thinking, then what one adapter adds (more_fields: 4–5), the output's bound (6), and the tools last
+RANKS = {"effort": 0, "top_p": 1, "temperature": 2, "thoughts": 3}
+
+
 def _drop(body: dict[str, Any], path: tuple[str, ...]) -> None:
     """Remove the field at `path`, and the objects it leaves empty."""
     if not path or path[0] not in body:
@@ -155,6 +190,8 @@ class Step:
     refusal: bool = False
     effort: str | None = None  # the effort level sent (None: none was); a refusing model gets another
     thinking: str = ""  # what the provider showed of its thinking (a summary), where it was asked to (Options.think)
+    pictures: list[Picture] = field(default_factory=list)  # the pictures the model made in its answer (Gemini's image models)
+    no_tools: bool = False  # the model takes no tools (it refused them): its text is its answer
 
 
 @dataclass
@@ -352,58 +389,104 @@ class Adapter:
     thoughts_names: tuple[str, ...] = ()
     # where a request carries the sampling a block set (Options.temperature, top_p); an adapter with none sends none
     sampling_paths: dict[str, tuple[str, ...]] = {}
+    # the fields of its requests other than effort, sampling and thoughts that a model may refuse (Field; ranks 4–7)
+    more_fields: dict[str, Field] = {}
 
     def __init__(self, base_url: str | None = None):
         self.base = (base_url or self.default_url).rstrip("/")
         self.custom = bool(base_url) and self.base != self.default_url
         self.refused: dict[str, set[str]] = {}  # model → the effort levels it refused
-        self.no_thoughts: set[str] = set()  # models that refused to be asked for their thinking
-        self.no_sampling: dict[str, set[str]] = {}  # model → the sampling fields it refused (temperature, top_p)
+        # model → what it refused of a request: a field's name, "<field>:<item>" for an item of a list, "<field>:alias"
+        # for a field it takes only under its other name (Field). Kept with the key (agents/crew.py _learn).
+        self.left_out: dict[str, set[str]] = {}
+        self.fields = self._fields()
 
-    def _thoughts(self, body: dict[str, Any], model: str, opts: Options) -> bool:
-        """Ask in `body` to be shown the thinking (opts.think), where the provider can and `model` has not refused it.
-        Whether it was asked."""
-        if not (opts.think and self.thoughts_path) or model in self.no_thoughts:
+    def _fields(self) -> dict[str, Field]:
+        """Every field of its requests that a model may refuse, one table: effort (levels), the sampling, the ask for
+        thinking, and the adapter's own (more_fields)."""
+        f: dict[str, Field] = {}
+        if self.effort_path:
+            f["effort"] = Field(self.effort_path, self.effort_names, RANKS["effort"], "levels")
+        for n, path in self.sampling_paths.items():
+            f[n] = Field(path, (_letters(n),), RANKS[n])
+        if self.thoughts_path:
+            f["thoughts"] = Field(self.thoughts_path, self.thoughts_names, RANKS["thoughts"])
+        return {**f, **self.more_fields}
+
+    def takes(self, model: str, name: str) -> bool:
+        """Whether `model` has not refused the field `name` (or one of its items, as "<field>:<item>")."""
+        return name not in self.left_out.get(model, ())
+
+    def _field(self, body: dict[str, Any], model: str, name: str, value: Any) -> None:
+        """Put `value` at the place of field `name` — under its other name once the model refused the first — unless it is
+        None or the model refused the field."""
+        f = self.fields[name]
+        _drop(body, f.path)
+        if f.alias:
+            _drop(body, f.alias)
+        if value is None or not self.takes(model, name):
+            return
+        _put(body, f.alias if f.alias and not self.takes(model, f"{name}:alias") else f.path, value)
+
+    def _yielded(self, r: Response, body: dict[str, Any], model: str, opts: Options) -> bool:
+        """Whether `r` refuses a field `body` carries: a 400 that names one (Field.names in its letters). Of the fields it
+        names the one of lowest rank yields, as its kind says, and stays so for this model; the caller sends again. A
+        refusal that names none of them is the caller's to report."""
+        if r.status_code != 400:
             return False
-        _put(body, self.thoughts_path, self.thoughts_value)
+        said = _letters(r.text)
+        named = sorted((f.rank, n) for n, f in self.fields.items()
+                       if (_has(body, f.path) or (f.alias and _has(body, f.alias))) and any(x in said for x in f.names))
+        for _, n in named:
+            if self._yield(n, r, body, model, opts):
+                log.info("%s %s refused %s: %s", self.name, model, n, _said(r)[:200])
+                return True
+        return False
+
+    def _yield(self, n: str, r: Response, body: dict[str, Any], model: str, opts: Options) -> bool:
+        f = self.fields[n]
+        out = self.left_out.setdefault(model, set())
+        if f.kind == "levels":
+            level = _get(body, f.path)
+            if level is None:
+                return False
+            self.refused.setdefault(model, set()).add(str(level))
+            self._effort(body, model, opts)
+            return True
+        if f.kind == "items":
+            items = _get(body, f.path) or []
+            hit = {x.get(f.key) for x in items if x.get(f.key) and x[f.key] in r.text}
+            if f.index:
+                hit |= {items[int(i)].get(f.key) for i in re.findall(f.index, r.text, re.I) if int(i) < len(items)}
+            if not hit:
+                return False
+            out.update(f"{n}:{x}" for x in hit)
+            left = [x for x in items if x.get(f.key) not in hit]
+            if left:
+                _put(body, f.path, left)
+            else:
+                _drop(body, f.path)
+            return True
+        if f.kind == "alias" and _has(body, f.path):
+            out.add(f"{n}:alias")
+            _put(body, f.alias, _get(body, f.path))
+            _drop(body, f.path)
+            return True
+        out.add(n)
+        _drop(body, f.path)
+        if f.alias:
+            _drop(body, f.alias)
         return True
+
+    def _thoughts(self, body: dict[str, Any], model: str, opts: Options) -> None:
+        """Ask in `body` to be shown the thinking (opts.think), where the provider can and `model` has not refused it."""
+        if self.thoughts_path:
+            self._field(body, model, "thoughts", self.thoughts_value if opts.think else None)
 
     def _sampling(self, body: dict[str, Any], model: str, opts: Options) -> None:
         """Put into `body` the sampling the block set (opts.temperature, opts.top_p), less what `model` refused."""
-        for name, path in self.sampling_paths.items():
-            v = getattr(opts, name)
-            if v is not None and name not in self.no_sampling.get(model, ()):
-                _put(body, path, v)
-
-    def _sampling_refused(self, r: Response, body: dict[str, Any], model: str) -> bool:
-        """Whether `r` refuses a sampling field that was sent: a 400 that names it. A refusal that names both (Claude's
-        newer models take temperature or top_p, not both) leaves out top_p; another leaves out what it names. What is left
-        out stays out for this model; the caller sends again."""
-        if r.status_code != 400:
-            return False
-        sent = {n for n, path in self.sampling_paths.items() if _has(body, path)}
-        said = re.sub(r"[^a-z]", "", r.text.lower())
-        named = {n for n in sent if n.replace("_", "") in said}
-        if named == {"temperature", "top_p"}:
-            named = {"top_p"}
-        if not named:
-            return False
-        self.no_sampling.setdefault(model, set()).update(named)
-        for n in named:
-            _drop(body, self.sampling_paths[n])
-        return True
-
-    def _thoughts_refused(self, r: Response, body: dict[str, Any], model: str, asked: bool) -> bool:
-        """Whether `r` refuses the ask for thinking: a 400 that names its field. It is then left out of `body`, for
-        this model from now on; the caller sends again."""
-        if not asked or r.status_code != 400:
-            return False
-        said = re.sub(r"[^a-z]", "", r.text.lower())
-        if not any(n in said for n in self.thoughts_names):
-            return False
-        self.no_thoughts.add(model)
-        _drop(body, self.thoughts_path)
-        return True
+        for name in self.sampling_paths:
+            self._field(body, model, name, getattr(opts, name))
 
     def _effort(self, body: dict[str, Any], model: str, opts: Options) -> str | None:
         """Put into `body` the level to send for opts.effort: the first of effort_order that `model`
@@ -420,17 +503,6 @@ class Adapter:
         else:
             _put(body, self.effort_path, level)
         return level
-
-    def _effort_refused(self, r: Response, model: str, level: str | None) -> bool:
-        """Whether `r` refuses the effort level sent: a 400 that names the field. The level is then
-        noted as refused by `model`; the caller sends again with the next (_effort)."""
-        if level is None or r.status_code != 400:
-            return False
-        said = re.sub(r"[^a-z]", "", r.text.lower())
-        if not any(n in said for n in self.effort_names):
-            return False
-        self.refused.setdefault(model, set()).add(level)
-        return True
 
     def user(self, text: str, pictures: list[Picture] | tuple[Picture, ...] = ()) -> list[Any]:
         raise NotImplementedError
@@ -508,10 +580,13 @@ class Anthropic(Adapter):
     thoughts_path = ("thinking",)
     thoughts_value = {"type": "adaptive", "display": "summarized"}
     thoughts_names = ("thinking",)
+    # the server-side refusal fallback, where the account or the model is offered none
+    more_fields = {"fallbacks": Field(("fallbacks",), ("fallback",), 5)}
 
-    def __init__(self, base_url: str | None = None):
-        super().__init__(base_url)
-        self.no_fallback: set[str] = set()
+    @staticmethod
+    def _betas(body: dict[str, Any]) -> list[str]:
+        """The betas a request needs, by what it carries."""
+        return [*([TRIM_BETA] if "context_management" in body else []), *([FALLBACK_BETA] if "fallbacks" in body else [])]
 
     def _headers(self, key: str, betas: list[str]) -> dict[str, str]:
         h = {"anthropic-version": "2023-06-01", "content-type": "application/json"}
@@ -604,34 +679,20 @@ class Anthropic(Adapter):
             "tools": [{"name": t.name, "description": t.description, "input_schema": t.schema} for t in tools],
             "messages": history, "cache_control": {"type": "ephemeral"},
         }
-        betas = []
-        level = self._effort(body, model, opts)
-        asked = self._thoughts(body, model, opts)
+        self._effort(body, model, opts)
+        self._thoughts(body, model, opts)
         self._sampling(body, model, opts)
         if opts.trim:
-            betas.append(TRIM_BETA)
             body["context_management"] = {"edits": [{"type": "clear_tool_uses_20250919"}]}
-        if not self.custom and model in FALLBACK_MODELS and model not in self.no_fallback:
-            betas.append(FALLBACK_BETA)  # a safety decline is retried on another model in the same call
-            body["fallbacks"] = "default"
+        if not self.custom and model in FALLBACK_MODELS:  # a safety decline is retried on another model in the same call
+            self._field(body, model, "fallbacks", "default")
         url = f"{self.base}/messages"
         if live is not None:
             body["stream"] = True
-        r = await self._post(http, url, body, self._headers(key, betas), live)
-        while True:
-            if self._effort_refused(r, model, level):
-                level = self._effort(body, model, opts)
-            elif self._sampling_refused(r, body, model):  # read first: one that names thinking too keeps the thinking
-                pass
-            elif self._thoughts_refused(r, body, model, asked):
-                asked = False
-            elif r.status_code == 400 and "fallbacks" in body and "fallback" in r.text:
-                self.no_fallback.add(model)  # not offered to this account or model: go on without it
-                body.pop("fallbacks")
-                betas.remove(FALLBACK_BETA)
-            else:
-                break
-            r = await self._post(http, url, body, self._headers(key, betas), live)
+        r = await self._post(http, url, body, self._headers(key, self._betas(body)), live)
+        while self._yielded(r, body, model, opts):
+            r = await self._post(http, url, body, self._headers(key, self._betas(body)), live)
+        level = _get(body, self.effort_path)
         d = _check(r, "anthropic") if live is None or r.status_code != 200 else self._streamed(r)
         content = d.get("content") or []
         calls = [ToolCall(b["id"], b["name"], b.get("input") or {}) for b in content if b.get("type") == "tool_use"]
@@ -681,10 +742,8 @@ class OpenAI(Adapter):
     thoughts_path = ("reasoning", "summary")
     thoughts_value = "auto"
     thoughts_names = ("summary",)
-
-    def __init__(self, base_url: str | None = None) -> None:
-        super().__init__(base_url)
-        self.no_encrypted: set[str] = set()  # models that refused include=reasoning.encrypted_content
+    more_fields = {"include": Field(("include",), ("encrypted", "reasoning"), 5),  # a model without encrypted reasoning
+                   "max_output": Field(("max_output_tokens",), ("maxoutputtokens",), 6)}
 
     def _headers(self, key: str) -> dict[str, str]:
         return _bearer(key)
@@ -748,30 +807,19 @@ class OpenAI(Adapter):
             "model": model, "instructions": system, "input": self._render(history, opts), "store": False,
             "tools": [{"type": "function", "name": t.name, "description": t.description, "parameters": t.schema,
                        "strict": False} for t in tools],
-            "max_output_tokens": opts.max_output,
         }
-        level = self._effort(body, model, opts)
-        asked = self._thoughts(body, model, opts)
+        self._field(body, model, "max_output", opts.max_output)
+        self._effort(body, model, opts)
+        self._thoughts(body, model, opts)
         self._sampling(body, model, opts)
-        if model not in self.no_encrypted:
-            body["include"] = ["reasoning.encrypted_content"]
+        self._field(body, model, "include", ["reasoning.encrypted_content"])
         url = f"{self.base}/responses"
         if live is not None:
             body["stream"] = True
         r = await self._post(http, url, body, self._headers(key), live)
-        while True:
-            if self._effort_refused(r, model, level):
-                level = self._effort(body, model, opts)
-            elif self._sampling_refused(r, body, model):  # a reasoning model takes no temperature or top_p
-                pass
-            elif self._thoughts_refused(r, body, model, asked):
-                asked = False
-            elif r.status_code == 400 and "include" in body and ("encrypted" in _said(r) or "reasoning" in _said(r)):
-                self.no_encrypted.add(model)
-                body.pop("include")
-            else:
-                break
+        while self._yielded(r, body, model, opts):  # a reasoning model takes no temperature or top_p, and so on
             r = await self._post(http, url, body, self._headers(key), live)
+        level = _get(body, self.effort_path)
         d = _check(r, "openai") if live is None or r.status_code != 200 else self._streamed(r)
         output = d.get("output") or []
         calls, texts, thoughts, refusal = [], [], [], False
@@ -817,9 +865,13 @@ class OpenAIChat(Adapter):
     PRICING = {"prompt": "input", "completion": "output", "input_cache_read": "cache_read",
                "input_cache_write": "cache_write", "internal_reasoning": "reasoning"}
 
-    def __init__(self, base_url: str | None = None) -> None:
-        super().__init__(base_url)
-        self.completion_param: set[str] = set()  # models that want max_completion_tokens, not max_tokens
+    more_fields = {
+        "stream_options": Field(("stream_options",), ("streamoptions",), 5),  # a server that streams without saying the usage
+        # max_tokens, or max_completion_tokens where a model wants that name (OpenAI's reasoning models)
+        "max_output": Field(("max_tokens",), ("maxtokens", "maxcompletiontokens"), 6, "alias", alias=("max_completion_tokens",)),
+        # a server that serves no tool calls (vLLM without --enable-auto-tool-choice): the model answers in text
+        "tools": Field(("tools",), ("toolchoice", "functioncalling"), 7),
+    }
 
     def user(self, text, pictures=()):  # noqa: ANN001
         if not pictures:
@@ -887,29 +939,20 @@ class OpenAIChat(Adapter):
     async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
         body: dict[str, Any] = {
             "model": model, "messages": [{"role": "system", "content": system}, *self._render(history, opts)],
-            "tools": [{"type": "function", "function": {"name": t.name, "description": t.description,
-                                                        "parameters": t.schema}} for t in tools],
         }
-        body["max_completion_tokens" if model in self.completion_param else "max_tokens"] = opts.max_output
-        level = self._effort(body, model, opts)
+        self._field(body, model, "tools", [{"type": "function", "function": {"name": t.name, "description": t.description,
+                                                                           "parameters": t.schema}} for t in tools] or None)
+        self._field(body, model, "max_output", opts.max_output)
+        self._effort(body, model, opts)
         self._sampling(body, model, opts)
         url = f"{self.base}/chat/completions"
         if live is not None:
-            body.update(stream=True, stream_options={"include_usage": True})
+            body["stream"] = True
+            self._field(body, model, "stream_options", {"include_usage": True})
         r = await self._post(http, url, body, _bearer(key), live)
-        while True:
-            if self._effort_refused(r, model, level):
-                level = self._effort(body, model, opts)
-            elif self._sampling_refused(r, body, model):
-                pass
-            elif r.status_code == 400 and "max_tokens" in body and "max_completion_tokens" in r.text:
-                self.completion_param.add(model)
-                body["max_completion_tokens"] = body.pop("max_tokens")
-            elif r.status_code == 400 and "stream_options" in body and "stream_options" in r.text:
-                body.pop("stream_options")  # a server that streams without saying the usage
-            else:
-                break
+        while self._yielded(r, body, model, opts):
             r = await self._post(http, url, body, _bearer(key), live)
+        level = _get(body, self.effort_path)
         d = _check(r, "openai-chat") if live is None or r.status_code != 200 else self._streamed(r)
         choice = (d.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
@@ -933,7 +976,7 @@ class OpenAIChat(Adapter):
                  "cache_read": (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0}
         stop = choice.get("finish_reason") or ""
         return Step([entry], text, calls, usage, stop, refusal=bool(msg.get("refusal")) or stop == "content_filter",
-                    effort=level, thinking=_reasoning(msg))
+                    effort=level, thinking=_reasoning(msg), no_tools=bool(tools) and not self.takes(model, "tools"))
 
     async def catalog(self, http, key):  # noqa: ANN001
         d = _check(await http.get(f"{self.base}/models", headers=_bearer(key)), "openai-chat")
@@ -996,37 +1039,22 @@ class Gemini(Adapter):
     thoughts_path = ("generationConfig", "thinkingConfig", "includeThoughts")
     thoughts_value = True
     thoughts_names = ("includethoughts",)
-
-    def __init__(self, *a: Any, **kw: Any) -> None:
-        super().__init__(*a, **kw)
-        self.no_safety: dict[str, set[str]] = {}  # a model's safety categories it refused (a 400 naming one): not sent again
+    more_fields = {
+        # a category a model refuses, named by itself or by its place (safety_settings[i])
+        "safety": Field(("safetySettings",), ("safetysettings", "harmcategory"), 4, "items", key="category",
+                        index=r"safety_?settings\[(\d+)\]"),
+        # the image models (Nano Banana) take no bound on the output (local-inference U63) and no function calling (T102)
+        "max_output": Field(("generationConfig", "maxOutputTokens"), ("maxoutputtokens",), 6),
+        "tools": Field(("tools",), ("functioncalling",), 7),
+    }
 
     def _headers(self, key: str) -> dict[str, str]:
         return {"content-type": "application/json", **({"x-goog-api-key": key} if key else {})}
 
     def _safety(self, body: dict[str, Any], model: str, opts: Options) -> None:
         """Put the block's thresholds (opts.safety) into `body`, less the categories `model` refused."""
-        left = [{"category": c, "threshold": v} for c, v in (opts.safety or {}).items() if c not in self.no_safety.get(model, ())]
-        if left:
-            body["safetySettings"] = left
-        else:
-            body.pop("safetySettings", None)
-
-    def _safety_refused(self, r: Response, body: dict[str, Any], model: str) -> bool:
-        """Whether `r` refuses a safety setting: a 400 that names one (by its category, or by its place in the list,
-        safety_settings[i]). Those are left out for this model from now on; the caller sends again."""
-        sent = body.get("safetySettings") or []
-        if not sent or r.status_code != 400:
-            return False
-        named = {x["category"] for x in sent if x["category"] in r.text}
-        named |= {sent[int(i)]["category"] for i in re.findall(r"safety_?settings\[(\d+)\]", r.text, re.I) if int(i) < len(sent)}
-        if not named:
-            return False
-        self.no_safety.setdefault(model, set()).update(named)
-        body["safetySettings"] = [x for x in sent if x["category"] not in named]
-        if not body["safetySettings"]:
-            del body["safetySettings"]
-        return True
+        self._field(body, model, "safety", [{"category": c, "threshold": v} for c, v in (opts.safety or {}).items()
+                                            if self.takes(model, f"safety:{c}")] or None)
 
     @staticmethod
     def _image(p: Picture) -> dict[str, Any]:
@@ -1112,30 +1140,19 @@ class Gemini(Adapter):
         return out
 
     async def _step(self, http, key, model, system, tools, history, opts, live):  # noqa: ANN001
-        body: dict[str, Any] = {
-            "systemInstruction": {"parts": [{"text": system}]}, "contents": self._render(history, opts),
-            "tools": [{"functionDeclarations": [{"name": t.name, "description": t.description,
-                                                 "parameters": gemini_schema(t.schema)} for t in tools]}],
-            "generationConfig": {"maxOutputTokens": opts.max_output},
-        }
-        level = self._effort(body, model, opts)
-        asked = self._thoughts(body, model, opts)
+        body: dict[str, Any] = {"systemInstruction": {"parts": [{"text": system}]}, "contents": self._render(history, opts)}
+        self._field(body, model, "tools", [{"functionDeclarations": [
+            {"name": t.name, "description": t.description, "parameters": gemini_schema(t.schema)} for t in tools]}])
+        self._field(body, model, "max_output", opts.max_output)
+        self._effort(body, model, opts)
+        self._thoughts(body, model, opts)
         self._safety(body, model, opts)
         self._sampling(body, model, opts)
         url = f"{self.base}/models/{model}:" + ("generateContent" if live is None else "streamGenerateContent?alt=sse")
         r = await self._post(http, url, body, self._headers(key), live)
-        while True:
-            if self._effort_refused(r, model, level):
-                level = self._effort(body, model, opts)
-            elif self._sampling_refused(r, body, model):
-                pass
-            elif self._thoughts_refused(r, body, model, asked):
-                asked = False
-            elif self._safety_refused(r, body, model):
-                pass
-            else:
-                break
+        while self._yielded(r, body, model, opts):
             r = await self._post(http, url, body, self._headers(key), live)
+        level = _get(body, self.effort_path)
         d = _check(r, "gemini") if live is None or r.status_code != 200 else self._streamed(r)
         cands = d.get("candidates") or []
         u = d.get("usageMetadata") or {}
@@ -1146,7 +1163,7 @@ class Gemini(Adapter):
             return Step([], f"(blocked: {reason})", [], usage, str(reason), refusal=True, effort=level)
         content = cands[0].get("content") or {"role": "model", "parts": []}
         content.setdefault("role", "model")
-        calls, texts, thoughts = [], [], []
+        calls, texts, thoughts, pictures = [], [], [], []
         for i, p in enumerate(content.get("parts") or []):
             if "functionCall" in p:
                 fc = p["functionCall"]
@@ -1155,15 +1172,19 @@ class Gemini(Adapter):
                 thoughts.append(p["text"])
             elif "text" in p:
                 texts.append(p["text"])
+            elif isinstance(p.get("inlineData"), dict) and not p.get("thought"):  # a picture it made (its thought's are drafts)
+                pic = p["inlineData"]
+                pictures.append(Picture(pic.get("mimeType") or "image/png", pic.get("data") or "", f"picture {len(pictures) + 1}"))
         stop = cands[0].get("finishReason", "")
         return Step([content], "".join(texts), calls, usage, stop,
                     refusal=stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"), effort=level,
-                    thinking="\n\n".join(t for t in thoughts if t))
+                    thinking="\n\n".join(t for t in thoughts if t), pictures=pictures,
+                    no_tools=bool(tools) and not self.takes(model, "tools"))
 
     async def _levels(self, http, key) -> list[str] | None:  # noqa: ANN001
         """The levels the API itself names for the effort field, read from its own description (Google's discovery
         document): the request's schema followed along effort_path to the field's values. None when it is not said.
-        Its model list does not say which of them a model takes: that is found out (Adapter._effort_refused)."""
+        Its model list does not say which of them a model takes: that is found out (Adapter._yielded)."""
         root, _, version = self.base.rpartition("/")
         try:
             r = await http.get(f"{root}/$discovery/rest?version={version}", headers=self._headers(key))
