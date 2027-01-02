@@ -89,7 +89,7 @@ run('notices', async ({ ctx, page, step, open, texts, mock, sleep, shot, provoke
   step('the address leads to it', await page.$eval('#notices', (e) => e.getBoundingClientRect().top < innerHeight));
 
   // ── what is settled ──
-  await up([{ id: 'a', data: { tag: 'refhandbook.waits', ids: ['ask:1', 'ask:2'] } }, { id: 'b', data: { tag: 'refhandbook.waits', ids: ['ask:3'] } }, { id: 'c', data: { tag: '', ids: [] } }]);
+  await up([{ id: 'a', data: { of: 'refhandbook.waits', ids: ['ask:1', 'ask:2'] } }, { id: 'b', data: { of: 'refhandbook.waits', ids: ['ask:3'] } }, { id: 'c', data: { of: '', ids: [] } }]);
   shelf.told().standing = { 'refhandbook.waits': ['ask:2'] };
   const before = shelf.asked().length;
   await open('/apps', '.catalog');
@@ -131,7 +131,7 @@ run('notices', async ({ ctx, page, step, open, texts, mock, sleep, shot, provoke
   let out = 0;
   await ctx.route('**/auth/logout', (r) => { if (r.request().method() === 'POST') { out += 1; return r.fulfill({ status: 200, contentType: 'text/html', body: '<p id="out">나갔습니다</p>' }); }
     return r.fulfill({ status: 200, contentType: 'text/html', body: '<form method="post" action="/auth/logout" data-leave><button>로그아웃</button></form><script type="module" src="/auth/static/leave.js"></script>' }); });
-  await up([{ id: 'a', data: { tag: 'refhandbook.waits', ids: ['ask:9'] } }]);
+  await up([{ id: 'a', data: { of: 'refhandbook.waits', ids: ['ask:9'] } }]);
   await open('/auth/logout', 'form');
   await page.click('button');
   await page.waitForSelector('#out');
@@ -139,8 +139,8 @@ run('notices', async ({ ctx, page, step, open, texts, mock, sleep, shot, provoke
 
   // ── the worker ──
   const w = await worker();
-  await w.push(JSON.stringify({ web_push: 8030, notification: { title: '답을 기다리는 것', body: '물음', navigate: 'https://site.example/approvals', tag: 'refhandbook.waits', renotify: true, icon: 'i', data: { tag: 'refhandbook.waits', ids: ['ask:1'] } } }));
-  step('the worker shows what came', JSON.stringify(w.shown[0]) === JSON.stringify({ title: '답을 기다리는 것', body: '물음', tag: 'refhandbook.waits', renotify: true, icon: 'i', data: { tag: 'refhandbook.waits', ids: ['ask:1'], navigate: 'https://site.example/approvals' } }), JSON.stringify(w.shown[0]));
+  await w.push(JSON.stringify({ web_push: 8030, notification: { title: '답을 기다리는 것', body: '물음', navigate: 'https://site.example/approvals', tag: 'refhandbook.waits', renotify: true, icon: 'i', data: { of: 'refhandbook.waits', ids: ['ask:1'] } } }));
+  step('the worker shows what came', JSON.stringify(w.shown[0]) === JSON.stringify({ title: '답을 기다리는 것', body: '물음', tag: 'refhandbook.waits', renotify: true, icon: 'i', data: { of: 'refhandbook.waits', ids: ['ask:1'], navigate: 'https://site.example/approvals' } }), JSON.stringify(w.shown[0]));
   await w.push('not json');
   step('something is shown whatever comes', w.shown[1].title === 'site.example');
   await w.press({ navigate: 'https://site.example/approvals' });
